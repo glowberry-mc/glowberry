@@ -73,6 +73,7 @@ pub(super) static WITCH_TYPE: MobType = MobType {
             search_interval: 10,
             unseen_updates: 60,
             disguise: None,
+            min_range: 0.,
         },
         despawn: Despawn::MONSTER,
         melee: None,

@@ -825,6 +825,7 @@ impl SpawnWorld<'_> {
                 let state = self.terrain.block(BlockPos::new(pos.x, y, pos.z)).data();
                 state.light_block == 0
                     || state.block == block::WATER.block()
+                    || state.block == block::BUBBLE_COLUMN.block()
                     || state.block == block::LAVA.block()
             })
     }

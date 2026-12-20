@@ -24,6 +24,7 @@ pub(super) const ZOMBIE: MobType = MobType {
             search_interval: 5,
             unseen_updates: 30,
             disguise: Some("minecraft:zombie_head"),
+            min_range: 0.,
         },
         despawn: Despawn::MONSTER,
         melee: Some(Melee {
@@ -347,6 +348,7 @@ const MOUNT: MobType = MobType {
             search_interval: 0,
             unseen_updates: 0,
             disguise: None,
+            min_range: 0.,
         },
         melee: None,
         ranged: None,

@@ -185,10 +185,7 @@ impl Game {
             })
             .flatten();
         let frostbite = mob.ty.hooks.attack == Some(AttackGoal::IceBalls);
-        let beam = matches!(mob.ty.hooks.attack, Some(AttackGoal::Beam { .. }));
-        let ordinary_guardian =
-            matches!(mob.ty.hooks.attack, Some(AttackGoal::Beam { elder: false }));
-        let hunts_mobs = beam
+        let hunts_mobs = matches!(mob.ty.hooks.attack, Some(AttackGoal::Beam { .. }))
             || frostbite
             || crate::entity::mob::vanilla::zombie::infects(mob.type_id.name())
             || matches!(mob.ty.hooks.attack, Some(AttackGoal::Raider(_)));
@@ -235,7 +232,8 @@ impl Game {
                         let [x, y, z] = mob.pos;
                         let eye_distance =
                             distance_squared([x, y + mob.dimensions()[2], z], player.position);
-                        ((!ordinary_guardian || distance > 9.)
+                        let min_sq = hostile.targeting.min_range * hostile.targeting.min_range;
+                        ((min_sq == 0. || distance > min_sq)
                             && distance <= visible_range.max(2.0).powi(2))
                         .then_some((eye_distance, index))
                     })
@@ -285,10 +283,6 @@ impl Game {
             .unwrap_or(0);
         let mob = self.entities.mob_mut(slot);
         if mob.goal_target != id {
-            if beam {
-                mob.sync.dirty |= mob.state[0] >= crate::entity::mob::vanilla::guardian::WARMUP;
-                mob.state[0] = 0;
-            }
             mob.goal_target = id;
             state.unseen = 0;
             state.melee_ticks = 0;
@@ -304,7 +298,7 @@ impl Game {
         if let Some(AttackGoal::Beam { elder }) = mob.ty.hooks.attack {
             mob.goals.set_hostile(state);
             let victim = target.map(Living::Player).or_else(|| prey.map(Living::Mob));
-            return self.guardian_goal(slot, elder, victim);
+            return self.guardian_goal(slot, elder, victim, update);
         }
         if matches!(
             mob.ty.hooks.attack,
@@ -603,13 +597,18 @@ fn can_hunt(hunter: &Mob, prey: &Mob) -> bool {
             "minecraft:villager" | "minecraft:iron_golem" | "minecraft:wandering_trader"
         );
     }
-    if let Some(AttackGoal::Beam { elder }) = hunter.ty.hooks.attack {
+    if matches!(hunter.ty.hooks.attack, Some(AttackGoal::Beam { .. })) {
+        let min_sq = hunter
+            .ty
+            .hostile
+            .as_ref()
+            .map_or(0., |h| h.targeting.min_range * h.targeting.min_range);
         return matches!(
             prey.type_id.name(),
             "minecraft:squid" | "minecraft:glow_squid" | "minecraft:axolotl"
-        ) && (elder
-            || hunter.goal_target == prey.id
-            || distance_squared(hunter.pos, prey.pos) > 9.);
+        ) && (hunter.goal_target == prey.id
+            || min_sq == 0.
+            || distance_squared(hunter.pos, prey.pos) > min_sq);
     }
     if hunter.ty.hooks.attack == Some(AttackGoal::IceBalls) {
         return prey.villager().is_some();

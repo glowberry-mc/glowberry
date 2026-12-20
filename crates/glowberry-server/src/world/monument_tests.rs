@@ -99,8 +99,8 @@ fn guardian_bounds_and_elders_match_monument() {
             .lines()
             .filter_map(|l| l.strip_prefix("final entity "))
         {
-            let mut tag = compound(hex.split_whitespace().next().unwrap());
-            let mut uuid = None;
+            let original = compound(hex.split_whitespace().next().unwrap());
+            let mut tag = original.clone();
             for _ in 0..2 {
                 let StoredEntity::Mob(mob) =
                     StoredEntity::read_counting(tag, world.mob_registry(), &mut Default::default())
@@ -112,8 +112,8 @@ fn guardian_bounds_and_elders_match_monument() {
                 assert!(mob.excluded_from_spawn_caps());
                 assert_eq!(mob.health, 80.);
                 assert!(bounds.contains(mob.pos.map(|v| v.floor() as i32)));
-                assert_eq!(*uuid.get_or_insert(mob.uuid), mob.uuid);
                 tag = StoredEntity::Mob(mob).into_nbt().unwrap();
+                assert_eq!(tag, original);
             }
             elders += 1;
         }

@@ -819,7 +819,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = List.of("guardians", "guardian-spawns", "wither", "paintings", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
+            boolean live = List.of("guardian-review", "guardians", "guardian-spawns", "wither", "paintings", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
                 "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
@@ -849,6 +849,7 @@ public final class MobProbe {
                     case "leash-long" -> leashLong(server.overworld());
                     case "residency" -> residency(server.overworld());
                     case "boats" -> boats(server.overworld());
+                    case "guardian-review" -> guardianReview(server.overworld());
                     case "guardians" -> guardians(server.overworld());
                     case "guardian-spawns" -> guardianSpawns(server.overworld());
                     case "water-spawns" -> waterSpawns(server.overworld());
@@ -5826,22 +5827,27 @@ public final class MobProbe {
             mob.setPos(4.5, 80, 8.5);
             mob.getRandom().setSeed(43);
             world.addFreshEntity(mob);
-            dump.printf("type %s %s %s %s %s %s %s %s %b%n", name, mob.getBbWidth(), mob.getBbHeight(),
+            dump.printf("type %s %s %s %s %s %s %s %s %b %d%n", name, mob.getBbWidth(), mob.getBbHeight(),
                 mob.getEyeHeight(), mob.getMaxHealth(), mob.getAttributeValue(Attributes.MOVEMENT_SPEED),
                 mob.getAttributeValue(Attributes.FOLLOW_RANGE), mob.getAttributeValue(Attributes.ATTACK_DAMAGE),
-                mob.isPersistenceRequired());
+                mob.isPersistenceRequired(), type.clientTrackingRange());
             player.setHealth(20);
             for (int i = 0; i < 21; i++) { player.tick(); player.doTick(); }
             player.setPos(12.5, 80, 8.5);
             mob.setTarget(player);
             client.events.clear();
             int firedTick = -1;
+            float lookYaw = 0, lookPitch = 0;
             for (int tick = 1; tick <= 110; tick++) {
                 mob.tickCount = tick;
                 mob.tick();
                 var data = mob.getEntityData().getNonDefaultValues();
                 boolean beam = data != null && data.stream().anyMatch(v -> v.id() == 17);
                 boolean moving = data != null && data.stream().anyMatch(v -> v.id() == 16 && Boolean.TRUE.equals(v.value()));
+                if (tick == 50) {
+                    lookYaw = mob.getYHeadRot();
+                    lookPitch = mob.getXRot();
+                }
                 if (firedTick < 0) {
                     dump.printf("beam %s %d %b %s %s%n", name, tick, beam, player.getHealth(), mob.position());
                     if (player.getHealth() < 20) firedTick = tick;
@@ -5849,9 +5855,10 @@ public final class MobProbe {
                     dump.printf("beam_after %s %d %b %b %b%n", name, tick - firedTick, beam, moving, mob.getTarget() != null);
                 }
             }
-            dump.printf("beam_look %s %.1f %.1f%n", name, mob.getYHeadRot(), mob.getXRot());
+            dump.printf("beam_look %s %.1f %.1f%n", name, lookYaw, lookPitch);
+            mob.discard();
 
-            // Beam damage across difficulties, unarmored and in full diamond armour.
+            // Beam damage across difficulties, unarmoured and in full diamond armour.
             for (var difficulty : List.of(Difficulty.EASY, Difficulty.NORMAL, Difficulty.HARD)) {
                 server.setDifficulty(difficulty, true);
                 for (boolean armoured : new boolean[]{false, true}) {
@@ -5902,6 +5909,32 @@ public final class MobProbe {
                 player.setPos(12.5, 80, 8.5);
             }
 
+            // Two-player check: skips the player within 3 blocks and acquires the farther one.
+            {
+                var farClient = eventClient(world);
+                var farPlayer = farClient.join(world, "FarDiver");
+                farPlayer.setNoGravity(true);
+                farPlayer.setPos(12.5, 80, 8.5);
+                player.setPos(6.5, 80, 8.5);
+                var twoMob = type.create(world, EntitySpawnReason.COMMAND);
+                twoMob.setPos(4.5, 80, 8.5);
+                twoMob.getRandom().setSeed(43);
+                world.addFreshEntity(twoMob);
+                String picked = "none";
+                for (int tick = 1; tick <= 40; tick++) {
+                    twoMob.tickCount = tick;
+                    twoMob.tick();
+                    if (twoMob.getTarget() != null) {
+                        picked = twoMob.getTarget() == farPlayer ? "far" : "near";
+                        break;
+                    }
+                }
+                dump.printf("acquire_two %s %s%n", name, picked);
+                twoMob.discard();
+                server.getPlayerList().remove(farPlayer);
+                player.setPos(12.5, 80, 8.5);
+            }
+
             // Line-of-sight break and close-range abort checks.
             for (boolean close : new boolean[]{false, true}) {
                 var shooter = type.create(world, EntitySpawnReason.COMMAND);
@@ -5921,10 +5954,10 @@ public final class MobProbe {
                 for (int tick = 26; tick <= 27; tick++) {
                     shooter.tickCount = tick;
                     shooter.tick();
+                    var data = shooter.getEntityData().getNonDefaultValues();
+                    boolean beam = data != null && data.stream().anyMatch(v -> v.id() == 17);
+                    dump.printf("beam_abort %s %s %d %b %b%n", name, close ? "close" : "los", tick - 25, beam, shooter.getTarget() != null);
                 }
-                var data = shooter.getEntityData().getNonDefaultValues();
-                boolean beam = data != null && data.stream().anyMatch(v -> v.id() == 17);
-                dump.printf("beam_abort %s %s %b %b%n", name, close ? "close" : "los", beam, shooter.getTarget() != null);
                 if (!close) {
                     server.getCommands().performPrefixedCommand(source, "fill 8 78 7 8 83 10 water");
                 }
@@ -5989,10 +6022,13 @@ public final class MobProbe {
             swimmer.discard();
 
             // Elder curse cases: normal, silent, range, existing effect thresholds, game modes.
+            var curser = type.create(world, EntitySpawnReason.COMMAND);
+            curser.setPos(4.5, 80, 8.5);
+            world.addFreshEntity(curser);
             client.events.clear();
             player.removeAllEffects();
-            mob.tickCount = 1200 - mob.getId() % 1200;
-            mob.tick();
+            curser.tickCount = 1200 - curser.getId() % 1200;
+            curser.tick();
             var fatigue = player.getEffect(net.minecraft.world.effect.MobEffects.MINING_FATIGUE);
             if (fatigue != null) dump.printf("curse %s %d %d %s%n", name, fatigue.getDuration(),
                 fatigue.getAmplifier(), client.events.stream().filter(e -> e.startsWith("game:")).toList());
@@ -6001,10 +6037,10 @@ public final class MobProbe {
                     client.events.clear();
                     player.removeAllEffects();
                     player.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
-                    mob.setSilent(false);
-                    mob.setPos(4.5, 80, 8.5);
+                    curser.setSilent(false);
+                    curser.setPos(4.5, 80, 8.5);
                     player.setPos(12.5, 80, 8.5);
-                    if (kind.equals("silent")) mob.setSilent(true);
+                    if (kind.equals("silent")) curser.setSilent(true);
                     if (kind.equals("near_49")) player.setPos(53.5, 80, 8.5);
                     if (kind.equals("far_51")) player.setPos(55.5, 80, 8.5);
                     if (kind.equals("existing_1199")) player.addEffect(new net.minecraft.world.effect.MobEffectInstance(net.minecraft.world.effect.MobEffects.MINING_FATIGUE, 1199, 2));
@@ -6012,17 +6048,18 @@ public final class MobProbe {
                     if (kind.equals("existing_amp1")) player.addEffect(new net.minecraft.world.effect.MobEffectInstance(net.minecraft.world.effect.MobEffects.MINING_FATIGUE, 5000, 1));
                     if (kind.equals("creative")) player.setGameMode(net.minecraft.world.level.GameType.CREATIVE);
                     if (kind.equals("adventure")) player.setGameMode(net.minecraft.world.level.GameType.ADVENTURE);
-                    mob.tickCount = 2400 - mob.getId() % 1200;
-                    mob.tick();
+                    curser.tickCount = 2400 - curser.getId() % 1200;
+                    curser.tick();
                     var ef = player.getEffect(net.minecraft.world.effect.MobEffects.MINING_FATIGUE);
                     dump.printf("curse_case %s %d %d %s%n", kind, ef == null ? -1 : ef.getDuration(),
                         ef == null ? -1 : ef.getAmplifier(), client.events.stream().filter(e -> e.startsWith("game:")).toList());
                 }
                 player.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
-                mob.setSilent(false);
+                curser.setSilent(false);
                 player.setPos(12.5, 80, 8.5);
                 player.removeAllEffects();
             }
+            curser.discard();
 
             // Land flopping and air supply on a fresh mob.
             var lander = type.create(world, EntitySpawnReason.COMMAND);
@@ -6060,7 +6097,6 @@ public final class MobProbe {
             }
             dump.printf("xp %s %d%n", name, xp);
             doomed.discard();
-            mob.discard();
 
             // Peaceful despawn check.
             var peacefulMob = type.create(world, EntitySpawnReason.COMMAND);
@@ -6073,6 +6109,233 @@ public final class MobProbe {
             server.setDifficulty(Difficulty.NORMAL, true);
         }
         server.getPlayerList().remove(player);
+    }
+
+    static boolean flag16(net.minecraft.world.entity.Mob mob) {
+        var data = mob.getEntityData().getNonDefaultValues();
+        return data != null && data.stream().anyMatch(v -> v.id() == 16 && Boolean.TRUE.equals(v.value()));
+    }
+
+    static int beamId(net.minecraft.world.entity.Mob mob) {
+        var data = mob.getEntityData().getNonDefaultValues();
+        if (data == null) return 0;
+        return data.stream().filter(v -> v.id() == 17).map(v -> (Integer) v.value()).findFirst().orElse(0);
+    }
+
+    static net.minecraft.world.entity.Mob reviewMob(ServerLevel world, net.minecraft.world.entity.EntityType<? extends net.minecraft.world.entity.Mob> type, double x, double y, double z, long seed) {
+        var mob = type.create(world, EntitySpawnReason.COMMAND);
+        mob.setPos(x, y, z);
+        mob.getRandom().setSeed(seed);
+        world.addFreshEntity(mob);
+        return mob;
+    }
+
+    static void rest(ServerPlayer player) {
+        for (int i = 0; i < 21; i++) { player.tick(); player.doTick(); }
+        player.setHealth(20);
+    }
+
+    static void guardianReview(ServerLevel world) throws Exception {
+        var server = world.getServer();
+        world.getGameRules().set(GameRules.SPAWN_MOBS, false, server);
+        forceArea(world, 0);
+        var client = eventClient(world);
+        var player = client.join(world, "Diver");
+        player.setNoGravity(true);
+        player.setPos(12.5, 80, 8.5);
+        var source = server.createCommandSourceStack();
+        server.getCommands().performPrefixedCommand(source, "fill 0 77 0 15 77 15 stone");
+        server.getCommands().performPrefixedCommand(source, "fill 0 78 0 15 83 15 water");
+        server.getCommands().performPrefixedCommand(source, "fill 0 88 0 15 88 15 stone");
+        server.setDifficulty(Difficulty.NORMAL, true);
+        var G = EntityTypes.GUARDIAN;
+
+        // 1. Swimming after a hit, against no hit, on 16 seeds. The player is creative so nothing targets it.
+        player.setGameMode(net.minecraft.world.level.GameType.CREATIVE);
+        for (boolean hit : new boolean[]{false, true}) {
+            for (long seed = 0; seed < 16; seed++) {
+                var mob = reviewMob(world, G, 4.5, 80, 8.5, seed);
+                int first = -1;
+                for (int t = 1; t <= 60; t++) {
+                    mob.tickCount = t;
+                    if (t == 4 && hit) mob.hurtServer(world, world.damageSources().playerAttack(player), 1);
+                    mob.tick();
+                    if (t >= 4 && first < 0 && flag16(mob)) first = t - 4;
+                }
+                dump.printf("rv stroll %b %d %d%n", hit, seed, first);
+                mob.discard();
+            }
+        }
+        player.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+
+        // 2. Two guardians on one player, together and five ticks apart.
+        for (int lag : new int[]{0, 5}) {
+            rest(player);
+            player.setPos(12.5, 80, 8.5);
+            var a = reviewMob(world, G, 4.5, 80, 7.5, 43);
+            var b = reviewMob(world, G, 4.5, 80, 9.5, 44);
+            a.setTarget(player);
+            for (int t = 1; t <= 110; t++) {
+                if (t == 1 + lag) b.setTarget(player);
+                a.tickCount = t; a.tick();
+                b.tickCount = t; b.tick();
+                if (t >= 85) dump.printf("rv multi %d %d %s%n", lag, t, player.getHealth());
+            }
+            a.discard(); b.discard();
+        }
+
+        // 3. A strafing target, then a target that leaves follow range mid-charge.
+        rest(player);
+        {
+            var mob = reviewMob(world, G, 4.5, 80, 8.5, 43);
+            player.setPos(12.5, 80, 8.5);
+            mob.setTarget(player);
+            for (int t = 1; t <= 100; t++) {
+                player.setPos(12.5, 80, 8.5 + 3 * Math.sin(t * 0.3));
+                mob.tickCount = t; mob.tick();
+                dump.printf("rv strafe %d %b %b %s%n", t, beamId(mob) != 0, mob.getTarget() != null, player.getHealth());
+            }
+            mob.discard();
+        }
+        rest(player);
+        {
+            var mob = reviewMob(world, G, 4.5, 80, 8.5, 43);
+            player.setPos(12.5, 80, 8.5);
+            mob.setTarget(player);
+            for (int t = 1; t <= 40; t++) {
+                if (t == 30) player.setPos(24.5, 80, 8.5);
+                mob.tickCount = t; mob.tick();
+                if (t >= 28) dump.printf("rv away %d %b %b %s%n", t, beamId(mob) != 0, mob.getTarget() != null, player.getHealth());
+            }
+            mob.discard();
+            player.setPos(12.5, 80, 8.5);
+        }
+
+        // 4. A squid target held still with NoAI.
+        player.setGameMode(net.minecraft.world.level.GameType.CREATIVE);
+        {
+            var squid = reviewMob(world, EntityTypes.SQUID, 12.5, 80, 8.5, 1);
+            squid.setNoAi(true);
+            var mob = reviewMob(world, G, 4.5, 80, 8.5, 43);
+            mob.setTarget(squid);
+            for (int t = 1; t <= 100; t++) {
+                mob.tickCount = t; mob.tick();
+                dump.printf("rv squid %d %b %b %s%n", t, beamId(mob) == squid.getId(), mob.getTarget() == squid, squid.getHealth());
+            }
+            mob.discard(); squid.discard();
+        }
+        player.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+
+        // 5. Elder curse against stronger fatigue and spectators.
+        var fatigueEffect = net.minecraft.world.effect.MobEffects.MINING_FATIGUE;
+        for (String kind : List.of("amp3_100", "amp3_5000", "amp2_inf", "spectator")) {
+            var elder = reviewMob(world, EntityTypes.ELDER_GUARDIAN, 4.5, 80, 8.5, 43);
+            client.events.clear();
+            player.removeAllEffects();
+            player.setPos(12.5, 80, 8.5);
+            switch (kind) {
+                case "amp3_100" -> player.addEffect(new net.minecraft.world.effect.MobEffectInstance(fatigueEffect, 100, 3));
+                case "amp3_5000" -> player.addEffect(new net.minecraft.world.effect.MobEffectInstance(fatigueEffect, 5000, 3));
+                case "amp2_inf" -> player.addEffect(new net.minecraft.world.effect.MobEffectInstance(fatigueEffect, -1, 2));
+                case "spectator" -> player.setGameMode(net.minecraft.world.level.GameType.SPECTATOR);
+            }
+            client.events.clear();
+            elder.tickCount = 2400 - elder.getId() % 1200;
+            elder.tick();
+            var ef = player.getEffect(fatigueEffect);
+            dump.printf("rv curse %s %d %d %s%n", kind, ef == null ? -9 : ef.getDuration(), ef == null ? -9 : ef.getAmplifier(),
+                client.events.stream().filter(e -> e.startsWith("game:0a")).toList());
+            player.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+            player.removeAllEffects();
+            elder.discard();
+        }
+
+        // 6. Thorns X armour against the beam and against the spikes.
+        var enchantments = world.registryAccess().lookupOrThrow(Registries.ENCHANTMENT);
+        var chest = new ItemStack(Items.DIAMOND_CHESTPLATE);
+        chest.enchant(enchantments.getOrThrow(Enchantments.THORNS), 10);
+        player.setItemSlot(EquipmentSlot.CHEST, chest);
+        rest(player);
+        {
+            var mob = reviewMob(world, G, 4.5, 80, 8.5, 43);
+            player.setPos(12.5, 80, 8.5);
+            mob.setTarget(player);
+            for (int t = 1; t <= 100; t++) {
+                mob.tickCount = t; mob.tick();
+                if (player.getHealth() < 20) break;
+            }
+            dump.printf("rv thorns_beam %b %s%n", mob.getHealth() < 30, 20 - player.getHealth());
+            mob.discard();
+        }
+        rest(player);
+        {
+            var mob = reviewMob(world, G, 4.5, 80, 8.5, 43);
+            mob.hurtServer(world, world.damageSources().playerAttack(player), 1);
+            dump.printf("rv thorns_spikes %b %s%n", mob.getHealth() < 29, 20 - player.getHealth());
+            mob.discard();
+        }
+        player.setItemSlot(EquipmentSlot.CHEST, ItemStack.EMPTY);
+
+        // 7. Flopping on land in rain.
+        world.setRainLevel(1);
+        {
+            var lander = reviewMob(world, G, 4.5, 89, 8.5, 43);
+            lander.setDeltaMovement(Vec3.ZERO);
+            lander.setOnGround(true);
+            dump.printf("rv rain_at %b%n", world.isRainingAt(lander.blockPosition()));
+            for (int tick = 0; tick < 12; tick++) {
+                lander.tickCount++;
+                lander.tick();
+                dump.printf("rv rain %d %s %s %d %b%n", tick, lander.getY(), lander.getDeltaMovement().y, lander.getAirSupply(), flag16(lander));
+            }
+            lander.discard();
+        }
+        world.setRainLevel(0);
+
+        // 8. Two hits on a stationary guardian ten ticks apart: spikes on both?
+        for (int gap : new int[]{3, 12}) {
+            rest(player);
+            var mob = reviewMob(world, G, 4.5, 80, 8.5, 43);
+            player.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+            mob.hurtServer(world, world.damageSources().playerAttack(player), 1);
+            float first = 20 - player.getHealth();
+            for (int t = 0; t < gap; t++) { mob.tickCount++; mob.tick(); player.tick(); player.doTick(); }
+            boolean moving = flag16(mob);
+            float before = player.getHealth();
+            mob.hurtServer(world, world.damageSources().playerAttack(player), 1);
+            dump.printf("rv rehit %d %s %b %s %s%n", gap, first, moving, before - player.getHealth(), mob.getHealth());
+            mob.discard();
+        }
+        server.getPlayerList().remove(player);
+
+        // 9. Sky through water with more blocks in the column.
+        var oceanView = (ServerLevelAccessor) Proxy.newProxyInstance(ServerLevelAccessor.class.getClassLoader(),
+            new Class<?>[] {ServerLevelAccessor.class}, (self, method, values) -> {
+                if (method.getName().equals("getSeaLevel")) return 63;
+                return method.isDefault()
+                    ? java.lang.reflect.InvocationHandler.invokeDefault(self, method, values)
+                    : method.invoke(world, values);
+            });
+        var cases = new java.util.LinkedHashMap<String, net.minecraft.world.level.block.state.BlockState>();
+        cases.put("bubble_55", Blocks.BUBBLE_COLUMN.defaultBlockState());
+        cases.put("seagrass_55", Blocks.SEAGRASS.defaultBlockState());
+        cases.put("kelp_top_55", Blocks.KELP.defaultBlockState());
+        cases.put("pickle_55", Blocks.SEA_PICKLE.defaultBlockState());
+        cases.put("packed_ice_62", Blocks.PACKED_ICE.defaultBlockState());
+        cases.put("blue_ice_62", Blocks.BLUE_ICE.defaultBlockState());
+        cases.put("frosted_ice_62", Blocks.FROSTED_ICE.defaultBlockState());
+        cases.put("leaves_55", Blocks.OAK_LEAVES.defaultBlockState().setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED, true));
+        cases.put("prismarine_55", Blocks.PRISMARINE.defaultBlockState());
+        cases.put("glass_pane_55", Blocks.GLASS_PANE.defaultBlockState());
+        for (var entry : cases.entrySet()) {
+            for (int y = 48; y <= 90; y++) world.setBlock(new BlockPos(8, y, 8), Blocks.AIR.defaultBlockState(), 2);
+            for (int y = 49; y <= 62; y++) world.setBlock(new BlockPos(8, y, 8), Blocks.WATER.defaultBlockState(), 2);
+            int y = Integer.parseInt(entry.getKey().substring(entry.getKey().length() - 2));
+            world.setBlock(new BlockPos(8, y, 8), entry.getValue(), 2 | 16);
+            awaitRoofLight(world);
+            var actual = world.getBlockState(new BlockPos(8, y, 8));
+            dump.printf("rv sky %s %b %s%n", entry.getKey(), oceanView.canSeeSkyFromBelowWater(new BlockPos(8, 50, 8)), actual);
+        }
     }
 
     static void guardianSpawns(ServerLevel world) throws Exception {

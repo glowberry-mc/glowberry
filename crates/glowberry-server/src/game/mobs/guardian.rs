@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     effects::{Effect, EffectId},
-    entity::mob::vanilla::guardian::WARMUP,
+    entity::mob::vanilla::guardian::{self, WARMUP},
     game::effects::Living,
 };
 
@@ -11,26 +11,60 @@ impl Game {
         slot: Slot,
         elder: bool,
         victim: Option<Living>,
+        update: bool,
     ) -> Option<Target> {
         let mob = self.entities.mob(slot);
         if elder && (mob.ticks.wrapping_add(1).wrapping_add(mob.id as u32)).is_multiple_of(1200) {
             self.guardian_curse(slot);
         }
-        let victim = victim?;
-        let (mut target, eyes, _) = self.melee_target(victim);
-        let mob = self.entities.mob(slot);
-        let duration = WARMUP + if elder { 60 } else { 80 };
-        if mob.state[0] >= duration
-            || (!elder && distance_squared(mob.pos, target.feet) <= 9.)
-            || !hostile::sees(mob, eyes, &self.world)
-        {
-            let mob = self.entities.mob_mut(slot);
-            mob.sync.dirty |= mob.state[0] >= WARMUP;
+        let active = guardian::charge(self.entities.mob(slot)) > 0;
+        let stop = |mob: &mut Mob| {
+            guardian::set_charge(mob, 0);
+            guardian::set_beam_id(mob, 0);
             mob.goal_target = 0;
-            mob.state[0] = 0;
-            return None;
+            guardian::trigger_stroll(mob);
+        };
+        if active {
+            if update {
+                let keep = victim.is_some_and(|v| {
+                    let (target, _, _) = self.melee_target(v);
+                    elder || distance_squared(self.entities.mob(slot).pos, target.feet) > 9.
+                });
+                if !keep {
+                    stop(self.entities.mob_mut(slot));
+                    return None;
+                }
+            }
+        } else {
+            if !update {
+                return None;
+            }
+            let v = victim?;
+            let (target, _, _) = self.melee_target(v);
+            if !elder && distance_squared(self.entities.mob(slot).pos, target.feet) <= 9. {
+                self.entities.mob_mut(slot).goal_target = 0;
+                return None;
+            }
         }
+
+        let Some(victim) = victim else {
+            // Target was dropped on an earlier tick; stay still and keep the
+            // beam showing until the next goal update stops the attack.
+            let pos = self.entities.mob(slot).pos;
+            return Some(Target {
+                feet: pos,
+                eyes: None,
+                pursuit: Some(Pursuit::Hold),
+            });
+        };
+        let (mut target, eyes, _) = self.melee_target(victim);
         target.pursuit = Some(Pursuit::Hold);
+        let mob = self.entities.mob(slot);
+        if !hostile::sees(mob, eyes, &self.world) {
+            self.entities.mob_mut(slot).goal_target = 0;
+            return Some(target);
+        }
+        let duration = WARMUP + if elder { 60 } else { 80 };
         let mob = self.entities.mob_mut(slot);
         let [x, y, z] = mob.pos;
         let dx = eyes[0] - x;
@@ -40,10 +74,21 @@ impl Game {
         mob.yaw = yaw;
         mob.head_yaw = yaw;
         mob.pitch = (-dy.atan2(dx.hypot(dz)).to_degrees() as f32).clamp(-40., 40.);
-        mob.state[0] += 1;
+        let charge = guardian::charge(mob);
+        if charge >= duration {
+            mob.goal_target = 0;
+            return Some(target);
+        }
+        let charge = charge + 1;
+        guardian::set_charge(mob, charge);
         let id = mob.id;
-        if mob.state[0] == WARMUP {
-            mob.sync.dirty = true;
+        let victim_id = match victim {
+            Living::Player(index) => self.players[index].entity_id,
+            Living::Mob(other) => self.entities.mob(other).id,
+        };
+        if charge == WARMUP {
+            let mob = self.entities.mob_mut(slot);
+            guardian::set_beam_id(mob, victim_id);
             if !mob.flags.silent() {
                 self.broadcast_entity(
                     id,
@@ -53,9 +98,9 @@ impl Game {
                     }),
                 );
             }
-        } else if mob.state[0] == duration {
+        } else if charge == duration {
             // Both hits pass through the same damage cooldown.
-            let source = Some((id, mob.pos));
+            let source = Some((id, self.entities.mob(slot).pos));
             let magic = 1.
                 + if elder { 2. } else { 0. }
                 + if self.world.difficulty() == glowberry_anvil::Difficulty::Hard {
@@ -73,6 +118,7 @@ impl Game {
                 }
             }
             self.strike_living(slot, victim, if elder { 8. } else { 6. });
+            self.entities.mob_mut(slot).goal_target = 0;
         }
         Some(target)
     }
@@ -93,16 +139,15 @@ impl Game {
             {
                 continue;
             }
-            if self.add_effect_from(
+            self.add_effect_from(
                 Living::Player(index),
                 Effect::new(fatigue, 6000, 2, true),
                 Some(id),
-            ) {
-                self.players[index].send(&play::GameEvent {
-                    kind: play::GameEventKind::ElderGuardian,
-                    param: if silent { 0. } else { 1. },
-                });
-            }
+            );
+            self.players[index].send(&play::GameEvent {
+                kind: play::GameEventKind::ElderGuardian,
+                param: if silent { 0. } else { 1. },
+            });
         }
     }
 }

@@ -2746,3 +2746,55 @@ fn guardian_placement_matches_vanilla() {
     assert_eq!(sky_rows, 11);
     game.world.shutdown();
 }
+
+#[test]
+fn guardian_review_sky_matches_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_GUARDIAN_REVIEW_TRACE") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let (mut game, _dir) = flat_game();
+    load(&mut game, ChunkPos::of_block(BlockPos::new(8, 50, 8)));
+    let water = |state: glowberry_data::BlockState| {
+        state
+            .with(glowberry_data::property::WATERLOGGED, true)
+            .unwrap()
+    };
+    let mut rows = 0;
+    for line in trace.lines().filter(|l| l.starts_with("rv sky ")) {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        let name = fields[2];
+        let expected = fields[3] == "true";
+        let state = match name {
+            "bubble_55" => block::BUBBLE_COLUMN,
+            "seagrass_55" => block::SEAGRASS,
+            "kelp_top_55" => block::KELP,
+            "pickle_55" => water(block::SEA_PICKLE),
+            "packed_ice_62" => block::PACKED_ICE,
+            "blue_ice_62" => block::BLUE_ICE,
+            "frosted_ice_62" => block::FROSTED_ICE,
+            "leaves_55" => water(block::OAK_LEAVES),
+            "prismarine_55" => block::PRISMARINE,
+            "glass_pane_55" => block::GLASS_PANE,
+            _ => panic!("{line}"),
+        };
+        for y in 48..=90 {
+            game.world.set_block(BlockPos::new(8, y, 8), block::AIR);
+        }
+        for y in 49..=62 {
+            game.world.set_block(BlockPos::new(8, y, 8), block::WATER);
+        }
+        let y: i32 = name[name.len() - 2..].parse().unwrap();
+        game.world.set_block(BlockPos::new(8, y, 8), state);
+        game.world.settle_test_light();
+        let (_, world) = replay_world(&mut game);
+        assert_eq!(
+            world.exposed_water(BlockPos::new(8, 50, 8), 63),
+            expected,
+            "{line}"
+        );
+        rows += 1;
+    }
+    assert_eq!(rows, 10);
+    game.world.shutdown();
+}

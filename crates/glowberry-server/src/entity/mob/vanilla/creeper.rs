@@ -27,6 +27,7 @@ pub(super) static CREEPER: MobType = MobType {
             search_interval: 5,
             unseen_updates: 30,
             disguise: Some("minecraft:creeper_head"),
+            min_range: 0.,
         },
         despawn: Despawn::MONSTER,
         melee: None,

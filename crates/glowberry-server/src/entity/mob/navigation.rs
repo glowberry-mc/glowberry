@@ -705,7 +705,20 @@ impl Mob {
         }
         let recomputed = self.advance_path(terrain, finder, rng);
         let update = self.goal_update();
-        let should_search = if recomputed || !update || self.nav_delay != 0 {
+        let forced = goal == Intent::Stroll
+            && !recomputed
+            && update
+            && self.nav_delay == 0
+            && self.path.is_none()
+            && self.ty.navigation.can_plan(terrain, self)
+            && self
+                .ty
+                .hooks
+                .take_forced_stroll
+                .is_some_and(|take| take(self));
+        let should_search = if forced {
+            true
+        } else if recomputed || !update || self.nav_delay != 0 {
             false
         } else if let Some(path) = &self.path {
             target.is_some_and(|target| target != path.target)
@@ -715,13 +728,7 @@ impl Mob {
         } else {
             goal != Intent::Stroll
                 || rng.below(if let Some(swimmer) = self.ty.hooks.swimmer {
-                    if swimmer.amphibious {
-                        4
-                    } else if swimmer.growth == super::vanilla::aquatic::Growth::Larva {
-                        12
-                    } else {
-                        30
-                    }
+                    swimmer.stroll
                 } else if self.ty.hooks.seeks_shore {
                     20
                 } else if self.ty.hooks.flight.is_some() {

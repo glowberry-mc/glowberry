@@ -37,9 +37,6 @@ impl Game {
         if mob.health <= 0.0 {
             return None;
         }
-        if matches!(mob.ty.hooks.attack, Some(AttackGoal::Beam { .. })) {
-            return target;
-        }
         if kind.appearance == Appearance::Darkening && mob.state[1] > 0 {
             let mob = self.entities.mob_mut(slot);
             mob.state[1] -= 1;
@@ -86,7 +83,10 @@ impl Game {
                 return Some(swim_to(aim, pursuit));
             }
         }
-        self.school_leader(slot, kind.school?)
+        match kind.school {
+            Some(size) => self.school_leader(slot, size),
+            None => target,
+        }
     }
 
     fn school_leader(&mut self, slot: Slot, size: u8) -> Option<Target> {
