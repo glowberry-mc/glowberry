@@ -2424,6 +2424,21 @@ impl World {
         self.loading.len()
     }
 
+    /// Blocks until every requested chunk has been installed, without
+    /// advancing game time.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn wait_for_chunks(&mut self) {
+        while self.waiting_chunks() != 0 {
+            let mut first = self.io.wait_loaded();
+            assert!(
+                first.is_some(),
+                "IO thread closed with {} chunk(s) still loading",
+                self.waiting_chunks()
+            );
+            self.tick_with(self.time, |io| first.take().or_else(|| io.next_loaded()));
+        }
+    }
+
     /// How many chunks have been installed since the world opened.
     pub fn arrived_chunks(&self) -> u64 {
         self.arrived
