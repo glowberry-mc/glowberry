@@ -128,8 +128,11 @@ impl Game {
                 let mob = self.entities.mob(slot);
                 if mob.type_id.name() == bee::NAME
                     && intersects(&bounds, &mob.bbox())
-                    && anger(mob).is_none()
-                    && (!as_mate || mob.goal_target == 0)
+                    && if as_mate {
+                        !self.neutral_mate_busy(mob)
+                    } else {
+                        anger(mob).is_none()
+                    }
                 {
                     nearby.push(slot);
                 }

@@ -440,8 +440,7 @@ impl Game {
                 if mob.ty.hooks.companion() == Some(Wolf)
                     && mob.state[0] & SIT == 0
                     && !mob.no_ai
-                    && mob.goal_target == 0
-                    && crate::entity::mob::anger(mob).is_none()
+                    && !self.neutral_mate_busy(mob)
                     && owner(mob) == victim_owner
                 {
                     pack_members.push(s);

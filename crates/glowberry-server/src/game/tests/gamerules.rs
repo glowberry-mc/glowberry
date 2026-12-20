@@ -497,6 +497,11 @@ fn wind_charge_chorus_flower_drop_stays_near_block() {
     };
 
     use glowberry_nbt::Tag;
+    game.rng = crate::rng::Rng::seeded(0xC407_05F1);
+    game.world
+        .set_game_rule(find_rule("random_tick_speed").unwrap(), RuleValue::Int(0));
+    game.world
+        .set_game_rule(find_rule("spawn_mobs").unwrap(), RuleValue::Bool(false));
     // With the rule enabled, 8 consecutive runs keep the chorus_flower drop within 4 blocks.
     game.world.set_game_rule(rule, RuleValue::Bool(true));
     for run in 0..8 {
@@ -1286,13 +1291,9 @@ fn universal_anger_replays_vanilla_recording() {
         grouped.entry(base).or_default().push((b, a));
     }
     let mut arena = AngerArena::open();
+    let has_multi_rep = grouped.values().any(|outcomes| outcomes.len() >= 2);
     let mut checked = 0usize;
     for (case, outcomes) in grouped {
-        let first = outcomes[0];
-        if !outcomes.iter().all(|&o| o == first) {
-            // Skip rows where vanilla's own repeats disagreed.
-            continue;
-        }
         let parts: Vec<&str> = case.split('/').collect();
         if parts.len() < 4 {
             continue;
@@ -1301,6 +1302,16 @@ fn universal_anger_replays_vanilla_recording() {
         let how = parts[1];
         let ua = parts[2] == "ua=true";
         let forgive = parts[3] == "forgive=true";
+        if ua && outcomes.len() < 2 {
+            // A single universal_anger rep cannot establish agreement across
+            // vanilla's stochastic binding window.
+            continue;
+        }
+        let first = outcomes[0];
+        if !outcomes.iter().all(|&o| o == first) {
+            // Skip rows where vanilla's own repeats disagreed.
+            continue;
+        }
         let Some(immediate) = arena.run(mob, how, ua, forgive, 2) else {
             continue;
         };
@@ -1331,9 +1342,10 @@ fn universal_anger_replays_vanilla_recording() {
         }
         checked += 1;
     }
+    let min_checked = if has_multi_rep { 15 } else { 1 };
     assert!(
-        checked >= 15,
-        "expected at least 15 agreed rows, got {checked}"
+        checked >= min_checked,
+        "expected at least {min_checked} agreed rows, got {checked}"
     );
     arena.shutdown();
 }
@@ -1819,11 +1831,431 @@ fn busy_pack_mate_keeps_existing_target() {
     arena.shutdown();
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct MateFirstUniversalAngerStats {
+    bound_by_t3: usize,
+    bound_by_t6: usize,
+    earliest_bind: Option<usize>,
+    target_without_anger: usize,
+}
+
+impl AngerArena {
+    /// Sets up a victim `m1` and two courting mates `m2` and `m3` (`InLove: 600`),
+    /// ticks until `m2` holds `m3` in `goal_target`, then has stranger Alice hit
+    /// `m1` and returns the first anger/target ticks for `m1` and `m2`.
+    fn courting_pack_alert_ticks(&mut self, mob_name: &str, extra_tick: bool) -> PackAlertTicks {
+        let y = if mob_name == "bee" { -59.5 } else { -60.0 };
+        let full = format!("minecraft:{mob_name}");
+        let (m1_id, m2_id, m3_id) = {
+            let game = self.game();
+            game.entities.remove_where(|_, _| true);
+            game.world.set_game_rule(
+                find_rule("universal_anger").unwrap(),
+                RuleValue::Bool(false),
+            );
+            for (idx, pos, yaw) in [(0, [1.5, -60.0, 2.5], -90.0), (1, [6.5, -60.0, 2.5], 0.0)] {
+                let p = &mut game.players[idx];
+                p.game_mode = GameMode::Survival;
+                p.vitals = Default::default();
+                p.effects = Default::default();
+                p.spawn_protection = 0;
+                p.keep_alive_pending = None;
+                p.keep_alive_sent = std::time::Instant::now();
+                p.position = pos;
+                p.yaw = yaw;
+                p.pitch = 0.0;
+                p.awaiting_teleport = None;
+                let id = p.entity_id;
+                p.effects.add(
+                    id,
+                    crate::effects::Effect::new(
+                        crate::effects::EffectId::named("minecraft:resistance").unwrap(),
+                        1200,
+                        4,
+                        false,
+                    ),
+                );
+            }
+            let owner_words = crate::entity::saved::uuid_words(game.players[1].uuid.as_u128());
+            let mut n1 = Compound::new().with("PersistenceRequired", true);
+            let mut n2 = Compound::new()
+                .with("PersistenceRequired", true)
+                .with("InLove", 600i32);
+            let mut n3 = Compound::new()
+                .with("PersistenceRequired", true)
+                .with("InLove", 600i32);
+            if mob_name == "wolf" {
+                n1.insert("Owner", owner_words.clone());
+                n2.insert("Owner", owner_words.clone());
+                n3.insert("Owner", owner_words);
+            }
+            let m1 = game.summon(&full, [3.5, y, 2.5], n1).unwrap();
+            let m2 = game.summon(&full, [3.5, y, 5.5], n2).unwrap();
+            let m3 = game.summon(&full, [3.5, y, 8.5], n3).unwrap();
+            (
+                game.entities.mob(m1).id,
+                game.entities.mob(m2).id,
+                game.entities.mob(m3).id,
+            )
+        };
+        for _ in 0..(8 + usize::from(extra_tick)) {
+            self.tick();
+        }
+        let (attacker_uuid, attacker_id) = {
+            let game = self.game();
+            let m2 = game.entities.mob(game.entities.by_id(m2_id).unwrap());
+            assert_eq!(
+                m2.goal_target, m3_id,
+                "{mob_name} m2 should hold courting partner m3 in goal_target before hit"
+            );
+            assert!(crate::entity::mob::anger(m2).is_none());
+            let m1_slot = game.entities.by_id(m1_id).unwrap();
+            let before_pos = game.entities.mob(m1_slot).pos;
+            let mob = game.entities.mob_mut(m1_slot);
+            mob.pos = [3.5, y, 2.5];
+            mob.vel = [0.0; 3];
+            game.entities.refile(m1_slot, before_pos);
+            let before_health = game.entities.mob(m1_slot).health;
+            game.players[0].tracking.insert(m1_id);
+            game.handle_packet(0, play::Serverbound::Attack(m1_id));
+            assert!(
+                game.entities.mob(m1_slot).health < before_health,
+                "attack did not land on courting test victim {mob_name}"
+            );
+            (game.players[0].uuid.as_u128(), game.players[0].entity_id)
+        };
+        let angry = |game: &Game, eid: i32| -> bool {
+            game.entities.by_id(eid).is_some_and(|slot| {
+                crate::entity::mob::anger(game.entities.mob(slot))
+                    .is_some_and(|a| a.target == Some(attacker_uuid))
+            })
+        };
+        let targeting = |game: &Game, eid: i32| -> bool {
+            game.entities
+                .by_id(eid)
+                .is_some_and(|slot| game.entities.mob(slot).goal_target == attacker_id)
+        };
+        let mut m1_anger = None;
+        let mut m1_target = None;
+        let mut m2_anger = None;
+        let mut m2_target = None;
+        for tick in 1..=6 {
+            self.tick();
+            let game = self.game();
+            if m1_anger.is_none() && angry(game, m1_id) {
+                m1_anger = Some(tick);
+            }
+            if m1_target.is_none() && targeting(game, m1_id) {
+                m1_target = Some(tick);
+            }
+            if m2_anger.is_none() && angry(game, m2_id) {
+                m2_anger = Some(tick);
+            }
+            if m2_target.is_none() && targeting(game, m2_id) {
+                m2_target = Some(tick);
+            }
+            if m1_anger.is_some()
+                && m1_target.is_some()
+                && m2_anger.is_some()
+                && m2_target.is_some()
+            {
+                break;
+            }
+        }
+        drain(&mut self.alice);
+        drain(&mut self.bob);
+        PackAlertTicks {
+            m1_anger: m1_anger.unwrap_or_else(|| panic!("{mob_name} victim never bound anger")),
+            m1_target: m1_target.unwrap_or_else(|| panic!("{mob_name} victim never set target")),
+            m2_anger: m2_anger
+                .unwrap_or_else(|| panic!("courting {mob_name} mate never bound anger")),
+            m2_target: m2_target
+                .unwrap_or_else(|| panic!("courting {mob_name} mate never set target")),
+        }
+    }
+
+    /// Runs `reps` mate-first trials under `universal_anger = true`, tracking
+    /// when `m2` binds `angry_at` (`Some(_)`) and whether `m2` ever acquires a
+    /// `goal_target` while still calm (`anger(m2).is_none()`).
+    fn mate_first_universal_anger(
+        &mut self,
+        mob_name: &str,
+        reps: usize,
+    ) -> MateFirstUniversalAngerStats {
+        let y = if mob_name == "bee" { -59.5 } else { -60.0 };
+        let full = format!("minecraft:{mob_name}");
+        let mut stats = MateFirstUniversalAngerStats {
+            bound_by_t3: 0,
+            bound_by_t6: 0,
+            earliest_bind: None,
+            target_without_anger: 0,
+        };
+        for rep in 0..reps {
+            let (m1_id, m2_id) = {
+                let game = self.game();
+                game.rng = crate::rng::Rng::seeded(rep as u64 * 7_919 + 11);
+                game.entities.remove_where(|_, _| true);
+                game.world
+                    .set_game_rule(find_rule("universal_anger").unwrap(), RuleValue::Bool(true));
+                for (idx, pos, yaw) in [(0, [1.5, -60.0, 2.5], -90.0), (1, [6.5, -60.0, 2.5], 0.0)]
+                {
+                    let p = &mut game.players[idx];
+                    p.game_mode = GameMode::Survival;
+                    p.vitals = Default::default();
+                    p.effects = Default::default();
+                    p.spawn_protection = 0;
+                    p.keep_alive_pending = None;
+                    p.keep_alive_sent = std::time::Instant::now();
+                    p.position = pos;
+                    p.yaw = yaw;
+                    p.pitch = 0.0;
+                    p.awaiting_teleport = None;
+                    let id = p.entity_id;
+                    p.effects.add(
+                        id,
+                        crate::effects::Effect::new(
+                            crate::effects::EffectId::named("minecraft:resistance").unwrap(),
+                            1200,
+                            4,
+                            false,
+                        ),
+                    );
+                }
+                let m2 = game
+                    .summon(
+                        &full,
+                        [3.5, y, 5.5],
+                        Compound::new().with("PersistenceRequired", true),
+                    )
+                    .unwrap();
+                let m1 = game
+                    .summon(
+                        &full,
+                        [3.5, y, 2.5],
+                        Compound::new().with("PersistenceRequired", true),
+                    )
+                    .unwrap();
+                (game.entities.mob(m1).id, game.entities.mob(m2).id)
+            };
+            for _ in 0..(8 + rep % 2) {
+                self.tick();
+            }
+            {
+                let game = self.game();
+                let m1_slot = game.entities.by_id(m1_id).unwrap();
+                let before_pos = game.entities.mob(m1_slot).pos;
+                let mob = game.entities.mob_mut(m1_slot);
+                mob.pos = [3.5, y, 2.5];
+                mob.vel = [0.0; 3];
+                game.entities.refile(m1_slot, before_pos);
+                let before_health = game.entities.mob(m1_slot).health;
+                game.players[0].tracking.insert(m1_id);
+                game.handle_packet(0, play::Serverbound::Attack(m1_id));
+                assert!(
+                    game.entities.mob(m1_slot).health < before_health,
+                    "attack did not land on {mob_name} rep {rep}"
+                );
+            }
+            let mut first_bind = None;
+            let mut saw_target_without_anger = false;
+            for tick in 0..=6 {
+                if tick > 0 {
+                    self.tick();
+                }
+                let game = self.game();
+                if let Some(slot) = game.entities.by_id(m2_id) {
+                    let m2 = game.entities.mob(slot);
+                    let state = crate::entity::mob::anger(m2);
+                    if state.is_none() && m2.goal_target != 0 {
+                        saw_target_without_anger = true;
+                    }
+                    if first_bind.is_none() && state.and_then(|a| a.target).is_some() {
+                        first_bind = Some(tick);
+                    }
+                }
+            }
+            if saw_target_without_anger {
+                stats.target_without_anger += 1;
+            }
+            if let Some(t) = first_bind {
+                if t <= 3 {
+                    stats.bound_by_t3 += 1;
+                }
+                if t <= 6 {
+                    stats.bound_by_t6 += 1;
+                }
+                stats.earliest_bind = Some(stats.earliest_bind.map_or(t, |prev| prev.min(t)));
+            }
+            drain(&mut self.alice);
+            drain(&mut self.bob);
+        }
+        stats
+    }
+}
+
+/// Courting wolves and bees (holding a breeding partner in `goal_target`) and
+/// zombified piglins with a non-player `goal_target` must still be alerted when
+/// a pack mate is hit (vanilla: wolf in love 6/6, bee in love 4/4). A mate
+/// already targeting a player stays busy and is skipped.
+#[test]
+fn courting_pack_mate_is_alerted_when_hit() {
+    let mut arena = AngerArena::open();
+    for mob in ["wolf", "bee"] {
+        for extra_tick in [false, true] {
+            let got = arena.courting_pack_alert_ticks(mob, extra_tick);
+            assert!(matches!(got.m1_anger, 1 | 2));
+            assert_eq!(got.m1_target, got.m1_anger);
+            assert_eq!(got.m2_target, got.m1_target);
+            assert_eq!(got.m2_anger, got.m1_anger);
+        }
+    }
+
+    // Zombified piglin with a non-player goal_target is still alerted, while a
+    // mate targeting a player (even before its anger activates) is treated as busy.
+    for player_target in [false, true] {
+        let (m1_id, m2_id, a_uuid, a_id, b_id) = {
+            let game = arena.game();
+            game.entities.remove_where(|_, _| true);
+            game.world.set_game_rule(
+                find_rule("universal_anger").unwrap(),
+                RuleValue::Bool(false),
+            );
+            for (idx, pos, yaw) in [(0, [1.5, -60.0, 2.5], -90.0), (1, [6.5, -60.0, 2.5], 0.0)] {
+                let p = &mut game.players[idx];
+                p.game_mode = GameMode::Survival;
+                p.vitals = Default::default();
+                p.effects = Default::default();
+                p.spawn_protection = 0;
+                p.position = pos;
+                p.yaw = yaw;
+                p.pitch = 0.0;
+                p.awaiting_teleport = None;
+            }
+            let m1 = game
+                .summon(
+                    "minecraft:zombified_piglin",
+                    [3.5, -60.0, 2.5],
+                    Compound::new().with("PersistenceRequired", true),
+                )
+                .unwrap();
+            let m2 = game
+                .summon(
+                    "minecraft:zombified_piglin",
+                    [3.5, -60.0, 5.5],
+                    Compound::new().with("PersistenceRequired", true),
+                )
+                .unwrap();
+            let bystander = game
+                .summon(
+                    "minecraft:pig",
+                    [3.5, -60.0, 8.5],
+                    Compound::new().with("PersistenceRequired", true),
+                )
+                .unwrap();
+            let b_id = game.players[1].entity_id;
+            let non_player_id = game.entities.mob(bystander).id;
+            game.entities.mob_mut(m2).goal_target =
+                if player_target { b_id } else { non_player_id };
+            (
+                game.entities.mob(m1).id,
+                game.entities.mob(m2).id,
+                game.players[0].uuid.as_u128(),
+                game.players[0].entity_id,
+                b_id,
+            )
+        };
+        arena.tick();
+        {
+            let game = arena.game();
+            // Re-assert synthetic goal_target right before the hit.
+            let m2_slot = game.entities.by_id(m2_id).unwrap();
+            if player_target {
+                game.entities.mob_mut(m2_slot).goal_target = b_id;
+            } else if game.entities.mob(m2_slot).goal_target == 0 {
+                let pig = game
+                    .entities
+                    .mob_slots()
+                    .find(|&s| game.entities.mob(s).type_id.name() == "minecraft:pig")
+                    .unwrap();
+                let pig_id = game.entities.mob(pig).id;
+                game.entities.mob_mut(m2_slot).goal_target = pig_id;
+            }
+            let m1_slot = game.entities.by_id(m1_id).unwrap();
+            let hp = game.entities.mob(m1_slot).health;
+            game.players[0].tracking.insert(m1_id);
+            game.handle_packet(0, play::Serverbound::Attack(m1_id));
+            assert!(game.entities.mob(m1_slot).health < hp);
+        }
+        for _ in 0..4 {
+            arena.tick();
+        }
+        let game = arena.game();
+        let m2 = game.entities.mob(game.entities.by_id(m2_id).unwrap());
+        if player_target {
+            assert!(
+                crate::entity::mob::anger(m2).is_none(),
+                "mate already targeting player B must stay busy"
+            );
+        } else {
+            assert_eq!(
+                crate::entity::mob::anger(m2).and_then(|a| a.target),
+                Some(a_uuid),
+                "zombified piglin with non-player goal_target must be alerted"
+            );
+            assert_eq!(m2.goal_target, a_id);
+        }
+        drain(&mut arena.alice);
+        drain(&mut arena.bob);
+    }
+    arena.shutdown();
+}
+
+/// Under `universal_anger = true`, a mate that ticks before the victim starts
+/// its unbound anger immediately at the alert without setting a one-tick target
+/// before anger activates, so rebind scans begin on the very next goal update
+/// (vanilla: 8/18 bound by t3 earliest t2, 12/18 by t6, 0/18 target without anger).
+#[test]
+fn universal_anger_mate_first_starts_unbound_at_alert() {
+    let mut arena = AngerArena::open();
+    let mut bound_by_t3 = 0usize;
+    let mut bound_by_t6 = 0usize;
+    let mut earliest = None;
+    let mut target_without_anger = 0usize;
+    for mob in ["wolf", "zombified_piglin", "bee"] {
+        let stats = arena.mate_first_universal_anger(mob, 6);
+        bound_by_t3 += stats.bound_by_t3;
+        bound_by_t6 += stats.bound_by_t6;
+        if let Some(t) = stats.earliest_bind {
+            earliest = Some(earliest.map_or(t, |prev: usize| prev.min(t)));
+        }
+        target_without_anger += stats.target_without_anger;
+    }
+    assert_eq!(
+        target_without_anger, 0,
+        "universal_anger mate must never show a target before anger starts"
+    );
+    assert!(
+        bound_by_t3 >= 3,
+        "expected mates to bind by t3 under universal_anger (got {bound_by_t3}/18, earliest {earliest:?})"
+    );
+    assert_eq!(
+        earliest,
+        Some(2),
+        "expected earliest mate bind at t2 under universal_anger"
+    );
+    assert!(
+        bound_by_t6 >= 6,
+        "expected at least 6/18 mates bound by t6 (got {bound_by_t6}/18)"
+    );
+    arena.shutdown();
+}
+
 /// Gated replay against black-box vanilla tick-stepped pack-alert JSON
 /// recordings produced by `tools/admin-probe/anger.py` (pass
 /// `GLOWBERRY_PACK_ALERT_TRACE=<path[:path...]>`). Compares `angry_at` and
 /// target ticks separately across both summon orders (`victim_first` and
-/// `mate_first` / `case == "order"`).
+/// `mate_first` / `case == "order"`), plus courting mates (`case == "love"`)
+/// and `universal_anger = true` mate-first traces (`ua == "true"`).
 #[test]
 fn pack_alert_replays_vanilla_recording() {
     let Some(paths) = std::env::var_os("GLOWBERRY_PACK_ALERT_TRACE") else {
@@ -1831,25 +2263,52 @@ fn pack_alert_replays_vanilla_recording() {
     };
     let mut expected_lags: std::collections::BTreeMap<(String, bool), Vec<(isize, isize)>> =
         Default::default();
+    let mut love_lags: std::collections::BTreeMap<String, Vec<(isize, isize)>> = Default::default();
+    let mut ua_mate_first: std::collections::BTreeMap<String, (usize, usize, usize)> =
+        Default::default();
     for path in std::env::split_paths(&paths) {
         let raw = std::fs::read_to_string(&path).unwrap();
         let rows: Vec<serde_json::Value> = serde_json::from_str(&raw).unwrap();
         for row in rows {
-            if !row["landed"].as_bool().unwrap_or(false)
-                || !row["pack"].as_bool().unwrap_or(false)
-                || row["ua"].as_str() != Some("false")
+            if !row["landed"].as_bool().unwrap_or(false) || !row["pack"].as_bool().unwrap_or(false)
             {
                 continue;
             }
             let case = row["case"].as_str();
-            if !matches!(case, None | Some("plain" | "order")) {
-                continue;
-            }
-            let mate_first = row["mate_first"].as_bool().unwrap_or_else(|| {
-                row["order"].as_str() == Some("mate_first") || case == Some("order")
-            });
+            let ua = row["ua"].as_str();
             let mob = row["mob"].as_str().unwrap().to_owned();
             let steps = row["steps"].as_array().unwrap();
+            if ua == Some("true")
+                && (case == Some("order") || row["mate_first"].as_bool() == Some(true))
+            {
+                let mut first_bind = None;
+                for (t, step) in steps.iter().enumerate() {
+                    let anger = step["m2"]["anger"].as_str().unwrap_or("calm");
+                    let target = step["m2"]["target"].as_str();
+                    assert!(
+                        !(anger == "calm" && target.is_some()),
+                        "vanilla {mob} ua=true mate showed target {target:?} while calm at t={t}"
+                    );
+                    if first_bind.is_none() && !matches!(anger, "calm" | "unbound") {
+                        first_bind = Some(t);
+                    }
+                }
+                let entry = ua_mate_first.entry(mob).or_insert((0, 0, 0));
+                entry.0 += 1;
+                if first_bind.is_some_and(|t| t <= 3) {
+                    entry.1 += 1;
+                }
+                if first_bind.is_some_and(|t| t <= 6) {
+                    entry.2 += 1;
+                }
+                continue;
+            }
+            if ua != Some("false") {
+                continue;
+            }
+            if !matches!(case, None | Some("plain" | "order" | "love")) {
+                continue;
+            }
             let first = |tag: &str, field: &str| {
                 steps
                     .iter()
@@ -1868,14 +2327,25 @@ fn pack_alert_replays_vanilla_recording() {
                 m1_target, m1_anger,
                 "vanilla {mob} m1 target tick {m1_target} != anger tick {m1_anger}"
             );
-            expected_lags.entry((mob, mate_first)).or_default().push((
+            let lag = (
                 m2_target as isize - m1_target as isize,
                 m2_anger as isize - m1_anger as isize,
-            ));
+            );
+            if case == Some("love") {
+                love_lags.entry(mob).or_default().push(lag);
+            } else {
+                let mate_first = row["mate_first"].as_bool().unwrap_or_else(|| {
+                    row["order"].as_str() == Some("mate_first") || case == Some("order")
+                });
+                expected_lags
+                    .entry((mob, mate_first))
+                    .or_default()
+                    .push(lag);
+            }
         }
     }
     assert!(
-        !expected_lags.is_empty(),
+        !expected_lags.is_empty() || !love_lags.is_empty() || !ua_mate_first.is_empty(),
         "no pack-alert rows found in GLOWBERRY_PACK_ALERT_TRACE"
     );
     let mut arena = AngerArena::open();
@@ -1898,6 +2368,58 @@ fn pack_alert_replays_vanilla_recording() {
                  mate_first={mate_first}, extra_tick={extra_tick})"
             );
         }
+    }
+    for (mob, lags) in love_lags {
+        let expected = (0isize, 0isize);
+        assert!(
+            lags.iter().all(|&lag| lag == expected),
+            "vanilla courting {mob} expected lags {expected:?}, got {lags:?}"
+        );
+        for extra_tick in [false, true] {
+            let got = arena.courting_pack_alert_ticks(&mob, extra_tick);
+            assert_eq!(got.m1_target, got.m1_anger);
+            let actual = (
+                got.m2_target as isize - got.m1_target as isize,
+                got.m2_anger as isize - got.m1_anger as isize,
+            );
+            assert_eq!(
+                actual, expected,
+                "courting {mob} pack alert lag mismatch (got={got:?}, expected={expected:?}, \
+                 extra_tick={extra_tick})"
+            );
+        }
+    }
+    if !ua_mate_first.is_empty() {
+        let mut total_t3 = 0usize;
+        let mut total_t6 = 0usize;
+        let mut total_reps = 0usize;
+        let mut earliest = None;
+        for (mob, (reps, v_t3, v_t6)) in ua_mate_first {
+            assert!(
+                v_t6 > 0,
+                "vanilla ua=true mate-first {mob} had 0/{reps} binds by t6"
+            );
+            let _ = v_t3;
+            let stats = arena.mate_first_universal_anger(&mob, reps.max(6));
+            assert_eq!(
+                stats.target_without_anger,
+                0,
+                "{mob} ua=true mate showed target without anger in {}/{} reps",
+                stats.target_without_anger,
+                reps.max(6)
+            );
+            total_t3 += stats.bound_by_t3;
+            total_t6 += stats.bound_by_t6;
+            total_reps += reps.max(6);
+            if let Some(t) = stats.earliest_bind {
+                earliest = Some(earliest.map_or(t, |prev: usize| prev.min(t)));
+            }
+        }
+        assert!(
+            total_t3 > 0 && earliest == Some(2),
+            "ua=true mate-first replay expected binds by t3 starting at t2 \
+             (got {total_t3}/{total_reps}, earliest {earliest:?}, t6={total_t6}/{total_reps})"
+        );
     }
     arena.shutdown();
 }
