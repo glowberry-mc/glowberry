@@ -4,6 +4,8 @@
 #[cfg(test)]
 pub(crate) use super::storage::save_bytes;
 use super::*;
+#[cfg(test)]
+pub(crate) use jobs::HEADER;
 pub(super) mod jobs;
 mod transfer;
 use crate::player_data::Statistics;

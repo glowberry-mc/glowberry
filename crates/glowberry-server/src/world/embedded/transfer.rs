@@ -77,16 +77,55 @@ fn read_heightmaps<const N: usize>(input: &mut &[u8]) -> Option<[Heightmap; N]> 
     Some(maps)
 }
 
-pub(super) fn read(
+pub(super) struct DecodedChunk {
+    sections: Box<[chunk::Section]>,
+    chunk_heightmaps: [Heightmap; 4],
+    heightmaps: [Heightmap; 2],
+    post_processing: Vec<LocalPos>,
+    noise_biomes: Option<Box<[[u16; 64]]>>,
+    extra: Option<Compound>,
+}
+
+impl DecodedChunk {
+    pub(super) fn commit(self, at: ChunkPos, chunk: &mut Chunk, terrain: bool) {
+        chunk.sections = self.sections;
+        chunk.heightmaps = self.chunk_heightmaps;
+        let noise_biomes = if terrain {
+            self.noise_biomes
+        } else {
+            chunk.generation.take().and_then(|g| g.noise_biomes)
+        };
+        chunk.generation = Some(Box::new(GenerationData {
+            max_ocean_floor: self.heightmaps[1].max_height(),
+            heightmaps: self.heightmaps,
+            post_processing: self.post_processing,
+            noise_biomes,
+        }));
+        // Replace any fields owned by the worker, including when the new payload is empty.
+        chunk.block_entities.clear();
+        chunk.ticks = None;
+        if let Some(retained) = &mut chunk.retained {
+            retained.extra = Default::default();
+        }
+        if let Some(mut extra) = self.extra {
+            block_entity::load_from_extra(&mut extra, &mut chunk.block_entities);
+            chunk.ticks = ChunkTicks::load(at, &mut extra);
+            if chunk.retained.is_some() || !extra.is_empty() {
+                storage::retained_mut(chunk).extra = extra;
+            }
+        }
+    }
+}
+
+pub(super) fn decode(
     input: &mut &[u8],
-    at: ChunkPos,
-    chunk: &mut Chunk,
+    height: Height,
     terrain: bool,
-) -> Option<()> {
-    let height = chunk.light.height();
+    validate: bool,
+) -> Option<DecodedChunk> {
     let mut sections = Vec::with_capacity(height.sections);
     for _ in 0..height.sections {
-        sections.push(chunk::Section::read_job(input, true)?);
+        sections.push(chunk::Section::read_job(input, true, validate)?);
     }
     let chunk_heightmaps = read_heightmaps::<4>(input)?;
     let heightmaps = read_heightmaps::<2>(input)?;
@@ -103,7 +142,7 @@ pub(super) fn read(
         }
         post_processing.push(LocalPos::from_index(index));
     }
-    let decoded_noise_biomes = if terrain {
+    let noise_biomes = if terrain {
         match input.try_get_u8().ok()? {
             0 => None,
             1 => {
@@ -135,33 +174,12 @@ pub(super) fn read(
         1 => Some(glowberry_nbt::read_disk_compound_slice(input, Limits::unlimited()).ok()?),
         _ => return None,
     };
-
-    // Everything for this chunk decoded cleanly; commit to `chunk`.
-    chunk.sections = sections.into_boxed_slice();
-    chunk.heightmaps = chunk_heightmaps;
-    let noise_biomes = if terrain {
-        decoded_noise_biomes
-    } else {
-        chunk.generation.take().and_then(|g| g.noise_biomes)
-    };
-    chunk.generation = Some(Box::new(GenerationData {
-        max_ocean_floor: heightmaps[1].max_height(),
+    Some(DecodedChunk {
+        sections: sections.into_boxed_slice(),
+        chunk_heightmaps,
         heightmaps,
         post_processing,
         noise_biomes,
-    }));
-    // A retry replaces the previous decode, including an empty payload.
-    chunk.block_entities.clear();
-    chunk.ticks = None;
-    if let Some(retained) = &mut chunk.retained {
-        retained.extra = Default::default();
-    }
-    if let Some(mut extra) = extra {
-        block_entity::load_from_extra(&mut extra, &mut chunk.block_entities);
-        chunk.ticks = ChunkTicks::load(at, &mut extra);
-        if chunk.retained.is_some() || !extra.is_empty() {
-            storage::retained_mut(chunk).extra = extra;
-        }
-    }
-    Some(())
+        extra,
+    })
 }
