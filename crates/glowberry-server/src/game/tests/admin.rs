@@ -240,6 +240,24 @@ fn starting_on_ground_follows_collision_across_join_teleport_and_rejoin() {
     assert!(!game.players[0].on_ground);
     assert!(game.dig_progress(0, sign) < 1.0);
 
+    // Small gaps below vanilla's one-tick gravity step stay grounded; 0.08+ is airborne.
+    game.teleport_player(
+        0,
+        [floor[0], floor[1] + 0.05, floor[2]],
+        [0.0; 2],
+        [false; 5],
+    );
+    assert!(game.players[0].on_ground);
+    assert!(game.dig_progress(0, sign) >= 1.0);
+    game.teleport_player(
+        0,
+        [floor[0], floor[1] + 0.08, floor[2]],
+        [0.0; 2],
+        [false; 5],
+    );
+    assert!(!game.players[0].on_ground);
+    assert!(game.dig_progress(0, sign) < 1.0);
+
     // Teleporting back onto the floor restores on_ground immediately.
     game.teleport_player(0, floor, [0.0; 2], [false; 5]);
     assert!(game.players[0].on_ground);

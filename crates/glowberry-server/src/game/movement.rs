@@ -552,7 +552,9 @@ impl Game {
             player.ground_unchecked = true;
             return;
         }
-        const STEP: f64 = 1e-4;
+        // One tick of gravity from rest (0.08 * 0.98) matches vanilla's
+        // grounding tolerance: gaps below 0.08 start grounded, 0.08+ airborne.
+        const STEP: f64 = 0.0784;
         let terrain = Nearby::new(&self.world, player);
         let moved = physics::sweep(&terrain, &bounds, [0.0, -STEP, 0.0]);
         player.on_ground = moved.landed(-STEP);

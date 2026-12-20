@@ -109,6 +109,7 @@ impl Game {
             let _ = self.summon("minecraft:endermite", from, Compound::new());
         }
         let index = self.locate(conn).expect("online pearl owner");
+        self.players[index].vitals.fall_distance = 0.0;
         let index = if self.dimension() != here {
             self.change_dimension(index, here, pos, None, false)
         } else {
@@ -121,9 +122,6 @@ impl Game {
             );
             index
         };
-        let player = &mut self.players[index];
-        player.vitals.fall_distance = 0.0;
-        self.refresh_on_ground(index);
         self.world.game_event(
             &self.rules,
             glowberry_data::game_event::TELEPORT,
