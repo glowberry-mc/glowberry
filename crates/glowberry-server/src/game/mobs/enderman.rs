@@ -1,7 +1,6 @@
 //! Endermen: a stare at the head turns them, they teleport about, and they
 //! move blocks around under `mob_griefing`.
 
-use glowberry_anvil::Difficulty;
 use glowberry_data::{Aabb, BlockState, TagKey, block, tags};
 use glowberry_protocol::{
     encode,
@@ -14,7 +13,8 @@ use glowberry_protocol::{
 use super::{
     Game, Mob, Player, Pursuit, Slot, Target, distance_squared,
     hostile::{attackable, visible_range},
-    nether::{anger_expiry, item_has_tag},
+    nether::item_has_tag,
+    neutral,
 };
 use crate::{
     block::{BlockWorld, flags},
@@ -23,10 +23,7 @@ use crate::{
         mob::{
             block_at,
             hostile::Hostile,
-            vanilla::{
-                enderman::{self, Mind},
-                nether::{anger, clear_anger, renew_anger, set_anger},
-            },
+            vanilla::enderman::{self, Mind},
         },
         physics,
     },
@@ -100,7 +97,6 @@ impl Game {
     /// its grudge, the stare that picks its target, freezing under a stare,
     /// melee, the blocks it moves and the daylight that sends it away.
     pub(super) fn enderman_goal(&mut self, slot: Slot, hostile: &Hostile) -> Option<Target> {
-        self.enderman_anger(slot);
         let update = self.entities.mob(slot).goal_update();
         if update {
             self.enderman_targets(slot);
@@ -167,67 +163,14 @@ impl Game {
         target
     }
 
-    /// Keeps the grudge against its target fresh, and drops a grudge that
-    /// has run out or whose player has turned creative or spectator.
-    fn enderman_anger(&mut self, slot: Slot) {
-        let now = self.world.game_time();
-        let target = find(&self.players, enderman::target(self.entities.mob(slot)));
-        if let Some(index) = target {
-            let uuid = self.players[index].uuid.as_u128();
-            let until = anger_expiry(now, &mut self.rng);
-            let mob = self.entities.mob_mut(slot);
-            if anger(mob).is_some_and(|(who, _)| who == uuid) {
-                renew_anger(mob, until);
-            } else {
-                set_anger(mob, uuid, until);
-            }
-        }
-        let mob = self.entities.mob(slot);
-        let Some((who, until)) = anger(mob) else {
-            return;
-        };
-        let rules = self.world.game_rules();
-        let universal = rules.get_bool("minecraft:universal_anger", false);
-        let forgive_dead = rules.get_bool("minecraft:forgive_dead_players", true);
-        let held = target.is_some_and(|index| {
-            !matches!(
-                self.players[index].game_mode,
-                GameMode::Creative | GameMode::Spectator
-            )
-        });
-        let forgiven = self.world.difficulty() == Difficulty::Peaceful
-            || self
-                .players
-                .iter()
-                .find(|player| player.uuid.as_u128() == who)
-                .is_some_and(|player| {
-                    if player.vitals.is_dead() {
-                        forgive_dead
-                    } else {
-                        !universal
-                            && matches!(player.game_mode, GameMode::Creative | GameMode::Spectator)
-                    }
-                });
-        if (until <= now && !held) || forgiven {
-            let mob = self.entities.mob_mut(slot);
-            clear_anger(mob);
-            if enderman::target(mob) != 0 {
-                enderman::set_target(mob, 0);
-            }
-        }
-    }
-
-    fn angry_at(mob: &Mob, player: &Player, universal: bool) -> bool {
-        attackable(player)
-            && anger(mob).is_some_and(|(who, _)| universal || who == player.uuid.as_u128())
-    }
-
     /// The target goals on a goal update: a stare or grudge outranks a blow,
     /// and a stare takes a few updates to turn into a target.
     fn enderman_targets(&mut self, slot: Slot) {
         let mob = self.entities.mob(slot);
+        let spec = mob.ty.hooks.neutral.expect("enderman neutral hook");
         let mind = Mind::of(mob);
         let range = mob.follow_range();
+        let now = self.world.game_time();
         let universal = self
             .world
             .game_rules()
@@ -237,7 +180,8 @@ impl Game {
         let keep = if mind.aggro.is_some() {
             current.is_some_and(|index| {
                 let player = &self.players[index];
-                stared_at_by(&self.world, mob, player) || Self::angry_at(mob, player, universal)
+                stared_at_by(&self.world, mob, player)
+                    || neutral::is_angry_at(mob, spec, player, now, universal)
             })
         } else if mind.looking {
             current.is_some_and(|index| attackable(&self.players[index]))
@@ -281,7 +225,7 @@ impl Game {
                 if attackable(player)
                     && distance <= reach * reach
                     && nearest.is_none_or(|(_, best)| distance < best)
-                    && (Self::angry_at(mob, player, universal)
+                    && (neutral::is_angry_at(mob, spec, player, now, universal)
                         || stared_at_by(&self.world, mob, player))
                     && sees(&self.world, eye, player.actor().eye_position())
                 {
@@ -308,6 +252,7 @@ impl Game {
                 let mut mind = Mind::of(mob);
                 mind.looking = true;
                 mind.store(mob);
+                self.anger_at_player(slot, index);
             } else {
                 mind.aggro = Some(aggro - 1);
                 mind.store(mob);
@@ -649,6 +594,7 @@ impl Game {
     /// A player's blow turns it on them, unless a stare already holds its
     /// attention.
     pub(super) fn enderman_hurt_by(&mut self, slot: Slot, player: usize) {
+        self.start_neutral_anger(slot, player);
         let id = self.players[player].entity_id;
         let mob = self.entities.mob_mut(slot);
         let mind = Mind::of(mob);
@@ -691,6 +637,7 @@ impl Game {
 
 #[cfg(test)]
 mod tests {
+    use glowberry_anvil::Difficulty;
     use glowberry_data::ItemId;
     use glowberry_nbt::Compound;
     use uuid::Uuid;
@@ -784,9 +731,9 @@ mod tests {
         let pos = block_at(game.entities.mob(slot).pos);
         game.world.set_block(pos, block::WATER);
         let before = game.entities.mob(slot).pos;
-        for _ in 0..20 {
+        for _ in 0..40 {
             game.tick_entities();
-            if game.entities.mob(slot).pos != before {
+            if distance_squared(game.entities.mob(slot).pos, before) > 1.0 {
                 break;
             }
         }

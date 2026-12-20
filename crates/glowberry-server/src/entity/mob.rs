@@ -332,6 +332,39 @@ pub struct BossBar {
     pub last_progress: fn(&mut Mob) -> &mut Option<f32>,
 }
 
+/// Neutral-mob anger and forgiveness rules, configured per type on [`MobHooks::neutral`].
+#[derive(Clone, Copy, Debug)]
+pub struct NeutralAnger {
+    /// When `universal_anger` is enabled and a player hurts this mob, clear
+    /// `angry_at` so any nearby attackable player becomes eligible instead of
+    /// staying locked to the original attacker.
+    pub universal_reset_on_hit: bool,
+    /// Optional gate for whether this mob may hold anger at all (e.g. an
+    /// unstung bee or a non-player-created iron golem).
+    pub can_anger: Option<fn(&Mob) -> bool>,
+    /// Optional filter on which players may be targeted under anger (e.g. a
+    /// tamed wolf never turns on its owner).
+    pub may_anger_at: Option<fn(&Mob, uuid::Uuid) -> bool>,
+    /// Extra cleanup when anger clears (e.g. clearing a bee's rolling flag
+    /// or an enderman's stared/creepy target state).
+    pub on_clear: Option<fn(&mut Mob)>,
+    /// Whether changing anger marks entity metadata dirty.
+    pub sync_metadata: bool,
+    /// Whether Peaceful difficulty stops the mob from targeting players.
+    pub peaceful_passive: bool,
+}
+
+impl NeutralAnger {
+    pub const DEFAULT: Self = Self {
+        universal_reset_on_hit: false,
+        can_anger: None,
+        may_anger_at: None,
+        on_clear: None,
+        sync_metadata: false,
+        peaceful_passive: true,
+    };
+}
+
 pub struct MobHooks {
     pub boss_bar: Option<&'static BossBar>,
     pub immune: Option<fn(&Mob, DamageKind) -> bool>,
@@ -442,6 +475,11 @@ pub struct MobHooks {
     /// Neither despawns nor counts towards the spawn caps while this holds,
     /// as an enderman carrying a block doesn't.
     pub persistent: Option<fn(&Mob) -> bool>,
+    /// Neutral-mob anger, forgiveness and `universal_anger` rules.
+    pub neutral: Option<NeutralAnger>,
+    /// Extra player-targeting filter for hostile targeting (e.g. piglins
+    /// ignoring players in gold armour unless angered).
+    pub(crate) can_target_player: Option<fn(&Mob, &crate::game::Player) -> bool>,
 }
 
 /// How many mobs a death makes, and how each of them is set up. `child` is
@@ -572,6 +610,8 @@ impl MobHooks {
         shy_in_light: false,
         leap: None,
         persistent: None,
+        neutral: None,
+        can_target_player: None,
     };
 }
 

@@ -9,6 +9,32 @@ use super::{
     interact::{Actor, UseResult},
 };
 
+/// Broad category of a projectile striking a block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProjectileKind {
+    Arrow,
+    Trident,
+    Other,
+}
+
+/// Context passed to [`Behaviour::projectile_hit`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProjectileHit {
+    pub entity_type: Option<glowberry_data::EntityTypeId>,
+    pub kind: ProjectileKind,
+    /// Whether the shooter's permissions (`mob_griefing`, game mode, spawn
+    /// protection) allow breaking a block at the hit position.
+    pub may_break: bool,
+}
+
+impl ProjectileHit {
+    /// Whether this projectile belongs to `#minecraft:impact_projectiles`.
+    pub fn is_impact(self) -> bool {
+        self.entity_type
+            .is_some_and(|id| glowberry_data::tags::entity_type::IMPACT_PROJECTILES.contains(id.0))
+    }
+}
+
 /// What a family of blocks does beyond its static data, as plain
 /// functions. A family fills in what it changes and takes the rest from
 /// [`Behaviour::DEFAULT`].
@@ -60,7 +86,7 @@ pub struct Behaviour<W: Host> {
     /// A grounded entity has its feet in this block, at this height above the base.
     pub stood_on: Option<Standing<W>>,
     /// A projectile struck this block's collision shape.
-    pub projectile_hit: Option<fn(&mut BlockWorld<'_, W>, BlockPos, BlockState)>,
+    pub projectile_hit: Option<ProjectileImpact<W>>,
     /// An effect entities get from touching a block's interior.
     pub interior_effect: Option<InteriorEffect<W>>,
     /// Another block took this one's place, given the state that went and
@@ -104,6 +130,8 @@ pub enum InsideAction<W: Host> {
     Extinguish(fn(&mut BlockWorld<'_, W>, BlockPos)),
     Lava,
 }
+
+pub type ProjectileImpact<W> = fn(&mut BlockWorld<'_, W>, BlockPos, BlockState, ProjectileHit);
 
 pub type Precipitate<W> =
     fn(&mut BlockWorld<'_, W>, BlockPos, BlockState, Precipitation, &mut <W as Host>::Random);

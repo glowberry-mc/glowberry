@@ -175,7 +175,14 @@ impl Game {
             .get_bool("minecraft:universal_anger", false);
         let valid = |player: &Player| {
             attackable(player)
-                && super::nether::may_target(mob, player, now, universal)
+                && mob.ty.hooks.neutral.is_none_or(|spec| {
+                    super::neutral::is_angry_at(mob, spec, player, now, universal)
+                })
+                && mob
+                    .ty
+                    .hooks
+                    .can_target_player
+                    .is_none_or(|allow| allow(mob, player))
                 && (!mob.ty.hooks.aquatic_hunter
                     || !physics::Terrain::bright_outside(&self.world)
                     || physics::in_water(&self.world, player.position))
@@ -204,6 +211,7 @@ impl Game {
         } else {
             None
         };
+        let mut acquired_neutral = None;
         if update {
             target = target.filter(|&index| {
                 let player = &self.players[index];
@@ -244,6 +252,9 @@ impl Game {
                     .filter(|&(_, index)| can_see(mob, &self.players[index]))
                     .min_by(|a, b| a.0.total_cmp(&b.0))
                     .map(|(_, index)| index);
+                if mob.ty.hooks.neutral.is_some() {
+                    acquired_neutral = target;
+                }
                 sight = target.map(|_| true);
                 if hunts_mobs && target.is_none() && prey.is_none() {
                     prey = nearest_prey(&self.entities, mob, range);
@@ -286,6 +297,14 @@ impl Game {
             .or_else(|| prey.map(|slot| self.entities.mob(slot).id))
             .unwrap_or(0);
         let mob = self.entities.mob_mut(slot);
+        if let Some(index) = acquired_neutral {
+            super::neutral::bind_target(
+                mob,
+                self.players[index].uuid.as_u128(),
+                now,
+                &mut self.rng,
+            );
+        }
         if mob.goal_target != id {
             mob.goal_target = id;
             state.unseen = 0;

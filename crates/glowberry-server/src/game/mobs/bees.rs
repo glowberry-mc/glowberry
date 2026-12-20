@@ -6,9 +6,7 @@ mod hive;
 mod tests;
 pub(in crate::game) use hive::hive_data;
 
-use super::{
-    Game, Mob, Pursuit, Slot, StoredEntity, Target, distance_squared, hostile, nearest, nether,
-};
+use super::{Game, Mob, Pursuit, Slot, StoredEntity, Target, distance_squared, hostile, nearest};
 use crate::{
     block::{self, BlockWorld},
     entity::{
@@ -21,7 +19,6 @@ use crate::{
     game::{effects::Living, ray::Ray},
     world::World,
 };
-use glowberry_anvil::Difficulty;
 use glowberry_data::{
     Aabb, BlockState,
     property::{Direction, FACING},
@@ -101,17 +98,7 @@ fn approach(mob: &mut Mob, to: [f64; 3], aim: Aim) {
 
 impl Game {
     fn anger_bee(&mut self, slot: Slot, index: usize) {
-        let mob = self.entities.mob_mut(slot);
-        if bee::has(mob, bee::STUNG)
-            || mob.no_ai
-            || mob.health <= 0.0
-            || !hostile::attackable(&self.players[index])
-        {
-            return;
-        }
-        let end = nether::anger_expiry(self.world.game_time(), &mut self.rng);
-        neutral::set_anger(mob, self.players[index].uuid.as_u128(), end);
-        mob.sync.dirty = true;
+        self.start_neutral_anger(slot, index);
     }
 
     pub(super) fn anger_bees(&mut self, [x, y, z]: [f64; 3], index: usize, radius: f64) {
@@ -137,71 +124,22 @@ impl Game {
     }
 
     fn defend(&mut self, slot: Slot, flight: &mut Flight) -> bool {
-        let mob = self.entities.mob(slot);
-        let Some((who, until)) = neutral::anger(mob) else {
+        let range = self.entities.mob(slot).follow_range();
+        let Some(index) = self.neutral_player_target(slot, range) else {
             return false;
         };
-        let now = self.world.game_time();
-        let rules = self.world.game_rules();
-        let universal = rules.get_bool("minecraft:universal_anger", false);
-        let forgive_dead = rules.get_bool("minecraft:forgive_dead_players", true);
-        let direct = self.players.iter().position(|p| p.uuid.as_u128() == who);
-        if until <= now
-            || direct.is_some_and(|i| {
-                let p = &self.players[i];
-                if p.vitals.is_dead() {
-                    forgive_dead
-                } else {
-                    !hostile::attackable(p) && !universal
-                }
-            })
-        {
-            let mob = self.entities.mob_mut(slot);
-            neutral::clear_anger(mob);
-            bee::set(mob, bee::ROLLING, false);
-            mob.sync.dirty = true;
-            return false;
-        }
-        let range = mob.follow_range();
-        let index = direct
-            .filter(|&i| {
-                hostile::attackable(&self.players[i])
-                    && (!universal
-                        || distance_squared(mob.pos, self.players[i].position) <= range * range)
-            })
-            .or_else(|| {
-                universal.then(|| {
-                    self.players
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, p)| {
-                            hostile::attackable(p)
-                                && distance_squared(mob.pos, p.position) <= range * range
-                        })
-                        .min_by(|(_, a), (_, b)| {
-                            distance_squared(mob.pos, a.position)
-                                .total_cmp(&distance_squared(mob.pos, b.position))
-                        })
-                        .map(|(i, _)| i)
-                })?
-            });
-        let Some(index) = index else { return false };
-        if self.world.difficulty() == Difficulty::Peaceful {
-            return false;
-        }
         let victim = Living::Player(index);
         let (_, eyes, bounds) = self.melee_target(victim);
         let mob = self.entities.mob_mut(slot);
         let close = distance_squared(mob.pos, eyes) < 4.0;
         bee::set(mob, bee::ROLLING, close);
         flight.progress = 0;
-        if hostile::melee_reach(mob.bbox(), bounds, 0.8)
+        if hostile::melee_reach(mob.bbox(), bounds, 0.2)
             && !Ray::between(mob.pos, eyes).hits_collision(&self.world)
             && self.strike_living(slot, victim, 2.0)
         {
+            self.clear_neutral_anger(slot);
             let mob = self.entities.mob_mut(slot);
-            neutral::clear_anger(mob);
-            bee::set(mob, bee::ROLLING, false);
             bee::set(mob, bee::STUNG, true);
             if !mob.flags.silent() {
                 self.entity_sound(

@@ -246,6 +246,12 @@ static WOLF_TYPE: MobType = MobType {
     fall_damage: true,
     panic_speed: 0.,
     hooks: MobHooks {
+        neutral: Some(NeutralAnger {
+            universal_reset_on_hit: true,
+            may_anger_at: Some(|mob, uuid| owner(mob) != Some(uuid)),
+            sync_metadata: true,
+            ..NeutralAnger::DEFAULT
+        }),
         cluster_limit: 8,
         item_use: Some(ItemUse::Companion(Companion::Wolf)),
         prey: &[

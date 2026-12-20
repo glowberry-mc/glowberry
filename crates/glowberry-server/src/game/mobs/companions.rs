@@ -421,7 +421,8 @@ impl Game {
             return;
         }
         let uuid = victim.uuid.as_u128();
-        let mut nearby = SmallVec::<[(Slot, u128); 4]>::new();
+        let mut pack_members = SmallVec::<[Slot; 4]>::new();
+        let mut mob_targets = SmallVec::<[Slot; 4]>::new();
         self.entities.visit_sections(
             &Aabb {
                 min: pos.map(|x| x - 16.),
@@ -436,17 +437,20 @@ impl Game {
                     return;
                 }
                 match owner(mob) {
-                    u if pack && u == owner(victim) => nearby.push((s, player.uuid.as_u128())),
-                    Some(u) if u == player.uuid => nearby.push((s, uuid)),
+                    u if pack && u == owner(victim) => pack_members.push(s),
+                    Some(u) if u == player.uuid => mob_targets.push(s),
                     _ => {}
                 }
             },
         );
-        for (s, who) in nearby {
+        for s in pack_members {
+            self.start_neutral_anger(s, index);
+        }
+        for s in mob_targets {
             let mob = self.entities.mob_mut(s);
             neutral::set_anger(
                 mob,
-                who,
+                Some(uuid),
                 nether::anger_expiry(self.world.game_time(), &mut self.rng),
             );
             mob.sync.dirty = true;
@@ -455,57 +459,16 @@ impl Game {
 
     fn wolf_target(&mut self, slot: Slot) -> Option<Target> {
         let mob = self.entities.mob(slot);
-        let victim = if let Some((uuid, end)) = neutral::anger(mob) {
-            if end <= self.world.game_time() {
-                let mob = self.entities.mob_mut(slot);
-                neutral::clear_anger(mob);
-                if mob.extra.as_deref().is_some_and(Compound::is_empty) {
-                    mob.extra = None;
-                }
-                mob.sync.dirty = true;
+        let victim = if let Some(state) = neutral::anger(mob) {
+            if state.until <= self.world.game_time() {
+                self.clear_neutral_anger(slot);
                 return None;
             }
-            let universal = self
-                .world
-                .game_rules()
-                .get_bool("minecraft:universal_anger", false);
             let range = mob.follow_range();
-            let direct = self
-                .players
-                .iter()
-                .position(|p| p.uuid.as_u128() == uuid && hostile::attackable(p));
-            if let Some(i) = direct.filter(|&i| {
-                !universal || distance_squared(mob.pos, self.players[i].position) <= range * range
-            }) {
-                if self.world.difficulty() == glowberry_anvil::Difficulty::Peaceful {
-                    return None;
-                }
+            if let Some(i) = self.neutral_player_target(slot, range) {
                 Living::Player(i)
-            } else if universal {
-                if self.world.difficulty() == glowberry_anvil::Difficulty::Peaceful {
-                    return None;
-                }
-                let owner_uuid = owner(mob);
-                let best = self
-                    .players
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, p)| {
-                        hostile::attackable(p)
-                            && owner_uuid.is_none_or(|o| o != p.uuid)
-                            && distance_squared(mob.pos, p.position) <= range * range
-                    })
-                    .min_by(|(_, a), (_, b)| {
-                        distance_squared(mob.pos, a.position)
-                            .total_cmp(&distance_squared(mob.pos, b.position))
-                    })
-                    .map(|(i, _)| Living::Player(i));
-                match best {
-                    Some(target) => target,
-                    None => Living::Mob(self.entities.find_mob_by_uuid(uuid)?),
-                }
             } else {
-                Living::Mob(self.entities.find_mob_by_uuid(uuid)?)
+                Living::Mob(self.entities.find_mob_by_uuid(state.target?)?)
             }
         } else {
             let uuid = owner(mob)?;
@@ -541,11 +504,19 @@ impl Game {
 
     fn companion_attack(&mut self, slot: Slot, victim: Living, damage: f32) -> Target {
         let (mut target, _, bounds) = self.melee_target(victim);
-        target.pursuit = Some(Pursuit::Visit {
-            speed: 1.,
-            close: 0.5,
-        });
         let mob = self.entities.mob_mut(slot);
+        target.pursuit = Some(
+            if distance_squared(mob.pos, target.feet) < 4.0
+                && (mob.pos[1] - target.feet[1]).abs() < 1.0
+            {
+                Pursuit::Direct
+            } else {
+                Pursuit::Visit {
+                    speed: 1.,
+                    close: 0.5,
+                }
+            },
+        );
         mob.state[3] = mob.state[3].saturating_sub(1);
         if mob.state[3] == 0 && hostile::melee_reach(mob.bbox(), bounds, 0.8) {
             mob.state[3] = 20;

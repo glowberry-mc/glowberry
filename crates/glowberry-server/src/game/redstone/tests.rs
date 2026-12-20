@@ -618,7 +618,11 @@ fn touch(game: &mut Game, pos: BlockPos, action: &str, out: &mut String, prefix:
                 point,
                 20,
                 action == "flame",
-                (crate::entity::arrow::NAME, 0),
+                (
+                    crate::block::ProjectileKind::Arrow,
+                    crate::entity::arrow::NAME,
+                    0,
+                ),
             );
             return;
         }

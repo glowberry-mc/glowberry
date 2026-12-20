@@ -26,29 +26,16 @@ pub(in crate::block::vanilla) static SHELF_MUSHROOM: Behaviour = Behaviour {
     use_item: super::plants::feed_plant,
     ..Behaviour::SHELF_MUSHROOM
 };
-fn break_dripstone(
-    level: &mut crate::block::BlockWorld<'_>,
-    pos: BlockPos,
-    state: glowberry_data::BlockState,
-) {
-    level.level_event(
-        None,
-        glowberry_protocol::packets::block::LevelEvent::DESTROY_BLOCK,
-        pos,
-        i32::from(state.id()),
-    );
-    level
-        .effects
-        .push(crate::block::Effect::Drops { pos, state });
-    level.clear_block(pos);
-}
-
 pub(in crate::block::vanilla) static POINTED_DRIPSTONE: Behaviour = Behaviour {
     family: glowberry_block_updates::block::vanilla::Family::PointedDripstone,
     random_tick: |level, pos, state, rng| {
         super::dripstone::tick(level, pos, state, rng.next_u64() as i64)
     },
-    projectile_hit: Some(break_dripstone),
+    projectile_hit: Some(|level, pos, state, hit| {
+        if hit.kind == crate::block::ProjectileKind::Trident {
+            super::break_by_projectile(level, pos, state, hit);
+        }
+    }),
     ..Behaviour::POINTED_DRIPSTONE
 };
 pub(in crate::block::vanilla) static ICICLE: Behaviour = Behaviour {

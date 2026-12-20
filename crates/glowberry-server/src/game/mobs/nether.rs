@@ -23,9 +23,9 @@ use crate::{
             BABY_AGE, block_at,
             nether::{
                 ADMIRE_DISABLED, ADMIRES, ANGRY_AT, BRUTE, BRUTE_HOME, HOGLIN, INGOT, PIGLIN,
-                ZOGLIN, ZOMBIFIED, anger, clear_anger, conversion_time, equip_brute, forget,
-                immune_to_conversion, memory, remember, renew_anger, set_anger,
-                set_conversion_time, set_offhand, store_loved_item, tick_memory,
+                ZOGLIN, ZOMBIFIED, anger, conversion_time, equip_brute, forget,
+                immune_to_conversion, memory, remember, set_conversion_time, set_offhand,
+                store_loved_item, tick_memory,
             },
         },
         saved::{read_uuid, uuid_words},
@@ -36,23 +36,16 @@ use crate::{
     vitals::DamageKind,
 };
 
-pub(super) fn may_target(mob: &Mob, player: &Player, now: i64, universal: bool) -> bool {
-    match mob.type_id.name() {
-        ZOMBIFIED => anger(mob)
-            .is_some_and(|(who, until)| until > now && (universal || who == player.uuid.as_u128())),
-        PIGLIN => {
-            let mut armour = crate::inventory::ARMOUR;
-            mob.age >= 0
-                && (piglin_angry_at(mob, player)
-                    || !armour.any(|slot| {
-                        item_has_tag(
-                            player.inventory.slot(slot).item(),
-                            tags::item::PIGLIN_SAFE_ARMOR,
-                        )
-                    }))
-        }
-        _ => true,
-    }
+pub(crate) fn piglin_may_target(mob: &Mob, player: &Player) -> bool {
+    let mut armour = crate::inventory::ARMOUR;
+    mob.age >= 0
+        && (piglin_angry_at(mob, player)
+            || !armour.any(|slot| {
+                item_has_tag(
+                    player.inventory.slot(slot).item(),
+                    tags::item::PIGLIN_SAFE_ARMOR,
+                )
+            }))
 }
 
 impl Game {
@@ -64,13 +57,8 @@ impl Game {
             crate::entity::mob::vanilla::bee::NAME => {
                 self.anger_bees(self.entities.mob(slot).pos, player, 16.0)
             }
-            "minecraft:iron_golem" if self.entities.mob(slot).state[0] == 0 => {
-                let until = anger_expiry(self.world.game_time(), &mut self.rng);
-                set_anger(
-                    self.entities.mob_mut(slot),
-                    self.players[player].uuid.as_u128(),
-                    until,
-                );
+            "minecraft:iron_golem" => {
+                self.start_neutral_anger(slot, player);
             }
             ZOMBIFIED => {
                 self.start_zombified_anger(slot, player);
@@ -92,49 +80,24 @@ impl Game {
         }
     }
 
-    pub(super) fn tick_neutral_anger(&mut self, slot: Slot) {
+    pub(super) fn tick_zombified_alert(&mut self, slot: Slot) {
         let mob = self.entities.mob(slot);
         if mob.type_id.name() != ZOMBIFIED {
             return;
         }
-        let Some((who, until)) = anger(mob) else {
+        let Some(state) = anger(mob) else {
             return;
         };
-        let now = self.world.game_time();
-        let rules = self.world.game_rules();
-        let universal = rules.get_bool("minecraft:universal_anger", false);
-        let forgive_dead = rules.get_bool("minecraft:forgive_dead_players", true);
-        let player = self
-            .players
-            .iter()
-            .position(|player| player.uuid.as_u128() == who);
-        if until <= now
-            || player.is_some_and(|index| {
-                let player = &self.players[index];
-                if player.vitals.is_dead() {
-                    forgive_dead
-                } else {
-                    !attackable(player) && !universal
-                }
-            })
-        {
-            clear_anger(self.entities.mob_mut(slot));
-            return;
-        }
-        let Some(index) = (if universal {
-            self.players
-                .iter()
-                .position(|player| player.entity_id == mob.goal_target && attackable(player))
-        } else {
-            player.filter(|&index| self.players[index].entity_id == mob.goal_target)
+        let Some(index) = self.players.iter().position(|player| {
+            player.entity_id == mob.goal_target
+                && attackable(player)
+                && state.target.is_none_or(|who| who == player.uuid.as_u128())
         }) else {
             return;
         };
         let [x, y, z] = mob.pos;
         let origin = [x, y + mob.dimensions()[2], z];
         let mob = self.entities.mob_mut(slot);
-        // While a player remains the target, vanilla pushes the expiry back.
-        renew_anger(mob, anger_expiry(now, &mut self.rng));
         if mob.state[1] != 0 {
             mob.state[1] -= 1;
             if mob.state[1] == 0 && !mob.flags.silent() {
@@ -159,11 +122,13 @@ impl Game {
     }
 
     fn start_zombified_anger(&mut self, slot: Slot, index: usize) {
+        if !self.start_neutral_anger(slot, index) {
+            return;
+        }
+        let player_id = self.players[index].entity_id;
         let mob = self.entities.mob_mut(slot);
-        let player = &self.players[index];
-        let until = anger_expiry(self.world.game_time(), &mut self.rng);
-        if mob.goal_target != player.entity_id {
-            mob.goal_target = player.entity_id;
+        if mob.goal_target != player_id {
+            mob.goal_target = player_id;
             mob.reset_navigation();
             mob.goals
                 .set_hostile(crate::entity::mob::hostile::HostileState {
@@ -173,7 +138,6 @@ impl Game {
             mob.state[0] = alert_delay(&mut self.rng);
             mob.state[1] = self.rng.below(21) as u8;
         }
-        set_anger(mob, player.uuid.as_u128(), until);
     }
 
     fn alert_zombified_neighbours(&mut self, source: Slot, player: usize) {

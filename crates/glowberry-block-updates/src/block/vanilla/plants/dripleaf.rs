@@ -27,7 +27,12 @@ pub(super) fn power<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state
     }
 }
 
-pub(super) fn hit<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
+pub(super) fn hit<W: Host>(
+    level: &mut BlockWorld<'_, W>,
+    pos: BlockPos,
+    state: BlockState,
+    _hit: crate::block::ProjectileHit,
+) {
     tilt(level, pos, state, DripleafTilt::Full);
 }
 

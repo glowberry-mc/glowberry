@@ -1,0 +1,281 @@
+//! Shared neutral-mob anger, forgiveness and `universal_anger` state machine.
+//!
+//! Each neutral mob configures its specifics through [`MobHooks::neutral`]:
+//! - `angry_at = Some(uuid)` targets only that player (even when
+//!   `universal_anger` is enabled) and is forgiven when that player switches
+//!   to Creative/Spectator or dies with `forgive_dead_players` enabled.
+//! - `angry_at = None` with `anger_end_time > now` represents universal anger:
+//!   any nearby attackable player is eligible, and the first player acquired
+//!   by a target scan binds `angry_at` to that player.
+
+use glowberry_anvil::Difficulty;
+
+use super::{Game, Mob, Player, Slot, distance_squared, hostile};
+use crate::entity::mob::{NeutralAnger, vanilla::nether as stored};
+
+/// Whether `mob` is currently angry at `player` under its neutral spec.
+pub(super) fn is_angry_at(
+    mob: &Mob,
+    spec: NeutralAnger,
+    player: &Player,
+    now: i64,
+    universal: bool,
+) -> bool {
+    if !hostile::attackable(player)
+        || spec.can_anger.is_some_and(|f| !f(mob))
+        || spec.may_anger_at.is_some_and(|f| !f(mob, player.uuid))
+    {
+        return false;
+    }
+    let Some(state) = stored::anger(mob) else {
+        return false;
+    };
+    if state.until <= now {
+        return false;
+    }
+    match state.target {
+        Some(who) => who == player.uuid.as_u128(),
+        None => universal,
+    }
+}
+
+/// Binds universal anger (`angry_at = None`) on `mob` to `uuid` and refreshes
+/// the expiry.
+pub(super) fn bind_target(mob: &mut Mob, uuid: u128, now: i64, rng: &mut crate::rng::Rng) {
+    let Some(spec) = mob.ty.hooks.neutral else {
+        return;
+    };
+    let Some(state) = stored::anger(mob) else {
+        return;
+    };
+    if state.target.is_some() {
+        return;
+    }
+    let until = super::nether::anger_expiry(now, rng);
+    stored::set_anger(mob, Some(uuid), until);
+    if spec.sync_metadata {
+        mob.sync.dirty = true;
+    }
+}
+
+impl Game {
+    /// Clears persistent anger, runs any type-specific cleanup and drops a
+    /// player `goal_target`.
+    pub(super) fn clear_neutral_anger(&mut self, slot: Slot) {
+        let Some(spec) = self.entities.mob(slot).ty.hooks.neutral else {
+            return;
+        };
+        let target_id = self.entities.mob(slot).goal_target;
+        let targeting_player =
+            target_id != 0 && self.players.iter().any(|p| p.entity_id == target_id);
+        let mob = self.entities.mob_mut(slot);
+        stored::clear_anger(mob);
+        if let Some(clear) = spec.on_clear {
+            clear(mob);
+        }
+        if targeting_player {
+            mob.goal_target = 0;
+        }
+        if spec.sync_metadata {
+            mob.sync.dirty = true;
+        }
+    }
+
+    /// Starts anger against `player` after a provocation (such as a hit).
+    /// Returns whether anger was applied.
+    pub(super) fn start_neutral_anger(&mut self, slot: Slot, player: usize) -> bool {
+        let mob = self.entities.mob(slot);
+        let Some(spec) = mob.ty.hooks.neutral else {
+            return false;
+        };
+        let attacker = &self.players[player];
+        if mob.no_ai
+            || mob.health <= 0.0
+            || !hostile::attackable(attacker)
+            || spec.can_anger.is_some_and(|f| !f(mob))
+            || spec.may_anger_at.is_some_and(|f| !f(mob, attacker.uuid))
+        {
+            return false;
+        }
+        let universal = self
+            .world
+            .game_rules()
+            .get_bool("minecraft:universal_anger", false);
+        let now = self.world.game_time();
+        let until = super::nether::anger_expiry(now, &mut self.rng);
+        let uuid = attacker.uuid.as_u128();
+        let entity_id = attacker.entity_id;
+        let target = if universal && spec.universal_reset_on_hit {
+            None
+        } else {
+            Some(uuid)
+        };
+        let mob = self.entities.mob_mut(slot);
+        stored::set_anger(mob, target, until);
+        if target.is_none() {
+            mob.goal_target = entity_id;
+        }
+        if spec.sync_metadata {
+            mob.sync.dirty = true;
+        }
+        true
+    }
+
+    /// Sets or renews anger at a specific player (used by non-hit triggers such
+    /// as an enderman stare).
+    pub(super) fn anger_at_player(&mut self, slot: Slot, player: usize) {
+        let mob = self.entities.mob(slot);
+        let Some(spec) = mob.ty.hooks.neutral else {
+            return;
+        };
+        let uuid = self.players[player].uuid.as_u128();
+        let until = super::nether::anger_expiry(self.world.game_time(), &mut self.rng);
+        let mob = self.entities.mob_mut(slot);
+        if stored::anger(mob).is_some_and(|state| state.target == Some(uuid)) {
+            stored::renew_anger(mob, until);
+        } else {
+            stored::set_anger(mob, Some(uuid), until);
+        }
+        if spec.sync_metadata {
+            mob.sync.dirty = true;
+        }
+    }
+
+    /// Binds universal anger (`angry_at = None`) to the player just acquired by
+    /// a target scan and refreshes the expiry.
+    pub(super) fn bind_neutral_target(&mut self, slot: Slot, player: usize) {
+        let uuid = self.players[player].uuid.as_u128();
+        let now = self.world.game_time();
+        bind_target(self.entities.mob_mut(slot), uuid, now, &mut self.rng);
+    }
+
+    /// Advances persistent anger for any neutral mob: expires old anger,
+    /// forgives creative/spectator targets and dead targets (under
+    /// `forgive_dead_players`), and renews expiry while actively targeting its
+    /// bound anger target.
+    pub(super) fn tick_neutral_anger(&mut self, slot: Slot) {
+        let mob = self.entities.mob(slot);
+        let Some(spec) = mob.ty.hooks.neutral else {
+            return;
+        };
+        let Some(state) = stored::anger(mob) else {
+            return;
+        };
+        let now = self.world.game_time();
+        let forgive_dead = self
+            .world
+            .game_rules()
+            .get_bool("minecraft:forgive_dead_players", true);
+        let peaceful_clear =
+            mob.ty.hostile.is_some() && self.world.difficulty() == Difficulty::Peaceful;
+        let forgiven = peaceful_clear
+            || spec.can_anger.is_some_and(|f| !f(mob))
+            || state.target.is_some_and(|who| {
+                self.players
+                    .iter()
+                    .find(|p| p.uuid.as_u128() == who)
+                    .is_some_and(|p| {
+                        if p.vitals.is_dead() {
+                            forgive_dead
+                        } else {
+                            !hostile::attackable(p)
+                        }
+                    })
+            });
+        let held = mob.goal_target != 0
+            && self
+                .players
+                .iter()
+                .find(|p| p.entity_id == mob.goal_target)
+                .is_some_and(|p| {
+                    hostile::attackable(p) && state.target.is_none_or(|who| who == p.uuid.as_u128())
+                });
+        if (state.until <= now && !held) || forgiven {
+            self.clear_neutral_anger(slot);
+            return;
+        }
+        if held && state.target.is_some() {
+            let until = super::nether::anger_expiry(now, &mut self.rng);
+            stored::renew_anger(self.entities.mob_mut(slot), until);
+        }
+    }
+
+    /// Read-only nearest player matching `mob`'s neutral anger within `range`.
+    pub(super) fn find_neutral_player(&self, mob: &Mob, range: f64) -> Option<usize> {
+        let spec = mob.ty.hooks.neutral?;
+        if spec.peaceful_passive && self.world.difficulty() == Difficulty::Peaceful {
+            return None;
+        }
+        let state = stored::anger(mob)?;
+        let now = self.world.game_time();
+        let universal = self
+            .world
+            .game_rules()
+            .get_bool("minecraft:universal_anger", false);
+        if state.until <= now || spec.can_anger.is_some_and(|f| !f(mob)) {
+            return None;
+        }
+        let max_sq = range * range;
+        match state.target {
+            Some(who) => self.players.iter().position(|p| {
+                p.uuid.as_u128() == who
+                    && is_angry_at(mob, spec, p, now, universal)
+                    && distance_squared(mob.pos, p.position) <= max_sq
+            }),
+            None if universal => self
+                .players
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| {
+                    is_angry_at(mob, spec, p, now, universal)
+                        && distance_squared(mob.pos, p.position) <= max_sq
+                })
+                .min_by(|(_, a), (_, b)| {
+                    distance_squared(mob.pos, a.position)
+                        .total_cmp(&distance_squared(mob.pos, b.position))
+                })
+                .map(|(i, _)| i),
+            None => None,
+        }
+    }
+
+    /// Keeps or acquires a player target under `mob`'s neutral anger, binding
+    /// `angry_at` when a fresh player is acquired during universal anger.
+    pub(super) fn neutral_player_target(&mut self, slot: Slot, range: f64) -> Option<usize> {
+        let mob = self.entities.mob(slot);
+        let spec = mob.ty.hooks.neutral?;
+        if spec.peaceful_passive && self.world.difficulty() == Difficulty::Peaceful {
+            return None;
+        }
+        let now = self.world.game_time();
+        let universal = self
+            .world
+            .game_rules()
+            .get_bool("minecraft:universal_anger", false);
+        if mob.goal_target != 0
+            && let Some(index) = self.players.iter().position(|p| {
+                p.entity_id == mob.goal_target
+                    && is_angry_at(mob, spec, p, now, universal)
+                    && distance_squared(mob.pos, p.position) <= range * range
+            })
+        {
+            return Some(index);
+        }
+        let found = self.find_neutral_player(mob, range);
+        if let Some(index) = found {
+            let id = self.players[index].entity_id;
+            let mob = self.entities.mob_mut(slot);
+            if mob.goal_target != id {
+                mob.goal_target = id;
+                mob.reset_navigation();
+            }
+            self.bind_neutral_target(slot, index);
+        } else {
+            let id = self.entities.mob(slot).goal_target;
+            if id != 0 && self.players.iter().any(|p| p.entity_id == id) {
+                self.entities.mob_mut(slot).goal_target = 0;
+            }
+        }
+        found
+    }
+}

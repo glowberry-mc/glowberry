@@ -292,7 +292,11 @@ fn pot_breaks_match_vanilla() {
                 [0.5, 140.5, 1.],
                 20,
                 false,
-                (crate::entity::arrow::NAME, 0),
+                (
+                    crate::block::ProjectileKind::Arrow,
+                    crate::entity::arrow::NAME,
+                    0,
+                ),
             );
         } else {
             let stack = if tool == "silk" {

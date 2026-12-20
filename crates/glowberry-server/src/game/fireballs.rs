@@ -354,7 +354,7 @@ impl Game {
             }),
         };
         let (owner, left_owner) = (fireball.owner, fireball.left_owner);
-        let projectile = (fireball.name(), owner);
+        let projectile = (crate::block::ProjectileKind::Other, fireball.name(), owner);
         let large = fireball.blast.is_some();
         let thrown = fireball.thrown;
         let is_thrown = thrown.is_some();

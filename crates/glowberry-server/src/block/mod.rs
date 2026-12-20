@@ -34,7 +34,9 @@ pub type InsideAction = engine::InsideAction<World>;
 pub type InsideEffect = engine::InsideEffect<World>;
 pub type Interact = engine::Interact<World>;
 pub use behaviour::{LandingRule, Rules};
-pub use engine::{ItemAction, ItemPlacement, NeighbourChange, Precipitation};
+pub use engine::{
+    ItemAction, ItemPlacement, NeighbourChange, Precipitation, ProjectileHit, ProjectileKind,
+};
 pub(crate) use vanilla::{
     bee_growth, brushable, composter, copper, display, hive, interactions, lectern,
 };

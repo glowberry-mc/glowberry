@@ -338,7 +338,7 @@ pub(crate) struct Game {
     entity_chunks: HashMap<ChunkPos, entity_chunks::EntityChunkState>,
 }
 
-struct Player {
+pub(crate) struct Player {
     conn: ConnId,
     ip: IpAddr,
     entity_id: i32,
@@ -1655,7 +1655,6 @@ impl Game {
                 });
             }
             ("locator_bar", _) => self.track_waypoints(),
-            ("players_sleeping_percentage", _) => self.sleep_progress(false),
             _ => {}
         }
     }
@@ -1665,7 +1664,11 @@ impl Game {
         let rules = self.world.game_rules();
         let values: Vec<(&str, String)> = glowberry_anvil::VANILLA_RULES
             .iter()
-            .filter(|rule| rule.enabled(improved_carts))
+            .filter(|rule| {
+                rule.enabled(|feature| {
+                    improved_carts && feature == "minecraft:minecart_improvements"
+                })
+            })
             .map(|rule| (rule.id, rules.get(rule).to_string()))
             .collect();
         self.players[index].send(&play::GameRuleValues(&values));
@@ -1682,6 +1685,7 @@ impl Game {
         }
         for (key, raw_value) in entries {
             let Some(rule) = glowberry_anvil::gamerules::find_rule(&key) else {
+                warn!(key, "Received request to set unknown game rule");
                 continue;
             };
             let Some(value) = rule.parse(&raw_value) else {
@@ -3027,6 +3031,7 @@ fn send_effects(players: &[Player], rng: &mut Rng, effects: impl IntoIterator<It
             Effect::ScheduleTick { .. }
             | Effect::ScheduleFluid { .. }
             | Effect::Drops { .. }
+            | Effect::EntityDrops { .. }
             | Effect::DropItem { .. }
             | Effect::LiftEntities { .. }
             | Effect::FallingBlock { .. }

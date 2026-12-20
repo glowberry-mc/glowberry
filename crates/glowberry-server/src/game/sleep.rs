@@ -253,9 +253,15 @@ impl Game {
             }
             match mob.type_id.name() {
                 nether::ZOMBIFIED => {
+                    let universal = self
+                        .world
+                        .game_rules()
+                        .get_bool("minecraft:universal_anger", false);
                     mob.goal_target == player.entity_id
-                        || nether::anger(mob)
-                            .is_some_and(|(target, _)| target == player.uuid.as_u128())
+                        || nether::anger(mob).is_some_and(|anger| {
+                            anger.target == Some(player.uuid.as_u128())
+                                || (anger.target.is_none() && universal)
+                        })
                 }
                 nether::HOGLIN | "minecraft:slime" | "minecraft:magma_cube" | "minecraft:ghast" => {
                     false

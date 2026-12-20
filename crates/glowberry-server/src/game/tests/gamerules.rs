@@ -202,8 +202,10 @@ fn gamerule_packets_permissions_and_cross_dimension_updates() {
     assert!(chat_translations(&mut carol).is_empty());
 
     // /gamerule supports both bare and namespaced forms, returns bare names in
-    // feedback and returns numeric values for `execute store result`.
+    // feedback, returns numeric values for `execute store result`, and fails
+    // with red commands.gamerule.not_set when setting a rule to its current value.
     drain(&mut alice);
+    drain(&mut bob);
     commands::execute(&mut game, 0, "gamerule minecraft:advance_time");
     assert_eq!(
         chat_translations(&mut alice),
@@ -228,11 +230,49 @@ fn gamerule_packets_permissions_and_cross_dimension_updates() {
         0,
         "execute store result score s_int res run gamerule random_tick_speed 7",
     );
+    drain(&mut alice);
+    drain(&mut bob);
+    commands::execute(
+        &mut game,
+        0,
+        "execute store result score same_res res run gamerule random_tick_speed 7",
+    );
+    commands::execute(
+        &mut game,
+        0,
+        "execute store success score same_succ res run gamerule random_tick_speed 7",
+    );
+    // Same-value /gamerule fails with commands.gamerule.not_set and does not broadcast to ops.
+    assert!(chat_translations(&mut bob).is_empty());
     let board = game.world.board();
     let obj = board.objective("res").unwrap();
     assert_eq!(board.score("q_true", obj).map(|s| s.value), Some(1));
     assert_eq!(board.score("s_false", obj).map(|s| s.value), Some(0));
     assert_eq!(board.score("s_int", obj).map(|s| s.value), Some(7));
+    assert_eq!(board.score("same_res", obj).map(|s| s.value), Some(0));
+    assert_eq!(board.score("same_succ", obj).map(|s| s.value), Some(0));
+
+    // SetGameRule rejects leading '+' on integer values.
+    drain(&mut alice);
+    game.handle_packet(
+        0,
+        play::Serverbound::SetGameRule(vec![("minecraft:random_tick_speed".into(), "+5".into())]),
+    );
+    assert_eq!(
+        game.world
+            .game_rules()
+            .get_int("minecraft:random_tick_speed", 3),
+        7
+    );
+    assert!(chat_translations(&mut alice).is_empty());
+
+    // Changing players_sleeping_percentage does not push a sleep status message.
+    drain(&mut alice);
+    game.apply_game_rule(
+        find_rule("players_sleeping_percentage").unwrap(),
+        RuleValue::Int(50),
+    );
+    assert!(chat_translations(&mut alice).is_empty());
 
     game.shutdown();
 }
@@ -282,6 +322,7 @@ fn command_block_output_and_log_admin_commands_on_minecart() {
         .with_writer(std::fs::File::create(&log_path).unwrap())
         .finish();
     tracing::subscriber::with_default(subscriber, || {
+        tracing::callsite::rebuild_interest_cache();
         run_cart(&mut game, true, "time set 1000");
 
         // command_block_output=false suppresses both op chat and admin log.
@@ -325,25 +366,50 @@ fn command_block_output_and_log_admin_commands_on_minecart() {
 
 #[test]
 fn projectiles_can_break_blocks_controls_chorus_flower_and_dripstone() {
+    use crate::block::ProjectileKind;
+
     let (_dir, mut game, _alice) = joined_game();
     load_area(&mut game);
     let pos = BlockPos::new(10, -59, 10);
     let below = BlockPos::new(10, -60, 10);
     let above = BlockPos::new(10, -58, 10);
     let rule = find_rule("projectiles_can_break_blocks").unwrap();
+    let dropped_items = |game: &Game| -> Vec<String> {
+        game.entities
+            .slots()
+            .map(|s| game.entities.item(s).stack.item().name().to_owned())
+            .collect()
+    };
 
-    // Chorus flower: broken by arrow when rule is true, intact when false.
+    // Chorus flower: broken by arrow when rule is true (dropping the flower),
+    // intact with no drop when false.
     game.world.set_block(below, block::END_STONE);
     game.world.set_block(pos, block::CHORUS_FLOWER);
     game.world.set_game_rule(rule, RuleValue::Bool(false));
-    game.hit_target_block(pos, [10.5, -58.5, 10.0], 20, false, ("minecraft:arrow", 0));
+    game.hit_target_block(
+        pos,
+        [10.5, -58.5, 10.0],
+        20,
+        false,
+        (ProjectileKind::Arrow, "minecraft:arrow", 0),
+    );
     assert_eq!(game.world.block(pos).block(), block::CHORUS_FLOWER.block());
+    assert!(dropped_items(&game).is_empty());
 
     game.world.set_game_rule(rule, RuleValue::Bool(true));
-    game.hit_target_block(pos, [10.5, -58.5, 10.0], 20, false, ("minecraft:arrow", 0));
+    game.hit_target_block(
+        pos,
+        [10.5, -58.5, 10.0],
+        20,
+        false,
+        (ProjectileKind::Arrow, "minecraft:arrow", 0),
+    );
     assert!(game.world.block(pos).data().is_air());
+    assert_eq!(dropped_items(&game), ["minecraft:chorus_flower"]);
 
-    // Pointed dripstone: broken by trident when true, never by arrow, never when false.
+    // Pointed dripstone: broken by trident when true (dropping dripstone),
+    // never by arrow, never when false.
+    game.entities.remove_where(|_, _| true);
     let dripstone = block::POINTED_DRIPSTONE
         .with(VERTICAL_DIRECTION, VerticalDirection::Down)
         .unwrap()
@@ -351,11 +417,18 @@ fn projectiles_can_break_blocks_controls_chorus_flower_and_dripstone() {
         .unwrap();
     game.world.set_block(above, block::STONE);
     game.world.set_block(pos, dripstone);
-    game.hit_target_block(pos, [10.5, -58.5, 10.0], 20, false, ("minecraft:arrow", 0));
+    game.hit_target_block(
+        pos,
+        [10.5, -58.5, 10.0],
+        20,
+        false,
+        (ProjectileKind::Arrow, "minecraft:arrow", 0),
+    );
     assert_eq!(
         game.world.block(pos).block(),
         block::POINTED_DRIPSTONE.block()
     );
+    assert!(dropped_items(&game).is_empty());
 
     game.world.set_game_rule(rule, RuleValue::Bool(false));
     game.hit_target_block(
@@ -363,12 +436,13 @@ fn projectiles_can_break_blocks_controls_chorus_flower_and_dripstone() {
         [10.5, -58.5, 10.0],
         20,
         false,
-        ("minecraft:trident", 0),
+        (ProjectileKind::Trident, "minecraft:trident", 0),
     );
     assert_eq!(
         game.world.block(pos).block(),
         block::POINTED_DRIPSTONE.block()
     );
+    assert!(dropped_items(&game).is_empty());
 
     game.world.set_game_rule(rule, RuleValue::Bool(true));
     game.hit_target_block(
@@ -376,9 +450,10 @@ fn projectiles_can_break_blocks_controls_chorus_flower_and_dripstone() {
         [10.5, -58.5, 10.0],
         20,
         false,
-        ("minecraft:trident", 0),
+        (ProjectileKind::Trident, "minecraft:trident", 0),
     );
     assert!(game.world.block(pos).data().is_air());
+    assert_eq!(dropped_items(&game), ["minecraft:pointed_dripstone"]);
 
     // Decorated pot still honours the rule.
     game.world.set_block(
@@ -388,75 +463,264 @@ fn projectiles_can_break_blocks_controls_chorus_flower_and_dripstone() {
             .unwrap(),
     );
     game.world.set_game_rule(rule, RuleValue::Bool(false));
-    game.hit_target_block(pos, [10.5, -58.5, 10.0], 20, false, ("minecraft:arrow", 0));
+    game.hit_target_block(
+        pos,
+        [10.5, -58.5, 10.0],
+        20,
+        false,
+        (ProjectileKind::Arrow, "minecraft:arrow", 0),
+    );
     assert_eq!(game.world.block(pos).block(), block::DECORATED_POT.block());
 
     game.shutdown();
 }
 
-#[test]
-fn universal_anger_redirects_neutral_mobs_to_nearby_players() {
-    let (_dir, mut game, _alice) = joined_game();
-    load_area(&mut game);
-    let _bob = join_reader(&mut game, 2, "bob");
-    game.world.set_difficulty(Difficulty::Normal);
+fn run_anger_case(
+    game: &mut Game,
+    alice: &mut OutboundReceiver,
+    bob: &mut OutboundReceiver,
+    mob_name: &str,
+    how: &str,
+    ua: bool,
+    forgive: bool,
+) -> (bool, bool) {
+    drain(alice);
+    drain(bob);
+    game.entities.remove_where(|_, _| true);
     game.world
-        .set_game_rule(find_rule("spawn_mobs").unwrap(), RuleValue::Bool(false));
-    game.players[0].position = [20.5, -60.0, 20.5];
-    game.players[0].awaiting_teleport = None;
-    game.players[1].position = [23.0, -60.0, 20.5];
-    game.players[1].awaiting_teleport = None;
-    game.players[0].game_mode = GameMode::Survival;
-    game.players[1].game_mode = GameMode::Survival;
-    let bob_id = game.players[1].entity_id;
-    let ua = find_rule("universal_anger").unwrap();
-
-    for kind in [
-        "minecraft:zombified_piglin",
-        "minecraft:enderman",
-        "minecraft:wolf",
-        "minecraft:bee",
-        "minecraft:iron_golem",
-    ] {
-        for universal in [false, true] {
-            game.entities.remove_where(|_, _| true);
-            game.players[0].game_mode = GameMode::Survival;
-            game.players[1].vitals = Default::default();
-            game.players[1].effects = Default::default();
-            game.players[1].spawn_protection = 0;
-            game.world.set_game_rule(ua, RuleValue::Bool(universal));
-
-            let slot = game
-                .summon(kind, [21.5, -60.0, 20.5], Compound::new())
-                .unwrap();
-            let mob_id = game.entities.mob(slot).id;
-            // Let one tick sync entity tracking so the live attack packet sees the mob.
-            game.tick();
-            // Alice strikes the mob through the live attack path, then switches
-            // to creative so only universal_anger can redirect it to Bob.
-            game.handle_packet(0, play::Serverbound::Attack(mob_id));
-            game.players[0].game_mode = GameMode::Creative;
-
-            let mut bob_targeted_or_hurt = false;
-            for _ in 0..40 {
-                game.tick();
-                if game.players[1].vitals.health < 20.0
-                    || game
-                        .entities
-                        .mob_slots()
-                        .any(|s| game.entities.mob(s).goal_target == bob_id)
-                {
-                    bob_targeted_or_hurt = true;
-                    break;
-                }
-            }
-            assert_eq!(
-                bob_targeted_or_hurt, universal,
-                "mob={kind} universal_anger={universal}"
-            );
-        }
+        .set_game_rule(find_rule("universal_anger").unwrap(), RuleValue::Bool(ua));
+    game.world.set_game_rule(
+        find_rule("forgive_dead_players").unwrap(),
+        RuleValue::Bool(forgive),
+    );
+    for (idx, pos, yaw) in [(0, [2.5, -60.0, 2.5], -90.0), (1, [6.5, -60.0, 2.5], 0.0)] {
+        let p = &mut game.players[idx];
+        p.game_mode = GameMode::Survival;
+        p.vitals = Default::default();
+        p.effects = Default::default();
+        p.spawn_protection = 0;
+        p.position = pos;
+        p.yaw = yaw;
+        p.pitch = 0.0;
+        p.awaiting_teleport = None;
     }
 
+    let y = if mob_name == "bee" { -59.5 } else { -60.0 };
+    let full = format!("minecraft:{mob_name}");
+    let slot = game
+        .summon(
+            &full,
+            [3.5, y, 2.5],
+            Compound::new().with("PersistenceRequired", true),
+        )
+        .unwrap();
+    let mob_id = game.entities.mob(slot).id;
+    let health_before = game.entities.mob(slot).health;
+    game.players[0].tracking.insert(mob_id);
+    game.handle_packet(0, play::Serverbound::Attack(mob_id));
+    assert!(
+        game.entities.mob(slot).health < health_before,
+        "attack did not land on {mob_name}"
+    );
+    // Let a few ticks pass (as in a live server run) before A switches mode or dies.
+    for _ in 0..4 {
+        game.tick();
+    }
+    drain(alice);
+    drain(bob);
+    match how {
+        "creative" => {
+            game.set_game_mode(0, GameMode::Creative);
+        }
+        "dead" => {
+            game.hurt_from(0, crate::vitals::DamageKind::GenericKill, f32::MAX, None);
+            assert!(game.players[0].vitals.is_dead());
+        }
+        other => panic!("unexpected anger case mode: {other}"),
+    }
+
+    let mut bystander_hurt = false;
+    game.players[1].vitals.health = 20.0;
+    for _ in 0..100 {
+        game.tick();
+        if game.players[1].vitals.health < 19.5 {
+            bystander_hurt = true;
+            game.players[1].vitals.health = 20.0;
+        }
+    }
+    drain(alice);
+    drain(bob);
+
+    if how == "dead" {
+        game.handle_packet(
+            0,
+            play::Serverbound::ClientCommand(play::ClientCommand::Respawn),
+        );
+    }
+    // Move bystander B far away and bring original attacker A back in survival.
+    game.players[1].position = [6.5, -60.0, 40.5];
+    game.players[1].awaiting_teleport = None;
+    game.set_game_mode(0, GameMode::Survival);
+    game.players[0].position = [2.5, -60.0, 2.5];
+    game.players[0].awaiting_teleport = None;
+    game.players[0].vitals = Default::default();
+    game.players[0].effects = Default::default();
+    game.players[0].spawn_protection = 0;
+    if let Some(s) = game.entities.by_id(mob_id) {
+        let before = game.entities.mob(s).pos;
+        let mob = game.entities.mob_mut(s);
+        mob.pos = [3.5, y, 2.5];
+        mob.vel = [0.0; 3];
+        mob.reset_navigation();
+        game.entities.refile(s, before);
+    }
+
+    let mut angerer_hurt_later = false;
+    for _ in 0..80 {
+        game.tick();
+        if game.players[0].vitals.health < 19.5 {
+            angerer_hurt_later = true;
+            game.players[0].vitals.health = 20.0;
+        }
+    }
+    (bystander_hurt, angerer_hurt_later)
+}
+
+fn anger_arena() -> (TestWorld, Game, OutboundReceiver, OutboundReceiver) {
+    let dir = TestWorld(std::env::temp_dir().join(format!("glowberry-anger-{}", Uuid::new_v4())));
+    let mut game = entity_chunks::tests::open_game_with_mobs(
+        &dir.0,
+        crate::entity::mob::MobRegistry::vanilla(),
+        false,
+    );
+    let (out, alice) = play_channel();
+    game.join(
+        Joining {
+            conn: 1,
+            ip: std::net::Ipv4Addr::LOCALHOST.into(),
+            uuid: Uuid::new_v4(),
+            name: "alice".into(),
+            properties: Vec::new(),
+            client: ClientInformation::default(),
+            out,
+        },
+        Ok(None),
+    );
+    for z in -1..=3 {
+        for x in -1..=2 {
+            entity_chunks::tests::load(&mut game, ChunkPos { x, z });
+        }
+    }
+    let bob = join_reader(&mut game, 2, "bob");
+    game.world.set_difficulty(Difficulty::Normal);
+    game.world.set_day_time(18_000);
+    game.world
+        .set_game_rule(find_rule("spawn_mobs").unwrap(), RuleValue::Bool(false));
+    game.world
+        .set_game_rule(find_rule("advance_time").unwrap(), RuleValue::Bool(false));
+    game.world.set_game_rule(
+        find_rule("advance_weather").unwrap(),
+        RuleValue::Bool(false),
+    );
+    (dir, game, alice, bob)
+}
+
+#[test]
+fn universal_anger_matches_vanilla_matrix() {
+    let (_dir, mut game, mut alice, mut bob) = anger_arena();
+    // Every row where vanilla's black-box recordings are deterministic across repeats.
+    let cases = [
+        // Bees: sting bystander in all three universal_anger=true cases; keep
+        // anger across respawn when forgive_dead_players=false and ua=false.
+        ("bee", "creative", false, true, false, false),
+        ("bee", "creative", true, true, true, false),
+        ("bee", "dead", false, true, false, false),
+        ("bee", "dead", false, false, false, true),
+        ("bee", "dead", true, true, true, false),
+        ("bee", "dead", true, false, true, false),
+        // Zombified piglins: switch to bystander in all three ua=true cases
+        // (even with forgive_dead_players=true) and do not return to A after B leaves.
+        ("zombified_piglin", "creative", false, true, false, false),
+        ("zombified_piglin", "creative", true, true, true, false),
+        ("zombified_piglin", "dead", false, true, false, false),
+        ("zombified_piglin", "dead", false, false, false, true),
+        ("zombified_piglin", "dead", true, true, true, false),
+        ("zombified_piglin", "dead", true, false, true, false),
+        // Wolves: forgive creative and dead players; switch to bystander under ua=true
+        // and stay on B rather than returning to A once B leaves.
+        ("wolf", "creative", false, true, false, false),
+        ("wolf", "creative", true, true, true, false),
+        ("wolf", "dead", false, true, false, false),
+        ("wolf", "dead", false, false, false, true),
+        ("wolf", "dead", true, false, true, false),
+        // Endermen: do NOT switch to bystander on creative or dead/forgive=false;
+        // stay on A when dead with forgive_dead_players=false even under ua=true.
+        ("enderman", "creative", false, true, false, false),
+        ("enderman", "creative", true, true, false, false),
+        ("enderman", "dead", false, true, false, false),
+        ("enderman", "dead", false, false, false, true),
+        ("enderman", "dead", true, false, false, true),
+        // Iron golems: forgive creative and dead players.
+        ("iron_golem", "creative", false, true, false, false),
+        ("iron_golem", "dead", false, true, false, false),
+        ("iron_golem", "dead", false, false, false, true),
+        ("iron_golem", "dead", true, true, false, false),
+    ];
+    for (mob, how, ua, forgive, exp_b, exp_a) in cases {
+        let (got_b, got_a) = run_anger_case(&mut game, &mut alice, &mut bob, mob, how, ua, forgive);
+        assert_eq!(
+            (got_b, got_a),
+            (exp_b, exp_a),
+            "mob={mob} how={how} ua={ua} forgive={forgive}"
+        );
+    }
+    game.shutdown();
+}
+
+/// Gated replay against a black-box vanilla `universal_anger` JSON recording
+/// (e.g. `GLOWBERRY_ANGER_TRACE=/tmp/build/issue85/scratch/an-v.json`).
+/// Replays every mob and case where all vanilla repeats agree.
+#[test]
+fn universal_anger_replays_vanilla_recording() {
+    let Some(path) = std::env::var_os("GLOWBERRY_ANGER_TRACE") else {
+        return;
+    };
+    let raw = std::fs::read_to_string(path).unwrap();
+    let root: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    let entries = root["universal_anger"]
+        .as_object()
+        .expect("universal_anger object");
+    let mut grouped: std::collections::BTreeMap<String, Vec<(bool, bool)>> = Default::default();
+    for (key, value) in entries {
+        let base = key.split('#').next().unwrap().to_owned();
+        if !value["attack_landed"].as_bool().unwrap_or(false) {
+            continue;
+        }
+        let b = value["bystander_hurt"].as_bool().unwrap();
+        let a = value["angerer_hurt_later"].as_bool().unwrap();
+        grouped.entry(base).or_default().push((b, a));
+    }
+    let (_dir, mut game, mut alice, mut bob) = anger_arena();
+    let mut checked = 0usize;
+    for (case, outcomes) in grouped {
+        let first = outcomes[0];
+        if !outcomes.iter().all(|&o| o == first) {
+            // Skip rows where vanilla's own repeats disagreed.
+            continue;
+        }
+        let parts: Vec<&str> = case.split('/').collect();
+        let mob = parts[0];
+        let how = parts[1];
+        let ua = parts[2] == "ua=true";
+        let forgive = parts[3] == "forgive=true";
+        let got = run_anger_case(&mut game, &mut alice, &mut bob, mob, how, ua, forgive);
+        assert_eq!(got, first, "replay mismatch on {case}");
+        checked += 1;
+    }
+    assert!(
+        checked >= 25,
+        "expected at least 25 agreed rows, got {checked}"
+    );
     game.shutdown();
 }
 

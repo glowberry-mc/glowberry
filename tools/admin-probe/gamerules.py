@@ -161,6 +161,7 @@ class Client:
         self.chats = []
         self.rule_values = []
         self.reactive = []
+        self._seq = 0
         self.socket = socket.create_connection(("127.0.0.1", port), timeout=30)
         self.reader = self.socket.makefile("rb")
         self.phase = "handshake"
@@ -192,6 +193,15 @@ class Client:
         self.chats.clear()
         self.rule_values.clear()
         self.reactive.clear()
+
+    def barrier(self):
+        """Wait for the game thread to process earlier packets from this client."""
+        self._seq += 1
+        # AbortDestroyBlock (1) has no world or chat side effects and always
+        # returns block_changed_ack at tick end regardless of op level or
+        # send_command_feedback.
+        self.send("player_action", b"\x01" + bytes(9) + var(self._seq))
+        self.until("block_changed_ack", var(self._seq))
 
     def until(self, target, marker=b""):
         while True:
@@ -388,7 +398,7 @@ def run_stock(work, server):
         defaults = None
         for lvl, client in enumerate(clients):
             client.send("client_command", var(2))
-            time.sleep(0.08)
+            client.barrier()
             sync_all(proc, clients)
             if client.rule_values:
                 req_perms[str(lvl)] = len(client.rule_values[0])
@@ -405,7 +415,7 @@ def run_stock(work, server):
         cmd_perms = {}
         for lvl, client in enumerate(clients):
             client.send("chat_command", string("gamerule advance_time"))
-            time.sleep(0.08)
+            client.barrier()
             sync_all(proc, clients)
             cmd_perms[str(lvl)] = (
                 error_head(client.chats) if lvl < 2 else list(client.chats)
@@ -417,24 +427,26 @@ def run_stock(work, server):
         # 3. Query & set feedback (bare & namespaced) + reactive packets for all 58 rules.
         rule_feedback = {}
         reactive_changes = {}
+        non_defaults = {}
         for rule_id, default_val in defaults.items():
-            bare = rule_id.split(":", 1)[1]
+            bare = rule_id.split(":", 1)[-1]
             if default_val in ("true", "false"):
                 alt = "false" if default_val == "true" else "true"
             else:
                 cur = int(default_val)
                 alt = str(cur + 1) if cur < 8 else str(cur - 1)
+            non_defaults[rule_id] = alt
 
             c2.send("chat_command", string(f"gamerule {bare}"))
             c2.send("chat_command", string(f"gamerule {rule_id}"))
-            time.sleep(0.05)
+            c2.barrier()
             sync_all(proc, clients)
             queries = list(c2.chats)
             for c in clients:
                 c.clear()
 
             c2.send("chat_command", string(f"gamerule {bare} {alt}"))
-            time.sleep(0.05)
+            c2.barrier()
             sync_all(proc, clients)
             set_chat = list(c2.chats)
             op1_admin = list(c1.chats)
@@ -445,7 +457,7 @@ def run_stock(work, server):
                 c.clear()
 
             c2.send("chat_command", string(f"gamerule {rule_id} {default_val}"))
-            time.sleep(0.05)
+            c2.barrier()
             sync_all(proc, clients)
             restore_chat = list(c2.chats)
             r_res_0 = summarise_reactive(c0.reactive)
@@ -468,6 +480,23 @@ def run_stock(work, server):
         trace["rule_feedback"] = rule_feedback
         trace["reactive_changes"] = reactive_changes
 
+        # 3b. Setting a rule to its current value via /gamerule fails with not_set.
+        same_value = {}
+        for label, cmd in [
+            ("bool", "gamerule keep_inventory false"),
+            ("int", "gamerule random_tick_speed 3"),
+        ]:
+            c2.send("chat_command", string(cmd))
+            c2.barrier()
+            sync_all(proc, clients)
+            same_value[label] = {
+                "sender": list(c2.chats),
+                "op1_admin": list(c1.chats),
+            }
+            for c in clients:
+                c.clear()
+        trace["same_value_command"] = same_value
+
         # 4. Bounds checks for all stock int rules + disabled max_minecart_speed.
         bounds_cases = [
             "gamerule max_minecart_speed",
@@ -488,14 +517,14 @@ def run_stock(work, server):
         bounds = {}
         for line in bounds_cases:
             c2.send("chat_command", string(line))
-            time.sleep(0.05)
+            c2.barrier()
             sync_all(proc, clients)
             bounds[line] = error_head(c2.chats)
             for c in clients:
                 c.clear()
         trace["bounds"] = bounds
 
-        # 5. execute store result return values for query & set.
+        # 5. execute store result/success return values for query, set & same-value set.
         sync_all(
             proc,
             clients,
@@ -506,14 +535,25 @@ def run_stock(work, server):
             "execute store result score s_true res run gamerule advance_time true",
             "execute store result score s_int res run gamerule random_tick_speed 7",
             "execute store result score q_int res run gamerule random_tick_speed",
+            "execute store result score same_res res run gamerule keep_inventory false",
+            "execute store success score same_succ res run gamerule keep_inventory false",
             "gamerule random_tick_speed 3",
         )
         for c in clients:
             c.clear()
         store_results = {}
-        for holder in ("q_true", "s_false", "q_false", "s_true", "s_int", "q_int"):
+        for holder in (
+            "q_true",
+            "s_false",
+            "q_false",
+            "s_true",
+            "s_int",
+            "q_int",
+            "same_res",
+            "same_succ",
+        ):
             c2.send("chat_command", string(f"scoreboard players get {holder} res"))
-            time.sleep(0.05)
+            c2.barrier()
             sync_all(proc, clients)
             score = c2.chats[0]["with"][1]
             store_results[holder] = score[""] if isinstance(score, dict) else score
@@ -529,7 +569,7 @@ def run_stock(work, server):
                 "set_game_rule",
                 var(1) + string("minecraft:keep_inventory") + string(val),
             )
-            time.sleep(0.08)
+            client.barrier()
             sync_all(proc, clients)
             set_pkt_perms[str(lvl)] = {
                 "op0": list(c0.chats),
@@ -546,6 +586,7 @@ def run_stock(work, server):
             ("invalid_bool", [("minecraft:keep_inventory", "notabool")]),
             ("invalid_int_oob", [("minecraft:max_snow_accumulation_height", "9")]),
             ("invalid_int_neg", [("minecraft:fire_spread_radius_around_player", "-2")]),
+            ("invalid_int_plus", [("minecraft:random_tick_speed", "+5")]),
             ("unknown_rule", [("minecraft:does_not_exist", "true")]),
             (
                 "multi_mixed",
@@ -562,7 +603,7 @@ def run_stock(work, server):
                 string(k) + string(v) for k, v in entries
             )
             c2.send("set_game_rule", payload)
-            time.sleep(0.08)
+            c2.barrier()
             sync_all(proc, clients)
             edge_trace[label] = {
                 "op0": list(c0.chats),
@@ -581,7 +622,7 @@ def run_stock(work, server):
             "set_game_rule",
             var(1) + string("minecraft:keep_inventory") + string("false"),
         )
-        time.sleep(0.08)
+        c2.until("system_chat", b"commands.gamerule.set")
         sync_all(proc, clients)
         trace["set_packet_no_feedback"] = {
             "op0": list(c0.chats),
@@ -603,7 +644,7 @@ def run_stock(work, server):
             ("minecraft:locator_bar", "true"),
         ]:
             c2.send("set_game_rule", var(1) + string(rule_id) + string(val))
-            time.sleep(0.08)
+            c2.barrier()
             sync_all(proc, clients)
             set_pkt_reactive[f"{rule_id}={val}"] = [
                 summarise_reactive(c0.reactive),
@@ -613,21 +654,11 @@ def run_stock(work, server):
                 c.clear()
         trace["set_packet_reactive"] = set_pkt_reactive
 
-        # 7. Persist several non-default rules and restart the server.
-        persist = {
-            "minecraft:keep_inventory": "true",
-            "minecraft:random_tick_speed": "17",
-            "minecraft:fire_spread_radius_around_player": "-1",
-            "minecraft:max_snow_accumulation_height": "5",
-            "minecraft:advance_time": "false",
-            "minecraft:reduced_debug_info": "true",
-            "minecraft:immediate_respawn": "true",
-            "minecraft:limited_crafting": "true",
-        }
+        # 7. Persist every stock rule at a non-default value and restart the server.
         sync_all(
             proc,
             clients,
-            *[f"gamerule {k} {v}" for k, v in persist.items()],
+            *[f"gamerule {k} {v}" for k, v in sorted(non_defaults.items())],
         )
         for c in clients:
             c.close()
@@ -643,10 +674,8 @@ def run_stock(work, server):
         trace["restart_login_flags"] = c2.login_flags
         c2.clear()
         c2.send("client_command", var(2))
-        time.sleep(0.08)
-        sync_all(proc, [c2])
-        reloaded = c2.rule_values[0]
-        trace["restart_values"] = {k: reloaded[k] for k in sorted(persist)}
+        c2.until("game_rule_values")
+        trace["restart_values"] = c2.rule_values[0]
         c2.close()
     finally:
         stop_server(proc, log)
@@ -676,8 +705,7 @@ def run_improved(work, server, seed_dir):
         c2.clear()
 
         c2.send("client_command", var(2))
-        time.sleep(0.08)
-        sync_all(proc, [c2])
+        c2.until("game_rule_values")
         values = c2.rule_values[0]
         trace["count"] = len(values)
         trace["default"] = values.get("minecraft:max_minecart_speed")
@@ -685,23 +713,20 @@ def run_improved(work, server, seed_dir):
 
         c2.send("chat_command", string("gamerule max_minecart_speed"))
         c2.send("chat_command", string("gamerule minecraft:max_minecart_speed"))
-        time.sleep(0.05)
-        sync_all(proc, [c2])
+        c2.barrier()
         trace["queries"] = list(c2.chats)
         c2.clear()
 
         bounds = {}
         for bad in ("0", "1001"):
             c2.send("chat_command", string(f"gamerule max_minecart_speed {bad}"))
-            time.sleep(0.05)
-            sync_all(proc, [c2])
+            c2.barrier()
             bounds[bad] = error_head(c2.chats)
             c2.clear()
         trace["bounds"] = bounds
 
         c2.send("chat_command", string("gamerule max_minecart_speed 20"))
-        time.sleep(0.05)
-        sync_all(proc, [c2])
+        c2.barrier()
         trace["set"] = list(c2.chats)
         c2.close()
     finally:
@@ -723,8 +748,7 @@ def run_improved(work, server, seed_dir):
         sync_all(proc, [c2])
         c2.clear()
         c2.send("client_command", var(2))
-        time.sleep(0.08)
-        sync_all(proc, [c2])
+        c2.until("game_rule_values")
         trace["restart_value"] = c2.rule_values[0].get("minecraft:max_minecart_speed")
         c2.close()
     finally:

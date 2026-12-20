@@ -254,6 +254,12 @@ const IRON_GOLEM: MobType = MobType {
         step: "minecraft:entity.iron_golem.step",
     },
     hooks: MobHooks {
+        neutral: Some(NeutralAnger {
+            universal_reset_on_hit: false,
+            can_anger: Some(|mob| mob.state[0] == 0),
+            peaceful_passive: false,
+            ..NeutralAnger::DEFAULT
+        }),
         knockback_resistance: 1.,
         read_field: Some(|mob, key, value| {
             if key != "PlayerCreated" {

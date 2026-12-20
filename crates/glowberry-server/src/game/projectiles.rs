@@ -534,8 +534,16 @@ impl Game {
             arrow.pierced = None;
             arrow.changed = true;
             let burning = arrow.fire > 0;
-            let projectile = (arrow.kind.name(), arrow.owner);
             let trident = matches!(arrow.kind, Kind::Trident { .. });
+            let projectile = (
+                if trident {
+                    crate::block::ProjectileKind::Trident
+                } else {
+                    crate::block::ProjectileKind::Arrow
+                },
+                arrow.kind.name(),
+                arrow.owner,
+            );
             self.arrow_hit_sound(slot);
             if trident {
                 // A hit exactly on a face still belongs to the rod's block.
