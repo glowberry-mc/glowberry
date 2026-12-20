@@ -114,9 +114,19 @@ impl Game {
         true
     }
 
-    /// Alerts a pack mate against `player`: sets its `goal_target` at the alert
-    /// (unless passive on Peaceful) and schedules persistent anger activation on
-    /// the mate's own next tick, regardless of goal-update parity.
+    /// Whether `mob` is already occupied with persistent anger or a player
+    /// target, so a pack alert must leave it alone. Non-player goal targets
+    /// (such as a breeding partner) do not block alerts.
+    pub(super) fn neutral_mate_busy(&self, mob: &Mob) -> bool {
+        stored::anger(mob).is_some()
+            || (mob.goal_target != 0 && self.players.iter().any(|p| p.entity_id == mob.goal_target))
+    }
+
+    /// Alerts a pack mate against `player`. Under `universal_anger`, starts
+    /// unbound anger immediately without setting a target so rebind scans begin
+    /// on the mate's next goal update. Otherwise sets `goal_target` at the
+    /// alert (unless passive on Peaceful) and schedules bound anger activation
+    /// on the mate's own next tick, regardless of goal-update parity.
     pub(super) fn alert_neutral_mate(&mut self, slot: Slot, player: usize) -> bool {
         let mob = self.entities.mob(slot);
         let Some(spec) = mob.ty.hooks.neutral else {
@@ -130,6 +140,13 @@ impl Game {
             || spec.may_anger_at.is_some_and(|f| !f(mob, attacker.uuid))
         {
             return false;
+        }
+        if self
+            .world
+            .game_rules()
+            .get_bool("minecraft:universal_anger", false)
+        {
+            return self.start_neutral_anger(slot, player);
         }
         let mob_id = mob.id;
         let attacker_uuid = attacker.uuid.as_u128();

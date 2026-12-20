@@ -153,8 +153,7 @@ impl Game {
                 if neighbour.type_id.name() == ZOMBIFIED
                     && !neighbour.no_ai
                     && neighbour.health > 0.0
-                    && neighbour.goal_target == 0
-                    && anger(neighbour).is_none()
+                    && !self.neutral_mate_busy(neighbour)
                     && intersects(&bounds, &neighbour.bbox())
                 {
                     neighbours.push(slot);
