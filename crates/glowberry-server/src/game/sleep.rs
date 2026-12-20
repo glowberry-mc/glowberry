@@ -258,7 +258,7 @@ impl Game {
                         .game_rules()
                         .get_bool("minecraft:universal_anger", false);
                     mob.goal_target == player.entity_id
-                        || nether::anger(mob).is_some_and(|anger| {
+                        || crate::entity::mob::anger(mob).is_some_and(|anger| {
                             anger.target == Some(player.uuid.as_u128())
                                 || (anger.target.is_none() && universal)
                         })

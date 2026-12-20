@@ -98,12 +98,18 @@ pub struct Lists {
 
 const CARTS: &str = "minecart_improvements";
 
-pub(crate) fn improved_carts(level: &LevelData) -> bool {
-    level.enabled_features().is_some_and(|flags| {
-        flags
+pub(crate) fn has_feature(level: &LevelData, feature: &str) -> bool {
+    let target = meta::feature_id(feature);
+    match level.enabled_features() {
+        Some(flags) => flags
             .into_iter()
-            .any(|flag| meta::feature_id(flag) == Some(CARTS))
-    })
+            .any(|flag| meta::feature_id(flag) == target),
+        None => target == Some(meta::VANILLA_FLAG),
+    }
+}
+
+pub(crate) fn improved_carts(level: &LevelData) -> bool {
+    has_feature(level, CARTS)
 }
 
 pub(crate) fn check_features(world: &Path, level: &LevelData) -> Result<(), String> {

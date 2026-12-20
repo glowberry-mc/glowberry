@@ -442,16 +442,23 @@ impl Game {
             }
         } else if let Some((pos, face, _)) = block {
             fireball.pos = stop;
-            if let Some(score) = self.hit_target_block(pos, stop, 8, false, projectile) {
-                self.target_criteria(slot, stop, score);
-            }
             if let Some(kind) = thrown {
+                // Burst throwables (notably wind charges) before breaking the
+                // struck block so any newly dropped item is not flung away.
                 self.break_throwable(slot, kind, Impact::Block(pos, face), before);
-            } else if slot.pool() == LARGE_FIREBALLS {
-                let cause = self.fireball_shooter(owner).map(|(id, _)| id);
-                self.explode_fireball(slot, cause);
+                if let Some(score) = self.hit_target_block(pos, stop, 8, false, projectile) {
+                    self.target_criteria(slot, stop, score);
+                }
             } else {
-                self.fireball_lights(slot, crate::block::relative(pos, face));
+                if let Some(score) = self.hit_target_block(pos, stop, 8, false, projectile) {
+                    self.target_criteria(slot, stop, score);
+                }
+                if slot.pool() == LARGE_FIREBALLS {
+                    let cause = self.fireball_shooter(owner).map(|(id, _)| id);
+                    self.explode_fireball(slot, cause);
+                } else {
+                    self.fireball_lights(slot, crate::block::relative(pos, face));
+                }
             }
         } else {
             fireball.pos = end;

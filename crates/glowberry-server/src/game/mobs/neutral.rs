@@ -11,7 +11,13 @@
 use glowberry_anvil::Difficulty;
 
 use super::{Game, Mob, Player, Slot, distance_squared, hostile};
-use crate::entity::mob::{NeutralAnger, vanilla::nether as stored};
+use crate::entity::mob::{self as stored, NeutralAnger};
+
+/// Computes the expiry tick for a fresh or renewed persistent anger window
+/// (20 to 39 seconds, i.e. 400 to 780 ticks).
+pub(super) fn anger_expiry(now: i64, rng: &mut crate::rng::Rng) -> i64 {
+    now.saturating_add(rng.between(400, 780))
+}
 
 /// Whether `mob` is currently angry at `player` under its neutral spec.
 pub(super) fn is_angry_at(
@@ -51,7 +57,7 @@ pub(super) fn bind_target(mob: &mut Mob, uuid: u128, now: i64, rng: &mut crate::
     if state.target.is_some() {
         return;
     }
-    let until = super::nether::anger_expiry(now, rng);
+    let until = anger_expiry(now, rng);
     stored::set_anger(mob, Some(uuid), until);
     if spec.sync_metadata {
         mob.sync.dirty = true;
@@ -102,18 +108,15 @@ impl Game {
             .game_rules()
             .get_bool("minecraft:universal_anger", false);
         let now = self.world.game_time();
-        let until = super::nether::anger_expiry(now, &mut self.rng);
-        let uuid = attacker.uuid.as_u128();
-        let entity_id = attacker.entity_id;
-        let target = if universal && spec.universal_reset_on_hit {
-            None
-        } else {
-            Some(uuid)
-        };
+        let until = anger_expiry(now, &mut self.rng);
+        let target = (!universal).then(|| attacker.uuid.as_u128());
         let mob = self.entities.mob_mut(slot);
         stored::set_anger(mob, target, until);
         if target.is_none() {
-            mob.goal_target = entity_id;
+            mob.goal_target = 0;
+            if let Some(clear) = spec.on_clear {
+                clear(mob);
+            }
         }
         if spec.sync_metadata {
             mob.sync.dirty = true;
@@ -129,7 +132,7 @@ impl Game {
             return;
         };
         let uuid = self.players[player].uuid.as_u128();
-        let until = super::nether::anger_expiry(self.world.game_time(), &mut self.rng);
+        let until = anger_expiry(self.world.game_time(), &mut self.rng);
         let mob = self.entities.mob_mut(slot);
         if stored::anger(mob).is_some_and(|state| state.target == Some(uuid)) {
             stored::renew_anger(mob, until);
@@ -195,7 +198,7 @@ impl Game {
             return;
         }
         if held && state.target.is_some() {
-            let until = super::nether::anger_expiry(now, &mut self.rng);
+            let until = anger_expiry(now, &mut self.rng);
             stored::renew_anger(self.entities.mob_mut(slot), until);
         }
     }
@@ -261,6 +264,17 @@ impl Game {
         {
             return Some(index);
         }
+        let state = stored::anger(mob)?;
+        // Universal anger (`angry_at = None`) acquires a player on the usual
+        // 1-in-5 goal-update scan rather than binding on the very first tick.
+        if state.target.is_none() && (!mob.goal_update() || self.rng.below(5) != 0) {
+            let id = mob.goal_target;
+            if id != 0 && self.players.iter().any(|p| p.entity_id == id) {
+                self.entities.mob_mut(slot).goal_target = 0;
+            }
+            return None;
+        }
+        let mob = self.entities.mob(slot);
         let found = self.find_neutral_player(mob, range);
         if let Some(index) = found {
             let id = self.players[index].entity_id;

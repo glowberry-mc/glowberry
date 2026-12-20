@@ -3,7 +3,7 @@ use crate::effects::{Effect, EffectId};
 use crate::game::effects::Living;
 use Companion::{Cat, Ocelot, Parrot, Wolf};
 use std::sync::Arc;
-use vanilla::{companions::*, nether as neutral};
+use vanilla::companions::*;
 
 impl Game {
     pub(super) fn use_companion(
@@ -45,7 +45,11 @@ impl Game {
             );
         } else if keeper.is_none() && (kind != Ocelot || mob.state[0] & TRUST == 0) {
             let chance = match kind {
-                Wolf if item.name() == "minecraft:bone" && neutral::anger(mob).is_none() => 3,
+                Wolf if item.name() == "minecraft:bone"
+                    && crate::entity::mob::anger(mob).is_none() =>
+                {
+                    3
+                }
                 Parrot if food => 10,
                 Cat if food => 3,
                 Ocelot
@@ -448,10 +452,10 @@ impl Game {
         }
         for s in mob_targets {
             let mob = self.entities.mob_mut(s);
-            neutral::set_anger(
+            crate::entity::mob::set_anger(
                 mob,
                 Some(uuid),
-                nether::anger_expiry(self.world.game_time(), &mut self.rng),
+                neutral::anger_expiry(self.world.game_time(), &mut self.rng),
             );
             mob.sync.dirty = true;
         }
@@ -459,7 +463,7 @@ impl Game {
 
     fn wolf_target(&mut self, slot: Slot) -> Option<Target> {
         let mob = self.entities.mob(slot);
-        let victim = if let Some(state) = neutral::anger(mob) {
+        let victim = if let Some(state) = crate::entity::mob::anger(mob) {
             if state.until <= self.world.game_time() {
                 self.clear_neutral_anger(slot);
                 return None;
@@ -504,19 +508,11 @@ impl Game {
 
     fn companion_attack(&mut self, slot: Slot, victim: Living, damage: f32) -> Target {
         let (mut target, _, bounds) = self.melee_target(victim);
+        target.pursuit = Some(Pursuit::Visit {
+            speed: 1.,
+            close: 0.5,
+        });
         let mob = self.entities.mob_mut(slot);
-        target.pursuit = Some(
-            if distance_squared(mob.pos, target.feet) < 4.0
-                && (mob.pos[1] - target.feet[1]).abs() < 1.0
-            {
-                Pursuit::Direct
-            } else {
-                Pursuit::Visit {
-                    speed: 1.,
-                    close: 0.5,
-                }
-            },
-        );
         mob.state[3] = mob.state[3].saturating_sub(1);
         if mob.state[3] == 0 && hostile::melee_reach(mob.bbox(), bounds, 0.8) {
             mob.state[3] = 20;

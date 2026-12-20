@@ -230,11 +230,11 @@ fn breeding_and_stinging_use_the_animal_and_damage_ticks() {
     game.players[0].spawn_protection = 0;
     game.disturb_hive(HIVE, Some(0));
     let slot = game.entities.mob_slots().next().unwrap();
-    assert!(neutral::anger(game.entities.mob(slot)).is_some());
+    assert!(anger(game.entities.mob(slot)).is_some());
     tick(&mut game);
     assert!(bee::has(game.entities.mob(slot), bee::STUNG));
     assert_eq!(game.players[0].effects.level("minecraft:poison"), 1);
-    assert!(neutral::anger(game.entities.mob(slot)).is_none());
+    assert!(anger(game.entities.mob(slot)).is_none());
     for _ in 0..1225 {
         let Some(worker) = game.entities.mob_slots().next() else {
             break;
@@ -287,7 +287,7 @@ fn silk_touch_carries_the_bees_and_honey_through_the_item() {
     assert!(
         game.entities
             .mob_slots()
-            .all(|s| neutral::anger(game.entities.mob(s)).is_some())
+            .all(|s| anger(game.entities.mob(s)).is_some())
     );
 }
 
@@ -418,7 +418,7 @@ fn matches_vanilla_bee_spawns_and_harvests() {
                 let angry = game
                     .entities
                     .mob_slots()
-                    .any(|s| neutral::anger(game.entities.mob(s)).is_some());
+                    .any(|s| anger(game.entities.mob(s)).is_some());
                 let held = game.players[0].inventory.main_hand().item().name();
                 let honey = game.world.block(HIVE).get(HONEY_LEVEL).unwrap();
                 assert_eq!(
@@ -526,7 +526,7 @@ fn check_removal(game: &mut Game, f: &[&str]) {
         .mob_slots()
         .next()
         .map(|s| game.entities.mob(s));
-    let angry = worker.is_some_and(|m| neutral::anger(m).is_some());
+    let angry = worker.is_some_and(|m| anger(m).is_some());
     let delay = worker.map_or(-1, |m| i32::from(Flight::of(m).excluded));
     let honey = game
         .world

@@ -31,8 +31,9 @@ use crate::{
     world::{Dimension, World, chunk::ChunkPos},
 };
 
-/// Goal updates between a stare starting and the enderman taking it up.
-const AGGRO_UPDATES: u8 = 3;
+/// Goal updates between a stare or universal anger starting and the enderman
+/// taking it up and binding `angry_at` (5 updates = 9-10 ticks in vanilla).
+const AGGRO_UPDATES: u8 = 5;
 /// Goal updates far from its target before it teleports closer.
 const FAR_UPDATES: u8 = 15;
 /// Goal updates a target it was hit by may stay out of sight.
@@ -592,14 +593,16 @@ impl Game {
     }
 
     /// A player's blow turns it on them, unless a stare already holds its
-    /// attention.
-    pub(super) fn enderman_hurt_by(&mut self, slot: Slot, player: usize) {
+    /// attention (or `universal_anger` reset `angry_at` to `None`).
+    pub(crate) fn enderman_hurt_by(&mut self, slot: Slot, player: usize) {
         self.start_neutral_anger(slot, player);
         let id = self.players[player].entity_id;
         let mob = self.entities.mob_mut(slot);
-        let mind = Mind::of(mob);
-        if mind.aggro.is_none() && !mind.looking {
-            enderman::set_target(mob, id);
+        if crate::entity::mob::anger(mob).is_some_and(|state| state.target.is_some()) {
+            let mind = Mind::of(mob);
+            if mind.aggro.is_none() && !mind.looking {
+                enderman::set_target(mob, id);
+            }
         }
     }
 

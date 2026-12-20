@@ -255,7 +255,6 @@ const IRON_GOLEM: MobType = MobType {
     },
     hooks: MobHooks {
         neutral: Some(NeutralAnger {
-            universal_reset_on_hit: false,
             can_anger: Some(|mob| mob.state[0] == 0),
             peaceful_passive: false,
             ..NeutralAnger::DEFAULT

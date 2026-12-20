@@ -332,13 +332,64 @@ pub struct BossBar {
     pub last_progress: fn(&mut Mob) -> &mut Option<f32>,
 }
 
+/// Persistent anger state on a neutral mob (`anger_end_time` and optional `angry_at`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Anger {
+    /// Specific target UUID, or `None` when universally angry at any player.
+    pub target: Option<u128>,
+    /// Game tick when anger expires.
+    pub until: i64,
+}
+
+pub fn anger(mob: &Mob) -> Option<Anger> {
+    let extra = mob.extra.as_ref()?;
+    let until = extra.long("anger_end_time")?;
+    if until < 0 {
+        return None;
+    }
+    Some(Anger {
+        target: saved::read_uuid(extra, "angry_at"),
+        until,
+    })
+}
+
+pub fn set_anger(mob: &mut Mob, target: Option<u128>, until: i64) {
+    let data = Arc::make_mut(mob.extra.get_or_insert_with(Default::default));
+    match target {
+        Some(uuid) => {
+            data.insert("angry_at", saved::uuid_words(uuid));
+        }
+        None => {
+            data.remove("angry_at");
+        }
+    }
+    data.insert("anger_end_time", until);
+}
+
+pub fn clear_anger(mob: &mut Mob) {
+    if let Some(extra) = &mut mob.extra {
+        let data = Arc::make_mut(extra);
+        data.remove("angry_at");
+        data.remove("anger_end_time");
+        if data.is_empty() {
+            mob.extra = None;
+        }
+    }
+}
+
+pub fn renew_anger(mob: &mut Mob, until: i64) {
+    if let Some(extra) = &mut mob.extra
+        && let Some(Tag::Long(end)) = Arc::make_mut(extra).get_mut("anger_end_time")
+    {
+        *end = until;
+    }
+}
+
+pub(crate) type NeutralHitHook = fn(&mut crate::game::Game, super::Slot, usize);
+
 /// Neutral-mob anger and forgiveness rules, configured per type on [`MobHooks::neutral`].
 #[derive(Clone, Copy, Debug)]
 pub struct NeutralAnger {
-    /// When `universal_anger` is enabled and a player hurts this mob, clear
-    /// `angry_at` so any nearby attackable player becomes eligible instead of
-    /// staying locked to the original attacker.
-    pub universal_reset_on_hit: bool,
     /// Optional gate for whether this mob may hold anger at all (e.g. an
     /// unstung bee or a non-player-created iron golem).
     pub can_anger: Option<fn(&Mob) -> bool>,
@@ -348,6 +399,9 @@ pub struct NeutralAnger {
     /// Extra cleanup when anger clears (e.g. clearing a bee's rolling flag
     /// or an enderman's stared/creepy target state).
     pub on_clear: Option<fn(&mut Mob)>,
+    /// Optional provocation handler when a player hurts this mob. When `None`,
+    /// the shared neutral hit path starts persistent anger directly.
+    pub(crate) on_hit: Option<NeutralHitHook>,
     /// Whether changing anger marks entity metadata dirty.
     pub sync_metadata: bool,
     /// Whether Peaceful difficulty stops the mob from targeting players.
@@ -356,10 +410,10 @@ pub struct NeutralAnger {
 
 impl NeutralAnger {
     pub const DEFAULT: Self = Self {
-        universal_reset_on_hit: false,
         can_anger: None,
         may_anger_at: None,
         on_clear: None,
+        on_hit: None,
         sync_metadata: false,
         peaceful_passive: true,
     };
@@ -1456,6 +1510,9 @@ impl Mob {
     }
 
     pub fn flee(&mut self) {
+        if self.ty.panic_speed <= 0.0 {
+            return;
+        }
         if !self.panicking() {
             self.reset_navigation();
         }

@@ -2,7 +2,6 @@ use glowberry_data::tags;
 use std::sync::{Arc, OnceLock};
 
 use super::*;
-use crate::entity::saved::{read_uuid, uuid_words};
 use hostile::{Baby, Despawn, Hostile, Melee, PlayerTargeting};
 
 pub const ZOMBIFIED: &str = "minecraft:zombified_piglin";
@@ -64,7 +63,7 @@ pub(super) static ZOMBIFIED_PIGLIN: MobType = MobType {
     sounds: &sounds!("zombified_piglin"),
     hooks: MobHooks {
         neutral: Some(NeutralAnger {
-            universal_reset_on_hit: true,
+            on_hit: Some(crate::game::Game::zombified_hurt_by),
             ..NeutralAnger::DEFAULT
         }),
         metadata: Some(|mob, values| values.push((16, EntityData::Bool(mob.age < 0)))),
@@ -150,59 +149,6 @@ pub(crate) fn equip_mainhand(mob: &mut Mob, shared: &OnceLock<Arc<Compound>>, na
         }
     } else {
         mob.extra = Some(Arc::clone(default));
-    }
-}
-
-/// Persistent anger state on a neutral mob (`anger_end_time` and optional `angry_at`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Anger {
-    /// Specific target UUID, or `None` when universally angry at any player.
-    pub target: Option<u128>,
-    /// Game tick when anger expires.
-    pub until: i64,
-}
-
-pub fn anger(mob: &Mob) -> Option<Anger> {
-    let extra = mob.extra.as_ref()?;
-    let until = extra.long("anger_end_time")?;
-    if until < 0 {
-        return None;
-    }
-    Some(Anger {
-        target: read_uuid(extra, "angry_at"),
-        until,
-    })
-}
-
-pub fn set_anger(mob: &mut Mob, target: Option<u128>, until: i64) {
-    let data = Arc::make_mut(mob.extra.get_or_insert_with(Default::default));
-    match target {
-        Some(uuid) => {
-            data.insert("angry_at", uuid_words(uuid));
-        }
-        None => {
-            data.remove("angry_at");
-        }
-    }
-    data.insert("anger_end_time", until);
-}
-
-pub fn clear_anger(mob: &mut Mob) {
-    if let Some(extra) = &mut mob.extra {
-        let data = Arc::make_mut(extra);
-        data.remove("angry_at");
-        data.remove("anger_end_time");
-        if data.is_empty() {
-            mob.extra = None;
-        }
-    }
-}
-
-pub fn renew_anger(mob: &mut Mob, until: i64) {
-    if let Some(extra) = &mut mob.extra
-        && let Some(Tag::Long(end)) = Arc::make_mut(extra).get_mut("anger_end_time")
-    {
-        *end = until;
     }
 }
 

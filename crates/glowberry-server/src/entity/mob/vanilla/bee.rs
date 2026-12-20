@@ -56,9 +56,9 @@ pub(super) static BEE: MobType = MobType {
     },
     hooks: MobHooks {
         neutral: Some(NeutralAnger {
-            universal_reset_on_hit: true,
             can_anger: Some(|mob| !has(mob, STUNG)),
             on_clear: Some(|mob| set(mob, ROLLING, false)),
+            on_hit: Some(crate::game::Game::bee_hurt_by),
             sync_metadata: true,
             ..NeutralAnger::DEFAULT
         }),
@@ -69,10 +69,7 @@ pub(super) static BEE: MobType = MobType {
                 18,
                 EntityData::Byte(mob.state[0] & (NECTAR | STUNG | ROLLING)),
             ));
-            values.push((
-                19,
-                EntityData::VarLong(nether::anger(mob).map_or(-1, |a| a.until)),
-            ));
+            values.push((19, EntityData::VarLong(anger(mob).map_or(-1, |a| a.until))));
         }),
         read_field: Some(read),
         write_fields: Some(write),

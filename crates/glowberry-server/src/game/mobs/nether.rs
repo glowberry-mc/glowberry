@@ -20,12 +20,11 @@ use crate::{
         ITEMS, intersects,
         item::NEVER_PICK_UP,
         mob::{
-            BABY_AGE, block_at,
+            BABY_AGE, anger, block_at,
             nether::{
                 ADMIRE_DISABLED, ADMIRES, ANGRY_AT, BRUTE, BRUTE_HOME, HOGLIN, INGOT, PIGLIN,
-                ZOGLIN, ZOMBIFIED, anger, conversion_time, equip_brute, forget,
-                immune_to_conversion, memory, remember, set_conversion_time, set_offhand,
-                store_loved_item, tick_memory,
+                ZOGLIN, ZOMBIFIED, conversion_time, equip_brute, forget, immune_to_conversion,
+                memory, remember, set_conversion_time, set_offhand, store_loved_item, tick_memory,
             },
         },
         saved::{read_uuid, uuid_words},
@@ -53,17 +52,16 @@ impl Game {
         if !attackable(&self.players[player]) {
             return;
         }
+        if let Some(spec) = self.entities.mob(slot).ty.hooks.neutral {
+            match spec.on_hit {
+                Some(on_hit) => on_hit(self, slot, player),
+                None => {
+                    self.start_neutral_anger(slot, player);
+                }
+            }
+            return;
+        }
         match self.entities.mob(slot).type_id.name() {
-            crate::entity::mob::vanilla::bee::NAME => {
-                self.anger_bees(self.entities.mob(slot).pos, player, 16.0)
-            }
-            "minecraft:iron_golem" => {
-                self.start_neutral_anger(slot, player);
-            }
-            ZOMBIFIED => {
-                self.start_zombified_anger(slot, player);
-                self.alert_zombified_neighbours(slot, player);
-            }
             PIGLIN => self.piglin_hurt(slot, player),
             BRUTE => {
                 let uuid = self.players[player].uuid.as_u128();
@@ -75,9 +73,13 @@ impl Game {
                 );
             }
             _ if self.entities.mob(slot).ty.hooks.shy_in_light => self.retaliate(slot, player),
-            crate::entity::mob::vanilla::enderman::NAME => self.enderman_hurt_by(slot, player),
             _ => {}
         }
+    }
+
+    pub(crate) fn zombified_hurt_by(&mut self, slot: Slot, player: usize) {
+        self.start_zombified_anger(slot, player);
+        self.alert_zombified_neighbours(slot, player);
     }
 
     pub(super) fn tick_zombified_alert(&mut self, slot: Slot) {
@@ -127,7 +129,7 @@ impl Game {
         }
         let player_id = self.players[index].entity_id;
         let mob = self.entities.mob_mut(slot);
-        if mob.goal_target != player_id {
+        if anger(mob).is_some_and(|state| state.target.is_some()) && mob.goal_target != player_id {
             mob.goal_target = player_id;
             mob.reset_navigation();
             mob.goals
@@ -166,10 +168,6 @@ impl Game {
             self.start_zombified_anger(slot, player);
         }
     }
-}
-
-pub(super) fn anger_expiry(now: i64, rng: &mut Rng) -> i64 {
-    now.saturating_add(rng.between(400, 780))
 }
 
 fn alert_delay(rng: &mut Rng) -> u8 {
