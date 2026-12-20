@@ -357,6 +357,9 @@ pub(crate) struct Player {
     on_ground: bool,
     /// Moved since the last tick, so others need an update.
     moved: bool,
+    /// True for play-time teleports, whose accept clears `on_ground` (unlike the
+    /// initial login sync, which keeps the saved flag).
+    teleport_clears_ground: bool,
     view: View,
     chunks: ChunkSender,
     /// Movement is ignored until the client confirms this teleport.
@@ -455,6 +458,7 @@ impl Player {
             relative_flags,
         });
         self.awaiting_teleport = Some(self.last_teleport_id);
+        self.teleport_clears_ground = true;
     }
 
     /// A sink for packets that ignores a closed connection, as `send` does.
@@ -1024,8 +1028,12 @@ impl Game {
             position,
             yaw,
             pitch,
-            on_ground: false,
+            on_ground: data
+                .as_ref()
+                .and_then(|data| data.data.bool("OnGround"))
+                .unwrap_or(false),
             moved: false,
+            teleport_clears_ground: false,
             view: self.view_for(center, joining.client.view_distance),
             chunks: ChunkSender::new(),
             awaiting_teleport: Some(1),
@@ -1769,6 +1777,9 @@ impl Game {
             play::Serverbound::AcceptTeleportation(id) => {
                 if player.awaiting_teleport == Some(id) {
                     player.awaiting_teleport = None;
+                    if std::mem::take(&mut player.teleport_clears_ground) {
+                        player.on_ground = false;
+                    }
                 }
             }
             play::Serverbound::MovePlayer(movement) => self.move_player(index, movement),
@@ -2157,7 +2168,6 @@ impl Game {
         player.position = position;
         player.last_tick_position = position;
         player.motion.reset_position();
-        player.on_ground = false;
         player.known_movement = [0.0; 3];
         player.yaw = angles[0] + if relative[3] { previous[0] } else { 0.0 };
         player.pitch = (angles[1] + if relative[4] { previous[1] } else { 0.0 }).clamp(-90.0, 90.0);
