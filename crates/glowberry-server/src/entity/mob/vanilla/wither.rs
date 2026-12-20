@@ -26,14 +26,17 @@ impl Heads {
 }
 
 pub(super) static WITHER: MobType = MobType {
-    attributes: &[(Attribute::FlyingSpeed, 0.6)],
+    attributes: &[
+        (Attribute::AttackDamage, 2.),
+        (Attribute::FlyingSpeed, 0.6_f32 as f64),
+    ],
     riding: &Riding::DEFAULT,
     translation: "entity.minecraft.wither",
     max_health: 300.,
     width: 0.9_f32 as f64,
     height: 3.5,
     eye_height: 2.975_f32 as f64,
-    speed: 0.6,
+    speed: 0.6_f32 as f64,
     navigation: &navigation::FARM_GROUND,
     follow_range: 40.,
     panic_speed: 0.,
