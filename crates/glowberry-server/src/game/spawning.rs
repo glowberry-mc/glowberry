@@ -673,10 +673,15 @@ impl SpawnWorld<'_> {
                     .light()
                     .level(channel, (pos.x & 15) as usize, pos.y, (pos.z & 15) as usize)
             };
+            let exposed = if matches!(kind, NaturalSpawn::Guardian) {
+                self.exposed_water(pos, self.terrain.sea_level())
+            } else {
+                self.terrain.sees_sky(pos)
+            };
             (
                 level(Channel::Sky),
                 level(Channel::Block),
-                self.terrain.sees_sky(pos),
+                exposed,
                 self.terrain.sea_level(),
             )
         })
@@ -724,7 +729,10 @@ impl SpawnWorld<'_> {
                 || (permits_powder_snow && state == glowberry_data::block::POWDER_SNOW)
         };
         let above = BlockPos::new(pos.x, pos.y + 1, pos.z);
-        if matches!(kind, NaturalSpawn::Submerged { .. }) {
+        if matches!(
+            kind,
+            NaturalSpawn::Submerged { .. } | NaturalSpawn::Guardian
+        ) {
             if !below.data().fluid.is_water()
                 || !self.terrain.block(pos).data().fluid.is_water()
                 || self.terrain.block(above).blocks_spawn_column()
@@ -757,6 +765,10 @@ impl SpawnWorld<'_> {
                 // Animal placement uses raw light even at midnight.
                 let (sky, block, _, _) = environment();
                 sky.max(block) > 8
+            }
+            NaturalSpawn::Guardian => {
+                self.terrain.difficulty() != Difficulty::Peaceful
+                    && (random.below(20) == 0 || !environment().2)
             }
             NaturalSpawn::AnyLightMonster => true,
             NaturalSpawn::Outpost => patrol::light_allows(self.terrain.block_light(pos)),
@@ -799,6 +811,22 @@ impl SpawnWorld<'_> {
                 }
             }
         }
+    }
+
+    // Water attenuates skylight. Check the sky at sea level, then look for a
+    // non-liquid light-blocking roof between there and the spawn.
+    fn exposed_water(&self, pos: BlockPos, sea_level: i32) -> bool {
+        if pos.y >= sea_level {
+            return self.terrain.sees_sky(pos);
+        }
+        self.terrain
+            .sees_sky(BlockPos::new(pos.x, sea_level, pos.z))
+            && (pos.y + 1..sea_level).all(|y| {
+                let state = self.terrain.block(BlockPos::new(pos.x, y, pos.z)).data();
+                state.light_block == 0
+                    || state.block == block::WATER.block()
+                    || state.block == block::LAVA.block()
+            })
     }
 
     fn sees_sky_above_powder_snow(&self, mut pos: BlockPos) -> bool {

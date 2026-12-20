@@ -55,6 +55,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
     registry.register(bee::NAME, &bee::BEE);
     illager::register(registry);
     aquatic::register(registry);
+    guardian::register(registry);
     companions::register(registry);
     mounts::register(registry);
 }
@@ -85,6 +86,7 @@ mod endermite;
 pub(crate) mod farm;
 pub(crate) mod frostbite;
 pub(crate) mod ghast;
+pub(crate) mod guardian;
 pub(crate) mod illager;
 pub(crate) mod mounts;
 pub(crate) mod nether;

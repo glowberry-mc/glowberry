@@ -37,6 +37,9 @@ impl Game {
         if mob.health <= 0.0 {
             return None;
         }
+        if matches!(mob.ty.hooks.attack, Some(AttackGoal::Beam { .. })) {
+            return target;
+        }
         if kind.appearance == Appearance::Darkening && mob.state[1] > 0 {
             let mob = self.entities.mob_mut(slot);
             mob.state[1] -= 1;

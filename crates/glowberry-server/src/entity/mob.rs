@@ -234,6 +234,7 @@ pub enum NaturalSpawn {
     Slime,
     /// Ghasts attempt one ground spawn per cluster and ignore light.
     Ghast,
+    Guardian,
     /// A creature that starts inside an open lava column.
     LavaCreature,
     Water(&'static Swimmer),
@@ -460,6 +461,9 @@ pub enum FlightGoal {
 /// Attack goals that need the game thread: they fire projectiles or jump.
 #[derive(Clone, Copy, PartialEq)]
 pub enum AttackGoal {
+    Beam {
+        elder: bool,
+    },
     Raider(vanilla::illager::Role),
     Witch,
     Vex,
@@ -1573,7 +1577,10 @@ impl Mob {
         let eye = [x, y + eye_height, z];
         let swimmer = self.ty.hooks.swimmer;
         if let Some(kind) = swimmer {
-            if wet || (kind.amphibious && terrain.rains_at(block_at(self.pos))) {
+            if wet
+                || self.ty.hostile.as_ref().is_some_and(|h| h.water_breathing)
+                || (kind.amphibious && terrain.rains_at(block_at(self.pos)))
+            {
                 self.air = kind.air;
             } else if self.health > 0.0 && !(kind.amphibious && self.no_ai) {
                 self.air = self.air.saturating_sub(1);

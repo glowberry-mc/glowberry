@@ -59,6 +59,8 @@ pub(crate) mod scoreboard;
 mod sequences;
 pub(crate) use glowberry_block_updates::sky;
 pub(crate) mod border;
+#[cfg(test)]
+mod monument_tests;
 mod spawn;
 mod storage;
 mod timing;

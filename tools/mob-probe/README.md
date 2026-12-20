@@ -1436,3 +1436,23 @@ and Hard. The replay allows the blue count to vary by a fifth.
 
 Use `tools/azbot/run-e2e.sh wither <server> <bot>` for survival placement,
 bossbar progress, surviving damage from the spawn explosion and hurting the boss.
+
+## Guardians
+
+Run `tools/mob-probe/run.sh "$ref/diver" guardians` in a fresh directory.
+The diver starts eight blocks away in a covered pool. Both guardians
+start with a target so the trace separates charge time from target selection.
+It records base attributes, tick-by-tick beam visibility and health, beam
+damage across Easy, Normal and Hard with and without diamond armour,
+close-range targeting and line-of-sight aborts, spikes across difficulties
+(stationary, moving, arrow and lethal hits), elder Mining Fatigue timing,
+range, silent flag, existing-effect thresholds and game modes, twelve ticks
+on land (height, vertical velocity, air supply and moving flag), player kill
+drops, experience and Peaceful despawning.
+
+```sh
+GLOWBERRY_GUARDIAN_TRACE="$ref/diver/mobs.txt" cargo test -p glowberry-server --lib guardian_attacks
+```
+
+Use `tools/azbot/run-e2e.sh guardian <server> <bot>` for a live pool test
+covering the beam, thorns, kill and elder Mining Fatigue.

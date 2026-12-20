@@ -119,3 +119,18 @@ void, lava and a hill, and each kind of bastion, two of them on peaceful.
 
 `cargo xtask worlddiff --structures` covers those against a real vanilla
 world ([World generation comparisons](../../docs/worlddiff.md)).
+
+## Guardian bounds and elders
+
+The spawn probe presents the same start on both sides of each face.
+Use the seed 1 basin so the boundary rows and saved pieces describe
+the same monument. The replay reads the start, installs references in
+the sampled chunks, checks the monster, axolotl and underground water
+creature overrides and loads and resaves the elders.
+
+```sh
+tools/structure-probe/places.sh "$ref" monument_basin_1
+tools/spawn-probe/run.sh monument "$ref/bounds" > "$ref/bounds.txt"
+cat "$ref/place/monument_basin_1.txt" "$ref/bounds.txt" > "$ref/monument.txt"
+GLOWBERRY_MONUMENT_TRACE="$ref/monument.txt" cargo test -p glowberry-server --lib guardian_bounds
+```

@@ -164,6 +164,9 @@ impl Navigation for Water {
 
 impl Swimmer {
     pub fn steer(&self, mob: &mut Mob, step: Option<Step>, wet: bool, rng: &mut Rng) -> bool {
+        if matches!(mob.ty.hooks.attack, Some(AttackGoal::Beam { .. })) {
+            return guardian::steer(mob, step, wet, rng);
+        }
         mob.panic_ticks = mob.panic_ticks.saturating_sub(1);
         if !wet {
             if mob.on_ground && self.flop.is_some() {
@@ -216,7 +219,11 @@ impl Swimmer {
     pub fn drift(&self, terrain: &dyn Terrain, mob: &mut Mob, rng: &mut Rng) {
         if !self.jet {
             mob.vel = mob.vel.map(|v| v * 0.9);
-            if !self.amphibious {
+            if matches!(mob.ty.hooks.attack, Some(AttackGoal::Beam { .. })) {
+                if !guardian::moving(mob) && mob.goal_target == 0 {
+                    mob.vel[1] -= 0.005;
+                }
+            } else if !self.amphibious {
                 mob.vel[1] -= 0.005;
             }
             return;

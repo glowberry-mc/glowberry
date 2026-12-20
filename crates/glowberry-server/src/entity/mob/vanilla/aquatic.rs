@@ -4,6 +4,7 @@
 mod bucket;
 pub use bucket::{catch, release};
 mod movement;
+pub(super) const WATER: movement::Water = movement::Water { amphibious: false };
 pub(super) const AMPHIBIOUS: movement::Water = movement::Water { amphibious: true };
 use super::*;
 
@@ -304,7 +305,7 @@ pub const fn definition(
         navigation: if kind.amphibious {
             &movement::Water { amphibious: true }
         } else {
-            &movement::Water { amphibious: false }
+            &WATER
         },
         follow_range: 16.0,
         panic_speed: 1.25,
