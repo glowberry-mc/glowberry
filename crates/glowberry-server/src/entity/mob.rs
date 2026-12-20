@@ -407,6 +407,12 @@ pub struct MobHooks {
     /// Advances powder snow exposure and returns the replacement and level event.
     pub snow_conversion: Option<SnowConversion>,
     pub lava_walker: bool,
+    /// Damage dealt back to a direct melee attacker as thorns, or zero.
+    pub retaliation: Option<fn(&Mob, &str, bool) -> f32>,
+    /// Runs after the mob survives damage.
+    pub on_hurt: Option<fn(&mut Mob)>,
+    /// Consumes a pending forced idle stroll on the next goal update.
+    pub take_forced_stroll: Option<fn(&mut Mob) -> bool>,
     /// Replaces the ordinary melee or ranged goal.
     pub attack: Option<AttackGoal>,
 
@@ -548,6 +554,9 @@ impl MobHooks {
         water_conversion: None,
         snow_conversion: None,
         lava_walker: false,
+        retaliation: None,
+        on_hurt: None,
+        take_forced_stroll: None,
         attack: None,
 
         loot_table: None,

@@ -56,6 +56,9 @@ pub enum SwimGoal {
     Hunt,
 }
 
+pub type SwimSteer = fn(&mut Mob, Option<navigation::Step>, bool, &mut Rng) -> bool;
+pub type SwimDrift = fn(&dyn Terrain, &mut Mob, &mut Rng);
+
 /// Register the same rules for movement, spawning and bucket interactions.
 /// A new fish can override just the fields that differ from FISH.
 pub struct Swimmer {
@@ -72,6 +75,10 @@ pub struct Swimmer {
     pub amphibious: bool,
     pub growth: Growth,
     pub tracking_range: f64,
+    /// Idle roam denominator per goal update.
+    pub stroll: u32,
+    pub steer: Option<SwimSteer>,
+    pub drift: Option<SwimDrift>,
 }
 
 fn open_water(column: &WaterColumn<'_>) -> bool {
@@ -93,6 +100,9 @@ pub const FISH: Swimmer = Swimmer {
     amphibious: false,
     growth: Growth::Fixed,
     tracking_range: 64.,
+    stroll: 30,
+    steer: None,
+    drift: None,
 };
 
 const JET: Swimmer = Swimmer {
@@ -221,6 +231,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
             amphibious: true,
             growth: Growth::Ageable,
             tracking_range: 160.,
+            stroll: 4,
             appearance: Colour,
             spawn: Some(|c| tags::block::AXOLOTLS_SPAWNABLE_ON.contains(c.blocks[0].block().0)),
             bucket: Some(Bucket {
@@ -245,6 +256,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
             goal: SwimGoal::Roam,
             growth: Growth::Larva,
             tracking_range: 160.,
+            stroll: 12,
             school: None,
             spawn: None,
             flop: Some("minecraft:entity.tadpole.flop"),

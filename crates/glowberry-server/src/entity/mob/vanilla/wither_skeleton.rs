@@ -24,6 +24,7 @@ pub(super) static WITHER_SKELETON: MobType = MobType {
             search_interval: 5,
             unseen_updates: 30,
             disguise: Some("minecraft:wither_skeleton_skull"),
+            min_range: 0.,
         },
         despawn: Despawn::MONSTER,
         // The bare-hand damage of any monster. Spawning raises it to 4 in the

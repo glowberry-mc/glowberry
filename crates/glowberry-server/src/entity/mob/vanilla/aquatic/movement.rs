@@ -37,11 +37,12 @@ fn bank(view: &View<'_>, pos: BlockPos) -> bool {
 impl Navigation for Water {
     fn can_plan(&self, terrain: &dyn Terrain, mob: &Mob) -> bool {
         !mob.ty.hooks.swimmer.is_some_and(|kind| kind.jet)
-            && (physics::in_water(terrain, mob.pos) || self.amphibious && mob.on_ground)
+            && (mob.travel_fluid(terrain) == Some(TravelFluid::Water)
+                || self.amphibious && mob.on_ground)
     }
 
     fn start(&self, view: &mut View<'_>, mob: &Mob) -> Option<BlockPos> {
-        if self.amphibious && !physics::in_water(view.terrain, mob.pos) {
+        if self.amphibious && mob.travel_fluid(view.terrain) != Some(TravelFluid::Water) {
             return navigation::FARM_GROUND.start(view, mob);
         }
         self.project(view, block_at(mob.pos))
@@ -94,7 +95,7 @@ impl Navigation for Water {
     fn sample(&self, view: &mut View<'_>, mob: &Mob, rng: &mut Rng, _: bool) -> Destinations {
         let at = block_at(mob.pos);
         let mut points = Destinations::new();
-        if self.amphibious && !physics::in_water(view.terrain, mob.pos) {
+        if self.amphibious && mob.travel_fluid(view.terrain) != Some(TravelFluid::Water) {
             // In darkness most walks stay on land. One water search in four
             // fits the crossings over 400 ticks, including repeat walks.
             if mob.ty.hooks.seeks_shore && !view.terrain.bright_outside() && rng.below(4) != 0 {
@@ -144,14 +145,17 @@ impl Navigation for Water {
                 }
             }
         }
-        for _ in 0..10 {
+        for attempt in 0..64 {
             let pos = BlockPos::new(
                 at.x + rng.between(-10, 10) as i32,
                 at.y + rng.between(-5, 5) as i32,
                 at.z + rng.between(-10, 10) as i32,
             );
-            if open(view, pos) {
+            if pos != at && open(view, pos) {
                 points.push(pos);
+            }
+            if attempt >= 9 && !points.is_empty() {
+                break;
             }
         }
         points
@@ -164,8 +168,8 @@ impl Navigation for Water {
 
 impl Swimmer {
     pub fn steer(&self, mob: &mut Mob, step: Option<Step>, wet: bool, rng: &mut Rng) -> bool {
-        if matches!(mob.ty.hooks.attack, Some(AttackGoal::Beam { .. })) {
-            return guardian::steer(mob, step, wet, rng);
+        if let Some(custom) = self.steer {
+            return custom(mob, step, wet, rng);
         }
         mob.panic_ticks = mob.panic_ticks.saturating_sub(1);
         if !wet {
@@ -217,13 +221,13 @@ impl Swimmer {
     }
 
     pub fn drift(&self, terrain: &dyn Terrain, mob: &mut Mob, rng: &mut Rng) {
+        if let Some(custom) = self.drift {
+            custom(terrain, mob, rng);
+            return;
+        }
         if !self.jet {
             mob.vel = mob.vel.map(|v| v * 0.9);
-            if matches!(mob.ty.hooks.attack, Some(AttackGoal::Beam { .. })) {
-                if !guardian::moving(mob) && mob.goal_target == 0 {
-                    mob.vel[1] -= 0.005;
-                }
-            } else if !self.amphibious {
+            if !self.amphibious {
                 mob.vel[1] -= 0.005;
             }
             return;

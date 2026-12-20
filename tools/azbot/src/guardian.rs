@@ -105,6 +105,8 @@ async fn check(bot: &Client) -> eyre::Result<()> {
         "guardian survived"
     );
     bot.write_command_packet("tp @s 0.5 -60 1.5");
+    bot.write_command_packet("fill -2 -60 23 3 -57 28 stone");
+    bot.write_command_packet("fill -1 -60 24 2 -58 27 water");
     bot.write_command_packet("summon elder_guardian 0.5 -60 25.5");
     for _ in 0..1250 {
         if bot

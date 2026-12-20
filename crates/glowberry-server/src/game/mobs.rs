@@ -959,9 +959,11 @@ impl Game {
         {
             mob.state[0] = 10;
         }
-        let spikes = matches!(mob.ty.hooks.attack, Some(AttackGoal::Beam { .. }))
-            && !vanilla::guardian::moving(mob)
-            && (melee || source == "minecraft:mob_attack");
+        let spikes = mob
+            .ty
+            .hooks
+            .retaliation
+            .map_or(0., |retaliate| retaliate(mob, source, melee));
         let mut thorns = SmallVec::<[_; 4]>::new();
         if player_attack {
             for (index, name, stack) in mob.equipped() {
@@ -1070,6 +1072,11 @@ impl Game {
         }
         if self.entities.mob(slot).ty.hooks.swimmer.is_some() {
             self.hurt_swimmer(slot, amount, attack.cause.map(|(_, at)| at));
+        }
+        if !hurt.killed
+            && let Some(on_hurt) = self.entities.mob(slot).ty.hooks.on_hurt
+        {
+            on_hurt(self.entities.mob_mut(slot));
         }
         if hurt.killed {
             let mob = self.entities.mob_mut(slot);
@@ -1197,20 +1204,20 @@ impl Game {
                 self.anger_from_hit(slot, index);
                 self.alert_wolves(slot, index);
             }
-            if spikes {
-                self.hurt_from(index, DamageKind::Thorns, 2., Some((id, pos)));
+            if spikes > 0. {
+                self.hurt_from(index, DamageKind::Thorns, spikes, Some((id, pos)));
             }
             for (piece, name, damage, wear) in thorns {
                 self.hurt(index, crate::vitals::DamageKind::Thorns, damage);
                 self.wear_mob_armour(slot, piece, name, wear);
             }
-        } else if spikes
+        } else if spikes > 0.
             && let Some(other) = attack
                 .direct
                 .and_then(|id| self.entities.by_id(id))
                 .filter(|s| s.is_mob() && *s != slot)
         {
-            self.damage_mob(other, 2., "minecraft:thorns", Some((id, pos)), 0, false);
+            self.damage_mob(other, spikes, "minecraft:thorns", Some((id, pos)), 0, false);
         }
         true
     }

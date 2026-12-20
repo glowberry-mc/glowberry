@@ -71,6 +71,7 @@ pub(super) const fn hostile(damage: f32, experience: i32) -> Hostile {
             search_interval: 5,
             unseen_updates: 30,
             disguise: None,
+            min_range: 0.,
         },
         despawn: Despawn::MONSTER,
         melee: Some(Melee {

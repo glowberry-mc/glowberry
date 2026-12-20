@@ -28,6 +28,7 @@ pub(super) static BLAZE: MobType = MobType {
             search_interval: 5,
             unseen_updates: 30,
             disguise: None,
+            min_range: 0.,
         },
         despawn: Despawn::MONSTER,
         // Only used within two blocks. Its attack goal does the swinging.

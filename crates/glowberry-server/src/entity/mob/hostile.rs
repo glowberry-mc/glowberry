@@ -33,6 +33,8 @@ pub struct PlayerTargeting {
     pub search_interval: u32,
     pub unseen_updates: u8,
     pub disguise: Option<&'static str>,
+    /// Targets closer than this distance (in blocks) are skipped during acquisition.
+    pub min_range: f64,
 }
 
 /// A ranged goal can share targeting and supply its own projectile and ammunition.
