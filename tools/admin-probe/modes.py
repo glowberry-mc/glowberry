@@ -173,6 +173,7 @@ def adventure(client, sync):
             client.send("player_action", b"\4" + bytes(9) + var(seq))
             client.barrier()
     client.send("player_input", b"\0")
+    off_hit = b"\1" + pos + b"\1" + struct.pack(">fff", .5, 1, .5) + bytes(2)
     for mode in ("survival", "adventure"):
         sync(f"gamemode {mode} Alice", "setblock 41 -60 42 lever[face=floor]")
         seq += 1
@@ -181,6 +182,46 @@ def adventure(client, sync):
         client.matched = False
         sync("execute if block 41 -60 42 lever[powered=true] run say matched")
         client.trace.append(["lever", mode, client.matched])
+
+        sync("clear Alice", "setblock 41 -59 42 air", "setblock 41 -60 42 air",
+             f"setblock 41 -60 42 {sign}", "give Alice stone")
+        client.send("player_action", b"\x08" + bytes(9) + var(seq))
+        client.barrier()
+        for click in (hit, off_hit):
+            seq += 1
+            client.send("use_item_on", click + var(seq))
+            client.until("block_changed_ack", var(seq))
+        client.matched = False
+        sync("execute if block 41 -59 42 stone run say matched")
+        client.trace.append(["waxed_sign_offhand", mode, client.matched])
+
+        if mode == "survival":
+            sync("clear Alice", "setblock 41 -59 42 air", "setblock 41 -60 42 air",
+                 f"setblock 41 -60 42 {sign}", "give Alice stone")
+            seq += 1
+            client.send("use_item_on", hit + var(seq))
+            client.until("block_changed_ack", var(seq))
+            client.matched = False
+            sync("execute if block 41 -59 42 stone run say matched")
+            client.trace.append(["waxed_sign_mainhand", mode, client.matched])
+
+            for label, y, ground in (("air", -59.5, False), ("ground", -60, True)):
+                sync("clear Alice", "setblock 41 -59 42 air", "setblock 41 -60 42 air",
+                     f"setblock 41 -60 42 {sign}",
+                     f"tp Alice 41.5 {y} 39.0 180 0",
+                     "give Alice stick")
+                if ground:
+                    client.send("move_player_status_only", b"\1")
+                client.barrier()
+                seq += 1
+                client.send("player_action", b"\0" + pos + b"\1" + var(seq))
+                client.until("block_changed_ack", var(seq))
+                client.matched = False
+                sync("execute if block 41 -60 42 air run say matched")
+                client.trace.append(["stick_haste_sign", label, client.matched])
+                client.send("player_action", b"\x02" + pos + b"\1" + var(seq))
+                client.barrier()
+            sync("clear Alice")
 
     # The bucket uses the view ray. Hanging entities need a free face.
     sync("tp Alice 41.5 -60 40.5 0 50", "kill @e[type=item]")
@@ -236,6 +277,7 @@ level-seed=42
 view-distance=3
 simulation-distance=3
 spawn-protection=0
+difficulty=easy
 hardcore={str(not forced).lower()}
 force-gamemode={str(forced).lower()}
 """)
@@ -294,6 +336,13 @@ force-gamemode={str(forced).lower()}
             if process.poll() is None:
                 command("stop")
                 process.wait(timeout=60)
+    prop = next(
+        (line.split("=", 1)[1].strip()
+         for line in (work / "server.properties").read_text().splitlines()
+         if line.startswith("difficulty=")),
+        None,
+    )
+    trace.append(["properties_difficulty", prop])
     return trace
 
 

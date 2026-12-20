@@ -457,3 +457,39 @@ fn edits_keep_filtered_sign_lines_book_pages_and_titles() {
         }
     }
 }
+
+#[test]
+fn offhand_stone_places_on_waxed_sign_while_mainhand_does_not() {
+    let (_dir, mut game, _) = readers();
+    let BlockEntityData::Sign(sign) = &mut game.world.block_entity_mut(POS).unwrap().data else {
+        panic!()
+    };
+    sign.waxed = true;
+    let above = BlockPos::new(POS.x, POS.y + 1, POS.z);
+    let hit = |hand, sequence| glowberry_protocol::packets::block::UseItemOn {
+        hand,
+        hit: glowberry_protocol::packets::block::BlockHit {
+            pos: POS,
+            face: Direction::Up,
+            cursor: [0.5, 1.0, 0.5],
+            inside: false,
+            world_border: false,
+        },
+        sequence,
+    };
+
+    game.players[0].inventory.set_slot(OFF_HAND, stack("stone"));
+    game.use_item_on(0, hit(Hand::Main, 1));
+    game.use_item_on(0, hit(Hand::Off, 2));
+    assert_eq!(game.world.block(above), block::STONE);
+
+    game.world.set_block(above, block::AIR);
+    game.players[0]
+        .inventory
+        .set_slot(OFF_HAND, ItemStack::EMPTY);
+    game.players[0]
+        .inventory
+        .set_slot(HOTBAR.start, stack("stone"));
+    game.use_item_on(0, hit(Hand::Main, 3));
+    assert_eq!(game.world.block(above), block::AIR);
+}

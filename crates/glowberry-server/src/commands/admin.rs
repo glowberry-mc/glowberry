@@ -847,14 +847,6 @@ fn set_difficulty(game: &mut Game, source: Sender, target: Difficulty) -> Result
             None,
         ));
     }
-    #[cfg(not(target_arch = "wasm32"))]
-    if let Err(error) = game
-        .shared
-        .config
-        .save_property("difficulty", target.as_str())
-    {
-        tracing::warn!("{error}");
-    }
     game.change_difficulty(target);
     feedback(
         game,

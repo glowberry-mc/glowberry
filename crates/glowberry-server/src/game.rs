@@ -126,7 +126,7 @@ mod survival;
 mod tnt;
 mod vehicle_storage;
 mod villagers;
-mod writing;
+pub(crate) mod writing;
 
 const WORLD_BORDER: f64 = crate::world::border::LIMIT as f64;
 
@@ -1017,7 +1017,7 @@ impl Game {
             position,
             yaw,
             pitch,
-            on_ground: true,
+            on_ground: false,
             moved: false,
             view: self.view_for(center, joining.client.view_distance),
             chunks: ChunkSender::new(),
@@ -2059,7 +2059,7 @@ impl Game {
         player.yaw = angles[0] + if relative[3] { previous[0] } else { 0.0 };
         player.pitch = (angles[1] + if relative[4] { previous[1] } else { 0.0 }).clamp(-90.0, 90.0);
         player.moved = true;
-        player.on_ground = true;
+        player.on_ground = false;
 
         let center = ChunkPos::containing(position[0], position[2]);
         if center != player.view.center {

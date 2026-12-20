@@ -67,18 +67,38 @@ fn open_menu(level: &mut BlockWorld<'_>, pos: BlockPos, _: BlockState, actor: &A
     true
 }
 
-pub(super) fn sign(
+pub(super) fn sign_item(
     level: &mut BlockWorld<'_>,
     BlockHit { pos, .. }: BlockHit,
-    _: BlockState,
+    state: BlockState,
     actor: &Actor<'_>,
     hand: Hand,
-    _: &glowberry_protocol::item::ItemStack,
+    item: &glowberry_protocol::item::ItemStack,
 ) -> bool {
+    if !level
+        .world()
+        .is_some_and(|world| crate::game::writing::can_treat_sign(world, pos, state, actor, item))
+    {
+        return false;
+    }
     level.effects.push(Effect::UseSign {
         entity_id: actor.entity_id,
         pos,
         hand,
+    });
+    true
+}
+
+fn sign_default(
+    level: &mut BlockWorld<'_>,
+    pos: BlockPos,
+    _: BlockState,
+    actor: &Actor<'_>,
+) -> bool {
+    level.effects.push(Effect::UseSign {
+        entity_id: actor.entity_id,
+        pos,
+        hand: Hand::Main,
     });
     true
 }
@@ -97,6 +117,7 @@ pub fn register(rules: &mut Rules, block: BlockId, name: &str) {
         _ if ends("copper_chest") || ends("_shulker_box") => open_menu,
         "bell" => take_click,
         _ if ends("_bed") => use_respawn_block,
+        _ if ends("_sign") => sign_default,
         _ => return,
     };
     rules.set_interact(block, interact);
