@@ -83,9 +83,7 @@ impl Rules {
         ];
         for (index, group) in groups.iter().enumerate() {
             for &event in *group {
-                if tags::game_event::VIBRATIONS.contains(event) {
-                    self.register_vibration(event, index as u8 + 1);
-                }
+                self.register_vibration(event, index as u8 + 1);
             }
         }
     }
@@ -412,14 +410,59 @@ impl World {
         }
     }
 
-    pub(crate) fn foot_event(&mut self, rules: &Rules, id: u16, source: [f64; 3], sneaking: bool) {
+    // An entity straddling an edge or farmland can still be supported by a
+    // neighbouring block in its footprint.
+    pub(crate) fn step_floor(&self, pos: [f64; 3], before: [f64; 3], half: f64) -> BlockState {
+        let [x, y, z] = pos;
+        let at = crate::entity::mob::block_at([x, y - 0.01, z]);
+        // A landing can carry the feet past the edge that caught the fall.
+        for [x, _, z] in [pos, before] {
+            let mut floor = None;
+            let mut nearest = f64::INFINITY;
+            for bx in (x - half).floor() as i32..=(x + half).floor() as i32 {
+                for bz in (z - half).floor() as i32..=(z + half).floor() as i32 {
+                    let state = self.block(BlockPos::new(bx, at.y, bz));
+                    let d = (x - f64::from(bx) - 0.5).powi(2) + (z - f64::from(bz) - 0.5).powi(2);
+                    if d < nearest
+                        && state
+                            .data()
+                            .collision
+                            .boxes()
+                            .iter()
+                            .any(|shape| (f64::from(at.y) + shape.max[1] - y).abs() < 1e-6)
+                    {
+                        nearest = d;
+                        floor = Some(state);
+                    }
+                }
+            }
+            if let Some(floor) = floor {
+                return floor;
+            }
+        }
+        self.block(at)
+    }
+
+    pub(crate) fn foot_event(
+        &mut self,
+        rules: &Rules,
+        id: u16,
+        source: [f64; 3],
+        before: [f64; 3],
+        half: f64,
+        sneaking: bool,
+    ) {
         if !self.listening() {
             return;
         }
-        let [x, y, z] = source;
-        let support = crate::entity::mob::block_at([x, y - 0.001, z]);
-        if self.listeners.nearby[tile(ChunkPos::of_block(support))] != 0 {
-            self.game_event(rules, id, source, sneaking, Some(self.block(support)));
+        let origin = BlockPos::new(
+            source[0].floor() as i32,
+            source[1].floor() as i32,
+            source[2].floor() as i32,
+        );
+        if self.listeners.nearby[tile(ChunkPos::of_block(origin))] != 0 {
+            let floor = self.step_floor(source, before, half);
+            self.game_event(rules, id, source, sneaking, Some(floor));
         }
     }
 
@@ -433,6 +476,7 @@ impl World {
         } = event;
         let freq = rules.frequency(id);
         if freq == 0
+            || !tags::game_event::VIBRATIONS.contains(id)
             || sneaking && tags::game_event::IGNORE_VIBRATIONS_SNEAKING.contains(id)
             || affected.is_some_and(|s| tags::block::DAMPENS_VIBRATIONS.contains(s.block().0))
             || pos == origin && matches!(id, BLOCK_PLACE | BLOCK_DESTROY)
@@ -545,29 +589,38 @@ mod tests {
             let mut mods = crate::compiled_mods::Registrations::default();
             let (tx, rx) = std::sync::mpsc::channel();
             mods.listen(
-                "minecraft:stone",
+                "minecraft:lodestone",
                 1,
                 Box::new(move |event| tx.send(event).unwrap()),
             )
             .unwrap();
             mods.vibration("minecraft:item_interact_start", 6).unwrap();
+            mods.vibration("minecraft:step", 15).unwrap();
             mods.install_events(&mut rules);
             let rules = Arc::new(rules);
             world.block_rules = rules.clone();
             let at = BlockPos::new(-1, 0, 0);
             let sensor = BlockPos::new(2, 0, 0);
-            world.set_block(at, block::STONE);
+            world.set_block(at, block::LODESTONE);
             world.set_block(sensor, block::SCULK_SENSOR);
             world.game_event(&rules, ITEM_INTERACT_START, [0.5; 3], true, None);
             let heard = rx.try_recv().unwrap();
             assert_eq!(heard.event, "minecraft:item_interact_start");
             assert!(heard.sneaking);
             world.set_block(at, block::AIR);
+            // Not in #minecraft:vibrations, so the sensor ignores it despite a frequency.
             world.game_event(&rules, ITEM_INTERACT_START, [0.5; 3], false, None);
             let BlockEntityData::Sensor(data) = &world.block_entity(sensor).unwrap().data else {
                 panic!()
             };
+            assert_eq!(data.reading().remaining, 0);
+            // In #minecraft:vibrations, so the sensor hears it with the overridden frequency.
+            world.game_event(&rules, STEP, [0.5; 3], false, None);
+            let BlockEntityData::Sensor(data) = &world.block_entity(sensor).unwrap().data else {
+                panic!()
+            };
             assert_eq!(data.reading().remaining, 2);
+            assert_eq!(rules.frequency(data.reading().event), 15);
             assert!(rx.try_recv().is_err());
             world.set_block(sensor, block::AIR);
             assert!(!world.listening());

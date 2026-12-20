@@ -46,6 +46,7 @@ pub trait Registrar {
     /// Listen within 1 to 16 blocks, measured between block centres.
     fn listen(&mut self, block: &str, radius: u8, handler: GameEventHandler) -> Result<(), String>;
     /// Give a registered game event a sensor frequency from 1 to 15.
+    /// Sensors only react if the event is also in `#minecraft:vibrations`.
     fn vibration(&mut self, event: &str, frequency: u8) -> Result<(), String>;
     fn after_block_break(&mut self, handler: Box<dyn BreakHandler>);
 }
