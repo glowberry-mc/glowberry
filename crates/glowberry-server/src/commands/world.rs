@@ -18,7 +18,7 @@ const PLAYERS: CommandArgument = CommandArgument::Entity {
     players_only: true,
 };
 
-pub(super) fn register(commands: &mut Dispatcher, improved_carts: bool) {
+pub(super) fn register(commands: &mut Dispatcher, has_feature: &dyn Fn(&str) -> bool) {
     let literal = Builder::literal;
     let argument = Builder::argument;
 
@@ -143,7 +143,7 @@ pub(super) fn register(commands: &mut Dispatcher, improved_carts: bool) {
 
     let mut gamerule_root = literal("gamerule").requires(2);
     for rule in VANILLA_RULES {
-        if !rule.enabled(|feature| improved_carts && feature == "minecraft:minecart_improvements") {
+        if !rule.enabled(has_feature) {
             continue;
         }
         let value_arg = match rule.kind {

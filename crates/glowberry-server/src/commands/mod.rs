@@ -266,9 +266,9 @@ pub(super) struct Commands {
 }
 
 impl Commands {
-    pub(super) fn load(improved_carts: bool) -> Self {
+    pub(super) fn load(has_feature: impl Fn(&str) -> bool) -> Self {
         let mut dispatcher = Dispatcher::new();
-        vanilla::register(&mut dispatcher, improved_carts);
+        vanilla::register(&mut dispatcher, &has_feature);
         loot::register(&mut dispatcher);
         #[cfg(feature = "plugins")]
         if !crate::host::embedded() {
@@ -1656,7 +1656,7 @@ mod tests {
 
     #[test]
     fn level_two_command_tree_matches_vanilla_vec3_payloads() {
-        let commands = Commands::load(false);
+        let commands = Commands::load(|_| false);
         let nodes = commands.dispatcher.visible_nodes(2);
         let packet = encode(&DeclareCommands {
             nodes: &nodes,
@@ -1680,7 +1680,7 @@ mod tests {
 
     #[test]
     fn guest_commands_obey_permissions_and_reject_cycles() {
-        let mut commands = Commands::load(false);
+        let mut commands = Commands::load(|_| false);
         commands
             .register_guest_tree(
                 r#"{"nodes":[
@@ -1701,7 +1701,7 @@ mod tests {
 
     #[test]
     fn guest_command_tree_exports_literals_arguments_and_ask_server_suggestions() {
-        let mut commands = Commands::load(false);
+        let mut commands = Commands::load(|_| false);
         let tree_json = r#"{
             "nodes": [
                 {

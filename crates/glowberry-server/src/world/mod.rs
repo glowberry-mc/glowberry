@@ -1020,7 +1020,19 @@ impl World {
 
     #[cfg(test)]
     pub(crate) fn set_cart_experiment(&mut self, enabled: bool) {
-        self.state_mut().improved_carts = enabled;
+        let state = self.state_mut();
+        state.improved_carts = enabled;
+        let mut features = vec![glowberry_nbt::Tag::string("minecraft:vanilla")];
+        if enabled {
+            features.push(glowberry_nbt::Tag::string(
+                "minecraft:minecart_improvements",
+            ));
+        }
+        state.level.data.insert("enabled_features", features);
+    }
+
+    pub fn has_feature(&self, feature: &str) -> bool {
+        crate::packs::has_feature(&self.state().level, feature)
     }
 
     pub fn cart_speed_limit(&self) -> Option<f64> {

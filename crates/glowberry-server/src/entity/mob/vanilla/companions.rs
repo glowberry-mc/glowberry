@@ -247,8 +247,9 @@ static WOLF_TYPE: MobType = MobType {
     panic_speed: 0.,
     hooks: MobHooks {
         neutral: Some(NeutralAnger {
-            universal_reset_on_hit: true,
             may_anger_at: Some(|mob, uuid| owner(mob) != Some(uuid)),
+            // Pack anger and sitting checks run in `Game::alert_wolves`.
+            on_hit: Some(|_, _, _| {}),
             sync_metadata: true,
             ..NeutralAnger::DEFAULT
         }),

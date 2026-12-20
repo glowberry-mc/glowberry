@@ -698,8 +698,8 @@ impl ChunkSender {
 
 impl Game {
     fn new(shared: Arc<Shared>, world: World) -> Self {
-        let improved_carts = world.cart_speed_limit().is_some();
-        Self::with_commands(shared, world, commands::Commands::load(improved_carts))
+        let commands = commands::Commands::load(|feature| world.has_feature(feature));
+        Self::with_commands(shared, world, commands)
     }
 
     fn with_commands(shared: Arc<Shared>, world: World, commands: commands::Commands) -> Self {
@@ -1660,15 +1660,10 @@ impl Game {
     }
 
     fn send_game_rule_values(&self, index: usize) {
-        let improved_carts = self.world.cart_speed_limit().is_some();
         let rules = self.world.game_rules();
         let values: Vec<(&str, String)> = glowberry_anvil::VANILLA_RULES
             .iter()
-            .filter(|rule| {
-                rule.enabled(|feature| {
-                    improved_carts && feature == "minecraft:minecart_improvements"
-                })
-            })
+            .filter(|rule| rule.enabled(|feature| self.world.has_feature(feature)))
             .map(|rule| (rule.id, rules.get(rule).to_string()))
             .collect();
         self.players[index].send(&play::GameRuleValues(&values));

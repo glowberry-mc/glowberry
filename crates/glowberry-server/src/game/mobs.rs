@@ -490,7 +490,7 @@ impl Game {
                 || (mob.goal_target != 0
                     && mob.ty.hooks.swimmer.is_none()
                     && mob.ty.hooks.mount.is_none()
-                    && crate::entity::mob::vanilla::nether::anger(mob).is_none()))
+                    && crate::entity::mob::anger(mob).is_none()))
             && (mob.ty.hostile.is_none() || (target.is_none() && !nether::hoglin_pacified(mob)))
         {
             self.animal_goal(slot, target).or(target)

@@ -537,7 +537,9 @@ fn companion_behaviour_matches_vanilla() {
                 } else {
                     assert!(game.damage_mob(s, 1., "minecraft:player_attack", attacker, 0, false));
                     assert_eq!(
-                        neutral::anger(game.entities.mob(s)).unwrap().target,
+                        crate::entity::mob::anger(game.entities.mob(s))
+                            .unwrap()
+                            .target,
                         Some(game.players[1].uuid.as_u128())
                     );
                 }

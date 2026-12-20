@@ -414,14 +414,19 @@ impl Game {
             })
             .flatten();
         let mob = self.entities.mob(slot);
-        let victim = current
-            .filter(|v| distance_squared(mob.pos, v.position(self)) <= 256.)
-            .or_else(|| {
-                mob.ticks
-                    .is_multiple_of(10)
-                    .then(|| self.find_defender_target(mob, snow))
-                    .flatten()
-            });
+        let current = current.filter(|v| distance_squared(mob.pos, v.position(self)) <= 256.);
+        let search = current.is_none()
+            && if snow {
+                mob.ticks.is_multiple_of(10)
+            } else {
+                mob.ticks == 0 || (mob.goal_update() && self.rng.below(5) == 0)
+            };
+        let mob = self.entities.mob(slot);
+        let victim = current.or_else(|| {
+            search
+                .then(|| self.find_defender_target(mob, snow))
+                .flatten()
+        });
         let Some(victim) = victim else {
             self.entities.mob_mut(slot).goal_target = 0;
             return None;

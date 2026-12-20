@@ -12,7 +12,7 @@ use crate::{
     entity::{
         intersects,
         mob::{
-            approach_angle, block_at, heading, nether as neutral,
+            anger, approach_angle, block_at, heading,
             vanilla::bee::{self, Flight},
         },
     },
@@ -101,6 +101,11 @@ impl Game {
         self.start_neutral_anger(slot, index);
     }
 
+    pub(crate) fn bee_hurt_by(&mut self, slot: Slot, player: usize) {
+        let pos = self.entities.mob(slot).pos;
+        self.anger_bees(pos, player, 16.0);
+    }
+
     pub(super) fn anger_bees(&mut self, [x, y, z]: [f64; 3], index: usize, radius: f64) {
         let bounds = Aabb {
             min: [x - radius, y - 6.0, z - radius],
@@ -112,7 +117,7 @@ impl Game {
                 let mob = self.entities.mob(slot);
                 if mob.type_id.name() == bee::NAME
                     && intersects(&bounds, &mob.bbox())
-                    && neutral::anger(mob).is_none()
+                    && anger(mob).is_none()
                 {
                     nearby.push(slot);
                 }
@@ -134,7 +139,7 @@ impl Game {
         let close = distance_squared(mob.pos, eyes) < 4.0;
         bee::set(mob, bee::ROLLING, close);
         flight.progress = 0;
-        if hostile::melee_reach(mob.bbox(), bounds, 0.2)
+        if hostile::melee_reach(mob.bbox(), bounds, 0.8)
             && !Ray::between(mob.pos, eyes).hits_collision(&self.world)
             && self.strike_living(slot, victim, 2.0)
         {
