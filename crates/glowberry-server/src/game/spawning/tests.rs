@@ -2613,3 +2613,136 @@ fn rabbit_spawns_match_vanilla() {
     assert_eq!(seen.len(), biomes.entries.len());
     assert_eq!(floors, 16);
 }
+
+#[test]
+fn guardian_placement_matches_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_GUARDIAN_SPAWNS") else {
+        return;
+    };
+    let (mut game, _dir) = flat_game();
+    let pos = BlockPos::new(8, 50, 8);
+    load(&mut game, ChunkPos::of_block(pos));
+    let ty = crate::entity::mob::test_type("guardian");
+    let mut rows = 0;
+    let mut sky_rows = 0;
+    for line in std::fs::read_to_string(path).unwrap().lines() {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        match fields[..] {
+            ["cap", "MONSTER", cap, cluster] => {
+                assert_eq!(Category::Monster.cap().to_string(), cap);
+                assert_eq!(ty.cluster_limit().to_string(), cluster);
+            }
+            ["placement", difficulty, sky, column, count] => {
+                game.world.set_difficulty(match difficulty {
+                    "PEACEFUL" => Difficulty::Peaceful,
+                    "EASY" => Difficulty::Easy,
+                    "NORMAL" => Difficulty::Normal,
+                    "HARD" => Difficulty::Hard,
+                    _ => panic!("{line}"),
+                });
+                for (y, c) in (49..).zip(column.bytes()) {
+                    game.world.set_block(
+                        BlockPos::new(8, y, 8),
+                        match c {
+                            b'w' => block::WATER,
+                            b'p' => block::SEAGRASS,
+                            b's' => block::STONE,
+                            b'a' => block::AIR,
+                            _ => panic!("{line}"),
+                        },
+                    );
+                }
+                game.world.set_block(
+                    BlockPos::new(8, 55, 8),
+                    if sky == "true" {
+                        block::AIR
+                    } else {
+                        block::STONE
+                    },
+                );
+                game.world.settle_test_light();
+                let (_, world) = replay_world(&mut game);
+                let exposed = sky == "true";
+                let successes = (0..512)
+                    .filter(|seed| {
+                        world.placement_allows(
+                            pos,
+                            ty,
+                            ty.natural_spawn().unwrap(),
+                            0,
+                            &mut CarverRandom::new(seed * 7919),
+                            || (0, 0, exposed, 63),
+                        )
+                    })
+                    .count();
+                assert_eq!(successes.to_string(), count, "{line}");
+                rows += 1;
+            }
+            ["sky_water", scenario, expected] => {
+                for y in 48..=80 {
+                    game.world.set_block(BlockPos::new(8, y, 8), block::AIR);
+                }
+                let sample = if scenario.starts_with("above_sea") {
+                    for y in 69..=71 {
+                        game.world.set_block(BlockPos::new(8, y, 8), block::WATER);
+                    }
+                    if scenario == "above_sea_stone" {
+                        game.world.set_block(BlockPos::new(8, 75, 8), block::STONE);
+                    }
+                    BlockPos::new(8, 70, 8)
+                } else {
+                    for y in 49..=62 {
+                        game.world.set_block(BlockPos::new(8, y, 8), block::WATER);
+                    }
+                    match scenario {
+                        "open_50" => {}
+                        "stone_55" => {
+                            game.world.set_block(BlockPos::new(8, 55, 8), block::STONE);
+                        }
+                        "stone_62" => {
+                            game.world.set_block(BlockPos::new(8, 62, 8), block::STONE);
+                        }
+                        "stone_63" => {
+                            game.world.set_block(BlockPos::new(8, 63, 8), block::STONE);
+                        }
+                        "stone_70" => {
+                            game.world.set_block(BlockPos::new(8, 70, 8), block::STONE);
+                        }
+                        "glass_55" => {
+                            game.world.set_block(BlockPos::new(8, 55, 8), block::GLASS);
+                        }
+                        "ice_62" => {
+                            game.world.set_block(BlockPos::new(8, 62, 8), block::ICE);
+                        }
+                        "kelp_55" => {
+                            game.world
+                                .set_block(BlockPos::new(8, 55, 8), block::KELP_PLANT);
+                        }
+                        "wslab_55" => {
+                            game.world.set_block(
+                                BlockPos::new(8, 55, 8),
+                                block::OAK_SLAB
+                                    .with(glowberry_data::property::WATERLOGGED, true)
+                                    .unwrap(),
+                            );
+                        }
+                        _ => panic!("{line}"),
+                    }
+                    BlockPos::new(8, 50, 8)
+                };
+                game.world.settle_test_light();
+                let (_, world) = replay_world(&mut game);
+                assert_eq!(
+                    world.exposed_water(sample, 63),
+                    expected == "true",
+                    "{line}"
+                );
+                sky_rows += 1;
+            }
+            _ => panic!("{line}"),
+        }
+    }
+    assert_eq!(rows, 64);
+    assert_eq!(sky_rows, 11);
+    game.world.shutdown();
+}

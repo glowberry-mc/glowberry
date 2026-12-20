@@ -106,6 +106,7 @@ mod fortress;
 mod ghast;
 mod glide;
 mod gravity;
+mod guardian;
 mod hopper;
 mod illagers;
 mod loot;
@@ -197,6 +198,7 @@ async fn main() -> AppExit {
             "--crafter" => state.crafter = true,
             "--shelves" => state.shelves = true,
             "--aquatic" => state.aquatic = true,
+            "--guardian" => state.guardian = true,
             "--bucket" => state.bucket = true,
             "--copper" => state.copper = true,
             "--wither" => state.wither = true,
@@ -336,6 +338,7 @@ pub struct State {
     loot: Option<bool>,
     advancements: Option<bool>,
     aquatic: bool,
+    guardian: bool,
     bucket: bool,
     copper: bool,
     wither: bool,
@@ -638,6 +641,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.cauldron {
         return cauldrons::handle(bot, event).await;
+    }
+    if state.guardian {
+        return guardian::handle(bot, event).await;
     }
     if state.aquatic {
         return aquatic::handle(bot, event).await;

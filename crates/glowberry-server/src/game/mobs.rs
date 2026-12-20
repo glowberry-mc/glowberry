@@ -19,6 +19,7 @@ mod enderman;
 mod farm;
 mod frostbite;
 mod ghast;
+mod guardian;
 pub(super) mod illager;
 mod mounts;
 mod phantom;
@@ -958,6 +959,9 @@ impl Game {
         {
             mob.state[0] = 10;
         }
+        let spikes = matches!(mob.ty.hooks.attack, Some(AttackGoal::Beam { .. }))
+            && !vanilla::guardian::moving(mob)
+            && (melee || source == "minecraft:mob_attack");
         let mut thorns = SmallVec::<[_; 4]>::new();
         if player_attack {
             for (index, name, stack) in mob.equipped() {
@@ -1193,10 +1197,20 @@ impl Game {
                 self.anger_from_hit(slot, index);
                 self.alert_wolves(slot, index);
             }
+            if spikes {
+                self.hurt_from(index, DamageKind::Thorns, 2., Some((id, pos)));
+            }
             for (piece, name, damage, wear) in thorns {
                 self.hurt(index, crate::vitals::DamageKind::Thorns, damage);
                 self.wear_mob_armour(slot, piece, name, wear);
             }
+        } else if spikes
+            && let Some(other) = attack
+                .direct
+                .and_then(|id| self.entities.by_id(id))
+                .filter(|s| s.is_mob() && *s != slot)
+        {
+            self.damage_mob(other, 2., "minecraft:thorns", Some((id, pos)), 0, false);
         }
         true
     }

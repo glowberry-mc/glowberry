@@ -463,3 +463,22 @@ count, use statistic, next mob, NoAI flag, delay, number of choices and
 first choice. See the
 [mob plots](../mob-probe/README.md#spawn-eggs-and-name-tags) for placement,
 offspring and naming.
+
+## Guardians
+
+`guardian-spawns` tries the same 512 seeds for each difficulty, sky
+exposure and three-block column. Letters give the floor, spawn and head
+blocks in order, with w for water, p for seagrass, a for air and s for stone.
+The header records the monster cap and the maximum cluster size. It also
+checks `canSeeSkyFromBelowWater` on real water columns below and above sea
+level with stone, glass, ice, kelp and waterlogged slabs.
+
+```sh
+tools/spawn-probe/run.sh guardian-spawns > "$ref/guardian-spawns.txt"
+GLOWBERRY_GUARDIAN_SPAWNS="$ref/guardian-spawns.txt" cargo test -p glowberry-server --lib guardian_placement
+```
+
+`monument` asks vanilla for the monster, axolotl and underground water
+creature lists on each face of a monument and one block beyond. The
+[structure replay](../structure-probe/README.md#guardian-bounds-and-elders)
+combines these rows with the start and the three elder saves.

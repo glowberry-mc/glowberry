@@ -448,6 +448,39 @@ public final class StructureProbe {
       var piece = selection.isEmpty() ? null : start.getPieces().get(Integer.parseInt(selection));
       if (piece != null) System.out.println("selected " + selection + " " + piece.createTag(context));
       BoundingBox whole = piece == null ? start.getBoundingBox() : piece.getBoundingBox();
+      if (chunks.equals("guardian-spawns")) {
+         // Present the same start on either side so vanilla must test its bounds.
+         var references = new StructureManager(level, new WorldOptions(seed, true, false), null) {
+            @Override public Map<Structure, it.unimi.dsi.fastutil.longs.LongSet> getAllStructuresAt(int x, int y, int z) {
+               return Map.of(structure, it.unimi.dsi.fastutil.longs.LongSets.singleton(origin.pack()));
+            }
+            @Override public void fillStartsForStructure(Structure wanted, it.unimi.dsi.fastutil.longs.LongSet roots,
+                  java.util.function.Consumer<StructureStart> accept) {
+               if (wanted == structure) accept.accept(start);
+            }
+         };
+         for (var direction : net.minecraft.core.Direction.values()) {
+            var centre = whole.getCenter();
+            int depth = switch (direction) {
+               case DOWN -> centre.getY() - whole.minY();
+               case UP -> whole.maxY() - centre.getY();
+               case NORTH -> centre.getZ() - whole.minZ();
+               case SOUTH -> whole.maxZ() - centre.getZ();
+               case WEST -> centre.getX() - whole.minX();
+               case EAST -> whole.maxX() - centre.getX();
+            };
+            for (int offset = 0; offset <= 1; offset++) {
+               var pos = centre.relative(direction, depth + offset);
+               var monsters = flat.getMobsAt(serverLevel(), references, net.minecraft.world.entity.MobCategory.MONSTER, pos);
+               boolean guardian = monsters.unwrap().stream().anyMatch(row ->
+                  row.value().type() == net.minecraft.world.entity.EntityTypes.GUARDIAN);
+               boolean axolotlsEmpty = flat.getMobsAt(serverLevel(), references, net.minecraft.world.entity.MobCategory.AXOLOTLS, pos).isEmpty();
+               boolean undergroundEmpty = flat.getMobsAt(serverLevel(), references, net.minecraft.world.entity.MobCategory.UNDERGROUND_WATER_CREATURE, pos).isEmpty();
+               System.out.println("boundary " + pos.getX() + " " + pos.getY() + " " + pos.getZ() + " " + guardian + " " + axolotlsEmpty + " " + undergroundEmpty);
+            }
+         }
+         return;
+      }
       if (chunks.equals("first")) {
          targets.add(new ChunkPos(whole.minX() >> 4, whole.minZ() >> 4));
       } else if (chunks.equals("all")) {

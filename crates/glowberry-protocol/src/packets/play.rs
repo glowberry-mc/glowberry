@@ -625,6 +625,7 @@ pub enum GameEventKind {
     RainLevelChange = 7,
     ThunderLevelChange = 8,
     PufferfishSting = 9,
+    ElderGuardian = 10,
     /// Whether the death screen is skipped: 1 skips it.
     ImmediateRespawn = 11,
     LimitedCrafting = 12,
