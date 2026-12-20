@@ -261,9 +261,8 @@ impl SearchScratch {
                 Some(_) => None,
             }
         } else if goal == Intent::Stroll && mob.ty.hooks.swimmer.is_some() {
-            // Water paths step along cardinal faces, so a sampled block inside
-            // the 10x5x10 box can exceed the 16-block path budget in Manhattan
-            // steps or sit behind a wall; a partial route still starts the swim.
+            // Vanilla swimmers follow a partial stroll route towards a target
+            // behind a wall or beyond the path budget.
             Some(0)
         } else if goal == Intent::Visit && mob.ty.hooks.adjacent_visits {
             Some(1)
@@ -710,7 +709,6 @@ impl Mob {
         }
         let recomputed = self.advance_path(terrain, finder, rng);
         let update = self.goal_update();
-        let mut forced = false;
         let should_search = if recomputed || !update || self.nav_delay != 0 {
             false
         } else if let Some(path) = &self.path {
@@ -718,15 +716,9 @@ impl Mob {
                 && self.ty.navigation.can_plan(terrain, self)
         } else if !self.ty.navigation.can_plan(terrain, self) {
             false
-        } else if goal != Intent::Stroll {
-            true
-        } else if self
-            .ty
-            .hooks
-            .forced_stroll
-            .is_some_and(|hook| (hook.pending)(self))
+        } else if goal != Intent::Stroll
+            || self.ty.hooks.forced_stroll.is_some_and(|take| take(self))
         {
-            forced = true;
             true
         } else {
             rng.below(if let Some(swimmer) = self.ty.hooks.swimmer {
@@ -766,9 +758,6 @@ impl Mob {
                 self.nav_delay += 15;
             }
             if let Some(route) = route {
-                if forced && let Some(hook) = self.ty.hooks.forced_stroll {
-                    (hook.clear)(self);
-                }
                 // Keep a delayed edit-triggered replan when a regular search
                 // rebuilds a route for the same goal and destination.
                 if self.pending_replan() != Some((route.target, goal)) {

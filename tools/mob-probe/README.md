@@ -1453,13 +1453,16 @@ drops, experience and Peaceful despawning.
 ```sh
 GLOWBERRY_GUARDIAN_TRACE="$ref/diver/mobs.txt" cargo test -p glowberry-server --lib guardian_attacks
 GLOWBERRY_GUARDIAN_REVIEW_TRACE="$ref/review/mobs.txt" cargo test -p glowberry-server --lib guardian_review_matches_vanilla
+GLOWBERRY_GUARDIAN_BOXED_TRACE="$ref/boxed/mobs.txt" cargo test -p glowberry-server --lib guardian_boxed_matches_vanilla
 ```
 
 `guardian-review` adds seeded idle and hit-triggered swimming checks,
 overlapping beams from two guardians, strafing, leaving follow range,
 squid targets, stronger Mining Fatigue edge cases, Thorns armour against
 beams and spikes, flopping in rain, follow-up melee hits and extra
-sky-through-water blocks.
+sky-through-water blocks. `guardian-boxed` hits a guardian boxed into a
+single water cell and refills the pool 6 or 40 ticks later to confirm
+that a failed forced stroll is dropped after one search attempt.
 
 Use `tools/azbot/run-e2e.sh guardian <server> <bot>` for a live pool test
 covering the beam, thorns, kill and elder Mining Fatigue.

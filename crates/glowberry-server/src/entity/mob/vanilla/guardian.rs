@@ -70,10 +70,7 @@ const fn guardian(elder: bool, sounds: &'static MobSounds) -> MobType {
             swimmer: Some(swim),
             retaliation: Some(retaliation),
             on_hurt: Some(trigger_stroll),
-            forced_stroll: Some(ForcedStroll {
-                pending: has_forced_stroll,
-                clear: clear_forced_stroll,
-            }),
+            forced_stroll: Some(take_forced_stroll),
             metadata: Some(|mob, values| {
                 values.push((16, EntityData::Bool(moving(mob))));
                 values.push((17, EntityData::VarInt(beam_id(mob))));
@@ -163,12 +160,10 @@ pub fn trigger_stroll(mob: &mut Mob) {
     mob.state[0] |= FORCE_STROLL;
 }
 
-fn has_forced_stroll(mob: &Mob) -> bool {
-    mob.state[0] & FORCE_STROLL != 0
-}
-
-fn clear_forced_stroll(mob: &mut Mob) {
+fn take_forced_stroll(mob: &mut Mob) -> bool {
+    let forced = mob.state[0] & FORCE_STROLL != 0;
     mob.state[0] &= !FORCE_STROLL;
+    forced
 }
 
 fn beaming(mob: &Mob) -> bool {
