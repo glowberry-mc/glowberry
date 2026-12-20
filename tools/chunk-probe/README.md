@@ -24,3 +24,20 @@ first save.
 It needs Java 25 and the server jar from `cargo xtask datagen`, either in
 `data/` or next to `GLOWBERRY_DATA_DIR`. Use a fresh directory each time and
 keep it outside the repository.
+
+## `--forceUpgrade` retrogen snapshots
+
+`upgrade.sh` creates a small overworld, Nether and End world on an older
+server (default `data/server-26.3.jar`), upgrades it with 26.4's
+`--forceUpgrade` into `<dir>/upgraded`, then loads and resaves the chunks
+normally in vanilla 26.4 into `<dir>/resaved`.
+
+```sh
+tools/chunk-probe/upgrade.sh /tmp/upgrade-world
+GLOWBERRY_UPGRADE_WORLD=/tmp/upgrade-world cargo test -p glowberry-server --lib upgraded_vanilla_world_matches_resaved
+```
+
+The gated test converts every retrogen chunk in `upgraded/` and checks blocks,
+block entities, heightmaps, light, structures, ticks, extras and biomes
+against vanilla 26.4's `resaved/` copy. Keep the output directory outside the
+repository.

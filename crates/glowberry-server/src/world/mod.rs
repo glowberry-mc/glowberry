@@ -637,7 +637,9 @@ impl World {
         }
         let overworld = match &terrain {
             Terrain::Normal(overworld) => Some(overworld.clone()),
-            Terrain::Flat(_) | Terrain::Villages(_) | Terrain::Nether(_) | Terrain::End(_) => None,
+            Terrain::Flat(_, _) | Terrain::Villages(_) | Terrain::Nether(_) | Terrain::End(_) => {
+                None
+            }
         };
         let staged = terrain.staged();
         let flat = overworld.is_none();
@@ -647,7 +649,7 @@ impl World {
         // Only a level.dat edited by hand lacks a spawn.
         let spawn = level.spawn().unwrap_or_else(|| Spawn {
             pos: match &terrain {
-                Terrain::Flat(flat) => [0, flat.surface_y(), 0],
+                Terrain::Flat(flat, _) => [0, flat.surface_y(), 0],
                 Terrain::Villages(villages) => [0, villages.flat.surface_y(), 0],
                 Terrain::Normal(overworld) => spawn::find(&overworld.generator),
                 Terrain::Nether(_) | Terrain::End(_) => {
@@ -2715,7 +2717,7 @@ fn new_terrain(config: &Config, seed: i64) -> (Terrain, WorldGenSettings, Spawn)
 fn existing_terrain(dir: &Path) -> Result<(Terrain, i64), String> {
     let settings = match WorldGenSettings::read(dir) {
         Ok(Some(settings)) => settings,
-        Ok(None) => return Ok((Terrain::Flat(FlatGenerator::classic()), 0)),
+        Ok(None) => return Ok((Terrain::Flat(FlatGenerator::classic(), 0), 0)),
         Err(e) => return Err(format!("reading world_gen_settings.dat: {e}")),
     };
     saved_terrain(dir, &settings)

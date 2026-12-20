@@ -41,8 +41,8 @@ impl Io {
             .external_worldgen()
             .filter(|_| generator.is_some())
             .map(|base| Box::new(Loans::new(dimension, &terrain, base)));
-        let mut generation = Generation::new(terrain, 0, requests.clone());
-        if let Generation::Staged(pipeline) = &mut generation {
+        let mut gen_state = ChunkGen::new(terrain, 0, requests.clone());
+        if let Generation::Staged(pipeline) = &mut gen_state.generation {
             pipeline.prelight = loans.is_some();
         }
         let worker = Worker::new(
@@ -51,7 +51,7 @@ impl Io {
             dimension,
             regions(false),
             EntityStorage::in_memory(regions(true), mobs),
-            generation,
+            gen_state,
             copies.clone(),
             out,
         );

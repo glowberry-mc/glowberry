@@ -617,9 +617,24 @@ pub trait Staged: Send + Sync {
 
     /// Whether the world is on peaceful difficulty.
     fn set_peaceful(&self, peaceful: bool);
+
+    /// The world's biome zoom seed.
+    fn zoom_seed(&self) -> i64;
+
+    /// The biome registry id of a quart cell, used when a retrogen chunk's
+    /// neighbour has no saved biomes on disk.
+    fn biome_at_quart(&self, qx: i32, qy: i32, qz: i32) -> u16;
 }
 
 impl Staged for Overworld {
+    fn zoom_seed(&self) -> i64 {
+        glowberry_terrain::zoom_seed(self.seed)
+    }
+
+    fn biome_at_quart(&self, qx: i32, qy: i32, qz: i32) -> u16 {
+        self.generator.biome_at_quart(qx, qy, qz)
+    }
+
     fn outline(&self, map: &mut maps::MapFile) {
         map.outline(&self.generator);
     }
@@ -696,6 +711,14 @@ impl Nether {
 }
 
 impl Staged for Nether {
+    fn zoom_seed(&self) -> i64 {
+        glowberry_terrain::zoom_seed(self.seed)
+    }
+
+    fn biome_at_quart(&self, qx: i32, _qy: i32, qz: i32) -> u16 {
+        self.generator.biome_at_quart(qx, qz)
+    }
+
     fn terrain(&self, _: &mut Scratch, pos: ChunkPos) -> Chunk {
         let density = timing::STARTS.measure(|| {
             self.structures.as_ref().and_then(|structures| {
@@ -797,6 +820,14 @@ impl Ground for FlatGenerator {
 }
 
 impl Staged for Villages {
+    fn zoom_seed(&self) -> i64 {
+        glowberry_terrain::zoom_seed(self.seed)
+    }
+
+    fn biome_at_quart(&self, _qx: i32, _qy: i32, _qz: i32) -> u16 {
+        self.flat.biome
+    }
+
     fn locate(&self, query: maps::Query) -> Option<maps::Candidate> {
         query.locate(&self.structures, &self.flat)
     }
@@ -880,6 +911,14 @@ impl Ground for End {
 }
 
 impl Staged for End {
+    fn zoom_seed(&self) -> i64 {
+        glowberry_terrain::zoom_seed(self.seed)
+    }
+
+    fn biome_at_quart(&self, qx: i32, _qy: i32, qz: i32) -> u16 {
+        self.generator.biome_at_quart(qx, qz)
+    }
+
     fn terrain(&self, _: &mut Scratch, pos: ChunkPos) -> Chunk {
         timing::TERRAIN.measure(|| {
             convert(
@@ -965,7 +1004,7 @@ impl Ground for glowberry_terrain::Nether {
 /// How a dimension makes new chunks.
 #[derive(Clone)]
 pub enum Terrain {
-    Flat(FlatGenerator),
+    Flat(FlatGenerator, i64),
     Villages(Arc<Villages>),
     Normal(Arc<Overworld>),
     Nether(Arc<Nether>),
@@ -975,7 +1014,7 @@ pub enum Terrain {
 impl Terrain {
     pub(super) fn flat(flat: FlatGenerator, seed: i64, enabled: bool) -> Self {
         if !enabled || !flat.villages {
-            return Self::Flat(flat);
+            return Self::Flat(flat, seed);
         }
         let structures = Structures::flat_villages(seed, flat.biome);
         Self::Villages(Arc::new(Villages {
@@ -993,7 +1032,7 @@ impl Terrain {
             Self::Nether(g) => (g.seed, g.structures.is_some(), None),
             Self::End(g) => (g.seed, false, None),
             Self::Villages(g) => (g.seed, true, Some(&g.flat)),
-            Self::Flat(_) => unreachable!("plain flat worlds have no worker jobs"),
+            Self::Flat(_, _) => unreachable!("plain flat worlds have no worker jobs"),
         }
     }
 
@@ -1001,7 +1040,7 @@ impl Terrain {
     /// IO thread.
     pub fn staged(&self) -> Option<Arc<dyn Staged>> {
         match self {
-            Self::Flat(_) => None,
+            Self::Flat(_, _) => None,
             Self::Villages(generator) => Some(generator.clone()),
             Self::Normal(overworld) => Some(overworld.clone()),
             Self::Nether(nether) => Some(nether.clone()),
