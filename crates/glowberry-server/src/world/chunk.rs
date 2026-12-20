@@ -98,20 +98,16 @@ impl Section {
     }
 
     #[cfg(feature = "embedded")]
-    pub(super) fn read_job(input: &mut &[u8], biomes: bool) -> Option<Self> {
+    pub(super) fn read_job(input: &mut &[u8], biomes: bool, validate: bool) -> Option<Self> {
         use bytes::Buf;
+        // `non_air`, `fluids` and `random_blocks` are trusted counts: checking
+        // them against the block states would require a per-block scan.
         let non_air = input.try_get_u16().ok()?;
-        if non_air > 4096 {
-            return None;
-        }
-        let blocks = Blocks::read_job(input)?;
+        let blocks = Blocks::read_job(input, validate)?;
         let (fluids, random_blocks, biomes) = if biomes {
             let fluids = input.try_get_u16().ok()?;
             let random_blocks = input.try_get_u16().ok()?;
-            if fluids > 4096 || random_blocks > 4096 {
-                return None;
-            }
-            (fluids, random_blocks, Biomes::read_job(input)?)
+            (fluids, random_blocks, Biomes::read_job(input, validate)?)
         } else {
             (0, 0, Biomes::Uniform(0))
         };

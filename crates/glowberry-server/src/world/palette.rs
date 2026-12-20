@@ -63,22 +63,25 @@ impl Entry for BlockState {
     }
 }
 
+static BIOME_COUNT: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| {
+    SyncedRegistry::get("minecraft:worldgen/biome")
+        .expect("vanilla has biomes")
+        .entries
+        .len()
+});
+
 /// Biome ids are network ids in the synced biome registry.
 impl Entry for u16 {
     const MIN_BITS: u8 = 1;
     const NAME: &'static str = "biome";
 
     fn global_bits() -> u8 {
-        let biomes = SyncedRegistry::get("minecraft:worldgen/biome").expect("vanilla has biomes");
-        ceil_log2(biomes.entries.len())
+        ceil_log2(*BIOME_COUNT)
     }
 
     #[cfg(feature = "embedded")]
     fn id_count() -> usize {
-        SyncedRegistry::get("minecraft:worldgen/biome")
-            .expect("vanilla has biomes")
-            .entries
-            .len()
+        *BIOME_COUNT
     }
 
     fn id(self) -> u16 {
@@ -344,6 +347,93 @@ pub enum Container<T> {
 }
 
 #[cfg(feature = "embedded")]
+struct Swar<const B: u32>;
+
+#[cfg(feature = "embedded")]
+impl<const B: u32> Swar<B> {
+    const PER_WORD: usize = 64 / B as usize;
+    const FULL_WORDS: usize = ENTRIES / Self::PER_WORD;
+    const LAST_LANES: usize = ENTRIES % Self::PER_WORD;
+    const LANE_MASK: u64 = (1u64 << B) - 1;
+    const EVEN_ONES: u64 = {
+        let mut m = 0u64;
+        let mut i = 0;
+        while i < Self::PER_WORD {
+            m |= 1u64 << (i * B as usize);
+            i += 2;
+        }
+        m
+    };
+    const ODD_ONES: u64 = {
+        let mut m = 0u64;
+        let mut i = 1;
+        while i < Self::PER_WORD {
+            m |= 1u64 << ((i - 1) * B as usize);
+            i += 2;
+        }
+        m
+    };
+    const EVEN_MASK: u64 = Self::EVEN_ONES * Self::LANE_MASK;
+    const ODD_MASK: u64 = Self::ODD_ONES * Self::LANE_MASK;
+    const EVEN_CARRY: u64 = Self::EVEN_ONES << B;
+
+    fn indices_in_bounds(words: &[u64], limit: u64) -> bool {
+        const {
+            assert!(B >= 1 && B <= 16);
+            assert!((Self::EVEN_CARRY >> B) == Self::EVEN_ONES);
+        }
+        debug_assert!(limit >= 1 && limit < (1u64 << B));
+        let add = (1u64 << B) - limit;
+        let even_add = Self::EVEN_ONES * add;
+        let odd_add = Self::ODD_ONES * add;
+
+        let mut bad = 0u64;
+        for &w in &words[..Self::FULL_WORDS] {
+            let even = (w & Self::EVEN_MASK).wrapping_add(even_add);
+            let odd = ((w >> B) & Self::ODD_MASK).wrapping_add(odd_add);
+            bad |= even | odd;
+        }
+        if (bad & Self::EVEN_CARRY) != 0 {
+            return false;
+        }
+        if Self::LAST_LANES != 0 {
+            let mut w = words[Self::FULL_WORDS];
+            for _ in 0..Self::LAST_LANES {
+                if (w & Self::LANE_MASK) >= limit {
+                    return false;
+                }
+                w >>= B;
+            }
+        }
+        true
+    }
+}
+
+#[cfg(feature = "embedded")]
+fn indices_in_bounds(bits: u8, words: &[u64], limit: usize) -> bool {
+    let limit = limit as u64;
+    match bits {
+        1 => Swar::<1>::indices_in_bounds(words, limit),
+        2 => Swar::<2>::indices_in_bounds(words, limit),
+        3 => Swar::<3>::indices_in_bounds(words, limit),
+        4 => Swar::<4>::indices_in_bounds(words, limit),
+        5 => Swar::<5>::indices_in_bounds(words, limit),
+        6 => Swar::<6>::indices_in_bounds(words, limit),
+        7 => Swar::<7>::indices_in_bounds(words, limit),
+        8 => Swar::<8>::indices_in_bounds(words, limit),
+        9 => Swar::<9>::indices_in_bounds(words, limit),
+        10 => Swar::<10>::indices_in_bounds(words, limit),
+        11 => Swar::<11>::indices_in_bounds(words, limit),
+        12 => Swar::<12>::indices_in_bounds(words, limit),
+        13 => Swar::<13>::indices_in_bounds(words, limit),
+        14 => Swar::<14>::indices_in_bounds(words, limit),
+        15 => Swar::<15>::indices_in_bounds(words, limit),
+        16 => Swar::<16>::indices_in_bounds(words, limit),
+        _ => false,
+    }
+}
+
+#[cfg(feature = "embedded")]
 impl<T: Entry> Container<T> {
     pub(super) fn write_job(&self, out: &mut Vec<u8>) {
         match self {
@@ -365,7 +455,7 @@ impl<T: Entry> Container<T> {
         }
     }
 
-    pub(super) fn read_job(input: &mut &[u8]) -> Option<Self> {
+    pub(super) fn read_job(input: &mut &[u8], validate: bool) -> Option<Self> {
         use bytes::Buf;
         let bits = input.try_get_u8().ok()?;
         let id_count = T::id_count();
@@ -388,12 +478,11 @@ impl<T: Entry> Container<T> {
             if !(T::MIN_BITS..=MAX_LOCAL_BITS).contains(&bits) || palette_len > (1 << bits) {
                 return None;
             }
-            if input.len() < palette_len * 2 {
-                return None;
-            }
+            let (raw_palette, rest) = input.split_at_checked(palette_len * 2)?;
+            *input = rest;
             let mut palette = Vec::with_capacity(palette_len);
-            for _ in 0..palette_len {
-                let id = input.try_get_u16().ok()?;
+            for &chunk in raw_palette.as_chunks::<2>().0 {
+                let id = u16::from_be_bytes(chunk);
                 if usize::from(id) >= id_count {
                     return None;
                 }
@@ -403,28 +492,16 @@ impl<T: Entry> Container<T> {
         };
         let per_word = 64 / usize::from(bits);
         let len = ENTRIES.div_ceil(per_word);
-        if input.len() < len * 8 {
+        let (raw_words, rest) = input.split_at_checked(len * 8)?;
+        *input = rest;
+        let words: Box<[u64]> = raw_words
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|&chunk| u64::from_be_bytes(chunk))
+            .collect();
+        if validate && limit < (1usize << bits) && !indices_in_bounds(bits, &words, limit) {
             return None;
-        }
-        let mut words = Vec::with_capacity(len);
-        for _ in 0..len {
-            words.push(input.try_get_u64().ok()?);
-        }
-        let words = words.into_boxed_slice();
-        if limit < (1usize << bits) {
-            let mask = (1u64 << bits) - 1;
-            let mut remaining = ENTRIES;
-            for &word in &words {
-                let mut w = word;
-                let count = per_word.min(remaining);
-                for _ in 0..count {
-                    if (w & mask) as usize >= limit {
-                        return None;
-                    }
-                    w >>= bits;
-                }
-                remaining -= count;
-            }
         }
         Some(Self::Packed(Box::new(Packed {
             bits,
@@ -1789,6 +1866,66 @@ mod tests {
         assert_eq!(non_air, ENTRIES as u16);
         for (i, &s) in states.iter().enumerate() {
             assert_eq!(blocks.get(i), BlockState(s));
+        }
+    }
+
+    #[cfg(feature = "embedded")]
+    #[test]
+    fn swar_index_scan_matches_scalar_across_all_widths() {
+        for bits in 1u8..=16 {
+            let max_val = 1usize << bits;
+            let per_word = 64 / usize::from(bits);
+            let len = ENTRIES.div_ceil(per_word);
+            let mut limits = vec![1, max_val - 1];
+            if max_val > 3 {
+                limits.push(2);
+                limits.push(max_val / 2);
+                limits.push(max_val / 2 + 1);
+            }
+            limits.sort_unstable();
+            limits.dedup();
+            for limit in limits {
+                // Fill every active lane with `limit - 1`, and set all unused
+                // high bits and trailing lanes to 1s to verify padding is ignored.
+                let mut words = vec![0u64; len];
+                let mut filled = 0;
+                for word in &mut words {
+                    let count = per_word.min(ENTRIES - filled);
+                    for lane in 0..count {
+                        *word |= ((limit - 1) as u64) << (lane * usize::from(bits));
+                    }
+                    let used_bits = count * usize::from(bits);
+                    if used_bits < 64 {
+                        *word |= !0u64 << used_bits;
+                    }
+                    filled += count;
+                }
+                assert!(
+                    indices_in_bounds(bits, &words, limit),
+                    "bits={bits} limit={limit} rejected valid max values with padding"
+                );
+                // Now bump one active lane at a time to `limit` and to `max_val - 1`:
+                // first lane, every lane in word 0, and the final active lane.
+                let mut probe_positions: Vec<usize> = (0..per_word).collect();
+                probe_positions.push(ENTRIES - 1);
+                if ENTRIES >= 2 {
+                    probe_positions.push(ENTRIES - 2);
+                }
+                for idx in probe_positions {
+                    let w = idx / per_word;
+                    let shift = (idx % per_word) * usize::from(bits);
+                    let mask = ((1u64 << bits) - 1) << shift;
+                    for bad in [limit, max_val - 1] {
+                        let saved = words[w];
+                        words[w] = (saved & !mask) | ((bad as u64) << shift);
+                        assert!(
+                            !indices_in_bounds(bits, &words, limit),
+                            "bits={bits} limit={limit} idx={idx} bad={bad} was accepted"
+                        );
+                        words[w] = saved;
+                    }
+                }
+            }
         }
     }
 }

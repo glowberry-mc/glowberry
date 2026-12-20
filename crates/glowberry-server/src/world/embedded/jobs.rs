@@ -20,7 +20,7 @@ const NEEDS_STORAGE: u8 = 3;
 // The common prefix is echoed even for light jobs. The host supplies a
 // fresh entropy seed per instance, the serial separates loans within it.
 const STAGE: usize = 16;
-const HEADER: usize = STAGE + 2 + 8;
+pub(crate) const HEADER: usize = STAGE + 2 + 8;
 const REPLY: u8 = 0x80;
 
 /// A trusted job for a worker running the same build. Keep a copy for retries.
@@ -155,7 +155,8 @@ impl WorldgenWorker {
         if stage == LIGHT {
             let mut chunk = Chunk::empty_in(height);
             for section in &mut chunk.sections {
-                *section = chunk::Section::read_job(&mut input, false).expect("valid worldgen job");
+                *section =
+                    chunk::Section::read_job(&mut input, false, false).expect("valid worldgen job");
             }
             bytes.truncate(HEADER);
             generation::prelight(&mut chunk, &mut self.light);
@@ -186,7 +187,9 @@ impl WorldgenWorker {
                 for (at, slot) in around(centre, 1).zip(region.iter_mut()) {
                     if input.get_u8() != 0 {
                         let chunk = slot.insert(Box::new(Chunk::empty_in(height)));
-                        transfer::read(&mut input, at, chunk, false).expect("valid worldgen job");
+                        transfer::decode(&mut input, height, false, false)
+                            .expect("valid worldgen job")
+                            .commit(at, chunk, false);
                     }
                 }
                 Job::Decorate(centre, region)
@@ -344,11 +347,12 @@ impl Loans {
                 Ok(Request::Prelit(at, chunk))
             }
             Job::Terrain(..) => {
-                let mut chunk = Box::new(Chunk::empty_in(height));
-                transfer::read(&mut input, at, &mut chunk, true)?;
+                let decoded = transfer::decode(&mut input, height, true, true)?;
                 if !input.is_empty() {
                     return None;
                 }
+                let mut chunk = Box::new(Chunk::empty_in(height));
+                decoded.commit(at, &mut chunk, true);
                 self.pending.swap_remove(index);
                 Ok(Request::Generated(Done::Terrain(at, chunk)))
             }
@@ -390,17 +394,14 @@ impl Loans {
                 } else {
                     None
                 };
-                // Decoration replies decode directly into the lent chunks in
-                // `region` before the trailing-bytes check at the end, avoiding
-                // a second copy of up to nine chunks on the hot path. A retry
-                // after a failed decode is still safe because `transfer::read`
-                // validates each chunk before committing it, preserves the
-                // scheduler-owned `noise_biomes` and retained metadata (saved
-                // status, unknown section data and heightmaps), and any later
-                // honest reply overwrites every field the worker owns
-                // (sections, heightmaps, post-processing, block entities, ticks
-                // and `retained.extra`).
-                for (pos, slot) in around(at, 1).zip(region.iter_mut()) {
+                // Decode every present chunk into locals before checking for
+                // trailing bytes, leaving the loan and every lent chunk
+                // untouched if any part of the reply fails. `transfer::write`
+                // already took the lent chunks' sections, so committing moves
+                // the decoded allocations in without an extra copy.
+                let mut decoded: [Option<transfer::DecodedChunk>; 9] =
+                    std::array::from_fn(|_| None);
+                for (slot, out) in region.iter().zip(decoded.iter_mut()) {
                     if decoration.is_none() {
                         let present = match input.try_get_u8().ok()? {
                             0 => false,
@@ -411,16 +412,21 @@ impl Loans {
                             return None;
                         }
                     }
-                    if let Some(chunk) = slot {
-                        transfer::read(&mut input, pos, chunk, false)?;
+                    if slot.is_some() {
+                        *out = Some(transfer::decode(&mut input, height, false, true)?);
                     }
                 }
                 if !input.is_empty() {
                     return None;
                 }
-                let (_, Job::Decorate(_, region)) = self.pending.swap_remove(index) else {
+                let (_, Job::Decorate(_, mut region)) = self.pending.swap_remove(index) else {
                     unreachable!()
                 };
+                for ((pos, slot), chunk) in around(at, 1).zip(region.iter_mut()).zip(decoded) {
+                    if let (Some(slot), Some(chunk)) = (slot, chunk) {
+                        chunk.commit(pos, slot, false);
+                    }
+                }
                 match decoration {
                     Some(decoration) => Ok(Request::Generated(Done::Decorated {
                         centre: at,
