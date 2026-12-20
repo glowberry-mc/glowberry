@@ -80,9 +80,13 @@ impl Game {
     pub(crate) fn zombified_anger_activated(&mut self, slot: Slot, index: usize) {
         let player_id = self.players[index].entity_id;
         let mob = self.entities.mob_mut(slot);
-        if anger(mob).is_some_and(|state| state.target.is_some()) && mob.goal_target != player_id {
-            mob.goal_target = player_id;
-            mob.reset_navigation();
+        if anger(mob).is_some_and(|state| state.target.is_some())
+            && (mob.goal_target != player_id || mob.state[0] == 0)
+        {
+            if mob.goal_target != player_id {
+                mob.goal_target = player_id;
+                mob.reset_navigation();
+            }
             mob.goals
                 .set_hostile(crate::entity::mob::hostile::HostileState {
                     idle_ticks: mob.goals.hostile().idle_ticks,
@@ -150,6 +154,7 @@ impl Game {
                     && !neighbour.no_ai
                     && neighbour.health > 0.0
                     && neighbour.goal_target == 0
+                    && anger(neighbour).is_none()
                     && intersects(&bounds, &neighbour.bbox())
                 {
                     neighbours.push(slot);
@@ -157,7 +162,7 @@ impl Game {
             }
         });
         for slot in neighbours {
-            self.start_neutral_anger(slot, player);
+            self.alert_neutral_mate(slot, player);
         }
     }
 }
