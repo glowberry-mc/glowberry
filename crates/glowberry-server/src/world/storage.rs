@@ -371,7 +371,7 @@ pub fn holds_finished_room(chunk: &ChunkData, room: Room, root: ChunkPos) -> boo
     let (Room::Flagged { structure: id, .. } | Room::Mineshaft { structure: id, .. }) = room;
     let start = pack_reference(root.x, root.z);
     if !matches!(
-        Status::parse(&chunk.status),
+        effective_status(chunk),
         Ok(Status::Full | Status::Generating(Stage::Decorated))
     ) || !chunk
         .extra
@@ -680,26 +680,60 @@ fn check_version(data_version: Option<i32>) -> Result<(), String> {
     }
 }
 
-fn check_retrogen(retrogen: &Option<Retrogen>) -> Result<(), String> {
-    // Before the status: vanilla's upgrade saves a finished chunk that still
-    // needs its block biomes as `noise_biomes`, which on its own means one
-    // that has barely started.
+/// The target status of a retrogen chunk Glowberry can convert on load.
+///
+/// Vanilla 26.4's `--forceUpgrade` saves upgraded chunks at status
+/// `minecraft:noise_biomes` with `retrogen: { target_status, statuses_to_rerun:
+/// ["minecraft:biomes"] }`. Their blocks, block entities, ticks, light,
+/// structures and heightmaps are already at `target_status`; only their
+/// per-block `biomes` need to be zoomed from `noise_biomes`.
+fn retrogen_target(data: &ChunkData) -> Result<Option<&str>, String> {
+    if data.extra.contains("below_zero_retrogen") {
+        return Err("it has a below_zero_retrogen Glowberry can't run".into());
+    }
+    let Some(retrogen) = &data.retrogen else {
+        return Ok(None);
+    };
     match retrogen {
-        None => Ok(()),
-        Some(Retrogen::Rerun {
+        Retrogen::Rerun {
             target_status,
             statuses_to_rerun,
-        }) => Err(format!(
-            "vanilla's upgrade left it {target_status} once it reruns \
-                 {statuses_to_rerun:?}, which Glowberry can't do yet"
+        } if &*data.status == "minecraft:noise_biomes"
+            && matches!(statuses_to_rerun.as_slice(), [s] if &**s == "minecraft:biomes")
+            && matches!(
+                &**target_status,
+                "minecraft:biomes"
+                    | "minecraft:terrain"
+                    | "minecraft:features"
+                    | "minecraft:initialize_light"
+                    | "minecraft:light"
+                    | "minecraft:spawn"
+                    | FULL
+            ) =>
+        {
+            Ok(Some(target_status))
+        }
+        Retrogen::Rerun {
+            target_status,
+            statuses_to_rerun,
+        } => Err(format!(
+            "vanilla's upgrade left it {} -> {target_status} once it reruns \
+             {statuses_to_rerun:?}, which Glowberry can't do",
+            data.status
         )),
-        Some(Retrogen::Unknown(_)) => Err("it has a retrogen Glowberry can't read".into()),
+        Retrogen::Unknown(_) => Err("it has a retrogen Glowberry can't read".into()),
     }
+}
+
+fn effective_status(data: &ChunkData) -> Result<Status, String> {
+    let status = retrogen_target(data)?.unwrap_or(&data.status);
+    Status::parse(status)
 }
 
 /// Reads a stored chunk's NBT, checking its version before its keys, so a
 /// chunk from another version is refused for its version. Also refuses
-/// retrogen so callers looking at room progress never use an upgraded chunk.
+/// unsupported retrogen shapes so callers never touch a chunk Glowberry can't
+/// convert.
 pub fn read_data(bytes: &[u8]) -> Result<ChunkData, String> {
     let root = glowberry_nbt::read_disk_compound_slice(
         &mut &bytes[..],
@@ -708,31 +742,278 @@ pub fn read_data(bytes: &[u8]) -> Result<ChunkData, String> {
     .map_err(|e| e.to_string())?;
     check_version(root.int("DataVersion"))?;
     let data = ChunkData::from_nbt(root).map_err(|e| e.to_string())?;
-    check_retrogen(&data.retrogen)?;
+    retrogen_target(&data)?;
     Ok(data)
+}
+
+/// Sentinel for an absent neighbour biome cell in [`NeighbourBorders`].
+const MISSING_BIOME: u16 = u16::MAX;
+
+/// Maps `(rx, rz)` in the 6x6 quart ring around a chunk to one of the 20
+/// border columns, or `u8::MAX` for the chunk's own 4x4 interior.
+const BORDER_SLOT: [u8; 36] = [
+    0, 1, 2, 3, 4, 5, // rz = 0 (north)
+    6, 255, 255, 255, 255, 7, // rz = 1
+    8, 255, 255, 255, 255, 9, // rz = 2
+    10, 255, 255, 255, 255, 11, // rz = 3
+    12, 255, 255, 255, 255, 13, // rz = 4
+    14, 15, 16, 17, 18, 19, // rz = 5 (south)
+];
+
+/// The single-cell ring of quart biomes from the eight neighbours of a
+/// retrogen chunk. Holds only the 20 border columns (`20 * 4 * sections`
+/// biome ids, ~3.8 KiB in the overworld) so neighbour chunks can be dropped
+/// immediately after their border is read.
+pub struct NeighbourBorders {
+    height: Height,
+    cells: Box<[u16]>,
+}
+
+impl NeighbourBorders {
+    pub fn new(height: Height) -> Self {
+        let quarts_y = height.sections * 4;
+        Self {
+            height,
+            cells: vec![MISSING_BIOME; 20 * quarts_y].into_boxed_slice(),
+        }
+    }
+
+    fn set(&mut self, rx: usize, rz: usize, qyi: usize, biome: u16) {
+        let slot = usize::from(BORDER_SLOT[rz * 6 + rx]);
+        debug_assert!(slot < 20);
+        let quarts_y = self.height.sections * 4;
+        self.cells[slot * quarts_y + qyi] = biome;
+    }
+
+    /// Reads a border cell at quart coordinates `(qx, qy, qz)` for a chunk at
+    /// `(cx, cz)`. `qy` must already be clamped to the dimension's quart range.
+    pub fn get(&self, cx: i32, cz: i32, qx: i32, qy: i32, qz: i32) -> Option<u16> {
+        let rx = usize::try_from(qx - (cx * 4 - 1)).ok()?;
+        let rz = usize::try_from(qz - (cz * 4 - 1)).ok()?;
+        if rx >= 6 || rz >= 6 {
+            return None;
+        }
+        let slot = usize::from(BORDER_SLOT[rz * 6 + rx]);
+        if slot >= 20 {
+            return None;
+        }
+        let qyi = usize::try_from(qy - (self.height.min_y >> 2)).ok()?;
+        let quarts_y = self.height.sections * 4;
+        if qyi >= quarts_y {
+            return None;
+        }
+        let biome = self.cells[slot * quarts_y + qyi];
+        (biome != MISSING_BIOME).then_some(biome)
+    }
+
+    fn strip(delta: i32) -> &'static [(usize, usize)] {
+        match delta {
+            -1 => &[(3, 0)],
+            0 => &[(0, 1), (1, 2), (2, 3), (3, 4)],
+            1 => &[(0, 5)],
+            _ => &[],
+        }
+    }
+
+    /// Extracts the bordering quart cells from an already loaded or queued
+    /// neighbour chunk at `(cx + dx, cz + dz)`.
+    pub fn fill_from_chunk(&mut self, dx: i32, dz: i32, chunk: &Chunk) {
+        let noise = chunk
+            .generation
+            .as_ref()
+            .and_then(|g| g.noise_biomes.as_deref())
+            .or_else(|| {
+                chunk
+                    .retained
+                    .as_deref()
+                    .and_then(|r| r.noise_biomes.as_deref())
+            });
+        let xs = Self::strip(dx);
+        let zs = Self::strip(dz);
+        if let Some(cells) = noise {
+            for (sy, section) in cells.iter().take(self.height.sections).enumerate() {
+                for &(lz, rz) in zs {
+                    for &(lx, rx) in xs {
+                        for ly in 0..4 {
+                            self.set(rx, rz, sy * 4 + ly, section[(ly << 4) | (lz << 2) | lx]);
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        if matches!(status(chunk), Status::Early) {
+            return;
+        }
+        // Vanilla reads a converted full neighbour's per-block biomes at the
+        // (0, 0, 0) block corner of each quart cell.
+        for (sy, section) in chunk.sections.iter().take(self.height.sections).enumerate() {
+            for &(lz, rz) in zs {
+                for &(lx, rx) in xs {
+                    for ly in 0..4 {
+                        let biome =
+                            section
+                                .biomes
+                                .get(palette::section_index(lx * 4, ly * 4, lz * 4));
+                        self.set(rx, rz, sy * 4 + ly, biome);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Extracts the bordering quart cells from a saved neighbour's `ChunkData`,
+    /// preferring `noise_biomes` and falling back to the `(0, 0, 0)` corner of
+    /// each quart cell in `biomes` once the neighbour has been converted.
+    pub fn fill_from_data(&mut self, dx: i32, dz: i32, data: &ChunkData) {
+        if data.retrogen.is_none()
+            && matches!(
+                &*data.status,
+                "minecraft:empty" | "minecraft:structure_starts" | "minecraft:structure_references"
+            )
+        {
+            return;
+        }
+        let min_sy = self.height.min_y >> 4;
+        let xs = Self::strip(dx);
+        let zs = Self::strip(dz);
+        for section in &data.sections {
+            let index = i32::from(section.y) - min_sy;
+            if !(0..self.height.sections as i32).contains(&index) {
+                continue;
+            }
+            let sy = index as usize;
+            if let Some(nb) = &section.noise_biomes {
+                let Ok(palette) = biome_ids(&nb.palette) else {
+                    continue;
+                };
+                let bits = nb.bits(1);
+                for &(lz, rz) in zs {
+                    for &(lx, rx) in xs {
+                        for ly in 0..4 {
+                            let cell = (ly << 4) | (lz << 2) | lx;
+                            if let Some(id) =
+                                sample_paletted(&palette, nb.data.as_deref(), bits, cell)
+                            {
+                                self.set(rx, rz, sy * 4 + ly, id);
+                            }
+                        }
+                    }
+                }
+            } else if let Some(b) = &section.biomes {
+                let Ok(palette) = biome_ids(&b.palette) else {
+                    continue;
+                };
+                let bits = b.bits(1);
+                for &(lz, rz) in zs {
+                    for &(lx, rx) in xs {
+                        for ly in 0..4 {
+                            let block = palette::section_index(lx * 4, ly * 4, lz * 4);
+                            if let Some(id) =
+                                sample_paletted(&palette, b.data.as_deref(), bits, block)
+                            {
+                                self.set(rx, rz, sy * 4 + ly, id);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Parses a neighbour chunk's raw disk bytes, copies only its bordering
+    /// quart cells, and drops the parsed chunk immediately.
+    pub fn fill_from_bytes(&mut self, dx: i32, dz: i32, bytes: &[u8]) {
+        let Ok(root) = glowberry_nbt::read_disk_compound_slice(
+            &mut &bytes[..],
+            glowberry_nbt::Limits::unlimited(),
+        ) else {
+            return;
+        };
+        if root.int("DataVersion") != Some(WORLD_VERSION) {
+            return;
+        }
+        let Ok(data) = ChunkData::from_nbt(root) else {
+            return;
+        };
+        self.fill_from_data(dx, dz, &data);
+    }
+}
+
+fn sample_paletted(palette: &[u16], data: Option<&[i64]>, bits: u8, index: usize) -> Option<u16> {
+    if bits == 0 {
+        return palette.first().copied();
+    }
+    let words = data?;
+    let per_word = 64 / usize::from(bits);
+    let word = *words.get(index / per_word)? as u64;
+    let shift = (index % per_word) as u32 * u32::from(bits);
+    let mask = if bits >= 64 {
+        u64::MAX
+    } else {
+        (1u64 << bits) - 1
+    };
+    let entry = ((word >> shift) & mask) as usize;
+    palette.get(entry).copied()
 }
 
 /// Builds a chunk from its stored form. Anything Glowberry can't represent
 /// exactly is an error, so the chunk is never saved in a damaged form.
+/// Refuses retrogen chunks without a zoom seed and neighbour lookup; use
+/// [`load_converting`] on the IO thread for upgraded worlds.
 pub fn load(data: ChunkData, height: Height) -> Result<Chunk, String> {
+    if data.retrogen.is_some() {
+        retrogen_target(&data)?;
+        return Err(
+            "retrogen chunk requires load_converting with world seed and neighbours".into(),
+        );
+    }
+    load_inner(data, height, None)
+}
+
+/// Builds a chunk from its stored form, converting `--forceUpgrade` retrogen
+/// chunks on load by zooming their `noise_biomes` (and the neighbouring border
+/// cells supplied by `neighbour`) into per-block `biomes`.
+pub fn load_converting(
+    data: ChunkData,
+    height: Height,
+    zoom_seed: i64,
+    mut neighbour: impl FnMut([i32; 3]) -> Option<u16>,
+) -> Result<Chunk, String> {
+    load_inner(data, height, Some((zoom_seed, &mut neighbour)))
+}
+
+type ZoomContext<'a> = (i64, &'a mut dyn FnMut([i32; 3]) -> Option<u16>);
+
+fn load_inner(
+    data: ChunkData,
+    height: Height,
+    zoom: Option<ZoomContext<'_>>,
+) -> Result<Chunk, String> {
     check_version(Some(data.data_version))?;
-    check_retrogen(&data.retrogen)?;
-    let full = matches!(Status::parse(&data.status)?, Status::Full);
+    let retrogen = retrogen_target(&data)?.map(Box::<str>::from);
+    let is_retrogen = retrogen.is_some();
+    let status = retrogen.unwrap_or(data.status);
+    let full = matches!(Status::parse(&status)?, Status::Full);
+    // Keep noise_biomes on partial chunks until finish_generating promotes them to full.
+    let keep_noise_biomes = !full;
     let mut chunk = Chunk::empty_in(height);
     let light_sections = height.light_sections();
     let mut sky_light = vec![None; light_sections];
     let mut block_light = vec![None; light_sections];
     // Vanilla fills sections missing from disk with air in plains.
-    chunk.fill_biome(biomes().id_of("minecraft:plains").expect("plains") as u16);
+    let plains = biomes().id_of("minecraft:plains").expect("plains") as u16;
+    chunk.fill_biome(plains);
     let mut retained = Retained {
-        status: data.status,
+        status,
         heightmaps: Vec::new(),
         section_extra: Vec::new(),
         outside: Vec::new(),
         noise_biomes: None,
         extra: data.extra,
     };
-    let plains = biomes().id_of("minecraft:plains").expect("plains") as u16;
+    let mut retrogen_cells =
+        is_retrogen.then(|| vec![[plains; 64]; height.sections].into_boxed_slice());
 
     for section in data.sections {
         let light_index = i32::from(section.y) - lowest_light_y(height);
@@ -754,21 +1035,82 @@ pub fn load(data: ChunkData, height: Height) -> Result<Chunk, String> {
         if !in_world {
             continue;
         }
-        // A finished chunk's leftover cells are dropped, as vanilla drops them.
-        if let Some(cells) = section.noise_biomes.filter(|_| !full) {
+        if let Some(cells) = section
+            .noise_biomes
+            .filter(|_| is_retrogen || keep_noise_biomes)
+        {
             let disk = DiskContainer {
                 palette: biome_ids(&cells.palette)?,
                 data: words(cells.data),
             };
             let cells = palette::cells_from_disk(disk)
                 .map_err(|e| format!("section {}: {e}", section.y))?;
-            retained
-                .noise_biomes
-                .get_or_insert_with(|| vec![[plains; 64]; height.sections].into_boxed_slice())
-                [index as usize] = cells;
+            if let Some(self_cells) = retrogen_cells.as_mut() {
+                self_cells[index as usize] = cells;
+            } else {
+                retained.noise_biomes.get_or_insert_with(|| {
+                    vec![[plains; 64]; height.sections].into_boxed_slice()
+                })[index as usize] = cells;
+            }
         }
-        chunk.sections[index as usize] = load_section(section.block_states, section.biomes)
+        let section_biomes = (!is_retrogen).then_some(section.biomes).flatten();
+        chunk.sections[index as usize] = load_section(section.block_states, section_biomes)
             .map_err(|e| format!("section {}: {e}", section.y))?;
+    }
+
+    if let Some(self_cells) = retrogen_cells {
+        let (zoom_seed, neighbour) = zoom.ok_or_else(|| {
+            "retrogen chunk requires load_converting with world seed and neighbours".to_owned()
+        })?;
+        let min_sy = height.min_y >> 4;
+        let min_qy = height.min_y >> 2;
+        let max_qy = ((height.min_y + (height.sections as i32) * 16) >> 2) - 1;
+        let cx = data.x;
+        let cz = data.z;
+        for index in 0..height.sections {
+            let sy = min_sy + index as i32;
+            let origin = [cx * 16, sy * 16, cz * 16];
+            let zoomed = glowberry_terrain::zoom_section(zoom_seed, origin, |[qx, qy, qz]| {
+                let qy = qy.clamp(min_qy, max_qy);
+                let ncx = qx >> 2;
+                let ncz = qz >> 2;
+                if ncx == cx && ncz == cz {
+                    let nsy = ((qy >> 2) - min_sy) as usize;
+                    let cell = (((qy & 3) << 4) | ((qz & 3) << 2) | (qx & 3)) as usize;
+                    self_cells[nsy][cell]
+                } else {
+                    neighbour([qx, qy, qz]).unwrap_or_else(|| {
+                        let clx = (qx - cx * 4).clamp(0, 3);
+                        let clz = (qz - cz * 4).clamp(0, 3);
+                        let nsy = ((qy >> 2) - min_sy) as usize;
+                        let cell = (((qy & 3) << 4) | (clz << 2) | clx) as usize;
+                        self_cells[nsy][cell]
+                    })
+                }
+            });
+            chunk.sections[index].biomes = match zoomed {
+                glowberry_terrain::BlockBiomes::Uniform(biome) => Biomes::Uniform(biome),
+                glowberry_terrain::BlockBiomes::Mixed(blocks) => Biomes::from_entries(&blocks),
+            };
+        }
+        if keep_noise_biomes {
+            retained.noise_biomes = Some(self_cells);
+        }
+        // Vanilla 26.4 drops the redundant `id` key inside `structures.starts[sid]`
+        // when resaving an upgraded chunk (preserving `INVALID` sentinels).
+        if let Some(starts) = retained
+            .extra
+            .compound_mut("structures")
+            .and_then(|s| s.compound_mut("starts"))
+        {
+            for (sid, tag) in starts.iter_mut() {
+                if let Tag::Compound(start) = tag
+                    && start.str("id") == Some(sid)
+                {
+                    start.remove("id");
+                }
+            }
+        }
     }
 
     let mut missing = [true; 4];
@@ -803,9 +1145,9 @@ pub fn load(data: ChunkData, height: Height) -> Result<Chunk, String> {
         &mut retained.extra,
     );
     chunk.retained = Some(Box::new(retained));
-    // A chunk read from disk starts clean until blocks, light, ticks, block
-    // entities or completed structure rooms actually change it.
-    chunk.dirty = false;
+    // A normal chunk read from disk starts clean; a converted retrogen chunk
+    // is dirty so autosave, unload and shutdown write its 26.4 form back.
+    chunk.dirty = is_retrogen;
     Ok(chunk)
 }
 
@@ -1480,32 +1822,651 @@ mod tests {
     }
 
     /// What vanilla 26.4's `--forceUpgrade` makes of a finished chunk: its
-    /// status says it has barely started, and only `retrogen` says otherwise.
-    fn upgraded() -> ChunkData {
-        let mut data = save(ChunkPos { x: 0, z: 0 }, &Chunk::empty(), 0);
+    /// status says `noise_biomes`, sections carry `noise_biomes` instead of
+    /// `biomes`, and `retrogen` asks to rerun `minecraft:biomes` to reach
+    /// `target_status`.
+    fn upgraded_with(
+        pos: ChunkPos,
+        chunk: &Chunk,
+        target_status: &str,
+        cells: &[[u16; 64]],
+    ) -> ChunkData {
+        let mut data = save(pos, chunk, 0);
         data.status = "minecraft:noise_biomes".into();
         data.retrogen = Some(Retrogen::Rerun {
-            target_status: FULL.into(),
+            target_status: target_status.into(),
             statuses_to_rerun: vec!["minecraft:biomes".into()],
         });
+        data.extra.insert(
+            "blending_data",
+            Compound::new()
+                .with("min_section", -4i32)
+                .with("max_section", 20i32),
+        );
+        for section in &mut data.sections {
+            let index = i32::from(section.y) - (chunk.min_y() >> 4);
+            if (0..cells.len() as i32).contains(&index) {
+                let disk = palette::cells_to_disk(&cells[index as usize]);
+                section.noise_biomes = Some(Paletted {
+                    palette: biome_names(disk.palette),
+                    data: longs(disk.data),
+                });
+                section.biomes = None;
+            }
+        }
         data
     }
 
+    fn upgraded() -> ChunkData {
+        let plains = biomes().id_of("minecraft:plains").unwrap() as u16;
+        upgraded_with(
+            ChunkPos { x: 0, z: 0 },
+            &Chunk::empty(),
+            FULL,
+            &vec![[plains; 64]; SECTIONS],
+        )
+    }
+
     #[test]
-    fn upgraded_chunks_are_refused_not_regenerated() {
-        let Err(message) = load(upgraded(), Height::OVERWORLD) else {
-            panic!("an upgraded chunk would be generated over")
+    fn converts_hand_built_retrogen_chunk_and_samples_neighbours() {
+        let registry = biomes();
+        let plains = registry.id_of("minecraft:plains").unwrap() as u16;
+        let desert = registry.id_of("minecraft:desert").unwrap() as u16;
+        let savanna = registry.id_of("minecraft:savanna").unwrap() as u16;
+        let taiga = registry.id_of("minecraft:taiga").unwrap() as u16;
+        let jungle = registry.id_of("minecraft:jungle").unwrap() as u16;
+
+        let pos = ChunkPos { x: 0, z: 0 };
+        let mut original_chunk = FlatGenerator::classic().generate();
+        original_chunk.set_block(
+            3,
+            10,
+            4,
+            "minecraft:oak_stairs[facing=east,half=top]"
+                .parse()
+                .unwrap(),
+        );
+        original_chunk.set_block(1, 10, 2, block::CHEST);
+        original_chunk.set_block_entity(
+            LocalPos::from_block(BlockPos::new(1, 10, 2)).unwrap(),
+            BlockEntityData::Storage(crate::block_entity::StorageBlockEntity::new(
+                crate::block_entity::StorageKind::Chest,
+            )),
+        );
+        ChunkTicks::generated(
+            &mut original_chunk.ticks,
+            super::super::scheduled::Kind::Fluid,
+            LocalPos::from_block(BlockPos::new(2, 10, 2)).unwrap(),
+            glowberry_data::FluidId::from_name("minecraft:water")
+                .unwrap()
+                .0,
+        );
+        set_structure_references(
+            &mut original_chunk,
+            "minecraft:village_plains",
+            &[(1, -2), (3, 4)],
+        );
+        original_chunk.inhabited_time = 1234;
+
+        let mut self_cells = vec![[plains; 64]; SECTIONS];
+        self_cells[4][0] = taiga; // section Y = 0, cell (0,0,0)
+        let upgraded = upgraded_with(pos, &original_chunk, FULL, &self_cells);
+
+        // East neighbour (1, 0): still retrogen with noise_biomes = desert.
+        let east_data = upgraded_with(
+            ChunkPos { x: 1, z: 0 },
+            &Chunk::empty(),
+            FULL,
+            &vec![[desert; 64]; SECTIONS],
+        );
+
+        // West neighbour (-1, 0): already converted full chunk (no noise_biomes),
+        // with savanna at the (0,0,0) corner of each 4x4x4 cell and jungle elsewhere.
+        // Vanilla samples (0,0,0) of each quart cell from a converted neighbour.
+        let mut west_chunk = Chunk::empty();
+        for section in &mut west_chunk.sections {
+            let mut entries = Box::new([jungle; 4096]);
+            for ly in (0..16).step_by(4) {
+                for lz in (0..16).step_by(4) {
+                    for lx in (0..16).step_by(4) {
+                        entries[palette::section_index(lx, ly, lz)] = savanna;
+                    }
+                }
+            }
+            section.biomes = Biomes::from_entries(&entries);
+        }
+        let west_bytes = save(ChunkPos { x: -1, z: 0 }, &west_chunk, 0)
+            .to_bytes()
+            .unwrap();
+
+        let mut borders = NeighbourBorders::new(Height::OVERWORLD);
+        borders.fill_from_data(1, 0, &east_data);
+        borders.fill_from_bytes(-1, 0, &west_bytes);
+
+        let zoom_seed = glowberry_terrain::zoom_seed(42);
+        let converted = load_converting(upgraded.clone(), Height::OVERWORLD, zoom_seed, |q| {
+            borders.get(pos.x, pos.z, q[0], q[1], q[2]).or(Some(plains))
+        })
+        .unwrap();
+
+        assert!(matches!(status(&converted), Status::Full));
+        assert!(converted.is_unsaved(99), "converted retrogen starts dirty");
+        assert_eq!(converted.inhabited_time, 1234);
+        assert_eq!(
+            converted.block(3, 10, 4),
+            "minecraft:oak_stairs[facing=east,half=top]"
+                .parse()
+                .unwrap()
+        );
+        assert_eq!(converted.block_entities.len(), 1);
+        assert!(converted.ticks.is_some());
+        assert_eq!(converted.heightmaps, original_chunk.heightmaps);
+
+        // Check every block biome in section Y = 0 against zoom_section directly.
+        let expected_y0 = glowberry_terrain::zoom_section(zoom_seed, [0, 0, 0], |[qx, qy, qz]| {
+            let qy = qy.clamp(-16, 79);
+            match (qx >> 2, qz >> 2) {
+                (0, 0) => {
+                    self_cells[((qy >> 2) + 4) as usize]
+                        [(((qy & 3) << 4) | ((qz & 3) << 2) | (qx & 3)) as usize]
+                }
+                (1, 0) => desert,
+                (-1, 0) => savanna,
+                _ => plains,
+            }
+        });
+        let expected_y0 = match expected_y0 {
+            glowberry_terrain::BlockBiomes::Uniform(b) => Biomes::Uniform(b),
+            glowberry_terrain::BlockBiomes::Mixed(b) => Biomes::from_entries(&b),
         };
-        assert!(message.contains("minecraft:biomes"), "{message}");
+        for i in 0..4096 {
+            assert_eq!(
+                converted.sections[4].biomes.get(i),
+                expected_y0.get(i),
+                "section Y=0 block {i}"
+            );
+        }
+
+        // Saving writes vanilla 26.4's finished form: full, no retrogen,
+        // no noise_biomes, biomes present, blending_data and extras preserved.
+        let saved = save(pos, &converted, 99);
+        assert_eq!(&*saved.status, FULL);
+        assert!(saved.retrogen.is_none());
+        assert!(saved.extra.compound("blending_data").is_some());
+        assert_eq!(
+            saved.extra.compound("structures"),
+            upgraded.extra.compound("structures")
+        );
+        assert!(saved.sections.iter().all(|s| s.noise_biomes.is_none()));
+        assert!(
+            saved
+                .sections
+                .iter()
+                .filter(|s| (-4..20).contains(&s.y))
+                .all(|s| s.biomes.is_some())
+        );
+
+        // Reloads cleanly through normal load() and save_bytes() matches save().
+        let reloaded = load(saved.clone(), Height::OVERWORLD).unwrap();
+        assert!(!reloaded.is_unsaved(99));
+        let mut direct = Vec::new();
+        save_bytes(pos, &converted, None, 99, &mut direct).unwrap();
+        assert_eq!(
+            ChunkData::from_bytes(&direct).unwrap(),
+            ChunkData::from_bytes(&saved.to_bytes().unwrap()).unwrap()
+        );
+    }
+
+    #[test]
+    fn converts_partial_retrogen_statuses() {
+        let plains = biomes().id_of("minecraft:plains").unwrap() as u16;
+        let cells = vec![[plains; 64]; SECTIONS];
+        let zoom_seed = glowberry_terrain::zoom_seed(42);
+
+        let terrain_data = upgraded_with(
+            ChunkPos { x: 0, z: 0 },
+            &Chunk::empty(),
+            "minecraft:terrain",
+            &cells,
+        );
+        let terrain_chunk =
+            load_converting(terrain_data, Height::OVERWORLD, zoom_seed, |_| Some(plains)).unwrap();
+        assert!(matches!(
+            status(&terrain_chunk),
+            Status::Generating(Stage::Terrain)
+        ));
+        let saved_terrain = save(ChunkPos { x: 0, z: 0 }, &terrain_chunk, 0);
+        assert_eq!(&*saved_terrain.status, "minecraft:terrain");
+        assert!(saved_terrain.retrogen.is_none());
+        assert!(
+            saved_terrain
+                .sections
+                .iter()
+                .filter(|s| (-4..20).contains(&s.y))
+                .all(|s| s.noise_biomes.is_some() && s.biomes.is_some())
+        );
+
+        let light_data = upgraded_with(
+            ChunkPos { x: 0, z: 0 },
+            &Chunk::empty(),
+            "minecraft:initialize_light",
+            &cells,
+        );
+        let light_chunk =
+            load_converting(light_data, Height::OVERWORLD, zoom_seed, |_| Some(plains)).unwrap();
+        assert!(matches!(
+            status(&light_chunk),
+            Status::Generating(Stage::Decorated)
+        ));
+        let saved_light = save(ChunkPos { x: 0, z: 0 }, &light_chunk, 0);
+        assert_eq!(&*saved_light.status, "minecraft:initialize_light");
+        assert!(saved_light.retrogen.is_none());
+        assert!(
+            saved_light
+                .sections
+                .iter()
+                .filter(|s| (-4..20).contains(&s.y))
+                .all(|s| s.biomes.is_some())
+        );
+    }
+
+    #[test]
+    fn refuses_unsupported_retrogen_and_keeps_early_chunks() {
+        // Calling plain load() without zoom context refuses retrogen.
+        assert!(load(upgraded(), Height::OVERWORLD).is_err());
+
+        // Unsupported statuses_to_rerun is refused by both read_data and load_converting.
+        let mut wrong_rerun = upgraded();
+        wrong_rerun.retrogen = Some(Retrogen::Rerun {
+            target_status: FULL.into(),
+            statuses_to_rerun: vec!["minecraft:terrain".into()],
+        });
+        assert!(read_data(&wrong_rerun.clone().to_bytes().unwrap()).is_err());
+        assert!(load_converting(wrong_rerun, Height::OVERWORLD, 0, |_| None).is_err());
+
+        // Unknown retrogen tag is refused.
         let mut unknown = upgraded();
         unknown.retrogen = Some(Retrogen::Unknown(Tag::Int(1)));
-        assert!(load(unknown, Height::OVERWORLD).is_err());
+        assert!(read_data(&unknown.clone().to_bytes().unwrap()).is_err());
+        assert!(load_converting(unknown, Height::OVERWORLD, 0, |_| None).is_err());
 
-        // Without retrogen the status means what it says.
+        // Wrong source status with retrogen is refused.
+        let mut wrong_status = upgraded();
+        wrong_status.status = FULL.into();
+        assert!(load_converting(wrong_status, Height::OVERWORLD, 0, |_| None).is_err());
+
+        // below_zero_retrogen is refused.
+        let mut below_zero = upgraded();
+        below_zero
+            .extra
+            .insert("below_zero_retrogen", Compound::new());
+        assert!(read_data(&below_zero.clone().to_bytes().unwrap()).is_err());
+        assert!(load_converting(below_zero, Height::OVERWORLD, 0, |_| None).is_err());
+
+        // Corrupt biome name in noise_biomes fails conversion cleanly.
+        let mut bad_biome = upgraded();
+        bad_biome.sections[0].noise_biomes = Some(Paletted {
+            palette: vec!["minecraft:not_a_real_biome".into()],
+            data: None,
+        });
+        assert!(load_converting(bad_biome, Height::OVERWORLD, 0, |_| None).is_err());
+
+        // Without retrogen, status `noise_biomes` means an ordinary early chunk.
         let mut early = upgraded();
         early.retrogen = None;
         let chunk = load(early, Height::OVERWORLD).unwrap();
         assert!(matches!(status(&chunk), Status::Early));
+    }
+
+    /// Converts every retrogen chunk of an upgraded vanilla 26.4 world
+    /// (`<dir>/upgraded`) and compares blocks, block entities, heightmaps,
+    /// light, structures, ticks, extras and biomes against vanilla 26.4's own
+    /// resaved copy (`<dir>/resaved`). Needs `GLOWBERRY_UPGRADE_WORLD`
+    /// produced by `tools/chunk-probe/upgrade.sh`.
+    #[test]
+    fn upgraded_vanilla_world_matches_resaved() {
+        let Some(root) = std::env::var_os("GLOWBERRY_UPGRADE_WORLD") else {
+            eprintln!("GLOWBERRY_UPGRADE_WORLD is not set, skipping");
+            return;
+        };
+        let root = std::path::PathBuf::from(root);
+        let upgraded_dir = root.join("upgraded");
+        let resaved_dir = root.join("resaved");
+        let settings = glowberry_anvil::WorldGenSettings::read(&upgraded_dir)
+            .unwrap()
+            .expect("upgraded world has world_gen_settings.dat");
+        let seed = settings.seed().expect("world seed");
+        let zoom_seed = glowberry_terrain::zoom_seed(seed);
+
+        let dimensions = [
+            ("overworld", super::super::Dimension::Overworld.height()),
+            ("the_nether", super::super::Dimension::Nether.height()),
+            ("the_end", super::super::Dimension::End.height()),
+        ];
+        let mut total_chunks = 0usize;
+        let mut total_blocks = 0usize;
+        let mut total_full_neighbour_edge = 0usize;
+
+        for (dim, height) in dimensions {
+            let up_regions = upgraded_dir.join(format!("dimensions/minecraft/{dim}/region"));
+            let re_regions = resaved_dir.join(format!("dimensions/minecraft/{dim}/region"));
+            if !up_regions.exists() || !re_regions.exists() {
+                continue;
+            }
+            let mut up_chunks = std::collections::HashMap::new();
+            let mut re_chunks = std::collections::HashMap::new();
+            for (dir, map) in [(&up_regions, &mut up_chunks), (&re_regions, &mut re_chunks)] {
+                for entry in std::fs::read_dir(dir).unwrap() {
+                    let path = entry.unwrap().path();
+                    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                        continue;
+                    };
+                    let mut parts = name.split('.');
+                    if parts.next() != Some("r") {
+                        continue;
+                    }
+                    let (Some(rx), Some(rz)) = (
+                        parts.next().and_then(|s| s.parse::<i32>().ok()),
+                        parts.next().and_then(|s| s.parse::<i32>().ok()),
+                    ) else {
+                        continue;
+                    };
+                    let Some(file) = glowberry_anvil::RegionFile::open(&path, false).unwrap()
+                    else {
+                        continue;
+                    };
+                    for i in 0..1024 {
+                        let (x, z) = (rx * 32 + i % 32, rz * 32 + i / 32);
+                        if let Some(bytes) = file.read(x, z).unwrap() {
+                            map.insert((x, z), bytes);
+                        }
+                    }
+                }
+            }
+
+            let mut dim_chunks = 0usize;
+            let mut sorted: Vec<(i32, i32)> = up_chunks.keys().copied().collect();
+            sorted.sort_unstable();
+            for (x, z) in sorted {
+                let Ok(up_data) = read_data(&up_chunks[&(x, z)]) else {
+                    // Vanilla's --forceUpgrade can leave an untouched outer
+                    // `structure_starts` chunk at the old DataVersion.
+                    continue;
+                };
+                let Some(target) = retrogen_target(&up_data).unwrap().map(str::to_owned) else {
+                    continue;
+                };
+                let Some(re_bytes) = re_chunks.get(&(x, z)) else {
+                    continue;
+                };
+                let re_data = read_data(re_bytes).unwrap();
+                // Skip chunks vanilla advanced to a later generation stage while resaving.
+                if re_data.retrogen.is_some() || *re_data.status != target {
+                    continue;
+                }
+
+                // Convert using upgraded neighbours (as on first load of an upgraded world).
+                let mut borders = NeighbourBorders::new(height);
+                for dz in -1..=1 {
+                    for dx in -1..=1 {
+                        if (dx, dz) == (0, 0) {
+                            continue;
+                        }
+                        if let Some(bytes) = up_chunks.get(&(x + dx, z + dz)) {
+                            borders.fill_from_bytes(dx, dz, bytes);
+                        }
+                    }
+                }
+                let converted = load_converting(up_data, height, zoom_seed, |q| {
+                    borders.get(x, z, q[0], q[1], q[2])
+                })
+                .unwrap();
+                let saved = save(ChunkPos { x, z }, &converted, re_data.last_update);
+                let vanilla = load(re_data.clone(), height).unwrap();
+                let vanilla_saved = save(ChunkPos { x, z }, &vanilla, re_data.last_update);
+
+                assert_eq!(saved.status, re_data.status, "{dim} ({x}, {z}) status");
+                assert!(saved.retrogen.is_none(), "{dim} ({x}, {z}) retrogen");
+                assert_eq!(saved.y, re_data.y, "{dim} ({x}, {z}) y");
+                assert_eq!(
+                    saved.light_on, re_data.light_on,
+                    "{dim} ({x}, {z}) light_on"
+                );
+                assert_eq!(
+                    saved.inhabited_time, re_data.inhabited_time,
+                    "{dim} ({x}, {z}) inhabited_time"
+                );
+                if target == FULL {
+                    assert_eq!(
+                        saved.extra.get("blending_data"),
+                        re_data.extra.get("blending_data"),
+                        "{dim} ({x}, {z}) blending_data"
+                    );
+                }
+                assert_eq!(
+                    saved.extra.get("block_entities"),
+                    vanilla_saved.extra.get("block_entities"),
+                    "{dim} ({x}, {z}) block_entities"
+                );
+                assert_eq!(
+                    saved.extra.get("block_ticks"),
+                    vanilla_saved.extra.get("block_ticks"),
+                    "{dim} ({x}, {z}) block_ticks"
+                );
+                assert_eq!(
+                    saved.extra.get("fluid_ticks"),
+                    vanilla_saved.extra.get("fluid_ticks"),
+                    "{dim} ({x}, {z}) fluid_ticks"
+                );
+                assert_eq!(
+                    saved.extra.get("structures"),
+                    vanilla_saved.extra.get("structures"),
+                    "{dim} ({x}, {z}) structures"
+                );
+                assert_eq!(
+                    converted.heightmaps, vanilla.heightmaps,
+                    "{dim} ({x}, {z}) heightmaps"
+                );
+
+                // Blocks, light, and noise_biomes presence match vanilla section for section.
+                for (sy_idx, (ours, theirs)) in
+                    converted.sections.iter().zip(&vanilla.sections).enumerate()
+                {
+                    let sy = (height.min_y >> 4) + sy_idx as i32;
+                    for i in 0..4096 {
+                        assert_eq!(
+                            ours.blocks.get(i),
+                            theirs.blocks.get(i),
+                            "{dim} ({x}, {z}) section {sy} block {i}"
+                        );
+                    }
+                    // Full chunks drop noise_biomes and terrain chunks keep them.
+                    let saved_sec = saved.sections.iter().find(|s| i32::from(s.y) == sy);
+                    let re_sec = re_data.sections.iter().find(|s| i32::from(s.y) == sy);
+                    if target == FULL || target == "minecraft:terrain" {
+                        assert_eq!(
+                            saved_sec.and_then(|s| s.noise_biomes.as_ref()).is_some(),
+                            re_sec.and_then(|s| s.noise_biomes.as_ref()).is_some(),
+                            "{dim} ({x}, {z}) section {sy} noise_biomes presence"
+                        );
+                    }
+                }
+                if target == FULL {
+                    assert!(
+                        re_data.light_on,
+                        "{dim} ({x}, {z}) full chunk should be lit"
+                    );
+                }
+                if re_data.light_on {
+                    for li in 0..height.light_sections() {
+                        let sy = lowest_light_y(height) + li as i32;
+                        let saved_sec = saved.sections.iter().find(|s| i32::from(s.y) == sy);
+                        let re_sec = re_data.sections.iter().find(|s| i32::from(s.y) == sy);
+                        assert_eq!(
+                            saved_sec.and_then(|s| s.block_light.as_ref()),
+                            re_sec.and_then(|s| s.block_light.as_ref()),
+                            "{dim} ({x}, {z}) section {sy} BlockLight"
+                        );
+                    }
+                    if height.sky {
+                        for y in height.min_y..height.min_y + height.sections as i32 * 16 {
+                            for lz in 0..16 {
+                                for lx in 0..16 {
+                                    assert_eq!(
+                                        converted.light.level(Channel::Sky, lx, y, lz),
+                                        vanilla.light.level(Channel::Sky, lx, y, lz),
+                                        "{dim} ({x}, {z}) SkyLight at ({lx}, {y}, {lz})"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Compare every block biome. On chunk borders where vanilla
+                // converted a neighbour to full before this chunk ran `biomes`,
+                // vanilla sampled that neighbour's (0,0,0) block corner instead
+                // of its pre-conversion `noise_biomes`; verify that converting
+                // against `resaved` neighbours matches those blocks too.
+                let mut re_converted: Option<Chunk> = None;
+                for (sy_idx, (ours, theirs)) in
+                    converted.sections.iter().zip(&vanilla.sections).enumerate()
+                {
+                    let sy = (height.min_y >> 4) + sy_idx as i32;
+                    for i in 0..4096 {
+                        total_blocks += 1;
+                        if ours.biomes.get(i) == theirs.biomes.get(i) {
+                            continue;
+                        }
+                        let (lx, lz, ly) = (i & 15, (i >> 4) & 15, i >> 8);
+                        let is_border = !(2..=13).contains(&lx) || !(2..=13).contains(&lz);
+                        assert!(
+                            is_border,
+                            "{dim} ({x}, {z}) section {sy} interior biome mismatch at ({lx},{ly},{lz}): got {} want {}",
+                            ours.biomes.get(i),
+                            theirs.biomes.get(i)
+                        );
+                        let with_re = re_converted.get_or_insert_with(|| {
+                            let mut re_borders = NeighbourBorders::new(height);
+                            for dz in -1..=1 {
+                                for dx in -1..=1 {
+                                    if (dx, dz) == (0, 0) {
+                                        continue;
+                                    }
+                                    if let Some(bytes) = re_chunks.get(&(x + dx, z + dz)) {
+                                        re_borders.fill_from_bytes(dx, dz, bytes);
+                                    }
+                                }
+                            }
+                            let up_again = read_data(&up_chunks[&(x, z)]).unwrap();
+                            load_converting(up_again, height, zoom_seed, |q| {
+                                re_borders.get(x, z, q[0], q[1], q[2])
+                            })
+                            .unwrap()
+                        });
+                        assert_eq!(
+                            with_re.sections[sy_idx].biomes.get(i),
+                            theirs.biomes.get(i),
+                            "{dim} ({x}, {z}) section {sy} border biome mismatch at ({lx},{ly},{lz}) even against resaved neighbours"
+                        );
+                        total_full_neighbour_edge += 1;
+                    }
+                }
+
+                dim_chunks += 1;
+                total_chunks += 1;
+            }
+            eprintln!("{dim}: verified {dim_chunks} upgraded chunks");
+        }
+        assert!(total_chunks > 0, "no upgraded chunks found");
+        eprintln!(
+            "verified {total_chunks} upgraded chunks ({total_blocks} block biomes, {total_full_neighbour_edge} full-neighbour border fallbacks)"
+        );
+
+        // End-to-end check: open a copy of the upgraded world through World::open,
+        // load chunks, verify entities/blocks survive without failed chunks, save,
+        // and confirm the saved copy is vanilla 26.4 `minecraft:full` with no retrogen.
+        fn copy_dir(src: &std::path::Path, dst: &std::path::Path) {
+            std::fs::create_dir_all(dst).unwrap();
+            for entry in std::fs::read_dir(src).unwrap() {
+                let entry = entry.unwrap();
+                let name = entry.file_name();
+                if name == "session.lock" {
+                    continue;
+                }
+                let to = dst.join(&name);
+                if entry.file_type().unwrap().is_dir() {
+                    copy_dir(&entry.path(), &to);
+                } else {
+                    std::fs::copy(entry.path(), to).unwrap();
+                }
+            }
+        }
+        let copy = super::super::tests::temp_world("upgrade-open");
+        copy_dir(&upgraded_dir, &copy);
+        let config = crate::config::Config {
+            world: copy.clone(),
+            ..crate::config::Config::default()
+        };
+        let mut world = super::super::World::open(&config).unwrap();
+        let origin = ChunkPos { x: 0, z: 0 };
+        super::super::tests::load_all(&mut world, &[origin]);
+        assert!(world.chunks.contains_key(&origin));
+        assert!(world.chunks[&origin].is_unsaved(world.game_time()));
+        let expected_origin = {
+            let mut s = glowberry_anvil::RegionStorage::new(
+                resaved_dir.join("dimensions/minecraft/overworld/region"),
+                glowberry_anvil::Compression::default(),
+                4,
+            );
+            let bytes = s.read(0, 0).unwrap().unwrap();
+            load(read_data(&bytes).unwrap(), Height::OVERWORLD).unwrap()
+        };
+        assert_eq!(
+            world.chunks[&origin].block(2, 100, 2),
+            expected_origin.block(2, 100, 2)
+        );
+        assert_eq!(
+            world.chunks[&origin].block_entities.len(),
+            expected_origin.block_entities.len()
+        );
+        // Entities saved in the upgraded world's entity region load alongside the chunk.
+        let entity_reads = world.entity_reads();
+        let mut re_entities = glowberry_anvil::RegionStorage::new(
+            resaved_dir.join("dimensions/minecraft/overworld/entities"),
+            glowberry_anvil::Compression::default(),
+            4,
+        );
+        if re_entities.read(0, 0).unwrap().is_some() {
+            let read = entity_reads
+                .into_iter()
+                .find(|(pos, _)| *pos == origin)
+                .expect("expected entity read for (0, 0)")
+                .1
+                .expect("entity chunk (0, 0) should decode cleanly");
+            assert!(
+                !read.entries.is_empty(),
+                "expected entities from upgraded world's (0, 0) entity chunk to load"
+            );
+        }
+        world.shutdown();
+
+        let mut saved_storage = glowberry_anvil::RegionStorage::new(
+            copy.join("dimensions/minecraft/overworld/region"),
+            glowberry_anvil::Compression::default(),
+            4,
+        );
+        let saved_origin =
+            ChunkData::from_bytes(&saved_storage.read(0, 0).unwrap().unwrap()).unwrap();
+        assert_eq!(&*saved_origin.status, FULL);
+        assert!(saved_origin.retrogen.is_none());
+        assert!(
+            saved_origin
+                .sections
+                .iter()
+                .all(|s| s.noise_biomes.is_none())
+        );
+        let _ = std::fs::remove_dir_all(&copy);
     }
 
     #[test]

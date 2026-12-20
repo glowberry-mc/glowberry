@@ -143,6 +143,11 @@ impl End {
         }]
     }
 
+    /// The biome registry id of a quart cell, matching [`Self::generate`].
+    pub fn biome_at_quart(&self, qx: i32, qz: i32) -> u16 {
+        self.biome(qx >> 2, qz >> 2)
+    }
+
     pub fn generate(&self, cx: i32, cz: i32) -> Chunk {
         let nearby: [u16; 9] =
             std::array::from_fn(|i| self.biome(cx + i as i32 % 3 - 1, cz + i as i32 / 3 - 1));

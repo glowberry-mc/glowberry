@@ -256,6 +256,10 @@ impl Pipeline {
         self.slots.contains_key(&pos) || self.queued.contains(&pos)
     }
 
+    pub fn partial_chunk(&self, pos: ChunkPos) -> Option<&Chunk> {
+        self.slots.get(&pos).and_then(|slot| slot.chunk.as_deref())
+    }
+
     /// Asks for the finished chunk at `pos`, maybe already partly made.
     pub fn want(&mut self, pos: ChunkPos, stored: Stored) {
         if self.wanted.insert(pos) {
