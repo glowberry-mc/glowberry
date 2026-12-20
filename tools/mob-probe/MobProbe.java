@@ -5956,7 +5956,7 @@ public final class MobProbe {
                     shooter.tick();
                     var data = shooter.getEntityData().getNonDefaultValues();
                     boolean beam = data != null && data.stream().anyMatch(v -> v.id() == 17);
-                    dump.printf("beam_abort %s %s %d %b %b%n", name, close ? "close" : "los", tick - 25, beam, shooter.getTarget() != null);
+                    dump.printf("beam_abort %s %s %d %b %b %d%n", name, close ? "close" : "los", tick - 25, beam, shooter.getTarget() != null, shooter.getId() % 2);
                 }
                 if (!close) {
                     server.getCommands().performPrefixedCommand(source, "fill 8 78 7 8 83 10 water");
@@ -6150,20 +6150,23 @@ public final class MobProbe {
         server.setDifficulty(Difficulty.NORMAL, true);
         var G = EntityTypes.GUARDIAN;
 
-        // 1. Swimming after a hit, against no hit, on 16 seeds. The player is creative so nothing targets it.
+        // 1. Swimming after a hit, against no hit, on 200 seeds per kind. The player is creative so nothing targets it.
         player.setGameMode(net.minecraft.world.level.GameType.CREATIVE);
-        for (boolean hit : new boolean[]{false, true}) {
-            for (long seed = 0; seed < 16; seed++) {
-                var mob = reviewMob(world, G, 4.5, 80, 8.5, seed);
-                int first = -1;
-                for (int t = 1; t <= 60; t++) {
-                    mob.tickCount = t;
-                    if (t == 4 && hit) mob.hurtServer(world, world.damageSources().playerAttack(player), 1);
-                    mob.tick();
-                    if (t >= 4 && first < 0 && flag16(mob)) first = t - 4;
+        for (var type : List.of(G, EntityTypes.ELDER_GUARDIAN)) {
+            String kind = type == G ? "guardian" : "elder_guardian";
+            for (boolean hit : new boolean[]{false, true}) {
+                for (long seed = 0; seed < 200; seed++) {
+                    var mob = reviewMob(world, type, 4.5, 80, 8.5, seed);
+                    int first = -1;
+                    for (int t = 1; t <= 60; t++) {
+                        mob.tickCount = t;
+                        if (t == 4 && hit) mob.hurtServer(world, world.damageSources().playerAttack(player), 1);
+                        mob.tick();
+                        if (t >= 4 && first < 0 && flag16(mob)) first = t - 4;
+                    }
+                    dump.printf("rv stroll %s %b %d %d %d%n", kind, hit, seed, mob.getId() % 2, first);
+                    mob.discard();
                 }
-                dump.printf("rv stroll %b %d %d%n", hit, seed, first);
-                mob.discard();
             }
         }
         player.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);

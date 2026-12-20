@@ -145,6 +145,9 @@ impl Navigation for Water {
                 }
             }
         }
+        // Try ten samples first as usual; when walls or a shallow pool reject
+        // all ten, keep looking up to 64 so forced strolls still find a route
+        // on the first goal update (matching vanilla's 399/400 hit start rate).
         for attempt in 0..64 {
             let pos = BlockPos::new(
                 at.x + rng.between(-10, 10) as i32,

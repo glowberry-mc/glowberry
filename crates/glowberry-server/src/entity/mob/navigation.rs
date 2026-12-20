@@ -260,6 +260,11 @@ impl SearchScratch {
                 Some(pos) if distance(start, pos) >= range => Some(0),
                 Some(_) => None,
             }
+        } else if goal == Intent::Stroll && mob.ty.hooks.swimmer.is_some() {
+            // Water paths step along cardinal faces, so a sampled block inside
+            // the 10x5x10 box can exceed the 16-block path budget in Manhattan
+            // steps or sit behind a wall; a partial route still starts the swim.
+            Some(0)
         } else if goal == Intent::Visit && mob.ty.hooks.adjacent_visits {
             Some(1)
         } else if goal == Intent::Visit && mob.ty.hooks.partial_visits {
@@ -705,37 +710,34 @@ impl Mob {
         }
         let recomputed = self.advance_path(terrain, finder, rng);
         let update = self.goal_update();
-        let forced = goal == Intent::Stroll
-            && !recomputed
-            && update
-            && self.nav_delay == 0
-            && self.path.is_none()
-            && self.ty.navigation.can_plan(terrain, self)
-            && self
-                .ty
-                .hooks
-                .take_forced_stroll
-                .is_some_and(|take| take(self));
-        let should_search = if forced {
-            true
-        } else if recomputed || !update || self.nav_delay != 0 {
+        let mut forced = false;
+        let should_search = if recomputed || !update || self.nav_delay != 0 {
             false
         } else if let Some(path) = &self.path {
             target.is_some_and(|target| target != path.target)
                 && self.ty.navigation.can_plan(terrain, self)
         } else if !self.ty.navigation.can_plan(terrain, self) {
             false
+        } else if goal != Intent::Stroll {
+            true
+        } else if self
+            .ty
+            .hooks
+            .forced_stroll
+            .is_some_and(|hook| (hook.pending)(self))
+        {
+            forced = true;
+            true
         } else {
-            goal != Intent::Stroll
-                || rng.below(if let Some(swimmer) = self.ty.hooks.swimmer {
-                    swimmer.stroll
-                } else if self.ty.hooks.seeks_shore {
-                    20
-                } else if self.ty.hooks.flight.is_some() {
-                    10
-                } else {
-                    60
-                }) == 0
+            rng.below(if let Some(swimmer) = self.ty.hooks.swimmer {
+                swimmer.stroll
+            } else if self.ty.hooks.seeks_shore {
+                20
+            } else if self.ty.hooks.flight.is_some() {
+                10
+            } else {
+                60
+            }) == 0
         };
         if should_search {
             self.nav_delay = match goal {
@@ -764,6 +766,9 @@ impl Mob {
                 self.nav_delay += 15;
             }
             if let Some(route) = route {
+                if forced && let Some(hook) = self.ty.hooks.forced_stroll {
+                    (hook.clear)(self);
+                }
                 // Keep a delayed edit-triggered replan when a regular search
                 // rebuilds a route for the same goal and destination.
                 if self.pending_replan() != Some((route.target, goal)) {
