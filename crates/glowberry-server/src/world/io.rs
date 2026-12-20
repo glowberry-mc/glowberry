@@ -1705,6 +1705,7 @@ impl Worker {
         };
         if target.skip_known {
             start.insert("references", 1);
+            storage::normalise_starts(&mut data.extra);
             data.to_bytes()
                 .and_then(|bytes| write_region(&mut self.storage, pos, &bytes))
                 .map_err(|e| e.to_string())?;
@@ -1729,6 +1730,7 @@ impl Worker {
         };
         if storage::finish_saved_rooms(&mut data, saved_rooms(&mut self.storage, &mut self.failed))
         {
+            storage::normalise_starts(&mut data.extra);
             timing::SERIALISE
                 .measure(|| data.to_bytes())
                 .and_then(|bytes| write_region(&mut self.storage, root, &bytes))
@@ -2398,7 +2400,10 @@ mod tests {
                 "starts",
                 Compound::new().with(
                     "minecraft:village_plains",
-                    Compound::new().with("id", "minecraft:village_plains"),
+                    Compound::new()
+                        .with("ChunkX", 0i32)
+                        .with("ChunkZ", 0i32)
+                        .with("references", 0i32),
                 ),
             )
             .with("References", Compound::new());

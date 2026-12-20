@@ -1553,6 +1553,60 @@ fn sample_paletted_be(
     palette.get(entry).copied()
 }
 
+/// Drops redundant `id` keys inside `structures.starts[sid]` (preserving
+/// `INVALID` sentinels) and recomputes each `minecraft:jigsaw` piece's `BB`
+/// from its origin, rotation and `pool_element`, matching vanilla 26.4 on
+/// load. Returns whether any start changed, without allocating when every
+/// box already matches.
+pub(super) fn normalise_starts(extra: &mut Compound) -> bool {
+    let Some(starts) = extra
+        .compound_mut("structures")
+        .and_then(|s| s.compound_mut("starts"))
+    else {
+        return false;
+    };
+    let mut changed = false;
+    for (sid, tag) in starts.iter_mut() {
+        let Tag::Compound(start) = tag else {
+            continue;
+        };
+        if start.str("id") == Some(sid) {
+            start.remove("id");
+            changed = true;
+        }
+        if let Some(Tag::List(children)) = start.get_mut("Children") {
+            for child in children.iter_mut() {
+                let Tag::Compound(piece) = child else {
+                    continue;
+                };
+                let Some(bounds) = glowberry_structures::pieces::jigsaw::piece_bounds(piece) else {
+                    continue;
+                };
+                let want = [
+                    bounds.min[0],
+                    bounds.min[1],
+                    bounds.min[2],
+                    bounds.max[0],
+                    bounds.max[1],
+                    bounds.max[2],
+                ];
+                match piece.get_mut("BB") {
+                    Some(Tag::IntArray(bb)) if **bb == want => {}
+                    Some(Tag::IntArray(bb)) if bb.len() == 6 => {
+                        bb.copy_from_slice(&want);
+                        changed = true;
+                    }
+                    _ => {
+                        piece.insert("BB", bounds.nbt());
+                        changed = true;
+                    }
+                }
+            }
+        }
+    }
+    changed
+}
+
 /// Builds a chunk from its stored form. Anything Glowberry can't represent
 /// exactly is an error, so the chunk is never saved in a damaged form.
 /// Refuses retrogen chunks without a zoom seed and neighbour lookup; use
@@ -1691,36 +1745,9 @@ fn load_inner(
         if keep_noise_biomes {
             retained.noise_biomes = Some(self_cells);
         }
-        // Vanilla 26.4 drops the redundant `id` key inside `structures.starts[sid]`
-        // (preserving `INVALID` sentinels) and recomputes each `minecraft:jigsaw`
-        // piece's `BB` from its origin, rotation and `pool_element` on load.
-        if let Some(starts) = retained
-            .extra
-            .compound_mut("structures")
-            .and_then(|s| s.compound_mut("starts"))
-        {
-            for (sid, tag) in starts.iter_mut() {
-                let Tag::Compound(start) = tag else {
-                    continue;
-                };
-                if start.str("id") == Some(sid) {
-                    start.remove("id");
-                }
-                if let Some(Tag::List(children)) = start.get_mut("Children") {
-                    for child in children.iter_mut() {
-                        let Tag::Compound(piece) = child else {
-                            continue;
-                        };
-                        if let Some(bounds) =
-                            glowberry_structures::pieces::jigsaw::piece_bounds(piece)
-                        {
-                            piece.insert("BB", bounds.nbt());
-                        }
-                    }
-                }
-            }
-        }
     }
+
+    let starts_changed = normalise_starts(&mut retained.extra);
 
     let mut missing = [true; 4];
     for (name, longs) in data.heightmaps {
@@ -1754,9 +1781,10 @@ fn load_inner(
         &mut retained.extra,
     );
     chunk.retained = Some(Box::new(retained));
-    // A normal chunk read from disk starts clean; a converted retrogen chunk
-    // is dirty so autosave, unload and shutdown write its 26.4 form back.
-    chunk.dirty = is_retrogen;
+    // A normal chunk read from disk starts clean unless loading rewrote a
+    // start's boxes or dropped a redundant id; a converted retrogen chunk is
+    // always dirty so autosave, unload and shutdown write its 26.4 form back.
+    chunk.dirty = is_retrogen || starts_changed;
     Ok(chunk)
 }
 
@@ -2881,6 +2909,122 @@ mod tests {
     }
 
     #[test]
+    fn recomputes_jigsaw_bounds_on_plain_load_and_stays_clean_when_matching() {
+        let street = |bb: [i32; 6]| {
+            Tag::compound(
+                Compound::new()
+                    .with("id", "minecraft:jigsaw")
+                    .with("PosX", 64i32)
+                    .with("PosY", 70i32)
+                    .with("PosZ", 167i32)
+                    .with("rotation", "NONE")
+                    .with("BB", Tag::int_array(bb.to_vec()))
+                    .with(
+                        "pool_element",
+                        Compound::new()
+                            .with("element_type", "minecraft:legacy_single_pool_element")
+                            .with("location", "minecraft:village/plains/streets/straight_03")
+                            .with("projection", "terrain_matching")
+                            .with("processors", "minecraft:empty"),
+                    ),
+            )
+        };
+        let make_starts = |bb: [i32; 6], with_id: bool| {
+            let mut village = Compound::new()
+                .with("ChunkX", 5i32)
+                .with("ChunkZ", 12i32)
+                .with("Children", Tag::list(vec![street(bb)]));
+            if with_id {
+                village.insert("id", "minecraft:village_plains");
+            }
+            Compound::new()
+                .with(
+                    "starts",
+                    Compound::new()
+                        .with("minecraft:village_plains", village)
+                        .with(
+                            "minecraft:ruined_portal",
+                            Compound::new().with("id", "INVALID"),
+                        ),
+                )
+                .with("References", Compound::new())
+        };
+
+        // Non-retrogen full chunk with stale box and redundant id: rewritten and dirty.
+        let mut full_data = save(ChunkPos { x: 5, z: 12 }, &Chunk::empty(), 0);
+        full_data
+            .extra
+            .insert("structures", make_starts([64, 70, 167, 76, 83, 177], true));
+        let loaded = load(full_data, Height::OVERWORLD).unwrap();
+        assert!(
+            loaded.dirty,
+            "rewriting stale jigsaw bounds marks chunk dirty"
+        );
+        let saved = save(ChunkPos { x: 5, z: 12 }, &loaded, 0);
+        let starts = saved
+            .extra
+            .compound("structures")
+            .unwrap()
+            .compound("starts")
+            .unwrap();
+        let village = starts.compound("minecraft:village_plains").unwrap();
+        assert!(village.get("id").is_none());
+        assert_eq!(
+            starts
+                .compound("minecraft:ruined_portal")
+                .unwrap()
+                .str("id"),
+            Some("INVALID")
+        );
+        let bb = village
+            .compound_list("Children")
+            .unwrap()
+            .next()
+            .unwrap()
+            .int_array("BB")
+            .unwrap();
+        assert_eq!(bb, &[64, 70, 167, 76, 71, 177]);
+
+        // Reloading the already-rewritten full chunk must stay clean.
+        let reloaded = load(saved, Height::OVERWORLD).unwrap();
+        assert!(
+            !reloaded.dirty,
+            "matching jigsaw bounds must not mark chunk dirty"
+        );
+
+        // Non-retrogen structure_starts chunk with stale box: rewritten and early.
+        let mut early_data = ChunkData {
+            data_version: WORLD_VERSION,
+            x: 5,
+            z: 12,
+            y: MIN_Y >> 4,
+            status: "minecraft:structure_starts".into(),
+            retrogen: None,
+            last_update: 0,
+            inhabited_time: 0,
+            light_on: false,
+            heightmaps: Vec::new(),
+            sections: Vec::new(),
+            extra: new_chunk_extra(SECTIONS),
+        };
+        early_data
+            .extra
+            .insert("structures", make_starts([64, 70, 167, 76, 83, 177], false));
+        let early = load(early_data, Height::OVERWORLD).unwrap();
+        assert!(matches!(status(&early), Status::Early));
+        assert!(early.dirty);
+        let early_bb = structure_start(&early, "minecraft:village_plains")
+            .unwrap()
+            .compound_list("Children")
+            .unwrap()
+            .next()
+            .unwrap()
+            .int_array("BB")
+            .unwrap();
+        assert_eq!(early_bb, &[64, 70, 167, 76, 71, 177]);
+    }
+
+    #[test]
     fn refuses_unsupported_retrogen_and_keeps_early_chunks() {
         let empty = NeighbourBorders::new(Height::OVERWORLD);
         // Calling plain load() without zoom context refuses retrogen.
@@ -3044,6 +3188,9 @@ mod tests {
         // Converted full overworld chunks with their block-entity counts, used
         // to pick an end-to-end chunk from the snapshot without hardcoding one.
         let mut full_overworld: Vec<(ChunkPos, usize)> = Vec::new();
+        // An upgraded overworld chunk whose saved jigsaw starts differ from
+        // vanilla 26.4's resaved copy (e.g. stale 26.3 terrain_matching boxes).
+        let mut stale_jigsaw: Option<(ChunkPos, Compound, Compound)> = None;
 
         for (dim, height) in dimensions {
             let up_regions = upgraded_dir.join(format!("dimensions/minecraft/{dim}/region"));
@@ -3101,6 +3248,21 @@ mod tests {
                 // Skip chunks vanilla advanced to a later generation stage while resaving.
                 if re_data.retrogen.is_some() || *re_data.status != target {
                     continue;
+                }
+
+                if dim == "overworld"
+                    && stale_jigsaw.is_none()
+                    && let Some(up_starts) = up_data
+                        .extra
+                        .compound("structures")
+                        .and_then(|s| s.compound("starts"))
+                    && let Some(re_starts) = re_data
+                        .extra
+                        .compound("structures")
+                        .and_then(|s| s.compound("starts"))
+                    && up_starts != re_starts
+                {
+                    stale_jigsaw = Some((ChunkPos { x, z }, up_starts.clone(), re_starts.clone()));
                 }
 
                 // Convert using upgraded neighbours (the exact production path).
@@ -3451,6 +3613,74 @@ mod tests {
                 .all(|s| s.noise_biomes.is_none())
         );
         let _ = std::fs::remove_dir_all(&copy);
+
+        // End-to-end check for issue #234: a start left at `structure_starts`
+        // (no retrogen) and later generated by Glowberry must rewrite stale
+        // jigsaw bounding boxes to match vanilla 26.4's resaved starts.
+        let (start_pos, up_starts, re_starts) = stale_jigsaw
+            .expect("upgraded snapshot should contain a jigsaw start with stale 26.3 bounds");
+        let early_copy = super::super::tests::temp_world("upgrade-early-starts");
+        copy_dir(&upgraded_dir, &early_copy);
+        let early_overworld = early_copy.join("dimensions/minecraft/overworld");
+        let _ = std::fs::remove_dir_all(early_overworld.join("region"));
+        let _ = std::fs::remove_dir_all(early_overworld.join("entities"));
+        {
+            let mut extra = new_chunk_extra(SECTIONS);
+            extra
+                .compound_mut("structures")
+                .unwrap()
+                .insert("starts", up_starts);
+            let early_chunk = ChunkData {
+                data_version: WORLD_VERSION,
+                x: start_pos.x,
+                z: start_pos.z,
+                y: MIN_Y >> 4,
+                status: "minecraft:structure_starts".into(),
+                retrogen: None,
+                last_update: 0,
+                inhabited_time: 0,
+                light_on: false,
+                heightmaps: Vec::new(),
+                sections: Vec::new(),
+                extra,
+            };
+            let mut early_storage = glowberry_anvil::RegionStorage::new(
+                early_overworld.join("region"),
+                glowberry_anvil::Compression::default(),
+                4,
+            );
+            let bytes = early_chunk.to_bytes().unwrap();
+            early_storage
+                .write(start_pos.x, start_pos.z, &bytes)
+                .unwrap();
+        }
+        let early_config = crate::config::Config {
+            world: early_copy.clone(),
+            ..crate::config::Config::default()
+        };
+        let mut early_world = super::super::World::open(&early_config).unwrap();
+        super::super::tests::load_all(&mut early_world, &[start_pos]);
+        early_world.shutdown();
+
+        let mut early_saved = glowberry_anvil::RegionStorage::new(
+            early_overworld.join("region"),
+            glowberry_anvil::Compression::default(),
+            4,
+        );
+        let generated =
+            ChunkData::from_bytes(&early_saved.read(start_pos.x, start_pos.z).unwrap().unwrap())
+                .unwrap();
+        assert_eq!(&*generated.status, FULL);
+        let got_starts = generated
+            .extra
+            .compound("structures")
+            .and_then(|s| s.compound("starts"))
+            .expect("generated chunk should retain its starts");
+        assert_eq!(
+            got_starts, &re_starts,
+            "structure_starts chunk at {start_pos:?} generated by Glowberry must match vanilla's rewritten starts"
+        );
+        let _ = std::fs::remove_dir_all(&early_copy);
     }
 
     #[test]
