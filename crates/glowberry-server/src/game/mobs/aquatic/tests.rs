@@ -1561,19 +1561,8 @@ fn guardian_attacks_match_vanilla() {
                     let step: u32 = fields[3].parse().unwrap();
                     let expected_beam = fields[4] == "true";
                     let expected_target = fields[5] == "true";
+                    let want_even = fields[6] == "0";
                     let shooter = if step == 1 {
-                        // Match the probe mob's id parity: on tick 26, an even id
-                        // runs a goal update (drops close immediately, keeps LOS
-                        // beam through tick 27) while an odd id updates on tick 27.
-                        let want_even = if close {
-                            !expected_beam
-                        } else {
-                            trace
-                                .lines()
-                                .find(|l| l.starts_with(&format!("beam_abort {name} los 2 ")))
-                                .and_then(|l| l.split_whitespace().nth(4))
-                                == Some("true")
-                        };
                         let mut s = game
                             .summon(
                                 &format!("minecraft:{name}"),
@@ -1997,49 +1986,100 @@ fn guardian_review_matches_vanilla() {
     };
     let health = |game: &Game| game.players[0].vitals.health;
 
-    // 1. Seeded idle and hit-triggered swimming.
+    // 1. Seeded idle and hit-triggered swimming (200 seeds per kind).
     game.players[0].game_mode = GameMode::Creative;
-    let mut vanilla_idle_moved = 0usize;
-    let mut our_idle_moved = 0usize;
-    let mut hit_seeds = 0usize;
-    for row in trace.lines() {
-        let fields: Vec<_> = row.split_whitespace().collect();
-        if fields.get(..2) != Some(&["rv", "stroll"]) {
-            continue;
-        }
-        let hit = fields[2] == "true";
-        let seed: u64 = fields[3].parse().unwrap();
-        let v_first: i32 = fields[4].parse().unwrap();
-        game.rng = Rng::seeded(seed);
-        let mob = summon_at(&mut game, "minecraft:guardian", [4.5, 80., 8.5]);
-        let mut first = -1;
-        for t in 1..=60 {
-            if t == 4 && hit {
-                game.damage_mob(mob, 1., "minecraft:player_attack", Some(source), 0, false);
+    for kind in ["guardian", "elder_guardian"] {
+        let mut vanilla_idle_moved = 0usize;
+        let mut our_idle_moved = 0usize;
+        let mut idle_seeds = 0usize;
+        let mut our_idle_trials = 0usize;
+        let mut vanilla_hit_fast = 0usize;
+        let mut our_hit_fast = 0usize;
+        let mut our_hit_moved = 0usize;
+        let mut hit_seeds = 0usize;
+        for row in trace.lines() {
+            let fields: Vec<_> = row.split_whitespace().collect();
+            if fields.get(..3) != Some(&["rv", "stroll", kind]) {
+                continue;
             }
-            game.tick_mob(mob, 0);
-            if t >= 4 && first < 0 && vanilla::guardian::moving(game.entities.mob(mob)) {
-                first = t - 4;
+            let hit = fields[3] == "true";
+            let seed: u64 = fields[4].parse().unwrap();
+            let v_first: i32 = fields[6].parse().unwrap();
+            if hit {
+                game.rng = Rng::seeded(seed);
+                let mob = summon_at(&mut game, &format!("minecraft:{kind}"), [4.5, 80., 8.5]);
+                let mut first = -1;
+                for t in 1..=60 {
+                    if t == 4 {
+                        game.damage_mob(mob, 1., "minecraft:player_attack", Some(source), 0, false);
+                    }
+                    game.tick_mob(mob, 0);
+                    if t >= 4 && first < 0 && vanilla::guardian::moving(game.entities.mob(mob)) {
+                        first = t - 4;
+                    }
+                }
+                remove(&mut game, mob);
+                vanilla_hit_fast += usize::from((0..=1).contains(&v_first));
+                our_hit_fast += usize::from((0..=1).contains(&first));
+                our_hit_moved += usize::from(first >= 0);
+                hit_seeds += 1;
+            } else {
+                vanilla_idle_moved += usize::from(v_first >= 0);
+                idle_seeds += 1;
+                // Run four Glowberry seeds per vanilla seed so our own sampling
+                // variance stays small enough to separate stroll=30, 40 and 60.
+                for rep in 0..4_u64 {
+                    game.rng = Rng::seeded(seed + rep * 1000);
+                    let mob = summon_at(&mut game, &format!("minecraft:{kind}"), [4.5, 80., 8.5]);
+                    let mut moved = false;
+                    for t in 1..=60 {
+                        game.tick_mob(mob, 0);
+                        if t >= 4 && vanilla::guardian::moving(game.entities.mob(mob)) {
+                            moved = true;
+                            break;
+                        }
+                    }
+                    remove(&mut game, mob);
+                    our_idle_moved += usize::from(moved);
+                    our_idle_trials += 1;
+                }
             }
         }
-        remove(&mut game, mob);
-        if hit {
-            assert!((0..=1).contains(&v_first), "{row}");
-            assert!(
-                (0..=1).contains(&first),
-                "{row}: expected swim within 0..=1 ticks after hit, got {first}"
-            );
-            hit_seeds += 1;
-        } else {
-            vanilla_idle_moved += usize::from(v_first >= 0);
-            our_idle_moved += usize::from(first >= 0);
-        }
+        assert_eq!(hit_seeds, 200, "{kind} hit seeds");
+        assert_eq!(idle_seeds, 200, "{kind} idle seeds");
+        let v_rate = vanilla_idle_moved as f64 / idle_seeds as f64;
+        let o_rate = our_idle_moved as f64 / our_idle_trials as f64;
+        eprintln!(
+            "{kind} hit: ours fast={our_hit_fast}/200 moved={our_hit_moved}/200, vanilla fast={vanilla_hit_fast}/200"
+        );
+        eprintln!(
+            "{kind} idle: ours {our_idle_moved}/{our_idle_trials} ({o_rate:.3}), vanilla {vanilla_idle_moved}/{idle_seeds} ({v_rate:.3})"
+        );
+        assert!(
+            vanilla_hit_fast >= 198,
+            "{kind}: unexpected vanilla hit fast count {vanilla_hit_fast}/200"
+        );
+        assert_eq!(
+            our_hit_moved,
+            200,
+            "{kind}: hit-triggered stroll dropped on {} seeds",
+            200 - our_hit_moved
+        );
+        assert!(
+            our_hit_fast >= 198,
+            "{kind}: hit-triggered swim started late too often: {our_hit_fast}/200 (vanilla {vanilla_hit_fast}/200)"
+        );
+        // Tight enough that changing guardian stroll from 40 to 30 or 60,
+        // or elder stroll from 200 to 40, fails.
+        let se = (v_rate * (1. - v_rate) / idle_seeds as f64
+            + o_rate * (1. - o_rate) / our_idle_trials as f64)
+            .sqrt();
+        let tolerance = 1.8 * se;
+        assert!(
+            (o_rate - v_rate).abs() <= tolerance,
+            "{kind} idle swim rate out of range: ours {o_rate:.3} ({our_idle_moved}/{our_idle_trials}), vanilla {v_rate:.3} ({vanilla_idle_moved}/{idle_seeds}), tolerance {tolerance:.3}"
+        );
     }
-    assert_eq!(hit_seeds, 16);
-    assert!(
-        (3..=11).contains(&our_idle_moved),
-        "idle swim rate out of range: ours {our_idle_moved}/16, vanilla {vanilla_idle_moved}/16"
-    );
     game.players[0].game_mode = GameMode::Survival;
 
     // 2. Two guardians on one player, together and five ticks apart.
@@ -2107,7 +2147,9 @@ fn guardian_review_matches_vanilla() {
     }
     let strafe_even = game.entities.mob(mob).id % 2 == 0;
     assert_eq!(strafe_rows, 100);
-    let strafe_range = if strafe_even { 1..=3 } else { 0..=2 };
+    // Re-acquiring on the next goal update (1 in 5) can extend the linger by
+    // two ticks per draw (1/3/5 for even ids, 0/2/4 for odd ids, matching vanilla).
+    let strafe_range = if strafe_even { 1..=5 } else { 0..=4 };
     assert!(
         strafe_cleared && strafe_range.contains(&strafe_linger),
         "strafe linger={strafe_linger} even={strafe_even} cleared={strafe_cleared}"
@@ -2197,7 +2239,7 @@ fn guardian_review_matches_vanilla() {
     }
     let squid_even = game.entities.mob(mob).id % 2 == 0;
     assert_eq!(squid_rows, 100);
-    let squid_range = if squid_even { 1..=3 } else { 0..=2 };
+    let squid_range = if squid_even { 1..=5 } else { 0..=4 };
     assert!(
         squid_cleared && squid_range.contains(&squid_linger),
         "squid linger={squid_linger} even={squid_even} cleared={squid_cleared}"
@@ -2328,45 +2370,116 @@ fn guardian_review_matches_vanilla() {
         remove(&mut game, slot);
     }
 
-    // 8. Follow-up melee hits after spikes trigger swimming.
+    // 8. Follow-up melee hits after spikes trigger swimming (player stays in survival).
     let mut rehit_rows = 0;
     for row in trace.lines().filter(|l| l.starts_with("rv rehit ")) {
         let f: Vec<_> = row.split_whitespace().collect();
         let gap: u32 = f[2].parse().unwrap();
-        rest(&mut game);
-        game.rng = Rng::seeded(43);
-        game.players[0].position = [12.5, 80., 8.5];
-        game.players[0].game_mode = GameMode::Survival;
-        let mob = summon_at(&mut game, "minecraft:guardian", [4.5, 80., 8.5]);
-        game.damage_mob(mob, 1., "minecraft:player_attack", Some(source), 0, false);
-        let first = 20. - health(&game);
-        // Keep the player untargetable during the gap so we test retracted spikes
-        // during the hit-triggered swim rather than a random beam lock-on.
-        game.players[0].game_mode = GameMode::Creative;
-        for _ in 0..gap {
-            game.tick_mob(mob, 0);
-            let v = &mut game.players[0].vitals;
-            v.invulnerable_ticks = v.invulnerable_ticks.saturating_sub(1);
+        let expected_first: f32 = f[3].parse().unwrap();
+        let expected_moving = f[4] == "true";
+        let expected_second: f32 = f[5].parse().unwrap();
+        let expected_hp: f32 = f[6].parse().unwrap();
+        // A survival player 8 blocks away can be acquired during a 12-tick gap
+        // (~75% of seeds in vanilla too). Keep the player in survival and run
+        // seeds until we observe untargeted swimming matching the vanilla row,
+        // while also checking that an acquired guardian re-extends its spikes.
+        let mut matched_untargeted = 0usize;
+        for seed in 43..75_u64 {
+            rest(&mut game);
+            game.rng = Rng::seeded(seed);
+            game.players[0].position = [12.5, 80., 8.5];
+            game.players[0].game_mode = GameMode::Survival;
+            let mob = summon_at(&mut game, "minecraft:guardian", [4.5, 80., 8.5]);
+            game.damage_mob(mob, 1., "minecraft:player_attack", Some(source), 0, false);
+            let first = 20. - health(&game);
+            assert_eq!(first, expected_first, "{row} seed={seed}");
+            for _ in 0..gap {
+                game.tick_mob(mob, 0);
+                let v = &mut game.players[0].vitals;
+                v.invulnerable_ticks = v.invulnerable_ticks.saturating_sub(1);
+            }
+            let targeted = game.entities.mob(mob).goal_target != 0;
+            let moving = vanilla::guardian::moving(game.entities.mob(mob));
+            let before = health(&game);
+            game.damage_mob(mob, 1., "minecraft:player_attack", Some(source), 0, false);
+            let second = before - health(&game);
+            if !targeted {
+                assert_eq!(moving, expected_moving, "{row} seed={seed}");
+                assert_eq!(second, expected_second, "{row} seed={seed}");
+                assert_eq!(
+                    game.entities.mob(mob).health,
+                    expected_hp,
+                    "{row} seed={seed}"
+                );
+                matched_untargeted += 1;
+            } else {
+                assert!(
+                    !moving,
+                    "{row} seed={seed}: targeted guardian must extend spikes"
+                );
+                if gap >= 10 {
+                    assert_eq!(
+                        second, expected_first,
+                        "{row} seed={seed}: targeted guardian must retaliate"
+                    );
+                }
+            }
+            remove(&mut game, mob);
         }
-        game.players[0].game_mode = GameMode::Survival;
-        let moving = vanilla::guardian::moving(game.entities.mob(mob));
-        let before = health(&game);
-        game.damage_mob(mob, 1., "minecraft:player_attack", Some(source), 0, false);
-        assert_eq!(first, f[3].parse::<f32>().unwrap(), "{row}");
-        assert_eq!(moving, f[4] == "true", "{row}");
-        assert_eq!(
-            before - health(&game),
-            f[5].parse::<f32>().unwrap(),
-            "{row}"
+        assert!(
+            matched_untargeted > 0,
+            "{row}: no seed stayed untargeted in survival during gap"
         );
-        assert_eq!(
-            game.entities.mob(mob).health,
-            f[6].parse::<f32>().unwrap(),
-            "{row}"
-        );
-        remove(&mut game, mob);
         rehit_rows += 1;
     }
     assert_eq!(rehit_rows, 2);
+    game.world.shutdown();
+}
+
+#[test]
+fn forced_stroll_persists_until_a_route_is_found() {
+    let (_dir, mut game) = pool();
+    let _packets = player(&mut game);
+    game.players[0].game_mode = GameMode::Creative;
+    let source = (game.players[0].entity_id, game.players[0].position);
+    // Box the guardian in a single water cell so initial route searches fail.
+    for x in 0..16 {
+        for z in 0..16 {
+            for y in 78..=83 {
+                if (x, y, z) != (8, 80, 8) {
+                    game.world.set_block(BlockPos::new(x, y, z), block::STONE);
+                }
+            }
+        }
+    }
+    let mob = game
+        .summon("minecraft:guardian", [8.5, 80., 8.5], Compound::new())
+        .unwrap();
+    game.damage_mob(mob, 1., "minecraft:player_attack", Some(source), 0, false);
+    for _ in 0..6 {
+        game.tick_mob(mob, 0);
+        assert!(!vanilla::guardian::moving(game.entities.mob(mob)));
+    }
+    // Reopen the pool; the still-pending forced stroll must start swimming on
+    // the next goal update without relying on the 1-in-40 idle roll.
+    for x in 0..16 {
+        for z in 0..16 {
+            for y in 78..=83 {
+                game.world.set_block(BlockPos::new(x, y, z), block::WATER);
+            }
+        }
+    }
+    let mut started = false;
+    for _ in 0..2 {
+        game.tick_mob(mob, 0);
+        if vanilla::guardian::moving(game.entities.mob(mob)) {
+            started = true;
+            break;
+        }
+    }
+    assert!(
+        started,
+        "forced stroll should stay queued until a route is found"
+    );
     game.world.shutdown();
 }
