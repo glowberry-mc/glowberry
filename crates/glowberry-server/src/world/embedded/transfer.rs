@@ -16,11 +16,11 @@ pub(super) fn put_pos(out: &mut Vec<u8>, pos: ChunkPos) {
     out.put_i32(pos.z);
 }
 
-pub(super) fn pos(input: &mut &[u8]) -> ChunkPos {
-    ChunkPos {
-        x: input.get_i32(),
-        z: input.get_i32(),
-    }
+pub(super) fn pos(input: &mut &[u8]) -> Option<ChunkPos> {
+    Some(ChunkPos {
+        x: input.try_get_i32().ok()?,
+        z: input.try_get_i32().ok()?,
+    })
 }
 
 pub(super) fn write(out: &mut Vec<u8>, at: ChunkPos, chunk: &mut Chunk, terrain: bool) {
@@ -67,29 +67,80 @@ pub(super) fn write(out: &mut Vec<u8>, at: ChunkPos, chunk: &mut Chunk, terrain:
     }
 }
 
-pub(super) fn read(input: &mut &[u8], at: ChunkPos, chunk: &mut Chunk, terrain: bool) {
-    let height = chunk.light.height();
-    if chunk.sections.is_empty() {
-        chunk.sections = (0..height.sections)
-            .map(|_| chunk::Section::read_job(input, true))
-            .collect();
-    } else {
-        for section in &mut chunk.sections {
-            *section = chunk::Section::read_job(input, true);
+fn read_heightmaps<const N: usize>(input: &mut &[u8]) -> Option<[Heightmap; N]> {
+    let mut maps = std::array::from_fn(|_| Heightmap([0; chunk::HEIGHTMAP_WORDS]));
+    for map in &mut maps {
+        for word in &mut map.0 {
+            *word = input.try_get_u64().ok()?;
         }
     }
-    let mut map = || Heightmap(std::array::from_fn(|_| input.get_u64()));
-    chunk.heightmaps = std::array::from_fn(|_| map());
-    let heightmaps = std::array::from_fn(|_| map());
-    let post_processing = (0..input.get_u32())
-        .map(|_| LocalPos::from_index(input.get_u32()))
-        .collect();
-    let noise_biomes = if terrain && input.get_u8() != 0 {
-        Some(
-            (0..height.sections)
-                .map(|_| std::array::from_fn(|_| input.get_u16()))
-                .collect(),
-        )
+    Some(maps)
+}
+
+pub(super) fn read(
+    input: &mut &[u8],
+    at: ChunkPos,
+    chunk: &mut Chunk,
+    terrain: bool,
+) -> Option<()> {
+    let height = chunk.light.height();
+    let mut sections = Vec::with_capacity(height.sections);
+    for _ in 0..height.sections {
+        sections.push(chunk::Section::read_job(input, true)?);
+    }
+    let chunk_heightmaps = read_heightmaps::<4>(input)?;
+    let heightmaps = read_heightmaps::<2>(input)?;
+    let post_len = input.try_get_u32().ok()? as usize;
+    if input.len() / 4 < post_len {
+        return None;
+    }
+    let max_index = (chunk::HEIGHT as u32) << 8;
+    let mut post_processing = Vec::with_capacity(post_len);
+    for _ in 0..post_len {
+        let index = input.try_get_u32().ok()?;
+        if index >= max_index {
+            return None;
+        }
+        post_processing.push(LocalPos::from_index(index));
+    }
+    let decoded_noise_biomes = if terrain {
+        match input.try_get_u8().ok()? {
+            0 => None,
+            1 => {
+                let biome_count = <u16 as palette::Entry>::id_count();
+                if input.len() < height.sections * 64 * 2 {
+                    return None;
+                }
+                let mut cells = Vec::with_capacity(height.sections);
+                for _ in 0..height.sections {
+                    let mut section = [0u16; 64];
+                    for id in &mut section {
+                        let raw = input.try_get_u16().ok()?;
+                        if usize::from(raw) >= biome_count {
+                            return None;
+                        }
+                        *id = raw;
+                    }
+                    cells.push(section);
+                }
+                Some(cells.into_boxed_slice())
+            }
+            _ => return None,
+        }
+    } else {
+        None
+    };
+    let extra = match input.try_get_u8().ok()? {
+        0 => None,
+        1 => Some(glowberry_nbt::read_disk_compound_slice(input, Limits::unlimited()).ok()?),
+        _ => return None,
+    };
+
+    // Everything for this chunk decoded cleanly; commit to `chunk`.
+    chunk.sections = sections.into_boxed_slice();
+    chunk.heightmaps = chunk_heightmaps;
+    let noise_biomes = if terrain {
+        decoded_noise_biomes
     } else {
         chunk.generation.take().and_then(|g| g.noise_biomes)
     };
@@ -105,13 +156,12 @@ pub(super) fn read(input: &mut &[u8], at: ChunkPos, chunk: &mut Chunk, terrain: 
     if let Some(retained) = &mut chunk.retained {
         retained.extra = Default::default();
     }
-    if input.get_u8() != 0 {
-        let mut extra =
-            glowberry_nbt::read_disk_compound_slice(input, Limits::unlimited()).unwrap();
+    if let Some(mut extra) = extra {
         block_entity::load_from_extra(&mut extra, &mut chunk.block_entities);
         chunk.ticks = ChunkTicks::load(at, &mut extra);
         if chunk.retained.is_some() || !extra.is_empty() {
             storage::retained_mut(chunk).extra = extra;
         }
     }
+    Some(())
 }

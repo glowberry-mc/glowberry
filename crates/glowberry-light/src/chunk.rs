@@ -134,29 +134,54 @@ impl ChunkLight {
         }
     }
 
-    /// Restore trusted bytes produced by [Self::write_prelit] at this height.
-    pub fn read_prelit(height: Height, input: &mut &[u8]) -> Self {
+    /// Restore bytes produced by [Self::write_prelit] at this height, returning
+    /// `None` if the payload is truncated or violates light invariants.
+    pub fn read_prelit(height: Height, input: &mut &[u8]) -> Option<Self> {
         use bytes::Buf;
         let mut light = Self::new(height);
-        light.tops = std::array::from_fn(|_| input.get_u64());
-        light.non_empty = input.get_u64();
-        light.stored = input.get_u64();
-        light.written = std::array::from_fn(|_| input.get_u64());
-        light.changed = std::array::from_fn(|_| input.get_u64());
-        for layer in light.layers.iter_mut().flatten() {
-            *layer = match input.get_u8() {
-                16 => SectionLight::Implied,
-                17 => {
-                    let mut bytes = Box::new([0; 2048]);
-                    input.copy_to_slice(&mut *bytes);
-                    SectionLight::from_nibbles(bytes)
-                }
-                n => SectionLight::Uniform(n),
-            };
+        for slot in &mut light.tops {
+            *slot = input.try_get_u64().ok()?;
+        }
+        light.non_empty = input.try_get_u64().ok()?;
+        light.stored = input.try_get_u64().ok()?;
+        for slot in &mut light.written {
+            *slot = input.try_get_u64().ok()?;
+        }
+        for slot in &mut light.changed {
+            *slot = input.try_get_u64().ok()?;
+        }
+        let valid = mask_range(0, height.light_sections());
+        let all_masks = light.non_empty
+            | light.stored
+            | light.written[0]
+            | light.written[1]
+            | light.changed[0]
+            | light.changed[1];
+        if all_masks & !valid != 0 {
+            return None;
+        }
+        for (channel, layers) in light.layers.iter_mut().enumerate() {
+            for (index, layer) in layers.iter_mut().enumerate() {
+                *layer = match input.try_get_u8().ok()? {
+                    n @ 0..=15 => SectionLight::Uniform(n),
+                    16 if channel == Channel::Sky as usize
+                        && height.sky
+                        && ((light.stored | light.written[0]) >> index) & 1 == 0 =>
+                    {
+                        SectionLight::Implied
+                    }
+                    17 => {
+                        let mut bytes = Box::new([0; 2048]);
+                        input.try_copy_to_slice(&mut *bytes).ok()?;
+                        SectionLight::from_nibbles(bytes)
+                    }
+                    _ => return None,
+                };
+            }
         }
         light.collapse_touched();
         light.set_prelit();
-        light
+        Some(light)
     }
 
     pub fn height(&self) -> Height {

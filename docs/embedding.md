@@ -112,8 +112,10 @@ The queues belong to the host. Use `WorldgenJob::into_bytes` and
 range out of Wasm memory and transfer its own `ArrayBuffer` with
 `postMessage`. These messages are trusted and private to one build. Keep
 them away from clients and persistent storage. Give every server a fresh
-random entropy seed, including on restore. It distinguishes jobs from
-separate Wasm instances whose local counters can start at the same value.
+random entropy seed, including on restore. The server mixes in per-instance
+entropy and the start clock where available, but bare Wasm instances with a
+deterministic clock still rely on a distinct seed to separate each other's
+replies.
 
 Keep one job per worker. To recover from a worker crash, retain the job
 until its reply is accepted. Send a clone or copy from `job.as_ref()` and
