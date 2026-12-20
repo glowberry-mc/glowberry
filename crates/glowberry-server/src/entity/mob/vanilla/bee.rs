@@ -58,7 +58,8 @@ pub(super) static BEE: MobType = MobType {
         neutral: Some(NeutralAnger {
             can_anger: Some(|mob| !has(mob, STUNG)),
             on_clear: Some(|mob| set(mob, ROLLING, false)),
-            on_hit: Some(crate::game::Game::bee_hurt_by),
+            on_activate: Some(crate::game::Game::target_player_on_activate),
+            alert_pack: Some(crate::game::Game::alert_bees),
             sync_metadata: true,
             ..NeutralAnger::DEFAULT
         }),

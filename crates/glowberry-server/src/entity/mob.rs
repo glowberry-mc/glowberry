@@ -421,6 +421,10 @@ pub struct NeutralAnger {
     pub(crate) on_hit: Option<NeutralHitHook>,
     /// Optional callback run right after persistent anger is applied on a mob.
     pub(crate) on_activate: Option<NeutralHitHook>,
+    /// Optional pack-alert handler run when a queued hit provocation activates
+    /// on the victim's goal update. Mates alerted through it start anger
+    /// immediately without re-running `alert_pack`.
+    pub(crate) alert_pack: Option<NeutralHitHook>,
     /// Whether changing anger marks entity metadata dirty.
     pub sync_metadata: bool,
     /// Whether Peaceful difficulty stops the mob from targeting players.
@@ -434,6 +438,7 @@ impl NeutralAnger {
         on_clear: None,
         on_hit: None,
         on_activate: None,
+        alert_pack: None,
         sync_metadata: false,
         peaceful_passive: true,
     };

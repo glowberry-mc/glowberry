@@ -101,16 +101,12 @@ impl Game {
         self.start_neutral_anger(slot, index);
     }
 
-    pub(crate) fn bee_hurt_by(&mut self, slot: Slot, player: usize) {
+    pub(crate) fn alert_bees(&mut self, slot: Slot, index: usize) {
         let pos = self.entities.mob(slot).pos;
-        self.anger_bees_inner(pos, player, 16.0, true);
+        self.anger_bees(pos, index, 16.0);
     }
 
-    pub(super) fn anger_bees(&mut self, pos: [f64; 3], index: usize, radius: f64) {
-        self.anger_bees_inner(pos, index, radius, false);
-    }
-
-    fn anger_bees_inner(&mut self, [x, y, z]: [f64; 3], index: usize, radius: f64, deferred: bool) {
+    pub(super) fn anger_bees(&mut self, [x, y, z]: [f64; 3], index: usize, radius: f64) {
         let bounds = Aabb {
             min: [x - radius, y - 6.0, z - radius],
             max: [x + radius, y + 6.0, z + radius],
@@ -128,11 +124,7 @@ impl Game {
             }
         });
         for slot in nearby {
-            if deferred {
-                self.queue_neutral_anger(slot, index);
-            } else {
-                self.start_neutral_anger(slot, index);
-            }
+            self.start_neutral_anger(slot, index);
         }
     }
 

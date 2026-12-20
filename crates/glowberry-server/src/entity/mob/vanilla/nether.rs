@@ -63,8 +63,8 @@ pub(super) static ZOMBIFIED_PIGLIN: MobType = MobType {
     sounds: &sounds!("zombified_piglin"),
     hooks: MobHooks {
         neutral: Some(NeutralAnger {
-            on_hit: Some(crate::game::Game::zombified_hurt_by),
             on_activate: Some(crate::game::Game::zombified_anger_activated),
+            alert_pack: Some(crate::game::Game::alert_zombified_neighbours),
             ..NeutralAnger::DEFAULT
         }),
         metadata: Some(|mob, values| values.push((16, EntityData::Bool(mob.age < 0)))),

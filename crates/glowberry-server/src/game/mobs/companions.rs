@@ -412,11 +412,45 @@ pub(super) fn flee([x, y, z]: [f64; 3], from: [f64; 3], speed: f32) -> Target {
 }
 
 impl Game {
+    pub(crate) fn wolf_hurt_by(&mut self, slot: Slot, player: usize) {
+        if self.entities.mob(slot).state[0] & SIT == 0 {
+            self.queue_neutral_anger(slot, player);
+        }
+    }
+
+    pub(crate) fn alert_wolf_pack(&mut self, slot: Slot, index: usize) {
+        let victim = self.entities.mob(slot);
+        let pos = victim.pos;
+        let victim_owner = owner(victim);
+        let mut pack_members = SmallVec::<[Slot; 4]>::new();
+        self.entities.visit_sections(
+            &Aabb {
+                min: pos.map(|x| x - 16.),
+                max: pos.map(|x| x + 16.),
+            },
+            |s| {
+                if s == slot || !s.is_mob() {
+                    return;
+                }
+                let mob = self.entities.mob(s);
+                if mob.ty.hooks.companion() == Some(Wolf)
+                    && mob.state[0] & SIT == 0
+                    && !mob.no_ai
+                    && owner(mob) == victim_owner
+                {
+                    pack_members.push(s);
+                }
+            },
+        );
+        for s in pack_members {
+            self.start_neutral_anger(s, index);
+        }
+    }
+
     pub(super) fn alert_wolves(&mut self, slot: Slot, index: usize) {
         let victim = self.entities.mob(slot);
         let pos = victim.pos;
         let player = &self.players[index];
-        let pack = victim.ty.hooks.companion() == Some(Wolf) && hostile::attackable(player);
         if matches!(
             victim.type_id.name(),
             "minecraft:creeper" | "minecraft:ghast"
@@ -425,7 +459,6 @@ impl Game {
             return;
         }
         let uuid = victim.uuid.as_u128();
-        let mut pack_members = SmallVec::<[Slot; 4]>::new();
         let mut mob_targets = SmallVec::<[Slot; 4]>::new();
         self.entities.visit_sections(
             &Aabb {
@@ -437,19 +470,15 @@ impl Game {
                     return;
                 }
                 let mob = self.entities.mob(s);
-                if mob.ty.hooks.companion() != Some(Wolf) || mob.state[0] & SIT != 0 || mob.no_ai {
-                    return;
-                }
-                match owner(mob) {
-                    u if pack && u == owner(victim) => pack_members.push(s),
-                    Some(u) if u == player.uuid => mob_targets.push(s),
-                    _ => {}
+                if mob.ty.hooks.companion() == Some(Wolf)
+                    && mob.state[0] & SIT == 0
+                    && !mob.no_ai
+                    && owner(mob) == Some(player.uuid)
+                {
+                    mob_targets.push(s);
                 }
             },
         );
-        for s in pack_members {
-            self.queue_neutral_anger(s, index);
-        }
         for s in mob_targets {
             let mob = self.entities.mob_mut(s);
             crate::entity::mob::set_anger(
