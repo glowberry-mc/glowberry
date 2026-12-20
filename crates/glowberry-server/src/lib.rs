@@ -228,9 +228,8 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
             return ExitCode::FAILURE;
         }
     };
-    registrations.install_events(
-        Arc::get_mut(&mut world.block_rules).expect("rules are shared when the game starts"),
-    );
+    registrations
+        .install_events(Arc::get_mut(&mut world.block_rules).expect("rules are not yet shared"));
     // Building the terrain generator and finding spawn leave megabytes of
     // freed heap that chunks, allocated on other threads, never reuse.
     memory::trim();

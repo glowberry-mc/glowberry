@@ -1286,7 +1286,10 @@ fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
         }
         // The walking client plays its own footsteps. Compare the sensor's
         // signal and click, which depend on the exact tick of the step.
-        if matches!(case, "sculk_walk" | "sculk_carpet") && kind == "p" && rest.contains(".step ") {
+        if (matches!(case, "sculk_walk" | "sculk_carpet") || case.starts_with("rc_walk_"))
+            && kind == "p"
+            && rest.contains(".step ")
+        {
             continue;
         }
         // Player footsteps need the distance walked before the stroke.

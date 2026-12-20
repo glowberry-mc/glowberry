@@ -1090,7 +1090,7 @@ impl Game {
                         .game_event(&self.rules, event, to, player.sneaking, None);
                 } else {
                     self.world
-                        .foot_event(&self.rules, event, to, player.sneaking);
+                        .foot_event(&self.rules, event, to, from, 0.3, player.sneaking);
                 }
             }
         }
@@ -1204,6 +1204,8 @@ impl Game {
                         &self.rules,
                         glowberry_data::game_event::BOUNCE,
                         to,
+                        from,
+                        0.3,
                         false,
                     );
                 }
