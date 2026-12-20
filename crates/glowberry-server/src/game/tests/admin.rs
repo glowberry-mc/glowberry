@@ -236,8 +236,9 @@ fn on_ground_follows_server_gravity_sweep_across_height_band_and_rejoin() {
     assert!(game.players[0].on_ground);
     assert!(game.dig_progress(0, sign) >= 1.0);
 
-    // Sample the tick-by-tick ground sequence after a teleport at each height.
-    // Break speed and saved OnGround always agree with the same ground state.
+    // Sample the tick-by-tick ground sequence after an accepted teleport at
+    // each height. Break speed and saved OnGround always agree with the same
+    // ground state.
     let mut sequence = |height: f64, ticks: usize| -> Vec<bool> {
         game.teleport_player(
             0,
@@ -245,6 +246,8 @@ fn on_ground_follows_server_gravity_sweep_across_height_band_and_rejoin() {
             [0.0; 2],
             [false; 5],
         );
+        let id = game.players[0].awaiting_teleport.unwrap();
+        game.handle_packet(0, play::Serverbound::AcceptTeleportation(id));
         (0..ticks)
             .map(|_| {
                 game.tick_dimension();
@@ -294,6 +297,8 @@ fn on_ground_follows_server_gravity_sweep_across_height_band_and_rejoin() {
 
     // Removing the floor under a stationary player clears on_ground on the next tick.
     game.teleport_player(0, floor, [0.0; 2], [false; 5]);
+    let id = game.players[0].awaiting_teleport.unwrap();
+    game.handle_packet(0, play::Serverbound::AcceptTeleportation(id));
     game.tick_dimension();
     game.tick_dimension();
     assert!(game.players[0].on_ground);
@@ -310,10 +315,12 @@ fn on_ground_follows_server_gravity_sweep_across_height_band_and_rejoin() {
     game.tick_dimension();
     assert!(game.players[0].on_ground);
 
-    // Rejoining saved in the air stays airborne; saved on the floor settles to grounded.
+    // Rejoining restores saved OnGround immediately (including through the
+    // initial login position ack), then sweeps from there.
     let air = [floor[0], floor[1] + 4.0, floor[2]];
     let mut saved_air = glowberry_anvil::PlayerData::new(2, WORLD_VERSION);
     saved_air.set_pos(air);
+    saved_air.data.insert("OnGround", false);
     let (out, _rx) = play_channel();
     game.join(
         Joining {
@@ -329,6 +336,7 @@ fn on_ground_follows_server_gravity_sweep_across_height_band_and_rejoin() {
     );
     let mut saved_floor = glowberry_anvil::PlayerData::new(3, WORLD_VERSION);
     saved_floor.set_pos(floor);
+    saved_floor.data.insert("OnGround", true);
     let (out, _rx) = play_channel();
     game.join(
         Joining {
@@ -342,6 +350,11 @@ fn on_ground_follows_server_gravity_sweep_across_height_band_and_rejoin() {
         },
         Ok(Some(saved_floor)),
     );
+    assert!(!game.players[1].on_ground);
+    assert!(game.players[2].on_ground);
+    let id = game.players[2].awaiting_teleport.unwrap();
+    game.handle_packet(2, play::Serverbound::AcceptTeleportation(id));
+    assert!(game.players[2].on_ground);
     game.tick_dimension();
     game.tick_dimension();
     assert!(!game.players[1].on_ground);
@@ -352,6 +365,8 @@ fn on_ground_follows_server_gravity_sweep_across_height_band_and_rejoin() {
     let distant_chunk = ChunkPos::containing(distant[0], distant[2]);
     assert!(game.world.loaded(distant_chunk).is_none());
     game.teleport_player(0, distant, [0.0; 2], [false; 5]);
+    let id = game.players[0].awaiting_teleport.unwrap();
+    game.handle_packet(0, play::Serverbound::AcceptTeleportation(id));
     game.tick_dimension();
     game.tick_dimension();
     assert!(!game.players[0].on_ground);
@@ -363,7 +378,7 @@ fn on_ground_follows_server_gravity_sweep_across_height_band_and_rejoin() {
 }
 
 #[test]
-fn status_only_and_rotation_only_packets_cannot_change_on_ground() {
+fn status_only_and_rotation_only_packets_follow_vanilla_sweep() {
     let (_dir, mut game, _alice) = joined_game();
     let sign = glowberry_data::BlockId::from_name("minecraft:oak_sign")
         .unwrap()
@@ -382,8 +397,8 @@ fn status_only_and_rotation_only_packets_cannot_change_on_ground() {
     game.tick_dimension();
     assert!(game.players[0].on_ground);
 
-    // Grounded player sending status-only or rotation-only air stays grounded
-    // both immediately and after the next tick.
+    // Grounded player sending status-only or rotation-only air applies the flag
+    // for the rest of that packet pass, then the tick sweep restores ground.
     for rotation in [None, Some([15.0, 5.0])] {
         game.handle_packet(
             0,
@@ -393,14 +408,15 @@ fn status_only_and_rotation_only_packets_cannot_change_on_ground() {
                 on_ground: false,
             }),
         );
-        assert!(game.players[0].on_ground);
-        assert!(game.dig_progress(0, sign) >= 1.0);
+        assert!(!game.players[0].on_ground);
+        assert!(game.dig_progress(0, sign) < 1.0);
         game.tick_dimension();
         assert!(game.players[0].on_ground);
         assert!(game.dig_progress(0, sign) >= 1.0);
     }
 
-    // Standing on magma still hurts even if the client sends status-only air.
+    // Standing on magma still hurts even if the client sends status-only air,
+    // because tick_movement restores on_ground before footing runs.
     let under = BlockPos::new(
         floor[0].floor() as i32,
         floor[1].floor() as i32 - 1,
@@ -421,15 +437,19 @@ fn status_only_and_rotation_only_packets_cannot_change_on_ground() {
     game.tick_dimension();
     assert!(game.players[0].vitals.health < health_before);
 
-    // Airborne player sending status-only or rotation-only ground stays airborne
-    // and keeps their accumulated fall distance.
+    // Airborne player sending status-only or rotation-only ground lands for
+    // that packet pass (applying fall damage and clearing fall distance), then
+    // the tick sweep returns them to air.
     let air = [floor[0], floor[1] + 5.0, floor[2]];
     game.teleport_player(0, air, [0.0; 2], [false; 5]);
-    game.players[0].awaiting_teleport = None;
+    let id = game.players[0].awaiting_teleport.unwrap();
+    game.handle_packet(0, play::Serverbound::AcceptTeleportation(id));
     game.tick_dimension();
     game.tick_dimension();
-    game.players[0].vitals.fall_distance = 6.0;
     for rotation in [None, Some([30.0, -10.0])] {
+        game.players[0].vitals.health = 20.0;
+        game.players[0].vitals.invulnerable_ticks = 0;
+        game.players[0].vitals.fall_distance = 6.0;
         game.handle_packet(
             0,
             play::Serverbound::MovePlayer(play::MovePlayer {
@@ -438,13 +458,13 @@ fn status_only_and_rotation_only_packets_cannot_change_on_ground() {
                 on_ground: true,
             }),
         );
-        assert!(!game.players[0].on_ground);
-        assert!(game.dig_progress(0, sign) < 1.0);
-        assert_eq!(game.players[0].vitals.fall_distance, 6.0);
+        assert!(game.players[0].on_ground);
+        assert_eq!(game.players[0].vitals.fall_distance, 0.0);
+        assert_eq!(game.players[0].vitals.health, 17.0);
         game.tick_dimension();
         assert!(!game.players[0].on_ground);
         assert!(game.dig_progress(0, sign) < 1.0);
-        assert_eq!(game.players[0].vitals.fall_distance, 6.0);
+        assert_eq!(game.players[0].vitals.fall_distance, 0.0);
     }
     game.shutdown();
 }

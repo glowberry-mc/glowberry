@@ -448,6 +448,7 @@ fn horizontal([x, _, z]: [f64; 3]) -> f64 {
     (x * x + z * z).sqrt()
 }
 
+/// Whether every chunk overlapping `bounds` is currently loaded.
 fn chunks_loaded(world: &World, terrain: &Nearby<'_>, bounds: &Aabb) -> bool {
     ((bounds.min[0].floor() as i32 >> 4)..=(bounds.max[0].floor() as i32 >> 4)).all(|cx| {
         ((bounds.min[2].floor() as i32 >> 4)..=(bounds.max[2].floor() as i32 >> 4)).all(|cz| {
@@ -457,6 +458,22 @@ fn chunks_loaded(world: &World, terrain: &Nearby<'_>, bounds: &Aabb) -> bool {
             } else {
                 world.loaded(pos).is_some()
             }
+        })
+    })
+}
+
+/// Whether `bounds` intersects a block that replaces free-fall gravity.
+fn in_slow_block(terrain: &dyn Terrain, bounds: Aabb) -> bool {
+    let min = bounds.min.map(|a| (a + 1e-6).floor() as i32);
+    let max = bounds.max.map(|a| (a - 1e-6).floor() as i32);
+    (min[1]..=max[1]).any(|y| {
+        (min[2]..=max[2]).any(|z| {
+            (min[0]..=max[0]).any(|x| {
+                matches!(
+                    terrain.block(BlockPos::new(x, y, z)),
+                    blocks::COBWEB | blocks::POWDER_SNOW
+                )
+            })
         })
     })
 }
@@ -537,12 +554,7 @@ impl Game {
             player.yaw = yaw;
             player.pitch = pitch.clamp(-90., 90.);
         }
-        // Status-only and rotation-only packets carry no position change, so
-        // keep the server's collision-derived ground state instead of trusting
-        // the client's flag.
-        if movement.position.is_some() {
-            player.on_ground = movement.on_ground;
-        }
+        player.on_ground = movement.on_ground;
         player.moved = true;
         if !player.vitals.is_dead() && player.game_mode != GameMode::Spectator {
             let dy = position[1] - from[1];
@@ -651,6 +663,7 @@ impl Game {
                 }
             }
             let vy = &mut p.motion.velocity[1];
+            let climbing = terrain.climbing(block_at(p.position));
             if p.flying
                 || p.controls.vehicle != 0
                 || p.game_mode == GameMode::Spectator
@@ -662,22 +675,32 @@ impl Game {
                 p.vitals.fall_distance = 0.;
                 p.on_ground = false;
                 *vy = (-0.05 - 0.08) * 0.98;
-            } else {
-                if terrain.climbing(block_at(p.position)) {
-                    *vy = vy.max(if p.sneaking { 0. } else { -0.15 });
+            } else if climbing
+                || touches_fluid(&terrain, bounds, false)
+                || in_slow_block(&terrain, bounds)
+                || p.effects.level("minecraft:levitation") > 0
+            {
+                // Fluids, cobwebs, powder snow, climbables and levitation do not
+                // follow plain gravity; keep the client's ground flag here so a
+                // downward gravity sweep cannot manufacture false ground ticks.
+                if climbing {
                     p.vitals.fall_distance = 0.;
                 }
-                let mut landed = false;
-                let down = if *vy < 0. {
-                    f64::from(*vy)
-                } else if p.on_ground && *vy == 0. {
+                *vy = if p.on_ground && *vy <= 0. {
                     -0.0784
                 } else {
                     0.
                 };
-                if down < 0. {
+            } else {
+                let gravity = if *vy <= 0. && p.effects.level("minecraft:slow_falling") > 0 {
+                    0.01
+                } else {
+                    0.08
+                };
+                if *vy < 0. {
+                    let down = f64::from(*vy);
                     let travel = physics::sweep(&terrain, &bounds, [0., down, 0.]);
-                    landed = travel.landed(down);
+                    let landed = travel.landed(down);
                     if landed {
                         let [x, y, z] = p.position;
                         let floor = block_at([x, y + travel.delta[1] - 0.2, z]);
@@ -687,13 +710,15 @@ impl Game {
                             self.world
                                 .block_rules
                                 .landing(terrain.block(floor))
-                                .rebound(down, travel.delta[1], 0.08)
+                                .rebound(down, travel.delta[1], gravity)
                                 as f32
                         };
                     }
+                    p.on_ground = landed;
+                } else if *vy > 0. {
+                    p.on_ground = false;
                 }
-                p.on_ground = landed;
-                *vy = (*vy - 0.08) * 0.98;
+                *vy = (*vy - gravity as f32) * 0.98;
             }
         }
         let submerged = physics::in_water(&terrain, p.actor().eye_position());
