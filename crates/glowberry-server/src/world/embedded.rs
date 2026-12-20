@@ -410,6 +410,7 @@ impl World {
             files,
             Dimension::Overworld,
             terrain,
+            seed,
             Arc::new(MobRegistry::vanilla()),
             Arc::new(crate::block::Rules::vanilla()),
         )
@@ -510,6 +511,7 @@ impl World {
         files: Files,
         dimension: Dimension,
         terrain: Terrain,
+        seed: i64,
         mobs: Arc<MobRegistry>,
         rules: Arc<crate::block::Rules>,
     ) -> Self {
@@ -541,7 +543,7 @@ impl World {
         } else {
             end_exit::Exit::IDLE
         };
-        let io = Io::in_memory(files, dimension, terrain, mobs.clone());
+        let io = Io::in_memory(files, dimension, terrain, seed, mobs.clone());
         let mut world = Self::empty(
             dimension,
             #[cfg(not(target_arch = "wasm32"))]

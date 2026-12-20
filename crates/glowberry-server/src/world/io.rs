@@ -473,6 +473,7 @@ impl Io {
         world: PathBuf,
         dimension: Dimension,
         terrain: Terrain,
+        seed: i64,
         threads: usize,
         mobs: Arc<MobRegistry>,
     ) -> Self {
@@ -481,6 +482,7 @@ impl Io {
         let done = requests.clone();
         let copies = Copies::default();
         let waiting = copies.clone();
+        let zoom_seed = glowberry_terrain::zoom_seed(seed);
         let thread = std::thread::Builder::new()
             .name("chunk-io".into())
             .spawn(move || {
@@ -491,7 +493,8 @@ impl Io {
                     dimension,
                     RegionStorage::new(regions, Compression::default(), MAX_OPEN_REGIONS),
                     EntityStorage::new(&folder, mobs),
-                    ChunkGen::new(terrain, threads, done),
+                    Generation::new(terrain, threads, done),
+                    zoom_seed,
                     waiting,
                     loaded_tx,
                 );
@@ -627,67 +630,14 @@ enum Generation {
     Staged(Box<Pipeline>),
 }
 
-struct ChunkGen {
-    generation: Generation,
-    retrogen: RetrogenContext,
-}
-
-impl ChunkGen {
-    fn new(terrain: Terrain, threads: usize, done: Sender<Request>) -> Self {
-        let retrogen = RetrogenContext::from_terrain(&terrain);
-        let generation = Generation::new(terrain, threads, done);
-        Self {
-            generation,
-            retrogen,
-        }
-    }
-}
-
 impl Generation {
     fn new(terrain: Terrain, threads: usize, done: Sender<Request>) -> Self {
         match (terrain.staged(), terrain) {
             (Some(staged), _) => {
                 Self::Staged(Box::new(Pipeline::new(Pool::start(staged, threads, done))))
             }
-            (None, Terrain::Flat(flat, _)) => Self::Flat(flat),
+            (None, Terrain::Flat(flat)) => Self::Flat(flat),
             (None, _) => unreachable!("every other terrain is staged"),
-        }
-    }
-}
-
-/// Seed and fallback biome source for converting `--forceUpgrade` retrogen
-/// chunks on load without borrowing [`Generation`].
-struct RetrogenContext {
-    zoom_seed: i64,
-    fallback: BiomeFallback,
-}
-
-enum BiomeFallback {
-    Flat(u16),
-    Staged(Arc<dyn super::generation::Staged>),
-}
-
-impl RetrogenContext {
-    fn from_terrain(terrain: &Terrain) -> Self {
-        match terrain.staged() {
-            Some(staged) => Self {
-                zoom_seed: staged.zoom_seed(),
-                fallback: BiomeFallback::Staged(staged),
-            },
-            None => match terrain {
-                Terrain::Flat(flat, seed) => Self {
-                    zoom_seed: glowberry_terrain::zoom_seed(*seed),
-                    fallback: BiomeFallback::Flat(flat.biome),
-                },
-                _ => unreachable!("every other terrain is staged"),
-            },
-        }
-    }
-
-    fn biome_at_quart(&self, qx: i32, qy: i32, qz: i32) -> u16 {
-        match &self.fallback {
-            BiomeFallback::Flat(biome) => *biome,
-            BiomeFallback::Staged(generator) => generator.biome_at_quart(qx, qy, qz),
         }
     }
 }
@@ -714,7 +664,8 @@ struct Worker {
     storage: RegionStorage,
     entities: EntityStorage,
     generation: Generation,
-    retrogen: RetrogenContext,
+    /// Biome zoom seed for converting `--forceUpgrade` retrogen chunks.
+    zoom_seed: i64,
     pending: HashMap<ChunkPos, Pending>,
     /// Update a start once the chunk with its chest or spawner is on disk.
     placed_rooms: HashMap<ChunkPos, Vec<ChunkPos>>,
@@ -752,12 +703,14 @@ struct Worker {
 }
 
 impl Worker {
+    #[cfg_attr(not(target_arch = "wasm32"), expect(clippy::too_many_arguments))]
     fn new(
         #[cfg(not(target_arch = "wasm32"))] world: PathBuf,
         dimension: Dimension,
         storage: RegionStorage,
         entities: EntityStorage,
-        gen_state: ChunkGen,
+        generation: Generation,
+        zoom_seed: i64,
         copies: Copies,
         loaded: Sender<Loaded>,
     ) -> Self {
@@ -771,8 +724,8 @@ impl Worker {
             height: dimension.height(),
             storage,
             entities,
-            generation: gen_state.generation,
-            retrogen: gen_state.retrogen,
+            generation,
+            zoom_seed,
             pending: HashMap::new(),
             placed_rooms: HashMap::new(),
             cave_spawners: HashMap::new(),
@@ -1127,7 +1080,7 @@ impl Worker {
                     &mut self.storage,
                     &self.pending,
                     partials,
-                    &self.retrogen,
+                    self.zoom_seed,
                     pos,
                     self.height,
                     &timing::READS,
@@ -1406,15 +1359,15 @@ impl Worker {
         let Generation::Staged(pipeline) = &mut self.generation else {
             return;
         };
-        let (storage, pending, retrogen, height) = (
+        let (storage, pending, zoom_seed, height) = (
             &mut self.storage,
             &self.pending,
-            &self.retrogen,
+            self.zoom_seed,
             self.height,
         );
         let (finished, partials) = timing::COORDINATION.measure(|| {
             let finished = pipeline.pump(&mut |pos| {
-                stored(storage, pending, retrogen, pos, height).unwrap_or_else(|()| {
+                stored(storage, pending, zoom_seed, pos, height).unwrap_or_else(|()| {
                     self.failed = true;
                     Stored::Full
                 })
@@ -1518,7 +1471,7 @@ impl Worker {
             &mut self.storage,
             &self.pending,
             partials,
-            &self.retrogen,
+            self.zoom_seed,
             pos,
             self.height,
             &timing::READS,
@@ -1856,13 +1809,51 @@ const TRIM_AFTER_WRITES: usize = 64;
 #[cfg(not(target_arch = "wasm32"))]
 const SAVE_SETTLE: Duration = Duration::from_secs(2);
 
+fn read_borders(
+    storage: &mut RegionStorage,
+    pending: &HashMap<ChunkPos, Pending>,
+    partials: Option<&Pipeline>,
+    pos: ChunkPos,
+    height: Height,
+) -> storage::NeighbourBorders {
+    let mut borders = storage::NeighbourBorders::new(height);
+    for dz in -1..=1 {
+        for dx in -1..=1 {
+            if dx == 0 && dz == 0 {
+                continue;
+            }
+            let npos = ChunkPos {
+                x: pos.x + dx,
+                z: pos.z + dz,
+            };
+            if let Some(entry) = pending.get(&npos) {
+                borders.fill_from_chunk(dx, dz, &entry.chunk);
+            } else if let Some(chunk) = partials.and_then(|p| p.partial_chunk(npos)) {
+                borders.fill_from_chunk(dx, dz, chunk);
+            } else if let Ok(Some(bytes)) = storage.read(npos.x, npos.z) {
+                borders.fill_from_bytes(dx, dz, &bytes);
+            }
+        }
+    }
+    borders
+}
+
+fn log_load_failure(pos: ChunkPos, error: &str) {
+    error!(
+        x = pos.x,
+        z = pos.z,
+        "CHUNK FAILED TO LOAD: {error}. It is left untouched on disk and won't be saved \
+         this session; players see an empty chunk there"
+    );
+}
+
 /// A chunk from the write queue or from disk. A chunk that fails to load is
 /// reported here, and then left untouched.
 fn read(
     storage: &mut RegionStorage,
     pending: &HashMap<ChunkPos, Pending>,
     partials: Option<&Pipeline>,
-    retrogen: &RetrogenContext,
+    zoom_seed: i64,
     pos: ChunkPos,
     height: Height,
     reads: &timing::Counter,
@@ -1897,30 +1888,8 @@ fn read(
         };
         let data = storage::read_data(&bytes)?;
         let chunk = if data.retrogen.is_some() {
-            let mut borders = storage::NeighbourBorders::new(height);
-            for dz in -1..=1 {
-                for dx in -1..=1 {
-                    if dx == 0 && dz == 0 {
-                        continue;
-                    }
-                    let npos = ChunkPos {
-                        x: pos.x + dx,
-                        z: pos.z + dz,
-                    };
-                    if let Some(entry) = pending.get(&npos) {
-                        borders.fill_from_chunk(dx, dz, &entry.chunk);
-                    } else if let Some(chunk) = partials.and_then(|p| p.partial_chunk(npos)) {
-                        borders.fill_from_chunk(dx, dz, chunk);
-                    } else if let Ok(Some(bytes)) = storage.read(npos.x, npos.z) {
-                        borders.fill_from_bytes(dx, dz, &bytes);
-                    }
-                }
-            }
-            storage::load_converting(data, height, retrogen.zoom_seed, |[qx, qy, qz]| {
-                borders
-                    .get(pos.x, pos.z, qx, qy, qz)
-                    .or_else(|| Some(retrogen.biome_at_quart(qx, qy, qz)))
-            })?
+            let borders = read_borders(storage, pending, partials, pos, height);
+            storage::load_converting(data, height, zoom_seed, &borders)?
         } else {
             storage::load(data, height)?
         };
@@ -1929,12 +1898,7 @@ fn read(
     match result {
         Ok(chunk) => Ok(chunk.map(Box::new)),
         Err(e) => {
-            error!(
-                x = pos.x,
-                z = pos.z,
-                "CHUNK FAILED TO LOAD: {e}. It is left untouched on disk and won't be saved \
-                 this session; players see an empty chunk there"
-            );
+            log_load_failure(pos, &e);
             Err(())
         }
     }
@@ -1945,24 +1909,47 @@ fn read(
 fn stored(
     storage: &mut RegionStorage,
     pending: &HashMap<ChunkPos, Pending>,
-    retrogen: &RetrogenContext,
+    zoom_seed: i64,
     pos: ChunkPos,
     height: Height,
 ) -> Result<Stored, ()> {
-    let Some(chunk) = read(
-        storage,
-        pending,
-        None,
-        retrogen,
-        pos,
-        height,
-        &timing::DEPENDENCY_READS,
-    )?
-    else {
-        return Ok(Stored::Absent);
-    };
-    let status = storage::status(&chunk);
-    Ok(for_generation(chunk, status))
+    if let Some(entry) = pending.get(&pos) {
+        if entry.stage.is_none() && entry.chunk.retained.as_ref().is_none_or(|r| r.is_full()) {
+            return Ok(Stored::Full);
+        }
+        let Some(chunk) = read(
+            storage,
+            pending,
+            None,
+            zoom_seed,
+            pos,
+            height,
+            &timing::DEPENDENCY_READS,
+        )?
+        else {
+            return Ok(Stored::Absent);
+        };
+        let status = storage::status(&chunk);
+        return Ok(for_generation(chunk, status));
+    }
+    let result: Result<Stored, String> = timing::DEPENDENCY_READS.measure(|| {
+        let Some(bytes) = storage.read(pos.x, pos.z).map_err(|e| e.to_string())? else {
+            return Ok(Stored::Absent);
+        };
+        if matches!(storage::read_status(&bytes)?, Status::Full) {
+            return Ok(Stored::Full);
+        }
+        let data = storage::read_data(&bytes)?;
+        let chunk = if data.retrogen.is_some() {
+            let borders = read_borders(storage, pending, None, pos, height);
+            storage::load_converting(data, height, zoom_seed, &borders)?
+        } else {
+            storage::load(data, height)?
+        };
+        let status = storage::status(&chunk);
+        Ok(for_generation(Box::new(chunk), status))
+    });
+    result.map_err(|e| log_load_failure(pos, &e))
 }
 
 fn for_generation(mut chunk: Box<Chunk>, status: Status) -> Stored {
@@ -2060,7 +2047,7 @@ mod tests {
                 &mut worker.storage,
                 &worker.pending,
                 None,
-                &worker.retrogen,
+                worker.zoom_seed,
                 root,
                 Height::OVERWORLD,
                 &timing::READS,
@@ -2134,7 +2121,8 @@ mod tests {
                 Dimension::Overworld,
                 self.storage(),
                 EntityStorage::new(&self.0, Arc::new(MobRegistry::vanilla())),
-                ChunkGen::new(Terrain::Normal(overworld), 1, done),
+                Generation::new(Terrain::Normal(overworld), 1, done),
+                glowberry_terrain::zoom_seed(42),
                 Copies::default(),
                 loaded,
             );
@@ -2580,7 +2568,7 @@ mod tests {
             let Ok(Stored::Partial(chunk, Stage::Terrain)) = stored(
                 &mut worker.storage,
                 &worker.pending,
-                &worker.retrogen,
+                worker.zoom_seed,
                 ORIGIN,
                 Height::OVERWORLD,
             ) else {
@@ -2622,7 +2610,7 @@ mod tests {
         let Ok(Stored::Partial(saved, Stage::Terrain)) = stored(
             &mut reopened.storage,
             &reopened.pending,
-            &reopened.retrogen,
+            reopened.zoom_seed,
             pos,
             Height::OVERWORLD,
         ) else {
@@ -2634,5 +2622,66 @@ mod tests {
             assert_eq!(leaves.block(), block::DARK_OAK_LEAVES.block());
             assert_eq!(saved.block(0, y, z), leaves);
         }
+    }
+
+    #[test]
+    fn stored_skips_conversion_for_full_retrogen_and_converts_partial() {
+        let world = TestWorld::new();
+        let (mut worker, _, _) = world.worker();
+
+        // A retrogen chunk targeting `full` is recognized as `Stored::Full` from its
+        // header without converting sections or reading neighbours. Putting an unknown
+        // biome in its section proves `stored()` didn't run full conversion.
+        let mut full_rg = storage::save(ORIGIN, &Chunk::empty(), 0);
+        full_rg.status = "minecraft:noise_biomes".into();
+        full_rg.retrogen = Some(glowberry_anvil::chunk::Retrogen::Rerun {
+            target_status: "minecraft:full".into(),
+            statuses_to_rerun: vec!["minecraft:biomes".into()],
+        });
+        for section in &mut full_rg.sections {
+            section.biomes = None;
+            section.noise_biomes = Some(glowberry_anvil::Paletted {
+                palette: vec!["minecraft:not_a_real_biome".into()],
+                data: None,
+            });
+        }
+        write_chunk(&mut worker.storage, full_rg);
+        assert!(matches!(
+            stored(
+                &mut worker.storage,
+                &worker.pending,
+                worker.zoom_seed,
+                ORIGIN,
+                Height::OVERWORLD,
+            ),
+            Ok(Stored::Full)
+        ));
+
+        // A partial retrogen chunk targeting `terrain` still converts so the pipeline resumes it.
+        let pos = ChunkPos { x: 1, z: 0 };
+        let mut partial_rg = storage::save(pos, &Chunk::empty(), 0);
+        partial_rg.status = "minecraft:noise_biomes".into();
+        partial_rg.retrogen = Some(glowberry_anvil::chunk::Retrogen::Rerun {
+            target_status: "minecraft:terrain".into(),
+            statuses_to_rerun: vec!["minecraft:biomes".into()],
+        });
+        for section in &mut partial_rg.sections {
+            section.biomes = None;
+            section.noise_biomes = Some(glowberry_anvil::Paletted {
+                palette: vec!["minecraft:plains".into()],
+                data: None,
+            });
+        }
+        write_chunk(&mut worker.storage, partial_rg);
+        assert!(matches!(
+            stored(
+                &mut worker.storage,
+                &worker.pending,
+                worker.zoom_seed,
+                pos,
+                Height::OVERWORLD,
+            ),
+            Ok(Stored::Partial(_, Stage::Terrain))
+        ));
     }
 }

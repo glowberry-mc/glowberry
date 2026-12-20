@@ -27,17 +27,20 @@ keep it outside the repository.
 
 ## `--forceUpgrade` retrogen snapshots
 
-`upgrade.sh` creates a small overworld, Nether and End world on an older
-server (default `data/server-26.3.jar`), upgrades it with 26.4's
-`--forceUpgrade` into `<dir>/upgraded`, then loads and resaves the chunks
-normally in vanilla 26.4 into `<dir>/resaved`.
+`upgrade.sh` creates a small overworld (including a plains village), Nether and
+End world on 26.3, upgrades it with 26.4's `--forceUpgrade` into
+`<dir>/upgraded`, then loads and resaves the chunks normally in vanilla 26.4
+into `<dir>/resaved`. When no older jar path is passed, it downloads and
+SHA-1 verifies the 26.3 server jar from Mojang's version manifest into the
+cache outside the repository (`${GLOWBERRY_CACHE_DIR:-$XDG_CACHE_HOME/glowberry}/26.3/server.jar`).
 
 ```sh
 tools/chunk-probe/upgrade.sh /tmp/upgrade-world
 GLOWBERRY_UPGRADE_WORLD=/tmp/upgrade-world cargo test -p glowberry-server --lib upgraded_vanilla_world_matches_resaved
 ```
 
-The gated test converts every retrogen chunk in `upgraded/` and checks blocks,
-block entities, heightmaps, light, structures, ticks, extras and biomes
-against vanilla 26.4's `resaved/` copy. Keep the output directory outside the
+The gated test converts every retrogen chunk in `upgraded/` (or
+`GLOWBERRY_UPGRADE_INPUT`) and checks blocks, block entities, heightmaps,
+light, structures, ticks, extras and biomes against vanilla 26.4's `resaved/`
+copy (or `GLOWBERRY_UPGRADE_REF`). Keep the output directory outside the
 repository.
