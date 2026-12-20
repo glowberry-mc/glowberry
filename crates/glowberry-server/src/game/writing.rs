@@ -113,6 +113,15 @@ impl Treatment {
         })
     }
 
+    fn changes(&self, face: &Compound, lines: &[Tag]) -> bool {
+        let has_text = lines.iter().any(|l| literal(l) != Some(""));
+        match self {
+            Self::Wax => true,
+            Self::Glow(on) => has_text && face.bool("has_glowing_text") != Some(*on),
+            Self::Dye(colour) => has_text && face.str("color") != Some(*colour),
+        }
+    }
+
     fn apply(self, sign: &mut Sign, side: usize) -> &'static str {
         let face = &mut sign.faces[side];
         match self {
@@ -134,6 +143,36 @@ impl Treatment {
             }
         }
     }
+}
+
+/// Whether `item` can wax, dye or change the glow of the clicked sign face.
+/// Anything else passes so off-hand block placement works on signs.
+pub(crate) fn can_treat_sign(
+    world: &World,
+    pos: BlockPos,
+    state: BlockState,
+    actor: &crate::block::Actor<'_>,
+    item: &ItemStack,
+) -> bool {
+    let Some(treatment) = Treatment::for_item(item.item().name()) else {
+        return false;
+    };
+    if !actor.may_build || !actor.within_block_range(pos, 4.0) {
+        return false;
+    }
+    let Some(sign) = world.block_entity(pos).and_then(|be| be.sign()) else {
+        return false;
+    };
+    if sign.waxed
+        || world
+            .sign_editors
+            .get(&pos)
+            .is_some_and(|&(id, _)| id != actor.entity_id)
+    {
+        return false;
+    }
+    let face = &sign.faces[usize::from(front(state, pos, actor.position))];
+    treatment.changes(face, messages(face, false))
 }
 
 impl Game {
@@ -290,36 +329,29 @@ impl Game {
             && !sign.waxed
             && can_edit(player, pos)
             && let Some(treatment) = Treatment::for_item(held.item().name())
+            && treatment.changes(face, lines)
         {
-            let has_text = lines.iter().any(|l| literal(l) != Some(""));
-            let changes = match treatment {
-                Treatment::Wax => true,
-                Treatment::Glow(on) => has_text && face.bool("has_glowing_text") != Some(on),
-                Treatment::Dye(colour) => has_text && face.str("color") != Some(colour),
-            };
-            if changes {
-                let Some(entity) = self.world.block_entity_mut(pos) else {
-                    return;
-                };
-                let BlockEntityData::Sign(sign) = &mut entity.data else {
-                    return;
-                };
-                let used = held.item();
-                self.players[index].statistics.used(used);
-                let sound = treatment.apply(sign, side);
-                self.world.sign_editors.remove(&pos);
-                self.players[index].inventory.consume(hand == Hand::Off, 1);
-                let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
-                level.play_sound(None, pos, sound, 1.0, 1.0);
-                if sound == "minecraft:item.honeycomb.wax_on" {
-                    level.level_event(None, 3003, pos, 0);
-                }
-                let effects = level.effects;
-                self.apply_effects(effects);
-                self.send_block_entity(pos);
-                self.run_sign_commands(index, pos, actions, allowed);
+            let Some(entity) = self.world.block_entity_mut(pos) else {
                 return;
+            };
+            let BlockEntityData::Sign(sign) = &mut entity.data else {
+                return;
+            };
+            let used = held.item();
+            self.players[index].statistics.used(used);
+            let sound = treatment.apply(sign, side);
+            self.world.sign_editors.remove(&pos);
+            self.players[index].inventory.consume(hand == Hand::Off, 1);
+            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            level.play_sound(None, pos, sound, 1.0, 1.0);
+            if sound == "minecraft:item.honeycomb.wax_on" {
+                level.level_event(None, 3003, pos, 0);
             }
+            let effects = level.effects;
+            self.apply_effects(effects);
+            self.send_block_entity(pos);
+            self.run_sign_commands(index, pos, actions, allowed);
+            return;
         }
         if !actions.is_empty() {
             self.run_sign_commands(index, pos, actions, allowed);

@@ -196,3 +196,44 @@ fn forced_default_reaches_other_dimensions_but_players_cannot_override_it() {
     );
     game.shutdown();
 }
+
+#[test]
+fn difficulty_command_updates_level_without_rewriting_server_properties() {
+    let (dir, mut game, _alice) = joined_game();
+    let properties = dir.0.join("server.properties");
+    std::fs::write(&properties, "difficulty=easy\n").unwrap();
+    let config = crate::config::Config::load_at(&properties, true, |_| None).unwrap();
+    Arc::get_mut(&mut game.shared).unwrap().config = config;
+
+    commands::console(&mut game, "difficulty hard");
+    assert_eq!(game.world.difficulty(), glowberry_anvil::Difficulty::Hard);
+    let on_disk = std::fs::read_to_string(&properties).unwrap();
+    assert!(on_disk.contains("difficulty=easy"));
+    assert!(!on_disk.contains("difficulty=hard"));
+    game.shutdown();
+}
+
+#[test]
+fn airborne_player_does_not_instantly_break_sign_with_stick_and_haste_255() {
+    let (_dir, mut game, _alice) = joined_game();
+    let sign = glowberry_data::BlockId::from_name("minecraft:oak_sign")
+        .unwrap()
+        .default_state();
+    let stick = glowberry_data::ItemId::from_name("minecraft:stick").unwrap();
+    assert!(!game.players[0].on_ground);
+    game.players[0].inventory.set_slot(
+        crate::inventory::HOTBAR.start,
+        ItemStack::new(stick, 1, None),
+    );
+    commands::console(&mut game, "effect give alice haste infinite 255 true");
+    assert!(game.dig_progress(0, sign) < 1.0);
+
+    game.players[0].on_ground = true;
+    assert!(game.dig_progress(0, sign) >= 1.0);
+
+    let pos = game.players[0].position;
+    game.teleport_player(0, [pos[0], pos[1] + 0.5, pos[2]], [0.0; 2], [false; 5]);
+    assert!(!game.players[0].on_ground);
+    assert!(game.dig_progress(0, sign) < 1.0);
+    game.shutdown();
+}

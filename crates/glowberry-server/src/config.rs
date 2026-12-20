@@ -181,7 +181,7 @@ impl Config {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn load_at(
+    pub(crate) fn load_at(
         path: &Path,
         write_defaults: bool,
         env: impl Fn(&str) -> Option<OsString>,
