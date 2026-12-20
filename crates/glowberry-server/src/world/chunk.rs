@@ -100,13 +100,16 @@ impl Section {
     #[cfg(feature = "embedded")]
     pub(super) fn read_job(input: &mut &[u8], biomes: bool, validate: bool) -> Option<Self> {
         use bytes::Buf;
-        // `non_air`, `fluids` and `random_blocks` are trusted counts: checking
-        // them against the block states would require a per-block scan.
-        let non_air = input.try_get_u16().ok()?;
+        // `non_air`, `fluids` and `random_blocks` are not checked against the
+        // block states, which would need a per-block scan. Bounding them by the
+        // section's 4096 blocks still stops a forged count overflowing on the
+        // next placement.
+        const BLOCKS: u16 = 4096;
+        let non_air = input.try_get_u16().ok().filter(|&n| n <= BLOCKS)?;
         let blocks = Blocks::read_job(input, validate)?;
         let (fluids, random_blocks, biomes) = if biomes {
-            let fluids = input.try_get_u16().ok()?;
-            let random_blocks = input.try_get_u16().ok()?;
+            let fluids = input.try_get_u16().ok().filter(|&n| n <= BLOCKS)?;
+            let random_blocks = input.try_get_u16().ok().filter(|&n| n <= BLOCKS)?;
             (fluids, random_blocks, Biomes::read_job(input, validate)?)
         } else {
             (0, 0, Biomes::Uniform(0))
