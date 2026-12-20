@@ -355,8 +355,6 @@ pub(crate) struct Player {
     yaw: f32,
     pitch: f32,
     on_ground: bool,
-    /// Waiting for the player's chunk to load before sweeping for ground.
-    ground_unchecked: bool,
     /// Moved since the last tick, so others need an update.
     moved: bool,
     view: View,
@@ -1027,7 +1025,6 @@ impl Game {
             yaw,
             pitch,
             on_ground: false,
-            ground_unchecked: false,
             moved: false,
             view: self.view_for(center, joining.client.view_distance),
             chunks: ChunkSender::new(),
@@ -1211,7 +1208,6 @@ impl Game {
         player.out.release_login();
         self.restore_pearls(&mut player);
         let index = self.add_player(player);
-        self.refresh_on_ground(index);
         self.watch_player(index);
         self.restore_vehicle(index);
         self.tick_advancements(index, true);
@@ -1558,6 +1554,7 @@ impl Game {
             inventory: &player.inventory,
         };
         player_data::store(data, current, &player.name);
+        data.data.insert("OnGround", player.on_ground);
         data.data.insert("Fire", player.projectile_fire);
         data.data.insert("XpSeed", player.enchantment_seed);
         data.data.insert("Air", player.air);
@@ -2160,6 +2157,7 @@ impl Game {
         player.position = position;
         player.last_tick_position = position;
         player.motion.reset_position();
+        player.on_ground = false;
         player.known_movement = [0.0; 3];
         player.yaw = angles[0] + if relative[3] { previous[0] } else { 0.0 };
         player.pitch = (angles[1] + if relative[4] { previous[1] } else { 0.0 }).clamp(-90.0, 90.0);
@@ -2177,7 +2175,6 @@ impl Game {
             });
             self.set_view(index, view);
         }
-        self.refresh_on_ground(index);
     }
 
     /// Notes a block change sequence for next tick's ack. Sequences never
@@ -2634,11 +2631,6 @@ impl Game {
     /// have been installed.
     fn tick_dimension(&mut self) {
         self.install_entities();
-        for i in 0..self.players.len() {
-            if self.players[i].ground_unchecked {
-                self.refresh_on_ground(i);
-            }
-        }
         self.finish_map_trades();
         for (pos, storage) in self.world.finish_map_chests() {
             for stack in storage.into_items() {

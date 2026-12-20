@@ -448,6 +448,19 @@ fn horizontal([x, _, z]: [f64; 3]) -> f64 {
     (x * x + z * z).sqrt()
 }
 
+fn chunks_loaded(world: &World, terrain: &Nearby<'_>, bounds: &Aabb) -> bool {
+    ((bounds.min[0].floor() as i32 >> 4)..=(bounds.max[0].floor() as i32 >> 4)).all(|cx| {
+        ((bounds.min[2].floor() as i32 >> 4)..=(bounds.max[2].floor() as i32 >> 4)).all(|cz| {
+            let pos = ChunkPos { x: cx, z: cz };
+            if pos == terrain.centre {
+                terrain.chunk.is_some()
+            } else {
+                world.loaded(pos).is_some()
+            }
+        })
+    })
+}
+
 /// Resolve lift and steering in the plane of the player's gaze. Descent feeds
 /// horizontal speed, and pulling up trades some of that speed for height.
 fn glide_velocity([x, mut y, z]: [f64; 3], yaw: f32, pitch: f32, gravity: f64) -> [f64; 3] {
@@ -524,8 +537,12 @@ impl Game {
             player.yaw = yaw;
             player.pitch = pitch.clamp(-90., 90.);
         }
-        player.on_ground = movement.on_ground;
-        player.ground_unchecked = false;
+        // Status-only and rotation-only packets carry no position change, so
+        // keep the server's collision-derived ground state instead of trusting
+        // the client's flag.
+        if movement.position.is_some() {
+            player.on_ground = movement.on_ground;
+        }
         player.moved = true;
         if !player.vitals.is_dead() && player.game_mode != GameMode::Spectator {
             let dy = position[1] - from[1];
@@ -535,30 +552,6 @@ impl Game {
             self.moved(index, from, was_on_ground);
         }
         self.update_view_centre(index);
-    }
-
-    /// Works out a player's starting `on_ground` from a tiny downward sweep
-    /// against loaded collision, deferring until their chunk arrives if needed.
-    pub(super) fn refresh_on_ground(&mut self, index: usize) {
-        let player = &mut self.players[index];
-        let bounds = player.hitbox();
-        let loaded = ((bounds.min[0].floor() as i32 >> 4)..=(bounds.max[0].floor() as i32 >> 4))
-            .all(|cx| {
-                ((bounds.min[2].floor() as i32 >> 4)..=(bounds.max[2].floor() as i32 >> 4))
-                    .all(|cz| self.world.loaded(ChunkPos { x: cx, z: cz }).is_some())
-            });
-        if !loaded {
-            player.on_ground = false;
-            player.ground_unchecked = true;
-            return;
-        }
-        // One tick of gravity from rest (0.08 * 0.98) matches vanilla's
-        // grounding tolerance: gaps below 0.08 start grounded, 0.08+ airborne.
-        const STEP: f64 = 0.0784;
-        let terrain = Nearby::new(&self.world, player);
-        let moved = physics::sweep(&terrain, &bounds, [0.0, -STEP, 0.0]);
-        player.on_ground = moved.landed(-STEP);
-        player.ground_unchecked = false;
     }
 
     pub(super) fn start_gliding(&mut self, index: usize) {
@@ -658,22 +651,34 @@ impl Game {
                 }
             }
             let vy = &mut p.motion.velocity[1];
-            if p.flying || p.controls.vehicle != 0 {
+            if p.flying
+                || p.controls.vehicle != 0
+                || p.game_mode == GameMode::Spectator
+                || !chunks_loaded(&self.world, &terrain, &bounds)
+            {
                 *vy = 0.;
-            } else if p.on_ground && *vy <= 0. {
-                *vy = -0.0784;
+                p.on_ground = false;
             } else if *vy < -0.08 && terrain.sliding(p.position) {
                 p.vitals.fall_distance = 0.;
+                p.on_ground = false;
                 *vy = (-0.05 - 0.08) * 0.98;
             } else {
                 if terrain.climbing(block_at(p.position)) {
                     *vy = vy.max(if p.sneaking { 0. } else { -0.15 });
                     p.vitals.fall_distance = 0.;
                 }
-                if *vy < 0. {
-                    let down = f64::from(*vy);
+                let mut landed = false;
+                let down = if *vy < 0. {
+                    f64::from(*vy)
+                } else if p.on_ground && *vy == 0. {
+                    -0.0784
+                } else {
+                    0.
+                };
+                if down < 0. {
                     let travel = physics::sweep(&terrain, &bounds, [0., down, 0.]);
-                    if travel.landed(down) {
+                    landed = travel.landed(down);
+                    if landed {
                         let [x, y, z] = p.position;
                         let floor = block_at([x, y + travel.delta[1] - 0.2, z]);
                         *vy = if p.sneaking {
@@ -687,6 +692,7 @@ impl Game {
                         };
                     }
                 }
+                p.on_ground = landed;
                 *vy = (*vy - 0.08) * 0.98;
             }
         }
