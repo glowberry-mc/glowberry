@@ -77,13 +77,6 @@ impl Game {
         }
     }
 
-    pub(crate) fn zombified_hurt_by(&mut self, slot: Slot, player: usize) {
-        if !self.queue_neutral_anger(slot, player) {
-            return;
-        }
-        self.alert_zombified_neighbours(slot, player, true);
-    }
-
     pub(crate) fn zombified_anger_activated(&mut self, slot: Slot, index: usize) {
         let player_id = self.players[index].entity_id;
         let mob = self.entities.mob_mut(slot);
@@ -136,12 +129,12 @@ impl Game {
             if !Ray::between(origin, self.players[index].actor().eye_position())
                 .hits_collision(&self.world)
             {
-                self.alert_zombified_neighbours(slot, index, false);
+                self.alert_zombified_neighbours(slot, index);
             }
         }
     }
 
-    fn alert_zombified_neighbours(&mut self, source: Slot, player: usize, deferred: bool) {
+    pub(crate) fn alert_zombified_neighbours(&mut self, source: Slot, player: usize) {
         let mob = self.entities.mob(source);
         let [x, y, z] = mob.pos;
         let radius = mob.follow_range();
@@ -164,11 +157,7 @@ impl Game {
             }
         });
         for slot in neighbours {
-            if deferred {
-                self.queue_neutral_anger(slot, player);
-            } else {
-                self.start_neutral_anger(slot, player);
-            }
+            self.start_neutral_anger(slot, player);
         }
     }
 }

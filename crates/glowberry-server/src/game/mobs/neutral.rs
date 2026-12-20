@@ -168,6 +168,31 @@ impl Game {
         true
     }
 
+    /// Sets `goal_target` immediately when non-universal anger activates, so
+    /// pack mates alerted by a hit target on the activation tick even if they
+    /// already ticked earlier in the same game tick.
+    pub(crate) fn target_player_on_activate(&mut self, slot: Slot, index: usize) {
+        let mob = self.entities.mob(slot);
+        let Some(spec) = mob.ty.hooks.neutral else {
+            return;
+        };
+        if spec.peaceful_passive && self.world.difficulty() == Difficulty::Peaceful {
+            return;
+        }
+        let player = &self.players[index];
+        let range = mob.follow_range();
+        if stored::anger(mob).is_some_and(|state| state.target.is_some())
+            && distance_squared(mob.pos, player.position) <= range * range
+        {
+            let id = player.entity_id;
+            let mob = self.entities.mob_mut(slot);
+            if mob.goal_target != id {
+                mob.goal_target = id;
+                mob.reset_navigation();
+            }
+        }
+    }
+
     /// Sets or renews anger at a specific player (used by non-hit triggers such
     /// as an enderman stare).
     pub(super) fn anger_at_player(&mut self, slot: Slot, player: usize) {
@@ -215,8 +240,10 @@ impl Game {
                     .players
                     .iter()
                     .position(|p| p.uuid.as_u128() == attacker_uuid)
+                    && self.start_neutral_anger(slot, index)
+                    && let Some(alert_pack) = spec.alert_pack
                 {
-                    self.start_neutral_anger(slot, index);
+                    alert_pack(self, slot, index);
                 }
             }
             Some(PendingAnger::Activated(at)) if at != now => {

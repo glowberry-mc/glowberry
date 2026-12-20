@@ -1183,7 +1183,7 @@ fn iron_golem_village_defence_stays_prompt() {
 }
 
 /// Gated replay against a black-box vanilla `universal_anger` JSON recording
-/// (e.g. `GLOWBERRY_ANGER_TRACE=/tmp/build/issue85/scratch2/an2-v.json`).
+/// produced by `tools/admin-probe/anger.py` (pass `GLOWBERRY_ANGER_TRACE=<path>`).
 /// Replays every agreed `ua=false` row deterministically and verifies every
 /// agreed `ua=true` outcome is produced within the hit-to-switch window.
 #[test]
@@ -1257,6 +1257,311 @@ fn universal_anger_replays_vanilla_recording() {
         "expected at least 15 agreed rows, got {checked}"
     );
     arena.shutdown();
+}
+
+impl AngerArena {
+    /// Hits `m1` with a pack mate `m2` three blocks away under `universal_anger = false`
+    /// and returns `(m1_tick, m2_tick)`: the first tick after the hit on which each mob
+    /// both binds `angry_at` to the attacker and sets `goal_target` to the attacker.
+    fn pack_alert_ticks(
+        &mut self,
+        mob_name: &str,
+        mate_first: bool,
+        extra_tick: bool,
+    ) -> (usize, usize) {
+        let game = &mut self.game;
+        game.entities.remove_where(|_, _| true);
+        game.world.set_game_rule(
+            find_rule("universal_anger").unwrap(),
+            RuleValue::Bool(false),
+        );
+        for (idx, pos, yaw) in [(0, [1.5, -60.0, 2.5], -90.0), (1, [6.5, -60.0, 2.5], 0.0)] {
+            let p = &mut game.players[idx];
+            p.game_mode = GameMode::Survival;
+            p.vitals = Default::default();
+            p.effects = Default::default();
+            p.spawn_protection = 0;
+            p.keep_alive_pending = None;
+            p.keep_alive_sent = std::time::Instant::now();
+            p.position = pos;
+            p.yaw = yaw;
+            p.pitch = 0.0;
+            p.awaiting_teleport = None;
+            let id = p.entity_id;
+            p.effects.add(
+                id,
+                crate::effects::Effect::new(
+                    crate::effects::EffectId::named("minecraft:resistance").unwrap(),
+                    1200,
+                    4,
+                    false,
+                ),
+            );
+        }
+        let y = if mob_name == "bee" { -59.5 } else { -60.0 };
+        let full = format!("minecraft:{mob_name}");
+        let nbt = || Compound::new().with("PersistenceRequired", true);
+        let (m1, m2) = if mate_first {
+            let m2 = game.summon(&full, [3.5, y, 5.5], nbt()).unwrap();
+            let m1 = game.summon(&full, [3.5, y, 2.5], nbt()).unwrap();
+            (m1, m2)
+        } else {
+            let m1 = game.summon(&full, [3.5, y, 2.5], nbt()).unwrap();
+            let m2 = game.summon(&full, [3.5, y, 5.5], nbt()).unwrap();
+            (m1, m2)
+        };
+        let m1_id = game.entities.mob(m1).id;
+        let m2_id = game.entities.mob(m2).id;
+        for _ in 0..(1 + usize::from(extra_tick)) {
+            game.tick();
+        }
+        let m1_slot = game.entities.by_id(m1_id).unwrap();
+        let before_health = game.entities.mob(m1_slot).health;
+        game.players[0].tracking.insert(m1_id);
+        game.handle_packet(0, play::Serverbound::Attack(m1_id));
+        assert!(
+            game.entities.mob(m1_slot).health < before_health,
+            "attack did not land on {mob_name}"
+        );
+        let attacker_uuid = game.players[0].uuid.as_u128();
+        let attacker_id = game.players[0].entity_id;
+        let active = |game: &Game, eid: i32| -> bool {
+            let Some(slot) = game.entities.by_id(eid) else {
+                return false;
+            };
+            let mob = game.entities.mob(slot);
+            crate::entity::mob::anger(mob).is_some_and(|a| a.target == Some(attacker_uuid))
+                && mob.goal_target == attacker_id
+        };
+        assert!(
+            !active(game, m1_id) && !active(game, m2_id),
+            "{mob_name} must remain calm at tick 0 before goal update"
+        );
+        let mut first = [None, None];
+        for tick in 1..=6 {
+            game.tick();
+            if first[0].is_none() && active(game, m1_id) {
+                first[0] = Some(tick);
+            }
+            if first[1].is_none() && active(game, m2_id) {
+                first[1] = Some(tick);
+            }
+            if first[0].is_some() && first[1].is_some() {
+                break;
+            }
+        }
+        drain(&mut self.alice);
+        drain(&mut self.bob);
+        (
+            first[0].unwrap_or_else(|| panic!("{mob_name} victim never activated")),
+            first[1].unwrap_or_else(|| panic!("{mob_name} mate never activated")),
+        )
+    }
+}
+
+/// Alerted wolves, zombified piglins and bees must bind `angry_at` and set
+/// `goal_target` on the exact same tick as the mob that was hit, regardless of
+/// entity-id goal-update parity or tick order.
+#[test]
+fn pack_alert_same_tick_for_wolves_piglins_and_bees() {
+    let mut arena = AngerArena::open();
+    for mob in ["wolf", "zombified_piglin", "bee"] {
+        let mut saw_t1 = false;
+        let mut saw_t2 = false;
+        for mate_first in [false, true] {
+            for extra_tick in [false, true] {
+                let (m1_tick, m2_tick) = arena.pack_alert_ticks(mob, mate_first, extra_tick);
+                assert!(
+                    matches!(m1_tick, 1 | 2),
+                    "{mob} victim activated at unexpected tick {m1_tick}"
+                );
+                assert_eq!(
+                    m2_tick, m1_tick,
+                    "{mob} pack mate activated on tick {m2_tick}, victim on tick {m1_tick} \
+                     (mate_first={mate_first}, extra_tick={extra_tick})"
+                );
+                saw_t1 |= m1_tick == 1;
+                saw_t2 |= m1_tick == 2;
+            }
+        }
+        assert!(
+            saw_t1 && saw_t2,
+            "{mob} should cover both t1 and t2 activation parities"
+        );
+    }
+    arena.shutdown();
+}
+
+/// Gated replay against black-box vanilla tick-stepped pack-alert JSON
+/// recordings produced by `tools/admin-probe/anger.py` (pass
+/// `GLOWBERRY_PACK_ALERT_TRACE=<path[:path...]>`). Verifies that every
+/// recorded vanilla trial alerts its pack mate on the exact same tick as the
+/// victim (16/16 in vanilla) and that Glowberry matches on both summon orders
+/// and both activation parities.
+#[test]
+fn pack_alert_replays_vanilla_recording() {
+    let Some(paths) = std::env::var_os("GLOWBERRY_PACK_ALERT_TRACE") else {
+        return;
+    };
+    let mut expected_lag: std::collections::BTreeMap<String, Vec<isize>> = Default::default();
+    for path in std::env::split_paths(&paths) {
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let rows: Vec<serde_json::Value> = serde_json::from_str(&raw).unwrap();
+        for row in rows {
+            if !row["landed"].as_bool().unwrap_or(false)
+                || !row["pack"].as_bool().unwrap_or(false)
+                || row["ua"].as_str() != Some("false")
+            {
+                continue;
+            }
+            let mob = row["mob"].as_str().unwrap().to_owned();
+            let steps = row["steps"].as_array().unwrap();
+            let first = |tag: &str| {
+                steps.iter().enumerate().find_map(|(t, step)| {
+                    let entry = &step[tag];
+                    (entry["anger"].as_str() == Some("A") && entry["target"].as_str() == Some("A"))
+                        .then_some(t)
+                })
+            };
+            let m1 = first("m1").expect("vanilla m1 must activate");
+            let m2 = first("m2").expect("vanilla m2 must activate");
+            assert!(
+                matches!(m1, 1 | 2),
+                "unexpected vanilla activation tick {m1} for {mob}"
+            );
+            expected_lag
+                .entry(mob)
+                .or_default()
+                .push(m2 as isize - m1 as isize);
+        }
+    }
+    assert!(
+        !expected_lag.is_empty(),
+        "no pack-alert rows found in GLOWBERRY_PACK_ALERT_TRACE"
+    );
+    let mut arena = AngerArena::open();
+    for (mob, lags) in expected_lag {
+        assert!(
+            lags.iter().all(|&lag| lag == 0),
+            "vanilla {mob} expected same-tick pack alert, got lags {lags:?}"
+        );
+        for mate_first in [false, true] {
+            for extra_tick in [false, true] {
+                let (m1, m2) = arena.pack_alert_ticks(&mob, mate_first, extra_tick);
+                assert_eq!(
+                    m2 as isize - m1 as isize,
+                    0,
+                    "{mob} pack alert lag mismatch (victim={m1}, mate={m2}, \
+                     mate_first={mate_first}, extra_tick={extra_tick})"
+                );
+            }
+        }
+    }
+    arena.shutdown();
+}
+
+/// An egg breaking a chorus flower must spawn the chorus flower item before
+/// any hatched chick (matching vanilla's 7/7 spawn order), whereas a wind
+/// charge still defers the drop so its burst does not fling the broken item.
+#[test]
+fn egg_hatching_on_chorus_flower_drops_item_before_chick() {
+    use glowberry_nbt::Tag;
+    let (_dir, mut game, mut alice) = joined_game();
+    load_area(&mut game);
+    game.world
+        .set_game_rule(find_rule("spawn_mobs").unwrap(), RuleValue::Bool(false));
+    game.players[0].position = [8.5, -55.0, 0.5];
+    game.world
+        .set_block(BlockPos::new(8, -60, 8), block::END_STONE);
+
+    let mut hatches = 0usize;
+    for seed in 0..64u64 {
+        game.rng = crate::rng::Rng::seeded(seed * 997 + 13);
+        game.entities.remove_where(|_, _| true);
+        game.world
+            .set_block(BlockPos::new(8, -59, 8), block::CHORUS_FLOWER);
+        let motion = vec![Tag::Double(0.0), Tag::Double(-1.5), Tag::Double(0.0)];
+        game.summon(
+            "minecraft:egg",
+            [8.5, -56.5, 8.5],
+            Compound::new().with("Motion", motion),
+        )
+        .unwrap();
+        for _ in 0..10 {
+            game.tick();
+            if game.world.block(BlockPos::new(8, -59, 8)) == block::AIR {
+                break;
+            }
+        }
+        assert_eq!(
+            game.world.block(BlockPos::new(8, -59, 8)),
+            block::AIR,
+            "egg should break chorus flower on seed {seed}"
+        );
+        let item_ids: Vec<i32> = game
+            .entities
+            .slots()
+            .filter(|s| s.pool() == crate::entity::ITEMS)
+            .map(|s| game.entities.item(s).id)
+            .collect();
+        assert_eq!(
+            item_ids.len(),
+            1,
+            "expected one chorus flower drop on seed {seed}"
+        );
+        let chick_ids: Vec<i32> = game
+            .entities
+            .mob_slots()
+            .filter(|&s| game.entities.mob(s).type_id.name() == "minecraft:chicken")
+            .map(|s| game.entities.mob(s).id)
+            .collect();
+        if !chick_ids.is_empty() {
+            hatches += 1;
+            for cid in chick_ids {
+                assert!(
+                    item_ids[0] < cid,
+                    "chorus flower drop (id {}) must spawn before chick (id {cid})",
+                    item_ids[0]
+                );
+            }
+        }
+        drain(&mut alice);
+    }
+    assert!(
+        hatches > 0,
+        "expected at least one egg hatch across 64 seeds"
+    );
+
+    // Wind charge still defers the chorus flower drop past its burst so the
+    // item is not flung away.
+    game.entities.remove_where(|_, _| true);
+    game.world
+        .set_block(BlockPos::new(8, -59, 8), block::CHORUS_FLOWER);
+    let motion = vec![Tag::Double(0.0), Tag::Double(-1.5), Tag::Double(0.0)];
+    game.summon(
+        "minecraft:wind_charge",
+        [8.5, -56.5, 8.5],
+        Compound::new().with("Motion", motion),
+    )
+    .unwrap();
+    for _ in 0..10 {
+        game.tick();
+    }
+    assert_eq!(game.world.block(BlockPos::new(8, -59, 8)), block::AIR);
+    let items: Vec<[f64; 3]> = game
+        .entities
+        .slots()
+        .filter(|s| s.pool() == crate::entity::ITEMS)
+        .map(|s| game.entities.item(s).pos)
+        .collect();
+    assert_eq!(items.len(), 1, "wind charge must leave one chorus drop");
+    let dx = (items[0][0] - 8.5).hypot(items[0][2] - 8.5);
+    assert!(
+        dx < 1.5 && items[0][1] < -57.0,
+        "wind charge must not fling the chorus drop it broke loose: {:?}",
+        items[0]
+    );
+    game.shutdown();
 }
 
 /// A custom/mod mob type carrying only `MobHooks::neutral = Some(NeutralAnger::DEFAULT)`

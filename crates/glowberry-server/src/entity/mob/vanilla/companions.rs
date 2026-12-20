@@ -248,8 +248,9 @@ static WOLF_TYPE: MobType = MobType {
     hooks: MobHooks {
         neutral: Some(NeutralAnger {
             may_anger_at: Some(|mob, uuid| owner(mob) != Some(uuid)),
-            // Pack anger and sitting checks run in `Game::alert_wolves`.
-            on_hit: Some(|_, _, _| {}),
+            on_hit: Some(crate::game::Game::wolf_hurt_by),
+            on_activate: Some(crate::game::Game::target_player_on_activate),
+            alert_pack: Some(crate::game::Game::alert_wolf_pack),
             sync_metadata: true,
             ..NeutralAnger::DEFAULT
         }),
