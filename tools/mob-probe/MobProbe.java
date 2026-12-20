@@ -819,7 +819,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = List.of("guardian-review", "guardians", "guardian-spawns", "wither", "paintings", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
+            boolean live = List.of("guardian-boxed", "guardian-review", "guardians", "guardian-spawns", "wither", "paintings", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
                 "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
@@ -849,6 +849,7 @@ public final class MobProbe {
                     case "leash-long" -> leashLong(server.overworld());
                     case "residency" -> residency(server.overworld());
                     case "boats" -> boats(server.overworld());
+                    case "guardian-boxed" -> guardianBoxed(server.overworld());
                     case "guardian-review" -> guardianReview(server.overworld());
                     case "guardians" -> guardians(server.overworld());
                     case "guardian-spawns" -> guardianSpawns(server.overworld());
@@ -6133,6 +6134,52 @@ public final class MobProbe {
     static void rest(ServerPlayer player) {
         for (int i = 0; i < 21; i++) { player.tick(); player.doTick(); }
         player.setHealth(20);
+    }
+
+    static void guardianBoxed(ServerLevel world) throws Exception {
+        var server = world.getServer();
+        world.getGameRules().set(GameRules.SPAWN_MOBS, false, server);
+        forceArea(world, 0);
+        var client = eventClient(world);
+        var player = client.join(world, "Diver");
+        player.setNoGravity(true);
+        player.setGameMode(net.minecraft.world.level.GameType.CREATIVE);
+        player.setPos(8.5, 95, 8.5);
+        server.setDifficulty(Difficulty.NORMAL, true);
+        var source = server.createCommandSourceStack().withSuppressedOutput();
+        java.util.function.Consumer<String> run = c -> server.getCommands().performPrefixedCommand(source, c);
+        run.accept("fill 0 77 0 15 77 15 stone");
+        run.accept("fill 0 88 0 15 88 15 stone");
+        for (var type : List.<net.minecraft.world.entity.EntityType<? extends net.minecraft.world.entity.Mob>>of(EntityTypes.GUARDIAN, EntityTypes.ELDER_GUARDIAN)) {
+            String kind = type == EntityTypes.GUARDIAN ? "guardian" : "elder_guardian";
+            for (int wait : new int[]{6, 40, 200}) {
+                for (boolean hit : new boolean[]{true, false}) {
+                    for (long seed = 0; seed < 100; seed++) {
+                        run.accept("fill 0 78 0 15 83 15 stone");
+                        run.accept("setblock 8 80 8 water");
+                        var mob = reviewMob(world, type, 8.5, 80, 8.5, seed);
+                        int t = 1;
+                        boolean early = false;
+                        for (; t <= 4 + wait; t++) {
+                            mob.tickCount = t;
+                            if (t == 4 && hit) mob.hurtServer(world, world.damageSources().playerAttack(player), 1);
+                            mob.tick();
+                            if (flag16(mob)) early = true;
+                        }
+                        run.accept("fill 0 78 0 15 83 15 water");
+                        int first = -1;
+                        for (int k = 0; k < 20; k++, t++) {
+                            mob.tickCount = t;
+                            mob.tick();
+                            if (first < 0 && flag16(mob)) first = k;
+                        }
+                        dump.printf("boxed %s %d %b %d %d %b %d%n", kind, wait, hit, seed, mob.getId() % 2, early, first);
+                        mob.discard();
+                    }
+                    dump.flush();
+                }
+            }
+        }
     }
 
     static void guardianReview(ServerLevel world) throws Exception {

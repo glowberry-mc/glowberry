@@ -145,9 +145,10 @@ impl Navigation for Water {
                 }
             }
         }
-        // Try ten samples first as usual; when walls or a shallow pool reject
-        // all ten, keep looking up to 64 so forced strolls still find a route
-        // on the first goal update (matching vanilla's 399/400 hit start rate).
+        // Try ten samples first as usual; if none are open, keep looking up to
+        // 64. This fitted fallback compensates for Glowberry's water edges
+        // using only six faces while vanilla also steps diagonally in the
+        // horizontal plane.
         for attempt in 0..64 {
             let pos = BlockPos::new(
                 at.x + rng.between(-10, 10) as i32,

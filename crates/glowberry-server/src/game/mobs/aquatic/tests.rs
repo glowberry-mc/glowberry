@@ -2437,49 +2437,93 @@ fn guardian_review_matches_vanilla() {
 }
 
 #[test]
-fn forced_stroll_persists_until_a_route_is_found() {
+fn guardian_boxed_matches_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_GUARDIAN_BOXED_TRACE") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
     let (_dir, mut game) = pool();
     let _packets = player(&mut game);
     game.players[0].game_mode = GameMode::Creative;
+    game.players[0].position = [8.5, 95., 8.5];
     let source = (game.players[0].entity_id, game.players[0].position);
-    // Box the guardian in a single water cell so initial route searches fail.
-    for x in 0..16 {
-        for z in 0..16 {
-            for y in 78..=83 {
-                if (x, y, z) != (8, 80, 8) {
-                    game.world.set_block(BlockPos::new(x, y, z), block::STONE);
+    let fill = |game: &mut Game, block_state| {
+        for x in 0..16 {
+            for z in 0..16 {
+                for y in 78..=83 {
+                    game.world.set_block(BlockPos::new(x, y, z), block_state);
                 }
             }
         }
-    }
-    let mob = game
-        .summon("minecraft:guardian", [8.5, 80., 8.5], Compound::new())
-        .unwrap();
-    game.damage_mob(mob, 1., "minecraft:player_attack", Some(source), 0, false);
-    for _ in 0..6 {
-        game.tick_mob(mob, 0);
-        assert!(!vanilla::guardian::moving(game.entities.mob(mob)));
-    }
-    // Reopen the pool; the still-pending forced stroll must start swimming on
-    // the next goal update without relying on the 1-in-40 idle roll.
-    for x in 0..16 {
-        for z in 0..16 {
-            for y in 78..=83 {
-                game.world.set_block(BlockPos::new(x, y, z), block::WATER);
+    };
+
+    for wait in [6_usize, 40] {
+        let mut our_fast_by_hit = [0_usize; 2];
+        for hit in [true, false] {
+            let mut seeds = 0_usize;
+            let mut vanilla_early = 0_usize;
+            let mut vanilla_fast = 0_usize;
+            let mut our_early = 0_usize;
+            let mut our_fast = 0_usize;
+            for row in trace.lines() {
+                let fields: Vec<_> = row.split_whitespace().collect();
+                if fields.get(..2) != Some(&["boxed", "guardian"])
+                    || fields[2].parse::<usize>().ok() != Some(wait)
+                    || (fields[3] == "true") != hit
+                {
+                    continue;
+                }
+                let seed: u64 = fields[4].parse().unwrap();
+                let v_early = fields[6] == "true";
+                let v_first: i32 = fields[7].parse().unwrap();
+
+                fill(&mut game, block::STONE);
+                game.world.set_block(BlockPos::new(8, 80, 8), block::WATER);
+                game.entities.remove_where(|_, _| true);
+                let mob = game
+                    .summon("minecraft:guardian", [8.5, 80., 8.5], Compound::new())
+                    .unwrap();
+                game.rng = Rng::seeded(seed);
+                let mut early = false;
+                for t in 1..=4 + wait {
+                    if t == 4 && hit {
+                        game.damage_mob(mob, 1., "minecraft:player_attack", Some(source), 0, false);
+                    }
+                    game.tick_mob(mob, 0);
+                    early |= vanilla::guardian::moving(game.entities.mob(mob));
+                }
+                fill(&mut game, block::WATER);
+                let mut first = -1_i32;
+                for k in 0..20 {
+                    game.tick_mob(mob, 0);
+                    if first < 0 && vanilla::guardian::moving(game.entities.mob(mob)) {
+                        first = k;
+                    }
+                }
+                vanilla_early += usize::from(v_early);
+                vanilla_fast += usize::from((0..=2).contains(&v_first));
+                our_early += usize::from(early);
+                our_fast += usize::from((0..=2).contains(&first));
+                seeds += 1;
             }
+            assert_eq!(seeds, 100, "boxed guardian wait={wait} hit={hit}");
+            assert_eq!(vanilla_early, 0, "boxed guardian wait={wait} hit={hit}");
+            assert_eq!(our_early, 0, "boxed guardian wait={wait} hit={hit}");
+            eprintln!(
+                "boxed guardian wait={wait} hit={hit}: ours fast={our_fast}/{seeds}, vanilla fast={vanilla_fast}/{seeds}"
+            );
+            assert!(
+                our_fast.abs_diff(vanilla_fast) <= 10,
+                "boxed guardian wait={wait} hit={hit}: ours fast={our_fast}/{seeds}, vanilla fast={vanilla_fast}/{seeds}"
+            );
+            our_fast_by_hit[usize::from(hit)] = our_fast;
         }
+        assert!(
+            our_fast_by_hit[1].abs_diff(our_fast_by_hit[0]) <= 10,
+            "boxed guardian wait={wait}: hit fast={} diverged from no-hit fast={}",
+            our_fast_by_hit[1],
+            our_fast_by_hit[0]
+        );
     }
-    let mut started = false;
-    for _ in 0..2 {
-        game.tick_mob(mob, 0);
-        if vanilla::guardian::moving(game.entities.mob(mob)) {
-            started = true;
-            break;
-        }
-    }
-    assert!(
-        started,
-        "forced stroll should stay queued until a route is found"
-    );
     game.world.shutdown();
 }

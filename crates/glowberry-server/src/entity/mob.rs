@@ -411,8 +411,8 @@ pub struct MobHooks {
     pub retaliation: Option<fn(&Mob, &str, bool) -> f32>,
     /// Runs after the mob survives damage.
     pub on_hurt: Option<fn(&mut Mob)>,
-    /// Pending forced idle stroll queried before searching and cleared once a route is found.
-    pub forced_stroll: Option<ForcedStroll>,
+    /// Consumes a pending forced idle stroll on the next route search attempt.
+    pub forced_stroll: Option<fn(&mut Mob) -> bool>,
     /// Replaces the ordinary melee or ranged goal.
     pub attack: Option<AttackGoal>,
 
@@ -442,14 +442,6 @@ pub struct MobHooks {
     /// Neither despawns nor counts towards the spawn caps while this holds,
     /// as an enderman carrying a block doesn't.
     pub persistent: Option<fn(&Mob) -> bool>,
-}
-
-/// Queries and clears a pending forced idle stroll without consuming it if
-/// the route search fails.
-#[derive(Clone, Copy)]
-pub struct ForcedStroll {
-    pub pending: fn(&Mob) -> bool,
-    pub clear: fn(&mut Mob),
 }
 
 /// How many mobs a death makes, and how each of them is set up. `child` is
