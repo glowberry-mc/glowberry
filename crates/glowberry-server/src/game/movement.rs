@@ -716,6 +716,10 @@ impl Game {
                     }
                     p.on_ground = landed;
                 } else if *vy > 0. {
+                    let up = f64::from(*vy);
+                    if physics::sweep(&terrain, &bounds, [0., up, 0.]).collided[1] {
+                        *vy = 0.;
+                    }
                     p.on_ground = false;
                 }
                 *vy = (*vy - gravity as f32) * 0.98;

@@ -381,7 +381,6 @@ impl Game {
             player.known_movement = [0.0; 3];
         }
         player.moved = false;
-        player.on_ground = false;
         let mut flags = if keep_velocity {
             play::PlayerPosition::KEEP_VELOCITY
         } else {

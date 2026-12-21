@@ -407,12 +407,13 @@ impl Game {
             let state = self.world.block(pos);
             if state.data().is_air() {
                 self.players[index].digging.delayed = None;
-            // Vanilla times this by the tick digging started rather than the
-            // ticks since, so it almost always finishes here.
-            } else if self.advance_cracks(index, state, pos, start) >= 1.0 {
-                self.players[index].digging.delayed = None;
-                if !self.destroy_block(index, pos) {
-                    self.resend_block(index, pos);
+            } else {
+                let spent = self.players[index].digging.ticks.wrapping_sub(start);
+                if self.advance_cracks(index, state, pos, spent) >= 1.0 {
+                    self.players[index].digging.delayed = None;
+                    if !self.destroy_block(index, pos) {
+                        self.resend_block(index, pos);
+                    }
                 }
             }
         } else if digging.active {

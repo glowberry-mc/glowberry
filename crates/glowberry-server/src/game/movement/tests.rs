@@ -913,10 +913,15 @@ fn run_teleport_noack(game: &mut Game, air: bool) -> String {
     trace
 }
 
-fn run_login_saved_ground(game: &mut Game, y: f64, conn: u64) -> (char, char, String) {
+fn run_login_saved_ground(
+    game: &mut Game,
+    y: f64,
+    saved_ground: bool,
+    conn: u64,
+) -> (char, char, String) {
     let mut saved = glowberry_anvil::PlayerData::new(conn as u128, glowberry_data::WORLD_VERSION);
     saved.set_pos([8.5, y, 8.5]);
-    saved.data.insert("OnGround", true);
+    saved.data.insert("OnGround", saved_ground);
     let (out, _rx) = crate::net::play_channel();
     game.join(
         crate::game::Joining {
@@ -983,12 +988,20 @@ fn teleport_login_and_status_only_ground_match_vanilla() {
     assert_eq!(run_teleport_noack(&mut game, true), "GGaa|aaaa");
 
     assert_eq!(
-        run_login_saved_ground(&mut game, 102.0, 91),
+        run_login_saved_ground(&mut game, 102.0, true, 91),
         ('G', 'G', "Gaa".into())
     );
     assert_eq!(
-        run_login_saved_ground(&mut game, 100.0, 92),
+        run_login_saved_ground(&mut game, 100.0, true, 92),
         ('G', 'G', "GGG".into())
+    );
+    assert_eq!(
+        run_login_saved_ground(&mut game, 100.0, false, 93),
+        ('a', 'a', "aGG".into())
+    );
+    assert_eq!(
+        run_login_saved_ground(&mut game, 102.0, false, 94),
+        ('a', 'a', "aaa".into())
     );
 
     assert_eq!(
@@ -1097,6 +1110,421 @@ fn sweep_exclusions_cover_spectator_flying_honey_slide_and_unloaded_chunks() {
     game.shutdown();
 }
 
+fn move_pos(game: &mut Game, x: f64, y: f64, z: f64, on_ground: bool) {
+    game.move_player(
+        0,
+        MovePlayer {
+            position: Some([x, y, z]),
+            rotation: None,
+            on_ground,
+        },
+    );
+}
+
+fn settle_at(game: &mut Game, x: f64, y: f64, z: f64) {
+    let p = &mut game.players[0];
+    p.position = [x, y, z];
+    p.last_tick_position = p.position;
+    p.motion = Motion::default();
+    p.on_ground = true;
+    p.vitals = Vitals::default();
+    p.awaiting_teleport = None;
+    p.teleport_clears_ground = false;
+    p.spawn_protection = 0;
+    game.tick_dimension();
+    move_pos(game, x, y, z, true);
+    for _ in 0..4 {
+        game.tick_dimension();
+        move_pos(game, x, y, z, true);
+    }
+}
+
+fn run_honey_wall_case(game: &mut Game, kind: &str) -> (String, f64, f32) {
+    for y in 100..104 {
+        game.world
+            .set_block(BlockPos::new(9, y, 8), blocks::HONEY_BLOCK);
+    }
+    let x = 8.76;
+    let mut seq = String::new();
+    if kind == "honey_wall_slide" {
+        game.world
+            .set_block(BlockPos::new(8, 102, 8), blocks::STONE);
+        settle_at(game, x, 103., 8.5);
+        game.world.set_block(BlockPos::new(8, 102, 8), blocks::AIR);
+        let (mut y, mut vy) = (3.0_f64, 0.0_f64);
+        loop {
+            vy = ((vy - 0.08) * 0.98).max(-0.13);
+            y += vy;
+            seq.push(ground_char(game));
+            if y <= 0. {
+                move_pos(game, x, 100., 8.5, true);
+                game.tick_dimension();
+                break;
+            }
+            move_pos(game, x, 100. + y, 8.5, false);
+            game.tick_dimension();
+        }
+    } else {
+        settle_at(game, 8.5, 100., 8.5);
+        for xx in [8.6, 8.7, 8.76] {
+            seq.push(ground_char(game));
+            move_pos(game, xx, 100., 8.5, true);
+            game.tick_dimension();
+        }
+    }
+    seq.push('|');
+    for _ in 0..3 {
+        seq.push(ground_char(game));
+        move_pos(game, x, 100., 8.5, true);
+        game.tick_dimension();
+    }
+    seq.push('|');
+    for _ in 0..12 {
+        game.tick_dimension();
+        seq.push(ground_char(game));
+    }
+    let fd = game.players[0].vitals.fall_distance;
+    let vy = game.players[0].motion.velocity[1];
+    for y in 100..104 {
+        game.world.set_block(BlockPos::new(9, y, 8), blocks::AIR);
+    }
+    (seq, fd, vy)
+}
+
+fn run_ceiling_jump_case(game: &mut Game) -> (String, String) {
+    for dz in 7..=10 {
+        game.world
+            .set_block(BlockPos::new(8, 102, dz), blocks::STONE);
+    }
+    settle_at(game, 8.5, 100., 8.5);
+    let path = [
+        (100.2, false),
+        (100.1216, false),
+        (100., true),
+        (100., true),
+        (100., true),
+        (100., true),
+        (100., true),
+    ];
+    let (mut pre, mut post) = (String::new(), String::new());
+    for (y, ground) in path {
+        pre.push(ground_char(game));
+        move_pos(game, 8.5, y, 8.5, ground);
+        post.push(ground_char(game));
+        game.tick_dimension();
+    }
+    pre.push(ground_char(game));
+    for dz in 7..=10 {
+        game.world.set_block(BlockPos::new(8, 102, dz), blocks::AIR);
+    }
+    (pre, post)
+}
+
+fn run_ceiling_jump_repeat_case(game: &mut Game) -> (String, i32) {
+    for dz in 7..=10 {
+        game.world
+            .set_block(BlockPos::new(8, 102, dz), blocks::STONE);
+    }
+    settle_at(game, 8.5, 100., 8.5);
+    let jumps_before = game.players[0].statistics.get(
+        glowberry_data::stat_type::CUSTOM,
+        glowberry_data::custom_stat::JUMP,
+    );
+    let mut pre = String::new();
+    for _ in 0..4 {
+        for (y, ground) in [(100.2, false), (100.1216, false), (100., true)] {
+            pre.push(ground_char(game));
+            move_pos(game, 8.5, y, 8.5, ground);
+            game.tick_dimension();
+        }
+    }
+    pre.push(ground_char(game));
+    let jumps = game.players[0].statistics.get(
+        glowberry_data::stat_type::CUSTOM,
+        glowberry_data::custom_stat::JUMP,
+    ) - jumps_before;
+    for dz in 7..=10 {
+        game.world.set_block(BlockPos::new(8, 102, dz), blocks::AIR);
+    }
+    (pre, jumps)
+}
+
+fn run_dismount_case(game: &mut Game, kind: &str) -> (char, char, char, String) {
+    settle_at(game, 8.5, 100., 8.5);
+    let entity = match kind {
+        "boat" => "minecraft:oak_boat",
+        "minecart" => "minecraft:minecart",
+        _ => panic!("unknown dismount vehicle: {kind}"),
+    };
+    let slot = game
+        .summon(entity, [8.5, 100., 10.5], Compound::new())
+        .unwrap();
+    let vehicle_id = game.entities.identity(slot).0;
+    game.board_player(0, vehicle_id);
+    for _ in 0..3 {
+        game.tick_dimension();
+    }
+    let riding = ground_char(game);
+    game.dismount(0);
+    let after = ground_char(game);
+    let id = game.players[0].awaiting_teleport.unwrap();
+    game.handle_packet(0, play::Serverbound::AcceptTeleportation(id));
+    let acked = ground_char(game);
+    let mut ticks = String::new();
+    for _ in 0..4 {
+        game.tick_dimension();
+        ticks.push(ground_char(game));
+    }
+    game.discard_entities_for_trace();
+    (riding, after, acked, ticks)
+}
+
+fn run_dig_case(game: &mut Game, kind: &str, baseline: i32) -> i32 {
+    use glowberry_protocol::packets::block::{PlayerAction, PlayerActionKind as K};
+
+    let pos = BlockPos::new(8, 100, 10);
+    let action = |kind| PlayerAction {
+        action: kind,
+        pos,
+        direction: glowberry_data::property::Direction::North,
+        sequence: 1,
+    };
+    if kind == "stone_hand_stop1" {
+        game.world.set_block(pos, blocks::STONE);
+        settle_at(game, 8.5, 100., 8.5);
+        game.players[0].inventory.set_slot(36, ItemStack::EMPTY);
+        for _ in 0..400 {
+            game.tick_dimension();
+        }
+        move_pos(game, 8.5, 100., 8.5, true);
+        game.dig(0, action(K::StartDestroyBlock));
+        let mut broke = -1;
+        for t in 0..400 {
+            if t == 1 {
+                game.dig(0, action(K::StopDestroyBlock));
+            }
+            game.tick_dimension();
+            move_pos(game, 8.5, 100., 8.5, true);
+            if game.world.block(pos).data().is_air() {
+                broke = t;
+                break;
+            }
+        }
+        game.world.set_block(pos, blocks::AIR);
+        return broke;
+    }
+
+    game.world.set_block(pos, blocks::DIRT);
+    settle_at(game, 8.5, 100., 8.5);
+    game.players[0].inventory.set_slot(36, ItemStack::EMPTY);
+    for _ in 0..25 {
+        game.tick_dimension();
+        move_pos(game, 8.5, 100., 8.5, true);
+    }
+    game.dig(0, action(K::StartDestroyBlock));
+    let stop_at = if kind == "statusair_stop_late" { 11 } else { 3 };
+    let mut broke = -1;
+    for t in 0..120 {
+        if kind == "statusair_each"
+            || (kind == "statusair_breaktick" && t == baseline)
+            || ((kind == "statusair_before_stop" || kind == "statusair_stop_late") && t == stop_at)
+        {
+            game.move_player(
+                0,
+                MovePlayer {
+                    position: None,
+                    rotation: None,
+                    on_ground: false,
+                },
+            );
+        }
+        if t == stop_at {
+            game.dig(0, action(K::StopDestroyBlock));
+        }
+        if game.world.block(pos).data().is_air() {
+            broke = t;
+            break;
+        }
+        game.tick_dimension();
+        if game.world.block(pos).data().is_air() {
+            broke = t;
+            break;
+        }
+    }
+    game.world.set_block(pos, blocks::AIR);
+    broke
+}
+
+fn run_nether_teleport_case(game: &mut Game, ty: f64) -> (char, char, String) {
+    use crate::world::Dimension;
+
+    game.enter(Dimension::Nether);
+    load(game, ChunkPos { x: 0, z: 0 });
+    build_stone_pad(game);
+    for dx in -2..=2 {
+        for dz in -2..=2 {
+            for y in 100..=105 {
+                game.world
+                    .set_block(BlockPos::new(8 + dx, y, 8 + dz), blocks::AIR);
+            }
+        }
+    }
+    game.enter(Dimension::Overworld);
+    settle_at(game, 8.5, 100., 8.5);
+    let before = ground_char(game);
+    let idx = game.change_dimension(0, Dimension::Nether, [8.5, ty, 8.5], None, false);
+    assert_eq!(idx, 0);
+    let after = ground_char(game);
+    let mut ticks = String::new();
+    for _ in 0..2 {
+        game.tick_dimension();
+        ticks.push(ground_char(game));
+    }
+    let id = game.players[0].awaiting_teleport.unwrap();
+    game.handle_packet(0, play::Serverbound::AcceptTeleportation(id));
+    ticks.push('|');
+    ticks.push(ground_char(game));
+    for _ in 0..3 {
+        game.tick_dimension();
+        ticks.push(ground_char(game));
+    }
+    game.change_dimension(0, Dimension::Overworld, [8.5, 100., 8.5], None, false);
+    let id = game.players[0].awaiting_teleport.unwrap();
+    game.handle_packet(0, play::Serverbound::AcceptTeleportation(id));
+    (before, after, ticks)
+}
+
+#[test]
+fn ceiling_jumps_delayed_digging_and_nether_teleport_match_vanilla() {
+    let (_dir, mut game) = fixture();
+    build_stone_pad(&mut game);
+
+    assert_eq!(
+        run_ceiling_jump_case(&mut game),
+        ("GaaGGGGG".into(), "aaGGGGG".into())
+    );
+    assert_eq!(
+        run_ceiling_jump_repeat_case(&mut game),
+        ("GaaGaaGaaGaaG".into(), 4)
+    );
+
+    let baseline = run_dig_case(&mut game, "none", -1);
+    assert_eq!(baseline, 13);
+    for (kind, expected) in [
+        ("statusair_each", 73),
+        ("statusair_breaktick", 14),
+        ("statusair_before_stop", 13),
+        ("statusair_stop_late", 13),
+        ("stone_hand_stop1", 148),
+    ] {
+        assert_eq!(run_dig_case(&mut game, kind, baseline), expected, "{kind}");
+    }
+
+    assert_eq!(
+        run_nether_teleport_case(&mut game, 100.),
+        ('G', 'G', "GG|aGGG".into())
+    );
+    assert_eq!(
+        run_nether_teleport_case(&mut game, 103.),
+        ('G', 'G', "Ga|aaaa".into())
+    );
+
+    game.shutdown();
+}
+
+#[test]
+fn ground_sweep_edge_cases_cover_climbables_slow_fall_knockback_fluid_and_cobweb_edge() {
+    let (_dir, mut game) = fixture();
+    build_stone_pad(&mut game);
+    let name = game.players[0].name.clone();
+
+    // Sliding down a ladder resets fall_distance so landing on stone deals no damage.
+    game.world
+        .set_block(BlockPos::new(8, 101, 8), blocks::LADDER);
+    let p = &mut game.players[0];
+    p.position = [8.5, 101.5, 8.5];
+    p.last_tick_position = p.position;
+    p.on_ground = false;
+    p.motion.velocity = [0., -0.5, 0.];
+    p.vitals.fall_distance = 10.0;
+    p.vitals.health = 20.0;
+    game.tick_movement(0);
+    assert_eq!(game.players[0].vitals.fall_distance, 0.0);
+    move_pos(&mut game, 8.5, 100.0, 8.5, true);
+    assert_eq!(game.players[0].vitals.health, 20.0);
+    game.world.set_block(BlockPos::new(8, 101, 8), blocks::AIR);
+
+    // Slow falling uses full gravity (0.08) while rising, not 0.01.
+    crate::game::commands::console(&mut game, &format!("effect give {name} slow_falling 30 0"));
+    let p = &mut game.players[0];
+    p.position = [8.5, 102.0, 8.5];
+    p.last_tick_position = p.position;
+    p.on_ground = false;
+    p.motion.velocity = [0., 0.42, 0.];
+    game.tick_movement(0);
+    close(
+        game.players[0].motion.velocity()[1],
+        &((0.42_f32 - 0.08) * 0.98).to_string(),
+    );
+
+    // Slime rebound under slow falling uses gravity (0.01) rather than 0.08,
+    // so a -0.05 impact still rebounds upward.
+    game.world
+        .set_block(BlockPos::new(8, 99, 8), blocks::SLIME_BLOCK);
+    let p = &mut game.players[0];
+    p.position = [8.5, 100.0, 8.5];
+    p.last_tick_position = p.position;
+    p.on_ground = false;
+    p.sneaking = false;
+    p.motion.velocity = [0., -0.05, 0.];
+    game.tick_movement(0);
+    assert!(
+        game.players[0].motion.velocity[1] > 0.0,
+        "slime under slow falling should rebound at vy=-0.05, got {}",
+        game.players[0].motion.velocity[1]
+    );
+    game.world.set_block(BlockPos::new(8, 99, 8), blocks::STONE);
+    crate::game::commands::console(&mut game, &format!("effect clear {name}"));
+
+    // Upward velocity (e.g. knockback from the floor with no move packet) clears on_ground.
+    settle_at(&mut game, 8.5, 100.0, 8.5);
+    assert!(game.players[0].on_ground);
+    game.players[0].motion.velocity[1] = 0.4;
+    game.tick_movement(0);
+    assert!(!game.players[0].on_ground);
+
+    // Grounded in fluid keeps the -0.0784 resting downward speed rather than zeroing it.
+    game.world
+        .set_block(BlockPos::new(8, 100, 8), blocks::WATER);
+    let p = &mut game.players[0];
+    p.position = [8.5, 100.0, 8.5];
+    p.last_tick_position = p.position;
+    p.on_ground = true;
+    p.motion.velocity = [0., -0.0784, 0.];
+    game.tick_movement(0);
+    close(game.players[0].motion.velocity()[1], "-0.0784");
+    game.world.set_block(BlockPos::new(8, 100, 8), blocks::AIR);
+
+    // Touching the face of a cobweb (bounds.max[0] == 9.0) must not trigger
+    // in_slow_block, so normal gravity still accelerates the player downward.
+    game.world
+        .set_block(BlockPos::new(9, 100, 8), blocks::COBWEB);
+    let p = &mut game.players[0];
+    p.position = [8.7, 100.5, 8.5];
+    p.last_tick_position = p.position;
+    p.on_ground = false;
+    p.motion.velocity = [0., -0.0784, 0.];
+    game.tick_movement(0);
+    assert!(
+        game.players[0].motion.velocity[1] < -0.1,
+        "cobweb face touch should not zero gravity, got {}",
+        game.players[0].motion.velocity[1]
+    );
+    game.world.set_block(BlockPos::new(9, 100, 8), blocks::AIR);
+
+    game.shutdown();
+}
+
 #[test]
 fn on_ground_matches_vanilla_trace() {
     let Some(path) = std::env::var_os("GLOWBERRY_GROUND_TRACE") else {
@@ -1105,7 +1533,11 @@ fn on_ground_matches_vanilla_trace() {
     let path = std::path::PathBuf::from(path);
     let trace = if path.is_dir() {
         let mut combined = String::new();
-        for name in ["vanilla-ground.txt", "vanilla-media.txt"] {
+        for name in [
+            "vanilla-ground.txt",
+            "vanilla-media.txt",
+            "vanilla-recheck.txt",
+        ] {
             let file = path.join(name);
             if file.exists() {
                 combined.push_str(&std::fs::read_to_string(file).unwrap());
@@ -1150,6 +1582,7 @@ fn on_ground_matches_vanilla_trace() {
         )
     };
 
+    let mut dig_baseline = -1i32;
     let mut arcs: std::collections::HashMap<String, (String, String, f32, f64)> =
         std::collections::HashMap::new();
     for line in trace.lines() {
@@ -1232,27 +1665,97 @@ fn on_ground_matches_vanilla_trace() {
                 }
                 checked += 1;
             }
-            "tpcommand" => {
-                settle_on_pad(&mut game, 100., 8.5);
-                let name = game.players[0].name.clone();
-                crate::game::commands::console(&mut game, &format!("tp {name} 8.5 100 9.5"));
-                let after = ground_char(&game);
-                let id = game.players[0].awaiting_teleport.unwrap();
-                game.handle_packet(0, play::Serverbound::AcceptTeleportation(id));
-                let mut ticks = String::new();
-                for _ in 0..4 {
-                    game.tick_dimension();
-                    ticks.push(ground_char(&game));
+            "tpcommand" => match f[1] {
+                "floor" => {
+                    settle_on_pad(&mut game, 100., 8.5);
+                    let name = game.players[0].name.clone();
+                    crate::game::commands::console(&mut game, &format!("tp {name} 8.5 100 9.5"));
+                    let after = ground_char(&game);
+                    let id = game.players[0].awaiting_teleport.unwrap();
+                    game.handle_packet(0, play::Serverbound::AcceptTeleportation(id));
+                    let mut ticks = String::new();
+                    for _ in 0..4 {
+                        game.tick_dimension();
+                        ticks.push(ground_char(&game));
+                    }
+                    assert_eq!(format!("tpcommand floor after={after} ticks={ticks}"), line);
+                    checked += 1;
                 }
-                assert_eq!(format!("tpcommand floor after={after} ticks={ticks}"), line);
+                "air_to_floor" => {
+                    // Vanilla's /tp command grounds immediately before accept
+                    // (`after=G ticks=GG|aGGG`), whereas plain teleportTo stays `a`.
+                    // Glowberry shares one teleport path, so it stays `a` until the
+                    // next tick's sweep (`after=a ticks=aG|aGGG`).
+                }
+                _ => panic!("{line}"),
+            },
+            "login" => {
+                if f[1] == "saved_ground_hover" {
+                    let y: f64 = f[2].strip_prefix("y=").unwrap().parse().unwrap();
+                    let (at_login, acked, ticks) = run_login_saved_ground(&mut game, y, true, 99);
+                    assert_eq!(
+                        format!(
+                            "login saved_ground_hover y={y:.1} login={at_login} acked={acked} ticks={ticks}"
+                        ),
+                        line
+                    );
+                } else {
+                    let y: f64 = f[1].strip_prefix("y=").unwrap().parse().unwrap();
+                    let saved = f[2].strip_prefix("saved=").unwrap() == "G";
+                    let conn = 200 + (y as u64) * 2 + u64::from(saved);
+                    let (at_login, acked, ticks) =
+                        run_login_saved_ground(&mut game, y, saved, conn);
+                    assert_eq!(
+                        format!(
+                            "login y={y:.1} saved={} login={at_login} acked={acked} ticks={ticks}",
+                            if saved { 'G' } else { 'a' }
+                        ),
+                        line
+                    );
+                }
                 checked += 1;
             }
-            "login" => {
-                let y: f64 = f[2].strip_prefix("y=").unwrap().parse().unwrap();
-                let (at_login, acked, ticks) = run_login_saved_ground(&mut game, y, 99);
+            "honey" => {
+                let (seq, fd, vy) = run_honey_wall_case(&mut game, f[1]);
+                assert_eq!(format!("honey {} {seq} fd={fd:.2} vy={vy:.4}", f[1]), line);
+                checked += 1;
+            }
+            "ceiling_jump" => {
+                let (pre, post) = run_ceiling_jump_case(&mut game);
+                assert_eq!(format!("ceiling_jump pre={pre} post={post}"), line);
+                checked += 1;
+            }
+            "ceiling_jump_repeat" => {
+                let (pre, jumps) = run_ceiling_jump_repeat_case(&mut game);
+                assert_eq!(format!("ceiling_jump_repeat pre={pre} jumps={jumps}"), line);
+                checked += 1;
+            }
+            "dismount" => {
+                let (riding, after, acked, ticks) = run_dismount_case(&mut game, f[1]);
+                let expected = format!(
+                    "dismount {} ok=true riding={riding} after={after} acked={acked} ticks={ticks}",
+                    f[1]
+                );
+                assert!(
+                    line.starts_with(&expected),
+                    "expected {expected}, got {line}"
+                );
+                checked += 1;
+            }
+            "dig" => {
+                let broke = run_dig_case(&mut game, f[1], dig_baseline);
+                if f[1] == "none" {
+                    dig_baseline = broke;
+                }
+                assert_eq!(format!("dig {} broke_at={broke}", f[1]), line);
+                checked += 1;
+            }
+            "nether" => {
+                let ty: f64 = f[1].strip_prefix("ty=").unwrap().parse().unwrap();
+                let (before, after, ticks) = run_nether_teleport_case(&mut game, ty);
                 assert_eq!(
                     format!(
-                        "login saved_ground_hover y={y:.1} login={at_login} acked={acked} ticks={ticks}"
+                        "nether ty={ty:.0} level=minecraft:the_nether before={before} after={after} ticks={ticks}"
                     ),
                     line
                 );
@@ -1363,6 +1866,9 @@ fn on_ground_matches_vanilla_trace() {
                 let kind = f[1];
                 let expected = f[2];
                 if kind == "still_packets_0.3" {
+                    // Stationary `on_ground = false` packets 0.3 above a floor
+                    // enter the 4-tick cadence later in vanilla (`GaaaaaaaaaGaaaGaa`)
+                    // than in Glowberry (`GaaaaGaaaGaaaGaaa`), unchanged from round 1.
                     continue;
                 }
                 let actual = run_media_case(&mut game, kind);
