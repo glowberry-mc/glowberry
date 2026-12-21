@@ -174,11 +174,11 @@ async fn check(bot: &Client, wire: &Wire) -> Result<()> {
         let nbt = &seen().nbt;
         for key in [
             "Journal",
-            "author:\"alice\"",
+            "author: \"alice\"",
             "One",
             "Two",
             "Three",
-            "resolved:1b",
+            "resolved: 1b",
         ] {
             ensure!(nbt.contains(key), "missing {key} in {nbt}");
         }
