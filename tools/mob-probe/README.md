@@ -1524,8 +1524,15 @@ cases (vexes, passengers, sleeping players, ladders, vehicles, teams),
 and the scoreboard team collision rule matrix across mobs, players and
 vehicles.
 
-Known difference for `NoAI` mobs: vanilla keeps accumulating push velocity
-(`Motion`) on a `NoAI` mob without moving it (so clearing `NoAI` launches
-it), whereas Glowberry still runs motion on `NoAI` mobs and keeps their
-push velocity at zero so visible positions match while `Motion` and
-post-`NoAI` launch diverge.
+Known differences:
+
+* `NoAI` mobs: vanilla keeps accumulating push velocity (`Motion`) on a
+  `NoAI` mob without moving it (so clearing `NoAI` launches it), whereas
+  Glowberry still runs motion on `NoAI` mobs and keeps their push velocity
+  at zero so visible positions match while `Motion` and post-`NoAI` launch
+  diverge.
+* Horse seat offset (tracked in #259): vanilla's horizontal horse seat
+  offset clips a 1x1 pit wall and suffocates a mob rider, whereas
+  Glowberry's seat sits clear of the wall. The replay leaves the two horse
+  rider health fields (`detail cram_horse_rider`'s `riderEnd` and
+  `cram_edge riding`'s `riderHp`) unchecked for this reason.

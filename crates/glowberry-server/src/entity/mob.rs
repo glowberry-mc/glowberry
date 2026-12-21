@@ -1803,8 +1803,10 @@ impl Mob {
             self.vehicle != 0
         };
         if skip_travel || matches!(drive, Some(super::riding::Drive::Reported)) {
-            // Riders still age and take environmental damage. Their seat or
-            // the controlling client supplied this tick's movement already.
+            // Riders still age and take environmental damage. A mob rider is
+            // seated after its own tick (so it pushes from its previous
+            // position); a player rider is seated on the vehicle's turn or
+            // moved by the controlling client.
             if result.damage.is_none() {
                 self.advance_life(rng, &mut result);
             }
