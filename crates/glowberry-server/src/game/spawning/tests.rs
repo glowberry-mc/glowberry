@@ -2197,9 +2197,18 @@ fn live_setup_matches_vanilla() {
     }
     assert!(cases > 0);
     if trace.contains("region ") {
-        for name in game.world.mob_registry().names() {
-            assert!(recorded.contains(name), "no setup recorded for {name}");
-        }
+        let mut missing: Vec<_> = game
+            .world
+            .mob_registry()
+            .names()
+            .filter(|name| !recorded.contains(name))
+            .collect();
+        missing.sort_unstable();
+        assert!(
+            missing.is_empty(),
+            "no setup recorded for {}",
+            missing.join(", ")
+        );
     }
     eprintln!("replayed {cases} registered mobs, skipped {skipped} members after solitary leaders");
     assert_eq!(failures, 0, "of {cases}");
