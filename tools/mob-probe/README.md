@@ -1519,5 +1519,13 @@ boundary offsets, a five-mob cluster, babies and different entity widths,
 a 72-type pushability sweep, special states (bats, sleeping villagers and
 players, ladders, dying mobs, riders, mounts and non-living entities),
 server-side player modes and packets, boats and minecarts,
-`max_entity_cramming` at 0, 2 and 24 with damage type and timing, and the
-scoreboard team collision rule matrix across mobs, players and vehicles.
+`max_entity_cramming` at 0, 2 and 24 with damage type, timing and edge
+cases (vexes, passengers, sleeping players, ladders, vehicles, teams),
+and the scoreboard team collision rule matrix across mobs, players and
+vehicles.
+
+Known difference for `NoAI` mobs: vanilla keeps accumulating push velocity
+(`Motion`) on a `NoAI` mob without moving it (so clearing `NoAI` launches
+it), whereas Glowberry still runs motion on `NoAI` mobs and keeps their
+push velocity at zero so visible positions match while `Motion` and
+post-`NoAI` launch diverge.

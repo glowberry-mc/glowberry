@@ -475,8 +475,8 @@ public final class MobProbe {
             // Detail checks for subtle cases:
             // 1. Dying pig after deathTime > 0:
             pushClear(world);
-            pig = pushSpawn(world, EntityTypes.PIG, 8.0, 100.0, 8.0, true, true, false, true, 530, nextUuid++);
-            var deadPig = pushSpawn(world, EntityTypes.PIG, 8.2, 100.0, 8.0, true, true, false, true, 531, nextUuid++);
+            pig = pushSpawn(world, EntityTypes.PIG, 8.0, 100.0, 8.0, false, true, false, true, 530, nextUuid++);
+            var deadPig = pushSpawn(world, EntityTypes.PIG, 8.2, 100.0, 8.0, false, true, false, true, 531, nextUuid++);
             deadPig.setHealth(0.0f);
             deadPig.deathTime = 5;
             world.tickNonPassenger(pig);
@@ -498,7 +498,7 @@ public final class MobProbe {
             dump.printf("detail climb_solo_noai vel=%s%n", vec12(climbSolo.getDeltaMovement()));
             pushClear(world);
             var climbNoai = pushSpawn(world, EntityTypes.PIG, 8.2, 100.0, 8.5, true, true, false, true, 533, nextUuid++);
-            var offNoai = pushSpawn(world, EntityTypes.PIG, 7.8, 100.0, 8.5, true, true, false, true, 534, nextUuid++);
+            var offNoai = pushSpawn(world, EntityTypes.PIG, 7.8, 100.0, 8.5, false, true, false, true, 534, nextUuid++);
             world.tickNonPassenger(climbNoai);
             dump.printf("detail climb_vs_off_noai climbTick climb=%s off=%s%n",
                 vec12(climbNoai.getDeltaMovement()), vec12(offNoai.getDeltaMovement()));
@@ -511,7 +511,7 @@ public final class MobProbe {
             bTurn.setUUID(new UUID(0, nextUuid++));
             bTurn.setPos(8.0, 100.0, 8.0);
             world.addFreshEntity(bTurn);
-            var gTurn = pushSpawn(world, EntityTypes.IRON_GOLEM, 8.6, 100.0, 8.0, true, true, false, true, 535, nextUuid++);
+            var gTurn = pushSpawn(world, EntityTypes.IRON_GOLEM, 8.6, 100.0, 8.0, false, true, false, true, 535, nextUuid++);
             world.tickNonPassenger(bTurn);
             dump.printf("detail boat_turn afterBoat bVel=%s gVel=%s%n", vec12(bTurn.getDeltaMovement()), vec12(gTurn.getDeltaMovement()));
             bTurn.setPos(8.0, 100.0, 8.0); bTurn.setDeltaMovement(Vec3.ZERO);
@@ -527,7 +527,7 @@ public final class MobProbe {
             cTurn.setUUID(new UUID(0, nextUuid++));
             cTurn.setPos(8.5, 100.0625, 8.5);
             world.addFreshEntity(cTurn);
-            var pTurn = pushSpawn(world, EntityTypes.PIG, 8.8, 100.0, 8.5, true, true, false, true, 536, nextUuid++);
+            var pTurn = pushSpawn(world, EntityTypes.PIG, 8.8, 100.0, 8.5, false, true, false, true, 536, nextUuid++);
             world.tickNonPassenger(cTurn);
             dump.printf("detail cart_turn afterCart cVel=%s pVel=%s%n", vec12(cTurn.getDeltaMovement()), vec12(pTurn.getDeltaMovement()));
             cTurn.setPos(8.5, 100.0625, 8.5); cTurn.setDeltaMovement(Vec3.ZERO);
@@ -607,8 +607,32 @@ public final class MobProbe {
             int hurtCount = 0;
             for (var m : probPigs) if (m.getHealth() < m.getMaxHealth()) hurtCount++;
             dump.printf("detail cram_prob hurt=%d/40%n", hurtCount);
-            world.getGameRules().set(GameRules.MAX_ENTITY_CRAMMING, 24, server);
+
+            // Vexes do not push on their own turn, but still take cramming damage (3 vexes + 1 pig, rule=2):
             pushFloor(world, false);
+            world.getGameRules().set(GameRules.MAX_ENTITY_CRAMMING, 2, server);
+            pushClear(world);
+            var vx1 = pushSpawn(world, EntityTypes.VEX, 8.5, 100.0, 8.5, true, true, false, true, 591, nextUuid++);
+            var vx2 = pushSpawn(world, EntityTypes.VEX, 8.5, 100.0, 8.5, true, true, false, true, 592, nextUuid++);
+            var vx3 = pushSpawn(world, EntityTypes.VEX, 8.5, 100.0, 8.5, true, true, false, true, 593, nextUuid++);
+            var vxp = pushSpawn(world, EntityTypes.PIG, 8.5, 100.0, 8.5, true, true, false, false, 594, nextUuid++);
+            for (int t = 0; t < 40; t++) world.tick(() -> true);
+            dump.printf("detail cram_vex v1=%.1f v2=%.1f v3=%.1f pig=%.1f%n",
+                vx1.getHealth(), vx2.getHealth(), vx3.getHealth(), vxp.getHealth());
+
+            // Passenger excluded from bystanders' cramming count, while rider counts its own boat (rule=2):
+            pushClear(world);
+            var pigA = pushSpawn(world, EntityTypes.PIG, 8.5, 100.0, 8.5, true, true, false, false, 595, nextUuid++);
+            var passBoat = EntityTypes.OAK_CHEST_BOAT.create(world, EntitySpawnReason.COMMAND);
+            passBoat.setUUID(new UUID(0, nextUuid++));
+            passBoat.setPos(8.5, 100.0, 8.5);
+            world.addFreshEntity(passBoat);
+            var pigB = pushSpawn(world, EntityTypes.PIG, 8.5, 100.0, 8.5, true, true, false, false, 596, nextUuid++);
+            pigB.startRiding(passBoat, true, false);
+            for (int t = 0; t < 40; t++) world.tick(() -> true);
+            dump.printf("detail cram_boat_passenger aHp=%.1f bHp=%.1f%n", pigA.getHealth(), pigB.getHealth());
+
+            world.getGameRules().set(GameRules.MAX_ENTITY_CRAMMING, 24, server);
 
             // Non-living entities: item_frame, glow_item_frame, item, xp_orb, arrow, end_crystal, tnt, falling_block, armor_stand.
             pushClear(world);
@@ -968,9 +992,12 @@ public final class MobProbe {
                 climbPigs.get(0).onClimbable(), climbPigs.get(0).getHealth(), climbPigs.get(1).getHealth(), climbPigs.get(2).getHealth());
             world.setBlock(new BlockPos(8, 100, 8), Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
 
-            // Riding disables cramming on rider (1 pig riding horse + 2 pigs):
+            // Riding: 1 pig riding tame horse + 2 pigs (rule=2):
             pushClear(world);
             var mountH = pushSpawn(world, EntityTypes.HORSE, 8.5, 100.0, 8.5, false, true, false, false, 863, nextUuid++);
+            if (mountH instanceof net.minecraft.world.entity.animal.equine.AbstractHorse h) {
+                h.setTamed(true);
+            }
             var riderM = pushSpawn(world, EntityTypes.PIG, 8.5, 100.0, 8.5, false, true, false, false, 864, nextUuid++);
             riderM.startRiding(mountH, true, false);
             var p1 = pushSpawn(world, EntityTypes.PIG, 8.5, 100.0, 8.5, false, true, false, false, 865, nextUuid++);
@@ -978,6 +1005,30 @@ public final class MobProbe {
             for (int t = 0; t < 40; t++) world.tick(() -> true);
             dump.printf("cram_edge riding mountHp=%.1f riderHp=%.1f p1Hp=%.1f p2Hp=%.1f%n",
                 mountH.getHealth(), riderM.getHealth(), p1.getHealth(), p2.getHealth());
+
+            // Sleeping player still crams with 2 overlapping pigs (rule=2):
+            pushClear(world);
+            pushFloor(world, false);
+            commands.performPrefixedCommand(source, "time set midnight");
+            world.tick(() -> true);
+            commands.performPrefixedCommand(source, "setblock 8 100 8 red_bed[facing=south,part=head]");
+            commands.performPrefixedCommand(source, "setblock 8 100 7 red_bed[facing=south,part=foot]");
+            player.getRandom().setSeed(878);
+            player.setGameMode(GameType.SURVIVAL);
+            player.setHealth(player.getMaxHealth());
+            player.startSleeping(new BlockPos(8, 100, 8));
+            var sp1 = pushSpawn(world, EntityTypes.PIG, 8.5, 100.0, 8.5, true, true, false, false, 876, nextUuid++);
+            var sp2 = pushSpawn(world, EntityTypes.PIG, 8.5, 100.0, 8.5, true, true, false, false, 877, nextUuid++);
+            for (int t = 0; t < 40 && player.getHealth() == player.getMaxHealth(); t++) {
+                player.doTick();
+            }
+            dump.printf("cram_edge player_sleeping sleeping=%b pHp=%.1f%n",
+                player.isSleeping(), player.getHealth());
+            player.stopSleeping();
+            world.setBlock(new BlockPos(8, 100, 8), Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+            world.setBlock(new BlockPos(8, 100, 7), Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+            commands.performPrefixedCommand(source, "time set noon");
+            pushFloor(world, true);
 
             // Player cramming (survival, creative, spectator) + spectator counting toward pig:
             for (var mode : List.of(GameType.SURVIVAL, GameType.CREATIVE, GameType.SPECTATOR)) {
@@ -1103,6 +1154,7 @@ public final class MobProbe {
                 dump.printf("team_player diff %s pVel=%s mVel=%s%n", ruleName, vec12(player.getDeltaMovement()), vec12(mDiff.getDeltaMovement()));
                 sb.removePlayerFromTeam(player.getScoreboardName(), teamMap.get(ruleName));
             }
+            player.setPos(2.0, 100.0, 2.0);
 
             // Team never / other / own vs full boat and minecart:
             for (var entry : List.of(

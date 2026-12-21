@@ -266,17 +266,26 @@ impl Game {
                 self.world.thunder_level() * rain,
             )
         };
+        let prev_cramming = self.cramming_limit;
+        if prev_cramming.is_none() {
+            self.cramming_limit = Some(
+                self.world
+                    .game_rules()
+                    .get_int("minecraft:max_entity_cramming", 24),
+            );
+        }
         // Drops appended during this pass get their first tick next time.
         for index in 0..self.entities.len() {
             let slot = self.entities.at(index);
             if self.entities.parent(slot).is_none() {
-                self.tick_tree(slot, shade);
+                self.tick_tree(slot, shade, None);
             }
         }
+        self.cramming_limit = prev_cramming;
         self.tick_knots();
     }
 
-    fn tick_tree(&mut self, slot: Slot, shade: u8) {
+    fn tick_tree(&mut self, slot: Slot, shade: u8, parent: Option<(Vehicle, i32)>) {
         if !self.crossings.is_empty()
             && self
                 .crossings
@@ -315,6 +324,14 @@ impl Game {
         if let Some(before) = before {
             self.tick_moving_portal(slot, before);
         }
+        // Seat an entity rider after its own tick so it pushes from where it
+        // was before the vehicle moved, then position its own riders below.
+        if let Some((vehicle, parent_id)) = parent
+            && !self.entities.removed(slot)
+            && self.entities.parent(slot) == Some(parent_id)
+        {
+            self.entities.position_rider(vehicle, slot, false);
+        }
         let Some(vehicle) = Vehicle::of(slot) else {
             return;
         };
@@ -322,8 +339,7 @@ impl Game {
         let riders: SmallVec<[_; 2]> = self.entities.links.riders(id).collect();
         for rider in riders {
             if let Some(child) = self.entities.by_id(rider) {
-                self.entities.position_rider(vehicle, child, false);
-                self.tick_tree(child, shade);
+                self.tick_tree(child, shade, Some((vehicle, id)));
             } else if let Some(index) = self.players.iter().position(|p| p.entity_id == rider) {
                 self.position_player(index, vehicle);
             }

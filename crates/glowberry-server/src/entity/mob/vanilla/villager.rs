@@ -85,6 +85,7 @@ pub(super) const VILLAGER: MobType = MobType {
             }
             _ => mob.ty.sounds.get(sound),
         }),
+        is_sleeping: Some(|mob| mob.villager().is_some_and(|v| v.sleeping.is_some())),
         ..MobHooks::DEFAULT
     },
 };
