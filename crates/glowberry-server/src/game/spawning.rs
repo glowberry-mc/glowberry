@@ -967,8 +967,9 @@ pub(crate) fn animal_light_allows(sky: u8, block: u8) -> bool {
     sky.max(block) > 8
 }
 
-/// Floor tag and raw-light check for [`NaturalSpawn::Animal`], shared between
-/// natural spawning and monster spawners.
+/// Floor tag and raw-light check for [`NaturalSpawn::Animal`], used by monster
+/// spawners (natural spawning checks the floor tag separately and calls
+/// [`animal_light_allows`]).
 pub(crate) fn animal_allows(
     ground_tag: glowberry_data::TagKey,
     below: glowberry_data::BlockState,

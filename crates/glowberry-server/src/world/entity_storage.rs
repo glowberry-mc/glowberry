@@ -21,6 +21,9 @@ pub struct EntityRead {
     pub entries: Vec<StoredEntity>,
     pub extra: Option<Arc<Compound>>,
     pub raw_counts: Option<Box<Counts>>,
+    /// Deferred chunk population appends to any entities already installed for
+    /// this chunk instead of replacing them.
+    pub append: bool,
 }
 
 pub struct EntityWrite {
@@ -98,6 +101,7 @@ impl EntityStorage {
                 entries,
                 raw_counts: (raw_counts != Counts::default()).then(|| Box::new(raw_counts)),
                 extra: (!chunk.extra.is_empty()).then(|| Arc::new(chunk.extra)),
+                append: false,
             })))
         });
         result.map_err(|e| {

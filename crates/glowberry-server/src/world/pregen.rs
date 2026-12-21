@@ -60,25 +60,32 @@ pub fn run(config: &Config, args: impl Iterator<Item = String>) -> Result<(), St
     let shutdown = select_dimension(&mut world, dimension);
     if let Some(order) = order {
         generate_in_order(&mut world, positions, order)?;
-    } else if reverse {
-        for pos in positions.rev() {
-            world.chunk(pos);
-        }
     } else {
-        for pos in positions {
-            world.chunk(pos);
-        }
-    }
-    while world.waiting_chunks() > 0 {
-        world.tick();
-        // Offline pregeneration has no game thread simulation to install and
-        // save the newly promoted animals.
-        for (pos, read) in world.entity_reads() {
-            if let Ok(read) = read {
-                save_entities(&world, pos, read.entries, read.extra);
+        if reverse {
+            for pos in positions.clone().rev() {
+                world.chunk(pos);
+            }
+        } else {
+            for pos in positions.clone() {
+                world.chunk(pos);
             }
         }
-        thread::sleep(Duration::from_millis(10));
+        drain_pregen(&mut world);
+        // Load the 1-chunk halo around the requested box so perimeter chunks
+        // settle border light across all eight neighbours before populating.
+        let border = (min_z - 1..=max_z + 1)
+            .flat_map(|z| (min_x - 1..=max_x + 1).map(move |x| ChunkPos { x, z }))
+            .filter(|pos| pos.x < min_x || pos.x > max_x || pos.z < min_z || pos.z > max_z);
+        if reverse {
+            for pos in border.rev() {
+                world.chunk(pos);
+            }
+        } else {
+            for pos in border {
+                world.chunk(pos);
+            }
+        }
+        drain_pregen(&mut world);
     }
     let failed = world.chunks.failed();
     let saved = shutdown(world);
@@ -88,6 +95,20 @@ pub fn run(config: &Config, args: impl Iterator<Item = String>) -> Result<(), St
     saved
         .then_some(())
         .ok_or_else(|| "could not save pregenerated world".into())
+}
+
+fn drain_pregen(world: &mut World) {
+    while world.waiting_chunks() > 0 {
+        world.tick();
+        // Offline pregeneration has no game thread simulation to install and
+        // save the newly promoted animals.
+        for (pos, read) in world.entity_reads() {
+            if let Ok(read) = read {
+                save_entities(world, pos, read.entries, read.extra, read.append);
+            }
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// Keep the overworld open for the level files and always stop it last.
@@ -202,7 +223,7 @@ fn generate_in_order(
             entries.extend(world.generated_mobs(pos));
         }
         if !entries.is_empty() {
-            save_entities(world, pos, entries, None);
+            save_entities(world, pos, entries, None, false);
         }
         storage::finish_generating(world.chunks.get_mut(&pos).unwrap());
     }
@@ -214,6 +235,7 @@ fn save_entities(
     pos: ChunkPos,
     entries: Vec<crate::entity::saved::StoredEntity>,
     extra: Option<std::sync::Arc<glowberry_nbt::Compound>>,
+    append: bool,
 ) {
     world.save_entities(
         pos,
@@ -224,7 +246,7 @@ fn save_entities(
                 .map(|(index, entry)| (index as i32, entry))
                 .collect(),
             extra,
-            append: false,
+            append,
         },
     );
 }
@@ -580,6 +602,8 @@ impl Square {
                     // settles before unloading.
                     if done_z >= unloaded_z + 2 {
                         let keep_from = done_z - 1;
+                        world.populate_pending_unless(|pos| pos.z >= keep_from);
+                        Self::save_arrivals(world)?;
                         world.unload_unless(|pos| pos.z >= keep_from);
                         unloaded_z = keep_from;
                     }
@@ -601,11 +625,15 @@ impl Square {
                     // Keep the last row of this strip loaded while the next strip lights
                     // across the shared border, and unload everything north of it to save.
                     let keep_from = z_end - 1;
+                    world.populate_pending_unless(|pos| pos.z >= keep_from);
+                    Self::save_arrivals(world)?;
                     world.unload_unless(|pos| pos.z >= keep_from);
                     z = z_end;
                 }
             }
         }
+        world.populate_pending_unless(|_| false);
+        Self::save_arrivals(world)?;
         world.unload_unless(|_| false);
         world.chunks.limit_unloads(false);
         timing::FLUSH
@@ -659,7 +687,7 @@ impl Square {
         }
         for (pos, read) in world.entity_reads() {
             let read = read.map_err(|()| format!("could not load entities at {pos:?}"))?;
-            save_entities(world, pos, read.entries, read.extra);
+            save_entities(world, pos, read.entries, read.extra, read.append);
         }
         Ok(())
     }

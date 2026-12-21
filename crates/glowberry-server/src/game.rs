@@ -120,7 +120,6 @@ mod riding;
 mod sleep;
 mod spawners;
 mod spawning;
-pub(crate) use spawning::animal_light_allows;
 mod statistics;
 mod stats;
 mod storage;
@@ -130,6 +129,7 @@ mod vehicle_storage;
 mod villagers;
 mod writing;
 
+pub(crate) use spawning::animal_light_allows;
 pub(crate) use writing::can_treat_sign;
 
 const WORLD_BORDER: f64 = crate::world::border::LIMIT as f64;

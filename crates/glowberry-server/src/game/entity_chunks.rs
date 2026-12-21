@@ -31,13 +31,30 @@ impl EntityChunkState {
 impl Game {
     pub(super) fn install_entities(&mut self) {
         for (pos, result) in self.world.entity_reads() {
-            let mut state = EntityChunkState::default();
             match result {
-                Err(()) => state.failed = true,
+                Err(()) => {
+                    let state = EntityChunkState {
+                        failed: true,
+                        ..Default::default()
+                    };
+                    self.entity_chunks.insert(pos, state);
+                }
                 Ok(read) => {
                     self.world.claims.returned(pos);
-                    state.extra = read.extra;
-                    state.raw_counts = read.raw_counts;
+                    let mut state = if read.append {
+                        self.entity_chunks.remove(&pos).unwrap_or_default()
+                    } else {
+                        EntityChunkState::default()
+                    };
+                    if read.extra.is_some() {
+                        state.extra = read.extra;
+                    }
+                    if let Some(counts) = read.raw_counts {
+                        let total = state.raw_counts.get_or_insert_with(Default::default);
+                        for (total, count) in total.iter_mut().zip(*counts) {
+                            *total += count;
+                        }
+                    }
                     for entry in read.entries {
                         let id = self.next_entity_id;
                         self.next_entity_id += 1;
@@ -48,9 +65,9 @@ impl Game {
                             state.saved_live = true;
                         }
                     }
+                    self.entity_chunks.insert(pos, state);
                 }
             }
-            self.entity_chunks.insert(pos, state);
         }
     }
 

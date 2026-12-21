@@ -1384,6 +1384,7 @@ impl Worker {
             }
             if let Generation::Staged(pipeline) = &self.generation
                 && pipeline.prelight
+                && !chunk.light.is_lit()
             {
                 self.in_flight_prelights += 1;
                 pipeline.submit_prelight(pos, chunk);

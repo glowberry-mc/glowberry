@@ -263,6 +263,9 @@ pub struct Chunk {
     /// The save under way has yet to copy this chunk, which is still as the
     /// save's tick left it (see `chunks.rs`).
     pub(super) awaits_save: bool,
+    /// Newly generated chunk waiting for its 3x3 neighbourhood to load and
+    /// settle border light before running animal population.
+    pub(super) needs_population: bool,
     /// The last save needs another write if it stored a running hopper, jukebox or hive clock.
     pub(super) saved_block_clocks_at: Option<i64>,
 }
@@ -303,6 +306,7 @@ impl Chunk {
             generation: None,
             dirty: false,
             awaits_save: false,
+            needs_population: false,
             saved_block_clocks_at: None,
         }
     }
@@ -398,6 +402,7 @@ impl Chunk {
             generation,
             dirty: true,
             awaits_save: false,
+            needs_population: false,
             saved_block_clocks_at: None,
         }
     }
