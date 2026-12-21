@@ -33,7 +33,7 @@ pub use gen_settings::WorldGenSettings;
 pub use level::{Difficulty, LevelData};
 pub use player::{PlayerData, RespawnPoint};
 pub use region::{RegionFile, RegionStorage};
-pub use world_state::{WeatherData, WorldClocks};
+pub use world_state::{ClockState, WeatherData, WorldClocks};
 
 /// Anything that stops a chunk or world file from being read or written.
 #[derive(Debug, thiserror::Error)]

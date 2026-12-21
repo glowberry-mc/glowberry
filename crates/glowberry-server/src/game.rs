@@ -304,8 +304,6 @@ pub(crate) struct Game {
     tick_times: stats::TickTimes,
     started: Instant,
     spawn: [f64; 3],
-    overworld_clock_id: i32,
-    end_clock_id: i32,
     player_entity_type: i32,
     #[cfg(not(target_arch = "wasm32"))]
     filter: Option<Box<filter::Worker>>,
@@ -712,9 +710,6 @@ impl Game {
         let spawning = spawning::Cycle::new();
         let [x, y, z] = world.spawn().pos;
         let spawn = [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5];
-        let clocks =
-            SyncedRegistry::get("minecraft:world_clock").expect("vanilla has world clocks");
-        let clock_id = |name| clocks.id_of(name).expect("vanilla world clock") as i32;
         let player_entity_type = StaticRegistry::get("minecraft:entity_type")
             .and_then(|r| r.id_of("minecraft:player"))
             .expect("vanilla has players") as i32;
@@ -752,8 +747,6 @@ impl Game {
             tick_times: stats::TickTimes::new(),
             started: Instant::now(),
             spawn,
-            overworld_clock_id: clock_id("minecraft:overworld"),
-            end_clock_id: clock_id("minecraft:the_end"),
             player_entity_type,
             chat_type,
             signed: None,
@@ -1658,16 +1651,31 @@ impl Game {
         self.all_players().for_each(|p| p.send_bytes(body.clone()));
     }
 
-    fn time_packet(&self) -> [(i32, i64, f32, f32); 2] {
-        let rate = if self.world.game_rules().advance_time() {
-            1.0
-        } else {
-            0.0
-        };
-        [
-            (self.overworld_clock_id, self.world.day_time(), 0.0, rate),
-            (self.end_clock_id, self.world.end_time(), 0.0, rate),
-        ]
+    fn time_packet(&self) -> smallvec::SmallVec<[(i32, i64, f32, f32); 4]> {
+        let advance = self.world.game_rules().advance_time();
+        self.world
+            .clocks()
+            .iter()
+            .enumerate()
+            .map(|(id, clock)| {
+                (
+                    id as i32,
+                    clock.total_ticks,
+                    clock.partial_tick,
+                    clock.effective_rate(advance),
+                )
+            })
+            .collect()
+    }
+
+    pub(super) fn broadcast_clock(&self, clock_id: u32) {
+        let clock = self.world.clock(clock_id);
+        let rate = clock.effective_rate(self.world.game_rules().advance_time());
+        let entry = [(clock_id as i32, clock.total_ticks, clock.partial_tick, rate)];
+        self.broadcast(&play::SetTime {
+            game_time: self.world.game_time(),
+            clocks: &entry,
+        });
     }
 
     fn send_time(&self, player: &Player) {
@@ -1772,7 +1780,10 @@ impl Game {
 
     fn apply_time_weather(&self, step: crate::world::TimeWeatherStep) {
         if step.sync_time {
-            self.broadcast_time();
+            self.broadcast(&play::SetTime {
+                game_time: self.world.game_time(),
+                clocks: &[],
+            });
         }
         use play::GameEventKind::{RainLevelChange, StartRaining, StopRaining, ThunderLevelChange};
         let send =

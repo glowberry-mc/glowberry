@@ -37,31 +37,46 @@ public final class ScoreboardProbe {
         try {
             SharedConstants.tryDetectVersion();
             Bootstrap.bootStrap();
-            var file = Path.of("worlds/scoreboard/data/minecraft/scoreboard.dat");
-            java.nio.file.Files.createDirectories(file.getParent());
-            var dangling = new CompoundTag();
-            dangling.putString("Name", "orphan");
-            dangling.putString("Objective", "missing");
-            dangling.putInt("Score", 9);
-            var scores = new ListTag();
-            scores.add(dangling);
-            var data = new CompoundTag();
-            data.put("PlayerScores", scores);
-            var root = new CompoundTag();
-            root.putInt("DataVersion", SharedConstants.getCurrentVersion().dataVersion().version());
-            root.put("data", data);
-            NbtIo.writeCompressed(root, file);
+            var mode = args.length > 0 ? args[0] : "";
+            boolean isRestart = mode.equals("time-clocks-restart");
+            if (!isRestart) {
+                var file = Path.of("worlds/scoreboard/data/minecraft/scoreboard.dat");
+                java.nio.file.Files.createDirectories(file.getParent());
+                var dangling = new CompoundTag();
+                dangling.putString("Name", "orphan");
+                dangling.putString("Objective", "missing");
+                dangling.putInt("Score", 9);
+                var scores = new ListTag();
+                scores.add(dangling);
+                var data = new CompoundTag();
+                data.put("PlayerScores", scores);
+                var root = new CompoundTag();
+                root.putInt("DataVersion", SharedConstants.getCurrentVersion().dataVersion().version());
+                root.put("data", data);
+                NbtIo.writeCompressed(root, file);
+            }
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("scoreboard");
             var packs = ServerPacksSource.createPackRepository(storage);
             var server = GameTestServer.create(Thread.currentThread(), storage, packs, Optional.empty(), false, 1);
             var initialise = GameTestServer.class.getDeclaredMethod("initServer");
             initialise.setAccessible(true);
             initialise.invoke(server);
-            try (var out = new PrintWriter("vanilla.tsv")) {
-                var probe = new ScoreboardProbe(out, server.overworld());
-                probe.run(args.length > 0 ? args[0] : "");
+            var outPath = isRestart ? "restart.tsv" : "vanilla.tsv";
+            try (var out = new PrintWriter(outPath)) {
+                var probe = new ScoreboardProbe(out, server.overworld(), mode.equals("time-clocks") || isRestart);
+                if (isRestart) {
+                    probe.timeClocksAfterRestart();
+                } else {
+                    probe.run(mode);
+                }
+                if (mode.equals("time-clocks") || isRestart) {
+                    server.saveEverything(false, true, true);
+                    server.close();
+                    dumpSavedClocks(out, isRestart ? "saved-after-restart" : "saved-before-restart");
+                    server = null;
+                }
             }
-            server.close();
+            if (server != null) server.close();
         } catch (Exception failure) {
             failure.printStackTrace();
             System.exit(1);
@@ -72,11 +87,36 @@ public final class ScoreboardProbe {
     private final PrintWriter out;
     private final ServerLevel world;
     private final RegistryFriendlyByteBuf buffer;
+    private final boolean recordSetTime;
 
-    private ScoreboardProbe(PrintWriter out, ServerLevel world) {
+    private ScoreboardProbe(PrintWriter out, ServerLevel world, boolean recordSetTime) {
         this.out = out;
         this.world = world;
+        this.recordSetTime = recordSetTime;
         buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), world.registryAccess());
+    }
+
+    private static void dumpSavedClocks(PrintWriter out, String label) throws Exception {
+        var clocksFile = Path.of("worlds/scoreboard/data/minecraft/world_clocks.dat");
+        if (java.nio.file.Files.exists(clocksFile)) {
+            var nbt = NbtIo.readCompressed(clocksFile, net.minecraft.nbt.NbtAccounter.unlimitedHeap());
+            out.println(label + "\tworld_clocks.dat\t" + nbt.get("data"));
+        } else {
+            out.println(label + "\tworld_clocks.dat\tMISSING");
+        }
+        var levelFile = Path.of("worlds/scoreboard/level.dat");
+        if (java.nio.file.Files.exists(levelFile)) {
+            var nbt = NbtIo.readCompressed(levelFile, net.minecraft.nbt.NbtAccounter.unlimitedHeap());
+            var data = nbt.getCompoundOrEmpty("Data");
+            var timeKeys = new java.util.TreeMap<String, String>();
+            for (String key : data.keySet()) {
+                String lower = key.toLowerCase(java.util.Locale.ROOT);
+                if (lower.contains("time") || lower.contains("clock") || lower.contains("day")) {
+                    timeKeys.put(key, String.valueOf(data.get(key)));
+                }
+            }
+            out.println(label + "\tlevel.dat\t" + timeKeys);
+        }
     }
 
     private ServerPlayer reader(String name) {
@@ -105,6 +145,7 @@ public final class ScoreboardProbe {
                 if (packet instanceof ClientboundBossEventPacket value) ClientboundBossEventPacket.STREAM_CODEC.encode(buffer, value);
                 if (packet instanceof ClientboundSystemChatPacket value) ClientboundSystemChatPacket.STREAM_CODEC.encode(buffer, value);
                 if (packet instanceof ClientboundDisguisedChatPacket value) ClientboundDisguisedChatPacket.STREAM_CODEC.encode(buffer, value);
+                if (recordSetTime && packet instanceof ClientboundSetTimePacket value) ClientboundSetTimePacket.STREAM_CODEC.encode(buffer, value);
                 if (buffer.isReadable()) out.println(name + "\t" + packet.type() + "\t" + ByteBufUtil.hexDump(buffer));
             }
         };
@@ -132,6 +173,428 @@ public final class ScoreboardProbe {
             world.tick(() -> true);
             if (System.nanoTime() >= deadline) throw new IllegalStateException("Fixture chunk never started ticking");
         }
+    }
+
+    private void tickWholeServer(boolean record) throws Exception {
+        if (record) out.println("tick");
+        var server = world.getServer();
+        var tick = net.minecraft.server.MinecraftServer.class.getDeclaredMethod("tickServer", java.util.function.BooleanSupplier.class);
+        tick.setAccessible(true);
+        tick.invoke(server, (java.util.function.BooleanSupplier) () -> true);
+    }
+
+    private void recordDetectorsAndSky(String tag, net.minecraft.core.BlockPos normalPos, net.minecraft.core.BlockPos invPos) {
+        var normal = world.getBlockState(normalPos);
+        var inv = world.getBlockState(invPos);
+        int np = normal.hasProperty(net.minecraft.world.level.block.DaylightDetectorBlock.POWER)
+                ? normal.getValue(net.minecraft.world.level.block.DaylightDetectorBlock.POWER) : -1;
+        int ip = inv.hasProperty(net.minecraft.world.level.block.DaylightDetectorBlock.POWER)
+                ? inv.getValue(net.minecraft.world.level.block.DaylightDetectorBlock.POWER) : -1;
+        out.printf("state\t%s\tgame=%d\tsky=%d\tnormal=%d\tinv=%d%n",
+                tag, world.getGameTime(), world.getSkyDarken(), np, ip);
+    }
+
+    private void timeClocks(ServerPlayer alice, CommandSourceStack source,
+                            CommandDispatcher<CommandSourceStack> dispatcher,
+                            ClientboundCommandsPacket.NodeInspector<CommandSourceStack> inspector) throws Exception {
+        var server = world.getServer();
+        var cmds = server.getCommands();
+
+        // 1. Command tree for /time at each permission level (0..=4) + completions.
+        var root = dispatcher.getRoot();
+        root.getChildren().removeIf(node -> !node.getName().equals("time"));
+        int level = 0;
+        for (var permissions : List.of(LevelBasedPermissionSet.ALL, LevelBasedPermissionSet.MODERATOR,
+                LevelBasedPermissionSet.GAMEMASTER, LevelBasedPermissionSet.ADMIN, LevelBasedPermissionSet.OWNER)) {
+            var sender = source.withPermission(permissions);
+            buffer.clear();
+            var visible = root.getChild("time").canUse(sender) ? root : new RootCommandNode<CommandSourceStack>();
+            ClientboundCommandsPacket.STREAM_CODEC.encode(buffer, new ClientboundCommandsPacket(visible, inspector));
+            out.println("time-tree\t" + level + "\t" + ByteBufUtil.hexDump(buffer));
+            level++;
+        }
+        // Align gameTime to a multiple of 20 and reset both clocks to 0 so two
+        // recordings share the exact same detector/sync beat.
+        while (world.getGameTime() % 20 != 0) {
+            tickWholeServer(false);
+        }
+        var silent = source.withSuppressedOutput().withCallback((ok, value) -> {});
+        cmds.performPrefixedCommand(silent, "time of minecraft:overworld set 0");
+        cmds.performPrefixedCommand(silent, "time of minecraft:the_end set 0");
+
+        var tracked = source.withCallback((ok, value) -> out.println("outcome\t" + ok + "\t" + value));
+
+        for (String setup : List.of(
+                "gamerule advance_weather false",
+                "weather clear 100000",
+                "fill 2 140 2 3 160 2 air",
+                "setblock 2 139 2 stone",
+                "setblock 3 139 2 stone",
+                "setblock 2 140 2 daylight_detector[inverted=false]",
+                "setblock 3 140 2 daylight_detector[inverted=true]")) {
+            out.println("setup\t" + setup);
+            cmds.performPrefixedCommand(silent, setup);
+        }
+        var normalPos = new net.minecraft.core.BlockPos(2, 140, 2);
+        var invPos = new net.minecraft.core.BlockPos(3, 140, 2);
+
+        // 2. Commands in Overworld, Nether, End, and `of <clock>`.
+        for (String command : List.of(
+                // Overworld set / markers / ids / non-command markers / unknown
+                "time set 0",
+                "time set 0",
+                "time set -1",
+                "time set day",
+                "time set minecraft:day",
+                "time set noon",
+                "time set minecraft:noon",
+                "time set night",
+                "time set midnight",
+                "time set wake_up_from_sleep",
+                "time set minecraft:wake_up_from_sleep",
+                "time set roll_village_siege",
+                "time set minecraft:roll_village_siege",
+                "time set bogus",
+                "time set minecraft:bogus",
+                "time set 25000",
+                "time set minecraft:day",
+                "time set 25001",
+                "time set minecraft:day",
+                // Query all timelines + repetition(s)
+                "time set 0",
+                "time query time",
+                "time query gametime",
+                "time query day",
+                "time query minecraft:day",
+                "time query day repetition",
+                "time query day repetitions",
+                "time query minecraft:day repetition",
+                "time query minecraft:day repetitions",
+                "time query moon",
+                "time query minecraft:moon",
+                "time query moon repetition",
+                "time query moon repetitions",
+                "time query early_game",
+                "time query minecraft:early_game",
+                "time query early_game repetition",
+                "time query early_game repetitions",
+                "time query villager_schedule",
+                "time query minecraft:villager_schedule",
+                "time query villager_schedule repetition",
+                "time query villager_schedule repetitions",
+                "time query bogus",
+                "time query minecraft:bogus",
+                // Query at boundary values and > 2^31
+                "time set 23999",
+                "time query day",
+                "time query day repetition",
+                "time set 24000",
+                "time query day",
+                "time query day repetition",
+                "time query moon",
+                "time query moon repetition",
+                "time set 192000",
+                "time query day",
+                "time query day repetition",
+                "time query moon",
+                "time query moon repetition",
+                "time query early_game",
+                "time query early_game repetition",
+                "time set 2147483647",
+                "time add 2147483647",
+                "time query time",
+                "time query day",
+                "time query day repetition",
+                "time query moon",
+                "time query moon repetition",
+                "time query early_game",
+                "time query early_game repetition",
+                // Add edge cases
+                "time set 100",
+                "time add 0",
+                "time add 50",
+                "time add -30",
+                "time add -500",
+                "time query time",
+                // Pause, resume, rate
+                "time set 1000",
+                "time resume",
+                "time pause",
+                "time pause",
+                "time set 2000",
+                "time add 100",
+                "time rate 2",
+                "time rate 2.0",
+                "time resume",
+                "time resume",
+                "time rate 1",
+                "time rate 1.0",
+                "time rate 0.5",
+                "time rate 0",
+                "time rate -1",
+                "time rate 1000",
+                "time rate 1000.0",
+                "time rate 1001",
+                "time rate 1",
+                // gamerule advance_time interaction
+                "gamerule advance_time false",
+                "time pause",
+                "time resume",
+                "time rate 2",
+                "time set 3000",
+                "time add 50",
+                "gamerule advance_time true",
+                "time rate 1",
+                // `time of <clock>`
+                "time of minecraft:overworld query time",
+                "time of overworld query time",
+                "time of minecraft:overworld set 4000",
+                "time of minecraft:overworld set day",
+                "time of minecraft:overworld add 100",
+                "time of minecraft:overworld query day",
+                "time of minecraft:overworld query day repetition",
+                "time of minecraft:overworld query gametime",
+                "time of minecraft:overworld pause",
+                "time of minecraft:overworld resume",
+                "time of minecraft:overworld rate 2",
+                "time of minecraft:overworld rate 1",
+                "time of minecraft:the_end query time",
+                "time of the_end set 500",
+                "time of minecraft:the_end set 500",
+                "time of minecraft:the_end add 250",
+                "time of minecraft:the_end set day",
+                "time of minecraft:the_end set minecraft:day",
+                "time of minecraft:the_end query day",
+                "time of minecraft:the_end query day repetition",
+                "time of minecraft:the_end query minecraft:moon",
+                "time of minecraft:the_end query gametime",
+                "time of minecraft:the_end pause",
+                "time of minecraft:the_end pause",
+                "time of minecraft:the_end resume",
+                "time of minecraft:the_end resume",
+                "time of minecraft:the_end rate 3",
+                "time of minecraft:the_end rate 3",
+                "time of minecraft:the_end rate 1",
+                "time of minecraft:bogus query time",
+                "time of minecraft:bogus set 0",
+                // In the Nether
+                "execute in minecraft:the_nether run time set 0",
+                "execute in minecraft:the_nether run time set day",
+                "execute in minecraft:the_nether run time add 10",
+                "execute in minecraft:the_nether run time query time",
+                "execute in minecraft:the_nether run time query day",
+                "execute in minecraft:the_nether run time query day repetition",
+                "execute in minecraft:the_nether run time query gametime",
+                "execute in minecraft:the_nether run time pause",
+                "execute in minecraft:the_nether run time resume",
+                "execute in minecraft:the_nether run time rate 2",
+                "execute in minecraft:the_nether run time of minecraft:overworld query time",
+                "execute in minecraft:the_nether run time of minecraft:overworld set 6000",
+                "execute in minecraft:the_nether run time of minecraft:overworld pause",
+                "execute in minecraft:the_nether run time of minecraft:overworld resume",
+                "execute in minecraft:the_nether run time of minecraft:the_end query time",
+                "execute in minecraft:the_nether run time of minecraft:the_end set 800",
+                // In the End
+                "execute in minecraft:the_end run time query time",
+                "execute in minecraft:the_end run time query gametime",
+                "execute in minecraft:the_end run time query day",
+                "execute in minecraft:the_end run time query day repetition",
+                "execute in minecraft:the_end run time set 0",
+                "execute in minecraft:the_end run time set 500",
+                "execute in minecraft:the_end run time set 500",
+                "execute in minecraft:the_end run time set day",
+                "execute in minecraft:the_end run time add 100",
+                "execute in minecraft:the_end run time add -700",
+                "execute in minecraft:the_end run time pause",
+                "execute in minecraft:the_end run time pause",
+                "execute in minecraft:the_end run time resume",
+                "execute in minecraft:the_end run time resume",
+                "execute in minecraft:the_end run time rate 2",
+                "execute in minecraft:the_end run time rate 1",
+                "execute in minecraft:the_end run time of minecraft:overworld query time",
+                "execute in minecraft:the_end run time of minecraft:overworld set 6000"
+        )) {
+            out.println("cmd\t" + command);
+            cmds.performPrefixedCommand(tracked, command);
+        }
+
+        // 3. Ticking: rate, pause, fractional rates, advance_time, sky_darken, daylight detectors.
+        out.println("phase\tticking-rate-pause");
+        for (String setup : List.of(
+                "time of minecraft:overworld set 11900",
+                "time of minecraft:the_end set 100",
+                "time of minecraft:overworld rate 1",
+                "time of minecraft:the_end rate 1")) {
+            out.println("setup\t" + setup);
+            cmds.performPrefixedCommand(silent, setup);
+        }
+        for (int i = 0; i < 5; i++) {
+            tickWholeServer(true);
+            recordDetectorsAndSky("r1_" + i, normalPos, invPos);
+        }
+        // Pause overworld while end keeps running
+        out.println("cmd\ttime pause");
+        cmds.performPrefixedCommand(tracked, "time pause");
+        for (int i = 0; i < 5; i++) {
+            tickWholeServer(true);
+            recordDetectorsAndSky("paused_" + i, normalPos, invPos);
+        }
+        out.println("cmd\ttime query time");
+        cmds.performPrefixedCommand(tracked, "time query time");
+        out.println("cmd\ttime of minecraft:the_end query time");
+        cmds.performPrefixedCommand(tracked, "time of minecraft:the_end query time");
+
+        // Resume and run at rate 100 across sunset so sky_darken and daylight detectors change fast!
+        out.println("cmd\ttime resume");
+        cmds.performPrefixedCommand(tracked, "time resume");
+        out.println("cmd\ttime rate 100");
+        cmds.performPrefixedCommand(tracked, "time rate 100");
+        for (int i = 0; i < 25; i++) {
+            tickWholeServer(true);
+            recordDetectorsAndSky("r100_" + i, normalPos, invPos);
+        }
+        out.println("cmd\ttime query time");
+        cmds.performPrefixedCommand(tracked, "time query time");
+
+        // Fractional rates: 0.3, 1.5, and verify partial_tick accumulation + reset on set/add/rate/pause.
+        out.println("phase\tfractional");
+        out.println("setup\ttime set 0");
+        cmds.performPrefixedCommand(silent, "time set 0");
+        out.println("cmd\ttime rate 0.3");
+        cmds.performPrefixedCommand(tracked, "time rate 0.3");
+        for (int i = 0; i < 12; i++) {
+            tickWholeServer(true);
+            out.println("cmd\ttime query time");
+            cmds.performPrefixedCommand(tracked, "time query time");
+        }
+        // Check if `time set` or `time add` resets partial_tick, and edge cases when partial_tick > 0.
+        out.println("cmd\ttime add 10");
+        cmds.performPrefixedCommand(tracked, "time add 10");
+        tickWholeServer(true);
+        out.println("cmd\ttime query time");
+        cmds.performPrefixedCommand(tracked, "time query time");
+        // Now total_ticks=13, partial_tick=0.9f. Does `time set 13` fail or succeed?
+        out.println("cmd\ttime set 13");
+        cmds.performPrefixedCommand(tracked, "time set 13");
+        // Does `time add -50` clamping to 0 preserve or reset partial_tick?
+        out.println("cmd\ttime add -50");
+        cmds.performPrefixedCommand(tracked, "time add -50");
+        // Now total_ticks=0, check partial_tick via `time set day` (marker) and `time set 1000`
+        out.println("cmd\ttime set day");
+        cmds.performPrefixedCommand(tracked, "time set day");
+        tickWholeServer(true);
+        // Now total_ticks=1000, partial_tick=0.3f: does `time set day` fail (already at marker)?
+        out.println("cmd\ttime set day");
+        cmds.performPrefixedCommand(tracked, "time set day");
+        // Check sky_darken immediately after `time set 18000` before ticking vs after 1 tick.
+        out.println("cmd\ttime set 18000");
+        cmds.performPrefixedCommand(tracked, "time set 18000");
+        recordDetectorsAndSky("after_set_18000_no_tick", normalPos, invPos);
+        tickWholeServer(true);
+        recordDetectorsAndSky("after_set_18000_1_tick", normalPos, invPos);
+        out.println("cmd\ttime set 50");
+        cmds.performPrefixedCommand(tracked, "time set 50");
+        tickWholeServer(true);
+        out.println("cmd\ttime query time");
+        cmds.performPrefixedCommand(tracked, "time query time");
+        tickWholeServer(true);
+        out.println("cmd\ttime query time");
+        cmds.performPrefixedCommand(tracked, "time query time");
+
+        // gamerule advance_time false stops both clocks
+        out.println("phase\tadvance-time-false");
+        for (String setup : List.of(
+                "time rate 2",
+                "time of minecraft:the_end rate 3")) {
+            out.println("setup\t" + setup);
+            cmds.performPrefixedCommand(silent, setup);
+        }
+        out.println("cmd\tgamerule advance_time false");
+        cmds.performPrefixedCommand(tracked, "gamerule advance_time false");
+        for (int i = 0; i < 4; i++) {
+            tickWholeServer(true);
+        }
+        out.println("cmd\ttime query time");
+        cmds.performPrefixedCommand(tracked, "time query time");
+        out.println("cmd\ttime of minecraft:the_end query time");
+        cmds.performPrefixedCommand(tracked, "time of minecraft:the_end query time");
+        out.println("cmd\tgamerule advance_time true");
+        cmds.performPrefixedCommand(tracked, "gamerule advance_time true");
+
+        // 4. Prepare non-default state for restart persistence check:
+        // Overworld: set 12500, rate 2.5, tick 1 (should be 12502 + partial 0.5), then pause!
+        // The End: set 300, rate 0.3, tick 2 (should be 300 + partial 0.6), leave running!
+        out.println("phase\tprepare-restart");
+        for (String setup : List.of(
+                "time of minecraft:overworld set 12500",
+                "time of minecraft:overworld rate 2.5",
+                "time of minecraft:the_end set 300",
+                "time of minecraft:the_end rate 0.3")) {
+            out.println("setup\t" + setup);
+            cmds.performPrefixedCommand(silent, setup);
+        }
+        tickWholeServer(true);
+        out.println("cmd\ttime pause");
+        cmds.performPrefixedCommand(tracked, "time pause");
+        tickWholeServer(true);
+        out.println("cmd\ttime query time");
+        cmds.performPrefixedCommand(tracked, "time query time");
+        out.println("cmd\ttime of minecraft:the_end query time");
+        cmds.performPrefixedCommand(tracked, "time of minecraft:the_end query time");
+        recordDetectorsAndSky("before_restart", normalPos, invPos);
+    }
+
+    private void timeClocksAfterRestart() throws Exception {
+        out.println("phase\tafter-restart");
+        awaitChunk();
+        var alice = reader("alice");
+        var server = world.getServer();
+        var sink = new net.minecraft.commands.CommandSource() {
+            public void sendSystemMessage(net.minecraft.network.chat.Component component) {
+                buffer.clear();
+                ClientboundSystemChatPacket.STREAM_CODEC.encode(buffer, new ClientboundSystemChatPacket(component, false));
+                out.println("packet\t" + ByteBufUtil.hexDump(buffer));
+                out.println("feedback\t" + component.getString() + "\t" + component);
+            }
+            public boolean acceptsSuccess() { return true; }
+            public boolean acceptsFailure() { return true; }
+            public boolean shouldInformAdmins() { return false; }
+        };
+        var tracked = server.createCommandSourceStack().withSource(sink).withEntity(alice)
+                .withPosition(alice.position())
+                .withCallback((ok, value) -> out.println("outcome\t" + ok + "\t" + value));
+        var cmds = server.getCommands();
+        var normalPos = new net.minecraft.core.BlockPos(2, 140, 2);
+        var invPos = new net.minecraft.core.BlockPos(3, 140, 2);
+        recordDetectorsAndSky("restarted", normalPos, invPos);
+        for (String command : List.of(
+                "time query time",
+                "time of minecraft:the_end query time",
+                "time pause",
+                "time rate 2.5",
+                "time of minecraft:the_end resume",
+                "time of minecraft:the_end rate 0.3")) {
+            out.println("cmd\t" + command);
+            cmds.performPrefixedCommand(tracked, command);
+        }
+        // Tick twice while overworld still paused and end running at 0.3
+        for (int i = 0; i < 3; i++) {
+            tickWholeServer(true);
+            out.println("cmd\ttime query time");
+            cmds.performPrefixedCommand(tracked, "time query time");
+            out.println("cmd\ttime of minecraft:the_end query time");
+            cmds.performPrefixedCommand(tracked, "time of minecraft:the_end query time");
+        }
+        // Resume overworld and tick twice (checks if rate 2.5 and partial_tick survived!)
+        out.println("cmd\ttime resume");
+        cmds.performPrefixedCommand(tracked, "time resume");
+        for (int i = 0; i < 3; i++) {
+            tickWholeServer(true);
+            out.println("cmd\ttime query time");
+            cmds.performPrefixedCommand(tracked, "time query time");
+            recordDetectorsAndSky("resumed_" + i, normalPos, invPos);
+        }
+        server.getPlayerList().remove(alice);
     }
 
     private void timeData(ServerPlayer alice, CommandSourceStack source) {
@@ -896,13 +1359,14 @@ public final class ScoreboardProbe {
     private void run(String mode) throws Exception {
         boolean execution = mode.equals("execute");
         boolean timeData = mode.equals("time-data");
-        if (execution || timeData) awaitChunk();
+        boolean timeClocks = mode.equals("time-clocks");
+        if (execution || timeData || timeClocks) awaitChunk();
         var alice = reader("alice");
         var bob = reader("witness");
         var server = world.getServer();
         var sink = new net.minecraft.commands.CommandSource() {
             public void sendSystemMessage(net.minecraft.network.chat.Component component) {
-                if (timeData) {
+                if (timeData || timeClocks) {
                     buffer.clear();
                     ClientboundSystemChatPacket.STREAM_CODEC.encode(buffer, new ClientboundSystemChatPacket(component, false));
                     out.println("packet\t" + ByteBufUtil.hexDump(buffer));
@@ -1017,6 +1481,12 @@ public final class ScoreboardProbe {
         }
         if (timeData) {
             timeData(alice, source.withPosition(alice.position()));
+            server.getPlayerList().remove(bob);
+            server.getPlayerList().remove(alice);
+            return;
+        }
+        if (timeClocks) {
+            timeClocks(alice, source.withPosition(alice.position()), dispatcher, inspector);
             server.getPlayerList().remove(bob);
             server.getPlayerList().remove(alice);
             return;

@@ -95,8 +95,8 @@ use entity_storage::{EntityRead, EntityWrite};
 use flat::FlatGenerator;
 use generation::{Nether, Overworld, Terrain};
 use glowberry_anvil::{
-    Difficulty, GameRules, LevelData, PlayerData, RuleDef, RuleValue, WeatherData, WorldClocks,
-    WorldGenSettings, level::Spawn,
+    ClockState, Difficulty, GameRules, LevelData, PlayerData, RuleDef, RuleValue, WeatherData,
+    WorldClocks, WorldGenSettings, level::Spawn,
 };
 use glowberry_data::{
     BlockState, block,
@@ -222,7 +222,9 @@ struct LevelState {
     worldgen_threads: usize,
     game_rules: GameRules,
     fluid_sources: fluid::Sources,
-    clocks: WorldClocks,
+    clocks: Box<[ClockState]>,
+    clocks_extra: Option<Box<WorldClocks>>,
+    overworld_clock_id: usize,
     weather: WeatherData,
     board: scoreboard::Board,
     storage: command_storage::Storage,
@@ -665,7 +667,7 @@ impl World {
                 GameRules::new(WORLD_VERSION)
             }
         };
-        let clocks = match WorldClocks::read(dir) {
+        let clocks_saved = match WorldClocks::read(dir) {
             Ok(Some(clocks)) => clocks,
             Ok(None) => WorldClocks::new(WORLD_VERSION),
             Err(e) => {
@@ -673,6 +675,10 @@ impl World {
                 WorldClocks::new(WORLD_VERSION)
             }
         };
+        let (clocks, clocks_extra) = Self::load_clock_states(clocks_saved);
+        let overworld_clock_id = Dimension::Overworld
+            .default_clock_id()
+            .expect("overworld has default clock") as usize;
         let weather = match WeatherData::read(dir) {
             Ok(Some(weather)) => weather,
             Ok(None) => WeatherData::new(WORLD_VERSION),
@@ -683,7 +689,11 @@ impl World {
         };
         let rain_level = if weather.raining { 1.0 } else { 0.0 };
         let thunder_level = if weather.thundering { 1.0 } else { 0.0 };
-        let sky_darken = sky::darken(clocks.overworld_ticks(), rain_level, thunder_level);
+        let sky_darken = sky::darken(
+            clocks[overworld_clock_id].total_ticks,
+            rain_level,
+            thunder_level,
+        );
         let generate_structures = WorldGenSettings::read(dir)
             .ok()
             .flatten()
@@ -716,6 +726,8 @@ impl World {
             fluid_sources: fluid::Sources::from_rules(&game_rules),
             game_rules,
             clocks,
+            clocks_extra,
+            overworld_clock_id,
             weather,
             storage: command_storage::Storage::open(dir),
             board: scoreboard::Board::load(|path| {
@@ -777,7 +789,10 @@ impl World {
             pitch: 0.0,
         };
         let level = LevelData::new("bench", VERSION_NAME, WORLD_VERSION, spawn);
-        let clocks = WorldClocks::new(WORLD_VERSION);
+        let (clocks, clocks_extra) = Self::load_clock_states(WorldClocks::new(WORLD_VERSION));
+        let overworld_clock_id = Dimension::Overworld
+            .default_clock_id()
+            .expect("overworld has default clock") as usize;
         let weather = WeatherData::new(WORLD_VERSION);
         let game_rules = GameRules::new(WORLD_VERSION);
         let state = LevelState {
@@ -789,8 +804,10 @@ impl World {
             worldgen_threads: 0,
             fluid_sources: fluid::Sources::from_rules(&game_rules),
             game_rules,
-            sky_darken: sky::darken(clocks.overworld_ticks(), 0.0, 0.0),
+            sky_darken: sky::darken(clocks[overworld_clock_id].total_ticks, 0.0, 0.0),
             clocks,
+            clocks_extra,
+            overworld_clock_id,
             weather,
             board: Default::default(),
             storage: Default::default(),
@@ -996,26 +1013,66 @@ impl World {
         self.state().seed
     }
 
+    pub(super) fn load_clock_states(
+        saved: WorldClocks,
+    ) -> (Box<[ClockState]>, Option<Box<WorldClocks>>) {
+        let known = glowberry_data::world_clocks();
+        let clocks = known.iter().map(|id| saved.state(id)).collect();
+        let extra = saved.has_extra(known).then(|| Box::new(saved));
+        (clocks, extra)
+    }
+
     pub fn game_time(&self) -> i64 {
         self.time
     }
 
-    pub fn end_time(&self) -> i64 {
-        self.state().clocks.end_ticks()
+    pub fn clocks(&self) -> &[ClockState] {
+        &self.state().clocks
+    }
+
+    pub fn clock(&self, id: u32) -> ClockState {
+        self.state().clocks[id as usize]
+    }
+
+    pub fn set_clock_ticks(&mut self, id: u32, ticks: i64) {
+        let clock = &mut self.state_mut().clocks[id as usize];
+        clock.total_ticks = ticks.max(0);
+        clock.partial_tick = 0.0;
+    }
+
+    pub fn add_clock_ticks(&mut self, id: u32, delta: i64) -> i64 {
+        let clock = &mut self.state_mut().clocks[id as usize];
+        clock.total_ticks = clock.total_ticks.saturating_add(delta).max(0);
+        clock.total_ticks
+    }
+
+    pub fn set_clock_paused(&mut self, id: u32, paused: bool) -> bool {
+        let clock = &mut self.state_mut().clocks[id as usize];
+        if clock.paused == paused {
+            return false;
+        }
+        clock.paused = paused;
+        true
+    }
+
+    pub fn set_clock_rate(&mut self, id: u32, rate: f32) -> bool {
+        let clock = &mut self.state_mut().clocks[id as usize];
+        if clock.rate == rate {
+            return false;
+        }
+        clock.rate = rate;
+        true
     }
 
     pub fn day_time(&self) -> i64 {
-        self.state().clocks.overworld_ticks()
+        let state = self.state();
+        state.clocks[state.overworld_clock_id].total_ticks
     }
 
+    #[cfg(test)]
     pub fn set_day_time(&mut self, ticks: i64) {
-        self.state_mut().clocks.set_overworld_ticks(ticks.max(0));
-    }
-
-    pub fn add_day_time(&mut self, delta: i64) {
-        let clocks = &mut self.state_mut().clocks;
-        let next = clocks.overworld_ticks().saturating_add(delta).max(0);
-        clocks.set_overworld_ticks(next);
+        let id = self.state().overworld_clock_id as u32;
+        self.set_clock_ticks(id, ticks);
     }
 
     #[cfg(test)]
@@ -1116,14 +1173,16 @@ impl World {
         self.save_file(LevelFile::Weather(self.state().weather.clone()));
     }
 
-    /// Advances the overworld day/night clock and weather cycle by one tick.
+    /// Advances the world clocks and overworld weather cycle by one tick.
     pub fn step_time_and_weather(&mut self) -> TimeWeatherStep {
         let time = self.time;
         let state = self.state_mut();
-        let hour = state.clocks.overworld_ticks();
         if state.game_rules.advance_time() {
-            state.clocks.advance();
+            for clock in &mut state.clocks {
+                clock.advance();
+            }
         }
+        let hour = state.clocks[state.overworld_clock_id].total_ticks;
 
         let weather = &mut state.weather;
         if state.game_rules.advance_weather() {
@@ -1164,7 +1223,7 @@ impl World {
             (state.rain_level + if weather.raining { 0.01 } else { -0.01 }).clamp(0.0, 1.0);
         state.thunder_level =
             (state.thunder_level + if weather.thundering { 0.01 } else { -0.01 }).clamp(0.0, 1.0);
-        // Vanilla settles the sky's light before it moves the clock on.
+        // Vanilla settles the sky's light after advancing the world clocks.
         state.sky_darken = sky::darken(hour, state.rain_level, state.thunder_level);
 
         TimeWeatherStep {
@@ -2565,7 +2624,21 @@ impl World {
         }
         let state = self.state();
         self.save_file(LevelFile::GameRules(Box::new(state.game_rules.clone())));
-        self.save_file(LevelFile::Clocks(Box::new(state.clocks.clone())));
+        let mut clocks = state
+            .clocks_extra
+            .as_deref()
+            .cloned()
+            .unwrap_or_else(|| WorldClocks {
+                data: glowberry_nbt::Compound::new(),
+                data_version: WORLD_VERSION,
+            });
+        clocks.sync_from(
+            glowberry_data::world_clocks()
+                .iter()
+                .copied()
+                .zip(state.clocks.iter().copied()),
+        );
+        self.save_file(LevelFile::Clocks(Box::new(clocks)));
         self.save_file(LevelFile::Weather(state.weather.clone()));
         state
             .board

@@ -482,10 +482,14 @@ impl Game {
         if deep == 0 || deep < self.needed_sleepers() {
             return;
         }
-        if self.world.game_rules().advance_time() {
-            let remaining = 24_000 - self.world.day_time().rem_euclid(24_000);
-            self.world.add_day_time(remaining);
-            self.broadcast_time();
+        if self.world.game_rules().advance_time()
+            && let Some(clock_id) = Dimension::Overworld.default_clock_id()
+        {
+            let current = self.world.clock(clock_id).total_ticks;
+            let remaining = 24_000 - current.rem_euclid(24_000);
+            self.world
+                .set_clock_ticks(clock_id, current.saturating_add(remaining));
+            self.broadcast_clock(clock_id);
         }
         for index in 0..self.players.len() {
             if self.players[index].sleep.ticks >= DEEP_SLEEP {

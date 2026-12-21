@@ -171,10 +171,12 @@ fn gen_dimension_types(out: &mut String, root: &Path) {
         println!("cargo:rerun-if-changed={}", path.display());
         let json = read_json(&path);
         let constant = name.to_ascii_uppercase();
+        let default_clock = json.get("default_clock").and_then(Value::as_str);
         writeln!(
             out,
             "pub const {constant}_TYPE: DimensionType = DimensionType {{ min_y: {}, height: {}, \
              has_skylight: {}, coordinate_scale: {:?}, logical_height: {}, has_fixed_time: {}, \
+             default_clock: {default_clock:?}, \
              water_evaporates: {}, snow_golem_melts: {}, fast_lava: {}, infiniburn: tags::block::{} }};",
             json["min_y"].as_i64().unwrap(),
             json["height"].as_i64().unwrap(),

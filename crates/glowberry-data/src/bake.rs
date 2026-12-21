@@ -33,6 +33,7 @@ pub struct DataRoot {
     transform: transform::Root,
     pub damage: Span<Damage>,
     pub paintings: Span<[u8; 2]>,
+    pub timelines: Span<Timeline>,
     /// Every synced registry entry's contents as network NBT, for clients
     /// without vanilla's data pack: `SYNCED_REGISTRIES`' entries in order,
     /// one registry after another.
@@ -108,9 +109,11 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
     out.begin_index();
     let mut damage = Vec::new();
     let mut paintings = Vec::new();
-    let registry_nbt = registry_nbt(source, out, &mut damage, &mut paintings)?;
+    let mut timelines = Vec::new();
+    let registry_nbt = registry_nbt(source, out, &mut damage, &mut paintings, &mut timelines)?;
     let paintings = out.slice(&paintings);
     let damage = out.slice(&damage);
+    let timelines = out.slice(&timelines);
     let compost = recipes::compost(source, out)?;
     let transform = transform::bake(source, out)?;
     out.root(&DataRoot {
@@ -118,6 +121,7 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
         registry_nbt,
         paintings,
         damage,
+        timelines,
         compost,
         loot,
         crafting,
@@ -218,12 +222,34 @@ pub struct Damage {
     padding: [u8; 2],
 }
 
+/// Timeline metadata in `minecraft:timeline` registry order.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub struct Timeline {
+    pub clock: u32,
+    pub period_ticks: u32,
+    pub markers: Span<TimeMarker>,
+}
+
+/// A named time marker declared on a timeline.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub struct TimeMarker {
+    pub id: Str,
+    pub ticks: u32,
+    pub show_in_commands: u8,
+    padding: [u8; 3],
+}
+
 fn registry_nbt(
     source: &dyn Source,
     out: &mut Writer,
     damage: &mut Vec<Damage>,
     paintings: &mut Vec<[u8; 2]>,
+    timelines: &mut Vec<Timeline>,
 ) -> Result<Span<Span<u8>>, Error> {
+    let clocks = crate::SyncedRegistry::get("minecraft:world_clock")
+        .ok_or_else(|| Error::new("missing minecraft:world_clock registry"))?;
     let mut spans = Vec::new();
     let mut nbt = Vec::new();
     for registry in crate::SYNCED_REGISTRIES {
@@ -239,6 +265,51 @@ fn registry_nbt(
                         .ok_or_else(|| Error::new(format!("invalid {key} for painting {entry}")))
                 };
                 paintings.push([dimension("width")?, dimension("height")?]);
+            }
+            if kind == "timeline" {
+                let invalid = || Error::new(format!("invalid timeline {entry}"));
+                let clock_name = json["clock"].as_str().ok_or_else(invalid)?;
+                let clock = clocks.id_of(clock_name).ok_or_else(invalid)?;
+                let period_ticks = match json.get("period_ticks") {
+                    None => 0,
+                    Some(v) => {
+                        u32::try_from(v.as_u64().ok_or_else(invalid)?).map_err(|_| invalid())?
+                    }
+                };
+                let mut markers = Vec::new();
+                if let Some(obj) = json.get("time_markers").and_then(Value::as_object) {
+                    let mut pairs: Vec<_> = obj.iter().collect();
+                    pairs.sort_unstable_by_key(|&(k, _)| k.as_str());
+                    for (marker_id, val) in pairs {
+                        let (ticks, show_in_commands) = if let Some(n) = val.as_u64() {
+                            (u32::try_from(n).map_err(|_| invalid())?, 0u8)
+                        } else if let Some(obj) = val.as_object() {
+                            let n = obj
+                                .get("ticks")
+                                .and_then(Value::as_u64)
+                                .ok_or_else(invalid)?;
+                            let show = obj
+                                .get("show_in_commands")
+                                .and_then(Value::as_bool)
+                                .unwrap_or(false);
+                            (u32::try_from(n).map_err(|_| invalid())?, u8::from(show))
+                        } else {
+                            return Err(invalid());
+                        };
+                        markers.push(TimeMarker {
+                            id: out.str(marker_id),
+                            ticks,
+                            show_in_commands,
+                            padding: [0; 3],
+                        });
+                    }
+                }
+                let markers = out.slice(&markers);
+                timelines.push(Timeline {
+                    clock,
+                    period_ticks,
+                    markers,
+                });
             }
             if kind == "damage_type" {
                 let invalid = || Error::new(format!("invalid damage type {entry}"));
