@@ -710,6 +710,8 @@ fn time_set(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<()
     };
     let marker_id = arguments::normalise_id(raw_marker);
     let Some(marker) = glowberry_data::find_time_marker(clock_id, &marker_id) else {
+        // Vanilla resends the unchanged clock whenever a marker set fails.
+        game.broadcast_clock(clock_id);
         return Err(CommandError::with_args(
             "commands.time.no_time_marker_found",
             [marker_id.into_owned().into(), clock_name.into()],
@@ -722,6 +724,7 @@ fn time_set(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<()
         let offset = i64::from(marker.ticks);
         let rem = current.rem_euclid(period);
         if rem == offset {
+            game.broadcast_clock(clock_id);
             return Err(CommandError::with_args(
                 "commands.time.set.already_at_time_marker",
                 [clock_name.into(), marker.id.into()],
@@ -733,6 +736,7 @@ fn time_set(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<()
     } else {
         let target = i64::from(marker.ticks);
         if current == target {
+            game.broadcast_clock(clock_id);
             return Err(CommandError::with_args(
                 "commands.time.set.already_at_time_marker",
                 [clock_name.into(), marker.id.into()],
@@ -1075,10 +1079,9 @@ mod tests {
         // Repeating `time set day` at 25000 (25000 % 24000 == 1000) fails.
         while packets.try_recv().is_ok() {}
         execute(&mut game, 0, "time set day");
-        let err = packets
-            .try_recv()
-            .ok()
-            .and_then(|p| {
+        // The failed marker set resends the unchanged clock before the error.
+        let err = std::iter::from_fn(|| packets.try_recv().ok())
+            .find_map(|p| {
                 let mut r = Reader::new(&p);
                 (r.varint().ok()? == clientbound::SYSTEM_CHAT).then(|| {
                     let mut body = r.bytes(r.remaining()).unwrap();
@@ -1675,9 +1678,9 @@ mod tests {
                     assert_eq!(unwrap_arg(a), unwrap_arg(e), "arg {i} mismatch for `{cmd}`");
                 }
 
-                // Vanilla sends an unchanged SetTime even when `time set <marker>` fails;
-                // compare SetTime packets on every successful clock mutation and gamerule change.
-                if actual_outcome.is_some_and(|(ok, _)| ok) {
+                // Compare SetTime on every command, including failed marker sets,
+                // where vanilla resends the unchanged clock.
+                {
                     assert_eq!(
                         actual_times.len(),
                         expected_times.len(),
