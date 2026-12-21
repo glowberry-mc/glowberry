@@ -1041,8 +1041,14 @@ pub enum Job {
     #[cfg(not(target_arch = "wasm32"))]
     EncodeSave(SaveJob),
     /// Pre-light a finished chunk together with its available decorated
-    /// neighbours before handing it to the game thread.
-    Prelight(ChunkPos, u64, Box<[Option<Box<Chunk>>; 9]>),
+    /// neighbours (and outer-face snapshots for already finished neighbours)
+    /// before handing it to the game thread.
+    Prelight(
+        ChunkPos,
+        u64,
+        Box<[Option<Box<Chunk>>; 9]>,
+        Box<[Option<Arc<glowberry_light::BorderFaces>>; 9]>,
+    ),
 }
 
 pub struct Decoration {
@@ -1492,8 +1498,14 @@ impl Pool {
         });
     }
 
-    pub fn submit_prelight(&self, pos: ChunkPos, seq: u64, region: Box<[Option<Box<Chunk>>; 9]>) {
-        self.submit(Job::Prelight(pos, seq, region), 0);
+    pub fn submit_prelight(
+        &self,
+        pos: ChunkPos,
+        seq: u64,
+        region: Box<[Option<Box<Chunk>>; 9]>,
+        borders: Box<[Option<Arc<glowberry_light::BorderFaces>>; 9]>,
+    ) {
+        self.submit(Job::Prelight(pos, seq, region, borders), 0);
     }
 
     /// Updates pending jobs under the same lock workers use to claim them.
@@ -1578,9 +1590,17 @@ fn work(generator: &dyn Staged, mut worker: WorkerGuard, done: &Sender<Request>)
                 }
                 continue;
             }
-            Job::Prelight(pos, seq, mut region) => {
-                prelight_region(&mut region, &mut relighter);
-                if done.send(Request::Prelit(pos, seq, region)).is_err() {
+            Job::Prelight(pos, seq, mut region, borders) => {
+                let centre_borders = prelight_region(&mut region, &borders, &mut relighter);
+                if done
+                    .send(Request::Prelit(
+                        pos,
+                        seq,
+                        region,
+                        Some(Arc::new(centre_borders)),
+                    ))
+                    .is_err()
+                {
                     return;
                 }
                 continue;
@@ -1633,8 +1653,9 @@ fn work(generator: &dyn Staged, mut worker: WorkerGuard, done: &Sender<Request>)
 
 pub(super) fn prelight_region(
     region: &mut [Option<Box<Chunk>>; 9],
+    borders: &[Option<Arc<glowberry_light::BorderFaces>>; 9],
     relighter: &mut Option<glowberry_light::Relighter>,
-) {
+) -> glowberry_light::BorderFaces {
     let height = region[4]
         .as_ref()
         .expect("prelight centre chunk")
@@ -1645,14 +1666,17 @@ pub(super) fn prelight_region(
         slot => slot.insert(glowberry_light::Relighter::new(height)),
     };
     let mut refs: [Option<&mut Chunk>; 9] = region.each_mut().map(|slot| slot.as_deref_mut());
-    timing::LIGHT.measure(|| engine.prelight_region(&mut refs));
+    let border_refs: [Option<&glowberry_light::BorderFaces>; 9] =
+        borders.each_ref().map(|slot| slot.as_deref());
+    timing::LIGHT.measure(|| engine.prelight_region(&mut refs, &border_refs))
 }
 
 #[cfg(feature = "embedded")]
 pub(super) fn prelight_region_chunks(
     region: &mut [Option<Chunk>; 9],
+    borders: &[Option<glowberry_light::BorderFaces>; 9],
     relighter: &mut Option<glowberry_light::Relighter>,
-) {
+) -> glowberry_light::BorderFaces {
     let height = region[4]
         .as_ref()
         .expect("prelight centre chunk")
@@ -1663,7 +1687,9 @@ pub(super) fn prelight_region_chunks(
         slot => slot.insert(glowberry_light::Relighter::new(height)),
     };
     let mut refs: [Option<&mut Chunk>; 9] = region.each_mut().map(Option::as_mut);
-    timing::LIGHT.measure(|| engine.prelight_region(&mut refs));
+    let border_refs: [Option<&glowberry_light::BorderFaces>; 9] =
+        borders.each_ref().map(Option::as_ref);
+    timing::LIGHT.measure(|| engine.prelight_region(&mut refs, &border_refs))
 }
 
 impl Job {

@@ -237,6 +237,10 @@ impl ChunkLight {
         self.unsaved
     }
 
+    pub(crate) fn set_unsaved(&mut self, unsaved: bool) {
+        self.unsaved = unsaved;
+    }
+
     /// Takes a copy of a chunk out of the drain it was made during: out of
     /// the work area, its layers as compact as a finished drain leaves
     /// them and with no sections to report. A world that copies a chunk as

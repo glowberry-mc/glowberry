@@ -288,10 +288,10 @@ impl Inline {
                 let Generation::Staged(pipeline) = &self.worker.generation else {
                     unreachable!()
                 };
-                let Some(Job::Prelight(pos, seq, region)) = pipeline.take_job() else {
+                let Some(Job::Prelight(pos, seq, region, _)) = pipeline.take_job() else {
                     unreachable!()
                 };
-                self.worker.handle(Request::Prelit(pos, seq, region));
+                self.worker.handle(Request::Prelit(pos, seq, region, None));
             }
         }
         self.worker.save_unclaimed(&self.requests, inbox, time);

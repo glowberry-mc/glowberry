@@ -154,26 +154,40 @@ impl WorldgenWorker {
         let centre = transfer::pos(&mut input).expect("valid worldgen job");
         if stage == LIGHT {
             let mut region: [Option<Chunk>; 9] = std::array::from_fn(|_| None);
-            for slot in &mut region {
+            let mut borders: [Option<glowberry_light::BorderFaces>; 9] =
+                std::array::from_fn(|_| None);
+            for (slot, border_slot) in region.iter_mut().zip(borders.iter_mut()) {
                 let tag = input.get_u8();
-                if tag != 0 {
-                    let mut chunk = Chunk::empty_in(height);
-                    for section in &mut chunk.sections {
-                        *section = chunk::Section::read_job(&mut input, false, false)
-                            .expect("valid worldgen job");
+                match tag {
+                    0 => {}
+                    1 | 2 => {
+                        let mut chunk = Chunk::empty_in(height);
+                        for section in &mut chunk.sections {
+                            *section = chunk::Section::read_job(&mut input, false, false)
+                                .expect("valid worldgen job");
+                        }
+                        if tag == 2 {
+                            chunk.light = ChunkLight::read_prelit(height, &mut input)
+                                .expect("valid worldgen job");
+                        }
+                        *slot = Some(chunk);
                     }
-                    if tag == 2 {
-                        chunk.light = ChunkLight::read_prelit(height, &mut input)
-                            .expect("valid worldgen job");
+                    3 => {
+                        *border_slot = Some(
+                            glowberry_light::BorderFaces::read(height, &mut input)
+                                .expect("valid worldgen job"),
+                        );
                     }
-                    *slot = Some(chunk);
+                    _ => panic!("unknown light slot tag"),
                 }
             }
             bytes.truncate(HEADER);
-            generation::prelight_region_chunks(&mut region, &mut self.light);
+            let centre_borders =
+                generation::prelight_region_chunks(&mut region, &borders, &mut self.light);
             for chunk in region.iter().flatten() {
                 chunk.light.write_prelit(&mut bytes);
             }
+            centre_borders.write(&mut bytes);
             return WorldgenReply::seal(bytes);
         }
 
@@ -300,13 +314,12 @@ impl Loans {
         out.put_u8(stage_of(&job));
         out.put_u8(self.dimension as u8);
         transfer::put_pos(&mut out, job.target().0);
-        if let Job::Prelight(_, _, region) = &job {
-            // Read-only blocks (and any cached prelight on neighbours) go out once.
-            // Only light comes back.
-            for slot in region.iter() {
-                match slot {
-                    None => out.put_u8(0),
-                    Some(chunk) => {
+        if let Job::Prelight(_, _, region, borders) = &job {
+            // Read-only blocks (and any cached isolated prelight on neighbours)
+            // or finished neighbours' outer faces go out once. Only light comes back.
+            for (slot, border) in region.iter().zip(borders.iter()) {
+                match (slot, border) {
+                    (Some(chunk), _) => {
                         let prelit = chunk.light.is_prelit();
                         out.put_u8(if prelit { 2 } else { 1 });
                         for section in &chunk.sections {
@@ -316,6 +329,11 @@ impl Loans {
                             chunk.light.write_prelit(&mut out);
                         }
                     }
+                    (None, Some(border)) => {
+                        out.put_u8(3);
+                        border.write(&mut out);
+                    }
+                    (None, None) => out.put_u8(0),
                 }
             }
         } else {
@@ -361,17 +379,19 @@ impl Loans {
         // The frame length and checksum were verified before decoding. Keep
         // the loan until the decoder has consumed precisely its payload too.
         let result = match &mut self.pending[index].1 {
-            Job::Prelight(_, _, region) => {
+            Job::Prelight(_, _, region, _) => {
                 let mut lights: [Option<ChunkLight>; 9] = std::array::from_fn(|_| None);
                 for (slot, out) in region.iter().zip(lights.iter_mut()) {
                     if slot.is_some() {
                         *out = Some(ChunkLight::read_prelit(height, &mut input)?);
                     }
                 }
+                let centre_borders = glowberry_light::BorderFaces::read(height, &mut input)?;
                 if !input.is_empty() {
                     return None;
                 }
-                let (_, Job::Prelight(_, seq, mut region)) = self.pending.swap_remove(index) else {
+                let (_, Job::Prelight(_, seq, mut region, _)) = self.pending.swap_remove(index)
+                else {
                     unreachable!()
                 };
                 for (slot, light) in region.iter_mut().zip(lights) {
@@ -379,7 +399,12 @@ impl Loans {
                         chunk.light = light;
                     }
                 }
-                Ok(Request::Prelit(at, seq, region))
+                Ok(Request::Prelit(
+                    at,
+                    seq,
+                    region,
+                    Some(Arc::new(centre_borders)),
+                ))
             }
             Job::Terrain(..) => {
                 let decoded = transfer::decode(&mut input, height, true, true)?;
@@ -499,7 +524,7 @@ mod tests {
         let at = ChunkPos { x: 7, z: -1 };
         let mut region: Box<[Option<Box<Chunk>>; 9]> = Box::default();
         region[4] = Some(Box::new(Chunk::empty_in(height)));
-        let job = loans.issue(Job::Prelight(at, 0, region), false);
+        let job = loans.issue(Job::Prelight(at, 0, region, Box::default()), false);
         let mut header = job.as_ref()[..HEADER].to_vec();
         header[STAGE] |= REPLY;
         for (offset, mask) in [

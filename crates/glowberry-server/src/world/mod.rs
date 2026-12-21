@@ -3357,4 +3357,117 @@ mod tests {
         assert_eq!(generator.str("type"), Some("minecraft:flat"));
         fs::remove_dir_all(&dir).unwrap();
     }
+
+    #[test]
+    fn generated_world_light_matches_fresh_relight() {
+        use glowberry_light::{Channel, ChunkLight, LightWorld, Relighter};
+
+        struct Fresh(HashMap<ChunkPos, Chunk>);
+
+        impl LightWorld for Fresh {
+            type Chunk = Chunk;
+            fn chunk(&self, x: i32, z: i32) -> Option<&Chunk> {
+                self.0.get(&ChunkPos { x, z })
+            }
+            fn chunk_mut(&mut self, x: i32, z: i32) -> Option<&mut Chunk> {
+                self.0.get_mut(&ChunkPos { x, z })
+            }
+        }
+
+        fn positions(radius: i32, spiral: bool) -> Vec<ChunkPos> {
+            let mut out: Vec<_> = (-radius..=radius)
+                .flat_map(|z| (-radius..=radius).map(move |x| ChunkPos { x, z }))
+                .collect();
+            if spiral {
+                out.sort_by_key(|p| p.x.abs().max(p.z.abs()));
+            }
+            out
+        }
+
+        // Check several seeds, worker counts, load orders and structure settings
+        // against a fresh Relighter over the exact same finished blocks.
+        let radius = std::env::var("GLOWBERRY_FRESH_LIGHT_RADIUS")
+            .ok()
+            .and_then(|v| v.parse::<i32>().ok())
+            .unwrap_or(5);
+        let compare = radius - 2;
+        let cases = [
+            (42i64, 1usize, false, false),
+            (42, 2, false, true),
+            (2024, 3, true, false),
+            (12345, 2, true, false),
+        ];
+        for (seed, threads, spiral, structures) in cases {
+            let dir = temp_world(&format!(
+                "fresh-light-{seed}-{threads}-{spiral}-{structures}"
+            ));
+            let mut world = World::open(&Config {
+                world: dir.clone(),
+                level_type: LevelType::Normal,
+                generate_structures: structures,
+                worldgen_threads: threads,
+                seed: Some(seed),
+                ..Config::default()
+            })
+            .unwrap();
+            for pos in positions(radius, spiral) {
+                world.chunk(pos);
+            }
+            while world.waiting_chunks() > 0 {
+                world.tick();
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            for _ in 0..5 {
+                world.tick();
+            }
+
+            let height = world.chunk(ChunkPos { x: 0, z: 0 }).unwrap().light.height();
+            let mut fresh = Fresh(HashMap::new());
+            let mut engine = Relighter::new(height);
+            for pos in positions(radius, false) {
+                let mut chunk = world.chunk(pos).unwrap().clone();
+                chunk.light = ChunkLight::new(height);
+                fresh.0.insert(pos, chunk);
+                engine.chunk_loaded(pos.x, pos.z);
+            }
+            engine.drain(&mut fresh);
+
+            let (min_y, max_y) = (
+                height.min_light_y(),
+                height.min_light_y() + 16 * height.light_sections() as i32,
+            );
+            let mut diffs = 0usize;
+            let mut first = None;
+            for pos in positions(compare, false) {
+                let actual = &world.chunk(pos).unwrap().light;
+                let expected = &fresh.0[&pos].light;
+                for y in min_y..max_y {
+                    for z in 0..16 {
+                        for x in 0..16 {
+                            for channel in Channel::BOTH {
+                                let got = actual.level(channel, x, y, z);
+                                let want = expected.level(channel, x, y, z);
+                                if got != want {
+                                    diffs += 1;
+                                    if first.is_none() {
+                                        first = Some(format!(
+                                            "{channel:?} at {} {y} {}: world={got} fresh={want}",
+                                            pos.x * 16 + x as i32,
+                                            pos.z * 16 + z as i32
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            world.shutdown();
+            let _ = fs::remove_dir_all(&dir);
+            assert_eq!(
+                diffs, 0,
+                "seed={seed} threads={threads} spiral={spiral} structures={structures} radius={radius}: {diffs} voxel diffs (first: {first:?})"
+            );
+        }
+    }
 }
