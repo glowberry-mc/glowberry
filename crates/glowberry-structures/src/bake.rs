@@ -60,6 +60,76 @@ struct Root {
     sets: Span<definitions::SetRecord>,
     templates: Section<Span<Entry>>,
     jigsaw: Section<pools::Baked>,
+    tags: Section<Span<TagRecord>>,
+}
+
+/// A structure tag and the definitions in it. Only `/locate` reads them.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct TagRecord {
+    id: Str,
+    members: Span<u16>,
+}
+
+/// Every structure id in registry order, then each tag's name (without its
+/// `#`) and members. Kept from the first lookup by name.
+struct Names {
+    ids: Ids,
+    tags: Box<[(&'static str, Ids)]>,
+}
+
+type Ids = Box<[&'static str]>;
+
+fn names() -> &'static Names {
+    static NAMES: OnceLock<Names> = OnceLock::new();
+    NAMES.get_or_init(|| {
+        let ids: Ids = structures().map(|structure| structure.id()).collect();
+        let view = CONTENT.get().image().section(CONTENT.get().tags);
+        let tags = view.slice(*view).iter().map(|tag| {
+            let members = view.slice(tag.members);
+            let members = members.iter().map(|&i| ids[usize::from(i)]).collect();
+            (view.str(tag.id), members)
+        });
+        Names {
+            tags: tags.collect(),
+            ids,
+        }
+    })
+}
+
+/// The structures a command names: one by its id, or a tag's by its name
+/// after a `#`.
+pub fn named(name: &str) -> Option<&'static [&'static str]> {
+    let names = names();
+    if let Some(tag) = name.strip_prefix('#') {
+        let index = names.tags.binary_search_by(|(id, _)| (*id).cmp(tag)).ok()?;
+        return Some(&names.tags[index].1);
+    }
+    let index = names.ids.binary_search(&name).ok()?;
+    Some(&names.ids[index..=index])
+}
+
+/// The block of its chunk, by x and z, that a structure is said to be at.
+pub fn locate_offset(id: &str) -> [i32; 2] {
+    let index = structures().position(|structure| structure.id() == id);
+    sets()
+        .find(|set| {
+            let mut members = set.structures.iter();
+            members.any(|member| Some(usize::from(member.structure)) == index)
+        })
+        .map_or([0; 2], |set| set.offset)
+}
+
+/// Every structure id and every structure tag, each in order.
+pub fn all_names() -> (
+    impl Iterator<Item = &'static str>,
+    impl Iterator<Item = &'static str>,
+) {
+    let names = names();
+    (
+        names.ids.iter().copied(),
+        names.tags.iter().map(|&(tag, _)| tag),
+    )
 }
 
 pub(crate) fn structure(index: usize) -> Definition {
@@ -323,6 +393,7 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
             .collect();
         out.slice(&entries)
     });
+    let tags = definitions::bake_tags(source, out)?;
     out.begin_index();
     let (definitions, sets) = definitions::bake(source, out)?;
     out.root(&Root {
@@ -330,6 +401,7 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
         definitions,
         sets,
         jigsaw,
+        tags,
     });
     Ok(())
 }

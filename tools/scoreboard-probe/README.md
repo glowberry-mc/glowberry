@@ -87,6 +87,11 @@ The operator checks that each pig has exactly one tagged cow a block above it,
 that a terminal count reaches the scoreboard and that a tagged chicken summoned in
 the Nether from the overworld is nearby after the dimension change.
 
+The `locations` mode records the `/forceload`, `/locate` and `/spreadplayers`
+trees at each permission level and the point of interest behind every block
+state. The [admin probe](../admin-probe/README.md#forced-chunks-searches-and-spreads)
+replays them.
+
 ## World borders
 
 Choose five fresh absolute paths outside the checkout for `ref`, `extra`, `shots`, `spawn` and

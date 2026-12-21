@@ -281,7 +281,10 @@ impl Game {
         for index in 0..self.entities.len() {
             let slot = self.entities.at(index);
             if self.entities.parent(slot).is_none() {
-                self.tick_tree(slot, shade, None);
+                let [x, _, z] = self.entities.identity(slot).2;
+                if !self.world.forced.entities_wait(ChunkPos::containing(x, z)) {
+                    self.tick_tree(slot, shade, None);
+                }
             }
         }
         self.cramming_limit = prev_cramming;

@@ -10,6 +10,9 @@ mod data;
 mod effects;
 mod experience;
 mod feedback;
+mod forceload;
+pub(super) mod later;
+mod locate;
 mod loot;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod management;
@@ -18,7 +21,10 @@ pub(super) mod profiles;
 mod recipe;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(super) mod remote;
+#[cfg(test)]
+mod replay;
 mod scoreboard;
+mod spread;
 mod summon;
 mod tags;
 mod vanilla;
@@ -516,7 +522,10 @@ pub(super) fn cart_command(
     };
     match parsed.execute {
         Some(Execute::World(run)) if parsed.context.next.is_none() => {
-            run(game, sender, &parsed.context).is_ok()
+            let source = chain::Source::new(game, sender, &parsed.context);
+            let passed = run(game, sender, &parsed.context).is_ok();
+            later::queue(game, source, &parsed.context, input, false, None);
+            passed
         }
         Some(run @ (Execute::World(_) | Execute::Condition)) => {
             let mut success = false;
@@ -572,7 +581,11 @@ fn dispatch(game: &mut Game, source: Sender, input: &str, level: u8, origin: Opt
     }
     let result = match parsed.execute {
         Some(Execute::World(run) | Execute::Native(run)) if parsed.cursor == input.len() => {
-            run(game, source, &parsed.context)
+            // Taken now, since the command can renumber players.
+            let sender = chain::Source::new(game, source, &parsed.context);
+            let result = run(game, source, &parsed.context);
+            later::queue(game, sender, &parsed.context, input, false, None);
+            result
         }
         #[cfg(feature = "plugins")]
         Some(Execute::Plugin { slot, handler }) if parsed.cursor == input.len() => source
@@ -670,6 +683,12 @@ pub(super) fn complete(game: &mut Game, source: usize, id: i32, input: &str) {
                         })
                         .map(suggestion),
                 );
+            }
+            NodeKind::Argument(_, CommandArgument::ResourceOrTag(registry)) => {
+                locate::suggest(registry, &lowercase, &mut suggestions);
+            }
+            NodeKind::Argument(_, CommandArgument::ColumnPos) if prefix.is_empty() => {
+                suggestions.extend(["~", "~ ~"].map(suggestion));
             }
             NodeKind::Argument(_, CommandArgument::EntityAnchor) => {
                 suggestions.extend(
@@ -1179,6 +1198,8 @@ struct Context<'a> {
     next: Option<Box<Context<'a>>>,
     /// The terminal runs once per branch. Unit commands default to one.
     result: std::cell::Cell<Option<i32>>,
+    /// What a command that returned early still has to do.
+    later: std::cell::Cell<Option<later::Job>>,
     permission: u8,
     raw_args: &'a str,
     origin: Option<[f64; 3]>,
@@ -1214,6 +1235,8 @@ enum Argument<'a> {
     Position(Coordinates<3>),
     Rotation(Coordinates<2>),
     Horizontal(Coordinates<2>),
+    /// A block column. The height is always relative.
+    Column(Coordinates<3>),
     BlockState(BlockState, Option<Box<glowberry_nbt::Compound>>),
     BlockPredicate(BlockPredicate),
     Particle(i32, String),
@@ -1330,6 +1353,7 @@ fn parse_arg<'a>(
             Argument::String(Cow::Borrowed(axes))
         }
         CommandArgument::Double => Argument::Double(reader.number()?),
+        CommandArgument::ColumnPos => Argument::Column(Coordinates::parse_column(reader)?),
         CommandArgument::Vec2 => Argument::Horizontal(Coordinates::parse(reader, true)?),
         CommandArgument::BoundedDouble { min, max } => {
             let start = reader.pos;
@@ -1372,7 +1396,6 @@ fn parse_arg<'a>(
             Argument::String(id)
         }
         CommandArgument::Heightmap
-        | CommandArgument::Biome
         | CommandArgument::Function
         | CommandArgument::FloatRange
         | CommandArgument::SlotSource
@@ -1482,6 +1505,27 @@ fn parse_arg<'a>(
             Argument::BlockState(state, nbt)
         }
         CommandArgument::BlockPredicate => Argument::BlockPredicate(BlockPredicate::parse(reader)?),
+        CommandArgument::ResourceOrTag(registry) => {
+            let tag = reader.eat('#');
+            let id = arguments::normalise_id(arguments::parse_resource_location(reader)?);
+            let key = if tag {
+                Cow::Owned(format!("#{id}"))
+            } else {
+                id.clone()
+            };
+            if !locate::known(registry, &key) {
+                return Err(CommandError::with_args(
+                    if tag {
+                        "argument.resource_tag.not_found"
+                    } else {
+                        "argument.resource.not_found"
+                    },
+                    [id.into_owned().into(), registry.into()],
+                    Some(reader.pos),
+                ));
+            }
+            Argument::String(key)
+        }
         CommandArgument::Resource(registry @ ("minecraft:world_clock" | "minecraft:timeline")) => {
             let raw = arguments::parse_resource_location(reader)?;
             let full = arguments::normalise_id(raw);

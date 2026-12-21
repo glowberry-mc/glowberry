@@ -65,6 +65,7 @@ use super::{
     generation::{Done, Pool, Terrain},
     maps,
     pipeline::{Pipeline, Stage, Stored},
+    poi,
     storage::{self, Status},
     timing,
 };
@@ -148,6 +149,7 @@ pub enum Request {
     LoadMap(i32),
     RemoveMapFrame(i32, BlockPos),
     CheckLodestone(BlockPos),
+    FindPoints(poi::Batch),
     MapWork(maps::Work),
     InspectMap(Box<maps::Locate>, ChunkPos),
     MapReference(Box<maps::Candidate>, MapTarget, Sender<maps::Reference>),
@@ -1053,11 +1055,11 @@ impl Worker {
                     self.handle(Request::Load(pos));
                 }
             }
-            Request::MapWork(work) => {
-                if let Generation::Staged(pipeline) = &self.generation {
-                    pipeline.map_work(work);
-                }
-            }
+            Request::MapWork(work) => match (&self.generation, work) {
+                (Generation::Staged(pipeline), work) => pipeline.map_work(work),
+                (Generation::Flat(flat), maps::Work::Biome(search)) => search.uniform(flat.biome),
+                _ => {}
+            },
             Request::InspectMap(mut search, pos) => {
                 // Unloaded, spent starts go straight back to the next cell.
                 // A live chunk may have changed since its last save.
@@ -1111,6 +1113,25 @@ impl Worker {
                     })
                 });
                 let _ = self.loaded.send(Loaded::Lodestone(at, found));
+            }
+            Request::FindPoints(batch) => {
+                let partials = match &self.generation {
+                    Generation::Staged(pipeline) => Some(pipeline.as_ref()),
+                    Generation::Flat(_) => None,
+                };
+                batch.run(|pos| {
+                    read(
+                        &mut self.storage,
+                        &self.pending,
+                        partials,
+                        self.zoom_seed,
+                        pos,
+                        self.height,
+                        &timing::READS,
+                    )
+                    .ok()
+                    .flatten()
+                });
             }
             Request::Load(pos) => {
                 if let Some(loaded) = self.load(pos) {
@@ -1788,7 +1809,7 @@ impl Worker {
             None if candidate.starts.is_empty() => return Ok(maps::Reference::Load),
             None => storage::map_chunk(candidate),
         };
-        let Some(start) = map_start(&mut data, target) else {
+        let Some((id, start)) = map_start(&mut data, target) else {
             return Ok(maps::Reference::Taken);
         };
         if target.skip_known {
@@ -1798,7 +1819,7 @@ impl Worker {
                 .and_then(|bytes| write_region(&mut self.storage, pos, &bytes))
                 .map_err(|e| e.to_string())?;
         }
-        Ok(maps::Reference::Available)
+        Ok(maps::Reference::Available(id))
     }
 
     fn refresh_rooms(&mut self, root: ChunkPos) -> Result<(), String> {
@@ -1828,17 +1849,20 @@ impl Worker {
     }
 }
 
-fn map_start(data: &mut ChunkData, target: MapTarget) -> Option<&mut glowberry_nbt::Compound> {
+fn map_start(
+    data: &mut ChunkData,
+    target: MapTarget,
+) -> Option<(&'static str, &mut glowberry_nbt::Compound)> {
     let starts = data
         .extra
         .compound_mut("structures")?
         .compound_mut("starts")?;
-    let id = target.structures.iter().find(|id| {
+    let id = *target.structures.iter().find(|id| {
         starts
             .compound(id)
             .is_some_and(|s| maps::usable(s, id, target.skip_known))
     })?;
-    starts.compound_mut(id)
+    Some((id, starts.compound_mut(id)?))
 }
 
 fn saved_rooms<'a>(

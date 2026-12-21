@@ -124,6 +124,16 @@ impl End {
         }
     }
 
+    /// Every biome this can place, by registry id.
+    pub fn possible_biomes(&self) -> &[u16] {
+        &self.biomes
+    }
+
+    /// The biome of the column of quart cells at `qx`, `qz`.
+    pub fn biome_at_quart(&self, qx: i32, qz: i32) -> u16 {
+        self.biome(qx >> 2, qz >> 2)
+    }
+
     /// All quart cells of a chunk share the centre's classification.
     fn biome(&self, x: i32, z: i32) -> u16 {
         if central(x, z) {

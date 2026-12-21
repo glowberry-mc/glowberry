@@ -138,14 +138,19 @@ impl Game {
         // An in-flight load may already have read this position. Wait for
         // it before saving anything that has crossed over into that chunk.
         let crossings = std::mem::take(&mut self.crossings);
+        let dimension = self.dimension();
+        let commands = self.later.iter().flat_map(|c| c.views(dimension));
+        let commands: Vec<_> = commands.collect();
         self.persist_entities(true, |world, players, entities, pos| {
             !crossings
                 .iter()
                 .any(|trip| trip.holds(world.dimension(), pos))
                 && !world.is_loading(pos)
-                && (!world.has_entity_chunk(pos) || !players.iter().any(|p| p.view.contains(pos)))
+                && !(world.has_entity_chunk(pos)
+                    && (players.iter().any(|p| p.view.contains(pos)) || world.forced.holds(pos)))
                 && !entities.held_by_pearl(pos)
                 && !entities.exit_views().any(|view| view.contains(pos))
+                && !commands.iter().any(|view| view.contains(pos))
         });
         self.crossings = crossings;
     }
@@ -315,12 +320,16 @@ pub(super) mod tests {
             online_mode: false,
             ..Config::default()
         };
+        open_config(config, mobs)
+    }
+
+    pub(in crate::game) fn open_config(config: Config, mobs: MobRegistry) -> Game {
         let world = World::open_with_mobs(&config, mobs).unwrap();
         let shared = Arc::new(Shared {
-            config,
             online: 0.into(),
             session_id: Uuid::new_v4(),
-            admin: RwLock::new(AdminLists::load(dir, false)),
+            admin: RwLock::new(AdminLists::load(&config.world, false)),
+            config,
             shutdown: Default::default(),
         });
         Game::new(shared, world)

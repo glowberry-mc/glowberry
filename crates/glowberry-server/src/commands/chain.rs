@@ -29,6 +29,41 @@ pub(in crate::game) struct Source {
 }
 
 impl Source {
+    /// Who runs a command and where, in a form that outlasts this tick.
+    pub(super) fn new(game: &Game, sender: Sender, context: &Context<'_>) -> Self {
+        if let Sender::Branch(source) = sender {
+            return source;
+        }
+        let (pos, yaw, pitch) = sender.location(game, context);
+        let (silent, cart, actor) = match sender {
+            Sender::Cart {
+                entity_id,
+                track_output,
+                ..
+            } => (!track_output, true, entity_id),
+            _ => (
+                false,
+                false,
+                sender.player().ok().map(|i| game.players[i].entity_id),
+            ),
+        };
+        Self {
+            pos: context.origin.unwrap_or(pos),
+            rot: [yaw, pitch],
+            dim: game.dimension(),
+            eyes: false,
+            reply: sender.conn(game),
+            silent,
+            cart,
+            player: None,
+            actor,
+        }
+    }
+
+    pub(super) fn dimension(self) -> Dimension {
+        self.dim
+    }
+
     pub(super) fn reply(self, game: &Game, text: Text) {
         if self.silent || self.cart {
             return;
@@ -42,7 +77,7 @@ impl Source {
         }
     }
 
-    fn enter(mut self, game: &mut Game) -> Sender {
+    pub(super) fn enter(mut self, game: &mut Game) -> Sender {
         game.enter(self.dim);
         self.player = game
             .players
@@ -134,7 +169,7 @@ impl Body {
 }
 
 impl Context<'_> {
-    fn word(&self, key: &str) -> &str {
+    pub(super) fn word(&self, key: &str) -> &str {
         match self.get(key) {
             Some(Argument::String(s)) => s,
             _ => unreachable!("missing {key}"),
@@ -169,31 +204,8 @@ pub(super) fn run(
     mut observe: impl FnMut(Option<i32>),
 ) {
     let home = game.dimension();
-    let (pos, yaw, pitch) = sender.location(game, context);
-    let reply = sender.conn(game);
-    let (silent, cart, actor) = match sender {
-        Sender::Cart {
-            entity_id,
-            track_output,
-            ..
-        } => (!track_output, true, entity_id),
-        _ => (
-            false,
-            false,
-            sender.player().ok().map(|i| game.players[i].entity_id),
-        ),
-    };
-    let source = Source {
-        pos: context.origin.unwrap_or(pos),
-        rot: [yaw, pitch],
-        dim: home,
-        eyes: false,
-        reply,
-        silent,
-        cart,
-        player: None,
-        actor,
-    };
+    let source = Source::new(game, sender, context);
+    let reply = source.reply;
     let mut branches = vec![Branch {
         source,
         stores: None,
@@ -280,6 +292,18 @@ pub(super) fn run(
                 "Fabric commands cannot run through execute",
             )),
         };
+        if later::queue(
+            game,
+            branch.source,
+            step,
+            input,
+            forked,
+            branch.stores.clone(),
+        ) {
+            // As good as passed for a command block. Stores wait.
+            observe(Some(1));
+            continue;
+        }
         observe(outcome.as_ref().ok().copied());
         if let Some(store) = branch.stores {
             store.write(game, outcome.as_ref().ok().copied());
@@ -516,7 +540,11 @@ fn condition(game: &mut Game, sender: Sender, ctx: &Context<'_>, terminal: bool)
         matched_empty = result == Some(0);
         result.unwrap_or(0)
     } else if ctx.has_literal("loaded") {
-        i32::from(game.world.loaded(ChunkPos::of_block(pos("pos"))).is_some())
+        i32::from(
+            game.world
+                .ticking_chunk(ChunkPos::of_block(pos("pos")))
+                .is_some(),
+        )
     } else if let Some(Argument::BlockPredicate(predicate)) = ctx.get("block") {
         let p = pos("pos");
         world::check_pos_loaded(game, p)?;
@@ -609,7 +637,7 @@ fn condition(game: &mut Game, sender: Sender, ctx: &Context<'_>, terminal: bool)
     }
 }
 
-struct Store {
+pub(super) struct Store {
     previous: Option<Rc<Self>>,
     success: bool,
     target: Destination,
@@ -668,7 +696,7 @@ impl Store {
             previous,
         })
     }
-    fn write(&self, game: &mut Game, result: Option<i32>) {
+    pub(super) fn write(&self, game: &mut Game, result: Option<i32>) {
         if let Some(previous) = &self.previous {
             previous.write(game, result);
         }

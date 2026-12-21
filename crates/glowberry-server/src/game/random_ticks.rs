@@ -43,6 +43,14 @@ impl Game {
                 }
             }
         }
+        for index in 0..self.world.forced.chunks().len() {
+            let pos = self.world.forced.chunks()[index];
+            if !self.players.iter().any(|player| {
+                player.game_mode != GameMode::Spectator && random_ticks_here(player, pos, radius)
+            }) {
+                self.random_tick_chunk(pos, speed);
+            }
+        }
     }
 
     pub(super) fn random_tick_chunk(&mut self, pos: ChunkPos, speed: i32) {

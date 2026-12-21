@@ -1,9 +1,11 @@
 //! Structure definitions and their placement grids.
 
-use bytemuck::CheckedBitPattern;
-use glowberry_bake::{Error, Pod, Source, Span, Str, View, Writer, Zeroable};
+use std::collections::BTreeSet;
 
-use super::{flag, int, number, text};
+use bytemuck::CheckedBitPattern;
+use glowberry_bake::{Error, Pod, Section, Source, Span, Str, View, Writer, Zeroable};
+
+use super::{TagRecord, flag, int, number, text};
 use crate::definition::{
     BiomeList, Biomes, Definition, Kind, PortalGround, PortalSetup, PortalSetups, Reduction,
     RingSpread, Set, SetMember, Spread,
@@ -148,11 +150,14 @@ pub(super) struct SetRecord {
     members: Span<SetMember>,
     spread: Span<SpreadRecord>,
     rings: Span<RingRecord>,
+    /// Where in a chunk its starts are said to be.
+    offset: [i32; 2],
 }
 
 pub(super) fn decode_set(view: View<SetRecord>) -> Set {
     Set {
         id: view.str(view.id),
+        offset: view.offset,
         structures: view.slice(view.members),
         spread: (!view.spread.is_empty()).then(|| {
             let spread = &view.slice(view.spread)[0];
@@ -199,6 +204,57 @@ struct RingRecord {
     distance: i32,
     spread: u32,
     count: u32,
+}
+
+/// Structure tags by name, with their members in registry order.
+pub(super) fn bake_tags(
+    source: &dyn Source,
+    out: &mut Writer,
+) -> Result<Section<Span<TagRecord>>, Error> {
+    let structures = source.resources("worldgen/structure")?;
+    let files = source.resources("tags/worldgen/structure")?;
+    let mut tags = Vec::with_capacity(files.len());
+    for file in &files {
+        let mut members = BTreeSet::new();
+        let mut seen = vec![file.id.clone()];
+        let mut next = 0;
+        while let Some(id) = seen.get(next).cloned() {
+            next += 1;
+            let file = files
+                .iter()
+                .find(|file| file.id == id)
+                .unwrap_or_else(|| panic!("no structure tag {id}"));
+            let json = source.json(&file.path)?;
+            for value in json["values"].as_array().expect("a tag's values") {
+                let id = value
+                    .get("id")
+                    .unwrap_or(value)
+                    .as_str()
+                    .expect("a tag member");
+                if let Some(tag) = id.strip_prefix('#') {
+                    if !seen.iter().any(|seen| seen == tag) {
+                        seen.push(tag.to_owned());
+                    }
+                } else {
+                    let index = structures
+                        .binary_search_by(|entry| entry.id.as_str().cmp(id))
+                        .unwrap_or_else(|_| panic!("no structure {id}"));
+                    members.insert(u16::try_from(index).expect("a structure index"));
+                }
+            }
+        }
+        tags.push((file.id.clone(), Vec::from_iter(members)));
+    }
+    Ok(out.section(|out| {
+        let records: Vec<_> = tags
+            .iter()
+            .map(|(id, members)| TagRecord {
+                id: out.str(id),
+                members: out.slice(members),
+            })
+            .collect();
+        out.slice(&records)
+    }))
 }
 
 pub(super) fn bake(
@@ -346,6 +402,9 @@ pub(super) fn bake(
                 count: u32::try_from(int(json, "count")).expect("a ring count"),
             };
             record.rings = out.slice(&[rings]);
+        }
+        if let Some(offset) = json["locate_offset"].as_array() {
+            record.offset = [0, 2].map(|axis| offset[axis].as_i64().expect("an offset") as i32);
         }
         placements.push(record);
     }

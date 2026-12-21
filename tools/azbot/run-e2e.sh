@@ -26,7 +26,7 @@ case "$mode" in
     walk-flat|remote) args=() ;;
     walk-seed-42) level=normal; args=() ;;
     nether|portal-entities) level=normal; structures=false ;;
-    piglin|ghast|strider|spawning) level=normal ;;
+    piglin|ghast|strider|spawning|locations) level=normal ;;
     decor|utility|wildlife|special-mobs|stats|advancements|survival|craft|special-crafting|maps|effects|beacon|brew|smelt|bucket|aquatic|guardian|hopper|brush|crafter|shelves|loot|bundles|storage|copper|trials|wither|cauldron|plants|bees|farm|transform|adventure|interact|consume|growth|trees|spread|fire|natural|gravity|villager|village|villager-breed|breed|companions|farm-animals|mob|path|zombie|zombie-variants|illagers|creeper|hostiles|skeleton|slime|spider|enderman|piston-entities|redstone|sculk|fortress|recipe|workstations|signs|timber|end|end-eye) ;;
     *) echo "Unknown bot mode: $mode" >&2; exit 2 ;;
 esac
@@ -140,7 +140,7 @@ JSON
     }
     # Protect the bot during setup, including the fortress trip, until it can set the game rules.
     case "$mode" in
-        special-mobs|maps|village|villager|villager-breed|village-mobs|fortress|spider|brew|smelt|ghast|zombie|skeleton|redstone|sculk|enderman) echo 'difficulty=peaceful' > server.properties ;;
+        special-mobs|maps|village|villager|villager-breed|village-mobs|fortress|spider|brew|smelt|ghast|zombie|skeleton|redstone|sculk|enderman|locations) echo 'difficulty=peaceful' > server.properties ;;
         admin)
             printf "enforce-whitelist=true\nop-permission-level=2\n" > server.properties
             printf '%s\n' '[{"uuid":"40f5db53-a47a-33ee-b1f6-db0e20deded4","name":"alice"}]' > whitelist.json
@@ -188,7 +188,7 @@ settings.write_bytes(gzip.compress(data.replace(old, string(b"minecraft:snowy_pl
 PYTHON
     fi
     run_visit "${args[@]}"
-    if [[ ( $mode == border || $mode == scoreboard || $mode == advancements || $mode == loot || $mode == decor || $mode == bundles || $mode == storage || $mode == village || $mode == boat || $mode == mounts ) && $status == 0 ]]; then
+    if [[ ( $mode == border || $mode == locations || $mode == scoreboard || $mode == advancements || $mode == loot || $mode == decor || $mode == bundles || $mode == storage || $mode == village || $mode == boat || $mode == mounts ) && $status == 0 ]]; then
         mv server.log first-server.log
         run_visit "--$mode-restart"
     fi
@@ -257,6 +257,7 @@ case "$mode" in
     wither) grep -Fq "Wither charged, exploded and took damage" bot.txt ;;
     scoreboard) grep -Fq "Sidebar, team and bossbar survived restart" bot.txt ;;
     border) grep -Fq "Moving border survived restart" bot.txt ;;
+    locations) grep -Fq "A forced chunk kept its hopper running before and after the restart" bot.txt ;;
     execute) grep -Fq "Execute forks, tags, scores and Nether verified" bot.txt ;;
     admin) grep -Fq "Permission changes and whitelist disconnect verified" bot.txt ;;
     chat) grep -Fq "Chat spam disconnect" bot.txt ;;

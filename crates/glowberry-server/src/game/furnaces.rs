@@ -9,7 +9,7 @@ use crate::{
         furnace::{Furnace, FurnaceKind},
     },
     container::OpenContainer,
-    world::InventoryTick,
+    world::{InventoryTick, chunk::ChunkPos},
 };
 
 impl Game {
@@ -186,12 +186,16 @@ impl Game {
     /// Daylight detectors read the sky once a second, all on the same tick.
     fn look_at_the_sky(&mut self) {
         let mut detectors = self.world.take_daylight_detectors();
+        let waiting: Vec<_> = detectors
+            .extract_if(.., |pos| self.world.forced.still(ChunkPos::of_block(*pos)))
+            .collect();
         if !detectors.is_empty() {
             let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
             level.update_daylight(&mut detectors);
             let effects = std::mem::take(&mut level.effects);
             self.apply_effects(effects);
         }
+        detectors.extend(waiting);
         self.world.keep_daylight_detectors(detectors);
     }
 

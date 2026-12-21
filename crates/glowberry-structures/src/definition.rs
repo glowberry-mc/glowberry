@@ -174,6 +174,8 @@ pub struct Set {
     /// `None` for placements not worked out yet.
     pub spread: Option<Spread>,
     pub rings: Option<RingSpread>,
+    /// The block of the chunk that `/locate` answers with.
+    pub offset: [i32; 2],
     /// Indices into the structure registry with their weights.
     pub(crate) structures: &'static [SetMember],
 }

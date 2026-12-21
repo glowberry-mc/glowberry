@@ -16,7 +16,7 @@ use glowberry_features::decoration::FeatureWorld;
 use glowberry_nbt::Compound;
 use glowberry_terrain::random::{Xoroshiro, XoroshiroSeeder};
 
-pub use bake::IMAGE;
+pub use bake::{IMAGE, all_names, locate_offset, named};
 pub use placement::{Structures, Terrain};
 pub use shape::wall_under_foliage;
 pub use start::{Bounds, Piece, PieceKind, Start};
