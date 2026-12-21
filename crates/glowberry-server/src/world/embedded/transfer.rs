@@ -100,6 +100,7 @@ impl DecodedChunk {
             heightmaps: self.heightmaps,
             post_processing: self.post_processing,
             noise_biomes,
+            population_light: None,
         }));
         // Replace any fields owned by the worker, including when the new payload is empty.
         chunk.block_entities.clear();

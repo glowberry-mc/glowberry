@@ -276,57 +276,88 @@ fn prelight_region_matches_fresh_3x3_including_corner_light() {
     });
     let mut worker = glowberry_light::Relighter::new(staged.height);
     let no_borders: [Option<&glowberry_light::BorderFaces>; 9] = [None; 9];
-    {
+    let sampled_full = {
         let mut refs: [Option<&mut common::TestChunk>; 9] =
             region_chunks.each_mut().map(Option::as_mut);
-        worker.prelight_region(&mut refs, &no_borders);
-    }
-    let centre = region_chunks[4].take().unwrap();
-    assert!(centre.light.is_prelit());
-    assert!(!centre.light.is_lit());
+        worker
+            .prelight_region(&mut refs, &no_borders, 1, None, |centre| {
+                centre.light.clone()
+            })
+            .1
+    };
 
-    // Non-centre neighbours must keep only their pure isolated prelight,
-    // never retaining cross-chunk light from other neighbours.
-    let mut isolated_ref = build(&blocks);
-    let mut north_only = isolated_ref.chunks.0.remove(&(0, -1)).unwrap();
-    worker.prelight(&mut north_only);
-    let north_after = region_chunks[1].as_ref().unwrap();
-    for y in -16..80 {
-        for z in 0..16 {
-            for x in 0..16 {
-                for ch in glowberry_light::Channel::BOTH {
-                    assert_eq!(
-                        north_after.light.level(ch, x, y, z),
-                        north_only.light.level(ch, x, y, z),
-                        "neighbour (0, -1) retained cross-chunk {ch:?} light at {x} {y} {z}"
-                    );
-                }
-            }
-        }
-    }
-
-    // Load ONLY the centre chunk into an otherwise empty world and drain:
-    // its light must still match the fully loaded 3x3!
-    let mut isolated = World::new(0, 64);
-    isolated.chunks.0.insert((0, 0), centre);
-    isolated.order.push((0, 0));
-    isolated.engine.chunk_loaded(0, 0);
-    isolated.run();
-
+    // Inside `sample_centre`, the centre matches the fully loaded 3x3.
     for y in -16..80 {
         for z in 0..16 {
             for x in 0..16 {
                 assert_eq!(
-                    isolated.level(x, y, z),
-                    fresh.level(x, y, z),
-                    "isolated prelit centre (block, sky) at {x} {y} {z}"
+                    (
+                        sampled_full.level(glowberry_light::Channel::Block, x, y, z),
+                        sampled_full.level(glowberry_light::Channel::Sky, x, y, z),
+                    ),
+                    fresh.level(x as i32, y, z as i32),
+                    "sampled prelit centre (block, sky) at {x} {y} {z}"
                 );
             }
         }
     }
 
-    // Now test the missing-diagonal case: (-1, -1) already left slots, leaving
-    // only its BorderFaces snapshot. Corner light must still flow (-1,-1) -> (0,-1) -> (0,0).
+    // After `prelight_region` returns, ALL nine chunks (including the centre)
+    // must hold only their pure isolated prelight, never retaining cross-chunk light.
+    let mut isolated_ref = build(&blocks);
+    for (slot, (cx, cz)) in [(4, (0, 0)), (1, (0, -1))] {
+        let mut isolated_only = isolated_ref.chunks.0.remove(&(cx, cz)).unwrap();
+        worker.prelight(&mut isolated_only);
+        let after = region_chunks[slot].as_ref().unwrap();
+        assert!(after.light.is_prelit());
+        assert!(!after.light.is_lit());
+        for y in -16..80 {
+            for z in 0..16 {
+                for x in 0..16 {
+                    for ch in glowberry_light::Channel::BOTH {
+                        assert_eq!(
+                            after.light.level(ch, x, y, z),
+                            isolated_only.light.level(ch, x, y, z),
+                            "chunk ({cx}, {cz}) retained cross-chunk {ch:?} light at {x} {y} {z}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    // Thresholded surface sampling (min_level = 9, y_range = 46..=50) must match
+    // fresh 3x3 for the `max(sky, block) > 8` predicate on every voxel in range.
+    let sampled_surface = {
+        let mut refs: [Option<&mut common::TestChunk>; 9] =
+            region_chunks.each_mut().map(Option::as_mut);
+        worker
+            .prelight_region(&mut refs, &no_borders, 9, Some((46, 50)), |centre| {
+                let mut out = Vec::new();
+                for y in 46..=50 {
+                    for z in 0..16 {
+                        for x in 0..16 {
+                            let sky = centre.light.level(glowberry_light::Channel::Sky, x, y, z);
+                            let blk = centre.light.level(glowberry_light::Channel::Block, x, y, z);
+                            out.push((x, y, z, sky.max(blk) > 8));
+                        }
+                    }
+                }
+                out
+            })
+            .1
+    };
+    for (x, y, z, got) in sampled_surface {
+        let (blk, sky) = fresh.level(x as i32, y, z as i32);
+        assert_eq!(
+            got,
+            sky.max(blk) > 8,
+            "thresholded surface predicate at {x} {y} {z}"
+        );
+    }
+
+    // Missing-diagonal case: (-1, -1) already left slots, leaving only its
+    // BorderFaces snapshot. Corner sky light must still flow (-1,-1) -> (0,-1) -> (0,0).
     let mut with_border = build(&blocks);
     let mut diag = with_border.chunks.0.remove(&(-1, -1)).unwrap();
     worker.prelight(&mut diag);
@@ -345,25 +376,89 @@ fn prelight_region_matches_fresh_3x3_including_corner_light() {
     assert!(region_without_diag[0].is_none());
     let mut borders: [Option<&glowberry_light::BorderFaces>; 9] = [None; 9];
     borders[0] = Some(&decoded);
-    {
+    let sampled_border = {
         let mut refs: [Option<&mut common::TestChunk>; 9] =
             region_without_diag.each_mut().map(Option::as_mut);
-        worker.prelight_region(&mut refs, &borders);
-    }
-    let centre_from_border = region_without_diag[4].take().unwrap();
-    let mut isolated2 = World::new(0, 64);
-    isolated2.chunks.0.insert((0, 0), centre_from_border);
-    isolated2.order.push((0, 0));
-    isolated2.engine.chunk_loaded(0, 0);
-    isolated2.run();
+        worker
+            .prelight_region(&mut refs, &borders, 1, None, |centre| centre.light.clone())
+            .1
+    };
     for y in -16..80 {
         for z in 0..16 {
             for x in 0..16 {
                 assert_eq!(
-                    isolated2.level(x, y, z).1,
-                    fresh.level(x, y, z).1,
-                    "border-seeded centre sky at {x} {y} {z}"
+                    sampled_border.level(glowberry_light::Channel::Sky, x, y, z),
+                    fresh.level(x as i32, y, z as i32).1,
+                    "border-seeded sampled sky at {x} {y} {z}"
                 );
+            }
+        }
+    }
+}
+
+#[test]
+fn prelight_region_orphan_emitter_removal_matches_fresh() {
+    // Diagonal (-1, -1) emits block light that reaches centre (0, 0) through (-1, 0),
+    // then the emitter is removed at promotion (as with unsupported glow lichen).
+    // Because `prelight_region` restores the centre to isolated prelight, final light
+    // after draining all nine chunks matches a fresh relight with no orphaned glow.
+    let mut blocks = Vec::new();
+    for x in -16..32 {
+        for z in -16..32 {
+            blocks.push((x, 0, z, state("stone")));
+            blocks.push((x, 20, z, state("stone")));
+        }
+    }
+    blocks.push((-1, 10, -1, state("glowstone")));
+
+    let mut staged = build(&blocks);
+    let mut region_chunks: [Option<common::TestChunk>; 9] = std::array::from_fn(|i| {
+        let cx = (i % 3) as i32 - 1;
+        let cz = (i / 3) as i32 - 1;
+        staged.chunks.0.remove(&(cx, cz))
+    });
+    let mut worker = glowberry_light::Relighter::new(staged.height);
+    let no_borders: [Option<&glowberry_light::BorderFaces>; 9] = [None; 9];
+    {
+        let mut refs: [Option<&mut common::TestChunk>; 9] =
+            region_chunks.each_mut().map(Option::as_mut);
+        worker.prelight_region(&mut refs, &no_borders, 1, None, |_| ());
+    }
+
+    // Load centre first and drain, then promote diagonal with its emitter removed.
+    let mut world = World::new(0, 64);
+    for (i, chunk) in region_chunks.into_iter().enumerate() {
+        let cx = (i % 3) as i32 - 1;
+        let cz = (i / 3) as i32 - 1;
+        world.chunks.0.insert((cx, cz), chunk.unwrap());
+        world.order.push((cx, cz));
+    }
+    world.engine.chunk_loaded(0, 0);
+    world.run();
+
+    // Remove the glowstone at (-1, 10, -1) as promotion post-processing does.
+    world.set_raw(-1, 10, -1, state("air"));
+    world.engine.block_changed(-1, 10, -1);
+    for &(cx, cz) in &world.order {
+        if (cx, cz) != (0, 0) {
+            world.engine.chunk_loaded(cx, cz);
+        }
+    }
+    world.run();
+
+    blocks.push((-1, 10, -1, state("air")));
+    let mut fresh = build(&blocks);
+    fresh.light_all();
+    for &(cx, cz) in &world.order {
+        for y in -16..80 {
+            for z in cz * 16..cz * 16 + 16 {
+                for x in cx * 16..cx * 16 + 16 {
+                    assert_eq!(
+                        world.level(x, y, z),
+                        fresh.level(x, y, z),
+                        "orphaned light at {x} {y} {z}"
+                    );
+                }
             }
         }
     }

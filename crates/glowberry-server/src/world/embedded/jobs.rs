@@ -156,7 +156,10 @@ impl WorldgenWorker {
             let mut region: [Option<Chunk>; 9] = std::array::from_fn(|_| None);
             let mut borders: [Option<glowberry_light::BorderFaces>; 9] =
                 std::array::from_fn(|_| None);
-            for (slot, border_slot) in region.iter_mut().zip(borders.iter_mut()) {
+            let mut was_prelit = [false; 9];
+            for (slot_idx, (slot, border_slot)) in
+                region.iter_mut().zip(borders.iter_mut()).enumerate()
+            {
                 let tag = input.get_u8();
                 match tag {
                     0 => {}
@@ -166,9 +169,17 @@ impl WorldgenWorker {
                             *section = chunk::Section::read_job(&mut input, false, false)
                                 .expect("valid worldgen job");
                         }
+                        if slot_idx == 4 {
+                            for kind in [2usize, 3] {
+                                for word in &mut chunk.heightmaps[kind].0 {
+                                    *word = input.get_u64();
+                                }
+                            }
+                        }
                         if tag == 2 {
                             chunk.light = ChunkLight::read_prelit(height, &mut input)
                                 .expect("valid worldgen job");
+                            was_prelit[slot_idx] = true;
                         }
                         *slot = Some(chunk);
                     }
@@ -182,12 +193,22 @@ impl WorldgenWorker {
                 }
             }
             bytes.truncate(HEADER);
-            let centre_borders =
+            let (centre_borders, pop_light) =
                 generation::prelight_region_chunks(&mut region, &borders, &mut self.light);
-            for chunk in region.iter().flatten() {
-                chunk.light.write_prelit(&mut bytes);
+            for (slot_idx, chunk) in region.iter().enumerate() {
+                if let Some(chunk) = chunk
+                    && !was_prelit[slot_idx]
+                {
+                    chunk.light.write_prelit(&mut bytes);
+                }
             }
             centre_borders.write(&mut bytes);
+            if let Some(pop_light) = pop_light {
+                bytes.put_u8(1);
+                pop_light.write(&mut bytes);
+            } else {
+                bytes.put_u8(0);
+            }
             return WorldgenReply::seal(bytes);
         }
 
@@ -305,6 +326,10 @@ impl Loans {
         self.pending.is_empty()
     }
 
+    pub(in crate::world) fn len(&self) -> usize {
+        self.pending.len()
+    }
+
     pub(in crate::world) fn issue(&mut self, mut job: Job, peaceful: bool) -> WorldgenJob {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -316,14 +341,22 @@ impl Loans {
         transfer::put_pos(&mut out, job.target().0);
         if let Job::Prelight(_, _, region, borders) = &job {
             // Read-only blocks (and any cached isolated prelight on neighbours)
-            // or finished neighbours' outer faces go out once. Only light comes back.
-            for (slot, border) in region.iter().zip(borders.iter()) {
+            // or finished neighbours' outer faces go out once. Only newly
+            // computed isolated light, centre borders and population light come back.
+            for (slot_idx, (slot, border)) in region.iter().zip(borders.iter()).enumerate() {
                 match (slot, border) {
                     (Some(chunk), _) => {
                         let prelit = chunk.light.is_prelit();
                         out.put_u8(if prelit { 2 } else { 1 });
                         for section in &chunk.sections {
                             section.write_job(&mut out, false);
+                        }
+                        if slot_idx == 4 {
+                            for kind in [2usize, 3] {
+                                for word in chunk.heightmaps[kind].0 {
+                                    out.put_u64(word);
+                                }
+                            }
                         }
                         if prelit {
                             chunk.light.write_prelit(&mut out);
@@ -382,11 +415,18 @@ impl Loans {
             Job::Prelight(_, _, region, _) => {
                 let mut lights: [Option<ChunkLight>; 9] = std::array::from_fn(|_| None);
                 for (slot, out) in region.iter().zip(lights.iter_mut()) {
-                    if slot.is_some() {
+                    if let Some(chunk) = slot
+                        && !chunk.light.is_prelit()
+                    {
                         *out = Some(ChunkLight::read_prelit(height, &mut input)?);
                     }
                 }
                 let centre_borders = glowberry_light::BorderFaces::read(height, &mut input)?;
+                let pop_light = match input.try_get_u8().ok()? {
+                    0 => None,
+                    1 => Some(super::population::PopulationLight::read(&mut input)?),
+                    _ => return None,
+                };
                 if !input.is_empty() {
                     return None;
                 }
@@ -399,6 +439,10 @@ impl Loans {
                         chunk.light = light;
                     }
                 }
+                region[4]
+                    .as_deref_mut()
+                    .expect("prelight centre chunk")
+                    .set_population_light(pop_light);
                 Ok(Request::Prelit(
                     at,
                     seq,

@@ -16,6 +16,168 @@ use crate::entity::{
 
 const TOP: i32 = MIN_Y + HEIGHT - 1;
 
+/// Neighbour-supplied surface animal-light (`max(sky, block) > 8`), sampled
+/// during `prelight_region` before all nine chunks are restored to isolated light.
+///
+/// Only columns that are dark (`<= 8`) in isolation and lit (`> 8`) by the
+/// 3x3 region have their bit set, so `live_lit || pop_light` on the game
+/// thread honours both game-thread darkening edits in the centre and light
+/// from unloaded neighbours.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub(super) struct PopulationLight {
+    /// `(x, height(map, x, z), z)` for `MOTION_BLOCKING` (0) and
+    /// `MOTION_BLOCKING_NO_LEAVES` (1).
+    surface: [[u64; 4]; 2],
+    /// The 60 perimeter columns (`x in {0, 15}` or `z in {0, 15}`) queried at
+    /// `(x.clamp(1, 14), height(map, x, z), z.clamp(1, 14))` for wide animals
+    /// (`1.0 < width < 2.0`, e.g. horses, donkeys, camels, polar bears).
+    inset: [u64; 2],
+}
+
+fn perimeter_bit(x: usize, z: usize) -> Option<usize> {
+    if z == 0 {
+        Some(x)
+    } else if z == 15 {
+        Some(16 + x)
+    } else if x == 0 {
+        Some(32 + (z - 1))
+    } else if x == 15 {
+        Some(46 + (z - 1))
+    } else {
+        None
+    }
+}
+
+impl PopulationLight {
+    pub(super) fn surface_y_range(chunk: &Chunk) -> (i32, i32) {
+        let mut min_y = i32::MAX;
+        let mut max_y = i32::MIN;
+        for z in 0..16 {
+            for x in 0..16 {
+                let y2 = chunk.height(2, x, z);
+                let y3 = chunk.height(3, x, z);
+                min_y = min_y.min(y2).min(y3);
+                max_y = max_y.max(y2).max(y3);
+            }
+        }
+        (min_y, max_y)
+    }
+
+    pub(super) fn sample(chunk: &Chunk) -> Self {
+        let light = chunk.light();
+        let lit_at = |x: usize, y: i32, z: usize| {
+            crate::game::animal_light_allows(
+                light.level(Channel::Sky, x, y, z),
+                light.level(Channel::Block, x, y, z),
+            )
+        };
+        let mut out = Self::default();
+        for z in 0..16 {
+            for x in 0..16 {
+                let idx = (z << 4) | x;
+                let word = idx >> 6;
+                let bit = 1u64 << (idx & 63);
+                let y2 = chunk.height(2, x, z);
+                let y3 = chunk.height(3, x, z);
+                let s2 = lit_at(x, y2, z);
+                let s3 = if y3 == y2 { s2 } else { lit_at(x, y3, z) };
+                if s2 {
+                    out.surface[0][word] |= bit;
+                }
+                if s3 {
+                    out.surface[1][word] |= bit;
+                }
+                if let Some(pbit) = perimeter_bit(x, z) {
+                    let (ix, iz) = (x.clamp(1, 14), z.clamp(1, 14));
+                    let i2 = lit_at(ix, y2, iz);
+                    let i3 = if y3 == y2 { i2 } else { lit_at(ix, y3, iz) };
+                    if i2 {
+                        out.inset[0] |= 1u64 << pbit;
+                    }
+                    if i3 {
+                        out.inset[1] |= 1u64 << pbit;
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Keeps only bits set in `self` and unset in `isolated`, returning `None`
+    /// when isolated light already covers every surface column.
+    pub(super) fn without(self, isolated: Self) -> Option<Self> {
+        let mut out = Self::default();
+        let mut any = 0u64;
+        for kind in 0..2 {
+            for w in 0..4 {
+                let v = self.surface[kind][w] & !isolated.surface[kind][w];
+                out.surface[kind][w] = v;
+                any |= v;
+            }
+            let v = self.inset[kind] & !isolated.inset[kind];
+            out.inset[kind] = v;
+            any |= v;
+        }
+        (any != 0).then_some(out)
+    }
+
+    pub(super) fn allows(&self, map: usize, x: usize, z: usize, cx: usize, cz: usize) -> bool {
+        let kind = match map {
+            2 => 0,
+            3 => 1,
+            _ => return false,
+        };
+        if cx == x && cz == z {
+            let idx = (z << 4) | x;
+            return (self.surface[kind][idx >> 6] >> (idx & 63)) & 1 != 0;
+        }
+        if cx == x.clamp(1, 14)
+            && cz == z.clamp(1, 14)
+            && let Some(pbit) = perimeter_bit(x, z)
+        {
+            return (self.inset[kind] >> pbit) & 1 != 0;
+        }
+        false
+    }
+
+    #[cfg(feature = "embedded")]
+    pub(super) fn write(&self, out: &mut Vec<u8>) {
+        use bytes::BufMut;
+        for kind in 0..2 {
+            for word in self.surface[kind] {
+                out.put_u64(word);
+            }
+            out.put_u64(self.inset[kind]);
+        }
+    }
+
+    #[cfg(feature = "embedded")]
+    pub(super) fn read(input: &mut &[u8]) -> Option<Self> {
+        use bytes::Buf;
+        let mut out = Self::default();
+        for kind in 0..2 {
+            for word in &mut out.surface[kind] {
+                *word = input.try_get_u64().ok()?;
+            }
+            out.inset[kind] = input.try_get_u64().ok()?;
+        }
+        Some(out)
+    }
+}
+
+#[cfg(test)]
+pub(super) fn surface_animal_light(chunk: &Chunk) -> [bool; 256] {
+    let light = chunk.light();
+    std::array::from_fn(|i| {
+        let (x, z) = (i & 15, i >> 4);
+        let y = chunk.height(3, x, z);
+        crate::game::animal_light_allows(
+            light.level(Channel::Sky, x, y, z),
+            light.level(Channel::Block, x, y, z),
+        ) || chunk.population_light_allows(3, x, z, x, z)
+    })
+}
+
 pub(super) fn populate(
     seed: i64,
     pos: ChunkPos,
@@ -234,7 +396,8 @@ impl Placement {
             || crate::game::animal_light_allows(
                 light.level(Channel::Sky, cx, y, cz),
                 light.level(Channel::Block, cx, y, cz),
-            );
+            )
+            || chunk.population_light_allows(map, x as usize, z as usize, cx, cz);
         if !ground || !lit || (self.floor == tags::block::SAND && y >= 67) {
             return Attempt::Stop;
         }
@@ -964,16 +1127,9 @@ mod tests {
                     if parity == first_parity {
                         for &pos in &box_chunks {
                             if (pos.x + pos.z).rem_euclid(2) == first_parity {
-                                let chunk = world.chunk(pos).unwrap();
-                                let light = chunk.light();
-                                let cols = std::array::from_fn(|i| {
-                                    let (x, z) = (i & 15, i >> 4);
-                                    let y = chunk.height(3, x, z);
-                                    crate::game::animal_light_allows(
-                                        light.level(Channel::Sky, x, y, z),
-                                        light.level(Channel::Block, x, y, z),
-                                    )
-                                });
+                                let cols = *world
+                                    .population_surface_lit(pos)
+                                    .expect("promoted chunk recorded population light");
                                 first_parity_lit.insert(pos, cols);
                             }
                         }

@@ -1,12 +1,14 @@
 //! Compact outer-face sky-light and occlusion snapshots for finished chunks.
 //!
 //! A finished chunk leaves the generation pipeline's partial slots once it is
-//! handed to the game thread, while diagonal neighbours may still be pre-lit
-//! through shared side chunks that have not yet promoted. Keeping only the four
-//! 1-voxel-thick outer faces' sky light and occluding block shapes lets those
-//! diagonal neighbours propagate corner sky light through side chunks without
-//! holding the finished chunk itself or leaking pre-post-processing block light
-//! emitters (such as unsupported glow lichen removed on promotion).
+//! handed to the game thread, while diagonal neighbours may still be sampled
+//! for animal population light through shared side chunks that have not yet
+//! promoted. Keeping only the four 1-voxel-thick outer faces' sky light and
+//! occluding block shapes lets [`crate::Relighter::prelight_region`] propagate
+//! corner sky light through side chunks during its temporary sampling pass
+//! without holding the finished chunk itself. Because `prelight_region`
+//! restores all nine chunks (including the centre) to their isolated pre-light
+//! before returning, these snapshots never affect final chunk light.
 
 use bytes::{Buf, BufMut};
 use glowberry_data::{BLOCK_STATE_COUNT, BlockState};

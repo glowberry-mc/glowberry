@@ -552,6 +552,10 @@ pub struct World {
     /// Block changes and block events in the order they happened.
     #[cfg(test)]
     pub(crate) trace: Option<Vec<Traced>>,
+    /// Surface animal-light columns seen by population at promotion, before
+    /// `finish_generating` drops `GenerationData`.
+    #[cfg(test)]
+    population_surface_lit: HashMap<ChunkPos, [bool; 256]>,
     listeners: vibrations::Listeners,
     /// Loaded daylight detectors, which look at the sky once a second.
     daylight_detectors: Vec<BlockPos>,
@@ -946,6 +950,8 @@ impl World {
             torch_toggles: Vec::new(),
             #[cfg(test)]
             trace: None,
+            #[cfg(test)]
+            population_surface_lit: HashMap::new(),
             listeners: vibrations::Listeners::default(),
             daylight_detectors: Vec::new(),
             hearts: Vec::new(),
@@ -1483,6 +1489,11 @@ impl World {
                         let spawned = storage::has_spawned(chunk);
                         let (mut entries, counts) = storage::proto_entities(chunk, &self.mobs);
                         if !spawned && self.overworld.is_some() {
+                            #[cfg(test)]
+                            {
+                                let cols = population::surface_animal_light(&self.chunks[&pos]);
+                                self.population_surface_lit.insert(pos, cols);
+                            }
                             entries.extend(self.generated_mobs(pos));
                         }
                         if !entries.is_empty() {
@@ -1515,6 +1526,11 @@ impl World {
                 break;
             }
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn population_surface_lit(&self, pos: ChunkPos) -> Option<&[bool; 256]> {
+        self.population_surface_lit.get(&pos)
     }
 
     fn generated_mobs(&self, pos: ChunkPos) -> Vec<crate::entity::saved::StoredEntity> {
@@ -3386,13 +3402,23 @@ mod tests {
 
         // Check several seeds, worker counts, load orders and structure settings
         // against a fresh Relighter over the exact same finished blocks.
+        // Seeds 1, 7 and 31337 cover promotion-time darkening (unsupported glow
+        // lichen removed by `finish_generated_shapes` in neighbours); diagonal
+        // `BorderFaces` seeding for population is checked by the real-worldgen
+        // replay in `world::population::tests`.
         let radius = std::env::var("GLOWBERRY_FRESH_LIGHT_RADIUS")
             .ok()
             .and_then(|v| v.parse::<i32>().ok())
             .unwrap_or(5);
         let compare = radius - 2;
         let cases = [
-            (42i64, 1usize, false, false),
+            (1i64, 1usize, false, false),
+            (1, 2, false, false),
+            (7, 1, false, false),
+            (7, 2, false, false),
+            (31337, 1, false, false),
+            (31337, 2, false, false),
+            (42, 1, false, false),
             (42, 2, false, true),
             (2024, 3, true, false),
             (12345, 2, true, false),

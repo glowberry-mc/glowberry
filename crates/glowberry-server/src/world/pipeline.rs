@@ -103,8 +103,19 @@ pub struct Pipeline {
     handed_off: HashSet<ChunkPos>,
     /// Handed off chunks whose pre-light job has not yet returned its borders.
     prelighting: HashSet<ChunkPos>,
-    /// Isolated outer-face light/occlusion snapshots for recently finished chunks,
-    /// dropped once nothing within two chunks is still wanted.
+    /// Isolated outer-face sky-light/occlusion snapshots for recently finished
+    /// chunks, dropped once nothing within two chunks is still wanted.
+    ///
+    /// Snapshotted before promotion, so subsequent game-thread edits on the
+    /// finished chunk (such as `finish_generated_shapes` fluid flow or player
+    /// building near the ungenerated frontier) can leave a snapshot stale until
+    /// nothing within two chunks is wanted. Because `prelight_region` restores
+    /// all nine chunks including the centre to isolated pre-light and retains
+    /// only `PopulationLight`, a stale snapshot never affects final `ChunkLight`;
+    /// it can only alter the one-off chunk animal population light check
+    /// (`max(sky, block) > 8`) on surface columns within Manhattan distance 6 of
+    /// that diagonal corner (at most 5 blocks inside the centre chunk, after
+    /// crossing two chunk faces from sky level 15 down to 9).
     borders: HashMap<ChunkPos, Arc<BorderFaces>>,
     wanted: HashSet<ChunkPos>,
     views: Vec<View>,
@@ -117,6 +128,10 @@ pub struct Pipeline {
     was_busy: bool,
     pub(super) order: Order,
     pub(super) prelight: bool,
+    /// Whether decoration and pre-light jobs may run concurrently on workers
+    /// (native multi-worker pool, or an external embedded worldgen host once
+    /// it holds more than one job in flight).
+    pub(super) parallel_workers: bool,
 }
 
 pub(super) fn around(pos: ChunkPos, radius: i32) -> impl DoubleEndedIterator<Item = ChunkPos> {
@@ -151,6 +166,10 @@ impl Pipeline {
             prelight: pool.max_threads() > 0,
             #[cfg(target_arch = "wasm32")]
             prelight: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            parallel_workers: pool.max_threads() > 1,
+            #[cfg(target_arch = "wasm32")]
+            parallel_workers: false,
             pool,
             slots: HashMap::new(),
             queued: HashSet::new(),
@@ -524,17 +543,6 @@ impl Pipeline {
         out
     }
 
-    fn parallel_workers(&self) -> bool {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.pool.max_threads() > 1
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            false
-        }
-    }
-
     fn is_decorated(&self, pos: ChunkPos) -> bool {
         self.is_finished(pos)
             || self
@@ -562,13 +570,14 @@ impl Pipeline {
             if slot.stage != Stage::Decorated || slot.chunk.is_none() {
                 return false;
             }
-            // With multiple workers, a concurrent completion can try to decorate
-            // a distance-2 centre while `n` is lent to an in-flight pre-light,
-            // scrambling decoration order and invalidating cached pre-light.
-            // Wait for needed distance-2 decorations before borrowing `n`.
-            // View-edge neighbours have no needed decoration beyond the view, so
+            // With multiple workers (or external embedded worldgen workers), a
+            // concurrent completion can try to decorate a distance-2 centre
+            // while `n` is lent to an in-flight pre-light, scrambling
+            // decoration order and invalidating cached pre-light. Wait for
+            // needed distance-2 decorations before borrowing `n`. View-edge
+            // neighbours have no needed decoration beyond the view, so
             // view-edge chunks still promote and populate straight away.
-            !self.parallel_workers()
+            !self.parallel_workers
                 || n == pos
                 || around(n, 1).all(|d| !self.needed(d, 1) || self.is_decorated(d))
         });
