@@ -33,9 +33,13 @@ use crate::{
 pub(super) enum Interaction {
     Keep,
     Wind,
+    /// A breeze's charge, which `mob_griefing` keeps from moving blocks.
+    Gust,
     Charged,
     WindBurst(f32),
-    RespawnBlock { water: bool },
+    RespawnBlock {
+        water: bool,
+    },
     Mob,
     BlueSkull,
     Tnt,
@@ -62,7 +66,10 @@ impl Explosion {
     fn is_wind(&self) -> bool {
         matches!(
             self.interaction,
-            Interaction::Wind | Interaction::Charged | Interaction::WindBurst(_)
+            Interaction::Wind
+                | Interaction::Gust
+                | Interaction::Charged
+                | Interaction::WindBurst(_)
         )
     }
 
@@ -144,6 +151,7 @@ impl Game {
         let decay = match blast.interaction {
             Interaction::Keep
             | Interaction::Wind
+            | Interaction::Gust
             | Interaction::Charged
             | Interaction::WindBurst(_) => None,
             Interaction::RespawnBlock { .. } | Interaction::Crystal => {
@@ -177,6 +185,9 @@ impl Game {
                 let other = self.rng.below(end as u32 + 1) as usize;
                 scratch.positions.swap(end, other);
             }
+        }
+        if matches!(blast.interaction, Interaction::Gust) && !griefing {
+            scratch.positions.clear();
         }
         if wind {
             let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
@@ -569,13 +580,15 @@ impl Game {
             block_count,
             particle_id: Some(particle_id),
             sound: blast.source.is_none_or(|source| !source.silent).then(|| {
-                SoundEventId::from_name(if matches!(blast.interaction, Interaction::Charged) {
-                    "minecraft:entity.breeze.wind_burst"
-                } else if wind {
-                    "minecraft:entity.wind_charge.wind_burst"
-                } else {
-                    "minecraft:entity.generic.explode"
-                })
+                SoundEventId::from_name(
+                    if matches!(blast.interaction, Interaction::Gust | Interaction::Charged) {
+                        "minecraft:entity.breeze.wind_burst"
+                    } else if wind {
+                        "minecraft:entity.wind_charge.wind_burst"
+                    } else {
+                        "minecraft:entity.generic.explode"
+                    },
+                )
                 .unwrap()
             }),
             block_particles: if wind {
@@ -658,7 +671,10 @@ fn trace(
                             0.
                         } else if matches!(
                             interaction,
-                            Interaction::Wind | Interaction::Charged | Interaction::WindBurst(_)
+                            Interaction::Wind
+                                | Interaction::Gust
+                                | Interaction::Charged
+                                | Interaction::WindBurst(_)
                         ) {
                             if tags::block::BLOCKS_WIND_CHARGE_EXPLOSIONS.contains(state.block().0)
                             {

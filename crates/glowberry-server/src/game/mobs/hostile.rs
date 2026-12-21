@@ -198,6 +198,7 @@ impl Game {
         let frostbite = mob.ty.hooks.attack == Some(AttackGoal::IceBalls);
         let hunts_mobs = matches!(mob.ty.hooks.attack, Some(AttackGoal::Beam { .. }))
             || frostbite
+            || mob.ty.hooks.attack == Some(AttackGoal::Gusts)
             || crate::entity::mob::vanilla::zombie::infects(mob.type_id.name())
             || matches!(mob.ty.hooks.attack, Some(AttackGoal::Raider(_)));
         let mut prey = if hunts_mobs && mob.goal_target != 0 && target.is_none() {
@@ -312,7 +313,10 @@ impl Game {
             state.unseen = 0;
             state.melee_ticks = 0;
             state.attack_cooldown = 0;
-            mob.reset_navigation();
+            // A breeze finishes the stroll it was on.
+            if mob.ty.hooks.attack != Some(AttackGoal::Gusts) {
+                mob.reset_navigation();
+            }
             if frostbite {
                 mob.state[4] &= !crate::entity::mob::vanilla::frostbite::THROWING;
             }
@@ -332,6 +336,11 @@ impl Game {
             mob.goals.set_hostile(state);
             let victim = target.map(Living::Player).or_else(|| prey.map(Living::Mob));
             return self.raider_goal(slot, victim, hostile);
+        }
+        if mob.ty.hooks.attack == Some(AttackGoal::Gusts) {
+            mob.goals.set_hostile(state);
+            let victim = target.map(Living::Player).or_else(|| prey.map(Living::Mob));
+            return self.gust_goal(slot, victim);
         }
         if frostbite {
             mob.goals.set_hostile(state);
@@ -637,6 +646,9 @@ fn can_hunt(hunter: &Mob, prey: &Mob) -> bool {
     }
     if hunter.ty.hooks.attack == Some(AttackGoal::IceBalls) {
         return prey.villager().is_some();
+    }
+    if hunter.ty.hooks.attack == Some(AttackGoal::Gusts) {
+        return prey.type_id.name() == "minecraft:iron_golem" && hunter.breeze_notices(prey.id);
     }
     let johnny = hunter.ty.hooks.attack
         == Some(AttackGoal::Raider(

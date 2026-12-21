@@ -76,7 +76,7 @@ impl Game {
         }
     }
 
-    pub(super) fn attached_sound(
+    pub(in crate::game) fn attached_sound(
         &mut self,
         slot: Slot,
         name: &str,

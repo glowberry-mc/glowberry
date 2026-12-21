@@ -1253,6 +1253,9 @@ fn read_fireball(nbt: &Compound, base: Base, name: &str) -> Fireball {
     if name == projectile::SPIT.name {
         entity.thrown = Some(projectile::Thrown::Spit);
     }
+    if name == projectile::GUST.name {
+        entity.thrown = Some(projectile::Thrown::Gust);
+    }
     if matches!(entity.thrown, Some(projectile::Thrown::Egg(_)))
         && let Some(egg @ projectile::Thrown::Egg(_)) = nbt
             .compound("Item")
@@ -1326,7 +1329,7 @@ pub(crate) fn write_fireball(entity: Fireball) -> Compound {
         },
     );
     nbt.remove("Health");
-    if matches!(entity.thrown, None | Some(projectile::Thrown::Wind)) {
+    if entity.thrown.is_none_or(projectile::Thrown::is_wind) {
         nbt.insert("acceleration_power", entity.power);
     }
     match entity.blast {
@@ -1367,7 +1370,7 @@ pub(crate) fn write_fireball(entity: Fireball) -> Compound {
     // A ball saves the stack it is drawn as.
     if !matches!(
         entity.thrown,
-        Some(projectile::Thrown::Wind | projectile::Thrown::Spit)
+        Some(projectile::Thrown::Wind | projectile::Thrown::Gust | projectile::Thrown::Spit)
     ) && !nbt.contains("Item")
     {
         nbt.insert(

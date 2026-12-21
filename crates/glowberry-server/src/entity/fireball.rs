@@ -161,7 +161,7 @@ impl Fireball {
         let [x, y, z] = self.pos;
         let size = if matches!(self.blast, Some(Blast::Fireball(_))) {
             1.0
-        } else if self.thrown == Some(Thrown::Wind) {
+        } else if self.thrown.is_some_and(Thrown::is_wind) {
             0.3125
         } else if self.thrown.is_some() {
             0.25
@@ -200,7 +200,11 @@ impl Fireball {
                 self.velocity[1] += 0.04;
                 self.velocity[2] *= 1.15;
             }
-            if matches!(kind, Thrown::Wind | Thrown::Rocket { .. }) {
+            if kind.is_wind() {
+                self.push(1.);
+                return;
+            }
+            if matches!(kind, Thrown::Rocket { .. }) {
                 return;
             }
             if !self.no_gravity {
@@ -213,7 +217,6 @@ impl Fireball {
             THROW_FLIGHT.apply_drag(&mut self.velocity, wet);
             return;
         }
-        let speed = self.velocity.iter().map(|v| v * v).sum::<f64>().sqrt();
         let inertia = if wet {
             WATER_INERTIA
         } else if matches!(self.blast, Some(Blast::Skull { blue: true })) {
@@ -222,6 +225,11 @@ impl Fireball {
         } else {
             AIR_INERTIA
         };
+        self.push(inertia);
+    }
+
+    fn push(&mut self, inertia: f64) {
+        let speed = self.velocity.iter().map(|v| v * v).sum::<f64>().sqrt();
         for axis in &mut self.velocity {
             let push = if speed > 0.0 {
                 *axis / speed * self.power

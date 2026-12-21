@@ -79,6 +79,11 @@ pub const WIND: ProjectileType = ProjectileType {
     pool: super::WIND_CHARGES,
 };
 
+pub const GUST: ProjectileType = ProjectileType {
+    name: "minecraft:breeze_wind_charge",
+    pool: super::WIND_CHARGES,
+};
+
 pub const TYPES: &[ProjectileType] = &[
     ARROW,
     SPECTRAL,
@@ -99,6 +104,7 @@ pub const TYPES: &[ProjectileType] = &[
     LINGERING,
     PEARL,
     WIND,
+    GUST,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,6 +126,8 @@ pub enum Thrown {
     Lingering,
     Pearl,
     Wind,
+    /// A breeze's wind charge, which is no item.
+    Gust,
     Rocket {
         flight: RocketFlight,
         age: u16,
@@ -142,6 +150,10 @@ impl Thrown {
         })
     }
 
+    pub fn is_wind(self) -> bool {
+        matches!(self, Self::Wind | Self::Gust)
+    }
+
     pub fn projectile(self) -> &'static ProjectileType {
         match self {
             Self::Ice => &ICE_BALL,
@@ -153,6 +165,7 @@ impl Thrown {
             Self::Lingering => &LINGERING,
             Self::Pearl => &PEARL,
             Self::Wind => &WIND,
+            Self::Gust => &GUST,
             Self::Rocket { .. } => &ROCKET,
         }
     }

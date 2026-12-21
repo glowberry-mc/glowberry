@@ -13,6 +13,7 @@ pub(super) mod hostile;
 pub(super) use hostile::mob_damage;
 pub(super) mod bees;
 mod blaze;
+pub(crate) mod breeze;
 mod copper;
 mod creaking;
 mod cube;

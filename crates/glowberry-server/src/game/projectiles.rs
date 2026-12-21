@@ -507,6 +507,17 @@ impl Game {
                 false,
                 None,
             );
+            if let Target::Mob(mob) = target
+                && self.deflects(super::effects::Living::Mob(mob))
+            {
+                let spin = 170. + self.rng.next_f32() * 20.;
+                let arrow = self.entities.arrow_mut(slot);
+                arrow.velocity = arrow.velocity.map(|axis| axis * -0.5);
+                arrow.rotation[0] += spin;
+                arrow.changed = true;
+                self.deflect_sound(super::effects::Living::Mob(mob));
+                return false;
+            }
             return self.arrow_hit_entity(slot, target, owner);
         } else if border.is_some() {
             arrow.pos = stop;
