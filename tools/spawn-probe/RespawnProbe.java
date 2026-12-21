@@ -742,6 +742,34 @@ public final class RespawnProbe {
                 world.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, litSecond),
                 striped.size());
             striped.forEach(Entity::discard);
+
+            // 4. Half-lit chunk (sky 0, block light 15 at y=66 over x=11..15, so x<=6 is dark (<=8) and x>=7 is lit (>=9)):
+            // pins stop vs step on dark first samples (including seed 42 at x=6).
+            world.setBlock(new BlockPos(minX + 7, 66, minZ + 2), air, 2);
+            var light15 = Blocks.LIGHT.defaultBlockState().setValue(BlockStateProperties.LEVEL, 15);
+            for (int x = minX + 11; x <= minX + 15; x++) {
+                for (int z = minZ; z <= minZ + 15; z++) {
+                    world.setBlock(new BlockPos(x, 66, z), light15, 2);
+                }
+            }
+            awaitLight(world, origin.x(), origin.z());
+            var darkEdge = new BlockPos(minX + 6, 64, minZ + 3);
+            var litEdge = new BlockPos(minX + 7, 64, minZ + 3);
+            if (world.getBrightness(net.minecraft.world.level.LightLayer.SKY, darkEdge) != 0
+                || world.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, darkEdge) != 8
+                || world.getBrightness(net.minecraft.world.level.LightLayer.SKY, litEdge) != 0
+                || world.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, litEdge) != 9) {
+                throw new AssertionError("half-lit edge mismatch");
+            }
+            for (long seed = 1; seed <= 64; seed++) {
+                var halfRandom = new net.minecraft.world.level.levelgen.WorldgenRandom(
+                    new net.minecraft.world.level.levelgen.LegacyRandomSource(0));
+                halfRandom.setDecorationSeed(seed, minX, minZ);
+                NaturalSpawner.spawnMobsForChunkGeneration(world, origin.getWorldPosition().atY(world.getMaxY()), origin, halfRandom);
+                var halfLit = world.getEntities(visitor, popArea);
+                out.printf("population-half-lit %d %d%n", seed, halfLit.size());
+                halfLit.forEach(Entity::discard);
+            }
         }
     }
 

@@ -562,6 +562,9 @@ pub struct World {
     end_exit: end_exit::Exit,
     /// Only non-empty entity chunks and read errors need a game-thread reply.
     entities_read: Vec<(ChunkPos, Result<Box<EntityRead>, ()>)>,
+    /// Newly generated chunks awaiting their 3x3 neighbourhood to settle
+    /// border light before animal population runs.
+    pending_population: FastSet<ChunkPos>,
     /// `None` while the game thread is working in another dimension.
     state: Option<Box<LevelState>>,
 }
@@ -954,6 +957,7 @@ impl World {
             lodestones: Default::default(),
             end_exit: end_exit::Exit::IDLE,
             entities_read: Vec::new(),
+            pending_population: FastSet::default(),
             state: None,
         }
     }
@@ -1325,6 +1329,7 @@ impl World {
         let start = Instant::now();
         loop {
             let mut entity_chunks = smallvec::SmallVec::<[_; LIGHT_BATCH_SIZE]>::new();
+            let mut arrived = smallvec::SmallVec::<[ChunkPos; LIGHT_BATCH_SIZE]>::new();
             let mut count = 0;
             while let Some(loaded) = next(&self.io) {
                 let pos = match loaded {
@@ -1428,6 +1433,9 @@ impl World {
                         } else {
                             self.portals.chunk_loaded_without_portals(pos);
                         }
+                        if !promote && chunk.needs_population {
+                            self.pending_population.insert(pos);
+                        }
                         self.chunks.insert(pos, chunk);
                         pos
                     }
@@ -1464,6 +1472,7 @@ impl World {
                 self.path_changes.push(change, self.time);
                 self.surface_changes.push(change, self.time);
                 self.light.chunk_loaded(pos.x, pos.z);
+                arrived.push(pos);
                 count += 1;
                 if count == LIGHT_BATCH_SIZE {
                     break;
@@ -1481,9 +1490,10 @@ impl World {
                     if let Ok(read) = &mut entities {
                         let chunk = self.chunks.get_mut(&pos).unwrap();
                         let spawned = storage::has_spawned(chunk);
-                        let (mut entries, counts) = storage::proto_entities(chunk, &self.mobs);
+                        let (entries, counts) = storage::proto_entities(chunk, &self.mobs);
                         if !spawned && self.overworld.is_some() {
-                            entries.extend(self.generated_mobs(pos));
+                            chunk.needs_population = true;
+                            self.pending_population.insert(pos);
                         }
                         if !entries.is_empty() {
                             let counted = counts.iter().any(|&count| count != 0);
@@ -1501,6 +1511,7 @@ impl World {
                                     entries,
                                     extra: None,
                                     raw_counts: counted.then(|| Box::new(counts)),
+                                    append: false,
                                 }));
                             }
                         }
@@ -1511,9 +1522,77 @@ impl World {
                     self.entities_read.push((pos, entities));
                 }
             }
+            if !self.pending_population.is_empty() {
+                let mut ready = smallvec::SmallVec::<[ChunkPos; LIGHT_BATCH_SIZE * 9]>::new();
+                for &pos in &arrived {
+                    for candidate in pipeline::around(pos, 1) {
+                        if self.pending_population.contains(&candidate)
+                            && !ready.contains(&candidate)
+                            && pipeline::around(candidate, 1)
+                                .all(|neighbour| self.chunks.contains_key(&neighbour))
+                        {
+                            ready.push(candidate);
+                        }
+                    }
+                }
+                ready.sort_unstable_by_key(|pos| (pos.z, pos.x));
+                for pos in ready {
+                    self.populate_chunk(pos);
+                }
+            }
             if count < LIGHT_BATCH_SIZE || start.elapsed() >= LIGHT_BUDGET {
                 break;
             }
+        }
+    }
+
+    fn populate_chunk(&mut self, pos: ChunkPos) {
+        if !self.pending_population.remove(&pos) {
+            return;
+        }
+        let Some(chunk) = self.chunks.get_mut(&pos) else {
+            return;
+        };
+        chunk.needs_population = false;
+        chunk.dirty = true;
+        let entries = self.generated_mobs(pos);
+        if entries.is_empty() {
+            return;
+        }
+        if let Some((_, Ok(read))) = self
+            .entities_read
+            .iter_mut()
+            .rev()
+            .find(|(at, _)| *at == pos)
+        {
+            read.entries.extend(entries);
+        } else {
+            self.entities_read.push((
+                pos,
+                Ok(Box::new(EntityRead {
+                    entries,
+                    extra: None,
+                    raw_counts: None,
+                    append: true,
+                })),
+            ));
+        }
+    }
+
+    /// Populates any chunks awaiting neighbours that are about to unload, used
+    /// by bounded offline pregeneration squares whose outer border has no
+    /// loaded halo.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn populate_pending_unless(&mut self, mut keep: impl FnMut(ChunkPos) -> bool) {
+        let mut flush: Vec<_> = self
+            .pending_population
+            .iter()
+            .copied()
+            .filter(|&pos| !keep(pos))
+            .collect();
+        flush.sort_unstable_by_key(|pos| (pos.z, pos.x));
+        for pos in flush {
+            self.populate_chunk(pos);
         }
     }
 
@@ -2524,6 +2603,7 @@ impl World {
     pub fn unload_unless(&mut self, mut keep: impl FnMut(ChunkPos) -> bool) {
         let unload: Vec<_> = self.chunks.keys().filter(|&p| !keep(p)).collect();
         for pos in unload {
+            self.pending_population.remove(&pos);
             self.ticking.remove(&pos);
             self.listeners.unload(pos);
             self.chunks.unload(pos, self.time);

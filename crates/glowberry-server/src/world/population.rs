@@ -556,16 +556,24 @@ mod tests {
                 ..Config::default()
             })
             .unwrap();
-            let mut positions: Vec<_> = expected.keys().copied().collect();
+            let mut positions: Vec<_> = expected
+                .keys()
+                .flat_map(|&pos| super::super::pipeline::around(pos, 1))
+                .collect::<std::collections::HashSet<_>>()
+                .into_iter()
+                .collect();
             positions.sort_unstable_by_key(|pos| (pos.z, pos.x));
             for pos in positions {
                 world.chunk(pos);
             }
-            let mut actual = HashMap::new();
+            let mut actual = HashMap::<ChunkPos, Vec<Animal<'static>>>::new();
             while world.waiting_chunks() > 0 {
                 world.tick();
                 for (pos, read) in world.entity_reads() {
-                    actual.insert(pos, summaries(read.unwrap().entries));
+                    actual
+                        .entry(pos)
+                        .or_default()
+                        .extend(summaries(read.unwrap().entries));
                 }
                 thread::sleep(Duration::from_millis(1));
             }
@@ -614,6 +622,8 @@ mod tests {
         let mut relighter = Relighter::new(Height::OVERWORLD);
         let mut cases = 0;
         let mut striped_cases = 0;
+        let mut half_lit_cases = 0;
+        let mut half_lit_chunk: Option<Chunk> = None;
         for row in trace.lines() {
             if let Some(rest) = row.strip_prefix("population ") {
                 let [biome, floor, _time, sky, block_light, _darken, expected] = rest
@@ -705,9 +715,258 @@ mod tests {
                 let entries = populate(42, EXAMPLE, &chunk, &mobs, |_| plains);
                 assert_eq!(entries.len(), expected.parse::<usize>().unwrap(), "{row}");
                 striped_cases += 1;
+            } else if let Some(rest) = row.strip_prefix("population-half-lit ") {
+                let [seed, expected] = rest
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .try_into()
+                    .unwrap();
+                let seed: i64 = seed.parse().unwrap();
+                let expected: usize = expected.parse().unwrap();
+                let chunk = half_lit_chunk.get_or_insert_with(|| {
+                    let mut chunk = Chunk::empty();
+                    let light15 = block::LIGHT.with_str("level", "15").unwrap();
+                    for x in 0..16 {
+                        for z in 0..16 {
+                            chunk.set_block(x, 63, z, block::GRASS_BLOCK);
+                            chunk.set_block(x, 64 + 14, z, block::OAK_LEAVES);
+                            if x >= 11 {
+                                chunk.set_block(x, 66, z, light15);
+                            }
+                        }
+                    }
+                    relighter.prelight(&mut chunk);
+                    assert_eq!(chunk.light().level(Channel::Sky, 6, 64, 3), 0);
+                    assert_eq!(chunk.light().level(Channel::Block, 6, 64, 3), 8);
+                    assert_eq!(chunk.light().level(Channel::Sky, 7, 64, 3), 0);
+                    assert_eq!(chunk.light().level(Channel::Block, 7, 64, 3), 9);
+                    chunk
+                });
+                let plains = biome_id("minecraft:plains");
+                let entries = populate(seed, EXAMPLE, chunk, &mobs, |_| plains);
+                assert_eq!(entries.len(), expected, "{row}");
+                half_lit_cases += 1;
             }
         }
         assert!(cases > 0);
         assert!(striped_cases > 0);
+        assert!(half_lit_cases > 0);
+    }
+
+    #[test]
+    fn population_waits_for_settled_neighbourhood_and_survives_early_unload() {
+        let path = std::env::temp_dir().join(format!("glowberry-pop-3x3-{}", Uuid::new_v4()));
+        let config = Config {
+            world: path.clone(),
+            level_type: LevelType::Normal,
+            generate_structures: false,
+            seed: Some(42),
+            worldgen_threads: 1,
+            ..Config::default()
+        };
+        let target = ChunkPos { x: 4, z: -1 };
+        {
+            let mut world = World::open(&config).unwrap();
+            world.chunk(target);
+            while world.waiting_chunks() > 0 {
+                world.tick();
+                thread::sleep(Duration::from_millis(1));
+            }
+            assert!(
+                world.pending_population.contains(&target),
+                "isolated chunk should wait for its 3x3 before populating"
+            );
+            assert!(world.entity_reads().is_empty());
+            world.shutdown();
+        }
+        // Unloading before the 3x3 arrived must save status minecraft:light so
+        // reopening and loading its neighbourhood populates it once.
+        let mut regions = glowberry_anvil::RegionStorage::new(
+            path.join("dimensions/minecraft/overworld/region"),
+            glowberry_anvil::Compression::default(),
+            4,
+        );
+        let saved = glowberry_anvil::ChunkData::from_bytes(
+            &regions.read(target.x, target.z).unwrap().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(&*saved.status, "minecraft:light");
+        drop(regions);
+
+        let mut world = World::open(&config).unwrap();
+        let mut order: Vec<_> = super::super::pipeline::around(target, 1).collect();
+        order.sort_unstable_by_key(|pos| (pos.z, pos.x));
+        // Request target before its southern neighbour (4, 0) arrives.
+        order.retain(|&pos| pos != target);
+        order.insert(0, target);
+        for pos in order {
+            world.chunk(pos);
+        }
+        let mut got = Vec::new();
+        while world.waiting_chunks() > 0 {
+            world.tick();
+            for (pos, read) in world.entity_reads() {
+                if pos == target {
+                    got.extend(summaries(read.unwrap().entries));
+                }
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert!(!world.pending_population.contains(&target));
+        assert_eq!(got, summaries(world.generated_mobs(target)));
+        assert!(
+            got.iter()
+                .any(|a| a.kind == "minecraft:cow" && a.pos == [72.0, 68.0, -1.0]),
+            "settled light at (72, 68, -1) should allow vanilla's cow group: {got:?}"
+        );
+        world.shutdown();
+        std::fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn animal_population_real_worldgen_matches_vanilla() {
+        let Some(paths) = std::env::var_os("GLOWBERRY_MOB_TRACE") else {
+            return;
+        };
+        let mob_types = MobRegistry::vanilla();
+        let mut normal = HashMap::<i64, HashMap<ChunkPos, Vec<Animal<'_>>>>::new();
+        let dumps: Vec<_> = std::env::split_paths(&paths)
+            .map(|path| std::fs::read_to_string(&path).unwrap())
+            .collect();
+        for dump in &dumps {
+            let mut lines = dump
+                .lines()
+                .filter(|l| l.starts_with("entity ") || l.starts_with("normal "))
+                .peekable();
+            while let Some(header) = lines.next() {
+                let mut fields = header.split_whitespace();
+                if fields.next() != Some("normal") {
+                    continue;
+                }
+                let seed: i64 = fields.next().unwrap().parse().unwrap();
+                let pos = ChunkPos {
+                    x: fields.next().unwrap().parse().unwrap(),
+                    z: fields.next().unwrap().parse().unwrap(),
+                };
+                let _biome = fields.next().unwrap();
+                let expected =
+                    std::iter::from_fn(|| lines.next_if(|line| line.starts_with("entity ")))
+                        .filter_map(|line| {
+                            let mut fields = line.split_whitespace().skip(1);
+                            let kind = fields.next().unwrap();
+                            EntityTypeId::from_name(kind).and_then(|id| mob_types.get(id))?;
+                            let pos =
+                                std::array::from_fn(|_| fields.next().unwrap().parse().unwrap());
+                            let yaw = fields.next().unwrap().parse().unwrap();
+                            assert_eq!(fields.next().unwrap().parse::<f32>().unwrap(), 0.0);
+                            let variant = fields.next().filter(|value| *value != "-");
+                            Some(Animal {
+                                kind,
+                                pos,
+                                yaw,
+                                variant,
+                                rabbit_age: (kind == "minecraft:rabbit")
+                                    .then(|| fields.nth(1).unwrap().parse().unwrap()),
+                            })
+                        })
+                        .collect::<Vec<_>>();
+                if fields.next().filter(|field| *field != "-").is_none() {
+                    normal.entry(seed).or_default().insert(pos, expected);
+                }
+            }
+        }
+        assert!(
+            !normal.is_empty(),
+            "GLOWBERRY_MOB_TRACE had no non-snapshot normal chunks"
+        );
+        for (seed, expected) in normal {
+            let mut halo: Vec<_> = expected
+                .keys()
+                .flat_map(|&pos| super::super::pipeline::around(pos, 1))
+                .collect::<std::collections::HashSet<_>>()
+                .into_iter()
+                .collect();
+            halo.sort_unstable_by_key(|pos| (pos.z, pos.x));
+
+            for (threads, checkerboard, check_vanilla) in [(1, false, true), (2, true, false)] {
+                let path = std::env::temp_dir().join(format!(
+                    "glowberry-pop-real-{threads}-{checkerboard}-{}",
+                    Uuid::new_v4()
+                ));
+                let mut world = World::open(&Config {
+                    world: path.clone(),
+                    level_type: LevelType::Normal,
+                    generate_structures: false,
+                    worldgen_threads: threads,
+                    seed: Some(seed),
+                    ..Config::default()
+                })
+                .unwrap();
+                let mut actual = HashMap::<ChunkPos, Vec<Animal<'static>>>::new();
+                let mut drain = |world: &mut World| {
+                    while world.waiting_chunks() > 0 {
+                        world.tick();
+                        for (pos, read) in world.entity_reads() {
+                            actual
+                                .entry(pos)
+                                .or_default()
+                                .extend(summaries(read.unwrap().entries));
+                        }
+                        thread::sleep(Duration::from_millis(1));
+                    }
+                };
+                if checkerboard {
+                    // Load even-parity chunks before their cardinal neighbours
+                    // so immediate population would see unsettled border light.
+                    for parity in [0, 1] {
+                        for &pos in &halo {
+                            if (pos.x + pos.z).rem_euclid(2) == parity {
+                                world.chunk(pos);
+                            }
+                        }
+                        drain(&mut world);
+                    }
+                } else {
+                    for &pos in &halo {
+                        world.chunk(pos);
+                    }
+                    drain(&mut world);
+                }
+                let mut light_diffs = 0;
+                let mut matched = 0;
+                let mut total = 0;
+                for (&pos, expected) in &expected {
+                    assert!(
+                        !world.pending_population.contains(&pos),
+                        "chunk {pos:?} was not populated after its 3x3 loaded"
+                    );
+                    let got = actual.get(&pos).map_or(&[][..], Vec::as_slice);
+                    let settled = summaries(world.generated_mobs(pos));
+                    if got != settled.as_slice() {
+                        light_diffs += 1;
+                        eprintln!(
+                            "unsettled light diff (threads={threads} checkerboard={checkerboard}) {pos:?}\n  during:  {got:?}\n  settled: {settled:?}"
+                        );
+                    }
+                    total += expected.len();
+                    matched += expected.iter().filter(|a| got.contains(a)).count();
+                }
+                eprintln!(
+                    "real worldgen seed={seed} threads={threads} checkerboard={checkerboard}: {matched}/{total} vanilla animals, {light_diffs} unsettled-light diffs"
+                );
+                assert_eq!(
+                    light_diffs, 0,
+                    "population read unsettled border light (threads={threads}, checkerboard={checkerboard})"
+                );
+                if check_vanilla {
+                    assert_eq!(
+                        matched, total,
+                        "missed vanilla animals on seed {seed} ({matched}/{total})"
+                    );
+                }
+                world.shutdown();
+                std::fs::remove_dir_all(path).unwrap();
+            }
+        }
     }
 }

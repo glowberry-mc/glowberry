@@ -242,9 +242,18 @@ GLOWBERRY_ANIMAL_LIGHT_TRACE="$ref/animal-light/animal-light.txt" cargo test -p 
 `animal-light` records farm-animal spawners (cow, sheep, pig, chicken and
 mooshroom) and plains chunk population at raw sky and block light levels 0, 8,
 9 and 15, on matching and non-matching floors, at noon and midnight, plus a
-striped-light population chunk whose first sample is dark and second is lit.
-Both paths check the species' floor tag and raw `max(sky, block) > 8` without
-sky darkening; a dark first sample in chunk population stops the group.
+striped-light population chunk and 64 seeds on a half-lit chunk (sky 0, block
+light 15 at y=66 over x=11..15) to pin stopping on a dark first sample.
+Glowberry checks the species' floor tag and raw `max(sky, block) > 8` without
+sky darkening on both paths, and stops a population group on a dark first
+sample. On vanilla spawners, raw `max(sky, block) > 8` holds on grass blocks
+(and mycelium for mooshrooms) only; other valid floors in a species' spawnable
+tag require darkened light of at least 12 in vanilla and are not yet matched.
+
+To check real-worldgen chunk population with settled 3x3 border light against
+vanilla, record a normal seed 42 sample without terrain snapshots using
+`tools/mob-probe/run.sh "$ref/pop42" normal 42 -8 -8 8 8` and run
+`GLOWBERRY_MOB_TRACE="$ref/pop42/mobs.txt" cargo test -p glowberry-server --lib animal_population_real_worldgen_matches_vanilla`.
 
 The probe finds mooshrooms in the biome creature lists and records their pack
 weight, group sizes and initial colour after natural spawning. At midnight it
