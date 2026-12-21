@@ -571,6 +571,7 @@ impl Game {
         let step = hooks
             .prepare_step
             .map_or(step, |prepare| prepare(self, slot, step));
+        self.tick_door_break(slot);
         let mob = self.entities.mob_mut(slot);
         let mut result = mob.tick_motion(&self.world, target.as_ref(), step, drive, &mut self.rng);
         if flight == Some(FlightGoal::Roost) {
@@ -584,7 +585,6 @@ impl Game {
         {
             self.ravager_collision(slot);
         }
-        self.tick_door_break(slot, result.horizontal_collision);
         if self.entities.mob(slot).health <= 0.0 && self.entities.mob(slot).death_ticks == 20 {
             self.release_effects(super::effects::Living::Mob(slot));
         }

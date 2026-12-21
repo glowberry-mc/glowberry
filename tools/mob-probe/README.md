@@ -1483,12 +1483,13 @@ GLOWBERRY_CREEPER_DROPS_TRACE="$ref/creeper/mobs.txt" \
 
 * `zombie-doors` tests wooden, copper, iron and open doors across Easy,
   Normal and Hard, `mob_griefing` off before and during a break, missing
-  targets (including pathing through a door with no target), lowering
-  difficulty, opening the door, moving beyond the 2-block threshold from
-  the upper door centre, killing mid-break, and all six zombie variants
-  (adults and babies) plus vindicators. A spectator observer records every
-  `BlockDestruction` stage (0 through 10 and `-1` on abort) and level event
-  (`1019`, `1021`, `2001`).
+  targets (both idle and repeatedly pathing through a door with no target),
+  lowering difficulty, opening or removing the door mid-break, moving beyond
+  the 2-block threshold from the upper door centre, killing mid-break, and
+  all six zombie variants (adults and babies) plus vindicators. A spectator
+  observer records every `BlockDestruction` stage (0 through 10 and `-1` on
+  abort) and level event (`1019`, `1021`, `2001`), and the replay checks
+  both first crack and break ticks.
 * `mob-pickup` checks reach boundaries, `NoAI`, passengers, pickup delay,
   `mob_griefing`, per-species eligibility (including villager, piglin,
   piglin brute, pillager and wither skeleton), weapon and armour attribute

@@ -37,8 +37,7 @@ fn bank(view: &View<'_>, pos: BlockPos) -> bool {
 impl Navigation for Water {
     fn can_plan(&self, terrain: &dyn Terrain, mob: &Mob) -> bool {
         !mob.ty.hooks.swimmer.is_some_and(|kind| kind.jet)
-            && (mob.travel_fluid(terrain) == Some(TravelFluid::Water)
-                || self.amphibious && mob.on_ground)
+            && (mob.travel_fluid(terrain) == Some(TravelFluid::Water) || self.amphibious)
     }
 
     fn start(&self, view: &mut View<'_>, mob: &Mob) -> Option<BlockPos> {

@@ -1073,6 +1073,13 @@ impl Entities {
     /// Entities whose boxes meet `area`, section by section, each section
     /// in arrival order.
     pub fn items_in(&self, area: &Aabb) -> Vec<Slot> {
+        let mut items = Vec::new();
+        self.visit_items_in(area, |slot| items.push(slot));
+        items
+    }
+
+    /// Visits non-removed item entities intersecting `area` without allocating.
+    pub fn visit_items_in(&self, area: &Aabb, visit: impl FnMut(Slot)) {
         // Item positions are at the bottom centre of their boxes.
         let lo = [item::HALF_WIDTH, item::HEIGHT, item::HALF_WIDTH];
         let hi = [item::HALF_WIDTH, 0.0, item::HALF_WIDTH];
@@ -1080,7 +1087,7 @@ impl Entities {
         let hi = std::array::from_fn(|axis| {
             (((area.max[axis] + hi[axis]).ceil() as i64).saturating_sub(1)) >> 4
         });
-        self.items_in_sections(area, lo, hi)
+        self.visit_items_in_sections(area, lo, hi, visit);
     }
 
     pub fn hopper_items(&self, pos: BlockPos) -> Vec<Slot> {
@@ -1094,20 +1101,26 @@ impl Entities {
             min: [x, y + 11.0 / 16.0, z],
             max: [x + 1.0, y + 2.0, z + 1.0],
         };
-        self.items_in_sections(&area, lo, hi)
+        let mut items = Vec::new();
+        self.visit_items_in_sections(&area, lo, hi, |slot| items.push(slot));
+        items
     }
 
-    fn items_in_sections(&self, area: &Aabb, lo: [i64; 3], hi: [i64; 3]) -> Vec<Slot> {
-        let mut items = Vec::new();
+    fn visit_items_in_sections(
+        &self,
+        area: &Aabb,
+        lo: [i64; 3],
+        hi: [i64; 3],
+        mut visit: impl FnMut(Slot),
+    ) {
         self.visit_section_box(lo, hi, |slot| {
             if slot.pool() == ITEMS {
                 let item = self.item(slot);
                 if !item.removed && intersects(area, &item.bbox()) {
-                    items.push(slot);
+                    visit(slot);
                 }
             }
         });
-        items
     }
 
     pub fn visit_sections(&self, area: &Aabb, visit: impl FnMut(Slot)) {

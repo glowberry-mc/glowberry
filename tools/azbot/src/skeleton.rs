@@ -372,8 +372,9 @@ async fn zombie_door_and_pickup(bot: &Client) -> eyre::Result<()> {
         bot.write_command_packet(&command);
     }
     let world = bot.world()?;
+    let mut door_seen = false;
     let mut broken = false;
-    for _ in 0..320 {
+    for _ in 0..400 {
         bot.wait_ticks(1).await;
         let lower_air = world
             .read()
@@ -383,7 +384,9 @@ async fn zombie_door_and_pickup(bot: &Client) -> eyre::Result<()> {
             .read()
             .get_block_state(door_upper)
             .is_some_and(|s| BlockKind::from(s) == BlockKind::Air);
-        if lower_air && upper_air {
+        if !lower_air && !upper_air {
+            door_seen = true;
+        } else if door_seen && lower_air && upper_air {
             broken = true;
             break;
         }

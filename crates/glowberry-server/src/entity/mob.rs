@@ -860,7 +860,7 @@ pub struct Mob {
     nav_replan_at: i64,
     /// The queued replan's destination, or a rabbit's current visit.
     nav_target: i64,
-    nav_pending_goal: Option<navigation::Intent>,
+    nav_state: navigation::NavState,
     nav_delay: u8,
     tempt_ticks: u8,
     panic_ticks: u8,
@@ -1276,7 +1276,7 @@ impl Mob {
             path: None,
             nav_replan_at: 0,
             nav_target: 0,
-            nav_pending_goal: None,
+            nav_state: navigation::NavState::EMPTY,
             nav_delay: 0,
             tempt_ticks: 0,
             panic_ticks: 0,
@@ -1449,8 +1449,17 @@ impl Mob {
 
     pub fn reset_navigation(&mut self) {
         self.path = None;
-        self.nav_pending_goal = None;
+        self.nav_state.set_pending_goal(None);
         self.nav_delay = 0;
+    }
+
+    pub fn horizontal_collision(&self) -> bool {
+        self.nav_state.horizontal_collision()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_horizontal_collision(&mut self, value: bool) {
+        self.nav_state.set_horizontal_collision(value);
     }
 
     pub fn set_age(&mut self, age: i32) {
@@ -1710,6 +1719,7 @@ impl Mob {
         }
         self.player_damage_ticks = self.player_damage_ticks.saturating_sub(1);
         self.sync.tick_arrows();
+        self.nav_state.set_horizontal_collision(false);
         let mut result = MobTick::default();
         if self.health > 0.0 {
             // Start the ambient clock at a random offset so a batch of mobs
@@ -1924,6 +1934,7 @@ impl Mob {
         }
         let pushing = moved.collided[0] || moved.collided[2];
         result.horizontal_collision = pushing;
+        self.nav_state.set_horizontal_collision(pushing);
         if climbing && pushing {
             self.vel[1] = 0.2;
         }
