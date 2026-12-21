@@ -193,12 +193,12 @@ impl ChunkLight {
         self.lit == LitState::Lit
     }
 
-    pub(crate) fn is_prelit(&self) -> bool {
+    pub fn is_prelit(&self) -> bool {
         self.lit == LitState::Prelit
     }
 
     /// Whether the chunk already holds computed light levels (either pre-lit or fully lit).
-    pub(crate) fn has_levels(&self) -> bool {
+    pub fn has_levels(&self) -> bool {
         self.lit != LitState::Unlit
     }
 

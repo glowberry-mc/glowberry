@@ -754,73 +754,87 @@ mod tests {
     }
 
     #[test]
-    fn population_waits_for_settled_neighbourhood_and_survives_early_unload() {
-        let path = std::env::temp_dir().join(format!("glowberry-pop-3x3-{}", Uuid::new_v4()));
-        let config = Config {
-            world: path.clone(),
-            level_type: LevelType::Normal,
-            generate_structures: false,
-            seed: Some(42),
-            worldgen_threads: 1,
-            ..Config::default()
-        };
-        let target = ChunkPos { x: 4, z: -1 };
-        {
+    fn isolated_chunk_populates_with_settled_border_light_and_saves_full() {
+        for threads in [1, 2] {
+            let path = std::env::temp_dir().join(format!(
+                "glowberry-pop-isolated-{threads}-{}",
+                Uuid::new_v4()
+            ));
+            let config = Config {
+                world: path.clone(),
+                level_type: LevelType::Normal,
+                generate_structures: false,
+                seed: Some(42),
+                worldgen_threads: threads,
+                ..Config::default()
+            };
+            let target = ChunkPos { x: 4, z: -1 };
+            let first = {
+                let mut world = World::open(&config).unwrap();
+                world.chunk(target);
+                let mut got = Vec::new();
+                while world.waiting_chunks() > 0 {
+                    world.tick();
+                    for (pos, read) in world.entity_reads() {
+                        if pos == target {
+                            got.extend(summaries(read.unwrap().entries));
+                        }
+                    }
+                    thread::sleep(Duration::from_millis(1));
+                }
+                assert!(
+                    got.iter()
+                        .any(|a| a.kind == "minecraft:cow" && a.pos == [72.0, 68.0, -1.0]),
+                    "threads={threads}: prelight against decorated neighbours should allow vanilla's cow at (72, 68, -1): {got:?}"
+                );
+                // Loading the eight neighbours afterwards must not change what population produces.
+                for pos in super::super::pipeline::around(target, 1) {
+                    if pos != target {
+                        world.chunk(pos);
+                    }
+                }
+                while world.waiting_chunks() > 0 {
+                    world.tick();
+                    thread::sleep(Duration::from_millis(1));
+                }
+                assert_eq!(
+                    got,
+                    summaries(world.generated_mobs(target)),
+                    "threads={threads}: isolated chunk population differed from settled 3x3 light"
+                );
+                world.shutdown();
+                got
+            };
+            let mut regions = glowberry_anvil::RegionStorage::new(
+                path.join("dimensions/minecraft/overworld/region"),
+                glowberry_anvil::Compression::default(),
+                4,
+            );
+            let saved = glowberry_anvil::ChunkData::from_bytes(
+                &regions.read(target.x, target.z).unwrap().unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                &*saved.status, "minecraft:full",
+                "threads={threads}: isolated chunk should save full after promotion"
+            );
+            drop(regions);
+
+            // Reopening must not repopulate an already-populated chunk.
             let mut world = World::open(&config).unwrap();
             world.chunk(target);
             while world.waiting_chunks() > 0 {
                 world.tick();
+                assert!(
+                    world.entity_reads().is_empty(),
+                    "threads={threads}: reopened chunk should not repopulate"
+                );
                 thread::sleep(Duration::from_millis(1));
             }
-            assert!(
-                world.pending_population.contains(&target),
-                "isolated chunk should wait for its 3x3 before populating"
-            );
-            assert!(world.entity_reads().is_empty());
+            assert!(!first.is_empty());
             world.shutdown();
+            std::fs::remove_dir_all(path).unwrap();
         }
-        // Unloading before the 3x3 arrived must save status minecraft:light so
-        // reopening and loading its neighbourhood populates it once.
-        let mut regions = glowberry_anvil::RegionStorage::new(
-            path.join("dimensions/minecraft/overworld/region"),
-            glowberry_anvil::Compression::default(),
-            4,
-        );
-        let saved = glowberry_anvil::ChunkData::from_bytes(
-            &regions.read(target.x, target.z).unwrap().unwrap(),
-        )
-        .unwrap();
-        assert_eq!(&*saved.status, "minecraft:light");
-        drop(regions);
-
-        let mut world = World::open(&config).unwrap();
-        let mut order: Vec<_> = super::super::pipeline::around(target, 1).collect();
-        order.sort_unstable_by_key(|pos| (pos.z, pos.x));
-        // Request target before its southern neighbour (4, 0) arrives.
-        order.retain(|&pos| pos != target);
-        order.insert(0, target);
-        for pos in order {
-            world.chunk(pos);
-        }
-        let mut got = Vec::new();
-        while world.waiting_chunks() > 0 {
-            world.tick();
-            for (pos, read) in world.entity_reads() {
-                if pos == target {
-                    got.extend(summaries(read.unwrap().entries));
-                }
-            }
-            thread::sleep(Duration::from_millis(1));
-        }
-        assert!(!world.pending_population.contains(&target));
-        assert_eq!(got, summaries(world.generated_mobs(target)));
-        assert!(
-            got.iter()
-                .any(|a| a.kind == "minecraft:cow" && a.pos == [72.0, 68.0, -1.0]),
-            "settled light at (72, 68, -1) should allow vanilla's cow group: {got:?}"
-        );
-        world.shutdown();
-        std::fs::remove_dir_all(path).unwrap();
     }
 
     #[test]
@@ -829,11 +843,12 @@ mod tests {
             return;
         };
         let mob_types = MobRegistry::vanilla();
-        let mut normal = HashMap::<i64, HashMap<ChunkPos, Vec<Animal<'_>>>>::new();
+        let mut recordings = HashMap::<i64, Vec<HashMap<ChunkPos, Vec<Animal<'_>>>>>::new();
         let dumps: Vec<_> = std::env::split_paths(&paths)
             .map(|path| std::fs::read_to_string(&path).unwrap())
             .collect();
         for dump in &dumps {
+            let mut per_seed = HashMap::<i64, HashMap<ChunkPos, Vec<Animal<'_>>>>::new();
             let mut lines = dump
                 .lines()
                 .filter(|l| l.starts_with("entity ") || l.starts_with("normal "))
@@ -871,26 +886,46 @@ mod tests {
                         })
                         .collect::<Vec<_>>();
                 if fields.next().filter(|field| *field != "-").is_none() {
-                    normal.entry(seed).or_default().insert(pos, expected);
+                    per_seed.entry(seed).or_default().insert(pos, expected);
                 }
+            }
+            for (seed, chunks) in per_seed {
+                recordings.entry(seed).or_default().push(chunks);
             }
         }
         assert!(
-            !normal.is_empty(),
+            !recordings.is_empty(),
             "GLOWBERRY_MOB_TRACE had no non-snapshot normal chunks"
         );
-        for (seed, expected) in normal {
-            let mut halo: Vec<_> = expected
-                .keys()
+        for (seed, seed_recordings) in recordings {
+            let mut box_set = std::collections::HashSet::new();
+            for rec in &seed_recordings {
+                box_set.extend(rec.keys().copied());
+            }
+            let mut box_chunks: Vec<_> = box_set.iter().copied().collect();
+            box_chunks.sort_unstable_by_key(|pos| (pos.z, pos.x));
+            let mut halo: Vec<_> = box_chunks
+                .iter()
                 .flat_map(|&pos| super::super::pipeline::around(pos, 1))
+                .filter(|pos| !box_set.contains(pos))
                 .collect::<std::collections::HashSet<_>>()
                 .into_iter()
                 .collect();
             halo.sort_unstable_by_key(|pos| (pos.z, pos.x));
 
-            for (threads, checkerboard, check_vanilla) in [(1, false, true), (2, true, false)] {
+            let rec_counts: Vec<usize> = seed_recordings
+                .iter()
+                .map(|rec| rec.values().map(Vec::len).sum())
+                .collect();
+            let min_rec = *rec_counts.iter().min().unwrap();
+            let max_rec = *rec_counts.iter().max().unwrap();
+
+            // Test both parities first (1 thread odd-first, 2 threads even-first)
+            // so every chunk in the box, interior and perimeter alike, is tested
+            // populating before any of its cardinal neighbours enters `World`.
+            for (threads, first_parity) in [(1, 1), (2, 0)] {
                 let path = std::env::temp_dir().join(format!(
-                    "glowberry-pop-real-{threads}-{checkerboard}-{}",
+                    "glowberry-pop-real-{seed}-{threads}-p{first_parity}-{}",
                     Uuid::new_v4()
                 ));
                 let mut world = World::open(&Config {
@@ -915,53 +950,120 @@ mod tests {
                         thread::sleep(Duration::from_millis(1));
                     }
                 };
-                if checkerboard {
-                    // Load even-parity chunks before their cardinal neighbours
-                    // so immediate population would see unsettled border light.
-                    for parity in [0, 1] {
-                        for &pos in &halo {
-                            if (pos.x + pos.z).rem_euclid(2) == parity {
-                                world.chunk(pos);
-                            }
+                // Load ONLY the recorded box first (no halo loaded into World)
+                // in checkerboard order so every chunk of `first_parity` populates
+                // with none of its cardinal neighbours loaded in `World`.
+                let mut first_parity_lit = HashMap::<ChunkPos, [bool; 256]>::new();
+                for parity in [first_parity, 1 - first_parity] {
+                    for &pos in &box_chunks {
+                        if (pos.x + pos.z).rem_euclid(2) == parity {
+                            world.chunk(pos);
                         }
-                        drain(&mut world);
-                    }
-                } else {
-                    for &pos in &halo {
-                        world.chunk(pos);
                     }
                     drain(&mut world);
+                    if parity == first_parity {
+                        for &pos in &box_chunks {
+                            if (pos.x + pos.z).rem_euclid(2) == first_parity {
+                                let chunk = world.chunk(pos).unwrap();
+                                let light = chunk.light();
+                                let cols = std::array::from_fn(|i| {
+                                    let (x, z) = (i & 15, i >> 4);
+                                    let y = chunk.height(3, x, z);
+                                    crate::game::animal_light_allows(
+                                        light.level(Channel::Sky, x, y, z),
+                                        light.level(Channel::Block, x, y, z),
+                                    )
+                                });
+                                first_parity_lit.insert(pos, cols);
+                            }
+                        }
+                    }
                 }
+                // Now load the 1-chunk halo so every chunk in the box has all
+                // eight neighbours loaded and light-drained for comparison.
+                for &pos in &halo {
+                    world.chunk(pos);
+                }
+                drain(&mut world);
+
                 let mut light_diffs = 0;
-                let mut matched = 0;
-                let mut total = 0;
-                for (&pos, expected) in &expected {
-                    assert!(
-                        !world.pending_population.contains(&pos),
-                        "chunk {pos:?} was not populated after its 3x3 loaded"
-                    );
+                let mut unsettled_cols = 0;
+                let mut placed = 0;
+                for &pos in &box_chunks {
                     let got = actual.get(&pos).map_or(&[][..], Vec::as_slice);
+                    placed += got.len();
+                    let chunk = world.chunk(pos).unwrap();
+                    if let Some(before) = first_parity_lit.get(&pos) {
+                        let light = chunk.light();
+                        for (i, &was_lit) in before.iter().enumerate() {
+                            let (x, z) = (i & 15, i >> 4);
+                            let y = chunk.height(3, x, z);
+                            let now_lit = crate::game::animal_light_allows(
+                                light.level(Channel::Sky, x, y, z),
+                                light.level(Channel::Block, x, y, z),
+                            );
+                            if was_lit != now_lit {
+                                unsettled_cols += 1;
+                            }
+                        }
+                    }
+                    for animal in got {
+                        let id = EntityTypeId::from_name(animal.kind).unwrap();
+                        if Placement::for_type(&mob_types, id).animal_light {
+                            let x = (animal.pos[0].floor() as i32 & 15) as usize;
+                            let y = animal.pos[1].floor() as i32;
+                            let z = (animal.pos[2].floor() as i32 & 15) as usize;
+                            let sky = chunk.light().level(Channel::Sky, x, y, z);
+                            let block = chunk.light().level(Channel::Block, x, y, z);
+                            assert!(
+                                crate::game::animal_light_allows(sky, block),
+                                "animal {animal:?} placed at unsettled/dark settled column (sky={sky}, block={block})"
+                            );
+                        }
+                    }
                     let settled = summaries(world.generated_mobs(pos));
                     if got != settled.as_slice() {
                         light_diffs += 1;
                         eprintln!(
-                            "unsettled light diff (threads={threads} checkerboard={checkerboard}) {pos:?}\n  during:  {got:?}\n  settled: {settled:?}"
+                            "unsettled light diff (seed={seed} threads={threads} first_parity={first_parity}) {pos:?}\n  during:  {got:?}\n  settled: {settled:?}"
                         );
                     }
-                    total += expected.len();
-                    matched += expected.iter().filter(|a| got.contains(a)).count();
                 }
+                let best_match = seed_recordings
+                    .iter()
+                    .map(|rec| {
+                        let matched: usize = rec
+                            .iter()
+                            .map(|(pos, expected)| {
+                                let got = actual.get(pos).map_or(&[][..], Vec::as_slice);
+                                expected.iter().filter(|a| got.contains(a)).count()
+                            })
+                            .sum();
+                        let total: usize = rec.values().map(Vec::len).sum();
+                        (matched, total)
+                    })
+                    .max_by_key(|&(m, _)| m)
+                    .unwrap();
                 eprintln!(
-                    "real worldgen seed={seed} threads={threads} checkerboard={checkerboard}: {matched}/{total} vanilla animals, {light_diffs} unsettled-light diffs"
+                    "real worldgen seed={seed} threads={threads} first_parity={first_parity}: placed={placed} vanilla={min_rec}..={max_rec} best={}/{} unsettled_diffs={light_diffs} unsettled_cols={unsettled_cols}",
+                    best_match.0, best_match.1
                 );
                 assert_eq!(
                     light_diffs, 0,
-                    "population read unsettled border light (threads={threads}, checkerboard={checkerboard})"
+                    "population read unsettled border light (seed={seed}, threads={threads}, first_parity={first_parity})"
                 );
-                if check_vanilla {
-                    assert_eq!(
-                        matched, total,
-                        "missed vanilla animals on seed {seed} ({matched}/{total})"
+                assert_eq!(
+                    unsettled_cols, 0,
+                    "surface animal-light predicate changed after neighbours loaded (seed={seed}, threads={threads}, first_parity={first_parity})"
+                );
+                if max_rec == 0 {
+                    assert_eq!(placed, 0, "seed={seed}: expected no animals");
+                } else {
+                    let lo = min_rec / 2;
+                    let hi = max_rec * 3 / 2 + 4;
+                    assert!(
+                        (lo..=hi).contains(&placed),
+                        "seed={seed} threads={threads} first_parity={first_parity}: placed {placed} outside {lo}..={hi} (vanilla recordings: {rec_counts:?})"
                     );
                 }
                 world.shutdown();

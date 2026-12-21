@@ -227,3 +227,80 @@ fn prelit_chunks_match_fresh_light_including_pre_drain_edits() {
         }
     }
 }
+
+#[test]
+fn prelight_region_matches_fresh_3x3_including_corner_light() {
+    let palette: Vec<BlockState> = PALETTE.iter().map(|s| state(s)).collect();
+    let mut rng = Rng(0xA5A5_5A5A_1234_5678);
+    let mut blocks = Vec::new();
+    for x in -16..32 {
+        for z in -16..32 {
+            blocks.push((x, 0, z, state("stone")));
+        }
+    }
+    for _ in 0..3000 {
+        let (x, y, z) = (rng.next(48) - 16, rng.next(40) + 1, rng.next(48) - 16);
+        blocks.push((x, y, z, palette[rng.next(palette.len() as u32) as usize]));
+    }
+    // Roof over (0, 0), (0, -1) and (-1, 0) at y = 50, open sky only in diagonal (-1, -1)
+    // so light must cross (-1, -1) -> (0, -1) -> (0, 0) to reach the centre corner.
+    for x in -16..16 {
+        for z in -16..16 {
+            if !(x < 0 && z < 0) {
+                blocks.push((x, 50, z, state("stone")));
+            }
+            for y in 42..50 {
+                blocks.push((x, y, z, state("air")));
+            }
+        }
+    }
+    // Solid wall on (-1, 0)'s east face at y 42..50 so the only path into (0, 0) is via (0, -1).
+    for y in 42..50 {
+        for z in 0..16 {
+            blocks.push((-1, y, z, state("stone")));
+        }
+    }
+
+    let mut fresh = build(&blocks);
+    fresh.light_all();
+    assert!(
+        fresh.level(0, 48, 0).1 >= 12,
+        "corner sky light from diagonal (-1, -1) should reach (0, 48, 0)"
+    );
+
+    let mut staged = build(&blocks);
+    let mut region_chunks: [Option<common::TestChunk>; 9] = std::array::from_fn(|i| {
+        let cx = (i % 3) as i32 - 1;
+        let cz = (i / 3) as i32 - 1;
+        staged.chunks.0.remove(&(cx, cz))
+    });
+    let mut worker = glowberry_light::Relighter::new(staged.height);
+    {
+        let mut refs: [Option<&mut common::TestChunk>; 9] =
+            region_chunks.each_mut().map(Option::as_mut);
+        worker.prelight_region(&mut refs);
+    }
+    let centre = region_chunks[4].take().unwrap();
+    assert!(centre.light.is_prelit());
+    assert!(!centre.light.is_lit());
+
+    // Load ONLY the centre chunk into an otherwise empty world and drain:
+    // its light must still match the fully loaded 3x3!
+    let mut isolated = World::new(0, 64);
+    isolated.chunks.0.insert((0, 0), centre);
+    isolated.order.push((0, 0));
+    isolated.engine.chunk_loaded(0, 0);
+    isolated.run();
+
+    for y in -16..80 {
+        for z in 0..16 {
+            for x in 0..16 {
+                assert_eq!(
+                    isolated.level(x, y, z),
+                    fresh.level(x, y, z),
+                    "isolated prelit centre (block, sky) at {x} {y} {z}"
+                );
+            }
+        }
+    }
+}

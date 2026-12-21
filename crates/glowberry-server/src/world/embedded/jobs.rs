@@ -153,14 +153,27 @@ impl WorldgenWorker {
         let height = dimension.height();
         let centre = transfer::pos(&mut input).expect("valid worldgen job");
         if stage == LIGHT {
-            let mut chunk = Chunk::empty_in(height);
-            for section in &mut chunk.sections {
-                *section =
-                    chunk::Section::read_job(&mut input, false, false).expect("valid worldgen job");
+            let mut region: [Option<Chunk>; 9] = std::array::from_fn(|_| None);
+            for slot in &mut region {
+                let tag = input.get_u8();
+                if tag != 0 {
+                    let mut chunk = Chunk::empty_in(height);
+                    for section in &mut chunk.sections {
+                        *section = chunk::Section::read_job(&mut input, false, false)
+                            .expect("valid worldgen job");
+                    }
+                    if tag == 2 {
+                        chunk.light = ChunkLight::read_prelit(height, &mut input)
+                            .expect("valid worldgen job");
+                    }
+                    *slot = Some(chunk);
+                }
             }
             bytes.truncate(HEADER);
-            generation::prelight(&mut chunk, &mut self.light);
-            chunk.light.write_prelit(&mut bytes);
+            generation::prelight_region_chunks(&mut region, &mut self.light);
+            for chunk in region.iter().flatten() {
+                chunk.light.write_prelit(&mut bytes);
+            }
             return WorldgenReply::seal(bytes);
         }
 
@@ -287,10 +300,23 @@ impl Loans {
         out.put_u8(stage_of(&job));
         out.put_u8(self.dimension as u8);
         transfer::put_pos(&mut out, job.target().0);
-        if let Job::Prelight(_, chunk) = &job {
-            // Read-only blocks go out once. Only light comes back.
-            for section in &chunk.sections {
-                section.write_job(&mut out, false);
+        if let Job::Prelight(_, _, region) = &job {
+            // Read-only blocks (and any cached prelight on neighbours) go out once.
+            // Only light comes back.
+            for slot in region.iter() {
+                match slot {
+                    None => out.put_u8(0),
+                    Some(chunk) => {
+                        let prelit = chunk.light.is_prelit();
+                        out.put_u8(if prelit { 2 } else { 1 });
+                        for section in &chunk.sections {
+                            section.write_job(&mut out, false);
+                        }
+                        if prelit {
+                            chunk.light.write_prelit(&mut out);
+                        }
+                    }
+                }
             }
         } else {
             out.put_u64(crate::host::entropy().unwrap());
@@ -335,16 +361,25 @@ impl Loans {
         // The frame length and checksum were verified before decoding. Keep
         // the loan until the decoder has consumed precisely its payload too.
         let result = match &mut self.pending[index].1 {
-            Job::Prelight(_, chunk) => {
-                let light = ChunkLight::read_prelit(height, &mut input)?;
+            Job::Prelight(_, _, region) => {
+                let mut lights: [Option<ChunkLight>; 9] = std::array::from_fn(|_| None);
+                for (slot, out) in region.iter().zip(lights.iter_mut()) {
+                    if slot.is_some() {
+                        *out = Some(ChunkLight::read_prelit(height, &mut input)?);
+                    }
+                }
                 if !input.is_empty() {
                     return None;
                 }
-                chunk.light = light;
-                let (_, Job::Prelight(_, chunk)) = self.pending.swap_remove(index) else {
+                let (_, Job::Prelight(_, seq, mut region)) = self.pending.swap_remove(index) else {
                     unreachable!()
                 };
-                Ok(Request::Prelit(at, chunk))
+                for (slot, light) in region.iter_mut().zip(lights) {
+                    if let (Some(chunk), Some(light)) = (slot, light) {
+                        chunk.light = light;
+                    }
+                }
+                Ok(Request::Prelit(at, seq, region))
             }
             Job::Terrain(..) => {
                 let decoded = transfer::decode(&mut input, height, true, true)?;
@@ -462,7 +497,9 @@ mod tests {
         let terrain = Terrain::flat(FlatGenerator::classic(), 42, true);
         let mut loans = Loans::new(dimension, &terrain, 123);
         let at = ChunkPos { x: 7, z: -1 };
-        let job = loans.issue(Job::Prelight(at, Box::new(Chunk::empty_in(height))), false);
+        let mut region: Box<[Option<Box<Chunk>>; 9]> = Box::default();
+        region[4] = Some(Box::new(Chunk::empty_in(height)));
+        let job = loans.issue(Job::Prelight(at, 0, region), false);
         let mut header = job.as_ref()[..HEADER].to_vec();
         header[STAGE] |= REPLY;
         for (offset, mask) in [
