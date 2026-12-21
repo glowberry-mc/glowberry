@@ -12,8 +12,8 @@ use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
 use super::{GameMode, Player, projectiles::Shot};
 use crate::{
     block::{
-        BlockWorld, DirectionExt, Dispense, EntityView, dispense_slot, entered_tripwire,
-        hit_target, is_plate, is_target, is_tripwire, stepped_on,
+        BlockWorld, DirectionExt, Dispense, EntityView, dispense_slot, dispenser::Launch,
+        entered_tripwire, hit_target, is_plate, is_target, is_tripwire, stepped_on,
     },
     entity::{Entities, arrow::Pickup, intersects, projectile},
 };
@@ -346,34 +346,51 @@ impl super::Game {
                 self.spawn_item(position, velocity, stack, 0, None);
             }
             Dispense::Shoot(ammunition) => {
-                let centre = [pos.x, pos.y, pos.z].map(|axis| f64::from(axis) + 0.5);
-                self.shoot_ammunition((0, 0), centre, facing, &ammunition);
+                let Some(launch) = crate::block::dispenser::launch(&ammunition) else {
+                    return;
+                };
+                let position = std::array::from_fn(|i| {
+                    f64::from([pos.x, pos.y, pos.z][i])
+                        + 0.5
+                        + step[i] * launch.scale
+                        + launch.offset[i]
+                });
+                self.shoot_ammunition(
+                    (0, 0),
+                    position,
+                    facing,
+                    launch,
+                    Pickup::Allowed,
+                    &ammunition,
+                );
             }
         }
     }
 
-    /// Shoots an item as a dispenser would, or answers false if it can't be shot.
+    /// Shoots an item from `position` as fast as a dispenser would.
     pub(super) fn shoot_ammunition(
         &mut self,
         owner: (i32, u128),
-        from: [f64; 3],
+        position: [f64; 3],
         facing: Direction,
+        launch: Launch,
+        pickup: Pickup,
         ammunition: &ItemStack,
-    ) -> bool {
-        let Some(launch) = crate::block::dispenser::launch(ammunition) else {
-            return false;
-        };
+    ) {
         let step = facing.step().map(f64::from);
-        let position = std::array::from_fn(|i| from[i] + step[i] * launch.scale + launch.offset[i]);
         if ammunition.item().name() == "minecraft:fire_charge" {
             // Unlike a blaze the dispenser starts the charge at full speed.
             let velocity =
                 projectile::launch(step, launch.power, launch.uncertainty, &mut self.rng);
             let slot = self.launch_small_fireball(owner, position, velocity);
             self.entities.fireball_mut(slot).velocity = velocity;
-            return true;
+            return;
         }
-        let ty = if ammunition.item().name() == projectile::ROCKET.name {
+        let ammunition = ammunition.with_count(1);
+        let trident = ammunition.item().name() == projectile::TRIDENT.name;
+        let ty = if trident {
+            &projectile::TRIDENT
+        } else if ammunition.item().name() == projectile::ROCKET.name {
             &projectile::ROCKET
         } else {
             projectile::Thrown::from_item(ammunition.item())
@@ -390,12 +407,15 @@ impl super::Game {
                 spread: launch.uncertainty,
                 base_damage: 2.0,
                 critical: false,
-                pickup: Pickup::Allowed,
-                ammunition: ammunition.with_count(1),
-                weapon: ItemStack::EMPTY,
+                pickup,
+                weapon: if trident {
+                    ammunition.clone()
+                } else {
+                    ItemStack::EMPTY
+                },
+                ammunition,
             },
         );
-        true
     }
 
     /// Carries every block a piston is moving half a block on, or sets it

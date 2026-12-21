@@ -319,6 +319,12 @@ public final class TrialProbe {
             if (tick == 0) {
                 for (var recorder : recorders) recorder.packets.clear();
             }
+            // A slime killed by a falling item would split into mobs the trial never made.
+            if (!tracking) for (var entity : entities(world)) {
+                if (!(entity instanceof Mob mob) || !mob.isDeadOrDying()) continue;
+                if (mob instanceof net.minecraft.world.entity.monster.cubemob.AbstractCubeMob cube) cube.setSize(1, false);
+                mob.discard();
+            }
             step(world);
             var lines = new ArrayList<>(used);
             used.clear();

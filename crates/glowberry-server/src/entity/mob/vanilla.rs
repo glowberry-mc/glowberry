@@ -33,6 +33,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
     registry.register(nether::BRUTE, &nether::BRUTE_TYPE);
     registry.register(crate::entity::mob::villager::NAME, &villager::VILLAGER);
     registry.register("minecraft:blaze", &blaze::BLAZE);
+    registry.register(breeze::NAME, &breeze::BREEZE);
     registry.register(bat::NAME, &bat::BAT);
     registry.register(rabbit::NAME, &rabbit::RABBIT);
     registry.register(ghast::NAME, &ghast::GHAST);
@@ -76,6 +77,7 @@ mod attributes;
 pub(crate) mod bat;
 pub(crate) mod bee;
 pub(crate) mod blaze;
+pub(crate) mod breeze;
 pub(crate) mod companions;
 pub(crate) mod copper;
 pub(crate) mod creaking;

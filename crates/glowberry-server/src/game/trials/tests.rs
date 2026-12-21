@@ -20,13 +20,13 @@ use crate::{
 const SITE: BlockPos = BlockPos::new(8, 160, 8);
 
 /// One case of `trials.txt`, with `each` filled in.
-struct Plot {
-    name: String,
-    site: BlockPos,
-    actions: Vec<(String, String, String)>,
+pub(in crate::game) struct Plot {
+    pub name: String,
+    pub site: BlockPos,
+    pub actions: Vec<(String, String, String)>,
 }
 
-fn plots(script: &str) -> Vec<Plot> {
+pub(in crate::game) fn plots(script: &str) -> Vec<Plot> {
     let mut plots = Vec::new();
     let mut words = vec![""];
     let mut lines = script
@@ -74,7 +74,7 @@ fn plots(script: &str) -> Vec<Plot> {
 }
 
 /// An action runs on one tick, or on a range written first-last/step.
-fn due(when: &str, tick: i64) -> bool {
+pub(in crate::game) fn due(when: &str, tick: i64) -> bool {
     let Some((range, step)) = when.split_once('/') else {
         return when.parse() == Ok(tick);
     };
@@ -139,7 +139,7 @@ fn expected_packet(line: &str) -> Option<String> {
 
 /// One text for tags that mean the same: keys and sets sorted, and every
 /// number as a float, since codecs read any width.
-fn canonical(tag: &Tag) -> String {
+pub(in crate::game) fn canonical(tag: &Tag) -> String {
     match tag {
         Tag::Compound(nbt) => {
             let mut fields = nbt
@@ -237,9 +237,9 @@ fn name_ids(nbt: &mut Compound, names: &HashMap<u128, String>) {
 }
 
 /// Every script line does the same to the world here as in the probe.
-struct Replay {
-    game: Game,
-    packets: Vec<OutboundReceiver>,
+pub(in crate::game) struct Replay {
+    pub game: Game,
+    pub packets: Vec<OutboundReceiver>,
     names: HashMap<u128, String>,
     seen: std::collections::HashSet<i32>,
     mobs: usize,
@@ -248,7 +248,7 @@ struct Replay {
 }
 
 impl Replay {
-    fn act(&mut self, plot: &Plot, verb: &str, rest: &str) {
+    pub(in crate::game) fn act(&mut self, plot: &Plot, verb: &str, rest: &str) {
         let game = &mut self.game;
         let f = rest.split(' ').collect::<Vec<_>>();
         let BlockPos { x, y, z } = plot.site;
@@ -506,11 +506,9 @@ impl Replay {
                 expected.join("\n       "),
             );
         }
-        // A slime that a falling fireball kills splits without the spawner's say.
-        let spawned = rows.iter().any(|row| row.starts_with("see 0 event 3012 "));
         let expected = rows
             .iter()
-            .filter_map(|row| row.strip_prefix("mob ").filter(|_| spawned))
+            .filter_map(|row| row.strip_prefix("mob "))
             .map(|row| {
                 let f = row.split(' ').collect::<Vec<_>>();
                 let at = [f[1], f[2], f[3]].map(|n| n.parse::<f64>().unwrap());
@@ -573,16 +571,8 @@ fn vaults_match_vanilla() {
     );
 }
 
-fn replay(trace: &str, script: &str) {
-    let Some(path) = std::env::var_os(trace) else {
-        return;
-    };
-    let trace = std::fs::read_to_string(path).unwrap();
-    let plots: HashMap<_, _> = plots(script)
-        .into_iter()
-        .map(|plot| (plot.name.clone(), plot))
-        .collect();
-    let only = std::env::var("GLOWBERRY_TRIAL_CASE").ok();
+/// A game with four players waiting out of the way as the probe has them.
+pub(in crate::game) fn open_replay() -> (TestWorld, Replay) {
     let dir = TestWorld(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
     let mut game = open_game(&dir.0);
     for x in -3..=3 {
@@ -601,7 +591,7 @@ fn replay(trace: &str, script: &str) {
         names.insert(index as u128 + 1, format!("P{index}"));
     }
     game.world.set_day_time(6000);
-    let mut replay = Replay {
+    let replay = Replay {
         game,
         packets,
         names,
@@ -609,6 +599,20 @@ fn replay(trace: &str, script: &str) {
         mobs: 0,
         sent: None,
     };
+    (dir, replay)
+}
+
+fn replay(trace: &str, script: &str) {
+    let Some(path) = std::env::var_os(trace) else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let plots: HashMap<_, _> = plots(script)
+        .into_iter()
+        .map(|plot| (plot.name.clone(), plot))
+        .collect();
+    let only = std::env::var("GLOWBERRY_TRIAL_CASE").ok();
+    let (_dir, mut replay) = open_replay();
     let (mut cases, mut failures) = (0, 0);
     for case in trace.split("\ncase ").skip(1) {
         let (head, body) = case.split_once('\n').unwrap_or((case, ""));
@@ -632,7 +636,7 @@ fn replay(trace: &str, script: &str) {
                 rows.push(row);
             }
         }
-        reset_site(&mut replay, plot.site);
+        clear_plot(&mut replay, plot.site);
         let mut tick = 0;
         let mut wrong = Vec::new();
         let (mut nbt, mut state) = (String::new(), 0);
@@ -784,7 +788,7 @@ fn foresee(replay: &mut Replay, site: BlockPos, tick: i64, rows: &[&str]) {
     set_ids(nbt, "current_mobs", &mobs);
 }
 
-fn reset_site(replay: &mut Replay, site: BlockPos) {
+pub(in crate::game) fn clear_plot(replay: &mut Replay, site: BlockPos) {
     let game = &mut replay.game;
     game.entities.remove_where(|_, _| true);
     replay.mobs = 0;
@@ -807,7 +811,12 @@ fn reset_site(replay: &mut Replay, site: BlockPos) {
     game.world
         .set_difficulty(glowberry_anvil::Difficulty::Normal);
     game.world.clear_sequences();
-    for rule in ["spawner_blocks_work", "spawn_mobs", "spawn_monsters"] {
+    for rule in [
+        "spawner_blocks_work",
+        "spawn_mobs",
+        "spawn_monsters",
+        "mob_griefing",
+    ] {
         console(game, &format!("gamerule {rule} true"));
     }
     game.vault_refusals.clear();

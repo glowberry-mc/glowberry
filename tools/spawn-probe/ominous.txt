@@ -1,0 +1,15 @@
+# What an ominous item spawner lets go of. See the format in trials.txt.
+
+# A reload starts the wait again.
+case renewed 80
+0 cmd summon ominous_item_spawner 8.5 164.5 8.5 {spawn_item_after_ticks:50L,item:{id:"minecraft:stone",count:5}}
+20 renew
+
+# One with nothing to spawn goes at once.
+case bare 80
+0 cmd summon ominous_item_spawner 8.5 164.5 8.5
+
+# What a dispenser would shoot flies down and the rest drops.
+each fire_charge wind_charge snowball egg experience_bottle splash_potion lingering_potion arrow spectral_arrow firework_rocket stone ender_pearl trident ice_ball
+case release_% 21
+0 drop 64 {id:"minecraft:%",count:3}

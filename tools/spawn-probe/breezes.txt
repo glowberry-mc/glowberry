@@ -1,0 +1,87 @@
+# Plots for `run.sh breezes`, in the same form as trials.txt. `track` writes
+# where every entity is each tick.
+
+# Fights on open ground, where the breeze leaps and shoots.
+each 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29
+case open_% 400
+0 track
+0 mode 0 survival
+0 at 0 8.5 160 -3.5
+0 cmd rotate P0 0 0
+0 cmd effect give P0 resistance infinite 255
+0 cmd summon breeze 8.5 160 8.5
+
+each 0 1 2 3 4 5 6 7 8 9
+case easy_% 400
+0 track
+0 mode 0 survival
+0 at 0 8.5 160 -3.5
+0 cmd difficulty easy
+0 cmd effect give P0 resistance infinite 255
+0 cmd summon breeze 8.5 160 8.5
+
+each 0 1 2 3 4 5 6 7 8 9
+case hard_% 400
+0 track
+0 mode 0 survival
+0 at 0 8.5 160 -3.5
+0 cmd difficulty hard
+0 cmd effect give P0 resistance infinite 255
+0 cmd summon breeze 8.5 160 8.5
+
+# Under a roof there is no room to leap, so it slides between shots.
+each 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19
+case roof_% 400
+0 track
+0 cmd fill -16 164 -16 32 164 32 stone
+0 mode 0 survival
+0 at 0 8.5 160 -3.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd summon breeze 8.5 160 8.5
+
+# Nobody to fight.
+each 0 1 2 3 4 5 6 7 8 9 10 11
+case idle_% 1000
+0 track
+0 mode 0 creative
+0 at 0 8.5 160 3.5
+0 cmd summon breeze 8.5 160 8.5
+
+# What bounces off a breeze, and how fast.
+each arrow spectral_arrow trident snowball egg small_fireball fireball wither_skull ender_pearl experience_bottle splash_potion ice_ball llama_spit wind_charge breeze_wind_charge
+case shot_% 12
+0 track
+0 mode 0 creative
+0 at 0 16.5 160 8.5
+0 cmd summon breeze 8.5 160 8.5 {NoAI:1b,NoGravity:1b}
+2 cmd summon % 12.5 161 8.5 {Motion:[-1.0,0.0,0.0],HasBeenShot:1b}
+
+# How far a charge throws mobs, and the blocks it works.
+each wind_charge breeze_wind_charge
+case burst_% 8
+0 track
+0 mode 0 creative
+0 at 0 13.5 160 8.5
+0 cmd summon pig 7.5 160 8.5 {NoAI:1b,NoGravity:1b}
+0 cmd summon pig 6.5 160 6.5 {NoAI:1b,NoGravity:1b}
+0 cmd summon cow 4.5 160 8.5 {NoAI:1b,NoGravity:1b}
+0 cmd summon iron_golem 8.5 160 5.5 {NoAI:1b,NoGravity:1b}
+2 cmd summon % 8.5 162 8.5 {Motion:[0.0,-0.7,0.0]}
+
+each wind_charge breeze_wind_charge
+case blocks_% 32
+0 mode 0 creative
+0 at 0 13.5 160 8.5
+0 put stone_button[face=floor]
+0 cmd gamerule mob_griefing false
+2 cmd summon % 9.5 162 8.5 {Motion:[0.0,-0.7,0.0]}
+26 cmd gamerule mob_griefing true
+27 cmd summon % 9.5 162 8.5 {Motion:[0.0,-0.7,0.0]}
+
+# Only a fall of more than three blocks makes a sound.
+each 162.9 163.1 168
+case fall_% 30
+0 track
+0 mode 0 creative
+0 at 0 12.5 160 8.5
+0 cmd summon breeze 8.5 % 8.5

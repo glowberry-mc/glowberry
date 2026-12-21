@@ -14,10 +14,15 @@ use uuid::Uuid;
 
 use super::{Game, Player};
 use crate::{
-    block::Effect,
+    block::{
+        Effect,
+        dispenser::{self, Launch},
+    },
     entity::{
         Slot,
+        arrow::Pickup,
         ominous::{self, OminousItem},
+        projectile,
     },
     world::chunk::ChunkPos,
 };
@@ -25,6 +30,12 @@ use crate::{
 const WARNING: i64 = 36;
 const RELEASED: i32 = 3021;
 const RANGE: f64 = 128.;
+const TRIDENT: Launch = Launch {
+    offset: [0.; 3],
+    scale: 0.,
+    power: 1.1,
+    uncertainty: 6.,
+};
 
 impl Game {
     pub(super) fn spawn_ominous_item(&mut self, mut entity: OminousItem) {
@@ -63,7 +74,13 @@ impl Game {
         if stack.is_empty() {
             return;
         }
-        if !self.shoot_ammunition(owner, pos, Direction::Down, &stack) {
+        // A dispenser drops a trident, but this throws it.
+        let launch = dispenser::launch(&stack)
+            .or_else(|| (stack.item().name() == projectile::TRIDENT.name).then_some(TRIDENT));
+        if let Some(launch) = launch {
+            let down = Direction::Down;
+            self.shoot_ammunition(owner, pos, down, launch, Pickup::Disallowed, &stack);
+        } else {
             let velocity = [
                 (self.rng.next_f64() - 0.5) * 0.2,
                 0.2,
@@ -112,3 +129,6 @@ pub(super) fn pairing(entity: &OminousItem) -> [Bytes; 2] {
     });
     [add, item]
 }
+
+#[cfg(test)]
+mod tests;

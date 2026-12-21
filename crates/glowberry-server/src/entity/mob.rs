@@ -512,6 +512,10 @@ pub struct MobHooks {
     /// Chooses whether to pursue the target after its distance and sight are known.
     pub hostile_pursuit: Option<HostilePursuitHook>,
     pub landed: Option<fn(&mut Mob, f64)>,
+    /// The sound of a fall of more than three blocks.
+    pub heavy_landing: Option<&'static str>,
+    /// While this holds, only gravity changes its speed.
+    pub glides: Option<fn(&Mob) -> bool>,
     pub interact: Option<InteractHook>,
     pub grazes: bool,
     /// Adjust the target after the shared animal goals and before navigation.
@@ -638,6 +642,8 @@ pub enum AttackGoal {
     IceBalls,
     /// Charge up, then three small fireballs, as a blaze does.
     Fireballs,
+    /// Leap around the target and shoot wind charges, as a breeze does.
+    Gusts,
     /// Charge and launch a large, redirectable fireball.
     LargeFireball,
     /// Hop towards the target a jump at a time, as a cube does.
@@ -690,6 +696,8 @@ impl MobHooks {
         before_tick: None,
         hostile_pursuit: None,
         landed: None,
+        heavy_landing: None,
+        glides: None,
         interact: None,
         grazes: false,
         goal: None,
@@ -1994,7 +2002,11 @@ impl Mob {
             self.ty.hooks.flight,
             None | Some(FlightGoal::Roost | FlightGoal::Wither)
         );
-        let friction = if wet
+        let glides = fluid.is_none() && self.ty.hooks.glides.is_some_and(|glides| glides(self));
+        let friction = if glides {
+            self.vel[1] -= if self.flags.no_gravity() { 0. } else { 0.08 };
+            1.0
+        } else if wet
             && !self.no_ai
             && let Some(kind) = swimmer
         {

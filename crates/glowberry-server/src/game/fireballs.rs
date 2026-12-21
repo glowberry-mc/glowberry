@@ -179,10 +179,25 @@ impl Game {
             Thrown::Splash => "minecraft:entity.splash_potion.throw",
             Thrown::Lingering => "minecraft:entity.lingering_potion.throw",
             Thrown::Wind => "minecraft:entity.wind_charge.throw",
+            Thrown::Gust => unreachable!("only a breeze shoots its charges"),
             Thrown::Rocket { .. } => unreachable!("rockets are not thrown by hand"),
         };
         self.entity_sound_from(sound, origin, 0.5, pitch, 7);
         self.launch_projectile(kind.projectile(), shot);
+    }
+
+    /// Whether shots bounce off `victim`, at half their speed.
+    pub(super) fn deflects(&self, victim: Living) -> bool {
+        glowberry_data::tags::entity_type::DEFLECTS_PROJECTILES.contains(victim.entity_type(self).0)
+    }
+
+    pub(super) fn deflect_sound(&mut self, victim: Living) {
+        if let Living::Mob(slot) = victim
+            && !self.entities.mob(slot).flags.silent()
+        {
+            let hostile = play::SoundSource::Hostile as i32;
+            self.attached_sound(slot, "minecraft:entity.breeze.deflect", hostile, 1., None);
+        }
     }
 
     /// Sends a fireball from `position` along `direction`.
@@ -213,14 +228,18 @@ impl Game {
         blast: Option<Blast>,
     ) -> Slot {
         let mut fireball = Fireball::new(crate::host::uuid().as_u128(), position, direction);
+        fireball.blast = blast;
+        self.release(owner, fireball)
+    }
+
+    pub(super) fn release(&mut self, owner: (i32, u128), mut fireball: Fireball) -> Slot {
         self.world.game_event(
             &self.rules,
             glowberry_data::game_event::PROJECTILE_SHOOT,
-            position,
+            fireball.pos,
             false,
             None,
         );
-        fireball.blast = blast;
         fireball.id = self.next_entity_id;
         self.next_entity_id += 1;
         (fireball.owner_id, fireball.owner) = owner;
@@ -316,7 +335,7 @@ impl Game {
             .world
             .has_entity_chunk(ChunkPos::containing(before[0], before[2]))
         {
-            if fireball.thrown.is_none() || fireball.thrown == Some(Thrown::Wind) {
+            if fireball.thrown.is_none_or(Thrown::is_wind) {
                 self.entities.fireball_mut(slot).removed = true;
             }
             return;
@@ -370,6 +389,10 @@ impl Game {
             if (!left_owner && uuid == owner) || !intersects(&area, &bounds) {
                 return;
             }
+            // Wind blows straight through a breeze.
+            if thrown.is_some_and(Thrown::is_wind) && self.deflects(victim) {
+                return;
+            }
             let distance =
                 length_squared(std::array::from_fn(|axis| position[axis] - before[axis]));
             let inflated = Aabb {
@@ -378,7 +401,8 @@ impl Game {
             };
             let inside = (0..3)
                 .all(|axis| before[axis] > inflated.min[axis] && before[axis] < inflated.max[axis]);
-            if let Some(time) = (!is_thrown && inside)
+            // One that has just bounced off starts inside its deflector's margin.
+            if let Some(time) = (!is_thrown && inside && !self.deflects(victim))
                 .then_some(0.0)
                 .or_else(|| path.entry(&inflated))
             {
@@ -407,12 +431,31 @@ impl Game {
             }
         });
 
+        let deflector = hit
+            .filter(|&(victim, ..)| self.deflects(victim))
+            .map(|(victim, time, _)| (victim, path.point(time)));
         let fireball = self.entities.fireball_mut(slot);
         fireball.has_been_shot = true;
         if spit {
             fireball.accelerate(wet);
         }
-        if matches!(thrown, Some(Thrown::Rocket { .. })) {
+        if let Some((victim, at)) = deflector {
+            // Spit makes the sound but flies on.
+            if spit {
+                fireball.pos = end;
+            } else {
+                fireball.pos = at;
+                fireball.velocity = fireball.velocity.map(|axis| axis * -0.5);
+                fireball.power *= 0.5;
+            }
+            let id = fireball.id;
+            let motion = encode(&play::SetEntityMotion {
+                entity_id: id,
+                velocity: fireball.velocity,
+            });
+            self.broadcast_entity(id, motion);
+            self.deflect_sound(victim);
+        } else if matches!(thrown, Some(Thrown::Rocket { .. })) {
             let movement = crate::entity::physics::collide(&self.world, &bounds, fireball.velocity);
             fireball.pos = std::array::from_fn(|i| before[i] + movement.delta[i]);
             let hit_rocket = hit.is_some() || (block.is_some() && fireball.stars() != 0);
@@ -449,7 +492,7 @@ impl Game {
                 // fling the item just broken loose, while an egg hatching on
                 // a chorus flower still spawns the drop before the chick.
                 let mut deferred_drops = Vec::new();
-                let score = if kind == Thrown::Wind {
+                let score = if kind.is_wind() {
                     self.hit_target_block_deferring_drops(
                         pos,
                         stop,
@@ -490,10 +533,10 @@ impl Game {
         }
         fireball.removed |= fireball.pos[1] < f64::from(self.world.min_y() - 64);
         if !fireball.removed
-            && fireball.thrown == Some(Thrown::Wind)
+            && let Some(kind) = fireball.thrown.filter(|kind| kind.is_wind())
             && fireball.pos[1] > f64::from(self.world.max_y() + 30)
         {
-            self.break_throwable(slot, Thrown::Wind, Impact::Air, before);
+            self.break_throwable(slot, kind, Impact::Air, before);
         }
         let fireball = self.entities.fireball(slot);
         if let Some(ticket) = ticket {
@@ -631,7 +674,7 @@ impl Game {
             {
                 (DamageKind::Thrown, 3.0)
             }
-            (Thrown::Wind, _) => (DamageKind::WindCharge, 1.0),
+            (Thrown::Wind | Thrown::Gust, _) => (DamageKind::WindCharge, 1.0),
             _ => (DamageKind::Thrown, 0.0),
         };
         let source = HitSource {
@@ -738,17 +781,22 @@ impl Game {
                 self.land_pearl(owner, before);
                 return;
             }
-            Thrown::Wind => {
+            Thrown::Wind | Thrown::Gust => {
                 let step = match impact {
                     Impact::Block(_, face) => face.step(),
                     _ => [0; 3],
                 };
                 let centre = std::array::from_fn(|i| pos[i] + f64::from(step[i]) * 0.25);
+                let (power, interaction) = if kind == Thrown::Wind {
+                    (1.2, Interaction::Wind)
+                } else {
+                    (3.0, Interaction::Gust)
+                };
                 self.explode(Explosion {
                     centre,
-                    power: 1.2,
+                    power,
                     fire: false,
-                    interaction: Interaction::Wind,
+                    interaction,
                     source: Some(Source {
                         entity_id: id,
                         cause_id: self.fireball_shooter(owner).map(|(id, _)| id),
@@ -1018,7 +1066,7 @@ pub(super) fn pairing(fireball: &Fireball) -> [Bytes; 2] {
     let value = if let Some(Blast::Skull { blue }) = fireball.blast {
         (8, EntityData::Bool(blue))
     } else if let Some(kind) = fireball.thrown {
-        if matches!(kind, Thrown::Wind | Thrown::Spit) {
+        if kind.is_wind() || kind == Thrown::Spit {
             (play::ENTITY_SHARED_FLAGS, EntityData::Byte(0))
         } else {
             stack = fireball.stack(kind);

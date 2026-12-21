@@ -639,7 +639,15 @@ impl Game {
         if landing.distance <= 0.5 || mob.health <= 0. {
             return;
         }
-        let id = mob.id;
+        let (id, pos) = (mob.id, mob.pos);
+        if landing.distance > 3.
+            && !mob.flags.silent()
+            && let Some(sound) = mob.ty.hooks.heavy_landing
+        {
+            let hostile = play::SoundSource::Hostile as i32;
+            self.entity_sound_from(sound, pos, 1., 1., hostile);
+        }
+        let mob = self.entities.mob(slot);
         self.land_on_block(mob.bbox(), landing.distance, false);
         self.passenger_fall(id, landing);
     }

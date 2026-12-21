@@ -65,7 +65,7 @@ pub enum Completion {
 
 mod registry;
 use registry::Action;
-pub(crate) use registry::launch;
+pub(crate) use registry::{Launch, launch};
 
 #[derive(Clone, Copy, Debug)]
 pub enum Target {

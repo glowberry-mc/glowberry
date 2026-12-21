@@ -865,10 +865,6 @@ fn pot_projectile_drops_match_vanilla() {
 
         let fields: Vec<_> = label.split_whitespace().collect();
         let kind = *fields.last().unwrap();
-        if kind == "breeze_wind_charge" {
-            // Glowberry does not implement the breeze_wind_charge entity yet.
-            continue;
-        }
 
         let (proj_rule, mob_rule) = match fields[0] {
             "filled" | "plain" | "bricks" | "mixed" => (fields[1] != "rule=false", true),
