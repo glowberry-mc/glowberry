@@ -1810,6 +1810,22 @@ impl Game {
     }
 
     fn handle_packet(&mut self, index: usize, packet: play::Serverbound) {
+        match packet {
+            play::Serverbound::ClientTickEnd => {
+                self.players[index].motion.end_client_tick();
+                return;
+            }
+            play::Serverbound::MovePlayer(movement) => {
+                if movement.position.is_some() && !self.record_position_packet(index) {
+                    return;
+                }
+                if !self.players[index].credits_pending {
+                    self.move_player(index, movement);
+                }
+                return;
+            }
+            _ => {}
+        }
         let player = &mut self.players[index];
         if player.credits_pending {
             match packet {
@@ -1830,8 +1846,7 @@ impl Game {
                     }
                 }
             }
-            play::Serverbound::ClientTickEnd => player.motion.end_client_tick(),
-            play::Serverbound::MovePlayer(movement) => self.move_player(index, movement),
+            play::Serverbound::ClientTickEnd | play::Serverbound::MovePlayer(_) => unreachable!(),
             play::Serverbound::KeepAlive(id) => {
                 if player.keep_alive_pending == Some(id) {
                     player.keep_alive_pending = None;
