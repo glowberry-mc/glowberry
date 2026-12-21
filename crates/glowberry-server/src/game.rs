@@ -2398,7 +2398,7 @@ impl Game {
             let result = block::use_item_on(&mut level, &actor, item, packet.hand, hit, &obstacles);
             if let UseResult::Placed(at) = result {
                 placed = Some(at);
-                if item.patch().is_some() {
+                if item.patch().is_some() || item.item().name() == "minecraft:decorated_pot" {
                     placed_stack = Some(item.clone());
                 }
                 if powder_bucket {
