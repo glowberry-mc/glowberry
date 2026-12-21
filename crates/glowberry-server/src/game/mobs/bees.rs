@@ -13,7 +13,7 @@ use crate::{
         intersects,
         mob::{
             anger, approach_angle, block_at, heading,
-            vanilla::bee::{self, Flight},
+            vanilla::bee::{self, ATTACK_TAKEN, ATTACKING, Flight},
         },
     },
     game::{effects::Living, ray::Ray},
@@ -65,10 +65,10 @@ fn approach(mob: &mut Mob, to: [f64; 3], aim: Aim) {
         mob.head_yaw = mob.yaw;
     }
     mob.pitch = approach_angle(mob.pitch, (-dy).atan2(horizontal).to_degrees() as f32, 20.0);
-    let acceleration = 0.02
-        * mob
-            .registered_attribute("minecraft:flying_speed")
-            .unwrap_or_default();
+    let flying_speed = mob
+        .registered_attribute("minecraft:flying_speed")
+        .unwrap_or_default();
+    let acceleration = 0.02 * flying_speed;
     let speed = match aim {
         Aim::Waypoint(speed) => speed,
         // Workers slow to their pollination speed on the final approach.
@@ -85,15 +85,23 @@ fn approach(mob: &mut Mob, to: [f64; 3], aim: Aim) {
     };
     // From rest on the ground, vanilla moves 0.09 blocks at speed 0.3
     // and 0.04 at 0.2. Lift and forward thrust follow the same square.
+    // In the air, forward and vertical inputs of equal size are scaled back
+    // to unit length together, which caps the thrust of a fast flight.
     let push = if mob.on_ground {
         (mob.speed() * speed).powi(2)
     } else {
-        acceleration * speed
+        0.02 * (flying_speed * speed).min(std::f64::consts::FRAC_1_SQRT_2)
     };
     let (sin, cos) = f64::from(mob.yaw).to_radians().sin_cos();
     mob.vel[0] -= sin * push;
     mob.vel[1] += dy.signum() * push;
     mob.vel[2] += cos * push;
+}
+
+/// An angry bee checks whether to start its attack on one goal update in
+/// every 20 ticks of its life. Until then it wanders as before.
+fn attack_check(mob: &Mob) -> bool {
+    mob.goal_update() && mob.ticks % 20 < 2
 }
 
 impl Game {
@@ -147,17 +155,46 @@ impl Game {
         }
     }
 
+    /// A bee takes its target as its anger starts, but its attack waits for
+    /// the next check. If the bee takes it on a check tick, that check only
+    /// counts the bee's current route as one to the player's block, so the
+    /// attack later keeps flying it.
+    pub(crate) fn bee_anger_activated(&mut self, slot: Slot, index: usize) {
+        let block = block_at(self.players[index].position);
+        let mob = self.entities.mob_mut(slot);
+        let mut flight = Flight::of(mob);
+        flight.hovering = ATTACK_TAKEN;
+        flight.store(mob);
+        if attack_check(mob) {
+            mob.retarget_path(block);
+        }
+        self.target_player_on_activate(slot, index);
+    }
+
     fn defend(&mut self, slot: Slot, flight: &mut Flight) -> bool {
         let range = self.entities.mob(slot).follow_range();
         let Some(index) = self.neutral_player_target(slot, range) else {
             return false;
         };
         let victim = Living::Player(index);
-        let (_, eyes, bounds) = self.melee_target(victim);
+        let (target, eyes, bounds) = self.melee_target(victim);
         let mob = self.entities.mob_mut(slot);
         let close = distance_squared(mob.pos, eyes) < 4.0;
         bee::set(mob, bee::ROLLING, close);
         flight.progress = 0;
+        match flight.hovering {
+            ATTACKING => {}
+            ATTACK_TAKEN => {
+                flight.hovering = 0;
+                self.wander_in_air(slot);
+                return true;
+            }
+            _ if attack_check(mob) => flight.hovering = ATTACKING,
+            _ => {
+                self.wander_in_air(slot);
+                return true;
+            }
+        }
         if hostile::melee_reach(mob.bbox(), bounds, 0.8)
             && !Ray::between(mob.pos, eyes).hits_collision(&self.world)
             && self.strike_living(slot, victim, 2.0)
@@ -174,9 +211,27 @@ impl Game {
                 );
             }
         } else {
-            self.fly_to(slot, eyes, 1.4);
+            self.chase(slot, block_at(target.feet));
         }
         true
+    }
+
+    /// The attack keeps a route that still leads to the player's block. It
+    /// plans afresh after the player changes block, and once a route has
+    /// ended, on a 1 in 20 roll each tick.
+    fn chase(&mut self, slot: Slot, victim: BlockPos) {
+        let mob = self.entities.mob_mut(slot);
+        let search = !mob.has_path() && self.rng.below(20) == 0;
+        mob.chase_visit(
+            &self.world,
+            &mut self.pathfinder,
+            victim,
+            search,
+            &mut self.rng,
+        );
+        if let Some(step) = mob.follow_path(&self.world, 1.4) {
+            approach(mob, step.point, Aim::Waypoint(1.4));
+        }
     }
 
     // Workers sharing a flower jostle one another. Apply each bee's

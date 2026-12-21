@@ -455,6 +455,9 @@ pub struct NeutralAnger {
     pub sync_metadata: bool,
     /// Whether Peaceful difficulty stops the mob from targeting players.
     pub peaceful_passive: bool,
+    /// Whether taking a player target keeps the route the mob is already
+    /// following, as a bee does until its attack starts.
+    pub keeps_route: bool,
 }
 
 impl NeutralAnger {
@@ -467,6 +470,7 @@ impl NeutralAnger {
         alert_pack: None,
         sync_metadata: false,
         peaceful_passive: true,
+        keeps_route: false,
     };
 }
 

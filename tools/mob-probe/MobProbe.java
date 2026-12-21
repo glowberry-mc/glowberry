@@ -1995,6 +1995,7 @@ public final class MobProbe {
                     case "hearts" -> hearts(server.overworld());
                     case "special", "phantoms" -> special(server.overworld(), args[0].equals("phantoms"));
                     case "bee-farms" -> beeFarms(server.overworld());
+                    case "bee-stings" -> beeStings(server.overworld());
                     case "flat" -> flat(server.overworld(), args);
                     case "normal" -> normal(server.overworld(), args);
                     case "survey" -> survey(server.overworld(), args);
@@ -3552,6 +3553,87 @@ public final class MobProbe {
         var data = mob.getEntityData().getNonDefaultValues();
         if (data != null) for (var v : data) if (v.id() == 17) return v.value().toString();
         return "IDLE";
+    }
+
+    // A player hits a bee and the probe follows it tick by tick until its
+    // sting lands. The bee is held in the air (`fly`) or on the grass
+    // (`rest`) until it has had a wander route for `seed % 20` ticks. The
+    // player stands still or strafes south at 0.1 blocks a tick. Each case
+    // runs with 40 seeds on the bee's random.
+    static void beeStings(ServerLevel world) throws Exception {
+        flatGround(world);
+        var server = world.getServer();
+        server.setDifficulty(Difficulty.NORMAL, true);
+        var player = new CombatClient().join(world, "Hitter");
+        player.setGameMode(GameType.SURVIVAL);
+        var area = new net.minecraft.world.phys.AABB(-48, -64, -48, 64, 320, 64);
+        // How soon a fresh bee held in place starts its first wander route.
+        for (int seed = 0; seed < 64; seed++) {
+            var bee = EntityTypes.BEE.create(world, EntitySpawnReason.COMMAND);
+            bee.setPos(14.5, 81.5, 8.5);
+            if (!world.addFreshEntity(bee)) throw new IllegalStateException("Could not add bee");
+            bee.getRandom().setSeed(seed);
+            int first = -1;
+            for (int t = 1; t <= 200 && first < 0; t++) {
+                bee.setPos(14.5, 81.5, 8.5);
+                bee.setDeltaMovement(Vec3.ZERO);
+                world.tick(() -> true);
+                if (bee.getNavigation().getPath() != null && !bee.getNavigation().isDone()) first = t;
+            }
+            dump.printf("bwander %d %d%n", seed, first);
+            bee.discard();
+        }
+        for (String start : List.of("fly", "rest")) for (String walk : List.of("still", "strafe"))
+        for (int d = 1; d <= 6; d++) for (int seed = 0; seed < 40; seed++) {
+            for (var e : world.getEntitiesOfClass(Entity.class, area)) if (!(e instanceof ServerPlayer)) e.discard();
+            player.removeAllEffects();
+            player.setHealth(player.getMaxHealth());
+            player.teleportTo(8.5, 80, 8.5);
+            player.setDeltaMovement(Vec3.ZERO);
+            // A full attack charge.
+            for (int i = 0; i < 20; i++) player.doTick();
+            double y = start.equals("rest") ? 80 : 81.5;
+            var bee = EntityTypes.BEE.create(world, EntitySpawnReason.COMMAND);
+            bee.setPos(8.5 + d, y, 8.5);
+            bee.setYRot(90);
+            bee.setYHeadRot(90);
+            if (!world.addFreshEntity(bee)) throw new IllegalStateException("Could not add bee");
+            bee.getRandom().setSeed(seed * 31L + d);
+            int held = 0;
+            // Each seed waits a different number of ticks after the route
+            // appears, which spreads the hit over the bee's 20 tick cycle.
+            for (int extra = seed % 20; held < 200 && extra >= 0; held++) {
+                if (bee.getNavigation().getPath() != null && !bee.getNavigation().isDone()) extra--;
+                bee.setPos(8.5 + d, y, 8.5);
+                bee.setDeltaMovement(Vec3.ZERO);
+                world.tick(() -> true);
+            }
+            dump.printf(java.util.Locale.ROOT, "bstart %s %s %d %d %d %b %.5f %.5f %.5f %.3f%n", start, walk, d, seed, held,
+                bee.getNavigation().getPath() != null && !bee.getNavigation().isDone(),
+                bee.getX(), bee.getY(), bee.getZ(), player.getAttackStrengthScale(0.5f));
+            player.attack(bee);
+            int stung = -1;
+            for (int t = 0; t <= 300 && stung < 0; t++) {
+                if (t > 0) {
+                    if (walk.equals("strafe")) player.teleportTo(player.getX(), 80, player.getZ() + 0.1);
+                    world.tick(() -> true);
+                    player.doTick();
+                }
+                var saved = saveMob(world, bee);
+                var target = bee.getTarget();
+                var v = bee.getDeltaMovement();
+                var control = bee.getMoveControl();
+                dump.printf(java.util.Locale.ROOT,
+                    "btick %s %s %d %d %d %.5f %.5f %.5f %.5f %.5f %.5f %s %b %b %.5f %.3f %s %.5f %.5f %.5f %.4f%n",
+                    start, walk, d, seed, t, bee.getX(), bee.getY(), bee.getZ(), v.x, v.y, v.z,
+                    target == null ? "-" : target == player ? "player" : "other",
+                    bee.onGround(), saved.getBooleanOr("HasStung", false), player.getZ(), bee.getYRot(),
+                    bee.getNavigation().getTargetPos() == null ? "-" : bee.getNavigation().getTargetPos().toShortString().replace(" ", ""),
+                    control.getWantedX(), control.getWantedY(), control.getWantedZ(), control.getSpeedModifier());
+                if (saved.getBooleanOr("HasStung", false)) stung = t;
+            }
+            dump.printf(java.util.Locale.ROOT, "bsting %s %s %d %d %d%n", start, walk, d, seed, stung);
+        }
     }
 
     static void flatGround(ServerLevel world) throws Exception {

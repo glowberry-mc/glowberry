@@ -231,8 +231,14 @@ fn breeding_and_stinging_use_the_animal_and_damage_ticks() {
     game.disturb_hive(HIVE, Some(0));
     let slot = game.entities.mob_slots().next().unwrap();
     assert!(anger(game.entities.mob(slot)).is_some());
-    tick(&mut game);
-    assert!(bee::has(game.entities.mob(slot), bee::STUNG));
+    // The attack waits for the bee's next check, up to 20 ticks.
+    let mut ticks = 0;
+    while !bee::has(game.entities.mob(slot), bee::STUNG) {
+        assert!(ticks < 200, "no sting");
+        tick(&mut game);
+        ticks += 1;
+    }
+    assert!(ticks > 1, "stung after {ticks} ticks");
     assert_eq!(game.players[0].effects.level("minecraft:poison"), 1);
     assert!(anger(game.entities.mob(slot)).is_none());
     for _ in 0..1225 {
@@ -1261,5 +1267,132 @@ fn an_unreachable_hive_is_forgotten_before_the_worker_searches_again() {
             assert!(text.lines().any(|line| line == timings), "{timings}");
         }
         game.discard_entities_for_trace();
+    }
+}
+
+/// One `bee-stings` trial: a player at (8.5, 80, 8.5) hits a bee `d` blocks
+/// east, held in the air (`fly`) or on the grass (`rest`) until it has had
+/// a wander route for `seed % 20` ticks. The player stands still
+/// or strafes south at 0.1 blocks a tick. Returns the tick the sting lands,
+/// or -1.
+fn sting_trial(game: &mut Game, start: &str, walk: &str, d: u32, seed: u64) -> i32 {
+    game.discard_entities_for_trace();
+    let player = &mut game.players[0];
+    player.position = [8.5, 80., 8.5];
+    player.vitals.health = 20.;
+    // Player ticks don't run here, so clear the last sting's grace period.
+    player.vitals.invulnerable_ticks = 0;
+    player.last_attack = None;
+    player.awaiting_teleport = None;
+    let y = if start == "rest" { 80. } else { 81.5 };
+    let at = [8.5 + f64::from(d), y, 8.5];
+    let slot = game
+        .summon(
+            bee::NAME,
+            at,
+            Compound::new().with("Rotation", Tag::list([Tag::Float(90.), Tag::Float(0.)])),
+        )
+        .unwrap();
+    let seed = seed * 31 + u64::from(d);
+    game.rng = Rng::seeded(seed * 7919 + 17);
+    game.world.rng = Rng::seeded(seed * 104_729 + 5);
+    // Each seed waits a different number of ticks after the route appears,
+    // which spreads the hit over the bee's 20 tick cycle.
+    let mut extra = (seed / 31 % 20) as i32;
+    for _ in 0..200 {
+        if game.entities.mob(slot).has_path() {
+            extra -= 1;
+        }
+        if extra < 0 {
+            break;
+        }
+        let mob = game.entities.mob_mut(slot);
+        mob.pos = at;
+        mob.vel = [0.; 3];
+        tick(game);
+    }
+    let id = game.entities.mob(slot).id;
+    game.players[0].tracking.insert(id);
+    game.attack(0, id);
+    for t in 1..=300 {
+        if walk == "strafe" {
+            game.players[0].position[2] += 0.1;
+        }
+        tick(game);
+        let mob = game.entities.mob(slot);
+        if bee::has(mob, bee::STUNG) {
+            return t;
+        }
+    }
+    -1
+}
+
+/// Replays the `bee-stings` recording. A hit bee keeps wandering until its
+/// next attack check, and an attack on a still player can keep flying the
+/// route the bee already had. So even a bee one block away stings over a
+/// second later. Vanilla's own paths vary, so compare the spread of sting
+/// ticks over every distance, for each start and player.
+#[test]
+fn matches_vanilla_sting_delays() {
+    let Some(path) = std::env::var_os("GLOWBERRY_BEE_STINGS") else {
+        return;
+    };
+    let text = std::fs::read_to_string(path).unwrap();
+    let mut cases = std::collections::BTreeMap::<(String, String, u32), Vec<i32>>::new();
+    for line in text.lines() {
+        let Some(rest) = line.strip_prefix("bsting ") else {
+            continue;
+        };
+        let f: Vec<&str> = rest.split(' ').collect();
+        cases
+            .entry((f[0].into(), f[1].into(), f[2].parse().unwrap()))
+            .or_default()
+            .push(f[4].parse().unwrap());
+    }
+    assert!(!cases.is_empty(), "no bsting lines");
+    let (_dir, mut game) = plot();
+    bee_ground(&mut game);
+    let _packets = join_probe(&mut game, [8.5, 80., 8.5]);
+    game.set_game_mode(0, GameMode::Survival);
+    game.players[0].spawn_protection = 0;
+    game.world.set_difficulty(Difficulty::Normal);
+    let mut groups = std::collections::BTreeMap::<(String, String), (Vec<i32>, Vec<i32>)>::new();
+    for ((start, walk, d), vanilla) in &cases {
+        assert!(!vanilla.contains(&-1), "{start} {walk} {d}: vanilla missed");
+        let observed: Vec<i32> = (0..vanilla.len() as u64)
+            .map(|seed| sting_trial(&mut game, start, walk, *d, seed))
+            .collect();
+        let group = groups.entry((start.clone(), walk.clone())).or_default();
+        group.0.extend(vanilla);
+        group.1.extend(observed);
+    }
+    for ((start, walk), (mut vanilla, mut observed)) in groups {
+        let name = format!("{start} {walk} stings");
+        assert!(!observed.contains(&-1), "{name}: Glowberry missed");
+        vanilla.sort_unstable();
+        observed.sort_unstable();
+        let tenth = |ticks: &[i32]| ticks[ticks.len() / 10];
+        eprintln!(
+            "{name} first and 10th percentile: vanilla {} {}, Glowberry {} {}",
+            vanilla[0],
+            tenth(&vanilla),
+            observed[0],
+            tenth(&observed)
+        );
+        // The early tail is where a sting without the wait shows up.
+        assert!(
+            observed[0] + 10 >= vanilla[0] && (tenth(&observed) - tenth(&vanilla)).abs() <= 12,
+            "{name} start too early or late"
+        );
+        // A bee that takes its target on a check tick flies the rest of its
+        // old route first, which gives the long stings.
+        let long = |ticks: &[i32]| ticks.iter().filter(|&&t| t > 110).count();
+        let (expected, actual) = (long(&vanilla), long(&observed));
+        eprintln!("{name} over 110 ticks: vanilla {expected}, Glowberry {actual}");
+        assert!(
+            actual.abs_diff(expected) <= 2 + expected / 2,
+            "{name}: {actual} long stings, vanilla {expected}"
+        );
+        compare_samples(&name, vanilla, observed, 8.0);
     }
 }
