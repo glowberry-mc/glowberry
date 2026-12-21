@@ -184,7 +184,7 @@ impl Address {
 
 /// Parse filters once, before a selector can fork the command.
 pub(in crate::game::commands) struct Path {
-    pub(super) raw: Box<str>,
+    pub(in crate::game::commands) raw: Box<str>,
     nodes: Vec<Node>,
 }
 
@@ -257,6 +257,54 @@ impl Path {
             raw: reader.input[start..reader.pos].into(),
             nodes,
         }))
+    }
+
+    /// Collect all tags matching this path inside `root` without cloning them.
+    pub(in crate::game::commands) fn get<'a>(&self, root: &'a Tag) -> Vec<&'a Tag> {
+        let mut out = Vec::new();
+        if let Some(data) = root.as_compound() {
+            collect_path(root, data, &self.nodes, &mut out);
+        }
+        out
+    }
+}
+
+fn collect_path<'a>(root: &'a Tag, data: &'a Compound, nodes: &[Node], out: &mut Vec<&'a Tag>) {
+    let Some((node, rest)) = nodes.split_first() else {
+        out.push(root);
+        return;
+    };
+    let push = |value: &'a Tag, out: &mut Vec<&'a Tag>| {
+        if rest.is_empty() {
+            out.push(value);
+        } else if let Some(child) = value.as_compound() {
+            collect_path(value, child, rest, out);
+        }
+    };
+    match node {
+        Node::Root(filter) => {
+            if matches(filter, data) {
+                collect_path(root, data, rest, out);
+            }
+        }
+        Node::Key(key, filter) => {
+            if let Some(v) = data.get(key)
+                && filter
+                    .as_ref()
+                    .is_none_or(|f| v.as_compound().is_some_and(|n| matches(f, n)))
+            {
+                push(v, out);
+            }
+        }
+        Node::List(key, index) => {
+            if let Some(list) = data.list(key) {
+                for v in &list[index.range(list.len())] {
+                    if index.accepts(v) {
+                        push(v, out);
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -27,11 +27,18 @@ pub enum TranslationArg {
     Text(Text),
     String(Cow<'static, str>),
     Number(i32),
+    Long(i64),
 }
 
 impl From<Text> for TranslationArg {
     fn from(text: Text) -> Self {
         Self::Text(text)
+    }
+}
+
+impl From<&'static str> for TranslationArg {
+    fn from(text: &'static str) -> Self {
+        Self::String(Cow::Borrowed(text))
     }
 }
 
@@ -44,6 +51,12 @@ impl From<String> for TranslationArg {
 impl From<i32> for TranslationArg {
     fn from(number: i32) -> Self {
         Self::Number(number)
+    }
+}
+
+impl From<i64> for TranslationArg {
+    fn from(number: i64) -> Self {
+        Self::Long(number)
     }
 }
 
@@ -174,6 +187,7 @@ impl Text {
                         TranslationArg::Text(text) => text.to_nbt(),
                         TranslationArg::String(text) => Tag::string(text.as_ref()),
                         TranslationArg::Number(number) => Tag::Int(*number),
+                        TranslationArg::Long(number) => Tag::Long(*number),
                     })
                     .collect();
                 fields.insert("with", with);
