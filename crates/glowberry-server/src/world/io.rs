@@ -170,8 +170,8 @@ pub enum Request {
     /// A chunk save finished serialising and compressing on a worker thread.
     #[cfg(not(target_arch = "wasm32"))]
     EncodedSave(EncodedSave),
-    /// A finished chunk completed interior pre-lighting on a worker thread.
-    Prelit(ChunkPos, Box<Chunk>),
+    /// A finished chunk completed neighbourhood pre-lighting on a worker thread.
+    Prelit(ChunkPos, u64, Box<[Option<Box<Chunk>>; 9]>),
     /// A corridor reaches into an already finished or unborrowed chunk.
     #[cfg(not(target_arch = "wasm32"))]
     FindCaveSpider(Vec<[i32; 3]>, Option<[i32; 3]>, Sender<bool>),
@@ -681,6 +681,15 @@ struct Worker {
     in_flight_writes: usize,
     /// Finished chunks currently being pre-lit on worker threads.
     in_flight_prelights: usize,
+    /// Sequence number for the next chunk handed off to pre-lighting.
+    next_prelight_seq: u64,
+    /// Next sequence number to promote, preserving handoff order so a chunk
+    /// never overtakes an already handed-off neighbour.
+    next_promote_seq: u64,
+    /// Pre-lit chunks waiting for an earlier handoff to finish pre-lighting.
+    ready_prelights: std::collections::BTreeMap<u64, (ChunkPos, Box<Chunk>)>,
+    /// Reusable relighter when pre-lighting runs inline without worker threads.
+    relighter: Option<glowberry_light::Relighter>,
     /// Requests received while waiting for in-flight saves during a flush.
     #[cfg(not(target_arch = "wasm32"))]
     deferred: VecDeque<Request>,
@@ -735,6 +744,10 @@ impl Worker {
             #[cfg(not(target_arch = "wasm32"))]
             in_flight_writes: 0,
             in_flight_prelights: 0,
+            next_prelight_seq: 0,
+            next_promote_seq: 0,
+            ready_prelights: std::collections::BTreeMap::new(),
+            relighter: None,
             #[cfg(not(target_arch = "wasm32"))]
             deferred: VecDeque::new(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -1223,9 +1236,13 @@ impl Worker {
             Request::Generated(done) => self.generated(done),
             #[cfg(not(target_arch = "wasm32"))]
             Request::EncodedSave(done) => self.finish_encoded(done),
-            Request::Prelit(pos, chunk) => {
+            Request::Prelit(pos, seq, region) => {
                 self.in_flight_prelights -= 1;
-                self.promote_chunk(pos, chunk);
+                let chunk = match &mut self.generation {
+                    Generation::Staged(pipeline) => pipeline.return_prelight(pos, *region),
+                    Generation::Flat(_) => unreachable!(),
+                };
+                self.finish_prelight(seq, pos, chunk);
             }
             #[cfg(not(target_arch = "wasm32"))]
             Request::FindCaveSpider(spots, claim, reply) => {
@@ -1374,7 +1391,7 @@ impl Worker {
             });
             (finished, pipeline.sweep())
         });
-        for (pos, chunk) in finished {
+        for (pos, mut region) in finished {
             // A partial may still be queued from before generation resumed.
             if let Some(old) = self.pending.remove(&pos) {
                 timing::WRITES.leave();
@@ -1382,18 +1399,41 @@ impl Worker {
                     self.order.retain(|&queued| queued != pos);
                 }
             }
+            let seq = self.next_prelight_seq;
+            self.next_prelight_seq += 1;
+            let needs_light = !region[4].as_ref().unwrap().light.is_lit();
             if let Generation::Staged(pipeline) = &self.generation
                 && pipeline.prelight
-                && !chunk.light.is_lit()
+                && needs_light
             {
                 self.in_flight_prelights += 1;
-                pipeline.submit_prelight(pos, chunk);
+                pipeline.submit_prelight(pos, seq, region);
                 continue;
             }
-            self.promote_chunk(pos, chunk);
+            if needs_light {
+                super::generation::prelight_region(&mut region, &mut self.relighter);
+            }
+            let chunk = match &mut self.generation {
+                Generation::Staged(pipeline) => pipeline.return_prelight(pos, *region),
+                Generation::Flat(_) => unreachable!(),
+            };
+            self.finish_prelight(seq, pos, chunk);
         }
         for (pos, chunk, stage) in partials {
             self.queue_write(pos, chunk, 0, Some(stage), None);
+        }
+    }
+
+    fn finish_prelight(&mut self, seq: u64, pos: ChunkPos, chunk: Box<Chunk>) {
+        if seq == self.next_promote_seq {
+            self.promote_chunk(pos, chunk);
+            self.next_promote_seq += 1;
+            while let Some((pos, chunk)) = self.ready_prelights.remove(&self.next_promote_seq) {
+                self.promote_chunk(pos, chunk);
+                self.next_promote_seq += 1;
+            }
+        } else {
+            self.ready_prelights.insert(seq, (pos, chunk));
         }
     }
 
@@ -1436,9 +1476,13 @@ impl Worker {
                 match request {
                     Request::Generated(done) => self.generated(done),
                     Request::EncodedSave(done) => self.finish_encoded(done),
-                    Request::Prelit(pos, chunk) => {
+                    Request::Prelit(pos, seq, region) => {
                         self.in_flight_prelights -= 1;
-                        self.promote_chunk(pos, chunk);
+                        let chunk = match &mut self.generation {
+                            Generation::Staged(pipeline) => pipeline.return_prelight(pos, *region),
+                            Generation::Flat(_) => unreachable!(),
+                        };
+                        self.finish_prelight(seq, pos, chunk);
                     }
                     Request::FindCaveSpider(spots, claim, reply) => {
                         self.find_cave_spider(spots, claim, reply)
@@ -2278,7 +2322,7 @@ mod tests {
         worker.handle(Request::Views(Vec::new()));
         worker.advance();
         let prelit = requests.recv_timeout(Duration::from_secs(30)).unwrap();
-        assert!(matches!(prelit, Request::Prelit(ORIGIN, _)));
+        assert!(matches!(prelit, Request::Prelit(ORIGIN, ..)));
         worker.handle(prelit);
         worker.advance();
         assert!(matches!(
@@ -2288,6 +2332,48 @@ mod tests {
                 promote: true,
                 ..
             })
+        ));
+        assert!(inbox.try_recv().is_err());
+    }
+
+    #[test]
+    fn out_of_order_prelights_promote_in_handoff_order() {
+        let world = TestWorld::new();
+        let (mut worker, _requests, inbox) = world.worker();
+        let first = ChunkPos { x: 0, z: 0 };
+        let second = ChunkPos { x: 1, z: 0 };
+        worker.next_prelight_seq = 2;
+        worker.in_flight_prelights = 2;
+
+        let region_of = || {
+            let mut region: Box<[Option<Box<Chunk>>; 9]> = Box::default();
+            region[4] = Some(Box::new(Chunk::empty()));
+            region
+        };
+
+        // Sequence 1 completes before sequence 0: must buffer until 0 arrives.
+        worker.handle(Request::Prelit(second, 1, region_of()));
+        assert!(inbox.try_recv().is_err());
+        assert_eq!(worker.ready_prelights.len(), 1);
+
+        // Sequence 0 completes: both promote in strict handoff order (first, then second).
+        worker.handle(Request::Prelit(first, 0, region_of()));
+        assert!(worker.ready_prelights.is_empty());
+        assert!(matches!(
+            inbox.try_recv(),
+            Ok(Loaded::Chunk {
+                pos,
+                promote: true,
+                ..
+            }) if pos == first
+        ));
+        assert!(matches!(
+            inbox.try_recv(),
+            Ok(Loaded::Chunk {
+                pos,
+                promote: true,
+                ..
+            }) if pos == second
         ));
         assert!(inbox.try_recv().is_err());
     }
@@ -2362,7 +2448,7 @@ mod tests {
         worker.handle(job);
         worker.advance();
         let prelit = requests.recv_timeout(Duration::from_secs(30)).unwrap();
-        assert!(matches!(prelit, Request::Prelit(ORIGIN, _)));
+        assert!(matches!(prelit, Request::Prelit(ORIGIN, ..)));
         worker.handle(prelit);
         worker.advance();
         assert!(!worker.is_generating());

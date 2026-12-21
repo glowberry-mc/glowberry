@@ -251,9 +251,10 @@ sample. On vanilla spawners, raw `max(sky, block) > 8` holds on grass blocks
 tag require darkened light of at least 12 in vanilla and are not yet matched.
 
 To check real-worldgen chunk population with settled 3x3 border light against
-vanilla, record a normal seed 42 sample without terrain snapshots using
-`tools/mob-probe/run.sh "$ref/pop42" normal 42 -8 -8 8 8` and run
-`GLOWBERRY_MOB_TRACE="$ref/pop42/mobs.txt" cargo test -p glowberry-server --lib animal_population_real_worldgen_matches_vanilla`.
+vanilla, record one or more normal samples without terrain snapshots using
+`tools/mob-probe/run.sh "$ref/pop42" normal 42 -8 -8 8 8` and pass their
+colon-separated paths in `GLOWBERRY_MOB_TRACE` to
+`cargo test -p glowberry-server --lib animal_population_real_worldgen_matches_vanilla`.
 
 The probe finds mooshrooms in the biome creature lists and records their pack
 weight, group sizes and initial colour after natural spawning. At midnight it

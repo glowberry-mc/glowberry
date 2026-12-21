@@ -27,6 +27,9 @@ use super::{
     generation::{Done, Job, Pool},
 };
 
+/// A 3x3 chunk region lent to decoration or pre-lighting, centred at slot 4.
+pub(super) type ChunkRegion = Box<[Option<Box<Chunk>>; 9]>;
+
 /// How far generation has got with a chunk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
@@ -233,13 +236,24 @@ impl Pipeline {
                     }
                 }
             }
-            Job::Prelight(pos, chunk) => save(*pos, chunk, Stage::Decorated),
+            Job::Prelight(centre, _, region) => {
+                for (pos, chunk) in around(*centre, 1).zip(region.iter()) {
+                    if let Some(chunk) = chunk {
+                        let stage = if pos == *centre {
+                            Stage::Decorated
+                        } else {
+                            self.slots[&pos].stage
+                        };
+                        save(pos, chunk, stage);
+                    }
+                }
+            }
             _ => {}
         });
     }
 
-    pub fn submit_prelight(&self, pos: ChunkPos, chunk: Box<Chunk>) {
-        self.pool.submit_prelight(pos, chunk);
+    pub fn submit_prelight(&self, pos: ChunkPos, seq: u64, region: ChunkRegion) {
+        self.pool.submit_prelight(pos, seq, region);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -329,28 +343,59 @@ impl Pipeline {
         written: Option<[bool; 9]>,
     ) {
         for (index, (pos, chunk)) in around(centre, 1).zip(region).enumerate() {
-            let Some(chunk) = chunk else { continue };
+            let Some(mut chunk) = chunk else { continue };
             let slot = self
                 .slots
                 .get_mut(&pos)
                 .expect("a lent chunk keeps its slot");
-            slot.chunk = Some(chunk);
             if let Some(written) = written {
-                slot.written |= written[index] || pos == centre;
+                if written[index] || pos == centre {
+                    slot.written = true;
+                    // Decoration changed blocks here, so any cached prelight is stale.
+                    if chunk.light.has_levels() {
+                        chunk.light = glowberry_light::ChunkLight::new(chunk.light.height());
+                    }
+                }
                 if pos == centre {
                     slot.stage = Stage::Decorated;
                 }
             }
+            slot.chunk = Some(chunk);
         }
         self.check_centres_around(centre, 2);
-        self.check_finished.extend(around(centre, 1).rev());
+        self.check_finished.extend(around(centre, 2).rev());
+    }
+
+    /// Returns neighbours borrowed for pre-lighting to their slots without
+    /// marking them written, and hands back the finished centre chunk.
+    pub fn return_prelight(
+        &mut self,
+        centre: ChunkPos,
+        region: [Option<Box<Chunk>>; 9],
+    ) -> Box<Chunk> {
+        let mut finished = None;
+        for (pos, chunk) in around(centre, 1).zip(region) {
+            let Some(chunk) = chunk else { continue };
+            if pos == centre {
+                finished = Some(chunk);
+            } else {
+                let slot = self
+                    .slots
+                    .get_mut(&pos)
+                    .expect("a prelight neighbour keeps its slot");
+                slot.chunk = Some(chunk);
+            }
+        }
+        self.check_centres_around(centre, 2);
+        self.check_finished.extend(around(centre, 2).rev());
+        finished.expect("prelight region holds its centre chunk")
     }
 
     /// Starts work unblocked by the latest request or completion.
     pub fn pump(
         &mut self,
         stored: &mut impl FnMut(ChunkPos) -> Stored,
-    ) -> Vec<(ChunkPos, Box<Chunk>)> {
+    ) -> Vec<(ChunkPos, ChunkRegion)> {
         let mut out = Vec::new();
         self.finish_ready(&mut out);
         // Neighbouring candidates compete for loans in the same region.
@@ -366,14 +411,14 @@ impl Pipeline {
         out
     }
 
-    fn finish_ready(&mut self, out: &mut Vec<(ChunkPos, Box<Chunk>)>) {
+    fn finish_ready(&mut self, out: &mut Vec<(ChunkPos, ChunkRegion)>) {
         while let Some(pos) = self.check_finished.pop() {
             if self.wanted.contains(&pos)
-                && let Some(chunk) = self.take_if_finished(pos)
+                && let Some(region) = self.take_if_finished(pos)
             {
                 self.handed_off.insert(pos);
                 self.wanted.remove(&pos);
-                out.push((pos, chunk));
+                out.push((pos, region));
             }
         }
     }
@@ -427,19 +472,28 @@ impl Pipeline {
         out
     }
 
-    /// The chunk at `pos`, if it and its neighbours are decorated.
-    fn take_if_finished(&mut self, pos: ChunkPos) -> Option<Box<Chunk>> {
+    /// The chunk at `pos` together with any decorated neighbours currently in
+    /// `slots`, once `pos` and its eight neighbours are decorated and free.
+    fn take_if_finished(&mut self, pos: ChunkPos) -> Option<ChunkRegion> {
         let ready = around(pos, 1).all(|n| {
             self.is_finished(n)
                 || self
                     .slots
                     .get(&n)
-                    .is_some_and(|slot| slot.stage == Stage::Decorated)
+                    .is_some_and(|slot| slot.stage == Stage::Decorated && slot.chunk.is_some())
         });
         if !ready || self.slots.get(&pos)?.chunk.is_none() {
             return None;
         }
-        self.slots.remove(&pos)?.chunk
+        let mut region: Box<[Option<Box<Chunk>>; 9]> = Box::default();
+        for (dst, n) in region.iter_mut().zip(around(pos, 1)) {
+            if n == pos {
+                *dst = self.slots.remove(&pos)?.chunk;
+            } else if let Some(slot) = self.slots.get_mut(&n) {
+                *dst = slot.chunk.take();
+            }
+        }
+        Some(region)
     }
 
     /// Decorates `pos` if it needs it and its neighbours are ready, asking
@@ -727,5 +781,54 @@ mod tests {
         );
         assert_eq!(pipeline.sweep().len(), PARTIAL_CACHE);
         assert!(pipeline.slots.is_empty());
+    }
+
+    #[test]
+    fn decoration_write_clears_cached_prelight_on_affected_neighbour() {
+        let mut pipeline = stopped_pool();
+        let written_pos = ChunkPos { x: 1, z: 0 };
+        let clean_pos = ChunkPos { x: -1, z: 0 };
+        let mut relighter = glowberry_light::Relighter::new(glowberry_light::Height::OVERWORLD);
+        for pos in around(ORIGIN, 1) {
+            let mut chunk = Box::new(Chunk::empty());
+            if pos == written_pos || pos == clean_pos {
+                relighter.prelight(&mut *chunk);
+                assert!(chunk.light.is_prelit());
+            }
+            pipeline.slots.insert(
+                pos,
+                Slot {
+                    chunk: Some(chunk),
+                    stage: Stage::Terrain,
+                    written: false,
+                },
+            );
+        }
+        let mut region: [Option<Box<Chunk>>; 9] = std::array::from_fn(|_| None);
+        for (slot, pos) in region.iter_mut().zip(around(ORIGIN, 1)) {
+            *slot = pipeline.slots.get_mut(&pos).unwrap().chunk.take();
+        }
+        let mut written = [false; 9];
+        // Slot 5 is (+1, 0), slot 3 is (-1, 0).
+        written[5] = true;
+        pipeline.return_region(ORIGIN, region, Some(written));
+        assert!(
+            !pipeline.slots[&written_pos]
+                .chunk
+                .as_ref()
+                .unwrap()
+                .light
+                .has_levels(),
+            "written neighbour must drop stale cached prelight"
+        );
+        assert!(
+            pipeline.slots[&clean_pos]
+                .chunk
+                .as_ref()
+                .unwrap()
+                .light
+                .is_prelit(),
+            "untouched neighbour keeps cached prelight"
+        );
     }
 }

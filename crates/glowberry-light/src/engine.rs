@@ -410,6 +410,65 @@ impl Relighter {
         self.spreads[channel as usize][1].clear();
     }
 
+    /// Pre-lights any unlit chunks in a 3x3 region (slot `(dz + 1) * 3 + (dx + 1)`,
+    /// centre at slot 4) and spreads light across every shared face inside the
+    /// region so the centre chunk arrives with its neighbourhood seams settled.
+    /// Chunks keep `Prelit` status and unsettled face bits so the game thread
+    /// still settles faces against any neighbours that were already loaded.
+    pub fn prelight_region<C: LitChunk>(&mut self, region: &mut [Option<&mut C>; 9]) {
+        for chunk in region.iter_mut().flatten() {
+            if !chunk.light().has_levels() {
+                self.prelight(&mut **chunk);
+            }
+        }
+        for z in -1..=1i32 {
+            for x in -1..=0i32 {
+                let a = ((z + 1) * 3 + (x + 1)) as usize;
+                let b = a + 1;
+                if let (Some(ca), Some(cb)) = (region[a].as_deref(), region[b].as_deref()) {
+                    self.seed_saved_face([x, z], Direction::East, ca.light(), cb.light());
+                }
+            }
+        }
+        for z in -1..=0i32 {
+            for x in -1..=1i32 {
+                let a = ((z + 1) * 3 + (x + 1)) as usize;
+                let b = a + 3;
+                if let (Some(ca), Some(cb)) = (region[a].as_deref(), region[b].as_deref()) {
+                    self.seed_saved_face([x, z], Direction::South, ca.light(), cb.light());
+                }
+            }
+        }
+        struct RegionWorld<'a, 'b, C>(&'a mut [Option<&'b mut C>; 9]);
+        impl<C: LitChunk> LightWorld for RegionWorld<'_, '_, C> {
+            type Chunk = C;
+            fn chunk(&self, x: i32, z: i32) -> Option<&Self::Chunk> {
+                let ux = (x + 1) as u32;
+                let uz = (z + 1) as u32;
+                (ux < 3 && uz < 3)
+                    .then(|| self.0[(uz * 3 + ux) as usize].as_deref())
+                    .flatten()
+            }
+            fn chunk_mut(&mut self, x: i32, z: i32) -> Option<&mut Self::Chunk> {
+                let ux = (x + 1) as u32;
+                let uz = (z + 1) as u32;
+                (ux < 3 && uz < 3)
+                    .then(|| self.0[(uz * 3 + ux) as usize].as_deref_mut())
+                    .flatten()
+            }
+        }
+        let mut world = RegionWorld(region);
+        for channel in Channel::BOTH {
+            self.spread(&mut world, channel);
+        }
+        self.reports.clear();
+        for chunk in world.0.iter_mut().flatten() {
+            if chunk.light().is_prelit() {
+                chunk.light_mut().collapse_touched();
+            }
+        }
+    }
+
     /// A chunk was added to the world. Light it if needed and settle newly
     /// shared faces.
     pub fn chunk_loaded(&mut self, x: i32, z: i32) {

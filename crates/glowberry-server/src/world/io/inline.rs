@@ -186,6 +186,9 @@ impl Io {
         if let Generation::Staged(pipeline) = &driver.worker.generation {
             pipeline.visit_partials(&mut save);
         }
+        for (pos, chunk) in driver.worker.ready_prelights.values() {
+            save(*pos, chunk, Stage::Decorated);
+        }
         // A completed light job can be waiting for the next game tick.
         for reply in replies {
             if let Loaded::Chunk {
@@ -285,10 +288,10 @@ impl Inline {
                 let Generation::Staged(pipeline) = &self.worker.generation else {
                     unreachable!()
                 };
-                let Some(Job::Prelight(pos, chunk)) = pipeline.take_job() else {
+                let Some(Job::Prelight(pos, seq, region)) = pipeline.take_job() else {
                     unreachable!()
                 };
-                self.worker.handle(Request::Prelit(pos, chunk));
+                self.worker.handle(Request::Prelit(pos, seq, region));
             }
         }
         self.worker.save_unclaimed(&self.requests, inbox, time);

@@ -1874,7 +1874,7 @@ pub fn save(pos: ChunkPos, chunk: &Chunk, time: i64) -> ChunkData {
             heightmaps.push(((*name).into(), map.0.iter().map(|&w| w as i64).collect()));
         }
     }
-    let (mut status, mut extra) = match retained {
+    let (status, mut extra) = match retained {
         Some(r) => {
             heightmaps.extend(r.heightmaps.iter().cloned());
             sections.extend(r.outside.iter().cloned());
@@ -1882,9 +1882,6 @@ pub fn save(pos: ChunkPos, chunk: &Chunk, time: i64) -> ChunkData {
         }
         None => (FULL.into(), new_chunk_extra(chunk.sections.len())),
     };
-    if chunk.needs_population && &*status == FULL {
-        status = "minecraft:light".into();
-    }
     crate::block_entity::save_into_extra(pos, &chunk.block_entities, time, &mut extra);
     ChunkTicks::save(chunk.ticks.as_deref(), pos, time, &mut extra);
 
@@ -1943,7 +1940,6 @@ pub fn save_bytes(
     nbt_long(out, "InhabitedTime", chunk.inhabited_time);
     let status = match stage {
         Some(stage) if !has_spawned(chunk) => stage_status(stage),
-        None if chunk.needs_population => "minecraft:light",
         _ => retained.map_or(FULL, |r| &*r.status),
     };
     nbt_str(out, "status", status);
