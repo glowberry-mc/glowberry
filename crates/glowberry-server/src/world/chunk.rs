@@ -242,6 +242,9 @@ pub(super) struct GenerationData {
     /// before the chunk is finished: vanilla zooms a neighbour's edge from
     /// them. `None` for a chunk read back without them.
     pub noise_biomes: Option<Box<[[u16; 64]]>>,
+    /// Neighbour-supplied surface animal-light (`max(sky, block) > 8`), sampled
+    /// during `prelight_region` and dropped once `finish_generating` runs.
+    pub population_light: Option<super::population::PopulationLight>,
 }
 
 #[derive(Clone)]
@@ -386,6 +389,7 @@ impl Chunk {
             max_ocean_floor,
             post_processing: Vec::new(),
             noise_biomes: Some(generated.sections.iter().map(|s| s.biomes).collect()),
+            population_light: None,
         }));
         Self {
             sections,
@@ -633,7 +637,28 @@ impl Chunk {
             max_ocean_floor,
             post_processing: Vec::new(),
             noise_biomes: None,
+            population_light: None,
         }));
+    }
+
+    pub(super) fn population_light_allows(
+        &self,
+        map: usize,
+        x: usize,
+        z: usize,
+        cx: usize,
+        cz: usize,
+    ) -> bool {
+        self.generation
+            .as_ref()
+            .and_then(|g| g.population_light.as_ref())
+            .is_some_and(|lit| lit.allows(map, x, z, cx, cz))
+    }
+
+    pub(super) fn set_population_light(&mut self, lit: Option<super::population::PopulationLight>) {
+        if let Some(proto) = &mut self.generation {
+            proto.population_light = lit;
+        }
     }
 
     /// Whether any column in `x0..x1` by `z0..z1` (chunk-local) has

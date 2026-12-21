@@ -129,7 +129,7 @@ mod vehicle_storage;
 mod villagers;
 mod writing;
 
-pub(crate) use spawning::animal_light_allows;
+pub(crate) use spawning::{ANIMAL_MIN_LIGHT, animal_light_allows};
 pub(crate) use writing::can_treat_sign;
 
 const WORLD_BORDER: f64 = crate::world::border::LIMIT as f64;

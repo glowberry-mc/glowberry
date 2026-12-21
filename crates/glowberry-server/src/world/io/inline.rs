@@ -144,7 +144,14 @@ impl Io {
                 driver.run(job);
                 continue;
             }
-            return Some(driver.loans.as_mut()?.issue(job, peaceful));
+            let loans = driver.loans.as_mut()?;
+            let issued = loans.issue(job, peaceful);
+            if loans.len() > 1
+                && let Generation::Staged(pipeline) = &mut driver.worker.generation
+            {
+                pipeline.parallel_workers = true;
+            }
+            return Some(issued);
         }
     }
 

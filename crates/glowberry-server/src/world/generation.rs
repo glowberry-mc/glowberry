@@ -1656,11 +1656,9 @@ pub(super) fn prelight_region(
     borders: &[Option<Arc<glowberry_light::BorderFaces>>; 9],
     relighter: &mut Option<glowberry_light::Relighter>,
 ) -> glowberry_light::BorderFaces {
-    let height = region[4]
-        .as_ref()
-        .expect("prelight centre chunk")
-        .light
-        .height();
+    let centre = region[4].as_deref().expect("prelight centre chunk");
+    let height = centre.light.height();
+    let y_range = Some(super::population::PopulationLight::surface_y_range(centre));
     let engine = match relighter {
         Some(engine) if engine.height() == height => engine,
         slot => slot.insert(glowberry_light::Relighter::new(height)),
@@ -1668,7 +1666,24 @@ pub(super) fn prelight_region(
     let mut refs: [Option<&mut Chunk>; 9] = region.each_mut().map(|slot| slot.as_deref_mut());
     let border_refs: [Option<&glowberry_light::BorderFaces>; 9] =
         borders.each_ref().map(|slot| slot.as_deref());
-    timing::LIGHT.measure(|| engine.prelight_region(&mut refs, &border_refs))
+    let (centre_borders, settled) = timing::LIGHT.measure(|| {
+        engine.prelight_region(
+            &mut refs,
+            &border_refs,
+            crate::game::ANIMAL_MIN_LIGHT,
+            y_range,
+            super::population::PopulationLight::sample,
+        )
+    });
+    let isolated = super::population::PopulationLight::sample(
+        region[4].as_deref().expect("prelight centre chunk"),
+    );
+    let pop_light = settled.without(isolated);
+    region[4]
+        .as_deref_mut()
+        .expect("prelight centre chunk")
+        .set_population_light(pop_light);
+    centre_borders
 }
 
 #[cfg(feature = "embedded")]
@@ -1676,12 +1691,13 @@ pub(super) fn prelight_region_chunks(
     region: &mut [Option<Chunk>; 9],
     borders: &[Option<glowberry_light::BorderFaces>; 9],
     relighter: &mut Option<glowberry_light::Relighter>,
-) -> glowberry_light::BorderFaces {
-    let height = region[4]
-        .as_ref()
-        .expect("prelight centre chunk")
-        .light
-        .height();
+) -> (
+    glowberry_light::BorderFaces,
+    Option<super::population::PopulationLight>,
+) {
+    let centre = region[4].as_ref().expect("prelight centre chunk");
+    let height = centre.light.height();
+    let y_range = Some(super::population::PopulationLight::surface_y_range(centre));
     let engine = match relighter {
         Some(engine) if engine.height() == height => engine,
         slot => slot.insert(glowberry_light::Relighter::new(height)),
@@ -1689,7 +1705,19 @@ pub(super) fn prelight_region_chunks(
     let mut refs: [Option<&mut Chunk>; 9] = region.each_mut().map(Option::as_mut);
     let border_refs: [Option<&glowberry_light::BorderFaces>; 9] =
         borders.each_ref().map(Option::as_ref);
-    timing::LIGHT.measure(|| engine.prelight_region(&mut refs, &border_refs))
+    let (centre_borders, settled) = timing::LIGHT.measure(|| {
+        engine.prelight_region(
+            &mut refs,
+            &border_refs,
+            crate::game::ANIMAL_MIN_LIGHT,
+            y_range,
+            super::population::PopulationLight::sample,
+        )
+    });
+    let isolated = super::population::PopulationLight::sample(
+        region[4].as_ref().expect("prelight centre chunk"),
+    );
+    (centre_borders, settled.without(isolated))
 }
 
 impl Job {

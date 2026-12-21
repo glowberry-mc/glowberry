@@ -961,10 +961,14 @@ impl LightDraws for crate::rng::Rng {
     }
 }
 
+/// Minimum raw light level (`max(sky, block)`) that allows natural animal
+/// spawning, animal spawners and chunk population.
+pub(crate) const ANIMAL_MIN_LIGHT: u8 = 9;
+
 /// Animal placement uses raw sky and block light (before sky darkening), so
 /// midnight under an open sky still counts as bright.
 pub(crate) fn animal_light_allows(sky: u8, block: u8) -> bool {
-    sky.max(block) > 8
+    sky.max(block) >= ANIMAL_MIN_LIGHT
 }
 
 /// Floor tag and raw-light check for [`NaturalSpawn::Animal`], used by monster
