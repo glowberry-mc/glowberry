@@ -146,9 +146,11 @@ GLOWBERRY_PROBE_WORK="$work/structures" tools/structure-probe/places.sh "$work" 
 tools/run-java.sh tools/storage-probe/StorageProbe.java "$work/brush" archaeology "$work/place/ruin_warm_large_8.txt"
 tools/run-java.sh tools/storage-probe/StorageProbe.java "$work/extra" archextra
 tools/run-java.sh tools/storage-probe/StorageProbe.java "$work/pots" potproj
+tools/run-java.sh tools/storage-probe/StorageProbe.java "$work/potdrops" potdrops
 GLOWBERRY_STRUCTURE_PROBE="$work" cargo test -p glowberry-structures --test place
 GLOWBERRY_BRUSH_TRACE="$work/brush/vanilla.tsv" GLOWBERRY_BRUSH_EXTRA="$work/extra/vanilla.tsv" \
-  GLOWBERRY_POT_TRACE="$work/pots/vanilla.tsv" cargo test -p glowberry-server --lib game::tests::archaeology
+  GLOWBERRY_POT_TRACE="$work/pots/vanilla.tsv" GLOWBERRY_POT_DROPS_TRACE="$work/potdrops/vanilla.tsv" \
+  cargo test -p glowberry-server --lib game::tests::archaeology
 ```
 
 The structure placement replay checks the generated loot table and seed

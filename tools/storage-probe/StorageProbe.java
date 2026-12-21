@@ -58,6 +58,7 @@ public final class StorageProbe {
                 else if (args.length > 0 && args[0].equals("archaeology")) probe.archaeology(Path.of(args[1]));
                 else if (args.length > 0 && args[0].equals("archextra")) probe.archextra();
                 else if (args.length > 0 && args[0].equals("potproj")) probe.potproj();
+                else if (args.length > 0 && args[0].equals("potdrops")) probe.potdrops();
                 else if (args.length > 0 && args[0].equals("brew")) probe.brew(Path.of(args[1]));
                 else probe.run();
             }
@@ -871,6 +872,218 @@ public final class StorageProbe {
         out.println("lootpot comparator " + world.getBlockState(pos.east()) + " " + world.getBlockEntity(pos).saveWithoutMetadata(world.registryAccess()));
         recording = false;
         server.getPlayerList().remove(player);
+    }
+
+    private void potdrops() throws Exception {
+        awaitTickingChunk();
+        var server = world.getServer();
+        var source = server.createCommandSourceStack().withSuppressedOutput();
+        world.setBlockAndUpdate(pos.below(), Blocks.STONE.defaultBlockState());
+        // Keep the witness clear of flight paths, blasts and item pickup while still in range of sounds and level events.
+        var witness = reader("witness");
+        witness.snapTo(6.5, 140, 0.5, 90, 0);
+        witness.setOldPosAndRot();
+        world.tick(() -> true);
+        witness.doTick();
+        String filledPot = "setblock 0 140 0 decorated_pot{sherds:{front:{id:'minecraft:archer_pottery_sherd'},back:{id:'minecraft:angler_pottery_sherd'}},item:{id:'minecraft:diamond',count:3}}";
+        String explicitBricksPot = "setblock 0 140 0 decorated_pot{sherds:{back:{id:'minecraft:brick'},left:{id:'minecraft:brick'},right:{id:'minecraft:brick'},front:{id:'minecraft:brick'}},item:{id:'minecraft:diamond',count:3}}";
+        String mixedPot = "setblock 0 140 0 decorated_pot{sherds:{back:{id:'minecraft:angler_pottery_sherd'},left:{id:'minecraft:brick'},right:{id:'minecraft:brick'},front:{id:'minecraft:archer_pottery_sherd'}},item:{id:'minecraft:diamond',count:3}}";
+        var kinds = List.of(
+            "wind_charge", "breeze_wind_charge", "snowball", "egg", "ender_pearl",
+            "arrow", "spectral_arrow", "trident", "fireball", "small_fireball",
+            "splash_potion", "lingering_potion", "experience_bottle", "firework_rocket"
+        );
+        for (String rule : List.of("true", "false")) {
+            server.getCommands().performPrefixedCommand(source, "gamerule projectiles_can_break_blocks " + rule);
+            for (String kind : kinds) {
+                potShot(source, "filled rule=" + rule + " " + kind, filledPot, kind, null);
+            }
+        }
+        server.getCommands().performPrefixedCommand(source, "gamerule projectiles_can_break_blocks true");
+        for (String kind : List.of("wind_charge", "breeze_wind_charge", "snowball", "egg", "arrow", "trident", "fireball", "small_fireball", "firework_rocket")) {
+            potShot(source, "plain rule=true " + kind, "setblock 0 140 0 decorated_pot", kind, null);
+        }
+        for (String kind : List.of("wind_charge", "snowball", "egg", "arrow")) {
+            potShot(source, "bricks rule=true " + kind, explicitBricksPot, kind, null);
+            potShot(source, "mixed rule=true " + kind, mixedPot, kind, null);
+        }
+        for (String rule : List.of("true", "false")) {
+            server.getCommands().performPrefixedCommand(source, "gamerule mob_griefing " + rule);
+            for (String pair : List.of("blaze:small_fireball", "breeze:breeze_wind_charge", "zombie:snowball", "skeleton:arrow")) {
+                var parts = pair.split(":");
+                potMobShot(source, "mob grief=" + rule + " " + parts[0] + " " + parts[1], filledPot, parts[0], parts[1]);
+            }
+        }
+        server.getCommands().performPrefixedCommand(source, "gamerule mob_griefing false");
+        var shooter = reader("listener");
+        shooter.snapTo(0.5, 140, 8.5, 180, 0);
+        shooter.setOldPosAndRot();
+        for (var mode : List.of(GameType.SURVIVAL, GameType.ADVENTURE)) {
+            shooter.setGameMode(mode);
+            for (String kind : List.of("snowball", "wind_charge", "arrow")) {
+                potShot(source, "owner " + mode.getName() + " " + kind, filledPot, kind, shooter);
+            }
+        }
+        // Also check a plain pot placed by a player from an unpatched decorated_pot item,
+        // and a setblock plain pot broken by pickaxe vs hand.
+        shooter.setGameMode(GameType.SURVIVAL);
+        server.getCommands().performPrefixedCommand(source, "gamerule mob_griefing true");
+        world.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
+        clearShotEntities();
+        server.getCommands().performPrefixedCommand(source, "setblock 0 140 0 decorated_pot");
+        world.tick(() -> true);
+        var setblockBe = world.getBlockEntity(pos);
+        out.println("setblock_plain_nbt " + (setblockBe == null ? "-" : setblockBe.saveWithoutMetadata(world.registryAccess())));
+        shooter.snapTo(0.5, 140, 3.5, 180, 20);
+        shooter.setOldPosAndRot();
+        shooter.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.IRON_PICKAXE));
+        shooter.gameMode.destroyBlock(pos);
+        out.println("setblock_plain_pickaxe");
+        recordSortedDrops();
+        clearShotEntities();
+        server.getCommands().performPrefixedCommand(source, "setblock 0 140 0 decorated_pot");
+        world.tick(() -> true);
+        shooter.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+        shooter.gameMode.destroyBlock(pos);
+        out.println("setblock_plain_hand");
+        recordSortedDrops();
+        clearShotEntities();
+        world.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
+        clearShotEntities();
+        shooter.snapTo(0.5, 140, 3.5, 180, 20);
+        shooter.setOldPosAndRot();
+        world.tick(() -> true);
+        shooter.doTick();
+        var plainItem = new ItemStack(Items.DECORATED_POT);
+        shooter.setItemInHand(InteractionHand.MAIN_HAND, plainItem);
+        shooter.gameMode.useItemOn(shooter, world, plainItem, InteractionHand.MAIN_HAND,
+            new BlockHitResult(new Vec3(0.5, 140, 0.5), Direction.UP, pos.below(), false));
+        world.tick(() -> true);
+        var placedBe = world.getBlockEntity(pos);
+        out.println("placed_plain_nbt " + (placedBe == null ? "-" : placedBe.saveWithoutMetadata(world.registryAccess())));
+        shooter.snapTo(0.5, 140, 8.5, 180, 0);
+        shooter.setOldPosAndRot();
+        out.println("shot placed_plain wind_charge");
+        recording = true;
+        server.getCommands().performPrefixedCommand(source, "summon wind_charge 0.5 140.5 2.5 {acceleration_power:0.1d,Motion:[0d,0d,-1.5d]}");
+        for (int t = 0; t < 6; t++) world.tick(() -> true);
+        recording = false;
+        out.println("state " + world.getBlockState(pos));
+        recordSortedDrops();
+        clearShotEntities();
+        server.getPlayerList().remove(shooter);
+        server.getPlayerList().remove(witness);
+    }
+
+    private void potShot(
+        net.minecraft.commands.CommandSourceStack source,
+        String label,
+        String potCmd,
+        String kind,
+        net.minecraft.world.entity.Entity owner
+    ) throws Exception {
+        var server = world.getServer();
+        world.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
+        clearShotEntities();
+        server.getCommands().performPrefixedCommand(source, potCmd);
+        world.tick(() -> true);
+        out.println("shot " + label);
+        recording = true;
+        if (owner != null) {
+            net.minecraft.world.entity.projectile.Projectile proj = switch (kind) {
+                case "snowball" -> EntityTypes.SNOWBALL.create(world, EntitySpawnReason.COMMAND);
+                case "wind_charge" -> EntityTypes.WIND_CHARGE.create(world, EntitySpawnReason.COMMAND);
+                case "arrow" -> EntityTypes.ARROW.create(world, EntitySpawnReason.COMMAND);
+                default -> throw new IllegalArgumentException(kind);
+            };
+            proj.setOwner(owner);
+            proj.setPos(0.5, 140.5, 2.5);
+            proj.setDeltaMovement(0, 0, -1.5);
+            world.addFreshEntity(proj);
+        } else {
+            String extra = switch (kind) {
+                case "splash_potion" -> ",Item:{id:'minecraft:splash_potion',count:1}";
+                case "lingering_potion" -> ",Item:{id:'minecraft:lingering_potion',count:1}";
+                case "fireball" -> ",ExplosionPower:0b";
+                default -> "";
+            };
+            String motion = (kind.equals("small_fireball") || kind.equals("wind_charge") || kind.equals("breeze_wind_charge"))
+                ? "acceleration_power:0.1d,Motion:[0d,0d,-1.5d]" : "Motion:[0d,0d,-1.5d]";
+            server.getCommands().performPrefixedCommand(source, "summon " + kind + " 0.5 140.5 2.5 {" + motion + extra + "}");
+        }
+        for (int t = 0; t < 6; t++) world.tick(() -> true);
+        recording = false;
+        out.println("state " + world.getBlockState(pos));
+        recordSortedDrops();
+        clearShotEntities();
+    }
+
+    private void potMobShot(
+        net.minecraft.commands.CommandSourceStack source,
+        String label,
+        String potCmd,
+        String mobKind,
+        String projKind
+    ) throws Exception {
+        var server = world.getServer();
+        world.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
+        clearShotEntities();
+        server.getCommands().performPrefixedCommand(source, potCmd);
+        world.tick(() -> true);
+        var mob = switch (mobKind) {
+            case "blaze" -> EntityTypes.BLAZE.create(world, EntitySpawnReason.COMMAND);
+            case "breeze" -> EntityTypes.BREEZE.create(world, EntitySpawnReason.COMMAND);
+            case "zombie" -> EntityTypes.ZOMBIE.create(world, EntitySpawnReason.COMMAND);
+            case "skeleton" -> EntityTypes.SKELETON.create(world, EntitySpawnReason.COMMAND);
+            default -> throw new IllegalArgumentException(mobKind);
+        };
+        mob.setNoAi(true);
+        mob.setSilent(true);
+        mob.setPos(0.5, 140, 8.5);
+        world.setBlockAndUpdate(new BlockPos(0, 143, 8), Blocks.STONE.defaultBlockState());
+        world.addFreshEntity(mob);
+        out.println("shot " + label);
+        recording = true;
+        net.minecraft.world.entity.projectile.Projectile proj = switch (projKind) {
+            case "small_fireball" -> EntityTypes.SMALL_FIREBALL.create(world, EntitySpawnReason.COMMAND);
+            case "breeze_wind_charge" -> EntityTypes.BREEZE_WIND_CHARGE.create(world, EntitySpawnReason.COMMAND);
+            case "snowball" -> EntityTypes.SNOWBALL.create(world, EntitySpawnReason.COMMAND);
+            case "arrow" -> EntityTypes.ARROW.create(world, EntitySpawnReason.COMMAND);
+            default -> throw new IllegalArgumentException(projKind);
+        };
+        proj.setOwner(mob);
+        proj.setPos(0.5, 140.5, 2.5);
+        proj.setDeltaMovement(0, 0, -1.5);
+        world.addFreshEntity(proj);
+        for (int t = 0; t < 6; t++) world.tick(() -> true);
+        recording = false;
+        out.println("state " + world.getBlockState(pos));
+        recordSortedDrops();
+        mob.discard();
+        clearShotEntities();
+    }
+
+    private void recordSortedDrops() {
+        var ops = world.registryAccess().createSerializationContext(NbtOps.INSTANCE);
+        var totals = new java.util.TreeMap<String, Integer>();
+        for (var e : world.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, new net.minecraft.world.phys.AABB(-10, 130, -10, 10, 150, 10))) {
+            var stack = e.getItem();
+            var single = stack.copyWithCount(1);
+            buffer.clear();
+            ItemStack.OPTIONAL_STREAM_CODEC.encode(buffer, single);
+            var key = ByteBufUtil.hexDump(buffer) + "\t" + ItemStack.CODEC.encodeStart(ops, single).getOrThrow();
+            totals.merge(key, stack.getCount(), Integer::sum);
+            e.discard();
+        }
+        for (var entry : totals.entrySet()) {
+            out.println("drop\t" + entry.getValue() + "\t" + entry.getKey());
+        }
+    }
+
+    private void clearShotEntities() {
+        for (var e : world.getEntitiesOfClass(net.minecraft.world.entity.Entity.class, new net.minecraft.world.phys.AABB(-12, 130, -12, 12, 150, 12))) {
+            if (!(e instanceof ServerPlayer)) e.discard();
+        }
     }
 
     private void drops() {

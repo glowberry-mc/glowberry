@@ -69,6 +69,17 @@ impl Game {
             }) {
                 d.extra.insert("sherds", sherds);
                 self.send_block_entity(pos);
+            } else if crate::enchantments::component(stack, "minecraft:pot_decorations").is_none() {
+                // Unpatched decorated_pot items carry vanilla's default four-brick decorations.
+                let mut sherds = glowberry_nbt::Compound::new();
+                for face in ["back", "front", "left", "right"] {
+                    sherds.insert(
+                        face,
+                        glowberry_nbt::Compound::new().with("id", "minecraft:brick"),
+                    );
+                }
+                d.extra.insert("sherds", sherds);
+                self.send_block_entity(pos);
             }
             return;
         }
