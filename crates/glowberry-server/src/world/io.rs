@@ -171,7 +171,12 @@ pub enum Request {
     #[cfg(not(target_arch = "wasm32"))]
     EncodedSave(EncodedSave),
     /// A finished chunk completed neighbourhood pre-lighting on a worker thread.
-    Prelit(ChunkPos, u64, Box<[Option<Box<Chunk>>; 9]>),
+    Prelit(
+        ChunkPos,
+        u64,
+        Box<[Option<Box<Chunk>>; 9]>,
+        Option<Arc<glowberry_light::BorderFaces>>,
+    ),
     /// A corridor reaches into an already finished or unborrowed chunk.
     #[cfg(not(target_arch = "wasm32"))]
     FindCaveSpider(Vec<[i32; 3]>, Option<[i32; 3]>, Sender<bool>),
@@ -1236,10 +1241,10 @@ impl Worker {
             Request::Generated(done) => self.generated(done),
             #[cfg(not(target_arch = "wasm32"))]
             Request::EncodedSave(done) => self.finish_encoded(done),
-            Request::Prelit(pos, seq, region) => {
+            Request::Prelit(pos, seq, region, border) => {
                 self.in_flight_prelights -= 1;
                 let chunk = match &mut self.generation {
-                    Generation::Staged(pipeline) => pipeline.return_prelight(pos, *region),
+                    Generation::Staged(pipeline) => pipeline.return_prelight(pos, *region, border),
                     Generation::Flat(_) => unreachable!(),
                 };
                 self.finish_prelight(seq, pos, chunk);
@@ -1373,54 +1378,90 @@ impl Worker {
     /// game what is finished and saves or drops partial chunks no longer
     /// needed.
     fn advance(&mut self) {
-        let Generation::Staged(pipeline) = &mut self.generation else {
-            return;
-        };
-        let (storage, pending, zoom_seed, height) = (
-            &mut self.storage,
-            &self.pending,
-            self.zoom_seed,
-            self.height,
-        );
-        let (finished, partials) = timing::COORDINATION.measure(|| {
-            let finished = pipeline.pump(&mut |pos| {
-                stored(storage, pending, zoom_seed, pos, height).unwrap_or_else(|()| {
-                    self.failed = true;
-                    Stored::Full
+        loop {
+            let Generation::Staged(pipeline) = &mut self.generation else {
+                return;
+            };
+            let (storage, pending, zoom_seed, height) = (
+                &mut self.storage,
+                &self.pending,
+                self.zoom_seed,
+                self.height,
+            );
+            let finished = timing::COORDINATION.measure(|| {
+                pipeline.pump(&mut |pos| {
+                    stored(storage, pending, zoom_seed, pos, height).unwrap_or_else(|()| {
+                        self.failed = true;
+                        Stored::Full
+                    })
                 })
             });
-            (finished, pipeline.sweep())
-        });
-        for (pos, mut region) in finished {
-            // A partial may still be queued from before generation resumed.
-            if let Some(old) = self.pending.remove(&pos) {
-                timing::WRITES.leave();
-                if !old.dispatched {
-                    self.order.retain(|&queued| queued != pos);
+            let mut ran_inline = false;
+            for (pos, mut region, mut borders) in finished {
+                // A partial may still be queued from before generation resumed.
+                if let Some(old) = self.pending.remove(&pos) {
+                    timing::WRITES.leave();
+                    if !old.dispatched {
+                        self.order.retain(|&queued| queued != pos);
+                    }
                 }
+                for (slot_idx, ((chunk_slot, border_slot), npos)) in region
+                    .iter()
+                    .zip(borders.iter_mut())
+                    .zip(super::pipeline::around(pos, 1))
+                    .enumerate()
+                {
+                    if matches!(slot_idx, 0 | 2 | 6 | 8)
+                        && chunk_slot.is_none()
+                        && border_slot.is_none()
+                        && let Some(entry) = self.pending.get(&npos)
+                        && entry.chunk.light.has_levels()
+                    {
+                        *border_slot = Some(Arc::new(glowberry_light::BorderFaces::extract(
+                            &*entry.chunk,
+                            self.height,
+                        )));
+                    }
+                }
+                let seq = self.next_prelight_seq;
+                self.next_prelight_seq += 1;
+                let needs_light = !region[4].as_ref().unwrap().light.is_lit();
+                if let Generation::Staged(pipeline) = &self.generation
+                    && pipeline.prelight
+                    && needs_light
+                {
+                    self.in_flight_prelights += 1;
+                    pipeline.submit_prelight(pos, seq, region, borders);
+                    continue;
+                }
+                let centre_border = if needs_light {
+                    Some(Arc::new(super::generation::prelight_region(
+                        &mut region,
+                        &borders,
+                        &mut self.relighter,
+                    )))
+                } else {
+                    None
+                };
+                let chunk = match &mut self.generation {
+                    Generation::Staged(pipeline) => {
+                        pipeline.return_prelight(pos, *region, centre_border)
+                    }
+                    Generation::Flat(_) => unreachable!(),
+                };
+                self.finish_prelight(seq, pos, chunk);
+                ran_inline = true;
             }
-            let seq = self.next_prelight_seq;
-            self.next_prelight_seq += 1;
-            let needs_light = !region[4].as_ref().unwrap().light.is_lit();
-            if let Generation::Staged(pipeline) = &self.generation
-                && pipeline.prelight
-                && needs_light
-            {
-                self.in_flight_prelights += 1;
-                pipeline.submit_prelight(pos, seq, region);
-                continue;
+            if !ran_inline {
+                let partials = timing::COORDINATION.measure(|| match &mut self.generation {
+                    Generation::Staged(pipeline) => pipeline.sweep(),
+                    Generation::Flat(_) => Vec::new(),
+                });
+                for (pos, chunk, stage) in partials {
+                    self.queue_write(pos, chunk, 0, Some(stage), None);
+                }
+                break;
             }
-            if needs_light {
-                super::generation::prelight_region(&mut region, &mut self.relighter);
-            }
-            let chunk = match &mut self.generation {
-                Generation::Staged(pipeline) => pipeline.return_prelight(pos, *region),
-                Generation::Flat(_) => unreachable!(),
-            };
-            self.finish_prelight(seq, pos, chunk);
-        }
-        for (pos, chunk, stage) in partials {
-            self.queue_write(pos, chunk, 0, Some(stage), None);
         }
     }
 
@@ -1476,10 +1517,12 @@ impl Worker {
                 match request {
                     Request::Generated(done) => self.generated(done),
                     Request::EncodedSave(done) => self.finish_encoded(done),
-                    Request::Prelit(pos, seq, region) => {
+                    Request::Prelit(pos, seq, region, border) => {
                         self.in_flight_prelights -= 1;
                         let chunk = match &mut self.generation {
-                            Generation::Staged(pipeline) => pipeline.return_prelight(pos, *region),
+                            Generation::Staged(pipeline) => {
+                                pipeline.return_prelight(pos, *region, border)
+                            }
                             Generation::Flat(_) => unreachable!(),
                         };
                         self.finish_prelight(seq, pos, chunk);
@@ -2352,12 +2395,12 @@ mod tests {
         };
 
         // Sequence 1 completes before sequence 0: must buffer until 0 arrives.
-        worker.handle(Request::Prelit(second, 1, region_of()));
+        worker.handle(Request::Prelit(second, 1, region_of(), None));
         assert!(inbox.try_recv().is_err());
         assert_eq!(worker.ready_prelights.len(), 1);
 
         // Sequence 0 completes: both promote in strict handoff order (first, then second).
-        worker.handle(Request::Prelit(first, 0, region_of()));
+        worker.handle(Request::Prelit(first, 0, region_of(), None));
         assert!(worker.ready_prelights.is_empty());
         assert!(matches!(
             inbox.try_recv(),

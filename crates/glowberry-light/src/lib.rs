@@ -11,11 +11,13 @@
 //! change, then a pass that spreads light from the brightest voxels down, so
 //! each voxel is settled once.
 
+mod border;
 mod chunk;
 mod engine;
 mod layer;
 mod occlusion;
 
+pub use border::BorderFaces;
 pub use chunk::{ChunkLight, PacketLight};
 pub use engine::{LightWorld, LitChunk, Relighter};
 pub use layer::SectionLight;

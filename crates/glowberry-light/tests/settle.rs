@@ -275,14 +275,35 @@ fn prelight_region_matches_fresh_3x3_including_corner_light() {
         staged.chunks.0.remove(&(cx, cz))
     });
     let mut worker = glowberry_light::Relighter::new(staged.height);
+    let no_borders: [Option<&glowberry_light::BorderFaces>; 9] = [None; 9];
     {
         let mut refs: [Option<&mut common::TestChunk>; 9] =
             region_chunks.each_mut().map(Option::as_mut);
-        worker.prelight_region(&mut refs);
+        worker.prelight_region(&mut refs, &no_borders);
     }
     let centre = region_chunks[4].take().unwrap();
     assert!(centre.light.is_prelit());
     assert!(!centre.light.is_lit());
+
+    // Non-centre neighbours must keep only their pure isolated prelight,
+    // never retaining cross-chunk light from other neighbours.
+    let mut isolated_ref = build(&blocks);
+    let mut north_only = isolated_ref.chunks.0.remove(&(0, -1)).unwrap();
+    worker.prelight(&mut north_only);
+    let north_after = region_chunks[1].as_ref().unwrap();
+    for y in -16..80 {
+        for z in 0..16 {
+            for x in 0..16 {
+                for ch in glowberry_light::Channel::BOTH {
+                    assert_eq!(
+                        north_after.light.level(ch, x, y, z),
+                        north_only.light.level(ch, x, y, z),
+                        "neighbour (0, -1) retained cross-chunk {ch:?} light at {x} {y} {z}"
+                    );
+                }
+            }
+        }
+    }
 
     // Load ONLY the centre chunk into an otherwise empty world and drain:
     // its light must still match the fully loaded 3x3!
@@ -299,6 +320,49 @@ fn prelight_region_matches_fresh_3x3_including_corner_light() {
                     isolated.level(x, y, z),
                     fresh.level(x, y, z),
                     "isolated prelit centre (block, sky) at {x} {y} {z}"
+                );
+            }
+        }
+    }
+
+    // Now test the missing-diagonal case: (-1, -1) already left slots, leaving
+    // only its BorderFaces snapshot. Corner light must still flow (-1,-1) -> (0,-1) -> (0,0).
+    let mut with_border = build(&blocks);
+    let mut diag = with_border.chunks.0.remove(&(-1, -1)).unwrap();
+    worker.prelight(&mut diag);
+    let diag_border = glowberry_light::BorderFaces::extract(&diag, with_border.height);
+    let mut wire = Vec::new();
+    diag_border.write(&mut wire);
+    let mut slice = wire.as_slice();
+    let decoded = glowberry_light::BorderFaces::read(with_border.height, &mut slice).unwrap();
+    assert!(slice.is_empty());
+
+    let mut region_without_diag: [Option<common::TestChunk>; 9] = std::array::from_fn(|i| {
+        let cx = (i % 3) as i32 - 1;
+        let cz = (i / 3) as i32 - 1;
+        with_border.chunks.0.remove(&(cx, cz))
+    });
+    assert!(region_without_diag[0].is_none());
+    let mut borders: [Option<&glowberry_light::BorderFaces>; 9] = [None; 9];
+    borders[0] = Some(&decoded);
+    {
+        let mut refs: [Option<&mut common::TestChunk>; 9] =
+            region_without_diag.each_mut().map(Option::as_mut);
+        worker.prelight_region(&mut refs, &borders);
+    }
+    let centre_from_border = region_without_diag[4].take().unwrap();
+    let mut isolated2 = World::new(0, 64);
+    isolated2.chunks.0.insert((0, 0), centre_from_border);
+    isolated2.order.push((0, 0));
+    isolated2.engine.chunk_loaded(0, 0);
+    isolated2.run();
+    for y in -16..80 {
+        for z in 0..16 {
+            for x in 0..16 {
+                assert_eq!(
+                    isolated2.level(x, y, z).1,
+                    fresh.level(x, y, z).1,
+                    "border-seeded centre sky at {x} {y} {z}"
                 );
             }
         }

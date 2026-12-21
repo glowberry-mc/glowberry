@@ -410,18 +410,24 @@ fn run_multi(
             for &pos in &order_vec {
                 pipeline.want(pos, Stored::Absent);
             }
-            for (pos, region) in pipeline.pump(&mut |pos| {
-                if finished_set.contains(&pos) {
-                    Stored::Full
-                } else {
-                    Stored::Absent
+            loop {
+                let ready = pipeline.pump(&mut |pos| {
+                    if finished_set.contains(&pos) {
+                        Stored::Full
+                    } else {
+                        Stored::Absent
+                    }
+                });
+                if ready.is_empty() {
+                    break;
                 }
-            }) {
-                let chunk = pipeline.return_prelight(pos, *region);
-                finished_set.insert(pos);
-                pipeline.full_saved(pos);
-                sent += 1;
-                let _ = ready_tx.send((pos, chunk));
+                for (pos, region, _) in ready {
+                    let chunk = pipeline.return_prelight(pos, *region, None);
+                    finished_set.insert(pos);
+                    pipeline.full_saved(pos);
+                    sent += 1;
+                    let _ = ready_tx.send((pos, chunk));
+                }
             }
             max_slots = max_slots.max(pipeline.slots_len());
             coord_ns += t0.elapsed().as_nanos() as u64;
@@ -459,22 +465,27 @@ fn run_multi(
                     }
                     _ => {}
                 }
-                let ready = pipeline.pump(&mut |pos| {
-                    if finished_set.contains(&pos) {
-                        Stored::Full
-                    } else {
-                        Stored::Absent
+                loop {
+                    let ready = pipeline.pump(&mut |pos| {
+                        if finished_set.contains(&pos) {
+                            Stored::Full
+                        } else {
+                            Stored::Absent
+                        }
+                    });
+                    if ready.is_empty() {
+                        break;
                     }
-                });
+                    for (pos, region, _) in ready {
+                        let chunk = pipeline.return_prelight(pos, *region, None);
+                        finished_set.insert(pos);
+                        pipeline.full_saved(pos);
+                        sent += 1;
+                        let _ = ready_tx.send((pos, chunk));
+                    }
+                }
                 let _ = pipeline.sweep();
                 max_slots = max_slots.max(pipeline.slots_len());
-                for (pos, region) in ready {
-                    let chunk = pipeline.return_prelight(pos, *region);
-                    finished_set.insert(pos);
-                    pipeline.full_saved(pos);
-                    sent += 1;
-                    let _ = ready_tx.send((pos, chunk));
-                }
                 coord_ns += t.elapsed().as_nanos() as u64;
             }
             let metrics = pipeline.pool_metrics();

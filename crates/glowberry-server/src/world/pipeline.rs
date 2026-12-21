@@ -18,8 +18,11 @@ use crate::host::Instant;
 use std::{
     cmp::Reverse,
     collections::{HashMap, HashSet},
+    sync::Arc,
     time::Duration,
 };
+
+use glowberry_light::BorderFaces;
 
 use super::{
     View,
@@ -29,6 +32,9 @@ use super::{
 
 /// A 3x3 chunk region lent to decoration or pre-lighting, centred at slot 4.
 pub(super) type ChunkRegion = Box<[Option<Box<Chunk>>; 9]>;
+
+/// Outer-face snapshots for finished neighbours absent from a pre-lighting region.
+pub(super) type BorderRegion = Box<[Option<Arc<BorderFaces>>; 9]>;
 
 /// How far generation has got with a chunk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,6 +101,11 @@ pub struct Pipeline {
     finished: HashSet<ChunkPos>,
     /// Handed to the game, with a full save still to land on disk.
     handed_off: HashSet<ChunkPos>,
+    /// Handed off chunks whose pre-light job has not yet returned its borders.
+    prelighting: HashSet<ChunkPos>,
+    /// Isolated outer-face light/occlusion snapshots for recently finished chunks,
+    /// dropped once nothing within two chunks is still wanted.
+    borders: HashMap<ChunkPos, Arc<BorderFaces>>,
     wanted: HashSet<ChunkPos>,
     views: Vec<View>,
     /// Work to revisit when a request arrives or a job releases its chunks.
@@ -145,6 +156,8 @@ impl Pipeline {
             queued: HashSet::new(),
             finished: HashSet::new(),
             handed_off: HashSet::new(),
+            prelighting: HashSet::new(),
+            borders: HashMap::new(),
             wanted: HashSet::new(),
             views: Vec::new(),
             check_centres: Vec::new(),
@@ -168,6 +181,9 @@ impl Pipeline {
             }
             keep
         });
+        // Dropping a wanted chunk can release distance-2 decoration waits on
+        // remaining wanted chunks.
+        self.check_finished.extend(self.wanted.iter().copied());
         for job in self.pool.reprioritise(|job| {
             let (pos, margin) = job.target();
             self.needed(pos, margin)
@@ -202,7 +218,7 @@ impl Pipeline {
 
     /// Whether the pipeline has work under way.
     pub fn is_busy(&self) -> bool {
-        !self.wanted.is_empty() || self.jobs > 0
+        !self.wanted.is_empty() || self.jobs > 0 || !self.prelighting.is_empty()
     }
 
     #[cfg(feature = "embedded")]
@@ -236,7 +252,7 @@ impl Pipeline {
                     }
                 }
             }
-            Job::Prelight(centre, _, region) => {
+            Job::Prelight(centre, _, region, _) => {
                 for (pos, chunk) in around(*centre, 1).zip(region.iter()) {
                     if let Some(chunk) = chunk {
                         let stage = if pos == *centre {
@@ -252,8 +268,14 @@ impl Pipeline {
         });
     }
 
-    pub fn submit_prelight(&self, pos: ChunkPos, seq: u64, region: ChunkRegion) {
-        self.pool.submit_prelight(pos, seq, region);
+    pub fn submit_prelight(
+        &self,
+        pos: ChunkPos,
+        seq: u64,
+        region: ChunkRegion,
+        borders: BorderRegion,
+    ) {
+        self.pool.submit_prelight(pos, seq, region, borders);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -367,18 +389,32 @@ impl Pipeline {
     }
 
     /// Returns neighbours borrowed for pre-lighting to their slots without
-    /// marking them written, and hands back the finished centre chunk.
+    /// marking them written, records the finished centre's outer faces while
+    /// nearby chunks still want them, and hands back the finished centre chunk.
     pub fn return_prelight(
         &mut self,
         centre: ChunkPos,
         region: [Option<Box<Chunk>>; 9],
+        border: Option<Arc<BorderFaces>>,
     ) -> Box<Chunk> {
+        self.prelighting.remove(&centre);
+        if let Some(border) = border
+            && self.needed(centre, 2)
+        {
+            self.borders.insert(centre, border);
+        }
         let mut finished = None;
         for (pos, chunk) in around(centre, 1).zip(region) {
-            let Some(chunk) = chunk else { continue };
+            let Some(mut chunk) = chunk else { continue };
             if pos == centre {
                 finished = Some(chunk);
             } else {
+                // Only keep cached isolated pre-light on neighbours that are
+                // themselves wanted; outer-rim partials are never promoted and
+                // would otherwise inflate peak and settled RAM.
+                if !self.wanted.contains(&pos) && chunk.light.has_levels() {
+                    chunk.light = glowberry_light::ChunkLight::new(chunk.light.height());
+                }
                 let slot = self
                     .slots
                     .get_mut(&pos)
@@ -392,12 +428,14 @@ impl Pipeline {
     }
 
     /// Starts work unblocked by the latest request or completion.
+    ///
+    /// Decoration runs before pre-light borrowing so finished chunks never
+    /// steal partial neighbours out from under ready decoration jobs.
     pub fn pump(
         &mut self,
         stored: &mut impl FnMut(ChunkPos) -> Stored,
-    ) -> Vec<(ChunkPos, ChunkRegion)> {
+    ) -> Vec<(ChunkPos, ChunkRegion, BorderRegion)> {
         let mut out = Vec::new();
-        self.finish_ready(&mut out);
         // Neighbouring candidates compete for loans in the same region.
         self.check_centres
             .sort_by_key(|&(distance, _)| Reverse(distance));
@@ -406,19 +444,19 @@ impl Pipeline {
                 self.try_decorate(centre, distance, stored);
             }
         }
-        // Reading a saved neighbour can satisfy the last dependency.
         self.finish_ready(&mut out);
         out
     }
 
-    fn finish_ready(&mut self, out: &mut Vec<(ChunkPos, ChunkRegion)>) {
+    fn finish_ready(&mut self, out: &mut Vec<(ChunkPos, ChunkRegion, BorderRegion)>) {
         while let Some(pos) = self.check_finished.pop() {
             if self.wanted.contains(&pos)
-                && let Some(region) = self.take_if_finished(pos)
+                && let Some((region, borders)) = self.take_if_finished(pos)
             {
                 self.handed_off.insert(pos);
+                self.prelighting.insert(pos);
                 self.wanted.remove(&pos);
-                out.push((pos, region));
+                out.push((pos, region, borders));
             }
         }
     }
@@ -462,6 +500,10 @@ impl Pipeline {
             );
         }
         self.finished.retain(|&pos| needed(&self.wanted, pos, 2));
+        self.borders.retain(|&pos, _| needed(&self.wanted, pos, 2));
+        if self.borders.is_empty() && self.borders.capacity() > 0 {
+            self.borders = HashMap::new();
+        }
         let mut out = Vec::new();
         for pos in discard {
             let slot = self.slots.remove(&pos).expect("listed above");
@@ -469,31 +511,90 @@ impl Pipeline {
                 out.push((pos, slot.chunk.expect("listed above"), slot.stage));
             }
         }
+        // Drop cached isolated pre-light on idle partials kept only in the
+        // partial cache so settled memory matches main.
+        for (&pos, slot) in &mut self.slots {
+            if !needed(&self.wanted, pos, 2)
+                && let Some(chunk) = &mut slot.chunk
+                && chunk.light.has_levels()
+            {
+                chunk.light = glowberry_light::ChunkLight::new(chunk.light.height());
+            }
+        }
         out
     }
 
+    fn parallel_workers(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.pool.max_threads() > 1
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+    }
+
+    fn is_decorated(&self, pos: ChunkPos) -> bool {
+        self.is_finished(pos)
+            || self
+                .slots
+                .get(&pos)
+                .is_some_and(|slot| slot.stage == Stage::Decorated)
+    }
+
     /// The chunk at `pos` together with any decorated neighbours currently in
-    /// `slots`, once `pos` and its eight neighbours are decorated and free.
-    fn take_if_finished(&mut self, pos: ChunkPos) -> Option<ChunkRegion> {
+    /// `slots` (and outer-face sky snapshots for already finished diagonal
+    /// neighbours), once `pos` and its eight neighbours are decorated, free, no
+    /// in-flight pre-light still owns an adjacent border, and no needed
+    /// decoration still writes into any borrowed neighbour.
+    fn take_if_finished(&mut self, pos: ChunkPos) -> Option<(ChunkRegion, BorderRegion)> {
         let ready = around(pos, 1).all(|n| {
-            self.is_finished(n)
-                || self
-                    .slots
-                    .get(&n)
-                    .is_some_and(|slot| slot.stage == Stage::Decorated && slot.chunk.is_some())
+            if self.prelighting.contains(&n) {
+                return false;
+            }
+            if self.is_finished(n) {
+                return true;
+            }
+            let Some(slot) = self.slots.get(&n) else {
+                return false;
+            };
+            if slot.stage != Stage::Decorated || slot.chunk.is_none() {
+                return false;
+            }
+            // With multiple workers, a concurrent completion can try to decorate
+            // a distance-2 centre while `n` is lent to an in-flight pre-light,
+            // scrambling decoration order and invalidating cached pre-light.
+            // Wait for needed distance-2 decorations before borrowing `n`.
+            // View-edge neighbours have no needed decoration beyond the view, so
+            // view-edge chunks still promote and populate straight away.
+            !self.parallel_workers()
+                || n == pos
+                || around(n, 1).all(|d| !self.needed(d, 1) || self.is_decorated(d))
         });
         if !ready || self.slots.get(&pos)?.chunk.is_none() {
             return None;
         }
         let mut region: Box<[Option<Box<Chunk>>; 9]> = Box::default();
-        for (dst, n) in region.iter_mut().zip(around(pos, 1)) {
+        let mut borders: Box<[Option<Arc<BorderFaces>>; 9]> = Box::default();
+        for (slot_idx, ((dst, border_dst), n)) in region
+            .iter_mut()
+            .zip(borders.iter_mut())
+            .zip(around(pos, 1))
+            .enumerate()
+        {
             if n == pos {
                 *dst = self.slots.remove(&pos)?.chunk;
             } else if let Some(slot) = self.slots.get_mut(&n) {
                 *dst = slot.chunk.take();
+            } else if matches!(slot_idx, 0 | 2 | 6 | 8) {
+                // Only diagonal finished neighbours need outer-face snapshots:
+                // cardinal finished neighbours are already in World and settle
+                // directly on the game thread's drain before population.
+                *border_dst = self.borders.get(&n).cloned();
             }
         }
-        Some(region)
+        Some((region, borders))
     }
 
     /// Decorates `pos` if it needs it and its neighbours are ready, asking
@@ -578,13 +679,13 @@ impl Pipeline {
             Stored::Early(chunk) => self.queue_terrain(pos, Some(chunk)),
             Stored::Full => {
                 self.finished.insert(pos);
-                self.check_finished.extend(around(pos, 1).rev());
+                self.check_finished.extend(around(pos, 2).rev());
                 true
             }
             Stored::Partial(chunk, stage) => {
                 self.slots.insert(pos, Slot::stored(chunk, stage));
                 if stage == Stage::Decorated {
-                    self.check_finished.extend(around(pos, 1).rev());
+                    self.check_finished.extend(around(pos, 2).rev());
                 }
                 true
             }
@@ -829,6 +930,56 @@ mod tests {
                 .light
                 .is_prelit(),
             "untouched neighbour keeps cached prelight"
+        );
+    }
+
+    #[test]
+    fn sweep_after_final_prelight_clears_cached_lights_and_borders() {
+        let mut pipeline = stopped_pool();
+        pipeline.set_views(
+            vec![View {
+                center: ORIGIN,
+                radius: 2,
+            }],
+            |_| unreachable!(),
+        );
+        let mut relighter = glowberry_light::Relighter::new(glowberry_light::Height::OVERWORLD);
+        for pos in around(ORIGIN, 1) {
+            let mut chunk = Box::new(Chunk::empty());
+            relighter.prelight(&mut *chunk);
+            pipeline.slots.insert(
+                pos,
+                Slot {
+                    chunk: Some(chunk),
+                    stage: Stage::Decorated,
+                    written: true,
+                },
+            );
+        }
+        pipeline.want(ORIGIN, Stored::Absent);
+        let ready = pipeline.pump(&mut |_| Stored::Full);
+        assert_eq!(ready.len(), 1);
+        let (pos, region, _) = ready.into_iter().next().unwrap();
+        assert_eq!(pos, ORIGIN);
+        // Pipeline remains busy while pre-lighting holds neighbour loans, so a
+        // sweep right now must not treat the burst as idle yet.
+        assert!(pipeline.is_busy());
+        assert!(pipeline.sweep().is_empty());
+
+        let border = Arc::new(BorderFaces::extract(
+            region[4].as_deref().unwrap(),
+            glowberry_light::Height::OVERWORLD,
+        ));
+        let _ = pipeline.return_prelight(ORIGIN, *region, Some(border));
+        assert!(!pipeline.is_busy());
+        let _ = pipeline.sweep();
+        assert!(pipeline.borders.is_empty());
+        assert!(
+            pipeline
+                .slots
+                .values()
+                .all(|slot| slot.chunk.as_ref().is_none_or(|c| !c.light.has_levels())),
+            "idle cached partials must drop cached pre-light on sweep"
         );
     }
 }
