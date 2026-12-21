@@ -19,16 +19,62 @@ use crate::{
 pub use ground::{ENDER_GROUND, FARM_GROUND, GOLEM_GROUND, VILLAGE_GROUND, surface_changed};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(u8)]
 pub(super) enum Intent {
-    Stroll,
-    Visit,
-    Panic,
-    Tempt,
-    Breed,
-    Parent,
-    Walk,
-    Melee,
-    Ranged,
+    Stroll = 0,
+    Visit = 1,
+    Panic = 2,
+    Tempt = 3,
+    Breed = 4,
+    Parent = 5,
+    Walk = 6,
+    Melee = 7,
+    Ranged = 8,
+}
+
+/// Packs the optional queued replan goal and last tick's horizontal collision
+/// into a single byte so `Mob` stays 280 bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct NavState(u8);
+
+impl NavState {
+    const NONE: u8 = 0x0f;
+    const GOAL_MASK: u8 = 0x0f;
+    const HORIZONTAL_COLLISION: u8 = 0x80;
+
+    pub(super) const EMPTY: Self = Self(Self::NONE);
+
+    pub(super) fn pending_goal(self) -> Option<Intent> {
+        match self.0 & Self::GOAL_MASK {
+            0 => Some(Intent::Stroll),
+            1 => Some(Intent::Visit),
+            2 => Some(Intent::Panic),
+            3 => Some(Intent::Tempt),
+            4 => Some(Intent::Breed),
+            5 => Some(Intent::Parent),
+            6 => Some(Intent::Walk),
+            7 => Some(Intent::Melee),
+            8 => Some(Intent::Ranged),
+            _ => None,
+        }
+    }
+
+    pub(super) fn set_pending_goal(&mut self, goal: Option<Intent>) {
+        let bits = goal.map_or(Self::NONE, |intent| intent as u8);
+        self.0 = (self.0 & !Self::GOAL_MASK) | bits;
+    }
+
+    pub(super) fn horizontal_collision(self) -> bool {
+        self.0 & Self::HORIZONTAL_COLLISION != 0
+    }
+
+    pub(super) fn set_horizontal_collision(&mut self, value: bool) {
+        if value {
+            self.0 |= Self::HORIZONTAL_COLLISION;
+        } else {
+            self.0 &= !Self::HORIZONTAL_COLLISION;
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -472,16 +518,17 @@ impl Mob {
 
     fn stop_navigation(&mut self) {
         self.path = None;
-        self.nav_pending_goal = None;
+        self.nav_state.set_pending_goal(None);
     }
 
     fn queue_replan(&mut self, target: BlockPos, goal: Intent) {
         self.nav_target = target.packed();
-        self.nav_pending_goal = Some(goal);
+        self.nav_state.set_pending_goal(Some(goal));
     }
 
     fn pending_replan(&self) -> Option<(BlockPos, Intent)> {
-        self.nav_pending_goal
+        self.nav_state
+            .pending_goal()
             .map(|goal| (BlockPos::from_packed(self.nav_target), goal))
     }
 
@@ -545,7 +592,7 @@ impl Mob {
                 {
                     self.queue_replan(pending_target, pending_goal);
                 } else {
-                    self.nav_pending_goal = None;
+                    self.nav_state.set_pending_goal(None);
                 }
                 return true;
             }
@@ -688,8 +735,8 @@ impl Mob {
                 {
                     self.path = None;
                 }
-                if self.nav_pending_goal == Some(Intent::Melee) {
-                    self.nav_pending_goal = None;
+                if self.nav_state.pending_goal() == Some(Intent::Melee) {
+                    self.nav_state.set_pending_goal(None);
                 }
                 return None;
             }
@@ -704,8 +751,12 @@ impl Mob {
             self.path = None;
             self.nav_delay = 0;
         }
-        if self.nav_pending_goal.is_some_and(|pending| pending != goal) {
-            self.nav_pending_goal = None;
+        if self
+            .nav_state
+            .pending_goal()
+            .is_some_and(|pending| pending != goal)
+        {
+            self.nav_state.set_pending_goal(None);
         }
         let recomputed = self.advance_path(terrain, finder, rng);
         let update = self.goal_update();
@@ -715,6 +766,12 @@ impl Mob {
             target.is_some_and(|target| target != path.target)
                 && self.ty.navigation.can_plan(terrain, self)
         } else if !self.ty.navigation.can_plan(terrain, self) {
+            if goal == Intent::Melee {
+                // Vanilla's melee goal applies its 20-tick canUse cooldown when
+                // initial path planning fails (e.g. before a newly spawned
+                // ground mob settles on the floor).
+                self.nav_delay = 20;
+            }
             false
         } else if goal != Intent::Stroll
             || self.ty.hooks.forced_stroll.is_some_and(|take| take(self))
@@ -761,7 +818,7 @@ impl Mob {
                 // Keep a delayed edit-triggered replan when a regular search
                 // rebuilds a route for the same goal and destination.
                 if self.pending_replan() != Some((route.target, goal)) {
-                    self.nav_pending_goal = None;
+                    self.nav_state.set_pending_goal(None);
                 }
                 self.path = Some(route);
             }
@@ -833,6 +890,21 @@ impl Mob {
             }
         }
         nodes
+    }
+
+    #[cfg(test)]
+    pub(crate) fn move_to(
+        &mut self,
+        terrain: &dyn Terrain,
+        finder: &mut SearchScratch,
+        destination: BlockPos,
+        rng: &mut Rng,
+    ) -> bool {
+        if !self.ty.navigation.can_plan(terrain, self) {
+            return false;
+        }
+        self.path = finder.find(terrain, self, Intent::Stroll, Some(destination), rng);
+        self.path.is_some()
     }
 }
 

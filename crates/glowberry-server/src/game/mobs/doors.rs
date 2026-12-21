@@ -34,10 +34,14 @@ fn door_centre(pos: BlockPos) -> [f64; 3] {
 }
 
 impl Game {
-    /// Holds a door-breaking mob beside its door if its combat target lapses
-    /// mid-break, without overriding an active pursuit target.
+    /// Holds a door-breaking mob beside its closed door if it has no other
+    /// walk target, without overriding an active pursuit target or pinning the
+    /// mob after the door is removed.
     pub(super) fn door_break_target(&self, mob: &Mob) -> Option<Target> {
         let entry = self.entities.door_breaks.get(&mob.id)?;
+        if !is_closed_breakable_door(self.world.block(entry.pos)) {
+            return None;
+        }
         let centre = door_centre(entry.pos);
         Some(Target {
             feet: centre,
@@ -46,7 +50,7 @@ impl Game {
         })
     }
 
-    pub(super) fn tick_door_break(&mut self, slot: Slot, horizontal_collision: bool) {
+    pub(super) fn tick_door_break(&mut self, slot: Slot) {
         let mob = self.entities.mob(slot);
         let id = mob.id;
         if !mob.ty.hooks.breaks_doors || !mob.flags.breaks_doors() {
@@ -67,11 +71,13 @@ impl Game {
         }
 
         let pos = mob.pos;
+        let update = mob.goal_update();
         let hard = self.world.difficulty() == Difficulty::Hard;
         let mut entry = if let Some(&active) = self.entities.door_breaks.get(&id) {
-            if !hard
-                || !is_closed_breakable_door(self.world.block(active.pos))
-                || distance_squared(pos, door_centre(active.pos)) > MAX_DISTANCE_SQ
+            if update
+                && (!hard
+                    || self.world.block(active.pos).get(property::OPEN) == Some(true)
+                    || distance_squared(pos, door_centre(active.pos)) > MAX_DISTANCE_SQ)
             {
                 self.entities.door_breaks.remove(&id);
                 self.send_mob_cracks(id, active.pos, -1);
@@ -79,8 +85,8 @@ impl Game {
             }
             active
         } else {
-            if !horizontal_collision
-                || mob.goal_target == 0
+            if !update
+                || !mob.horizontal_collision()
                 || !hard
                 || !self
                     .world
@@ -329,6 +335,11 @@ mod tests {
             assert_eq!(stages[i].1, i as u8);
             assert_eq!(stages[i].0 - stages[i - 1].0, 24);
         }
+        assert!(
+            (26..=29).contains(&stages[0].0),
+            "first crack at {}, expected vanilla 26..=29",
+            stages[0].0
+        );
         assert_eq!(broke - stages[0].0, 239);
         assert!(knocks > 0, "expected periodic knock level events (1019)");
         break_events.sort_by_key(|(idx, _)| *idx);
@@ -417,14 +428,19 @@ mod tests {
                     let lower = BlockPos::new(10, 80, 8);
                     let mut first_crack = None;
                     let mut last_crack = -99i32;
-                    let mut broke = false;
-                    let mut mid_done = false;
+                    let mut cracked_after_remove = false;
+                    let mut broke_at = None;
                     for tick in 1..=350 {
-                        if !mid_done
-                            && let Some(start) = first_crack
-                            && tick == start + 92
-                        {
-                            mid_done = true;
+                        if name == "hard_no_target_moveto" && tick % 10 == 1 {
+                            let dest = BlockPos::new(12, 80, 8);
+                            let world = &game.world;
+                            let pathfinder = &mut game.pathfinder;
+                            let rng = &mut game.rng;
+                            game.entities
+                                .mob_mut(zombie)
+                                .move_to(world, pathfinder, dest, rng);
+                        }
+                        if tick == 120 {
                             match name {
                                 "grief_off_mid" => {
                                     game.world.set_game_rule(grief_rule, RuleValue::Bool(false));
@@ -480,21 +496,47 @@ mod tests {
                                     if first_crack.is_none() && signed >= 0 {
                                         first_crack = Some(tick);
                                     }
+                                    if name == "remove_mid" && tick > 120 && signed >= 0 {
+                                        cracked_after_remove = true;
+                                    }
                                     last_crack = signed;
                                 }
                             }
                         }
                         if game.world.block(lower).data().is_air() && name != "remove_mid" {
-                            broke = true;
+                            broke_at = Some(tick);
                             break;
                         }
                     }
-                    let want_broke = kv("breakTick") != "-1";
-                    let want_cracked = kv("firstCrack") != "-1";
-                    assert_eq!(first_crack.is_some(), want_cracked, "{line}");
-                    assert_eq!(broke, want_broke, "{line}");
+                    let want_first: i32 = kv("firstCrack").parse().unwrap();
+                    let want_break: i32 = kv("breakTick").parse().unwrap();
+                    let got_first = first_crack.unwrap_or(-1);
+                    let got_break = broke_at.unwrap_or(-1);
+                    if want_first < 0 {
+                        assert_eq!(got_first, -1, "{line}");
+                    } else {
+                        assert!(
+                            (got_first - want_first).abs() <= 2,
+                            "firstCrack {got_first} vs vanilla {want_first}: {line}"
+                        );
+                    }
+                    if want_break < 0 {
+                        assert_eq!(got_break, -1, "{line}");
+                    } else {
+                        assert_eq!(got_break - got_first, 239, "{line}");
+                        assert!(
+                            (got_break - want_break).abs() <= 2,
+                            "breakTick {got_break} vs vanilla {want_break}: {line}"
+                        );
+                    }
                     if matches!(name, "open_mid" | "remove_mid" | "lower_diff_mid") {
                         assert_eq!(last_crack, -1, "{line}");
+                    }
+                    if name == "remove_mid" {
+                        assert!(
+                            cracked_after_remove,
+                            "vanilla keeps sending crack progress after removal until >2 blocks away: {line}"
+                        );
                     }
                     if name == "kill_mid" {
                         assert_ne!(last_crack, -1, "vanilla does not send -1 on death: {line}");
@@ -515,9 +557,12 @@ mod tests {
                     let baby = kv("baby") == "true";
                     let req = kv("req") == "true";
                     let want_saved = kv("saved") == "true";
-                    let want_broke = kv("breakTick") != "-1";
+                    let want_first: i32 = kv("firstCrack").parse().unwrap();
+                    let want_break: i32 = kv("breakTick").parse().unwrap();
                     let (_dir, mut game) = setup_room("minecraft:oak_door", false);
                     join_probe(&mut game, [12.5, 80.0, 8.5]);
+                    let (out, mut packets) = crate::net::play_channel();
+                    game.players[0].out = out;
                     game.players[0].game_mode = GameMode::Survival;
                     let mob = game
                         .summon(
@@ -529,6 +574,7 @@ mod tests {
                         )
                         .unwrap();
                     let mob_ref = game.entities.mob(mob);
+                    let mob_id = mob_ref.id;
                     assert_eq!(mob_ref.flags.breaks_doors(), want_saved, "{line}");
                     if mob_ref.ty.hooks.breaks_doors {
                         let saved = StoredEntity::Mob(mob_ref.clone()).into_nbt().unwrap();
@@ -546,18 +592,48 @@ mod tests {
                     if mob_mut.ty.hooks.neutral.is_some() {
                         crate::entity::mob::set_anger(mob_mut, Some(player_uuid), now + 600);
                     }
+                    let upper = BlockPos::new(10, 81, 8);
                     let lower = BlockPos::new(10, 80, 8);
-                    let mut broke = false;
-                    for _ in 1..=300 {
+                    let mut first_crack = None;
+                    let mut broke_at = None;
+                    let crack0 = encode(&BlockDestruction {
+                        breaker_id: mob_id,
+                        pos: upper,
+                        progress: 0,
+                    });
+                    for tick in 1..=300 {
                         game.world.tick();
                         game.tick_entities();
                         game.sweep_entities();
+                        for pkt in std::iter::from_fn(|| packets.try_recv().ok()) {
+                            if first_crack.is_none() && pkt == crack0 {
+                                first_crack = Some(tick);
+                            }
+                        }
                         if game.world.block(lower).data().is_air() {
-                            broke = true;
+                            broke_at = Some(tick);
                             break;
                         }
                     }
-                    assert_eq!(broke, want_broke, "{line}");
+                    let got_first = first_crack.unwrap_or(-1);
+                    let got_break = broke_at.unwrap_or(-1);
+                    if want_first < 0 {
+                        assert_eq!(got_first, -1, "{line}");
+                    } else {
+                        assert!(
+                            (got_first - want_first).abs() <= 2,
+                            "firstCrack {got_first} vs vanilla {want_first}: {line}"
+                        );
+                    }
+                    if want_break < 0 {
+                        assert_eq!(got_break, -1, "{line}");
+                    } else {
+                        assert_eq!(got_break - got_first, 239, "{line}");
+                        assert!(
+                            (got_break - want_break).abs() <= 2,
+                            "breakTick {got_break} vs vanilla {want_break}: {line}"
+                        );
+                    }
                     game.world.shutdown();
                     checked += 1;
                 }
@@ -589,7 +665,7 @@ mod tests {
                     let before = game.entities.mob(zombie).pos;
                     game.entities.mob_mut(zombie).pos = [x, 80.0, 8.5];
                     game.entities.refile(zombie, before);
-                    game.tick_door_break(zombie, false);
+                    game.tick_door_break(zombie);
                     let cleared = std::iter::from_fn(|| packets.try_recv().ok()).any(|pkt| {
                         pkt == encode(&BlockDestruction {
                             breaker_id: zombie_id,
@@ -608,5 +684,63 @@ mod tests {
             checked >= 40,
             "expected >= 40 door probe checks, ran {checked}"
         );
+    }
+
+    #[test]
+    fn iron_door_refused_even_when_path_passes_through_it() {
+        let (_dir, mut game) = setup_room("minecraft:iron_door", true);
+        let zombie = game
+            .summon(
+                "minecraft:zombie",
+                [9.2, 80.0, 8.5],
+                Compound::new().with("CanBreakDoors", true),
+            )
+            .unwrap();
+        game.entities.mob_mut(zombie).on_ground = true;
+        let planned = {
+            let world = &game.world;
+            let pathfinder = &mut game.pathfinder;
+            let rng = &mut game.rng;
+            game.entities
+                .mob_mut(zombie)
+                .move_to(world, pathfinder, BlockPos::new(12, 80, 8), rng)
+        };
+        assert!(planned, "zombie should plan through an open iron door");
+        // Close the iron door while the planned path still runs through it.
+        for y in [80, 81] {
+            let pos = BlockPos::new(10, y, 8);
+            let closed = game.world.block(pos).with(property::OPEN, false).unwrap();
+            game.world.set_block(pos, closed);
+        }
+        assert_eq!(
+            game.find_breakable_door(game.entities.mob(zombie)),
+            None,
+            "door rule itself must refuse closed iron doors"
+        );
+        game.entities.mob_mut(zombie).set_horizontal_collision(true);
+        game.tick_door_break(zombie);
+        let id = game.entities.mob(zombie).id;
+        assert!(
+            !game.entities.door_breaks.contains_key(&id),
+            "closed iron door must not enter door_breaks"
+        );
+        // Sanity check: swapping to a closed oak door with the same path is accepted.
+        let oak_lower = block::OAK_DOOR
+            .with(property::FACING, Direction::East)
+            .unwrap()
+            .with(property::OPEN, false)
+            .unwrap()
+            .with(property::DOUBLE_BLOCK_HALF, TallHalf::Lower)
+            .unwrap();
+        let oak_upper = oak_lower
+            .with(property::DOUBLE_BLOCK_HALF, TallHalf::Upper)
+            .unwrap();
+        game.world.set_block(BlockPos::new(10, 80, 8), oak_lower);
+        game.world.set_block(BlockPos::new(10, 81, 8), oak_upper);
+        assert_eq!(
+            game.find_breakable_door(game.entities.mob(zombie)),
+            Some(BlockPos::new(10, 81, 8))
+        );
+        game.world.shutdown();
     }
 }

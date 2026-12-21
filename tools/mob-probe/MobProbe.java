@@ -10264,7 +10264,9 @@ public final class MobProbe {
             int firstCrack = -1, breakTick = -1, lastCrackProgress = -99;
             String midEvents = "-";
             for (int tick = 1; tick <= 320; tick++) {
-                if (tick == s.midTick) {
+                if (s.midAction.equals("moveto") && tick % 10 == 1) {
+                    zombie.getNavigation().moveTo(12.5, 80, 8.5, 1.0);
+                } else if (tick == s.midTick) {
                     switch (s.midAction) {
                         case "grief_off" -> cmds.performPrefixedCommand(src, "gamerule mob_griefing false");
                         case "open" -> {
@@ -10275,7 +10277,6 @@ public final class MobProbe {
                         case "kill" -> zombie.kill(world);
                         case "push" -> zombie.setPos(5.5, 80, 8.5);
                         case "normal" -> cmds.performPrefixedCommand(src, "difficulty normal");
-                        case "moveto" -> zombie.getNavigation().moveTo(12.5, 80, 8.5, 1.0);
                     }
                 }
                 world.tick(() -> true);

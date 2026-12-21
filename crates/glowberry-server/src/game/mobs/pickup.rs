@@ -2,6 +2,7 @@
 
 use glowberry_data::{EquipmentSlot, enchantments::Action, tags};
 use glowberry_protocol::{encode, item::ItemStack, packets::play};
+use smallvec::SmallVec;
 
 use super::{Game, Mob, Slot, armour, melee_attribute};
 use crate::{
@@ -37,7 +38,8 @@ impl Game {
     pub(super) fn pick_up_equipment(&mut self, slot: Slot) {
         let mob = self.entities.mob(slot);
         let mode = mob.ty.hooks.equipment_pickup;
-        if mode == EquipmentPickup::None
+        if !self.entities.has_items()
+            || mode == EquipmentPickup::None
             || mob.health <= 0.0
             || !mob.picks_up_loot()
             || !self
@@ -52,7 +54,9 @@ impl Game {
             bounds.min[axis] -= 1.0;
             bounds.max[axis] += 1.0;
         }
-        let candidates = self.entities.items_in(&bounds);
+        let mut candidates = SmallVec::<[Slot; 8]>::new();
+        self.entities
+            .visit_items_in(&bounds, |item_slot| candidates.push(item_slot));
         for item_slot in candidates {
             self.try_pick_up_item(slot, item_slot, mode);
         }
@@ -337,6 +341,46 @@ mod tests {
         item
     }
 
+    fn with_modifiers(mut item: Compound, modifiers: Vec<Tag>) -> Compound {
+        let mut comps = item
+            .remove("components")
+            .and_then(Tag::into_compound)
+            .unwrap_or_default();
+        comps.insert("minecraft:attribute_modifiers", Tag::list(modifiers));
+        item.insert("components", comps);
+        item
+    }
+
+    fn modifier_nbt(attr: &str, id: &str, amount: f64, slot: &str) -> Tag {
+        Compound::new()
+            .with("type", attr)
+            .with("id", id)
+            .with("amount", amount)
+            .with("operation", "add_value")
+            .with("slot", slot)
+            .into()
+    }
+
+    fn with_lore(mut item: Compound, line: &str) -> Compound {
+        let mut comps = item
+            .remove("components")
+            .and_then(Tag::into_compound)
+            .unwrap_or_default();
+        comps.insert("minecraft:lore", Tag::list(vec![line.into()]));
+        item.insert("components", comps);
+        item
+    }
+
+    fn with_unbreakable(mut item: Compound) -> Compound {
+        let mut comps = item
+            .remove("components")
+            .and_then(Tag::into_compound)
+            .unwrap_or_default();
+        comps.insert("minecraft:unbreakable", Compound::new());
+        item.insert("components", comps);
+        item
+    }
+
     fn spec_nbt(spec: &str) -> Compound {
         match spec {
             "dirt" => item_nbt("minecraft:dirt", 1),
@@ -440,6 +484,46 @@ mod tests {
             "shield_unb1" => {
                 with_enchant(item_nbt("minecraft:shield", 1), "minecraft:unbreaking", 1)
             }
+            "undmg" | "sword" => item_nbt("minecraft:diamond_sword", 1),
+            "named_dmg" => with_name(
+                with_damage(item_nbt("minecraft:diamond_sword", 1), 500),
+                "Worn",
+            ),
+            "unb" => with_enchant(
+                item_nbt("minecraft:diamond_sword", 1),
+                "minecraft:unbreaking",
+                1,
+            ),
+            "named" => with_name(item_nbt("minecraft:diamond_sword", 1), "Blade"),
+            "named_dirt" => with_name(item_nbt("minecraft:dirt", 1), "Special"),
+            "netherite" => item_nbt("minecraft:netherite_sword", 1),
+            "custom_stick" => with_modifiers(
+                item_nbt("minecraft:stick", 1),
+                vec![modifier_nbt(
+                    "minecraft:attack_damage",
+                    "test:bonk",
+                    20.0,
+                    "mainhand",
+                )],
+            ),
+            "diamond_pickaxe" => item_nbt("minecraft:diamond_pickaxe", 1),
+            "mace" => item_nbt("minecraft:mace", 1),
+            "netherite_boots" => item_nbt("minecraft:netherite_boots", 1),
+            "diamond_boots" => item_nbt("minecraft:diamond_boots", 1),
+            "lore_sword" => with_lore(item_nbt("minecraft:diamond_sword", 1), "Lore"),
+            "unbreak_sword" => with_unbreakable(item_nbt("minecraft:diamond_sword", 1)),
+            "custom_helm" => with_modifiers(
+                item_nbt("minecraft:leather_helmet", 1),
+                vec![modifier_nbt("minecraft:armor", "test:helm", 10.0, "head")],
+            ),
+            "kb_chest" => with_modifiers(
+                item_nbt("minecraft:diamond_chestplate", 1),
+                vec![
+                    modifier_nbt("minecraft:armor", "test:a", 8.0, "chest"),
+                    modifier_nbt("minecraft:armor_toughness", "test:t", 2.0, "chest"),
+                    modifier_nbt("minecraft:knockback_resistance", "test:k", 0.5, "chest"),
+                ],
+            ),
             other => panic!("unknown item spec {other}"),
         }
     }
@@ -802,6 +886,228 @@ mod tests {
                     game.world.shutdown();
                     checked += 1;
                 }
+                "despawn-peaceful" => {
+                    let (_dir, mut game) = setup();
+                    join_probe(&mut game, [148.5, 80.0, 8.5]);
+                    game.players[0].game_mode = GameMode::Survival;
+                    let z1 = game
+                        .summon(
+                            "minecraft:zombie",
+                            [8.5, 80.0, 8.5],
+                            Compound::new().with("CanPickUpLoot", true),
+                        )
+                        .unwrap();
+                    game.summon(
+                        "minecraft:item",
+                        [8.5, 80.0, 8.5],
+                        Compound::new().with("Item", item_nbt("minecraft:iron_sword", 1)),
+                    )
+                    .unwrap();
+                    game.pick_up_equipment(z1);
+                    game.world.set_difficulty(Difficulty::Peaceful);
+                    let despawned = game.check_despawn(z1, 0);
+                    assert_eq!(!despawned, kv("pickedAlive") == "true", "{line}");
+                    game.world.shutdown();
+                    checked += 1;
+                }
+                "tie" => {
+                    let (held_spec, cand_spec) = parts[1].split_once("->").unwrap();
+                    let slot_name = if parts[1].contains("boots") {
+                        "feet"
+                    } else {
+                        "mainhand"
+                    };
+                    let (_dir, mut game) = setup();
+                    let mut equip = Compound::new().with(slot_name, spec_nbt(held_spec));
+                    if slot_name != "mainhand" {
+                        equip.insert("mainhand", item_nbt("minecraft:netherite_sword", 1));
+                    }
+                    let mob_slot = game
+                        .summon(
+                            "minecraft:zombie",
+                            [8.5, 80.0, 8.5],
+                            Compound::new()
+                                .with("CanPickUpLoot", true)
+                                .with("equipment", equip),
+                        )
+                        .unwrap();
+                    let item_slot = game
+                        .summon(
+                            "minecraft:item",
+                            [8.5, 80.0, 8.5],
+                            Compound::new().with("Item", spec_nbt(cand_spec)),
+                        )
+                        .unwrap();
+                    game.pick_up_equipment(mob_slot);
+                    assert_eq!(
+                        game.entities.item(item_slot).removed,
+                        kv("picked") == "true",
+                        "{line}"
+                    );
+                    game.world.shutdown();
+                    checked += 1;
+                }
+                "micro" => {
+                    let case = parts[1];
+                    let (_dir, mut game) = setup();
+                    if let Some((held_spec, cand_spec)) = case.split_once("->") {
+                        if held_spec == "dirt_plus_helm" {
+                            let equip = Compound::new()
+                                .with("mainhand", item_nbt("minecraft:dirt", 1))
+                                .with("head", item_nbt("minecraft:iron_helmet", 1));
+                            let mob_slot = game
+                                .summon(
+                                    "minecraft:zombie",
+                                    [8.5, 80.0, 8.5],
+                                    Compound::new()
+                                        .with("CanPickUpLoot", true)
+                                        .with("equipment", equip),
+                                )
+                                .unwrap();
+                            let item_slot = game
+                                .summon(
+                                    "minecraft:item",
+                                    [8.5, 80.0, 8.5],
+                                    Compound::new().with("Item", spec_nbt(cand_spec)),
+                                )
+                                .unwrap();
+                            game.pick_up_equipment(mob_slot);
+                            assert_eq!(
+                                game.entities.item(item_slot).removed,
+                                kv("picked") == "true",
+                                "{line}"
+                            );
+                            let mob = game.entities.mob(mob_slot);
+                            let main = mob.equipment("mainhand");
+                            let head = mob.equipment("head");
+                            assert_eq!(
+                                main.item().name().strip_prefix("minecraft:").unwrap(),
+                                kv("main"),
+                                "{line}"
+                            );
+                            assert_eq!(
+                                head.item().name().strip_prefix("minecraft:").unwrap(),
+                                kv("head"),
+                                "{line}"
+                            );
+                        } else {
+                            let slot_name = if held_spec.contains("helm") {
+                                "head"
+                            } else if held_spec.contains("chest") {
+                                "chest"
+                            } else {
+                                "mainhand"
+                            };
+                            let mut equip = Compound::new().with(slot_name, spec_nbt(held_spec));
+                            if slot_name != "mainhand" {
+                                equip.insert("mainhand", item_nbt("minecraft:netherite_sword", 1));
+                            }
+                            let mob_slot = game
+                                .summon(
+                                    "minecraft:zombie",
+                                    [8.5, 80.0, 8.5],
+                                    Compound::new()
+                                        .with("CanPickUpLoot", true)
+                                        .with("equipment", equip),
+                                )
+                                .unwrap();
+                            let item_slot = game
+                                .summon(
+                                    "minecraft:item",
+                                    [8.5, 80.0, 8.5],
+                                    Compound::new().with("Item", spec_nbt(cand_spec)),
+                                )
+                                .unwrap();
+                            game.pick_up_equipment(mob_slot);
+                            assert_eq!(
+                                game.entities.item(item_slot).removed,
+                                kv("picked") == "true",
+                                "{line}"
+                            );
+                        }
+                    } else if case == "dead" {
+                        let mob_slot = game
+                            .summon(
+                                "minecraft:zombie",
+                                [8.5, 80.0, 8.5],
+                                Compound::new().with("CanPickUpLoot", true),
+                            )
+                            .unwrap();
+                        game.damage_mob(mob_slot, 100.0, "minecraft:generic_kill", None, 0, true);
+                        let item_slot = game
+                            .summon(
+                                "minecraft:item",
+                                [8.5, 80.0, 8.5],
+                                Compound::new().with("Item", item_nbt("minecraft:iron_sword", 1)),
+                            )
+                            .unwrap();
+                        game.tick_entities();
+                        assert_eq!(
+                            game.entities.item(item_slot).removed,
+                            kv("picked") == "true",
+                            "{line}"
+                        );
+                    } else if case == "passenger" {
+                        let passenger = Compound::new()
+                            .with("id", "minecraft:zombie")
+                            .with("IsBaby", true)
+                            .with("CanPickUpLoot", true);
+                        game.summon(
+                            "minecraft:chicken",
+                            [8.5, 80.0, 8.5],
+                            Compound::new().with("Passengers", Tag::list(vec![passenger.into()])),
+                        )
+                        .unwrap();
+                        let item_slot = game
+                            .summon(
+                                "minecraft:item",
+                                [8.5, 80.6, 8.5],
+                                Compound::new()
+                                    .with("NoGravity", true)
+                                    .with("Item", item_nbt("minecraft:iron_sword", 1)),
+                            )
+                            .unwrap();
+                        game.tick_entities();
+                        assert_eq!(
+                            game.entities.item(item_slot).removed,
+                            kv("picked") == "true",
+                            "{line}"
+                        );
+                    } else if let Some(species) = case.strip_prefix("species_") {
+                        let kind = format!("minecraft:{species}");
+                        let mob_slot = game
+                            .summon(
+                                &kind,
+                                [8.5, 80.0, 8.5],
+                                Compound::new().with("CanPickUpLoot", true),
+                            )
+                            .unwrap();
+                        let item_slot = game
+                            .summon(
+                                "minecraft:item",
+                                [8.5, 80.0, 8.5],
+                                Compound::new().with("Item", item_nbt("minecraft:iron_sword", 1)),
+                            )
+                            .unwrap();
+                        game.pick_up_equipment(mob_slot);
+                        assert_eq!(
+                            game.entities.item(item_slot).removed,
+                            kv("picked") == "true",
+                            "{line}"
+                        );
+                        let main = game.entities.mob(mob_slot).equipment("mainhand");
+                        let main_name = if main.is_empty() {
+                            "air"
+                        } else {
+                            main.item().name().strip_prefix("minecraft:").unwrap()
+                        };
+                        assert_eq!(main_name, kv("main"), "{line}");
+                    } else {
+                        panic!("unhandled micro case {line}");
+                    }
+                    game.world.shutdown();
+                    checked += 1;
+                }
                 "gate" => {
                     let gate = parts[1];
                     let (_dir, mut game) = setup();
@@ -878,13 +1184,196 @@ mod tests {
                     game.world.shutdown();
                     checked += 1;
                 }
-                _ => {}
+                other => panic!("unhandled pickup trace tag {other:?} in {line}"),
             }
         }
         assert!(
-            checked >= 90,
-            "expected >= 90 pickup probe checks, ran {checked}"
+            checked >= 162,
+            "expected >= 162 pickup probe checks, ran {checked}"
         );
+    }
+
+    #[test]
+    fn pickup_through_mob_tick_and_piglin_loved_guard() {
+        // End-to-end mob tick: live zombie, NoAI zombie, passenger baby zombie,
+        // dead zombie, and piglins keeping #piglin_loved out of the gear path.
+        let (_dir, mut game) = setup();
+
+        // 1. Live zombie picks up iron sword via tick_entities.
+        let zombie = game
+            .summon(
+                "minecraft:zombie",
+                [8.5, 80.0, 8.5],
+                Compound::new().with("CanPickUpLoot", true),
+            )
+            .unwrap();
+        let sword = game
+            .summon(
+                "minecraft:item",
+                [8.5, 80.0, 8.5],
+                Compound::new().with("Item", item_nbt("minecraft:iron_sword", 1)),
+            )
+            .unwrap();
+        game.tick_entities();
+        game.sweep_entities();
+        assert_eq!(
+            game.entities
+                .mob(zombie)
+                .equipment("mainhand")
+                .item()
+                .name(),
+            "minecraft:iron_sword"
+        );
+        assert!(game.entities.by_id(game.entities.mob(zombie).id).is_some());
+        let _ = sword;
+        game.entities.remove_where(|_, _| true);
+
+        // 2. NoAI zombie still picks up equipment via tick_entities (matching vanilla).
+        let no_ai = game
+            .summon(
+                "minecraft:zombie",
+                [8.5, 80.0, 8.5],
+                Compound::new()
+                    .with("CanPickUpLoot", true)
+                    .with("NoAI", true),
+            )
+            .unwrap();
+        game.summon(
+            "minecraft:item",
+            [8.5, 80.0, 8.5],
+            Compound::new().with("Item", item_nbt("minecraft:iron_sword", 1)),
+        )
+        .unwrap();
+        game.tick_entities();
+        game.sweep_entities();
+        assert_eq!(
+            game.entities.mob(no_ai).equipment("mainhand").item().name(),
+            "minecraft:iron_sword"
+        );
+        game.entities.remove_where(|_, _| true);
+
+        // 3. Baby zombie passenger picks up equipment via tick_entities.
+        let passenger_nbt = Compound::new()
+            .with("id", "minecraft:zombie")
+            .with("IsBaby", true)
+            .with("CanPickUpLoot", true);
+        let chicken = game
+            .summon(
+                "minecraft:chicken",
+                [8.5, 80.0, 8.5],
+                Compound::new().with("Passengers", Tag::list(vec![passenger_nbt.into()])),
+            )
+            .unwrap();
+        let rider_id = game
+            .entities
+            .links
+            .riders(game.entities.mob(chicken).id)
+            .next()
+            .unwrap();
+        let rider = game.entities.by_id(rider_id).unwrap();
+        game.summon(
+            "minecraft:item",
+            [8.5, 80.6, 8.5],
+            Compound::new()
+                .with("NoGravity", true)
+                .with("Item", item_nbt("minecraft:iron_sword", 1)),
+        )
+        .unwrap();
+        game.tick_entities();
+        game.sweep_entities();
+        assert_eq!(
+            game.entities.mob(rider).equipment("mainhand").item().name(),
+            "minecraft:iron_sword"
+        );
+        game.entities.remove_where(|_, _| true);
+
+        // 4. Dead zombie does not pick up equipment via tick_entities.
+        let dead = game
+            .summon(
+                "minecraft:zombie",
+                [8.5, 80.0, 8.5],
+                Compound::new().with("CanPickUpLoot", true),
+            )
+            .unwrap();
+        game.damage_mob(dead, 100.0, "minecraft:generic_kill", None, 0, true);
+        let item = game
+            .summon(
+                "minecraft:item",
+                [8.5, 80.0, 8.5],
+                Compound::new().with("Item", item_nbt("minecraft:iron_sword", 1)),
+            )
+            .unwrap();
+        game.tick_entities();
+        assert!(!game.entities.item(item).removed);
+        game.entities.remove_where(|_, _| true);
+
+        // 5. Piglin admiring gold in offhand refuses another loved item (golden_sword
+        //    or gold_ingot) through the full mob tick, keeping #piglin_loved out of
+        //    pick_up_equipment even when piglin_items returns early.
+        let piglin = game
+            .summon(
+                "minecraft:piglin",
+                [8.5, 80.0, 8.5],
+                Compound::new()
+                    .with("IsImmuneToZombification", true)
+                    .with("CanPickUpLoot", true)
+                    .with(
+                        "equipment",
+                        Compound::new().with("offhand", item_nbt("minecraft:gold_ingot", 1)),
+                    ),
+            )
+            .unwrap();
+        crate::entity::mob::nether::remember(
+            game.entities.mob_mut(piglin),
+            crate::entity::mob::nether::ADMIRES,
+            Tag::Byte(1),
+            Some(120),
+        );
+        let gold_sword = game
+            .summon(
+                "minecraft:item",
+                [8.5, 80.0, 8.5],
+                Compound::new().with("Item", item_nbt("minecraft:golden_sword", 1)),
+            )
+            .unwrap();
+        let gold_helm = game
+            .summon(
+                "minecraft:item",
+                [8.5, 80.0, 8.5],
+                Compound::new().with("Item", item_nbt("minecraft:golden_helmet", 1)),
+            )
+            .unwrap();
+        game.tick_entities();
+        assert!(
+            !game.entities.item(gold_sword).removed,
+            "admiring piglin must not equip loved golden_sword through gear pickup"
+        );
+        assert!(
+            !game.entities.item(gold_helm).removed,
+            "admiring piglin must not equip loved golden_helmet through gear pickup"
+        );
+        assert!(game.entities.mob(piglin).equipment("mainhand").is_empty());
+        assert!(game.entities.mob(piglin).equipment("head").is_empty());
+
+        // Non-loved gear still equips on the same admiring piglin via tick_entities.
+        let iron_sword = game
+            .summon(
+                "minecraft:item",
+                [8.5, 80.0, 8.5],
+                Compound::new().with("Item", item_nbt("minecraft:iron_sword", 1)),
+            )
+            .unwrap();
+        game.tick_entities();
+        assert!(game.entities.item(iron_sword).removed);
+        assert_eq!(
+            game.entities
+                .mob(piglin)
+                .equipment("mainhand")
+                .item()
+                .name(),
+            "minecraft:iron_sword"
+        );
+        game.world.shutdown();
     }
 
     #[test]
