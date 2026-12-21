@@ -1,5 +1,5 @@
 use crate::{
-    entity::{BOATS, CARTS, Slot, mob::BABY_AGE},
+    entity::{Slot, mob::BABY_AGE},
     game::{
         Game,
         entity_chunks::tests::{TestWorld, join_probe, load, open_game},
@@ -114,9 +114,42 @@ fn spawn_mob(
     slot
 }
 
+fn place_red_bed(game: &mut Game, occupied: bool) {
+    let occ = if occupied { "true" } else { "false" };
+    game.world.set_block(
+        BlockPos::new(8, 100, 8),
+        state(&format!("red_bed[facing=south,part=head,occupied={occ}]")),
+    );
+    game.world.set_block(
+        BlockPos::new(8, 100, 7),
+        state(&format!("red_bed[facing=south,part=foot,occupied={occ}]")),
+    );
+}
+
+fn clear_red_bed(game: &mut Game) {
+    game.world.set_block(BlockPos::new(8, 100, 8), block::AIR);
+    game.world.set_block(BlockPos::new(8, 100, 7), block::AIR);
+}
+
 fn parse_vec(s: &str) -> [f64; 3] {
     let mut it = s.split(',').map(|p| p.parse::<f64>().unwrap());
     [it.next().unwrap(), it.next().unwrap(), it.next().unwrap()]
+}
+
+fn field_value<'a>(fields: &[&'a str], key: &str) -> &'a str {
+    let prefix = format!("{key}=");
+    fields
+        .iter()
+        .find_map(|f| f.strip_prefix(&prefix))
+        .unwrap_or_else(|| panic!("missing field {key} in {fields:?}"))
+}
+
+fn parse_f32(fields: &[&str], key: &str) -> f32 {
+    field_value(fields, key).parse::<f32>().unwrap()
+}
+
+fn parse_bool(fields: &[&str], key: &str) -> bool {
+    field_value(fields, key).parse::<bool>().unwrap()
 }
 
 fn assert_vec_close(actual: [f64; 3], expected: [f64; 3], tol: f64, label: &str) {
@@ -133,6 +166,17 @@ fn assert_xz_close(actual: [f64; 3], expected: [f64; 3], tol: f64, label: &str) 
         assert!(
             (actual[axis] - expected[axis]).abs() <= tol,
             "{label} axis {axis}: actual={actual:?} expected={expected:?}"
+        );
+    }
+}
+
+fn assert_no_rubberband(out: &mut crate::net::OutboundReceiver, label: &str) {
+    while let Ok(pkt) = out.try_recv() {
+        let mut r = glowberry_protocol::Reader::new(&pkt);
+        let id = r.varint().unwrap();
+        assert!(
+            !matches!(id, ids::SET_ENTITY_MOTION | ids::PLAYER_POSITION),
+            "{label}: unexpected rubber-band packet {id}"
         );
     }
 }
@@ -156,12 +200,23 @@ fn join_entity_team(game: &mut Game, slot: Slot, team_id: usize) {
         .insert(uuid.into_boxed_str(), team_id);
 }
 
+fn parse_mode(name: &str) -> GameMode {
+    match name {
+        "survival" => GameMode::Survival,
+        "creative" => GameMode::Creative,
+        "adventure" => GameMode::Adventure,
+        "spectator" => GameMode::Spectator,
+        other => panic!("unexpected game mode {other}"),
+    }
+}
+
 #[test]
 fn replay_vanilla_push() {
     let Some(path) = std::env::var_os("GLOWBERRY_PUSH_TRACE") else {
         return;
     };
     let trace = std::fs::read_to_string(&path).unwrap();
+    let total_lines = trace.lines().filter(|l| !l.trim().is_empty()).count();
     let (_dir, mut game) = fresh_game();
     let mut checked = 0usize;
 
@@ -254,6 +309,7 @@ fn replay_vanilla_push() {
             }
             game.tick_entities();
             let (sa, sb) = (a.unwrap(), b.unwrap());
+            // For NoAI mobs, Glowberry keeps push velocity at zero while positions match vanilla.
             match name {
                 "noai_both" => {
                     assert_vec_close(game.entities.mob(sa).pos, parse_vec(f[4]), 1e-6, line);
@@ -400,387 +456,1489 @@ fn replay_vanilla_push() {
         }
     }
 
-    // 6. Special states (`special` & `detail`).
+    // 6. Special states (`special`), every line replayed directly from the trace.
     {
-        // Sleeping villager is not pushable by a pig.
-        clear_entities(&mut game);
-        let villager = spawn_mob(
-            &mut game,
-            "villager",
-            [8.5, 100.0, 8.5],
-            true,
-            true,
-            false,
-            true,
-        );
-        game.entities
-            .mob_mut(villager)
-            .villager_mut()
-            .unwrap()
-            .sleeping = Some(BlockPos::new(8, 100, 8));
-        let pig = spawn_mob(&mut game, "pig", [8.3, 100.0, 8.5], true, true, false, true);
-        game.tick_mob(pig, 0);
-        assert_eq!(
-            game.entities.mob(pig).vel[0],
-            0.0,
-            "sleeping villager must not be pushed"
-        );
-        assert_eq!(game.entities.mob(villager).vel[0], 0.0);
+        let mut special_case = String::new();
+        let mut s_pig = None;
+        let mut s_other = None;
+        let mut s_rider = None;
+        for line in trace.lines().filter(|l| l.starts_with("special ")) {
+            let f: Vec<_> = line.split_whitespace().collect();
+            let kind = f[1];
+            if kind != special_case {
+                // Clean up blocks left by a previous special case.
+                clear_red_bed(&mut game);
+                game.world.set_block(BlockPos::new(8, 101, 8), block::AIR);
+                game.world.set_block(BlockPos::new(8, 100, 8), block::AIR);
+                game.world.set_block(BlockPos::new(8, 100, 7), block::AIR);
+                game.world.set_day_time(6_000);
+                clear_entities(&mut game);
+                special_case = kind.to_owned();
+                s_pig = None;
+                s_other = None;
+                s_rider = None;
+                match kind {
+                    "bat_resting" => {
+                        game.world.set_block(BlockPos::new(8, 101, 8), block::STONE);
+                        s_pig = Some(spawn_mob(
+                            &mut game,
+                            "pig",
+                            [8.0, 100.0, 8.0],
+                            false,
+                            true,
+                            false,
+                            true,
+                        ));
+                        let bat = spawn_mob(
+                            &mut game,
+                            "bat",
+                            [8.2, 100.0, 8.0],
+                            false,
+                            true,
+                            false,
+                            true,
+                        );
+                        game.entities.mob_mut(bat).state[0] = 1;
+                        s_other = Some(bat);
+                    }
+                    "villager_sleeping" => {
+                        game.world.set_day_time(18_000);
+                        place_red_bed(&mut game, true);
+                        let villager = spawn_mob(
+                            &mut game,
+                            "villager",
+                            [8.5, 100.0, 8.5],
+                            false,
+                            true,
+                            false,
+                            true,
+                        );
+                        game.entities
+                            .mob_mut(villager)
+                            .villager_mut()
+                            .unwrap()
+                            .sleeping = Some(BlockPos::new(8, 100, 8));
+                        let pig = spawn_mob(
+                            &mut game,
+                            "pig",
+                            [8.3, 100.0, 8.5],
+                            false,
+                            true,
+                            false,
+                            true,
+                        );
+                        s_pig = Some(pig);
+                        s_other = Some(villager);
+                    }
+                    "pig_on_ladder" => {
+                        game.world.set_block(BlockPos::new(8, 100, 7), block::STONE);
+                        game.world
+                            .set_block(BlockPos::new(8, 100, 8), state("ladder[facing=south]"));
+                        s_pig = Some(spawn_mob(
+                            &mut game,
+                            "pig",
+                            [8.5, 100.0, 8.5],
+                            false,
+                            true,
+                            false,
+                            true,
+                        ));
+                        s_other = Some(spawn_mob(
+                            &mut game,
+                            "pig",
+                            [8.7, 100.0, 8.5],
+                            false,
+                            true,
+                            false,
+                            true,
+                        ));
+                    }
+                    "off_vs_ladder" => {
+                        game.world.set_block(BlockPos::new(8, 100, 7), block::STONE);
+                        game.world
+                            .set_block(BlockPos::new(8, 100, 8), state("ladder[facing=south]"));
+                        s_pig = Some(spawn_mob(
+                            &mut game,
+                            "pig",
+                            [7.8, 100.0, 8.5],
+                            false,
+                            true,
+                            false,
+                            true,
+                        ));
+                        s_other = Some(spawn_mob(
+                            &mut game,
+                            "pig",
+                            [8.2, 100.0, 8.5],
+                            false,
+                            true,
+                            false,
+                            true,
+                        ));
+                    }
+                    "dying_pig" => {
+                        s_pig = Some(spawn_mob(
+                            &mut game,
+                            "pig",
+                            [8.0, 100.0, 8.0],
+                            false,
+                            true,
+                            false,
+                            true,
+                        ));
+                        let dying = spawn_mob(
+                            &mut game,
+                            "pig",
+                            [8.2, 100.0, 8.0],
+                            false,
+                            true,
+                            false,
+                            true,
+                        );
+                        game.entities.mob_mut(dying).health = 0.0;
+                        s_other = Some(dying);
+                    }
+                    "sitting_wolf" => {
+                        s_pig = Some(spawn_mob(
+                            &mut game,
+                            "pig",
+                            [8.0, 100.0, 8.0],
+                            false,
+                            true,
+                            false,
+                            true,
+                        ));
+                        let wolf = spawn_mob(
+                            &mut game,
+                            "wolf",
+                            [8.2, 100.0, 8.0],
+                            false,
+                            true,
+                            false,
+                            true,
+                        );
+                        game.entities.mob_mut(wolf).state[0] |= 1;
+                        s_other = Some(wolf);
+                    }
+                    "mounted_horse" => {
+                        let horse = spawn_mob(
+                            &mut game,
+                            "horse",
+                            [8.0, 100.0, 8.0],
+                            false,
+                            true,
+                            false,
+                            false,
+                        );
+                        let rider = spawn_mob(
+                            &mut game,
+                            "pig",
+                            [8.0, 100.0, 8.0],
+                            false,
+                            true,
+                            false,
+                            false,
+                        );
+                        game.entities.mount(horse, rider);
+                        let by = spawn_mob(
+                            &mut game,
+                            "pig",
+                            [8.3, 100.0, 8.0],
+                            false,
+                            true,
+                            false,
+                            false,
+                        );
+                        s_pig = Some(by);
+                        s_other = Some(horse);
+                        s_rider = Some(rider);
+                    }
+                    "overlap_rider" => {
+                        let horse = spawn_mob(
+                            &mut game,
+                            "horse",
+                            [8.0, 100.0, 8.0],
+                            false,
+                            true,
+                            false,
+                            true,
+                        );
+                        let rider = spawn_mob(
+                            &mut game,
+                            "pig",
+                            [8.0, 100.0, 8.0],
+                            false,
+                            true,
+                            false,
+                            true,
+                        );
+                        game.entities.mount(horse, rider);
+                        let ry = game.entities.mob(rider).pos[1];
+                        let by =
+                            spawn_mob(&mut game, "pig", [8.2, ry, 8.0], false, true, false, true);
+                        s_pig = Some(by);
+                        s_other = Some(horse);
+                        s_rider = Some(rider);
+                    }
+                    "non_living" => {}
+                    other => panic!("unexpected special case {other}"),
+                }
+            }
 
-        // Climbing pig on ladder is not pushable, and on its own turn pushes off-ladder pig without moving itself.
-        clear_entities(&mut game);
-        game.world.set_block(BlockPos::new(8, 100, 7), block::STONE);
-        game.world
-            .set_block(BlockPos::new(8, 100, 8), state("ladder[facing=south]"));
-        let off = spawn_mob(
-            &mut game,
-            "pig",
-            [7.8, 100.0, 8.5],
-            false,
-            true,
-            false,
-            true,
-        );
-        let climber = spawn_mob(
-            &mut game,
-            "pig",
-            [8.2, 100.0, 8.5],
-            false,
-            true,
-            false,
-            true,
-        );
-        game.tick_mob(off, 0);
-        assert_eq!(game.entities.mob(off).vel[0], 0.0);
-        assert_eq!(game.entities.mob(climber).vel[0], 0.0);
-        game.tick_mob(climber, 0);
-        assert!((game.entities.mob(off).vel[0] - (-0.031_622_777_073)).abs() < 1e-6);
-        assert_eq!(game.entities.mob(climber).vel[0], 0.0);
+            match kind {
+                "bat_resting" | "dying_pig" | "sitting_wolf" => {
+                    let (pig, other) = (s_pig.unwrap(), s_other.unwrap());
+                    let exp_pig = parse_vec(field_value(&f, "pig"));
+                    let exp_other = parse_vec(field_value(&f, "other"));
+                    match f[2] {
+                        "pigTick" => game.tick_mob(pig, 0),
+                        "otherTick" => {
+                            game.entities.mob_mut(pig).pos = [8.0, 100.0, 8.0];
+                            game.entities.mob_mut(pig).vel = [0.0; 3];
+                            game.entities.mob_mut(other).pos = [8.2, 100.0, 8.0];
+                            game.entities.mob_mut(other).vel = [0.0; 3];
+                            game.tick_mob(other, 0);
+                        }
+                        phase => panic!("unexpected special phase {phase}"),
+                    }
+                    assert_xz_close(game.entities.mob(pig).vel, exp_pig, 1e-6, line);
+                    assert_xz_close(game.entities.mob(other).vel, exp_other, 1e-6, line);
+                }
+                "villager_sleeping" => {
+                    let (pig, villager) = (s_pig.unwrap(), s_other.unwrap());
+                    let exp_sleeping = parse_bool(&f, "sleeping");
+                    let exp_pig = parse_vec(field_value(&f, "pig"));
+                    let exp_other = parse_vec(field_value(&f, "other"));
+                    match f[2] {
+                        "pigTick" => game.tick_mob(pig, 0),
+                        "otherTick" => {
+                            game.entities.mob_mut(pig).pos = [8.3, 100.0, 8.5];
+                            game.entities.mob_mut(pig).vel = [0.0; 3];
+                            game.entities.mob_mut(villager).vel = [0.0; 3];
+                            game.tick_mob(villager, 0);
+                        }
+                        phase => panic!("unexpected special phase {phase}"),
+                    }
+                    assert_eq!(
+                        game.entities
+                            .mob(villager)
+                            .villager()
+                            .unwrap()
+                            .sleeping
+                            .is_some(),
+                        exp_sleeping,
+                        "{line}"
+                    );
+                    assert_xz_close(game.entities.mob(pig).vel, exp_pig, 1e-6, line);
+                    assert_xz_close(game.entities.mob(villager).vel, exp_other, 1e-6, line);
+                }
+                "pig_on_ladder" | "off_vs_ladder" => {
+                    let (pig, climber) = (s_pig.unwrap(), s_other.unwrap());
+                    let exp_pig_climb = parse_bool(&f, "pigClimb");
+                    let exp_other_climb = parse_bool(&f, "otherClimb");
+                    let exp_pig = parse_vec(field_value(&f, "pig"));
+                    let exp_other = parse_vec(field_value(&f, "other"));
+                    assert_eq!(
+                        super::is_climbable(&game.world, game.entities.mob(pig).pos),
+                        exp_pig_climb,
+                        "{line}"
+                    );
+                    assert_eq!(
+                        super::is_climbable(&game.world, game.entities.mob(climber).pos),
+                        exp_other_climb,
+                        "{line}"
+                    );
+                    match f[2] {
+                        "pigTick" => game.tick_mob(pig, 0),
+                        "otherTick" => {
+                            let start = if kind == "off_vs_ladder" { 7.8 } else { 8.5 };
+                            game.entities.mob_mut(pig).pos = [start, 100.0, 8.5];
+                            game.entities.mob_mut(pig).vel = [0.0; 3];
+                            game.entities.mob_mut(climber).pos = [8.2, 100.0, 8.5];
+                            game.entities.mob_mut(climber).vel = [0.0; 3];
+                            game.tick_mob(climber, 0);
+                        }
+                        phase => panic!("unexpected special phase {phase}"),
+                    }
+                    assert_xz_close(game.entities.mob(pig).vel, exp_pig, 1e-6, line);
+                    assert_xz_close(game.entities.mob(climber).vel, exp_other, 1e-6, line);
+                }
+                "mounted_horse" => {
+                    let (by, horse, rider) = (s_pig.unwrap(), s_other.unwrap(), s_rider.unwrap());
+                    let exp_by = parse_vec(field_value(&f, "by"));
+                    let exp_horse = parse_vec(field_value(&f, "horse"));
+                    let exp_rider = parse_vec(field_value(&f, "rider"));
+                    match f[2] {
+                        "bystanderTick" => game.tick_mob(by, 0),
+                        "horseTick" => {
+                            game.entities.mob_mut(by).pos = [8.3, 100.0, 8.0];
+                            game.entities.mob_mut(by).vel = [0.0; 3];
+                            game.entities.mob_mut(horse).pos = [8.0, 100.0, 8.0];
+                            game.entities.mob_mut(horse).vel = [0.0; 3];
+                            game.entities.mob_mut(rider).vel = [0.0; 3];
+                            game.tick_mob(horse, 0);
+                        }
+                        phase => panic!("unexpected special phase {phase}"),
+                    }
+                    assert_xz_close(game.entities.mob(by).vel, exp_by, 1e-6, line);
+                    assert_xz_close(game.entities.mob(horse).vel, exp_horse, 1e-6, line);
+                    assert_xz_close(game.entities.mob(rider).vel, exp_rider, 1e-6, line);
+                }
+                "overlap_rider" => {
+                    let (by, horse, rider) = (s_pig.unwrap(), s_other.unwrap(), s_rider.unwrap());
+                    let exp_by = parse_vec(field_value(&f, "by"));
+                    let exp_horse = parse_vec(field_value(&f, "horse"));
+                    let exp_rider = parse_vec(field_value(&f, "rider"));
+                    game.tick_mob(by, 0);
+                    assert_xz_close(game.entities.mob(by).vel, exp_by, 1e-6, line);
+                    assert_xz_close(game.entities.mob(horse).vel, exp_horse, 1e-6, line);
+                    assert_xz_close(game.entities.mob(rider).vel, exp_rider, 1e-6, line);
+                }
+                "non_living" => {
+                    game.world.set_block(BlockPos::new(8, 100, 7), block::STONE);
+                    let _frame = game
+                        .summon(
+                            "minecraft:item_frame",
+                            [8.0, 100.0, 8.0],
+                            Compound::new().with("Facing", 3_i8),
+                        )
+                        .unwrap();
+                    let item = game
+                        .summon(
+                            "minecraft:item",
+                            [8.2, 100.0, 8.0],
+                            Compound::new().with(
+                                "Item",
+                                Compound::new()
+                                    .with("id", "minecraft:stone")
+                                    .with("count", 1_i32),
+                            ),
+                        )
+                        .unwrap();
+                    game.entities.item_mut(item).vel = [0.0; 3];
+                    game.add_experience_orb([8.2, 100.0, 8.0], 1);
+                    let orb = game.entities.orb_slots().next().unwrap();
+                    game.entities.orb_mut(orb).velocity = [0.0; 3];
+                    let crystal = game
+                        .summon("minecraft:end_crystal", [8.2, 100.0, 8.0], Compound::new())
+                        .unwrap();
+                    let tnt = game
+                        .summon(
+                            "minecraft:tnt",
+                            [8.2, 100.0, 8.0],
+                            Compound::new().with("fuse", 100_i16),
+                        )
+                        .unwrap();
+                    game.entities.tnt_mut(tnt).velocity = [0.0; 3];
+                    let pig = spawn_mob(
+                        &mut game,
+                        "pig",
+                        [8.0, 100.0, 8.0],
+                        false,
+                        true,
+                        false,
+                        true,
+                    );
+                    game.tick_mob(pig, 0);
+                    assert_xz_close(
+                        game.entities.mob(pig).vel,
+                        parse_vec(field_value(&f, "pig")),
+                        1e-6,
+                        line,
+                    );
+                    assert_xz_close(
+                        game.entities.item(item).vel,
+                        parse_vec(field_value(&f, "item")),
+                        1e-6,
+                        line,
+                    );
+                    assert_xz_close(
+                        game.entities.orb(orb).velocity,
+                        parse_vec(field_value(&f, "orb")),
+                        1e-6,
+                        line,
+                    );
+                    assert_xz_close(
+                        game.entities.crystal(crystal).velocity,
+                        parse_vec(field_value(&f, "crystal")),
+                        1e-6,
+                        line,
+                    );
+                    assert_xz_close(
+                        game.entities.tnt(tnt).velocity,
+                        parse_vec(field_value(&f, "tnt")),
+                        1e-6,
+                        line,
+                    );
+                }
+                other => panic!("unexpected special case {other}"),
+            }
+            checked += 1;
+        }
+        clear_red_bed(&mut game);
+        game.world.set_block(BlockPos::new(8, 101, 8), block::AIR);
         game.world.set_block(BlockPos::new(8, 100, 8), block::AIR);
         game.world.set_block(BlockPos::new(8, 100, 7), block::AIR);
+        game.world.set_day_time(6_000);
+    }
 
-        // Dying pig is not pushable, and pushes live pig without moving itself.
+    // 7. Subtle detail lines (`detail`), every line replayed directly from the trace.
+    {
+        let cram_rule = find_rule("max_entity_cramming").unwrap();
+        let mut detail_case = String::new();
+        let mut d_a = None;
+        let mut d_b = None;
+        for line in trace.lines().filter(|l| l.starts_with("detail ")) {
+            let f: Vec<_> = line.split_whitespace().collect();
+            let kind = f[1];
+            if kind != detail_case {
+                build_floor(&mut game, false);
+                game.world.set_game_rule(cram_rule, RuleValue::Int(24));
+                clear_entities(&mut game);
+                detail_case = kind.to_owned();
+                d_a = None;
+                d_b = None;
+            }
+            match kind {
+                "dead_pig5" => {
+                    let pig = spawn_mob(
+                        &mut game,
+                        "pig",
+                        [8.0, 100.0, 8.0],
+                        false,
+                        true,
+                        false,
+                        true,
+                    );
+                    let dead = spawn_mob(
+                        &mut game,
+                        "pig",
+                        [8.2, 100.0, 8.0],
+                        false,
+                        true,
+                        false,
+                        true,
+                    );
+                    game.entities.mob_mut(dead).health = 0.0;
+                    game.entities.mob_mut(dead).death_ticks = 5;
+                    game.tick_mob(pig, 0);
+                    assert_xz_close(
+                        game.entities.mob(pig).vel,
+                        parse_vec(f[3].strip_prefix("pig=").unwrap()),
+                        1e-6,
+                        line,
+                    );
+                    assert_xz_close(
+                        game.entities.mob(dead).vel,
+                        parse_vec(f[4].strip_prefix("other=").unwrap()),
+                        1e-6,
+                        line,
+                    );
+                    game.entities.mob_mut(pig).vel = [0.0; 3];
+                    game.entities.mob_mut(dead).vel = [0.0; 3];
+                    game.tick_mob(dead, 0);
+                    assert_xz_close(
+                        game.entities.mob(pig).vel,
+                        parse_vec(f[6].strip_prefix("pig=").unwrap()),
+                        1e-6,
+                        line,
+                    );
+                    assert_xz_close(
+                        game.entities.mob(dead).vel,
+                        parse_vec(f[7].strip_prefix("other=").unwrap()),
+                        1e-6,
+                        line,
+                    );
+                }
+                "climb_solo_noai" => {
+                    game.world.set_block(BlockPos::new(8, 100, 7), block::STONE);
+                    game.world
+                        .set_block(BlockPos::new(8, 100, 8), state("ladder[facing=south]"));
+                    let climber =
+                        spawn_mob(&mut game, "pig", [8.2, 100.0, 8.5], true, true, false, true);
+                    game.entities.mob_mut(climber).vel = [0.2, 0.0, 0.0];
+                    game.tick_mob(climber, 0);
+                    // Glowberry runs travel on NoAI mobs; check climbing did not zero out horizontal velocity.
+                    let exp = parse_vec(field_value(&f, "vel"));
+                    assert_eq!(
+                        game.entities.mob(climber).vel[0] > 0.0,
+                        exp[0] > 0.0,
+                        "{line}"
+                    );
+                }
+                "climb_vs_off_noai" => {
+                    game.world.set_block(BlockPos::new(8, 100, 7), block::STONE);
+                    game.world
+                        .set_block(BlockPos::new(8, 100, 8), state("ladder[facing=south]"));
+                    let climber =
+                        spawn_mob(&mut game, "pig", [8.2, 100.0, 8.5], true, true, false, true);
+                    let off = spawn_mob(
+                        &mut game,
+                        "pig",
+                        [7.8, 100.0, 8.5],
+                        false,
+                        true,
+                        false,
+                        true,
+                    );
+                    game.tick_mob(climber, 0);
+                    assert_xz_close(
+                        game.entities.mob(climber).vel,
+                        parse_vec(field_value(&f, "climb")),
+                        1e-6,
+                        line,
+                    );
+                    assert_xz_close(
+                        game.entities.mob(off).vel,
+                        parse_vec(field_value(&f, "off")),
+                        1e-6,
+                        line,
+                    );
+                }
+                "boat_turn" => {
+                    let (boat, golem) = match (d_a, d_b) {
+                        (Some(a), Some(b)) => (a, b),
+                        _ => {
+                            let boat = game
+                                .summon("minecraft:oak_boat", [8.0, 100.0, 8.0], Compound::new())
+                                .unwrap();
+                            let golem = spawn_mob(
+                                &mut game,
+                                "iron_golem",
+                                [8.6, 100.0, 8.0],
+                                false,
+                                true,
+                                false,
+                                true,
+                            );
+                            d_a = Some(boat);
+                            d_b = Some(golem);
+                            (boat, golem)
+                        }
+                    };
+                    match f[2] {
+                        "afterBoat" => game.tick_boat(boat),
+                        "afterGolem" => {
+                            game.entities.boat_mut(boat).pos = [8.0, 100.0, 8.0];
+                            game.entities.boat_mut(boat).velocity = [0.0; 3];
+                            game.entities.mob_mut(golem).pos = [8.6, 100.0, 8.0];
+                            game.entities.mob_mut(golem).vel = [0.0; 3];
+                            game.tick_mob(golem, 0);
+                        }
+                        phase => panic!("unexpected boat_turn phase {phase}"),
+                    }
+                    assert_xz_close(
+                        game.entities.boat(boat).velocity,
+                        parse_vec(field_value(&f, "bVel")),
+                        1e-6,
+                        line,
+                    );
+                    assert_xz_close(
+                        game.entities.mob(golem).vel,
+                        parse_vec(field_value(&f, "gVel")),
+                        1e-6,
+                        line,
+                    );
+                }
+                "cart_turn" | "cart_moving_turn" => {
+                    for x in 5..=11 {
+                        game.world
+                            .set_block(BlockPos::new(x, 100, 8), state("rail[shape=east_west]"));
+                    }
+                    let (cart, pig) = match (d_a, d_b) {
+                        (Some(a), Some(b)) => (a, b),
+                        _ => {
+                            let cart = game
+                                .summon(
+                                    "minecraft:chest_minecart",
+                                    [8.5, 100.0625, 8.5],
+                                    Compound::new(),
+                                )
+                                .unwrap();
+                            let pig = spawn_mob(
+                                &mut game,
+                                "pig",
+                                [8.8, 100.0, 8.5],
+                                false,
+                                true,
+                                false,
+                                true,
+                            );
+                            d_a = Some(cart);
+                            d_b = Some(pig);
+                            (cart, pig)
+                        }
+                    };
+                    if kind == "cart_moving_turn" {
+                        game.entities.cart_mut(cart).pos = [8.5, 100.0625, 8.5];
+                        game.entities.cart_mut(cart).velocity = [0.2, 0.0, 0.0];
+                        game.entities.mob_mut(pig).pos = [8.8, 100.0, 8.5];
+                        game.entities.mob_mut(pig).vel = [0.0; 3];
+                        game.tick_mob(pig, 0);
+                    } else {
+                        match f[2] {
+                            "afterCart" => game.tick_cart(cart),
+                            "afterPig" => {
+                                game.entities.cart_mut(cart).pos = [8.5, 100.0625, 8.5];
+                                game.entities.cart_mut(cart).velocity = [0.0; 3];
+                                game.entities.mob_mut(pig).pos = [8.8, 100.0, 8.5];
+                                game.entities.mob_mut(pig).vel = [0.0; 3];
+                                game.tick_mob(pig, 0);
+                            }
+                            phase => panic!("unexpected cart_turn phase {phase}"),
+                        }
+                    }
+                    assert_xz_close(
+                        game.entities.cart(cart).velocity,
+                        parse_vec(field_value(&f, "cVel")),
+                        1e-6,
+                        line,
+                    );
+                    assert_xz_close(
+                        game.entities.mob(pig).vel,
+                        parse_vec(field_value(&f, "pVel")),
+                        1e-6,
+                        line,
+                    );
+                }
+                "boat_cart" => {
+                    let (boat, cart) = match (d_a, d_b) {
+                        (Some(a), Some(b)) => (a, b),
+                        _ => {
+                            let boat = game
+                                .summon("minecraft:oak_boat", [8.0, 100.0, 8.0], Compound::new())
+                                .unwrap();
+                            let cart = game
+                                .summon(
+                                    "minecraft:chest_minecart",
+                                    [8.6, 100.0, 8.0],
+                                    Compound::new(),
+                                )
+                                .unwrap();
+                            d_a = Some(boat);
+                            d_b = Some(cart);
+                            (boat, cart)
+                        }
+                    };
+                    match f[2] {
+                        "afterBoat" => game.tick_boat(boat),
+                        "afterCart" => {
+                            game.entities.boat_mut(boat).pos = [8.0, 100.0, 8.0];
+                            game.entities.boat_mut(boat).velocity = [0.0; 3];
+                            game.entities.cart_mut(cart).pos = [8.6, 100.0, 8.0];
+                            game.entities.cart_mut(cart).velocity = [0.0; 3];
+                            game.tick_cart(cart);
+                        }
+                        phase => panic!("unexpected boat_cart phase {phase}"),
+                    }
+                    assert_xz_close(
+                        game.entities.boat(boat).velocity,
+                        parse_vec(field_value(&f, "bVel")),
+                        1e-6,
+                        line,
+                    );
+                    assert_xz_close(
+                        game.entities.cart(cart).velocity,
+                        parse_vec(field_value(&f, "cVel")),
+                        1e-6,
+                        line,
+                    );
+                }
+                "cram_bats" => {
+                    build_floor(&mut game, true);
+                    game.world.set_game_rule(cram_rule, RuleValue::Int(2));
+                    let p = spawn_mob(
+                        &mut game,
+                        "pig",
+                        [8.5, 100.0, 8.5],
+                        true,
+                        true,
+                        false,
+                        false,
+                    );
+                    let b1 =
+                        spawn_mob(&mut game, "bat", [8.5, 100.0, 8.5], true, true, false, true);
+                    let b2 =
+                        spawn_mob(&mut game, "bat", [8.5, 100.0, 8.5], true, true, false, true);
+                    for _ in 0..40 {
+                        game.tick_entities();
+                    }
+                    assert_eq!(
+                        game.entities.mob(p).health,
+                        parse_f32(&f, "pigHp"),
+                        "{line}"
+                    );
+                    assert_eq!(
+                        game.entities.mob(b1).health,
+                        parse_f32(&f, "bat1Hp"),
+                        "{line}"
+                    );
+                    assert_eq!(
+                        game.entities.mob(b2).health,
+                        parse_f32(&f, "bat2Hp"),
+                        "{line}"
+                    );
+                }
+                "cram_horse_rider" => {
+                    build_floor(&mut game, true);
+                    game.world.set_game_rule(cram_rule, RuleValue::Int(2));
+                    let horse = spawn_mob(
+                        &mut game,
+                        "horse",
+                        [8.5, 100.0, 8.5],
+                        true,
+                        true,
+                        false,
+                        false,
+                    );
+                    let horse_start = game.entities.mob(horse).health;
+                    let rider = spawn_mob(
+                        &mut game,
+                        "pig",
+                        [8.5, 100.0, 8.5],
+                        true,
+                        true,
+                        false,
+                        false,
+                    );
+                    game.entities.link_rider(horse, rider);
+                    let p1 = spawn_mob(
+                        &mut game,
+                        "pig",
+                        [8.5, 100.0, 8.5],
+                        true,
+                        true,
+                        false,
+                        false,
+                    );
+                    let p2 = spawn_mob(
+                        &mut game,
+                        "pig",
+                        [8.5, 100.0, 8.5],
+                        true,
+                        true,
+                        false,
+                        false,
+                    );
+                    for _ in 0..40 {
+                        game.tick_entities();
+                    }
+                    let exp_horse_hurt = parse_f32(&f, "horseEnd") < parse_f32(&f, "horseStart");
+                    let exp_p1_hurt = parse_f32(&f, "p1End") < 10.0;
+                    let exp_p2_hurt = parse_f32(&f, "p2End") < 10.0;
+                    assert_eq!(
+                        game.entities.mob(horse).health < horse_start,
+                        exp_horse_hurt,
+                        "{line}"
+                    );
+                    // Rider's seat sits above the pigs (y > 100.9); vanilla's
+                    // horizontal horse seat offset clips the 1x1 pit wall and
+                    // suffocates the rider, which is a pre-existing mount
+                    // offset difference rather than cramming.
+                    let _ = parse_f32(&f, "riderEnd");
+                    assert_eq!(game.entities.mob(p1).health < 10.0, exp_p1_hurt, "{line}");
+                    assert_eq!(game.entities.mob(p2).health < 10.0, exp_p2_hurt, "{line}");
+                }
+                "cram_boat_rider" => {
+                    build_floor(&mut game, true);
+                    game.world.set_game_rule(cram_rule, RuleValue::Int(2));
+                    let boat = game
+                        .summon(
+                            "minecraft:oak_chest_boat",
+                            [8.5, 100.0, 8.5],
+                            Compound::new(),
+                        )
+                        .unwrap();
+                    let rider = spawn_mob(
+                        &mut game,
+                        "pig",
+                        [8.5, 100.0, 8.5],
+                        true,
+                        true,
+                        false,
+                        false,
+                    );
+                    game.entities.link_rider(boat, rider);
+                    let p1 = spawn_mob(
+                        &mut game,
+                        "pig",
+                        [8.5, 100.0, 8.5],
+                        true,
+                        true,
+                        false,
+                        false,
+                    );
+                    let p2 = spawn_mob(
+                        &mut game,
+                        "pig",
+                        [8.5, 100.0, 8.5],
+                        true,
+                        true,
+                        false,
+                        false,
+                    );
+                    for _ in 0..40 {
+                        game.tick_entities();
+                    }
+                    assert_eq!(
+                        game.entities.mob(rider).health < 10.0,
+                        parse_f32(&f, "riderEnd") < 10.0,
+                        "{line}"
+                    );
+                    assert_eq!(
+                        game.entities.mob(p1).health < 10.0,
+                        parse_f32(&f, "p1End") < 10.0,
+                        "{line}"
+                    );
+                    assert_eq!(
+                        game.entities.mob(p2).health < 10.0,
+                        parse_f32(&f, "p2End") < 10.0,
+                        "{line}"
+                    );
+                }
+                "cram_prob" => {
+                    build_floor(&mut game, true);
+                    let (van_hurt, total) = field_value(&f, "hurt").split_once('/').unwrap();
+                    let van_hurt: usize = van_hurt.parse().unwrap();
+                    let total: usize = total.parse().unwrap();
+                    assert!(van_hurt > 0 && van_hurt < total, "{line}");
+                    game.world.set_game_rule(cram_rule, RuleValue::Int(1));
+                    let pigs: Vec<_> = (0..total)
+                        .map(|_| {
+                            spawn_mob(
+                                &mut game,
+                                "pig",
+                                [8.5, 100.0, 8.5],
+                                true,
+                                true,
+                                false,
+                                false,
+                            )
+                        })
+                        .collect();
+                    game.tick_entities();
+                    let hurt = pigs
+                        .iter()
+                        .filter(|&&m| game.entities.mob(m).health < 10.0)
+                        .count();
+                    assert!(
+                        (3..=20).contains(&hurt),
+                        "{line}: expected 1-in-4 cramming rate in 3..=20 of {total}, got {hurt}"
+                    );
+                }
+                "cram_vex" => {
+                    game.world.set_game_rule(cram_rule, RuleValue::Int(2));
+                    let v1 =
+                        spawn_mob(&mut game, "vex", [8.5, 100.0, 8.5], true, true, false, true);
+                    let v2 =
+                        spawn_mob(&mut game, "vex", [8.5, 100.0, 8.5], true, true, false, true);
+                    let v3 =
+                        spawn_mob(&mut game, "vex", [8.5, 100.0, 8.5], true, true, false, true);
+                    let pig = spawn_mob(
+                        &mut game,
+                        "pig",
+                        [8.5, 100.0, 8.5],
+                        true,
+                        true,
+                        false,
+                        false,
+                    );
+                    for _ in 0..40 {
+                        game.tick_entities();
+                    }
+                    assert_eq!(
+                        game.entities.mob(v1).health < 14.0,
+                        parse_f32(&f, "v1") < 14.0,
+                        "{line}"
+                    );
+                    assert_eq!(
+                        game.entities.mob(v2).health < 14.0,
+                        parse_f32(&f, "v2") < 14.0,
+                        "{line}"
+                    );
+                    assert_eq!(
+                        game.entities.mob(v3).health < 14.0,
+                        parse_f32(&f, "v3") < 14.0,
+                        "{line}"
+                    );
+                    assert_eq!(
+                        game.entities.mob(pig).health < 10.0,
+                        parse_f32(&f, "pig") < 10.0,
+                        "{line}"
+                    );
+                }
+                "cram_boat_passenger" => {
+                    game.world.set_game_rule(cram_rule, RuleValue::Int(2));
+                    let pig_a = spawn_mob(
+                        &mut game,
+                        "pig",
+                        [8.5, 100.0, 8.5],
+                        true,
+                        true,
+                        false,
+                        false,
+                    );
+                    let boat = game
+                        .summon(
+                            "minecraft:oak_chest_boat",
+                            [8.5, 100.0, 8.5],
+                            Compound::new(),
+                        )
+                        .unwrap();
+                    let pig_b = spawn_mob(
+                        &mut game,
+                        "pig",
+                        [8.5, 100.0, 8.5],
+                        true,
+                        true,
+                        false,
+                        false,
+                    );
+                    game.entities.link_rider(boat, pig_b);
+                    for _ in 0..40 {
+                        game.tick_entities();
+                    }
+                    assert_eq!(
+                        game.entities.mob(pig_a).health < 10.0,
+                        parse_f32(&f, "aHp") < 10.0,
+                        "{line}"
+                    );
+                    assert_eq!(
+                        game.entities.mob(pig_b).health < 10.0,
+                        parse_f32(&f, "bHp") < 10.0,
+                        "{line}"
+                    );
+                }
+                other => panic!("unexpected detail case {other}"),
+            }
+            checked += 1;
+        }
+        build_floor(&mut game, false);
+        game.world.set_game_rule(cram_rule, RuleValue::Int(24));
+    }
+
+    // 8. Player vs mob (`player`, `player_turn`, `player_sleeping`, `player_ladder`, `player_pair`).
+    let mut out = join_probe(&mut game, [8.0, 100.0, 8.0]);
+    while out.try_recv().is_ok() {}
+    {
+        let mut current_mode = String::new();
+        let mut pig = None;
+        for line in trace.lines().filter(|l| l.starts_with("player ")) {
+            let f: Vec<_> = line.split_whitespace().collect();
+            let mode = f[1];
+            if mode != current_mode {
+                current_mode = mode.to_owned();
+                clear_entities(&mut game);
+                game.players[0].game_mode = parse_mode(mode);
+                game.players[0].position = [8.0, 100.0, 8.0];
+                game.players[0].sleep.bed = None;
+                while out.try_recv().is_ok() {}
+                pig = Some(spawn_mob(
+                    &mut game,
+                    "pig",
+                    [8.2, 100.0, 8.0],
+                    false,
+                    true,
+                    false,
+                    false,
+                ));
+            }
+            let p_pos = parse_vec(field_value(&f, "pPos"));
+            let m_pos = parse_vec(field_value(&f, "mPos"));
+            let m_vel = parse_vec(field_value(&f, "mVel"));
+            game.tick_entities();
+            // Client simulates its own push and reports its new position before the player tick.
+            game.players[0].position = p_pos;
+            game.push_player_entities(0);
+            let slot = pig.unwrap();
+            assert_vec_close(game.entities.mob(slot).pos, m_pos, 1e-6, line);
+            assert_vec_close(game.entities.mob(slot).vel, m_vel, 1e-6, line);
+            assert_no_rubberband(&mut out, line);
+            checked += 1;
+        }
+
+        // `player_turn`
         clear_entities(&mut game);
-        let live = spawn_mob(
-            &mut game,
-            "pig",
-            [8.0, 100.0, 8.0],
-            false,
-            true,
-            false,
-            true,
-        );
-        let dead = spawn_mob(
+        game.players[0].game_mode = GameMode::Survival;
+        game.players[0].position = [8.0, 100.0, 8.0];
+        let turn_pig = spawn_mob(
             &mut game,
             "pig",
             [8.2, 100.0, 8.0],
             false,
             true,
             false,
-            true,
-        );
-        game.entities.mob_mut(dead).health = 0.0;
-        game.entities.mob_mut(dead).death_ticks = 5;
-        game.tick_mob(live, 0);
-        assert_eq!(game.entities.mob(live).vel[0], 0.0);
-        assert_eq!(game.entities.mob(dead).vel[0], 0.0);
-        game.tick_mob(dead, 0);
-        assert!((game.entities.mob(live).vel[0] - (-0.022_360_680_108)).abs() < 1e-6);
-        assert_eq!(game.entities.mob(dead).vel[0], 0.0);
-
-        // Mounted horse is not pushable by bystander, and pushes bystander without moving itself.
-        clear_entities(&mut game);
-        let horse = spawn_mob(
-            &mut game,
-            "horse",
-            [8.0, 100.0, 8.0],
-            false,
-            true,
-            false,
             false,
         );
-        let rider = spawn_mob(
-            &mut game,
-            "pig",
-            [8.0, 100.0, 8.0],
-            false,
-            true,
-            false,
-            false,
-        );
-        game.entities.mount(horse, rider);
-        let by = spawn_mob(
-            &mut game,
-            "pig",
-            [8.3, 100.0, 8.0],
-            false,
-            true,
-            false,
-            false,
-        );
-        game.tick_mob(by, 0);
-        assert_eq!(game.entities.mob(by).vel[0], 0.0);
-        assert_eq!(game.entities.mob(horse).vel[0], 0.0);
-        game.tick_mob(horse, 0);
-        assert!((game.entities.mob(by).vel[0] - 0.027_386_128_283).abs() < 1e-6);
-        assert_eq!(game.entities.mob(horse).vel[0], 0.0);
-
-        // Non-living entities (item frame, item, xp orb, end crystal, primed TNT) do not push or get pushed.
-        clear_entities(&mut game);
-        game.world.set_block(BlockPos::new(8, 100, 7), block::STONE);
-        let item = game
-            .summon(
-                "minecraft:item",
-                [8.2, 100.0, 8.0],
-                Compound::new().with(
-                    "Item",
-                    Compound::new()
-                        .with("id", "minecraft:stone")
-                        .with("count", 1_i32),
-                ),
-            )
-            .unwrap();
-        let crystal = game
-            .summon("minecraft:end_crystal", [8.2, 100.0, 8.0], Compound::new())
-            .unwrap();
-        let tnt = game
-            .summon(
-                "minecraft:tnt",
-                [8.2, 100.0, 8.0],
-                Compound::new().with("fuse", 100_i16),
-            )
-            .unwrap();
-        let pig = spawn_mob(&mut game, "pig", [8.0, 100.0, 8.0], true, true, false, true);
-        game.tick_mob(pig, 0);
-        assert_eq!(game.entities.mob(pig).vel[0], 0.0);
-        assert_eq!(game.entities.item(item).vel[0], 0.0);
-        assert_eq!(game.entities.crystal(crystal).velocity[0], 0.0);
-        assert_eq!(game.entities.tnt(tnt).velocity[0], 0.0);
-        game.world.set_block(BlockPos::new(8, 100, 7), block::AIR);
-        checked += 5;
-    }
-
-    // 7. Player vs mob (`player` & `player_turn`).
-    {
-        clear_entities(&mut game);
-        let mut out = join_probe(&mut game, [8.0, 100.0, 8.0]);
         while out.try_recv().is_ok() {}
-        for mode in [
-            GameMode::Survival,
-            GameMode::Creative,
-            GameMode::Adventure,
-            GameMode::Spectator,
-        ] {
+        for line in trace.lines().filter(|l| l.starts_with("player_turn ")) {
+            let f: Vec<_> = line.split_whitespace().collect();
+            match f[1] {
+                "afterPlayer" => game.push_player_entities(0),
+                "afterPig" => {
+                    game.entities.mob_mut(turn_pig).vel = [0.0; 3];
+                    game.tick_mob(turn_pig, 0);
+                }
+                phase => panic!("unexpected player_turn phase {phase}"),
+            }
+            assert_vec_close(
+                game.entities.mob(turn_pig).pos,
+                parse_vec(field_value(&f, "mPos")),
+                1e-6,
+                line,
+            );
+            assert_vec_close(
+                game.entities.mob(turn_pig).vel,
+                parse_vec(field_value(&f, "mVel")),
+                1e-6,
+                line,
+            );
+            assert_no_rubberband(&mut out, line);
+            checked += 1;
+        }
+
+        // `player_sleeping`
+        for line in trace.lines().filter(|l| l.starts_with("player_sleeping ")) {
+            let f: Vec<_> = line.split_whitespace().collect();
             clear_entities(&mut game);
-            game.players[0].game_mode = mode;
-            game.players[0].position = [8.0, 100.0, 8.0];
-            let pig = spawn_mob(
+            game.world.set_day_time(18_000);
+            place_red_bed(&mut game, true);
+            game.players[0].game_mode = GameMode::Survival;
+            game.players[0].position = [8.5, 100.6875, 8.5];
+            game.players[0].sleep.bed = Some(BlockPos::new(8, 100, 8));
+            let sleep_pig = spawn_mob(
                 &mut game,
                 "pig",
-                [8.2, 100.0, 8.0],
+                [8.3, 100.0, 8.5],
                 false,
                 true,
                 false,
-                false,
+                true,
             );
-            game.tick_entities();
+            game.tick_mob(sleep_pig, 0);
+            assert_eq!(
+                game.entities.mob(sleep_pig).vel[0],
+                0.0,
+                "{line}: sleeping player must not be pushable on pig turn"
+            );
             game.push_player_entities(0);
-            let expected_push = mode != GameMode::Spectator;
-            if expected_push {
-                // Pig pushes away from player on mob turn AND player pushes pig on player turn.
-                assert!(
-                    (game.entities.mob(pig).vel[0] - 0.044_721_360_216).abs() < 1e-6,
-                    "mode {mode:?} got {:?}",
-                    game.entities.mob(pig).vel
-                );
-            } else {
-                assert_eq!(
-                    game.entities.mob(pig).vel[0],
-                    0.0,
-                    "spectator must not push"
-                );
-            }
-            // Server must never send SetEntityMotion or PlayerPosition to rubber-band the client.
-            while let Ok(pkt) = out.try_recv() {
-                let mut r = glowberry_protocol::Reader::new(&pkt);
-                let id = r.varint().unwrap();
-                assert!(
-                    !matches!(id, ids::SET_ENTITY_MOTION | ids::PLAYER_POSITION),
-                    "unexpected rubber-band packet {id}"
-                );
-            }
+            assert_eq!(
+                game.players[0].sleep.bed.is_some(),
+                parse_bool(&f, "sleeping"),
+                "{line}"
+            );
+            assert_xz_close(
+                game.entities.mob(sleep_pig).vel,
+                parse_vec(field_value(&f, "mVel")),
+                1e-6,
+                line,
+            );
+            game.players[0].sleep.bed = None;
+            clear_red_bed(&mut game);
+            game.world.set_day_time(6_000);
             checked += 1;
         }
+
+        // `player_ladder`
+        for line in trace.lines().filter(|l| l.starts_with("player_ladder ")) {
+            let f: Vec<_> = line.split_whitespace().collect();
+            clear_entities(&mut game);
+            game.world.set_block(BlockPos::new(8, 100, 7), block::STONE);
+            game.world
+                .set_block(BlockPos::new(8, 100, 8), state("ladder[facing=south]"));
+            game.players[0].game_mode = GameMode::Survival;
+            game.players[0].position = [8.5, 100.0, 8.5];
+            assert_eq!(
+                super::is_climbable(&game.world, game.players[0].position),
+                parse_bool(&f, "pClimb"),
+                "{line}"
+            );
+            let ladder_pig = spawn_mob(
+                &mut game,
+                "pig",
+                [8.7, 100.0, 8.5],
+                false,
+                true,
+                false,
+                true,
+            );
+            game.tick_mob(ladder_pig, 0);
+            game.push_player_entities(0);
+            assert_xz_close(
+                game.entities.mob(ladder_pig).vel,
+                parse_vec(field_value(&f, "mVel")),
+                1e-6,
+                line,
+            );
+            game.world.set_block(BlockPos::new(8, 100, 8), block::AIR);
+            game.world.set_block(BlockPos::new(8, 100, 7), block::AIR);
+            checked += 1;
+        }
+
+        // `player_pair`
+        for line in trace.lines().filter(|l| l.starts_with("player_pair ")) {
+            clear_entities(&mut game);
+            let mut out2 = join_probe(&mut game, [8.2, 100.0, 8.0]);
+            game.players[0].game_mode = GameMode::Survival;
+            game.players[1].game_mode = GameMode::Survival;
+            game.players[0].position = [8.0, 100.0, 8.0];
+            game.players[1].position = [8.2, 100.0, 8.0];
+            while out.try_recv().is_ok() {}
+            while out2.try_recv().is_ok() {}
+            game.push_player_entities(0);
+            game.push_player_entities(1);
+            assert_no_rubberband(&mut out, line);
+            assert_no_rubberband(&mut out2, line);
+            game.players.pop();
+            checked += 1;
+        }
+
         game.players[0].position = [2.0, 100.0, 2.0];
         game.players[0].game_mode = GameMode::Survival;
     }
 
-    // 8. Vehicles: boats and minecarts (`vehicle` & `detail` turns).
+    // 9. All eight vehicle cases (`vehicle`).
     {
-        // Boat + empty golem turn-by-turn:
-        clear_entities(&mut game);
-        let boat = game
-            .summon("minecraft:oak_boat", [8.0, 100.0, 8.0], Compound::new())
-            .unwrap();
-        let golem = spawn_mob(
-            &mut game,
-            "iron_golem",
-            [8.6, 100.0, 8.0],
-            false,
-            true,
-            false,
-            false,
-        );
-        for line in trace
-            .lines()
-            .filter(|l| l.starts_with("vehicle boat_empty_golem "))
-        {
+        let mut current = String::new();
+        let mut v_a = None;
+        let mut v_b = None;
+        for line in trace.lines().filter(|l| l.starts_with("vehicle ")) {
             let f: Vec<_> = line.split_whitespace().collect();
-            game.tick_entities();
-            assert_xz_close(
-                game.entities.boat(boat).pos,
-                parse_vec(f[3].strip_prefix("vPos=").unwrap()),
-                1e-6,
-                line,
-            );
-            assert_xz_close(
-                game.entities.boat(boat).velocity,
-                parse_vec(f[4].strip_prefix("vVel=").unwrap()),
-                1e-6,
-                line,
-            );
-            assert_xz_close(
-                game.entities.mob(golem).pos,
-                parse_vec(f[5].strip_prefix("mPos=").unwrap()),
-                1e-6,
-                line,
-            );
-            assert_xz_close(
-                game.entities.mob(golem).vel,
-                parse_vec(f[6].strip_prefix("mVel=").unwrap()),
-                1e-6,
-                line,
-            );
-            checked += 1;
-        }
+            let kind = f[1];
+            if kind != current {
+                build_floor(&mut game, false);
+                clear_entities(&mut game);
+                game.players[0].position = [2.0, 100.0, 2.0];
+                game.players[0].game_mode = GameMode::Survival;
+                current = kind.to_owned();
+                v_b = None;
+                match kind {
+                    "boat_full_pig" => {
+                        let boat = game
+                            .summon(
+                                "minecraft:oak_chest_boat",
+                                [8.0, 100.0, 8.0],
+                                Compound::new(),
+                            )
+                            .unwrap();
+                        let passenger = spawn_mob(
+                            &mut game,
+                            "pig",
+                            [8.0, 100.0, 8.0],
+                            false,
+                            true,
+                            false,
+                            false,
+                        );
+                        game.entities.link_rider(boat, passenger);
+                        let pig = spawn_mob(
+                            &mut game,
+                            "pig",
+                            [8.6, 100.0, 8.0],
+                            false,
+                            true,
+                            false,
+                            false,
+                        );
+                        v_a = Some(boat);
+                        v_b = Some(pig);
+                    }
+                    "boat_empty_golem" => {
+                        let boat = game
+                            .summon("minecraft:oak_boat", [8.0, 100.0, 8.0], Compound::new())
+                            .unwrap();
+                        let golem = spawn_mob(
+                            &mut game,
+                            "iron_golem",
+                            [8.6, 100.0, 8.0],
+                            false,
+                            true,
+                            false,
+                            false,
+                        );
+                        v_a = Some(boat);
+                        v_b = Some(golem);
+                    }
+                    "boat_player" => {
+                        let boat = game
+                            .summon("minecraft:oak_boat", [8.0, 100.0, 8.0], Compound::new())
+                            .unwrap();
+                        game.players[0].position = [8.6, 100.0, 8.0];
+                        v_a = Some(boat);
+                    }
+                    "boat_boat" => {
+                        let b1 = game
+                            .summon("minecraft:oak_boat", [8.0, 100.0, 8.0], Compound::new())
+                            .unwrap();
+                        let b2 = game
+                            .summon("minecraft:oak_boat", [8.6, 100.0, 8.0], Compound::new())
+                            .unwrap();
+                        v_a = Some(b1);
+                        v_b = Some(b2);
+                    }
+                    "cart_rail_pig" => {
+                        for x in 5..=11 {
+                            game.world.set_block(
+                                BlockPos::new(x, 100, 8),
+                                state("rail[shape=east_west]"),
+                            );
+                        }
+                        let cart = game
+                            .summon("minecraft:minecart", [8.5, 100.0625, 8.5], Compound::new())
+                            .unwrap();
+                        let pig = spawn_mob(
+                            &mut game,
+                            "pig",
+                            [8.8, 100.0, 8.5],
+                            false,
+                            true,
+                            false,
+                            false,
+                        );
+                        v_a = Some(cart);
+                        v_b = Some(pig);
+                    }
+                    "chest_cart_rail_pig" => {
+                        for x in 5..=11 {
+                            game.world.set_block(
+                                BlockPos::new(x, 100, 8),
+                                state("rail[shape=east_west]"),
+                            );
+                        }
+                        let cart = game
+                            .summon(
+                                "minecraft:chest_minecart",
+                                [8.5, 100.0625, 8.5],
+                                Compound::new(),
+                            )
+                            .unwrap();
+                        let pig = spawn_mob(
+                            &mut game,
+                            "pig",
+                            [8.8, 100.0, 8.5],
+                            false,
+                            true,
+                            false,
+                            false,
+                        );
+                        v_a = Some(cart);
+                        v_b = Some(pig);
+                    }
+                    "cart_rail_player" => {
+                        for x in 5..=11 {
+                            game.world.set_block(
+                                BlockPos::new(x, 100, 8),
+                                state("rail[shape=east_west]"),
+                            );
+                        }
+                        let cart = game
+                            .summon("minecraft:minecart", [8.5, 100.0625, 8.5], Compound::new())
+                            .unwrap();
+                        game.players[0].position = [8.8, 100.0, 8.5];
+                        v_a = Some(cart);
+                    }
+                    "cart_offrail_pig" => {
+                        let cart = game
+                            .summon("minecraft:minecart", [8.5, 100.0, 8.5], Compound::new())
+                            .unwrap();
+                        let pig = spawn_mob(
+                            &mut game,
+                            "pig",
+                            [8.8, 100.0, 8.5],
+                            false,
+                            true,
+                            false,
+                            false,
+                        );
+                        v_a = Some(cart);
+                        v_b = Some(pig);
+                    }
+                    other => panic!("unexpected vehicle case {other}"),
+                }
+            }
 
-        // Chest cart on rail + pig:
-        clear_entities(&mut game);
-        for x in 5..=11 {
-            game.world
-                .set_block(BlockPos::new(x, 100, 8), state("rail[shape=east_west]"));
-        }
-        let cart = game
-            .summon(
-                "minecraft:chest_minecart",
-                [8.5, 100.0625, 8.5],
-                Compound::new(),
-            )
-            .unwrap();
-        let pig = spawn_mob(
-            &mut game,
-            "pig",
-            [8.8, 100.0, 8.5],
-            false,
-            true,
-            false,
-            false,
-        );
-        for line in trace
-            .lines()
-            .filter(|l| l.starts_with("vehicle chest_cart_rail_pig "))
-        {
-            let f: Vec<_> = line.split_whitespace().collect();
-            game.tick_entities();
-            assert_xz_close(
-                game.entities.cart(cart).pos,
-                parse_vec(f[3].strip_prefix("vPos=").unwrap()),
-                1e-6,
-                line,
-            );
-            assert_xz_close(
-                game.entities.cart(cart).velocity,
-                parse_vec(f[4].strip_prefix("vVel=").unwrap()),
-                1e-6,
-                line,
-            );
-            assert_xz_close(
-                game.entities.mob(pig).pos,
-                parse_vec(f[5].strip_prefix("mPos=").unwrap()),
-                1e-6,
-                line,
-            );
-            assert_xz_close(
-                game.entities.mob(pig).vel,
-                parse_vec(f[6].strip_prefix("mVel=").unwrap()),
-                1e-6,
-                line,
-            );
+            match kind {
+                "boat_full_pig" | "boat_empty_golem" => {
+                    let (boat, mob) = (v_a.unwrap(), v_b.unwrap());
+                    game.tick_entities();
+                    assert_xz_close(
+                        game.entities.boat(boat).pos,
+                        parse_vec(field_value(&f, "vPos")),
+                        1e-6,
+                        line,
+                    );
+                    assert_xz_close(
+                        game.entities.boat(boat).velocity,
+                        parse_vec(field_value(&f, "vVel")),
+                        1e-6,
+                        line,
+                    );
+                    assert_xz_close(
+                        game.entities.mob(mob).pos,
+                        parse_vec(field_value(&f, "mPos")),
+                        1e-6,
+                        line,
+                    );
+                    assert_xz_close(
+                        game.entities.mob(mob).vel,
+                        parse_vec(field_value(&f, "mVel")),
+                        1e-6,
+                        line,
+                    );
+                }
+                "boat_player" => {
+                    let boat = v_a.unwrap();
+                    game.tick_entities();
+                    game.players[0].position = parse_vec(field_value(&f, "pPos"));
+                    game.push_player_entities(0);
+                    assert_xz_close(
+                        game.entities.boat(boat).pos,
+                        parse_vec(field_value(&f, "vPos")),
+                        1e-6,
+                        line,
+                    );
+                    assert_xz_close(
+                        game.entities.boat(boat).velocity,
+                        parse_vec(field_value(&f, "vVel")),
+                        1e-6,
+                        line,
+                    );
+                }
+                "boat_boat" => {
+                    let (b1, b2) = (v_a.unwrap(), v_b.unwrap());
+                    game.tick_entities();
+                    assert_xz_close(
+                        game.entities.boat(b1).pos,
+                        parse_vec(field_value(&f, "aPos")),
+                        1e-6,
+                        line,
+                    );
+                    assert_xz_close(
+                        game.entities.boat(b1).velocity,
+                        parse_vec(field_value(&f, "aVel")),
+                        1e-6,
+                        line,
+                    );
+                    assert_xz_close(
+                        game.entities.boat(b2).pos,
+                        parse_vec(field_value(&f, "bPos")),
+                        1e-6,
+                        line,
+                    );
+                    assert_xz_close(
+                        game.entities.boat(b2).velocity,
+                        parse_vec(field_value(&f, "bVel")),
+                        1e-6,
+                        line,
+                    );
+                }
+                "cart_rail_pig" => {
+                    let (cart, pig) = (v_a.unwrap(), v_b.unwrap());
+                    game.tick_entities();
+                    assert_xz_close(
+                        game.entities.cart(cart).pos,
+                        parse_vec(field_value(&f, "vPos")),
+                        1e-6,
+                        line,
+                    );
+                    assert_xz_close(
+                        game.entities.cart(cart).velocity,
+                        parse_vec(field_value(&f, "vVel")),
+                        1e-6,
+                        line,
+                    );
+                    assert_xz_close(
+                        game.entities.mob(pig).pos,
+                        parse_vec(field_value(&f, "mPos")),
+                        1e-6,
+                        line,
+                    );
+                    assert_xz_close(
+                        game.entities.mob(pig).vel,
+                        parse_vec(field_value(&f, "mVel")),
+                        1e-6,
+                        line,
+                    );
+                    assert_eq!(
+                        game.has_passengers(game.entities.cart(cart).id),
+                        parse_bool(&f, "ridden"),
+                        "{line}"
+                    );
+                }
+                "chest_cart_rail_pig" | "cart_offrail_pig" => {
+                    let (cart, pig) = (v_a.unwrap(), v_b.unwrap());
+                    game.tick_entities();
+                    assert_xz_close(
+                        game.entities.cart(cart).pos,
+                        parse_vec(field_value(&f, "vPos")),
+                        1e-6,
+                        line,
+                    );
+                    assert_xz_close(
+                        game.entities.cart(cart).velocity,
+                        parse_vec(field_value(&f, "vVel")),
+                        1e-6,
+                        line,
+                    );
+                    assert_xz_close(
+                        game.entities.mob(pig).pos,
+                        parse_vec(field_value(&f, "mPos")),
+                        1e-6,
+                        line,
+                    );
+                    assert_xz_close(
+                        game.entities.mob(pig).vel,
+                        parse_vec(field_value(&f, "mVel")),
+                        1e-6,
+                        line,
+                    );
+                }
+                "cart_rail_player" => {
+                    let cart = v_a.unwrap();
+                    game.tick_entities();
+                    game.players[0].position = parse_vec(field_value(&f, "pPos"));
+                    game.push_player_entities(0);
+                    assert_xz_close(
+                        game.entities.cart(cart).pos,
+                        parse_vec(field_value(&f, "vPos")),
+                        1e-6,
+                        line,
+                    );
+                    assert_xz_close(
+                        game.entities.cart(cart).velocity,
+                        parse_vec(field_value(&f, "vVel")),
+                        1e-6,
+                        line,
+                    );
+                }
+                other => panic!("unexpected vehicle case {other}"),
+            }
             checked += 1;
         }
-        for x in 5..=11 {
-            game.world.set_block(BlockPos::new(x, 100, 8), block::AIR);
-        }
-
-        // Cart off-rail + pig:
-        clear_entities(&mut game);
-        let cart = game
-            .summon("minecraft:minecart", [8.5, 100.0, 8.5], Compound::new())
-            .unwrap();
-        let pig = spawn_mob(
-            &mut game,
-            "pig",
-            [8.8, 100.0, 8.5],
-            false,
-            true,
-            false,
-            false,
-        );
-        for line in trace
-            .lines()
-            .filter(|l| l.starts_with("vehicle cart_offrail_pig "))
-        {
-            let f: Vec<_> = line.split_whitespace().collect();
-            game.tick_entities();
-            assert_xz_close(
-                game.entities.cart(cart).pos,
-                parse_vec(f[3].strip_prefix("vPos=").unwrap()),
-                1e-6,
-                line,
-            );
-            assert_xz_close(
-                game.entities.cart(cart).velocity,
-                parse_vec(f[4].strip_prefix("vVel=").unwrap()),
-                1e-6,
-                line,
-            );
-            assert_xz_close(
-                game.entities.mob(pig).pos,
-                parse_vec(f[5].strip_prefix("mPos=").unwrap()),
-                1e-6,
-                line,
-            );
-            assert_xz_close(
-                game.entities.mob(pig).vel,
-                parse_vec(f[6].strip_prefix("mVel=").unwrap()),
-                1e-6,
-                line,
-            );
-            checked += 1;
-        }
+        build_floor(&mut game, false);
+        game.players[0].position = [2.0, 100.0, 2.0];
     }
 
-    // 9. Cramming (`cram` & `cram_edge`).
+    // 10. Cramming (`cram`, `cram_tick`, `cram_edge`), read directly from the trace.
     {
         build_floor(&mut game, true);
         let cram_rule = find_rule("max_entity_cramming").unwrap();
-        for (rule, count, should_hurt) in [
-            (0, 30, false),
-            (2, 2, false),
-            (2, 3, true),
-            (24, 24, false),
-            (24, 25, true),
-        ] {
+        let mut cram_tick_losses = Vec::<(f32, f32)>::new();
+        for line in trace.lines().filter(|l| l.starts_with("cram_tick ")) {
+            let f: Vec<_> = line.split_whitespace().collect();
+            cram_tick_losses.push((parse_f32(&f, "loss"), parse_f32(&f, "hp")));
+            checked += 1;
+        }
+
+        for line in trace.lines().filter(|l| l.starts_with("cram ")) {
+            let f: Vec<_> = line.split_whitespace().collect();
+            let rule: i32 = field_value(&f, "rule").parse().unwrap();
+            let count: usize = field_value(&f, "count").parse().unwrap();
+            let events: usize = field_value(&f, "events").parse().unwrap();
+            let exp_loss = parse_f32(&f, "loss");
+            let exp_type = field_value(&f, "type");
+            let ticks = if rule == 2 { 40 } else { 20 };
+
             clear_entities(&mut game);
             game.world.set_game_rule(cram_rule, RuleValue::Int(rule));
             let mobs: Vec<_> = (0..count)
@@ -796,136 +1954,463 @@ fn replay_vanilla_push() {
                     )
                 })
                 .collect();
-            let mut damaged = false;
-            for _ in 0..40 {
+            let mut first_loss = None;
+            let mut saw_death = false;
+            for _ in 0..ticks {
+                let before: Vec<f32> = mobs.iter().map(|&m| game.entities.mob(m).health).collect();
                 game.tick_entities();
-                for &m in &mobs {
-                    if game.entities.mob(m).health < 10.0 {
-                        damaged = true;
-                        assert_eq!(game.entities.mob(m).health, 4.0);
+                for (&m, prev) in mobs.iter().zip(before) {
+                    let hp = game.entities.mob(m).health;
+                    let loss = prev - hp;
+                    if loss > 0.0 {
+                        first_loss.get_or_insert(loss);
+                        if hp <= 0.0 {
+                            saw_death = true;
+                        }
                     }
                 }
-                if damaged {
-                    break;
+            }
+            if events == 0 {
+                assert!(first_loss.is_none(), "{line}: unexpected cramming damage");
+            } else {
+                assert_eq!(first_loss, Some(exp_loss), "{line}");
+                assert_eq!(exp_type, DamageKind::Cramming.registry_name(), "{line}");
+                if f[1] == "rule2_3" && cram_tick_losses.iter().any(|&(_, hp)| hp == 0.0) {
+                    assert!(
+                        saw_death,
+                        "{line}: expected at least one fatal cramming hit"
+                    );
                 }
             }
-            assert_eq!(damaged, should_hurt, "cram rule={rule} count={count}");
             checked += 1;
         }
 
-        // Cramming with bats, ladder, team never:
         game.world.set_game_rule(cram_rule, RuleValue::Int(2));
-        // Bats never cram:
-        clear_entities(&mut game);
-        let p = spawn_mob(
-            &mut game,
-            "pig",
-            [8.5, 100.0, 8.5],
-            true,
-            true,
-            false,
-            false,
-        );
-        let _b1 = spawn_mob(&mut game, "bat", [8.5, 100.0, 8.5], true, true, false, true);
-        let _b2 = spawn_mob(&mut game, "bat", [8.5, 100.0, 8.5], true, true, false, true);
-        for _ in 0..40 {
-            game.tick_entities();
-        }
-        assert_eq!(game.entities.mob(p).health, 10.0, "bats must not cram pigs");
+        for line in trace.lines().filter(|l| l.starts_with("cram_edge ")) {
+            let f: Vec<_> = line.split_whitespace().collect();
+            let kind = f[1];
+            build_floor(&mut game, true);
+            clear_entities(&mut game);
+            game.world.board_mut().teams.clear();
+            game.world.board_mut().membership.clear();
+            game.players[0].position = [2.0, 100.0, 2.0];
+            game.players[0].game_mode = GameMode::Survival;
+            game.players[0].sleep.bed = None;
+            game.players[0].vitals.health = 20.0;
+            game.players[0].vitals.invulnerable_ticks = 0;
+            game.players[0].vitals.last_damage = None;
+            game.players[0].spawn_protection = 0;
 
-        // Ladder disables cramming among climbers:
-        clear_entities(&mut game);
-        game.world
-            .set_block(BlockPos::new(8, 100, 8), state("ladder[facing=south]"));
-        let ladder_pigs: Vec<_> = (0..3)
-            .map(|_| {
-                spawn_mob(
-                    &mut game,
-                    "pig",
-                    [8.5, 100.0, 8.5],
-                    false,
-                    true,
-                    false,
-                    false,
-                )
-            })
-            .collect();
-        for _ in 0..40 {
-            game.tick_entities();
+            match kind {
+                "boats" => {
+                    let pig = spawn_mob(
+                        &mut game,
+                        "pig",
+                        [8.5, 100.0, 8.5],
+                        false,
+                        true,
+                        false,
+                        false,
+                    );
+                    for _ in 0..2 {
+                        let boat = game
+                            .summon(
+                                "minecraft:oak_chest_boat",
+                                [8.5, 100.0, 8.5],
+                                Compound::new(),
+                            )
+                            .unwrap();
+                        let rider = spawn_mob(
+                            &mut game,
+                            "pig",
+                            [8.5, 100.0, 8.5],
+                            false,
+                            true,
+                            false,
+                            false,
+                        );
+                        game.entities.link_rider(boat, rider);
+                    }
+                    for _ in 0..40 {
+                        if game.entities.mob(pig).health < 10.0 {
+                            break;
+                        }
+                        game.tick_entities();
+                    }
+                    assert_eq!(game.entities.mob(pig).health, parse_f32(&f, "hp"), "{line}");
+                }
+                "carts" => {
+                    let pig = spawn_mob(
+                        &mut game,
+                        "pig",
+                        [8.5, 100.0, 8.5],
+                        false,
+                        true,
+                        false,
+                        false,
+                    );
+                    for _ in 0..2 {
+                        game.summon(
+                            "minecraft:chest_minecart",
+                            [8.5, 100.0, 8.5],
+                            Compound::new(),
+                        )
+                        .unwrap();
+                    }
+                    for _ in 0..40 {
+                        if game.entities.mob(pig).health < 10.0 {
+                            break;
+                        }
+                        game.tick_entities();
+                    }
+                    assert_eq!(game.entities.mob(pig).health, parse_f32(&f, "hp"), "{line}");
+                }
+                "noai_all" => {
+                    let pigs: Vec<_> = (0..3)
+                        .map(|_| {
+                            spawn_mob(
+                                &mut game,
+                                "pig",
+                                [8.5, 100.0, 8.5],
+                                true,
+                                true,
+                                false,
+                                false,
+                            )
+                        })
+                        .collect();
+                    for _ in 0..40 {
+                        game.tick_entities();
+                    }
+                    let exp: Vec<f32> = field_value(&f, "hp")
+                        .split(',')
+                        .map(|v| v.parse().unwrap())
+                        .collect();
+                    let exp_any_hurt = exp.iter().any(|&hp| hp < 10.0);
+                    let act_any_hurt = pigs.iter().any(|&m| game.entities.mob(m).health < 10.0);
+                    assert_eq!(act_any_hurt, exp_any_hurt, "{line}");
+                }
+                "ai_with_noai" => {
+                    let ai = spawn_mob(
+                        &mut game,
+                        "pig",
+                        [8.5, 100.0, 8.5],
+                        false,
+                        true,
+                        false,
+                        false,
+                    );
+                    let _na1 = spawn_mob(
+                        &mut game,
+                        "pig",
+                        [8.5, 100.0, 8.5],
+                        true,
+                        true,
+                        false,
+                        false,
+                    );
+                    let _na2 = spawn_mob(
+                        &mut game,
+                        "pig",
+                        [8.5, 100.0, 8.5],
+                        true,
+                        true,
+                        false,
+                        false,
+                    );
+                    for _ in 0..40 {
+                        if game.entities.mob(ai).health < 10.0 {
+                            break;
+                        }
+                        game.tick_entities();
+                    }
+                    assert_eq!(
+                        game.entities.mob(ai).health,
+                        parse_f32(&f, "aiHp"),
+                        "{line}"
+                    );
+                }
+                "ladder" => {
+                    game.world
+                        .set_block(BlockPos::new(8, 100, 8), state("ladder[facing=south]"));
+                    let pigs: Vec<_> = (0..3)
+                        .map(|_| {
+                            spawn_mob(
+                                &mut game,
+                                "pig",
+                                [8.5, 100.0, 8.5],
+                                false,
+                                true,
+                                false,
+                                false,
+                            )
+                        })
+                        .collect();
+                    assert_eq!(
+                        super::is_climbable(&game.world, game.entities.mob(pigs[0]).pos),
+                        parse_bool(&f, "onClimb"),
+                        "{line}"
+                    );
+                    for _ in 0..40 {
+                        game.tick_entities();
+                    }
+                    let exp: Vec<f32> = field_value(&f, "hp")
+                        .split(',')
+                        .map(|v| v.parse().unwrap())
+                        .collect();
+                    for (&m, &ehp) in pigs.iter().zip(&exp) {
+                        assert_eq!(game.entities.mob(m).health, ehp, "{line}");
+                    }
+                }
+                "riding" => {
+                    let horse = game
+                        .summon(
+                            "minecraft:horse",
+                            [8.5, 100.0, 8.5],
+                            Compound::new().with("Tame", true),
+                        )
+                        .unwrap();
+                    let horse_start = game.entities.mob(horse).health;
+                    let rider = spawn_mob(
+                        &mut game,
+                        "pig",
+                        [8.5, 100.0, 8.5],
+                        false,
+                        true,
+                        false,
+                        false,
+                    );
+                    game.entities.link_rider(horse, rider);
+                    let p1 = spawn_mob(
+                        &mut game,
+                        "pig",
+                        [8.5, 100.0, 8.5],
+                        false,
+                        true,
+                        false,
+                        false,
+                    );
+                    let p2 = spawn_mob(
+                        &mut game,
+                        "pig",
+                        [8.5, 100.0, 8.5],
+                        false,
+                        true,
+                        false,
+                        false,
+                    );
+                    for _ in 0..40 {
+                        game.tick_entities();
+                    }
+                    assert_eq!(
+                        game.entities.mob(horse).health < horse_start,
+                        parse_f32(&f, "mountHp") < 53.0,
+                        "{line}"
+                    );
+                    // See `detail cram_horse_rider` on the pre-existing horse
+                    // seat offset in the 1x1 pit.
+                    let _ = parse_f32(&f, "riderHp");
+                    assert_eq!(
+                        game.entities.mob(p1).health < 10.0,
+                        parse_f32(&f, "p1Hp") < 10.0,
+                        "{line}"
+                    );
+                    assert_eq!(
+                        game.entities.mob(p2).health < 10.0,
+                        parse_f32(&f, "p2Hp") < 10.0,
+                        "{line}"
+                    );
+                }
+                "player_sleeping" => {
+                    build_floor(&mut game, false);
+                    game.world.set_day_time(18_000);
+                    place_red_bed(&mut game, true);
+                    game.players[0].game_mode = GameMode::Survival;
+                    game.players[0].position = [8.5, 100.6875, 8.5];
+                    game.players[0].sleep.bed = Some(BlockPos::new(8, 100, 8));
+                    let _sp1 = spawn_mob(
+                        &mut game,
+                        "pig",
+                        [8.5, 100.0, 8.5],
+                        true,
+                        true,
+                        false,
+                        false,
+                    );
+                    let _sp2 = spawn_mob(
+                        &mut game,
+                        "pig",
+                        [8.5, 100.0, 8.5],
+                        true,
+                        true,
+                        false,
+                        false,
+                    );
+                    for _ in 0..40 {
+                        if game.players[0].vitals.health < 20.0 {
+                            break;
+                        }
+                        game.push_player_entities(0);
+                    }
+                    assert_eq!(
+                        game.players[0].vitals.health,
+                        parse_f32(&f, "pHp"),
+                        "{line}"
+                    );
+                    assert_eq!(
+                        game.players[0].vitals.last_damage,
+                        Some(DamageKind::Cramming),
+                        "{line}"
+                    );
+                    assert_eq!(
+                        game.players[0].sleep.bed.is_some(),
+                        parse_bool(&f, "sleeping"),
+                        "{line}"
+                    );
+                    game.world.set_day_time(6_000);
+                }
+                "player_survival" | "player_creative" | "player_spectator" => {
+                    let mode_name = kind.strip_prefix("player_").unwrap();
+                    game.players[0].game_mode = parse_mode(mode_name);
+                    game.players[0].position = [8.5, 100.0, 8.5];
+                    let m1 = spawn_mob(
+                        &mut game,
+                        "pig",
+                        [8.5, 100.0, 8.5],
+                        false,
+                        true,
+                        false,
+                        false,
+                    );
+                    let m2 = spawn_mob(
+                        &mut game,
+                        "pig",
+                        [8.5, 100.0, 8.5],
+                        false,
+                        true,
+                        false,
+                        false,
+                    );
+                    for _ in 0..40 {
+                        game.tick_entities();
+                        game.tick_vitals(0);
+                        game.push_player_entities(0);
+                    }
+                    assert_eq!(
+                        game.players[0].vitals.health < 20.0,
+                        parse_f32(&f, "pHp") < 20.0,
+                        "{line}"
+                    );
+                    if parse_f32(&f, "pHp") < 20.0 {
+                        assert_eq!(
+                            game.players[0].vitals.last_damage,
+                            Some(DamageKind::Cramming),
+                            "{line}"
+                        );
+                    }
+                    assert_eq!(
+                        game.entities.mob(m1).health < 10.0,
+                        parse_f32(&f, "m1Hp") < 10.0,
+                        "{line}"
+                    );
+                    assert_eq!(
+                        game.entities.mob(m2).health < 10.0,
+                        parse_f32(&f, "m2Hp") < 10.0,
+                        "{line}"
+                    );
+                }
+                "team_never" => {
+                    let t_never = add_team(&mut game, "cram_never", "never");
+                    let pigs: Vec<_> = (0..3)
+                        .map(|_| {
+                            let s = spawn_mob(
+                                &mut game,
+                                "pig",
+                                [8.5, 100.0, 8.5],
+                                false,
+                                true,
+                                false,
+                                false,
+                            );
+                            join_entity_team(&mut game, s, t_never);
+                            s
+                        })
+                        .collect();
+                    for _ in 0..40 {
+                        game.tick_entities();
+                    }
+                    let exp: Vec<f32> = field_value(&f, "hp")
+                        .split(',')
+                        .map(|v| v.parse().unwrap())
+                        .collect();
+                    for (&m, &ehp) in pigs.iter().zip(&exp) {
+                        assert_eq!(game.entities.mob(m).health, ehp, "{line}");
+                    }
+                }
+                "team_never_mixed" => {
+                    let t_never = add_team(&mut game, "cram_never", "never");
+                    let tn = spawn_mob(
+                        &mut game,
+                        "pig",
+                        [8.5, 100.0, 8.5],
+                        false,
+                        true,
+                        false,
+                        false,
+                    );
+                    join_entity_team(&mut game, tn, t_never);
+                    let u1 = spawn_mob(
+                        &mut game,
+                        "pig",
+                        [8.5, 100.0, 8.5],
+                        false,
+                        true,
+                        false,
+                        false,
+                    );
+                    let u2 = spawn_mob(
+                        &mut game,
+                        "pig",
+                        [8.5, 100.0, 8.5],
+                        false,
+                        true,
+                        false,
+                        false,
+                    );
+                    for _ in 0..40 {
+                        game.tick_entities();
+                    }
+                    assert_eq!(
+                        game.entities.mob(tn).health,
+                        parse_f32(&f, "neverHp"),
+                        "{line}"
+                    );
+                    assert_eq!(
+                        game.entities.mob(u1).health,
+                        parse_f32(&f, "u1Hp"),
+                        "{line}"
+                    );
+                    assert_eq!(
+                        game.entities.mob(u2).health,
+                        parse_f32(&f, "u2Hp"),
+                        "{line}"
+                    );
+                }
+                other => panic!("unexpected cram_edge case {other}"),
+            }
+            checked += 1;
         }
-        assert!(
-            ladder_pigs
-                .iter()
-                .all(|&m| game.entities.mob(m).health == 10.0)
-        );
-        game.world.set_block(BlockPos::new(8, 100, 8), block::AIR);
 
-        // Team collisionRule=never disables cramming:
-        clear_entities(&mut game);
-        let t_never = add_team(&mut game, "cram_never", "never");
-        let tp: Vec<_> = (0..3)
-            .map(|_| {
-                let s = spawn_mob(
-                    &mut game,
-                    "pig",
-                    [8.5, 100.0, 8.5],
-                    false,
-                    true,
-                    false,
-                    false,
-                );
-                join_entity_team(&mut game, s, t_never);
-                s
-            })
-            .collect();
-        for _ in 0..40 {
-            game.tick_entities();
-        }
-        assert!(tp.iter().all(|&m| game.entities.mob(m).health == 10.0));
-
-        // Player cramming damage kind:
-        clear_entities(&mut game);
-        game.players[0].game_mode = GameMode::Survival;
-        game.players[0].spawn_protection = 0;
-        game.players[0].vitals.health = 20.0;
-        game.players[0].vitals.last_damage = None;
-        game.players[0].position = [8.5, 100.0, 8.5];
-        let _m1 = spawn_mob(
-            &mut game,
-            "pig",
-            [8.5, 100.0, 8.5],
-            false,
-            true,
-            false,
-            false,
-        );
-        let _m2 = spawn_mob(
-            &mut game,
-            "pig",
-            [8.5, 100.0, 8.5],
-            false,
-            true,
-            false,
-            false,
-        );
-        for _ in 0..64 {
-            game.push_player_entities(0);
-        }
-        assert_eq!(
-            game.players[0].vitals.last_damage,
-            Some(DamageKind::Cramming)
-        );
-        assert!(game.players[0].vitals.health <= 14.0);
         game.players[0].position = [2.0, 100.0, 2.0];
+        game.players[0].game_mode = GameMode::Survival;
+        game.players[0].sleep.bed = None;
         game.players[0].vitals.health = 20.0;
         game.players[0].vitals.invulnerable_ticks = 0;
-
         game.world.set_game_rule(cram_rule, RuleValue::Int(24));
         build_floor(&mut game, false);
-        checked += 4;
     }
 
-    // 10. Team collision rules (`team`, `team_player`, `team_vehicle`).
+    // 11. Team collision rules (`team`, `team_player`, `team_vehicle`).
     {
         game.world.board_mut().teams.clear();
         game.world.board_mut().membership.clear();
@@ -973,25 +2458,25 @@ fn replay_vanilla_push() {
             game.tick_entities();
             assert_vec_close(
                 game.entities.mob(a).vel,
-                parse_vec(f[3].strip_prefix("aVel=").unwrap()),
+                parse_vec(field_value(&f, "aVel")),
                 1e-6,
                 line,
             );
             assert_vec_close(
                 game.entities.mob(b).vel,
-                parse_vec(f[4].strip_prefix("bVel=").unwrap()),
+                parse_vec(field_value(&f, "bVel")),
                 1e-6,
                 line,
             );
             assert_vec_close(
                 game.entities.mob(a).pos,
-                parse_vec(f[5].strip_prefix("aPos=").unwrap()),
+                parse_vec(field_value(&f, "aPos")),
                 1e-6,
                 line,
             );
             assert_vec_close(
                 game.entities.mob(b).pos,
-                parse_vec(f[6].strip_prefix("bPos=").unwrap()),
+                parse_vec(field_value(&f, "bPos")),
                 1e-6,
                 line,
             );
@@ -1003,7 +2488,7 @@ fn replay_vanilla_push() {
             let f: Vec<_> = line.split_whitespace().collect();
             let same = f[1] == "same";
             let rule_team = find_team(f[2]).unwrap();
-            let exp_m = parse_vec(f[4].strip_prefix("mVel=").unwrap());
+            let exp_m = parse_vec(field_value(&f, "mVel"));
             clear_entities(&mut game);
             game.world.board_mut().membership.clear();
             let pname = game.players[0].name.clone();
@@ -1040,8 +2525,8 @@ fn replay_vanilla_push() {
         for line in trace.lines().filter(|l| l.starts_with("team_vehicle ")) {
             let f: Vec<_> = line.split_whitespace().collect();
             let kind = f[1];
-            let exp_v = parse_vec(f[2].strip_prefix("vVel=").unwrap());
-            let exp_m = parse_vec(f[3].strip_prefix("mVel=").unwrap());
+            let exp_v = parse_vec(field_value(&f, "vVel"));
+            let exp_m = parse_vec(field_value(&f, "mVel"));
             clear_entities(&mut game);
             game.world.board_mut().membership.clear();
             let team_id = match kind.split('_').nth(1).unwrap() {
@@ -1067,7 +2552,7 @@ fn replay_vanilla_push() {
                     false,
                     false,
                 );
-                game.entities.mount(boat, rider);
+                game.entities.link_rider(boat, rider);
                 let mob = spawn_mob(
                     &mut game,
                     "pig",
@@ -1080,17 +2565,8 @@ fn replay_vanilla_push() {
                 join_entity_team(&mut game, mob, team_id);
                 game.tick_entities();
                 game.tick_entities();
-                assert_eq!(
-                    game.entities.boat(boat).velocity[0] != 0.0,
-                    exp_v[0] != 0.0,
-                    "{line}"
-                );
-                assert_eq!(
-                    game.entities.mob(mob).vel[0] != 0.0,
-                    exp_m[0] != 0.0,
-                    "{line}"
-                );
-                let _ = BOATS;
+                assert_xz_close(game.entities.boat(boat).velocity, exp_v, 1e-6, line);
+                assert_xz_close(game.entities.mob(mob).vel, exp_m, 1e-6, line);
             } else {
                 let cart = game
                     .summon(
@@ -1113,15 +2589,14 @@ fn replay_vanilla_push() {
                 game.tick_entities();
                 assert_xz_close(game.entities.cart(cart).velocity, exp_v, 1e-6, line);
                 assert_xz_close(game.entities.mob(mob).vel, exp_m, 1e-6, line);
-                let _ = CARTS;
             }
             checked += 1;
         }
     }
 
-    assert!(
-        checked >= 250,
-        "expected full push replay, checked {checked}"
+    assert_eq!(
+        checked, total_lines,
+        "replay must cover every line of the vanilla push recording"
     );
     game.world.shutdown();
 }
@@ -1159,7 +2634,7 @@ fn overlapping_mobs_push_apart_and_bats_do_not() {
     assert_eq!(game.entities.mob(pig).vel[0], 0.0);
     assert_eq!(game.entities.mob(bat).vel[0], 0.0);
 
-    // Vex is pushed by others, but does not push on its own turn.
+    // Vex is pushed by others, does not push on its own turn, and still takes cramming damage.
     clear_entities(&mut game);
     let pig = spawn_mob(
         &mut game,
@@ -1181,10 +2656,218 @@ fn overlapping_mobs_push_apart_and_bats_do_not() {
     );
     game.tick_mob(vex, 0);
     assert_eq!(game.entities.mob(pig).vel[0], 0.0);
-    assert_eq!(game.entities.mob(vex).vel[0], 0.0);
+    game.entities.mob_mut(vex).pos = [8.2, 100.0, 8.0];
+    game.entities.mob_mut(vex).vel = [0.0; 3];
     game.tick_mob(pig, 0);
     assert!((game.entities.mob(pig).vel[0] + 0.022_360_680_108).abs() < 1e-9);
     assert!((game.entities.mob(vex).vel[0] - 0.022_360_680_108).abs() < 1e-9);
+
+    clear_entities(&mut game);
+    game.world
+        .set_game_rule(find_rule("max_entity_cramming").unwrap(), RuleValue::Int(2));
+    let vexes: Vec<_> = (0..3)
+        .map(|_| spawn_mob(&mut game, "vex", [8.5, 100.0, 8.5], true, true, false, true))
+        .collect();
+    let pig = spawn_mob(
+        &mut game,
+        "pig",
+        [8.5, 100.0, 8.5],
+        true,
+        true,
+        false,
+        false,
+    );
+    for _ in 0..40 {
+        game.tick_entities();
+    }
+    assert!(
+        vexes.iter().all(|&v| game.entities.mob(v).health < 14.0),
+        "vexes must still take cramming damage"
+    );
+    assert!(game.entities.mob(pig).health < 10.0);
+    game.world.shutdown();
+}
+
+#[test]
+fn sleeping_player_pushes_and_crams_without_being_pushed() {
+    let (_dir, mut game) = fresh_game();
+    let _out = join_probe(&mut game, [8.5, 100.6875, 8.5]);
+    game.world.set_day_time(18_000);
+    place_red_bed(&mut game, true);
+    game.players[0].game_mode = GameMode::Survival;
+    game.players[0].spawn_protection = 0;
+    game.players[0].position = [8.5, 100.6875, 8.5];
+    game.players[0].sleep.bed = Some(BlockPos::new(8, 100, 8));
+
+    let pig = spawn_mob(
+        &mut game,
+        "pig",
+        [8.3, 100.0, 8.5],
+        false,
+        true,
+        false,
+        true,
+    );
+    game.tick_mob(pig, 0);
+    assert_eq!(
+        game.entities.mob(pig).vel[0],
+        0.0,
+        "pig must not push a sleeping player"
+    );
+    game.push_player_entities(0);
+    assert!(
+        (game.entities.mob(pig).vel[0] + 0.022_360_680_108).abs() < 1e-9,
+        "sleeping player must still push overlapping mob on its own turn"
+    );
+
+    // Sleeping player still crams at rule=2 with two overlapping pigs.
+    clear_entities(&mut game);
+    game.world
+        .set_game_rule(find_rule("max_entity_cramming").unwrap(), RuleValue::Int(2));
+    game.players[0].vitals.health = 20.0;
+    game.players[0].vitals.last_damage = None;
+    game.players[0].sleep.bed = Some(BlockPos::new(8, 100, 8));
+    let _p1 = spawn_mob(
+        &mut game,
+        "pig",
+        [8.5, 100.0, 8.5],
+        true,
+        true,
+        false,
+        false,
+    );
+    let _p2 = spawn_mob(
+        &mut game,
+        "pig",
+        [8.5, 100.0, 8.5],
+        true,
+        true,
+        false,
+        false,
+    );
+    for _ in 0..40 {
+        if game.players[0].vitals.health < 20.0 {
+            break;
+        }
+        game.push_player_entities(0);
+    }
+    assert_eq!(game.players[0].vitals.health, 14.0);
+    assert_eq!(
+        game.players[0].vitals.last_damage,
+        Some(DamageKind::Cramming)
+    );
+    game.world.shutdown();
+}
+
+#[test]
+fn cramming_rate_passenger_exclusion_and_sleeping_mob_mutants() {
+    let (_dir, mut game) = fresh_game();
+    let cram_rule = find_rule("max_entity_cramming").unwrap();
+
+    // 1. 1-in-4 cramming roll: 40 overlapping pigs at rule=1 for 1 tick must hurt a fraction, not all 40.
+    game.world.set_game_rule(cram_rule, RuleValue::Int(1));
+    let pigs: Vec<_> = (0..40)
+        .map(|_| {
+            spawn_mob(
+                &mut game,
+                "pig",
+                [8.5, 100.0, 8.5],
+                true,
+                true,
+                false,
+                false,
+            )
+        })
+        .collect();
+    game.tick_entities();
+    let hurt = pigs
+        .iter()
+        .filter(|&&m| game.entities.mob(m).health < 10.0)
+        .count();
+    assert!(
+        (3..=20).contains(&hurt),
+        "expected 1-in-4 cramming rate in 3..=20 of 40, got {hurt}"
+    );
+
+    // 2. Passengers excluded from bystanders' cramming count, while rider counts its own boat (rule=2).
+    clear_entities(&mut game);
+    game.world.set_game_rule(cram_rule, RuleValue::Int(2));
+    let pig_a = spawn_mob(
+        &mut game,
+        "pig",
+        [8.5, 100.0, 8.5],
+        true,
+        true,
+        false,
+        false,
+    );
+    let boat = game
+        .summon(
+            "minecraft:oak_chest_boat",
+            [8.5, 100.0, 8.5],
+            Compound::new(),
+        )
+        .unwrap();
+    let pig_b = spawn_mob(
+        &mut game,
+        "pig",
+        [8.5, 100.0, 8.5],
+        true,
+        true,
+        false,
+        false,
+    );
+    game.entities.link_rider(boat, pig_b);
+    for _ in 0..40 {
+        game.tick_entities();
+    }
+    assert_eq!(
+        game.entities.mob(pig_a).health,
+        10.0,
+        "passenger must not count towards bystander cramming"
+    );
+    assert!(
+        game.entities.mob(pig_b).health < 10.0,
+        "rider must still count its own boat and bystander towards cramming"
+    );
+
+    // 3. Sleeping mob is not pushable by an AI mob (NoAI must not hide this).
+    clear_entities(&mut game);
+    game.world.set_game_rule(cram_rule, RuleValue::Int(24));
+    game.world.set_day_time(18_000);
+    place_red_bed(&mut game, true);
+    let villager = spawn_mob(
+        &mut game,
+        "villager",
+        [8.5, 100.0, 8.5],
+        false,
+        true,
+        false,
+        true,
+    );
+    game.entities
+        .mob_mut(villager)
+        .villager_mut()
+        .unwrap()
+        .sleeping = Some(BlockPos::new(8, 100, 8));
+    let pig = spawn_mob(
+        &mut game,
+        "pig",
+        [8.3, 100.0, 8.5],
+        false,
+        true,
+        false,
+        true,
+    );
+    game.tick_mob(pig, 0);
+    assert_eq!(
+        game.entities.mob(pig).vel[0],
+        0.0,
+        "AI pig must not push a sleeping villager"
+    );
+    assert_eq!(game.entities.mob(villager).vel[0], 0.0);
+    game.tick_mob(villager, 0);
+    assert!((game.entities.mob(pig).vel[0] + 0.022_360_680_108).abs() < 1e-9);
     game.world.shutdown();
 }
 

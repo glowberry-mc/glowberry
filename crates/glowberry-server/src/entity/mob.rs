@@ -591,8 +591,10 @@ pub struct MobHooks {
     pub(crate) can_target_player: Option<fn(&Mob, &crate::game::Player) -> bool>,
     /// Whether other entities can push this mob and count it towards cramming.
     pub pushable: bool,
-    /// Whether this mob pushes overlapping entities and checks cramming on its turn.
+    /// Whether this mob pushes overlapping entities on its turn.
     pub pushes: bool,
+    /// Whether this mob is currently sleeping in a bed.
+    pub is_sleeping: Option<fn(&Mob) -> bool>,
 }
 
 /// How many mobs a death makes, and how each of them is set up. `child` is
@@ -730,6 +732,7 @@ impl MobHooks {
         can_target_player: None,
         pushable: true,
         pushes: true,
+        is_sleeping: None,
     };
 }
 

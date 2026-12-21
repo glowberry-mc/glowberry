@@ -475,6 +475,7 @@ impl Game {
                     cart.velocity[2] -= z;
                     cart.sync.impulse = true;
                     let mob = self.entities.mob_mut(other);
+                    // Kept at zero on NoAI mobs; see `push::push_mob_entities`.
                     if !mob.no_ai {
                         mob.vel[0] += x;
                         mob.vel[2] += z;

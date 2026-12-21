@@ -71,10 +71,18 @@ fn mob_on_climbable(world: &World, mob: &Mob) -> bool {
 }
 
 fn mob_is_sleeping(mob: &Mob) -> bool {
-    mob.villager().is_some_and(|v| v.sleeping.is_some())
+    mob.ty.hooks.is_sleeping.is_some_and(|f| f(mob))
 }
 
 impl Game {
+    fn cramming_limit(&self) -> i32 {
+        self.cramming_limit.unwrap_or_else(|| {
+            self.world
+                .game_rules()
+                .get_int("minecraft:max_entity_cramming", 24)
+        })
+    }
+
     pub(super) fn has_passengers(&self, id: i32) -> bool {
         self.entities.links.riders(id).next().is_some()
     }
@@ -141,14 +149,19 @@ impl Game {
     /// Runs entity pushing and `max_entity_cramming` for a mob on its turn.
     pub(super) fn push_mob_entities(&mut self, slot: Slot) {
         let mob = self.entities.mob(slot);
-        if mob.death_ticks >= 20 || !mob.ty.hooks.pushes {
+        if mob.death_ticks >= 20 {
+            return;
+        }
+        let pushes = mob.ty.hooks.pushes;
+        let alive = mob.health > 0.0;
+        let limit = self.cramming_limit();
+        if !pushes && (!alive || limit <= 0) {
             return;
         }
         let bounds = mob.bbox();
         let pos = mob.pos;
         let id = mob.id;
         let uuid = mob.uuid.as_u128();
-        let alive = mob.health > 0.0;
         let board = self.world.board();
         let has_teams = !board.teams.is_empty();
         let self_team = if has_teams {
@@ -156,6 +169,15 @@ impl Game {
         } else {
             None
         };
+
+        // Check entity positions before reading `ty.hooks` or building hitboxes.
+        // Matches `visit_sections`'s 2-block horizontal and 4-block downward reach.
+        let min_x = bounds.min[0] - 2.0;
+        let max_x = bounds.max[0] + 2.0;
+        let min_y = bounds.min[1] - 4.0;
+        let max_y = bounds.max[1];
+        let min_z = bounds.min[2] - 2.0;
+        let max_z = bounds.max[2] + 2.0;
 
         let mut others = SmallVec::<[Slot; 32]>::new();
         let mut players = SmallVec::<[usize; 4]>::new();
@@ -165,54 +187,86 @@ impl Game {
             if other == slot {
                 return;
             }
-            let pool = other.pool();
-            let (other_bounds, other_uuid) = match pool {
+            let is_non_passenger = match other.pool() {
                 BOATS => {
                     let b = self.entities.boat(other);
-                    if b.removed {
+                    if b.pos[0] <= min_x
+                        || b.pos[0] >= max_x
+                        || b.pos[2] <= min_z
+                        || b.pos[2] >= max_z
+                        || b.pos[1] <= min_y
+                        || b.pos[1] >= max_y
+                        || b.removed
+                        || !intersects(&bounds, &b.bounds())
+                    {
                         return;
                     }
-                    (b.bounds(), b.uuid)
+                    if has_teams && !board.allows_push(self_team, board.entity_team_index(b.uuid)) {
+                        return;
+                    }
+                    b.vehicle == 0
                 }
                 CARTS => {
                     let c = self.entities.cart(other);
-                    if c.removed {
+                    if c.pos[0] <= min_x
+                        || c.pos[0] >= max_x
+                        || c.pos[2] <= min_z
+                        || c.pos[2] >= max_z
+                        || c.pos[1] <= min_y
+                        || c.pos[1] >= max_y
+                        || c.removed
+                        || !intersects(&bounds, &c.bounds())
+                    {
                         return;
                     }
-                    (c.bounds(), c.uuid)
+                    if has_teams && !board.allows_push(self_team, board.entity_team_index(c.uuid)) {
+                        return;
+                    }
+                    c.vehicle == 0
                 }
                 _ if other.is_mob() => {
                     let m = self.entities.mob(other);
-                    if !m.ty.hooks.pushable || m.health <= 0.0 || m.death_ticks >= 20 {
+                    if m.pos[0] <= min_x
+                        || m.pos[0] >= max_x
+                        || m.pos[2] <= min_z
+                        || m.pos[2] >= max_z
+                        || m.pos[1] <= min_y
+                        || m.pos[1] >= max_y
+                        || !m.ty.hooks.pushable
+                        || m.health <= 0.0
+                        || m.death_ticks >= 20
+                        || !intersects(&bounds, &m.bbox())
+                        || self.has_passengers(m.id)
+                        || mob_is_sleeping(m)
+                        || mob_on_climbable(&self.world, m)
+                    {
                         return;
                     }
-                    (m.bbox(), m.uuid.as_u128())
+                    if has_teams
+                        && !board.allows_push(self_team, board.entity_team_index(m.uuid.as_u128()))
+                    {
+                        return;
+                    }
+                    m.vehicle == 0
                 }
                 _ => return,
             };
-            if !intersects(&bounds, &other_bounds) {
-                return;
-            }
-            if other.is_mob() {
-                let m = self.entities.mob(other);
-                if self.has_passengers(m.id)
-                    || mob_is_sleeping(m)
-                    || mob_on_climbable(&self.world, m)
-                {
-                    return;
-                }
-            }
-            if has_teams && !board.allows_push(self_team, board.entity_team_index(other_uuid)) {
-                return;
-            }
-            if self.entities.parent(other).is_none() {
+            if is_non_passenger {
                 non_passengers += 1;
             }
-            others.push(other);
+            if pushes {
+                others.push(other);
+            }
         });
 
         for (index, player) in self.players.iter().enumerate() {
-            if player.vitals.is_dead()
+            if player.position[0] <= min_x
+                || player.position[0] >= max_x
+                || player.position[2] <= min_z
+                || player.position[2] >= max_z
+                || player.position[1] <= min_y
+                || player.position[1] >= max_y
+                || player.vitals.is_dead()
                 || player.game_mode == GameMode::Spectator
                 || player.sleep.bed.is_some()
                 || !intersects(&bounds, &player.hitbox())
@@ -228,29 +282,27 @@ impl Game {
             if player.controls.vehicle == 0 {
                 non_passengers += 1;
             }
-            players.push(index);
-        }
-
-        if others.is_empty() && players.is_empty() {
-            return;
-        }
-
-        if alive {
-            let limit = self
-                .world
-                .game_rules()
-                .get_int("minecraft:max_entity_cramming", 24);
-            if limit > 0 && non_passengers >= limit && self.rng.below(4) == 0 {
-                self.effect_damage(Living::Mob(slot), DamageKind::Cramming, 6.0);
+            if pushes {
+                players.push(index);
             }
+        }
+
+        if alive && limit > 0 && non_passengers >= limit && self.rng.below(4) == 0 {
+            self.effect_damage(Living::Mob(slot), DamageKind::Cramming, 6.0);
+        }
+
+        if !pushes || (others.is_empty() && players.is_empty()) {
+            return;
         }
 
         let mob = self.entities.mob(slot);
         let has_riders = self.has_passengers(id);
         let in_tree = mob.vehicle != 0 || has_riders;
-        // Glowberry still runs motion on NoAI mobs; skipping their velocity
-        // update keeps NoAI mobs stationary when bumped, matching vanilla's
-        // visible positions while still letting them push AI mobs and cram.
+        // Vanilla keeps accumulating push velocity (`Motion`) on NoAI mobs
+        // without moving them, so clearing NoAI launches them. Glowberry still
+        // runs motion on NoAI mobs, so we keep their push velocity at zero:
+        // visible positions match vanilla, while `Motion` and post-NoAI launch
+        // diverge.
         let self_can_move =
             mob.health > 0.0 && !mob.no_ai && !has_riders && !mob_on_climbable(&self.world, mob);
         let root_id = if in_tree {
@@ -299,6 +351,7 @@ impl Game {
                     let other_pos = self.entities.mob(other).pos;
                     if let Some([fx, fz]) = push_delta(other_pos, pos) {
                         let o = self.entities.mob_mut(other);
+                        // Kept at zero on NoAI mobs; see the NoAI comment above.
                         if !o.no_ai {
                             o.vel[0] -= fx;
                             o.vel[2] -= fz;
@@ -334,12 +387,11 @@ impl Game {
     ///
     /// Never modifies the player's position or sends motion packets: the client
     /// simulates its own push locally and reports its resulting position.
+    /// Sleeping players are not pushable by others, but still push and cram on
+    /// their own turn.
     pub(super) fn push_player_entities(&mut self, index: usize) {
         let player = &self.players[index];
-        if player.vitals.is_dead()
-            || player.game_mode == GameMode::Spectator
-            || player.sleep.bed.is_some()
-        {
+        if player.vitals.is_dead() || player.game_mode == GameMode::Spectator {
             return;
         }
         let bounds = player.hitbox();
@@ -352,51 +404,82 @@ impl Game {
             None
         };
 
+        let min_x = bounds.min[0] - 2.0;
+        let max_x = bounds.max[0] + 2.0;
+        let min_y = bounds.min[1] - 4.0;
+        let max_y = bounds.max[1];
+        let min_z = bounds.min[2] - 2.0;
+        let max_z = bounds.max[2] + 2.0;
+
         let mut others = SmallVec::<[Slot; 32]>::new();
         let mut non_passengers = 0_i32;
 
         self.entities.visit_sections(&bounds, |other| {
-            let pool = other.pool();
-            let (other_bounds, other_uuid) = match pool {
+            let is_non_passenger = match other.pool() {
                 BOATS => {
                     let b = self.entities.boat(other);
-                    if b.removed {
+                    if b.pos[0] <= min_x
+                        || b.pos[0] >= max_x
+                        || b.pos[2] <= min_z
+                        || b.pos[2] >= max_z
+                        || b.pos[1] <= min_y
+                        || b.pos[1] >= max_y
+                        || b.removed
+                        || !intersects(&bounds, &b.bounds())
+                    {
                         return;
                     }
-                    (b.bounds(), b.uuid)
+                    if has_teams && !board.allows_push(self_team, board.entity_team_index(b.uuid)) {
+                        return;
+                    }
+                    b.vehicle == 0
                 }
                 CARTS => {
                     let c = self.entities.cart(other);
-                    if c.removed {
+                    if c.pos[0] <= min_x
+                        || c.pos[0] >= max_x
+                        || c.pos[2] <= min_z
+                        || c.pos[2] >= max_z
+                        || c.pos[1] <= min_y
+                        || c.pos[1] >= max_y
+                        || c.removed
+                        || !intersects(&bounds, &c.bounds())
+                    {
                         return;
                     }
-                    (c.bounds(), c.uuid)
+                    if has_teams && !board.allows_push(self_team, board.entity_team_index(c.uuid)) {
+                        return;
+                    }
+                    c.vehicle == 0
                 }
                 _ if other.is_mob() => {
                     let m = self.entities.mob(other);
-                    if !m.ty.hooks.pushable || m.health <= 0.0 || m.death_ticks >= 20 {
+                    if m.pos[0] <= min_x
+                        || m.pos[0] >= max_x
+                        || m.pos[2] <= min_z
+                        || m.pos[2] >= max_z
+                        || m.pos[1] <= min_y
+                        || m.pos[1] >= max_y
+                        || !m.ty.hooks.pushable
+                        || m.health <= 0.0
+                        || m.death_ticks >= 20
+                        || !intersects(&bounds, &m.bbox())
+                        || self.has_passengers(m.id)
+                        || mob_is_sleeping(m)
+                        || mob_on_climbable(&self.world, m)
+                    {
                         return;
                     }
-                    (m.bbox(), m.uuid.as_u128())
+                    if has_teams
+                        && !board.allows_push(self_team, board.entity_team_index(m.uuid.as_u128()))
+                    {
+                        return;
+                    }
+                    m.vehicle == 0
                 }
                 _ => return,
             };
-            if !intersects(&bounds, &other_bounds) {
-                return;
-            }
-            if other.is_mob() {
-                let m = self.entities.mob(other);
-                if self.has_passengers(m.id)
-                    || mob_is_sleeping(m)
-                    || mob_on_climbable(&self.world, m)
-                {
-                    return;
-                }
-            }
-            if has_teams && !board.allows_push(self_team, board.entity_team_index(other_uuid)) {
-                return;
-            }
-            if self.entities.parent(other).is_none() {
+            if is_non_passenger {
                 non_passengers += 1;
             }
             others.push(other);
@@ -404,6 +487,12 @@ impl Game {
 
         for (other_index, other) in self.players.iter().enumerate() {
             if other_index == index
+                || other.position[0] <= min_x
+                || other.position[0] >= max_x
+                || other.position[2] <= min_z
+                || other.position[2] >= max_z
+                || other.position[1] <= min_y
+                || other.position[1] >= max_y
                 || other.vitals.is_dead()
                 || other.game_mode == GameMode::Spectator
                 || other.sleep.bed.is_some()
@@ -423,10 +512,7 @@ impl Game {
         }
 
         if non_passengers > 0 {
-            let limit = self
-                .world
-                .game_rules()
-                .get_int("minecraft:max_entity_cramming", 24);
+            let limit = self.cramming_limit();
             if limit > 0 && non_passengers >= limit && self.rng.below(4) == 0 {
                 self.effect_damage(Living::Player(index), DamageKind::Cramming, 6.0);
             }
@@ -466,6 +552,7 @@ impl Game {
                     let other_pos = self.entities.mob(other).pos;
                     if let Some([fx, fz]) = push_delta(other_pos, pos) {
                         let o = self.entities.mob_mut(other);
+                        // Kept at zero on NoAI mobs; see `push_mob_entities`.
                         if !o.no_ai {
                             o.vel[0] -= fx;
                             o.vel[2] -= fz;

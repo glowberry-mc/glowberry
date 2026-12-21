@@ -337,6 +337,9 @@ pub(crate) struct Game {
     item_entity_type: i32,
     orb_entity_type: i32,
     entity_chunks: HashMap<ChunkPos, entity_chunks::EntityChunkState>,
+    /// Per-tick cache of `minecraft:max_entity_cramming`, populated while
+    /// ticking entities and players so each turn avoids a rule lookup by name.
+    cramming_limit: Option<i32>,
 }
 
 pub(crate) struct Player {
@@ -774,6 +777,7 @@ impl Game {
             item_entity_type,
             orb_entity_type,
             entity_chunks: HashMap::new(),
+            cramming_limit: None,
         }
     }
 
@@ -2734,6 +2738,11 @@ impl Game {
         self.spawn_natural_mobs();
         self.run_random_ticks();
         self.run_block_events();
+        let prev_cramming = self.cramming_limit.replace(
+            self.world
+                .game_rules()
+                .get_int("minecraft:max_entity_cramming", 24),
+        );
         self.tick_entities();
         self.tick_lightning();
         for i in 0..self.players.len() {
@@ -2758,6 +2767,7 @@ impl Game {
             self.pick_up_items(i);
             self.pick_up_arrows(i);
         }
+        self.cramming_limit = prev_cramming;
         self.pick_up_orbs();
         self.step_on_plates();
         self.sync_entities();
