@@ -63,7 +63,8 @@ public final class ScoreboardProbe {
             initialise.invoke(server);
             var outPath = isRestart ? "restart.tsv" : "vanilla.tsv";
             try (var out = new PrintWriter(outPath)) {
-                var probe = new ScoreboardProbe(out, server.overworld(), mode.equals("time-clocks") || isRestart);
+                var probe = new ScoreboardProbe(out, server.overworld(),
+                    mode.equals("time-clocks") || mode.equals("sleep-clock") || isRestart);
                 if (isRestart) {
                     probe.timeClocksAfterRestart();
                 } else {
@@ -1356,7 +1357,75 @@ public final class ScoreboardProbe {
         }
     }
 
+    /**
+     * Sleep through the night on whole server ticks, recording the game time,
+     * the overworld clock, sky darkening and weather after every tick, and the
+     * SetTime packets in between, with the clock running, paused and stopped by
+     * the game rule, and with a storm to clear.
+     */
+    private void sleepClock() throws Exception {
+        awaitChunk();
+        var alice = reader("alice");
+        var server = world.getServer();
+        var cmds = server.getCommands();
+        var silent = server.createCommandSourceStack().withSuppressedOutput()
+            .withCallback((ok, value) -> { if (!ok) out.println("failed"); });
+        var site = new net.minecraft.core.BlockPos(8, 140, 8);
+        var bed = net.minecraft.world.level.block.Blocks.BED.red().defaultBlockState()
+            .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING,
+                net.minecraft.core.Direction.NORTH);
+        var part = net.minecraft.world.level.block.state.properties.BlockStateProperties.BED_PART;
+        var weather = world.getWeatherData();
+        for (String scenario : List.of("running", "paused", "rule-off", "storm")) {
+            out.println("scenario\t" + scenario);
+            var setup = new java.util.ArrayList<>(List.of("gamerule spawn_mobs false", "gamerule advance_time true",
+                "time resume", "gamerule advance_weather " + scenario.equals("storm"), "weather clear 1"));
+            if (scenario.equals("storm")) setup.add("weather thunder 6000");
+            setup.add("time set 17990");
+            for (String command : setup) {
+                out.println("setup\t" + command);
+                cmds.performPrefixedCommand(silent, command);
+            }
+            // Let the storm reach full strength first.
+            int warmup = scenario.equals("storm") ? 110 : 10;
+            out.println("warmup\t" + warmup);
+            for (int tick = 0; tick < warmup; tick++) tickWholeServer(false);
+            for (String command : switch (scenario) {
+                case "paused" -> List.of("time pause");
+                case "rule-off" -> List.of("gamerule advance_time false");
+                default -> List.<String>of();
+            }) {
+                out.println("setup\t" + command);
+                cmds.performPrefixedCommand(silent, command);
+            }
+            world.setBlock(site, bed.setValue(part, net.minecraft.world.level.block.state.properties.BedPart.HEAD),
+                net.minecraft.world.level.block.Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
+            world.setBlock(site.south(), bed.setValue(part, net.minecraft.world.level.block.state.properties.BedPart.FOOT),
+                net.minecraft.world.level.block.Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
+            alice.setPos(9.5, 140, 8.5);
+            var click = new net.minecraft.world.phys.BlockHitResult(net.minecraft.world.phys.Vec3.atCenterOf(site),
+                net.minecraft.core.Direction.UP, site, false);
+            world.getBlockState(site).useWithoutItem(world, alice, click);
+            out.println("sleeping\t" + alice.isSleeping());
+            for (int tick = 1; tick <= 104; tick++) {
+                tickWholeServer(true);
+                // Players tick with their connections, after the levels.
+                alice.doTick();
+                out.printf("state\t%d\tgame=%d\tclock=%d\tsky=%d\train=%s\tthunder=%s\training=%b\tthundering=%b\tsleeping=%b%n",
+                    tick, world.getGameTime(), world.getOverworldClockTime(), world.getSkyDarken(),
+                    world.getRainLevel(1), world.getThunderLevel(1), weather.isRaining(), weather.isThundering(),
+                    alice.isSleeping());
+            }
+            if (alice.isSleeping()) alice.stopSleepInBed(true, true);
+        }
+        server.getPlayerList().remove(alice);
+    }
+
     private void run(String mode) throws Exception {
+        if (mode.equals("sleep-clock")) {
+            sleepClock();
+            return;
+        }
         boolean execution = mode.equals("execute");
         boolean timeData = mode.equals("time-data");
         boolean timeClocks = mode.equals("time-clocks");

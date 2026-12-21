@@ -1173,6 +1173,13 @@ impl World {
         self.save_file(LevelFile::Weather(self.state().weather.clone()));
     }
 
+    /// Darkens the sky for the overworld clock and the current weather.
+    pub fn settle_sky(&mut self) {
+        let state = self.state_mut();
+        let hour = state.clocks[state.overworld_clock_id].total_ticks;
+        state.sky_darken = sky::darken(hour, state.rain_level, state.thunder_level);
+    }
+
     /// Advances the world clocks and overworld weather cycle by one tick.
     pub fn step_time_and_weather(&mut self) -> TimeWeatherStep {
         let time = self.time;
@@ -1182,8 +1189,6 @@ impl World {
                 clock.advance();
             }
         }
-        let hour = state.clocks[state.overworld_clock_id].total_ticks;
-
         let weather = &mut state.weather;
         if state.game_rules.advance_weather() {
             if weather.clear_weather_time > 0 {
@@ -1223,16 +1228,16 @@ impl World {
             (state.rain_level + if weather.raining { 0.01 } else { -0.01 }).clamp(0.0, 1.0);
         state.thunder_level =
             (state.thunder_level + if weather.thundering { 0.01 } else { -0.01 }).clamp(0.0, 1.0);
-        // Vanilla settles the sky's light after advancing the world clocks.
-        state.sky_darken = sky::darken(hour, state.rain_level, state.thunder_level);
-
-        TimeWeatherStep {
+        let step = TimeWeatherStep {
             sync_time: time % 20 == 0,
             raining_changed: ((prev_rain > 0.2) != (state.rain_level > 0.2))
                 .then_some(state.rain_level > 0.2),
             rain_level: (state.rain_level != prev_rain).then_some(state.rain_level),
             thunder_level: (state.thunder_level != prev_thunder).then_some(state.thunder_level),
-        }
+        };
+        // Vanilla settles the sky's light after advancing the world clocks.
+        self.settle_sky();
+        step
     }
 
     pub fn difficulty(&self) -> Difficulty {
