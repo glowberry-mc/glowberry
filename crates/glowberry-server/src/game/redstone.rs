@@ -26,9 +26,14 @@ pub struct Present<'a> {
     pub(super) players: &'a [Player],
 }
 
-fn ejection(
+/// How far a dispenser's throws stray from their line.
+const DISPENSER_SPREAD: f64 = 0.103365;
+
+/// Where a block throws an item from and how fast.
+pub(super) fn ejection(
     pos: BlockPos,
     facing: Direction,
+    spread: f64,
     mut draw: impl FnMut() -> f64,
 ) -> ([f64; 3], [f64; 3]) {
     let mut position = dispense_slot(pos, facing);
@@ -40,7 +45,7 @@ fn ejection(
     let step = facing.step().map(f64::from);
     let speed = draw() * 0.1 + 0.2;
     let velocity =
-        [step[0] * speed, 0.2, step[2] * speed].map(|centre| centre + 0.103365 * (draw() - draw()));
+        [step[0] * speed, 0.2, step[2] * speed].map(|centre| centre + spread * (draw() - draw()));
     (position, velocity)
 }
 
@@ -312,8 +317,9 @@ impl super::Game {
                 if left == 0 {
                     return;
                 }
-                let (position, velocity) =
-                    ejection(pos, facing, || self.world.block_random.next_double());
+                let (position, velocity) = ejection(pos, facing, DISPENSER_SPREAD, || {
+                    self.world.block_random.next_double()
+                });
                 #[cfg(test)]
                 if let Some(trace) = &mut self.world.trace {
                     trace.push(crate::world::Traced::Eject(
@@ -335,51 +341,61 @@ impl super::Game {
                 self.apply_effects(effects);
             }
             Dispense::Drop(stack) => {
-                let (position, velocity) = ejection(pos, facing, || self.rng.next_f64());
+                let (position, velocity) =
+                    ejection(pos, facing, DISPENSER_SPREAD, || self.rng.next_f64());
                 self.spawn_item(position, velocity, stack, 0, None);
             }
             Dispense::Shoot(ammunition) => {
-                let Some(launch) = crate::block::dispenser::launch(&ammunition) else {
-                    return;
-                };
-                let position = std::array::from_fn(|i| {
-                    f64::from([pos.x, pos.y, pos.z][i])
-                        + 0.5
-                        + step[i] * launch.scale
-                        + launch.offset[i]
-                });
-                if ammunition.item().name() == "minecraft:fire_charge" {
-                    // Unlike a blaze the dispenser starts the charge at full speed.
-                    let velocity =
-                        projectile::launch(step, launch.power, launch.uncertainty, &mut self.rng);
-                    let slot = self.launch_small_fireball((0, 0), position, velocity);
-                    self.entities.fireball_mut(slot).velocity = velocity;
-                    return;
-                }
-                let ty = if ammunition.item().name() == projectile::ROCKET.name {
-                    &projectile::ROCKET
-                } else {
-                    projectile::Thrown::from_item(ammunition.item())
-                        .map_or(&projectile::ARROW, |kind| kind.projectile())
-                };
-                self.launch_projectile(
-                    ty,
-                    Shot {
-                        owner: (0, 0),
-                        position,
-                        direction: step,
-                        inherited: [0.; 3],
-                        speed: launch.power,
-                        spread: launch.uncertainty,
-                        base_damage: 2.0,
-                        critical: false,
-                        pickup: Pickup::Allowed,
-                        ammunition,
-                        weapon: ItemStack::EMPTY,
-                    },
-                );
+                let centre = [pos.x, pos.y, pos.z].map(|axis| f64::from(axis) + 0.5);
+                self.shoot_ammunition((0, 0), centre, facing, &ammunition);
             }
         }
+    }
+
+    /// Shoots an item as a dispenser would, or answers false if it can't be shot.
+    pub(super) fn shoot_ammunition(
+        &mut self,
+        owner: (i32, u128),
+        from: [f64; 3],
+        facing: Direction,
+        ammunition: &ItemStack,
+    ) -> bool {
+        let Some(launch) = crate::block::dispenser::launch(ammunition) else {
+            return false;
+        };
+        let step = facing.step().map(f64::from);
+        let position = std::array::from_fn(|i| from[i] + step[i] * launch.scale + launch.offset[i]);
+        if ammunition.item().name() == "minecraft:fire_charge" {
+            // Unlike a blaze the dispenser starts the charge at full speed.
+            let velocity =
+                projectile::launch(step, launch.power, launch.uncertainty, &mut self.rng);
+            let slot = self.launch_small_fireball(owner, position, velocity);
+            self.entities.fireball_mut(slot).velocity = velocity;
+            return true;
+        }
+        let ty = if ammunition.item().name() == projectile::ROCKET.name {
+            &projectile::ROCKET
+        } else {
+            projectile::Thrown::from_item(ammunition.item())
+                .map_or(&projectile::ARROW, |kind| kind.projectile())
+        };
+        self.launch_projectile(
+            ty,
+            Shot {
+                owner,
+                position,
+                direction: step,
+                inherited: [0.; 3],
+                speed: launch.power,
+                spread: launch.uncertainty,
+                base_damage: 2.0,
+                critical: false,
+                pickup: Pickup::Allowed,
+                ammunition: ammunition.with_count(1),
+                weapon: ItemStack::EMPTY,
+            },
+        );
+        true
     }
 
     /// Carries every block a piston is moving half a block on, or sets it

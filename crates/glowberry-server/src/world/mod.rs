@@ -117,7 +117,7 @@ use tracing::{error, info};
 
 use crate::{
     block_entity::{
-        BlockEntityData, LocalPos, StorageBlockEntity, StorageKind,
+        BlockEntityData, LocalPos, StorageBlockEntity, StorageKind, TickerKind,
         furnace::{FurnaceKind, Tick as FurnaceTick},
         transfer::{HopperContents, hopper_facing},
     },
@@ -497,8 +497,8 @@ pub struct World {
     inventory_tickers: Vec<InventoryTicker>,
     ticking_inventories: bool,
     inventories_pending: bool,
-    /// Loaded monster spawners, which count down while a player is near.
-    spawner_tickers: Vec<BlockPos>,
+    /// Loaded spawners, which act while a player is near.
+    nbt_tickers: Vec<(BlockPos, TickerKind)>,
     /// Blocks pistons are moving, in the order they set off, which is the
     /// order they advance and arrive in.
     pub(crate) moving_blocks: Vec<BlockPos>,
@@ -918,7 +918,7 @@ impl World {
             inventory_tickers: Vec::new(),
             ticking_inventories: false,
             inventories_pending: false,
-            spawner_tickers: Vec::new(),
+            nbt_tickers: Vec::new(),
             moving_blocks: Vec::new(),
             handling_tick: false,
             open_inventories: OpenInventories::default(),
@@ -1400,13 +1400,11 @@ impl World {
                             }
                         }
                         InventoryTicker::load_chunk(&mut self.inventory_tickers, pos, &chunk);
-                        self.spawner_tickers.extend(
-                            chunk
-                                .block_entities
-                                .iter()
-                                .filter(|entry| is_spawner_entity(&entry.data))
-                                .map(|entry| entry.pos.world_pos(pos)),
-                        );
+                        self.nbt_tickers
+                            .extend(chunk.block_entities.iter().filter_map(|entry| {
+                                let kind = ticker_kind(&entry.data)?;
+                                Some((entry.pos.world_pos(pos), kind))
+                            }));
                         if has_heart {
                             chunk.block_positions(pos, block::CREAKING_HEART.block(), |pos| {
                                 self.hearts.push(Heart {
@@ -2036,6 +2034,22 @@ impl World {
                             chunk
                                 .set_block_entity(local, BlockEntityData::from_nbt(Box::new(data)));
                         }
+                        "minecraft:trial_spawner" | "minecraft:vault" => {
+                            let data = glowberry_nbt::Compound::new().with("id", kind.name());
+                            chunk.set_block_entity(
+                                local,
+                                BlockEntityData::Unmodelled(Box::new(data)),
+                            );
+                            let ticker = if kind.name() == "minecraft:vault" {
+                                TickerKind::Vault
+                            } else {
+                                TickerKind::TrialSpawner
+                            };
+                            let entry = (pos, ticker);
+                            if !self.nbt_tickers.contains(&entry) {
+                                self.nbt_tickers.push(entry);
+                            }
+                        }
                         "minecraft:lectern" => {
                             chunk.set_block_entity(local, BlockEntityData::Lectern(Box::default()))
                         }
@@ -2172,8 +2186,10 @@ impl World {
             if matches!(&data, BlockEntityData::Moving(_)) {
                 self.moving_blocks.push(pos);
             }
-            if is_spawner_entity(&data) && !self.spawner_tickers.contains(&pos) {
-                self.spawner_tickers.push(pos);
+            if let Some(kind) = ticker_kind(&data)
+                && !self.nbt_tickers.contains(&(pos, kind))
+            {
+                self.nbt_tickers.push((pos, kind));
             }
             self.sign_editors.remove(&pos);
             if !self.open_inventories.is_empty()
@@ -2218,34 +2234,39 @@ impl World {
             .saturating_sub(i64::from(self.inventories_pending))
     }
 
-    /// The loaded monster spawners, dropping any that were broken or whose
-    /// chunk has gone.
-    pub fn spawner_positions(&mut self) -> Vec<BlockPos> {
+    /// The loaded spawners and vaults, dropping any that were broken or whose chunk has
+    /// gone.
+    pub fn nbt_ticker_positions(&mut self) -> Vec<(BlockPos, TickerKind)> {
         // Only looking: a chunk handed out to change is copied first if a
         // save is waiting for it.
         let chunks = &self.chunks;
-        self.spawner_tickers.retain(|&pos| {
+        self.nbt_tickers.retain(|&(pos, kind)| {
             LocalPos::from_block(pos)
                 .zip(chunks.get(&ChunkPos::of_block(pos)))
-                .is_some_and(|(local, chunk)| chunk.spawner_nbt(local).is_some())
+                .is_some_and(|(local, chunk)| chunk.ticker_nbt(local, kind).is_some())
         });
-        self.spawner_tickers.clone()
+        self.nbt_tickers.clone()
     }
 
-    /// A spawner's saved NBT, to read.
-    pub fn spawner_nbt(&self, pos: BlockPos) -> Option<&glowberry_nbt::Compound> {
+    /// The saved NBT of a spawner or vault, to read.
+    pub fn ticker_nbt(&self, pos: BlockPos, kind: TickerKind) -> Option<&glowberry_nbt::Compound> {
         let local = LocalPos::from_block(pos)?;
         self.chunks
             .get(&ChunkPos::of_block(pos))?
-            .spawner_nbt(local)
+            .ticker_nbt(local, kind)
     }
 
-    /// A spawner's saved NBT, to change, marking its chunk for saving.
-    pub fn spawner_nbt_mut(&mut self, pos: BlockPos) -> Option<&mut glowberry_nbt::Compound> {
+    /// The saved NBT of a spawner or vault, to change, marking its chunk
+    /// for saving.
+    pub fn ticker_nbt_mut(
+        &mut self,
+        pos: BlockPos,
+        kind: TickerKind,
+    ) -> Option<&mut glowberry_nbt::Compound> {
         let local = LocalPos::from_block(pos)?;
         let at = ChunkPos::of_block(pos);
-        self.chunks.get(&at)?.spawner_nbt(local)?;
-        self.chunks.get_mut(&at)?.spawner_nbt_mut(local)
+        self.chunks.get(&at)?.ticker_nbt(local, kind)?;
+        self.chunks.get_mut(&at)?.ticker_nbt_mut(local, kind)
     }
 
     pub(crate) fn wake_inventory_at(&mut self, pos: BlockPos) {
@@ -2938,8 +2959,11 @@ pub(crate) fn portal_room(seed: i64) -> (ChunkPos, Box<Chunk>, BlockPos) {
     (centre, chunk, spawner)
 }
 
-fn is_spawner_entity(data: &BlockEntityData) -> bool {
-    matches!(data, BlockEntityData::Unmodelled(nbt) if crate::block_entity::is_spawner(nbt))
+fn ticker_kind(data: &BlockEntityData) -> Option<TickerKind> {
+    match data {
+        BlockEntityData::Unmodelled(nbt) => TickerKind::of(nbt),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

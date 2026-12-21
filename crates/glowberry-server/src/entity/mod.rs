@@ -18,6 +18,7 @@ pub mod fireball;
 pub mod frame;
 pub mod item;
 pub mod mob;
+pub mod ominous;
 pub mod orb;
 pub mod painting;
 pub mod physics;
@@ -46,6 +47,7 @@ use falling_block::FallingBlock;
 use fireball::Fireball;
 use item::DroppedItem;
 use mob::{Mob, MobRegistry};
+use ominous::OminousItem;
 use orb::Orb;
 use physics::{BubbleSurfaces, Terrain};
 use saved::StoredEntity;
@@ -111,7 +113,8 @@ pub const BOATS: usize = CRYSTALS + 1;
 pub const FRAMES: usize = BOATS + 1;
 pub const FANGS: usize = FRAMES + 1;
 pub const PAINTINGS: usize = FANGS + 1;
-const FIRST_MOB: usize = PAINTINGS + 1;
+pub const OMINOUS_ITEMS: usize = PAINTINGS + 1;
+const FIRST_MOB: usize = OMINOUS_ITEMS + 1;
 
 #[derive(Clone)]
 pub struct Fangs {
@@ -182,6 +185,7 @@ pub struct Entities {
     crystals: Pool<Crystal>,
     frames: Pool<frame::Frame>,
     paintings: Pool<painting::Painting>,
+    ominous_items: Pool<OminousItem>,
     mobs: Vec<Pool<Mob>>,
     pub links: riding::Links,
     /// Victim id to attacker id and victim tick. Only mobs hit in this session need an entry.
@@ -513,6 +517,18 @@ impl Entities {
         self.fangs.get_mut(slot)
     }
 
+    pub fn add_ominous_item(&mut self, entity: OminousItem) -> Slot {
+        let (id, pos) = (entity.id, entity.pos);
+        let slot = self.ominous_items.add(OMINOUS_ITEMS, entity);
+        self.insert(slot, id, pos)
+    }
+    pub fn ominous_item(&self, slot: Slot) -> &OminousItem {
+        self.ominous_items.get(slot)
+    }
+    pub fn ominous_item_mut(&mut self, slot: Slot) -> &mut OminousItem {
+        self.ominous_items.get_mut(slot)
+    }
+
     pub fn add_eye(&mut self, entity: Eye) -> Slot {
         let (id, pos) = (entity.id, entity.pos);
         let slot = self.eyes.add(EYES, entity);
@@ -632,6 +648,10 @@ impl Entities {
                 (!entity.removed).then(|| StoredEntity::Cloud(entity.clone()))
             }
             FANGS => (!self.removed(slot)).then(|| StoredEntity::Fangs(self.fangs(slot).clone())),
+            OMINOUS_ITEMS => {
+                let entity = self.ominous_item(slot);
+                (!entity.removed).then(|| StoredEntity::OminousItem(entity.clone()))
+            }
             BOBBERS => None, // A line only lives as long as its owner is here.
             EYES => {
                 let eye = self.eye(slot);
@@ -656,7 +676,7 @@ impl Entities {
             ARROWS => self.arrow(slot).on_ground,
             FALLING_BLOCKS => self.falling_block(slot).on_ground,
             TNT => self.tnt(slot).on_ground,
-            FRAMES | PAINTINGS | FANGS => false,
+            FRAMES | PAINTINGS | FANGS | OMINOUS_ITEMS => false,
             CRYSTALS => self.crystal(slot).on_ground,
             CARTS => self.cart(slot).on_ground,
             BOATS => self.boat(slot).on_ground,
@@ -704,7 +724,7 @@ impl Entities {
             }
             PAINTINGS => (!self.removed(slot)).then(|| self.painting(slot).bounds()),
             FRAMES => (!self.removed(slot)).then(|| self.frame(slot).bounds()),
-            EYES | FANGS => None,
+            EYES | FANGS | OMINOUS_ITEMS => None,
             CARTS => {
                 let cart = self.cart(slot);
                 (!cart.removed).then(|| cart.bounds())
@@ -801,6 +821,10 @@ impl Entities {
                 let f = self.fangs(slot);
                 (f.id, f.uuid, f.pos)
             }
+            OMINOUS_ITEMS => {
+                let entity = self.ominous_item(slot);
+                (entity.id, entity.uuid, entity.pos)
+            }
             EYES => {
                 let eye = self.eye(slot);
                 (eye.id, eye.uuid, eye.pos)
@@ -847,6 +871,7 @@ impl Entities {
             FRAMES => (self.frame(slot).name(), &self.frame(slot).saved.extra),
             CRYSTALS => (crystal::NAME, &self.crystal(slot).saved.extra),
             EYES => (eye::NAME, &self.eye(slot).saved.extra),
+            OMINOUS_ITEMS => (ominous::NAME, &self.ominous_item(slot).saved.extra),
             _ => {
                 let mob = self.mob(slot);
                 (mob.type_id.name(), &mob.extra)
@@ -874,6 +899,7 @@ impl Entities {
             FRAMES => &mut self.frame_mut(slot).saved.extra,
             CRYSTALS => &mut self.crystal_mut(slot).saved.extra,
             EYES => &mut self.eye_mut(slot).saved.extra,
+            OMINOUS_ITEMS => &mut self.ominous_item_mut(slot).saved.extra,
             FANGS => &mut self.fangs_mut(slot).saved.extra,
             CLOUDS => &mut self.cloud_mut(slot).saved.extra,
             BOBBERS => &mut self.bobber_mut(slot).extra,
@@ -897,6 +923,7 @@ impl Entities {
             FRAMES => self.frame(slot).removed,
             CRYSTALS => self.crystal(slot).removed,
             EYES => self.eye(slot).expired(),
+            OMINOUS_ITEMS => self.ominous_item(slot).removed,
             FANGS => self.fangs(slot).warmup < -22,
             _ => self.mob(slot).death_ticks >= 20,
         }
@@ -957,6 +984,7 @@ impl Entities {
                 FRAMES => self.frames.remove(slot),
                 CRYSTALS => self.crystals.remove(slot),
                 EYES => self.eyes.remove(slot),
+                OMINOUS_ITEMS => self.ominous_items.remove(slot),
                 FANGS => self.fangs.remove(slot),
                 pool => self.mobs[pool - FIRST_MOB].remove(slot),
             }
@@ -1014,7 +1042,7 @@ impl Entities {
             CARTS => &mut self.cart_mut(slot).velocity,
             BOATS => &mut self.boat_mut(slot).velocity,
             BOBBERS => &mut self.bobber_mut(slot).velocity,
-            EYES | CRYSTALS | FANGS | FRAMES | PAINTINGS | CLOUDS => return,
+            EYES | CRYSTALS | FANGS | FRAMES | PAINTINGS | OMINOUS_ITEMS | CLOUDS => return,
             _ => &mut self.mob_mut(slot).vel,
         };
         velocity[axis] = speed;
@@ -1052,7 +1080,7 @@ impl Entities {
                 BOATS => &mut self.boat_mut(slot).pos,
                 CLOUDS => &mut self.cloud_mut(slot).pos,
                 BOBBERS => &mut self.bobber_mut(slot).pos,
-                EYES | CRYSTALS | FANGS => return false,
+                EYES | CRYSTALS | FANGS | OMINOUS_ITEMS => return false,
                 FRAMES | PAINTINGS => return true,
                 _ => &mut self.mob_mut(slot).pos,
             };

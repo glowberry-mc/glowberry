@@ -1,0 +1,542 @@
+import com.mojang.authlib.GameProfile;
+import java.io.PrintWriter;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import net.minecraft.SharedConstants;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.gametest.framework.GameTestServer;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.Connection;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.network.protocol.game.*;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ClientInformation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.server.packs.repository.ServerPacksSource;
+import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.gamerules.GameRules;
+import net.minecraft.world.level.levelgen.LegacyRandomSource;
+import net.minecraft.world.level.storage.LevelStorageSource;
+import net.minecraft.world.level.storage.TagValueOutput;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * Runs the scripted plots in a file beside this one on whole vanilla ticks and records
+ * what two or more players see, the saved block entity and the mobs and items
+ * that appear. The world's random source is reseeded before every tick.
+ */
+public final class TrialProbe {
+    /** The block under test, at 8 160 8 unless the case names another place. */
+    static BlockPos SITE = new BlockPos(8, 160, 8);
+    static final int REACH = 3;
+    static final List<ServerPlayer> players = new ArrayList<>();
+    static final List<Recorder> recorders = new ArrayList<>();
+    static final Map<UUID, String> names = new HashMap<>();
+    static final Set<UUID> seen = new HashSet<>(), gone = new HashSet<>();
+    static final Map<Integer, String> shown = new HashMap<>();
+    static PrintWriter out;
+    static int mobs;
+    static int drawn;
+    static boolean noted, tracking;
+    static final List<String> used = new ArrayList<>();
+    /** Players fall while they tick, so they return to their spots before each world tick. */
+    static final Vec3[] spots = new Vec3[4];
+
+    /** Runs a task at a chosen place in the block entity phase. */
+    record Beat(BlockPos pos, Runnable task) implements net.minecraft.world.level.block.entity.TickingBlockEntity {
+        static final Set<Beat> LIVE = new HashSet<>();
+        @Override public void tick() { task.run(); }
+        @Override public boolean isRemoved() { return !LIVE.contains(this); }
+        @Override public BlockPos getPos() { return pos; }
+        @Override public String getType() { return "probe"; }
+        static Beat add(ServerLevel world, Runnable task) {
+            var beat = new Beat(SITE, task);
+            LIVE.add(beat);
+            world.addBlockEntityTicker(beat);
+            return beat;
+        }
+    }
+
+    static final class Recorder extends Connection {
+        final List<Packet<?>> packets = new ArrayList<>();
+        Recorder() { super(PacketFlow.SERVERBOUND); }
+        @Override public <T extends net.minecraft.network.PacketListener> void setupInboundProtocol(
+            net.minecraft.network.ProtocolInfo<T> protocol, T listener) {}
+        @Override public void send(Packet<?> packet, io.netty.channel.ChannelFutureListener listener, boolean flush) {
+            if (packet instanceof ClientboundBundlePacket bundle) bundle.subPackets().forEach(this::send);
+            else packets.add(packet);
+        }
+        @Override public boolean isConnected() { return true; }
+        @Override public void flushChannel() {}
+    }
+
+    public static void main(String[] args) {
+        try {
+            run(args);
+        } catch (Throwable failure) {
+            failure.printStackTrace();
+            System.exit(1);
+        }
+        System.exit(0);
+    }
+
+    static void run(String[] args) throws Exception {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+        var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("trials");
+        var packs = ServerPacksSource.createPackRepository(storage);
+        var server = GameTestServer.create(Thread.currentThread(), storage, packs, Optional.empty(), false, 1);
+        var initialise = GameTestServer.class.getDeclaredMethod("initServer");
+        initialise.setAccessible(true);
+        // The replay's world has seed 42, which named loot sequences and ominous items draw from.
+        var seed = net.minecraft.world.level.levelgen.WorldOptions.class.getDeclaredField("seed");
+        seed.setAccessible(true);
+        seed.setLong(server.getWorldGenSettings().options(), 42);
+        initialise.invoke(server);
+        var world = server.overworld();
+        server.setDifficulty(Difficulty.NORMAL, true);
+        var rules = world.getGameRules();
+        rules.set(GameRules.RANDOM_TICK_SPEED, 0, server);
+        rules.set(GameRules.ADVANCE_WEATHER, false, server);
+        rules.set(GameRules.ADVANCE_TIME, false, server);
+        command(server, "time set 6000");
+        // The plots fit in a small view, and four full ones dominate the tick.
+        server.getPlayerList().setViewDistance(3);
+        server.getPlayerList().setSimulationDistance(3);
+        load(world);
+        for (int i = 0; i < 4; i++) {
+            var recorder = new Recorder();
+            var profile = new GameProfile(new UUID(0, i + 1), "P" + i);
+            var player = new ServerPlayer(server, world, profile, ClientInformation.createDefault());
+            player.setPos(8.5, 300, 8.5);
+            server.getPlayerList().placeNewPlayer(recorder, player, CommonListenerCookie.createInitial(profile, false));
+            player.setGameMode(GameType.SPECTATOR);
+            player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
+            spots[i] = player.position();
+            players.add(player);
+            recorders.add(recorder);
+            names.put(profile.id(), "P" + i);
+        }
+        var field = Level.class.getDeclaredField("random");
+        field.setAccessible(true);
+        var random = new LegacyRandomSource(0);
+        field.set(world, random);
+        for (int i = 0; i < 100; i++) step(world);
+        var source = Path.of(args[0]);
+        script(world, random, source, source.getFileName().toString());
+    }
+
+    static void script(ServerLevel world, LegacyRandomSource random, Path source, String target) throws Exception {
+        out = new PrintWriter(target);
+        out.println("seed " + world.getSeed());
+        List<String[]> actions = new ArrayList<>();
+        String[] head = null;
+        List<String> each = List.of(""), next = null;
+        var script = new ArrayList<>(Files.readAllLines(source));
+        script.add("case end 0");
+        for (var line : script) {
+            line = line.strip();
+            if (line.isEmpty() || line.startsWith("#")) continue;
+            if (line.startsWith("case ") || line.startsWith("each ")) {
+                for (var word : each) {
+                    var filled = new ArrayList<String[]>();
+                    for (var action : actions) filled.add(java.util.Arrays.stream(action).map(part -> part.replace("%", word)).toArray(String[]::new));
+                    if (head != null) play(world, random, String.join(" ", head).replace("%", word).split(" "), filled);
+                }
+                actions = new ArrayList<>();
+                head = null;
+                each = List.of("");
+                if (line.startsWith("case ")) head = line.split(" ");
+                else next = List.of(line.substring(5).split(" "));
+                if (head != null && next != null) { each = next; next = null; }
+            } else actions.add(line.split(" ", 3));
+        }
+        out.close();
+    }
+
+    static void command(MinecraftServer server, String text) {
+        server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), text);
+    }
+
+    static void load(ServerLevel world) throws Exception {
+        var server = world.getServer();
+        var chunks = new ArrayList<ChunkPos>();
+        for (int x = -REACH; x <= REACH; x++) for (int z = -REACH; z <= REACH; z++) {
+            world.setChunkForced(x, z, true);
+            chunks.add(new ChunkPos(x, z));
+        }
+        long deadline = System.nanoTime() + 90_000_000_000L;
+        while (!chunks.stream().allMatch(world::areEntitiesActuallyLoadedAndTicking)) {
+            pump(world);
+            world.tick(() -> true);
+            if (System.nanoTime() >= deadline) throw new IllegalStateException("Fixture chunks never started ticking");
+        }
+    }
+
+    // Queued tasks only run once the server's own tick counter has moved on.
+    static void pump(ServerLevel world) throws Exception {
+        var server = world.getServer();
+        var clock = MinecraftServer.class.getDeclaredField("tickCount");
+        clock.setAccessible(true);
+        clock.setInt(server, clock.getInt(server) + 1);
+        var poll = MinecraftServer.class.getDeclaredMethod("pollTask");
+        poll.setAccessible(true);
+        for (int i = 0; i < 256 && (boolean) poll.invoke(server); i++) {}
+        for (int i = 0; i < 256 && world.getChunkSource().pollTask(); i++) {}
+    }
+
+    static void step(ServerLevel world) throws Exception {
+        pump(world);
+        for (int i = 0; i < players.size(); i++) {
+            players.get(i).setPos(spots[i]);
+            players.get(i).setDeltaMovement(Vec3.ZERO);
+            players.get(i).resetFallDistance();
+            if (!players.get(i).isDeadOrDying()) players.get(i).setHealth(20);
+        }
+        world.tick(() -> true);
+        for (var player : players) {
+            player.connection.chunkSender.sendNextChunks(player);
+            player.connection.chunkSender.onChunkBatchReceivedByClient(64);
+            player.doTick();
+        }
+    }
+
+    static List<Entity> entities(ServerLevel world) {
+        var found = new ArrayList<Entity>();
+        for (var entity : world.getAllEntities()) if (!(entity instanceof Player)) found.add(entity);
+        found.sort(java.util.Comparator.comparingInt(Entity::getId));
+        return found;
+    }
+
+    static CompoundTag save(Entity entity) {
+        var saved = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, entity.level().registryAccess());
+        entity.saveWithoutId(saved);
+        return saved.buildResult();
+    }
+
+    static String label(String text) {
+        for (var entry : names.entrySet()) {
+            var words = net.minecraft.core.UUIDUtil.uuidToIntArray(entry.getKey());
+            text = text.replace("[I;" + words[0] + "," + words[1] + "," + words[2] + "," + words[3] + "]",
+                "\"" + entry.getValue() + "\"");
+        }
+        return text.replace(" ", "\\s");
+    }
+
+    static void play(ServerLevel world, LegacyRandomSource random, String[] head, List<String[]> actions) throws Exception {
+        var server = world.getServer();
+        out.flush();
+        int ticks = Integer.parseInt(head[2]);
+        world.removeBlock(SITE, false);
+        SITE = head.length < 6 ? new BlockPos(8, 160, 8)
+            : new BlockPos(Integer.parseInt(head[3]), Integer.parseInt(head[4]), Integer.parseInt(head[5]));
+        for (var entity : entities(world)) entity.discard();
+        for (var pos : BlockPos.betweenClosed(-16, 159, -16, 32, 172, 32)) {
+            var state = pos.getY() < 160 ? Blocks.STONE : Blocks.AIR;
+            if (!world.getBlockState(pos).is(state))
+                world.setBlock(pos, state.defaultBlockState(), Block.UPDATE_SKIP_ALL_SIDEEFFECTS | Block.UPDATE_CLIENTS);
+        }
+        for (int i = 0; i < players.size(); i++) {
+            var player = players.get(i);
+            if (player.isRemoved() || player.isDeadOrDying()) {
+                player = server.getPlayerList().respawn(player, false, Entity.RemovalReason.KILLED);
+                player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
+                players.set(i, player);
+            }
+            player.setGameMode(GameType.SPECTATOR);
+            player.removeAllEffects();
+            player.getInventory().clearContent();
+            spots[i] = new Vec3(8.5, 300, 8.5);
+            player.setPos(8.5, 300, 8.5);
+            player.setHealth(20);
+        }
+        server.setDifficulty(Difficulty.NORMAL, true);
+        command(server, "random reset *");
+        // Every plot starts on the same beat of the twenty tick scan.
+        do {
+            step(world);
+            // Slimes that were dying split after the last plot was cleared.
+            for (var entity : entities(world)) entity.discard();
+        } while (world.getGameTime() % 20 != 0);
+        for (var recorder : recorders) recorder.packets.clear();
+        tracking = false;
+        int[] now = {0};
+        // Reseed just before the block under test takes its turn and draw
+        // once straight after it, so nothing else in the tick matters.
+        Beat.LIVE.clear();
+        step(world);
+        var dead = new ArrayList<String>();
+        Beat.add(world, () -> {
+            lost(world, dead::add);
+            random.setSeed(now[0] * 104729L + 31);
+        });
+        Beat sampler = null;
+        names.keySet().removeIf(id -> id.getMostSignificantBits() != 0);
+        seen.clear();
+        gone.clear();
+        mobs = 0;
+        out.println("case " + head[1] + " " + world.getGameTime());
+        String last = "", state = "";
+        for (int tick = 0; tick <= ticks; tick++) {
+            now[0] = tick;
+            boolean acted = false;
+            for (var action : actions) {
+                if (!due(action[0], tick)) continue;
+                act(world, action[1], action.length > 2 ? action[2] : "");
+                acted = true;
+            }
+            if (acted) {
+                Beat.LIVE.remove(sampler);
+                sampler = Beat.add(world, () -> drawn = random.nextInt());
+            }
+            if (tick == 0) {
+                for (var recorder : recorders) recorder.packets.clear();
+            }
+            step(world);
+            var lines = new ArrayList<>(used);
+            used.clear();
+            if (tracking) for (var entity : entities(world)) track(entity, lines);
+            else for (var entity : entities(world)) {
+                if (entity.distanceToSqr(Vec3.atCenterOf(SITE)) > 144 || !seen.add(entity.getUUID())) continue;
+                if (entity instanceof Mob mob) {
+                    names.put(mob.getUUID(), "M" + mobs++);
+                    mob.setNoAi(true);
+                    var data = save(mob);
+                    lines.add("mob " + EntityType.getKey(mob.getType()) + " " + mob.getX() + " " + mob.getY() + " " + mob.getZ()
+                        + " " + mob.getYRot() + " " + label(data.getCompoundOrEmpty("equipment").toString())
+                        + " " + label(data.getCompoundOrEmpty("drop_chances").toString())
+                        + " " + mob.getHealth() + " " + mob.isPersistenceRequired());
+                } else if (entity instanceof ItemEntity item) {
+                    var v = item.getDeltaMovement();
+                    var stack = item.getItem();
+                    lines.add("item " + item.getX() + " " + item.getY() + " " + item.getZ() + " " + v.x + " " + v.y + " " + v.z
+                        + " " + BuiltInRegistries.ITEM.getKey(stack.getItem()) + " " + stack.getCount()
+                        + " " + save(item).getIntOr("PickupDelay", -1));
+                    item.discard();
+                } else {
+                    var data = save(entity);
+                    data.remove("UUID");
+                    lines.add("entity " + EntityType.getKey(entity.getType()) + " " + label(data.toString()));
+                }
+            }
+            for (int i = 0; i < 2; i++) {
+                for (var packet : recorders.get(i).packets) {
+                    var text = tracking ? watch(packet) : null;
+                    if (text == null) text = describe(world, packet);
+                    if (text != null) lines.add("see " + i + " " + text);
+                }
+            }
+            for (var recorder : recorders) recorder.packets.clear();
+            dead.forEach(name -> lines.addFirst("gone " + name));
+            dead.clear();
+            lost(world, name -> lines.add("removed " + name));
+            var block = world.getBlockEntity(SITE);
+            var saved = block == null ? "-" : label(block.saveWithoutMetadata(world.registryAccess()).toString());
+            if (!saved.equals(last)) lines.add("nbt " + saved);
+            last = saved;
+            var shown = Integer.toString(Block.getId(world.getBlockState(SITE)));
+            if (!shown.equals(state)) lines.add("state " + shown);
+            state = shown;
+            for (int i = 0; i < players.size(); i++) {
+                for (var effect : players.get(i).getActiveEffects()) {
+                    if (!lines.isEmpty() || tick % 20 == 0) lines.add("effect " + i + " " + effect.getEffect().getRegisteredName() + " "
+                        + effect.getAmplifier() + " " + effect.getDuration());
+                }
+            }
+            if (!lines.isEmpty() || noted) {
+                noted = false;
+                out.println("t " + tick + " " + drawn);
+                for (var line : lines) out.println(line);
+            }
+        }
+    }
+
+    /** Names each recorded mob once when it has died or gone. */
+    static void lost(ServerLevel world, java.util.function.Consumer<String> report) {
+        for (var id : names.keySet()) {
+            var entity = world.getEntity(id);
+            if (id.getMostSignificantBits() != 0 && (entity == null || !entity.isAlive()) && gone.add(id)) report.accept(names.get(id));
+        }
+    }
+
+    /** An action runs on one tick, or on a range written first-last/step. */
+    static boolean due(String when, int tick) {
+        var f = when.split("[-/]");
+        int first = Integer.parseInt(f[0]);
+        if (f.length == 1) return tick == first;
+        return tick >= first && tick <= Integer.parseInt(f[1]) && (tick - first) % Integer.parseInt(f[2]) == 0;
+    }
+
+    static void act(ServerLevel world, String verb, String rest) throws Exception {
+        var server = world.getServer();
+        var f = rest.split(" ");
+        switch (verb) {
+            case "cmd" -> command(server, rest);
+            case "put" -> command(server, "setblock " + SITE.getX() + " " + SITE.getY() + " " + SITE.getZ() + " " + rest);
+            // Records the draw count of a tick on which nothing else is due.
+            case "note" -> noted = true;
+            // From here on every entity moves freely and is written out each tick.
+            case "track" -> tracking = true;
+            case "at" -> {
+                int i = Integer.parseInt(f[0]);
+                spots[i] = new Vec3(Double.parseDouble(f[1]), Double.parseDouble(f[2]), Double.parseDouble(f[3]));
+                players.get(i).setPos(spots[i]);
+            }
+            case "mode" -> players.get(Integer.parseInt(f[0])).setGameMode(GameType.byName(f[1]));
+            case "discard" -> {
+                int left = rest.isEmpty() ? Integer.MAX_VALUE : Integer.parseInt(f[0]);
+                for (var entity : entities(world)) if (entity instanceof Mob && left-- > 0) entity.discard();
+            }
+            case "kill" -> {
+                for (var entity : entities(world)) if (entity instanceof LivingEntity mob) mob.kill(world);
+            }
+            // Loose entities follow one another at `count` places in a row.
+            case "drop" -> {
+                for (int i = 0; i < Integer.parseInt(f[0]); i++) command(server, "summon ominous_item_spawner "
+                    + (i % 16 - 7.5 + SITE.getX()) + " 164.5 " + (i / 16 + 0.5 + SITE.getZ()) + " {spawn_item_after_ticks:20L,item:" + rest.substring(f[0].length() + 1) + "}");
+            }
+            // Players the vault has already paid.
+            case "crowd" -> {
+                var paid = new ArrayList<String>();
+                for (int i = 0; i < Integer.parseInt(f[0]); i++) paid.add("[I;0,0,1," + i + "]");
+                command(server, "data merge block " + SITE.getX() + " " + SITE.getY() + " " + SITE.getZ()
+                    + " {server_data:{rewarded_players:[" + String.join(",", paid) + "]}}");
+            }
+            case "die" -> players.get(Integer.parseInt(f[0])).setHealth(0);
+            case "move" -> {
+                for (var entity : entities(world)) if (entity instanceof Mob) entity.setPos(
+                    Double.parseDouble(f[0]), Double.parseDouble(f[1]), Double.parseDouble(f[2]));
+            }
+            // Writes out everything but mobs and players again.
+            case "again" -> {
+                for (var entity : entities(world)) if (!(entity instanceof Mob)) seen.remove(entity.getUUID());
+            }
+            // Saves the loose entities and loads them back as a chunk would.
+            case "renew" -> {
+                for (var entity : entities(world)) {
+                    if (entity instanceof Mob) continue;
+                    var data = save(entity);
+                    data.putString("id", EntityType.getKey(entity.getType()).toString());
+                    entity.discard();
+                    world.addFreshEntity(EntityType.loadEntityRecursive(data, world,
+                        new net.minecraft.world.entity.EntitySpawnRequest(net.minecraft.world.entity.EntitySpawnReason.LOAD, false),
+                        net.minecraft.world.entity.EntityProcessor.NOP));
+                }
+            }
+            case "reload" -> {
+                var block = world.getBlockEntity(SITE);
+                var state = world.getBlockState(SITE);
+                var data = block.saveWithFullMetadata(world.registryAccess());
+                world.removeBlockEntity(SITE);
+                world.setBlockEntity(net.minecraft.world.level.block.entity.BlockEntity.loadStatic(
+                    SITE, state, data, world.registryAccess()));
+            }
+            case "hold" -> {
+                var player = players.get(Integer.parseInt(f[0]));
+                command(server, "item replace entity P" + f[0] + " weapon.mainhand with " + rest.substring(2));
+            }
+            case "use" -> {
+                // use <player> <x> <y> <z> <face>
+                var player = players.get(Integer.parseInt(f[0]));
+                var pos = new BlockPos(Integer.parseInt(f[1]), Integer.parseInt(f[2]), Integer.parseInt(f[3]));
+                var face = net.minecraft.core.Direction.byName(f[4]);
+                var hit = new BlockHitResult(Vec3.atCenterOf(pos), face, pos, false);
+                var result = player.gameMode.useItemOn(player, world, player.getMainHandItem(), InteractionHand.MAIN_HAND, hit);
+                var held = player.getMainHandItem();
+                used.add("used " + f[0] + " " + result.consumesAction() + " " + BuiltInRegistries.ITEM.getKey(held.getItem()) + " " + held.getCount());
+            }
+            default -> throw new IllegalArgumentException(verb);
+        }
+    }
+
+    static void track(Entity entity, List<String> lines) {
+        if (entity instanceof ServerPlayer) return;
+        var name = names.computeIfAbsent(entity.getUUID(), id -> "E" + mobs++);
+        var v = entity.getDeltaMovement();
+        lines.add("at " + name + " " + EntityType.getKey(entity.getType()).getPath() + " " + entity.getX() + " " + entity.getY() + " " + entity.getZ()
+            + " " + v.x + " " + v.y + " " + v.z + " " + entity.getYRot() + " " + entity.getXRot() + " " + entity.getYHeadRot()
+            + " " + entity.onGround() + " " + entity.getPose() + (entity instanceof LivingEntity mob ? " " + mob.getHealth() : ""));
+    }
+
+    static String watch(Packet<?> packet) {
+        if (packet instanceof ClientboundSoundPacket p)
+            return "sound " + p.getSound().getRegisteredName() + " " + p.getSource().getName() + " " + p.getX() + " " + p.getY() + " " + p.getZ()
+                + " " + p.getVolume() + " " + p.getPitch();
+        if (packet instanceof net.minecraft.network.protocol.game.ClientboundSoundEntityPacket p)
+            return "voice " + p.getSound().getRegisteredName() + " " + p.getSource().getName() + " " + p.getVolume() + " " + p.getPitch();
+        if (packet instanceof net.minecraft.network.protocol.game.ClientboundExplodePacket p)
+            return "explode " + label(p.toString());
+        if (packet instanceof net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket p) return "motion " + shown.getOrDefault(p.id(), "" + p.id()) + " " + p.movement();
+        if (packet instanceof net.minecraft.network.protocol.game.ClientboundDamageEventPacket p)
+            return "damage " + shown.getOrDefault(p.entityId(), "" + p.entityId()) + " " + p.sourceType().getRegisteredName() + " " + shown.getOrDefault(p.sourceCauseId(), "" + p.sourceCauseId()) + " " + shown.getOrDefault(p.sourceDirectId(), "" + p.sourceDirectId());
+        if (packet instanceof net.minecraft.network.protocol.game.ClientboundEntityEventPacket p) return "status " + p.getEventId();
+        if (packet instanceof ClientboundSetEntityDataPacket p) {
+            var text = new StringBuilder("metadata " + shown.getOrDefault(p.id(), "" + p.id()));
+            for (var value : p.packedItems()) text.append(" ").append(value.id()).append("=").append(label(value.value().toString()));
+            return text.toString();
+        }
+        return null;
+    }
+
+    static String describe(ServerLevel world, Packet<?> packet) {
+        if (packet instanceof ClientboundBlockUpdatePacket p)
+            return p.getPos().equals(SITE) ? "block " + Block.getId(p.getBlockState()) : null;
+        if (packet instanceof ClientboundSectionBlocksUpdatePacket p) {
+            var text = new StringBuilder("section");
+            p.runUpdates((pos, state) -> { if (pos.equals(SITE)) text.append(" ").append(Block.getId(state)); });
+            return text.length() > 7 ? text.toString() : null;
+        }
+        if (packet instanceof ClientboundBlockEntityDataPacket p) {
+            return p.getPos().equals(SITE) ? "data " + label(p.getTag().toString()) : null;
+        }
+        if (packet instanceof ClientboundLevelEventPacket p)
+            return "event " + p.getType() + " " + p.getPos().getX() + " " + p.getPos().getY() + " " + p.getPos().getZ() + " " + p.getData();
+        if (packet instanceof ClientboundBlockEventPacket p && p.getPos().equals(SITE)) return "action " + p.getB0() + " " + p.getB1();
+        // Mobs burn in the sun and items hurt players; only the blocks' own sounds matter.
+        if (packet instanceof ClientboundSoundPacket p)
+            return p.getSound().getRegisteredName().startsWith("minecraft:entity.") ? null : "sound " + p.getSound().getRegisteredName() + " " + p.getSource().getName() + " " + p.getX() + " " + p.getY() + " " + p.getZ()
+                + " " + p.getVolume() + " " + p.getPitch();
+        if (packet instanceof ClientboundLevelParticlesPacket p)
+            return "particles " + BuiltInRegistries.PARTICLE_TYPE.getKey(p.particle().getType()) + " " + p.x() + " " + p.y() + " " + p.z()
+                + " " + p.count();
+        if (packet instanceof ClientboundAddEntityPacket p) {
+            shown.put(p.getId(), EntityType.getKey(p.getType()).toString());
+            return "add " + EntityType.getKey(p.getType()) + " " + p.getData();
+        }
+        if (packet instanceof ClientboundSetEntityDataPacket p && shown.getOrDefault(p.id(), "").endsWith("ominous_item_spawner")) {
+            var text = new StringBuilder("metadata");
+            for (var value : p.packedItems()) text.append(" ").append(value.id()).append("=").append(label(value.value().toString()));
+            return text.toString();
+        }
+        if (packet instanceof ClientboundUpdateMobEffectPacket p) return "effect " + p.getEffect().getRegisteredName() + " " + p.getEffectAmplifier() + " " + p.getEffectDurationTicks();
+        if (packet instanceof ClientboundRemoveMobEffectPacket p) return "uneffect " + p.effect().getRegisteredName();
+        return null;
+    }
+}

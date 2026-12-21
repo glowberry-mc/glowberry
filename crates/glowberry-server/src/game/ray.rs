@@ -99,6 +99,12 @@ impl Ray {
         self.trace(world, Fluids::Ignore, Shape::Visual).is_some()
     }
 
+    /// Whether nothing but the block at `pos` stands in the way.
+    pub(super) fn sees_block(&self, world: &block::BlockView<'_>, pos: BlockPos) -> bool {
+        self.trace(world, Fluids::Ignore, Shape::Visual)
+            .is_none_or(|(hit, ..)| hit == pos)
+    }
+
     pub(super) fn target(
         &self,
         world: &block::BlockView<'_>,

@@ -303,6 +303,11 @@ impl Game {
                                 entities.fangs(slot)
                             )]
                         }
+                        crate::entity::OMINOUS_ITEMS => {
+                            super::ominous::pairing(entities.ominous_item(slot))
+                                .into_iter()
+                                .collect()
+                        }
                         EYES => super::eyes::pairing(entities.eye(slot))
                             .into_iter()
                             .collect(),
@@ -326,7 +331,8 @@ impl Game {
                 | CRYSTALS
                 | crate::entity::FANGS
                 | crate::entity::FRAMES
-                | crate::entity::PAINTINGS => {}
+                | crate::entity::PAINTINGS
+                | crate::entity::OMINOUS_ITEMS => {}
                 ARROWS => self.sync_arrow(slot, has_viewers),
                 FALLING_BLOCKS => self.sync_falling_block(slot, has_viewers),
                 crate::entity::BOATS => self.sync_boat(slot, has_viewers),
@@ -452,6 +458,9 @@ fn visible(entities: &Entities, slot: Slot, player: &super::Player) -> bool {
             !entities.removed(slot)
                 && (f.pos[0] - player.position[0]).abs() <= range.min(96.)
                 && (f.pos[2] - player.position[2]).abs() <= range.min(96.)
+        }
+        crate::entity::OMINOUS_ITEMS => {
+            super::ominous::visible(entities.ominous_item(slot), player, range)
         }
         EYES => super::eyes::visible(entities.eye(slot), player, range),
         _ => entities.mob(slot).visible_from(player.position, range),

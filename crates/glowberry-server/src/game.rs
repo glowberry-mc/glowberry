@@ -105,6 +105,7 @@ mod leads;
 mod lightning;
 pub(crate) mod mobs;
 mod movement;
+mod ominous;
 mod orbs;
 mod pearls;
 #[cfg(feature = "plugins")]
@@ -128,6 +129,8 @@ mod stats;
 mod storage;
 mod survival;
 mod tnt;
+mod trials;
+mod vaults;
 mod vehicle_storage;
 mod villagers;
 mod writing;
@@ -352,6 +355,9 @@ pub(crate) struct Game {
     pathfinder: crate::entity::mob::navigation::SearchScratch,
     explosion: explosion::Scratch,
     spawning: spawning::Cycle,
+    trials: trials::Configs,
+    /// Vaults that lately turned an item away, and when.
+    vault_refusals: Vec<(BlockPos, i64)>,
     rng: Rng,
     item_entity_type: i32,
     orb_entity_type: i32,
@@ -797,6 +803,8 @@ impl Game {
             explosion: Default::default(),
             rng: crate::rng::new(),
             spawning,
+            trials: Default::default(),
+            vault_refusals: Vec::new(),
             item_entity_type,
             orb_entity_type,
             entity_chunks: HashMap::new(),
@@ -2405,6 +2413,9 @@ impl Game {
         };
 
         if can_use && !handled && self.use_navigation(index, pos, packet.hand) {
+            return;
+        }
+        if can_use && !handled && self.use_vault(index, pos, packet.hand) {
             return;
         }
         if can_use && !handled && self.place_cart(index, pos, packet.hand) {

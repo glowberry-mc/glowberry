@@ -47,6 +47,10 @@ pub struct RegisteredMob {
 }
 
 impl RegisteredMob {
+    pub fn id(self) -> EntityTypeId {
+        self.id
+    }
+
     pub fn translation(self) -> &'static str {
         self.definition.translation
     }

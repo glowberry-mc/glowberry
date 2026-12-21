@@ -212,12 +212,34 @@ impl Game {
         at: [f64; 3],
         yaw: f32,
     ) -> crate::entity::Slot {
+        self.spawn_grouped(ty, at, yaw, setup::Group::default())
+    }
+
+    /// A mob from a block's spawner, set up as `spawn_from_id` does.
+    pub(super) fn spawn_from_spawner(
+        &mut self,
+        ty: RegisteredMob,
+        at: [f64; 3],
+        yaw: f32,
+    ) -> crate::entity::Slot {
+        let mut group = setup::Group::default();
+        group.from_spawner = true;
+        self.spawn_grouped(ty, at, yaw, group)
+    }
+
+    fn spawn_grouped(
+        &mut self,
+        ty: RegisteredMob,
+        at: [f64; 3],
+        yaw: f32,
+        mut group: setup::Group,
+    ) -> crate::entity::Slot {
         let mut mob = Mob::new(ty, crate::host::uuid().as_u128(), at);
         mob.id = self.next_entity_id;
         mob.yaw = yaw;
         mob.head_yaw = yaw;
         let biome = self.world.biome(at.map(|v| v.floor() as i32));
-        setup::Group::default().place(
+        group.place(
             &mut SpawnWorld {
                 terrain: &self.world,
                 entities: &mut self.entities,

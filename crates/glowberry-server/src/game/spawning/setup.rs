@@ -15,6 +15,8 @@ pub(super) struct Group {
     spider_effect: Option<crate::effects::EffectId>,
     school: aquatic::Group,
     pub(super) solitary: bool,
+    /// Placed by a spawner, whose mobs never bring a mounted group.
+    pub(super) from_spawner: bool,
 }
 
 fn pickup(mob: &mut Mob, rng: &mut CarverRandom, factor: f32) {
@@ -194,7 +196,8 @@ impl Group {
             }
             mob.roll_spawn_traits(rng);
         }
-        if let Some(Jockey::Group(group)) = kind
+        if !self.from_spawner
+            && let Some(Jockey::Group(group)) = kind
             && group
                 .requires
                 .is_none_or(|item| mob.equipment("mainhand").item().name() == item)

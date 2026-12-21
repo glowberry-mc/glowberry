@@ -209,7 +209,10 @@ fn replay(key: &str) {
             .unwrap();
         }
         if spawner {
-            let nbt = game.world.spawner_nbt(pos).unwrap();
+            let nbt = game
+                .world
+                .ticker_nbt(pos, crate::block_entity::TickerKind::Spawner)
+                .unwrap();
             let entity = nbt
                 .compound("SpawnData")
                 .unwrap()

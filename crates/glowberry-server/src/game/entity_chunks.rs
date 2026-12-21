@@ -108,6 +108,10 @@ impl Game {
                 entity.id = id;
                 self.entities.add_fangs(entity)
             }
+            StoredEntity::OminousItem(mut entity) => {
+                entity.id = id;
+                self.entities.add_ominous_item(entity)
+            }
             StoredEntity::Eye(mut entity) => {
                 entity.id = id;
                 self.entities.add_eye(entity)

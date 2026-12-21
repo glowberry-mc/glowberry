@@ -549,7 +549,7 @@ impl BlockEntityData {
     /// Only the fields sent in chunk and block entity update packets.
     pub fn power_update(&self) -> Option<(&'static str, Tag)> {
         let (id, tag) = match self {
-            Self::Unmodelled(nbt) if is_spawner(nbt) => {
+            Self::Unmodelled(nbt) if TickerKind::of(nbt) == Some(TickerKind::Spawner) => {
                 let mut update = Compound::new();
                 for key in [
                     "Delay",
@@ -566,6 +566,22 @@ impl BlockEntityData {
                     }
                 }
                 ("minecraft:mob_spawner", update)
+            }
+            Self::Unmodelled(nbt) if TickerKind::of(nbt) == Some(TickerKind::TrialSpawner) => {
+                let mut update = Compound::new();
+                for key in ["next_mob_spawns_at", "spawn_data"] {
+                    if let Some(value) = nbt.get(key) {
+                        update.insert(key, value.clone());
+                    }
+                }
+                ("minecraft:trial_spawner", update)
+            }
+            Self::Unmodelled(nbt) if TickerKind::of(nbt) == Some(TickerKind::Vault) => {
+                let shared = nbt.compound("shared_data").cloned().unwrap_or_default();
+                (
+                    "minecraft:vault",
+                    Compound::new().with("shared_data", shared),
+                )
             }
             Self::Beacon(beacon) => (
                 "minecraft:beacon",
@@ -599,7 +615,7 @@ impl BlockEntityData {
             || matches!(self, Self::Hive(hive) if !hive.occupants().is_empty())
     }
 
-    pub fn from_nbt(nbt: Box<Compound>) -> Self {
+    pub fn from_nbt(mut nbt: Box<Compound>) -> Self {
         let id = nbt.str("id").unwrap_or_default();
         if let Some(kind) = StorageKind::from_id(id) {
             Self::Storage(parse_storage(kind, *nbt))
@@ -622,6 +638,12 @@ impl BlockEntityData {
             Self::Conduit(nbt, TickScratch::new(0))
         } else if id == "minecraft:beehive" {
             Self::Hive(Box::new(Hive::new(*nbt)))
+        } else if id == "minecraft:vault" {
+            // Vanilla writes the count but never reads it back.
+            if let Some(data) = nbt.compound_mut("server_data") {
+                data.remove("total_ejections_needed");
+            }
+            Self::Unmodelled(nbt)
         } else if id == "minecraft:lectern" {
             Self::Lectern(Box::new(Lectern::load(*nbt)))
         } else if matches!(
@@ -1011,10 +1033,23 @@ pub fn write_chunk_block_entities(block_entities: &[BlockEntity], out: &mut Byte
     }
 }
 
-/// A monster spawner's saved NBT. It stays as vanilla saves it, whatever the
-/// server does with its timers.
-pub fn is_spawner(nbt: &Compound) -> bool {
-    nbt.str("id") == Some("minecraft:mob_spawner")
+/// Blocks whose saved NBT is their whole state and which act on every tick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TickerKind {
+    Spawner,
+    TrialSpawner,
+    Vault,
+}
+
+impl TickerKind {
+    pub fn of(nbt: &Compound) -> Option<Self> {
+        match nbt.str("id")? {
+            "minecraft:mob_spawner" => Some(Self::Spawner),
+            "minecraft:trial_spawner" => Some(Self::TrialSpawner),
+            "minecraft:vault" => Some(Self::Vault),
+            _ => None,
+        }
+    }
 }
 
 pub fn insert_sorted(list: &mut Vec<BlockEntity>, entry: BlockEntity) {
