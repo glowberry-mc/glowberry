@@ -1923,12 +1923,15 @@ fn second_position_without_client_tick_end_disconnects() {
     };
 
     // Every pair of position-bearing packets without client_tick_end disconnects
-    // with the exact vanilla translation component.
-    for (first, second) in [
-        (pos, pos),
-        (pos, pos_rot),
-        (pos_rot, pos),
-        (pos_rot, pos_rot),
+    // with the exact vanilla translation component, even with rotation-only or
+    // status-only packets in between.
+    for (first, middle, second) in [
+        (pos, None, pos),
+        (pos, None, pos_rot),
+        (pos_rot, None, pos),
+        (pos_rot, None, pos_rot),
+        (pos, Some(rot), pos),
+        (pos, Some(status), pos),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let mut game = open_game(dir.path());
@@ -1938,6 +1941,10 @@ fn second_position_without_client_tick_end_disconnects() {
 
         game.handle_packet(0, play::Serverbound::MovePlayer(first));
         assert_eq!(game.players.len(), 1);
+        if let Some(middle) = middle {
+            game.handle_packet(0, play::Serverbound::MovePlayer(middle));
+            assert_eq!(game.players.len(), 1);
+        }
         game.handle_packet(0, play::Serverbound::MovePlayer(second));
         assert!(game.players.is_empty());
 

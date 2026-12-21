@@ -179,10 +179,15 @@ impl Motion {
         self.flags & SWIMMING != 0
     }
 
+    /// Clears the per-client-tick position flag so the next position-bearing
+    /// `move_player` packet is accepted.
     pub(super) fn end_client_tick(&mut self) {
         self.flags &= !POSITION_RECEIVED;
     }
 
+    /// Resets motion state across respawn or dimension change without kept
+    /// velocity, preserving `POSITION_RECEIVED` because vanilla keeps the
+    /// per-client-tick position limit across both.
     pub(super) fn reset_for_respawn(&mut self) {
         let received = self.flags & POSITION_RECEIVED;
         *self = Self::default();
@@ -512,22 +517,28 @@ fn glide_velocity([x, mut y, z]: [f64; 3], yaw: f32, pitch: f32, gravity: f64) -
 }
 
 impl Game {
-    pub(super) fn move_player(&mut self, index: usize, movement: MovePlayer) {
+    /// Records a position-bearing `move_player` packet for the current client
+    /// tick, disconnecting the player if one was already received before
+    /// `client_tick_end`. Returns `false` if the player was disconnected.
+    pub(super) fn record_position_packet(&mut self, index: usize) -> bool {
         let player = &mut self.players[index];
         // Vanilla allows at most one position-bearing move_player packet per
         // client tick, cleared only by client_tick_end.
-        if movement.position.is_some() {
-            if player.motion.flags & POSITION_RECEIVED != 0 {
-                let conn = player.conn;
-                player.send(&play::Disconnect(&Text::translate(
-                    "multiplayer.disconnect.invalid_player_movement",
-                    [],
-                )));
-                self.leave(conn, None);
-                return;
-            }
-            player.motion.flags |= POSITION_RECEIVED;
+        if player.motion.flags & POSITION_RECEIVED != 0 {
+            let conn = player.conn;
+            player.send(&play::Disconnect(&Text::translate(
+                "multiplayer.disconnect.invalid_player_movement",
+                [],
+            )));
+            self.leave(conn, None);
+            return false;
         }
+        player.motion.flags |= POSITION_RECEIVED;
+        true
+    }
+
+    pub(super) fn move_player(&mut self, index: usize, movement: MovePlayer) {
+        let player = &mut self.players[index];
         if player.awaiting_teleport.is_some() || player.sleep.bed.is_some() {
             return;
         }

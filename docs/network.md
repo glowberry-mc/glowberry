@@ -41,6 +41,8 @@ admission is full the listener closes new sockets before starting a task.
 An excessive movement packet sends the player back to their position at
 the start of the tick. The allowed displacement is 30 blocks per tick
 when `player_movement_check` is enabled.
+A client may send at most one position-bearing movement packet between
+`client_tick_end` packets; a second disconnects the player.
 Glowberry stores `elytra_movement_check` for vanilla worlds. Elytra flight
 simulation is still pending.
 The game also limits nesting in command syntax and SNBT to protect its stack.

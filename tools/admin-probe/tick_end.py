@@ -3,6 +3,7 @@ import io
 import json
 import os
 from pathlib import Path
+import select
 import socket
 import struct
 import subprocess
@@ -44,9 +45,8 @@ class Disconnected(Exception):
 
 
 class Client:
-    def __init__(self, port):
+    def __init__(self, port, name="Alice"):
         self.socket = socket.create_connection(("127.0.0.1", port), timeout=15)
-        self.reader = self.socket.makefile("rb")
         self.phase = "handshake"
         self.pos = (0.0, 0.0, 0.0)
         self.rot = (0.0, 0.0)
@@ -55,7 +55,7 @@ class Client:
         self.send("intention", var(version["protocol_version"]) + string("localhost")
                   + struct.pack(">HB", port, 2))
         self.phase = "login"
-        self.send("hello", string("Alice") + bytes(16))
+        self.send("hello", string(name) + bytes(16))
         self.until("login_finished")
         self.send("login_acknowledged")
         self.phase = "configuration"
@@ -69,13 +69,27 @@ class Client:
 
     def close(self):
         try:
-            self.reader.close()
-        except Exception:
-            pass
-        try:
             self.socket.close()
         except Exception:
             pass
+
+    def _recv_exact(self, n):
+        buf = bytearray()
+        while len(buf) < n:
+            chunk = self.socket.recv(n - len(buf))
+            if not chunk:
+                raise EOFError("server closed connection")
+            buf.extend(chunk)
+        return bytes(buf)
+
+    def _read_varint(self):
+        n = 0
+        for shift in range(0, 35, 7):
+            b = self._recv_exact(1)[0]
+            n |= (b & 127) << shift
+            if b < 128:
+                return n
+        raise ValueError("invalid VarInt")
 
     def send(self, name, body=b""):
         packet = packets[self.phase]["serverbound"]["minecraft:" + name]
@@ -111,33 +125,52 @@ class Client:
 
     def check_alive(self):
         # Wait a few server ticks so tick-flushed disconnects arrive before barrier.
-        time.sleep(0.2)
+        deadline = time.time() + 0.2
+        while True:
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                break
+            if not select.select([self.socket], [], [], remaining)[0]:
+                break
+            self._read_packet(auto_accept_tp=True)
         self.barrier()
         return ["alive", None]
 
+    def _read_packet(self, auto_accept_tp=True):
+        length = self._read_varint()
+        raw = self._recv_exact(length)
+        buf = io.BytesIO(raw)
+        pid = number(buf)
+        name = next(k.split(":")[1] for k, v in packets[self.phase]["clientbound"].items()
+                    if v["protocol_id"] == pid)
+        body = raw[buf.tell():]
+        if name == "keep_alive":
+            self.send(name, body)
+        elif name == "player_position":
+            tp_id = number(buf)
+            x, y, z = struct.unpack(">ddd", buf.read(24))
+            buf.read(24)
+            yaw, pitch = struct.unpack(">ff", buf.read(8))
+            self.pos = (x, y, z)
+            self.rot = (yaw, pitch)
+            self.last_tp_id = tp_id
+            if auto_accept_tp:
+                self.accept_tp(tp_id)
+        elif name in ("disconnect", "login_disconnect"):
+            raise Disconnected(body.hex())
+        return name, body
+
+    def until_win(self):
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            name, body = self._read_packet(auto_accept_tp=False)
+            if name == "game_event" and body[:1] == b"\x04":
+                return body
+        raise TimeoutError("no win_game")
+
     def until(self, target, marker=b"", auto_accept_tp=True):
         while True:
-            length = number(self.reader)
-            raw = self.reader.read(length)
-            buf = io.BytesIO(raw)
-            pid = number(buf)
-            name = next(k.split(":")[1] for k, v in packets[self.phase]["clientbound"].items()
-                        if v["protocol_id"] == pid)
-            body = raw[buf.tell():]
-            if name == "keep_alive":
-                self.send(name, body)
-            elif name == "player_position":
-                tp_id = number(buf)
-                x, y, z = struct.unpack(">ddd", buf.read(24))
-                buf.read(24)
-                yaw, pitch = struct.unpack(">ff", buf.read(8))
-                self.pos = (x, y, z)
-                self.rot = (yaw, pitch)
-                self.last_tp_id = tp_id
-                if auto_accept_tp:
-                    self.accept_tp(tp_id)
-            elif name in ("disconnect", "login_disconnect"):
-                raise Disconnected(body.hex())
+            name, body = self._read_packet(auto_accept_tp=auto_accept_tp)
             if name == target and marker in body:
                 return body
 
@@ -163,7 +196,7 @@ spawn-protection=0
 difficulty=peaceful
 allow-nether=true
 """)
-    env = dict(os.environ, GLOWBERRY_DATA_DIR=str(data))
+    env = dict(os.environ, GLOWBERRY_DATA_DIR=str(data), GLOWBERRY_EXPERIMENTAL_END="true")
     env.setdefault("GLOWBERRY_CACHE", str(work.parent / "cache"))
     jar = os.getenv("GLOWBERRY_SERVER_JAR", root / f"data/server-{version['id']}.jar")
     cmd = [server] if server else [
@@ -184,20 +217,20 @@ allow-nether=true
             command("say ready")
             client.until("disguised_chat", b"ready")
 
-        def connect():
+        def connect(name="Alice"):
             for _ in range(3000):
                 if process.poll() is not None:
                     raise RuntimeError("startup failed")
                 try:
-                    return Client(port)
+                    return Client(port, name=name)
                 except ConnectionRefusedError:
                     time.sleep(0.1)
             raise TimeoutError("startup")
 
-        def record(label, fn, gamemode="survival"):
-            client = connect()
+        def record(label, fn, gamemode="survival", name="Alice"):
+            client = connect(name=name)
             try:
-                sync(client, "op Alice", f"gamemode {gamemode} Alice", "tp Alice 0.5 -60 0.5 0 0")
+                sync(client, f"op {name}", f"gamemode {gamemode} {name}", f"tp {name} 0.5 -60 0.5 0 0")
                 client.send_tick_end()
                 client.barrier()
                 outcome = fn(client, lambda *cmds: sync(client, *cmds), command)
@@ -418,6 +451,63 @@ allow-nether=true
                 c.send_pos(0.5, -60.0, 0.5),
                 c.check_alive(),
             )[-1])
+
+            record("mounted_pos_veh_pos", lambda c, s, cmd: (
+                mount_boat(c, s),
+                c.send_pos(0.5, -60.0, 0.5),
+                c.send_vehicle(0.55, -60.0, 0.5),
+                c.send_pos(0.5, -60.0, 0.5),
+                c.check_alive(),
+            )[-1])
+
+            def enter_end_credits(c, name, cmd):
+                cmd("execute in minecraft:the_end run forceload add 0 0")
+                cmd("execute in minecraft:the_end run setblock 0 100 0 minecraft:air")
+                cmd(f"execute in minecraft:the_end run tp {name} 0.5 100 0.5 0 0")
+                c.until("respawn")
+                c.until("player_position", auto_accept_tp=True)
+                c.send("player_loaded")
+                c.send_tick_end()
+                c.barrier()
+                time.sleep(1.5)
+                c.barrier()
+                cmd("execute in minecraft:the_end run setblock 0 100 0 minecraft:end_portal")
+                c.barrier()
+                c.send_pos(0.5, 100.0, 0.5)
+                c.until_win()
+
+            def leave_end_credits(c):
+                c.send("client_command", b"\0")
+                c.until("respawn")
+                c.until("player_position", auto_accept_tp=True)
+                c.send("player_loaded")
+                c.send_pos(c.pos[0] + 0.05, c.pos[1], c.pos[2])
+                return c.check_alive()
+
+            def credits_tickend_respawn_pos(c, s, cmd):
+                enter_end_credits(c, "Credits1", cmd)
+                c.send_tick_end()
+                return leave_end_credits(c)
+            record("credits_tickend_respawn_pos", credits_tickend_respawn_pos, name="Credits1")
+
+            def credits_no_tickend_respawn_pos(c, s, cmd):
+                enter_end_credits(c, "Credits2", cmd)
+                return leave_end_credits(c)
+            record("credits_no_tickend_respawn_pos", credits_no_tickend_respawn_pos, name="Credits2")
+
+            def credits_tickend_pos_pos(c, s, cmd):
+                enter_end_credits(c, "Credits3", cmd)
+                c.send_tick_end()
+                c.send_pos(0.5, 100.0, 0.5)
+                c.send_pos(0.5, 100.0, 0.5)
+                return c.check_alive()
+            record("credits_tickend_pos_pos", credits_tickend_pos_pos, name="Credits3")
+
+            def credits_pos_after_win(c, s, cmd):
+                enter_end_credits(c, "Credits4", cmd)
+                c.send_pos(0.5, 100.0, 0.5)
+                return c.check_alive()
+            record("credits_pos_after_win", credits_pos_after_win, name="Credits4")
         finally:
             if process.poll() is None:
                 command("stop")
