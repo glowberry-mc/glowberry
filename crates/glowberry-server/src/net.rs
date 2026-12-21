@@ -1523,7 +1523,7 @@ mod tests {
         };
         // Valid but unused packets also count against the connection's rate.
         for _ in 0..PACKET_BURST * 5 {
-            client.send(inbound::CLIENT_TICK_END, |_| {});
+            client.send(inbound::CONFIGURATION_ACKNOWLEDGED, |_| {});
         }
         client.flush().await;
         assert_eq!(

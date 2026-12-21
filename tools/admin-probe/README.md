@@ -29,3 +29,9 @@ CI records both worlds and replays them against the integration test binary.
 Run `python3 tools/admin-probe/anger.py "$ref"` in the repository root with a fresh directory outside the checkout. This accepts the Minecraft EULA for a temporary offline server on loopback and writes `universal-anger.json` (the `universal_anger` and `forgive_dead_players` matrix) and `pack-alerts.json` (tick-stepped pack alert timing for wolves, zombified piglins and bees in both summon orders). Set `GLOWBERRY_SERVER_JAR` to select another bundled jar, or `MODE=matrix` / `MODE=pack` to record one file.
 
 Replay both recordings against Glowberry with `GLOWBERRY_ANGER_TRACE="$ref/universal-anger.json" GLOWBERRY_PACK_ALERT_TRACE="$ref/pack-alerts.json" cargo test -p glowberry-server --lib game::tests::gamerules::`. `GLOWBERRY_PACK_ALERT_TRACE` also accepts a colon-separated list of recordings.
+
+## Client tick end
+
+Run `python3 tools/admin-probe/tick_end.py "$ref"` in the repository root with a fresh directory outside the checkout. This accepts the Minecraft EULA for a temporary offline server on loopback and writes `tick_end.json`. Set `GLOWBERRY_SERVER_JAR` to select another bundled jar. Replay against Glowberry with `GLOWBERRY_TICK_END_TRACE="$ref" python3 tools/admin-probe/tick_end.py target/debug/glowberry`.
+
+The client checks position, position-and-rotation, rotation-only, status-only and vehicle movement packets, confirming that only `move_player_pos` and `move_player_pos_rot` count towards the one-per-client-tick limit, that only `client_tick_end` (and a new login) resets it rather than server ticks, teleport accepts, respawn or dimension changes, and that a second position packet disconnects with `multiplayer.disconnect.invalid_player_movement`.

@@ -377,7 +377,7 @@ impl Game {
         player.wind_origin = None;
         player.last_tick_position = position;
         if !keep_velocity {
-            player.motion = Default::default();
+            player.motion.reset_for_respawn();
             player.known_movement = [0.0; 3];
         }
         player.moved = false;

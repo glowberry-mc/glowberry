@@ -1830,6 +1830,7 @@ impl Game {
                     }
                 }
             }
+            play::Serverbound::ClientTickEnd => player.motion.end_client_tick(),
             play::Serverbound::MovePlayer(movement) => self.move_player(index, movement),
             play::Serverbound::KeepAlive(id) => {
                 if player.keep_alive_pending == Some(id) {
