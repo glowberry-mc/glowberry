@@ -72,6 +72,7 @@ fn report(game: &mut Game, y: f64, z: f64, on_ground: bool) {
             on_ground,
         },
     );
+    game.handle_packet(0, play::Serverbound::ClientTickEnd);
 }
 
 #[test]
@@ -1119,6 +1120,7 @@ fn move_pos(game: &mut Game, x: f64, y: f64, z: f64, on_ground: bool) {
             on_ground,
         },
     );
+    game.handle_packet(0, play::Serverbound::ClientTickEnd);
 }
 
 fn settle_at(game: &mut Game, x: f64, y: f64, z: f64) {
@@ -1888,5 +1890,129 @@ fn on_ground_matches_vanilla_trace() {
         }
     }
     assert!(checked > 0, "ground trace had no rows");
+    game.shutdown();
+}
+
+#[test]
+fn second_position_without_client_tick_end_disconnects() {
+    use glowberry_protocol::{Text, encode};
+
+    let expected_disconnect = encode(&play::Disconnect(&Text::translate(
+        "multiplayer.disconnect.invalid_player_movement",
+        [],
+    )));
+    let pos = MovePlayer {
+        position: Some([8.5, 100.0, 8.5]),
+        rotation: None,
+        on_ground: true,
+    };
+    let pos_rot = MovePlayer {
+        position: Some([8.5, 100.0, 8.5]),
+        rotation: Some([10.0, 0.0]),
+        on_ground: true,
+    };
+    let rot = MovePlayer {
+        position: None,
+        rotation: Some([15.0, 5.0]),
+        on_ground: true,
+    };
+    let status = MovePlayer {
+        position: None,
+        rotation: None,
+        on_ground: false,
+    };
+
+    // Every pair of position-bearing packets without client_tick_end disconnects
+    // with the exact vanilla translation component.
+    for (first, second) in [
+        (pos, pos),
+        (pos, pos_rot),
+        (pos_rot, pos),
+        (pos_rot, pos_rot),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut game = open_game(dir.path());
+        let mut rx = join_probe(&mut game, [8.5, 100.0, 8.5]);
+        game.players[0].awaiting_teleport = None;
+        while rx.try_recv().is_ok() {}
+
+        game.handle_packet(0, play::Serverbound::MovePlayer(first));
+        assert_eq!(game.players.len(), 1);
+        game.handle_packet(0, play::Serverbound::MovePlayer(second));
+        assert!(game.players.is_empty());
+
+        let mut saw_disconnect = false;
+        while let Ok(bytes) = rx.try_recv() {
+            if bytes == expected_disconnect {
+                saw_disconnect = true;
+            }
+        }
+        assert!(saw_disconnect, "missing invalid_player_movement disconnect");
+        game.shutdown();
+    }
+
+    // Rotation-only and status-only packets neither count nor reset the flag,
+    // and client_tick_end resets it.
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = open_game(dir.path());
+    let _rx = join_probe(&mut game, [8.5, 100.0, 8.5]);
+    game.players[0].awaiting_teleport = None;
+
+    for _ in 0..5 {
+        game.handle_packet(0, play::Serverbound::MovePlayer(rot));
+        game.handle_packet(0, play::Serverbound::MovePlayer(status));
+    }
+    game.handle_packet(0, play::Serverbound::MovePlayer(pos));
+    game.handle_packet(0, play::Serverbound::MovePlayer(rot));
+    game.handle_packet(0, play::Serverbound::MovePlayer(status));
+    assert_eq!(game.players.len(), 1);
+
+    // Server ticks, vehicle moves and teleport accepts do not clear the flag.
+    game.tick_dimension();
+    game.handle_packet(
+        0,
+        play::Serverbound::MoveVehicle(
+            play::VehiclePosition {
+                position: [8.5, 100.0, 8.5],
+                rotation: [0.0, 0.0],
+            },
+            true,
+        ),
+    );
+    game.teleport_player(0, [9.5, 100.0, 8.5], [0.0, 0.0], [false; 5]);
+    let tp_id = game.players[0].awaiting_teleport.unwrap();
+    game.handle_packet(0, play::Serverbound::AcceptTeleportation(tp_id));
+    assert_eq!(game.players.len(), 1);
+
+    // client_tick_end allows the next position packet, then another disconnects
+    // even after a server tick and a respawn motion reset.
+    game.handle_packet(0, play::Serverbound::ClientTickEnd);
+    game.handle_packet(0, play::Serverbound::MovePlayer(pos));
+    game.tick_dimension();
+    game.players[0].motion.reset_for_respawn();
+    assert_eq!(game.players.len(), 1);
+    game.handle_packet(0, play::Serverbound::MovePlayer(pos));
+    assert!(game.players.is_empty());
+    game.shutdown();
+}
+
+#[test]
+fn position_while_awaiting_teleport_still_counts() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = open_game(dir.path());
+    let _rx = join_probe(&mut game, [8.5, 100.0, 8.5]);
+    assert!(game.players[0].awaiting_teleport.is_some());
+
+    let pos = MovePlayer {
+        position: Some([8.5, 100.0, 8.5]),
+        rotation: None,
+        on_ground: true,
+    };
+    game.handle_packet(0, play::Serverbound::MovePlayer(pos));
+    assert_eq!(game.players.len(), 1);
+    let tp_id = game.players[0].awaiting_teleport.unwrap();
+    game.handle_packet(0, play::Serverbound::AcceptTeleportation(tp_id));
+    game.handle_packet(0, play::Serverbound::MovePlayer(pos));
+    assert!(game.players.is_empty());
     game.shutdown();
 }

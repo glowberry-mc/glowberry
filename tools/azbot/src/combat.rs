@@ -17,6 +17,7 @@ use azalea::{
         packets::game::{
             ClientboundGamePacket as Packet,
             s_attack::ServerboundAttack,
+            s_client_tick_end::ServerboundClientTickEnd,
             s_interact::InteractionHand,
             s_move_player_pos::ServerboundMovePlayerPos,
             s_player_action::{Action, ServerboundPlayerAction},
@@ -247,6 +248,7 @@ async fn attack(bot: &Client) -> eyre::Result<()> {
     // Send the two airborne moves together so the two clients' tick rates
     // cannot move the attack across the landing.
     for y in [-55., -58.] {
+        bot.write_packet(ServerboundClientTickEnd {});
         bot.write_packet(ServerboundMovePlayerPos {
             pos: Vec3::new(8.5, y, 4.5),
             flags: MoveFlags {
@@ -255,6 +257,7 @@ async fn attack(bot: &Client) -> eyre::Result<()> {
             },
         });
     }
+    bot.write_packet(ServerboundClientTickEnd {});
     hit();
     heard(bot, ItemMaceSmashGround).await?;
     bot.wait_ticks(5).await;

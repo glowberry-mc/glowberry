@@ -170,6 +170,10 @@ fn landing(
                         on_ground: y == floor,
                     },
                 );
+                game.handle_packet(
+                    0,
+                    glowberry_protocol::packets::play::Serverbound::ClientTickEnd,
+                );
                 game.tick_player_use(0);
                 game.tick_player_contact(0);
                 if game.players[0].on_ground {

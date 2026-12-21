@@ -6,7 +6,8 @@ use azalea::{
     protocol::{
         common::movements::MoveFlags,
         packets::game::{
-            ClientboundGamePacket as Packet, s_move_player_pos::ServerboundMovePlayerPos,
+            ClientboundGamePacket as Packet, s_client_tick_end::ServerboundClientTickEnd,
+            s_move_player_pos::ServerboundMovePlayerPos,
         },
     },
 };
@@ -41,6 +42,7 @@ async fn run(bot: &Client, restart: bool) -> eyre::Result<()> {
     .await?;
     bot.wait_ticks(3).await;
     CORRECTED.store(false, Relaxed);
+    bot.write_packet(ServerboundClientTickEnd {});
     bot.write_packet(ServerboundMovePlayerPos {
         pos: Vec3::new(4.5, -60., 0.5),
         flags: MoveFlags {
@@ -48,6 +50,7 @@ async fn run(bot: &Client, restart: bool) -> eyre::Result<()> {
             horizontal_collision: false,
         },
     });
+    bot.write_packet(ServerboundClientTickEnd {});
     wait_for(bot, "border correction", || Ok(CORRECTED.load(Relaxed))).await?;
     bot.write_command_packet("worldborder damage buffer 0");
     bot.write_command_packet("tp @s 8.5 -60 0.5");

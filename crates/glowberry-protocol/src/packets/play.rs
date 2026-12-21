@@ -29,6 +29,7 @@ pub use crate::packets::{entity::*, survival::*};
 #[derive(Debug)]
 pub enum Serverbound {
     AcceptTeleportation(i32),
+    ClientTickEnd,
     MovePlayer(MovePlayer),
     MoveVehicle(VehiclePosition, bool),
     Chat(Box<ChatInput>),
@@ -166,6 +167,7 @@ impl Serverbound {
                 }
                 Self::MoveVehicle(VehiclePosition { position, rotation }, r.bool()?)
             }
+            serverbound::CLIENT_TICK_END => Self::ClientTickEnd,
             serverbound::MOVE_PLAYER_POS => {
                 let position = Some(position()?);
                 Self::MovePlayer(MovePlayer {

@@ -5,9 +5,12 @@ use glowberry_data::{
     property::{BOTTOM, DISTANCE, FACING, OPEN},
     tags,
 };
-use glowberry_protocol::packets::{
-    block::BlockPos,
-    play::{self, EntityPose, GameMode, MovePlayer},
+use glowberry_protocol::{
+    Text,
+    packets::{
+        block::BlockPos,
+        play::{self, EntityPose, GameMode, MovePlayer},
+    },
 };
 
 use super::{
@@ -169,10 +172,21 @@ const SWIMMING: u8 = 1;
 const GLIDE_SENT: u8 = 2;
 const SUBMERGED: u8 = 4;
 const PISTON_PUSH: u8 = 8;
+const POSITION_RECEIVED: u8 = 16;
 
 impl Motion {
     pub(super) fn swimming(&self) -> bool {
         self.flags & SWIMMING != 0
+    }
+
+    pub(super) fn end_client_tick(&mut self) {
+        self.flags &= !POSITION_RECEIVED;
+    }
+
+    pub(super) fn reset_for_respawn(&mut self) {
+        let received = self.flags & POSITION_RECEIVED;
+        *self = Self::default();
+        self.flags = received;
     }
 
     pub(super) fn reset_position(&mut self) {
@@ -500,6 +514,20 @@ fn glide_velocity([x, mut y, z]: [f64; 3], yaw: f32, pitch: f32, gravity: f64) -
 impl Game {
     pub(super) fn move_player(&mut self, index: usize, movement: MovePlayer) {
         let player = &mut self.players[index];
+        // Vanilla allows at most one position-bearing move_player packet per
+        // client tick, cleared only by client_tick_end.
+        if movement.position.is_some() {
+            if player.motion.flags & POSITION_RECEIVED != 0 {
+                let conn = player.conn;
+                player.send(&play::Disconnect(&Text::translate(
+                    "multiplayer.disconnect.invalid_player_movement",
+                    [],
+                )));
+                self.leave(conn, None);
+                return;
+            }
+            player.motion.flags |= POSITION_RECEIVED;
+        }
         if player.awaiting_teleport.is_some() || player.sleep.bed.is_some() {
             return;
         }
@@ -732,7 +760,7 @@ impl Game {
             && p.controls.vehicle == 0
             && physics::in_water(&terrain, p.position)
             && (p.motion.swimming() || submerged);
-        p.motion.flags = if swimming { SWIMMING } else { 0 };
+        p.motion.flags = (p.motion.flags & POSITION_RECEIVED) | if swimming { SWIMMING } else { 0 };
         if submerged {
             p.motion.flags |= SUBMERGED;
         }

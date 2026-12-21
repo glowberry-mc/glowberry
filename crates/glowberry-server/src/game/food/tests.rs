@@ -524,6 +524,7 @@ fn exercise(game: &mut Game, action: &str) {
                     on_ground: y == 100.,
                 },
             );
+            game.handle_packet(0, super::super::play::Serverbound::ClientTickEnd);
         }
     }
 }

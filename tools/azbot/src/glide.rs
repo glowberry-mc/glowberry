@@ -11,6 +11,7 @@ use azalea::{
         common::movements::MoveFlags,
         packets::game::{
             ClientboundGamePacket as Packet,
+            s_client_tick_end::ServerboundClientTickEnd,
             s_interact::InteractionHand,
             s_move_player_pos::ServerboundMovePlayerPos,
             s_player_command::{Action, ServerboundPlayerCommand},
@@ -230,6 +231,7 @@ async fn fly(bot: &Client) -> Result<()> {
     bot.wait_ticks(10).await;
     CORRECTED.store(false, Relaxed);
     let pos = bot.position()?;
+    bot.write_packet(ServerboundClientTickEnd {});
     bot.write_packet(ServerboundMovePlayerPos {
         pos: pos + Vec3::new(40., 0., 0.),
         flags: MoveFlags {
@@ -237,6 +239,7 @@ async fn fly(bot: &Client) -> Result<()> {
             horizontal_collision: false,
         },
     });
+    bot.write_packet(ServerboundClientTickEnd {});
     wait_for(bot, "illegal move was not corrected", || {
         Ok(CORRECTED.load(Relaxed) && (bot.position()?.x - pos.x).abs() < 0.1)
     })
