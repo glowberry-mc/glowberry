@@ -428,18 +428,30 @@ impl Entities {
     }
 
     pub fn snapshot_tree(&mut self, slot: Slot) -> Option<EntityTree> {
-        let entity = self.snapshot_single(slot)?;
+        self.snapshot_tree_with(slot, false)
+    }
+
+    fn snapshot_tree_with(&mut self, slot: Slot, include_dying: bool) -> Option<EntityTree> {
+        let entity = self.snapshot_single_with(slot, include_dying)?;
         let id = self.identity(slot).0;
         let mut passengers = Vec::new();
         for i in self.links.seats_of(id) {
             // Player ids are absent from the pools and have their own files.
             if let Some(child) = self.by_id(self.links.seats[i].1)
-                && let Some(tree) = self.snapshot_tree(child)
+                && let Some(tree) = self.snapshot_tree_with(child, include_dying)
             {
                 passengers.push(tree);
             }
         }
         Some(EntityTree { entity, passengers })
+    }
+
+    /// Encodes a live entity (including its passenger tree and dying mobs) for
+    /// `data get entity` and `execute if data`, without the root `id` key.
+    pub(crate) fn snapshot_data(&mut self, slot: Slot) -> Option<glowberry_nbt::Compound> {
+        let mut nbt = self.snapshot_tree_with(slot, true)?.into_nbt().ok()?;
+        nbt.remove("id");
+        Some(nbt)
     }
 
     pub fn snapshot(&mut self, slot: Slot) -> Option<StoredEntity> {
@@ -457,8 +469,12 @@ impl Entities {
         })
     }
 
-    pub(super) fn snapshot_mob(&mut self, slot: Slot) -> Option<StoredEntity> {
-        if self.mob(slot).health <= 0. || self.removed(slot) {
+    pub(super) fn snapshot_mob_with(
+        &mut self,
+        slot: Slot,
+        include_dying: bool,
+    ) -> Option<StoredEntity> {
+        if (!include_dying && self.mob(slot).health <= 0.) || self.removed(slot) {
             return None;
         }
         let mut mob = self.mob_mut(slot).save_snapshot();

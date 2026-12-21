@@ -37,7 +37,7 @@ impl Sleep {
             data.data.insert("SleepTimer", i16::from(self.ticks));
         } else {
             data.data.remove("sleeping_pos");
-            data.data.remove("SleepTimer");
+            data.data.insert("SleepTimer", 0i16);
         }
     }
 

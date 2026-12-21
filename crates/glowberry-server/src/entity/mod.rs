@@ -585,6 +585,14 @@ impl Entities {
     }
 
     pub(crate) fn snapshot_single(&mut self, slot: Slot) -> Option<StoredEntity> {
+        self.snapshot_single_with(slot, false)
+    }
+
+    pub(super) fn snapshot_single_with(
+        &mut self,
+        slot: Slot,
+        include_dying: bool,
+    ) -> Option<StoredEntity> {
         match slot.pool() {
             ITEMS => {
                 let item = self.item(slot);
@@ -637,7 +645,7 @@ impl Entities {
                 (!self.removed(slot)).then(|| StoredEntity::Painting(self.painting(slot).clone()))
             }
             FRAMES => (!self.removed(slot)).then(|| StoredEntity::Frame(self.frame(slot).clone())),
-            _ => self.snapshot_mob(slot),
+            _ => self.snapshot_mob_with(slot, include_dying),
         }
     }
 

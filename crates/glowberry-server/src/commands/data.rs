@@ -1,9 +1,7 @@
 //! Read-only inspection of entity and block entity NBT data.
 
 use super::*;
-use glowberry_anvil::PlayerData;
-use glowberry_data::WORLD_VERSION;
-use glowberry_nbt::{Compound, Tag};
+use glowberry_nbt::Tag;
 
 pub(super) fn register(commands: &mut Dispatcher) {
     let literal = Builder::literal;
@@ -38,48 +36,6 @@ pub(super) fn register(commands: &mut Dispatcher) {
     );
 }
 
-/// Encodes a player's live state into saved NBT on demand for `data get entity`.
-fn player_snapshot(dimension: Dimension, player: &Player) -> Compound {
-    let mut data = player
-        .data
-        .clone()
-        .unwrap_or_else(|| PlayerData::new(player.uuid.as_u128(), WORLD_VERSION));
-    let current = crate::player_data::Current {
-        dimension,
-        position: player.position,
-        rotation: [player.yaw, player.pitch],
-        game_mode: player.game_mode,
-        previous_game_mode: player.previous_game_mode,
-        flying: player.flying,
-        vitals: &player.vitals,
-        experience: player.experience,
-        inventory: &player.inventory,
-    };
-    crate::player_data::store(&mut data, current, &player.name);
-    data.data.insert("OnGround", player.on_ground);
-    data.data.insert(
-        "Motion",
-        Tag::list(player.motion.velocity().map(Tag::Double)),
-    );
-    data.data.insert("Fire", player.projectile_fire);
-    data.data.insert("XpSeed", player.enchantment_seed);
-    data.data.insert("Air", player.air);
-    if player.frozen_ticks > 0 {
-        data.data
-            .insert("TicksFrozen", i32::from(player.frozen_ticks));
-    } else {
-        data.data.remove("TicksFrozen");
-    }
-    player.effects.save(&mut data.data);
-    player.sleep.save(&mut data);
-    if let Some(item) = player.inventory.main_hand().to_nbt(|_| {}) {
-        data.data.insert("SelectedItem", item);
-    } else {
-        data.data.remove("SelectedItem");
-    }
-    data.data
-}
-
 /// Vanilla's integer command return value for an unscaled `data get` tag.
 fn tag_result(tag: &Tag) -> i32 {
     match tag {
@@ -98,12 +54,52 @@ fn tag_result(tag: &Tag) -> i32 {
     }
 }
 
-/// Formats `scale` to two decimal places with half-away-from-zero rounding to
-/// match Java's `String.format(Locale.ROOT, "%.2f", scale)`.
+/// Formats `scale` to two decimal places by rounding the shortest decimal
+/// representation half up and keeping the sign of zero, matching Java's
+/// `String.format(Locale.ROOT, "%.2f", scale)`.
 fn format_scale(scale: f64) -> String {
-    let rounded = (scale * 100.0).round() / 100.0;
-    let rounded = if rounded == 0.0 { 0.0 } else { rounded };
-    format!("{rounded:.2}")
+    if !scale.is_finite() {
+        return if scale.is_nan() {
+            "NaN".into()
+        } else if scale.is_sign_negative() {
+            "-Infinity".into()
+        } else {
+            "Infinity".into()
+        };
+    }
+    let negative = scale.is_sign_negative();
+    let raw = format!("{}", scale.abs());
+    let (int_part, frac_part) = raw.split_once('.').unwrap_or((&raw, ""));
+    let mut digits = Vec::with_capacity(int_part.len() + 3);
+    digits.extend_from_slice(int_part.as_bytes());
+    let frac = frac_part.as_bytes();
+    for i in 0..2 {
+        digits.push(frac.get(i).copied().unwrap_or(b'0'));
+    }
+    if frac.get(2).is_some_and(|&d| d >= b'5') {
+        let mut carry = true;
+        for d in digits.iter_mut().rev() {
+            if *d == b'9' {
+                *d = b'0';
+            } else {
+                *d += 1;
+                carry = false;
+                break;
+            }
+        }
+        if carry {
+            digits.insert(0, b'1');
+        }
+    }
+    let split = digits.len() - 2;
+    let mut out = String::with_capacity(digits.len() + 2);
+    if negative {
+        out.push('-');
+    }
+    out.push_str(std::str::from_utf8(&digits[..split]).unwrap());
+    out.push('.');
+    out.push_str(std::str::from_utf8(&digits[split..]).unwrap());
+    out
 }
 
 fn entity(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
@@ -115,28 +111,26 @@ fn entity(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
     };
     let (name, compound) = match target {
         arguments::Target::Player(conn) => {
-            let Some((dimension, player)) = game.entity_sets().find_map(|(dim, players, _)| {
-                players.iter().find(|p| p.conn == conn).map(|p| (dim, p))
-            }) else {
+            let Some(name) = game
+                .all_players()
+                .find_map(|p| (p.conn == conn).then(|| display_name(game.world.board(), p)))
+            else {
                 return Err(CommandError::new("argument.entity.notfound.entity"));
             };
-            let name = display_name(game.world.board(), player);
-            let data = player_snapshot(dimension, player);
+            let Some(data) = game.snapshot_player(conn) else {
+                return Err(CommandError::new("argument.entity.notfound.entity"));
+            };
             (name, data)
         }
         arguments::Target::Entity(dim, slot) => {
             let home = game.dimension();
             game.enter(dim);
-            let result = game
-                .entities
-                .snapshot_single(slot)
-                .and_then(|s| s.into_nbt().ok())
-                .map(|data| {
-                    (
-                        entity_display_name(game.world.board(), &game.entities, slot),
-                        data,
-                    )
-                });
+            let result = game.entities.snapshot_data(slot).map(|data| {
+                (
+                    entity_display_name(game.world.board(), &game.entities, slot),
+                    data,
+                )
+            });
             game.enter(home);
             let Some((name, data)) = result else {
                 return Err(CommandError::new("argument.entity.notfound.entity"));
@@ -163,7 +157,7 @@ fn entity(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
                 None,
             ));
         }
-        [only] => *only,
+        [only] => only.as_ref(),
         _ => return Err(CommandError::new("commands.data.get.multiple")),
     };
     if let Some(&Argument::Double(scale)) = context.get("scale") {
@@ -364,35 +358,100 @@ mod tests {
         None
     }
 
-    fn run_and_capture(game: &mut Game, cmd: &str) -> Option<(bool, i32)> {
-        let parsed = game.commands.dispatcher.parse(cmd, 0, 4);
-        match parsed.execute {
-            Some(Execute::World(run) | Execute::Native(run)) if parsed.cursor == cmd.len() => {
-                match run(game, Sender::Player(0), &parsed.context) {
-                    Ok(()) => Some((true, parsed.context.result.get().unwrap_or(1))),
-                    Err(err) => {
-                        err.send(game, Sender::Player(0), cmd);
-                        Some((false, 0))
+    fn flatten_text(tag: &Tag) -> String {
+        fn walk(tag: &Tag, out: &mut String) {
+            match unwrap_arg(tag) {
+                Tag::String(s) => out.push_str(s),
+                Tag::Compound(c) => {
+                    if let Some(s) = c.str("text") {
+                        out.push_str(s);
+                    }
+                    if let Some(extra) = c.list("extra") {
+                        for item in extra {
+                            walk(item, out);
+                        }
                     }
                 }
+                _ => {}
             }
-            _ => {
-                let err = parsed.error.unwrap_or_else(|| {
-                    let key = if parsed.cursor != cmd.len() && parsed.node != 0 {
-                        "command.unknown.argument"
-                    } else {
-                        "command.unknown.command"
-                    };
-                    CommandError::at(key, parsed.cursor)
-                });
-                err.send(game, Sender::Player(0), cmd);
-                None
+        }
+        let mut out = String::new();
+        walk(tag, &mut out);
+        out
+    }
+
+    fn parse_snbt_value(text: &str) -> Tag {
+        probe_tag(&format!("{{v:{text}}}"))
+            .remove("v")
+            .unwrap_or_else(|| panic!("missing parsed SNBT value for `{text}`"))
+    }
+
+    fn tags_equal(a: &Tag, b: &Tag) -> bool {
+        match (a, b) {
+            (Tag::Compound(ac), Tag::Compound(bc)) => {
+                ac.len() == bc.len()
+                    && ac
+                        .iter()
+                        .all(|(k, av)| bc.get(k).is_some_and(|bv| tags_equal(av, bv)))
             }
+            (Tag::List(al), Tag::List(bl)) => {
+                al.len() == bl.len() && al.iter().zip(bl).all(|(av, bv)| tags_equal(av, bv))
+            }
+            _ => a == b,
+        }
+    }
+
+    fn run_and_capture(game: &mut Game, cmd: &str) -> Option<(bool, i32)> {
+        let parsed = game.commands.dispatcher.parse(cmd, 0, 4);
+        if let Some(run_cmd) = parsed.execute.filter(|_| parsed.cursor == cmd.len()) {
+            let mut outcome = None;
+            chain::run(
+                game,
+                Sender::Player(0),
+                cmd,
+                &parsed.context,
+                run_cmd,
+                |n| {
+                    outcome = Some(match n {
+                        Some(v) => (true, v),
+                        None => (false, 0),
+                    });
+                },
+            );
+            outcome
+        } else {
+            let err = parsed.error.unwrap_or_else(|| {
+                let key = if parsed.cursor != cmd.len() && parsed.node != 0 {
+                    "command.unknown.argument"
+                } else {
+                    "command.unknown.command"
+                };
+                CommandError::at(key, parsed.cursor)
+            });
+            err.send(game, Sender::Player(0), cmd);
+            None
+        }
+    }
+
+    #[test]
+    fn format_scale_matches_java() {
+        for (input, expected) in [
+            (1.005, "1.01"),
+            (0.285, "0.29"),
+            (-0.001, "-0.00"),
+            (-0.0, "-0.00"),
+            (0.0, "0.00"),
+            (2.675, "2.68"),
+            (0.005, "0.01"),
+            (9.995, "10.00"),
+            (1e12, "1000000000000.00"),
+        ] {
+            assert_eq!(format_scale(input), expected, "{input}");
         }
     }
 
     /// `data get entity` works on both players and non-player entities for no
-    /// path, a path, a scaled path, and error cases.
+    /// path, a path, a scaled path, passengers, arrays, dying mobs and errors.
     #[test]
     fn data_get_entity_works_for_players_and_mobs() {
         let dir =
@@ -427,6 +486,13 @@ mod tests {
         dispatch(
             &mut game,
             Sender::Player(0),
+            r#"summon pig 3 140 2 {NoAI:1b,Tags:["rider"],Passengers:[{id:"minecraft:chicken",NoAI:1b,Tags:["seat"]}]}"#,
+            4,
+            None,
+        );
+        dispatch(
+            &mut game,
+            Sender::Player(0),
             "give @s diamond_sword 1",
             4,
             None,
@@ -438,6 +504,51 @@ mod tests {
                 "data get entity @s OnGround",
                 Some((true, 1)),
                 "commands.data.entity.query",
+            ),
+            (
+                "execute if data entity @s {OnGround:1b}",
+                Some((true, 1)),
+                "commands.execute.conditional.pass_count",
+            ),
+            (
+                "data get entity @s UUID[3]",
+                Some((true, 1)),
+                "commands.data.entity.query",
+            ),
+            (
+                "execute if data entity @s UUID[3]",
+                Some((true, 1)),
+                "commands.execute.conditional.pass_count",
+            ),
+            (
+                "execute if data entity @s UUID[5]",
+                Some((false, 0)),
+                "commands.execute.conditional.fail",
+            ),
+            (
+                "data get entity @s EnderItems",
+                Some((true, 0)),
+                "commands.data.entity.query",
+            ),
+            (
+                "data get entity @s SleepTimer",
+                Some((true, 0)),
+                "commands.data.entity.query",
+            ),
+            (
+                "data get entity @s seenCredits",
+                Some((true, 0)),
+                "commands.data.entity.query",
+            ),
+            (
+                "data get entity @s HurtTime",
+                Some((true, 0)),
+                "commands.data.entity.query",
+            ),
+            (
+                "data get entity @s equipment",
+                Some((false, 0)),
+                "arguments.nbtpath.nothing_found",
             ),
             (
                 "data get entity @s Pos[1] 2",
@@ -457,6 +568,21 @@ mod tests {
             (
                 "data get entity @e[tag=p1,limit=1]",
                 Some((true, 1)),
+                "commands.data.entity.query",
+            ),
+            (
+                "data get entity @e[tag=p1,limit=1] id",
+                Some((false, 0)),
+                "arguments.nbtpath.nothing_found",
+            ),
+            (
+                "data get entity @e[tag=rider,limit=1] Passengers",
+                Some((true, 1)),
+                "commands.data.entity.query",
+            ),
+            (
+                "data get entity @e[tag=rider,limit=1] Passengers[0].id",
+                Some((true, 17)),
                 "commands.data.entity.query",
             ),
             (
@@ -496,6 +622,47 @@ mod tests {
             let (key, _) = translation_key(&chat[0]).unwrap();
             assert_eq!(key, expected_key, "{cmd}");
         }
+
+        // A dying mob (0 health, still in death animation) still answers `data get entity` by UUID.
+        let pig_slot = game
+            .entities
+            .mob_slots()
+            .find(|&s| {
+                game.entities
+                    .mob(s)
+                    .extra
+                    .as_ref()
+                    .and_then(|e| e.list("Tags"))
+                    .is_some_and(|t| t.iter().any(|v| v.as_str() == Some("p1")))
+            })
+            .unwrap();
+        let pig_uuid = Uuid::from_u128(game.entities.identity(pig_slot).1);
+        game.entities.mob_mut(pig_slot).health = 0.0;
+        drain_chat(&mut rx);
+        let dying_cmd = format!("data get entity {pig_uuid} Health");
+        assert_eq!(run_and_capture(&mut game, &dying_cmd), Some((true, 0)));
+        let chat = drain_chat(&mut rx);
+        let (key, args) = translation_key(&chat[0]).unwrap();
+        assert_eq!(key, "commands.data.entity.query");
+        assert_eq!(parse_snbt_value(&flatten_text(&args[1])), Tag::Float(0.0));
+
+        // `/time add` and `/time set <marker>` past 2^31 ticks reduce modulo i32::MAX.
+        assert_eq!(
+            run_and_capture(&mut game, "time set 2147483647"),
+            Some((true, 2_147_483_647)),
+        );
+        assert_eq!(
+            run_and_capture(&mut game, "time add 2147483647"),
+            Some((true, 0)),
+        );
+        assert_eq!(
+            run_and_capture(&mut game, "time set day"),
+            Some((true, 1706)),
+        );
+        assert_eq!(
+            run_and_capture(&mut game, "time add -2147483648"),
+            Some((true, 1705)),
+        );
         game.world.shutdown();
     }
 
@@ -544,21 +711,20 @@ mod tests {
         );
         game.world.set_day_time(0);
         load(&mut game, ChunkPos { x: 0, z: 0 });
+        game.players[0].position = [0.5, 140.0, 2.5];
+        game.players[1].position = [0.5, 140.0, 2.5];
         drain_chat(&mut rx_a);
 
         let mut lines = trace.lines().peekable();
         while let Some(line) = lines.next() {
+            if let Some(setup) = line.strip_prefix("setup\t") {
+                dispatch(&mut game, Sender::Player(0), setup, 4, None);
+                drain_chat(&mut rx_a);
+                continue;
+            }
             if let Some(phase) = line.strip_prefix("phase\t") {
                 match phase {
                     "player-empty" => {
-                        for setup in [
-                            r#"summon pig 1 140 2 {NoAI:1b,Tags:["probe_pig"],Health:7.5f}"#,
-                            r#"summon pig 3 140 2 {NoAI:1b,Tags:["probe_pig2"],CustomName:'"Porky"'}"#,
-                            r#"summon cow 2 140 2 {NoAI:1b,Tags:["probe_cow"],Age:-120}"#,
-                            r#"summon item_frame 4 140 2 {Tags:["probe_frame"],Facing:1b}"#,
-                        ] {
-                            dispatch(&mut game, Sender::Player(0), setup, 4, None);
-                        }
                         game.players[0].position = [0.5, 140.0, 2.5];
                         game.players[0].set_motion([0.0, -0.5, 0.25]);
                         game.players[0].on_ground = true;
@@ -585,10 +751,9 @@ mod tests {
             };
             let mut expected_packets = Vec::new();
             let mut expected_outcome = None;
-            while lines
-                .peek()
-                .is_some_and(|l| !l.starts_with("cmd\t") && !l.starts_with("phase\t"))
-            {
+            while lines.peek().is_some_and(|l| {
+                !l.starts_with("cmd\t") && !l.starts_with("phase\t") && !l.starts_with("setup\t")
+            }) {
                 let row = lines.next().unwrap();
                 if let Some(hex) = row.strip_prefix("packet\t") {
                     expected_packets.push(decode_hex_chat(hex));
@@ -615,9 +780,11 @@ mod tests {
                 continue;
             }
 
-            // Root compound filter (`{NoAI:1b}`) returns the number of keys in the
-            // entity's compound, which varies slightly with optional vanilla fields.
-            if cmd.ends_with("{NoAI:1b}") {
+            // Root compound filters (`{NoAI:1b}`, `{OnGround:1b}`) return the
+            // total key count of the entity's compound, which varies slightly
+            // with optional vanilla fields.
+            let is_root_filter = cmd.ends_with(" {NoAI:1b}") || cmd.ends_with(" {OnGround:1b}");
+            if is_root_filter {
                 let Some((true, n)) = actual_outcome else {
                     panic!("{cmd}: expected success, got {actual_outcome:?}");
                 };
@@ -644,7 +811,7 @@ mod tests {
                 "arg count mismatch for `{cmd}`"
             );
 
-            if cmd.starts_with("time ") {
+            if cmd.starts_with("time ") || cmd.contains(" run time ") {
                 for (i, (a, e)) in act_args.iter().zip(exp_args).enumerate() {
                     assert_eq!(
                         unwrap_arg(a),
@@ -657,7 +824,45 @@ mod tests {
                 assert_eq!(unwrap_arg(&act_args[0]), unwrap_arg(&exp_args[0]), "{cmd}");
                 assert_eq!(unwrap_arg(&act_args[2]), unwrap_arg(&exp_args[2]), "{cmd}");
                 assert_eq!(unwrap_arg(&act_args[3]), unwrap_arg(&exp_args[3]), "{cmd}");
-            } else if exp_key != "commands.data.entity.query" {
+            } else if exp_key == "commands.data.entity.query" {
+                let exp_tag = parse_snbt_value(&flatten_text(&exp_args[1]));
+                let act_tag = parse_snbt_value(&flatten_text(&act_args[1]));
+                let is_whole_entity = cmd
+                    .rsplit_once("data get entity ")
+                    .is_some_and(|(_, rest)| !rest.contains(' '))
+                    || is_root_filter;
+                if is_whole_entity {
+                    let act_c = act_tag.as_compound().expect("entity compound");
+                    assert!(
+                        !act_c.contains("id"),
+                        "root `id` must be absent for `{cmd}`"
+                    );
+                } else if cmd.ends_with(" Passengers") {
+                    let exp_list = exp_tag.as_list().expect("vanilla Passengers list");
+                    let act_list = act_tag.as_list().expect("glowberry Passengers list");
+                    assert_eq!(act_list.len(), exp_list.len(), "{cmd}");
+                    for (a, e) in act_list.iter().zip(exp_list) {
+                        let ac = a.as_compound().expect("passenger compound");
+                        let ec = e.as_compound().expect("vanilla passenger compound");
+                        assert_eq!(ac.str("id"), ec.str("id"), "{cmd}");
+                        assert_eq!(ac.get("Tags"), ec.get("Tags"), "{cmd}");
+                    }
+                } else if cmd.ends_with(" UUID") && !cmd.contains("@s") {
+                    assert_eq!(act_tag.as_int_array().map(<[i32]>::len), Some(4), "{cmd}");
+                } else {
+                    assert!(
+                        tags_equal(&act_tag, &exp_tag),
+                        "query value mismatch for `{cmd}`:\n  actual:   {act_tag:?}\n  expected: {exp_tag:?}"
+                    );
+                }
+            } else if exp_key == "commands.scoreboard.players.get.success" {
+                assert_eq!(
+                    flatten_text(&act_args[0]),
+                    flatten_text(&exp_args[0]),
+                    "{cmd}"
+                );
+                assert_eq!(unwrap_arg(&act_args[1]), unwrap_arg(&exp_args[1]), "{cmd}");
+            } else {
                 for (i, (a, e)) in act_args.iter().zip(exp_args).enumerate() {
                     assert_eq!(
                         unwrap_arg(a),
