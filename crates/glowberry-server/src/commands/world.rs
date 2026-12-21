@@ -653,7 +653,9 @@ fn time_set(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<()
     let next = current.saturating_add(advance);
     game.world.set_day_time(next);
     game.broadcast_time();
-    context.result.set(Some(next as i32));
+    context
+        .result
+        .set(Some((next % i64::from(i32::MAX)) as i32));
     feedback(
         game,
         source,
@@ -672,7 +674,9 @@ fn time_add(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<()
     game.world.add_day_time(i64::from(delta));
     game.broadcast_time();
     let current = game.world.day_time();
-    context.result.set(Some(current as i32));
+    context
+        .result
+        .set(Some((current % i64::from(i32::MAX)) as i32));
     feedback(
         game,
         source,

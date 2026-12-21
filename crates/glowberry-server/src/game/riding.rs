@@ -357,7 +357,15 @@ impl Game {
 
     pub(super) fn save_vehicle(&mut self, player: &Player) -> Option<(Slot, Compound)> {
         let root = self.player_tree(player)?;
-        let seat = self.entities.by_id(player.controls.vehicle)?;
+        self.save_vehicle_from(root, player.controls.vehicle)
+    }
+
+    pub(super) fn save_vehicle_from(
+        &mut self,
+        root: Slot,
+        vehicle: i32,
+    ) -> Option<(Slot, Compound)> {
+        let seat = self.entities.by_id(vehicle)?;
         let attach = self.entities.identity(seat).1;
         let tree = self
             .entities

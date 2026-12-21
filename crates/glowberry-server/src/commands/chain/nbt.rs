@@ -1,5 +1,6 @@
 use super::*;
 use glowberry_nbt::{Compound, Tag};
+use std::borrow::Cow;
 
 pub(super) const UNSUPPORTED: &str = "Unsupported live entity store path";
 
@@ -58,16 +59,9 @@ impl Address {
             Self::Entity(dim, id) => {
                 game.enter(*dim);
                 let slot = game.entities.by_id(*id)?;
-                game.entities.snapshot_single(slot)?.into_nbt().ok()
+                game.entities.snapshot_data(slot)
             }
-            Self::Player(conn) => {
-                let p = game.all_players().find(|p| p.conn == *conn)?;
-                let mut data = p.data.as_ref()?.data.clone();
-                if let Some(item) = p.inventory.main_hand().to_nbt(|_| {}) {
-                    data.insert("SelectedItem", item);
-                }
-                Some(data)
-            }
+            Self::Player(conn) => game.snapshot_player(*conn),
         }
     }
 
@@ -259,8 +253,8 @@ impl Path {
         }))
     }
 
-    /// Collect all tags matching this path inside `root` without cloning them.
-    pub(in crate::game::commands) fn get<'a>(&self, root: &'a Tag) -> Vec<&'a Tag> {
+    /// Collect all tags matching this path inside `root`, borrowing where possible.
+    pub(in crate::game::commands) fn get<'a>(&self, root: &'a Tag) -> Vec<Cow<'a, Tag>> {
         let mut out = Vec::new();
         if let Some(data) = root.as_compound() {
             collect_path(root, data, &self.nodes, &mut out);
@@ -269,14 +263,19 @@ impl Path {
     }
 }
 
-fn collect_path<'a>(root: &'a Tag, data: &'a Compound, nodes: &[Node], out: &mut Vec<&'a Tag>) {
+fn collect_path<'a>(
+    root: &'a Tag,
+    data: &'a Compound,
+    nodes: &[Node],
+    out: &mut Vec<Cow<'a, Tag>>,
+) {
     let Some((node, rest)) = nodes.split_first() else {
-        out.push(root);
+        out.push(Cow::Borrowed(root));
         return;
     };
-    let push = |value: &'a Tag, out: &mut Vec<&'a Tag>| {
+    let push = |value: &'a Tag, out: &mut Vec<Cow<'a, Tag>>| {
         if rest.is_empty() {
-            out.push(value);
+            out.push(Cow::Borrowed(value));
         } else if let Some(child) = value.as_compound() {
             collect_path(value, child, rest, out);
         }
@@ -296,15 +295,37 @@ fn collect_path<'a>(root: &'a Tag, data: &'a Compound, nodes: &[Node], out: &mut
                 push(v, out);
             }
         }
-        Node::List(key, index) => {
-            if let Some(list) = data.list(key) {
+        Node::List(key, index) => match data.get(key) {
+            Some(Tag::List(list)) => {
                 for v in &list[index.range(list.len())] {
                     if index.accepts(v) {
                         push(v, out);
                     }
                 }
             }
-        }
+            Some(Tag::ByteArray(a)) if !matches!(index, Index::Filter(_)) && rest.is_empty() => {
+                out.extend(
+                    a[index.range(a.len())]
+                        .iter()
+                        .map(|&n| Cow::Owned(Tag::Byte(n))),
+                );
+            }
+            Some(Tag::IntArray(a)) if !matches!(index, Index::Filter(_)) && rest.is_empty() => {
+                out.extend(
+                    a[index.range(a.len())]
+                        .iter()
+                        .map(|&n| Cow::Owned(Tag::Int(n))),
+                );
+            }
+            Some(Tag::LongArray(a)) if !matches!(index, Index::Filter(_)) && rest.is_empty() => {
+                out.extend(
+                    a[index.range(a.len())]
+                        .iter()
+                        .map(|&n| Cow::Owned(Tag::Long(n))),
+                );
+            }
+            _ => {}
+        },
     }
 }
 
@@ -361,13 +382,23 @@ fn matches_path(data: &Compound, nodes: &[Node]) -> i32 {
                     .is_none_or(|f| v.as_compound().is_some_and(|n| matches(f, n)))
             })
             .map_or(0, count),
-        Node::List(key, index) => data.list(key).map_or(0, |list| {
-            list[index.range(list.len())]
+        Node::List(key, index) => match data.get(key) {
+            Some(Tag::List(list)) => list[index.range(list.len())]
                 .iter()
                 .filter(|v| index.accepts(v))
                 .map(count)
-                .sum()
-        }),
+                .sum(),
+            Some(Tag::ByteArray(a)) if !matches!(index, Index::Filter(_)) && rest.is_empty() => {
+                index.range(a.len()).len() as i32
+            }
+            Some(Tag::IntArray(a)) if !matches!(index, Index::Filter(_)) && rest.is_empty() => {
+                index.range(a.len()).len() as i32
+            }
+            Some(Tag::LongArray(a)) if !matches!(index, Index::Filter(_)) && rest.is_empty() => {
+                index.range(a.len()).len() as i32
+            }
+            _ => 0,
+        },
     }
 }
 

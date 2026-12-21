@@ -136,10 +136,15 @@ public final class ScoreboardProbe {
 
     private void timeData(ServerPlayer alice, CommandSourceStack source) {
         var cmds = world.getServer().getCommands();
-        var silent = source.withCallback((ok, value) -> {});
+        var silent = source.withSuppressedOutput().withCallback((ok, value) -> {});
         source = source.withCallback((ok, value) -> out.println("outcome\t" + ok + "\t" + value));
 
-        // Time commands: set (named markers, ticks, units, repeats), add, query.
+        // Time commands: set (named markers, ticks, units, repeats), add, query,
+        // values past 2^31 ticks, and execute store.
+        for (String setup : List.of("scoreboard objectives add t dummy")) {
+            out.println("setup\t" + setup);
+            cmds.performPrefixedCommand(silent, setup);
+        }
         for (String command : List.of(
                 "time set 0",
                 "time set 0",
@@ -186,17 +191,51 @@ public final class ScoreboardProbe {
                 "time set 10",
                 "time add -50",
                 "time query time",
-                "time add -1"
+                "time add -1",
+                "time set 2147483647",
+                "time query time",
+                "time query day",
+                "time add 2147483647",
+                "time query time",
+                "time query day",
+                "time set day",
+                "time query time",
+                "time add -2147483648",
+                "time query time",
+                "time set 0",
+                "time set 1.5",
+                "time add 0.5d",
+                "time add 0.1",
+                "execute store result score alice t run time set 5000",
+                "scoreboard players get alice t",
+                "execute store result score alice t run time set 5000",
+                "scoreboard players get alice t",
+                "execute store success score alice t run time set 6000",
+                "scoreboard players get alice t",
+                "execute store result score alice t run time add 7",
+                "scoreboard players get alice t",
+                "execute store result score alice t run time query day",
+                "scoreboard players get alice t",
+                "execute store result score alice t run time set noon",
+                "scoreboard players get alice t"
         )) {
             out.println("cmd\t" + command);
             cmds.performPrefixedCommand(source, command);
         }
 
         // Data get entity: players and non-player entities.
-        cmds.performPrefixedCommand(silent, "summon pig 1 140 2 {NoAI:1b,Tags:[\"probe_pig\"],Health:7.5f}");
-        cmds.performPrefixedCommand(silent, "summon pig 3 140 2 {NoAI:1b,Tags:[\"probe_pig2\"],CustomName:'\"Porky\"'}");
-        cmds.performPrefixedCommand(silent, "summon cow 2 140 2 {NoAI:1b,Tags:[\"probe_cow\"],Age:-120}");
-        cmds.performPrefixedCommand(silent, "summon item_frame 4 140 2 {Tags:[\"probe_frame\"],Facing:1b}");
+        for (String setup : List.of(
+                "summon pig 1 140 2 {NoAI:1b,Tags:[\"probe_pig\"],Health:7.5f}",
+                "summon pig 3 140 2 {NoAI:1b,Tags:[\"probe_pig2\"],CustomName:'\"Porky\"'}",
+                "summon cow 2 140 2 {NoAI:1b,Tags:[\"probe_cow\"],Age:-120}",
+                "summon item_frame 4 140 2 {Tags:[\"probe_frame\"],Facing:1b}",
+                "summon pig 6 140 2 {NoAI:1b,Tags:[\"rider\"],Passengers:[{id:\"minecraft:chicken\",NoAI:1b,Tags:[\"seat\"]}]}",
+                "summon item 7 140 2 {Item:{id:\"minecraft:stone\",count:3},Tags:[\"drop\"],PickupDelay:32767s,NoGravity:1b}",
+                "summon cow 9 140 2 {NoAI:1b,Tags:[\"named\"],CustomName:\"Daisy\"}"
+        )) {
+            out.println("setup\t" + setup);
+            cmds.performPrefixedCommand(silent, setup);
+        }
         alice.setPos(0.5, 140.0, 2.5);
         alice.setDeltaMovement(0.0, -0.5, 0.25);
         alice.setOnGround(true);
@@ -210,6 +249,8 @@ public final class ScoreboardProbe {
                 "data get entity @s Pos",
                 "data get entity @s Pos[0]",
                 "data get entity @s Pos[1]",
+                "data get entity @s Pos[-1]",
+                "data get entity @s Pos[5]",
                 "data get entity @s Pos[1] 2",
                 "data get entity @s Pos[1] 0.5",
                 "data get entity @s Motion",
@@ -217,6 +258,41 @@ public final class ScoreboardProbe {
                 "data get entity @s Motion[1] 1",
                 "data get entity @s Motion[1] 3",
                 "data get entity @s Motion[2] 10",
+                "data get entity @s UUID",
+                "data get entity @s UUID[0]",
+                "data get entity @s UUID[3]",
+                "execute if data entity @s UUID[3]",
+                "execute if data entity @s UUID[5]",
+                "execute if data entity @s {OnGround:1b}",
+                "data get entity @s Inventory",
+                "data get entity @s abilities.walkSpeed 100",
+                "data get entity @s abilities",
+                "data get entity @s foodLevel",
+                "data get entity @s Health 1.005",
+                "data get entity @s Health 0.285",
+                "data get entity @s Health -0.001",
+                "data get entity @s Health -0",
+                "data get entity @s Health 2.675",
+                "data get entity @s Health 0.005",
+                "data get entity @s Health 1000000000000",
+                "data get entity @s Dimension",
+                "data get entity @s Air",
+                "data get entity @s Fire",
+                "data get entity @s playerGameType",
+                "data get entity @s DataVersion",
+                "data get entity @s EnderItems",
+                "data get entity @s SleepTimer",
+                "data get entity @s seenCredits",
+                "data get entity @s HurtTime",
+                "data get entity @s SelectedItemSlot",
+                "data get entity @s equipment",
+                "data get entity witness Pos",
+                "data get entity @s {OnGround:1b}",
+                "data get entity @s {OnGround:0b}",
+                "data get entity @p Pos[0]",
+                "data get entity 00000000-0000-0000-0000-000000000001 Pos[0]",
+                "data get entity Notch Pos",
+                "data get entity nobody",
                 "data get entity @s MissingField",
                 "data get entity @s Pos 2",
                 "data get entity @s Pos[]",
@@ -237,16 +313,22 @@ public final class ScoreboardProbe {
                 "data get entity @s SelectedItem.id",
                 "data get entity @s SelectedItem.count",
                 "data get entity @s SelectedItem.count 5",
-                "data get entity @s SelectedItem.id 2"
+                "data get entity @s SelectedItem.id 2",
+                "data get entity @s SelectedItem{id:\"minecraft:diamond_sword\"}",
+                "data get entity @s SelectedItem{id:\"minecraft:stone\"}",
+                "data get entity @s Inventory[{Slot:0b}].id",
+                "data get entity @s Inventory[0].count",
+                "data get entity @s Inventory[{Slot:0b}]"
         )) {
             out.println("cmd\t" + command);
             cmds.performPrefixedCommand(source, command);
         }
 
-        // Non-player entities and selector edge cases
+        // Non-player entities, passengers, execute store and selector edge cases
         out.println("phase\tentities");
         for (String command : List.of(
                 "data get entity @e[tag=probe_pig,limit=1]",
+                "data get entity @e[tag=probe_pig,limit=1] id",
                 "data get entity @e[tag=probe_pig,limit=1] Health",
                 "data get entity @e[tag=probe_pig,limit=1] Health 2",
                 "data get entity @e[tag=probe_pig,limit=1] Health 0.1",
@@ -271,6 +353,31 @@ public final class ScoreboardProbe {
                 "data get entity @e[tag=probe_cow,limit=1] Age",
                 "data get entity @e[tag=probe_cow,limit=1] Age 0.5",
                 "data get entity @e[tag=probe_cow,limit=1] Age 0.01",
+                "data get entity @e[tag=rider,limit=1] Passengers",
+                "data get entity @e[tag=rider,limit=1] Passengers[0].id",
+                "data get entity @e[tag=rider,limit=1] Passengers[0].Tags[0]",
+                "data get entity @e[tag=seat,limit=1] Pos[1]",
+                "data get entity @e[tag=seat,limit=1] Tags",
+                "data get entity @e[tag=seat,limit=1]",
+                "data get entity @e[tag=drop,limit=1] Item",
+                "data get entity @e[tag=drop,limit=1] Item.count",
+                "data get entity @e[tag=drop,limit=1] Item.count 0.5",
+                "data get entity @e[tag=drop,limit=1] PickupDelay",
+                "data get entity @e[tag=drop,limit=1]",
+                "data get entity @e[tag=named,limit=1] Health",
+                "data get entity @e[tag=named,limit=1] CustomName",
+                "execute store result score alice t run data get entity @s Pos[1] 2",
+                "scoreboard players get alice t",
+                "execute store result score alice t run data get entity @e[tag=rider,limit=1] Passengers",
+                "scoreboard players get alice t",
+                "execute store result score alice t run data get entity @s Missing",
+                "scoreboard players get alice t",
+                "execute store result score alice t run data get entity @s",
+                "scoreboard players get alice t",
+                "execute store success score alice t run data get entity @s Pos",
+                "scoreboard players get alice t",
+                "execute as @e[tag=rider] run data get entity @s Tags",
+                "execute as @e[tag=seat] run data get entity @s Tags",
                 "data get entity @e[tag=probe_pig]",
                 "data get entity @e[tag=does_not_exist,limit=1]",
                 "data get entity @e[type=pig]",

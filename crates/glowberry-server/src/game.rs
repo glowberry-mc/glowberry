@@ -1542,16 +1542,11 @@ impl Game {
         }
     }
 
-    /// Queues a player's file to be written, unless their file couldn't be
-    /// read this session.
-    fn save_player(&mut self, player: &mut Player) -> Option<crate::entity::Slot> {
-        let vehicle = self.save_vehicle(player);
-        let Some(data) = player.data.as_mut() else {
-            warn!(name = %player.name, "not saving this player: their file couldn't be read");
-            return None;
-        };
+    /// Writes a player's live fields into `data`, shared between disk saves
+    /// and NBT inspection (`data get entity`, `execute if data`).
+    fn encode_player_fields(dimension: Dimension, player: &Player, data: &mut PlayerData) {
         let current = player_data::Current {
-            dimension: self.world.dimension(),
+            dimension,
             position: player.position,
             rotation: [player.yaw, player.pitch],
             game_mode: player.game_mode,
@@ -1563,9 +1558,18 @@ impl Game {
         };
         player_data::store(data, current, &player.name);
         data.data.insert("OnGround", player.on_ground);
+        data.data.insert(
+            "Motion",
+            glowberry_nbt::Tag::list(player.motion.velocity().map(glowberry_nbt::Tag::Double)),
+        );
         data.data.insert("Fire", player.projectile_fire);
         data.data.insert("XpSeed", player.enchantment_seed);
         data.data.insert("Air", player.air);
+        data.data.insert("seenCredits", player.seen_credits);
+        data.data.insert(
+            "HurtTime",
+            (player.vitals.invulnerable_ticks - 10).clamp(0, 10) as i16,
+        );
         if player.frozen_ticks > 0 {
             data.data
                 .insert("TicksFrozen", i32::from(player.frozen_ticks));
@@ -1573,7 +1577,51 @@ impl Game {
             data.data.remove("TicksFrozen");
         }
         player.effects.save(&mut data.data);
+    }
+
+    /// Encodes a player's live NBT for `data get entity` and `execute if data`,
+    /// using the same encoder as `save_player` plus `SelectedItem`.
+    pub(crate) fn snapshot_player(&mut self, conn: ConnId) -> Option<glowberry_nbt::Compound> {
+        let dim = self
+            .entity_sets()
+            .find_map(|(dim, players, _)| players.iter().any(|p| p.conn == conn).then_some(dim))?;
+        let home = self.dimension();
+        self.enter(dim);
+        let result = self.players.iter().position(|p| p.conn == conn).map(|idx| {
+            let mut data = self.players[idx].data.clone().unwrap_or_else(|| {
+                PlayerData::new(self.players[idx].uuid.as_u128(), WORLD_VERSION)
+            });
+            Self::encode_player_fields(dim, &self.players[idx], &mut data);
+            self.players[idx].sleep.save(&mut data);
+            if let Some(item) = self.players[idx].inventory.main_hand().to_nbt(|_| {}) {
+                data.data.insert("SelectedItem", item);
+            } else {
+                data.data.remove("SelectedItem");
+            }
+            let owner = self.players[idx].uuid.as_u128();
+            let root = self.player_tree(&self.players[idx]);
+            let vehicle_id = self.players[idx].controls.vehicle;
+            self.save_pearls(owner, &mut data);
+            if let Some((_, tree)) = root.and_then(|r| self.save_vehicle_from(r, vehicle_id)) {
+                data.data.insert("RootVehicle", tree);
+            }
+            data.data
+        });
+        self.enter(home);
+        result
+    }
+
+    /// Queues a player's file to be written, unless their file couldn't be
+    /// read this session.
+    fn save_player(&mut self, player: &mut Player) -> Option<crate::entity::Slot> {
+        let vehicle = self.save_vehicle(player);
+        let Some(mut data) = player.data.take() else {
+            warn!(name = %player.name, "not saving this player: their file couldn't be read");
+            return None;
+        };
+        Self::encode_player_fields(self.world.dimension(), player, &mut data);
         let mut snapshot = data.clone();
+        player.data = Some(data);
         player.sleep.save(&mut snapshot);
         self.save_pearls(player.uuid.as_u128(), &mut snapshot);
         let root = vehicle.map(|(root, tree)| {

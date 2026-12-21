@@ -185,35 +185,6 @@ fn execute_outcomes_match_vanilla() {
             }
         }
         while rx.try_recv().is_ok() {}
-        // Read the same snapshot as if data. Glowberry has no data get command yet.
-        if let Some(query) = cmd.strip_prefix("data get entity @e[tag=") {
-            let (tag, field) = query.split_once(",limit=1] ").unwrap();
-            let slot = game
-                .entities
-                .all_slots()
-                .find(|&slot| {
-                    game.entities
-                        .saved_fields(slot)
-                        .1
-                        .and_then(|n| n.list("Tags"))
-                        .is_some_and(|tags| tags.iter().any(|t| t.as_str() == Some(tag)))
-                })
-                .unwrap();
-            let data = game
-                .entities
-                .snapshot_single(slot)
-                .unwrap()
-                .into_nbt()
-                .unwrap();
-            let result = match field {
-                "block_pos" => data.int_array(field).map(|a| a.len() as i32),
-                "Facing" | "IsBaby" => data.byte(field).map(i32::from),
-                "Age" => data.int(field),
-                _ => panic!("{cmd}"),
-            };
-            assert_eq!([result].as_slice(), outcomes, "{cmd}");
-            continue;
-        }
         let parsed = game.commands.dispatcher.parse(cmd, 0, 4);
         let mut actual = Vec::new();
         if let Some(run_cmd) = parsed.execute.filter(|_| parsed.cursor == cmd.len()) {

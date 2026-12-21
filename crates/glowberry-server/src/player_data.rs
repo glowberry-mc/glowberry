@@ -211,6 +211,8 @@ pub fn store(data: &mut PlayerData, current: Current<'_>, name: &str) {
             })
             .collect();
         data.set_ender_items(items);
+    } else if !data.data.contains("EnderItems") {
+        data.set_ender_items(std::iter::empty());
     }
     let previous: Vec<(u8, _)> = data
         .inventory()
