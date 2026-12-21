@@ -1451,7 +1451,7 @@ fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
                 mob.flags.set_left_handed(true);
                 true
             }
-            "CanBreakDoors" if value.as_bool() == Some(true) => {
+            "CanBreakDoors" if mob.ty.hooks.breaks_doors && value.as_bool() == Some(true) => {
                 mob.flags.set_breaks_doors(true);
                 true
             }
@@ -1575,7 +1575,7 @@ fn write_mob(mob: Mob) -> Compound {
     if mob.flags.left_handed() {
         nbt.insert("LeftHanded", true);
     }
-    if mob.flags.breaks_doors() {
+    if mob.ty.hooks.breaks_doors && mob.flags.breaks_doors() {
         nbt.insert("CanBreakDoors", true);
     }
     if !mob.follow_bonus.is_nan() {

@@ -819,7 +819,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = List.of("guardian-boxed", "guardian-review", "guardians", "guardian-spawns", "wither", "paintings", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
+            boolean live = List.of("guardian-boxed", "guardian-review", "guardians", "guardian-spawns", "wither", "paintings", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "zombie-doors", "mob-pickup", "creeper-drops", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
                 "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
@@ -918,6 +918,9 @@ public final class MobProbe {
                     case "illagers" -> illagers(server.overworld());
                     case "patrols" -> patrols(server.overworld());
                     case "stray-conversion" -> strayConversion(server.overworld());
+                    case "zombie-doors" -> zombieDoors(server.overworld());
+                    case "mob-pickup" -> mobPickup(server.overworld());
+                    case "creeper-drops" -> creeperDrops(server.overworld());
                     case "frostbite" -> frostbite(server.overworld());
                     case "winter-data" -> winterData(server.overworld());
                     case "winter-review" -> winterReview(server.overworld());
@@ -10109,6 +10112,935 @@ public final class MobProbe {
                 break;
             }
             dump.printf("groups %s %d%n", enabled, groups);
+        }
+    }
+
+    static class ProbeObserver extends Farmer {
+        @Override public void send(net.minecraft.network.protocol.Packet<?> packet,
+                io.netty.channel.ChannelFutureListener listener, boolean flush) {
+            if (packet instanceof ClientboundBundlePacket bundle) {
+                bundle.subPackets().forEach(this::send);
+            } else if (packet instanceof net.minecraft.network.protocol.game.ClientboundBlockDestructionPacket p) {
+                events.add("crack:" + p.getId() + ":" + p.getPos().getX() + "," + p.getPos().getY() + "," + p.getPos().getZ() + ":" + p.getProgress());
+            } else if (packet instanceof net.minecraft.network.protocol.game.ClientboundLevelEventPacket e) {
+                events.add("level:" + e.getType() + ":" + e.getData() + ":" + e.getPos().getX() + "," + e.getPos().getY() + "," + e.getPos().getZ());
+            } else if (packet instanceof ClientboundSoundPacket p) {
+                events.add(String.format(java.util.Locale.ROOT, "sound:%s:%s:%.2f:%.2f",
+                    p.getSound().value().location().getPath(), p.getSource().getName(), p.getVolume(), p.getPitch()));
+            } else if (packet instanceof ClientboundAnimatePacket p) {
+                events.add("anim:" + p.getId() + ":" + p.getAction());
+            } else if (packet instanceof net.minecraft.network.protocol.game.ClientboundTakeItemEntityPacket p) {
+                events.add("take:" + p.itemId() + ":" + p.playerId() + ":" + p.amount());
+            } else if (packet instanceof ClientboundSetEquipmentPacket p) {
+                var parts = new ArrayList<String>();
+                for (var slot : p.getSlots()) {
+                    parts.add(slot.getFirst().getSerializedName() + "=" + BuiltInRegistries.ITEM.getKey(slot.getSecond().getItem()).getPath() + "x" + slot.getSecond().getCount());
+                }
+                events.add("equip:" + p.getEntity() + ":" + String.join(",", parts));
+            } else {
+                super.send(packet, listener, flush);
+            }
+        }
+    }
+
+    static void buildDoorRoom(ServerLevel world, Block doorBlock, boolean open) {
+        for (int x = 5; x <= 15; x++) {
+            for (int z = 5; z <= 11; z++) {
+                world.setBlockAndUpdate(new BlockPos(x, 79, z), Blocks.STONE.defaultBlockState());
+                for (int y = 80; y <= 83; y++) {
+                    boolean wall = (x == 10 && z >= 6 && z <= 10)
+                        || (x >= 10 && x <= 14 && (z == 6 || z == 10))
+                        || (x == 14 && z >= 6 && z <= 10)
+                        || (y == 83 && x >= 10 && x <= 14 && z >= 6 && z <= 10);
+                    // Eye-level glass beside the door lets mobs acquire the target inside.
+                    Block block = !wall ? Blocks.AIR
+                        : (x == 10 && y == 81 && (z == 7 || z == 9)) ? Blocks.GLASS
+                        : Blocks.STONE;
+                    world.setBlockAndUpdate(new BlockPos(x, y, z), block.defaultBlockState());
+                }
+            }
+        }
+        var lower = doorBlock.defaultBlockState()
+            .setValue(BlockStateProperties.HORIZONTAL_FACING, net.minecraft.core.Direction.EAST)
+            .setValue(BlockStateProperties.OPEN, open)
+            .setValue(BlockStateProperties.DOUBLE_BLOCK_HALF, net.minecraft.world.level.block.state.properties.DoubleBlockHalf.LOWER);
+        var upper = lower.setValue(BlockStateProperties.DOUBLE_BLOCK_HALF, net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER);
+        world.setBlockAndUpdate(new BlockPos(10, 80, 8), lower);
+        world.setBlockAndUpdate(new BlockPos(10, 81, 8), upper);
+    }
+
+    static void clearArenaEntities(ServerLevel world, ServerPlayer observer) {
+        for (var entity : com.google.common.collect.ImmutableList.copyOf(world.getAllEntities())) {
+            if (!(entity instanceof ServerPlayer)) entity.discard();
+        }
+    }
+
+    static void zombieDoors(ServerLevel world) throws Exception {
+        forceArea(world, 0);
+        var server = world.getServer();
+        var cmds = server.getCommands();
+        var src = server.createCommandSourceStack();
+        cmds.performPrefixedCommand(src, "time set midnight");
+        cmds.performPrefixedCommand(src, "gamerule spawn_mobs false");
+        cmds.performPrefixedCommand(src, "gamerule mob_griefing true");
+        cmds.performPrefixedCommand(src, "difficulty hard");
+        var witness = new ProbeObserver();
+        var observer = witness.watch(world);
+        observer.setPos(8.5, 84, 13.5);
+        world.getChunkSource().move(observer);
+        for (int i = 0; i < 5; i++) world.tick(() -> true);
+
+        // 1. Detailed tick-by-tick trace across 3 seeds on Hard for adult zombie with CanBreakDoors:1b.
+        for (int seed : new int[]{42, 7, 1337}) {
+            clearArenaEntities(world, observer);
+            buildDoorRoom(world, Blocks.OAK_DOOR, false);
+            cmds.performPrefixedCommand(src, "difficulty hard");
+            cmds.performPrefixedCommand(src, "gamerule mob_griefing true");
+            cmds.performPrefixedCommand(src, "summon villager 12.5 80 8.5 {NoAI:1b}");
+            cmds.performPrefixedCommand(src, "summon zombie 9.2 80 8.5 {CanBreakDoors:1b}");
+            Mob zombie = null, villager = null;
+            for (var e : world.getAllEntities()) {
+                if (e.getType() == EntityTypes.ZOMBIE) zombie = (Mob) e;
+                if (e.getType() == EntityTypes.VILLAGER) villager = (Mob) e;
+            }
+            zombie.getRandom().setSeed(seed);
+            zombie.setTarget(villager);
+            witness.events.clear();
+            for (int tick = 1; tick <= 280; tick++) {
+                world.tick(() -> true);
+                var evs = witness.drain();
+                var lower = BuiltInRegistries.BLOCK.getKey(world.getBlockState(new BlockPos(10, 80, 8)).getBlock()).getPath();
+                var upper = BuiltInRegistries.BLOCK.getKey(world.getBlockState(new BlockPos(10, 81, 8)).getBlock()).getPath();
+                if (!evs.equals("-") || !lower.equals("oak_door")) {
+                    dump.printf("trace seed=%d tick=%d pos=%.2f,%.2f,%.2f door=%s/%s events=%s%n",
+                        seed, tick, zombie.getX(), zombie.getY(), zombie.getZ(), lower, upper, evs);
+                }
+                if (lower.equals("air")) {
+                    long items = world.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
+                        new net.minecraft.world.phys.AABB(new BlockPos(10, 80, 8)).inflate(4)).size();
+                    dump.printf("broken seed=%d tick=%d items=%d%n", seed, tick, items);
+                    break;
+                }
+            }
+        }
+
+        // 2. Difficulties, mob_griefing, mid-break interruptions, door types, starting distance, no target.
+        record Scenario(String name, String difficulty, boolean griefing, Block door, boolean open, double startX, boolean hasTarget, String midAction, int midTick) {}
+        var scenarios = List.of(
+            new Scenario("easy", "easy", true, Blocks.OAK_DOOR, false, 9.2, true, "", 0),
+            new Scenario("normal", "normal", true, Blocks.OAK_DOOR, false, 9.2, true, "", 0),
+            new Scenario("hard_far", "hard", true, Blocks.OAK_DOOR, false, 6.5, true, "", 0),
+            new Scenario("hard_no_target", "hard", true, Blocks.OAK_DOOR, false, 9.2, false, "", 0),
+            new Scenario("hard_no_target_moveto", "hard", true, Blocks.OAK_DOOR, false, 9.2, false, "moveto", 1),
+            new Scenario("no_grief", "hard", false, Blocks.OAK_DOOR, false, 9.2, true, "", 0),
+            new Scenario("grief_off_mid", "hard", true, Blocks.OAK_DOOR, false, 9.2, true, "grief_off", 120),
+            new Scenario("open_mid", "hard", true, Blocks.OAK_DOOR, false, 9.2, true, "open", 120),
+            new Scenario("remove_mid", "hard", true, Blocks.OAK_DOOR, false, 9.2, true, "remove", 120),
+            new Scenario("kill_mid", "hard", true, Blocks.OAK_DOOR, false, 9.2, true, "kill", 120),
+            new Scenario("push_far_mid", "hard", true, Blocks.OAK_DOOR, false, 9.2, true, "push", 120),
+            new Scenario("lower_diff_mid", "hard", true, Blocks.OAK_DOOR, false, 9.2, true, "normal", 120),
+            new Scenario("spruce_door", "hard", true, Blocks.SPRUCE_DOOR, false, 9.2, true, "", 0),
+            new Scenario("crimson_door", "hard", true, Blocks.CRIMSON_DOOR, false, 9.2, true, "", 0),
+            new Scenario("bamboo_door", "hard", true, Blocks.BAMBOO_DOOR, false, 9.2, true, "", 0),
+            new Scenario("copper_door", "hard", true, BuiltInRegistries.BLOCK.getValue(Identifier.parse("copper_door")), false, 9.2, true, "", 0),
+            new Scenario("iron_door", "hard", true, Blocks.IRON_DOOR, false, 9.2, true, "", 0),
+            new Scenario("already_open", "hard", true, Blocks.OAK_DOOR, true, 9.2, true, "", 0)
+        );
+        for (var s : scenarios) {
+            clearArenaEntities(world, observer);
+            buildDoorRoom(world, s.door, s.open);
+            cmds.performPrefixedCommand(src, "difficulty " + s.difficulty);
+            cmds.performPrefixedCommand(src, "gamerule mob_griefing " + s.griefing);
+            if (s.hasTarget) cmds.performPrefixedCommand(src, "summon villager 12.5 80 8.5 {NoAI:1b}");
+            cmds.performPrefixedCommand(src, String.format(java.util.Locale.ROOT, "summon zombie %.2f 80 8.5 {CanBreakDoors:1b}", s.startX));
+            Mob zombie = null, villager = null;
+            for (var e : world.getAllEntities()) {
+                if (e.getType() == EntityTypes.ZOMBIE) zombie = (Mob) e;
+                if (e.getType() == EntityTypes.VILLAGER) villager = (Mob) e;
+            }
+            zombie.getRandom().setSeed(42);
+            if (villager != null) zombie.setTarget(villager);
+            witness.events.clear();
+            int firstCrack = -1, breakTick = -1, lastCrackProgress = -99;
+            String midEvents = "-";
+            for (int tick = 1; tick <= 320; tick++) {
+                if (tick == s.midTick) {
+                    switch (s.midAction) {
+                        case "grief_off" -> cmds.performPrefixedCommand(src, "gamerule mob_griefing false");
+                        case "open" -> {
+                            var st = world.getBlockState(new BlockPos(10, 80, 8));
+                            world.setBlockAndUpdate(new BlockPos(10, 80, 8), st.setValue(BlockStateProperties.OPEN, true));
+                        }
+                        case "remove" -> world.setBlockAndUpdate(new BlockPos(10, 80, 8), Blocks.AIR.defaultBlockState());
+                        case "kill" -> zombie.kill(world);
+                        case "push" -> zombie.setPos(5.5, 80, 8.5);
+                        case "normal" -> cmds.performPrefixedCommand(src, "difficulty normal");
+                        case "moveto" -> zombie.getNavigation().moveTo(12.5, 80, 8.5, 1.0);
+                    }
+                }
+                world.tick(() -> true);
+                var evs = new ArrayList<>(witness.events);
+                witness.events.clear();
+                for (var ev : evs) {
+                    if (ev.startsWith("crack:")) {
+                        int prog = Integer.parseInt(ev.substring(ev.lastIndexOf(':') + 1));
+                        if (firstCrack < 0 && prog >= 0) firstCrack = tick;
+                        lastCrackProgress = prog;
+                    }
+                }
+                if (s.midTick > 0 && tick >= s.midTick && tick <= s.midTick + 5 && !evs.isEmpty()) {
+                    midEvents = (midEvents.equals("-") ? "" : midEvents + ";") + "t" + tick + "=" + String.join("/", evs);
+                }
+                if (world.getBlockState(new BlockPos(10, 80, 8)).isAir() && !s.midAction.equals("remove")) {
+                    breakTick = tick;
+                    break;
+                }
+            }
+            dump.printf("scenario %s firstCrack=%d breakTick=%d lastCrack=%d finalDoor=%s mid=%s%n",
+                s.name, firstCrack, breakTick, lastCrackProgress,
+                BuiltInRegistries.BLOCK.getKey(world.getBlockState(new BlockPos(10, 80, 8)).getBlock()).getPath(), midEvents);
+        }
+
+        // 3. Variants & babies (summoned with CanBreakDoors:1b vs 0b).
+        cmds.performPrefixedCommand(src, "difficulty hard");
+        cmds.performPrefixedCommand(src, "gamerule mob_griefing true");
+        var baitClient = new ProbeObserver();
+        var bait = baitClient.join(world, "Bait");
+        bait.setGameMode(GameType.SURVIVAL);
+        bait.setPos(12.5, 80, 8.5);
+        for (int i = 0; i < 3; i++) world.tick(() -> true);
+        for (String kind : List.of("zombie", "husk", "drowned", "zombie_villager", "zombified_piglin", "frostbite", "vindicator")) {
+            for (boolean baby : new boolean[]{false, true}) {
+                if (kind.equals("vindicator") && baby) continue;
+                for (boolean flag : new boolean[]{false, true}) {
+                    if (kind.equals("vindicator") && !flag) continue;
+                    clearArenaEntities(world, observer);
+                    // keep bait alive; clearArenaEntities removes non-observer entities unless guarded
+                    buildDoorRoom(world, Blocks.OAK_DOOR, false);
+                    bait.setPos(12.5, 80, 8.5);
+                    String nbt = "{CanBreakDoors:" + (flag ? "1b" : "0b") + (baby ? ",IsBaby:1b" : "") + "}";
+                    cmds.performPrefixedCommand(src, "summon " + kind + " 9.2 80 8.5 " + nbt);
+                    Mob mob = null;
+                    for (var e : world.getAllEntities()) {
+                        if (e instanceof Mob m) mob = m;
+                    }
+                    var saved = saveMob(world, mob);
+                    boolean savedFlag = saved.getBooleanOr("CanBreakDoors", false);
+                    mob.getRandom().setSeed(42);
+                    mob.setTarget(bait);
+                    witness.events.clear();
+                    int breakTick = -1, firstCrack = -1;
+                    for (int tick = 1; tick <= 280; tick++) {
+                        world.tick(() -> true);
+                        for (var ev : witness.events) {
+                            if (ev.startsWith("crack:") && firstCrack < 0) firstCrack = tick;
+                        }
+                        witness.events.clear();
+                        if (world.getBlockState(new BlockPos(10, 80, 8)).isAir()) {
+                            breakTick = tick;
+                            break;
+                        }
+                    }
+                    dump.printf("variant %s baby=%b req=%b saved=%b firstCrack=%d breakTick=%d%n",
+                        kind, baby, flag, savedFlag, firstCrack, breakTick);
+                }
+            }
+        }
+        world.getServer().getPlayerList().remove(bait);
+
+        // 4. Distance abort threshold: hold zombie at exact X positions relative to door at x=10.
+        for (double x : new double[]{9.2, 8.8, 8.6, 8.5, 8.4, 8.2, 7.9}) {
+            clearArenaEntities(world, observer);
+            buildDoorRoom(world, Blocks.OAK_DOOR, false);
+            cmds.performPrefixedCommand(src, "summon villager 12.5 80 8.5 {NoAI:1b}");
+            cmds.performPrefixedCommand(src, "summon zombie 9.2 80 8.5 {CanBreakDoors:1b}");
+            Mob zombie = null, villager = null;
+            for (var e : world.getAllEntities()) {
+                if (e.getType() == EntityTypes.ZOMBIE) zombie = (Mob) e;
+                if (e.getType() == EntityTypes.VILLAGER) villager = (Mob) e;
+            }
+            zombie.getRandom().setSeed(42);
+            zombie.setTarget(villager);
+            for (int t = 1; t <= 50; t++) world.tick(() -> true);
+            zombie.setPos(x, 80, 8.5);
+            zombie.getAttribute(Attributes.MOVEMENT_SPEED).setBaseValue(0);
+            witness.events.clear();
+            int lastProg = -99;
+            for (int t = 1; t <= 30; t++) {
+                world.tick(() -> true);
+                for (var ev : witness.events) {
+                    if (ev.startsWith("crack:")) lastProg = Integer.parseInt(ev.substring(ev.lastIndexOf(':') + 1));
+                }
+                witness.events.clear();
+            }
+            dump.printf("hold x=%.2f distToCentre=%.3f lastProg=%d%n", x, Math.abs(10.5 - x), lastProg);
+        }
+
+        world.getServer().getPlayerList().remove(observer);
+    }
+
+    static void mobPickup(ServerLevel world) throws Exception {
+        forceArea(world, 0);
+        var server = world.getServer();
+        var cmds = server.getCommands();
+        var src = server.createCommandSourceStack();
+        cmds.performPrefixedCommand(src, "time set midnight");
+        cmds.performPrefixedCommand(src, "gamerule spawn_mobs false");
+        cmds.performPrefixedCommand(src, "gamerule mob_griefing true");
+        cmds.performPrefixedCommand(src, "difficulty normal");
+        for (int x = 0; x <= 20; x++) for (int z = 0; z <= 20; z++) {
+            world.setBlockAndUpdate(new BlockPos(x, 79, z), Blocks.STONE.defaultBlockState());
+            for (int y = 80; y <= 84; y++) world.setBlockAndUpdate(new BlockPos(x, y, z), Blocks.AIR.defaultBlockState());
+        }
+        var witness = new ProbeObserver();
+        var observer = witness.watch(world);
+        observer.setPos(8.5, 81, 11.5);
+        world.getChunkSource().move(observer);
+        for (int i = 0; i < 5; i++) world.tick(() -> true);
+
+        // 1. Which mobs pick up an iron_sword / diamond_helmet when CanPickUpLoot:1b is set?
+        for (String kind : List.of("zombie", "husk", "drowned", "zombie_villager", "zombified_piglin", "frostbite",
+                "skeleton", "stray", "bogged", "parched", "wither_skeleton",
+                "piglin", "piglin_brute", "pillager", "vindicator", "creeper", "spider", "pig")) {
+            clearArenaEntities(world, observer);
+            cmds.performPrefixedCommand(src, "summon " + kind + " 8.5 80 8.5 {CanPickUpLoot:1b,equipment:{}}");
+            Mob mob = null;
+            for (var e : world.getAllEntities()) if (e instanceof Mob m) mob = m;
+            var defMob = BuiltInRegistries.ENTITY_TYPE.getValue(Identifier.parse(kind)).create(world, EntitySpawnReason.COMMAND);
+            var defSaved = saveMob(world, (Mob) defMob);
+            boolean defaultPickup = defSaved.getBooleanOr("CanPickUpLoot", false);
+            cmds.performPrefixedCommand(src, "summon item 8.5 80 8.5 {Item:{id:\"minecraft:diamond_helmet\",count:1}}");
+            cmds.performPrefixedCommand(src, "summon item 8.5 80 8.5 {Item:{id:\"minecraft:iron_sword\",count:1}}");
+            witness.events.clear();
+            for (int t = 0; t < 3; t++) world.tick(() -> true);
+            var saved = saveMob(world, mob);
+            dump.printf("species %s defaultPickup=%b main=%s head=%s persist=%b dropChances=%s events=%s%n",
+                kind, defaultPickup,
+                BuiltInRegistries.ITEM.getKey(mob.getMainHandItem().getItem()).getPath(),
+                BuiltInRegistries.ITEM.getKey(mob.getItemBySlot(EquipmentSlot.HEAD).getItem()).getPath(),
+                mob.isPersistenceRequired(),
+                saved.getCompoundOrEmpty("drop_chances"),
+                witness.drain());
+        }
+
+        // 2. Equipment comparison matrix via live tick pickup.
+        var enchants = world.registryAccess().lookupOrThrow(Registries.ENCHANTMENT);
+        var sharpness = enchants.getOrThrow(Enchantments.SHARPNESS);
+        var unbreaking = enchants.getOrThrow(Enchantments.UNBREAKING);
+        var protection = enchants.getOrThrow(Enchantments.PROTECTION);
+        var binding = enchants.getOrThrow(Enchantments.BINDING_CURSE);
+        var vanishing = enchants.getOrThrow(Enchantments.VANISHING_CURSE);
+        var power = enchants.getOrThrow(Enchantments.POWER);
+
+        java.util.function.Function<String, ItemStack> mk = spec -> {
+            return switch (spec) {
+                case "empty" -> ItemStack.EMPTY;
+                case "dirt" -> new ItemStack(Items.DIRT);
+                case "dirt5" -> new ItemStack(Items.DIRT, 5);
+                case "stone" -> new ItemStack(Items.STONE);
+                case "stick" -> new ItemStack(Items.STICK);
+                case "wood_sword" -> new ItemStack(Items.WOODEN_SWORD);
+                case "stone_sword" -> new ItemStack(Items.STONE_SWORD);
+                case "iron_sword" -> new ItemStack(Items.IRON_SWORD);
+                case "gold_sword" -> new ItemStack(Items.GOLDEN_SWORD);
+                case "diamond_sword" -> new ItemStack(Items.DIAMOND_SWORD);
+                case "netherite_sword" -> new ItemStack(Items.NETHERITE_SWORD);
+                case "iron_axe" -> new ItemStack(Items.IRON_AXE);
+                case "diamond_axe" -> new ItemStack(Items.DIAMOND_AXE);
+                case "iron_shovel" -> new ItemStack(Items.IRON_SHOVEL);
+                case "iron_spear" -> new ItemStack(Items.IRON_SPEAR);
+                case "gold_spear" -> new ItemStack(Items.GOLDEN_SPEAR);
+                case "bow" -> new ItemStack(Items.BOW);
+                case "crossbow" -> new ItemStack(Items.CROSSBOW);
+                case "trident" -> new ItemStack(Items.TRIDENT);
+                case "fishing_rod" -> new ItemStack(Items.FISHING_ROD);
+                case "ice_ball4" -> new ItemStack(Items.ICE_BALL, 4);
+                case "shield" -> new ItemStack(Items.SHIELD);
+                case "totem" -> new ItemStack(Items.TOTEM_OF_UNDYING);
+                case "shell" -> new ItemStack(Items.NAUTILUS_SHELL);
+                case "shell5" -> new ItemStack(Items.NAUTILUS_SHELL, 5);
+                case "pumpkin" -> new ItemStack(Items.CARVED_PUMPKIN);
+                case "pumpkin5" -> new ItemStack(Items.CARVED_PUMPKIN, 5);
+                case "zombie_head" -> new ItemStack(Items.ZOMBIE_HEAD);
+                case "leather_helm" -> new ItemStack(Items.LEATHER_HELMET);
+                case "copper_helm" -> new ItemStack(Items.COPPER_HELMET);
+                case "gold_helm" -> new ItemStack(Items.GOLDEN_HELMET);
+                case "chain_helm" -> new ItemStack(Items.CHAINMAIL_HELMET);
+                case "iron_helm" -> new ItemStack(Items.IRON_HELMET);
+                case "diamond_helm" -> new ItemStack(Items.DIAMOND_HELMET);
+                case "netherite_helm" -> new ItemStack(Items.NETHERITE_HELMET);
+                case "turtle_helm" -> new ItemStack(Items.TURTLE_HELMET);
+                case "leather_chest" -> new ItemStack(Items.LEATHER_CHESTPLATE);
+                case "iron_chest" -> new ItemStack(Items.IRON_CHESTPLATE);
+                case "diamond_chest" -> new ItemStack(Items.DIAMOND_CHESTPLATE);
+                case "netherite_chest" -> new ItemStack(Items.NETHERITE_CHESTPLATE);
+                case "elytra" -> new ItemStack(Items.ELYTRA);
+                case "diamond_sword_dmg500" -> { var s = new ItemStack(Items.DIAMOND_SWORD); s.setDamageValue(500); yield s; }
+                case "diamond_sword_dmg100" -> { var s = new ItemStack(Items.DIAMOND_SWORD); s.setDamageValue(100); yield s; }
+                case "diamond_sword_unb" -> { var s = new ItemStack(Items.DIAMOND_SWORD); s.enchant(unbreaking, 1); yield s; }
+                case "diamond_sword_dmg500_sharp1" -> { var s = new ItemStack(Items.DIAMOND_SWORD); s.setDamageValue(500); s.enchant(sharpness, 1); yield s; }
+                case "diamond_sword_named" -> { var s = new ItemStack(Items.DIAMOND_SWORD); s.set(DataComponents.CUSTOM_NAME, Component.literal("Blade")); yield s; }
+                case "iron_sword_sharp5" -> { var s = new ItemStack(Items.IRON_SWORD); s.enchant(sharpness, 5); yield s; }
+                case "iron_sword_sharp1" -> { var s = new ItemStack(Items.IRON_SWORD); s.enchant(sharpness, 1); yield s; }
+                case "iron_sword_unb1" -> { var s = new ItemStack(Items.IRON_SWORD); s.enchant(unbreaking, 1); yield s; }
+                case "iron_sword_vanish" -> { var s = new ItemStack(Items.IRON_SWORD); s.enchant(vanishing, 1); yield s; }
+                case "iron_helm_prot4" -> { var s = new ItemStack(Items.IRON_HELMET); s.enchant(protection, 4); yield s; }
+                case "iron_helm_unb1" -> { var s = new ItemStack(Items.IRON_HELMET); s.enchant(unbreaking, 1); yield s; }
+                case "iron_helm_binding" -> { var s = new ItemStack(Items.IRON_HELMET); s.enchant(binding, 1); yield s; }
+                case "iron_helm_dmg50" -> { var s = new ItemStack(Items.IRON_HELMET); s.setDamageValue(50); yield s; }
+                case "diamond_helm_dmg50" -> { var s = new ItemStack(Items.DIAMOND_HELMET); s.setDamageValue(50); yield s; }
+                case "diamond_helm_dmg50_unb1" -> { var s = new ItemStack(Items.DIAMOND_HELMET); s.setDamageValue(50); s.enchant(unbreaking, 1); yield s; }
+                case "bow_power2" -> { var s = new ItemStack(Items.BOW); s.enchant(power, 2); yield s; }
+                case "bow_dmg50" -> { var s = new ItemStack(Items.BOW); s.setDamageValue(50); yield s; }
+                case "shield_dmg50" -> { var s = new ItemStack(Items.SHIELD); s.setDamageValue(50); yield s; }
+                case "shield_unb1" -> { var s = new ItemStack(Items.SHIELD); s.enchant(unbreaking, 1); yield s; }
+                default -> throw new IllegalArgumentException(spec);
+            };
+        };
+
+        record Cmp(String mob, EquipmentSlot slot, String held, String cand) {}
+        var cases = List.of(
+            // Basic zombie mainhand & offhand & head
+            new Cmp("zombie", EquipmentSlot.MAINHAND, "empty", "dirt5"),
+            new Cmp("zombie", EquipmentSlot.MAINHAND, "dirt", "stone"),
+            new Cmp("zombie", EquipmentSlot.MAINHAND, "dirt", "iron_sword"),
+            new Cmp("zombie", EquipmentSlot.MAINHAND, "iron_sword", "dirt"),
+            new Cmp("zombie", EquipmentSlot.MAINHAND, "wood_sword", "stone_sword"),
+            new Cmp("zombie", EquipmentSlot.MAINHAND, "iron_sword", "diamond_sword"),
+            new Cmp("zombie", EquipmentSlot.MAINHAND, "diamond_sword", "iron_sword"),
+            new Cmp("zombie", EquipmentSlot.MAINHAND, "iron_sword", "iron_axe"),
+            new Cmp("zombie", EquipmentSlot.MAINHAND, "diamond_sword", "iron_axe"),
+            new Cmp("zombie", EquipmentSlot.MAINHAND, "iron_axe", "diamond_sword"),
+            new Cmp("zombie", EquipmentSlot.MAINHAND, "iron_sword", "iron_spear"),
+            new Cmp("zombie", EquipmentSlot.MAINHAND, "diamond_sword", "netherite_sword"),
+            new Cmp("zombie", EquipmentSlot.MAINHAND, "diamond_sword_dmg500", "diamond_sword_dmg100"),
+            new Cmp("zombie", EquipmentSlot.MAINHAND, "diamond_sword_dmg100", "diamond_sword_dmg500"),
+            new Cmp("zombie", EquipmentSlot.MAINHAND, "diamond_sword", "diamond_sword"),
+            new Cmp("zombie", EquipmentSlot.MAINHAND, "diamond_sword", "diamond_sword_unb"),
+            new Cmp("zombie", EquipmentSlot.MAINHAND, "diamond_sword_unb", "diamond_sword"),
+            new Cmp("zombie", EquipmentSlot.MAINHAND, "diamond_sword", "diamond_sword_named"),
+            new Cmp("zombie", EquipmentSlot.MAINHAND, "diamond_sword", "diamond_sword_dmg500_sharp1"),
+            new Cmp("zombie", EquipmentSlot.MAINHAND, "diamond_sword_dmg500_sharp1", "diamond_sword"),
+            new Cmp("zombie", EquipmentSlot.MAINHAND, "iron_sword_sharp5", "diamond_sword"),
+            new Cmp("zombie", EquipmentSlot.MAINHAND, "diamond_sword", "iron_sword_sharp5"),
+            new Cmp("zombie", EquipmentSlot.MAINHAND, "iron_sword", "iron_sword_sharp1"),
+            new Cmp("zombie", EquipmentSlot.MAINHAND, "iron_sword", "iron_sword_unb1"),
+            new Cmp("zombie", EquipmentSlot.MAINHAND, "iron_sword_unb1", "iron_sword_sharp1"),
+            new Cmp("zombie", EquipmentSlot.MAINHAND, "empty", "bow"),
+            new Cmp("zombie", EquipmentSlot.MAINHAND, "bow", "iron_sword"),
+            new Cmp("zombie", EquipmentSlot.MAINHAND, "iron_sword", "bow"),
+            new Cmp("zombie", EquipmentSlot.MAINHAND, "empty", "shield"),
+            new Cmp("zombie", EquipmentSlot.OFFHAND, "empty", "shield"),
+            new Cmp("zombie", EquipmentSlot.OFFHAND, "shield_dmg50", "shield"),
+            new Cmp("zombie", EquipmentSlot.OFFHAND, "shield", "shield_unb1"),
+            new Cmp("zombie", EquipmentSlot.MAINHAND, "empty", "totem"),
+            new Cmp("zombie", EquipmentSlot.MAINHAND, "empty", "shell5"),
+            // Armour & head
+            new Cmp("zombie", EquipmentSlot.HEAD, "empty", "pumpkin5"),
+            new Cmp("zombie", EquipmentSlot.HEAD, "pumpkin", "leather_helm"),
+            new Cmp("zombie", EquipmentSlot.HEAD, "leather_helm", "pumpkin"),
+            new Cmp("zombie", EquipmentSlot.HEAD, "empty", "zombie_head"),
+            new Cmp("zombie", EquipmentSlot.HEAD, "zombie_head", "leather_helm"),
+            new Cmp("zombie", EquipmentSlot.HEAD, "leather_helm", "copper_helm"),
+            new Cmp("zombie", EquipmentSlot.HEAD, "copper_helm", "gold_helm"),
+            new Cmp("zombie", EquipmentSlot.HEAD, "gold_helm", "chain_helm"),
+            new Cmp("zombie", EquipmentSlot.HEAD, "chain_helm", "iron_helm"),
+            new Cmp("zombie", EquipmentSlot.HEAD, "iron_helm", "diamond_helm"),
+            new Cmp("zombie", EquipmentSlot.HEAD, "diamond_helm", "netherite_helm"),
+            new Cmp("zombie", EquipmentSlot.HEAD, "iron_helm", "turtle_helm"),
+            new Cmp("zombie", EquipmentSlot.HEAD, "iron_helm_prot4", "diamond_helm"),
+            new Cmp("zombie", EquipmentSlot.HEAD, "diamond_helm", "iron_helm_prot4"),
+            new Cmp("zombie", EquipmentSlot.HEAD, "iron_helm_binding", "diamond_helm"),
+            new Cmp("zombie", EquipmentSlot.HEAD, "iron_helm", "iron_helm_unb1"),
+            new Cmp("zombie", EquipmentSlot.HEAD, "iron_helm_dmg50", "iron_helm"),
+            new Cmp("zombie", EquipmentSlot.HEAD, "diamond_helm", "diamond_helm_dmg50_unb1"),
+            new Cmp("zombie", EquipmentSlot.HEAD, "diamond_helm_dmg50_unb1", "diamond_helm"),
+            new Cmp("zombie", EquipmentSlot.CHEST, "diamond_chest", "netherite_chest"),
+            new Cmp("zombie", EquipmentSlot.CHEST, "empty", "elytra"),
+            new Cmp("zombie", EquipmentSlot.CHEST, "elytra", "leather_chest"),
+            new Cmp("zombie", EquipmentSlot.CHEST, "leather_chest", "elytra"),
+            // Skeleton preferred weapons
+            new Cmp("skeleton", EquipmentSlot.MAINHAND, "bow", "diamond_sword"),
+            new Cmp("skeleton", EquipmentSlot.MAINHAND, "diamond_sword", "bow"),
+            new Cmp("skeleton", EquipmentSlot.MAINHAND, "bow", "bow_power2"),
+            new Cmp("skeleton", EquipmentSlot.MAINHAND, "bow_dmg50", "bow"),
+            new Cmp("skeleton", EquipmentSlot.MAINHAND, "bow", "crossbow"),
+            new Cmp("stray", EquipmentSlot.MAINHAND, "diamond_sword", "bow"),
+            new Cmp("bogged", EquipmentSlot.MAINHAND, "diamond_sword", "bow"),
+            new Cmp("parched", EquipmentSlot.MAINHAND, "diamond_sword", "bow"),
+            // Wither skeleton disliked weapons
+            new Cmp("wither_skeleton", EquipmentSlot.MAINHAND, "empty", "bow"),
+            new Cmp("wither_skeleton", EquipmentSlot.MAINHAND, "empty", "crossbow"),
+            new Cmp("wither_skeleton", EquipmentSlot.MAINHAND, "stone_sword", "bow"),
+            new Cmp("wither_skeleton", EquipmentSlot.MAINHAND, "stone_sword", "diamond_sword"),
+            // Drowned preferred & offhand shell
+            new Cmp("drowned", EquipmentSlot.MAINHAND, "fishing_rod", "trident"),
+            new Cmp("drowned", EquipmentSlot.MAINHAND, "diamond_sword", "trident"),
+            new Cmp("drowned", EquipmentSlot.MAINHAND, "trident", "diamond_sword"),
+            new Cmp("drowned", EquipmentSlot.OFFHAND, "empty", "shell5"),
+            new Cmp("drowned", EquipmentSlot.MAINHAND, "empty", "shell5"),
+            new Cmp("drowned", EquipmentSlot.OFFHAND, "shell", "shield"),
+            // Frostbite
+            new Cmp("frostbite", EquipmentSlot.MAINHAND, "iron_sword", "ice_ball4"),
+            new Cmp("frostbite", EquipmentSlot.MAINHAND, "ice_ball4", "diamond_sword"),
+            // Piglin
+            new Cmp("piglin", EquipmentSlot.MAINHAND, "gold_sword", "iron_sword"),
+            new Cmp("piglin", EquipmentSlot.MAINHAND, "gold_sword", "diamond_sword"),
+            new Cmp("piglin", EquipmentSlot.MAINHAND, "diamond_sword", "gold_spear"),
+            new Cmp("piglin", EquipmentSlot.MAINHAND, "diamond_sword", "crossbow"),
+            new Cmp("piglin", EquipmentSlot.HEAD, "gold_helm", "diamond_helm")
+        );
+        for (var c : cases) {
+            clearArenaEntities(world, observer);
+            var mob = (Mob) BuiltInRegistries.ENTITY_TYPE.getValue(Identifier.parse(c.mob)).create(world, EntitySpawnReason.COMMAND);
+            mob.setPos(8.5, 80, 8.5);
+            mob.setCanPickUpLoot(true);
+            for (var s : EquipmentSlot.values()) mob.setItemSlot(s, ItemStack.EMPTY);
+            if (!c.held.equals("empty")) mob.setItemSlot(c.slot, mk.apply(c.held));
+            world.addFreshEntity(mob);
+            var item = new net.minecraft.world.entity.item.ItemEntity(world, 8.5, 80, 8.5, mk.apply(c.cand));
+            item.setNoPickUpDelay();
+            world.addFreshEntity(item);
+            witness.events.clear();
+            world.tick(() -> true);
+            var nowMain = mob.getMainHandItem();
+            var nowOff = mob.getOffhandItem();
+            var nowSlot = mob.getItemBySlot(c.slot);
+            boolean picked = item.isRemoved() || item.getItem().getCount() < mk.apply(c.cand).getCount();
+            int rem = item.isRemoved() ? 0 : item.getItem().getCount();
+            dump.printf("cmp %s %s %s->%s picked=%b rem=%d slot=%sx%d main=%sx%d off=%sx%d persist=%b%n",
+                c.mob, c.slot.getSerializedName(), c.held, c.cand, picked, rem,
+                BuiltInRegistries.ITEM.getKey(nowSlot.getItem()).getPath(), nowSlot.getCount(),
+                BuiltInRegistries.ITEM.getKey(nowMain.getItem()).getPath(), nowMain.getCount(),
+                BuiltInRegistries.ITEM.getKey(nowOff.getItem()).getPath(), nowOff.getCount(),
+                mob.isPersistenceRequired());
+        }
+
+        // 3. Pickup reach geometry (offsets from zombie at 8.5, 80, 8.5; width 0.6 -> half 0.3).
+        for (double[] off : new double[][]{
+            {1.30, 0.0, 0.0}, {1.42, 0.0, 0.0}, {1.43, 0.0, 0.0}, {1.45, 0.0, 0.0},
+            {0.0, 1.94, 0.0}, {0.0, 1.96, 0.0}, {0.0, 2.0, 0.0}, {0.0, -0.1, 0.0}, {0.0, -0.3, 0.0}
+        }) {
+            clearArenaEntities(world, observer);
+            cmds.performPrefixedCommand(src, "summon zombie 8.5 80 8.5 {CanPickUpLoot:1b,NoGravity:1b,equipment:{}}");
+            Mob mob = null;
+            for (var e : world.getAllEntities()) if (e instanceof Mob m) mob = m;
+            var item = new net.minecraft.world.entity.item.ItemEntity(world, 8.5 + off[0], 80 + off[1], 8.5 + off[2], new ItemStack(Items.IRON_SWORD));
+            item.setNoGravity(true);
+            item.setDeltaMovement(Vec3.ZERO);
+            item.setNoPickUpDelay();
+            world.addFreshEntity(item);
+            world.tickNonPassenger(mob);
+            dump.printf("reach %.2f,%.2f,%.2f picked=%b%n", off[0], off[1], off[2], !mob.getMainHandItem().isEmpty());
+        }
+
+        // 4. Replaced item drop rate, durability & vanishing over 200 trials per drop chance.
+        for (float chance : new float[]{0.0f, 0.085f, 0.5f, 1.0f, 2.0f}) {
+            int dropped = 0;
+            int minDmg = 99999, maxDmg = -1;
+            for (int trial = 0; trial < 200; trial++) {
+                clearArenaEntities(world, observer);
+                var mob = EntityTypes.ZOMBIE.create(world, EntitySpawnReason.COMMAND);
+                mob.setPos(8.5, 80, 8.5);
+                mob.setCanPickUpLoot(true);
+                mob.getRandom().setSeed(1000 + trial);
+                var old = new ItemStack(Items.IRON_SWORD);
+                old.setDamageValue(10);
+                mob.setItemSlot(EquipmentSlot.MAINHAND, old);
+                mob.setDropChance(EquipmentSlot.MAINHAND, chance);
+                world.addFreshEntity(mob);
+                var cand = new net.minecraft.world.entity.item.ItemEntity(world, 8.5, 80, 8.5, new ItemStack(Items.DIAMOND_SWORD));
+                cand.setNoPickUpDelay();
+                world.addFreshEntity(cand);
+                world.tickNonPassenger(mob);
+                for (var ie : world.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, mob.getBoundingBox().inflate(3))) {
+                    if (ie.getItem().is(Items.IRON_SWORD)) {
+                        dropped++;
+                        int d = ie.getItem().getDamageValue();
+                        minDmg = Math.min(minDmg, d);
+                        maxDmg = Math.max(maxDmg, d);
+                    }
+                }
+            }
+            dump.printf("replace-drop chance=%.3f dropped=%d/200 dmg=%d..%d%n", chance, dropped, minDmg, maxDmg);
+        }
+
+        // Vanishing curse on replaced item with guaranteed drop (2.0).
+        clearArenaEntities(world, observer);
+        {
+            var mob = EntityTypes.ZOMBIE.create(world, EntitySpawnReason.COMMAND);
+            mob.setPos(8.5, 80, 8.5);
+            mob.setCanPickUpLoot(true);
+            mob.setItemSlot(EquipmentSlot.MAINHAND, mk.apply("iron_sword_vanish"));
+            mob.setDropChance(EquipmentSlot.MAINHAND, 2.0f);
+            world.addFreshEntity(mob);
+            var cand = new net.minecraft.world.entity.item.ItemEntity(world, 8.5, 80, 8.5, new ItemStack(Items.DIAMOND_SWORD));
+            cand.setNoPickUpDelay();
+            world.addFreshEntity(cand);
+            world.tickNonPassenger(mob);
+            long dropped = world.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, mob.getBoundingBox().inflate(3))
+                .stream().filter(ie -> ie.getItem().is(Items.IRON_SWORD)).count();
+            dump.printf("replace-vanish dropped=%d%n", dropped);
+        }
+
+        // 5. Despawn effect after pickup: far (>128) in Normal vs Peaceful.
+        clearArenaEntities(world, observer);
+        observer.setGameMode(GameType.SURVIVAL);
+        observer.setPos(8.5, 80, 8.5);
+        var z1 = EntityTypes.ZOMBIE.create(world, EntitySpawnReason.COMMAND);
+        z1.setPos(8.5, 80, 8.5);
+        z1.setCanPickUpLoot(true);
+        world.addFreshEntity(z1);
+        var z2 = EntityTypes.ZOMBIE.create(world, EntitySpawnReason.COMMAND);
+        z2.setPos(8.5, 80, 8.5);
+        z2.setCanPickUpLoot(false);
+        world.addFreshEntity(z2);
+        var sw = new net.minecraft.world.entity.item.ItemEntity(world, 8.5, 80, 8.5, new ItemStack(Items.IRON_SWORD));
+        sw.setNoPickUpDelay();
+        world.addFreshEntity(sw);
+        world.tickNonPassenger(z1);
+        // Move observer 140 blocks away and check despawn.
+        observer.setPos(148.5, 80, 8.5);
+        z1.checkDespawn();
+        z2.checkDespawn();
+        dump.printf("despawn-normal pickedAlive=%b plainAlive=%b pickedPersist=%b%n",
+            !z1.isRemoved(), !z2.isRemoved(), z1.isPersistenceRequired());
+        cmds.performPrefixedCommand(src, "difficulty peaceful");
+        z1.checkDespawn();
+        dump.printf("despawn-peaceful pickedAlive=%b%n", !z1.isRemoved());
+        cmds.performPrefixedCommand(src, "difficulty normal");
+
+        // 6. Follow-up pickup edge cases: mainhand occupied during armour comparison, named vs dmg/enchant,
+        // gates (mob_griefing, NoAI, CanPickUpLoot:0b, pickup_delay, dead, passenger), equip sounds, packet trace.
+        var ironHelm = new ItemStack(Items.IRON_HELMET);
+        for (String[] pair : new String[][]{
+            {"leather_helm", "copper_helm"},
+            {"copper_helm", "gold_helm"},
+            {"gold_helm", "chain_helm"},
+            {"chain_helm", "iron_helm"},
+            {"iron_helm", "turtle_helm"},
+            {"iron_helm_binding", "diamond_helm"},
+            {"leather_helm", "pumpkin"},
+            {"leather_chest", "elytra"},
+            {"diamond_helm", "diamond_helm_dmg50_unb1"},
+            {"diamond_helm_dmg50_unb1", "diamond_helm"},
+            {"diamond_helm", "iron_helm_prot4"},
+        }) {
+            clearArenaEntities(world, observer);
+            var mob = EntityTypes.ZOMBIE.create(world, EntitySpawnReason.COMMAND);
+            mob.setPos(8.5, 80, 8.5);
+            mob.setCanPickUpLoot(true);
+            mob.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.NETHERITE_SWORD));
+            var slot = pair[0].contains("chest") ? EquipmentSlot.CHEST : EquipmentSlot.HEAD;
+            mob.setItemSlot(slot, mk.apply(pair[0]));
+            world.addFreshEntity(mob);
+            var item = new net.minecraft.world.entity.item.ItemEntity(world, 8.5, 80, 8.5, mk.apply(pair[1]));
+            item.setNoPickUpDelay();
+            world.addFreshEntity(item);
+            world.tickNonPassenger(mob);
+            var nowSlot = mob.getItemBySlot(slot);
+            dump.printf("armour-fullhand %s->%s picked=%b slot=%s%n", pair[0], pair[1], item.isRemoved(),
+                BuiltInRegistries.ITEM.getKey(nowSlot.getItem()).getPath());
+        }
+
+        // Tiebreakers: named vs damaged, named vs enchanted, pickaxe vs sword, dirt vs named dirt, custom attrs.
+        var namedDmgSword = new ItemStack(Items.DIAMOND_SWORD);
+        namedDmgSword.setDamageValue(500);
+        namedDmgSword.set(DataComponents.CUSTOM_NAME, Component.literal("Worn"));
+        var namedDirt = new ItemStack(Items.DIRT);
+        namedDirt.set(DataComponents.CUSTOM_NAME, Component.literal("Special"));
+        var customStick = new ItemStack(Items.STICK);
+        customStick.set(DataComponents.ATTRIBUTE_MODIFIERS,
+            net.minecraft.world.item.component.ItemAttributeModifiers.builder()
+                .add(Attributes.ATTACK_DAMAGE,
+                    new net.minecraft.world.entity.ai.attributes.AttributeModifier(
+                        Identifier.parse("test:bonk"), 20.0,
+                        net.minecraft.world.entity.ai.attributes.AttributeModifier.Operation.ADD_VALUE),
+                    net.minecraft.world.entity.EquipmentSlotGroup.MAINHAND)
+                .build());
+        var extraPairs = List.of(
+            new Object[]{"undmg->named_dmg", new ItemStack(Items.DIAMOND_SWORD), namedDmgSword},
+            new Object[]{"named_dmg->undmg", namedDmgSword.copy(), new ItemStack(Items.DIAMOND_SWORD)},
+            new Object[]{"unb->named", mk.apply("diamond_sword_unb"), mk.apply("diamond_sword_named")},
+            new Object[]{"named->unb", mk.apply("diamond_sword_named"), mk.apply("diamond_sword_unb")},
+            new Object[]{"dirt->named_dirt", new ItemStack(Items.DIRT), namedDirt},
+            new Object[]{"netherite->custom_stick", new ItemStack(Items.NETHERITE_SWORD), customStick},
+            new Object[]{"iron_sword->diamond_pickaxe", new ItemStack(Items.IRON_SWORD), new ItemStack(Items.DIAMOND_PICKAXE)},
+            new Object[]{"diamond_pickaxe->iron_sword", new ItemStack(Items.DIAMOND_PICKAXE), new ItemStack(Items.IRON_SWORD)},
+            new Object[]{"iron_sword->mace", new ItemStack(Items.IRON_SWORD), new ItemStack(Items.MACE)},
+            new Object[]{"netherite_boots->diamond_boots", new ItemStack(Items.NETHERITE_BOOTS), new ItemStack(Items.DIAMOND_BOOTS)},
+            new Object[]{"diamond_boots->netherite_boots", new ItemStack(Items.DIAMOND_BOOTS), new ItemStack(Items.NETHERITE_BOOTS)}
+        );
+        for (var ep : extraPairs) {
+            clearArenaEntities(world, observer);
+            var mob = EntityTypes.ZOMBIE.create(world, EntitySpawnReason.COMMAND);
+            mob.setPos(8.5, 80, 8.5);
+            mob.setCanPickUpLoot(true);
+            var h = ((ItemStack) ep[1]).copy();
+            var c = ((ItemStack) ep[2]).copy();
+            var slot = ((String) ep[0]).contains("boots") ? EquipmentSlot.FEET : EquipmentSlot.MAINHAND;
+            mob.setItemSlot(slot, h);
+            if (slot != EquipmentSlot.MAINHAND) mob.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.NETHERITE_SWORD));
+            world.addFreshEntity(mob);
+            var item = new net.minecraft.world.entity.item.ItemEntity(world, 8.5, 80, 8.5, c);
+            item.setNoPickUpDelay();
+            world.addFreshEntity(item);
+            world.tickNonPassenger(mob);
+            dump.printf("tie %s picked=%b%n", ep[0], item.isRemoved());
+        }
+
+        // Gates & packets (observer close by and tracking).
+        observer.setGameMode(GameType.CREATIVE);
+        observer.setPos(8.5, 81, 10.5);
+        for (String gate : List.of("normal", "no_grief", "no_ai", "flag_false", "delay_1", "baby_zombie", "sound_sword", "sound_pumpkin", "sound_iron_helm", "sound_shield")) {
+            clearArenaEntities(world, observer);
+            cmds.performPrefixedCommand(src, "gamerule mob_griefing " + !gate.equals("no_grief"));
+            var mob = EntityTypes.ZOMBIE.create(world, EntitySpawnReason.COMMAND);
+            mob.setPos(8.5, 80, 8.5);
+            mob.setCanPickUpLoot(!gate.equals("flag_false"));
+            mob.setNoAi(gate.equals("no_ai"));
+            mob.setBaby(gate.equals("baby_zombie"));
+            world.addFreshEntity(mob);
+            world.tick(() -> true); // ensure observer tracks mob
+            var stack = switch (gate) {
+                case "sound_pumpkin" -> new ItemStack(Items.CARVED_PUMPKIN);
+                case "sound_iron_helm" -> new ItemStack(Items.IRON_HELMET);
+                case "sound_shield" -> new ItemStack(Items.SHIELD);
+                default -> new ItemStack(Items.IRON_SWORD);
+            };
+            var item = new net.minecraft.world.entity.item.ItemEntity(world, 8.5, 80, 8.5, stack);
+            if (gate.equals("delay_1")) item.setPickUpDelay(2); else item.setNoPickUpDelay();
+            world.addFreshEntity(item);
+            witness.events.clear();
+            world.tick(() -> true);
+            dump.printf("gate %s picked=%b events=%s%n", gate, item.isRemoved(), witness.drain());
+        }
+        // 6b. Extra micro-checks: dirt in mainhand + worse helm, custom armor, knockback resistance,
+        // non-name component (lore / unbreakable), dead mob, passenger mob.
+        var loreSword = new ItemStack(Items.DIAMOND_SWORD);
+        loreSword.set(DataComponents.LORE, new net.minecraft.world.item.component.ItemLore(List.of(Component.literal("Lore"))));
+        var unbreakSword = new ItemStack(Items.DIAMOND_SWORD);
+        unbreakSword.set(DataComponents.UNBREAKABLE, net.minecraft.util.Unit.INSTANCE);
+        var customHelm = new ItemStack(Items.LEATHER_HELMET);
+        customHelm.set(DataComponents.ATTRIBUTE_MODIFIERS,
+            net.minecraft.world.item.component.ItemAttributeModifiers.builder()
+                .add(Attributes.ARMOR,
+                    new net.minecraft.world.entity.ai.attributes.AttributeModifier(
+                        Identifier.parse("test:helm"), 10.0,
+                        net.minecraft.world.entity.ai.attributes.AttributeModifier.Operation.ADD_VALUE),
+                    net.minecraft.world.entity.EquipmentSlotGroup.HEAD)
+                .build());
+        var kbChest = new ItemStack(Items.DIAMOND_CHESTPLATE);
+        kbChest.set(DataComponents.ATTRIBUTE_MODIFIERS,
+            net.minecraft.world.item.component.ItemAttributeModifiers.builder()
+                .add(Attributes.ARMOR,
+                    new net.minecraft.world.entity.ai.attributes.AttributeModifier(
+                        Identifier.parse("test:a"), 8.0,
+                        net.minecraft.world.entity.ai.attributes.AttributeModifier.Operation.ADD_VALUE),
+                    net.minecraft.world.entity.EquipmentSlotGroup.CHEST)
+                .add(Attributes.ARMOR_TOUGHNESS,
+                    new net.minecraft.world.entity.ai.attributes.AttributeModifier(
+                        Identifier.parse("test:t"), 2.0,
+                        net.minecraft.world.entity.ai.attributes.AttributeModifier.Operation.ADD_VALUE),
+                    net.minecraft.world.entity.EquipmentSlotGroup.CHEST)
+                .add(Attributes.KNOCKBACK_RESISTANCE,
+                    new net.minecraft.world.entity.ai.attributes.AttributeModifier(
+                        Identifier.parse("test:k"), 0.5,
+                        net.minecraft.world.entity.ai.attributes.AttributeModifier.Operation.ADD_VALUE),
+                    net.minecraft.world.entity.EquipmentSlotGroup.CHEST)
+                .build());
+        for (var ep : List.of(
+            new Object[]{"sword->lore_sword", EquipmentSlot.MAINHAND, new ItemStack(Items.DIAMOND_SWORD), loreSword},
+            new Object[]{"sword->unbreak_sword", EquipmentSlot.MAINHAND, new ItemStack(Items.DIAMOND_SWORD), unbreakSword},
+            new Object[]{"iron_helm->custom_helm", EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET), customHelm},
+            new Object[]{"diamond_chest->kb_chest", EquipmentSlot.CHEST, new ItemStack(Items.DIAMOND_CHESTPLATE), kbChest}
+        )) {
+            clearArenaEntities(world, observer);
+            var mob = EntityTypes.ZOMBIE.create(world, EntitySpawnReason.COMMAND);
+            mob.setPos(8.5, 80, 8.5);
+            mob.setCanPickUpLoot(true);
+            var slot = (EquipmentSlot) ep[1];
+            mob.setItemSlot(slot, ((ItemStack) ep[2]).copy());
+            if (slot != EquipmentSlot.MAINHAND) mob.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.NETHERITE_SWORD));
+            world.addFreshEntity(mob);
+            var item = new net.minecraft.world.entity.item.ItemEntity(world, 8.5, 80, 8.5, ((ItemStack) ep[3]).copy());
+            item.setNoPickUpDelay();
+            world.addFreshEntity(item);
+            world.tickNonPassenger(mob);
+            dump.printf("micro %s picked=%b%n", ep[0], item.isRemoved());
+        }
+        {
+            clearArenaEntities(world, observer);
+            var mob = EntityTypes.ZOMBIE.create(world, EntitySpawnReason.COMMAND);
+            mob.setPos(8.5, 80, 8.5);
+            mob.setCanPickUpLoot(true);
+            mob.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.DIRT));
+            mob.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+            world.addFreshEntity(mob);
+            var item = new net.minecraft.world.entity.item.ItemEntity(world, 8.5, 80, 8.5, new ItemStack(Items.GOLDEN_HELMET));
+            item.setNoPickUpDelay();
+            world.addFreshEntity(item);
+            world.tickNonPassenger(mob);
+            dump.printf("micro dirt_plus_helm->gold_helm picked=%b main=%s head=%s%n",
+                item.isRemoved(),
+                BuiltInRegistries.ITEM.getKey(mob.getMainHandItem().getItem()).getPath(),
+                BuiltInRegistries.ITEM.getKey(mob.getItemBySlot(EquipmentSlot.HEAD).getItem()).getPath());
+        }
+        {
+            clearArenaEntities(world, observer);
+            var mob = EntityTypes.ZOMBIE.create(world, EntitySpawnReason.COMMAND);
+            mob.setPos(8.5, 80, 8.5);
+            mob.setCanPickUpLoot(true);
+            world.addFreshEntity(mob);
+            mob.kill(world);
+            var item = new net.minecraft.world.entity.item.ItemEntity(world, 8.5, 80, 8.5, new ItemStack(Items.IRON_SWORD));
+            item.setNoPickUpDelay();
+            world.addFreshEntity(item);
+            world.tickNonPassenger(mob);
+            dump.printf("micro dead picked=%b%n", item.isRemoved());
+        }
+        {
+            clearArenaEntities(world, observer);
+            var chicken = EntityTypes.CHICKEN.create(world, EntitySpawnReason.COMMAND);
+            chicken.setPos(8.5, 80, 8.5);
+            world.addFreshEntity(chicken);
+            var mob = EntityTypes.ZOMBIE.create(world, EntitySpawnReason.COMMAND);
+            mob.setBaby(true);
+            mob.setPos(8.5, 80, 8.5);
+            mob.setCanPickUpLoot(true);
+            world.addFreshEntity(mob);
+            mob.startRiding(chicken);
+            var item = new net.minecraft.world.entity.item.ItemEntity(world, 8.5, 80, 8.5, new ItemStack(Items.IRON_SWORD));
+            item.setNoPickUpDelay();
+            world.addFreshEntity(item);
+            world.tick(() -> true);
+            dump.printf("micro passenger picked=%b%n", item.isRemoved());
+        }
+        for (String kind : List.of("witch", "evoker", "illusioner", "villager", "iron_golem", "snow_golem")) {
+            clearArenaEntities(world, observer);
+            var mob = (Mob) BuiltInRegistries.ENTITY_TYPE.getValue(Identifier.parse(kind)).create(world, EntitySpawnReason.COMMAND);
+            mob.setPos(8.5, 80, 8.5);
+            mob.setCanPickUpLoot(true);
+            world.addFreshEntity(mob);
+            var item = new net.minecraft.world.entity.item.ItemEntity(world, 8.5, 80, 8.5, new ItemStack(Items.IRON_SWORD));
+            item.setNoPickUpDelay();
+            world.addFreshEntity(item);
+            world.tickNonPassenger(mob);
+            dump.printf("micro species_%s picked=%b main=%s%n", kind, item.isRemoved(),
+                BuiltInRegistries.ITEM.getKey(mob.getMainHandItem().getItem()).getPath());
+        }
+        cmds.performPrefixedCommand(src, "gamerule mob_griefing true");
+
+        world.getServer().getPlayerList().remove(observer);
+    }
+
+    static void creeperDrops(ServerLevel world) throws Exception {
+        forceArea(world, 0);
+        var server = world.getServer();
+        var cmds = server.getCommands();
+        var src = server.createCommandSourceStack();
+        cmds.performPrefixedCommand(src, "time set midnight");
+        cmds.performPrefixedCommand(src, "gamerule spawn_mobs false");
+        cmds.performPrefixedCommand(src, "gamerule mob_drops true");
+        cmds.performPrefixedCommand(src, "gamerule mob_griefing true");
+        cmds.performPrefixedCommand(src, "difficulty normal");
+        for (int x = 0; x <= 20; x++) for (int z = 0; z <= 20; z++) {
+            world.setBlockAndUpdate(new BlockPos(x, 79, z), Blocks.STONE.defaultBlockState());
+            for (int y = 80; y <= 84; y++) world.setBlockAndUpdate(new BlockPos(x, y, z), Blocks.AIR.defaultBlockState());
+        }
+
+        // 1. Skeleton / stray / bogged / parched / wither_skeleton / pillager / player kills of creeper.
+        for (String mode : List.of("skeleton-arrow", "stray-arrow", "bogged-arrow", "parched-arrow",
+                "wither-melee", "skeleton-melee", "pillager-arrow", "charged-skeleton-arrow",
+                "skeleton-dead-arrow", "skeleton-mob-drops-off")) {
+            clearArenaEntities(world, null);
+            cmds.performPrefixedCommand(src, "gamerule mob_drops " + !mode.equals("skeleton-mob-drops-off"));
+            var creeper = EntityTypes.CREEPER.create(world, EntitySpawnReason.COMMAND);
+            creeper.setPos(8.5, 80, 8.5);
+            creeper.setNoAi(true);
+            creeper.setHealth(1.0f);
+            if (mode.equals("charged-skeleton-arrow")) {
+                var tag = saveMob(world, creeper);
+                tag.putBoolean("powered", true);
+                creeper.load(TagValueInput.create(ProblemReporter.DISCARDING, world.registryAccess(), tag));
+            }
+            world.addFreshEntity(creeper);
+            Mob killer = switch (mode) {
+                case "stray-arrow" -> EntityTypes.STRAY.create(world, EntitySpawnReason.COMMAND);
+                case "bogged-arrow" -> EntityTypes.BOGGED.create(world, EntitySpawnReason.COMMAND);
+                case "parched-arrow" -> EntityTypes.PARCHED.create(world, EntitySpawnReason.COMMAND);
+                case "wither-melee" -> EntityTypes.WITHER_SKELETON.create(world, EntitySpawnReason.COMMAND);
+                case "pillager-arrow" -> EntityTypes.PILLAGER.create(world, EntitySpawnReason.COMMAND);
+                default -> EntityTypes.SKELETON.create(world, EntitySpawnReason.COMMAND);
+            };
+            killer.setPos(5.5, 80, 8.5);
+            killer.setNoAi(true);
+            world.addFreshEntity(killer);
+            if (mode.endsWith("-melee")) {
+                creeper.hurtServer(world, world.damageSources().mobAttack(killer), 10.0f);
+            } else {
+                var arrow = new net.minecraft.world.entity.projectile.arrow.Arrow(world, killer, new ItemStack(Items.ARROW), new ItemStack(Items.BOW));
+                arrow.setPos(7.5, 80.5, 8.5);
+                arrow.setDeltaMovement(2.0, 0.0, 0.0);
+                world.addFreshEntity(arrow);
+                if (mode.equals("skeleton-dead-arrow")) killer.discard();
+                for (int t = 0; t < 5 && creeper.isAlive(); t++) world.tick(() -> true);
+            }
+            var drops = world.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, creeper.getBoundingBox().inflate(4))
+                .stream().map(ie -> BuiltInRegistries.ITEM.getKey(ie.getItem().getItem()).getPath() + "x" + ie.getItem().getCount())
+                .sorted().toList();
+            dump.printf("disc %s alive=%b drops=%s%n", mode, creeper.isAlive(), drops);
+        }
+
+        // 2. Charged creeper head drops: single victim per species.
+        cmds.performPrefixedCommand(src, "gamerule mob_drops true");
+        for (String victimKind : List.of("zombie", "skeleton", "wither_skeleton", "creeper", "piglin",
+                "husk", "drowned", "zombie_villager", "frostbite", "stray", "bogged", "parched",
+                "zombified_piglin", "pig", "villager")) {
+            clearArenaEntities(world, null);
+            for (int x = 5; x <= 12; x++) for (int z = 5; z <= 12; z++)
+                world.setBlockAndUpdate(new BlockPos(x, 79, z), Blocks.BEDROCK.defaultBlockState());
+            cmds.performPrefixedCommand(src, "summon " + victimKind + " 9.0 80 8.5 {NoAI:1b,Health:1.0f}");
+            cmds.performPrefixedCommand(src, "summon creeper 8.5 80 8.5 {powered:1b,ignited:1b,Fuse:1s}");
+            for (int t = 0; t < 3; t++) world.tick(() -> true);
+            var drops = world.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
+                    new net.minecraft.world.phys.AABB(new BlockPos(8, 80, 8)).inflate(6))
+                .stream().map(ie -> BuiltInRegistries.ITEM.getKey(ie.getItem().getItem()).getPath() + "x" + ie.getItem().getCount())
+                .sorted().toList();
+            dump.printf("head-single %s drops=%s%n", victimKind, drops);
+        }
+
+        // 3. Multi-victim, non-charged, mob_griefing=false, mob_drops=false, pig+zombie+skeleton, totem+skeleton.
+        for (String test : List.of("three-zombies", "pig-zombie-skeleton", "totem-zombie-skeleton",
+                "uncharged-zombie", "griefing-false", "mob-drops-false")) {
+            clearArenaEntities(world, null);
+            cmds.performPrefixedCommand(src, "gamerule mob_griefing " + !test.equals("griefing-false"));
+            cmds.performPrefixedCommand(src, "gamerule mob_drops " + !test.equals("mob-drops-false"));
+            switch (test) {
+                case "three-zombies" -> {
+                    for (int i = 0; i < 3; i++)
+                        cmds.performPrefixedCommand(src, "summon zombie " + (9.0 + i * 0.2) + " 80 8.5 {NoAI:1b,Health:1.0f}");
+                }
+                case "pig-zombie-skeleton" -> {
+                    cmds.performPrefixedCommand(src, "summon pig 9.0 80 8.5 {NoAI:1b,Health:1.0f}");
+                    cmds.performPrefixedCommand(src, "summon zombie 9.2 80 8.5 {NoAI:1b,Health:1.0f}");
+                    cmds.performPrefixedCommand(src, "summon skeleton 9.4 80 8.5 {NoAI:1b,Health:1.0f}");
+                }
+                case "totem-zombie-skeleton" -> {
+                    cmds.performPrefixedCommand(src, "summon zombie 9.0 80 8.5 {NoAI:1b,Health:1.0f,equipment:{offhand:{id:\"minecraft:totem_of_undying\",count:1}}}");
+                    cmds.performPrefixedCommand(src, "summon skeleton 9.2 80 8.5 {NoAI:1b,Health:1.0f}");
+                }
+                default -> cmds.performPrefixedCommand(src, "summon zombie 9.0 80 8.5 {NoAI:1b,Health:1.0f}");
+            }
+            String powered = test.equals("uncharged-zombie") ? "0b" : "1b";
+            cmds.performPrefixedCommand(src, "summon creeper 8.5 80 8.5 {powered:" + powered + ",ignited:1b,Fuse:1s}");
+            for (int t = 0; t < 3; t++) world.tick(() -> true);
+            var drops = world.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
+                    new net.minecraft.world.phys.AABB(new BlockPos(8, 80, 8)).inflate(6))
+                .stream().map(ie -> BuiltInRegistries.ITEM.getKey(ie.getItem().getItem()).getPath() + "x" + ie.getItem().getCount())
+                .sorted().toList();
+            long heads = drops.stream().filter(d -> d.contains("head") || d.contains("skull")).count();
+            dump.printf("head-case %s heads=%d drops=%s%n", test, heads, drops);
         }
     }
 

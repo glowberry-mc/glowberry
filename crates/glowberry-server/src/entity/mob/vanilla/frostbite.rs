@@ -8,7 +8,6 @@ use crate::entity::fireball::ICE_NAME;
 
 pub const NAME: &str = "minecraft:frostbite";
 pub const THROWING: u8 = 1;
-const PICKS_UP_LOOT: u8 = 2;
 
 const ZOMBIE_HOSTILE: hostile::Hostile = ZOMBIE.hostile.unwrap();
 
@@ -26,6 +25,7 @@ pub(super) static FROSTBITE: MobType = MobType {
     initial_state: [0, 0, 1, 0, 0],
     sounds: &sounds!("frostbite"),
     hooks: MobHooks {
+        breaks_doors: true,
         water_conversion: Some(("minecraft:zombie", 1057)),
         preferred_weapons: Some(tags::item::FROSTBITE_PREFERRED_WEAPONS),
         attack: Some(AttackGoal::IceBalls),
@@ -40,16 +40,11 @@ pub(super) static FROSTBITE: MobType = MobType {
         }),
         read_field: Some(|mob, key, tag| match key {
             "FrostbiteConversionTime" | "FreezingTime" => false,
-            "CanPickUpLoot" => {
-                set_pickup(mob, tag.as_bool() == Some(true));
-                true
-            }
             _ => ZOMBIE.hooks.read_field.unwrap()(mob, key, tag),
         }),
         write_fields: Some(|mob, nbt| {
             nbt.insert("IsBaby", mob.age < 0);
             nbt.insert("CanBreakDoors", false);
-            nbt.insert("CanPickUpLoot", picks_up_loot(mob));
             zombie::save_conversion(
                 mob,
                 DROWNING_EXPOSURE,
@@ -85,12 +80,4 @@ pub(crate) fn equip_default(mob: &mut Mob) {
     } else {
         mob.extra = Some(Arc::clone(data));
     }
-}
-
-pub fn picks_up_loot(mob: &Mob) -> bool {
-    mob.state[4] & PICKS_UP_LOOT != 0
-}
-
-pub fn set_pickup(mob: &mut Mob, pickup: bool) {
-    mob.state[4] = (mob.state[4] & !PICKS_UP_LOOT) | (u8::from(pickup) * PICKS_UP_LOOT);
 }

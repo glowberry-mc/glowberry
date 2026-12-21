@@ -146,6 +146,8 @@ const ARCHER: MobType = MobType {
     sounds: &sounds!("pillager"),
     hooks: MobHooks {
         cluster_limit: 1,
+        equipment_pickup: EquipmentPickup::None,
+        preferred_weapons: Some(tags::item::PILLAGER_PREFERRED_WEAPONS),
         attack: Some(AttackGoal::Raider(Role::Pillager)),
         generated: Some(|mob, _, _, rng| {
             equip(mob);

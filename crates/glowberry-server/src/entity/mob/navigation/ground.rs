@@ -449,7 +449,10 @@ impl Ground {
                         return Surface::Solid;
                     }
                     let mut surface = self.surface_at(view, mob, part);
-                    if surface == Surface::ClosedDoor && self.open_doors {
+                    if surface == Surface::ClosedDoor
+                        && (self.open_doors
+                            || (mob.ty.hooks.breaks_doors && mob.flags.breaks_doors()))
+                    {
                         surface = Surface::OpenDoor;
                     }
                     if surface == Surface::OpenDoor && !self.pass_open_doors {

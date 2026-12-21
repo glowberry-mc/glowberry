@@ -403,6 +403,27 @@ pub(crate) enum PendingAnger {
     Activated(i64),
 }
 
+/// Active door-breaking state for a mob attacking a wooden or copper door,
+/// stored sparsely in [`super::Entities::door_breaks`] by entity id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DoorBreak {
+    pub pos: BlockPos,
+    pub ticks: u16,
+    pub last_progress: i8,
+}
+
+/// How a mob picks up ground items when `CanPickUpLoot` is enabled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EquipmentPickup {
+    /// Standard living mob gear comparison, replacement and mainhand fallback.
+    Standard,
+    /// Piglin gear rules: prefers gold over non-gold and leaves `#piglin_loved`
+    /// items to the admiration path.
+    Piglin,
+    /// Uses a dedicated pickup path or ignores dropped equipment.
+    None,
+}
+
 /// Neutral-mob anger and forgiveness rules, configured per type on [`MobHooks::neutral`].
 ///
 /// This hook manages the anger state machine (deferred hit activation, expiry,
@@ -507,7 +528,11 @@ pub struct MobHooks {
     pub knockback_resistance: f64,
     pub speed_bonus: Option<fn(&Mob) -> f64>,
     pub preferred_weapons: Option<TagKey>,
+    pub disliked_weapons: Option<TagKey>,
     pub picks_up_loot: bool,
+    pub equipment_pickup: EquipmentPickup,
+    /// Whether this mob type supports `CanBreakDoors` and breaking doors on Hard.
+    pub breaks_doors: bool,
     /// Immune to everything in the `is_fire` damage tag, and never alight.
     pub fire_immune: bool,
     /// Hurt by 1 each tick spent in water or rain.
@@ -666,7 +691,10 @@ impl MobHooks {
         knockback_resistance: 0.,
         speed_bonus: None,
         preferred_weapons: None,
+        disliked_weapons: None,
         picks_up_loot: false,
+        equipment_pickup: EquipmentPickup::Standard,
+        breaks_doors: false,
         fire_immune: false,
         water_sensitive: false,
         flight: None,
@@ -1144,14 +1172,10 @@ pub struct Hurt {
 
 impl Mob {
     pub fn picks_up_loot(&self) -> bool {
-        if self.ty.hooks.preferred_weapons.is_some() {
-            vanilla::frostbite::picks_up_loot(self)
-        } else {
-            self.extra
-                .as_deref()
-                .and_then(|n| n.bool("CanPickUpLoot"))
-                .unwrap_or(self.flags.pickup() || self.ty.hooks.picks_up_loot)
-        }
+        self.extra
+            .as_deref()
+            .and_then(|n| n.bool("CanPickUpLoot"))
+            .unwrap_or(self.flags.pickup() || self.ty.hooks.picks_up_loot)
     }
 
     // Nine bits cover every portal exit. Only longer, custom NBT timers

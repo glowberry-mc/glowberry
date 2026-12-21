@@ -18,12 +18,7 @@ pub(super) struct Group {
 }
 
 fn pickup(mob: &mut Mob, rng: &mut CarverRandom, factor: f32) {
-    let enabled = rng.next_f32() < 0.55 * factor;
-    if mob.ty.hooks.preferred_weapons.is_some() {
-        frostbite::set_pickup(mob, enabled);
-    } else {
-        mob.flags.set_pickup(enabled);
-    }
+    mob.flags.set_pickup(rng.next_f32() < 0.55 * factor);
 }
 
 const ARMOUR: [(&str, &str); 4] = [
