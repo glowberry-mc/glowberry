@@ -695,13 +695,31 @@ of the trip times. Each `farm` line records the plot, trial, honey
 delivered, returns and greatest distance from the hive. Honey resets
 after each delivery so a full hive cannot hide the next one.
 
+The `bee-stings` mode has a survival player hit a bee one to six blocks
+away, in the air or resting on the grass, while the player stands still
+or strafes at 0.1 blocks a tick. Each bee is held until it has had a
+wander route for 0 to 19 ticks, which spreads the hit over the bee's
+20-tick cycle. Each `btick` line gives the bee's position, velocity,
+target, the move control's wanted position and speed until the sting.
+A `bsting` line gives the sting tick. A hit bee keeps wandering until
+its next attack check, which comes once every 20 ticks of its life, so
+the attack starts 2 to 20 ticks after the bee takes its target. A bee
+that takes its target on a check tick keeps the rest of its old route
+for the attack while the player stays in the same block. The replay
+compares the spread of sting ticks for each start and player, the
+earliest stings and the number over 110 ticks. Repeat recordings agree
+to about a tick. A `bwander` line gives the tick a fresh bee held in
+place starts its first wander route.
+
 ```sh
 work="$(mktemp -d)"
 tools/mob-probe/run.sh "$work/flight" bees
 tools/mob-probe/run.sh "$work/farms" bee-farms
+tools/mob-probe/run.sh "$work/stings" bee-stings
 tools/spawn-probe/run.sh bee-spawns > "$work/spawns.txt"
 GLOWBERRY_BEE_TRACE="$work/flight/mobs.txt" \
   GLOWBERRY_BEE_FARMS="$work/farms/mobs.txt" \
+  GLOWBERRY_BEE_STINGS="$work/stings/mobs.txt" \
   GLOWBERRY_BEE_SPAWNS="$work/spawns.txt" \
   cargo test -p glowberry-server --lib mobs::bees -- --nocapture
 ```

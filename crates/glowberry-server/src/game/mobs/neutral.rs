@@ -64,6 +64,17 @@ pub(super) fn bind_target(mob: &mut Mob, uuid: u128, now: i64, rng: &mut crate::
     }
 }
 
+/// Points `mob` at the player with entity id `id`, dropping its route unless
+/// its spec keeps it.
+fn take_target(mob: &mut Mob, spec: NeutralAnger, id: i32) {
+    if mob.goal_target != id {
+        mob.goal_target = id;
+        if !spec.keeps_route {
+            mob.reset_navigation();
+        }
+    }
+}
+
 impl Game {
     /// Clears persistent anger, runs any type-specific cleanup and drops a
     /// player `goal_target`.
@@ -152,11 +163,7 @@ impl Game {
         let attacker_uuid = attacker.uuid.as_u128();
         let attacker_id = attacker.entity_id;
         if !(spec.peaceful_passive && self.world.difficulty() == Difficulty::Peaceful) {
-            let mob = self.entities.mob_mut(slot);
-            if mob.goal_target != attacker_id {
-                mob.goal_target = attacker_id;
-                mob.reset_navigation();
-            }
+            take_target(self.entities.mob_mut(slot), spec, attacker_id);
         }
         self.entities
             .neutral_pending
@@ -235,11 +242,7 @@ impl Game {
             && distance_squared(mob.pos, player.position) <= range * range
         {
             let id = player.entity_id;
-            let mob = self.entities.mob_mut(slot);
-            if mob.goal_target != id {
-                mob.goal_target = id;
-                mob.reset_navigation();
-            }
+            take_target(self.entities.mob_mut(slot), spec, id);
         }
     }
 
@@ -448,11 +451,7 @@ impl Game {
         let found = self.find_neutral_player(mob, range);
         if let Some(index) = found {
             let id = self.players[index].entity_id;
-            let mob = self.entities.mob_mut(slot);
-            if mob.goal_target != id {
-                mob.goal_target = id;
-                mob.reset_navigation();
-            }
+            take_target(self.entities.mob_mut(slot), spec, id);
             self.bind_neutral_target(slot, index);
         } else {
             let id = self.entities.mob(slot).goal_target;

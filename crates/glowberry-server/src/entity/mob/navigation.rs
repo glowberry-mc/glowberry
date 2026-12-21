@@ -498,6 +498,38 @@ impl Mob {
         self.path.is_some()
     }
 
+    /// Counts the current route as one to `target` without replanning it,
+    /// so a later request for `target` keeps following the old nodes.
+    pub fn retarget_path(&mut self, target: BlockPos) {
+        if let Some(path) = &mut self.path {
+            path.target = target;
+        }
+    }
+
+    /// Keeps a route that already leads to `target`, even one planned for
+    /// something else and retargeted, and otherwise plans a visit once the
+    /// recompute delay has passed. `search` says whether a mob with no route
+    /// looks for one this tick.
+    pub fn chase_visit(
+        &mut self,
+        terrain: &dyn Terrain,
+        finder: &mut SearchScratch,
+        target: BlockPos,
+        search: bool,
+        rng: &mut Rng,
+    ) {
+        self.nav_delay = self.nav_delay.saturating_sub(1);
+        let replan = self
+            .path
+            .as_ref()
+            .map_or(search, |path| path.target != target);
+        if replan && self.nav_delay == 0 {
+            self.nav_delay = 4 + rng.below(7) as u8;
+            self.nav_state.set_pending_goal(None);
+            self.path = finder.find(terrain, self, Intent::Visit, Some(target), rng);
+        }
+    }
+
     pub fn partial_path_to(&self, target: BlockPos) -> bool {
         self.path.as_ref().is_some_and(|path| {
             path.target == target && path.nodes.last().is_some_and(|&end| end != target.packed())
@@ -606,7 +638,9 @@ impl Mob {
         false
     }
 
-    fn follow_path(&mut self, terrain: &dyn Terrain, speed: f64) -> Option<Step> {
+    /// Takes the next step along the current route, whatever it was planned
+    /// for, without searching for a new one.
+    pub fn follow_path(&mut self, terrain: &dyn Terrain, speed: f64) -> Option<Step> {
         // Temporarily take ownership so the evaluator can read the mob while
         // the path advances, and free the route immediately when it ends.
         self.path.take().and_then(|mut path| {

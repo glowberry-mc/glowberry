@@ -1,7 +1,7 @@
 //! A bee fits in one air cell. A diagonal needs every adjoining cell
 //! clear so a turn cannot cut through the frame of an opening.
 
-use super::{Flight, Mob, Rng, Terrain, block_at, flower, home};
+use super::{Flight, Mob, Rng, Terrain, attacking, block_at, flower, home};
 use crate::block::{DirectionExt, relative};
 use crate::entity::mob::navigation::{Destinations, Edges, Navigation, View};
 use glowberry_data::{block, tags};
@@ -35,16 +35,18 @@ impl Navigation for Air {
         open(view, target).then_some(target)
     }
 
-    fn edges(&self, view: &mut View<'_>, _: &Mob, from: BlockPos) -> Edges {
+    fn edges(&self, view: &mut View<'_>, mob: &Mob, from: BlockPos) -> Edges {
         let mut edges = Edges::new();
         // Prefer open air to skimming the floor. The last step onto a
-        // flower can still descend to ground level.
+        // flower can still descend to ground level. An attack drops to the
+        // player's own level, landing if it must.
+        let floor = if attacking(mob) { 0.0 } else { 1.0 };
         let mut add = |at| {
             if !open(view, at) {
                 return false;
             }
             let below = BlockPos::new(at.x, at.y - 1, at.z);
-            edges.push((at, if open(view, below) { 0.0 } else { 1.0 }));
+            edges.push((at, if open(view, below) { 0.0 } else { floor }));
             true
         };
         let mut free = [false; 6];
