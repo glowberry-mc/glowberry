@@ -2398,7 +2398,13 @@ impl Game {
             let result = block::use_item_on(&mut level, &actor, item, packet.hand, hit, &obstacles);
             if let UseResult::Placed(at) = result {
                 placed = Some(at);
-                if item.patch().is_some() || item.item().name() == "minecraft:decorated_pot" {
+                // Items whose block saves default decorations need the stack even unpatched.
+                if item.patch().is_some()
+                    || item
+                        .item()
+                        .default_component("minecraft:pot_decorations")
+                        .is_some()
+                {
                     placed_stack = Some(item.clone());
                 }
                 if powder_bucket {
