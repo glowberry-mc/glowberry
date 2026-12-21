@@ -1,20 +1,38 @@
+use std::sync::{LazyLock, Mutex};
+
 use azalea::{
-    core::{direction::Direction, position::Vec3},
+    core::{
+        direction::Direction,
+        position::{BlockPos, Vec3},
+    },
     ecs::query::With,
-    entity::metadata::{Aggressive, Arrow, Skeleton, Stray, StrayConversion},
+    entity::metadata::{Aggressive, Arrow, Skeleton, Stray, StrayConversion, Zombie},
     prelude::*,
     protocol::packets::game::{
+        ClientboundGamePacket,
         s_interact::InteractionHand,
         s_player_action::{Action, ServerboundPlayerAction},
         s_use_item::ServerboundUseItem,
     },
+    registry::{builtin::BlockKind, item::components::EquipmentSlot},
 };
+
+#[derive(Default)]
+struct HostilePackets {
+    cracks: Vec<(BlockPos, u8)>,
+    door_break_event: bool,
+    take_count: usize,
+    equipped_sword: bool,
+    equipped_helmet: bool,
+}
+
+static HOSTILES: LazyLock<Mutex<HostilePackets>> = LazyLock::new(Default::default);
 
 pub async fn handle(bot: Client, event: Event, hostiles: bool) -> eyre::Result<()> {
     match event {
         Event::Init => {
             let result = if hostiles {
-                conversion(&bot).await
+                hostiles_check(&bot).await
             } else {
                 check(&bot).await
             };
@@ -23,6 +41,32 @@ pub async fn handle(bot: Client, event: Event, hostiles: bool) -> eyre::Result<(
                 std::process::exit(1);
             }
             std::process::exit(0);
+        }
+        Event::Packet(packet) if hostiles => {
+            let mut seen = HOSTILES.lock().unwrap();
+            match &*packet {
+                ClientboundGamePacket::BlockDestruction(p) => {
+                    seen.cracks.push((p.pos, p.progress));
+                }
+                ClientboundGamePacket::LevelEvent(e) if e.event_type == 1021 => {
+                    seen.door_break_event = true;
+                }
+                ClientboundGamePacket::TakeItemEntity(_) => {
+                    seen.take_count += 1;
+                }
+                ClientboundGamePacket::SetEquipment(e) => {
+                    for (slot, stack) in &e.slots.slots {
+                        let name = stack.kind().to_string();
+                        if *slot == EquipmentSlot::Mainhand && name.ends_with("iron_sword") {
+                            seen.equipped_sword = true;
+                        }
+                        if *slot == EquipmentSlot::Head && name.ends_with("diamond_helmet") {
+                            seen.equipped_helmet = true;
+                        }
+                    }
+                }
+                _ => {}
+            }
         }
         Event::Chat(message) => println!("[{}] chat: {}", bot.username(), message.message()),
         Event::Death(_) | Event::Disconnect(_) | Event::ConnectionFailed(_) => {
@@ -179,6 +223,11 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     eyre::bail!("killed skeleton but collected neither bones nor XP")
 }
 
+async fn hostiles_check(bot: &Client) -> eyre::Result<()> {
+    conversion(bot).await?;
+    zombie_door_and_pickup(bot).await
+}
+
 async fn conversion(bot: &Client) -> eyre::Result<()> {
     super::buckets::wait_for_spawn(bot).await?;
     for command in [
@@ -206,4 +255,156 @@ async fn conversion(bot: &Client) -> eyre::Result<()> {
         }
     }
     eyre::bail!("no stray after 500 ticks (shaking: {shaking})")
+}
+
+async fn zombie_door_and_pickup(bot: &Client) -> eyre::Result<()> {
+    let base = bot.position()?.to_block_pos_floor();
+    let (bx, by, bz) = (base.x, base.y, base.z);
+
+    // 1. Zombie picking up an iron sword and a diamond helmet, visible to the client.
+    *HOSTILES.lock().unwrap() = HostilePackets::default();
+    let px = bx + 6;
+    for command in [
+        "kill @e[type=!player]".to_string(),
+        "difficulty hard".to_string(),
+        "gamerule mob_griefing true".to_string(),
+        format!(
+            "summon zombie {}.5 {} {}.5 {{CanPickUpLoot:1b,NoAI:1b,equipment:{{}}}}",
+            px, by, bz
+        ),
+    ] {
+        bot.write_command_packet(&command);
+    }
+    let mut tracked = false;
+    for _ in 0..40 {
+        bot.wait_ticks(1).await;
+        if bot
+            .nearest_entity_by::<(), With<Zombie>>(|_| true)?
+            .is_some()
+        {
+            tracked = true;
+            break;
+        }
+    }
+    eyre::ensure!(tracked, "pickup zombie was never tracked");
+    bot.write_command_packet(&format!(
+        r#"summon item {}.5 {} {}.5 {{PickupDelay:2s,Item:{{id:"minecraft:iron_sword",count:1}}}}"#,
+        px, by, bz
+    ));
+    bot.write_command_packet(&format!(
+        r#"summon item {}.5 {} {}.5 {{PickupDelay:2s,Item:{{id:"minecraft:diamond_helmet",count:1}}}}"#,
+        px, by, bz
+    ));
+    let mut picked = false;
+    for _ in 0..60 {
+        bot.wait_ticks(1).await;
+        let seen = HOSTILES.lock().unwrap();
+        if seen.take_count >= 2 && seen.equipped_sword && seen.equipped_helmet {
+            picked = true;
+            break;
+        }
+    }
+    let (take_count, equipped_sword, equipped_helmet) = {
+        let seen = HOSTILES.lock().unwrap();
+        (seen.take_count, seen.equipped_sword, seen.equipped_helmet)
+    };
+    eyre::ensure!(
+        picked,
+        "zombie never picked up both iron_sword and diamond_helmet (take={take_count}, sword={equipped_sword}, helmet={equipped_helmet})"
+    );
+    println!("Zombie picked up iron sword and diamond helmet");
+
+    // 2. Zombie with CanBreakDoors:1b breaking a closed oak door on Hard to reach a villager.
+    *HOSTILES.lock().unwrap() = HostilePackets::default();
+    let door_x = bx + 10;
+    let door_lower = BlockPos::new(door_x, by, bz);
+    let door_upper = BlockPos::new(door_x, by + 1, bz);
+    for command in [
+        "kill @e[type=!player]".to_string(),
+        format!(
+            "fill {} {} {} {} {} {} stone",
+            bx + 5,
+            by - 1,
+            bz - 3,
+            bx + 15,
+            by - 1,
+            bz + 3
+        ),
+        format!(
+            "fill {} {} {} {} {} {} air",
+            bx + 5,
+            by,
+            bz - 3,
+            bx + 15,
+            by + 3,
+            bz + 3
+        ),
+        format!(
+            "fill {} {} {} {} {} {} stone",
+            door_x,
+            by,
+            bz - 2,
+            door_x + 4,
+            by + 3,
+            bz + 2
+        ),
+        format!(
+            "fill {} {} {} {} {} {} air",
+            door_x + 1,
+            by,
+            bz - 1,
+            door_x + 3,
+            by + 2,
+            bz + 1
+        ),
+        format!("setblock {door_x} {by} {bz} oak_door[facing=east,half=lower,open=false]"),
+        format!(
+            "setblock {door_x} {} {bz} oak_door[facing=east,half=upper,open=false]",
+            by + 1
+        ),
+        format!("summon villager {}.5 {by} {}.5 {{NoAI:1b}}", door_x + 2, bz),
+        format!(
+            "summon zombie {}.2 {by} {}.5 {{CanBreakDoors:1b}}",
+            door_x - 1,
+            bz
+        ),
+    ] {
+        bot.write_command_packet(&command);
+    }
+    let world = bot.world()?;
+    let mut broken = false;
+    for _ in 0..320 {
+        bot.wait_ticks(1).await;
+        let lower_air = world
+            .read()
+            .get_block_state(door_lower)
+            .is_some_and(|s| BlockKind::from(s) == BlockKind::Air);
+        let upper_air = world
+            .read()
+            .get_block_state(door_upper)
+            .is_some_and(|s| BlockKind::from(s) == BlockKind::Air);
+        if lower_air && upper_air {
+            broken = true;
+            break;
+        }
+    }
+    let seen = HOSTILES.lock().unwrap();
+    eyre::ensure!(broken, "zombie never broke the oak door on Hard");
+    eyre::ensure!(
+        seen.cracks
+            .iter()
+            .any(|&(pos, p)| pos == door_upper && p == 0)
+            && seen
+                .cracks
+                .iter()
+                .any(|&(pos, p)| pos == door_upper && p == 9),
+        "expected door crack progress packets at upper half, saw {:?}",
+        seen.cracks
+    );
+    eyre::ensure!(
+        seen.door_break_event,
+        "missing level event 1021 on door break"
+    );
+    println!("Zombie broke oak door on Hard with cracking progress and level event");
+    Ok(())
 }

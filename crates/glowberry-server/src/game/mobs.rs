@@ -16,6 +16,7 @@ mod blaze;
 mod copper;
 mod creaking;
 mod cube;
+mod doors;
 mod enderman;
 mod farm;
 mod frostbite;
@@ -24,6 +25,7 @@ mod guardian;
 pub(super) mod illager;
 mod mounts;
 mod phantom;
+mod pickup;
 mod rabbit;
 mod ranged;
 mod silverfish;
@@ -542,7 +544,8 @@ impl Game {
         let target = self
             .lead_target(slot)
             .or_else(|| self.jockey_target(slot))
-            .or(target);
+            .or(target)
+            .or_else(|| self.door_break_target(self.entities.mob(slot)));
         let drive = self.drive(slot);
         let grazing = self.graze(
             slot,
@@ -581,6 +584,7 @@ impl Game {
         {
             self.ravager_collision(slot);
         }
+        self.tick_door_break(slot, result.horizontal_collision);
         if self.entities.mob(slot).health <= 0.0 && self.entities.mob(slot).death_ticks == 20 {
             self.release_effects(super::effects::Living::Mob(slot));
         }
@@ -620,9 +624,7 @@ impl Game {
         if self.entities.mob(slot).villager().is_some() {
             self.pick_up_villager_items(slot);
         }
-        if let Some(preferred) = self.entities.mob(slot).ty.hooks.preferred_weapons {
-            self.pick_up_equipment(slot, preferred);
-        }
+        self.pick_up_equipment(slot);
         if result.flop {
             self.flop(slot);
         }

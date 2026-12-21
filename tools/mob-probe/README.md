@@ -1466,3 +1466,39 @@ that a failed forced stroll is dropped after one search attempt.
 
 Use `tools/azbot/run-e2e.sh guardian <server> <bot>` for a live pool test
 covering the beam, thorns, kill and elder Mining Fatigue.
+
+## Zombie doors, item pickup and creeper drops
+
+Run each mode in a fresh directory outside the checkout:
+
+```sh
+tools/mob-probe/run.sh "$ref/doors" zombie-doors
+tools/mob-probe/run.sh "$ref/pickup" mob-pickup
+tools/mob-probe/run.sh "$ref/creeper" creeper-drops
+GLOWBERRY_ZOMBIE_DOORS_TRACE="$ref/doors/mobs.txt" \
+GLOWBERRY_MOB_PICKUP_TRACE="$ref/pickup/mobs.txt" \
+GLOWBERRY_CREEPER_DROPS_TRACE="$ref/creeper/mobs.txt" \
+  cargo test -p glowberry-server --lib -- zombie_doors mob_pickup creeper_drops
+```
+
+* `zombie-doors` tests wooden, copper, iron and open doors across Easy,
+  Normal and Hard, `mob_griefing` off before and during a break, missing
+  targets (including pathing through a door with no target), lowering
+  difficulty, opening the door, moving beyond the 2-block threshold from
+  the upper door centre, killing mid-break, and all six zombie variants
+  (adults and babies) plus vindicators. A spectator observer records every
+  `BlockDestruction` stage (0 through 10 and `-1` on abort) and level event
+  (`1019`, `1021`, `2001`).
+* `mob-pickup` checks reach boundaries, `NoAI`, passengers, pickup delay,
+  `mob_griefing`, per-species eligibility (including villager, piglin,
+  piglin brute, pillager and wither skeleton), weapon and armour attribute
+  and tiebreaker comparisons, armour-to-mainhand fallback, Binding and
+  Vanishing, replacement drop probability over 1,000 trials per drop chance,
+  equip sounds, `TakeItemEntity` and `SetEquipment` packets, NBT
+  (`CanPickUpLoot`, `PersistenceRequired`, `drop_chances`) and despawn
+  survival beyond 128 blocks.
+* `creeper-drops` tests live skeleton, stray, bogged and parched arrows,
+  melee kills, pillager and dead-skeleton negative controls, `mob_drops`,
+  and charged creeper blasts across 15 victim species, multi-victim groups
+  (at most one head per charged creeper), a totem save, uncharged blasts
+  and `mob_griefing`.

@@ -816,6 +816,24 @@ impl Mob {
             .map_or(next, |index| BlockPos::from_packed(path.nodes[index]));
         Some((previous, next))
     }
+
+    /// Up to three nearby path nodes (current, next, previous) for door breaking.
+    pub fn path_door_candidates(&self) -> SmallVec<[BlockPos; 3]> {
+        let mut nodes = SmallVec::new();
+        let Some(path) = self.path.as_ref() else {
+            return nodes;
+        };
+        let cursor = usize::from(path.cursor);
+        for index in [cursor, cursor + 1]
+            .into_iter()
+            .chain(cursor.checked_sub(1))
+        {
+            if let Some(&packed) = path.nodes.get(index) {
+                nodes.push(BlockPos::from_packed(packed));
+            }
+        }
+        nodes
+    }
 }
 
 impl Path {

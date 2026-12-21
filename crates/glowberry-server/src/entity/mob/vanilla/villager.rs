@@ -40,6 +40,7 @@ pub(super) const VILLAGER: MobType = MobType {
     hooks: MobHooks {
         data: Some(|| Box::new(Villager::new())),
         picks_up_loot: true,
+        equipment_pickup: EquipmentPickup::None,
         baby_dimensions: Some([0.49_f32 as f64, 0.98_f32 as f64, 0.63_f32 as f64]),
         stroll_speed: Some(0.5),
         initial_metadata: Some(|mob, values| {

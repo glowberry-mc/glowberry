@@ -59,6 +59,7 @@ pub(super) const ZOMBIE: MobType = MobType {
     initial_state: [1, 0, 1, 0, 0],
     sounds: &sounds!("zombie"),
     hooks: MobHooks {
+        breaks_doors: true,
         generated: Some(|mob, _, difficulty, rng| {
             use std::sync::{Arc, OnceLock};
             static SWORD: OnceLock<Arc<Compound>> = OnceLock::new();
@@ -280,21 +281,18 @@ pub(super) static DROWNED: MobType = MobType {
         ..ZOMBIE.hostile.unwrap()
     }),
     hooks: MobHooks {
+        breaks_doors: true,
         aquatic_hunter: true,
         seeks_shore: true,
         preferred_weapons: Some(tags::item::DROWNED_PREFERRED_WEAPONS),
         metadata: Some(|mob, values| values.push((16, EntityData::Bool(mob.age < 0)))),
         read_field: Some(|mob, key, tag| match key {
-            "CanPickUpLoot" => {
-                frostbite::set_pickup(mob, tag.as_bool() == Some(true));
-                true
-            }
             "IsBaby" | "CanBreakDoors" => ZOMBIE.hooks.read_field.unwrap()(mob, key, tag),
             _ => false,
         }),
         write_fields: Some(|mob, data| {
             data.insert("IsBaby", mob.age < 0);
-            data.insert("CanPickUpLoot", frostbite::picks_up_loot(mob));
+            data.insert("CanBreakDoors", false);
         }),
         generated: Some(|mob, _, _, rng| {
             use std::sync::{Arc, OnceLock};

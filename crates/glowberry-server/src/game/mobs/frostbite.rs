@@ -1,5 +1,5 @@
-use glowberry_data::{EquipmentSlot, TagKey};
-use glowberry_protocol::{encode, item::ItemStack, packets::play};
+use glowberry_protocol::encode;
+use glowberry_protocol::packets::play;
 
 use super::{Game, Slot, Target, distance_squared};
 use crate::{
@@ -13,7 +13,6 @@ use crate::{
         physics, projectile,
     },
     game::{effects::Living, projectiles::Shot},
-    inventory::equipment_slot,
     vitals::Difficulty,
 };
 
@@ -145,134 +144,6 @@ impl Game {
         }
         true
     }
-
-    pub(super) fn pick_up_equipment(&mut self, slot: Slot, preferred: TagKey) {
-        let mob = self.entities.mob(slot);
-        if mob.health <= 0.0
-            || mob.no_ai
-            || !frostbite::picks_up_loot(mob)
-            || !self
-                .world
-                .game_rules()
-                .get_bool("minecraft:mob_griefing", true)
-        {
-            return;
-        }
-        let mut bounds = mob.bbox();
-        for axis in [0, 2] {
-            bounds.min[axis] -= 1.0;
-            bounds.max[axis] += 1.0;
-        }
-        let Some((item, name, network_slot, held)) = self
-            .entities
-            .items_in(&bounds)
-            .into_iter()
-            .find_map(|slot| {
-                let item = self.entities.item(slot);
-                if item.removed || item.pickup_delay != 0 {
-                    return None;
-                }
-                let equipment = equipment_slot(&item.stack);
-                if equipment.is_some()
-                    && crate::inventory::equipment::wearable(&item.stack, mob.type_id).is_none()
-                {
-                    return None;
-                }
-                let (name, network_slot) = match equipment {
-                    None | Some(EquipmentSlot::Mainhand) => ("mainhand", 0),
-                    Some(EquipmentSlot::Offhand) => ("offhand", 1),
-                    Some(EquipmentSlot::Feet) => ("feet", 2),
-                    Some(EquipmentSlot::Legs) => ("legs", 3),
-                    Some(EquipmentSlot::Chest) => ("chest", 4),
-                    Some(EquipmentSlot::Head) => ("head", 5),
-                    Some(EquipmentSlot::Body | EquipmentSlot::Saddle) => return None,
-                };
-                let held = mob.equipment(name);
-                better_equipment(preferred, equipment, &item.stack, &held).then_some((
-                    slot,
-                    name,
-                    network_slot,
-                    held,
-                ))
-            })
-        else {
-            return;
-        };
-        let ground = &self.entities.item(item).stack;
-        let stack = if network_slot == 0 {
-            ground.clone()
-        } else {
-            ground.with_count(1)
-        };
-        let drop_old = !held.is_empty()
-            && (self.rng.next_f32() - 0.1).max(0.0) < mob.equipment_drop_chance(name);
-        let at = mob.pos;
-        let mob = self.entities.mob_mut(slot);
-        mob.equip_loot(name, &stack);
-        let id = mob.id;
-        let item = self.entities.item_mut(item);
-        let remaining = item.stack.count() - stack.count();
-        if remaining == 0 {
-            item.removed = true;
-        } else {
-            item.stack = item.stack.with_count(remaining);
-            item.sync.stack_changed = true;
-        }
-        let item_id = item.id;
-        self.broadcast_entity(
-            item_id,
-            encode(&play::TakeItemEntity {
-                item_entity_id: item_id,
-                collector_entity_id: id,
-                amount: stack.count(),
-            }),
-        );
-        self.broadcast_entity(
-            id,
-            encode(&play::SetEquipment {
-                entity_id: id,
-                slots: &[(network_slot, stack)],
-            }),
-        );
-        if drop_old {
-            self.mob_drop(at, held);
-        }
-    }
-}
-
-fn better_equipment(
-    preferred: TagKey,
-    slot: Option<EquipmentSlot>,
-    candidate: &ItemStack,
-    held: &ItemStack,
-) -> bool {
-    if held.is_empty() {
-        return true;
-    }
-    let order = match slot {
-        None | Some(EquipmentSlot::Mainhand) => preferred
-            .contains(candidate.item().0)
-            .cmp(&preferred.contains(held.item().0))
-            .then_with(|| {
-                candidate
-                    .item()
-                    .melee()
-                    .damage
-                    .total_cmp(&held.item().melee().damage)
-            }),
-        Some(EquipmentSlot::Offhand) => return false,
-        _ => {
-            let [armour, toughness] = candidate.item().armour();
-            let [old_armour, old_toughness] = held.item().armour();
-            armour
-                .total_cmp(&old_armour)
-                .then_with(|| toughness.total_cmp(&old_toughness))
-        }
-    };
-    order.is_gt()
-        || order.is_eq()
-            && candidate.integer_component("minecraft:damage", Some(0))
-                < held.integer_component("minecraft:damage", Some(0))
 }
 
 #[cfg(test)]
@@ -638,7 +509,7 @@ mod tests {
             )
             .unwrap();
             let ground = game.entities.slots().last().unwrap();
-            game.pick_up_equipment(mob, glowberry_data::tags::item::FROSTBITE_PREFERRED_WEAPONS);
+            game.pick_up_equipment(mob);
             let stack = game.entities.mob(mob).equipment(equipment);
             assert_eq!(
                 (stack.item().name(), stack.count()),

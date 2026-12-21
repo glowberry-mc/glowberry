@@ -235,9 +235,6 @@ impl Game {
         replacement.fall = mob.fall;
         replacement.hurt_ticks = mob.hurt_ticks;
         replacement.flags = mob.flags;
-        if !crate::entity::mob::vanilla::zombie::infects(kind) && kind != ZOMBIFIED {
-            replacement.flags.set_breaks_doors(false);
-        }
         replacement.flags.clear_damage_cooldown();
         replacement.set_aggressive(false);
         replacement.player_damage_ticks = mob.player_damage_ticks;
@@ -271,11 +268,9 @@ impl Game {
             }
         }
         replacement.set_portal_cooldown(mob.portal_cooldown());
-        use crate::entity::mob::vanilla::frostbite;
-        if replacement.ty.hooks.preferred_weapons.is_some() {
-            frostbite::set_pickup(&mut replacement, mob.picks_up_loot());
-        } else if mob.type_id.name() == frostbite::NAME {
-            replacement.flags.set_pickup(mob.picks_up_loot());
+        replacement.flags.set_pickup(mob.picks_up_loot());
+        if !replacement.ty.hooks.breaks_doors {
+            replacement.flags.set_breaks_doors(false);
         }
         if mob.type_id.name() == crate::entity::mob::vanilla::storm::MOOSHROOM {
             replacement.no_ai = mob.no_ai;

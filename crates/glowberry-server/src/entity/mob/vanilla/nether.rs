@@ -62,6 +62,7 @@ pub(super) static ZOMBIFIED_PIGLIN: MobType = MobType {
     initial_state: [0; 5],
     sounds: &sounds!("zombified_piglin"),
     hooks: MobHooks {
+        breaks_doors: true,
         neutral: Some(NeutralAnger {
             on_clear: Some(|mob| {
                 mob.state[0] = 0;
@@ -430,6 +431,8 @@ pub(super) const PIGLIN_TYPE: MobType = MobType {
             nbt.insert("Inventory", Vec::<Tag>::new());
         }),
         picks_up_loot: true,
+        equipment_pickup: EquipmentPickup::Piglin,
+        preferred_weapons: Some(tags::item::PIGLIN_PREFERRED_WEAPONS),
         generated: Some(generated_piglin),
         summoned: Some(|mob, nbt, rng| {
             if mob.age >= 0 && !nbt.contains("equipment") {
@@ -615,6 +618,7 @@ pub(super) static BRUTE_TYPE: MobType = MobType {
         read_field: Some(read_conversion),
         write_fields: Some(write_conversion),
         picks_up_loot: true,
+        equipment_pickup: EquipmentPickup::None,
         summoned: Some(|mob, nbt, _| {
             if !nbt.contains("equipment") {
                 equip_brute(mob);
