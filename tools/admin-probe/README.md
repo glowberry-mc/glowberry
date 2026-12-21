@@ -35,3 +35,27 @@ Replay both recordings against Glowberry with `GLOWBERRY_ANGER_TRACE="$ref/unive
 Run `python3 tools/admin-probe/tick_end.py "$ref"` in the repository root with a fresh directory outside the checkout. This accepts the Minecraft EULA for a temporary offline server on loopback and writes `tick_end.json`. Set `GLOWBERRY_SERVER_JAR` to select another bundled jar. Replay against Glowberry with `GLOWBERRY_TICK_END_TRACE="$ref" python3 tools/admin-probe/tick_end.py target/debug/glowberry`.
 
 The client checks position, position-and-rotation, rotation-only, status-only and vehicle movement packets, confirming that only `move_player_pos` and `move_player_pos_rot` count towards the one-per-client-tick limit, that only `client_tick_end` (and a new login) resets it rather than server ticks, teleport accepts, respawn or dimension changes, and that a second position packet disconnects with `multiplayer.disconnect.invalid_player_movement`.
+
+## Forced chunks, searches and spreads
+
+Run `python3 tools/admin-probe/locations.py "$ref/<mode>" <mode>` in the repository root for each mode below, with a fresh `$ref` outside the checkout. This accepts the Minecraft EULA for temporary offline servers on loopback. Modes can run side by side. `locate` tries every structure, biome and tag from seven places and takes most of an hour. The others take a few minutes each.
+
+| Mode | What it records |
+| --- | --- |
+| `force` | `/forceload` replies and results, what ticks in and around a forced chunk with a player online, with none and after a restart, and the saved file |
+| `locate` | Every structure, biome and tag in all three dimensions on seed 42 |
+| `worlds` | Searches in flat worlds and in one without structures |
+| `poi` | Range, ties between equal distances, claimed sites and saved chunks that aren't loaded |
+| `complete` | Tab completions for the three commands |
+| `surfaces`, `heights` | Which blocks `/spreadplayers` lands on, and how `under` picks a floor |
+| `spacing`, `teams`, `refusals` | Distances, team grouping, the world border, other dimensions and failures |
+
+Record the command trees with `tools/run-java.sh tools/scoreboard-probe/ScoreboardProbe.java "$ref/tree" locations`. Then replay the lot:
+
+```sh
+GLOWBERRY_LOCATE_TRACE="$ref" cargo test --release -p glowberry-server --lib -- commands::replay world::locate world::poi
+```
+
+`/spreadplayers` is random, so the replay compares its reply without the distance. It then checks both recordings for range, spacing, shared team spots, the height landed on and that the distance adds up. Add a server binary after the mode to drive that instead of vanilla.
+
+Run `tools/azbot/run-e2e.sh locations <server> <bot>` as an operator in survival. The bot forces a chunk 4,000 blocks away and watches a hopper there before and after a restart, finds a village and a desert, and spreads itself near spawn.

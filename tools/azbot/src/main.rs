@@ -111,6 +111,7 @@ mod gravity;
 mod guardian;
 mod hopper;
 mod illagers;
+mod locations;
 mod loot;
 mod maps;
 mod minecart;
@@ -235,6 +236,8 @@ async fn main() -> AppExit {
             "--glide-watch" => state.glide = Some(glide::Role::Viewer),
             "--border" => state.border = Some(false),
             "--border-restart" => state.border = Some(true),
+            "--locations" => state.locations = Some(false),
+            "--locations-restart" => state.locations = Some(true),
             "--execute" => state.execute = true,
             "--admin" => state.admin = Some(false),
             "--admin-watch" => state.admin = Some(true),
@@ -365,6 +368,7 @@ pub struct State {
     mob: bool,
     glide: Option<glide::Role>,
     border: Option<bool>,
+    locations: Option<bool>,
     execute: bool,
     admin: Option<bool>,
     chat: Option<bool>,
@@ -514,6 +518,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if let Some(restart) = state.border {
         return border::handle(bot, event, restart).await;
+    }
+    if let Some(restart) = state.locations {
+        return locations::handle(bot, event, restart).await;
     }
     if state.execute {
         return execute::handle(bot, event).await;

@@ -317,14 +317,51 @@ impl Game {
         {
             return false;
         }
-        self.transfer_tree(trip, root, target, turn);
+        self.transfer_tree(trip.id, trip.from, trip.to, target, Some(turn));
         false
     }
 
-    fn transfer_tree(&mut self, trip: &Crossing, root: Slot, target: [f64; 3], turn: f32) {
-        self.enter(trip.from);
+    /// Moves an entity a command has placed. Its riders go with it.
+    pub(in crate::game) fn move_entity(&mut self, id: i32, to: Dimension, target: [f64; 3]) {
+        let sets = self.entity_sets();
+        let Some(from) = sets
+            .filter_map(|(dimension, _, pool)| pool.by_id(id).map(|_| dimension))
+            .next()
+        else {
+            return;
+        };
+        self.enter(from);
+        self.unseat(id);
+        let Some(slot) = self.entities.by_id(id) else {
+            return;
+        };
+        if slot.is_mob() {
+            self.wake_villager(slot, self.world.game_time());
+        }
+        if from == to {
+            self.entities.put(slot, target);
+        } else {
+            self.transfer_tree(id, from, to, target, None);
+        }
+    }
+
+    /// `portal` is how far a portal turns what it carries. Its exit chunks
+    /// also stay loaded for a while, which a command's don't.
+    fn transfer_tree(
+        &mut self,
+        root_id: i32,
+        from: Dimension,
+        to: Dimension,
+        target: [f64; 3],
+        portal: Option<f32>,
+    ) {
+        let turn = portal.unwrap_or(0.);
+        self.enter(from);
+        let Some(root) = self.entities.by_id(root_id) else {
+            return;
+        };
         let mut ids = SmallVec::<[(i32, Option<i32>); 4]>::new();
-        ids.push((trip.id, None));
+        ids.push((root_id, None));
         let mut i = 0;
         while i < ids.len() {
             let parent = ids[i].0;
@@ -342,11 +379,11 @@ impl Game {
         for &(id, parent) in &ids {
             if let Some(slot) = self.entities.by_id(id) {
                 let uuid = self.entities.identity(slot).1;
-                self.enter(trip.to);
+                self.enter(to);
                 if !self.uuid_available(uuid) {
                     return;
                 }
-                self.enter(trip.from);
+                self.enter(from);
                 if self.entities.removed(slot)
                     || (slot.is_mob() && self.entities.mob(slot).health <= 0.)
                 {
@@ -360,7 +397,7 @@ impl Game {
                     };
                     value
                 };
-                if !relocate(&mut value, target, turn, trip.to == Dimension::End) {
+                if !relocate(&mut value, target, turn, to == Dimension::End) {
                     return;
                 }
                 moving.push((value, id, parent));
@@ -378,11 +415,13 @@ impl Game {
             .entities
             .remove_where(|entities, s| entities.root(s) == root);
         self.untrack_entities(&gone);
-        self.enter(trip.to);
+        self.enter(to);
         let center = ChunkPos::containing(target[0], target[2]);
-        self.entities.hold_exit(center, self.ticks);
-        for pos in (View { center, radius: 1 }).chunks() {
-            self.world.chunk(pos);
+        if portal.is_some() {
+            self.entities.hold_exit(center, self.ticks);
+            for pos in (View { center, radius: 1 }).chunks() {
+                self.world.chunk(pos);
+            }
         }
         for (value, id, parent) in moving {
             let slot = self.install_entity(value, id);
@@ -395,14 +434,14 @@ impl Game {
             }
         }
         for (id, parent) in players {
-            self.enter(trip.from);
+            self.enter(from);
             let Some(index) = self.players.iter().position(|p| p.entity_id == id) else {
                 continue;
             };
             let p = &mut self.players[index];
             p.controls = Default::default();
             let angles = [p.yaw + turn, p.pitch];
-            let index = self.change_dimension(index, trip.to, target, angles, false);
+            let index = self.change_dimension(index, to, target, angles, false);
             self.board_player(index, parent);
         }
     }

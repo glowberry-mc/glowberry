@@ -1,0 +1,609 @@
+//! Plays back what `tools/admin-probe/locations.py` recorded on vanilla,
+//! one row at a time, and compares every reply. `GLOWBERRY_LOCATE_TRACE`
+//! names the folder with a recording of each mode.
+
+use std::collections::HashMap;
+
+use glowberry_data::packets::play::clientbound as id;
+use glowberry_nbt::Tag;
+use glowberry_protocol::{
+    Reader,
+    nbt::{Limits, read_network_slice},
+};
+
+use super::*;
+use crate::config::{Config, LevelType};
+use crate::game::entity_chunks::tests::open_config;
+use crate::net::OutboundReceiver;
+
+pub(super) fn trace(mode: &str) -> Option<String> {
+    let dir = std::env::var_os("GLOWBERRY_LOCATE_TRACE")?;
+    let path = std::path::Path::new(&dir).join(format!("{mode}/{mode}.tsv"));
+    Some(std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display())))
+}
+
+fn hex(text: &str) -> Vec<u8> {
+    let pairs = text.as_bytes().chunks(2);
+    pairs
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+        .collect()
+}
+
+/// A chat message, unless it announces an advancement. Those carry a
+/// player's UUID.
+fn component(mut body: &[u8]) -> Option<Tag> {
+    let message = tidy(read_network_slice(&mut body, Limits::network()).unwrap());
+    let key = message
+        .as_compound()
+        .and_then(|fields| fields.str("translate"));
+    let advancement = key.is_some_and(|key| key.starts_with("chat.type.advancement."));
+    (!advancement).then_some(message)
+}
+
+/// The two servers can write the same plain text as different tags.
+fn tidy(tag: Tag) -> Tag {
+    match tag {
+        Tag::Compound(fields) if fields.len() == 1 && fields.str("text").is_some() => {
+            Tag::string(fields.str("text").unwrap())
+        }
+        Tag::Compound(fields) => {
+            let fields = fields.iter();
+            Tag::compound(fields.map(|(key, tag)| (key, tidy(tag.clone()))).collect())
+        }
+        Tag::List(tags) => Tag::list(tags.into_iter().map(tidy).collect::<Vec<_>>()),
+        other => other,
+    }
+}
+
+fn plain(tag: &Tag) -> String {
+    names::plain(&Text::from_nbt(tag.clone()))
+}
+
+/// A command's success and result, as `execute store` leaves them.
+type Outcome = [String; 2];
+
+struct Replay {
+    game: Game,
+    players: Vec<(String, OutboundReceiver)>,
+    dir: tempfile::TempDir,
+}
+
+impl Replay {
+    /// Opens a world with the properties the recording's server had.
+    fn open(dir: tempfile::TempDir, properties: &str) -> Self {
+        let level_type = match properties.contains("minecraft:flat") {
+            true => LevelType::Flat,
+            false => LevelType::Normal,
+        };
+        let config = Config {
+            world: dir.path().to_owned(),
+            level_type,
+            generate_structures: !properties.contains(r#""generate-structures": "false""#),
+            seed: Some(42),
+            online_mode: false,
+            ..Config::default()
+        };
+        Self {
+            game: open_config(config, crate::entity::mob::MobRegistry::vanilla()),
+            players: Vec::new(),
+            dir,
+        }
+    }
+
+    fn join(&mut self, name: &str) {
+        let (out, packets) = crate::net::play_channel();
+        self.game.join(
+            crate::game::Joining {
+                conn: self.players.len() as u64 + 1,
+                ip: std::net::Ipv4Addr::LOCALHOST.into(),
+                uuid: uuid::Uuid::from_u128(self.players.len() as u128 + 1),
+                name: name.to_owned(),
+                properties: Vec::new(),
+                client: Default::default(),
+                out,
+            },
+            Ok(None),
+        );
+        self.players.push((name.to_owned(), packets));
+    }
+
+    /// The chat Alice has been sent since the last time.
+    fn chat(&mut self) -> Vec<Tag> {
+        let mut messages = Vec::new();
+        for (name, packets) in &mut self.players {
+            while let Ok(packet) = packets.try_recv() {
+                let mut r = Reader::new(&packet);
+                if r.varint().unwrap() == id::SYSTEM_CHAT && name == "Alice" {
+                    let body = r.bytes(r.remaining()).unwrap();
+                    messages.extend(component(body));
+                }
+            }
+        }
+        messages
+    }
+
+    fn settled(&mut self) -> bool {
+        Dimension::ALL.into_iter().all(|dimension| {
+            if !self.game.is_open(dimension) {
+                return true;
+            }
+            self.game.enter(dimension);
+            let world = &self.game.world;
+            let forced = world.forced.chunks();
+            forced.iter().all(|&pos| {
+                (-2..=2).all(|dx| {
+                    (-2..=2).all(|dz| {
+                        let pos = crate::world::chunk::ChunkPos {
+                            x: pos.x + dx,
+                            z: pos.z + dz,
+                        };
+                        world.loaded(pos).is_some()
+                    })
+                })
+            })
+        })
+    }
+
+    fn tick(&mut self) {
+        self.game.tick();
+        self.game.enter(Dimension::Overworld);
+    }
+
+    /// Lets the world run on. Its workers need real time to load chunks in,
+    /// which isn't counted.
+    fn wait(&mut self, seconds: f64) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while !self.settled() {
+            assert!(std::time::Instant::now() < deadline, "chunks didn't load");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            self.tick();
+        }
+        for _ in 0..(seconds * 20.) as u32 {
+            self.tick();
+        }
+    }
+
+    fn run(&mut self, command: &str) -> Vec<Tag> {
+        self.chat();
+        // A spread can take Alice to another dimension.
+        let alice = match self.players.is_empty() {
+            true => None,
+            false => self.game.locate(1),
+        };
+        let source = alice.map_or(Sender::Console, Sender::Player);
+        dispatch(&mut self.game, source, command, 4, None);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        while !self.game.later.is_empty() {
+            assert!(std::time::Instant::now() < deadline, "{command} hangs");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            self.tick();
+        }
+        self.game.enter(Dimension::Overworld);
+        let messages = self.chat();
+        self.tick();
+        messages
+    }
+
+    fn field(&mut self, target: &str, path: &str) -> String {
+        let replies = self.run(&format!("data get {target} {path}"));
+        let [reply] = &replies[..] else {
+            panic!("{target} {path}: {replies:?}");
+        };
+        let shown = plain(reply);
+        shown.split_once(": ").expect(&shown).1.to_owned()
+    }
+
+    fn value(&mut self, command: &str) -> (Vec<Tag>, Outcome) {
+        self.game
+            .world
+            .store_command_data("probe:out", Default::default());
+        let replies = self.run(&format!(
+            "execute store success storage probe:out ok int 1 store result storage probe:out n int 1 run {command}"
+        ));
+        let saved = self.game.world.command_storage("probe:out").unwrap();
+        // The recording starts both at -1 for a command that doesn't parse.
+        let outcome = ["ok", "n"].map(|key| saved.int(key).unwrap_or(-1).to_string());
+        (replies, outcome)
+    }
+
+    /// Fills a box without telling the blocks around it, which `/fill` can't
+    /// do here yet.
+    fn fill_strict(&mut self, command: &str) {
+        let words: Vec<_> = command.split(' ').collect();
+        let at = |word: usize| words[word].parse::<i32>().unwrap();
+        let state = arguments::parse_block_state(&mut Cursor::new(words[7], 0));
+        let Ok((state, _)) = state else {
+            panic!("{command}");
+        };
+        for x in at(1)..=at(4) {
+            for y in at(2)..=at(5) {
+                for z in at(3)..=at(6) {
+                    let pos = glowberry_protocol::packets::block::BlockPos { x, y, z };
+                    self.game.world.set_block(pos, state);
+                }
+            }
+        }
+    }
+
+    /// Whether a condition holds, asked as the console would.
+    fn test(&mut self, condition: &str) -> bool {
+        let command = format!("execute {condition}");
+        let parsed = self.game.commands.dispatcher.parse(&command, 0, 4);
+        let run = parsed.execute.filter(|_| parsed.cursor == command.len());
+        let run = run.unwrap_or_else(|| panic!("{command} doesn't parse"));
+        let mut passed = false;
+        let game = &mut self.game;
+        let context = &parsed.context;
+        chain::run(game, Sender::Console, &command, context, run, |n| {
+            passed |= n.is_some_and(|n| n > 0);
+        });
+        self.game.enter(Dimension::Overworld);
+        passed
+    }
+}
+
+/// Saved data as the recording prints it.
+fn json(tag: &Tag) -> serde_json::Value {
+    match tag {
+        Tag::Int(n) => (*n).into(),
+        Tag::IntArray(numbers) => numbers.to_vec().into(),
+        Tag::String(text) => (&**text).into(),
+        Tag::List(tags) => tags.iter().map(json).collect(),
+        Tag::Compound(fields) => {
+            let fields = fields.iter().map(|(key, tag)| (key.to_owned(), json(tag)));
+            serde_json::Value::Object(fields.collect())
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Where the entities a spread names ended up.
+type Landings = Vec<(String, [f64; 3])>;
+
+fn position(text: &str) -> [f64; 3] {
+    let numbers = text.trim_matches(['[', ']']).split(", ");
+    let numbers: Vec<f64> = numbers
+        .map(|n| n.trim_end_matches('d').parse().unwrap())
+        .collect();
+    numbers.try_into().unwrap()
+}
+
+/// Takes the distance off a `/spreadplayers` reply, which chance decides,
+/// and reads the number of groups.
+fn take_distance(tag: &mut Tag) -> Option<(String, usize)> {
+    let fields = tag.as_compound_mut()?;
+    let spread = fields
+        .str("translate")
+        .is_some_and(|key| key.starts_with("commands.spreadplayers."));
+    let list = if spread { "with" } else { "extra" };
+    let mut parts = fields.remove(list)?.into_list()?.into_vec();
+    let found = if !spread {
+        parts.iter_mut().find_map(take_distance)
+    } else if parts.len() == 4 {
+        let groups = parts[0].as_int().unwrap() as usize;
+        parts.pop().map(|last| (plain(&last), groups))
+    } else {
+        None
+    };
+    fields.insert(list, parts);
+    found
+}
+
+/// What has to hold after any successful spread, vanilla's or ours.
+fn check_spread(command: &str, (distance, groups): &(String, usize), landings: &Landings) {
+    let (_, tail) = command.split_once("spreadplayers ").unwrap();
+    let words: Vec<&str> = tail.split(' ').collect();
+    let number = |at: usize| words[at].parse::<f64>().unwrap();
+    let middle = |at: usize| number(at) + if words[at].contains('.') { 0. } else { 0.5 };
+    let (center, apart, range) = ([middle(0), middle(1)], number(2), number(3));
+    let mut nearest = Vec::new();
+    for (tag, [x, _, z]) in landings {
+        for (at, center) in [x, z].into_iter().zip(center) {
+            assert_eq!(at.rem_euclid(1.), 0.5, "{command}: {tag}");
+            let block = at.floor();
+            let reach = (center - range).floor()..=(center + range).floor();
+            assert!(reach.contains(&block), "{command}: {tag} at {at}");
+        }
+        let gaps = landings
+            .iter()
+            .map(|(_, [ox, _, oz])| (x - ox).hypot(z - oz))
+            .filter(|&gap| gap > 0.);
+        let gap = gaps.fold(f64::INFINITY, f64::min);
+        // Both ends of a gap were rounded to the middle of a block.
+        assert!(gap > apart - 2f64.sqrt(), "{command}: {tag} has {gap}");
+        nearest.push(gap);
+    }
+    // The recording doesn't follow every entity of a crowd, nor what killed
+    // pigs drop, and groups can share a spot when there is no least distance.
+    let spots: std::collections::HashSet<_> = landings
+        .iter()
+        .map(|(_, at)| at.map(f64::to_bits))
+        .collect();
+    // Vanilla measures between the spots it chose, before they are rounded
+    // to a block, so both ends can be off by half a diagonal.
+    if spots.len() == *groups && !command.ends_with("@e") {
+        let mean = nearest.iter().sum::<f64>() / nearest.len() as f64;
+        let mean = if nearest.len() == 1 { 0. } else { mean };
+        let shown: f64 = distance.replace("Infinity", "inf").parse().unwrap();
+        assert!(
+            shown == mean || (shown - mean).abs() <= 2f64.sqrt(),
+            "{command}: {distance} apart, but landed {mean}"
+        );
+    }
+}
+
+fn replay(trace: &str) {
+    let mut rows = trace.lines().peekable();
+    let mut dir = Some(tempfile::tempdir().unwrap());
+    let mut now: Option<Replay> = None;
+    let mut world = None;
+    let mut label = "";
+    let mut landed: HashMap<String, [f64; 3]> = HashMap::new();
+    let mut compared = 0;
+    while let Some(row) = rows.next() {
+        let (kind, rest) = row.split_once('\t').unwrap();
+        if kind == "start" {
+            if let Some(last) = now.take() {
+                // The next server opens what this one saved, unless it is
+                // for another world.
+                last.game.shutdown();
+                dir = Some(last.dir);
+            }
+            if world.is_some() {
+                dir = Some(tempfile::tempdir().unwrap());
+            }
+            now = Some(Replay::open(dir.take().unwrap(), rest));
+            continue;
+        }
+        let replay = now.as_mut().expect("a server");
+        if rest.contains("the_end ") && !Dimension::End.is_available() {
+            while rows
+                .next_if(|row| {
+                    ["reply\t", "outcome\t", "at\t"]
+                        .iter()
+                        .any(|k| row.starts_with(k))
+                })
+                .is_some()
+            {}
+            continue;
+        }
+        match kind {
+            "world" => world = Some(rest),
+            "layout" => label = rest,
+            "join" => {
+                replay.join(rest);
+                replay.wait(0.5);
+            }
+            "leave" => {
+                replay.players.clear();
+                while let Some(player) = replay.game.players.first() {
+                    replay.game.leave(player.conn, None);
+                }
+            }
+            "wait" => replay.wait(rest.parse().unwrap()),
+            "do" if rest.starts_with("fill ") && rest.ends_with(" strict") => {
+                replay.fill_strict(rest);
+            }
+            "do" => {
+                if rest.starts_with("summon ") {
+                    landed.clear();
+                }
+                replay.run(rest);
+            }
+            "test" => {
+                let (condition, expected) = rest.split_once('\t').unwrap();
+                assert_eq!(
+                    replay.test(condition),
+                    expected == "True",
+                    "{label} {condition}"
+                );
+                compared += 1;
+            }
+            "command" => {
+                let mut expected = Vec::new();
+                while let Some(reply) = rows.next_if(|row| row.starts_with("reply\t")) {
+                    expected.extend(component(&hex(reply.split('\t').nth(1).unwrap())));
+                }
+                let outcome = rows.next_if(|row| row.starts_with("outcome\t"));
+                let (mut replies, got) = match outcome {
+                    Some(_) => replay.value(rest),
+                    None => (replay.run(rest), Outcome::default()),
+                };
+                let mut wanted = Outcome::default();
+                if let Some(outcome) = outcome {
+                    wanted = outcome["outcome\t".len()..]
+                        .split('\t')
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>()
+                        .try_into()
+                        .unwrap();
+                }
+                // Glowberry's flat worlds only build villages, so it has
+                // nothing to find where vanilla has strongholds.
+                if world == Some("flat villages") && rest.ends_with("stronghold") {
+                    continue;
+                }
+                let shown = |replies: &[Tag]| -> Vec<_> { replies.iter().map(plain).collect() };
+                let context = format!(
+                    "{label} {rest}: {:?}, not {:?}",
+                    shown(&replies),
+                    shown(&expected)
+                );
+                assert_eq!(got, wanted, "{context}");
+                // These two share a hash bucket, where vanilla remembers which
+                // came first and a chunk doesn't.
+                let twins = ["[3, ~, 4]", "[4, ~, 3]"];
+                if label == "tie within a chunk"
+                    && [&replies, &expected].iter().all(|replies| {
+                        let reply = shown(replies).concat();
+                        twins.iter().any(|twin| reply.contains(twin))
+                    })
+                {
+                    continue;
+                }
+                let distance = [&mut replies, &mut expected]
+                    .map(|tags| tags.iter_mut().find_map(take_distance));
+                assert_eq!(replies, expected, "{context}");
+                compared += 1;
+                let mut landings: [Landings; 2] = Default::default();
+                while let Some(at) = rows.next_if(|row| row.starts_with("at\t")) {
+                    let [_, _, tag, pos] = at.split('\t').collect::<Vec<_>>()[..] else {
+                        panic!("{at}");
+                    };
+                    let expected = position(pos);
+                    let target = if tag == "Alice" { "@s" } else { tag };
+                    let got = position(&replay.field(&format!("entity {target}"), "Pos"));
+                    let nether = rest.contains("the_nether");
+                    // A mob without AI falls here and has had a tick to.
+                    if !(-0.1..=0.).contains(&(got[1] - expected[1])) && !nether {
+                        panic!("{context}: {tag} landed at {got:?}, not {expected:?}");
+                    }
+                    if wanted[0] == "0"
+                        && let Some(before) = landed.get(tag)
+                    {
+                        assert_eq!(got, *before, "{context}: {tag} moved");
+                    }
+                    landed.insert(tag.to_owned(), got);
+                    landings[0].push((tag.to_owned(), got));
+                    landings[1].push((tag.to_owned(), expected));
+                }
+                if wanted[0] == "1" && !landings[0].is_empty() {
+                    for (landings, distance) in landings.iter().zip(&distance) {
+                        check_spread(rest, distance.as_ref().unwrap(), landings);
+                    }
+                    let [ours, theirs] = &landings;
+                    let apart =
+                        |landings: &Landings, a: usize, b: usize| landings[a].1 != landings[b].1;
+                    let spaced = !rest.contains("spreadplayers 1020 1020 0 ");
+                    for a in 0..ours.len() {
+                        for b in 0..a {
+                            assert!(
+                                !spaced || apart(ours, a, b) == apart(theirs, a, b),
+                                "{context}: {} and {} are grouped differently",
+                                ours[a].0,
+                                ours[b].0
+                            );
+                        }
+                    }
+                }
+            }
+            "files" => {
+                let last = now.take().unwrap();
+                last.game.shutdown();
+                let files: serde_json::Value = serde_json::from_str(rest).unwrap();
+                for (path, expected) in files.as_object().unwrap() {
+                    let saved = last.dir.path().join(path);
+                    let saved = glowberry_anvil::world_state::read_saved_data(&saved).unwrap();
+                    // Vanilla also writes a file for a dimension with none.
+                    let data = saved.map(|(data, _)| data).unwrap_or_default();
+                    let [ours, theirs] = [json(&Tag::compound(data)), expected["data"].clone()]
+                        .map(|data| {
+                            let tickets = data["tickets"].as_array().into_iter().flatten();
+                            let mut tickets: Vec<_> = tickets.map(|t| t.to_string()).collect();
+                            tickets.sort();
+                            tickets
+                        });
+                    assert_eq!(ours, theirs, "{path}");
+                    compared += 1;
+                }
+                dir = Some(last.dir);
+            }
+            _ => panic!("{row}"),
+        }
+    }
+    assert!(compared > 0, "nothing was recorded");
+}
+
+macro_rules! replays {
+    ($($name:ident $mode:literal,)*) => {$(
+        #[test]
+        fn $name() {
+            if let Some(trace) = trace($mode) {
+                replay(&trace);
+            }
+        }
+    )*};
+}
+
+replays! {
+    forced_chunks_match_vanilla "force",
+    points_of_interest_match_vanilla "poi",
+    plain_worlds_match_vanilla "worlds",
+    spread_surfaces_match_vanilla "surfaces",
+    spread_heights_match_vanilla "heights",
+    spread_spacing_matches_vanilla "spacing",
+    spread_teams_match_vanilla "teams",
+    spread_refusals_match_vanilla "refusals",
+}
+
+/// `world::locate` checks the biomes, several at a time. End cities never
+/// start here, so there are none to find.
+#[test]
+fn structures_match_vanilla() {
+    let Some(trace) = trace("locate") else {
+        return;
+    };
+    let mut wanted = true;
+    let rows = trace.lines().filter(|row| {
+        if let Some(command) = row.strip_prefix("command\t") {
+            wanted = !command.contains(" run locate biome ") && !command.ends_with("end_city");
+        }
+        wanted || row.starts_with("leave\t")
+    });
+    replay(&rows.collect::<Vec<_>>().join("\n"));
+}
+
+/// The trees sent at each permission level.
+#[test]
+fn trees_match_vanilla() {
+    let Some(dir) = std::env::var_os("GLOWBERRY_LOCATE_TRACE") else {
+        return;
+    };
+    let trace = std::path::Path::new(&dir).join("tree/vanilla.tsv");
+    let trace = std::fs::read_to_string(trace).unwrap();
+    let mut compared = 0;
+    for row in trace.lines().filter_map(|row| row.strip_prefix("tree\t")) {
+        let [level, name, expected] = row.split('\t').collect::<Vec<_>>()[..] else {
+            panic!("{row}");
+        };
+        let mut commands = Dispatcher::new();
+        match name {
+            "forceload" => forceload::register(&mut commands),
+            "locate" => locate::register(&mut commands),
+            "spreadplayers" => spread::register(&mut commands),
+            _ => continue,
+        }
+        let nodes = commands.visible_nodes(level.parse().unwrap());
+        let tree = encode(&DeclareCommands {
+            nodes: &nodes,
+            root: 0,
+        });
+        assert_eq!(tree[1..], hex(expected), "{name} at {level}");
+        compared += 1;
+    }
+    assert_eq!(compared, 15);
+}
+
+#[test]
+fn completions_match_vanilla() {
+    let Some(trace) = trace("complete") else {
+        return;
+    };
+    let mut replay = Replay::open(tempfile::tempdir().unwrap(), "minecraft:flat");
+    replay.join("Alice");
+    let uuid = replay.game.players[0].uuid;
+    let admin = &replay.game.shared.admin;
+    admin.write().unwrap().op(uuid, "Alice".into());
+    let lines = trace
+        .lines()
+        .filter_map(|row| row.strip_prefix("complete\t"));
+    for (n, line) in lines.enumerate() {
+        let (input, expected) = line.split_once('\t').unwrap();
+        while replay.players[0].1.try_recv().is_ok() {}
+        complete(&mut replay.game, 0, n as i32 + 1, &format!("/{input}"));
+        let packet = replay.players[0].1.try_recv().unwrap();
+        let mut r = Reader::new(&packet);
+        assert_eq!(r.varint().unwrap(), id::COMMAND_SUGGESTIONS);
+        assert_eq!(r.bytes(r.remaining()).unwrap(), hex(expected), "{input:?}");
+    }
+}

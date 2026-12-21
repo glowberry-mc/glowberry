@@ -1048,6 +1048,42 @@ impl Entities {
         velocity[axis] = speed;
     }
 
+    /// Where an entity is, unless it is one that stays put.
+    fn position_mut(&mut self, slot: Slot) -> Option<&mut [f64; 3]> {
+        Some(match slot.pool() {
+            ITEMS => &mut self.item_mut(slot).pos,
+            ORBS => &mut self.orb_mut(slot).pos,
+            ARROWS => &mut self.arrow_mut(slot).pos,
+            FALLING_BLOCKS => &mut self.falling_block_mut(slot).pos,
+            TNT => &mut self.tnt_mut(slot).pos,
+            FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => {
+                &mut self.fireball_mut(slot).pos
+            }
+            CARTS => &mut self.cart_mut(slot).pos,
+            BOATS => &mut self.boat_mut(slot).pos,
+            CLOUDS => &mut self.cloud_mut(slot).pos,
+            BOBBERS => &mut self.bobber_mut(slot).pos,
+            EYES | CRYSTALS | FANGS | OMINOUS_ITEMS | FRAMES | PAINTINGS => return None,
+            _ => &mut self.mob_mut(slot).pos,
+        })
+    }
+
+    /// Puts an entity down somewhere else in its dimension.
+    pub(crate) fn put(&mut self, slot: Slot, to: [f64; 3]) {
+        let Some(pos) = self.position_mut(slot) else {
+            return;
+        };
+        let before = std::mem::replace(pos, to);
+        self.refile(slot, before);
+        if slot.is_mob() {
+            let mob = self.mob_mut(slot);
+            mob.sync.mark_urgent();
+            mob.reset_navigation();
+        } else if slot.pool() == ITEMS {
+            self.item_mut(slot).sync.urgent = true;
+        }
+    }
+
     pub(crate) fn displace(
         &mut self,
         area: &Aabb,
@@ -1067,22 +1103,8 @@ impl Entities {
             let Some(delta) = movement(self, slot, &bounds) else {
                 return false;
             };
-            let pos = match slot.pool() {
-                ITEMS => &mut self.item_mut(slot).pos,
-                ORBS => &mut self.orb_mut(slot).pos,
-                ARROWS => &mut self.arrow_mut(slot).pos,
-                FALLING_BLOCKS => &mut self.falling_block_mut(slot).pos,
-                TNT => &mut self.tnt_mut(slot).pos,
-                FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => {
-                    &mut self.fireball_mut(slot).pos
-                }
-                CARTS => &mut self.cart_mut(slot).pos,
-                BOATS => &mut self.boat_mut(slot).pos,
-                CLOUDS => &mut self.cloud_mut(slot).pos,
-                BOBBERS => &mut self.bobber_mut(slot).pos,
-                EYES | CRYSTALS | FANGS | OMINOUS_ITEMS => return false,
-                FRAMES | PAINTINGS => return true,
-                _ => &mut self.mob_mut(slot).pos,
+            let Some(pos) = self.position_mut(slot) else {
+                return matches!(slot.pool(), FRAMES | PAINTINGS);
             };
             let before = *pos;
             for i in 0..3 {

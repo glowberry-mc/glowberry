@@ -8,12 +8,21 @@ use crate::{Clientbound, Text, WriteExt};
 #[derive(Clone, Copy)]
 pub enum CommandArgument {
     Bool,
-    Float { min: Option<f32>, max: Option<f32> },
-    Integer { min: Option<i32>, max: Option<i32> },
+    Float {
+        min: Option<f32>,
+        max: Option<f32>,
+    },
+    Integer {
+        min: Option<i32>,
+        max: Option<i32>,
+    },
     Word,
     QuotedString,
     GreedyString,
-    Entity { single: bool, players_only: bool },
+    Entity {
+        single: bool,
+        players_only: bool,
+    },
     Objective,
     Criteria,
     Operation,
@@ -22,11 +31,15 @@ pub enum CommandArgument {
     TeamColor,
     HexColor,
     Style,
-    ScoreHolder { multiple: bool },
+    ScoreHolder {
+        multiple: bool,
+    },
     GameProfile,
     Uuid,
     BlockPos,
-    Vec3 { auto_center: bool },
+    Vec3 {
+        auto_center: bool,
+    },
     BlockState,
     BlockPredicate,
     Component,
@@ -37,12 +50,15 @@ pub enum CommandArgument {
     Resource(&'static str),
     NbtCompound,
     EntityAnchor,
-    Time { min: i32 },
+    Time {
+        min: i32,
+    },
     GameMode,
     ItemStack,
     Swizzle,
     Heightmap,
-    Biome,
+    /// An entry of this registry, or a tag of them after a `#`.
+    ResourceOrTag(&'static str),
     LootPredicate,
     Function,
     FloatRange,
@@ -51,8 +67,12 @@ pub enum CommandArgument {
     SlotSource,
     ItemPredicate,
     Double,
-    BoundedDouble { min: f64, max: f64 },
+    BoundedDouble {
+        min: f64,
+        max: f64,
+    },
     Vec2,
+    ColumnPos,
     Dimension,
 }
 
@@ -94,7 +114,7 @@ impl CommandArgument {
             Self::ItemStack => "minecraft:item_stack",
             Self::Swizzle => "minecraft:swizzle",
             Self::Heightmap => "minecraft:heightmap",
-            Self::Biome => "minecraft:resource_or_tag",
+            Self::ResourceOrTag(_) => "minecraft:resource_or_tag",
             Self::LootPredicate => "minecraft:loot_predicate",
             Self::Function => "minecraft:function",
             Self::FloatRange => "minecraft:float_range",
@@ -104,6 +124,7 @@ impl CommandArgument {
             Self::ItemPredicate => "minecraft:item_predicate",
             Self::Double | Self::BoundedDouble { .. } => "minecraft:double",
             Self::Vec2 => "minecraft:vec2",
+            Self::ColumnPos => "minecraft:column_pos",
             Self::Dimension => "minecraft:dimension",
         };
         let id = StaticRegistry::get("minecraft:command_argument_type")
@@ -150,7 +171,6 @@ impl CommandArgument {
                 out.put_f64(max);
             }
             Self::Vec2 => out.put_bool(true),
-            Self::Biome => out.put_string("minecraft:worldgen/biome"),
             Self::LootPredicate | Self::SlotSource => {
                 let key = if matches!(self, Self::SlotSource) {
                     "minecraft:command_slot_source"
@@ -162,7 +182,9 @@ impl CommandArgument {
                     .expect("command context");
                 out.put_varint(id as i32);
             }
-            Self::Resource(registry) => out.put_string(registry),
+            Self::Resource(registry) | Self::ResourceOrTag(registry) => {
+                out.put_string(registry);
+            }
             _ => {}
         }
     }

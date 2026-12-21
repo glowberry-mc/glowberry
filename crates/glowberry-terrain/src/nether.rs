@@ -158,6 +158,11 @@ impl Nether {
         climate
     }
 
+    /// Every biome this can place, by registry id.
+    pub fn possible_biomes(&self) -> &[u16] {
+        &self.biome_ids
+    }
+
     /// The biome registry id of a quart cell looked up on its own, as
     /// structures ask before any chunk exists.
     pub fn biome_at_quart(&self, qx: i32, qz: i32) -> u16 {

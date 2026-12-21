@@ -30,6 +30,7 @@ mod dimension;
 #[cfg(feature = "embedded")]
 pub(crate) mod embedded;
 mod end_exit;
+mod forced;
 pub(crate) use end_exit::EXIT_CHUNKS;
 pub(crate) mod entity_storage;
 pub mod flat;
@@ -41,6 +42,7 @@ mod io;
 mod maps;
 pub(crate) use maps::{Maps, Search as MapSearch};
 mod command_storage;
+pub(crate) mod locate;
 mod lodestones;
 #[cfg(test)]
 mod packet_test;
@@ -48,6 +50,7 @@ pub mod palette;
 #[cfg(test)]
 mod parity_test;
 mod pipeline;
+pub(crate) mod poi;
 mod population;
 mod portals;
 #[cfg(not(target_arch = "wasm32"))]
@@ -562,6 +565,7 @@ pub struct World {
     pub(crate) hearts: Vec<Heart>,
     portals: portals::Portals,
     pub(crate) lodestones: lodestones::Lodestones,
+    pub(crate) forced: forced::Forced,
     pub(crate) claims: claims::Claims,
     end_exit: end_exit::Exit,
     /// Only non-empty entity chunks and read errors need a game-thread reply.
@@ -770,6 +774,7 @@ impl World {
         );
         world.claims = claims::Claims::read(dir, dimension);
         world.lodestones = lodestones::Lodestones::read(dir, dimension);
+        world.forced = forced::Forced::read(dir, dimension);
         world.overworld = overworld;
         world.staged = staged;
         world.time = state.level.time();
@@ -892,6 +897,7 @@ impl World {
             );
             world.claims = claims::Claims::read(&self.dir, dimension);
             world.lodestones = lodestones::Lodestones::read(&self.dir, dimension);
+            world.forced = forced::Forced::read(&self.dir, dimension);
             if dimension == Dimension::End {
                 world.end_exit = end_exit::Exit::read(&self.dir);
             }
@@ -958,6 +964,7 @@ impl World {
             portals,
             claims: Default::default(),
             lodestones: Default::default(),
+            forced: Default::default(),
             end_exit: end_exit::Exit::IDLE,
             entities_read: Vec::new(),
             state: None,
@@ -2313,7 +2320,9 @@ impl World {
     }
 
     pub fn inventory_active(&self, index: usize) -> bool {
-        self.inventory_tickers[index].status == TickerStatus::Active
+        let ticker = &self.inventory_tickers[index];
+        ticker.status == TickerStatus::Active
+            && !self.forced.still(ChunkPos::of_block(ticker.pos()))
     }
 
     pub fn sleep_inventory(&mut self, index: usize) {
@@ -2571,9 +2580,15 @@ impl World {
         self.arrived
     }
 
-    /// Unloads every chunk `keep` says no one needs, saving those that changed.
+    /// Unloads every chunk `keep` says no one needs, saving those that
+    /// changed. Chunks held for `/forceload` stay without being asked about.
     pub fn unload_unless(&mut self, mut keep: impl FnMut(ChunkPos) -> bool) {
-        let unload: Vec<_> = self.chunks.keys().filter(|&p| !keep(p)).collect();
+        let forced = &self.forced;
+        let unload: Vec<_> = self
+            .chunks
+            .keys()
+            .filter(|&p| !keep(p) && !forced.holds(p))
+            .collect();
         for pos in unload {
             self.ticking.remove(&pos);
             self.listeners.unload(pos);
@@ -2673,6 +2688,9 @@ impl World {
             self.io
                 .send(Request::SaveDimensionData(lodestones::FILE, data));
         }
+        if let Some(data) = self.forced.snapshot() {
+            self.io.send(Request::SaveDimensionData(forced::FILE, data));
+        }
         if let Some(blocks) = self.portals.take_unsaved() {
             self.io.send(Request::SavePortals(blocks));
         }
@@ -2726,14 +2744,28 @@ impl World {
         self.save_file(LevelFile::Level(level));
     }
 
-    /// Whether nothing here is loaded or on its way, so the dimension can
-    /// be closed.
+    /// Whether `dimension`, which is closed, was saved with forced chunks.
+    pub fn has_forced_chunks(&self, dimension: Dimension) -> bool {
+        #[cfg(feature = "embedded")]
+        if let Some(files) = self.io.files() {
+            return !Self::embedded_forced(&files, dimension).chunks().is_empty();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        return !forced::Forced::read(&self.dir, dimension)
+            .chunks()
+            .is_empty();
+        #[cfg(target_arch = "wasm32")]
+        unreachable!("this build only has embedded worlds")
+    }
+
+    /// Whether nothing here is loaded, on its way or forced to stay, so the
+    /// dimension can be closed.
     pub fn is_idle(&self) -> bool {
         #[cfg(feature = "embedded")]
         if self.io.has_loans() {
             return false;
         }
-        self.chunks.is_empty() && self.loading.is_empty()
+        self.chunks.is_empty() && self.loading.is_empty() && self.forced.chunks().is_empty()
     }
 
     /// Saves everything and waits for it to reach the disk.

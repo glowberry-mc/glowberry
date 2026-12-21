@@ -26,14 +26,18 @@ impl TickStorage for World {
     }
     // A flow search can reach one chunk beyond the ticking chunk.
     fn ready(&self, at: ChunkPos) -> bool {
-        (-1..=1).all(|dz| {
-            (-1..=1).all(|dx| {
-                self.chunks.contains_key(&ChunkPos {
-                    x: at.x + dx,
-                    z: at.z + dz,
+        !self.forced.still(at)
+            && (-1..=1).all(|dz| {
+                (-1..=1).all(|dx| {
+                    self.chunks.contains_key(&ChunkPos {
+                        x: at.x + dx,
+                        z: at.z + dz,
+                    })
                 })
             })
-        })
+    }
+    fn events_wait(&self, at: ChunkPos) -> bool {
+        self.forced.still(at)
     }
     fn next_order(&mut self) -> i64 {
         let order = self.next_tick_order;

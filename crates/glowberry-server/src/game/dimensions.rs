@@ -118,6 +118,17 @@ impl Game {
         std::mem::swap(&mut self.views_changed, &mut parked.views_changed);
     }
 
+    /// Forced chunks tick from the start, without a player to open their
+    /// dimension.
+    pub(super) fn open_forced_dimensions(&mut self) {
+        for dimension in [Dimension::Nether, Dimension::End] {
+            if dimension.is_available() && self.world.has_forced_chunks(dimension) {
+                self.enter(dimension);
+                self.enter(Dimension::Overworld);
+            }
+        }
+    }
+
     /// Enters the dimension a connection's player is in and returns their
     /// index there.
     pub(super) fn locate(&mut self, conn: ConnId) -> Option<usize> {
@@ -269,6 +280,7 @@ impl Game {
                 || !parked.world.is_idle()
                 || !parked.entities.is_empty()
                 || dimension == Dimension::Overworld
+                || self.later.iter().any(|command| command.is_in(dimension))
             {
                 parked.last_used = ticks;
             }

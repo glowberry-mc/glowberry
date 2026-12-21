@@ -57,7 +57,10 @@ pub(crate) fn register(commands: &mut Dispatcher) {
             .then(test(lit("masked")));
         lit(keyword)
             .then(lit("block").then(pos().then(test(arg("block", A::BlockPredicate)))))
-            .then(lit("biome").then(pos().then(test(arg("biome", A::Biome)))))
+            .then(lit("biome").then(pos().then(test(arg(
+                "biome",
+                A::ResourceOrTag("minecraft:worldgen/biome"),
+            )))))
             .then(lit("loaded").then(test(pos())))
             .then(lit("dimension").then(test(arg("dimension", A::Dimension))))
             .then(lit("score").then(holder("target", false).then(objective)))

@@ -587,6 +587,11 @@ pub trait Staged: Send + Sync {
         None
     }
 
+    /// Every biome the generator can place, by registry id.
+    fn biomes(&self) -> &[u16];
+
+    fn sampler(&self) -> super::locate::Sampler<'_>;
+
     /// The chunk at `pos` with its terrain carved, ready to decorate.
     fn terrain(&self, scratch: &mut Scratch, pos: ChunkPos) -> Chunk;
 
@@ -626,6 +631,18 @@ impl Staged for Overworld {
 
     fn locate(&self, query: maps::Query) -> Option<maps::Candidate> {
         query.locate(self.structures.as_ref()?, &Estimated::new(&self.generator))
+    }
+
+    fn biomes(&self) -> &[u16] {
+        self.generator.possible_biomes()
+    }
+
+    fn sampler(&self) -> super::locate::Sampler<'_> {
+        let mut scratch = Scratch::default();
+        Box::new(move |cell| {
+            self.generator
+                .biome_at_quart_with(&mut scratch, cell, &mut None)
+        })
     }
 
     fn terrain(&self, scratch: &mut Scratch, pos: ChunkPos) -> Chunk {
@@ -696,6 +713,18 @@ impl Nether {
 }
 
 impl Staged for Nether {
+    fn locate(&self, query: maps::Query) -> Option<maps::Candidate> {
+        query.locate(self.structures.as_ref()?, &EstimatedNether(&self.generator))
+    }
+
+    fn biomes(&self) -> &[u16] {
+        self.generator.possible_biomes()
+    }
+
+    fn sampler(&self) -> super::locate::Sampler<'_> {
+        Box::new(|[x, _, z]| self.generator.biome_at_quart(x, z))
+    }
+
     fn terrain(&self, _: &mut Scratch, pos: ChunkPos) -> Chunk {
         let density = timing::STARTS.measure(|| {
             self.structures.as_ref().and_then(|structures| {
@@ -801,6 +830,14 @@ impl Staged for Villages {
         query.locate(&self.structures, &self.flat)
     }
 
+    fn biomes(&self) -> &[u16] {
+        std::slice::from_ref(&self.flat.biome)
+    }
+
+    fn sampler(&self) -> super::locate::Sampler<'_> {
+        Box::new(|_| self.flat.biome)
+    }
+
     fn terrain(&self, _: &mut Scratch, _: ChunkPos) -> Chunk {
         let mut chunk = self.flat.generate();
         chunk.freeze_worldgen_heightmaps();
@@ -880,6 +917,14 @@ impl Ground for End {
 }
 
 impl Staged for End {
+    fn biomes(&self) -> &[u16] {
+        self.generator.possible_biomes()
+    }
+
+    fn sampler(&self) -> super::locate::Sampler<'_> {
+        Box::new(|[x, _, z]| self.generator.biome_at_quart(x, z))
+    }
+
     fn terrain(&self, _: &mut Scratch, pos: ChunkPos) -> Chunk {
         timing::TERRAIN.measure(|| {
             convert(

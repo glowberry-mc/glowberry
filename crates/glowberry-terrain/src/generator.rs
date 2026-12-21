@@ -814,6 +814,11 @@ impl Generator {
         biome::zoom(self.zoom_seed, x, y, z)
     }
 
+    /// Every biome this can place, by registry id.
+    pub fn possible_biomes(&self) -> &[u16] {
+        &self.biome_ids
+    }
+
     /// Samples a quart cell when the chunk that owns its stored biome is absent.
     pub fn biome_at_quart(&self, x: i32, y: i32, z: i32) -> u16 {
         self.biome_at_quart_with_previous([x, y, z], &mut None)

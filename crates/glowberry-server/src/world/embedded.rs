@@ -517,6 +517,15 @@ impl World {
         Ok(self)
     }
 
+    pub(super) fn embedded_forced(files: &Files, dimension: Dimension) -> forced::Forced {
+        files
+            .data(&dimension_path(dimension, forced::FILE))
+            .ok()
+            .flatten()
+            .map(|data| forced::Forced::decode(&data))
+            .unwrap_or_default()
+    }
+
     pub(super) fn in_memory(
         files: Files,
         dimension: Dimension,
@@ -542,6 +551,7 @@ impl World {
             .flatten()
             .map(|data| lodestones::Lodestones::decode(&data))
             .unwrap_or_default();
+        let forced = Self::embedded_forced(&files, dimension);
         let claims = files
             .data(&dimension_path(dimension, claims::FILE))
             .ok()
@@ -565,6 +575,7 @@ impl World {
         );
         world.claims = claims;
         world.lodestones = lodestones;
+        world.forced = forced;
         world.end_exit = exit;
         world.overworld = overworld;
         world.staged = staged;

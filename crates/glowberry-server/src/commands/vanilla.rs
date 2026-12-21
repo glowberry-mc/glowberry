@@ -103,6 +103,9 @@ pub(super) fn register(commands: &mut Dispatcher, has_feature: &dyn Fn(&str) -> 
     admin::register(commands);
     world::register(commands, has_feature);
     border::register(commands);
+    forceload::register(commands);
+    locate::register(commands);
+    spread::register(commands);
     data::register(commands);
     summon::register(commands);
     effects::register(commands);

@@ -1186,6 +1186,33 @@ public final class ScoreboardProbe {
         out.println("block\t" + world.getBlockState(new net.minecraft.core.BlockPos(1, 140, 3)));
     }
 
+    /** Trees of the location commands, and the block states behind each point of interest. */
+    private void locations(CommandSourceStack source, CommandDispatcher<CommandSourceStack> dispatcher,
+                           ClientboundCommandsPacket.NodeInspector<CommandSourceStack> inspector) throws Exception {
+        var names = List.of("forceload", "locate", "spreadplayers");
+        int level = 0;
+        for (var permissions : List.of(LevelBasedPermissionSet.ALL, LevelBasedPermissionSet.MODERATOR,
+                LevelBasedPermissionSet.GAMEMASTER, LevelBasedPermissionSet.ADMIN, LevelBasedPermissionSet.OWNER)) {
+            var sender = source.withPermission(permissions);
+            for (var name : names) {
+                var root = new RootCommandNode<CommandSourceStack>();
+                var node = dispatcher.getRoot().getChild(name);
+                if (node.canUse(sender)) root.addChild(node);
+                buffer.clear();
+                ClientboundCommandsPacket.STREAM_CODEC.encode(buffer, new ClientboundCommandsPacket(root, inspector));
+                out.println("tree\t" + level + "\t" + name + "\t" + ByteBufUtil.hexDump(buffer));
+            }
+            level++;
+        }
+        for (var block : net.minecraft.core.registries.BuiltInRegistries.BLOCK) {
+            for (var state : block.getStateDefinition().getPossibleStates()) {
+                net.minecraft.world.entity.ai.village.poi.PoiTypes.forState(state).ifPresent(kind ->
+                    out.println("poi\t" + net.minecraft.world.level.block.Block.getId(state) + "\t"
+                        + kind.unwrapKey().orElseThrow().identifier()));
+            }
+        }
+    }
+
     private void borderEdges(ServerPlayer alice) throws Exception {
         var server = world.getServer();
         try (var x = new PrintWriter("extra.tsv")) {
@@ -1538,6 +1565,12 @@ public final class ScoreboardProbe {
                 out.println("extra\t" + command);
                 server.getCommands().performPrefixedCommand(sender, command);
             }
+            server.getPlayerList().remove(bob);
+            server.getPlayerList().remove(alice);
+            return;
+        }
+        if (mode.equals("locations")) {
+            locations(source.withPosition(alice.position()), dispatcher, inspector);
             server.getPlayerList().remove(bob);
             server.getPlayerList().remove(alice);
             return;

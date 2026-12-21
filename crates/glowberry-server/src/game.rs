@@ -313,6 +313,8 @@ pub(crate) struct Game {
     travels: Vec<portals::Travel>,
     crossings: Vec<portals::Crossing>,
     trade_draws: crate::entity::mob::villager::Draws,
+    /// Commands waiting for a worker or a chunk.
+    later: Vec<commands::later::Later>,
     /// Connections waiting for their player file from the IO thread.
     joining: Vec<Joining>,
     next_entity_id: i32,
@@ -730,7 +732,9 @@ impl ChunkSender {
 impl Game {
     fn new(shared: Arc<Shared>, world: World) -> Self {
         let commands = commands::Commands::load(|feature| world.has_feature(feature));
-        Self::with_commands(shared, world, commands)
+        let mut game = Self::with_commands(shared, world, commands);
+        game.open_forced_dimensions();
+        game
     }
 
     fn with_commands(shared: Arc<Shared>, world: World, commands: commands::Commands) -> Self {
@@ -776,6 +780,7 @@ impl Game {
             travels: Vec::new(),
             crossings: Vec::new(),
             trade_draws: Default::default(),
+            later: Vec::new(),
             joining: Vec::new(),
             next_entity_id: 1,
             ticks: 0,
@@ -2766,6 +2771,7 @@ impl Game {
             self.finish_dimension_tick();
         }
         self.finish_maps();
+        self.run_later();
         self.run_crossings();
         self.run_travels();
         if self.guest.is_some() {
@@ -2951,7 +2957,8 @@ impl Game {
             .portal_exits
             .retain(|&(_, expires)| expires > self.ticks);
         let hold_exit = self.world.needs_end_exit() && !self.players.is_empty();
-        if std::mem::take(&mut self.views_changed) {
+        let changed = std::mem::take(&mut self.views_changed) | self.world.forced.is_stale();
+        if self.world.plan_forced_loads() || changed {
             // Updating player views cancels pending loads outside them. Keep
             // the chunks needed by pearls and cartographers too.
             let pearls = self
@@ -2970,14 +2977,21 @@ impl Game {
                 .chain(pearls)
                 .chain(self.entities.exit_views())
                 .chain(maps)
+                .chain(self.later.iter().flat_map(|c| c.views(self.dimension())))
                 .chain(self.world.chest_views());
             // Keep outstanding fountain requests through player view changes.
             let exit = hold_exit.then_some(View {
                 center: ChunkPos { x: 0, z: 0 },
                 radius: 1,
             });
-            self.world.set_views(views.chain(exit).collect());
+            let mut views: Vec<_> = views.chain(exit).collect();
+            if changed {
+                self.world.forced.refresh(&views);
+            }
+            views.extend(self.world.forced.load_views());
+            self.world.set_views(views);
         }
+        self.world.request_forced();
         for i in 0..self.players.len() {
             self.send_chunks(i);
         }
@@ -3012,9 +3026,11 @@ impl Game {
             self.unload_entities();
             let (players, travels) = (&self.players, &self.travels);
             let dimension = self.world.dimension();
+            let later: Vec<_> = self.later.iter().flat_map(|c| c.views(dimension)).collect();
             self.world.unload_unless(|pos| {
                 players.iter().any(|p| p.view.contains(pos))
                     || self.entities.held_by_pearl(pos)
+                    || later.iter().any(|view| view.contains(pos))
                     || self.entities.exit_views().any(|view| view.contains(pos))
                     || (hold_exit && crate::world::EXIT_CHUNKS.contains(&pos))
                     || self.crossings.iter().any(|trip| trip.holds(dimension, pos))

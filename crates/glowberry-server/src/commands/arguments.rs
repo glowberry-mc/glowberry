@@ -190,11 +190,16 @@ impl<const N: usize> Coordinates<N> {
 
     pub fn parse_block_pos(reader: &mut Cursor<'_>) -> Result<Self, CommandError> {
         let start = reader.pos;
-        let local = N == 3 && reader.peek() == Some('^');
+        let local = reader.peek() == Some('^');
+        let incomplete = if N == 3 {
+            "argument.pos3d.incomplete"
+        } else {
+            "argument.pos2d.incomplete"
+        };
         let mut axes = [Axis::default(); N];
         for (index, axis) in axes.iter_mut().enumerate() {
             if index > 0 && !reader.eat(' ') {
-                return Err(CommandError::at("argument.pos3d.incomplete", start));
+                return Err(CommandError::at(incomplete, start));
             }
             let Some(ch) = reader.peek() else {
                 return Err(reader.error("argument.pos.missing.int"));
@@ -227,6 +232,20 @@ impl<const N: usize> Coordinates<N> {
 }
 
 impl Coordinates<3> {
+    /// Two whole block coordinates, for a column.
+    pub fn parse_column(reader: &mut Cursor<'_>) -> Result<Self, CommandError> {
+        let flat = Coordinates::<2>::parse_block_pos(reader)?;
+        let [x, z] = flat.axes;
+        let y = Axis {
+            value: 0.0,
+            relative: true,
+        };
+        Ok(Self {
+            axes: [x, y, z],
+            local: flat.local,
+        })
+    }
+
     pub fn position(self, origin: [f64; 3], yaw: f32, pitch: f32) -> [f64; 3] {
         if !self.local {
             return std::array::from_fn(|axis| self.axes[axis].apply(origin[axis]));
@@ -941,7 +960,7 @@ pub(super) fn parse_int(
     let start = reader.pos;
     while reader
         .peek()
-        .is_some_and(|ch| ch.is_ascii_digit() || ch == '-')
+        .is_some_and(|ch| ch.is_ascii_digit() || matches!(ch, '-' | '.'))
     {
         reader.read();
     }

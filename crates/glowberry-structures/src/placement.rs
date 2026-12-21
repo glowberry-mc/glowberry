@@ -201,6 +201,16 @@ pub struct Structures {
     total_pieces: AtomicUsize,
 }
 
+/// The cells `ring` steps from the middle one, in X then Z order.
+fn perimeter(ring: i32) -> impl Iterator<Item = (i32, i32)> {
+    (-ring..=ring).flat_map(move |x| {
+        let step = if x.abs() == ring { 1 } else { 2 * ring };
+        (-ring..=ring)
+            .step_by(step.max(1) as usize)
+            .map(move |z| (x, z))
+    })
+}
+
 impl Structures {
     /// The structures this crate places block for block. A world never
     /// gets a start it can't build: vanilla would take the saved start as
@@ -536,12 +546,14 @@ impl Structures {
 
     /// A map searches successive squares of the placement grid. Within
     /// each perimeter it takes the first usable start in X then Z order.
-    /// Vanilla trades target a single grid. A custom tag spanning grids
-    /// searches them in set order within each ring.
+    /// A tag can span several grids, as `#minecraft:dolphin_located` does.
+    /// Each grid then offers one start per ring and the nearest is taken.
     ///
     /// Resume after a spent start. For jigsaws only check the root here.
     /// The caller checks saved starts before assembling a new village,
     /// then verifies that the chosen member of the set matches the tag.
+    /// Resuming across several grids passes over the cells before the
+    /// spent start in all of them.
     pub fn exploration_candidate(
         &self,
         terrain: &impl Terrain,
@@ -552,74 +564,108 @@ impl Structures {
         let sets: Vec<_> = self
             .sets
             .iter()
-            .filter(|set| {
-                bake::set(usize::from(set.index))
-                    .structures
-                    .iter()
-                    .any(|member| {
-                        self.biomes[usize::from(member.structure)].is_some()
-                            && target
-                                .structures
-                                .contains(&bake::structure(usize::from(member.structure)).id())
-                    })
-            })
+            .filter(|set| self.may_start(usize::from(set.index), target.structures))
             .collect();
+        let skip = *checked;
         let mut index = 0;
         for ring in 0..=target.radius {
+            let mut best: Option<(i64, (i32, i32), usize)> = None;
             for set in &sets {
                 let cells = (8 * ring).max(1) as usize;
-                if index + cells <= *checked {
-                    index += cells;
+                let first = index;
+                index += cells;
+                if index <= skip {
                     continue;
                 }
                 let spacing = set.spread.spacing;
-                for x in -ring..=ring {
-                    let mut z = -ring;
-                    while z <= ring {
+                let found = perimeter(ring)
+                    .zip(first + 1..)
+                    .filter(|&(_, index)| index > skip)
+                    .find_map(|((x, z), index)| {
                         let cell = (from.0 + x * spacing, from.1 + z * spacing);
-                        z += if x.abs() == ring { 1 } else { 2 * ring };
-                        index += 1;
-                        if index <= *checked {
-                            continue;
-                        }
-                        *checked = index;
                         let chunk = self.candidate(&set.spread, cell);
-                        if !self.passes_frequency_and_exclusion(&set.spread, chunk) {
-                            continue;
-                        }
-                        for member in bake::set(usize::from(set.index)).structures {
-                            let i = usize::from(member.structure);
-                            let Some(tag) = self.biomes[i] else { continue };
-                            let definition = bake::structure(i);
-                            if !target.structures.contains(&definition.id()) {
-                                continue;
-                            }
-                            let fits = match definition.kind() {
-                                Kind::Jigsaw(settings) => {
-                                    pieces::jigsaw::fits(terrain, chunk, self.seed, settings, tag)
-                                }
-                                _ => self
-                                    .start_at(terrain, set.index, chunk)
-                                    .is_some_and(|start| target.structures.contains(&start.id())),
-                            };
-                            if fits {
-                                return Some(chunk);
-                            }
-                        }
-                    }
+                        self.fits(terrain, set, chunk, target.structures)
+                            .then_some((chunk, index))
+                    });
+                let Some((chunk, index)) = found else {
+                    continue;
+                };
+                let (dx, dz) = (i64::from(chunk.0 - from.0), i64::from(chunk.1 - from.1));
+                let distance = dx * dx + dz * dz;
+                if best.is_none_or(|(least, ..)| distance < least) {
+                    best = Some((distance, chunk, index));
                 }
             }
+            if let Some((_, chunk, index)) = best {
+                *checked = index;
+                return Some(chunk);
+            }
         }
+        *checked = index;
         None
+    }
+
+    /// Whether set `index` has one of `structures` that can start here.
+    fn may_start(&self, index: usize, structures: &[&str]) -> bool {
+        bake::set(index).structures.iter().any(|member| {
+            self.biomes[usize::from(member.structure)].is_some()
+                && structures.contains(&bake::structure(usize::from(member.structure)).id())
+        })
+    }
+
+    fn fits(
+        &self,
+        terrain: &impl Terrain,
+        set: &SpreadSet,
+        chunk: (i32, i32),
+        structures: &[&str],
+    ) -> bool {
+        if !self.passes_frequency_and_exclusion(&set.spread, chunk) {
+            return false;
+        }
+        bake::set(usize::from(set.index))
+            .structures
+            .iter()
+            .any(|member| {
+                let i = usize::from(member.structure);
+                let Some(tag) = self.biomes[i] else {
+                    return false;
+                };
+                let definition = bake::structure(i);
+                if !structures.contains(&definition.id()) {
+                    return false;
+                }
+                match definition.kind() {
+                    Kind::Jigsaw(settings) => {
+                        pieces::jigsaw::fits(terrain, chunk, self.seed, settings, tag)
+                    }
+                    _ => self
+                        .start_at(terrain, set.index, chunk)
+                        .is_some_and(|start| structures.contains(&start.id())),
+                }
+            })
+    }
+
+    /// The chunk of the closest of `structures` that is placed in
+    /// concentric rings around the origin, as strongholds are.
+    pub fn nearest_in_rings(
+        &self,
+        terrain: &impl Terrain,
+        from: [i32; 2],
+        structures: &[&str],
+    ) -> Option<(i32, i32)> {
+        let (_, rings) = self
+            .rings
+            .iter()
+            .find(|(set, _)| self.may_start(usize::from(*set), structures))?;
+        let [x, z] = rings.nearest(from, |pos, last| terrain.biome_with_previous(pos, last))?;
+        Some((x >> 4, z >> 4))
     }
 
     /// Block coordinates of the closest stronghold in this dimension.
     pub fn nearest_stronghold(&self, terrain: &impl Terrain, from: [i32; 2]) -> Option<[i32; 2]> {
-        self.rings
-            .iter()
-            .find(|(set, _)| bake::set(usize::from(*set)).id == "minecraft:strongholds")?
-            .1
-            .nearest(from, |pos, last| terrain.biome_with_previous(pos, last))
+        let (x, z) = self.nearest_in_rings(terrain, from, &["minecraft:stronghold"])?;
+        Some([x * 16, z * 16])
     }
 
     /// Every structure that starts in `chunk`, in the registry's order.
