@@ -651,21 +651,17 @@ fn roll_pool<R: LootRandom>(
                 }
             }
             LootEntry::Dynamic { .. } => {
-                if let Origin::Block(block) = context.origin {
-                    let sherds = block.metadata.and_then(|m| m.compound("sherds"));
+                if let Origin::Block(block) = context.origin
+                    && let Some(sherds) = block.metadata.and_then(|m| m.compound("sherds"))
+                {
                     for face in ["back", "left", "right", "front"] {
-                        let template = sherds.and_then(|s| s.compound(face));
-                        // An undecorated pot has four bricks. An explicitly absent
-                        // face in a saved decoration has no item to drop.
-                        if sherds.is_some() && template.is_none() {
+                        let Some(template) = sherds.compound(face) else {
                             continue;
-                        }
-                        let id = template
-                            .and_then(|t| t.str("id"))
-                            .unwrap_or("minecraft:brick");
+                        };
+                        let id = template.str("id").unwrap_or("minecraft:brick");
                         if let Some(item) = ItemId::from_name(id) {
                             let mut drop = Drop::new(item);
-                            if let Some(patch) = template.and_then(|t| t.compound("components")) {
+                            if let Some(patch) = template.compound("components") {
                                 drop.components = patch.clone();
                             }
                             modify(&mut drop, pool.modifiers, context, rng);
