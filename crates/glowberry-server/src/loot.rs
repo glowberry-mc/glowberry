@@ -1287,6 +1287,23 @@ pub(crate) fn single_stack(world: &mut World, id: &str, seed: i64, luck: f32) ->
     result
 }
 
+/// A roll from the given random, leaving the named sequences alone.
+pub(crate) fn random_roll(id: &str, random: &mut CarverRandom) -> Vec<ItemStack> {
+    let mut stacks = Vec::new();
+    if let Some(table) = named_table(id) {
+        let context = Context {
+            tool: &ItemStack::EMPTY,
+            luck: 0.,
+            biome: None,
+            origin: Origin::Reward,
+        };
+        roll_table(table, &context, random, &mut |drop| {
+            split(drop, &mut |stack| stacks.push(stack));
+        });
+    }
+    stacks
+}
+
 pub(crate) fn command_roll(
     world: &mut World,
     id: &str,

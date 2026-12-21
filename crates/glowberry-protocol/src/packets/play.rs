@@ -1521,6 +1521,7 @@ pub const ENTITY_TICKS_FROZEN: u8 = 7;
 /// Entity data slot for dropped item stacks on `minecraft:item`.
 pub const ITEM_ENTITY_ITEM: u8 = 8;
 pub const EYE_OF_ENDER_ITEM: u8 = 8;
+pub const OMINOUS_SPAWNER_ITEM: u8 = 8;
 pub const FRAME_DIRECTION: u8 = 8;
 pub const PAINTING_VARIANT: u8 = 9;
 pub const FRAME_ITEM: u8 = 9;

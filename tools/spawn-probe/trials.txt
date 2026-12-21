@@ -1,0 +1,282 @@
+# Plots for `run.sh trials`. A case names its length in ticks and may name the
+# block's position. Each line gives a tick (or first-last/step), a verb and its
+# arguments. `each` repeats the next case with % replaced by every word.
+
+# Every shipped configuration to its reward. The first mob is discarded each second.
+each melee/zombie melee/husk melee/spider ranged/skeleton ranged/stray ranged/poison_skeleton breeze slow_ranged/skeleton slow_ranged/stray slow_ranged/poison_skeleton small_melee/baby_zombie small_melee/cave_spider small_melee/silverfish small_melee/slime
+case normal/% 900
+0 put trial_spawner{normal_config:"minecraft:trial_chamber/%/normal",ominous_config:"minecraft:trial_chamber/%/ominous",target_cooldown_length:100}
+0 mode 0 survival
+0 at 0 8.5 160 3.5
+0-860/20 discard 1
+
+each melee/zombie melee/husk melee/spider ranged/skeleton ranged/stray ranged/poison_skeleton breeze slow_ranged/skeleton slow_ranged/stray slow_ranged/poison_skeleton small_melee/baby_zombie small_melee/cave_spider small_melee/silverfish small_melee/slime
+case ominous/% 1000
+0 put trial_spawner{normal_config:"minecraft:trial_chamber/%/normal",ominous_config:"minecraft:trial_chamber/%/ominous",target_cooldown_length:100}
+0 mode 0 survival
+0 at 0 8.5 160 3.5
+0 cmd effect give P0 bad_omen 100000 0
+0-960/20 discard 1
+700 cmd effect clear P0
+
+# Players change the totals, and one who arrives late delays the next mob.
+case two 700
+0 put trial_spawner{normal_config:"minecraft:trial_chamber/melee/zombie/normal",ominous_config:"minecraft:trial_chamber/melee/zombie/ominous",target_cooldown_length:100}
+0 mode 0 survival
+0 mode 1 adventure
+0 at 0 8.5 160 3.5
+0 at 1 11.5 160 3.5
+100-660/20 discard 1
+
+case join 700
+0 put trial_spawner{normal_config:"minecraft:trial_chamber/melee/zombie/normal",ominous_config:"minecraft:trial_chamber/melee/zombie/ominous",target_cooldown_length:100}
+0 mode 0 survival
+0 at 0 8.5 160 3.5
+70 mode 1 survival
+70 at 1 11.5 160 3.5
+150 mode 2 survival
+150 at 2 5.5 160 3.5
+170 at 0 60.5 160 60.5
+190 mode 3 survival
+190 at 3 5.5 160 11.5
+230-680/10 discard 1
+
+case four_ominous 1200
+0 put trial_spawner{normal_config:"minecraft:trial_chamber/ranged/skeleton/normal",ominous_config:"minecraft:trial_chamber/ranged/skeleton/ominous",target_cooldown_length:100}
+0 mode 0 survival
+0 mode 1 survival
+0 mode 2 survival
+0 mode 3 survival
+0 at 0 8.5 160 3.5
+0 at 1 11.5 160 3.5
+0 at 2 5.5 160 3.5
+0 at 3 5.5 160 11.5
+0 cmd effect give P1 trial_omen 100000 0
+700-1160/10 discard 1
+
+# Bad Omen of each level arriving while the trial waits, runs, pays out and cools down.
+each 10 90 230 262 290 330 380 430
+case omen% 700
+0 put trial_spawner{normal_config:"minecraft:trial_chamber/melee/zombie/normal",ominous_config:"minecraft:trial_chamber/melee/zombie/ominous",target_cooldown_length:200}
+0 mode 0 survival
+0 at 0 8.5 160 3.5
+% cmd effect give P0 bad_omen 100 3
+0-300/10 discard 1
+
+case omen_pair 400
+0 put trial_spawner{normal_config:"minecraft:trial_chamber/melee/spider/normal",ominous_config:"minecraft:trial_chamber/melee/spider/ominous",target_cooldown_length:200}
+0 mode 0 survival
+0 mode 1 survival
+0 at 0 8.5 160 3.5
+0 at 1 11.5 160 3.5
+90 cmd effect give P0 bad_omen 100 1
+90 cmd effect give P1 bad_omen 100 0
+150 cmd effect clear P0
+
+# Reloading must keep the clock, the mobs alive and the payout under way.
+each 5 45 100 200 291 340 350 380 410 450
+case reload% 600
+0 put trial_spawner{normal_config:"minecraft:trial_chamber/melee/zombie/normal",ominous_config:"minecraft:trial_chamber/melee/zombie/ominous",target_cooldown_length:150}
+0 mode 0 survival
+0 mode 1 survival
+0 at 0 8.5 160 3.5
+0 at 1 11.5 160 3.5
+20-300/10 discard 1
+% reload
+
+# The mob leaves the spawner's reach.
+each 40.5 54.5 55 55.9 56 56.5
+case strayed_% 200
+0 put trial_spawner{normal_config:"minecraft:trial_chamber/melee/zombie/normal",ominous_config:"minecraft:trial_chamber/melee/zombie/ominous",target_cooldown_length:100}
+0 mode 0 survival
+0 at 0 8.5 160 3.5
+70 move % 160 8.5
+
+# A wall hides some landing places and a low roof others.
+each stone glass tinted_glass oak_leaves
+case wall_% 260
+0 put trial_spawner{normal_config:{simultaneous_mobs:20,total_mobs:20,ticks_between_spawn:5,spawn_potentials:[{data:{entity:{id:"minecraft:silverfish"}},weight:1}]}}
+0 cmd fill 9 160 4 9 163 12 %
+0 mode 0 survival
+0 at 0 6.5 160 3.5
+
+case roof 300
+0 put trial_spawner{normal_config:{simultaneous_mobs:20,total_mobs:20,ticks_between_spawn:5,spawn_potentials:[{data:{entity:{id:"minecraft:zombie"}},weight:1}]}}
+0 cmd fill 5 161 9 12 161 12 stone
+0 mode 0 survival
+0 at 0 8.5 160 3.5
+
+# What a player can be seen through.
+each stone glass iron_bars oak_leaves cobweb water ice slime_block barrier oak_fence copper_grate oak_stairs powder_snow chest sculk_sensor scaffolding
+case sight_% 20
+0 put trial_spawner{normal_config:"minecraft:trial_chamber/melee/zombie/normal"}
+0 mode 0 survival
+0 at 0 8.5 160 4.5
+0 cmd fill 4 160 6 12 163 6 %
+
+each 21.99 22 22.49 22.5 23
+case range_% 20
+0 put trial_spawner{normal_config:"minecraft:trial_chamber/melee/zombie/normal"}
+0 mode 0 survival
+0 at 0 % 160 8.5
+
+# Invisible players are found and creative ones are not.
+case invisible 60
+0 cmd effect give P0 invisibility 1000 0
+0 put trial_spawner{normal_config:"minecraft:trial_chamber/melee/zombie/normal"}
+0 mode 0 survival
+0 at 0 8.5 160 4.5
+
+case near_only 60
+0 put trial_spawner{required_player_range:5,normal_config:"minecraft:trial_chamber/melee/zombie/normal"}
+0 mode 0 survival
+0 at 0 13.5 160 8.5
+21 at 0 12.5 160 8.5
+
+case creative 100
+0 put trial_spawner{normal_config:"minecraft:trial_chamber/melee/zombie/normal"}
+0 mode 0 creative
+0 at 0 8.5 160 4.5
+20 mode 0 survival
+
+# Rules and difficulty.
+each peaceful easy hard
+case % 260
+0 cmd difficulty %
+0 put trial_spawner{normal_config:"minecraft:trial_chamber/small_melee/silverfish/normal"}
+0 mode 0 survival
+0 at 0 8.5 160 4.5
+200 cmd difficulty peaceful
+230 cmd difficulty normal
+
+each spawner_blocks_work spawn_mobs spawn_monsters
+case rule_% 300
+0 cmd gamerule % false
+0 put trial_spawner{normal_config:"minecraft:trial_chamber/melee/zombie/normal"}
+0 mode 0 survival
+0 at 0 8.5 160 4.5
+50 cmd gamerule % true
+150 cmd gamerule % false
+200 cmd gamerule % true
+
+# Defaults, inline configurations and spawn data given by hand.
+case bare 100
+0 put trial_spawner
+0 mode 0 survival
+0 at 0 8.5 160 4.5
+50 cmd data merge block 8 160 8 {spawn_data:{entity:{id:"minecraft:pig"}}}
+
+case inline 400
+0 put trial_spawner{normal_config:{spawn_range:2,total_mobs:3.9f,simultaneous_mobs:1.5f,total_mobs_added_per_player:0.6f,simultaneous_mobs_added_per_player:0.5f,ticks_between_spawn:7,spawn_potentials:[{data:{entity:{id:"minecraft:pig",Health:3f}},weight:3},{data:{entity:{id:"minecraft:sheep"}},weight:2}],loot_tables_to_eject:[{data:"minecraft:chests/simple_dungeon",weight:1},{data:"minecraft:blocks/stone",weight:5}]},target_cooldown_length:40}
+0 mode 0 survival
+0 mode 1 survival
+0 at 0 8.5 160 3.5
+0 at 1 11.5 160 3.5
+60-360/10 discard 1
+
+case defaults 400
+0 put trial_spawner{normal_config:{spawn_potentials:[{data:{entity:{id:"minecraft:pig"}},weight:1}]}}
+0 mode 0 survival
+0 at 0 8.5 160 3.5
+60-360/10 discard 1
+
+case light 200
+0 put trial_spawner{normal_config:{ticks_between_spawn:10,simultaneous_mobs:9,spawn_potentials:[{data:{entity:{id:"minecraft:zombie"},custom_spawn_rules:{block_light_limit:[0,7]}},weight:1}]}}
+0 mode 0 survival
+0 at 0 8.5 160 3.5
+100 cmd setblock 8 161 8 glowstone
+
+case placed 120
+0 put trial_spawner{normal_config:{simultaneous_mobs:4,ticks_between_spawn:4,spawn_potentials:[{data:{entity:{id:"minecraft:zombie",Pos:[6.5d,160d,8.5d]}},weight:1}]}}
+0 mode 0 survival
+0 at 0 8.5 160 3.5
+
+case passengers 120
+0 put trial_spawner{normal_config:{spawn_potentials:[{data:{entity:{id:"minecraft:spider",Passengers:[{id:"minecraft:silverfish"}]}},weight:1}]}}
+0 mode 0 survival
+0 at 0 8.5 160 3.5
+
+# Ominous items: under a roof, over two players, around mobs and in another seed cell.
+each 162 163 164 165 167
+case drop_roof_% 700
+0 put trial_spawner[ominous=true]{ominous_config:{simultaneous_mobs:1,spawn_potentials:[{data:{entity:{id:"minecraft:silverfish"}},weight:1}]}}
+0 cmd fill 5 % 0 12 % 6 stone
+0 mode 0 survival
+0 mode 1 survival
+0 at 0 8.5 160 3.5
+0 at 1 10.7 160 4.2
+0 cmd effect give P0 trial_omen 100000 0
+
+case drop_far 700 -40 170 40
+0 put trial_spawner[ominous=true]{ominous_config:{spawn_potentials:[{data:{entity:{id:"minecraft:silverfish"}},weight:1}]}}
+0 mode 0 survival
+0 at 0 -40.5 171 38.5
+0 cmd effect give P0 trial_omen 100000 0
+
+case drop_table 400
+0 put trial_spawner[ominous=true]{ominous_config:{items_to_drop_when_ominous:"minecraft:chests/simple_dungeon",spawn_potentials:[{data:{entity:{id:"minecraft:silverfish"}},weight:1}]}}
+0 mode 0 survival
+0 at 0 8.5 160 3.5
+0 cmd effect give P0 trial_omen 100000 0
+
+case drop_left 500
+0 put trial_spawner[ominous=true]{ominous_config:{simultaneous_mobs:3,total_mobs:9,spawn_potentials:[{data:{entity:{id:"minecraft:silverfish"}},weight:1}]}}
+0 mode 0 survival
+0 at 0 8.5 160 3.5
+0 cmd effect give P0 trial_omen 100000 0
+120 at 0 60.5 160 60.5
+300 at 0 8.5 160 3.5
+
+# Items need a player in play within the range, though not one in the trial.
+each -5.4 -5.6
+case drop_beside_% 200
+0 put trial_spawner[ominous=true]{ominous_config:{simultaneous_mobs:3,total_mobs:9,spawn_potentials:[{data:{entity:{id:"minecraft:silverfish"}},weight:1}]}}
+0 mode 0 survival
+0 at 0 8.5 160 3.5
+0 cmd effect give P0 trial_omen 100000 0
+120 at 0 8.5 160 %
+
+each 174.5 174.51
+case drop_above_% 200
+0 put trial_spawner[ominous=true]{ominous_config:{simultaneous_mobs:3,total_mobs:9,spawn_potentials:[{data:{entity:{id:"minecraft:silverfish"}},weight:1}]}}
+0 mode 0 survival
+0 at 0 8.5 160 3.5
+0 cmd effect give P0 trial_omen 100000 0
+120 at 0 8.5 % 8.5
+
+case drop_range 200
+0 put trial_spawner[ominous=true]{required_player_range:20,ominous_config:{simultaneous_mobs:3,total_mobs:9,spawn_potentials:[{data:{entity:{id:"minecraft:silverfish"}},weight:1}]}}
+0 mode 0 survival
+0 at 0 8.5 160 3.5
+0 cmd effect give P0 trial_omen 100000 0
+120 at 0 8.5 160 -9.5
+
+each creative adventure spectator survival
+case drop_other_% 200
+0 put trial_spawner[ominous=true]{ominous_config:{simultaneous_mobs:3,total_mobs:9,spawn_potentials:[{data:{entity:{id:"minecraft:silverfish"}},weight:1}]}}
+0 mode 0 survival
+0 at 0 8.5 160 3.5
+0 cmd effect give P0 trial_omen 100000 0
+0 at 1 11.5 160 40.5
+120 at 0 60.5 160 60.5
+150 mode 1 %
+150 at 1 11.5 160 3.5
+
+# A spawn egg on the block.
+case egg 100
+0 put trial_spawner{normal_config:"minecraft:trial_chamber/melee/zombie/normal"}
+0 mode 0 creative
+0 mode 1 survival
+0 at 0 8.5 160 4.5
+0 at 1 8.5 160 5.5
+10 hold 0 pig_spawn_egg
+11 use 0 8 160 8 north
+20 hold 1 cow_spawn_egg
+21 use 1 8 160 8 north
+
+# A dead player still counts until they leave.
+case dead 60
+0 put trial_spawner{normal_config:"minecraft:trial_chamber/melee/zombie/normal"}
+0 mode 3 survival
+0 at 3 8.5 160 4.5
+17 die 3

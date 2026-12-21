@@ -25,6 +25,7 @@ use super::{
             zombie::{self, SpawnBonuses},
         },
     },
+    ominous::{self, OminousItem},
     orb::Orb,
     painting::{self, Painting},
     projectile,
@@ -138,6 +139,7 @@ pub enum StoredEntity {
     Painting(Painting),
     Frame(super::frame::Frame),
     Eye(Eye),
+    OminousItem(OminousItem),
     Fangs(super::Fangs),
     Mob(Mob),
     Tree(Box<EntityTree>),
@@ -161,6 +163,7 @@ impl StoredEntity {
             Self::Frame(entity) => entity.uuid,
             Self::Crystal(entity) => entity.uuid,
             Self::Eye(entity) => entity.uuid,
+            Self::OminousItem(entity) => entity.uuid,
             Self::Fangs(entity) => entity.uuid,
             Self::Tree(tree) => return tree.entity.uuid(),
             Self::Raw(_) => return None,
@@ -222,6 +225,7 @@ impl StoredEntity {
                 }))
             }
             eye::NAME => read_eye(nbt, base).map(Self::Eye),
+            ominous::NAME => read_ominous_item(nbt, base).map(Self::OminousItem),
             name if let Some(kind) = Kind::parse(name) => {
                 Some(Self::Cart(read_cart(kind, nbt, base)))
             }
@@ -251,6 +255,7 @@ impl StoredEntity {
             Self::Frame(entity) => Ok(write_frame(entity)),
             Self::Crystal(entity) => Ok(write_crystal(entity)),
             Self::Eye(entity) => Ok(write_eye(entity)),
+            Self::OminousItem(entity) => Ok(write_ominous_item(entity)),
             Self::Fangs(f) => {
                 let mut nbt = Base {
                     uuid: f.uuid,
@@ -1067,6 +1072,40 @@ fn write_crystal(entity: Crystal) -> Compound {
     nbt.insert("ShowBottom", entity.base);
     if let Some(pos) = entity.beam {
         nbt.insert("beam_target", Tag::int_array([pos.x, pos.y, pos.z]));
+    }
+    nbt
+}
+
+fn read_ominous_item(nbt: &Compound, base: Base) -> Option<OminousItem> {
+    let stack = nbt
+        .compound("item")
+        .map_or(Ok(ItemStack::EMPTY), ItemStack::from_nbt)
+        .ok()?;
+    let delay = nbt.long("spawn_item_after_ticks").unwrap_or(0);
+    Some(OminousItem {
+        saved: SavedFields::read(nbt, &["item", "spawn_item_after_ticks"], None),
+        ..OminousItem::new(base.uuid, base.pos, stack, delay)
+    })
+}
+
+fn write_ominous_item(entity: OminousItem) -> Compound {
+    let mut nbt = Base {
+        uuid: entity.uuid,
+        pos: entity.pos,
+        velocity: [0.; 3],
+        rotation: [0.; 2],
+        on_ground: false,
+    }
+    .write(ominous::NAME, entity.saved);
+    nbt.remove("Health");
+    nbt.insert("spawn_item_after_ticks", entity.delay);
+    if let Some(stack) = entity.stack.to_nbt(|component| {
+        tracing::warn!(
+            component = component.name(),
+            "ominous item component has no saved form"
+        );
+    }) {
+        nbt.insert("item", stack);
     }
     nbt
 }
@@ -2082,6 +2121,7 @@ mod tests {
                         | StoredEntity::Crystal(_)
                         | StoredEntity::Frame(_)
                         | StoredEntity::Eye(_)
+                        | StoredEntity::OminousItem(_)
                         | StoredEntity::Fangs(_)
                         | StoredEntity::Cart(_)
                         | StoredEntity::Boat(_)

@@ -18,6 +18,7 @@ use super::{
 };
 use crate::{
     block::Effect,
+    block_entity::TickerKind,
     entity::{
         intersects,
         mob::{NaturalSpawn, RegisteredMob},
@@ -107,11 +108,26 @@ fn complete(nbt: &mut Compound) {
     }
 }
 
+fn turn_riders(entity: &mut Compound, yaw: &mut impl FnMut() -> f32) {
+    let Some(mut riders) = entity.list("Passengers").map(<[Tag]>::to_vec) else {
+        return;
+    };
+    for rider in &mut riders {
+        if let Tag::Compound(rider) = rider {
+            let mut turned = (**rider).clone();
+            turned.insert("Rotation", vec![Tag::Float(yaw()), Tag::Float(0.0)]);
+            turn_riders(&mut turned, yaw);
+            *rider = turned.into();
+        }
+    }
+    entity.insert("Passengers", riders);
+}
+
 impl Game {
     /// An egg changes only the next entity id. A weighted list still takes
     /// over on the next reset, and the current countdown keeps running.
     pub(super) fn change_spawner(&mut self, pos: BlockPos, kind: EntityTypeId) -> bool {
-        if self.world.spawner_nbt(pos).is_none() {
+        if self.world.ticker_nbt(pos, TickerKind::Spawner).is_none() {
             self.world.set_block_entity(
                 pos,
                 crate::block_entity::BlockEntityData::Unmodelled(Box::new(
@@ -119,7 +135,7 @@ impl Game {
                 )),
             );
         }
-        let Some(nbt) = self.world.spawner_nbt_mut(pos) else {
+        let Some(nbt) = self.world.ticker_nbt_mut(pos, TickerKind::Spawner) else {
             return false;
         };
         if nbt.compound("SpawnData").is_none() {
@@ -138,22 +154,24 @@ impl Game {
     }
 
     pub(super) fn tick_spawners(&mut self) {
-        if !self
+        let monsters = self
             .world
             .game_rules()
-            .get_bool("minecraft:spawner_blocks_work", true)
-        {
-            return;
-        }
-        for pos in self.world.spawner_positions() {
-            self.tick_spawner(pos, None);
+            .get_bool("minecraft:spawner_blocks_work", true);
+        for (pos, kind) in self.world.nbt_ticker_positions() {
+            match kind {
+                TickerKind::Spawner if monsters => self.tick_spawner(pos, None),
+                TickerKind::Spawner => {}
+                TickerKind::TrialSpawner => self.tick_trial_spawner(pos),
+                TickerKind::Vault => self.tick_vault(pos),
+            }
         }
     }
 
     fn spawner_data(&self, pos: BlockPos, cart: Option<crate::entity::Slot>) -> Option<&Compound> {
         match cart {
             Some(slot) => self.entities.cart(slot).data(),
-            None => self.world.spawner_nbt(pos),
+            None => self.world.ticker_nbt(pos, TickerKind::Spawner),
         }
     }
 
@@ -164,7 +182,7 @@ impl Game {
     ) -> Option<&mut Compound> {
         match cart {
             Some(slot) => Some(self.entities.cart_mut(slot).data_mut()),
-            None => self.world.spawner_nbt_mut(pos),
+            None => self.world.ticker_nbt_mut(pos, TickerKind::Spawner),
         }
     }
 
@@ -251,20 +269,7 @@ impl Game {
             return Attempt::Crowded;
         };
         let spread = f64::from(settings.spawn_range);
-        let named = entity.list("Pos").and_then(|list| match list {
-            [x, y, z] => Some([x.as_double()?, y.as_double()?, z.as_double()?]),
-            _ => None,
-        });
-        let at = named.unwrap_or_else(|| {
-            let x = f64::from(pos.x)
-                + (self.spawning.random.next_f64() - self.spawning.random.next_f64()) * spread
-                + 0.5;
-            let y = f64::from(pos.y + self.spawning.random.below(3) - 1);
-            let z = f64::from(pos.z)
-                + (self.spawning.random.next_f64() - self.spawning.random.next_f64()) * spread
-                + 0.5;
-            [x, y, z]
-        });
+        let at = self.spawner_point(pos, spread, entity);
         let (width, height) = ty.dimensions();
         let radius = f64::from(width) * 0.5;
         let area = Aabb {
@@ -292,7 +297,67 @@ impl Game {
             return Attempt::Crowded;
         }
 
+        let slot = match self.spawner_mob(ty, at, entity, data) {
+            Ok(slot) => slot,
+            Err(refused) => return refused,
+        };
+        let id = self.entities.mob(slot).id;
+        self.apply_effects([Effect::Event {
+            except: None,
+            event: LevelEvent {
+                event: SPAWN_PARTICLES,
+                pos,
+                data: 0,
+                global: false,
+            },
+        }]);
+        self.broadcast_entity(
+            id,
+            encode(&play::EntityEvent {
+                entity_id: id,
+                event: SPAWN_POOF,
+            }),
+        );
+        Attempt::Spawned
+    }
+
+    /// Where a spawner tries next: a spot drawn around the block, unless the
+    /// mob's data names one.
+    pub(super) fn spawner_point(
+        &mut self,
+        pos: BlockPos,
+        spread: f64,
+        entity: &Compound,
+    ) -> [f64; 3] {
+        let named = entity.list("Pos").and_then(|list| match list {
+            [x, y, z] => Some([x.as_double()?, y.as_double()?, z.as_double()?]),
+            _ => None,
+        });
+        named.unwrap_or_else(|| {
+            let x = f64::from(pos.x)
+                + (self.spawning.random.next_f64() - self.spawning.random.next_f64()) * spread
+                + 0.5;
+            let y = f64::from(pos.y + self.spawning.random.below(3) - 1);
+            let z = f64::from(pos.z)
+                + (self.spawning.random.next_f64() - self.spawning.random.next_f64()) * spread
+                + 0.5;
+            [x, y, z]
+        })
+    }
+
+    /// Places the mob a spawner's `data` describes and dresses it from the
+    /// equipment table, if the data names one.
+    pub(super) fn spawner_mob(
+        &mut self,
+        ty: RegisteredMob,
+        at: [f64; 3],
+        entity: &Compound,
+        data: &Compound,
+    ) -> Result<crate::entity::Slot, Attempt> {
         let yaw = self.spawning.random.next_f32() * 360.0;
+        let mut entity = entity.clone();
+        // Riders each face their own way.
+        turn_riders(&mut entity, &mut || self.spawning.random.next_f32() * 360.0);
         let area = ty.initial_box(at);
         if super::spawning::mob_obstructs(&self.entities, &area)
             || self.players.iter().any(|player| {
@@ -301,15 +366,14 @@ impl Game {
                     && intersects(&area, &player.hitbox())
             })
         {
-            return Attempt::Blocked;
+            return Err(Attempt::Blocked);
         }
         let slot = if entity.len() == 1 {
-            self.spawn_from_id(ty, at, yaw)
+            self.spawn_from_spawner(ty, at, yaw)
         } else {
-            let mut entity = entity.clone();
             entity.insert("Rotation", vec![Tag::Float(yaw), Tag::Float(0.0)]);
-            let Ok(slot) = self.summon(type_id.name(), at, entity) else {
-                return Attempt::Crowded;
+            let Ok(slot) = self.summon(ty.id().name(), at, entity) else {
+                return Err(Attempt::Crowded);
             };
             slot
         };
@@ -335,24 +399,7 @@ impl Game {
                 mob.set_equipment(name, &stack, chance);
             }
         }
-        let id = self.entities.mob(slot).id;
-        self.apply_effects([Effect::Event {
-            except: None,
-            event: LevelEvent {
-                event: SPAWN_PARTICLES,
-                pos,
-                data: 0,
-                global: false,
-            },
-        }]);
-        self.broadcast_entity(
-            id,
-            encode(&play::EntityEvent {
-                entity_id: id,
-                event: SPAWN_POOF,
-            }),
-        );
-        Attempt::Spawned
+        Ok(slot)
     }
 
     /// Whether the mob may appear at `at` for a spawner: no hostile mobs on
@@ -477,7 +524,7 @@ impl Game {
     fn restart_spawner(&mut self, pos: BlockPos, cart: Option<crate::entity::Slot>) -> i32 {
         let nbt = match cart {
             Some(slot) => Some(self.entities.cart_mut(slot).data_mut()),
-            None => self.world.spawner_nbt_mut(pos),
+            None => self.world.ticker_nbt_mut(pos, TickerKind::Spawner),
         };
         let Some(nbt) = nbt else {
             return 0;
@@ -534,7 +581,7 @@ impl Game {
     }
 }
 
-enum Attempt {
+pub(super) enum Attempt {
     Spawned,
     /// Nothing there: no room, or the light or difficulty is wrong.
     Blocked,
@@ -604,7 +651,12 @@ mod tests {
                 .set_block_entity(pos, BlockEntityData::from_nbt(Box::new(nbt)));
             game.spawning.random.reseed(f[2].parse().unwrap());
             game.tick_spawners();
-            let delay = game.world.spawner_nbt(pos).unwrap().int("Delay").unwrap();
+            let delay = game
+                .world
+                .ticker_nbt(pos, TickerKind::Spawner)
+                .unwrap()
+                .int("Delay")
+                .unwrap();
             let next = game.spawning.random.next_i32();
             let actual = game
                 .entities
@@ -732,7 +784,10 @@ mod tests {
                 "{row}"
             );
             assert_eq!(
-                game.world.spawner_nbt(pos).unwrap().int("Delay"),
+                game.world
+                    .ticker_nbt(pos, TickerKind::Spawner)
+                    .unwrap()
+                    .int("Delay"),
                 fields[3].parse().ok(),
                 "{row}"
             );
@@ -810,7 +865,7 @@ mod tests {
         };
         for _ in 0..50 {
             game.world
-                .spawner_nbt_mut(pos)
+                .ticker_nbt_mut(pos, TickerKind::Spawner)
                 .unwrap()
                 .insert("Delay", 0_i16);
             game.tick_spawners();
@@ -915,7 +970,7 @@ mod tests {
         let mut game = open_game(&dir.0);
         load(&mut game, origin);
         assert_eq!(
-            Settings::read(game.world.spawner_nbt(pos).unwrap()).delay,
+            Settings::read(game.world.ticker_nbt(pos, TickerKind::Spawner).unwrap()).delay,
             100
         );
         game.tick_spawners();
@@ -950,7 +1005,7 @@ mod tests {
                 .is_unsaved(game.world.game_time())
         );
         assert_eq!(
-            Settings::read(game.world.spawner_nbt(pos).unwrap()).delay,
+            Settings::read(game.world.ticker_nbt(pos, TickerKind::Spawner).unwrap()).delay,
             95
         );
         game.shutdown();
@@ -959,7 +1014,7 @@ mod tests {
         let mut reopened = open_game(&dir.0);
         load(&mut reopened, origin);
         assert_eq!(
-            Settings::read(reopened.world.spawner_nbt(pos).unwrap()).delay,
+            Settings::read(reopened.world.ticker_nbt(pos, TickerKind::Spawner).unwrap()).delay,
             95
         );
         reopened.shutdown();

@@ -92,6 +92,7 @@ impl Game {
                 falling_block::NAME,
                 tnt::NAME,
                 crate::entity::cloud::NAME,
+                crate::entity::ominous::NAME,
                 "minecraft:evoker_fangs",
                 crate::entity::painting::NAME,
                 "minecraft:item_frame",
@@ -112,6 +113,7 @@ impl Game {
                 | falling_block::NAME
                 | tnt::NAME
                 | crate::entity::cloud::NAME
+                | crate::entity::ominous::NAME
                 | "minecraft:evoker_fangs"
                 | crate::entity::painting::NAME
                 | "minecraft:item_frame"
@@ -318,6 +320,7 @@ impl Game {
             crate::entity::FRAMES => self.tick_frame(slot),
             crate::entity::CRYSTALS => self.tick_crystal(slot),
             EYES => self.tick_eye(slot),
+            crate::entity::OMINOUS_ITEMS => self.tick_ominous_item(slot),
             crate::entity::FANGS => self.tick_fangs(slot),
             _ => self.tick_mob(slot, shade),
         }

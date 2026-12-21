@@ -7,7 +7,7 @@ use glowberry_protocol::{
     Clientbound, WriteExt, packets::block::BlockPos, packets::play::LightData,
 };
 
-use crate::block_entity::{self, BlockEntity, BlockEntityData, LocalPos};
+use crate::block_entity::{self, BlockEntity, BlockEntityData, LocalPos, TickerKind};
 
 use super::{
     palette::{Biomes, Blocks, section_index},
@@ -985,21 +985,26 @@ impl Chunk {
         Some(entity)
     }
 
-    /// A spawner's NBT, to read.
-    pub(super) fn spawner_nbt(&self, pos: LocalPos) -> Option<&glowberry_nbt::Compound> {
+    /// The NBT of a spawner of this kind, to read.
+    pub(super) fn ticker_nbt(
+        &self,
+        pos: LocalPos,
+        kind: TickerKind,
+    ) -> Option<&glowberry_nbt::Compound> {
         match &self.block_entity(pos)?.data {
-            BlockEntityData::Unmodelled(nbt) if block_entity::is_spawner(nbt) => Some(nbt),
+            BlockEntityData::Unmodelled(nbt) if TickerKind::of(nbt) == Some(kind) => Some(nbt),
             _ => None,
         }
     }
 
-    /// A spawner's NBT, to change, marking the chunk for saving.
-    pub(super) fn spawner_nbt_mut(
+    /// The NBT of a spawner of this kind, to change, marking the chunk for saving.
+    pub(super) fn ticker_nbt_mut(
         &mut self,
         pos: LocalPos,
+        kind: TickerKind,
     ) -> Option<&mut glowberry_nbt::Compound> {
         match &mut block_entity::find_mut(&mut self.block_entities, pos)?.data {
-            BlockEntityData::Unmodelled(nbt) if block_entity::is_spawner(nbt) => {
+            BlockEntityData::Unmodelled(nbt) if TickerKind::of(nbt) == Some(kind) => {
                 self.dirty = true;
                 Some(nbt)
             }

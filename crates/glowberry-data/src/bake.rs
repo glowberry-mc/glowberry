@@ -52,6 +52,7 @@ pub struct DataRoot {
     trade_values: Section<u8>,
     villager_schedule: Section<gameplay::villagers::ScheduleRoot>,
     spawning: gameplay::spawning::Sections,
+    trial_spawners: Section<Span<TrialSpawner>>,
     names: Section<Span<[Str; 2]>>,
 }
 
@@ -105,6 +106,7 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
     let villager_schedule =
         out.try_section(|out| gameplay::villagers::bake_schedule(source, out))?;
     let spawning = gameplay::spawning::Sections::bake(source, out)?;
+    let trial_spawners = out.try_section(|out| bake_trial_spawners(source, out))?;
     let names = out.try_section(|out| bake_names(source, out))?;
     out.begin_index();
     let mut damage = Vec::new();
@@ -136,9 +138,47 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
         trade_values,
         villager_schedule,
         spawning,
+        trial_spawners,
         names,
     });
     Ok(())
+}
+
+/// A named configuration, as network NBT so that it reads like one written
+/// out in a block's own data.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct TrialSpawner {
+    id: Str,
+    nbt: Span<u8>,
+}
+
+fn bake_trial_spawners(source: &dyn Source, out: &mut Writer) -> Result<Span<TrialSpawner>, Error> {
+    let mut files = source.resources("trial_spawner")?;
+    files.sort_unstable_by(|a, b| a.id.cmp(&b.id));
+    let mut entries = Vec::new();
+    let mut nbt = Vec::new();
+    for file in files {
+        nbt.clear();
+        nbt::write_root(&source.json(&file.path)?, &mut nbt)
+            .ok_or_else(|| Error::new(format!("invalid trial spawner {}", file.id)))?;
+        entries.push(TrialSpawner {
+            id: out.str(&file.id),
+            nbt: out.slice(&nbt),
+        });
+    }
+    Ok(out.slice(&entries))
+}
+
+/// The network NBT of the trial spawner configuration `id`.
+pub fn trial_spawner(id: &str) -> Option<&'static [u8]> {
+    static CONFIGS: OnceLock<View<Span<TrialSpawner>>> = OnceLock::new();
+    let view = *CONFIGS.get_or_init(|| section(|root| root.trial_spawners));
+    let configs = view.slice(*view);
+    let index = configs
+        .binary_search_by_key(&id, |config| view.str(config.id))
+        .ok()?;
+    Some(view.slice(configs[index].nbt))
 }
 
 fn bake_names(source: &dyn Source, out: &mut Writer) -> Result<Span<[Str; 2]>, Error> {

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: run.sh seeds <seed>... | trace <seed> | respawn <directory> | pearls <directory> | rabbit-spawns | bat-spawns | water-spawns | bee-spawns | throw-spawns | surface-scan <directory> [seed|flooded] | placements <entity>... | variant-spawns | winter-data | jockeys | slimes | score <x,z>... <continents> <ridges>
+# Usage: run.sh seeds <seed>... | trace <seed> | respawn <directory> | pearls <directory> | rabbit-spawns | bat-spawns | water-spawns | bee-spawns | throw-spawns | surface-scan <directory> [seed|flooded] | trials <directory> | vaults <directory> | placements <entity>... | variant-spawns | winter-data | jockeys | slimes | score <x,z>... <continents> <ridges>
 set -euo pipefail
 here="$(dirname "$0")"
 if [[ ${1:-} == monument ]]; then
@@ -13,6 +13,9 @@ if [[ ${1:-} == portal-spawns || ${1:-} == egg-spawners ]]; then
 fi
 if [ "${1:-}" = pearls ] || [ "${1:-}" = cart ] || [ "${1:-}" = categories ] || [ "${1:-}" = animal-light ]; then
     exec "$here/../run-java.sh" "$here/RespawnProbe.java" "${2:?Pass a fresh output directory}" "$1"
+fi
+if [ "${1:-}" = trials ] || [ "${1:-}" = vaults ]; then
+    exec "$here/../run-java.sh" "$here/TrialProbe.java" "${2:?Pass a fresh output directory}" "$(realpath "$here/$1.txt")"
 fi
 if [ "${1:-}" = respawn ]; then
     work="${2:?Pass a fresh output directory}"

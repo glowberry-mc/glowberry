@@ -39,6 +39,11 @@ impl World {
         Xoroshiro::named(seed ^ salt, name)
     }
 
+    #[cfg(test)]
+    pub(crate) fn clear_sequences(&mut self) {
+        self.state_mut().sequences.remove("sequences");
+    }
+
     pub(crate) fn store_sequence(&mut self, id: &str, rng: Xoroshiro) {
         let state = self.state_mut();
         let data = &mut state.sequences;

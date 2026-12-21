@@ -65,14 +65,14 @@ impl Effect {
     }
 
     pub fn bad_omen(level: u8) -> Self {
+        Self::omen("minecraft:bad_omen", 120_000, level)
+    }
+
+    /// Omens show an icon but no particles.
+    pub fn omen(name: &str, duration: i32, level: u8) -> Self {
         Self {
             flags: ICON,
-            ..Self::new(
-                EffectId::named("minecraft:bad_omen").unwrap(),
-                120_000,
-                level,
-                false,
-            )
+            ..Self::new(EffectId::named(name).unwrap(), duration, level, false)
         }
     }
 

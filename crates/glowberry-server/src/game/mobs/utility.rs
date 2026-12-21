@@ -155,8 +155,7 @@ impl Game {
             return false;
         };
         if state.block() == blocks::TRIAL_SPAWNER.block() {
-            // Both trial configurations need updating together. Neither is modelled yet.
-            return false;
+            return face.is_some() && self.change_trial_spawner(hit, kind);
         }
         if face.is_some() && state == blocks::SPAWNER {
             return self.change_spawner(hit, kind);

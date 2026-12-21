@@ -1,0 +1,177 @@
+# Plots for TrialProbe.java around a vault, in the same form as trials.txt.
+
+case normal 300
+0 put vault
+0 mode 0 survival
+0 at 0 8.5 160 5.5
+0 hold 0 trial_key 3
+41 use 0 8 160 8 north
+200 use 0 8 160 8 north
+
+case ominous 300
+0 put vault[ominous=true]{config:{loot_table:"minecraft:chests/trial_chambers/reward_ominous",key_item:{id:"minecraft:ominous_trial_key",count:1}}}
+0 mode 0 survival
+0 at 0 8.5 160 5.5
+0 hold 0 ominous_trial_key 1
+41 use 0 8 160 8 north
+
+# Two players share a vault, one after the other, and each opens it once.
+case turns 500
+0 put vault
+0 mode 0 survival
+0 mode 1 adventure
+0 at 0 8.5 160 5.5
+0 at 1 10.5 160 5.5
+0 hold 0 trial_key 3
+0 hold 1 trial_key 3
+41 use 0 8 160 8 north
+42 use 1 8 160 8 north
+60 use 1 8 160 8 north
+170 use 0 8 160 8 north
+260 use 1 8 160 8 north
+
+# Where a player stands: how near wakes it, how far lets it sleep.
+each 3.9 4.01 4.4 4.5 4.6 5
+case in_% 1
+0 put vault{config:{activation_range:%d,deactivation_range:9.0d,key_item:{id:"minecraft:stick",count:1}}}
+0 mode 0 survival
+0 at 0 8.5 160 4.0
+
+each 11.9 12 12.4 12.9 13
+case wakes_% 21
+0 put vault
+0 mode 0 survival
+0 at 0 8.5 160 %
+
+each 12 12.9 13 14
+case sleeps_% 80
+0 put vault
+0 mode 0 survival
+0 at 0 8.5 160 11
+25 at 0 8.5 160 %
+
+each 163.9 164
+case above_% 21
+0 put vault
+0 mode 0 survival
+0 at 0 8.5 % 8.5
+
+case walled 45
+0 put vault
+0 cmd fill 6 160 6 10 162 6 stone
+0 mode 0 survival
+0 at 0 8.5 160 5.5
+
+each survival creative adventure spectator
+case mode_% 100
+0 put vault
+0 mode 0 %
+0 at 0 8.5 160 5.5
+0 hold 0 trial_key 3
+41 use 0 8 160 8 north
+
+case join 100
+0 put vault
+0 mode 0 survival
+0 at 0 8.5 160 5.5
+23 mode 1 survival
+23 at 1 10.5 160 5.5
+50 at 0 8.5 160 0.5
+70 at 1 8.5 160 0.5
+
+# Its two clocks land on the same tick.
+case coincide 100
+18 put vault
+0 mode 0 survival
+0 at 0 8.5 160 5.5
+57 at 0 8.5 160 1.5
+
+each 9 10
+case shift_% 60 % 160 8
+0 put vault
+0 mode 0 survival
+0 at 0 8.5 160 5.5
+
+# Keys it won't take, and how often it says so.
+each stick ominous_trial_key trial_key[custom_name=hi] air
+case wrong_% 90
+0 put vault
+0 mode 0 survival
+0 at 0 8.5 160 5.5
+0 hold 0 %
+41-60/1 use 0 8 160 8 north
+
+case paid 100
+0 put vault{server_data:{rewarded_players:[[I;0,0,0,1]]}}
+0 mode 0 survival
+0 at 0 8.5 160 5.5
+0 mode 1 survival
+0 at 1 10.5 160 5.5
+0 hold 0 trial_key 3
+41-60/1 use 0 8 160 8 north
+
+case asleep 60
+0 put vault
+0 mode 0 survival
+0 at 0 8.5 160 1.5
+0 hold 0 trial_key 3
+10 use 0 8 160 8 north
+
+# Only the last 128 players stay on the list.
+each 127 128
+case crowd_% 60
+0 put vault
+0 crowd %
+0 mode 0 survival
+0 at 0 8.5 160 5.5
+0 hold 0 trial_key 3
+41 use 0 8 160 8 north
+
+# Configurations given by hand.
+each spawners/trial_chamber/key spawners/ominous/trial_chamber/consumables empty
+case table_% 200
+0 put vault{config:{loot_table:"minecraft:%",override_loot_table_to_display:"minecraft:chests/simple_dungeon",key_item:{id:"minecraft:stick",count:2}}}
+0 mode 0 survival
+0 at 0 8.5 160 5.5
+0 hold 0 stick 1
+41 use 0 8 160 8 north
+42 hold 0 stick 3
+43 use 0 8 160 8 north
+
+case keyless 60
+0 put vault{config:{loot_table:"minecraft:spawners/trial_chamber/key"}}
+0 mode 0 survival
+0 at 0 8.5 160 5.5
+0 hold 0 trial_key 3
+41 use 0 8 160 8 north
+
+case ranges 100
+0 put vault{config:{activation_range:7.0d,deactivation_range:9.0d,key_item:{id:"minecraft:stick",count:1}}}
+0 mode 0 survival
+0 at 0 8.5 160 1.6
+22 at 0 8.5 160 0.0
+42 at 0 8.5 160 -1.0
+
+# Reloading while asleep, awake, unlocking, paying out and after closing.
+each 10 45 50 60 70 90 110 130 150 160 180
+case reload_% 260
+0 put vault
+0 mode 0 survival
+0 at 0 8.5 160 5.5
+0 mode 1 survival
+145 at 1 8.5 160 6.5
+0 hold 0 trial_key 3
+41 use 0 8 160 8 north
+% reload
+200 use 0 8 160 8 north
+
+# The one who paid leaves and comes back.
+case leave 260
+0 put vault
+0 mode 0 survival
+0 at 0 8.5 160 5.5
+0 hold 0 trial_key 3
+41 use 0 8 160 8 north
+50 mode 0 spectator
+180 mode 0 survival
+205 use 0 8 160 8 north
