@@ -134,6 +134,153 @@ public final class ScoreboardProbe {
         }
     }
 
+    private void timeData(ServerPlayer alice, CommandSourceStack source) {
+        var cmds = world.getServer().getCommands();
+        var silent = source.withCallback((ok, value) -> {});
+        source = source.withCallback((ok, value) -> out.println("outcome\t" + ok + "\t" + value));
+
+        // Time commands: set (named markers, ticks, units, repeats), add, query.
+        for (String command : List.of(
+                "time set 0",
+                "time set 0",
+                "time set day",
+                "time set day",
+                "time set 1000",
+                "time set day",
+                "time set noon",
+                "time set noon",
+                "time set night",
+                "time set night",
+                "time set midnight",
+                "time set midnight",
+                "time set 500",
+                "time set 500t",
+                "time set 10s",
+                "time set 10s",
+                "time set 2d",
+                "time set 2d",
+                "time set 0.5d",
+                "time set 25000",
+                "time set day",
+                "time set 25000",
+                "time set noon",
+                "time query day",
+                "time query time",
+                "time query gametime",
+                "time add 0",
+                "time add 100",
+                "time add 10s",
+                "time add 1d",
+                "time add -50",
+                "time query day",
+                "time query time",
+                "time set 0",
+                "time query day",
+                "time query time",
+                "time set 18000",
+                "time set day",
+                "time query time",
+                "time set 1001",
+                "time set day",
+                "time query time",
+                "time set 10",
+                "time add -50",
+                "time query time",
+                "time add -1"
+        )) {
+            out.println("cmd\t" + command);
+            cmds.performPrefixedCommand(source, command);
+        }
+
+        // Data get entity: players and non-player entities.
+        cmds.performPrefixedCommand(silent, "summon pig 1 140 2 {NoAI:1b,Tags:[\"probe_pig\"],Health:7.5f}");
+        cmds.performPrefixedCommand(silent, "summon pig 3 140 2 {NoAI:1b,Tags:[\"probe_pig2\"],CustomName:'\"Porky\"'}");
+        cmds.performPrefixedCommand(silent, "summon cow 2 140 2 {NoAI:1b,Tags:[\"probe_cow\"],Age:-120}");
+        cmds.performPrefixedCommand(silent, "summon item_frame 4 140 2 {Tags:[\"probe_frame\"],Facing:1b}");
+        alice.setPos(0.5, 140.0, 2.5);
+        alice.setDeltaMovement(0.0, -0.5, 0.25);
+        alice.setOnGround(true);
+        alice.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, net.minecraft.world.item.ItemStack.EMPTY);
+
+        out.println("phase\tplayer-empty");
+        for (String command : List.of(
+                "data get entity @s",
+                "data get entity @s SelectedItem",
+                "data get entity @s OnGround",
+                "data get entity @s Pos",
+                "data get entity @s Pos[0]",
+                "data get entity @s Pos[1]",
+                "data get entity @s Pos[1] 2",
+                "data get entity @s Pos[1] 0.5",
+                "data get entity @s Motion",
+                "data get entity @s Motion[1]",
+                "data get entity @s Motion[1] 1",
+                "data get entity @s Motion[1] 3",
+                "data get entity @s Motion[2] 10",
+                "data get entity @s MissingField",
+                "data get entity @s Pos 2",
+                "data get entity @s Pos[]",
+                "data get entity @s Pos[] 1",
+                "data get entity alice OnGround"
+        )) {
+            out.println("cmd\t" + command);
+            cmds.performPrefixedCommand(source, command);
+        }
+
+        // Give alice a diamond sword in main hand
+        out.println("phase\tplayer-sword");
+        alice.setItemInHand(
+                net.minecraft.world.InteractionHand.MAIN_HAND,
+                new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIAMOND_SWORD, 1));
+        for (String command : List.of(
+                "data get entity @s SelectedItem",
+                "data get entity @s SelectedItem.id",
+                "data get entity @s SelectedItem.count",
+                "data get entity @s SelectedItem.count 5",
+                "data get entity @s SelectedItem.id 2"
+        )) {
+            out.println("cmd\t" + command);
+            cmds.performPrefixedCommand(source, command);
+        }
+
+        // Non-player entities and selector edge cases
+        out.println("phase\tentities");
+        for (String command : List.of(
+                "data get entity @e[tag=probe_pig,limit=1]",
+                "data get entity @e[tag=probe_pig,limit=1] Health",
+                "data get entity @e[tag=probe_pig,limit=1] Health 2",
+                "data get entity @e[tag=probe_pig,limit=1] Health 0.1",
+                "data get entity @e[tag=probe_pig,limit=1] Health 0.125",
+                "data get entity @e[tag=probe_pig,limit=1] Health 0.126",
+                "data get entity @e[tag=probe_pig,limit=1] Health -2",
+                "data get entity @e[tag=probe_pig,limit=1] UUID",
+                "data get entity @e[tag=probe_pig2,limit=1] Health",
+                "data get entity @e[tag=probe_frame,limit=1] Facing",
+                "data get entity @e[tag=probe_pig,limit=1] NoAI",
+                "data get entity @e[tag=probe_pig,limit=1] Pos",
+                "data get entity @e[tag=probe_pig,limit=1] Pos[0]",
+                "data get entity @e[tag=probe_pig,limit=1] Pos[0] 10",
+                "data get entity @e[tag=probe_pig,limit=1] Tags",
+                "data get entity @e[tag=probe_pig,limit=1] Tags[0]",
+                "data get entity @e[tag=probe_pig,limit=1] Tags[0] 2",
+                "data get entity @e[tag=probe_pig,limit=1] MissingTag",
+                "data get entity @e[tag=probe_pig,limit=1] Pos[]",
+                "data get entity @e[tag=probe_pig,limit=1] Pos[] 1",
+                "data get entity @e[tag=probe_pig,limit=1] {NoAI:1b}",
+                "data get entity @e[tag=probe_pig,limit=1] {NoAI:0b}",
+                "data get entity @e[tag=probe_cow,limit=1] Age",
+                "data get entity @e[tag=probe_cow,limit=1] Age 0.5",
+                "data get entity @e[tag=probe_cow,limit=1] Age 0.01",
+                "data get entity @e[tag=probe_pig]",
+                "data get entity @e[tag=does_not_exist,limit=1]",
+                "data get entity @e[type=pig]",
+                "data get entity @a"
+        )) {
+            out.println("cmd\t" + command);
+            cmds.performPrefixedCommand(source, command);
+        }
+    }
+
     private void execute(ServerPlayer alice, CommandSourceStack source, CommandDispatcher<CommandSourceStack> dispatcher,
                          ClientboundCommandsPacket.NodeInspector<CommandSourceStack> inspector) {
         var root = dispatcher.getRoot();
@@ -641,12 +788,18 @@ public final class ScoreboardProbe {
 
     private void run(String mode) throws Exception {
         boolean execution = mode.equals("execute");
-        if (execution) awaitChunk();
+        boolean timeData = mode.equals("time-data");
+        if (execution || timeData) awaitChunk();
         var alice = reader("alice");
         var bob = reader("witness");
         var server = world.getServer();
         var sink = new net.minecraft.commands.CommandSource() {
             public void sendSystemMessage(net.minecraft.network.chat.Component component) {
+                if (timeData) {
+                    buffer.clear();
+                    ClientboundSystemChatPacket.STREAM_CODEC.encode(buffer, new ClientboundSystemChatPacket(component, false));
+                    out.println("packet\t" + ByteBufUtil.hexDump(buffer));
+                }
                 out.println("feedback\t" + component.getString() + "\t" + component);
             }
             public boolean acceptsSuccess() { return true; }
@@ -751,6 +904,12 @@ public final class ScoreboardProbe {
         }
         if (execution) {
             execute(alice, source.withPosition(alice.position()), dispatcher, inspector);
+            server.getPlayerList().remove(bob);
+            server.getPlayerList().remove(alice);
+            return;
+        }
+        if (timeData) {
+            timeData(alice, source.withPosition(alice.position()));
             server.getPlayerList().remove(bob);
             server.getPlayerList().remove(alice);
             return;

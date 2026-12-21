@@ -146,7 +146,7 @@ impl Context<'_> {
         };
         path
     }
-    fn selection(&self, key: &str, game: &Game, sender: Sender) -> Vec<Target> {
+    pub(super) fn selection(&self, key: &str, game: &Game, sender: Sender) -> Vec<Target> {
         let Some(Argument::Entity(selector, _)) = self.get(key) else {
             unreachable!()
         };

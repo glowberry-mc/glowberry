@@ -86,7 +86,7 @@ fn play_packets_commands_and_anvil_round_trip() {
     });
     host.packet(player, &accept).unwrap();
     host.command(player, "/time set 25000").unwrap();
-    host.command(player, "/time query daytime").unwrap();
+    host.command(player, "/time query day").unwrap();
     host.command(player, "/give @s stone").unwrap();
     host.command(player, "/help").unwrap();
     assert!(host.tick());
@@ -95,8 +95,14 @@ fn play_packets_commands_and_anvil_round_trip() {
         let mut input = reader.bytes(reader.remaining()).unwrap();
         let tag = read_network_slice(&mut input, Limits::network()).unwrap();
         let text = tag.as_compound()?;
-        (text.str("translate")? == "commands.time.query")
-            .then(|| text.list("with").unwrap()[0].as_int().unwrap())
+        (text.str("translate")? == "commands.time.query.timeline").then(|| {
+            let arg = &text.list("with").unwrap()[1];
+            arg.as_compound()
+                .and_then(|c| c.get(""))
+                .unwrap_or(arg)
+                .as_long()
+                .unwrap()
+        })
     });
     assert_eq!(query, Some(1000));
     assert!(responses.contains(&encode(&SystemChat {
@@ -281,7 +287,7 @@ fn a_stalled_local_receiver_gets_five_seconds_on_the_host_clock() {
         // packets without hitting the hard limit of 8,192.
         for _ in 0..9 {
             for _ in 0..256 {
-                host.command(admin, "time query daytime").unwrap();
+                host.command(admin, "time query day").unwrap();
             }
             host.tick();
         }

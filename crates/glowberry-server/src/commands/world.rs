@@ -121,7 +121,6 @@ pub(super) fn register(commands: &mut Dispatcher, has_feature: &dyn Fn(&str) -> 
             ))
             .then(
                 literal("query")
-                    .then(literal("daytime").executes(time_query))
                     .then(literal("gametime").executes(time_query))
                     .then(literal("day").executes(time_query))
                     .then(literal("time").executes(time_query)),
@@ -604,26 +603,64 @@ fn spawnpoint(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<
     Ok(())
 }
 
+const OVERWORLD_CLOCK: &str = "minecraft:overworld";
+const DAY_PERIOD: i64 = 24_000;
+
 fn time_set(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
-    let ticks = if let Some(&Argument::Int(ticks)) = context.get("time") {
-        i64::from(ticks)
-    } else if context.has_literal("day") {
-        1_000
+    if let Some(&Argument::Int(ticks)) = context.get("time") {
+        let target = i64::from(ticks);
+        if game.world.day_time() == target {
+            return Err(CommandError::with_args(
+                "commands.time.set.already_at_time",
+                [OVERWORLD_CLOCK.into(), ticks.into()],
+                None,
+            ));
+        }
+        game.world.set_day_time(target);
+        game.broadcast_time();
+        context.result.set(Some(ticks));
+        feedback(
+            game,
+            source,
+            Text::translate(
+                "commands.time.set.absolute",
+                [OVERWORLD_CLOCK.into(), ticks.into()],
+            ),
+        );
+        return Ok(());
+    }
+    let (marker, offset) = if context.has_literal("day") {
+        ("minecraft:day", 1_000)
     } else if context.has_literal("noon") {
-        6_000
+        ("minecraft:noon", 6_000)
     } else if context.has_literal("night") {
-        13_000
+        ("minecraft:night", 13_000)
     } else if context.has_literal("midnight") {
-        18_000
+        ("minecraft:midnight", 18_000)
     } else {
         unreachable!()
     };
-    game.world.set_day_time(ticks);
+    let current = game.world.day_time();
+    let rem = current.rem_euclid(DAY_PERIOD);
+    if rem == offset {
+        return Err(CommandError::with_args(
+            "commands.time.set.already_at_time_marker",
+            [OVERWORLD_CLOCK.into(), marker.into()],
+            None,
+        ));
+    }
+    let advance = (offset - rem).rem_euclid(DAY_PERIOD);
+    let next = current.saturating_add(advance);
+    game.world.set_day_time(next);
     game.broadcast_time();
+    context.result.set(Some(next as i32));
     feedback(
         game,
         source,
-        Text::translate("commands.time.set", [(ticks as i32).into()]),
+        Text::translate(
+            "commands.time.set.time_marker",
+            [OVERWORLD_CLOCK.into(), marker.into()],
+        ),
     );
     Ok(())
 }
@@ -634,41 +671,49 @@ fn time_add(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<()
     };
     game.world.add_day_time(i64::from(delta));
     game.broadcast_time();
-    let current = (game.world.day_time() % 24_000) as i32;
+    let current = game.world.day_time();
+    context.result.set(Some(current as i32));
     feedback(
         game,
         source,
-        Text::translate("commands.time.set", [current.into()]),
+        Text::translate(
+            "commands.time.set.absolute",
+            [OVERWORLD_CLOCK.into(), current.into()],
+        ),
     );
     Ok(())
 }
 
 fn time_query(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
-    let (key, value) = if context.has_literal("gametime") {
+    let (response, result) = if context.has_literal("gametime") {
+        let raw = game.world.game_time();
         (
-            "commands.time.query.gametime",
-            (game.world.game_time() % i64::from(i32::MAX)) as i32,
+            Text::translate("commands.time.query.gametime", [raw.into()]),
+            (raw % i64::from(i32::MAX)) as i32,
         )
     } else if context.has_literal("day") {
+        let raw = game.world.day_time().rem_euclid(DAY_PERIOD);
         (
-            "commands.time.query",
-            ((game.world.day_time() / 24_000) % i64::from(i32::MAX)) as i32,
-        )
-    } else if context.has_literal("daytime") {
-        (
-            "commands.time.query",
-            (game.world.day_time() % 24_000) as i32,
+            Text::translate(
+                "commands.time.query.timeline",
+                ["minecraft:day".into(), raw.into()],
+            ),
+            raw as i32,
         )
     } else {
         // `time query time`. The root literal is also `time`, so this is
         // the branch left over rather than one matched by name.
+        let raw = game.world.day_time();
         (
-            "commands.time.query",
-            (game.world.day_time() % i64::from(i32::MAX)) as i32,
+            Text::translate(
+                "commands.time.query.absolute",
+                [OVERWORLD_CLOCK.into(), raw.into()],
+            ),
+            (raw % i64::from(i32::MAX)) as i32,
         )
     };
-    context.result.set(Some(value));
-    source.reply(game, Text::translate(key, [value.into()]));
+    context.result.set(Some(result));
+    source.reply(game, response);
     Ok(())
 }
 
@@ -796,7 +841,10 @@ mod tests {
             Ok(None),
         );
         game.world.set_day_time(25_000);
-        for (form, expected) in [("daytime", 1_000), ("time", 25_000), ("day", 1)] {
+        for (form, expected_key, expected_val) in [
+            ("day", "commands.time.query.timeline", 1_000i64),
+            ("time", "commands.time.query.absolute", 25_000i64),
+        ] {
             while packets.try_recv().is_ok() {}
             execute(&mut game, 0, &format!("time query {form}"));
             let mut answers = Vec::new();
@@ -806,12 +854,66 @@ mod tests {
                     let mut payload = reader.bytes(reader.remaining()).unwrap();
                     let message = read_network_slice(&mut payload, Limits::network()).unwrap();
                     let message = message.as_compound().unwrap();
-                    assert_eq!(message.str("translate"), Some("commands.time.query"));
-                    answers.push(message.list("with").unwrap()[0].as_int());
+                    assert_eq!(message.str("translate"), Some(expected_key));
+                    let arg = &message.list("with").unwrap()[1];
+                    let val = arg
+                        .as_compound()
+                        .and_then(|c| c.get(""))
+                        .unwrap_or(arg)
+                        .as_long();
+                    answers.push(val);
                 }
             }
-            assert_eq!(answers, [Some(expected)], "time query {form}");
+            assert_eq!(answers, [Some(expected_val)], "time query {form}");
         }
+        game.world.set_day_time(0);
+        // Repeating the current tick fails with already_at_time.
+        while packets.try_recv().is_ok() {}
+        execute(&mut game, 0, "time set 0");
+        let err = packets
+            .try_recv()
+            .ok()
+            .and_then(|p| {
+                let mut r = Reader::new(&p);
+                (r.varint().ok()? == clientbound::SYSTEM_CHAT).then(|| {
+                    let mut body = r.bytes(r.remaining()).unwrap();
+                    read_network_slice(&mut body, Limits::network()).unwrap()
+                })
+            })
+            .unwrap();
+        let inner = err.as_compound().unwrap().list("extra").unwrap()[0]
+            .as_compound()
+            .unwrap();
+        assert_eq!(
+            inner.str("translate"),
+            Some("commands.time.set.already_at_time")
+        );
+
+        // `time set day` from 18000 advances to the next day (25000).
+        game.world.set_day_time(18_000);
+        execute(&mut game, 0, "time set day");
+        assert_eq!(game.world.day_time(), 25_000);
+        // Repeating `time set day` at 25000 (25000 % 24000 == 1000) fails.
+        while packets.try_recv().is_ok() {}
+        execute(&mut game, 0, "time set day");
+        let err = packets
+            .try_recv()
+            .ok()
+            .and_then(|p| {
+                let mut r = Reader::new(&p);
+                (r.varint().ok()? == clientbound::SYSTEM_CHAT).then(|| {
+                    let mut body = r.bytes(r.remaining()).unwrap();
+                    read_network_slice(&mut body, Limits::network()).unwrap()
+                })
+            })
+            .unwrap();
+        let inner = err.as_compound().unwrap().list("extra").unwrap()[0]
+            .as_compound()
+            .unwrap();
+        assert_eq!(
+            inner.str("translate"),
+            Some("commands.time.set.already_at_time_marker")
+        );
         game.world.shutdown();
     }
 }

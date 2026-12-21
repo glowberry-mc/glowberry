@@ -153,8 +153,10 @@ fn console_feedback_obeys_both_broadcast_switches() {
     let (_dir, mut game, mut alice) = joined_game();
     commands::console(&mut game, "op alice");
     while alice.try_recv().is_ok() {}
+    let mut next_tick = 1_000;
     let mut broadcasts = |game: &mut Game| {
-        commands::console(game, "time set day");
+        commands::console(game, &format!("time set {next_tick}"));
+        next_tick += 1_000;
         messages(&mut alice, out::SYSTEM_CHAT)
             .iter()
             .filter(|p| String::from_utf8_lossy(p).contains("chat.type.admin"))

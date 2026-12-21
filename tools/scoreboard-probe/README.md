@@ -134,3 +134,19 @@ outside it and checks every block of the replacement frame and opening.
 Run `tools/azbot/run-e2e.sh border <server> <bot>` to check an operator in a
 fresh survival world. The bot tries to walk through the border, teleports
 outside it to take damage and rejoins during a timed shrink after a restart.
+
+## Time and `data get entity`
+
+Use a fresh directory outside the checkout:
+
+```sh
+tools/run-java.sh tools/scoreboard-probe/ScoreboardProbe.java "$ref" time-data
+GLOWBERRY_TIME_DATA_TRACE="$ref/vanilla.tsv" cargo test -p glowberry-server --lib time_and_data_get_match_vanilla
+```
+
+The `time-data` fixture records wire `ClientboundSystemChatPacket` bodies,
+plain feedback and command outcomes for `/time set` (ticks, units, named
+markers and already-at-value failures), `/time add`, `/time query` (`day`,
+`time`, `gametime`) and `data get entity` on players and non-player entities
+(no path, path, scaled path, missing path, multiple matches and selector
+errors). Keep the recording and world outside version control.
