@@ -589,6 +589,10 @@ pub struct MobHooks {
     /// Extra player-targeting filter for hostile targeting (e.g. piglins
     /// ignoring players in gold armour unless angered).
     pub(crate) can_target_player: Option<fn(&Mob, &crate::game::Player) -> bool>,
+    /// Whether other entities can push this mob and count it towards cramming.
+    pub pushable: bool,
+    /// Whether this mob pushes overlapping entities and checks cramming on its turn.
+    pub pushes: bool,
 }
 
 /// How many mobs a death makes, and how each of them is set up. `child` is
@@ -724,6 +728,8 @@ impl MobHooks {
         persistent: None,
         neutral: None,
         can_target_player: None,
+        pushable: true,
+        pushes: true,
     };
 }
 

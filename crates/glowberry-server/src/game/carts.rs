@@ -451,32 +451,43 @@ impl Game {
             let other_pos = self.entities.identity(other).2;
             let cart = self.entities.cart(slot);
             let [vx, _, vz] = cart.velocity;
-            if other.is_mob()
-                && cart.kind == Kind::Rideable
-                && vx * vx + vz * vz > 0.01
-                && self.entities.links.riders(id).next().is_none()
-            {
-                self.world.game_event(
-                    &self.rules,
-                    glowberry_data::game_event::ENTITY_MOUNT,
-                    pos,
-                    false,
-                    None,
-                );
-                self.entities.mount(slot, other);
-                self.send_seats(id);
-                continue;
-            }
-            let Some(push) = impulse(pos, other_pos) else {
-                continue;
-            };
+            let fast_rideable = cart.kind == Kind::Rideable && vx * vx + vz * vz > 0.01;
             if other.is_mob() {
-                for (i, force) in [0, 2].into_iter().zip(push) {
-                    self.entities.cart_mut(slot).velocity[i] -= force;
-                    self.entities.mob_mut(other).vel[i] += force * 0.25;
+                if !fast_rideable {
+                    continue;
+                }
+                if self.entities.links.riders(id).next().is_none() {
+                    self.world.game_event(
+                        &self.rules,
+                        glowberry_data::game_event::ENTITY_MOUNT,
+                        pos,
+                        false,
+                        None,
+                    );
+                    self.entities.mount(slot, other);
+                    self.send_seats(id);
+                } else if self.is_pushable_entity(other)
+                    && self.entities_may_push(slot, other)
+                    && let Some([x, z]) = super::push::push_delta(pos, other_pos)
+                {
+                    let cart = self.entities.cart_mut(slot);
+                    cart.velocity[0] -= x;
+                    cart.velocity[2] -= z;
+                    cart.sync.impulse = true;
+                    let mob = self.entities.mob_mut(other);
+                    if !mob.no_ai {
+                        mob.vel[0] += x;
+                        mob.vel[2] += z;
+                    }
                 }
                 continue;
             }
+            if !self.entities_may_push(slot, other) {
+                continue;
+            }
+            let Some(push) = super::push::cart_impulse(pos, other_pos) else {
+                continue;
+            };
             if improved && contacts_per_cart == 0 {
                 continue;
             }
@@ -512,16 +523,21 @@ impl Game {
         if improved {
             return;
         }
-        for player in &self.players {
+        let cart = self.entities.cart(slot);
+        let [vx, _, vz] = cart.velocity;
+        if cart.kind != Kind::Rideable || vx * vx + vz * vz <= 0.01 {
+            return;
+        }
+        for index in 0..self.players.len() {
+            let player = &self.players[index];
             if player.controls.vehicle == id
-                || player.game_mode == GameMode::Spectator
+                || !self.is_pushable_player(index)
+                || !self.entity_player_may_push(slot, index)
                 || !intersects(&near, &player.hitbox())
             {
                 continue;
             }
-            if self.entities.cart(slot).velocity != [0.; 3]
-                && let Some([x, z]) = super::riding::contact_push(pos, player.position)
-            {
+            if let Some([x, z]) = super::push::push_delta(pos, player.position) {
                 let cart = self.entities.cart_mut(slot);
                 cart.sync.impulse = true;
                 cart.velocity[0] -= x;
@@ -529,14 +545,4 @@ impl Game {
             }
         }
     }
-}
-
-fn impulse(from: [f64; 3], to: [f64; 3]) -> Option<[f64; 2]> {
-    let [x, z] = [0, 2].map(|i| to[i] - from[i]);
-    let d = x.hypot(z);
-    if d < 0.01 {
-        return None;
-    }
-    let scale = f64::from(0.05_f32) / (d * d.max(1.));
-    Some([x * scale, z * scale])
 }

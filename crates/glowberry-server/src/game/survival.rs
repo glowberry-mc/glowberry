@@ -1293,43 +1293,6 @@ impl Game {
         }
     }
 
-    pub(super) fn check_cramming(&mut self, target: Living, bounds: glowberry_data::Aabb) {
-        let limit = self
-            .world
-            .game_rules()
-            .get_int("minecraft:max_entity_cramming", 24);
-        if limit <= 0 || self.entities.len() + self.players.len() <= limit as usize {
-            return;
-        }
-        let mut count = 0;
-        self.entities.visit_sections(&bounds, |slot| {
-            if (slot.is_mob()
-                && self.entities.mob(slot).vehicle == 0
-                && target != Living::Mob(slot)
-                || matches!(slot.pool(), crate::entity::BOATS | crate::entity::CARTS))
-                && self
-                    .entities
-                    .bounds(slot)
-                    .is_some_and(|b| crate::entity::intersects(&bounds, &b))
-            {
-                count += 1;
-            }
-        });
-        for (i, other) in self.players.iter().enumerate() {
-            if target != Living::Player(i)
-                && other.game_mode != GameMode::Spectator
-                && !other.vitals.is_dead()
-                && other.controls.vehicle == 0
-                && crate::entity::intersects(&bounds, &other.hitbox())
-            {
-                count += 1;
-            }
-        }
-        if count >= limit && self.rng.below(4) == 0 {
-            self.effect_damage(target, DamageKind::Cramming, 6.);
-        }
-    }
-
     pub(super) fn tick_player_footing(&mut self, index: usize) {
         let player = &self.players[index];
         if player.on_ground && player.game_mode != GameMode::Spectator && !player.vitals.is_dead() {

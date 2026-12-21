@@ -315,6 +315,9 @@ impl Game {
                 self.send_seats(id);
                 continue;
             }
+            if !self.is_pushable_entity(other) || !self.entities_may_push(slot, other) {
+                continue;
+            }
             let at = self.entities.identity(other).2;
             // Non-boats must also be at or below the keel.
             if other.pool() != BOATS && at[1] > pos[1] {
@@ -336,20 +339,34 @@ impl Game {
                 .next()
                 .is_none()
             {
-                let velocity = match other.pool() {
-                    BOATS => &mut self.entities.boat_mut(other).velocity,
-                    CARTS => &mut self.entities.cart_mut(other).velocity,
-                    _ => &mut self.entities.mob_mut(other).vel,
-                };
-                velocity[0] += x;
-                velocity[2] += z;
+                match other.pool() {
+                    BOATS => {
+                        let velocity = &mut self.entities.boat_mut(other).velocity;
+                        velocity[0] += x;
+                        velocity[2] += z;
+                    }
+                    CARTS => {
+                        let velocity = &mut self.entities.cart_mut(other).velocity;
+                        velocity[0] += x;
+                        velocity[2] += z;
+                    }
+                    _ => {
+                        let mob = self.entities.mob_mut(other);
+                        if !mob.no_ai {
+                            mob.vel[0] += x;
+                            mob.vel[2] += z;
+                        }
+                    }
+                }
             }
         }
         if self.entities.links.riders(id).next().is_none() {
-            for player in &self.players {
-                if player.game_mode != GameMode::Spectator
-                    && !player.vitals.is_dead()
-                    && player.position[1] <= pos[1]
+            for index in 0..self.players.len() {
+                if !self.is_pushable_player(index) || !self.entity_player_may_push(slot, index) {
+                    continue;
+                }
+                let player = &self.players[index];
+                if player.position[1] <= pos[1]
                     && intersects(&area, &player.hitbox())
                     && let Some([x, z]) = super::riding::contact_push(pos, player.position)
                 {

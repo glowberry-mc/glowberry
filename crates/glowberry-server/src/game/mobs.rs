@@ -338,7 +338,7 @@ impl Game {
         self.apply_effects(effects);
     }
 
-    fn tick_mob(&mut self, slot: Slot, shade: u8) {
+    pub(super) fn tick_mob(&mut self, slot: Slot, shade: u8) {
         let mob = self.entities.mob(slot);
         let [x, _, z] = mob.pos;
         // A passenger can leave its seat and enter a hive on its mount's
@@ -633,6 +633,7 @@ impl Game {
         }
         self.mob_boots(slot, before);
         self.tick_mob_contact(slot, before);
+        self.push_mob_entities(slot);
         self.bubble_particles(result.bubble_surfaces);
         if result.growth_particle {
             self.send_growth_particle(slot);

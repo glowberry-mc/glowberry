@@ -91,13 +91,7 @@ fn jump_velocity(mob: &Mob, power: f64) -> f64 {
 }
 
 pub(super) fn contact_push(from: [f64; 3], to: [f64; 3]) -> Option<[f64; 2]> {
-    let [dx, dz] = [0, 2].map(|i| to[i] - from[i]);
-    let distance = dx.abs().max(dz.abs()).sqrt();
-    if distance < 0.1 {
-        return None;
-    }
-    let scale = f64::from(0.05_f32) / (distance * distance.max(1.));
-    Some([dx * scale, dz * scale])
+    super::push::push_delta(from, to)
 }
 
 impl Game {

@@ -28,6 +28,14 @@ pub const COLOURS: [&str; 16] = [
 ];
 pub const VISIBILITY: [&str; 4] = ["always", "never", "hideForOtherTeams", "hideForOwnTeam"];
 pub const COLLISION: [&str; 4] = ["always", "never", "pushOtherTeams", "pushOwnTeam"];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CollisionRule {
+    Always,
+    Never,
+    PushOtherTeams,
+    PushOwnTeam,
+}
 pub const BAR_COLOURS: [&str; 7] = ["pink", "blue", "red", "green", "yellow", "purple", "white"];
 pub const OVERLAYS: [&str; 5] = [
     "progress",
@@ -243,6 +251,40 @@ impl Board {
     pub fn team(&self, holder: &str) -> Option<&Team> {
         self.teams.get(*self.membership.get(holder)?)
     }
+    pub fn team_index(&self, holder: &str) -> Option<usize> {
+        self.membership.get(holder).copied()
+    }
+    pub fn entity_team_index(&self, uuid: u128) -> Option<usize> {
+        if self.membership.is_empty() {
+            return None;
+        }
+        let mut buf = [0u8; 36];
+        let name = Uuid::from_u128(uuid).hyphenated().encode_lower(&mut buf);
+        self.team_index(name)
+    }
+    /// Vanilla's team collision rule: `pushOtherTeams` only collides within the
+    /// same team, while `pushOwnTeam` only collides with other teams or unteamed
+    /// entities.
+    pub fn allows_push(&self, a: Option<usize>, b: Option<usize>) -> bool {
+        if self.teams.is_empty() {
+            return true;
+        }
+        let rule_a = a
+            .and_then(|i| self.teams.get(i))
+            .map_or(CollisionRule::Always, Team::collision_rule);
+        let rule_b = b
+            .and_then(|i| self.teams.get(i))
+            .map_or(CollisionRule::Always, Team::collision_rule);
+        if rule_a == CollisionRule::Never || rule_b == CollisionRule::Never {
+            return false;
+        }
+        let same = a.is_some() && a == b;
+        if same {
+            rule_a != CollisionRule::PushOwnTeam
+        } else {
+            rule_a != CollisionRule::PushOtherTeams && rule_b != CollisionRule::PushOtherTeams
+        }
+    }
     pub fn members(&self, id: usize) -> impl Iterator<Item = &str> {
         self.membership
             .iter()
@@ -316,6 +358,14 @@ impl Board {
 impl Team {
     pub fn name(&self) -> &str {
         self.data.str("Name").unwrap_or_default()
+    }
+    pub fn collision_rule(&self) -> CollisionRule {
+        match self.data.str("CollisionRule").unwrap_or("always") {
+            "never" => CollisionRule::Never,
+            "pushOtherTeams" => CollisionRule::PushOtherTeams,
+            "pushOwnTeam" => CollisionRule::PushOwnTeam,
+            _ => CollisionRule::Always,
+        }
     }
     pub fn packet(&self, members: Option<&[&str]>) -> Bytes {
         let data = &self.data;

@@ -149,6 +149,997 @@ import net.minecraft.world.phys.Vec3;
 public final class MobProbe {
     static PrintWriter dump;
 
+    static String vec12(Vec3 v) {
+        return String.format(java.util.Locale.ROOT, "%.12f,%.12f,%.12f", v.x, v.y, v.z);
+    }
+
+    static void pushClear(ServerLevel world) {
+        var box = new net.minecraft.world.phys.AABB(-4, 95, -4, 24, 115, 24);
+        for (var e : world.getEntities((Entity) null, box, ent -> !(ent instanceof ServerPlayer))) {
+            e.discard();
+        }
+        world.tick(() -> true);
+    }
+
+    static Mob pushSpawn(ServerLevel world, net.minecraft.world.entity.EntityType<? extends Mob> type,
+            double x, double y, double z, boolean noAi, boolean zeroSpeed, boolean baby, boolean noGravity, long seed, long uuidLow) {
+        var mob = type.create(world, EntitySpawnReason.COMMAND);
+        mob.setUUID(new UUID(0, uuidLow));
+        mob.getRandom().setSeed(seed);
+        mob.setPos(x, y, z);
+        mob.setDeltaMovement(Vec3.ZERO);
+        mob.setOnGround(true);
+        mob.setNoGravity(noGravity);
+        mob.setNoAi(noAi);
+        if (baby) mob.setBaby(true);
+        if (zeroSpeed) {
+            var attr = mob.getAttribute(Attributes.MOVEMENT_SPEED);
+            if (attr != null) attr.setBaseValue(0.0);
+        }
+        if (!world.addFreshEntity(mob)) throw new IllegalStateException("Could not add " + mob);
+        return mob;
+    }
+
+    static void pushFloor(ServerLevel world, boolean pit) {
+        for (int x = 0; x <= 16; x++) {
+            for (int z = 0; z <= 16; z++) {
+                world.setBlock(new BlockPos(x, 99, z), Blocks.STONE.defaultBlockState(), Block.UPDATE_CLIENTS);
+                for (int y = 100; y <= 106; y++) {
+                    world.setBlock(new BlockPos(x, y, z), Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+                }
+            }
+        }
+        if (pit) {
+            for (int x = 7; x <= 9; x++) {
+                for (int z = 7; z <= 9; z++) {
+                    if (x == 8 && z == 8) continue;
+                    for (int y = 100; y <= 103; y++) {
+                        world.setBlock(new BlockPos(x, y, z), Blocks.STONE.defaultBlockState(), Block.UPDATE_CLIENTS);
+                    }
+                }
+            }
+        }
+    }
+
+    static void push(ServerLevel world) throws Exception {
+        var server = world.getServer();
+        var commands = server.getCommands();
+        var source = server.createCommandSourceStack().withSuppressedOutput();
+        server.setDifficulty(Difficulty.NORMAL, true);
+        world.getGameRules().set(GameRules.SPAWN_MOBS, false, server);
+        world.getGameRules().set(GameRules.ADVANCE_TIME, false, server);
+        world.getGameRules().set(GameRules.RANDOM_TICK_SPEED, 0, server);
+        world.getGameRules().set(GameRules.NATURAL_HEALTH_REGENERATION, false, server);
+        world.getGameRules().set(GameRules.MAX_ENTITY_CRAMMING, 24, server);
+        commands.performPrefixedCommand(source, "time set noon");
+        forceArea(world, 1);
+        pushFloor(world, false);
+        long nextUuid = 10_000;
+
+        // 1. Single-turn ordering check: does pushing happen before or after movement on A's turn?
+        {
+            pushClear(world);
+            var a = pushSpawn(world, EntityTypes.PIG, 8.0, 100.0, 8.0, false, true, false, false, 101, nextUuid++);
+            var b = pushSpawn(world, EntityTypes.PIG, 8.2, 100.0, 8.0, false, true, false, false, 102, nextUuid++);
+            dump.printf("turn start A %s %s B %s %s%n", vec12(a.position()), vec12(a.getDeltaMovement()),
+                vec12(b.position()), vec12(b.getDeltaMovement()));
+            world.tickNonPassenger(a);
+            dump.printf("turn afterA A %s %s B %s %s%n", vec12(a.position()), vec12(a.getDeltaMovement()),
+                vec12(b.position()), vec12(b.getDeltaMovement()));
+            world.tickNonPassenger(b);
+            dump.printf("turn afterB A %s %s B %s %s%n", vec12(a.position()), vec12(a.getDeltaMovement()),
+                vec12(b.position()), vec12(b.getDeltaMovement()));
+            world.tickNonPassenger(a);
+            dump.printf("turn afterA2 A %s %s B %s %s%n", vec12(a.position()), vec12(a.getDeltaMovement()),
+                vec12(b.position()), vec12(b.getDeltaMovement()));
+            world.tickNonPassenger(b);
+            dump.printf("turn afterB2 A %s %s B %s %s%n", vec12(a.position()), vec12(a.getDeltaMovement()),
+                vec12(b.position()), vec12(b.getDeltaMovement()));
+        }
+
+        // 2. Two overlapping pigs with various offsets and NoAI combinations.
+        record PairCase(String name, double dx, double dy, double dz, boolean noAiA, boolean noAiB, boolean noGravB) {}
+        var pairCases = List.of(
+            new PairCase("exact", 0.0, 0.0, 0.0, false, false, false),
+            new PairCase("tiny_005", 0.005, 0.0, 0.0, false, false, false),
+            new PairCase("tiny_010", 0.01, 0.0, 0.0, false, false, false),
+            new PairCase("tiny_015", 0.015, 0.0, 0.0, false, false, false),
+            new PairCase("tiny_050", 0.05, 0.0, 0.0, false, false, false),
+            new PairCase("x_200", 0.2, 0.0, 0.0, false, false, false),
+            new PairCase("z_200", 0.0, 0.0, 0.2, false, false, false),
+            new PairCase("diag", 0.2, 0.0, 0.1, false, false, false),
+            new PairCase("edge_89", 0.89, 0.0, 0.0, false, false, false),
+            new PairCase("edge_90", 0.90, 0.0, 0.0, false, false, false),
+            new PairCase("edge_91", 0.91, 0.0, 0.0, false, false, false),
+            new PairCase("dy_89", 0.2, 0.89, 0.0, false, false, true),
+            new PairCase("dy_90", 0.2, 0.90, 0.0, false, false, true),
+            new PairCase("dy_91", 0.2, 0.91, 0.0, false, false, true),
+            new PairCase("noai_both", 0.2, 0.0, 0.0, true, true, false),
+            new PairCase("noai_first", 0.2, 0.0, 0.0, true, false, false),
+            new PairCase("noai_second", 0.2, 0.0, 0.0, false, true, false)
+        );
+        for (var c : pairCases) {
+            pushClear(world);
+            var a = pushSpawn(world, EntityTypes.PIG, 8.0, 100.0, 8.0, c.noAiA, true, false, false, 201, nextUuid++);
+            var b = pushSpawn(world, EntityTypes.PIG, 8.0 + c.dx, 100.0 + c.dy, 8.0 + c.dz, c.noAiB, true, false, c.noGravB, 202, nextUuid++);
+            for (int tick = 1; tick <= 6; tick++) {
+                world.tick(() -> true);
+                dump.printf("pair %s %d A %s %s B %s %s%n", c.name, tick,
+                    vec12(a.position()), vec12(a.getDeltaMovement()),
+                    vec12(b.position()), vec12(b.getDeltaMovement()));
+            }
+        }
+
+        // 3. Several overlapping pigs in a cluster.
+        {
+            pushClear(world);
+            double[][] coords = {
+                {8.0, 8.0}, {8.1, 8.0}, {8.0, 8.15}, {8.15, 8.1}, {7.9, 7.95}
+            };
+            var pigs = new ArrayList<Mob>();
+            for (int i = 0; i < coords.length; i++) {
+                pigs.add(pushSpawn(world, EntityTypes.PIG, coords[i][0], 100.0, coords[i][1],
+                    false, true, false, false, 300 + i, nextUuid++));
+            }
+            for (int tick = 1; tick <= 8; tick++) {
+                world.tick(() -> true);
+                for (int i = 0; i < pigs.size(); i++) {
+                    var m = pigs.get(i);
+                    dump.printf("cluster %d %d %s %s%n", tick, i, vec12(m.position()), vec12(m.getDeltaMovement()));
+                }
+            }
+        }
+
+        // 4. Babies and different sizes (including dx > 1.0 between two wide mobs).
+        {
+            record SizeCase(String name, net.minecraft.world.entity.EntityType<? extends Mob> typeA, boolean babyA,
+                net.minecraft.world.entity.EntityType<? extends Mob> typeB, boolean babyB, double dx) {}
+            var sizeCases = List.of(
+                new SizeCase("baby_adult_pig", EntityTypes.PIG, true, EntityTypes.PIG, false, 0.2),
+                new SizeCase("baby_baby_pig", EntityTypes.PIG, true, EntityTypes.PIG, true, 0.2),
+                new SizeCase("baby_edge_in", EntityTypes.PIG, true, EntityTypes.PIG, false, 0.67),
+                new SizeCase("baby_edge_out", EntityTypes.PIG, true, EntityTypes.PIG, false, 0.68),
+                new SizeCase("chicken_cow", EntityTypes.CHICKEN, false, EntityTypes.COW, false, 0.2),
+                new SizeCase("golem_golem_110", EntityTypes.IRON_GOLEM, false, EntityTypes.IRON_GOLEM, false, 1.1),
+                new SizeCase("golem_golem_120", EntityTypes.IRON_GOLEM, false, EntityTypes.IRON_GOLEM, false, 1.2)
+            );
+            for (var c : sizeCases) {
+                pushClear(world);
+                var a = pushSpawn(world, c.typeA, 8.0, 100.0, 8.0, false, true, c.babyA, false, 401, nextUuid++);
+                var b = pushSpawn(world, c.typeB, 8.0 + c.dx, 100.0, 8.0, false, true, c.babyB, false, 402, nextUuid++);
+                for (int tick = 1; tick <= 6; tick++) {
+                    world.tick(() -> true);
+                    dump.printf("size %s %d A %s %s B %s %s%n", c.name, tick,
+                        vec12(a.position()), vec12(a.getDeltaMovement()),
+                        vec12(b.position()), vec12(b.getDeltaMovement()));
+                }
+            }
+        }
+
+        // 5. Sweep of mob types & non-living entities & special states: who pushes and who is pushed.
+        {
+            var mobTypes = List.<net.minecraft.world.entity.EntityType<? extends Mob>>of(
+                EntityTypes.PIG, EntityTypes.COW, EntityTypes.SHEEP, EntityTypes.CHICKEN, EntityTypes.MOOSHROOM,
+                EntityTypes.VILLAGER, EntityTypes.WANDERING_TRADER, EntityTypes.ZOMBIE, EntityTypes.HUSK,
+                EntityTypes.DROWNED, EntityTypes.ZOMBIE_VILLAGER, EntityTypes.FROSTBITE, EntityTypes.SKELETON,
+                EntityTypes.STRAY, EntityTypes.BOGGED, EntityTypes.PARCHED, EntityTypes.WITHER_SKELETON,
+                EntityTypes.CREEPER, EntityTypes.SPIDER, EntityTypes.CAVE_SPIDER, EntityTypes.SLIME,
+                EntityTypes.MAGMA_CUBE, EntityTypes.SILVERFISH, EntityTypes.ENDERMITE, EntityTypes.ENDERMAN,
+                EntityTypes.WITCH, EntityTypes.PILLAGER, EntityTypes.VINDICATOR, EntityTypes.EVOKER,
+                EntityTypes.RAVAGER, EntityTypes.VEX, EntityTypes.BLAZE, EntityTypes.GHAST, EntityTypes.WITHER,
+                EntityTypes.PHANTOM, EntityTypes.BAT, EntityTypes.BEE, EntityTypes.STRIDER, EntityTypes.HOGLIN,
+                EntityTypes.ZOGLIN, EntityTypes.PIGLIN, EntityTypes.PIGLIN_BRUTE, EntityTypes.ZOMBIFIED_PIGLIN,
+                EntityTypes.IRON_GOLEM, EntityTypes.SNOW_GOLEM, EntityTypes.COPPER_GOLEM, EntityTypes.CREAKING,
+                EntityTypes.HORSE, EntityTypes.DONKEY, EntityTypes.MULE, EntityTypes.SKELETON_HORSE,
+                EntityTypes.ZOMBIE_HORSE, EntityTypes.LLAMA, EntityTypes.TRADER_LLAMA, EntityTypes.CAMEL,
+                EntityTypes.CAMEL_HUSK, EntityTypes.ZOMBIE_NAUTILUS, EntityTypes.WOLF, EntityTypes.CAT,
+                EntityTypes.OCELOT, EntityTypes.PARROT, EntityTypes.RABBIT, EntityTypes.COD, EntityTypes.SALMON,
+                EntityTypes.PUFFERFISH, EntityTypes.TROPICAL_FISH, EntityTypes.SQUID, EntityTypes.GLOW_SQUID,
+                EntityTypes.AXOLOTL, EntityTypes.TADPOLE, EntityTypes.GUARDIAN, EntityTypes.ELDER_GUARDIAN
+            );
+            for (var type : mobTypes) {
+                pushClear(world);
+                String name = BuiltInRegistries.ENTITY_TYPE.getKey(type).getPath();
+                // Use NoAI=true with NoGravity=true so flyers/swimmers/hoppers stay at y=100
+                // and every type is 100% deterministic. (We verified above that NoAI still runs pushing.)
+                var pig = pushSpawn(world, EntityTypes.PIG, 8.0, 100.0, 8.0, true, true, false, true, 501, nextUuid++);
+                var other = pushSpawn(world, type, 8.2, 100.0, 8.0, true, true, false, true, 502, nextUuid++);
+                world.tickNonPassenger(pig);
+                var pigAfterPig = pig.getDeltaMovement();
+                var otherAfterPig = other.getDeltaMovement();
+                // Reset velocities and let other tick against pig.
+                pig.setPos(8.0, 100.0, 8.0);
+                pig.setDeltaMovement(Vec3.ZERO);
+                other.setPos(8.2, 100.0, 8.0);
+                other.setDeltaMovement(Vec3.ZERO);
+                world.tickNonPassenger(other);
+                var pigAfterOther = pig.getDeltaMovement();
+                var otherAfterOther = other.getDeltaMovement();
+                dump.printf("type %s pigTick pig=%s other=%s otherTick pig=%s other=%s%n",
+                    name, vec12(pigAfterPig), vec12(otherAfterPig), vec12(pigAfterOther), vec12(otherAfterOther));
+            }
+
+            // Special states: roosting bat, sleeping villager, climbing pig, dying pig, sitting wolf/cat/camel,
+            // riding/mounted mobs, non-living entities (item_frame, glow_item_frame, painting, item, xp_orb, arrow, end_crystal, tnt, falling_block).
+            // Roosting bat:
+            pushClear(world);
+            world.setBlock(new BlockPos(8, 101, 8), Blocks.STONE.defaultBlockState(), Block.UPDATE_CLIENTS);
+            var pig = pushSpawn(world, EntityTypes.PIG, 8.0, 100.0, 8.0, false, true, false, true, 511, nextUuid++);
+            var bat = (net.minecraft.world.entity.ambient.Bat) pushSpawn(world, EntityTypes.BAT, 8.2, 100.0, 8.0, false, true, false, true, 512, nextUuid++);
+            bat.setResting(true);
+            world.tickNonPassenger(pig);
+            dump.printf("special bat_resting pigTick pig=%s other=%s%n", vec12(pig.getDeltaMovement()), vec12(bat.getDeltaMovement()));
+            pig.setPos(8.0, 100.0, 8.0); pig.setDeltaMovement(Vec3.ZERO);
+            bat.setPos(8.2, 100.0, 8.0); bat.setDeltaMovement(Vec3.ZERO);
+            world.tickNonPassenger(bat);
+            dump.printf("special bat_resting otherTick pig=%s other=%s%n", vec12(pig.getDeltaMovement()), vec12(bat.getDeltaMovement()));
+            world.setBlock(new BlockPos(8, 101, 8), Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+
+            // Sleeping villager:
+            pushClear(world);
+            commands.performPrefixedCommand(source, "time set midnight");
+            commands.performPrefixedCommand(source, "setblock 8 100 8 red_bed[facing=south,part=head]");
+            commands.performPrefixedCommand(source, "setblock 8 100 7 red_bed[facing=south,part=foot]");
+            var villager = pushSpawn(world, EntityTypes.VILLAGER, 8.5, 100.0, 8.5, false, true, false, true, 513, nextUuid++);
+            villager.startSleeping(new BlockPos(8, 100, 8));
+            pig = pushSpawn(world, EntityTypes.PIG, 8.3, 100.0, 8.5, false, true, false, true, 514, nextUuid++);
+            world.tickNonPassenger(pig);
+            dump.printf("special villager_sleeping pigTick sleeping=%b pig=%s other=%s%n",
+                villager.isSleeping(), vec12(pig.getDeltaMovement()), vec12(villager.getDeltaMovement()));
+            pig.setPos(8.3, 100.0, 8.5); pig.setDeltaMovement(Vec3.ZERO);
+            villager.setDeltaMovement(Vec3.ZERO);
+            world.tickNonPassenger(villager);
+            dump.printf("special villager_sleeping otherTick sleeping=%b pig=%s other=%s%n",
+                villager.isSleeping(), vec12(pig.getDeltaMovement()), vec12(villager.getDeltaMovement()));
+            world.setBlock(new BlockPos(8, 100, 8), Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+            world.setBlock(new BlockPos(8, 100, 7), Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+            commands.performPrefixedCommand(source, "time set noon");
+
+            // Climbing pig on ladder:
+            pushClear(world);
+            world.setBlock(new BlockPos(8, 100, 7), Blocks.STONE.defaultBlockState(), Block.UPDATE_CLIENTS);
+            world.setBlock(new BlockPos(8, 100, 8), Blocks.LADDER.defaultBlockState()
+                .setValue(BlockStateProperties.HORIZONTAL_FACING, net.minecraft.core.Direction.SOUTH), Block.UPDATE_CLIENTS);
+            pig = pushSpawn(world, EntityTypes.PIG, 8.5, 100.0, 8.5, false, true, false, true, 515, nextUuid++);
+            var climber = pushSpawn(world, EntityTypes.PIG, 8.7, 100.0, 8.5, false, true, false, true, 516, nextUuid++);
+            world.tickNonPassenger(pig);
+            dump.printf("special pig_on_ladder pigTick pigClimb=%b otherClimb=%b pig=%s other=%s%n",
+                pig.onClimbable(), climber.onClimbable(), vec12(pig.getDeltaMovement()), vec12(climber.getDeltaMovement()));
+            // One pig OFF ladder, one ON ladder:
+            pushClear(world);
+            pig = pushSpawn(world, EntityTypes.PIG, 7.8, 100.0, 8.5, false, true, false, true, 517, nextUuid++);
+            climber = pushSpawn(world, EntityTypes.PIG, 8.2, 100.0, 8.5, false, true, false, true, 518, nextUuid++);
+            world.tickNonPassenger(pig);
+            dump.printf("special off_vs_ladder pigTick pigClimb=%b otherClimb=%b pig=%s other=%s%n",
+                pig.onClimbable(), climber.onClimbable(), vec12(pig.getDeltaMovement()), vec12(climber.getDeltaMovement()));
+            pig.setPos(7.8, 100.0, 8.5); pig.setDeltaMovement(Vec3.ZERO);
+            climber.setPos(8.2, 100.0, 8.5); climber.setDeltaMovement(Vec3.ZERO);
+            world.tickNonPassenger(climber);
+            dump.printf("special off_vs_ladder otherTick pigClimb=%b otherClimb=%b pig=%s other=%s%n",
+                pig.onClimbable(), climber.onClimbable(), vec12(pig.getDeltaMovement()), vec12(climber.getDeltaMovement()));
+            world.setBlock(new BlockPos(8, 100, 8), Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+            world.setBlock(new BlockPos(8, 100, 7), Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+
+            // Dying pig:
+            pushClear(world);
+            pig = pushSpawn(world, EntityTypes.PIG, 8.0, 100.0, 8.0, false, true, false, true, 519, nextUuid++);
+            var dying = pushSpawn(world, EntityTypes.PIG, 8.2, 100.0, 8.0, false, true, false, true, 520, nextUuid++);
+            dying.setHealth(0.0f);
+            world.tickNonPassenger(pig);
+            dump.printf("special dying_pig pigTick pig=%s other=%s%n", vec12(pig.getDeltaMovement()), vec12(dying.getDeltaMovement()));
+            pig.setPos(8.0, 100.0, 8.0); pig.setDeltaMovement(Vec3.ZERO);
+            dying.setPos(8.2, 100.0, 8.0); dying.setDeltaMovement(Vec3.ZERO);
+            world.tickNonPassenger(dying);
+            dump.printf("special dying_pig otherTick pig=%s other=%s%n", vec12(pig.getDeltaMovement()), vec12(dying.getDeltaMovement()));
+
+            // Sitting wolf & sitting camel:
+            pushClear(world);
+            pig = pushSpawn(world, EntityTypes.PIG, 8.0, 100.0, 8.0, false, true, false, true, 521, nextUuid++);
+            var wolf = (net.minecraft.world.entity.animal.wolf.Wolf) pushSpawn(world, EntityTypes.WOLF, 8.2, 100.0, 8.0, false, true, false, true, 522, nextUuid++);
+            wolf.setOrderedToSit(true);
+            wolf.setInSittingPose(true);
+            world.tickNonPassenger(pig);
+            dump.printf("special sitting_wolf pigTick pig=%s other=%s%n", vec12(pig.getDeltaMovement()), vec12(wolf.getDeltaMovement()));
+            pig.setPos(8.0, 100.0, 8.0); pig.setDeltaMovement(Vec3.ZERO);
+            wolf.setPos(8.2, 100.0, 8.0); wolf.setDeltaMovement(Vec3.ZERO);
+            world.tickNonPassenger(wolf);
+            dump.printf("special sitting_wolf otherTick pig=%s other=%s%n", vec12(pig.getDeltaMovement()), vec12(wolf.getDeltaMovement()));
+
+            // Rider and mount: zombie riding horse vs bystander pig overlapping horse, and overlapping rider.
+            pushClear(world);
+            var horse = pushSpawn(world, EntityTypes.HORSE, 8.0, 100.0, 8.0, false, true, false, false, 523, nextUuid++);
+            var rider = pushSpawn(world, EntityTypes.PIG, 8.0, 100.0, 8.0, false, true, false, false, 524, nextUuid++);
+            rider.startRiding(horse, true, false);
+            horse.positionRider(rider);
+            var bystander = pushSpawn(world, EntityTypes.PIG, 8.3, 100.0, 8.0, false, true, false, false, 525, nextUuid++);
+            world.tickNonPassenger(bystander);
+            dump.printf("special mounted_horse bystanderTick by=%s horse=%s rider=%s%n",
+                vec12(bystander.getDeltaMovement()), vec12(horse.getDeltaMovement()), vec12(rider.getDeltaMovement()));
+            bystander.setPos(8.3, 100.0, 8.0); bystander.setDeltaMovement(Vec3.ZERO);
+            horse.setPos(8.0, 100.0, 8.0); horse.setDeltaMovement(Vec3.ZERO); rider.setDeltaMovement(Vec3.ZERO);
+            world.tickNonPassenger(horse);
+            dump.printf("special mounted_horse horseTick by=%s horse=%s rider=%s%n",
+                vec12(bystander.getDeltaMovement()), vec12(horse.getDeltaMovement()), vec12(rider.getDeltaMovement()));
+
+            // Bystander overlapping rider's vertical height (horse height ~1.6, rider at y~101.2):
+            pushClear(world);
+            horse = pushSpawn(world, EntityTypes.HORSE, 8.0, 100.0, 8.0, false, true, false, true, 526, nextUuid++);
+            rider = pushSpawn(world, EntityTypes.PIG, 8.0, 100.0, 8.0, false, true, false, true, 527, nextUuid++);
+            rider.startRiding(horse, true, false);
+            horse.positionRider(rider);
+            bystander = pushSpawn(world, EntityTypes.PIG, 8.2, rider.getY(), 8.0, false, true, false, true, 528, nextUuid++);
+            world.tickNonPassenger(bystander);
+            dump.printf("special overlap_rider bystanderTick by=%s horse=%s rider=%s%n",
+                vec12(bystander.getDeltaMovement()), vec12(horse.getDeltaMovement()), vec12(rider.getDeltaMovement()));
+
+            // Detail checks for subtle cases:
+            // 1. Dying pig after deathTime > 0:
+            pushClear(world);
+            pig = pushSpawn(world, EntityTypes.PIG, 8.0, 100.0, 8.0, true, true, false, true, 530, nextUuid++);
+            var deadPig = pushSpawn(world, EntityTypes.PIG, 8.2, 100.0, 8.0, true, true, false, true, 531, nextUuid++);
+            deadPig.setHealth(0.0f);
+            deadPig.deathTime = 5;
+            world.tickNonPassenger(pig);
+            var dpPig1 = pig.getDeltaMovement();
+            var dpOther1 = deadPig.getDeltaMovement();
+            pig.setDeltaMovement(Vec3.ZERO); deadPig.setDeltaMovement(Vec3.ZERO);
+            world.tickNonPassenger(deadPig);
+            dump.printf("detail dead_pig5 pigTick pig=%s other=%s otherTick pig=%s other=%s%n",
+                vec12(dpPig1), vec12(dpOther1), vec12(pig.getDeltaMovement()), vec12(deadPig.getDeltaMovement()));
+
+            // 2. Ladder climber with initial vel alone vs with pig:
+            pushClear(world);
+            world.setBlock(new BlockPos(8, 100, 7), Blocks.STONE.defaultBlockState(), Block.UPDATE_CLIENTS);
+            world.setBlock(new BlockPos(8, 100, 8), Blocks.LADDER.defaultBlockState()
+                .setValue(BlockStateProperties.HORIZONTAL_FACING, net.minecraft.core.Direction.SOUTH), Block.UPDATE_CLIENTS);
+            var climbSolo = pushSpawn(world, EntityTypes.PIG, 8.2, 100.0, 8.5, true, true, false, true, 532, nextUuid++);
+            climbSolo.setDeltaMovement(0.2, 0.0, 0.0);
+            world.tickNonPassenger(climbSolo);
+            dump.printf("detail climb_solo_noai vel=%s%n", vec12(climbSolo.getDeltaMovement()));
+            pushClear(world);
+            var climbNoai = pushSpawn(world, EntityTypes.PIG, 8.2, 100.0, 8.5, true, true, false, true, 533, nextUuid++);
+            var offNoai = pushSpawn(world, EntityTypes.PIG, 7.8, 100.0, 8.5, true, true, false, true, 534, nextUuid++);
+            world.tickNonPassenger(climbNoai);
+            dump.printf("detail climb_vs_off_noai climbTick climb=%s off=%s%n",
+                vec12(climbNoai.getDeltaMovement()), vec12(offNoai.getDeltaMovement()));
+            world.setBlock(new BlockPos(8, 100, 8), Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+            world.setBlock(new BlockPos(8, 100, 7), Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+
+            // 3. Single-turn checks for boat+golem, cart+pig, pig+cart, cart+boat:
+            pushClear(world);
+            var bTurn = EntityTypes.OAK_BOAT.create(world, EntitySpawnReason.COMMAND);
+            bTurn.setUUID(new UUID(0, nextUuid++));
+            bTurn.setPos(8.0, 100.0, 8.0);
+            world.addFreshEntity(bTurn);
+            var gTurn = pushSpawn(world, EntityTypes.IRON_GOLEM, 8.6, 100.0, 8.0, true, true, false, true, 535, nextUuid++);
+            world.tickNonPassenger(bTurn);
+            dump.printf("detail boat_turn afterBoat bVel=%s gVel=%s%n", vec12(bTurn.getDeltaMovement()), vec12(gTurn.getDeltaMovement()));
+            bTurn.setPos(8.0, 100.0, 8.0); bTurn.setDeltaMovement(Vec3.ZERO);
+            gTurn.setPos(8.6, 100.0, 8.0); gTurn.setDeltaMovement(Vec3.ZERO);
+            world.tickNonPassenger(gTurn);
+            dump.printf("detail boat_turn afterGolem bVel=%s gVel=%s%n", vec12(bTurn.getDeltaMovement()), vec12(gTurn.getDeltaMovement()));
+
+            pushClear(world);
+            for (int x = 5; x <= 11; x++) {
+                world.setBlock(new BlockPos(x, 100, 8), Blocks.RAIL.defaultBlockState(), Block.UPDATE_CLIENTS);
+            }
+            var cTurn = EntityTypes.CHEST_MINECART.create(world, EntitySpawnReason.COMMAND);
+            cTurn.setUUID(new UUID(0, nextUuid++));
+            cTurn.setPos(8.5, 100.0625, 8.5);
+            world.addFreshEntity(cTurn);
+            var pTurn = pushSpawn(world, EntityTypes.PIG, 8.8, 100.0, 8.5, true, true, false, true, 536, nextUuid++);
+            world.tickNonPassenger(cTurn);
+            dump.printf("detail cart_turn afterCart cVel=%s pVel=%s%n", vec12(cTurn.getDeltaMovement()), vec12(pTurn.getDeltaMovement()));
+            cTurn.setPos(8.5, 100.0625, 8.5); cTurn.setDeltaMovement(Vec3.ZERO);
+            pTurn.setPos(8.8, 100.0, 8.5); pTurn.setDeltaMovement(Vec3.ZERO);
+            world.tickNonPassenger(pTurn);
+            dump.printf("detail cart_turn afterPig cVel=%s pVel=%s%n", vec12(cTurn.getDeltaMovement()), vec12(pTurn.getDeltaMovement()));
+            // Moving cart vs pig:
+            cTurn.setPos(8.5, 100.0625, 8.5); cTurn.setDeltaMovement(0.2, 0.0, 0.0);
+            pTurn.setPos(8.8, 100.0, 8.5); pTurn.setDeltaMovement(Vec3.ZERO);
+            world.tickNonPassenger(pTurn);
+            dump.printf("detail cart_moving_turn afterPig cVel=%s pVel=%s%n", vec12(cTurn.getDeltaMovement()), vec12(pTurn.getDeltaMovement()));
+            for (int x = 5; x <= 11; x++) {
+                world.setBlock(new BlockPos(x, 100, 8), Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+            }
+
+            // Boat vs minecart:
+            pushClear(world);
+            var bmc = EntityTypes.OAK_BOAT.create(world, EntitySpawnReason.COMMAND);
+            bmc.setUUID(new UUID(0, nextUuid++));
+            bmc.setPos(8.0, 100.0, 8.0);
+            world.addFreshEntity(bmc);
+            var cmc = EntityTypes.CHEST_MINECART.create(world, EntitySpawnReason.COMMAND);
+            cmc.setUUID(new UUID(0, nextUuid++));
+            cmc.setPos(8.6, 100.0, 8.0);
+            world.addFreshEntity(cmc);
+            world.tickNonPassenger(bmc);
+            dump.printf("detail boat_cart afterBoat bVel=%s cVel=%s%n", vec12(bmc.getDeltaMovement()), vec12(cmc.getDeltaMovement()));
+            bmc.setPos(8.0, 100.0, 8.0); bmc.setDeltaMovement(Vec3.ZERO);
+            cmc.setPos(8.6, 100.0, 8.0); cmc.setDeltaMovement(Vec3.ZERO);
+            world.tickNonPassenger(cmc);
+            dump.printf("detail boat_cart afterCart bVel=%s cVel=%s%n", vec12(bmc.getDeltaMovement()), vec12(cmc.getDeltaMovement()));
+
+            // 4. Bat cramming & rider in boat/cart cramming & cramming probability:
+            pushFloor(world, true);
+            world.getGameRules().set(GameRules.MAX_ENTITY_CRAMMING, 2, server);
+            pushClear(world);
+            var batPigs = new ArrayList<Mob>();
+            var bp0 = pushSpawn(world, EntityTypes.PIG, 8.5, 100.0, 8.5, true, true, false, false, 540, nextUuid++);
+            var bat1 = pushSpawn(world, EntityTypes.BAT, 8.5, 100.0, 8.5, true, true, false, true, 541, nextUuid++);
+            var bat2 = pushSpawn(world, EntityTypes.BAT, 8.5, 100.0, 8.5, true, true, false, true, 542, nextUuid++);
+            for (int t = 0; t < 40; t++) world.tick(() -> true);
+            dump.printf("detail cram_bats pigHp=%.1f bat1Hp=%.1f bat2Hp=%.1f%n", bp0.getHealth(), bat1.getHealth(), bat2.getHealth());
+
+            pushClear(world);
+            var horseCram = pushSpawn(world, EntityTypes.HORSE, 8.5, 100.0, 8.5, true, true, false, false, 543, nextUuid++);
+            float horseStart = horseCram.getHealth();
+            var riderCram = pushSpawn(world, EntityTypes.PIG, 8.5, 100.0, 8.5, true, true, false, false, 544, nextUuid++);
+            riderCram.startRiding(horseCram, true, false);
+            var cP1 = pushSpawn(world, EntityTypes.PIG, 8.5, 100.0, 8.5, true, true, false, false, 545, nextUuid++);
+            var cP2 = pushSpawn(world, EntityTypes.PIG, 8.5, 100.0, 8.5, true, true, false, false, 546, nextUuid++);
+            for (int t = 0; t < 40; t++) world.tick(() -> true);
+            dump.printf("detail cram_horse_rider horseStart=%.1f horseEnd=%.1f riderEnd=%.1f p1End=%.1f p2End=%.1f%n",
+                horseStart, horseCram.getHealth(), riderCram.getHealth(), cP1.getHealth(), cP2.getHealth());
+
+            // 1 pig in boat + 2 pigs (total 4 entities, boat + 3 pigs) with rule=2:
+            pushClear(world);
+            var boatCram = EntityTypes.OAK_CHEST_BOAT.create(world, EntitySpawnReason.COMMAND);
+            boatCram.setUUID(new UUID(0, nextUuid++));
+            boatCram.setPos(8.5, 100.0, 8.5);
+            world.addFreshEntity(boatCram);
+            var boatRider = pushSpawn(world, EntityTypes.PIG, 8.5, 100.0, 8.5, true, true, false, false, 547, nextUuid++);
+            boatRider.startRiding(boatCram, true, false);
+            var bp1 = pushSpawn(world, EntityTypes.PIG, 8.5, 100.0, 8.5, true, true, false, false, 548, nextUuid++);
+            var bp2 = pushSpawn(world, EntityTypes.PIG, 8.5, 100.0, 8.5, true, true, false, false, 549, nextUuid++);
+            for (int t = 0; t < 40; t++) world.tick(() -> true);
+            dump.printf("detail cram_boat_rider riderEnd=%.1f p1End=%.1f p2End=%.1f%n",
+                boatRider.getHealth(), bp1.getHealth(), bp2.getHealth());
+
+            // Cramming probability: 40 pigs on 1 tick with rule=1 (seeded!):
+            pushClear(world);
+            world.getGameRules().set(GameRules.MAX_ENTITY_CRAMMING, 1, server);
+            var probPigs = new ArrayList<Mob>();
+            for (int i = 0; i < 40; i++) {
+                probPigs.add(pushSpawn(world, EntityTypes.PIG, 8.5, 100.0, 8.5, true, true, false, false, 550 + i, nextUuid++));
+            }
+            world.tick(() -> true);
+            int hurtCount = 0;
+            for (var m : probPigs) if (m.getHealth() < m.getMaxHealth()) hurtCount++;
+            dump.printf("detail cram_prob hurt=%d/40%n", hurtCount);
+            world.getGameRules().set(GameRules.MAX_ENTITY_CRAMMING, 24, server);
+            pushFloor(world, false);
+
+            // Non-living entities: item_frame, glow_item_frame, item, xp_orb, arrow, end_crystal, tnt, falling_block, armor_stand.
+            pushClear(world);
+            world.setBlock(new BlockPos(8, 100, 7), Blocks.STONE.defaultBlockState(), Block.UPDATE_CLIENTS);
+            var frame = new net.minecraft.world.entity.decoration.ItemFrame(world, new BlockPos(8, 100, 8), net.minecraft.core.Direction.SOUTH);
+            frame.setUUID(new UUID(0, nextUuid++));
+            world.addFreshEntity(frame);
+            var glowFrame = new net.minecraft.world.entity.decoration.GlowItemFrame(world, new BlockPos(9, 100, 8), net.minecraft.core.Direction.SOUTH);
+            glowFrame.setUUID(new UUID(0, nextUuid++));
+            world.addFreshEntity(glowFrame);
+            var itemEnt = new net.minecraft.world.entity.item.ItemEntity(world, 8.2, 100.0, 8.0, new ItemStack(Items.STONE));
+            itemEnt.setUUID(new UUID(0, nextUuid++));
+            itemEnt.setDeltaMovement(Vec3.ZERO);
+            world.addFreshEntity(itemEnt);
+            var orb = new net.minecraft.world.entity.ExperienceOrb(world, 8.2, 100.0, 8.0, 1);
+            orb.setUUID(new UUID(0, nextUuid++));
+            orb.setDeltaMovement(Vec3.ZERO);
+            world.addFreshEntity(orb);
+            var crystal = EntityTypes.END_CRYSTAL.create(world, EntitySpawnReason.COMMAND);
+            crystal.setUUID(new UUID(0, nextUuid++));
+            crystal.setPos(8.2, 100.0, 8.0);
+            world.addFreshEntity(crystal);
+            var tnt = new PrimedTnt(world, 8.2, 100.0, 8.0, null);
+            tnt.setUUID(new UUID(0, nextUuid++));
+            tnt.setDeltaMovement(Vec3.ZERO);
+            tnt.setFuse(100);
+            world.addFreshEntity(tnt);
+            pig = pushSpawn(world, EntityTypes.PIG, 8.0, 100.0, 8.0, false, true, false, true, 529, nextUuid++);
+            world.tickNonPassenger(pig);
+            dump.printf("special non_living pig=%s frame=%s item=%s orb=%s crystal=%s tnt=%s%n",
+                vec12(pig.getDeltaMovement()), vec12(frame.getDeltaMovement()),
+                vec12(itemEnt.getDeltaMovement()), vec12(orb.getDeltaMovement()),
+                vec12(crystal.getDeltaMovement()), vec12(tnt.getDeltaMovement()));
+            world.setBlock(new BlockPos(8, 100, 7), Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+        }
+
+        // 6. Mob against Player (server side), plus player against player.
+        {
+            var client = new CombatClient();
+            var player = client.join(world, new GameProfile(new UUID(0, 1001), "PushPlayer"));
+            player.setNoGravity(true);
+            for (var mode : List.of(GameType.SURVIVAL, GameType.CREATIVE, GameType.ADVENTURE, GameType.SPECTATOR)) {
+                pushClear(world);
+                player.setGameMode(mode);
+                player.setPos(8.0, 100.0, 8.0);
+                player.setDeltaMovement(Vec3.ZERO);
+                player.setOnGround(true);
+                client.drain();
+                var pig = pushSpawn(world, EntityTypes.PIG, 8.2, 100.0, 8.0, false, true, false, false, 601, nextUuid++);
+                for (int tick = 1; tick <= 5; tick++) {
+                    world.tick(() -> true);
+                    player.doTick();
+                    dump.printf("player %s %d pPos=%s pVel=%s mPos=%s mVel=%s pkts=%s%n",
+                        mode.getName(), tick,
+                        vec12(player.position()), vec12(player.getDeltaMovement()),
+                        vec12(pig.position()), vec12(pig.getDeltaMovement()),
+                        client.drain());
+                }
+            }
+            // Player ticks alone vs pig ticks alone (turn order check for player):
+            pushClear(world);
+            player.setGameMode(GameType.SURVIVAL);
+            player.setPos(8.0, 100.0, 8.0);
+            player.setDeltaMovement(Vec3.ZERO);
+            client.drain();
+            var pig = pushSpawn(world, EntityTypes.PIG, 8.2, 100.0, 8.0, false, true, false, false, 602, nextUuid++);
+            player.doTick();
+            dump.printf("player_turn afterPlayer pPos=%s pVel=%s mPos=%s mVel=%s pkts=%s%n",
+                vec12(player.position()), vec12(player.getDeltaMovement()),
+                vec12(pig.position()), vec12(pig.getDeltaMovement()), client.drain());
+            player.setDeltaMovement(Vec3.ZERO);
+            pig.setDeltaMovement(Vec3.ZERO);
+            world.tickNonPassenger(pig);
+            dump.printf("player_turn afterPig pPos=%s pVel=%s mPos=%s mVel=%s pkts=%s%n",
+                vec12(player.position()), vec12(player.getDeltaMovement()),
+                vec12(pig.position()), vec12(pig.getDeltaMovement()), client.drain());
+
+            // Player sleeping vs pig:
+            pushClear(world);
+            commands.performPrefixedCommand(source, "time set midnight");
+            commands.performPrefixedCommand(source, "setblock 8 100 8 red_bed[facing=south,part=head]");
+            commands.performPrefixedCommand(source, "setblock 8 100 7 red_bed[facing=south,part=foot]");
+            player.setGameMode(GameType.SURVIVAL);
+            player.startSleeping(new BlockPos(8, 100, 8));
+            pig = pushSpawn(world, EntityTypes.PIG, 8.3, 100.0, 8.5, false, true, false, true, 603, nextUuid++);
+            world.tickNonPassenger(pig);
+            player.doTick();
+            dump.printf("player_sleeping sleeping=%b pVel=%s mVel=%s%n",
+                player.isSleeping(), vec12(player.getDeltaMovement()), vec12(pig.getDeltaMovement()));
+            player.stopSleeping();
+            world.setBlock(new BlockPos(8, 100, 8), Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+            world.setBlock(new BlockPos(8, 100, 7), Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+            commands.performPrefixedCommand(source, "time set noon");
+
+            // Player on ladder vs pig:
+            pushClear(world);
+            world.setBlock(new BlockPos(8, 100, 7), Blocks.STONE.defaultBlockState(), Block.UPDATE_CLIENTS);
+            world.setBlock(new BlockPos(8, 100, 8), Blocks.LADDER.defaultBlockState()
+                .setValue(BlockStateProperties.HORIZONTAL_FACING, net.minecraft.core.Direction.SOUTH), Block.UPDATE_CLIENTS);
+            player.setPos(8.5, 100.0, 8.5);
+            player.setDeltaMovement(Vec3.ZERO);
+            pig = pushSpawn(world, EntityTypes.PIG, 8.7, 100.0, 8.5, false, true, false, true, 604, nextUuid++);
+            world.tickNonPassenger(pig);
+            player.doTick();
+            dump.printf("player_ladder pClimb=%b pVel=%s mVel=%s%n",
+                player.onClimbable(), vec12(player.getDeltaMovement()), vec12(pig.getDeltaMovement()));
+            world.setBlock(new BlockPos(8, 100, 8), Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+            world.setBlock(new BlockPos(8, 100, 7), Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+
+            // Two survival players overlapping:
+            var client2 = new CombatClient();
+            var player2 = client2.join(world, new GameProfile(new UUID(0, 1002), "PushOther"));
+            player2.setNoGravity(true);
+            player.setGameMode(GameType.SURVIVAL);
+            player2.setGameMode(GameType.SURVIVAL);
+            player.setPos(8.0, 100.0, 8.0); player.setDeltaMovement(Vec3.ZERO);
+            player2.setPos(8.2, 100.0, 8.0); player2.setDeltaMovement(Vec3.ZERO);
+            client.drain(); client2.drain();
+            player.doTick();
+            player2.doTick();
+            dump.printf("player_pair p1Vel=%s p2Vel=%s p1Pkts=%s p2Pkts=%s%n",
+                vec12(player.getDeltaMovement()), vec12(player2.getDeltaMovement()),
+                client.drain(), client2.drain());
+            server.getPlayerList().remove(player2);
+
+            // 7. Vehicles: boats and minecarts against mobs and players.
+            // 7a. Full boat (chest boat with 1 passenger) vs pig:
+            pushClear(world);
+            player.setPos(2.0, 100.0, 2.0);
+            var chestBoat = EntityTypes.OAK_CHEST_BOAT.create(world, EntitySpawnReason.COMMAND);
+            chestBoat.setUUID(new UUID(0, nextUuid++));
+            chestBoat.setPos(8.0, 100.0, 8.0);
+            world.addFreshEntity(chestBoat);
+            var passenger = pushSpawn(world, EntityTypes.PIG, 8.0, 100.0, 8.0, false, true, false, false, 701, nextUuid++);
+            passenger.startRiding(chestBoat, true, false);
+            pig = pushSpawn(world, EntityTypes.PIG, 8.6, 100.0, 8.0, false, true, false, false, 702, nextUuid++);
+            for (int tick = 1; tick <= 6; tick++) {
+                world.tick(() -> true);
+                dump.printf("vehicle boat_full_pig %d vPos=%s vVel=%s mPos=%s mVel=%s%n", tick,
+                    vec12(chestBoat.position()), vec12(chestBoat.getDeltaMovement()),
+                    vec12(pig.position()), vec12(pig.getDeltaMovement()));
+            }
+
+            // 7b. Empty oak boat vs wide mob (iron golem, cannot board):
+            pushClear(world);
+            var boat = EntityTypes.OAK_BOAT.create(world, EntitySpawnReason.COMMAND);
+            boat.setUUID(new UUID(0, nextUuid++));
+            boat.setPos(8.0, 100.0, 8.0);
+            world.addFreshEntity(boat);
+            var golem = pushSpawn(world, EntityTypes.IRON_GOLEM, 8.6, 100.0, 8.0, false, true, false, false, 703, nextUuid++);
+            for (int tick = 1; tick <= 6; tick++) {
+                world.tick(() -> true);
+                dump.printf("vehicle boat_empty_golem %d vPos=%s vVel=%s mPos=%s mVel=%s%n", tick,
+                    vec12(boat.position()), vec12(boat.getDeltaMovement()),
+                    vec12(golem.position()), vec12(golem.getDeltaMovement()));
+            }
+
+            // 7c. Empty oak boat vs survival player:
+            pushClear(world);
+            boat = EntityTypes.OAK_BOAT.create(world, EntitySpawnReason.COMMAND);
+            boat.setUUID(new UUID(0, nextUuid++));
+            boat.setPos(8.0, 100.0, 8.0);
+            world.addFreshEntity(boat);
+            player.setPos(8.6, 100.0, 8.0);
+            player.setDeltaMovement(Vec3.ZERO);
+            for (int tick = 1; tick <= 6; tick++) {
+                world.tick(() -> true);
+                player.doTick();
+                dump.printf("vehicle boat_player %d vPos=%s vVel=%s pPos=%s pVel=%s%n", tick,
+                    vec12(boat.position()), vec12(boat.getDeltaMovement()),
+                    vec12(player.position()), vec12(player.getDeltaMovement()));
+            }
+            player.setPos(2.0, 100.0, 2.0);
+
+            // 7d. Two empty boats overlapping:
+            pushClear(world);
+            var boat1 = EntityTypes.OAK_BOAT.create(world, EntitySpawnReason.COMMAND);
+            boat1.setUUID(new UUID(0, nextUuid++));
+            boat1.setPos(8.0, 100.0, 8.0);
+            world.addFreshEntity(boat1);
+            var boat2 = EntityTypes.OAK_BOAT.create(world, EntitySpawnReason.COMMAND);
+            boat2.setUUID(new UUID(0, nextUuid++));
+            boat2.setPos(8.6, 100.0, 8.0);
+            world.addFreshEntity(boat2);
+            for (int tick = 1; tick <= 6; tick++) {
+                world.tick(() -> true);
+                dump.printf("vehicle boat_boat %d aPos=%s aVel=%s bPos=%s bVel=%s%n", tick,
+                    vec12(boat1.position()), vec12(boat1.getDeltaMovement()),
+                    vec12(boat2.position()), vec12(boat2.getDeltaMovement()));
+            }
+
+            // 7e. Stationary rideable minecart on rail vs pig:
+            pushClear(world);
+            for (int x = 5; x <= 11; x++) {
+                world.setBlock(new BlockPos(x, 100, 8), Blocks.RAIL.defaultBlockState(), Block.UPDATE_CLIENTS);
+            }
+            var cart = EntityTypes.MINECART.create(world, EntitySpawnReason.COMMAND);
+            cart.setUUID(new UUID(0, nextUuid++));
+            cart.setPos(8.5, 100.0625, 8.5);
+            world.addFreshEntity(cart);
+            pig = pushSpawn(world, EntityTypes.PIG, 8.8, 100.0, 8.5, false, true, false, false, 704, nextUuid++);
+            for (int tick = 1; tick <= 6; tick++) {
+                world.tick(() -> true);
+                dump.printf("vehicle cart_rail_pig %d vPos=%s vVel=%s mPos=%s mVel=%s ridden=%b%n", tick,
+                    vec12(cart.position()), vec12(cart.getDeltaMovement()),
+                    vec12(pig.position()), vec12(pig.getDeltaMovement()), !cart.getPassengers().isEmpty());
+            }
+
+            // 7f. Stationary chest minecart on rail vs pig:
+            pushClear(world);
+            var chestCart = EntityTypes.CHEST_MINECART.create(world, EntitySpawnReason.COMMAND);
+            chestCart.setUUID(new UUID(0, nextUuid++));
+            chestCart.setPos(8.5, 100.0625, 8.5);
+            world.addFreshEntity(chestCart);
+            pig = pushSpawn(world, EntityTypes.PIG, 8.8, 100.0, 8.5, false, true, false, false, 705, nextUuid++);
+            for (int tick = 1; tick <= 6; tick++) {
+                world.tick(() -> true);
+                dump.printf("vehicle chest_cart_rail_pig %d vPos=%s vVel=%s mPos=%s mVel=%s%n", tick,
+                    vec12(chestCart.position()), vec12(chestCart.getDeltaMovement()),
+                    vec12(pig.position()), vec12(pig.getDeltaMovement()));
+            }
+
+            // 7g. Stationary minecart on rail vs survival player:
+            pushClear(world);
+            cart = EntityTypes.MINECART.create(world, EntitySpawnReason.COMMAND);
+            cart.setUUID(new UUID(0, nextUuid++));
+            cart.setPos(8.5, 100.0625, 8.5);
+            world.addFreshEntity(cart);
+            player.setPos(8.8, 100.0, 8.5);
+            player.setDeltaMovement(Vec3.ZERO);
+            for (int tick = 1; tick <= 6; tick++) {
+                world.tick(() -> true);
+                player.doTick();
+                dump.printf("vehicle cart_rail_player %d vPos=%s vVel=%s pPos=%s pVel=%s%n", tick,
+                    vec12(cart.position()), vec12(cart.getDeltaMovement()),
+                    vec12(player.position()), vec12(player.getDeltaMovement()));
+            }
+            player.setPos(2.0, 100.0, 2.0);
+            for (int x = 5; x <= 11; x++) {
+                world.setBlock(new BlockPos(x, 100, 8), Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+            }
+
+            // 7h. Stationary minecart off-rail vs pig:
+            pushClear(world);
+            cart = EntityTypes.MINECART.create(world, EntitySpawnReason.COMMAND);
+            cart.setUUID(new UUID(0, nextUuid++));
+            cart.setPos(8.5, 100.0, 8.5);
+            world.addFreshEntity(cart);
+            pig = pushSpawn(world, EntityTypes.PIG, 8.8, 100.0, 8.5, false, true, false, false, 706, nextUuid++);
+            for (int tick = 1; tick <= 6; tick++) {
+                world.tick(() -> true);
+                dump.printf("vehicle cart_offrail_pig %d vPos=%s vVel=%s mPos=%s mVel=%s%n", tick,
+                    vec12(cart.position()), vec12(cart.getDeltaMovement()),
+                    vec12(pig.position()), vec12(pig.getDeltaMovement()));
+            }
+
+            // 8. max_entity_cramming: 0, 2, 24 (default), plus edge cases.
+            pushFloor(world, true);
+            // 8a. Basic counts at rule = 0, 2, 24:
+            record CramCase(String name, int rule, int count, int ticks) {}
+            for (var c : List.of(
+                new CramCase("rule0_30", 0, 30, 20),
+                new CramCase("rule2_2", 2, 2, 40),
+                new CramCase("rule2_3", 2, 3, 40),
+                new CramCase("rule24_24", 24, 24, 20),
+                new CramCase("rule24_25", 24, 25, 20)
+            )) {
+                pushClear(world);
+                world.getGameRules().set(GameRules.MAX_ENTITY_CRAMMING, c.rule, server);
+                var mobs = new ArrayList<Mob>();
+                for (int i = 0; i < c.count; i++) {
+                    mobs.add(pushSpawn(world, EntityTypes.PIG, 8.5, 100.0, 8.5, false, true, false, false, 800 + i, nextUuid++));
+                }
+                int hurtEvents = 0;
+                String dmgType = "-";
+                float firstLoss = 0;
+                int firstTick = -1;
+                for (int tick = 1; tick <= c.ticks; tick++) {
+                    float[] beforeHp = new float[mobs.size()];
+                    for (int i = 0; i < mobs.size(); i++) beforeHp[i] = mobs.get(i).getHealth();
+                    world.tick(() -> true);
+                    for (int i = 0; i < mobs.size(); i++) {
+                        float loss = beforeHp[i] - mobs.get(i).getHealth();
+                        if (loss > 0) {
+                            hurtEvents++;
+                            if (firstTick < 0) {
+                                firstTick = tick;
+                                firstLoss = loss;
+                                var src = mobs.get(i).getLastDamageSource();
+                                dmgType = src == null ? "null" : src.typeHolder().unwrapKey().map(k -> k.identifier().toString()).orElse("?");
+                            }
+                            if (c.name.equals("rule2_3")) {
+                                dump.printf("cram_tick %s tick=%d mob=%d loss=%.1f hp=%.1f%n", c.name, tick, i, loss, mobs.get(i).getHealth());
+                            }
+                        }
+                    }
+                }
+                dump.printf("cram %s rule=%d count=%d events=%d firstTick=%d loss=%.1f type=%s%n",
+                    c.name, c.rule, c.count, hurtEvents, firstTick, firstLoss, dmgType);
+            }
+
+            // 8b. Cramming edge cases at rule = 2:
+            world.getGameRules().set(GameRules.MAX_ENTITY_CRAMMING, 2, server);
+
+            // Boats counting toward cramming (1 pig + 2 chest boats):
+            pushClear(world);
+            pig = pushSpawn(world, EntityTypes.PIG, 8.5, 100.0, 8.5, false, true, false, false, 850, nextUuid++);
+            for (int i = 0; i < 2; i++) {
+                var b = EntityTypes.OAK_CHEST_BOAT.create(world, EntitySpawnReason.COMMAND);
+                b.setUUID(new UUID(0, nextUuid++));
+                b.setPos(8.5, 100.0, 8.5);
+                world.addFreshEntity(b);
+                var riderP = pushSpawn(world, EntityTypes.PIG, 8.5, 100.0, 8.5, false, true, false, false, 851 + i, nextUuid++);
+                riderP.startRiding(b, true, false);
+            }
+            for (int t = 0; t < 40 && pig.getHealth() == pig.getMaxHealth(); t++) world.tick(() -> true);
+            dump.printf("cram_edge boats hp=%.1f%n", pig.getHealth());
+
+            // Minecarts counting toward cramming (1 pig + 2 chest minecarts):
+            pushClear(world);
+            pig = pushSpawn(world, EntityTypes.PIG, 8.5, 100.0, 8.5, false, true, false, false, 853, nextUuid++);
+            for (int i = 0; i < 2; i++) {
+                var c = EntityTypes.CHEST_MINECART.create(world, EntitySpawnReason.COMMAND);
+                c.setUUID(new UUID(0, nextUuid++));
+                c.setPos(8.5, 100.0, 8.5);
+                world.addFreshEntity(c);
+            }
+            for (int t = 0; t < 40 && pig.getHealth() == pig.getMaxHealth(); t++) world.tick(() -> true);
+            dump.printf("cram_edge carts hp=%.1f%n", pig.getHealth());
+
+            // NoAI pigs: 3 NoAI pigs, and 1 AI + 2 NoAI pigs:
+            pushClear(world);
+            var noaiPigs = new ArrayList<Mob>();
+            for (int i = 0; i < 3; i++) {
+                noaiPigs.add(pushSpawn(world, EntityTypes.PIG, 8.5, 100.0, 8.5, true, true, false, false, 854 + i, nextUuid++));
+            }
+            for (int t = 0; t < 40; t++) world.tick(() -> true);
+            dump.printf("cram_edge noai_all hp=%.1f,%.1f,%.1f%n", noaiPigs.get(0).getHealth(), noaiPigs.get(1).getHealth(), noaiPigs.get(2).getHealth());
+
+            pushClear(world);
+            pig = pushSpawn(world, EntityTypes.PIG, 8.5, 100.0, 8.5, false, true, false, false, 857, nextUuid++);
+            var na1 = pushSpawn(world, EntityTypes.PIG, 8.5, 100.0, 8.5, true, true, false, false, 858, nextUuid++);
+            var na2 = pushSpawn(world, EntityTypes.PIG, 8.5, 100.0, 8.5, true, true, false, false, 859, nextUuid++);
+            for (int t = 0; t < 40 && pig.getHealth() == pig.getMaxHealth(); t++) world.tick(() -> true);
+            dump.printf("cram_edge ai_with_noai aiHp=%.1f na1Hp=%.1f na2Hp=%.1f%n", pig.getHealth(), na1.getHealth(), na2.getHealth());
+
+            // Climbing disables cramming (3 pigs on ladder):
+            pushClear(world);
+            world.setBlock(new BlockPos(8, 100, 8), Blocks.LADDER.defaultBlockState()
+                .setValue(BlockStateProperties.HORIZONTAL_FACING, net.minecraft.core.Direction.SOUTH), Block.UPDATE_CLIENTS);
+            var climbPigs = new ArrayList<Mob>();
+            for (int i = 0; i < 3; i++) {
+                climbPigs.add(pushSpawn(world, EntityTypes.PIG, 8.5, 100.0, 8.5, false, true, false, false, 860 + i, nextUuid++));
+            }
+            for (int t = 0; t < 40; t++) world.tick(() -> true);
+            dump.printf("cram_edge ladder onClimb=%b hp=%.1f,%.1f,%.1f%n",
+                climbPigs.get(0).onClimbable(), climbPigs.get(0).getHealth(), climbPigs.get(1).getHealth(), climbPigs.get(2).getHealth());
+            world.setBlock(new BlockPos(8, 100, 8), Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+
+            // Riding disables cramming on rider (1 pig riding horse + 2 pigs):
+            pushClear(world);
+            var mountH = pushSpawn(world, EntityTypes.HORSE, 8.5, 100.0, 8.5, false, true, false, false, 863, nextUuid++);
+            var riderM = pushSpawn(world, EntityTypes.PIG, 8.5, 100.0, 8.5, false, true, false, false, 864, nextUuid++);
+            riderM.startRiding(mountH, true, false);
+            var p1 = pushSpawn(world, EntityTypes.PIG, 8.5, 100.0, 8.5, false, true, false, false, 865, nextUuid++);
+            var p2 = pushSpawn(world, EntityTypes.PIG, 8.5, 100.0, 8.5, false, true, false, false, 866, nextUuid++);
+            for (int t = 0; t < 40; t++) world.tick(() -> true);
+            dump.printf("cram_edge riding mountHp=%.1f riderHp=%.1f p1Hp=%.1f p2Hp=%.1f%n",
+                mountH.getHealth(), riderM.getHealth(), p1.getHealth(), p2.getHealth());
+
+            // Player cramming (survival, creative, spectator) + spectator counting toward pig:
+            for (var mode : List.of(GameType.SURVIVAL, GameType.CREATIVE, GameType.SPECTATOR)) {
+                pushClear(world);
+                player.setGameMode(mode);
+                player.setHealth(player.getMaxHealth());
+                player.setPos(8.5, 100.0, 8.5);
+                var pm1 = pushSpawn(world, EntityTypes.PIG, 8.5, 100.0, 8.5, false, true, false, false, 867, nextUuid++);
+                var pm2 = pushSpawn(world, EntityTypes.PIG, 8.5, 100.0, 8.5, false, true, false, false, 868, nextUuid++);
+                for (int t = 0; t < 40; t++) {
+                    world.tick(() -> true);
+                    player.doTick();
+                }
+                dump.printf("cram_edge player_%s pHp=%.1f m1Hp=%.1f m2Hp=%.1f%n",
+                    mode.getName(), player.getHealth(), pm1.getHealth(), pm2.getHealth());
+            }
+            player.setPos(2.0, 100.0, 2.0);
+            player.setGameMode(GameType.SURVIVAL);
+            player.setHealth(player.getMaxHealth());
+
+            // Team collisionRule=never vs cramming (3 pigs on never team):
+            pushClear(world);
+            var sb = world.getScoreboard();
+            var tNeverCram = sb.addPlayerTeam("cram_never");
+            tNeverCram.setCollisionRule(net.minecraft.world.scores.Team.CollisionRule.NEVER);
+            var teamCramPigs = new ArrayList<Mob>();
+            for (int i = 0; i < 3; i++) {
+                var m = pushSpawn(world, EntityTypes.PIG, 8.5, 100.0, 8.5, false, true, false, false, 870 + i, nextUuid++);
+                sb.addPlayerToTeam(m.getScoreboardName(), tNeverCram);
+                teamCramPigs.add(m);
+            }
+            for (int t = 0; t < 40; t++) world.tick(() -> true);
+            dump.printf("cram_edge team_never hp=%.1f,%.1f,%.1f%n",
+                teamCramPigs.get(0).getHealth(), teamCramPigs.get(1).getHealth(), teamCramPigs.get(2).getHealth());
+            sb.removePlayerTeam(tNeverCram);
+
+            // Team collisionRule=never with 1 pig on never team + 2 unteamed pigs:
+            pushClear(world);
+            tNeverCram = sb.addPlayerTeam("cram_never");
+            tNeverCram.setCollisionRule(net.minecraft.world.scores.Team.CollisionRule.NEVER);
+            var tn0 = pushSpawn(world, EntityTypes.PIG, 8.5, 100.0, 8.5, false, true, false, false, 873, nextUuid++);
+            sb.addPlayerToTeam(tn0.getScoreboardName(), tNeverCram);
+            var tu1 = pushSpawn(world, EntityTypes.PIG, 8.5, 100.0, 8.5, false, true, false, false, 874, nextUuid++);
+            var tu2 = pushSpawn(world, EntityTypes.PIG, 8.5, 100.0, 8.5, false, true, false, false, 875, nextUuid++);
+            for (int t = 0; t < 40; t++) world.tick(() -> true);
+            dump.printf("cram_edge team_never_mixed neverHp=%.1f u1Hp=%.1f u2Hp=%.1f%n",
+                tn0.getHealth(), tu1.getHealth(), tu2.getHealth());
+            sb.removePlayerTeam(tNeverCram);
+
+            // 9. Team collision rules matrix (always, never, pushOtherTeams, pushOwnTeam, none).
+            world.getGameRules().set(GameRules.MAX_ENTITY_CRAMMING, 24, server);
+            pushFloor(world, false);
+            var tAlways1 = sb.addPlayerTeam("t_always1");
+            tAlways1.setCollisionRule(net.minecraft.world.scores.Team.CollisionRule.ALWAYS);
+            var tAlways2 = sb.addPlayerTeam("t_always2");
+            tAlways2.setCollisionRule(net.minecraft.world.scores.Team.CollisionRule.ALWAYS);
+            var tNever1 = sb.addPlayerTeam("t_never1");
+            tNever1.setCollisionRule(net.minecraft.world.scores.Team.CollisionRule.NEVER);
+            var tNever2 = sb.addPlayerTeam("t_never2");
+            tNever2.setCollisionRule(net.minecraft.world.scores.Team.CollisionRule.NEVER);
+            var tOther1 = sb.addPlayerTeam("t_other1");
+            tOther1.setCollisionRule(net.minecraft.world.scores.Team.CollisionRule.PUSH_OTHER_TEAMS);
+            var tOther2 = sb.addPlayerTeam("t_other2");
+            tOther2.setCollisionRule(net.minecraft.world.scores.Team.CollisionRule.PUSH_OTHER_TEAMS);
+            var tOwn1 = sb.addPlayerTeam("t_own1");
+            tOwn1.setCollisionRule(net.minecraft.world.scores.Team.CollisionRule.PUSH_OWN_TEAM);
+            var tOwn2 = sb.addPlayerTeam("t_own2");
+            tOwn2.setCollisionRule(net.minecraft.world.scores.Team.CollisionRule.PUSH_OWN_TEAM);
+
+            var teamMap = new java.util.LinkedHashMap<String, net.minecraft.world.scores.PlayerTeam>();
+            teamMap.put("none", null);
+            teamMap.put("always1", tAlways1);
+            teamMap.put("always2", tAlways2);
+            teamMap.put("never1", tNever1);
+            teamMap.put("never2", tNever2);
+            teamMap.put("other1", tOther1);
+            teamMap.put("other2", tOther2);
+            teamMap.put("own1", tOwn1);
+            teamMap.put("own2", tOwn2);
+
+            String[][] teamPairs = {
+                {"none", "none"},
+                {"none", "always1"}, {"none", "never1"}, {"none", "other1"}, {"none", "own1"},
+                {"always1", "always1"}, {"always1", "always2"},
+                {"never1", "never1"}, {"never1", "never2"},
+                {"other1", "other1"}, {"other1", "other2"},
+                {"own1", "own1"}, {"own1", "own2"},
+                {"always1", "never1"}, {"always1", "other1"}, {"always1", "own1"},
+                {"never1", "other1"}, {"never1", "own1"},
+                {"other1", "own1"},
+            };
+            for (var pair : teamPairs) {
+                pushClear(world);
+                var a = pushSpawn(world, EntityTypes.PIG, 8.0, 100.0, 8.0, false, true, false, false, 901, nextUuid++);
+                var b = pushSpawn(world, EntityTypes.PIG, 8.2, 100.0, 8.0, false, true, false, false, 902, nextUuid++);
+                if (teamMap.get(pair[0]) != null) sb.addPlayerToTeam(a.getScoreboardName(), teamMap.get(pair[0]));
+                if (teamMap.get(pair[1]) != null) sb.addPlayerToTeam(b.getScoreboardName(), teamMap.get(pair[1]));
+                world.tick(() -> true);
+                world.tick(() -> true);
+                dump.printf("team %s %s aVel=%s bVel=%s aPos=%s bPos=%s%n",
+                    pair[0], pair[1],
+                    vec12(a.getDeltaMovement()), vec12(b.getDeltaMovement()),
+                    vec12(a.position()), vec12(b.position()));
+            }
+
+            // Team collision rules with player and vehicles:
+            for (var ruleName : List.of("never1", "other1", "own1")) {
+                pushClear(world);
+                sb.addPlayerToTeam(player.getScoreboardName(), teamMap.get(ruleName));
+                player.setPos(8.0, 100.0, 8.0);
+                player.setDeltaMovement(Vec3.ZERO);
+                var mSame = pushSpawn(world, EntityTypes.PIG, 8.2, 100.0, 8.0, false, true, false, false, 950, nextUuid++);
+                sb.addPlayerToTeam(mSame.getScoreboardName(), teamMap.get(ruleName));
+                world.tick(() -> true);
+                player.doTick();
+                dump.printf("team_player same %s pVel=%s mVel=%s%n", ruleName, vec12(player.getDeltaMovement()), vec12(mSame.getDeltaMovement()));
+                pushClear(world);
+                player.setPos(8.0, 100.0, 8.0);
+                player.setDeltaMovement(Vec3.ZERO);
+                var mDiff = pushSpawn(world, EntityTypes.PIG, 8.2, 100.0, 8.0, false, true, false, false, 951, nextUuid++);
+                world.tick(() -> true);
+                player.doTick();
+                dump.printf("team_player diff %s pVel=%s mVel=%s%n", ruleName, vec12(player.getDeltaMovement()), vec12(mDiff.getDeltaMovement()));
+                sb.removePlayerFromTeam(player.getScoreboardName(), teamMap.get(ruleName));
+            }
+
+            // Team never / other / own vs full boat and minecart:
+            for (var entry : List.of(
+                    java.util.Map.entry("never", tNever1),
+                    java.util.Map.entry("other", tOther1),
+                    java.util.Map.entry("own", tOwn1))) {
+                pushClear(world);
+                var b = EntityTypes.OAK_CHEST_BOAT.create(world, EntitySpawnReason.COMMAND);
+                b.setUUID(new UUID(0, nextUuid++));
+                b.setPos(8.0, 100.0, 8.0);
+                world.addFreshEntity(b);
+                var rp = pushSpawn(world, EntityTypes.PIG, 8.0, 100.0, 8.0, false, true, false, false, 960, nextUuid++);
+                rp.startRiding(b, true, false);
+                var mTeam = pushSpawn(world, EntityTypes.PIG, 8.6, 100.0, 8.0, false, true, false, false, 961, nextUuid++);
+                sb.addPlayerToTeam(mTeam.getScoreboardName(), entry.getValue());
+                world.tick(() -> true);
+                world.tick(() -> true);
+                dump.printf("team_vehicle boat_%s vVel=%s mVel=%s%n",
+                    entry.getKey(), vec12(b.getDeltaMovement()), vec12(mTeam.getDeltaMovement()));
+
+                pushClear(world);
+                var c = EntityTypes.CHEST_MINECART.create(world, EntitySpawnReason.COMMAND);
+                c.setUUID(new UUID(0, nextUuid++));
+                c.setPos(8.5, 100.0, 8.5);
+                world.addFreshEntity(c);
+                mTeam = pushSpawn(world, EntityTypes.PIG, 8.8, 100.0, 8.5, false, true, false, false, 962, nextUuid++);
+                sb.addPlayerToTeam(mTeam.getScoreboardName(), entry.getValue());
+                world.tick(() -> true);
+                world.tick(() -> true);
+                dump.printf("team_vehicle cart_%s vVel=%s mVel=%s%n",
+                    entry.getKey(), vec12(c.getDeltaMovement()), vec12(mTeam.getDeltaMovement()));
+            }
+
+            server.getPlayerList().remove(player);
+        }
+    }
+
     static void portalBlocks(ServerLevel world) throws Exception {
         var server = world.getServer();
         var nether = server.getLevel(Level.NETHER);
@@ -819,7 +1810,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = List.of("guardian-boxed", "guardian-review", "guardians", "guardian-spawns", "wither", "paintings", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "zombie-doors", "mob-pickup", "creeper-drops", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
+            boolean live = List.of("push", "guardian-boxed", "guardian-review", "guardians", "guardian-spawns", "wither", "paintings", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "zombie-doors", "mob-pickup", "creeper-drops", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
                 "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
@@ -840,6 +1831,7 @@ public final class MobProbe {
             try (var file = new PrintWriter(Files.newBufferedWriter(Path.of(args[0].equals("aquatic-reload") ? "reload.txt" : "mobs.txt")))) {
                 dump = file;
                 switch (args[0]) {
+                    case "push" -> push(server.overworld());
                     case "paintings" -> paintings(server.overworld());
                     case "portal-blocks" -> portalBlocks(server.overworld());
                     case "utility", "egg-spawners" -> utility(server.overworld(), args[0].equals("egg-spawners"));

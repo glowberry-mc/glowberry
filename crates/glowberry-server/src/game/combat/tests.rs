@@ -926,7 +926,7 @@ fn cramming_counts_other_entities_and_zero_disables_it() {
     for limit in [0, 2, 1] {
         game.world.set_game_rule(rule, RuleValue::Int(limit));
         for _ in 0..128 {
-            game.tick_player_contact(1);
+            game.push_player_entities(1);
         }
         assert_eq!(
             game.players[1].vitals.last_damage,

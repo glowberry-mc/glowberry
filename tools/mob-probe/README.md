@@ -1503,3 +1503,21 @@ GLOWBERRY_CREEPER_DROPS_TRACE="$ref/creeper/mobs.txt" \
   and charged creeper blasts across 15 victim species, multi-victim groups
   (at most one head per charged creeper), a totem save, uncharged blasts
   and `mob_griefing`.
+
+## Entity pushing
+
+Run `tools/mob-probe/run.sh <fresh-directory> push` and set
+`GLOWBERRY_PUSH_TRACE` to its `mobs.txt`:
+
+```sh
+tools/mob-probe/run.sh "$ref/push" push
+GLOWBERRY_PUSH_TRACE="$ref/push/mobs.txt" cargo test -p glowberry-server --lib replay_vanilla_push
+```
+
+The probe records single-turn tick order, two-mob pairs across small and
+boundary offsets, a five-mob cluster, babies and different entity widths,
+a 72-type pushability sweep, special states (bats, sleeping villagers and
+players, ladders, dying mobs, riders, mounts and non-living entities),
+server-side player modes and packets, boats and minecarts,
+`max_entity_cramming` at 0, 2 and 24 with damage type and timing, and the
+scoreboard team collision rule matrix across mobs, players and vehicles.
