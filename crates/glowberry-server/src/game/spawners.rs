@@ -431,6 +431,20 @@ impl Game {
                     self.world.max_y(),
                 );
             }
+            Some(NaturalSpawn::Animal { ground_tag }) => {
+                let below = self.world.block(BlockPos::new(pos.x, pos.y - 1, pos.z));
+                let Some(chunk) = self.world.loaded(ChunkPos::of_block(pos)) else {
+                    return false;
+                };
+                let light = chunk.light();
+                let (lx, lz) = ((pos.x & 15) as usize, (pos.z & 15) as usize);
+                return super::spawning::animal_allows(
+                    ground_tag,
+                    below,
+                    light.level(Channel::Sky, lx, pos.y, lz),
+                    light.level(Channel::Block, lx, pos.y, lz),
+                );
+            }
             Some(
                 NaturalSpawn::Monster { .. }
                 | NaturalSpawn::Exposed { .. }
@@ -949,5 +963,130 @@ mod tests {
             95
         );
         reopened.shutdown();
+    }
+
+    #[test]
+    fn animal_spawner_light_matches_vanilla() {
+        use crate::{
+            block_entity::BlockEntityData,
+            game::entity_chunks::tests::{TestWorld, join_probe, load, open_game},
+        };
+        let Some(path) = std::env::var_os("GLOWBERRY_ANIMAL_LIGHT_TRACE") else {
+            return;
+        };
+        let trace = std::fs::read_to_string(path).unwrap();
+        let dir = TestWorld(
+            std::env::temp_dir().join(format!("glowberry-animal-spawner-{}", uuid::Uuid::new_v4())),
+        );
+        let mut game = open_game(&dir.0);
+        for cx in -1..=1 {
+            for cz in -1..=1 {
+                load(&mut game, ChunkPos { x: cx, z: cz });
+            }
+        }
+        game.world
+            .set_difficulty(glowberry_anvil::Difficulty::Normal);
+        join_probe(&mut game, [8.5, 160., 5.]);
+        let pos = BlockPos::new(8, 160, 8);
+        let target = BlockPos::new(10, 160, 8);
+        game.world.set_block(pos, block::SPAWNER);
+        let mut prev_sky = None;
+        let mut prev_block = None;
+        let mut cases = 0;
+        for row in trace
+            .lines()
+            .filter_map(|line| line.strip_prefix("spawner "))
+        {
+            let [animal, floor, time, sky, block_light, darken, expected] = row
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .try_into()
+                .unwrap();
+            let sky: u8 = sky.parse().unwrap();
+            let block_light: u8 = block_light.parse().unwrap();
+            let darken: u8 = darken.parse().unwrap();
+            let expected: usize = expected.parse().unwrap();
+            game.world
+                .set_day_time(if time == "night" { 18000 } else { 6000 });
+            game.world.step_time_and_weather();
+            assert_eq!(game.world.sky_darken(), darken, "{row}");
+            if prev_sky != Some(sky) {
+                let leaf_y = if sky == 15 {
+                    -1
+                } else {
+                    target.y + 14 - i32::from(sky)
+                };
+                for y in [target.y + 5, target.y + 6, target.y + 14] {
+                    let state = if y == leaf_y {
+                        block::OAK_LEAVES
+                    } else {
+                        block::AIR
+                    };
+                    for x in -8..=28 {
+                        for z in -8..=28 {
+                            game.world.set_block(BlockPos::new(x, y, z), state);
+                        }
+                    }
+                }
+                prev_sky = Some(sky);
+            }
+            if prev_block != Some(block_light) {
+                let at_target = if block_light == 15 {
+                    block::LIGHT.with_str("level", "15").unwrap()
+                } else {
+                    block::AIR
+                };
+                let above = if block_light == 8 || block_light == 9 {
+                    block::LIGHT
+                        .with_str("level", &(block_light + 2).to_string())
+                        .unwrap()
+                } else {
+                    block::AIR
+                };
+                game.world.set_block(target, at_target);
+                game.world
+                    .set_block(BlockPos::new(target.x, target.y + 2, target.z), above);
+                prev_block = Some(block_light);
+            }
+            let floor_state = glowberry_data::BlockId::from_name(floor)
+                .unwrap()
+                .default_state();
+            game.world
+                .set_block(BlockPos::new(target.x, target.y - 1, target.z), floor_state);
+            game.world.settle_test_light();
+            assert_eq!(game.world.sky_light(target), sky, "{row}");
+            assert_eq!(game.world.block_light(target), block_light, "{row}");
+            let nbt = Compound::new()
+                .with("id", "minecraft:mob_spawner")
+                .with("Delay", 0_i16)
+                .with("SpawnCount", 1_i16)
+                .with("MaxNearbyEntities", 1_i16)
+                .with("MinSpawnDelay", 3_i16)
+                .with("MaxSpawnDelay", 3_i16)
+                .with(
+                    "SpawnData",
+                    Compound::new().with(
+                        "entity",
+                        Compound::new().with("id", animal).with(
+                            "Pos",
+                            vec![Tag::Double(10.5), Tag::Double(160.0), Tag::Double(8.5)],
+                        ),
+                    ),
+                );
+            game.world
+                .set_block_entity(pos, BlockEntityData::from_nbt(Box::new(nbt)));
+            game.tick_spawners();
+            let actual = game
+                .entities
+                .mob_slots()
+                .map(|slot| game.entities.mob(slot))
+                .filter(|mob| mob.pos == [10.5, 160.0, 8.5])
+                .count();
+            assert_eq!(actual, expected, "{row}");
+            game.entities.remove_where(|_, slot| slot.is_mob());
+            cases += 1;
+        }
+        assert!(cases > 0);
+        game.world.shutdown();
     }
 }

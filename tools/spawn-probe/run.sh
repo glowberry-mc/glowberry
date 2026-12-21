@@ -11,7 +11,7 @@ fi
 if [[ ${1:-} == portal-spawns || ${1:-} == egg-spawners ]]; then
     exec "$here/../mob-probe/run.sh" "${2:?Pass a fresh output directory}" "$1"
 fi
-if [ "${1:-}" = pearls ] || [ "${1:-}" = cart ] || [ "${1:-}" = categories ]; then
+if [ "${1:-}" = pearls ] || [ "${1:-}" = cart ] || [ "${1:-}" = categories ] || [ "${1:-}" = animal-light ]; then
     exec "$here/../run-java.sh" "$here/RespawnProbe.java" "${2:?Pass a fresh output directory}" "$1"
 fi
 if [ "${1:-}" = respawn ]; then
