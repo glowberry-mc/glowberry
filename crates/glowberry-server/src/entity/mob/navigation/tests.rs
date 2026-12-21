@@ -1672,3 +1672,79 @@ fn surface_cache_updates_incrementally_without_wiping_distant_entries() {
     assert_eq!(map.path_revision(), path_rev);
     assert_eq!(map.surface_revision(), surface_rev);
 }
+
+#[test]
+fn amphibious_mobs_plan_from_mid_air_over_land_and_water() {
+    let land = Layout::platform();
+    let mut pool = Layout::platform();
+    for x in 0..16 {
+        for z in 0..16 {
+            pool.set(x, Y - 5, z, block::STONE);
+            for y in (Y - 4)..Y {
+                pool.set(x, y, z, block::WATER);
+            }
+        }
+    }
+    let mut finder = SearchScratch::default();
+    let mut rng = Rng::seeded(42);
+
+    for kind in ["drowned", "axolotl", "zombie_nautilus"] {
+        let airborne = Mob::new(test_type(kind), 1, [4.5, f64::from(Y + 4), 8.5]);
+        assert!(airborne.ty.navigation.can_plan(&land, &airborne), "{kind}");
+        let route = finder
+            .find(
+                &land,
+                &airborne,
+                Intent::Melee,
+                Some(BlockPos::new(12, Y, 8)),
+                &mut rng,
+            )
+            .unwrap_or_else(|| panic!("{kind} should plan from mid-air over land"));
+        assert_eq!(
+            BlockPos::from_packed(route.nodes[0]),
+            BlockPos::new(4, Y, 8),
+            "{kind} land start"
+        );
+        assert_eq!(
+            BlockPos::from_packed(*route.nodes.last().unwrap()),
+            BlockPos::new(12, Y, 8),
+            "{kind} land end"
+        );
+
+        let over_water = Mob::new(test_type(kind), 2, [4.5, f64::from(Y + 4), 8.5]);
+        let water_route = finder
+            .find(
+                &pool,
+                &over_water,
+                Intent::Melee,
+                Some(BlockPos::new(12, Y - 3, 8)),
+                &mut rng,
+            )
+            .unwrap_or_else(|| panic!("{kind} should plan from mid-air over water"));
+        assert_eq!(
+            BlockPos::from_packed(water_route.nodes[0]),
+            BlockPos::new(4, Y - 1, 8),
+            "{kind} water start"
+        );
+        assert_eq!(
+            BlockPos::from_packed(*water_route.nodes.last().unwrap()),
+            BlockPos::new(12, Y - 3, 8),
+            "{kind} water end"
+        );
+    }
+
+    // Air over the void still fails cleanly instead of panicking or looping.
+    let void = Layout::default();
+    let drowned = Mob::new(test_type("drowned"), 3, [4.5, f64::from(Y + 4), 8.5]);
+    assert!(
+        finder
+            .find(
+                &void,
+                &drowned,
+                Intent::Melee,
+                Some(BlockPos::new(12, Y, 8)),
+                &mut rng,
+            )
+            .is_none()
+    );
+}

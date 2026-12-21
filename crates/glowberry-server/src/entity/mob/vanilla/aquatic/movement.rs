@@ -42,7 +42,13 @@ impl Navigation for Water {
 
     fn start(&self, view: &mut View<'_>, mob: &Mob) -> Option<BlockPos> {
         if self.amphibious && mob.travel_fluid(view.terrain) != Some(TravelFluid::Water) {
-            return navigation::FARM_GROUND.start(view, mob);
+            let at = navigation::FARM_GROUND.start(view, mob)?;
+            if !view.terrain.block(at).data().is_air() {
+                return Some(at);
+            }
+            let at = navigation::FARM_GROUND.project(view, at)?;
+            let below = BlockPos::new(at.x, at.y - 1, at.z);
+            return Some(if open(view, below) { below } else { at });
         }
         self.project(view, block_at(mob.pos))
     }

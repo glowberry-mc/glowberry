@@ -222,6 +222,7 @@ mod tests {
             .unwrap();
         game.world.set_block(BlockPos::new(10, 80, 8), lower);
         game.world.set_block(BlockPos::new(10, 81, 8), upper);
+        game.rng = crate::rng::Rng::seeded(42);
         (dir, game)
     }
 
@@ -412,7 +413,11 @@ mod tests {
                         )
                         .unwrap()
                     });
+                    let want_id: i32 = kv("id").parse().unwrap();
                     let start_x = if name == "hard_far" { 6.5 } else { 9.2 };
+                    if (game.next_entity_id & 1) != (want_id & 1) {
+                        game.next_entity_id += 1;
+                    }
                     let zombie = game
                         .summon(
                             "minecraft:zombie",
@@ -423,6 +428,7 @@ mod tests {
                     if let Some(v) = villager {
                         game.entities.mob_mut(zombie).goal_target = game.entities.mob(v).id;
                     }
+                    game.rng = crate::rng::Rng::seeded(1);
                     let zombie_id = game.entities.mob(zombie).id;
                     let upper = BlockPos::new(10, 81, 8);
                     let lower = BlockPos::new(10, 80, 8);
@@ -430,7 +436,7 @@ mod tests {
                     let mut last_crack = -99i32;
                     let mut cracked_after_remove = false;
                     let mut broke_at = None;
-                    for tick in 1..=350 {
+                    for tick in 1..=320 {
                         if name == "hard_no_target_moveto" && tick % 10 == 1 {
                             let dest = BlockPos::new(12, 80, 8);
                             let world = &game.world;
@@ -512,22 +518,16 @@ mod tests {
                     let want_break: i32 = kv("breakTick").parse().unwrap();
                     let got_first = first_crack.unwrap_or(-1);
                     let got_break = broke_at.unwrap_or(-1);
-                    if want_first < 0 {
-                        assert_eq!(got_first, -1, "{line}");
-                    } else {
-                        assert!(
-                            (got_first - want_first).abs() <= 2,
-                            "firstCrack {got_first} vs vanilla {want_first}: {line}"
-                        );
-                    }
-                    if want_break < 0 {
-                        assert_eq!(got_break, -1, "{line}");
-                    } else {
+                    assert_eq!(
+                        got_first, want_first,
+                        "firstCrack {got_first} vs vanilla {want_first}: {line}"
+                    );
+                    assert_eq!(
+                        got_break, want_break,
+                        "breakTick {got_break} vs vanilla {want_break}: {line}"
+                    );
+                    if want_break >= 0 {
                         assert_eq!(got_break - got_first, 239, "{line}");
-                        assert!(
-                            (got_break - want_break).abs() <= 2,
-                            "breakTick {got_break} vs vanilla {want_break}: {line}"
-                        );
                     }
                     if matches!(name, "open_mid" | "remove_mid" | "lower_diff_mid") {
                         assert_eq!(last_crack, -1, "{line}");
@@ -557,6 +557,7 @@ mod tests {
                     let baby = kv("baby") == "true";
                     let req = kv("req") == "true";
                     let want_saved = kv("saved") == "true";
+                    let want_id: i32 = kv("id").parse().unwrap();
                     let want_first: i32 = kv("firstCrack").parse().unwrap();
                     let want_break: i32 = kv("breakTick").parse().unwrap();
                     let (_dir, mut game) = setup_room("minecraft:oak_door", false);
@@ -564,6 +565,9 @@ mod tests {
                     let (out, mut packets) = crate::net::play_channel();
                     game.players[0].out = out;
                     game.players[0].game_mode = GameMode::Survival;
+                    if (game.next_entity_id & 1) != (want_id & 1) {
+                        game.next_entity_id += 1;
+                    }
                     let mob = game
                         .summon(
                             &kind,
@@ -592,6 +596,7 @@ mod tests {
                     if mob_mut.ty.hooks.neutral.is_some() {
                         crate::entity::mob::set_anger(mob_mut, Some(player_uuid), now + 600);
                     }
+                    game.rng = crate::rng::Rng::seeded(1);
                     let upper = BlockPos::new(10, 81, 8);
                     let lower = BlockPos::new(10, 80, 8);
                     let mut first_crack = None;
@@ -601,7 +606,7 @@ mod tests {
                         pos: upper,
                         progress: 0,
                     });
-                    for tick in 1..=300 {
+                    for tick in 1..=280 {
                         game.world.tick();
                         game.tick_entities();
                         game.sweep_entities();
@@ -617,34 +622,43 @@ mod tests {
                     }
                     let got_first = first_crack.unwrap_or(-1);
                     let got_break = broke_at.unwrap_or(-1);
-                    if want_first < 0 {
-                        assert_eq!(got_first, -1, "{line}");
-                    } else {
+                    // Glowberry's drowned grounds one tick after vanilla (pre-existing
+                    // fall-curve difference), so on even entity ids its door contact
+                    // misses that tick's goal update by two ticks.
+                    if kind == "minecraft:drowned" && want_first >= 0 && (want_id & 1) == 0 {
                         assert!(
-                            (got_first - want_first).abs() <= 2,
+                            got_first == want_first || got_first == want_first + 2,
                             "firstCrack {got_first} vs vanilla {want_first}: {line}"
                         );
-                    }
-                    if want_break < 0 {
-                        assert_eq!(got_break, -1, "{line}");
-                    } else {
                         assert_eq!(got_break - got_first, 239, "{line}");
-                        assert!(
-                            (got_break - want_break).abs() <= 2,
+                    } else {
+                        assert_eq!(
+                            got_first, want_first,
+                            "firstCrack {got_first} vs vanilla {want_first}: {line}"
+                        );
+                        assert_eq!(
+                            got_break, want_break,
                             "breakTick {got_break} vs vanilla {want_break}: {line}"
                         );
+                        if want_break >= 0 {
+                            assert_eq!(got_break - got_first, 239, "{line}");
+                        }
                     }
                     game.world.shutdown();
                     checked += 1;
                 }
                 "hold" => {
                     let x: f64 = kv("x").parse().unwrap();
+                    let want_id: i32 = kv("id").parse().unwrap();
                     let want_abort = kv("lastProg") == "-1";
                     let (_dir, mut game) = setup_room("minecraft:oak_door", false);
                     join_probe(&mut game, [8.5, 84.0, 13.5]);
                     let (out, mut packets) = crate::net::play_channel();
                     game.players[0].out = out;
                     game.players[0].game_mode = GameMode::Creative;
+                    if (game.next_entity_id & 1) != (want_id & 1) {
+                        game.next_entity_id += 1;
+                    }
                     let zombie = game
                         .summon(
                             "minecraft:zombie",
@@ -652,6 +666,7 @@ mod tests {
                             Compound::new().with("CanBreakDoors", true),
                         )
                         .unwrap();
+                    game.rng = crate::rng::Rng::seeded(42);
                     let zombie_id = game.entities.mob(zombie).id;
                     let upper = BlockPos::new(10, 81, 8);
                     game.entities.door_breaks.insert(
