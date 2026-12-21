@@ -500,6 +500,8 @@ impl Game {
         if self.world.game_rules().advance_weather() && self.world.is_raining() {
             self.world.set_weather(0, 0, false, false);
         }
+        // The morning's sky shows on the tick everyone wakes.
+        self.world.settle_sky();
     }
 }
 

@@ -170,3 +170,20 @@ sky darkening and daylight detectors across `set` (ticks and markers), `add`,
 non-default rate, pause and partial-tick state to `world_clocks.dat`, and
 `time-clocks-restart` reopens the same world to verify persistence across a
 restart. Keep the recording and world outside version control.
+
+## Skipping the night
+
+Use a fresh directory outside the checkout:
+
+```sh
+tools/run-java.sh tools/scoreboard-probe/ScoreboardProbe.java "$ref" sleep-clock
+GLOWBERRY_SLEEP_CLOCK_TRACE="$ref/vanilla.tsv" cargo test -p glowberry-server --lib skipping_the_night_matches_vanilla_clock
+```
+
+The `sleep-clock` fixture puts one player to bed and runs whole server ticks
+until they wake, four times: with the clock running, with it paused, with
+`advance_time` off and during a thunderstorm. After each tick it records the
+game time, the overworld clock, sky darkening and the rain and thunder levels,
+and between ticks the `SetTime` packets. The replay compares the clocks in
+those packets but not their game time, which vanilla takes from before the
+tick advances it. Keep the recording and world outside version control.

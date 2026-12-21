@@ -2744,8 +2744,9 @@ impl Game {
             }
         }
         if self.dimension() == Dimension::Overworld {
-            self.skip_night();
+            // Vanilla skips the night after the clocks and weather advance.
             let step = self.world.step_time_and_weather();
+            self.skip_night();
             self.apply_time_weather(step);
             self.finish_joins();
             self.enter(Dimension::Overworld);
