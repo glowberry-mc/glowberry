@@ -8562,13 +8562,11 @@ public final class MobProbe {
         species.addAll(List.of(EntityTypes.PILLAGER, EntityTypes.BLAZE, EntityTypes.WITHER_SKELETON));
         boolean regional = System.getenv("GLOWBERRY_REGIONAL_SETUP") != null;
         if (regional) {
-            species.addAll(List.of(EntityTypes.SKELETON_HORSE, EntityTypes.CAMEL_HUSK, EntityTypes.ZOMBIE_NAUTILUS,
-                EntityTypes.ZOGLIN, EntityTypes.PIGLIN_BRUTE, EntityTypes.VILLAGER, EntityTypes.PHANTOM,
-                EntityTypes.CREAKING, EntityTypes.SILVERFISH, EntityTypes.CAVE_SPIDER, EntityTypes.ENDERMITE,
-                EntityTypes.COPPER_GOLEM, EntityTypes.BEE, EntityTypes.IRON_GOLEM, EntityTypes.SNOW_GOLEM,
-                EntityTypes.VINDICATOR, EntityTypes.EVOKER, EntityTypes.RAVAGER, EntityTypes.VEX, EntityTypes.GIANT,
-                EntityTypes.ILLUSIONER, EntityTypes.TADPOLE, EntityTypes.CAT, EntityTypes.WANDERING_TRADER,
-                EntityTypes.MULE, EntityTypes.TRADER_LLAMA, EntityTypes.FROSTBITE));
+            for (var type : BuiltInRegistries.ENTITY_TYPE) {
+                var entity = type.create(world, EntitySpawnReason.NATURAL);
+                if (entity instanceof Mob) species.add(type);
+                if (entity != null) entity.discard();
+            }
         }
         for (int plot = 0; plot < (regional ? 11 : 1); plot++) {
             int setupSeeds = !regional ? 8 : plot == 1 ? 150 : 32;
