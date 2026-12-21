@@ -998,13 +998,14 @@ public final class MobProbe {
             if (mountH instanceof net.minecraft.world.entity.animal.equine.AbstractHorse h) {
                 h.setTamed(true);
             }
+            float mountStart = mountH.getHealth();
             var riderM = pushSpawn(world, EntityTypes.PIG, 8.5, 100.0, 8.5, false, true, false, false, 864, nextUuid++);
             riderM.startRiding(mountH, true, false);
             var p1 = pushSpawn(world, EntityTypes.PIG, 8.5, 100.0, 8.5, false, true, false, false, 865, nextUuid++);
             var p2 = pushSpawn(world, EntityTypes.PIG, 8.5, 100.0, 8.5, false, true, false, false, 866, nextUuid++);
             for (int t = 0; t < 40; t++) world.tick(() -> true);
-            dump.printf("cram_edge riding mountHp=%.1f riderHp=%.1f p1Hp=%.1f p2Hp=%.1f%n",
-                mountH.getHealth(), riderM.getHealth(), p1.getHealth(), p2.getHealth());
+            dump.printf("cram_edge riding mountStart=%.1f mountHp=%.1f riderHp=%.1f p1Hp=%.1f p2Hp=%.1f%n",
+                mountStart, mountH.getHealth(), riderM.getHealth(), p1.getHealth(), p2.getHealth());
 
             // Sleeping player still crams with 2 overlapping pigs (rule=2):
             pushClear(world);
@@ -1028,6 +1029,44 @@ public final class MobProbe {
             world.setBlock(new BlockPos(8, 100, 8), Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
             world.setBlock(new BlockPos(8, 100, 7), Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
             commands.performPrefixedCommand(source, "time set noon");
+            pushFloor(world, true);
+
+            // Sleeping players and villagers count towards a mob's cramming count (rule=2):
+            for (var variant : List.of("none", "player_awake", "player_sleeping", "villager_awake", "villager_sleeping")) {
+                pushClear(world);
+                pushFloor(world, false);
+                world.getGameRules().set(GameRules.MAX_ENTITY_CRAMMING, 2, server);
+                commands.performPrefixedCommand(source, "time set midnight");
+                commands.performPrefixedCommand(source, "setblock 8 100 8 red_bed[facing=south,part=head]");
+                commands.performPrefixedCommand(source, "setblock 8 100 7 red_bed[facing=south,part=foot]");
+                Mob vill = null;
+                player.setPos(2.0, 100.0, 2.0);
+                player.setGameMode(GameType.SURVIVAL);
+                player.setHealth(player.getMaxHealth());
+                if (variant.startsWith("player")) {
+                    player.setPos(8.5, 100.0, 8.5);
+                    if (variant.endsWith("sleeping")) player.startSleeping(new BlockPos(8, 100, 8));
+                } else if (variant.startsWith("villager")) {
+                    vill = pushSpawn(world, EntityTypes.VILLAGER, 8.5, 100.0, 8.5, true, true, false, true, 880, nextUuid++);
+                    commands.performPrefixedCommand(source, "data merge entity " + vill.getStringUUID() + " {Invulnerable:1b}");
+                    if (variant.endsWith("sleeping")) vill.startSleeping(new BlockPos(8, 100, 8));
+                }
+                var q1 = pushSpawn(world, EntityTypes.PIG, 8.5, 100.0, 8.5, true, true, false, true, 881, nextUuid++);
+                var q2 = pushSpawn(world, EntityTypes.PIG, 8.5, 100.0, 8.5, true, true, false, true, 882, nextUuid++);
+                int firstHurt = -1;
+                for (int t = 0; t < 40; t++) {
+                    world.tick(() -> true);
+                    if (firstHurt < 0 && (q1.getHealth() < q1.getMaxHealth() || q2.getHealth() < q2.getMaxHealth())) firstHurt = t;
+                }
+                dump.printf("cram_sleepcount %s q1=%.1f q2=%.1f firstHurt=%d otherSleeping=%b%n", variant,
+                    q1.getHealth(), q2.getHealth(), firstHurt,
+                    vill != null ? vill.isSleeping() : player.isSleeping());
+                if (player.isSleeping()) player.stopSleeping();
+                player.setPos(2.0, 100.0, 2.0);
+                world.setBlock(new BlockPos(8, 100, 8), Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+                world.setBlock(new BlockPos(8, 100, 7), Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+                commands.performPrefixedCommand(source, "time set noon");
+            }
             pushFloor(world, true);
 
             // Player cramming (survival, creative, spectator) + spectator counting toward pig:
@@ -1186,6 +1225,41 @@ public final class MobProbe {
                 world.tick(() -> true);
                 dump.printf("team_vehicle cart_%s vVel=%s mVel=%s%n",
                     entry.getKey(), vec12(c.getDeltaMovement()), vec12(mTeam.getDeltaMovement()));
+            }
+
+            // 10. Large-entity prefilter margins: tall giant (downward) and wide ghast (horizontal).
+            for (double py : new double[] {103.0, 104.5, 106.0, 110.0}) {
+                pushClear(world);
+                var giant = pushSpawn(world, EntityTypes.GIANT, 8.5, 100.0, 8.5, true, true, false, true, 970, nextUuid++);
+                var gp = pushSpawn(world, EntityTypes.PIG, 8.9, py, 8.5, false, true, false, true, 971, nextUuid++);
+                world.tickNonPassenger(gp);
+                dump.printf("margin giant_pig y=%.1f pig=%s giant=%s%n", py, vec12(gp.getDeltaMovement()), vec12(giant.getDeltaMovement()));
+                gp.setPos(8.9, py, 8.5);
+                gp.setDeltaMovement(Vec3.ZERO);
+                giant.setDeltaMovement(Vec3.ZERO);
+                world.tickNonPassenger(giant);
+                dump.printf("margin giant_turn y=%.1f pig=%s giant=%s%n", py, vec12(gp.getDeltaMovement()), vec12(giant.getDeltaMovement()));
+            }
+            pushClear(world);
+            var giantPlayer = pushSpawn(world, EntityTypes.GIANT, 8.5, 100.0, 8.5, false, true, false, true, 972, nextUuid++);
+            player.setPos(8.9, 106.0, 8.5);
+            player.setDeltaMovement(Vec3.ZERO);
+            world.tickNonPassenger(giantPlayer);
+            dump.printf("margin giant_player_mob giant=%s player=%s%n", vec12(giantPlayer.getDeltaMovement()), vec12(player.getDeltaMovement()));
+            giantPlayer.setDeltaMovement(Vec3.ZERO);
+            giantPlayer.setPos(8.5, 100.0, 8.5);
+            player.setDeltaMovement(Vec3.ZERO);
+            player.setPos(8.9, 106.0, 8.5);
+            player.doTick();
+            dump.printf("margin giant_player_turn giant=%s player=%s%n", vec12(giantPlayer.getDeltaMovement()), vec12(player.getDeltaMovement()));
+            player.setPos(2.0, 100.0, 2.0);
+
+            for (double dx : new double[] {1.2, 2.3}) {
+                pushClear(world);
+                pushSpawn(world, EntityTypes.GHAST, 8.5, 100.0, 8.5, true, true, false, true, 973, nextUuid++);
+                var gp = pushSpawn(world, EntityTypes.PIG, 8.5 + dx, 101.0, 8.5, false, true, false, true, 974, nextUuid++);
+                world.tickNonPassenger(gp);
+                dump.printf("margin ghast_pig dx=%.1f pig=%s%n", dx, vec12(gp.getDeltaMovement()));
             }
 
             server.getPlayerList().remove(player);

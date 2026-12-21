@@ -285,7 +285,7 @@ impl Game {
         self.tick_knots();
     }
 
-    fn tick_tree(&mut self, slot: Slot, shade: u8, parent: Option<(Vehicle, i32)>) {
+    pub(super) fn tick_tree(&mut self, slot: Slot, shade: u8, parent: Option<(Vehicle, i32)>) {
         if !self.crossings.is_empty()
             && self
                 .crossings

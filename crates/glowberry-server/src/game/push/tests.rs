@@ -1232,9 +1232,8 @@ fn replay_vanilla_push() {
                         "{line}"
                     );
                     // Rider's seat sits above the pigs (y > 100.9); vanilla's
-                    // horizontal horse seat offset clips the 1x1 pit wall and
-                    // suffocates the rider, which is a pre-existing mount
-                    // offset difference rather than cramming.
+                    // horizontal horse seat offset (tracked in #259) clips the
+                    // 1x1 pit wall and suffocates the rider.
                     let _ = parse_f32(&f, "riderEnd");
                     assert_eq!(game.entities.mob(p1).health < 10.0, exp_p1_hurt, "{line}");
                     assert_eq!(game.entities.mob(p2).health < 10.0, exp_p2_hurt, "{line}");
@@ -1919,16 +1918,54 @@ fn replay_vanilla_push() {
         game.players[0].position = [2.0, 100.0, 2.0];
     }
 
-    // 10. Cramming (`cram`, `cram_tick`, `cram_edge`), read directly from the trace.
+    // 10. Cramming (`cram`, `cram_tick`, `cram_edge`, `cram_sleepcount`), read directly from the trace.
     {
         build_floor(&mut game, true);
         let cram_rule = find_rule("max_entity_cramming").unwrap();
-        let mut cram_tick_losses = Vec::<(f32, f32)>::new();
+        let mut cram_ticks = Vec::<(i32, usize, f32, f32)>::new();
         for line in trace.lines().filter(|l| l.starts_with("cram_tick ")) {
             let f: Vec<_> = line.split_whitespace().collect();
-            cram_tick_losses.push((parse_f32(&f, "loss"), parse_f32(&f, "hp")));
+            let tick: i32 = field_value(&f, "tick").parse().unwrap();
+            let mob: usize = field_value(&f, "mob").parse().unwrap();
+            let loss = parse_f32(&f, "loss");
+            let hp = parse_f32(&f, "hp");
+            cram_ticks.push((tick, mob, loss, hp));
             checked += 1;
         }
+        assert!(
+            !cram_ticks.is_empty(),
+            "expected cram_tick entries in trace"
+        );
+        let trace_hit_loss = cram_ticks
+            .iter()
+            .map(|&(_, _, loss, _)| loss)
+            .fold(0.0_f32, f32::max);
+        let mut trace_last_hit = std::collections::HashMap::<usize, i32>::new();
+        let mut trace_min_gap = i32::MAX;
+        for &(tick, mob, loss, hp) in &cram_ticks {
+            assert!(loss > 0.0, "cram_tick loss must be positive");
+            if hp > 0.0 {
+                assert!(
+                    (loss - trace_hit_loss).abs() < 1e-4,
+                    "non-fatal cram_tick loss {loss} != {trace_hit_loss}"
+                );
+            } else {
+                assert!(
+                    loss <= trace_hit_loss + 1e-4,
+                    "fatal cram_tick loss {loss} > {trace_hit_loss}"
+                );
+            }
+            if let Some(prev) = trace_last_hit.insert(mob, tick) {
+                trace_min_gap = trace_min_gap.min(tick - prev);
+            }
+        }
+        // Vanilla's hurt invulnerability keeps consecutive hits on the same mob
+        // at least 10 ticks apart.
+        let min_hit_gap = trace_min_gap.min(10);
+        assert!(
+            trace_min_gap >= 10,
+            "trace cram_tick gap {trace_min_gap} < 10"
+        );
 
         for line in trace.lines().filter(|l| l.starts_with("cram ")) {
             let f: Vec<_> = line.split_whitespace().collect();
@@ -1956,14 +1993,32 @@ fn replay_vanilla_push() {
                 .collect();
             let mut first_loss = None;
             let mut saw_death = false;
-            for _ in 0..ticks {
+            let mut saw_repeat = false;
+            let mut last_hit = vec![None::<i32>; mobs.len()];
+            for tick in 1..=ticks {
                 let before: Vec<f32> = mobs.iter().map(|&m| game.entities.mob(m).health).collect();
                 game.tick_entities();
-                for (&m, prev) in mobs.iter().zip(before) {
+                for (i, (&m, prev)) in mobs.iter().zip(before).enumerate() {
                     let hp = game.entities.mob(m).health;
                     let loss = prev - hp;
                     if loss > 0.0 {
                         first_loss.get_or_insert(loss);
+                        if f[1] == "rule2_3" {
+                            let expected = prev.min(trace_hit_loss);
+                            assert!(
+                                (loss - expected).abs() < 1e-4,
+                                "{line}: tick {tick} mob {i} loss {loss} != {expected}"
+                            );
+                            if let Some(prev_tick) = last_hit[i] {
+                                assert!(
+                                    tick - prev_tick >= min_hit_gap,
+                                    "{line}: mob {i} hit again after {} ticks (< {min_hit_gap})",
+                                    tick - prev_tick
+                                );
+                                saw_repeat = true;
+                            }
+                            last_hit[i] = Some(tick);
+                        }
                         if hp <= 0.0 {
                             saw_death = true;
                         }
@@ -1975,10 +2030,14 @@ fn replay_vanilla_push() {
             } else {
                 assert_eq!(first_loss, Some(exp_loss), "{line}");
                 assert_eq!(exp_type, DamageKind::Cramming.registry_name(), "{line}");
-                if f[1] == "rule2_3" && cram_tick_losses.iter().any(|&(_, hp)| hp == 0.0) {
+                if f[1] == "rule2_3" && cram_ticks.iter().any(|&(_, _, _, hp)| hp == 0.0) {
                     assert!(
                         saw_death,
                         "{line}: expected at least one fatal cramming hit"
+                    );
+                    assert!(
+                        saw_repeat,
+                        "{line}: expected at least one repeat cramming hit"
                     );
                 }
             }
@@ -2204,11 +2263,11 @@ fn replay_vanilla_push() {
                     }
                     assert_eq!(
                         game.entities.mob(horse).health < horse_start,
-                        parse_f32(&f, "mountHp") < 53.0,
+                        parse_f32(&f, "mountHp") < parse_f32(&f, "mountStart"),
                         "{line}"
                     );
-                    // See `detail cram_horse_rider` on the pre-existing horse
-                    // seat offset in the 1x1 pit.
+                    // Unchecked: vanilla's horse seat offset (tracked in #259)
+                    // clips the 1x1 pit wall and suffocates the rider.
                     let _ = parse_f32(&f, "riderHp");
                     assert_eq!(
                         game.entities.mob(p1).health < 10.0,
@@ -2594,6 +2653,204 @@ fn replay_vanilla_push() {
         }
     }
 
+    // 10b. Sleeping players and villagers still count towards cramming (`cram_sleepcount`).
+    {
+        let cram_rule = find_rule("max_entity_cramming").unwrap();
+        for line in trace.lines().filter(|l| l.starts_with("cram_sleepcount ")) {
+            let f: Vec<_> = line.split_whitespace().collect();
+            let variant = f[1];
+            clear_entities(&mut game);
+            build_floor(&mut game, false);
+            game.world.set_game_rule(cram_rule, RuleValue::Int(2));
+            game.world.set_day_time(18_000);
+            place_red_bed(&mut game, true);
+            game.players[0].position = [2.0, 100.0, 2.0];
+            game.players[0].game_mode = GameMode::Survival;
+            game.players[0].sleep.bed = None;
+            game.players[0].vitals.health = 20.0;
+            game.players[0].vitals.invulnerable_ticks = 0;
+            game.players[0].vitals.last_damage = None;
+            game.players[0].spawn_protection = 0;
+            let mut vill = None;
+            if variant.starts_with("player") {
+                game.players[0].position = [8.5, 100.0, 8.5];
+                if variant.ends_with("sleeping") {
+                    game.players[0].sleep.bed = Some(BlockPos::new(8, 100, 8));
+                }
+            } else if variant.starts_with("villager") {
+                let mut nbt = Compound::new();
+                nbt.insert("NoAI", true);
+                nbt.insert("NoGravity", true);
+                nbt.insert("Invulnerable", true);
+                let v = game
+                    .summon("minecraft:villager", [8.5, 100.0, 8.5], nbt)
+                    .unwrap();
+                if variant.ends_with("sleeping") {
+                    game.entities.mob_mut(v).villager_mut().unwrap().sleeping =
+                        Some(BlockPos::new(8, 100, 8));
+                }
+                vill = Some(v);
+            }
+            let q1 = spawn_mob(&mut game, "pig", [8.5, 100.0, 8.5], true, true, false, true);
+            let q2 = spawn_mob(&mut game, "pig", [8.5, 100.0, 8.5], true, true, false, true);
+            let mut first_hurt = -1_i32;
+            for tick in 0..40 {
+                game.tick_entities();
+                if first_hurt < 0
+                    && (game.entities.mob(q1).health < 10.0 || game.entities.mob(q2).health < 10.0)
+                {
+                    first_hurt = tick;
+                }
+            }
+            let other_sleeping = vill.map_or_else(
+                || game.players[0].sleep.bed.is_some(),
+                |v| game.entities.mob(v).villager().unwrap().sleeping.is_some(),
+            );
+            assert_eq!(
+                other_sleeping,
+                field_value(&f, "otherSleeping") == "true",
+                "{line}"
+            );
+            let exp_hurt = parse_f32(&f, "q1") < 10.0 || parse_f32(&f, "q2") < 10.0;
+            assert_eq!(first_hurt >= 0, exp_hurt, "{line}");
+            assert_eq!(
+                field_value(&f, "firstHurt").parse::<i32>().unwrap() >= 0,
+                exp_hurt,
+                "{line}"
+            );
+            game.players[0].sleep.bed = None;
+            game.players[0].position = [2.0, 100.0, 2.0];
+            clear_red_bed(&mut game);
+            checked += 1;
+        }
+    }
+
+    // 11. Large-entity prefilter margins (`margin`): tall giant and wide ghast.
+    {
+        let cram_rule = find_rule("max_entity_cramming").unwrap();
+        game.world.set_game_rule(cram_rule, RuleValue::Int(24));
+        build_floor(&mut game, false);
+        game.world.board_mut().teams.clear();
+        game.world.board_mut().membership.clear();
+        for line in trace.lines().filter(|l| l.starts_with("margin ")) {
+            let f: Vec<_> = line.split_whitespace().collect();
+            clear_entities(&mut game);
+            game.players[0].position = [2.0, 100.0, 2.0];
+            game.players[0].game_mode = GameMode::Survival;
+            game.players[0].sleep.bed = None;
+            match f[1] {
+                "giant_pig" => {
+                    let py: f64 = field_value(&f, "y").parse().unwrap();
+                    let _giant = spawn_mob(
+                        &mut game,
+                        "giant",
+                        [8.5, 100.0, 8.5],
+                        true,
+                        true,
+                        false,
+                        true,
+                    );
+                    let pig = spawn_mob(&mut game, "pig", [8.9, py, 8.5], false, true, false, true);
+                    game.tick_mob(pig, 0);
+                    assert_xz_close(
+                        game.entities.mob(pig).vel,
+                        parse_vec(field_value(&f, "pig")),
+                        1e-6,
+                        line,
+                    );
+                }
+                "giant_turn" => {
+                    let py: f64 = field_value(&f, "y").parse().unwrap();
+                    let giant = spawn_mob(
+                        &mut game,
+                        "giant",
+                        [8.5, 100.0, 8.5],
+                        true,
+                        true,
+                        false,
+                        true,
+                    );
+                    let pig = spawn_mob(&mut game, "pig", [8.9, py, 8.5], false, true, false, true);
+                    game.tick_mob(giant, 0);
+                    assert_xz_close(
+                        game.entities.mob(pig).vel,
+                        parse_vec(field_value(&f, "pig")),
+                        1e-6,
+                        line,
+                    );
+                }
+                "giant_player_mob" => {
+                    let giant = spawn_mob(
+                        &mut game,
+                        "giant",
+                        [8.5, 100.0, 8.5],
+                        false,
+                        true,
+                        false,
+                        true,
+                    );
+                    game.players[0].position = [8.9, 106.0, 8.5];
+                    game.tick_mob(giant, 0);
+                    assert_xz_close(
+                        game.entities.mob(giant).vel,
+                        parse_vec(field_value(&f, "giant")),
+                        1e-6,
+                        line,
+                    );
+                }
+                "giant_player_turn" => {
+                    let giant = spawn_mob(
+                        &mut game,
+                        "giant",
+                        [8.5, 100.0, 8.5],
+                        false,
+                        true,
+                        false,
+                        true,
+                    );
+                    game.players[0].position = [8.9, 106.0, 8.5];
+                    game.push_player_entities(0);
+                    assert_xz_close(
+                        game.entities.mob(giant).vel,
+                        parse_vec(field_value(&f, "giant")),
+                        1e-6,
+                        line,
+                    );
+                }
+                "ghast_pig" => {
+                    let dx: f64 = field_value(&f, "dx").parse().unwrap();
+                    let _ghast = spawn_mob(
+                        &mut game,
+                        "ghast",
+                        [8.5, 100.0, 8.5],
+                        true,
+                        true,
+                        false,
+                        true,
+                    );
+                    let pig = spawn_mob(
+                        &mut game,
+                        "pig",
+                        [8.5 + dx, 101.0, 8.5],
+                        false,
+                        true,
+                        false,
+                        true,
+                    );
+                    game.tick_mob(pig, 0);
+                    assert_xz_close(
+                        game.entities.mob(pig).vel,
+                        parse_vec(field_value(&f, "pig")),
+                        1e-6,
+                        line,
+                    );
+                }
+                other => panic!("unexpected margin case {other}"),
+            }
+            checked += 1;
+        }
+    }
+
     assert_eq!(
         checked, total_lines,
         "replay must cover every line of the vanilla push recording"
@@ -2915,6 +3172,38 @@ fn team_collision_rules_gate_pushing_and_cramming() {
         game.tick_entities();
     }
     assert!(pigs.iter().all(|&s| game.entities.mob(s).health == 10.0));
+    game.world.shutdown();
+}
+
+#[test]
+fn unseated_rider_is_not_repositioned_by_tick_tree() {
+    let (_dir, mut game) = fresh_game();
+    let boat = game
+        .summon(
+            "minecraft:oak_chest_boat",
+            [8.5, 100.0, 8.5],
+            Compound::new(),
+        )
+        .unwrap();
+    let boat_id = game.entities.boat(boat).id;
+    let vehicle = crate::entity::riding::Vehicle::of(boat).unwrap();
+    let pig = spawn_mob(
+        &mut game,
+        "pig",
+        [20.0, 100.0, 20.0],
+        true,
+        true,
+        false,
+        true,
+    );
+    // The pig is no longer seated on the boat, so `tick_tree` must not snap it
+    // back to the vehicle's seat after ticking it.
+    game.tick_tree(pig, 0, Some((vehicle, boat_id)));
+    assert_eq!(
+        game.entities.mob(pig).pos,
+        [20.0, 100.0, 20.0],
+        "unseated mob must not be snapped back to its former mount"
+    );
     game.world.shutdown();
 }
 

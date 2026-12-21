@@ -171,10 +171,11 @@ impl Game {
         };
 
         // Check entity positions before reading `ty.hooks` or building hitboxes.
-        // Matches `visit_sections`'s 2-block horizontal and 4-block downward reach.
+        // Matches `visit_sections`'s 2-block horizontal reach; y only bounds
+        // from above because tall entities (such as giants) have feet well
+        // below the overlap.
         let min_x = bounds.min[0] - 2.0;
         let max_x = bounds.max[0] + 2.0;
-        let min_y = bounds.min[1] - 4.0;
         let max_y = bounds.max[1];
         let min_z = bounds.min[2] - 2.0;
         let max_z = bounds.max[2] + 2.0;
@@ -194,7 +195,6 @@ impl Game {
                         || b.pos[0] >= max_x
                         || b.pos[2] <= min_z
                         || b.pos[2] >= max_z
-                        || b.pos[1] <= min_y
                         || b.pos[1] >= max_y
                         || b.removed
                         || !intersects(&bounds, &b.bounds())
@@ -212,7 +212,6 @@ impl Game {
                         || c.pos[0] >= max_x
                         || c.pos[2] <= min_z
                         || c.pos[2] >= max_z
-                        || c.pos[1] <= min_y
                         || c.pos[1] >= max_y
                         || c.removed
                         || !intersects(&bounds, &c.bounds())
@@ -230,14 +229,12 @@ impl Game {
                         || m.pos[0] >= max_x
                         || m.pos[2] <= min_z
                         || m.pos[2] >= max_z
-                        || m.pos[1] <= min_y
                         || m.pos[1] >= max_y
                         || !m.ty.hooks.pushable
                         || m.health <= 0.0
                         || m.death_ticks >= 20
                         || !intersects(&bounds, &m.bbox())
                         || self.has_passengers(m.id)
-                        || mob_is_sleeping(m)
                         || mob_on_climbable(&self.world, m)
                     {
                         return;
@@ -245,6 +242,12 @@ impl Game {
                     if has_teams
                         && !board.allows_push(self_team, board.entity_team_index(m.uuid.as_u128()))
                     {
+                        return;
+                    }
+                    if mob_is_sleeping(m) {
+                        if m.vehicle == 0 {
+                            non_passengers += 1;
+                        }
                         return;
                     }
                     m.vehicle == 0
@@ -264,11 +267,9 @@ impl Game {
                 || player.position[0] >= max_x
                 || player.position[2] <= min_z
                 || player.position[2] >= max_z
-                || player.position[1] <= min_y
                 || player.position[1] >= max_y
                 || player.vitals.is_dead()
                 || player.game_mode == GameMode::Spectator
-                || player.sleep.bed.is_some()
                 || !intersects(&bounds, &player.hitbox())
             {
                 continue;
@@ -282,7 +283,7 @@ impl Game {
             if player.controls.vehicle == 0 {
                 non_passengers += 1;
             }
-            if pushes {
+            if pushes && player.sleep.bed.is_none() {
                 players.push(index);
             }
         }
@@ -406,7 +407,6 @@ impl Game {
 
         let min_x = bounds.min[0] - 2.0;
         let max_x = bounds.max[0] + 2.0;
-        let min_y = bounds.min[1] - 4.0;
         let max_y = bounds.max[1];
         let min_z = bounds.min[2] - 2.0;
         let max_z = bounds.max[2] + 2.0;
@@ -422,7 +422,6 @@ impl Game {
                         || b.pos[0] >= max_x
                         || b.pos[2] <= min_z
                         || b.pos[2] >= max_z
-                        || b.pos[1] <= min_y
                         || b.pos[1] >= max_y
                         || b.removed
                         || !intersects(&bounds, &b.bounds())
@@ -440,7 +439,6 @@ impl Game {
                         || c.pos[0] >= max_x
                         || c.pos[2] <= min_z
                         || c.pos[2] >= max_z
-                        || c.pos[1] <= min_y
                         || c.pos[1] >= max_y
                         || c.removed
                         || !intersects(&bounds, &c.bounds())
@@ -458,14 +456,12 @@ impl Game {
                         || m.pos[0] >= max_x
                         || m.pos[2] <= min_z
                         || m.pos[2] >= max_z
-                        || m.pos[1] <= min_y
                         || m.pos[1] >= max_y
                         || !m.ty.hooks.pushable
                         || m.health <= 0.0
                         || m.death_ticks >= 20
                         || !intersects(&bounds, &m.bbox())
                         || self.has_passengers(m.id)
-                        || mob_is_sleeping(m)
                         || mob_on_climbable(&self.world, m)
                     {
                         return;
@@ -473,6 +469,12 @@ impl Game {
                     if has_teams
                         && !board.allows_push(self_team, board.entity_team_index(m.uuid.as_u128()))
                     {
+                        return;
+                    }
+                    if mob_is_sleeping(m) {
+                        if m.vehicle == 0 {
+                            non_passengers += 1;
+                        }
                         return;
                     }
                     m.vehicle == 0
@@ -491,11 +493,9 @@ impl Game {
                 || other.position[0] >= max_x
                 || other.position[2] <= min_z
                 || other.position[2] >= max_z
-                || other.position[1] <= min_y
                 || other.position[1] >= max_y
                 || other.vitals.is_dead()
                 || other.game_mode == GameMode::Spectator
-                || other.sleep.bed.is_some()
                 || !intersects(&bounds, &other.hitbox())
             {
                 continue;
