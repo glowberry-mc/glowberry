@@ -535,3 +535,109 @@ fn zombie_variants_cross_the_bank() {
     assert_eq!(rows, 4);
     game.world.shutdown();
 }
+
+#[test]
+fn drowned_chase_starts_from_ground_and_mid_air_like_vanilla() {
+    // Rows from the vanilla chase probe (rc-chase4 / amph-air):
+    // ground y=80 (move 2, attack 60), air y=84 (move 11, attack 70),
+    // air y=88 (move 16, attack 74), and air y=84 over a water pool.
+    for (name, start_y, max_move, max_attack) in [
+        ("drowned_land", 80.0, 2, 61),
+        ("drowned_air_84", 84.0, 12, 71),
+        ("drowned_air_88", 88.0, 17, 76),
+    ] {
+        let dir = TestWorld(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
+        let mut game = open_game(&dir.0);
+        game.world.set_difficulty(Difficulty::Normal);
+        game.world.set_day_time(18_000);
+        game.world.step_time_and_weather();
+        for cx in 0..=1 {
+            load(&mut game, ChunkPos { x: cx, z: 0 });
+        }
+        for x in 0..=20 {
+            for z in 4..=12 {
+                game.world.set_block(BlockPos::new(x, 79, z), block::STONE);
+                for y in 80..=92 {
+                    game.world.set_block(BlockPos::new(x, y, z), block::AIR);
+                }
+            }
+        }
+        let target = game
+            .summon(
+                "minecraft:villager",
+                [12.5, 80.0, 8.5],
+                Compound::new().with("NoAI", true),
+            )
+            .unwrap();
+        game.entities.mob_mut(target).health = 1024.0;
+        let drowned = game
+            .summon("minecraft:drowned", [4.5, start_y, 8.5], Compound::new())
+            .unwrap();
+        game.entities.mob_mut(drowned).goal_target = game.entities.mob(target).id;
+        game.rng = crate::rng::Rng::seeded(42);
+
+        let mut first_move = -1;
+        let mut first_attack = -1;
+        for tick in 1..=120 {
+            game.world.tick();
+            game.tick_entities();
+            game.sweep_entities();
+            if first_move < 0 && (game.entities.mob(drowned).pos[0] - 4.5).abs() > 0.01 {
+                first_move = tick;
+            }
+            if first_attack < 0 && game.entities.mob(target).health < 1024.0 {
+                first_attack = tick;
+                break;
+            }
+        }
+        assert!(
+            first_move > 0 && first_move <= max_move,
+            "{name}: firstMove={first_move}, expected <= {max_move}"
+        );
+        assert!(
+            first_attack > 0 && first_attack <= max_attack,
+            "{name}: firstAttack={first_attack}, expected <= {max_attack}"
+        );
+        game.world.shutdown();
+    }
+
+    // Drowned summoned in mid-air over water plans on its first tick instead
+    // of taking the 15-tick failed-search penalty.
+    let dir = TestWorld(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
+    let mut game = open_game(&dir.0);
+    game.world.set_difficulty(Difficulty::Normal);
+    game.world.set_day_time(18_000);
+    game.world.step_time_and_weather();
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    for x in 0..16 {
+        for z in 2..=14 {
+            game.world.set_block(BlockPos::new(x, 75, z), block::STONE);
+            for y in 76..=79 {
+                game.world.set_block(BlockPos::new(x, y, z), block::WATER);
+            }
+            for y in 80..=90 {
+                game.world.set_block(BlockPos::new(x, y, z), block::AIR);
+            }
+        }
+    }
+    let target = game
+        .summon(
+            "minecraft:villager",
+            [11.5, 77.0, 8.5],
+            Compound::new().with("NoAI", true),
+        )
+        .unwrap();
+    let drowned = game
+        .summon("minecraft:drowned", [3.5, 84.0, 8.5], Compound::new())
+        .unwrap();
+    game.entities.mob_mut(drowned).goal_target = game.entities.mob(target).id;
+    game.rng = crate::rng::Rng::seeded(42);
+    game.world.tick();
+    game.tick_entities();
+    game.sweep_entities();
+    assert!(
+        game.entities.mob(drowned).has_path(),
+        "drowned over water should plan a route on tick 1 instead of failing"
+    );
+    game.world.shutdown();
+}

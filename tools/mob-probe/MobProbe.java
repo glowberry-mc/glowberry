@@ -10218,7 +10218,7 @@ public final class MobProbe {
                 if (lower.equals("air")) {
                     long items = world.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
                         new net.minecraft.world.phys.AABB(new BlockPos(10, 80, 8)).inflate(4)).size();
-                    dump.printf("broken seed=%d tick=%d items=%d%n", seed, tick, items);
+                    dump.printf("broken seed=%d id=%d tick=%d items=%d%n", seed, zombie.getId(), tick, items);
                     break;
                 }
             }
@@ -10297,8 +10297,8 @@ public final class MobProbe {
                     break;
                 }
             }
-            dump.printf("scenario %s firstCrack=%d breakTick=%d lastCrack=%d finalDoor=%s mid=%s%n",
-                s.name, firstCrack, breakTick, lastCrackProgress,
+            dump.printf("scenario %s id=%d firstCrack=%d breakTick=%d lastCrack=%d finalDoor=%s mid=%s%n",
+                s.name, zombie.getId(), firstCrack, breakTick, lastCrackProgress,
                 BuiltInRegistries.BLOCK.getKey(world.getBlockState(new BlockPos(10, 80, 8)).getBlock()).getPath(), midEvents);
         }
 
@@ -10342,8 +10342,8 @@ public final class MobProbe {
                             break;
                         }
                     }
-                    dump.printf("variant %s baby=%b req=%b saved=%b firstCrack=%d breakTick=%d%n",
-                        kind, baby, flag, savedFlag, firstCrack, breakTick);
+                    dump.printf("variant %s baby=%b req=%b saved=%b id=%d firstCrack=%d breakTick=%d%n",
+                        kind, baby, flag, savedFlag, mob.getId(), firstCrack, breakTick);
                 }
             }
         }
@@ -10374,7 +10374,7 @@ public final class MobProbe {
                 }
                 witness.events.clear();
             }
-            dump.printf("hold x=%.2f distToCentre=%.3f lastProg=%d%n", x, Math.abs(10.5 - x), lastProg);
+            dump.printf("hold x=%.2f distToCentre=%.3f id=%d lastProg=%d%n", x, Math.abs(10.5 - x), zombie.getId(), lastProg);
         }
 
         world.getServer().getPlayerList().remove(observer);
