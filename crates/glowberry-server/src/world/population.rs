@@ -2,13 +2,14 @@
 
 use glowberry_data::{Aabb, EntityTypeId, TagKey, spawns, tags};
 use glowberry_features::random::{CarverRandom, FeatureRandom};
+use glowberry_light::{Channel, LitChunk};
 use glowberry_protocol::packets::block::BlockPos;
 #[cfg(test)]
 use uuid::Uuid;
 
 use super::chunk::{Chunk, ChunkPos, HEIGHT, MIN_Y};
 use crate::entity::{
-    mob::{Mob, MobRegistry, vanilla::mounts},
+    mob::{Mob, MobRegistry, NaturalSpawn, vanilla::mounts},
     physics::{self, Terrain},
     saved::StoredEntity,
 };
@@ -142,12 +143,13 @@ struct Placement {
     height: f32,
     floor: TagKey,
     motion_blocking: bool,
+    animal_light: bool,
 }
 
 enum Attempt {
     /// Basic ground placement failed, so the next attempt moves.
     Step,
-    /// The species rejected the ground or its box struck a block.
+    /// The species rejected the ground, light or its box struck a block.
     Stop,
     Place([f64; 3]),
 }
@@ -159,36 +161,39 @@ impl Placement {
             height,
             floor,
             motion_blocking: false,
+            animal_light: true,
         }
     }
 
     fn for_type(mobs: &MobRegistry, entity: EntityTypeId) -> Self {
         const ANIMALS: TagKey = tags::block::ANIMALS_SPAWNABLE_ON;
+        if let Some(mob) = mobs.get(entity) {
+            let (width, height) = mob.dimensions();
+            return match mob.natural_spawn() {
+                Some(NaturalSpawn::Animal { ground_tag }) => Self {
+                    width,
+                    height,
+                    floor: ground_tag,
+                    motion_blocking: ground_tag == tags::block::PARROTS_SPAWNABLE_ON,
+                    animal_light: true,
+                },
+                _ => Self {
+                    animal_light: false,
+                    ..Self::ground(width, height, ANIMALS)
+                },
+            };
+        }
         match entity.name() {
             "minecraft:armadillo" => Self::ground(0.7, 0.65, tags::block::ARMADILLO_SPAWNABLE_ON),
-            "minecraft:camel" => Self::ground(1.7, 2.375, tags::block::CAMELS_SPAWNABLE_ON),
-            "minecraft:donkey" => Self::ground(1.396_484_4, 1.5, ANIMALS),
             "minecraft:fox" => Self::ground(0.6, 0.7, tags::block::FOXES_SPAWNABLE_ON),
             "minecraft:frog" => Self::ground(0.5, 0.5, tags::block::FROGS_SPAWNABLE_ON),
             "minecraft:goat" => Self::ground(0.9, 1.3, tags::block::GOATS_SPAWNABLE_ON),
-            "minecraft:horse" => Self::ground(1.396_484_4, 1.6, ANIMALS),
-            "minecraft:llama" => Self::ground(0.9, 1.87, ANIMALS),
-            "minecraft:mooshroom" => Self::ground(0.9, 1.4, tags::block::MOOSHROOMS_SPAWNABLE_ON),
             "minecraft:panda" => Self::ground(1.3, 1.25, ANIMALS),
-            "minecraft:parrot" => Self {
-                motion_blocking: true,
-                ..Self::ground(0.5, 0.9, tags::block::PARROTS_SPAWNABLE_ON)
-            },
             "minecraft:polar_bear" => {
                 Self::ground(1.4, 1.4, tags::block::POLAR_BEARS_SPAWNABLE_ON_ALTERNATE)
             }
-            "minecraft:rabbit" => Self::ground(0.49, 0.6, tags::block::RABBITS_SPAWNABLE_ON),
             "minecraft:turtle" => Self::ground(1.2, 0.4, tags::block::SAND),
-            "minecraft:wolf" => Self::ground(0.6, 0.85, tags::block::WOLVES_SPAWNABLE_ON),
-            _ => {
-                let (width, height) = mobs.get(entity).map_or((0.9, 1.0), |mob| mob.dimensions());
-                Self::ground(width, height, ANIMALS)
-            }
+            _ => Self::ground(0.9, 1.0, ANIMALS),
         }
     }
 
@@ -224,7 +229,13 @@ impl Placement {
                 return Attempt::Step;
             }
         }
-        if !ground || (self.floor == tags::block::SAND && y >= 67) {
+        let light = chunk.light();
+        let lit = !self.animal_light
+            || crate::game::animal_light_allows(
+                light.level(Channel::Sky, cx, y, cz),
+                light.level(Channel::Block, cx, y, cz),
+            );
+        if !ground || !lit || (self.floor == tags::block::SAND && y >= 67) {
             return Attempt::Stop;
         }
         let radius = f64::from(self.width) / 2.0;
@@ -292,6 +303,7 @@ mod tests {
                 chunk.set_block(x, 63, z, state);
             }
         }
+        glowberry_light::Relighter::new(glowberry_light::Height::OVERWORLD).prelight(&mut chunk);
         chunk
     }
 
@@ -589,5 +601,113 @@ mod tests {
                 })
             })
             .collect()
+    }
+
+    #[test]
+    fn animal_population_light_matches_vanilla() {
+        use glowberry_light::{Channel, Height, LitChunk, Relighter};
+        let Some(path) = std::env::var_os("GLOWBERRY_ANIMAL_LIGHT_TRACE") else {
+            return;
+        };
+        let trace = std::fs::read_to_string(path).unwrap();
+        let mobs = MobRegistry::vanilla();
+        let mut relighter = Relighter::new(Height::OVERWORLD);
+        let mut cases = 0;
+        let mut striped_cases = 0;
+        for row in trace.lines() {
+            if let Some(rest) = row.strip_prefix("population ") {
+                let [biome, floor, _time, sky, block_light, _darken, expected] = rest
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .try_into()
+                    .unwrap();
+                let sky: u8 = sky.parse().unwrap();
+                let block_light: u8 = block_light.parse().unwrap();
+                let expected: usize = expected.parse().unwrap();
+                let floor_state = glowberry_data::BlockId::from_name(floor)
+                    .unwrap()
+                    .default_state();
+                let mut chunk = Chunk::empty();
+                let leaf_y = if sky == 15 {
+                    None
+                } else {
+                    Some(64 + 14 - i32::from(sky))
+                };
+                let at_y64 = if block_light == 15 {
+                    block::LIGHT.with_str("level", "15").unwrap()
+                } else {
+                    block::AIR
+                };
+                let at_y66 = if block_light == 8 || block_light == 9 {
+                    block::LIGHT
+                        .with_str("level", &(block_light + 2).to_string())
+                        .unwrap()
+                } else {
+                    block::AIR
+                };
+                for x in 0..16 {
+                    for z in 0..16 {
+                        chunk.set_block(x, 63, z, floor_state);
+                        chunk.set_block(x, 64, z, at_y64);
+                        chunk.set_block(x, 66, z, at_y66);
+                        if let Some(y) = leaf_y {
+                            chunk.set_block(x, y, z, block::OAK_LEAVES);
+                        }
+                    }
+                }
+                relighter.prelight(&mut chunk);
+                assert_eq!(chunk.light().level(Channel::Sky, 6, 64, 3), sky, "{row}");
+                assert_eq!(
+                    chunk.light().level(Channel::Block, 6, 64, 3),
+                    block_light,
+                    "{row}"
+                );
+                let biome = biome_id(biome);
+                let entries = populate(42, EXAMPLE, &chunk, &mobs, |_| biome);
+                assert_eq!(entries.len(), expected, "{row}");
+                cases += 1;
+            } else if let Some(rest) = row.strip_prefix("population-striped ") {
+                let [dark_sky, dark_block, lit_sky, lit_block, expected] = rest
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .try_into()
+                    .unwrap();
+                let mut chunk = Chunk::empty();
+                for x in 0..16 {
+                    for z in 0..16 {
+                        chunk.set_block(x, 63, z, block::GRASS_BLOCK);
+                        chunk.set_block(x, 64 + 14, z, block::OAK_LEAVES);
+                    }
+                }
+                chunk.set_block(7, 66, 2, block::LIGHT.with_str("level", "11").unwrap());
+                relighter.prelight(&mut chunk);
+                assert_eq!(
+                    chunk.light().level(Channel::Sky, 6, 64, 3),
+                    dark_sky.parse::<u8>().unwrap(),
+                    "{row}"
+                );
+                assert_eq!(
+                    chunk.light().level(Channel::Block, 6, 64, 3),
+                    dark_block.parse::<u8>().unwrap(),
+                    "{row}"
+                );
+                assert_eq!(
+                    chunk.light().level(Channel::Sky, 7, 64, 2),
+                    lit_sky.parse::<u8>().unwrap(),
+                    "{row}"
+                );
+                assert_eq!(
+                    chunk.light().level(Channel::Block, 7, 64, 2),
+                    lit_block.parse::<u8>().unwrap(),
+                    "{row}"
+                );
+                let plains = biome_id("minecraft:plains");
+                let entries = populate(42, EXAMPLE, &chunk, &mobs, |_| plains);
+                assert_eq!(entries.len(), expected.parse::<usize>().unwrap(), "{row}");
+                striped_cases += 1;
+            }
+        }
+        assert!(cases > 0);
+        assert!(striped_cases > 0);
     }
 }

@@ -120,6 +120,7 @@ mod riding;
 mod sleep;
 mod spawners;
 mod spawning;
+pub(crate) use spawning::animal_light_allows;
 mod statistics;
 mod stats;
 mod storage;

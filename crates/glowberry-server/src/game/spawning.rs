@@ -762,9 +762,8 @@ impl SpawnWorld<'_> {
                 if !ground_tag.contains(below.block().0) {
                     return false;
                 }
-                // Animal placement uses raw light even at midnight.
                 let (sky, block, _, _) = environment();
-                sky.max(block) > 8
+                animal_light_allows(sky, block)
             }
             NaturalSpawn::Guardian => {
                 self.terrain.difficulty() != Difficulty::Peaceful
@@ -960,6 +959,23 @@ impl LightDraws for crate::rng::Rng {
     fn between(&mut self, min: i32, max: i32) -> i32 {
         crate::rng::Rng::between(self, i64::from(min), i64::from(max)) as i32
     }
+}
+
+/// Animal placement uses raw sky and block light (before sky darkening), so
+/// midnight under an open sky still counts as bright.
+pub(crate) fn animal_light_allows(sky: u8, block: u8) -> bool {
+    sky.max(block) > 8
+}
+
+/// Floor tag and raw-light check for [`NaturalSpawn::Animal`], shared between
+/// natural spawning and monster spawners.
+pub(crate) fn animal_allows(
+    ground_tag: glowberry_data::TagKey,
+    below: glowberry_data::BlockState,
+    sky: u8,
+    block: u8,
+) -> bool {
+    ground_tag.contains(below.block().0) && animal_light_allows(sky, block)
 }
 
 /// The dimension's block light limit and range of light levels a monster

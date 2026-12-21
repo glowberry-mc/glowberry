@@ -75,6 +75,10 @@ public final class RespawnProbe {
                 categories(server.overworld());
                 System.exit(0);
             }
+            if (args.length != 0 && args[0].equals("animal-light")) {
+                animalLight(server.overworld());
+                System.exit(0);
+            }
             if (args.length != 0 && args[0].equals("cart")) {
                 cart(server.overworld());
                 System.exit(0);
@@ -558,6 +562,186 @@ public final class RespawnProbe {
                     world.getEntities(visitor, area).forEach(Entity::discard);
                 }
             }
+        }
+    }
+
+    static void awaitLight(ServerLevel world, int cx, int cz) throws InterruptedException {
+        var light = world.getChunkSource().getLightEngine();
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                var ready = light.waitForPendingTasks(cx + dx, cz + dz);
+                for (int i = 0; i < 30000 && !ready.isDone(); i++) {
+                    light.tryScheduleUpdate();
+                    world.getChunkSource().pollTask();
+                    Thread.sleep(1);
+                }
+                if (!ready.isDone()) throw new IllegalStateException("Light did not settle");
+            }
+        }
+    }
+
+    static void animalLight(ServerLevel world) throws Exception {
+        prepare(world);
+        var visitor = player(world, "Visitor", GameType.SURVIVAL);
+        visitor.setPos(8.5, 160, 5);
+        world.addNewPlayer(visitor);
+        var server = world.getServer();
+        var commands = server.getCommands();
+        var source = server.createCommandSourceStack().withSuppressedOutput();
+        server.setDifficulty(Difficulty.NORMAL, true);
+        var leaves = Blocks.OAK_LEAVES.defaultBlockState().setValue(BlockStateProperties.PERSISTENT, true);
+        var air = Blocks.AIR.defaultBlockState();
+        var target = SITE.east(2);
+        var spawnerArea = new net.minecraft.world.phys.AABB(SITE).inflate(12);
+
+        try (var out = new PrintWriter("animal-light.txt")) {
+            // 1. Spawners set to farm animals across day/night, sky/block light and floors.
+            for (var time : List.of("day", "night")) {
+                commands.performPrefixedCommand(source, "time set " + (time.equals("night") ? 18000 : 6000));
+                world.updateSkyBrightness();
+                int darken = world.getSkyDarken();
+                for (int sky : new int[]{0, 8, 9, 15}) {
+                    int leafY = sky == 15 ? -1 : target.getY() + 14 - sky;
+                    for (int y : new int[]{target.getY() + 5, target.getY() + 6, target.getY() + 14}) {
+                        var state = y == leafY ? leaves : air;
+                        for (int x = -8; x <= 28; x++) {
+                            for (int z = -8; z <= 28; z++) {
+                                world.setBlock(new BlockPos(x, y, z), state, 2);
+                            }
+                        }
+                    }
+                    for (int blockLight : new int[]{0, 8, 9, 15}) {
+                        world.setBlock(target, blockLight == 15
+                            ? Blocks.LIGHT.defaultBlockState().setValue(BlockStateProperties.LEVEL, 15) : air, 2);
+                        world.setBlock(target.above(2), blockLight == 8 || blockLight == 9
+                            ? Blocks.LIGHT.defaultBlockState().setValue(BlockStateProperties.LEVEL, blockLight + 2) : air, 2);
+                        awaitLight(world, target.getX() >> 4, target.getZ() >> 4);
+                        int gotSky = world.getBrightness(net.minecraft.world.level.LightLayer.SKY, target);
+                        int gotBlock = world.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, target);
+                        if (gotSky != sky || gotBlock != blockLight) {
+                            throw new AssertionError("spawner light mismatch: want sky=" + sky + " block=" + blockLight
+                                + " got sky=" + gotSky + " block=" + gotBlock);
+                        }
+                        for (var animal : List.of("minecraft:cow", "minecraft:sheep", "minecraft:pig", "minecraft:chicken", "minecraft:mooshroom")) {
+                            var floors = animal.equals("minecraft:mooshroom")
+                                ? List.of(Blocks.MYCELIUM, Blocks.GRASS_BLOCK, Blocks.STONE)
+                                : List.of(Blocks.GRASS_BLOCK, Blocks.STONE);
+                            for (var floor : floors) {
+                                world.setBlock(target.below(), floor.defaultBlockState(), 2);
+                                world.setBlock(SITE, air, 3);
+                                var nbt = "{Delay:0s,SpawnCount:1s,MaxNearbyEntities:1s,MinSpawnDelay:3s,MaxSpawnDelay:3s,"
+                                    + "SpawnData:{entity:{id:'" + animal + "',Pos:[10.5d,160.0d,8.5d]}}}";
+                                commands.performPrefixedCommand(source, "setblock 8 160 8 spawner" + nbt);
+                                var be = (net.minecraft.world.level.block.entity.SpawnerBlockEntity) world.getBlockEntity(SITE);
+                                net.minecraft.world.level.block.entity.SpawnerBlockEntity.serverTick(world, SITE, world.getBlockState(SITE), be);
+                                var spawned = world.getEntities(visitor, spawnerArea, e -> e.position().equals(new Vec3(10.5, 160, 8.5)));
+                                out.printf("spawner %s %s %s %d %d %d %d%n",
+                                    animal, BuiltInRegistries.BLOCK.getKey(floor), time, sky, blockLight, darken, spawned.size());
+                                world.getEntities(visitor, spawnerArea).forEach(Entity::discard);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. Chunk population in plains chunk (1, -3) with seed 42 (4 pigs on lit grass).
+            var origin = new ChunkPos(1, -3);
+            int minX = origin.getMinBlockX();
+            int minZ = origin.getMinBlockZ();
+            for (int cx = origin.x() - 1; cx <= origin.x() + 1; cx++) {
+                for (int cz = origin.z() - 1; cz <= origin.z() + 1; cz++) {
+                    world.getChunk(cx, cz);
+                }
+            }
+            commands.performPrefixedCommand(source, "fillbiome " + minX + " 60 " + minZ + " " + (minX + 15) + " 70 " + (minZ + 15) + " minecraft:plains");
+            commands.performPrefixedCommand(source, "fillbiome " + minX + " 312 " + minZ + " " + (minX + 15) + " 319 " + (minZ + 15) + " minecraft:plains");
+            var popArea = new net.minecraft.world.phys.AABB(minX - 2, 60, minZ - 2, minX + 18, 80, minZ + 18);
+            var probePos = new BlockPos(minX + 6, 64, minZ + 3);
+            for (var time : List.of("day", "night")) {
+                commands.performPrefixedCommand(source, "time set " + (time.equals("night") ? 18000 : 6000));
+                world.updateSkyBrightness();
+                int darken = world.getSkyDarken();
+                for (var floor : List.of(Blocks.GRASS_BLOCK, Blocks.STONE)) {
+                    for (int x = minX - 16; x <= minX + 31; x++) {
+                        for (int z = minZ - 16; z <= minZ + 31; z++) {
+                            world.setBlock(new BlockPos(x, 63, z), floor.defaultBlockState(), 2);
+                            for (int y = 64; y <= 67; y++) {
+                                world.setBlock(new BlockPos(x, y, z), air, 2);
+                            }
+                        }
+                    }
+                    for (int sky : new int[]{0, 8, 9, 15}) {
+                        int leafY = sky == 15 ? -1 : 64 + 14 - sky;
+                        for (int y : new int[]{64 + 5, 64 + 6, 64 + 14}) {
+                            var state = y == leafY ? leaves : air;
+                            for (int x = minX - 16; x <= minX + 31; x++) {
+                                for (int z = minZ - 16; z <= minZ + 31; z++) {
+                                    world.setBlock(new BlockPos(x, y, z), state, 2);
+                                }
+                            }
+                        }
+                        for (int blockLight : new int[]{0, 8, 9, 15}) {
+                            var atY64 = blockLight == 15
+                                ? Blocks.LIGHT.defaultBlockState().setValue(BlockStateProperties.LEVEL, 15) : air;
+                            var atY66 = blockLight == 8 || blockLight == 9
+                                ? Blocks.LIGHT.defaultBlockState().setValue(BlockStateProperties.LEVEL, blockLight + 2) : air;
+                            for (int x = minX; x <= minX + 15; x++) {
+                                for (int z = minZ; z <= minZ + 15; z++) {
+                                    world.setBlock(new BlockPos(x, 64, z), atY64, 2);
+                                    world.setBlock(new BlockPos(x, 66, z), atY66, 2);
+                                }
+                            }
+                            awaitLight(world, origin.x(), origin.z());
+                            int gotSky = world.getBrightness(net.minecraft.world.level.LightLayer.SKY, probePos);
+                            int gotBlock = world.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, probePos);
+                            if (gotSky != sky || gotBlock != blockLight) {
+                                throw new AssertionError("population light mismatch: want sky=" + sky + " block=" + blockLight
+                                    + " got sky=" + gotSky + " block=" + gotBlock);
+                            }
+                            var random = new net.minecraft.world.level.levelgen.WorldgenRandom(
+                                new net.minecraft.world.level.levelgen.LegacyRandomSource(0));
+                            random.setDecorationSeed(42L, minX, minZ);
+                            NaturalSpawner.spawnMobsForChunkGeneration(world, origin.getWorldPosition().atY(world.getMaxY()), origin, random);
+                            var spawned = world.getEntities(visitor, popArea);
+                            out.printf("population minecraft:plains %s %s %d %d %d %d%n",
+                                BuiltInRegistries.BLOCK.getKey(floor), time, sky, blockLight, darken, spawned.size());
+                            spawned.forEach(Entity::discard);
+                        }
+                    }
+                }
+            }
+
+            // 3. Striped light in chunk population: dark at first sample (22, 64, -45), lit at second (23, 64, -46).
+            commands.performPrefixedCommand(source, "time set 6000");
+            world.updateSkyBrightness();
+            for (int x = minX - 16; x <= minX + 31; x++) {
+                for (int z = minZ - 16; z <= minZ + 31; z++) {
+                    world.setBlock(new BlockPos(x, 63, z), Blocks.GRASS_BLOCK.defaultBlockState(), 2);
+                    for (int y = 64; y <= 67; y++) {
+                        world.setBlock(new BlockPos(x, y, z), air, 2);
+                    }
+                    world.setBlock(new BlockPos(x, 64 + 5, z), air, 2);
+                    world.setBlock(new BlockPos(x, 64 + 6, z), air, 2);
+                    world.setBlock(new BlockPos(x, 64 + 14, z), leaves, 2);
+                }
+            }
+            world.setBlock(new BlockPos(minX + 7, 66, minZ + 2),
+                Blocks.LIGHT.defaultBlockState().setValue(BlockStateProperties.LEVEL, 11), 2);
+            awaitLight(world, origin.x(), origin.z());
+            var darkFirst = new BlockPos(minX + 6, 64, minZ + 3);
+            var litSecond = new BlockPos(minX + 7, 64, minZ + 2);
+            var random = new net.minecraft.world.level.levelgen.WorldgenRandom(
+                new net.minecraft.world.level.levelgen.LegacyRandomSource(0));
+            random.setDecorationSeed(42L, minX, minZ);
+            NaturalSpawner.spawnMobsForChunkGeneration(world, origin.getWorldPosition().atY(world.getMaxY()), origin, random);
+            var striped = world.getEntities(visitor, popArea);
+            out.printf("population-striped %d %d %d %d %d%n",
+                world.getBrightness(net.minecraft.world.level.LightLayer.SKY, darkFirst),
+                world.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, darkFirst),
+                world.getBrightness(net.minecraft.world.level.LightLayer.SKY, litSecond),
+                world.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, litSecond),
+                striped.size());
+            striped.forEach(Entity::discard);
         }
     }
 

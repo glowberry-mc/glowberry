@@ -234,7 +234,17 @@ Set `ref` to an absolute directory outside the checkout.
 ```sh
 tools/spawn-probe/run.sh farm-spawns > "$ref/farm-spawns.txt"
 GLOWBERRY_FARM_SPAWNS="$ref/farm-spawns.txt" cargo test -p glowberry-server --lib farm_animals_spawn_like_vanilla
+tools/spawn-probe/run.sh animal-light "$ref/animal-light"
+GLOWBERRY_ANIMAL_LIGHT_TRACE="$ref/animal-light/animal-light.txt" cargo test -p glowberry-server --lib -- \
+    animal_spawner_light_matches_vanilla animal_population_light_matches_vanilla
 ```
+
+`animal-light` records farm-animal spawners (cow, sheep, pig, chicken and
+mooshroom) and plains chunk population at raw sky and block light levels 0, 8,
+9 and 15, on matching and non-matching floors, at noon and midnight, plus a
+striped-light population chunk whose first sample is dark and second is lit.
+Both paths check the species' floor tag and raw `max(sky, block) > 8` without
+sky darkening; a dark first sample in chunk population stops the group.
 
 The probe finds mooshrooms in the biome creature lists and records their pack
 weight, group sizes and initial colour after natural spawning. At midnight it
