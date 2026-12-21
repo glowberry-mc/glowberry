@@ -328,6 +328,7 @@ const SPIRIT: MobType = MobType {
         attack: Some(AttackGoal::Vex),
         flight: Some(FlightGoal::Charge),
         fire_immune: true,
+        pushes: false,
         summoned: Some(|mob, nbt, _| {
             if !nbt.contains("equipment") {
                 equip(mob);

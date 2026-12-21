@@ -109,6 +109,7 @@ mod plugins;
 mod portals;
 mod potions;
 mod projectiles;
+mod push;
 mod random_ticks;
 pub(crate) mod ray;
 mod recipes;
@@ -2750,6 +2751,7 @@ impl Game {
             self.tick_player_use(i);
             self.tick_player_projectiles(i);
             self.tick_player_contact(i);
+            self.push_player_entities(i);
             self.tick_player_footing(i);
             self.tick_player_bubbles(i);
             self.tick_portal(i);

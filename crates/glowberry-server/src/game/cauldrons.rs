@@ -239,10 +239,6 @@ impl Game {
             }
             self.hurt(index, kind, amount);
         }
-        self.check_cramming(
-            super::effects::Living::Player(index),
-            self.players[index].hitbox(),
-        );
         if !contact.water.is_empty() {
             self.use_cauldron_water(contact, Some(index));
             self.players[index].projectile_fire = 0;
@@ -287,10 +283,6 @@ impl Game {
             }
             self.damage_mob(slot, amount, kind.registry_name(), None, 0, false);
         }
-        self.check_cramming(
-            super::effects::Living::Mob(slot),
-            self.entities.mob(slot).bbox(),
-        );
         if !contact.water.is_empty() {
             self.use_cauldron_water(contact, None);
             let mob = self.entities.mob_mut(slot);

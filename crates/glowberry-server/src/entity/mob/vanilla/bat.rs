@@ -39,6 +39,8 @@ pub(super) static BAT: MobType = MobType {
     },
     hooks: MobHooks {
         flight: Some(FlightGoal::Roost),
+        pushable: false,
+        pushes: false,
         voice_volume: 0.1,
         experience: Some(|_, _| 0),
         metadata: Some(|mob, values| values.push((16, EntityData::Byte(mob.state[0])))),
