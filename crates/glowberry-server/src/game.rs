@@ -1846,7 +1846,8 @@ impl Game {
                     }
                 }
             }
-            play::Serverbound::ClientTickEnd | play::Serverbound::MovePlayer(_) => unreachable!(),
+            // Handled before the credits filter above.
+            play::Serverbound::ClientTickEnd | play::Serverbound::MovePlayer(_) => {}
             play::Serverbound::KeepAlive(id) => {
                 if player.keep_alive_pending == Some(id) {
                     player.keep_alive_pending = None;
