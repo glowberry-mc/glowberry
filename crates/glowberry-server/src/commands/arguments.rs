@@ -985,7 +985,7 @@ pub(super) fn parse_float(
     {
         return Err(CommandError::with_args(
             "argument.float.low",
-            [format!("{min:?}").into(), format!("{value:?}").into()],
+            [min.into(), value.into()],
             Some(start),
         ));
     }
@@ -994,7 +994,7 @@ pub(super) fn parse_float(
     {
         return Err(CommandError::with_args(
             "argument.float.big",
-            [format!("{max:?}").into(), format!("{value:?}").into()],
+            [max.into(), value.into()],
             Some(start),
         ));
     }

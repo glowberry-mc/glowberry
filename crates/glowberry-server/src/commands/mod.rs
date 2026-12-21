@@ -675,6 +675,58 @@ pub(super) fn complete(game: &mut Game, source: usize, id: i32, input: &str) {
                         .map(suggestion),
                 );
             }
+            NodeKind::Argument(_, CommandArgument::Resource("minecraft:world_clock")) => {
+                suggestions.extend(
+                    glowberry_data::world_clocks()
+                        .iter()
+                        .copied()
+                        .filter(|key| {
+                            key.starts_with(&lowercase)
+                                || key
+                                    .strip_prefix("minecraft:")
+                                    .is_some_and(|p| p.starts_with(&lowercase))
+                        })
+                        .map(suggestion),
+                );
+            }
+            NodeKind::Argument(name, CommandArgument::ResourceId) if name == "timemarker" => {
+                let clock_id = match parsed.context.get("clock") {
+                    Some(Argument::String(id)) => glowberry_data::world_clock_id(id),
+                    _ => game.dimension().default_clock_id(),
+                };
+                if let Some(clock_id) = clock_id {
+                    suggestions.extend(
+                        glowberry_data::command_time_markers(clock_id)
+                            .filter(|key| {
+                                key.starts_with(&lowercase)
+                                    || key
+                                        .strip_prefix("minecraft:")
+                                        .is_some_and(|p| p.starts_with(&lowercase))
+                            })
+                            .map(suggestion),
+                    );
+                }
+            }
+            NodeKind::Argument(name, CommandArgument::Resource("minecraft:timeline"))
+                if name == "timeline" =>
+            {
+                let clock_id = match parsed.context.get("clock") {
+                    Some(Argument::String(id)) => glowberry_data::world_clock_id(id),
+                    _ => game.dimension().default_clock_id(),
+                };
+                if let Some(clock_id) = clock_id {
+                    suggestions.extend(
+                        glowberry_data::clock_timelines(clock_id)
+                            .filter(|key| {
+                                key.starts_with(&lowercase)
+                                    || key
+                                        .strip_prefix("minecraft:")
+                                        .is_some_and(|p| p.starts_with(&lowercase))
+                            })
+                            .map(suggestion),
+                    );
+                }
+            }
             NodeKind::Argument(_, kind) => {
                 if child.suggest.is_none() {
                     scoreboard::tree::suggest(game, *kind, &lowercase, &mut suggestions);
@@ -1426,6 +1478,21 @@ fn parse_arg<'a>(
             Argument::BlockState(state, nbt)
         }
         CommandArgument::BlockPredicate => Argument::BlockPredicate(BlockPredicate::parse(reader)?),
+        CommandArgument::Resource(registry @ ("minecraft:world_clock" | "minecraft:timeline")) => {
+            let raw = arguments::parse_resource_location(reader)?;
+            let full = arguments::normalise_id(raw);
+            if glowberry_data::SyncedRegistry::get(registry)
+                .and_then(|r| r.id_of(&full))
+                .is_none()
+            {
+                return Err(CommandError::with_args(
+                    "argument.resource.not_found",
+                    [full.into_owned().into(), registry.into()],
+                    Some(reader.pos),
+                ));
+            }
+            Argument::String(full)
+        }
         CommandArgument::ResourceId | CommandArgument::Resource(_) => {
             Argument::String(arguments::parse_resource_location(reader)?.into())
         }

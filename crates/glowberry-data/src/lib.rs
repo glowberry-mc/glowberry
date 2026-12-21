@@ -133,6 +133,94 @@ pub fn painting_sizes() -> &'static [[u8; 2]] {
     data.slice(data.paintings)
 }
 
+/// Metadata for a timeline entry in `minecraft:timeline`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TimelineInfo {
+    pub id: &'static str,
+    pub clock_id: u32,
+    pub period_ticks: Option<u32>,
+}
+
+/// A named time marker belonging to a timeline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TimeMarkerInfo {
+    pub id: &'static str,
+    pub ticks: u32,
+    pub period_ticks: Option<u32>,
+    pub show_in_commands: bool,
+}
+
+/// All registered world clock ids, indexed by their network id.
+pub fn world_clocks() -> &'static [&'static str] {
+    SyncedRegistry::get("minecraft:world_clock")
+        .expect("vanilla has world clocks")
+        .entries
+}
+
+/// Looks up a world clock's registry index by full id (e.g. `minecraft:overworld`).
+pub fn world_clock_id(id: &str) -> Option<u32> {
+    SyncedRegistry::get("minecraft:world_clock")?.id_of(id)
+}
+
+/// Looks up a timeline's metadata by full id (e.g. `minecraft:day`).
+pub fn timeline(id: &str) -> Option<TimelineInfo> {
+    let reg = SyncedRegistry::get("minecraft:timeline")?;
+    let index = reg.id_of(id)? as usize;
+    let data = bake::content();
+    let record = data.slice(data.timelines)[index];
+    Some(TimelineInfo {
+        id: reg.entries[index],
+        clock_id: record.clock,
+        period_ticks: std::num::NonZeroU32::new(record.period_ticks).map(u32::from),
+    })
+}
+
+/// Iterates the timeline ids that track `clock_id`.
+pub fn clock_timelines(clock_id: u32) -> impl Iterator<Item = &'static str> {
+    let reg = SyncedRegistry::get("minecraft:timeline").expect("vanilla has timelines");
+    let data = bake::content();
+    let records = data.slice(data.timelines);
+    reg.entries
+        .iter()
+        .enumerate()
+        .filter_map(move |(i, &id)| (records[i].clock == clock_id).then_some(id))
+}
+
+/// Finds a time marker by full id on any timeline bound to `clock_id`.
+pub fn find_time_marker(clock_id: u32, marker_id: &str) -> Option<TimeMarkerInfo> {
+    let data = bake::content();
+    for record in data.slice(data.timelines) {
+        if record.clock != clock_id {
+            continue;
+        }
+        let markers = data.slice(record.markers);
+        if let Ok(idx) = markers.binary_search_by_key(&marker_id, |m| data.str(m.id)) {
+            let marker = markers[idx];
+            return Some(TimeMarkerInfo {
+                id: data.str(marker.id),
+                ticks: marker.ticks,
+                period_ticks: std::num::NonZeroU32::new(record.period_ticks).map(u32::from),
+                show_in_commands: marker.show_in_commands != 0,
+            });
+        }
+    }
+    None
+}
+
+/// Iterates command-visible time marker ids on all timelines bound to `clock_id`.
+pub fn command_time_markers(clock_id: u32) -> impl Iterator<Item = &'static str> {
+    let data = bake::content();
+    data.slice(data.timelines)
+        .iter()
+        .filter(move |record| record.clock == clock_id)
+        .flat_map(move |record| {
+            data.slice(record.markers)
+                .iter()
+                .filter(|m| m.show_in_commands != 0)
+                .map(move |m| data.str(m.id))
+        })
+}
+
 /// Index in the same registry clients use for damage events.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DamageKind(std::num::NonZeroU16);
@@ -342,6 +430,7 @@ pub struct DimensionType {
     pub coordinate_scale: f64,
     pub logical_height: i32,
     pub has_fixed_time: bool,
+    pub default_clock: Option<&'static str>,
     pub water_evaporates: bool,
     pub snow_golem_melts: bool,
     pub fast_lava: bool,

@@ -140,7 +140,7 @@ fn entity(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
     };
     let root = Tag::compound(compound);
     let Some(Argument::NbtPath(path)) = context.get("path") else {
-        let text = snbt(&root)?;
+        let text = pretty_nbt(&root)?;
         context.result.set(Some(1));
         source.reply(
             game,
@@ -185,7 +185,7 @@ fn entity(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
         return Ok(());
     }
     let result = tag_result(tag);
-    let text = snbt(tag)?;
+    let text = pretty_nbt(tag)?;
     context.result.set(Some(result));
     source.reply(
         game,
@@ -200,7 +200,7 @@ fn block(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), C
         .world
         .block_entity(pos)
         .ok_or_else(|| CommandError::new("commands.data.block.invalid"))?;
-    let text = snbt(&Tag::compound(
+    let text = pretty_nbt(&Tag::compound(
         be.data.save_nbt(pos, game.world.game_time()),
     ))?;
     source.reply(
@@ -211,6 +211,190 @@ fn block(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), C
         ),
     );
     Ok(())
+}
+
+fn format_float(n: f32) -> String {
+    let mut s = n.to_string();
+    if n.is_finite() && !s.contains(['.', 'e', 'E']) {
+        s.push_str(".0");
+    }
+    s
+}
+
+fn format_double(n: f64) -> String {
+    let mut s = n.to_string();
+    if n.is_finite() && !s.contains(['.', 'e', 'E']) {
+        s.push_str(".0");
+    }
+    s
+}
+
+/// Formats an NBT tag as vanilla's coloured text component (e.g. `140.0d` with
+/// gold digits and red type suffixes).
+fn pretty_nbt(value: &Tag) -> Result<Text, CommandError> {
+    struct Pretty {
+        parts: Vec<Text>,
+        bytes: usize,
+    }
+    impl Pretty {
+        fn push(&mut self, text: Text) -> Result<(), ()> {
+            self.bytes += text.text.len();
+            if self.bytes > 32_000 {
+                return Err(());
+            }
+            self.parts.push(text);
+            Ok(())
+        }
+        fn push_plain(&mut self, s: impl Into<std::borrow::Cow<'static, str>>) -> Result<(), ()> {
+            self.push(Text::plain(s))
+        }
+        fn push_colored(
+            &mut self,
+            s: impl Into<std::borrow::Cow<'static, str>>,
+            color: &'static str,
+        ) -> Result<(), ()> {
+            self.push(Text::plain(s).color(color))
+        }
+        fn push_quoted(&mut self, s: &str, color: &'static str) -> Result<(), ()> {
+            let (quote, quote_str) = if s.contains('"') && !s.contains('\'') {
+                ('\'', "'")
+            } else {
+                ('"', "\"")
+            };
+            let mut escaped = String::with_capacity(s.len());
+            for ch in s.chars() {
+                if ch == '\\' || ch == quote {
+                    escaped.push('\\');
+                }
+                escaped.push(ch);
+            }
+            self.push_plain(quote_str)?;
+            self.push_colored(escaped, color)?;
+            self.push_plain(quote_str)
+        }
+        fn visit(&mut self, tag: &Tag, depth: usize) -> Result<(), ()> {
+            if depth >= 64 {
+                return Err(());
+            }
+            match tag {
+                Tag::String(s) => self.push_quoted(s, "green"),
+                Tag::Byte(n) => {
+                    self.push_colored(n.to_string(), "gold")?;
+                    self.push_colored("b", "red")
+                }
+                Tag::Short(n) => {
+                    self.push_colored(n.to_string(), "gold")?;
+                    self.push_colored("s", "red")
+                }
+                Tag::Int(n) => self.push_colored(n.to_string(), "gold"),
+                Tag::Long(n) => {
+                    self.push_colored(n.to_string(), "gold")?;
+                    self.push_colored("L", "red")
+                }
+                Tag::Float(n) => {
+                    self.push_colored(format_float(*n), "gold")?;
+                    self.push_colored("f", "red")
+                }
+                Tag::Double(n) => {
+                    self.push_colored(format_double(*n), "gold")?;
+                    self.push_colored("d", "red")
+                }
+                Tag::List(list) => {
+                    self.push_plain("[")?;
+                    for (i, item) in list.iter().enumerate() {
+                        if i > 0 {
+                            self.push_plain(",")?;
+                            self.push_plain(" ")?;
+                        }
+                        self.visit(item, depth + 1)?;
+                    }
+                    self.push_plain("]")
+                }
+                Tag::Compound(fields) => {
+                    self.push_plain("{")?;
+                    for (i, (key, item)) in fields.iter().enumerate() {
+                        if i > 0 {
+                            self.push_plain(",")?;
+                            self.push_plain(" ")?;
+                        }
+                        if !key.is_empty()
+                            && key.bytes().all(|b| {
+                                b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'+')
+                            })
+                        {
+                            self.push_colored(key.to_owned(), "aqua")?;
+                        } else {
+                            self.push_quoted(key, "aqua")?;
+                        }
+                        self.push_plain(":")?;
+                        self.push_plain(" ")?;
+                        self.visit(item, depth + 1)?;
+                    }
+                    self.push_plain("}")
+                }
+                Tag::ByteArray(bytes) => {
+                    self.push_plain("[")?;
+                    self.push_colored("B", "red")?;
+                    self.push_plain(";")?;
+                    if !bytes.is_empty() {
+                        self.push_plain(" ")?;
+                    }
+                    for (i, n) in bytes.iter().enumerate() {
+                        if i > 0 {
+                            self.push_plain(",")?;
+                            self.push_plain(" ")?;
+                        }
+                        self.push_colored(n.to_string(), "gold")?;
+                        self.push_colored("b", "red")?;
+                    }
+                    self.push_plain("]")
+                }
+                Tag::IntArray(ints) => {
+                    self.push_plain("[")?;
+                    self.push_colored("I", "red")?;
+                    self.push_plain(";")?;
+                    if !ints.is_empty() {
+                        self.push_plain(" ")?;
+                    }
+                    for (i, n) in ints.iter().enumerate() {
+                        if i > 0 {
+                            self.push_plain(",")?;
+                            self.push_plain(" ")?;
+                        }
+                        self.push_colored(n.to_string(), "gold")?;
+                    }
+                    self.push_plain("]")
+                }
+                Tag::LongArray(longs) => {
+                    self.push_plain("[")?;
+                    self.push_colored("L", "red")?;
+                    self.push_plain(";")?;
+                    if !longs.is_empty() {
+                        self.push_plain(" ")?;
+                    }
+                    for (i, n) in longs.iter().enumerate() {
+                        if i > 0 {
+                            self.push_plain(",")?;
+                            self.push_plain(" ")?;
+                        }
+                        self.push_colored(n.to_string(), "gold")?;
+                        self.push_colored("L", "red")?;
+                    }
+                    self.push_plain("]")
+                }
+            }
+        }
+    }
+    let mut out = Pretty {
+        parts: Vec::new(),
+        bytes: 0,
+    };
+    if out.visit(value, 0).is_err() {
+        return Err(CommandError::new("parsing.nbt_too_complex"));
+    }
+    let mut text = Text::plain("");
+    text.extra = out.parts;
+    Ok(text)
 }
 
 // Leave room for modified UTF-8 expansion in a single chat component.
@@ -644,7 +828,24 @@ mod tests {
         let chat = drain_chat(&mut rx);
         let (key, args) = translation_key(&chat[0]).unwrap();
         assert_eq!(key, "commands.data.entity.query");
+        assert_eq!(flatten_text(&args[1]), "0.0f");
         assert_eq!(parse_snbt_value(&flatten_text(&args[1])), Tag::Float(0.0));
+
+        // Doubles format with `.0d` in coloured NBT components (`140.0d`).
+        drain_chat(&mut rx);
+        assert_eq!(
+            run_and_capture(&mut game, "data get entity @s Pos[1]"),
+            Some((true, 140))
+        );
+        let chat = drain_chat(&mut rx);
+        let (key, args) = translation_key(&chat[0]).unwrap();
+        assert_eq!(key, "commands.data.entity.query");
+        assert_eq!(flatten_text(&args[1]), "140.0d");
+        let extra = args[1].as_compound().unwrap().list("extra").unwrap();
+        assert_eq!(extra[0].as_compound().unwrap().str("color"), Some("gold"));
+        assert_eq!(extra[0].as_compound().unwrap().str("text"), Some("140.0"));
+        assert_eq!(extra[1].as_compound().unwrap().str("color"), Some("red"));
+        assert_eq!(extra[1].as_compound().unwrap().str("text"), Some("d"));
 
         // `/time add` and `/time set <marker>` past 2^31 ticks reduce modulo i32::MAX.
         assert_eq!(
@@ -850,10 +1051,24 @@ mod tests {
                 } else if cmd.ends_with(" UUID") && !cmd.contains("@s") {
                     assert_eq!(act_tag.as_int_array().map(<[i32]>::len), Some(4), "{cmd}");
                 } else {
+                    fn has_compound(tag: &Tag) -> bool {
+                        match tag {
+                            Tag::Compound(_) => true,
+                            Tag::List(list) => list.iter().any(has_compound),
+                            _ => false,
+                        }
+                    }
                     assert!(
                         tags_equal(&act_tag, &exp_tag),
                         "query value mismatch for `{cmd}`:\n  actual:   {act_tag:?}\n  expected: {exp_tag:?}"
                     );
+                    if !has_compound(&exp_tag) {
+                        assert_eq!(
+                            flatten_text(&act_args[1]),
+                            flatten_text(&exp_args[1]),
+                            "formatted query text mismatch for `{cmd}`"
+                        );
+                    }
                 }
             } else if exp_key == "commands.scoreboard.players.get.success" {
                 assert_eq!(

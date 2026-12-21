@@ -78,6 +78,17 @@ impl Dimension {
         self.settings().has_fixed_time
     }
 
+    /// The dimension type's `default_clock`, if any (the Nether has none).
+    pub const fn default_clock(self) -> Option<&'static str> {
+        self.settings().default_clock
+    }
+
+    /// Registry id of this dimension's default clock, if any.
+    pub fn default_clock_id(self) -> Option<u32> {
+        self.default_clock()
+            .and_then(glowberry_data::world_clock_id)
+    }
+
     /// The dimension type's `coordinate_scale`: one block here is this many
     /// in a dimension of scale one.
     pub const fn coordinate_scale(self) -> f64 {

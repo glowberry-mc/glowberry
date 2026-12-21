@@ -150,3 +150,23 @@ markers and already-at-value failures), `/time add`, `/time query` (`day`,
 `time`, `gametime`) and `data get entity` on players and non-player entities
 (no path, path, scaled path, missing path, multiple matches and selector
 errors). Keep the recording and world outside version control.
+
+## World clocks and timelines
+
+Use a fresh directory outside the checkout and run both phases against it:
+
+```sh
+tools/run-java.sh tools/scoreboard-probe/ScoreboardProbe.java "$ref" time-clocks
+tools/run-java.sh tools/scoreboard-probe/ScoreboardProbe.java "$ref" time-clocks-restart
+GLOWBERRY_TIME_CLOCKS_TRACE="$ref" cargo test -p glowberry-server --lib time_clocks_match_vanilla
+```
+
+The `time-clocks` fixture isolates the `/time` command tree at all five
+permission levels and records feedback packets, outcomes, `SetTime` packets,
+sky darkening and daylight detectors across `set` (ticks and markers), `add`,
+`query` (`time`, `gametime`, timelines and `repetition`), `pause`, `resume`,
+`rate`, `of <clock>`, `gamerule advance_time`, the Nether
+(`commands.time.no_default_clock`) and the End (`minecraft:the_end`). It saves
+non-default rate, pause and partial-tick state to `world_clocks.dat`, and
+`time-clocks-restart` reopens the same world to verify persistence across a
+restart. Keep the recording and world outside version control.

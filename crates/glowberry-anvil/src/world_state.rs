@@ -11,6 +11,57 @@ use glowberry_nbt::{Compound, Limits, Tag};
 
 use crate::{Error, Result};
 
+/// Runtime state of a single world clock (`total_ticks`, `partial_tick`, `rate`, `paused`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ClockState {
+    pub total_ticks: i64,
+    pub partial_tick: f32,
+    pub rate: f32,
+    pub paused: bool,
+}
+
+impl ClockState {
+    pub const DEFAULT: Self = Self {
+        total_ticks: 0,
+        partial_tick: 0.0,
+        rate: 1.0,
+        paused: false,
+    };
+
+    /// Advances this clock by one server tick, matching vanilla's `f32` partial
+    /// tick accumulation.
+    #[inline]
+    pub fn advance(&mut self) {
+        if self.paused {
+            return;
+        }
+        if self.rate == 1.0 && self.partial_tick == 0.0 {
+            self.total_ticks = self.total_ticks.saturating_add(1);
+            return;
+        }
+        let acc = self.partial_tick + self.rate;
+        let whole = acc.floor() as i64;
+        self.total_ticks = self.total_ticks.saturating_add(whole);
+        self.partial_tick = acc - whole as f32;
+    }
+
+    /// The client-visible advancement rate for `SetTime`.
+    #[inline]
+    pub fn effective_rate(&self, advance_time: bool) -> f32 {
+        if self.paused || !advance_time {
+            0.0
+        } else {
+            self.rate
+        }
+    }
+}
+
+impl Default for ClockState {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
 /// `data/minecraft/world_clocks.dat`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorldClocks {
@@ -45,6 +96,85 @@ impl WorldClocks {
         write_saved_data(&Self::path(world), &self.data, self.data_version)
     }
 
+    pub fn state(&self, clock: &str) -> ClockState {
+        let Some(c) = self.data.compound(clock) else {
+            return ClockState::DEFAULT;
+        };
+        ClockState {
+            total_ticks: c.long("total_ticks").unwrap_or(0).max(0),
+            partial_tick: c
+                .float("partial_tick")
+                .filter(|p| p.is_finite() && *p >= 0.0)
+                .unwrap_or(0.0),
+            rate: c
+                .float("rate")
+                .filter(|r| r.is_finite() && *r > 0.0)
+                .unwrap_or(1.0),
+            paused: c.bool("paused").unwrap_or(false),
+        }
+    }
+
+    pub fn set_state(&mut self, id: &str, state: ClockState) {
+        let clock = if let Some(clock) = self.data.compound_mut(id) {
+            clock
+        } else {
+            self.data.insert(id, Compound::new());
+            self.data.compound_mut(id).expect("just inserted")
+        };
+        if let Some(total) = clock.get_mut("total_ticks") {
+            *total = Tag::Long(state.total_ticks);
+        } else {
+            clock.insert("total_ticks", state.total_ticks);
+        }
+        if state.partial_tick != 0.0 {
+            if let Some(pt) = clock.get_mut("partial_tick") {
+                *pt = Tag::Float(state.partial_tick);
+            } else {
+                clock.insert("partial_tick", state.partial_tick);
+            }
+        } else {
+            clock.remove("partial_tick");
+        }
+        if state.paused {
+            if let Some(p) = clock.get_mut("paused") {
+                *p = Tag::Byte(1);
+            } else {
+                clock.insert("paused", Tag::Byte(1));
+            }
+        } else {
+            clock.remove("paused");
+        }
+        if state.rate != 1.0 {
+            if let Some(r) = clock.get_mut("rate") {
+                *r = Tag::Float(state.rate);
+            } else {
+                clock.insert("rate", state.rate);
+            }
+        } else {
+            clock.remove("rate");
+        }
+    }
+
+    pub fn sync_from<'a>(&mut self, entries: impl IntoIterator<Item = (&'a str, ClockState)>) {
+        for (id, state) in entries {
+            self.set_state(id, state);
+        }
+    }
+
+    /// Whether this saved compound holds any clock or per-clock key beyond the
+    /// known clocks and standard fields, so callers only keep the raw NBT when
+    /// lossless saving needs it.
+    pub fn has_extra(&self, known: &[&str]) -> bool {
+        self.data.iter().any(|(id, tag)| {
+            !known.contains(&id)
+                || tag.as_compound().is_none_or(|c| {
+                    c.iter().any(|(k, _)| {
+                        !matches!(k, "total_ticks" | "partial_tick" | "rate" | "paused")
+                    })
+                })
+        })
+    }
+
     pub fn overworld_ticks(&self) -> i64 {
         self.ticks("minecraft:overworld")
     }
@@ -68,22 +198,17 @@ impl WorldClocks {
     /// fixed sky comes from its dimension type, so it isn't tied to this clock.
     pub fn advance(&mut self) {
         for clock in ["minecraft:overworld", "minecraft:the_end"] {
-            let next = self.ticks(clock).saturating_add(1);
-            self.set_ticks(clock, next);
+            let mut st = self.state(clock);
+            st.advance();
+            self.set_state(clock, st);
         }
     }
 
     fn set_ticks(&mut self, id: &str, ticks: i64) {
-        if let Some(clock) = self.data.compound_mut(id) {
-            if let Some(total) = clock.get_mut("total_ticks") {
-                *total = Tag::Long(ticks);
-            } else {
-                clock.insert("total_ticks", ticks);
-            }
-        } else {
-            self.data
-                .insert(id, Compound::new().with("total_ticks", ticks));
-        }
+        let mut st = self.state(id);
+        st.total_ticks = ticks;
+        st.partial_tick = 0.0;
+        self.set_state(id, st);
     }
 }
 
@@ -252,5 +377,69 @@ mod tests {
         assert_eq!(read_weather, weather);
 
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn clock_state_rate_pause_and_nbt_omits_defaults() {
+        let mut clock = ClockState {
+            total_ticks: 0,
+            partial_tick: 0.0,
+            rate: 0.3,
+            paused: false,
+        };
+        for _ in 0..12 {
+            clock.advance();
+        }
+        assert_eq!(clock.total_ticks, 3);
+        assert_eq!(clock.partial_tick.to_bits(), 0.60000026_f32.to_bits());
+
+        clock.paused = true;
+        clock.advance();
+        assert_eq!(clock.total_ticks, 3);
+        assert_eq!(clock.effective_rate(true), 0.0);
+        clock.paused = false;
+        assert_eq!(clock.effective_rate(true), 0.3);
+        assert_eq!(clock.effective_rate(false), 0.0);
+
+        let mut saved = WorldClocks::new(5023);
+        saved.set_state(
+            "minecraft:overworld",
+            ClockState {
+                total_ticks: 12502,
+                partial_tick: 0.5,
+                rate: 2.5,
+                paused: true,
+            },
+        );
+        let ow = saved.data.compound("minecraft:overworld").unwrap();
+        assert_eq!(ow.long("total_ticks"), Some(12502));
+        assert_eq!(ow.float("partial_tick"), Some(0.5));
+        assert_eq!(ow.float("rate"), Some(2.5));
+        assert_eq!(ow.bool("paused"), Some(true));
+        assert_eq!(
+            saved.state("minecraft:overworld"),
+            ClockState {
+                total_ticks: 12502,
+                partial_tick: 0.5,
+                rate: 2.5,
+                paused: true,
+            }
+        );
+
+        // Resetting back to defaults removes optional keys.
+        saved.set_state(
+            "minecraft:overworld",
+            ClockState {
+                total_ticks: 12510,
+                partial_tick: 0.0,
+                rate: 1.0,
+                paused: false,
+            },
+        );
+        let ow = saved.data.compound("minecraft:overworld").unwrap();
+        assert_eq!(ow.long("total_ticks"), Some(12510));
+        assert!(ow.get("partial_tick").is_none());
+        assert!(ow.get("rate").is_none());
+        assert!(ow.get("paused").is_none());
     }
 }

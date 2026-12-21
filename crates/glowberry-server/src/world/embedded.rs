@@ -439,6 +439,10 @@ impl World {
         self.time = level.time();
         let (sequences, save_sequences) =
             sequences::load(self.io.files().expect("inline IO").data(sequences::FILE));
+        let (clocks, clocks_extra) = Self::load_clock_states(clocks);
+        let overworld_clock_id = Dimension::Overworld
+            .default_clock_id()
+            .expect("overworld has default clock") as usize;
         self.state = Some(Box::new(LevelState {
             improved_carts: crate::packs::improved_carts(&level),
             seed,
@@ -449,8 +453,14 @@ impl World {
             worldgen_threads: 0,
             fluid_sources: fluid::Sources::from_rules(&game_rules),
             game_rules,
-            sky_darken: sky::darken(clocks.overworld_ticks(), rain_level, thunder_level),
+            sky_darken: sky::darken(
+                clocks[overworld_clock_id].total_ticks,
+                rain_level,
+                thunder_level,
+            ),
             clocks,
+            clocks_extra,
+            overworld_clock_id,
             weather,
             storage: {
                 let files = self.io.files().expect("inline IO");
