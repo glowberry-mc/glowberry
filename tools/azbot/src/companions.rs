@@ -53,8 +53,12 @@ async fn tame(bot: &Client, animal: &EntityRef, food: &str) -> eyre::Result<()> 
         })
         .await?;
         if RESULT.load(Relaxed) == 7 {
+            // A parrot that took a while to tame can perch at once, which removes it.
             return wait_for(bot, "missing tame flag", || {
-                Ok(animal.component::<Tame>()?.0)
+                Ok(match animal.component::<Tame>() {
+                    Ok(tame) => tame.0,
+                    Err(_) => bot.component::<ShoulderParrotLeft>()?.0.0.is_some(),
+                })
             })
             .await;
         }
