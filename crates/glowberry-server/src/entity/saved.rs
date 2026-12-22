@@ -2280,6 +2280,37 @@ mod hostile_tests {
             Some("minecraft:fire_charge")
         );
     }
+
+    #[test]
+    fn ominous_items_and_gusts_round_trip_vanilla_fields() {
+        let registry = MobRegistry::vanilla();
+        let item = Compound::new()
+            .with("id", "minecraft:fire_charge")
+            .with("count", 1);
+        for (name, mut nbt) in [
+            (
+                ominous::NAME,
+                Compound::new()
+                    .with("spawn_item_after_ticks", 101_i64)
+                    .with("item", item),
+            ),
+            (
+                projectile::GUST.name,
+                Compound::new()
+                    .with("acceleration_power", 0.1)
+                    .with("HasBeenShot", true)
+                    .with("Owner", vec![1_i32, 2, 3, 4]),
+            ),
+        ] {
+            let entry = summoned(name, [0.0, 64.0, 0.0], 17, &mut nbt, &registry).unwrap();
+            assert!(!matches!(entry, StoredEntity::Raw(_)), "{name}");
+            let saved = entry.into_nbt().unwrap();
+            assert_eq!(saved.str("id"), Some(name));
+            for (key, value) in nbt.iter() {
+                assert_eq!(saved.get(key), Some(value), "{name} {key}");
+            }
+        }
+    }
 }
 
 #[cfg(test)]

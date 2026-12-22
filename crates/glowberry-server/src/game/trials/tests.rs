@@ -1,6 +1,9 @@
 use std::collections::HashMap;
 
-use glowberry_data::{Aabb, BlockState, SoundEventId};
+use glowberry_data::{
+    Aabb, BlockState, SoundEventId,
+    property::{VAULT_STATE, VaultPhase},
+};
 use glowberry_protocol::{
     Clientbound, Reader,
     packets::block::{BlockHit, Hand, UseItemOn},
@@ -830,4 +833,47 @@ pub(in crate::game) fn clear_plot(replay: &mut Replay, site: BlockPos) {
         player.game_mode = GameMode::Spectator;
         player.position = [8.5, 300., 8.5];
     }
+}
+
+/// Both blocks scan once a second, so two seconds with nobody in range cover
+/// every path an idle one takes.
+#[test]
+fn idle_trial_blocks_leave_their_chunk_clean() {
+    let dir = TestWorld(
+        std::env::temp_dir().join(format!("glowberry-idle-trials-{}", uuid::Uuid::new_v4())),
+    );
+    let origin = ChunkPos { x: 0, z: 0 };
+    let far = [80.5, -60., 80.5];
+    let settled = |game: &Game| {
+        let spawner = game.world.block(BlockPos::new(7, -55, 8));
+        let vault = game.world.block(BlockPos::new(9, -55, 8));
+        spawner.get(TRIAL_SPAWNER_STATE) == Some(TrialPhase::WaitingForPlayers)
+            && vault.get(VAULT_STATE) == Some(VaultPhase::Inactive)
+    };
+
+    let mut game = open_game(&dir.0);
+    load(&mut game, origin);
+    join_probe(&mut game, far);
+    console(&mut game, "gamerule random_tick_speed 0");
+    console(
+        &mut game,
+        r#"setblock 7 -55 8 trial_spawner{normal_config:"minecraft:trial_chamber/breeze/normal"}"#,
+    );
+    console(&mut game, "setblock 9 -55 8 vault");
+    for _ in 0..40 {
+        game.tick();
+    }
+    assert!(settled(&game));
+    game.shutdown();
+
+    let mut game = open_game(&dir.0);
+    load(&mut game, origin);
+    join_probe(&mut game, far);
+    for _ in 0..40 {
+        game.tick();
+        let chunk = game.world.loaded(origin).unwrap();
+        assert!(!chunk.is_unsaved(game.world.game_time()));
+    }
+    assert!(settled(&game));
+    game.shutdown();
 }
