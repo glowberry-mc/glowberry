@@ -2,18 +2,25 @@
 //!
 //! What is left to do waits on a stack of its own, so functions that call
 //! each other without end run out of the game rule's budget, not of the
-//! thread's stack. A command that has to wait for a chunk or a worker takes
-//! the rest of its function with it.
+//! thread's stack. What waits is counted as vanilla counts it, and in bytes,
+//! and a run that queues too much stops. A command that has to wait for a
+//! chunk or a worker takes the rest of its function with it.
 
-use std::rc::Rc;
+use std::{rc::Rc, sync::Arc};
 
 use smallvec::{SmallVec, smallvec};
 
 use super::{
     chain::{Branch, Source, Store, condition, nbt},
-    functions::{self, Filled, Library},
+    functions::{self, Called, Filled, Library, Refusal},
     *,
 };
+use crate::world::schedule::Event;
+
+/// What can wait in a run, as vanilla counts it.
+const MAX_WAITING: usize = 10_000_000;
+/// The memory it can take. Vanilla's count alone would allow gigabytes.
+const MAX_HELD: usize = 64 << 20;
 
 pub(super) type Branches = SmallVec<[Branch; 1]>;
 
@@ -43,29 +50,30 @@ pub(super) struct Run {
     library: Option<Rc<Library>>,
     /// What is left to do, the next last.
     tasks: Vec<Task>,
-    /// Where in `tasks` the calls whose functions are under way sit.
-    running: Vec<u32>,
+    /// What `tasks` adds up to.
+    load: Load,
+    /// Too much waits, so nothing more runs.
+    full: bool,
     /// What is left of `limit`. Going through several steps of an `execute`
     /// can take it below zero.
     budget: i32,
     limit: i32,
     forks: usize,
+    /// The schedule this carries out.
+    _event: Option<Arc<Event>>,
 }
 
 enum Task {
-    Lines(Lines),
     Calls(Box<Calls>),
     Rest(Box<Rest>),
 }
 
-/// The rest of a function.
-struct Lines {
-    function: u32,
-    next: u32,
-    filled: Option<Filled>,
-    /// How many of `filled` have run.
-    macros: u32,
-    source: Source,
+/// What a task keeps waiting.
+#[derive(Clone, Copy, Default)]
+struct Load {
+    /// In vanilla's queue.
+    entries: usize,
+    bytes: usize,
 }
 
 /// Where to find a line's text again.
@@ -95,13 +103,45 @@ struct Rest {
     branches: Branches,
 }
 
-/// The functions one command calls.
+/// The functions one command calls, and how far they have got.
 struct Calls {
-    /// One for each branch of the command, the next last.
-    groups: Vec<Group>,
+    /// Those of the call below when they are the same, as when a function
+    /// calls itself.
+    branches: Rc<[Branch]>,
+    called: Called,
+    /// What the branches call, the first next.
+    plans: SmallVec<[Plan; 1]>,
     kind: Kind,
+    /// The branch and the plan under way, and the function after the one
+    /// under way.
+    branch: u32,
+    plan: u32,
+    function: u32,
+    /// The next line of the function under way and the end of it.
+    line: u32,
+    lines: u32,
+    /// How many of its macro lines have run.
+    macros: u32,
+    under_way: bool,
+    /// The sum of what this branch's functions have returned, `None` inside
+    /// once all have failed.
+    result: Option<Option<i32>>,
     /// What the function under way has returned, and to how many branches.
     returned: Option<(Option<i32>, u32)>,
+    /// What this alone keeps on the heap, besides `kind`.
+    bytes: usize,
+}
+
+/// What a run of branches calls. Vanilla reads the arguments of them all
+/// before it calls the first, so branches with the same ones share a plan.
+struct Plan {
+    /// The branch after the last of these.
+    end: u32,
+    /// The functions to call. A later one couldn't be filled in if this is
+    /// less than there are.
+    count: u32,
+    /// Each function's macro lines, or nothing if none has any.
+    filled: Box<[Option<Filled>]>,
 }
 
 enum Kind {
@@ -109,20 +149,15 @@ enum Kind {
     /// `return run function`, which takes the first branch's answer.
     Return,
     /// `execute if|unless function`, and what follows it.
-    Condition {
-        unless: bool,
-        rest: Box<Rest>,
-    },
+    Condition(Box<Condition>),
 }
 
-struct Group {
-    branch: Branch,
-    functions: SmallVec<[(u32, Option<Filled>); 1]>,
-    next: usize,
-    /// The sum of what has been returned, `None` inside once all have failed.
-    result: Option<Option<i32>>,
-    /// A function after the last one here couldn't be called.
-    broken: bool,
+struct Condition {
+    unless: bool,
+    line: Line,
+    at: At,
+    /// The branches that go on.
+    passed: Vec<u32>,
 }
 
 /// A command inside a function that has yet to finish.
@@ -144,10 +179,21 @@ impl Run {
         Self {
             library: functions::library(game),
             tasks: Vec::new(),
-            running: Vec::new(),
+            load: Load::default(),
+            full: false,
             budget: limit,
             limit,
             forks: rules.get_int("minecraft:max_command_forks", 65536).max(0) as usize,
+            _event: None,
+        }
+    }
+
+    /// Names the schedule this carries out, which is saved for as long as
+    /// the run is held.
+    pub(super) fn scheduled_by(self, event: Option<&Arc<Event>>) -> Self {
+        Self {
+            _event: event.cloned(),
+            ..self
         }
     }
 
@@ -194,22 +240,164 @@ impl Run {
     }
 
     fn start(&mut self, game: &Game, source: Source, function: u32) -> bool {
-        let Ok(filled) = functions::fill(game, function, None) else {
+        let called = Called::One(function);
+        let Ok((plan, None)) = self.plan(game, called, None, &mut self.room()) else {
             return false;
         };
         let branch = Branch {
             source,
             stores: None,
         };
-        self.tasks.push(Task::Calls(Box::new(Calls {
-            groups: vec![Group {
-                functions: smallvec![(function, filled)],
-                ..Group::new(branch)
-            }],
-            kind: Kind::Function,
-            returned: None,
-        })));
+        self.queue(smallvec![branch], called, smallvec![plan], Kind::Function);
         true
+    }
+
+    /// The bytes that can still be held.
+    fn room(&self) -> usize {
+        MAX_HELD.saturating_sub(self.load.bytes)
+    }
+
+    /// Fills in the functions a branch calls, up to one that can't be, and
+    /// says why that can't.
+    fn plan(
+        &self,
+        game: &Game,
+        called: Called,
+        arguments: Option<&glowberry_nbt::Compound>,
+        room: &mut usize,
+    ) -> Result<(Plan, Option<CommandError>), Full> {
+        let library = self.library.as_ref().expect("the functions were found");
+        let functions = called.functions(library);
+        let mut count = functions.len();
+        let mut filled = Vec::new();
+        let mut refusal = None;
+        if functions.iter().any(|&function| library.is_macro(function)) {
+            for &function in functions {
+                match functions::fill(game, function, arguments, room) {
+                    Ok(lines) => filled.push(lines),
+                    Err(Refusal::Full) => return Err(Full),
+                    Err(Refusal::Error(error)) => {
+                        count = filled.len();
+                        refusal = Some(error);
+                        break;
+                    }
+                }
+            }
+        }
+        let plan = Plan {
+            end: 1,
+            count: count as u32,
+            filled: filled.into(),
+        };
+        Ok((plan, refusal))
+    }
+
+    /// Lines up calls, to run before anything already waiting.
+    fn queue(
+        &mut self,
+        branches: Branches,
+        called: Called,
+        plans: SmallVec<[Plan; 1]>,
+        kind: Kind,
+    ) {
+        let mut bytes = size_of::<Calls>() + size_of::<Task>();
+        let below = self.under_way().map(|at| &self.tasks[at]);
+        let branches = match below {
+            Some(Task::Calls(calls)) if *calls.branches == *branches => Rc::clone(&calls.branches),
+            _ => {
+                bytes += size_of_val(&*branches);
+                branches.into_iter().collect()
+            }
+        };
+        if plans.spilled() {
+            bytes += plans.capacity() * size_of::<Plan>();
+        }
+        for filled in plans.iter().map(|plan| &plan.filled) {
+            bytes += size_of_val(&**filled);
+            for line in filled.iter().flatten().flat_map(|lines| lines.iter()) {
+                bytes += line.len() + size_of::<Box<str>>();
+            }
+        }
+        self.push(Task::Calls(Box::new(Calls {
+            branches,
+            called,
+            plans,
+            kind,
+            branch: 0,
+            plan: 0,
+            function: 0,
+            line: 0,
+            lines: 0,
+            macros: 0,
+            under_way: false,
+            result: None,
+            returned: None,
+            bytes,
+        })));
+    }
+
+    fn push(&mut self, task: Task) {
+        let load = self.load_of(&task);
+        self.load.entries += load.entries;
+        self.load.bytes += load.bytes;
+        self.full |= self.load.entries > MAX_WAITING || self.load.bytes > MAX_HELD;
+        self.tasks.push(task);
+        #[cfg(test)]
+        PEAK.set(PEAK.get().max(self.load.bytes));
+    }
+
+    fn pop(&mut self) -> Option<Task> {
+        let task = self.tasks.pop()?;
+        let load = self.load_of(&task);
+        self.load.entries -= load.entries;
+        self.load.bytes -= load.bytes;
+        Some(task)
+    }
+
+    /// Vanilla's part of this comes from recordings of where it stops. A
+    /// branch yet to be called counts once, or twice for a tag. The rest of
+    /// a function counts once however long it is, and what follows the first
+    /// answer to a `return run` doesn't wait at all.
+    fn load_of(&self, task: &Task) -> Load {
+        let calls = match task {
+            Task::Rest(rest) => {
+                return Load {
+                    entries: 1,
+                    bytes: size_of::<Rest>()
+                        + size_of::<Task>()
+                        + rest.branches.len() * size_of::<Branch>(),
+                };
+            }
+            Task::Calls(calls) => calls,
+        };
+        let library = self.library.as_ref().expect("its functions were found");
+        let several = calls.called.functions(library).len() > 1;
+        let waiting = calls.branches.len() - calls.branch as usize;
+        let (branch, under_way, bytes) = match &calls.kind {
+            Kind::Condition(condition) => (
+                1,
+                2 + usize::from(several),
+                size_of::<Condition>() + condition.passed.capacity() * size_of::<u32>(),
+            ),
+            Kind::Function => (1 + usize::from(several), usize::from(several), 0),
+            Kind::Return => (0, 0, 0),
+        };
+        let mut entries = waiting * branch;
+        if calls.under_way {
+            entries += under_way + usize::from(calls.line < calls.lines);
+            entries -= branch;
+        }
+        Load {
+            entries,
+            bytes: calls.bytes + bytes,
+        }
+    }
+
+    /// Where the call whose function is under way sits.
+    fn under_way(&self) -> Option<usize> {
+        self.tasks
+            .iter()
+            .rposition(|task| matches!(task, Task::Calls(calls) if calls.under_way))
     }
 
     /// Calls what the last command's advancements reward, the first next.
@@ -224,6 +412,17 @@ impl Run {
 
     /// Picks up after a command that had to wait.
     pub(super) fn resume(mut self, game: &mut Game, outcome: Option<i32>, returning: bool) {
+        // A reward goes on whoever earned it, but not what earned it.
+        if let Some(source) = self.tasks.first().and_then(Task::source)
+            && !source.may_go_on(game)
+        {
+            for task in std::mem::take(&mut self.tasks) {
+                if task.source().is_some_and(Source::is_trusted) {
+                    self.tasks.push(task);
+                }
+            }
+            self.load = self.tasks.iter().map(|task| self.load_of(task)).sum();
+        }
         if returning {
             self.answer(outcome, 1);
         }
@@ -252,6 +451,13 @@ impl Run {
             if !matches!(self.tasks.last(), Some(Task::Calls(calls)) if calls.returned.is_some()) {
                 self.reward(game);
             }
+            if self.full {
+                tracing::error!(
+                    "Command execution stopped due to command queue overflow (max {MAX_WAITING}, or {} MiB)",
+                    MAX_HELD >> 20
+                );
+                return;
+            }
             if self.budget <= 0 {
                 tracing::info!(
                     "Command execution stopped due to limit (executed {} commands)",
@@ -259,51 +465,54 @@ impl Run {
                 );
                 return;
             }
-            wait = match self.tasks.pop() {
+            wait = match self.tasks.last() {
                 None => return,
-                Some(Task::Lines(lines)) => self.next_line(game, lines, observe),
-                Some(Task::Calls(calls)) => {
-                    self.calls(game, calls, observe);
-                    None
+                Some(Task::Calls(calls)) if calls.line < calls.lines => {
+                    self.next_line(game, observe)
                 }
-                Some(Task::Rest(rest)) => {
-                    let Rest { line, at, branches } = *rest;
-                    self.parse(game, line, branches, at, observe)
-                }
+                Some(_) => match self.pop() {
+                    Some(Task::Rest(rest)) => {
+                        let Rest { line, at, branches } = *rest;
+                        self.parse(game, line, branches, at, observe)
+                    }
+                    Some(Task::Calls(calls)) => {
+                        self.calls(game, calls, observe);
+                        None
+                    }
+                    None => unreachable!("looked at above"),
+                },
             };
         }
     }
 
-    fn next_line(
-        &mut self,
-        game: &mut Game,
-        mut lines: Lines,
-        observe: Observe<'_>,
-    ) -> Option<Wait> {
+    fn next_line(&mut self, game: &mut Game, observe: Observe<'_>) -> Option<Wait> {
+        let Some(Task::Calls(calls)) = self.tasks.last_mut() else {
+            unreachable!("a function is running")
+        };
         let library = self.library.as_ref().expect("a function is running");
-        let left = library.len(lines.function) - lines.next;
-        if left == 0 {
-            return None;
-        }
-        let line = if library.line(lines.function, lines.next).starts_with('$') {
-            let filled = lines.filled.clone().expect("a macro is filled in first");
-            lines.macros += 1;
-            Line::Filled(filled, lines.macros - 1)
+        let function = calls.called.functions(library)[calls.function as usize - 1];
+        let line = if library.line(function, calls.line).starts_with('$') {
+            let filled = &calls.plans[calls.plan as usize].filled;
+            let filled = filled[calls.function as usize - 1].clone();
+            calls.macros += 1;
+            Line::Filled(
+                filled.expect("a macro is filled in first"),
+                calls.macros - 1,
+            )
         } else {
             Line::Stored {
-                function: lines.function,
-                line: lines.next,
+                function,
+                line: calls.line,
             }
         };
-        lines.next += 1;
+        calls.line += 1;
+        if calls.line == calls.lines {
+            self.load.entries -= 1;
+        }
         let branch = Branch {
-            source: lines.source,
+            source: calls.branches[calls.branch as usize].source.silenced(),
             stores: None,
         };
-        // Dropped early, a function that calls itself last takes less room.
-        if left > 1 {
-            self.tasks.push(Task::Lines(lines));
-        }
         let at = At {
             step: 0,
             level: game.shared.config.function_permission_level,
@@ -392,6 +601,10 @@ impl Run {
                         error.send(game, sender, input);
                     }
                 }
+                if size_of_val(&*next) > self.room() {
+                    self.full = true;
+                    return None;
+                }
                 if next.len() >= self.forks {
                     if !at.forked {
                         let limit = (self.forks as i32).into();
@@ -446,6 +659,7 @@ impl Run {
         observe: Observe<'_>,
     ) -> Option<Wait> {
         let mut refused = false;
+        let in_function = self.under_way().is_some();
         let mut branches = branches.into_iter();
         while let Some(branch) = branches.next() {
             if self.budget <= 0 {
@@ -478,10 +692,10 @@ impl Run {
                     job,
                     returning: at.returning,
                 };
-                if !self.running.is_empty() {
+                if in_function {
                     let branches: Branches = branches.collect();
                     if !at.returning && !branches.is_empty() {
-                        self.tasks.push(Task::Rest(Box::new(Rest {
+                        self.push(Task::Rest(Box::new(Rest {
                             line: line.clone(),
                             at,
                             branches,
@@ -510,7 +724,7 @@ impl Run {
                 continue;
             }
             let value = outcome.as_ref().ok().copied();
-            if self.running.is_empty() {
+            if !in_function {
                 observe(value);
             }
             if let Some(store) = branch.stores {
@@ -542,59 +756,62 @@ impl Run {
         branches: Branches,
         at: At,
     ) {
-        let mut groups = Vec::with_capacity(branches.len());
+        let mut kept = Branches::new();
+        let mut plans: SmallVec<[Plan; 1]> = SmallVec::new();
+        let mut room = self.room();
+        let named = functions::named(game, context);
+        // What the last plan was made with, and why it stops short.
+        let mut last = None;
         for branch in branches {
             let sender = branch.source.enter(game);
-            let fail = |game: &mut Game, error: CommandError| {
+            let fail = |game: &mut Game, error: &CommandError| {
                 if let Some(store) = &branch.stores {
                     store.write(game, None);
                 }
                 if !at.forked {
-                    error.send(game, sender, input);
+                    error.clone().send(game, sender, input);
                 }
             };
-            let (names, arguments) = match functions::called(game, sender, context) {
-                Ok(called) => called,
-                Err(error) => {
+            let arguments = functions::arguments(game, sender, context);
+            let (called, arguments) = match (&named, arguments) {
+                (Ok(called), Ok(arguments)) => (*called, arguments),
+                (_, Err(error)) => {
+                    fail(game, &error);
+                    continue;
+                }
+                (Err(error), _) => {
                     fail(game, error);
                     continue;
                 }
             };
-            functions::announce(game, sender, &names);
-            let mut functions = SmallVec::new();
-            let mut broken = false;
-            for function in names {
-                match functions::fill(game, function, arguments.as_ref()) {
-                    Ok(filled) => functions.push((function, filled)),
-                    Err(error) => {
-                        fail(game, error);
-                        broken = true;
-                        break;
-                    }
-                }
+            functions::announce(game, sender, called);
+            if last.as_ref().is_none_or(|(with, _)| *with != arguments) {
+                let plan = self.plan(game, called, arguments.as_deref(), &mut room);
+                let Ok((plan, refusal)) = plan else {
+                    self.full = true;
+                    return;
+                };
+                plans.push(plan);
+                last = Some((arguments, refusal));
             }
-            groups.push(Group {
-                functions,
-                broken,
-                ..Group::new(branch)
-            });
+            if let Some((_, Some(refusal))) = &last {
+                fail(game, refusal);
+            }
+            kept.push(branch);
+            plans.last_mut().expect("made above").end = kept.len() as u32;
         }
-        if groups.is_empty() {
+        let (Ok(called), false) = (named, kept.is_empty()) else {
             if at.returning {
                 self.abandon();
             }
             return;
-        }
-        groups.reverse();
-        self.tasks.push(Task::Calls(Box::new(Calls {
-            groups,
-            kind: if at.returning {
-                Kind::Return
-            } else {
-                Kind::Function
-            },
-            returned: None,
-        })));
+        };
+        let kind = if at.returning {
+            Kind::Return
+        } else {
+            Kind::Function
+        };
+        self.queue(kept, called, plans, kind);
     }
 
     /// Lines up the functions an `execute if|unless function` asks. A branch
@@ -607,101 +824,89 @@ impl Run {
         branches: Branches,
         at: At,
     ) {
-        let mut groups = Vec::new();
-        if let Ok(names) = functions::named(game, step) {
-            for branch in branches {
-                let mut group = Group::new(branch);
-                for &function in &names {
-                    match functions::fill(game, function, None) {
-                        Ok(filled) => group.functions.push((function, filled)),
-                        Err(_) => {
-                            group.broken = true;
-                            break;
-                        }
-                    }
-                }
-                groups.push(group);
-            }
-        }
-        if groups.is_empty() {
+        let (Ok(called), false) = (functions::named(game, step), branches.is_empty()) else {
             if at.returning {
                 self.abandon();
             }
             return;
-        }
-        groups.reverse();
-        self.tasks.push(Task::Calls(Box::new(Calls {
-            groups,
-            kind: Kind::Condition {
-                unless: step.has_literal("unless"),
-                rest: Box::new(Rest {
-                    line: line.clone(),
-                    at,
-                    branches: Branches::new(),
-                }),
-            },
-            returned: None,
-        })));
+        };
+        let Ok((mut plan, _)) = self.plan(game, called, None, &mut self.room()) else {
+            self.full = true;
+            return;
+        };
+        plan.end = branches.len() as u32;
+        let condition = Condition {
+            unless: step.has_literal("unless"),
+            line: line.clone(),
+            at,
+            passed: Vec::new(),
+        };
+        let kind = Kind::Condition(Box::new(condition));
+        self.queue(branches, called, smallvec![plan], kind);
     }
 
     /// Takes what the last function returned and starts the next.
     fn calls(&mut self, game: &mut Game, mut calls: Box<Calls>, observe: Observe<'_>) {
-        if self.running.last() == Some(&(self.tasks.len() as u32)) {
-            self.running.pop();
-            let group = calls.groups.last_mut().expect("its function has ended");
-            if let Some((value, times)) = calls.returned.take() {
-                let function = group.functions[group.next - 1].0;
-                let source = group.branch.source;
-                if matches!(calls.kind, Kind::Function) {
-                    for _ in 0..times {
-                        let sum = group.result.unwrap_or_default();
-                        group.result = Some(match (sum, value) {
-                            (Some(sum), Some(value)) => Some(sum.wrapping_add(value)),
-                            (sum, value) => sum.or(value),
-                        });
-                    }
-                    if group.functions.len() == 1 {
-                        group.result = Some(value);
-                    }
-                } else {
-                    group.result = Some(value);
-                    group.next = group.functions.len();
+        let library = self.library.clone().expect("its functions were found");
+        let functions = calls.called.functions(&library);
+        if std::mem::take(&mut calls.under_way)
+            && let Some((value, times)) = calls.returned.take()
+        {
+            let count = calls.plans[calls.plan as usize].count;
+            if matches!(calls.kind, Kind::Function) {
+                for _ in 0..times {
+                    let sum = calls.result.unwrap_or_default();
+                    calls.result = Some(match (sum, value) {
+                        (Some(sum), Some(value)) => Some(sum.wrapping_add(value)),
+                        (sum, value) => sum.or(value),
+                    });
                 }
-                if !matches!(calls.kind, Kind::Condition { .. }) {
-                    for _ in 0..times {
-                        functions::report(game, source, function, value);
-                    }
+                if count == 1 {
+                    calls.result = Some(value);
                 }
-                self.tasks.push(Task::Calls(calls));
-                return;
+            } else {
+                calls.result = Some(value);
             }
+            if !matches!(calls.kind, Kind::Condition(_)) {
+                let source = calls.branches[calls.branch as usize].source;
+                let function = functions[calls.function as usize - 1];
+                for _ in 0..times {
+                    functions::report(game, source, function, value);
+                }
+            }
+            if !matches!(calls.kind, Kind::Function) {
+                calls.function = count;
+            }
+            return self.push(Task::Calls(calls));
         }
-        while let Some(group) = calls.groups.last_mut() {
-            if let Some((function, filled)) = group.functions.get_mut(group.next) {
+        let in_function = self.under_way().is_some();
+        while (calls.branch as usize) < calls.branches.len() {
+            let plan = &calls.plans[calls.plan as usize];
+            if calls.function < plan.count {
                 self.budget -= 1;
-                group.next += 1;
-                let lines = Lines {
-                    function: *function,
-                    next: 0,
-                    filled: filled.take(),
-                    macros: 0,
-                    source: group.branch.source.silenced(),
-                };
-                self.running.push(self.tasks.len() as u32);
-                self.tasks.push(Task::Calls(calls));
-                self.tasks.push(Task::Lines(lines));
-                return;
+                calls.lines = library.len(functions[calls.function as usize]);
+                calls.function += 1;
+                calls.line = 0;
+                calls.macros = 0;
+                calls.under_way = true;
+                return self.push(Task::Calls(calls));
             }
-            let group = calls.groups.pop().expect("looked at above");
-            let result = group.result;
-            if let Kind::Condition { unless, rest } = &mut calls.kind {
-                if matches!(result, Some(Some(value)) if value != 0) != *unless {
-                    rest.branches.push(group.branch);
+            let broken = (plan.count as usize) < functions.len();
+            let result = calls.result.take();
+            let index = calls.branch;
+            calls.branch += 1;
+            calls.function = 0;
+            if calls.branch == plan.end {
+                calls.plan += 1;
+            }
+            if let Kind::Condition(condition) = &mut calls.kind {
+                if matches!(result, Some(Some(value)) if value != 0) != condition.unless {
+                    condition.passed.push(index);
                 }
                 continue;
             }
             let returning = matches!(calls.kind, Kind::Return);
-            if group.broken {
+            if broken {
                 // The failure has already been stored.
                 if returning {
                     self.abandon();
@@ -710,10 +915,10 @@ impl Run {
                 continue;
             }
             if let Some(value) = result {
-                if self.running.is_empty() {
+                if !in_function {
                     observe(value);
                 }
-                if let Some(store) = group.branch.stores {
+                if let Some(store) = &calls.branches[index as usize].stores {
                     store.write(game, value);
                 }
             }
@@ -721,10 +926,18 @@ impl Run {
                 return self.answer(result.flatten(), 1);
             }
         }
-        if let Kind::Condition { rest, .. } = calls.kind {
-            if !rest.branches.is_empty() {
-                self.tasks.push(Task::Rest(rest));
-            } else if rest.at.returning {
+        if let Kind::Condition(condition) = calls.kind {
+            let Condition {
+                line, at, passed, ..
+            } = *condition;
+            if !passed.is_empty() {
+                let branches = passed.iter().map(|&index| &calls.branches[index as usize]);
+                self.push(Task::Rest(Box::new(Rest {
+                    line,
+                    at,
+                    branches: branches.cloned().collect(),
+                })));
+            } else if at.returning {
                 self.answer(None, 1);
             }
         }
@@ -740,26 +953,46 @@ impl Run {
 
     /// Ends the function under way without an answer.
     fn abandon(&mut self) -> Option<&mut Calls> {
-        let Some(&at) = self.running.last() else {
-            self.tasks.clear();
+        let at = self.under_way();
+        while self.tasks.len() > at.map_or(0, |at| at + 1) {
+            self.pop();
+        }
+        let Some(Task::Calls(calls)) = self.tasks.last_mut() else {
             return None;
         };
-        self.tasks.truncate(at as usize + 1);
-        match self.tasks.last_mut() {
-            Some(Task::Calls(calls)) => Some(calls),
-            _ => unreachable!("`running` points at calls"),
+        if calls.line < calls.lines {
+            calls.line = calls.lines;
+            self.load.entries -= 1;
         }
+        Some(calls)
     }
 }
 
-impl Group {
-    fn new(branch: Branch) -> Self {
-        Self {
-            branch,
-            functions: SmallVec::new(),
-            next: 0,
-            result: None,
-            broken: false,
-        }
+/// There is no room for more.
+struct Full;
+
+impl Task {
+    /// Who a task's commands belong to. Its branches share an owner.
+    fn source(&self) -> Option<Source> {
+        let branches = match self {
+            Self::Calls(calls) => &*calls.branches,
+            Self::Rest(rest) => &*rest.branches,
+        };
+        branches.first().map(|branch| branch.source)
     }
+}
+
+impl std::iter::Sum for Load {
+    fn sum<I: Iterator<Item = Self>>(loads: I) -> Self {
+        loads.fold(Self::default(), |sum, load| Self {
+            entries: sum.entries + load.entries,
+            bytes: sum.bytes + load.bytes,
+        })
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The most bytes any run on this thread has held.
+    pub(super) static PEAK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }

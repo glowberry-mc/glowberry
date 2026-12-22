@@ -1,18 +1,71 @@
 //! Functions from the enabled packs, and the commands that call them.
 
-use std::rc::Rc;
-
-use smallvec::SmallVec;
+use std::{borrow::Cow, rc::Rc, sync::Arc};
 
 use super::{chain::Source, chain::nbt::Address, *};
+use crate::world::schedule::Event;
 use glowberry_nbt::{Compound, Tag};
 
 mod library;
 mod macros;
-pub(super) use library::Library;
+pub(super) use library::{Called, Library};
+
+/// The longest command a line can hold, in UTF-16 units.
+const MAX_COMMAND: usize = 2_000_000;
+/// How much of a longer one its error shows.
+const SHOWN: usize = 512;
+
+/// A command put together from parts. What doesn't fit is counted but not
+/// kept, beyond what the error shows.
+#[derive(Default)]
+struct Command {
+    text: String,
+    units: usize,
+}
+
+impl Command {
+    fn append(&mut self, text: &str) {
+        let before = self.units;
+        self.units += text.encode_utf16().count();
+        if self.units <= MAX_COMMAND {
+            self.text.push_str(text);
+        } else if before < SHOWN {
+            let mut units = before;
+            self.text.extend(text.chars().take_while(|ch| {
+                units += ch.len_utf16();
+                units <= SHOWN
+            }));
+        }
+    }
+
+    /// Refuses one that is too long in vanilla's words, which count the
+    /// `\` of a line that goes on.
+    fn check(&self, goes_on: bool) -> Result<(), String> {
+        let units = self.units + usize::from(goes_on);
+        if units <= MAX_COMMAND {
+            return Ok(());
+        }
+        let mut shown = 0;
+        let head = self.text.chars().take_while(|ch| {
+            shown += ch.len_utf16();
+            shown <= SHOWN
+        });
+        let head: String = head.collect();
+        Err(format!(
+            "Command too long: {units} characters, contents: {head}..."
+        ))
+    }
+}
 
 /// A function's macro lines, filled in.
 pub(super) type Filled = Rc<[Box<str>]>;
+
+/// Why a function can't be called.
+pub(super) enum Refusal {
+    Error(CommandError),
+    /// Its lines take more than what is left for the run.
+    Full,
+}
 
 /// Empty, and costing nothing, unless a pack has functions.
 #[derive(Default)]
@@ -120,28 +173,31 @@ pub(in crate::game) fn tick(game: &mut Game) {
         return;
     }
     if !std::mem::replace(&mut game.functions.loaded, true) {
-        call(game, "#minecraft:load");
+        call(game, "#minecraft:load", None);
     }
-    call(game, "#minecraft:tick");
+    call(game, "#minecraft:tick", None);
 }
 
 /// Runs the functions whose time has come. Each has a budget of its own.
 pub(in crate::game) fn run_scheduled(game: &mut Game) {
-    while let Some(name) = game.world.next_scheduled() {
-        call(game, &name);
+    while let Some(event) = game.world.next_scheduled() {
+        call(game, event.name(), Some(&event));
     }
 }
 
 /// Runs a function or tag for the server itself, at the world spawn. A
-/// missing one says nothing.
-fn call(game: &mut Game, name: &str) {
-    let Ok(functions) = resolve(game, name) else {
+/// missing one says nothing. `event` is kept for as long as any of it waits.
+fn call(game: &mut Game, name: &str, event: Option<&Arc<Event>>) {
+    let Ok(called) = resolve(game, name) else {
         return;
     };
-    for function in functions {
+    let library = library(game).expect("it was found there");
+    for &function in called.functions(&library) {
         game.enter(Dimension::Overworld);
         let source = Source::new(game, Sender::Console).silenced();
-        run::Run::new(game).function(game, source, function);
+        run::Run::new(game)
+            .scheduled_by(event)
+            .function(game, source, function);
     }
     game.enter(Dimension::Overworld);
 }
@@ -154,7 +210,8 @@ pub(in crate::game) fn reward(game: &mut Game, player: usize, name: &str) {
         .as_ref()
         .and_then(|library| library.function(name))
     {
-        let source = Source::new(game, player.into()).silenced();
+        // The pack rewards the player, who needs no permission for it.
+        let source = Source::new(game, player.into()).silenced().trusted();
         game.functions.rewards.push((source, function));
     }
 }
@@ -178,33 +235,29 @@ pub(in crate::game) fn run_rewards(game: &mut Game) {
 }
 
 /// The functions a name stands for: one, or a tag's after a `#`.
-fn resolve(game: &Game, name: &str) -> Result<SmallVec<[u32; 1]>, CommandError> {
+fn resolve(game: &Game, name: &str) -> Result<Called, CommandError> {
     let library = game.functions.library.as_deref();
     let (key, id, found) = match name.strip_prefix('#') {
         Some(id) => (
             "arguments.function.tag.unknown",
             id,
-            library.and_then(|l| l.tag(id)).map(SmallVec::from_slice),
+            library.and_then(|l| l.tag(id)).map(Called::Tag),
         ),
         None => (
             "arguments.function.unknown",
             name,
-            library
-                .and_then(|l| l.function(name))
-                .map(|function| SmallVec::from_slice(&[function])),
+            library.and_then(|l| l.function(name)).map(Called::One),
         ),
     };
     found.ok_or_else(|| CommandError::with_args(key, [id.to_owned().into()], None))
 }
 
 /// The functions the command names, at least one.
-pub(super) fn named(
-    game: &Game,
-    context: &Context<'_>,
-) -> Result<SmallVec<[u32; 1]>, CommandError> {
+pub(super) fn named(game: &Game, context: &Context<'_>) -> Result<Called, CommandError> {
     let name = context.word("name");
-    let functions = resolve(game, name)?;
-    if functions.is_empty() {
+    let called = resolve(game, name)?;
+    let library = game.functions.library.as_ref().expect("it was found there");
+    if called.functions(library).is_empty() {
         let id = name.trim_start_matches('#').to_owned();
         return Err(CommandError::with_args(
             "commands.function.scheduled.no_functions",
@@ -212,24 +265,22 @@ pub(super) fn named(
             None,
         ));
     }
-    Ok(functions)
+    Ok(called)
 }
 
-/// What a `/function` calls, and with which arguments.
-pub(super) fn called(
+/// The arguments a `/function` gives, read `with` something as they are now.
+pub(super) fn arguments<'a>(
     game: &mut Game,
     sender: Sender,
-    context: &Context<'_>,
-) -> Result<(SmallVec<[u32; 1]>, Option<Compound>), CommandError> {
-    let arguments = if context.has_literal("with") {
-        Some(stored(game, sender, context)?)
-    } else {
-        match context.get("arguments") {
-            Some(Argument::NbtCompound(arguments)) => Some(arguments.clone()),
-            _ => None,
-        }
-    };
-    Ok((named(game, context)?, arguments))
+    context: &'a Context<'_>,
+) -> Result<Option<Cow<'a, Compound>>, CommandError> {
+    if context.has_literal("with") {
+        return stored(game, sender, context).map(|arguments| Some(Cow::Owned(arguments)));
+    }
+    Ok(match context.get("arguments") {
+        Some(Argument::NbtCompound(arguments)) => Some(Cow::Borrowed(arguments)),
+        _ => None,
+    })
 }
 
 fn stored(
@@ -271,35 +322,42 @@ fn type_name(tag: &Tag) -> &'static str {
     }
 }
 
-/// Fills a function's macro lines in and checks them.
+/// Fills a function's macro lines in and checks them. They come out of
+/// `room`, the bytes left for them.
 pub(super) fn fill(
     game: &Game,
     function: u32,
     arguments: Option<&Compound>,
-) -> Result<Option<Filled>, CommandError> {
+    room: &mut usize,
+) -> Result<Option<Filled>, Refusal> {
     let library = game.functions.library.as_ref().expect("it was found there");
     if !library.is_macro(function) {
         return Ok(None);
     }
     let name = || TranslationArg::from(library.name(function).to_owned());
     let fail = |key, args: Vec<TranslationArg>| {
-        CommandError::with_args(
+        Refusal::Error(CommandError::with_args(
             "commands.function.instantiationFailure",
             [name(), Text::translate(key, args).into()],
             None,
-        )
+        ))
     };
     let arguments =
         arguments.ok_or_else(|| fail("commands.function.error.missing_arguments", vec![name()]))?;
     let level = game.shared.config.function_permission_level;
-    (0..library.len(function))
+    let mut left = *room;
+    let lines = (0..library.len(function))
         .filter_map(|line| library.line(function, line).strip_prefix('$'))
         .map(|line| {
-            let line = macros::expand(line, arguments).map_err(|missing| {
-                fail(
+            let line = macros::expand(line, arguments).map_err(|refusal| match refusal {
+                macros::Refusal::Missing(missing) => fail(
                     "commands.function.error.missing_argument",
                     vec![name(), missing.to_owned().into()],
-                )
+                ),
+                macros::Refusal::TooLong(reason) => fail(
+                    "commands.function.error.validation",
+                    vec![name(), reason.into()],
+                ),
             })?;
             if let Err(reason) = game.commands.dispatcher.check(&line, level) {
                 return Err(fail(
@@ -307,19 +365,24 @@ pub(super) fn fill(
                     vec![name(), line.into(), reason.into()],
                 ));
             }
+            left = left
+                .checked_sub(line.len() + size_of::<Box<str>>())
+                .ok_or(Refusal::Full)?;
             Ok(line.into())
         })
-        .collect::<Result<Vec<_>, _>>()
-        .map(|lines| Some(lines.into()))
+        .collect::<Result<Vec<Box<str>>, _>>()?;
+    *room = left;
+    Ok(Some(lines.into()))
 }
 
 /// Says which functions are about to run.
-pub(super) fn announce(game: &Game, sender: Sender, functions: &[u32]) {
+pub(super) fn announce(game: &Game, sender: Sender, called: Called) {
     if matches!(sender, Sender::Branch(source) if source.silent) {
         return;
     }
     let library = game.functions.library.as_ref().expect("it was found there");
-    let names: Vec<_> = functions.iter().map(|&f| library.name(f)).collect();
+    let functions = called.functions(library).iter();
+    let names: Vec<_> = functions.map(|&f| library.name(f)).collect();
     let key = if let [_] = names[..] {
         "commands.function.scheduled.single"
     } else {
@@ -355,14 +418,17 @@ fn schedule(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<()
         return Err(CommandError::new("commands.schedule.same_tick"));
     }
     let name = context.word("function");
-    let functions = resolve(game, name)?;
+    let called = resolve(game, name)?;
     let library = game.functions.library.as_ref().expect("it was found there");
-    let (key, id) = match name.strip_prefix('#') {
-        Some(id) => ("commands.schedule.created.tag", id),
-        None if library.is_macro(functions[0]) => {
+    let (key, id) = match called {
+        Called::Tag(_) => (
+            "commands.schedule.created.tag",
+            name.trim_start_matches('#'),
+        ),
+        Called::One(function) if library.is_macro(function) => {
             return Err(CommandError::new("commands.schedule.macro"));
         }
-        None => ("commands.schedule.created.function", name),
+        Called::One(_) => ("commands.schedule.created.function", name),
     };
     let at = game.world.game_time() + i64::from(delay);
     let append = context.has_literal("append");

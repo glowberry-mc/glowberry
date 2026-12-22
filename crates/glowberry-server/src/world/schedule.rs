@@ -1,6 +1,8 @@
 //! Functions `/schedule` has put off. The level owns one list and saves it as
 //! vanilla does.
 
+use std::sync::Arc;
+
 use glowberry_nbt::{Compound, Tag};
 
 use super::World;
@@ -9,11 +11,16 @@ pub(super) const FILE: &str = "data/minecraft/scheduled_events.dat";
 const FUNCTION: &str = "minecraft:function";
 const TAG: &str = "minecraft:function_tag";
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Event {
+pub(crate) struct Event {
     /// The function's id, or a tag's after a `#`.
     name: Box<str>,
     at: i64,
+}
+
+impl Event {
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
 }
 
 #[derive(Default)]
@@ -21,6 +28,9 @@ pub(super) struct Schedule {
     /// The earliest first, and those due together in the order they were
     /// scheduled.
     events: Vec<Event>,
+    /// Started, and still held by a function that waits. A save keeps these,
+    /// so that they start again if the server stops before they finish.
+    started: Vec<Arc<Event>>,
     changed: bool,
     /// The file couldn't be read, so it is left for repair.
     keep_file: bool,
@@ -70,10 +80,14 @@ impl Schedule {
 
     /// The file's contents, if they have changed since the last save.
     pub(super) fn unsaved(&mut self) -> Option<Compound> {
+        let before = self.started.len();
+        self.started.retain(|event| Arc::strong_count(event) > 1);
+        self.changed |= self.started.len() != before;
         if self.keep_file || !std::mem::take(&mut self.changed) {
             return None;
         }
-        let events = self.events.iter().map(|event| {
+        let started = self.started.iter().map(|event| &**event);
+        let events = started.chain(&self.events).map(|event| {
             let (id, kind) = match event.name.strip_prefix('#') {
                 Some(id) => (id, TAG),
                 None => (event.name.as_ref(), FUNCTION),
@@ -123,12 +137,17 @@ impl World {
     }
 
     /// The next function whose time has come.
-    pub(crate) fn next_scheduled(&mut self) -> Option<Box<str>> {
+    pub(crate) fn next_scheduled(&mut self) -> Option<Arc<Event>> {
         let now = self.game_time();
         let schedule = &mut self.state_mut().schedule;
         schedule.events.first().filter(|event| event.at <= now)?;
         schedule.changed = true;
-        Some(schedule.events.remove(0).name)
+        schedule
+            .started
+            .retain(|event| Arc::strong_count(event) > 1);
+        let event = Arc::new(schedule.events.remove(0));
+        schedule.started.push(Arc::clone(&event));
+        Some(event)
     }
 
     pub(crate) fn scheduled(&self) -> impl Iterator<Item = &str> {

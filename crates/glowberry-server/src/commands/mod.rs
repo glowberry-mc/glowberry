@@ -200,6 +200,7 @@ type NodeId = usize;
 /// The node every command hangs off, for a redirect that starts over.
 const ROOT: NodeId = 0;
 
+#[derive(Clone)]
 struct CommandError {
     key: &'static str,
     args: Vec<TranslationArg>,

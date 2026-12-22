@@ -15,7 +15,7 @@ type ResultOf<T> = Result<T, CommandError>;
 
 /// Network ids survive player list changes and cannot alias recycled pool slots.
 /// Feedback follows the original connection even when 'as' changes the actor.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(in crate::game) struct Source {
     pub(super) actor: Option<i32>,
     pub(super) silent: bool,
@@ -72,9 +72,8 @@ impl Source {
         Self {
             pos,
             rot: [0.; 2],
-            owner: None,
             player: Some(player),
-            ..Self::new(game, Sender::Player(player)).silenced()
+            ..Self::new(game, Sender::Player(player)).silenced().trusted()
         }
     }
 
@@ -84,6 +83,18 @@ impl Source {
             silent: true,
             ..self
         }
+    }
+
+    /// The same, but going on whatever becomes of the player's permission.
+    pub(super) fn trusted(self) -> Self {
+        Self {
+            owner: None,
+            ..self
+        }
+    }
+
+    pub(super) fn is_trusted(self) -> bool {
+        self.owner.is_none()
     }
 
     pub(super) fn dimension(self) -> Dimension {
@@ -222,7 +233,7 @@ impl Context<'_> {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(super) struct Branch {
     pub(super) source: Source,
     pub(super) stores: Option<Rc<Store>>,
@@ -552,12 +563,14 @@ pub(super) fn condition(
     }
 }
 
+#[derive(PartialEq)]
 pub(super) struct Store {
     previous: Option<Rc<Self>>,
     success: bool,
     target: Destination,
 }
 
+#[derive(PartialEq)]
 enum Destination {
     Score(Vec<String>, String),
     Data(nbt::Address, Rc<nbt::Path>, String, f64),

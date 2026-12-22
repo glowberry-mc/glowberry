@@ -27,7 +27,8 @@ It needs Java 25 and the server jar from `cargo xtask datagen`, either in
 a client is told, one mode per fresh directory:
 
 ```sh
-for mode in run macros limits depth forks ticks loading levels high_levels bad_levels contexts queues; do
+for mode in run macros limits depth forks ticks loading levels high_levels bad_levels contexts queues \
+  pending long overflow_calls overflow_lines overflow_tags overflow_ifs; do
   python3 tools/datapack-probe/functions.py "$ref/$mode" "$mode"
 done
 GLOWBERRY_FUNCTION_TRACE="$ref" cargo test --release -p glowberry-server --lib functions::tests
@@ -43,10 +44,15 @@ GLOWBERRY_FUNCTION_TRACE="$ref" cargo test --release -p glowberry-server --lib f
 | `levels`, `high_levels`, `bad_levels` | `function-permission-level` from -1 to 5 |
 | `contexts` | The console, RCON, signs and advancement rewards |
 | `queues` | Which functions share a command budget, and when a reward runs |
+| `pending` | When the branches of a command read their arguments and store a failure |
+| `long` | Macro and continued lines longer than a command may be |
+| `overflow_calls`, `overflow_lines`, `overflow_tags`, `overflow_ifs` | How much can wait in a run before it stops |
 
-Each takes one to two minutes. A server binary as the third argument is driven
+Each takes one to two minutes. The `overflow` modes keep a core and 3 GB busy for
+up to three, and are split so that they can run side by side. Replay them with
+`--release`. A server binary as the third argument is driven
 instead of vanilla, to compare logs or the `queues` mode, whose advancements
-the replay can't load. The command trees come from the scoreboard probe:
+the replay can't load. `rewards_run_before_what_earned_them` checks their order. The command trees come from the scoreboard probe:
 
 ```sh
 tools/run-java.sh tools/scoreboard-probe/ScoreboardProbe.java "$ref/trees" functions

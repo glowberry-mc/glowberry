@@ -49,10 +49,26 @@ const REWORDED: [&str; 4] = [
     "function t:command {v:\"tellraw @a \"ok\"\"}",
 ];
 
+/// What the `queues` mode does with advancements, whose order
+/// `rewards_run_before_what_earned_them` checks, and what counts ticks.
+fn unearned(command: &str) -> bool {
+    [
+        "advancement",
+        "t:grants",
+        "t:returns",
+        "t:round",
+        " n o",
+        " tick_",
+    ]
+    .iter()
+    .any(|part| command.contains(part))
+}
+
 /// Differences that aren't in functions.
-fn known(command: &str) -> bool {
+fn known(mode: &str, command: &str) -> bool {
     // Content images are shared by every test, so no pack can add to them.
     command.starts_with("advancement grant")
+        || mode == "queues" && unearned(command)
         // An untouched barrel has no `Items` here and an empty list in
         // vanilla. Either is refused.
         || command.ends_with("block 3 -60 7 Items")
@@ -132,7 +148,7 @@ fn replay(mode: &str) {
             "command" => {
                 let said = replay.run(row[1]);
                 let expected = spoken("reply");
-                if known(row[1]) {
+                if known(mode, row[1]) {
                     continue;
                 }
                 check(row[1].into(), ours(said), expected);
@@ -142,7 +158,7 @@ fn replay(mode: &str) {
                 let replies = spoken("reply");
                 let expected = rows.next().unwrap();
                 assert_eq!(expected[0], "outcome");
-                if known(row[1]) {
+                if known(mode, row[1]) {
                     continue;
                 }
                 check(format!("value {}", row[1]), ours(said), replies);
@@ -258,6 +274,13 @@ modes! {
     high_permission_levels_match_vanilla: "high_levels",
     a_negative_permission_level_is_zero: "bad_levels",
     contexts_match_vanilla: "contexts",
+    functions_no_command_asked_for_match_vanilla: "queues",
+    branches_read_their_arguments_first: "pending",
+    overlong_macro_lines_match_vanilla: "long",
+    waiting_calls_stop_where_vanillas_do: "overflow_calls",
+    waiting_lines_stop_where_vanillas_do: "overflow_lines",
+    waiting_tags_stop_where_vanillas_do: "overflow_tags",
+    waiting_conditions_stop_where_vanillas_do: "overflow_ifs",
 }
 
 /// The trees sent at each permission level.
@@ -338,6 +361,245 @@ fn the_same_schedule_twice_in_a_tick_is_one() {
     console(&mut game, "function t:main");
     assert_eq!(score(&game, "dropped"), Some(2));
     game.shutdown();
+}
+
+/// Runs until nothing waits.
+fn finish(game: &mut Game) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !game.later.is_empty() {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        game.tick();
+    }
+}
+
+/// A search for something there is none of has to read chunks from disk.
+const WAIT: &str = "locate poi minecraft:lodestone\n";
+
+const COUNT: &str = "scoreboard players add n o 1\n";
+
+fn pigs(game: &mut Game, count: usize) {
+    let pos = crate::world::chunk::ChunkPos { x: 0, z: 0 };
+    crate::game::entity_chunks::tests::load(game, pos);
+    for _ in 0..count {
+        console(game, "summon pig 8 -60 8 {NoAI:1b}");
+    }
+}
+
+#[test]
+fn a_function_that_forks_into_itself_stays_small() {
+    let (_dir, mut game) = world(&[
+        (
+            "data/t/function/loop.mcfunction",
+            "scoreboard players add n o 1\nexecute as @e run function t:loop",
+        ),
+        // No two calls have the same branches.
+        (
+            "data/t/function/climb.mcfunction",
+            "scoreboard players add n o 1\nexecute as @e positioned ~ ~1 ~ run function t:climb",
+        ),
+    ]);
+    pigs(&mut game, 100);
+    let mut run = |function: &str| {
+        run::PEAK.set(0);
+        console(&mut game, "scoreboard players set n o 0");
+        console(&mut game, &format!("function t:{function}"));
+        (score(&game, "n").unwrap(), run::PEAK.get())
+    };
+    // As vanilla: a count, a step and a call each time round, with two
+    // million branches left waiting.
+    let (times, peak) = run("loop");
+    assert_eq!(times, 21845);
+    assert!(peak < 6 << 20, "{peak} bytes");
+    let (times, peak) = run("climb");
+    assert!(times > 4000, "{times}");
+    assert!(peak <= 64 << 20, "{peak} bytes");
+    game.shutdown();
+}
+
+#[test]
+fn filled_in_lines_count_before_any_runs() {
+    // Each pig's own, and most of what a line can hold.
+    let body = "$(UUID)".repeat(35_000);
+    let body = format!("$tellraw @a[tag=nobody] \"{body}\"\n{COUNT}");
+    let (_dir, mut game) = world(&[("data/t/function/fill.mcfunction", &body)]);
+    pigs(&mut game, 60);
+    run::PEAK.set(0);
+    console(
+        &mut game,
+        "execute as @e run function t:fill with entity @s",
+    );
+    assert_eq!(score(&game, "n"), None);
+    assert!(run::PEAK.get() <= 64 << 20);
+    console(
+        &mut game,
+        "execute as @e[limit=5] run function t:fill with entity @s",
+    );
+    assert_eq!(score(&game, "n"), Some(5));
+    game.shutdown();
+}
+
+/// Alice, who is no operator.
+fn alice(game: &mut Game) -> crate::net::OutboundReceiver {
+    let packets = crate::game::entity_chunks::tests::join_probe(game, [8.5, -60., 8.5]);
+    let uuid = game.players[0].uuid;
+    game.shared.admin.write().unwrap().deop(uuid);
+    packets
+}
+
+#[test]
+fn a_reward_that_waits_finishes_for_anyone() {
+    let body = format!("{WAIT}{COUNT}{WAIT}{COUNT}");
+    let (_dir, mut game) = world(&[
+        ("data/t/function/reward.mcfunction", &body),
+        (
+            "data/t/function/own.mcfunction",
+            "function t:first\nscoreboard players set after o 1",
+        ),
+        (
+            "data/t/function/first.mcfunction",
+            "scoreboard players set first o 1",
+        ),
+    ]);
+    let _packets = alice(&mut game);
+    super::reward(&mut game, 0, "t:reward");
+    super::run_rewards(&mut game);
+    assert_eq!(game.later.len(), 1);
+    assert_eq!(score(&game, "n"), None);
+    finish(&mut game);
+    assert_eq!(score(&game, "n"), Some(2));
+
+    // One earned by a function she may no longer run finishes without it.
+    let uuid = game.players[0].uuid;
+    let op = |game: &Game| {
+        let mut admin = game.shared.admin.write().unwrap();
+        admin.op(uuid, "Alice".to_owned());
+    };
+    op(&game);
+    super::reward(&mut game, 0, "t:reward");
+    dispatch(&mut game, Sender::Player(0), "function t:own", 4);
+    assert_eq!(game.later.len(), 1);
+    game.shared.admin.write().unwrap().deop(uuid);
+    finish(&mut game);
+    assert_eq!(score(&game, "n"), Some(4));
+    assert_eq!(score(&game, "after"), None);
+
+    // Her own command still stops where it waits.
+    op(&game);
+    dispatch(&mut game, Sender::Player(0), "function t:reward", 4);
+    assert_eq!(game.later.len(), 1);
+    game.shared.admin.write().unwrap().deop(uuid);
+    finish(&mut game);
+    assert_eq!(score(&game, "n"), Some(4));
+    game.shutdown();
+}
+
+/// The order vanilla's `queues` recording has, which needs advancements of
+/// its own.
+#[test]
+fn rewards_run_before_what_earned_them() {
+    let (_dir, mut game) = world(&[]);
+    let mut packets = alice(&mut game);
+    fn earn(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+        functions::reward(game, sender.player()?, context.word("name"));
+        Ok(())
+    }
+    let name = Builder::argument("name", CommandArgument::ResourceId).executes(earn);
+    let command = Builder::literal("earn").requires(2).then(name);
+    game.commands.dispatcher.register(command);
+    let files = files(&[
+        ("t:grants", "earn t:outer\ntellraw @s \"after the grant\""),
+        ("t:inner", "tellraw @s \"inner\""),
+        (
+            "t:outer",
+            "tellraw @s \"outer\"\nearn t:inner\ntellraw @s \"outer ends\"",
+        ),
+    ]);
+    let library = super::Library::load(&files, &game.commands.dispatcher, 2);
+    game.functions.library = library.map(std::rc::Rc::new);
+    super::super::chain::tests::chat_messages(&mut packets);
+    dispatch(&mut game, Sender::Player(0), "function t:grants", 4);
+    let said = super::super::chain::tests::chat_messages(&mut packets);
+    assert_eq!(
+        said,
+        [
+            "Running function t:grants",
+            "outer",
+            "inner",
+            "outer ends",
+            "after the grant"
+        ]
+    );
+    game.shutdown();
+}
+
+/// A server killed after a save has lost what waited, but not the schedule.
+#[test]
+fn a_schedule_is_saved_until_its_function_ends() {
+    let late = format!("{WAIT}{COUNT}");
+    let (dir, mut game) = world(&[("data/t/function/late.mcfunction", &late)]);
+    let killed = |game: &mut Game| {
+        game.save_and_flush();
+        let left = tempfile::tempdir().unwrap();
+        for part in ["data", "datapacks", "level.dat"] {
+            copy(&dir.path().join(part), &left.path().join(part));
+        }
+        crate::game::entity_chunks::tests::open_game(left.path())
+    };
+    console(&mut game, "schedule function t:late 1t");
+    game.tick();
+    assert_eq!(game.later.len(), 1);
+    let mut again = killed(&mut game);
+    again.tick();
+    finish(&mut again);
+    assert_eq!(score(&again, "n"), Some(1));
+    again.shutdown();
+
+    finish(&mut game);
+    let mut after = killed(&mut game);
+    after.tick();
+    assert!(after.later.is_empty());
+    assert_eq!(score(&after, "n"), Some(1));
+    after.shutdown();
+    game.shutdown();
+}
+
+fn files(functions: &[(&str, &str)]) -> crate::packs::FunctionFiles {
+    let file = |&(id, text): &(&str, &str)| crate::packs::FunctionFile {
+        id: id.into(),
+        pack: "file/test".into(),
+        bytes: text.into(),
+    };
+    crate::packs::FunctionFiles {
+        functions: functions.iter().map(file).collect(),
+        tags: Vec::new(),
+    }
+}
+
+fn library(functions: &[(&str, &str)]) -> Option<super::Library> {
+    let commands = Commands::load(|_| true);
+    super::Library::load(&files(functions), &commands.dispatcher, 2)
+}
+
+#[test]
+fn a_refused_function_leaves_nothing_behind() {
+    let good = ("t:good", "say hi\n$say $(v)");
+    let alone = library(&[good]).unwrap();
+    let beside = library(&[("t:bad", "say something else\nnonsense"), good]).unwrap();
+    assert_eq!(beside.heap(), alone.heap());
+    assert_eq!(beside.function("t:bad"), None);
+}
+
+/// Slow enough to notice if each piece copied those before it.
+#[test]
+fn many_pieces_make_one_command() {
+    let piece = "abcdefgh\\\n";
+    let command = |pieces| format!("tellraw @a \"\\\n{}\"", piece.repeat(pieces));
+    let library = |pieces| library(&[("t:long", &command(pieces))]);
+    let fits = library(240_000).unwrap();
+    assert_eq!(fits.len(0), 1);
+    assert!(fits.line(0, 0).ends_with("efgh\""));
+    assert!(library(260_000).is_none());
 }
 
 const TICKS: &str = "scoreboard players add ticks o 1";
@@ -439,12 +701,7 @@ fn a_function_waits_for_a_slow_command_and_keeps_its_order() {
         "execute store result score all o run function t:find",
     );
     assert_eq!(score(&game, "after"), None);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    while !game.later.is_empty() {
-        assert!(std::time::Instant::now() < deadline);
-        std::thread::sleep(std::time::Duration::from_millis(1));
-        game.tick();
-    }
+    finish(&mut game);
     assert_eq!(
         ["found", "after", "all"].map(|name| score(&game, name)),
         [Some(0), Some(0), Some(5)]

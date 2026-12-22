@@ -4,6 +4,7 @@ use std::borrow::Cow;
 
 pub(in crate::game::commands) const UNSUPPORTED: &str = "Unsupported live entity store path";
 
+#[derive(PartialEq)]
 pub(in crate::game::commands) enum Address {
     Storage(String),
     Block(Dimension, BlockPos),
@@ -193,17 +194,20 @@ impl Address {
 }
 
 /// Parse filters once, before a selector can fork the command.
+#[derive(PartialEq)]
 pub(in crate::game::commands) struct Path {
     pub(in crate::game::commands) raw: Box<str>,
     nodes: Vec<Node>,
 }
 
+#[derive(PartialEq)]
 enum Node {
     Root(Compound),
     Key(Box<str>, Option<Compound>),
     List(Box<str>, Index),
 }
 
+#[derive(PartialEq)]
 enum Index {
     All,
     One(i32),
