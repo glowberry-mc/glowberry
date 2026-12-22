@@ -286,9 +286,10 @@ fn ban(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Com
         _ => unreachable!(),
     });
     let source_conn = source.conn(game);
-    let source_name = source
-        .player()
-        .map_or_else(|_| "Server".into(), |i| game.players[i].name.clone());
+    let source_name = source.player().map_or_else(
+        |_| remote::console_name(game).into(),
+        |i| game.players[i].name.clone(),
+    );
     let sender = source.name(game);
 
     let mut banned = Vec::new();
@@ -341,9 +342,10 @@ fn ban_ip(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
         _ => unreachable!(),
     });
     let source_conn = source.conn(game);
-    let source_name = source
-        .player()
-        .map_or_else(|_| "Server".into(), |i| game.players[i].name.clone());
+    let source_name = source.player().map_or_else(
+        |_| remote::console_name(game).into(),
+        |i| game.players[i].name.clone(),
+    );
     let sender = source.name(game);
 
     let entry = game

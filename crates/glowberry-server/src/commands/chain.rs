@@ -38,7 +38,7 @@ impl Source {
                 system(p, text);
             }
         } else {
-            log_message(&text);
+            remote::console_reply(game, &text);
         }
     }
 

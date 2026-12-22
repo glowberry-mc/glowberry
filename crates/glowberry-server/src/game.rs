@@ -173,10 +173,18 @@ const MAX_BATCHES_IN_FLIGHT: u32 = 10;
 /// Vanilla saves the world every five minutes.
 const AUTOSAVE_TICKS: u64 = 6000;
 
+/// What the network tasks send the game thread.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct Inbox {
+    pub events: Receiver<Event>,
+    /// `None` when every remote service is off.
+    pub remote: Option<crate::remote::Requests>,
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run(
     shared: Arc<Shared>,
-    events: Receiver<Event>,
+    inbox: Inbox,
     world: World,
     after_break: Vec<Box<dyn glowberry_mod_api::BreakHandler>>,
     launch_plan: crate::guest_launcher::LaunchPlan,
@@ -216,7 +224,7 @@ pub fn run(
         .expect("starting console");
     let _ = started.send(());
     drop(started);
-    if let Err(cause) = catch_unwind(AssertUnwindSafe(|| run_loop(&mut game, &events, console))) {
+    if let Err(cause) = catch_unwind(AssertUnwindSafe(|| run_loop(&mut game, inbox, console))) {
         let _ = failure.send(true);
         // A tick can unwind halfway through moving a player or changing
         // blocks. Only finish snapshots taken before the interruption.
@@ -227,7 +235,8 @@ pub fn run(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn run_loop(game: &mut Game, events: &Receiver<Event>, console: Receiver<String>) {
+fn run_loop(game: &mut Game, inbox: Inbox, console: Receiver<String>) {
+    let Inbox { events, mut remote } = inbox;
     use std::time::Instant;
     let mut next_tick = Instant::now();
     // Time spent on packets and other events since the last tick, which
@@ -236,7 +245,7 @@ fn run_loop(game: &mut Game, events: &Receiver<Event>, console: Receiver<String>
     loop {
         let now = Instant::now();
         if now >= next_tick {
-            if !game.handle_queued(events) {
+            if !game.handle_queued(&events) {
                 return;
             }
             commands::profiles::poll(game);
@@ -251,6 +260,9 @@ fn run_loop(game: &mut Game, events: &Receiver<Event>, console: Receiver<String>
                     _ => {}
                 }
                 commands::console(game, &line);
+            }
+            if let Some(requests) = &mut remote {
+                commands::remote::poll(game, requests);
             }
             let began_tick = Instant::now();
             game.tick();
@@ -312,6 +324,8 @@ pub(crate) struct Game {
     chat_type: i32,
     signed: Option<(i64, play::Signed)>,
     commands: commands::Commands,
+    /// Set while a command from RCON runs.
+    capture: std::cell::RefCell<Option<commands::remote::Capture>>,
     #[cfg(feature = "plugins")]
     plugins: Option<Box<plugins::Host>>,
     #[cfg(feature = "plugins")]
@@ -730,6 +744,7 @@ impl Game {
             filter: filter::Worker::new(&shared.config),
             masks: None,
             profiles: Default::default(),
+            capture: Default::default(),
             shared,
             world,
             players: Vec::new(),

@@ -14,6 +14,8 @@ mod loot;
 mod names;
 pub(super) mod profiles;
 mod recipe;
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(super) mod remote;
 mod scoreboard;
 mod summon;
 mod tags;
@@ -141,7 +143,7 @@ impl Sender {
             return Text::translate("entity.minecraft.command_block_minecart", []);
         }
         self.player().map_or_else(
-            |_| Text::plain("Server"),
+            |_| Text::plain(remote::console_name(game)),
             |i| display_name(game.world.board(), &game.players[i]),
         )
     }
@@ -150,7 +152,7 @@ impl Sender {
         match self {
             Self::Branch(branch) => branch.reply(game, text),
             Self::Player(i) => system(&game.players[i], text),
-            Self::Console => log_message(&text),
+            Self::Console => remote::console_reply(game, &text),
             Self::Cart { .. } => {}
         }
     }
@@ -1661,9 +1663,16 @@ fn log_chat(prefix: &str, text: &Text) {
 fn send_feedback(game: &Game, source: impl Into<FeedbackSource>, sender: &Text, text: Text) {
     let source = source.into();
     let rules = game.world.game_rules();
-    if matches!(source, FeedbackSource::Console) {
-        log_message(&text);
-        if !game.shared.config.broadcast_console_to_ops {
+    let console = matches!(source, FeedbackSource::Console);
+    let rcon = console && game.capture.borrow().is_some();
+    if console {
+        remote::console_reply(game, &text);
+        let config = &game.shared.config;
+        if !(if rcon {
+            config.broadcast_rcon_to_ops
+        } else {
+            config.broadcast_console_to_ops
+        }) {
             return;
         }
     }
@@ -1673,9 +1682,7 @@ fn send_feedback(game: &Game, source: impl Into<FeedbackSource>, sender: &Text, 
     )
     .color("gray")
     .italic();
-    if !matches!(source, FeedbackSource::Console)
-        && rules.get_bool("minecraft:log_admin_commands", true)
-    {
+    if (!console || rcon) && rules.get_bool("minecraft:log_admin_commands", true) {
         log_message(&admin);
     }
     if !rules.send_command_feedback() {

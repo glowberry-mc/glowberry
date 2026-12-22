@@ -470,3 +470,48 @@ fn status_only_and_rotation_only_packets_follow_vanilla_sweep() {
     }
     game.shutdown();
 }
+
+#[test]
+fn rcon_output_returns_to_the_client_and_reaches_operators() {
+    let (_dir, mut game, mut alice) = joined_game();
+    commands::console(&mut game, "op alice");
+    while alice.try_recv().is_ok() {}
+    let (sender, mut requests) = tokio::sync::mpsc::channel(4);
+    let mut run = |game: &mut Game, line: &str| {
+        let (reply, output) = tokio::sync::oneshot::channel();
+        let line = line.to_owned();
+        let request = crate::remote::Request::Command { line, reply };
+        assert!(sender.try_send(request).is_ok());
+        commands::remote::poll(game, &mut requests);
+        let output = output.blocking_recv().unwrap();
+        (output, messages(&mut alice, out::SYSTEM_CHAT))
+    };
+    for (broadcast, line) in [
+        (true, "/time set 1000"),
+        (false, "execute run time set 2000"),
+    ] {
+        let config = &mut Arc::get_mut(&mut game.shared).unwrap().config;
+        config.broadcast_rcon_to_ops = broadcast;
+        config.broadcast_console_to_ops = !broadcast;
+        let (output, seen) = run(&mut game, line);
+        let ticks = line.split(' ').next_back().unwrap();
+        assert_eq!(
+            output,
+            format!("Set minecraft:overworld to {ticks} tick(s)")
+        );
+        assert_eq!(seen.len(), usize::from(broadcast));
+        assert!(
+            seen.iter()
+                .all(|p| String::from_utf8_lossy(p).contains("Rcon"))
+        );
+    }
+    assert_eq!(run(&mut game, "say hello").0, "");
+    // The console is itself again afterwards.
+    commands::console(&mut game, "ban-ip 192.0.2.9");
+    let (output, _) = run(&mut game, "banlist ips");
+    assert!(
+        output.contains("192.0.2.9 was banned by Server"),
+        "{output}"
+    );
+    game.shutdown();
+}
