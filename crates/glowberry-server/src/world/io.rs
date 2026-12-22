@@ -60,6 +60,7 @@ use super::generation::{EncodedSave, SaveJob};
 use super::{
     Dimension, View,
     chunk::{Chunk, ChunkPos},
+    entity_homes::Homes,
     entity_storage::{EntityRead, EntityStorage, EntityWrite},
     flat::FlatGenerator,
     generation::{Done, Pool, Terrain},
@@ -144,7 +145,13 @@ pub enum Request {
         /// Held if the chunk is a copy of one still loaded.
         copy: Option<Reserved>,
     },
+    /// A save or an unload: every UUID the game still has and the number of
+    /// the full save that is under way or next, then the writes, then the end.
+    BeginEntities(Vec<u128>, u64),
     SaveEntities(ChunkPos, Box<EntityWrite>),
+    EndEntities,
+    /// Every entity and player write of this full save has been sent.
+    EntitiesSaved(u64),
     File(LevelFile),
     LoadMap(i32),
     RemoveMapFrame(i32, BlockPos),
@@ -483,6 +490,7 @@ impl Io {
         seed: i64,
         threads: usize,
         mobs: Arc<MobRegistry>,
+        homes: Homes,
     ) -> Self {
         let (requests, requests_rx) = channel();
         let (loaded_tx, loaded) = channel();
@@ -499,7 +507,7 @@ impl Io {
                     world,
                     dimension,
                     RegionStorage::new(regions, Compression::default(), MAX_OPEN_REGIONS),
-                    EntityStorage::new(&folder, mobs),
+                    EntityStorage::new(&folder, mobs, homes),
                     Generation::new(terrain, threads, done),
                     zoom_seed,
                     waiting,
@@ -713,6 +721,8 @@ struct Worker {
     /// At most one failed border snapshot per dimension, retried on the next save.
     #[cfg(not(target_arch = "wasm32"))]
     retry_borders: Vec<LevelFile>,
+    /// Whether a player's file has failed to write since the last full save.
+    players_failed: bool,
     /// Sticky through flush and shutdown, including writes of unloaded chunks.
     failed: bool,
     loaded: Sender<Loaded>,
@@ -765,6 +775,7 @@ impl Worker {
             written: 0,
             #[cfg(not(target_arch = "wasm32"))]
             retry_borders: Vec::new(),
+            players_failed: false,
             failed: false,
             loaded,
         }
@@ -838,6 +849,7 @@ impl Worker {
                         pipeline.order = super::pipeline::Order::Live;
                         self.stop_generating(&requests);
                     }
+                    self.failed |= !self.entities.retry();
                     self.flush_writes(&requests);
                     let _ = done.send(());
                     continue;
@@ -994,6 +1006,7 @@ impl Worker {
     }
 
     fn save_unclaimed(&mut self, requests: &Receiver<Request>, inbox: Receiver<Loaded>, time: i64) {
+        self.failed |= !self.entities.retry();
         self.stop_generating(requests);
         for loaded in inbox.try_iter() {
             if let Loaded::Chunk {
@@ -1033,6 +1046,13 @@ impl Worker {
     }
 
     fn handle(&mut self, request: Request) {
+        // Files held in memory can't fail to write.
+        #[cfg(feature = "embedded")]
+        if let Request::SavePlayer { data, .. } = &request
+            && self.storage.memory().is_some()
+        {
+            self.entities.player_saved(data);
+        }
         #[cfg(feature = "embedded")]
         let request = match self.storage.handle_file(request, &self.loaded) {
             Some(request) => request,
@@ -1164,10 +1184,16 @@ impl Worker {
                 self.queue_write(pos, chunk, time, None, copy);
             }
             Request::SaveEntities(pos, write) => {
-                if let Err(e) = self.entities.save(pos, *write) {
-                    self.failed = true;
-                    error!(x = pos.x, z = pos.z, "saving entity chunk: {e}");
+                self.failed |= !self.entities.save(pos, *write);
+            }
+            Request::BeginEntities(live, save) => self.entities.begin(live, save),
+            Request::EndEntities => self.failed |= !self.entities.end(),
+            Request::EntitiesSaved(save) => {
+                // A mount in a player's file is only stored if that was.
+                if !std::mem::take(&mut self.players_failed) {
+                    self.entities.reached(save);
                 }
+                self.failed |= !self.entities.retry();
             }
             #[cfg(not(target_arch = "wasm32"))]
             Request::File(file) => {
@@ -1244,9 +1270,13 @@ impl Worker {
                     self.failed = true;
                     error!(uuid = %uuid::Uuid::from_u128(uuid), "saving player statistics: {e}");
                 }
-                if let Err(e) = data.write(&self.world, uuid) {
-                    self.failed = true;
-                    error!(uuid = %uuid::Uuid::from_u128(uuid), "saving player data: {e}");
+                match data.write(&self.world, uuid) {
+                    Ok(()) => self.entities.player_saved(&data),
+                    Err(e) => {
+                        self.failed = true;
+                        self.players_failed = true;
+                        error!(uuid = %uuid::Uuid::from_u128(uuid), "saving player data: {e}");
+                    }
                 }
             }
             #[cfg(target_arch = "wasm32")]
@@ -1275,6 +1305,7 @@ impl Worker {
                 self.find_cave_spider(spots, claim, reply)
             }
             Request::Flush(done) => {
+                self.failed |= !self.entities.retry();
                 while !self.order.is_empty() {
                     self.write_next();
                 }
@@ -2230,11 +2261,12 @@ mod tests {
         fn worker_on(&self, done: Sender<Request>) -> (Worker, Receiver<Loaded>) {
             let (loaded, inbox) = channel();
             let overworld = Arc::new(Overworld::new(42, true));
+            let homes = Homes::new(Dimension::Overworld);
             let worker = Worker::new(
                 self.0.clone(),
                 Dimension::Overworld,
                 self.storage(),
-                EntityStorage::new(&self.0, Arc::new(MobRegistry::vanilla())),
+                EntityStorage::new(&self.0, Arc::new(MobRegistry::vanilla()), homes),
                 Generation::new(Terrain::Normal(overworld), 1, done),
                 glowberry_terrain::zoom_seed(42),
                 Copies::default(),

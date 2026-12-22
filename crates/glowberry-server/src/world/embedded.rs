@@ -413,6 +413,7 @@ impl World {
             seed,
             Arc::new(MobRegistry::vanilla()),
             Arc::new(crate::block::Rules::vanilla()),
+            Homes::new(Dimension::Overworld),
         )
         .with_level(
             level,
@@ -533,6 +534,7 @@ impl World {
         seed: i64,
         mobs: Arc<MobRegistry>,
         rules: Arc<crate::block::Rules>,
+        homes: Homes,
     ) -> Self {
         let overworld = match &terrain {
             Terrain::Normal(generator) => Some(generator.clone()),
@@ -563,7 +565,7 @@ impl World {
         } else {
             end_exit::Exit::IDLE
         };
-        let io = Io::in_memory(files, dimension, terrain, seed, mobs.clone());
+        let io = Io::in_memory(files, dimension, terrain, seed, mobs.clone(), homes.clone());
         let mut world = Self::empty(
             dimension,
             #[cfg(not(target_arch = "wasm32"))]
@@ -572,6 +574,7 @@ impl World {
             mobs,
             rules,
             portals,
+            homes,
         );
         world.claims = claims;
         world.lodestones = lodestones;

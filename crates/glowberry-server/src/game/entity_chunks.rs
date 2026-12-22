@@ -41,7 +41,7 @@ impl EntityChunkState {
 
 /// Everything that keeps chunks loaded. A chunk and its entities have to
 /// leave together: a chunk that stayed without them would save over the
-/// copy they left on disk.
+/// ones it handed to the disk.
 struct Holds {
     dimension: Dimension,
     end_exit: bool,
@@ -230,9 +230,50 @@ impl Game {
     }
 
     /// Saves every live entity, including those in chunks that aren't loaded
-    /// or are still loading: a kill right after must not lose them.
-    pub(super) fn save_entities(&mut self) {
-        self.persist_entities(false, |_, _, _, _| true);
+    /// or are still loading: a kill right after must not lose them. Returns
+    /// whether all of them had somewhere to go.
+    pub(super) fn save_entities(&mut self) -> bool {
+        self.persist_entities(false, |_, _, _, _| true)
+    }
+
+    /// Ends a save of every open dimension's players and entities, once all
+    /// of it is sent. The copies that entities left behind can go when each
+    /// dimension has written its part.
+    pub(super) fn entities_saved(&self, complete: bool) {
+        let worlds = || self.entity_worlds().map(|(world, _)| world);
+        let save = self
+            .world
+            .homes()
+            .begin(worlds().map(World::dimension), complete);
+        worlds().for_each(|world| world.entities_saved(save));
+    }
+
+    /// Every UUID the game still has, in any dimension. A mount that a
+    /// player's file will hold is one of them.
+    fn live_uuids(&self) -> Vec<u128> {
+        let entities = || self.entity_worlds().map(|(_, entities)| entities);
+        let mut live = Vec::with_capacity(entities().map(Entities::len).sum());
+        for entities in entities() {
+            let slots = entities.all_slots().filter(|&slot| !entities.removed(slot));
+            live.extend(slots.map(|slot| entities.identity(slot).1));
+        }
+        live
+    }
+
+    /// Clears the copies left behind that a flush has made redundant, so the
+    /// disk holds each entity once.
+    pub(super) fn drop_left_copies(&mut self) {
+        let left = |game: &Self| {
+            let mut worlds = game.entity_worlds();
+            worlds.any(|(world, _)| world.homes().has_left_copies())
+        };
+        if !left(self) {
+            return;
+        }
+        for (world, _) in self.entity_worlds() {
+            world.save_entities(Vec::new(), self.live_uuids());
+        }
+        self.flush_dimensions();
     }
 
     /// Unloads the chunks nothing holds any more, along with their entities.
@@ -268,7 +309,7 @@ impl Game {
         &mut self,
         unload: bool,
         selected: impl Fn(&World, &[Player], &Entities, ChunkPos) -> bool,
-    ) {
+    ) -> bool {
         // Player files own these roots through autosave, logout and shutdown.
         let mut mounted: smallvec::SmallVec<[_; 4]> = self
             .players
@@ -315,11 +356,16 @@ impl Game {
                 chunks.entry(pos).or_default();
             }
         }
-        // An entity that moved is stored where it went before the chunk it
-        // left is cleared. A kill in between can then only leave two copies.
-        let (arrivals, cleared): (Vec<_>, Vec<_>) =
-            chunks.into_iter().partition(|(_, e)| !e.is_empty());
-        for (pos, mut entries) in arrivals.into_iter().chain(cleared) {
+        if unload {
+            let mut released = Vec::new();
+            for (_, entry) in chunks.values().flatten() {
+                entry.uuids(&mut released);
+            }
+            self.world.homes().release(released);
+        }
+        let mut complete = true;
+        let mut writes = Vec::with_capacity(chunks.len());
+        for (pos, mut entries) in chunks {
             if self
                 .entity_chunks
                 .get(&pos)
@@ -331,6 +377,7 @@ impl Game {
                     entities = entries.len(),
                     "cannot save live entities to an unreadable entity chunk"
                 );
+                complete &= entries.is_empty();
                 continue;
             }
             let state = self.entity_chunks.entry(pos).or_default();
@@ -351,14 +398,17 @@ impl Game {
             for (_, entry) in &entries {
                 self.world.collect_claims(pos, entry, &mut claims);
             }
-            self.world.save_entities(
-                pos,
-                EntityWrite {
-                    entries,
-                    extra,
-                    mode,
-                },
-            );
+            let write = EntityWrite {
+                entries,
+                extra,
+                mode,
+            };
+            writes.push((pos, write));
+        }
+        // Whatever these writes leave out, the IO thread keeps the last
+        // stored copy of an entity that is still live.
+        if !writes.is_empty() || self.world.homes().has_left_copies() {
+            self.world.save_entities(writes, self.live_uuids());
         }
         self.entity_chunks.retain(|&pos, state| {
             if unload {
@@ -372,6 +422,7 @@ impl Game {
         }
         self.world.snapshot_claims(unload, claims);
         self.untrack_entities(&gone);
+        complete
     }
 }
 
