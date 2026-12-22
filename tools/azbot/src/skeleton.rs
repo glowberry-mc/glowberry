@@ -391,6 +391,13 @@ async fn zombie_door_and_pickup(bot: &Client) -> eyre::Result<()> {
             break;
         }
     }
+    // The bot's world changes before its handler sees the packets sent with the break.
+    for _ in 0..40 {
+        if HOSTILES.lock().unwrap().door_break_event {
+            break;
+        }
+        bot.wait_ticks(1).await;
+    }
     let seen = HOSTILES.lock().unwrap();
     eyre::ensure!(broken, "zombie never broke the oak door on Hard");
     eyre::ensure!(
