@@ -84,11 +84,8 @@ impl Game {
                 return true;
             }
             let (network, sound) = if let Some(rules) = &mob.ty.riding.saddle {
-                if matches!(rules.steering, Steering::Jump)
-                    && !mob
-                        .extra
-                        .as_ref()
-                        .is_some_and(|n| n.bool("Tame") == Some(true))
+                if matches!(rules.steering, Steering::Jump | Steering::Swim)
+                    && !crate::entity::mob::vanilla::mounts::tame(mob)
                 {
                     continue;
                 }

@@ -1799,6 +1799,7 @@ impl Mob {
         drive: Option<super::riding::Drive>,
         rng: &mut Rng,
     ) -> MobTick {
+        let reined = drive.is_some() && self.ty.riding.swims();
         self.ticks = self.ticks.wrapping_add(1);
         self.hurt_ticks = self.hurt_ticks.saturating_sub(1);
         self.spawn_protection = self.spawn_protection.saturating_sub(1);
@@ -2077,6 +2078,9 @@ impl Mob {
         let glides = fluid.is_none() && self.ty.hooks.glides.is_some_and(|glides| glides(self));
         let friction = if glides {
             self.vel[1] -= if self.flags.no_gravity() { 0. } else { 0.08 };
+            1.0
+        } else if wet && reined {
+            self.vel = self.vel.map(|v| v * 0.9);
             1.0
         } else if wet
             && !self.no_ai

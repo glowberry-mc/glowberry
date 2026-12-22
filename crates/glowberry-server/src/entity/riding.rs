@@ -530,6 +530,10 @@ pub struct Riding {
 }
 
 impl Riding {
+    pub fn swims(&self) -> bool {
+        matches!(&self.saddle, Some(saddle) if matches!(saddle.steering, Steering::Swim))
+    }
+
     pub const DEFAULT: Self = Self {
         height: |mob| mob.dimensions()[1],
         back: 0.,
@@ -567,6 +571,9 @@ pub struct Saddle {
 
 pub enum Steering {
     Jump,
+    /// Goes where its rider looks and dashes on the jump key. A tame one
+    /// can be ridden bareback, as with `Jump`.
+    Swim,
     Stick {
         item: &'static str,
         wear: u16,

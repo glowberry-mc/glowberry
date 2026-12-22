@@ -402,13 +402,26 @@ pub(super) static NAUTILUS: MobType = MobType {
     sounds: &sounds!("zombie_nautilus"),
     riding: &Riding {
         follows_rider: true,
-        height: |_| 1.1375,
-        ..Riding::DEFAULT
+        ..nautilus::riding(None)
     },
     navigation: &aquatic::AMPHIBIOUS,
+    food: Some(tags::item::NAUTILUS_FOOD),
+    appearance: Some(Variant {
+        registry: "minecraft:zombie_nautilus_variant",
+        default: "minecraft:temperate",
+    }),
     hooks: MobHooks {
+        // As the living kind's, but it picks from a list of one first.
+        first_waits: Some(|_, rng| {
+            rng.below(1);
+            rng.below(1201);
+        }),
         knockback_resistance: 0.3_f32 as f64,
         aquatic_hunter: true,
+        metadata: Some(|mob, values| {
+            nautilus::metadata(mob, values);
+            values.push((21, EntityData::ZombieNautilusVariant(mob.variant)));
+        }),
         loot_table: Some("minecraft:entities/zombie_nautilus"),
         ..MOUNT.hooks
     },
