@@ -24,6 +24,8 @@ struct Row {
     velocity: [f64; 3],
     pose: String,
     health: f64,
+    /// The player who gets the credit for a shot.
+    owner: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -32,7 +34,10 @@ struct Tick {
     sounds: Vec<String>,
     /// The block at the plot's centre.
     block: u16,
+    blowback: bool,
 }
+
+const BLOWBACK: &str = "minecraft:adventure/blowback";
 
 impl Tick {
     fn find(&self, name: &str) -> Option<&Row> {
@@ -43,6 +48,7 @@ impl Tick {
 fn recorded(body: &str) -> Vec<Tick> {
     let mut ticks: Vec<Tick> = Vec::new();
     let mut block = 0;
+    let mut owners: BTreeMap<&str, String> = BTreeMap::new();
     for line in body.lines() {
         let f = line.split(' ').collect::<Vec<_>>();
         let n = |i: usize| f[i].parse::<f64>().unwrap();
@@ -58,13 +64,30 @@ fn recorded(body: &str) -> Vec<Tick> {
                 block = state.parse().unwrap();
                 ticks.last_mut().unwrap().block = block;
             }
-            ["at", ..] if f[2] != "experience_orb" => ticks.last_mut().unwrap().rows.push(Row {
-                name: format!("minecraft:{}", f[2]),
-                pos: [n(3), n(4), n(5)],
-                velocity: [n(6), n(7), n(8)],
-                pose: f[13].replace('_', ""),
-                health: f.get(14).map_or(0., |health| health.parse().unwrap()),
-            }),
+            ["owner", shot, owner] => {
+                let owner = owner.starts_with('P').then(|| owner.to_owned());
+                ticks
+                    .last_mut()
+                    .and_then(|tick| tick.rows.last_mut())
+                    .unwrap()
+                    .owner
+                    .clone_from(&owner);
+                owners.remove(shot);
+                owners.extend(owner.map(|owner| (shot, owner)));
+            }
+            ["see", "0", "earned", list] => {
+                ticks.last_mut().unwrap().blowback = list.split(',').any(|id| id == BLOWBACK);
+            }
+            ["at", ..] if !matches!(f[2], "experience_orb" | "item") => {
+                ticks.last_mut().unwrap().rows.push(Row {
+                    name: format!("minecraft:{}", f[2]),
+                    pos: [n(3), n(4), n(5)],
+                    velocity: [n(6), n(7), n(8)],
+                    pose: f[13].replace('_', ""),
+                    health: f.get(14).map_or(0., |health| health.parse().unwrap()),
+                    owner: owners.get(f[1]).cloned(),
+                })
+            }
             ["see", "0", "sound" | "voice", name, ..] if name.contains("entity.breeze.") => {
                 ticks
                     .last_mut()
@@ -95,6 +118,11 @@ fn heard(packets: &mut OutboundReceiver) -> Vec<String> {
     sounds
 }
 
+/// The probe's players have the UUIDs 1 to 4.
+fn credited(owner: u128) -> Option<String> {
+    (1..=4).contains(&owner).then(|| format!("P{}", owner - 1))
+}
+
 fn rows(entities: &Entities) -> Vec<Row> {
     entities
         .all_slots()
@@ -111,12 +139,18 @@ fn rows(entities: &Entities) -> Vec<Row> {
                     velocity: mob.vel,
                     pose: format!("{pose:?}").to_uppercase(),
                     health: f64::from(mob.health),
+                    owner: None,
                 });
             }
-            let (name, pos, velocity) = match slot.pool() {
+            let (name, pos, velocity, owner) = match slot.pool() {
                 crate::entity::ARROWS => {
                     let arrow = entities.arrow(slot);
-                    (arrow.kind.name(), arrow.pos, arrow.velocity)
+                    (arrow.kind.name(), arrow.pos, arrow.velocity, arrow.owner)
+                }
+                crate::entity::BOBBERS => {
+                    let hook = entities.bobber(slot);
+                    // Only P0 casts.
+                    (crate::entity::bobber::NAME, hook.pos, hook.velocity, 1)
                 }
                 crate::entity::FIREBALLS
                 | crate::entity::LARGE_FIREBALLS
@@ -125,7 +159,7 @@ fn rows(entities: &Entities) -> Vec<Row> {
                     if ball.removed {
                         return None;
                     }
-                    (ball.name(), ball.pos, ball.velocity)
+                    (ball.name(), ball.pos, ball.velocity, ball.owner)
                 }
                 _ => return None,
             };
@@ -135,6 +169,7 @@ fn rows(entities: &Entities) -> Vec<Row> {
                 velocity,
                 pose: "STANDING".into(),
                 health: 0.,
+                owner: credited(owner),
             })
         })
         .collect()
@@ -156,11 +191,41 @@ fn hold(entities: &mut Entities) -> Vec<(Slot, [f64; 3], [f64; 3])> {
         .collect()
 }
 
-fn play(replay: &mut Replay, plot: &Plot, length: usize) -> Vec<Tick> {
+/// Puts a shot that has just left on vanilla's course, since its spread is a
+/// random of its own.
+fn follow_launch(entities: &mut Entities, before: &Tick, now: &Tick) {
+    for want in now
+        .rows
+        .iter()
+        .filter(|row| before.find(&row.name).is_none())
+    {
+        let shots = entities.all_slots().filter(|slot| !slot.is_mob());
+        for slot in shots.collect::<Vec<_>>() {
+            if entities.description(slot).0 != want.name {
+                continue;
+            }
+            let old = entities.identity(slot).2;
+            if slot.pool() == crate::entity::BOBBERS {
+                let hook = entities.bobber_mut(slot);
+                (hook.pos, hook.velocity) = (want.pos, want.velocity);
+            } else {
+                let ball = entities.fireball_mut(slot);
+                (ball.pos, ball.velocity) = (want.pos, want.velocity);
+            }
+            entities.refile(slot, old);
+        }
+    }
+}
+
+fn play(replay: &mut Replay, plot: &Plot, want: &[Tick]) -> Vec<Tick> {
     clear_plot(replay, plot.site);
+    let blowback = glowberry_data::advancements::find(BLOWBACK).unwrap();
+    let earlier = replay.game.players[0].progress.done(blowback);
+    let kind = plot.name.split('_').next().unwrap();
+    let random_launch = ["thrown", "dispensed", "bobber"].contains(&kind);
     // Each plot starts well clear of the last one's clocks.
     let start = replay.game.world.game_time() + 100;
-    (0..length)
+    (0..want.len())
         .map(|tick| {
             for (when, verb, rest) in &plot.actions {
                 if verb != "track" && due(when, tick as i64) {
@@ -173,8 +238,12 @@ fn play(replay: &mut Replay, plot: &Plot, length: usize) -> Vec<Tick> {
             let game = &mut replay.game;
             game.world.tick_at(start + tick as i64);
             let held = hold(&mut game.entities);
+            game.run_scheduled_ticks();
             game.tick_entities();
             game.sweep_entities();
+            if random_launch && tick > 0 {
+                follow_launch(&mut game.entities, &want[tick - 1], &want[tick]);
+            }
             for (slot, pos, velocity) in held {
                 let mob = game.entities.mob_mut(slot);
                 let moved = std::mem::replace(&mut mob.pos, pos);
@@ -185,6 +254,7 @@ fn play(replay: &mut Replay, plot: &Plot, length: usize) -> Vec<Tick> {
                 rows: rows(&game.entities),
                 sounds: heard(&mut replay.packets[0]),
                 block: replay.game.world.block(plot.site).0,
+                blowback: !earlier && replay.game.players[0].progress.done(blowback),
             }
         })
         .collect()
@@ -291,6 +361,12 @@ fn compare(name: &str, got: &[Tick], want: &[Tick]) -> Vec<String> {
                 got.sounds, want.sounds
             ));
         }
+        // Nothing vanilla has got rid of may linger.
+        for row in &got.rows {
+            if want.find(&row.name).is_none() {
+                wrong.push(format!("{name} t {tick} still has {}", row.name));
+            }
+        }
         for want in &want.rows {
             let Some(got) = got
                 .find(&want.name)
@@ -301,8 +377,14 @@ fn compare(name: &str, got: &[Tick], want: &[Tick]) -> Vec<String> {
                 continue;
             };
             // Being hurt with no attacker throws it a random way.
-            let thrown = want.name == BREEZE;
-            let near = |a: [f64; 3], b: [f64; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 1.0e-6);
+            let thrown = want.name == BREEZE && !name.starts_with("by_");
+            // Vanilla reads a player's aim from a table of sines, and the
+            // gap grows as a struck charge speeds up.
+            let struck = ["back_", "aim_", "age_"]
+                .iter()
+                .any(|kind| name.starts_with(kind));
+            let slack = if struck { 1.0e-3 } else { 1.0e-6 };
+            let near = |a: [f64; 3], b: [f64; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < slack);
             // These touch a target at another margin than everyone else's.
             let margin = [
                 "minecraft:trident",
@@ -312,10 +394,16 @@ fn compare(name: &str, got: &[Tick], want: &[Tick]) -> Vec<String> {
             let placed = margin.contains(&want.name.as_str()) || near(got.pos, want.pos);
             if (!thrown && !(placed && near(got.velocity, want.velocity)))
                 || got.health != want.health
+                || got.owner != want.owner
             {
                 wrong.push(format!("{name} t {tick}\n  got  {got:?}\n  want {want:?}"));
             }
         }
+    }
+    // The packet for it waits for the next tick.
+    let earned = |ticks: &[Tick]| ticks.iter().any(|tick| tick.blowback);
+    if earned(got) != earned(want) {
+        wrong.push(format!("{name}: blowback {}", earned(got)));
     }
     wrong
 }
@@ -339,7 +427,7 @@ fn breezes_match_vanilla() {
         let name = head.split(' ').next().unwrap();
         let plot = plots.iter().find(|plot| plot.name == name).unwrap();
         let want = recorded(body);
-        let got = play(&mut replay, plot, want.len());
+        let got = play(&mut replay, plot, &want);
         let (kind, _) = name.split_once('_').unwrap();
         cases += 1;
         match kind {

@@ -12,7 +12,7 @@ use glowberry_protocol::{
 };
 use uuid::Uuid;
 
-use super::{Game, Player, items::position_sync, ray::Ray};
+use super::{Game, Player, effects::Living, items::position_sync, ray::Ray};
 use crate::{
     block::Precipitation,
     enchantments,
@@ -236,11 +236,21 @@ impl Game {
         } else {
             let at = block_at(before);
             let above = BlockPos::new(at.x, at.y + 1, at.z);
-            let target = if hook.flying() {
+            // Water catches the hook before anything it might touch.
+            let mut target = if hook.flying() && !self.world.block(at).data().fluid.is_water() {
                 self.hook_target(hook)
             } else {
                 None
             };
+            let deflector = target
+                .and_then(|id| self.entities.by_id(id))
+                .filter(|slot| slot.is_mob())
+                .map(Living::Mob)
+                .filter(|&mob| self.deflects(mob));
+            if deflector.is_some() {
+                target = None;
+                self.entities.bobber_mut(slot).bounce();
+            }
             let rain = self.world.rains_at(above)
                 && self.world.precipitation_at_surface(at) == Some(Precipitation::Rain);
             let sky = self.world.sees_sky(above);
@@ -250,6 +260,14 @@ impl Game {
                     .step(&self.world, target, rain, sky)
             {
                 self.fishing_ripple(id, before, ripple);
+            }
+            if let Some(mob) = deflector {
+                self.deflect_sound(mob);
+                let motion = encode(&play::SetEntityMotion {
+                    entity_id: id,
+                    velocity: self.entities.bobber(slot).velocity,
+                });
+                self.broadcast_entity(id, motion);
             }
         }
         self.entities.refile(slot, before);
@@ -268,7 +286,7 @@ impl Game {
         // The third flight tick is the first with extra reach. Only completed ticks count here.
         let margin = f64::from((f32::from(hook.ticks.saturating_sub(1)) / 20.0).min(0.3));
         let mut consider = |id: i32, bounds: Aabb| {
-            if id == hook.owner {
+            if id == hook.owner && !hook.returning {
                 return;
             }
             let area = Aabb {

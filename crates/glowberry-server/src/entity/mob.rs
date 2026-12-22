@@ -481,6 +481,8 @@ impl NeutralAnger {
 pub struct MobHooks {
     pub boss_bar: Option<&'static BossBar>,
     pub immune: Option<fn(&Mob, DamageKind) -> bool>,
+    /// Nothing its own type does hurts it.
+    pub spares_own_type: bool,
     /// An extra drop with its own starting age.
     pub death_drop: Option<DeathDropHook>,
     pub mount: Option<vanilla::mounts::Kind>,
@@ -681,6 +683,7 @@ impl MobHooks {
 
         boss_bar: None,
         immune: None,
+        spares_own_type: false,
         death_drop: None,
         data: None,
         baby_dimensions: None,

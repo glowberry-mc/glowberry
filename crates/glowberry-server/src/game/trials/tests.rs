@@ -6,7 +6,10 @@ use glowberry_data::{
 };
 use glowberry_protocol::{
     Clientbound, Reader,
-    packets::block::{BlockHit, Hand, UseItemOn},
+    packets::{
+        block::{BlockHit, Hand, UseItem, UseItemOn},
+        play::{RemoveMobEffect, UpdateMobEffect},
+    },
 };
 
 use super::*;
@@ -104,6 +107,15 @@ fn heard(packets: &mut OutboundReceiver) -> Vec<String> {
             if (3000..4000).contains(&event) {
                 lines.push(format!("event {event} {x} {y} {z} {data}"));
             }
+        } else if id == UpdateMobEffect::ID || id == RemoveMobEffect::ID {
+            reader.varint().unwrap();
+            let name = EffectId(reader.varint().unwrap() as u8).name();
+            if id == RemoveMobEffect::ID {
+                lines.push(format!("uneffect {name}"));
+                continue;
+            }
+            let [amplifier, ticks] = [0; 2].map(|_| reader.varint().unwrap());
+            lines.push(format!("effect {name} {amplifier} {ticks}"));
         } else if id == Sound::ID {
             let sound = SoundEventId((reader.varint().unwrap() - 1) as u16);
             if !sound.name().starts_with("minecraft:block.")
@@ -123,8 +135,17 @@ fn heard(packets: &mut OutboundReceiver) -> Vec<String> {
     lines
 }
 
+/// The replay clears away what item spawners let fall, so nobody drinks in
+/// the speed that some of it gives.
+fn from_a_potion(effect: &str) -> bool {
+    effect.contains("minecraft:speed")
+}
+
 /// The trace's version of the same line, or nothing for packets not compared.
 fn expected_packet(line: &str) -> Option<String> {
+    if line.starts_with("effect ") || line.starts_with("uneffect ") {
+        return (!from_a_potion(line)).then(|| line.to_owned());
+    }
     if line.starts_with("event ") {
         return line.starts_with("event 3").then(|| line.to_owned());
     }
@@ -169,17 +190,8 @@ fn saved_nbt(game: &Game, pos: BlockPos) -> Option<&Compound> {
         .find_map(|&kind| game.world.ticker_nbt(pos, kind))
 }
 
-/// Whether the block is a vault that only looks round once a second.
-fn resting(state: BlockState) -> bool {
-    use glowberry_data::property::{VAULT_STATE, VaultPhase};
-    matches!(
-        state.get(VAULT_STATE),
-        Some(VaultPhase::Inactive | VaultPhase::Active)
-    )
-}
-
 /// The saved block, with the trace's names for its players and mobs.
-fn labelled(nbt: &Compound, names: &HashMap<u128, String>, resting: bool) -> String {
+fn labelled(nbt: &Compound, names: &HashMap<u128, String>) -> String {
     let mut nbt = nbt.clone();
     for key in ["id", "components", "x", "y", "z"] {
         nbt.remove(key);
@@ -188,10 +200,6 @@ fn labelled(nbt: &Compound, names: &HashMap<u128, String>, resting: bool) -> Str
         if let Some(data) = nbt.compound(part) {
             let mut data = data.clone();
             name_ids(&mut data, names);
-            // A resting vault only has to keep the beat, so its chunk stays clean.
-            if resting && let Some(next) = data.long("state_updating_resumes_at") {
-                data.insert("state_updating_resumes_at", next % 20);
-            }
             nbt.insert(part, data);
         }
         if nbt.compound(part).is_some_and(Compound::is_empty) {
@@ -333,6 +341,39 @@ impl Replay {
                     sequence: 0,
                 },
             ),
+            // Vanilla's side of what `idle_trial_blocks_leave_their_chunk_clean` checks.
+            "clean" => {}
+            "aim" => {
+                let player = &mut game.players[f[0].parse::<usize>().unwrap()];
+                (player.yaw, player.pitch) = (number(1) as f32, number(2) as f32);
+            }
+            "throw" => {
+                let index = f[0].parse::<usize>().unwrap();
+                let (yaw, pitch) = (game.players[index].yaw, game.players[index].pitch);
+                game.use_equipped_item(
+                    index,
+                    UseItem {
+                        hand: Hand::Main,
+                        yaw,
+                        pitch,
+                        sequence: 0,
+                    },
+                );
+            }
+            "punch" => {
+                let index = f[0].parse::<usize>().unwrap();
+                let kind = format!("minecraft:{}", f[1]);
+                let targets = game
+                    .entities
+                    .all_slots()
+                    .filter(|&slot| game.entities.description(slot).0 == kind)
+                    .map(|slot| game.entities.identity(slot).0)
+                    .collect::<Vec<_>>();
+                for id in targets {
+                    game.players[index].tracking.insert(id);
+                    game.attack(index, id);
+                }
+            }
             "crowd" => {
                 let paid = (0..number(0) as i32)
                     .map(|i| Tag::int_array([0, 0, 1, i]))
@@ -395,7 +436,7 @@ impl Replay {
             .flatten()
             .map(|(_, tag)| {
                 tag.as_compound()
-                    .map_or(String::new(), |nbt| labelled(nbt, &self.names, false))
+                    .map_or(String::new(), |nbt| labelled(nbt, &self.names))
             });
         game.world.tick_at(now);
         game.spawning.random.reseed(tick * 104_729 + 31);
@@ -422,6 +463,17 @@ impl Replay {
         });
         game.tick_spawners();
         let drawn = game.spawning.random.next_i32();
+        let repeats = [0, 1].map(|index| {
+            let line = |effect: &crate::effects::Effect| {
+                let left = effect.duration - 1;
+                format!("effect {} {} {left}", effect.id.name(), effect.amplifier)
+            };
+            let had = game.players[index].effects.iter().map(line);
+            had.collect::<Vec<_>>()
+        });
+        for index in 0..2 {
+            game.tick_player_effects(index);
+        }
         let mut wrong = Vec::new();
         let heard: Vec<Vec<String>> = self.packets.iter_mut().take(2).map(heard).collect();
         let new = |seen: &mut std::collections::HashSet<i32>, id| seen.insert(id);
@@ -466,7 +518,7 @@ impl Replay {
         let expected = rows
             .iter()
             .find_map(|row| row.strip_prefix("see 0 data "))
-            .map(|data| labelled(&probe_tag(&data.replace("\\s", " ")), &self.names, false));
+            .map(|data| labelled(&probe_tag(&data.replace("\\s", " ")), &self.names));
         // Vanilla repeats itself the tick after a key goes in.
         if update.is_some() || expected != self.sent {
             compare("update", format!("{update:?}"), format!("{expected:?}"));
@@ -498,10 +550,12 @@ impl Replay {
         );
         for (viewer, heard) in heard.iter().enumerate() {
             let prefix = format!("see {viewer} ");
+            // Vanilla sends an effect again every 600 ticks it has left.
             let expected = rows
                 .iter()
                 .filter_map(|row| expected_packet(row.strip_prefix(&prefix)?))
-                .filter(|line| !line.contains("bad_omen"))
+                .filter(|line| !line.contains("mob_effect.bad_omen"))
+                .filter(|line| !repeats[viewer].contains(line))
                 .collect::<Vec<_>>();
             compare(
                 "packets",
@@ -509,6 +563,25 @@ impl Replay {
                 expected.join("\n       "),
             );
         }
+        let expected = rows
+            .iter()
+            .filter_map(|row| row.strip_prefix("effect "))
+            .filter(|row| row.starts_with(['0', '1']) && !from_a_potion(row))
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let actual = (0..2)
+            .flat_map(|index| {
+                game.players[index].effects.iter().map(move |effect| {
+                    let name = effect.id.name();
+                    format!("{index} {name} {} {}", effect.amplifier, effect.duration)
+                })
+            })
+            .collect::<Vec<_>>();
+        compare(
+            "effects",
+            actual.join("\n       "),
+            expected.join("\n       "),
+        );
         let expected = rows
             .iter()
             .filter_map(|row| row.strip_prefix("mob "))
@@ -653,6 +726,10 @@ fn replay(trace: &str, script: &str) {
                         replay.act(plot, verb, rest);
                     }
                 }
+                // The recording starts once the plot is set up.
+                for packets in &mut replay.packets {
+                    while tick == 0 && packets.try_recv().is_ok() {}
+                }
                 let check = tick == *at;
                 if check {
                     foresee(&mut replay, plot.site, tick, rows);
@@ -667,11 +744,11 @@ fn replay(trace: &str, script: &str) {
                         String::new()
                     } else {
                         let saved = probe_tag(&row.replace("\\s", " "));
-                        labelled(&saved, &replay.names, resting(BlockState(state)))
+                        labelled(&saved, &replay.names)
                     };
                 }
                 let actual = saved_nbt(&replay.game, plot.site)
-                    .map(|nbt| labelled(nbt, &replay.names, resting(BlockState(state))))
+                    .map(|nbt| labelled(nbt, &replay.names))
                     // Vanilla leaves a zero out.
                     .map(|nbt| nbt.replace("next_mob_spawns_at:0,", ""))
                     .unwrap_or_default();
@@ -826,6 +903,7 @@ pub(in crate::game) fn clear_plot(replay: &mut Replay, site: BlockPos) {
     game.changes.chunks.clear();
     for player in &mut game.players {
         player.effects.clear(None);
+        player.cooldowns = Default::default();
         player
             .inventory
             .set_slot(crate::inventory::HOTBAR.start, ItemStack::EMPTY);
@@ -836,7 +914,8 @@ pub(in crate::game) fn clear_plot(replay: &mut Replay, site: BlockPos) {
 }
 
 /// Both blocks scan once a second, so two seconds with nobody in range cover
-/// every path an idle one takes.
+/// every path an idle one takes. The vault starts as a structure leaves it,
+/// before its first look round.
 #[test]
 fn idle_trial_blocks_leave_their_chunk_clean() {
     let dir = TestWorld(
@@ -859,10 +938,10 @@ fn idle_trial_blocks_leave_their_chunk_clean() {
         &mut game,
         r#"setblock 7 -55 8 trial_spawner{normal_config:"minecraft:trial_chamber/breeze/normal"}"#,
     );
-    console(&mut game, "setblock 9 -55 8 vault");
     for _ in 0..40 {
         game.tick();
     }
+    console(&mut game, "setblock 9 -55 8 vault{server_data:{}}");
     assert!(settled(&game));
     game.shutdown();
 
@@ -875,5 +954,25 @@ fn idle_trial_blocks_leave_their_chunk_clean() {
         assert!(!chunk.is_unsaved(game.world.game_time()));
     }
     assert!(settled(&game));
+
+    // Whatever does save the chunk writes the time of the next look, as
+    // vanilla has it.
+    console(&mut game, "setblock 1 -55 1 stone");
+    let saved_at = game.world.game_time();
+    game.shutdown();
+    let mut game = open_game(&dir.0);
+    load(&mut game, origin);
+    let next = game
+        .world
+        .ticker_nbt(BlockPos::new(9, -55, 8), TickerKind::Vault)
+        .and_then(|nbt| {
+            nbt.compound("server_data")?
+                .long("state_updating_resumes_at")
+        })
+        .expect("a time to look round again");
+    assert!(
+        (1..=20).contains(&(next - saved_at)),
+        "{next} at {saved_at}"
+    );
     game.shutdown();
 }

@@ -15,6 +15,11 @@ case ominous 300
 0 hold 0 ominous_trial_key 1
 41 use 0 8 160 8 north
 
+# Vanilla saves a vault's chunk at every look round. Nobody comes near this one.
+case quiet 90
+0 put vault
+0 clean
+
 # Two players share a vault, one after the other, and each opens it once.
 case turns 500
 0 put vault

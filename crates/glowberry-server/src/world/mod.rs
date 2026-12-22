@@ -2269,6 +2269,20 @@ impl World {
         self.chunks.get_mut(&at)?.ticker_nbt_mut(local, kind)
     }
 
+    /// The same NBT for something not worth saving a chunk over, or nothing
+    /// if the save under way has yet to copy the chunk. What's written here
+    /// reaches the disk when a real change next takes the chunk there.
+    pub fn ticker_nbt_quietly(
+        &mut self,
+        pos: BlockPos,
+        kind: TickerKind,
+    ) -> Option<&mut glowberry_nbt::Compound> {
+        let local = LocalPos::from_block(pos)?;
+        self.chunks
+            .get_mut_ready(&ChunkPos::of_block(pos))?
+            .ticker_nbt_quietly(local, kind)
+    }
+
     pub(crate) fn wake_inventory_at(&mut self, pos: BlockPos) {
         Self::register_inventory(&mut self.inventory_tickers, InventoryTicker::new(pos));
     }
@@ -2571,6 +2585,9 @@ impl World {
         }
         self.inventory_tickers
             .retain(|t| self.chunks.contains_key(&ChunkPos::of_block(t.pos())));
+        // A chunk back before the next tick lists its own again.
+        self.nbt_tickers
+            .retain(|&(pos, _)| self.chunks.contains_key(&ChunkPos::of_block(pos)));
         self.hearts
             .retain(|h| self.chunks.contains_key(&ChunkPos::of_block(h.pos)));
         self.daylight_detectors

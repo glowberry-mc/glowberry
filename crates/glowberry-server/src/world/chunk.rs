@@ -1003,11 +1003,18 @@ impl Chunk {
         pos: LocalPos,
         kind: TickerKind,
     ) -> Option<&mut glowberry_nbt::Compound> {
+        self.dirty |= self.ticker_nbt(pos, kind).is_some();
+        self.ticker_nbt_quietly(pos, kind)
+    }
+
+    /// The same, without marking the chunk.
+    pub(super) fn ticker_nbt_quietly(
+        &mut self,
+        pos: LocalPos,
+        kind: TickerKind,
+    ) -> Option<&mut glowberry_nbt::Compound> {
         match &mut block_entity::find_mut(&mut self.block_entities, pos)?.data {
-            BlockEntityData::Unmodelled(nbt) if TickerKind::of(nbt) == Some(kind) => {
-                self.dirty = true;
-                Some(nbt)
-            }
+            BlockEntityData::Unmodelled(nbt) if TickerKind::of(nbt) == Some(kind) => Some(nbt),
             _ => None,
         }
     }

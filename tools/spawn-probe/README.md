@@ -518,14 +518,16 @@ cargo test -p glowberry-server --lib -- trials_match_vanilla vaults_match_vanill
 Each mode runs the plots in the script of the same name. `trials.txt`
 explains the format. The probe reseeds the world's random before each tick,
 so the trial and vault replays compare every change to the block, its saved
-data, the packets two players see, the mobs and the items in order.
+data, the packets two players see, their effects, the mobs and the items in
+order.
 
 - `trials.txt` fights every shipped configuration to its reward, plain and
   ominous. It also adds a second player late, turns trials with Bad Omen and
   Trial Omen, reloads them midway and changes the game rules, difficulty,
   walls and range.
 - `vaults.txt` offers right and wrong keys, opens plain and ominous vaults
-  with several players, and reloads them while they pay out.
+  with several players, and reloads them while they pay out. It also marks
+  each tick on which an idle vault makes vanilla save its chunk.
 - `ominous.txt` releases 64 of each item. The spread of a shot is an entity's
   own random, so the replay compares each axis as a distribution.
 
@@ -542,6 +544,16 @@ compares the time between moves, jump angles and speeds, landing places,
 slides, shot counts and aim. Each pair of distributions has to agree to
 within what chance allows one time in a thousand.
 
-The other plots are certain and compared tick by tick: 15 projectiles
-fired at a breeze, the throw from both kinds of wind charge, a button with
-`mob_griefing` off and on, and the landing sound after three falls.
+The other plots are certain and compared tick by tick:
+
+- 13 projectiles that bounce off a breeze, and a fishing hook that comes back
+  to its angler.
+- Wind charges that hit one, whether summoned, thrown, dispensed or shot by
+  another breeze.
+- Charges a player punches back, with their direction, speed and owner, the
+  damage and the Blowback advancement.
+- The throw from both kinds of wind charge, a button with `mob_griefing` off
+  and on, and the landing sound after three falls.
+
+A thrown, dispensed or cast shot starts off at random, so the replay puts
+Glowberry's on the recorded course after its first tick.
