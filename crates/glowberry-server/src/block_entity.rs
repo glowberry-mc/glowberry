@@ -929,7 +929,15 @@ impl BlockEntityData {
                 }
                 beacon.write(data, i32::from(beacon.saved_level))
             }
-            Self::Conduit(nbt, _) | Self::Unmodelled(nbt) => (**nbt).clone(),
+            Self::Conduit(nbt, _) | Self::Unmodelled(nbt) => {
+                let mut nbt = (**nbt).clone();
+                // A block placed without data has no position of its own yet,
+                // and loading goes by the one saved.
+                for (key, at) in [("x", pos.x), ("y", pos.y), ("z", pos.z)] {
+                    nbt.insert(key, at);
+                }
+                nbt
+            }
         }
     }
 }
@@ -1165,6 +1173,25 @@ mod tests {
         let saved = data.save_nbt(pos, 0);
         assert_eq!(saved.int("BrewTime"), Some(0));
         assert_eq!(saved.int("Fuel"), Some(19));
+    }
+
+    #[test]
+    fn blocks_placed_without_data_load_where_they_were_saved() {
+        let pos = BlockPos::new(-7, 70, 25);
+        let chunk = ChunkPos::of_block(pos);
+        for id in ["trial_spawner", "vault", "mob_spawner", "conduit"] {
+            let nbt = Compound::new().with("id", format!("minecraft:{id}"));
+            let placed = BlockEntity {
+                pos: LocalPos::from_block(pos).unwrap(),
+                data: BlockEntityData::from_nbt(Box::new(nbt)),
+            };
+            let mut extra = Compound::new();
+            save_into_extra(chunk, &[placed], 0, &mut extra);
+            let mut loaded = Vec::new();
+            load_from_extra(&mut extra, &mut loaded);
+            assert_eq!(loaded.len(), 1, "{id}");
+            assert_eq!(loaded[0].pos.world_pos(chunk), pos, "{id}");
+        }
     }
 
     #[test]
