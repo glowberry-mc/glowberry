@@ -10,7 +10,7 @@ use super::super::replay::{Replay, component, hex, json, plain};
 use super::*;
 
 /// What Glowberry can't summon or select yet.
-const MISSING: [&str; 9] = [
+const MISSING: [&str; 8] = [
     "crystal",
     "eye",
     "shulker",
