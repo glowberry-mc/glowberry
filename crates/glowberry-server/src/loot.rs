@@ -1357,6 +1357,15 @@ pub fn mob_experience(mob: &Mob, rng: &mut Rng) -> i32 {
     xp
 }
 
+/// Cursed to go with whoever wears it.
+pub(crate) fn vanishes(stack: &ItemStack) -> bool {
+    crate::enchantments::enabled(
+        stack,
+        crate::enchantments::ANY,
+        glowberry_data::enchantments::Action::Vanishing,
+    )
+}
+
 pub fn mob_equipment_drops(mob: &Mob, bonus: f32, rng: &mut Rng) -> SmallVec<[ItemStack; 8]> {
     let mut drops = SmallVec::new();
     let hostile = mob.ty.hostile.is_some();
@@ -1373,11 +1382,7 @@ pub fn mob_equipment_drops(mob: &Mob, bonus: f32, rng: &mut Rng) -> SmallVec<[It
         let preserved = chance > 1.0;
         if chance <= 0.0
             || (!preserved && (mob.player_damage_ticks == 0 || rng.next_f32() >= chance + bonus))
-            || crate::enchantments::enabled(
-                &stack,
-                crate::enchantments::ANY,
-                glowberry_data::enchantments::Action::Vanishing,
-            )
+            || vanishes(&stack)
         {
             continue;
         }

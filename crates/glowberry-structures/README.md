@@ -230,5 +230,5 @@ second.
   server runs them from that saved data.
 - Ocean monuments save their elder guardians. Glowberry has no guardian
   simulation or monument-specific natural spawning during play.
-- Mansion vindicators, evokers and allays save as entity data until
-  Glowberry supports those mobs.
+- Mansion vindicators, evokers and allays load from the entity data saved
+  with their rooms.

@@ -117,6 +117,7 @@ impl Game {
                     }
                 }
                 Some(InventoryTick::Hive) => self.tick_hive(pos),
+                Some(InventoryTick::Beat) => self.start_dancing(pos),
                 Some(InventoryTick::Idle) => {}
                 Some(InventoryTick::CraftEnded) => {
                     self.world.sleep_inventory(index);

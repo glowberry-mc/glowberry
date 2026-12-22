@@ -345,6 +345,7 @@ pub(crate) enum ItemUse {
 }
 
 type DeathDropHook = fn(&Mob) -> (ItemStack, i16);
+type BelongingsHook = fn(&mut Mob) -> SmallVec<[ItemStack; 2]>;
 type GoalHook = fn(&mut crate::game::Game, super::Slot, Option<Target>) -> Option<Target>;
 type EntityHook = fn(&mut crate::game::Game, super::Slot);
 type TouchHook = fn(&mut crate::game::Game, super::Slot, crate::game::effects::Living);
@@ -514,6 +515,10 @@ pub struct MobHooks {
     pub immune: Option<fn(&Mob, DamageKind) -> bool>,
     /// Nothing its own type does hurts it.
     pub spares_own_type: bool,
+    /// Nothing the player with this UUID does hurts it.
+    pub trusts: Option<fn(&Mob, u128) -> bool>,
+    /// What it hands over as it dies, whatever `mob_drops` says.
+    pub belongings: Option<BelongingsHook>,
     /// An extra drop with its own starting age.
     pub death_drop: Option<DeathDropHook>,
     pub mount: Option<vanilla::mounts::Kind>,
@@ -531,6 +536,8 @@ pub struct MobHooks {
     pub stroll_speed: Option<f64>,
     /// Continue a visit beyond the follow range in several short paths.
     pub partial_visits: bool,
+    /// The least a route may span, whatever the follow range.
+    pub route_range: f32,
     pub initial_metadata: Option<MetadataHook>,
     pub metadata: Option<MetadataHook>,
     /// Returns true for a field the type owns. Other fields are retained as NBT.
@@ -703,6 +710,14 @@ pub enum FlightGoal {
     Swoop,
     Pollinate,
     Perch,
+    Fetch,
+}
+
+impl FlightGoal {
+    /// Bats and allays have no young, so they neither save an age nor send one.
+    pub fn ageless(self) -> bool {
+        matches!(self, Self::Roost | Self::Fetch)
+    }
 }
 
 /// Attack goals that need the game thread: they fire projectiles or jump.
@@ -758,11 +773,16 @@ impl MobHooks {
         boss_bar: None,
         immune: None,
         spares_own_type: false,
+        trusts: None,
+        belongings: None,
         death_drop: None,
         data: None,
         baby_dimensions: None,
         stroll_speed: None,
         partial_visits: false,
+        // Animal navigation requires at least 16 blocks of path length even
+        // when the individual's spawn attribute modifier is negative.
+        route_range: 16.,
         initial_metadata: None,
         metadata: None,
         read_field: None,
@@ -1080,6 +1100,10 @@ impl MobFlags {
         if nbt.bool("AgeLocked") == Some(true) {
             self.0 |= Self::AGE_LOCKED;
         }
+    }
+
+    pub fn set_no_gravity(&mut self) {
+        self.0 |= Self::NO_GRAVITY;
     }
 
     pub fn no_gravity(self) -> bool {
@@ -1617,6 +1641,11 @@ impl Mob {
         self.panic_ticks > 0
     }
 
+    /// Counts a turn of panic for a mob that steers itself.
+    pub(crate) fn calm(&mut self) {
+        self.panic_ticks = self.panic_ticks.saturating_sub(1);
+    }
+
     pub fn visible_from(&self, [x, _, z]: [f64; 3], range: f64) -> bool {
         self.death_ticks < 20
             && (self.pos[0] - x).abs() <= range.min(self.ty.tracking_range)
@@ -1939,20 +1968,22 @@ impl Mob {
             return result;
         }
         let on_ground = self.on_ground;
-        let ground_friction = (fluid.is_none() && on_ground).then(|| {
+        // An allay skims the ground as freely as the air.
+        let grips = self.ty.hooks.flight != Some(FlightGoal::Fetch);
+        let ground_friction = (grips && fluid.is_none() && on_ground).then(|| {
             terrain
                 .block(block_at([x, y - 0.01, z]))
                 .block()
                 .data()
                 .friction
         });
-        // Bees and bats clear drift before steering. Keep their small corrections.
+        // Allays, bees and bats clear drift before steering. Keep their small corrections.
         let taking_off = self.ty.hooks.prepare_step.is_some() && on_ground && self.vel[1] > 0.;
         if !taking_off
             && (fluid.is_none() || swimmer.is_some())
             && !matches!(
                 self.ty.hooks.flight,
-                Some(FlightGoal::Pollinate | FlightGoal::Roost)
+                Some(FlightGoal::Fetch | FlightGoal::Pollinate | FlightGoal::Roost)
             )
         {
             self.clear_small_motion();

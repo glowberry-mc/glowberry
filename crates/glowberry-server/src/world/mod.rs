@@ -267,6 +267,8 @@ struct LevelState {
 pub enum InventoryTick {
     Furnace(FurnaceTick),
     Playlist,
+    /// A jukebox comes round to a beat with somebody about to dance to it.
+    Beat,
     SongEnded,
     Campfire([glowberry_protocol::item::ItemStack; 4]),
     Brewing,
@@ -2465,8 +2467,14 @@ impl World {
                 else {
                     unreachable!()
                 };
-                if clock.elapsed(self.inventory_clock()) < song.duration {
-                    return Some(InventoryTick::Idle);
+                // The first beat comes on the turn after the disc goes in.
+                let elapsed = clock.elapsed(self.inventory_clock());
+                if elapsed < song.duration {
+                    return Some(if elapsed % 20 == 0 && self.tunes_wanted() {
+                        InventoryTick::Beat
+                    } else {
+                        InventoryTick::Idle
+                    });
                 }
                 let BlockEntityData::Display(d) =
                     &mut self.chunks.get_mut(&at)?.block_entity_mut(local)?.data

@@ -367,15 +367,15 @@ impl GameEvent {
     }
 
     pub(crate) fn in_range(self, pos: BlockPos, radius: u8) -> bool {
-        let delta = [
-            self.origin.x.abs_diff(pos.x),
-            self.origin.y.abs_diff(pos.y),
-            self.origin.z.abs_diff(pos.z),
-        ];
-        let radius = u32::from(radius);
-        delta.iter().all(|&d| d <= radius)
-            && delta.iter().map(|d| d * d).sum::<u32>() <= radius * radius
+        within(self.origin, pos, radius)
     }
+}
+
+fn within(a: BlockPos, b: BlockPos, radius: u8) -> bool {
+    let delta = [a.x.abs_diff(b.x), a.y.abs_diff(b.y), a.z.abs_diff(b.z)];
+    let radius = u32::from(radius);
+    delta.iter().all(|&d| d <= radius)
+        && delta.iter().map(|d| d * d).sum::<u32>() <= radius * radius
 }
 
 pub(crate) type Listener =
@@ -394,9 +394,30 @@ pub(super) struct Listeners {
     slipped: Vec<u128>,
 }
 
+/// What a mob has ears for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Listens {
+    /// Anything a warden can hunt by. It also counts who slips past.
+    Prey,
+    /// Note blocks and jukeboxes.
+    Tunes,
+}
+
+impl Listens {
+    fn hears(self, event: u16) -> bool {
+        match self {
+            Self::Prey => tags::game_event::WARDEN_CAN_LISTEN,
+            Self::Tunes => tags::game_event::ALLAY_CAN_LISTEN,
+        }
+        .contains(event)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Hearing {
     Open,
+    /// It has ears for this place alone.
+    Only(BlockPos),
     /// A vibration is on its way already.
     Waiting,
     Shut,
@@ -410,6 +431,7 @@ struct Ear {
     eyes: [f64; 3],
     chunk: ChunkPos,
     range: u8,
+    listens: Listens,
     /// When it last moved. One that stops saying where it is has stopped
     /// listening.
     seen: i64,
@@ -543,7 +565,7 @@ impl World {
         (id, entity): (i32, u128),
         eyes: [f64; 3],
         range: u8,
-        hearing: Hearing,
+        (listens, hearing): (Listens, Hearing),
     ) {
         let time = self.game_time();
         let chunk = ChunkPos::containing(eyes[0], eyes[2]);
@@ -556,6 +578,7 @@ impl World {
                 eyes,
                 chunk,
                 range,
+                listens,
                 seen: time,
                 hearing,
                 heard: None,
@@ -576,6 +599,22 @@ impl World {
     pub(crate) fn ears(&self) -> (usize, bool) {
         let ears = &self.listeners.ears;
         (ears.len(), ears.capacity() > 0)
+    }
+
+    /// Whether a jukebox has anybody to play to.
+    pub(super) fn tunes_wanted(&self) -> bool {
+        let ears = &self.listeners.ears;
+        ears.iter().any(|ear| ear.listens == Listens::Tunes)
+    }
+
+    /// The network ids of those who can hear the jukebox at `pos`.
+    pub(crate) fn audience(&self, pos: BlockPos) -> Vec<i32> {
+        const EARSHOT: u8 = 10;
+        let ears = self.listeners.ears.iter();
+        ears.filter(|ear| ear.listens == Listens::Tunes)
+            .filter(|ear| within(pos, crate::entity::mob::block_at(ear.eyes), EARSHOT))
+            .map(|ear| ear.id)
+            .collect()
     }
 
     /// Entities that have left the world hear nothing more.
@@ -687,12 +726,16 @@ impl World {
     }
 
     fn reach_ears(&mut self, rules: &Rules, event: GameEvent) {
-        if !tags::game_event::WARDEN_CAN_LISTEN.contains(event.id) {
+        let ears = &self.listeners.ears;
+        if !ears.iter().any(|ear| ear.listens.hears(event.id)) {
             return;
         }
         if event.quiet() {
             for index in 0..self.listeners.ears.len() {
                 let ear = &self.listeners.ears[index];
+                if ear.listens != Listens::Prey {
+                    continue;
+                }
                 let at = crate::entity::mob::block_at(ear.eyes);
                 self.slip_past(
                     event,
@@ -702,7 +745,7 @@ impl World {
                 );
             }
         }
-        if event.cause.hushed || event.muffled() {
+        if event.muffled() {
             return;
         }
         let time = self.game_time();
@@ -710,7 +753,14 @@ impl World {
         for index in 0..self.listeners.ears.len() {
             let ear = &self.listeners.ears[index];
             let at = crate::entity::mob::block_at(ear.eyes);
-            if ear.hearing != Hearing::Open
+            let attentive = match ear.hearing {
+                Hearing::Open => true,
+                Hearing::Only(place) => place == event.origin,
+                Hearing::Waiting | Hearing::Shut => false,
+            };
+            if !attentive
+                || !ear.listens.hears(event.id)
+                || ear.listens == Listens::Prey && event.cause.hushed
                 || ear.entity == event.cause.entity
                 || !event.in_range(at, ear.range)
             {

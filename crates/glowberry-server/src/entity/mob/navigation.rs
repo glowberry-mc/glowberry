@@ -12,7 +12,7 @@ use std::{
 use glowberry_protocol::packets::block::BlockPos;
 use smallvec::SmallVec;
 
-use super::{Mob, Pursuit, Target, block_at};
+use super::{FlightGoal, Mob, Pursuit, Target, block_at};
 use crate::{
     entity::physics::{Terrain, TerrainChange, TerrainChanges},
     rng::Rng,
@@ -263,7 +263,7 @@ impl SearchScratch {
             return false;
         };
         let range = if mob.ty.hooks.flight.is_some() {
-            mob.follow_range().max(16.0) as f32
+            (mob.follow_range() as f32).max(mob.ty.hooks.route_range)
         } else {
             48.0
         };
@@ -342,9 +342,7 @@ impl SearchScratch {
             return None;
         }
 
-        // Animal navigation requires at least 16 blocks of path length even
-        // when the individual's spawn attribute modifier is negative.
-        let range = mob.follow_range().max(16.0) as f32;
+        let range = (mob.follow_range() as f32).max(mob.ty.hooks.route_range);
         let pursuit = matches!(
             goal,
             Intent::Parent | Intent::Tempt | Intent::Breed | Intent::Melee | Intent::Ranged
@@ -355,7 +353,7 @@ impl SearchScratch {
                 // help on long flights, but a local visit needs a full path.
                 None => Some(1),
                 Some(pos) if flying_melee || distance(start, pos) >= range => Some(0),
-                Some(_) => None,
+                Some(_) => mob.ty.hooks.partial_visits.then_some(0),
             }
         } else if goal == Intent::Stroll && mob.ty.hooks.swimmer.is_some() {
             // Vanilla swimmers follow a partial stroll route towards a target
@@ -1124,10 +1122,11 @@ impl Path {
             evaluator.passed(mob, node, point)
         };
         // A wandering or attacking bee can aim ahead along a leg. A turn back
-        // or across an opening needs the current waypoint first.
-        let ahead = mob.ty.hooks.flight.is_some()
-            && matches!(self.goal, Intent::Stroll | Intent::Melee)
-            && distance_squared(mob.pos, point) < 4.0
+        // or across an opening needs the current waypoint first. An allay
+        // always looks ahead.
+        let ahead = mob.ty.hooks.flight.is_some_and(|flight| {
+            flight == FlightGoal::Fetch || matches!(self.goal, Intent::Stroll | Intent::Melee)
+        }) && distance_squared(mob.pos, point) < 4.0
             && self
                 .nodes
                 .get(usize::from(self.cursor) + 1)

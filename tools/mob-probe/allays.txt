@@ -1,0 +1,1185 @@
+# Allays, for TrialProbe. The plots are copied from the spawn probe's site, so
+# player 0 is 00000000-0000-0000-0000-000000000001.
+
+# Giving and taking
+
+case give 60
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+0 at 1 8.5 160 5.5
+0 hold 0 diamond 5
+0 cmd summon allay 8.5 161 8.5
+3 interact 0 E0
+10 interact 0 E0
+12 hold 0 air
+14 interact 0 E0
+16 cmd item replace entity P0 weapon.offhand with emerald 3
+16 cmd item replace entity P0 weapon.mainhand with air
+18 interact 0 E0
+19 interact 0 E0 off
+22 interact 0 E0
+25 pockets 0
+30 hold 0 stick 1
+31 interact 0 E0
+32 pockets 0
+
+case give_creative 40
+0 fresh
+0 mode 0 creative
+0 at 0 8.5 160 10.5
+0 hold 0 diamond 5
+0 cmd summon allay 8.5 161 8.5
+3 interact 0 E0
+4 pockets 0
+12 hold 0 air
+14 interact 0 E0
+15 pockets 0
+
+case give_other 80
+0 fresh
+0 mode 0 survival
+0 mode 1 survival
+0 at 0 8.5 160 10.5
+0 at 1 8.5 160 5.5
+0 hold 0 diamond 5
+0 hold 1 stick 5
+0 cmd summon allay 8.5 161 8.5
+3 interact 0 E0
+5 interact 1 E0
+7 hold 1 air
+8 interact 1 E0
+12 interact 0 E0
+14 interact 1 E0
+16 pockets 0
+16 pockets 1
+
+case give_full 60
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+0 hold 0 air
+0 cmd summon allay 8.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:5}},Inventory:[{id:"minecraft:diamond",count:12}]}
+2 save
+3 interact 0 E0
+4 save
+5 pockets 0
+40 pockets 0
+
+case sneak_give 40
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+0 sneak 0 true
+0 hold 0 bundle 1
+0 cmd summon allay 8.5 161 8.5
+3 interact 0 E0
+9 pockets 0
+
+case give_tag 40
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+0 hold 0 name_tag[custom_name="Bob"] 5
+0 cmd summon allay 8.5 161 8.5
+3 interact 0 E0
+4 save
+5 hold 0 lead 2
+6 interact 0 E0
+7 save
+8 interact 0 E0
+9 pockets 0
+
+case shard 40
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+0 hold 0 amethyst_shard 5
+0 cmd summon allay 8.5 161 8.5
+3 interact 0 E0
+6 interact 0 E0
+9 pockets 0
+
+# What it counts as more of the same
+
+case match_0 45
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+0 hold 0 diamond
+0 cmd summon allay 8.5 161 8.5
+1 interact 0 E0
+2 cmd summon item 10.5 160 8.5 {Item:{id:"minecraft:diamond",count:1}}
+
+case match_1 45
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+0 hold 0 potion[potion_contents={potion:"minecraft:swiftness"}]
+0 cmd summon allay 8.5 161 8.5
+1 interact 0 E0
+2 cmd summon item 10.5 160 8.5 {Item:{id:"minecraft:potion",count:1,components:{"minecraft:potion_contents":{potion:"minecraft:swiftness"}}}}
+
+case match_2 45
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+0 hold 0 potion[potion_contents={potion:"minecraft:swiftness"}]
+0 cmd summon allay 8.5 161 8.5
+1 interact 0 E0
+2 cmd summon item 10.5 160 8.5 {Item:{id:"minecraft:potion",count:1,components:{"minecraft:potion_contents":{potion:"minecraft:strength"}}}}
+
+case match_3 45
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+0 hold 0 potion[potion_contents={potion:"minecraft:swiftness"}]
+0 cmd summon allay 8.5 161 8.5
+1 interact 0 E0
+2 cmd summon item 10.5 160 8.5 {Item:{id:"minecraft:splash_potion",count:1,components:{"minecraft:potion_contents":{potion:"minecraft:swiftness"}}}}
+
+case match_4 45
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+0 hold 0 potion[potion_contents={potion:"minecraft:swiftness",custom_color:3}]
+0 cmd summon allay 8.5 161 8.5
+1 interact 0 E0
+2 cmd summon item 10.5 160 8.5 {Item:{id:"minecraft:potion",count:1,components:{"minecraft:potion_contents":{potion:"minecraft:swiftness"}}}}
+
+case match_5 45
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+0 hold 0 tipped_arrow[potion_contents={potion:"minecraft:swiftness"}]
+0 cmd summon allay 8.5 161 8.5
+1 interact 0 E0
+2 cmd summon item 10.5 160 8.5 {Item:{id:"minecraft:tipped_arrow",count:1,components:{"minecraft:potion_contents":{potion:"minecraft:poison"}}}}
+
+case match_6 45
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+0 hold 0 iron_sword[damage=5]
+0 cmd summon allay 8.5 161 8.5
+1 interact 0 E0
+2 cmd summon item 10.5 160 8.5 {Item:{id:"minecraft:iron_sword",count:1}}
+
+case match_7 45
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+0 hold 0 iron_sword
+0 cmd summon allay 8.5 161 8.5
+1 interact 0 E0
+2 cmd summon item 10.5 160 8.5 {Item:{id:"minecraft:iron_sword",count:1,components:{"minecraft:enchantments":{"minecraft:sharpness":2}}}}
+
+case match_8 45
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+0 hold 0 diamond[custom_name="Bob"]
+0 cmd summon allay 8.5 161 8.5
+1 interact 0 E0
+2 cmd summon item 10.5 160 8.5 {Item:{id:"minecraft:diamond",count:1}}
+
+case match_9 45
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+0 hold 0 diamond
+0 cmd summon allay 8.5 161 8.5
+1 interact 0 E0
+2 cmd summon item 10.5 160 8.5 {Item:{id:"minecraft:diamond",count:1,components:{"minecraft:custom_name":"Bob"}}}
+
+case match_10 45
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+0 hold 0 enchanted_book[stored_enchantments={"minecraft:sharpness":2}]
+0 cmd summon allay 8.5 161 8.5
+1 interact 0 E0
+2 cmd summon item 10.5 160 8.5 {Item:{id:"minecraft:enchanted_book",count:1,components:{"minecraft:stored_enchantments":{"minecraft:mending":1}}}}
+
+case match_11 45
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+0 hold 0 white_banner
+0 cmd summon allay 8.5 161 8.5
+1 interact 0 E0
+2 cmd summon item 10.5 160 8.5 {Item:{id:"minecraft:red_banner",count:1}}
+
+case match_12 45
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+0 hold 0 leather_boots[dyed_color=255]
+0 cmd summon allay 8.5 161 8.5
+1 interact 0 E0
+2 cmd summon item 10.5 160 8.5 {Item:{id:"minecraft:leather_boots",count:1}}
+
+case match_13 45
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+0 hold 0 filled_map[map_id=1]
+0 cmd summon allay 8.5 161 8.5
+1 interact 0 E0
+2 cmd summon item 10.5 160 8.5 {Item:{id:"minecraft:filled_map",count:1,components:{"minecraft:map_id":2}}}
+
+case match_14 45
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+0 hold 0 bundle[bundle_contents=[{id:"minecraft:stone"}]]
+0 cmd summon allay 8.5 161 8.5
+1 interact 0 E0
+2 cmd summon item 10.5 160 8.5 {Item:{id:"minecraft:bundle",count:1}}
+
+case match_15 45
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+0 hold 0 shulker_box[container=[{slot:0,item:{id:"minecraft:stone"}}]]
+0 cmd summon allay 8.5 161 8.5
+1 interact 0 E0
+2 cmd summon item 10.5 160 8.5 {Item:{id:"minecraft:shulker_box",count:1}}
+
+case match_16 45
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+0 hold 0 goat_horn[instrument="minecraft:ponder_goat_horn"]
+0 cmd summon allay 8.5 161 8.5
+1 interact 0 E0
+2 cmd summon item 10.5 160 8.5 {Item:{id:"minecraft:goat_horn",count:1,components:{"minecraft:instrument":"minecraft:sing_goat_horn"}}}
+
+case match_17 45
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+0 hold 0 firework_rocket[fireworks={flight_duration:1b}]
+0 cmd summon allay 8.5 161 8.5
+1 interact 0 E0
+2 cmd summon item 10.5 160 8.5 {Item:{id:"minecraft:firework_rocket",count:1,components:{"minecraft:fireworks":{flight_duration:3}}}}
+
+case match_18 45
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+0 hold 0 player_head[profile={name:"Bob"}]
+0 cmd summon allay 8.5 161 8.5
+1 interact 0 E0
+2 cmd summon item 10.5 160 8.5 {Item:{id:"minecraft:player_head",count:1}}
+
+case match_19 45
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+0 hold 0 diamond[custom_data={a:1}]
+0 cmd summon allay 8.5 161 8.5
+1 interact 0 E0
+2 cmd summon item 10.5 160 8.5 {Item:{id:"minecraft:diamond",count:1}}
+
+case match_20 45
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+0 hold 0 suspicious_stew[suspicious_stew_effects=[{id:"minecraft:speed"}]]
+0 cmd summon allay 8.5 161 8.5
+1 interact 0 E0
+2 cmd summon item 10.5 160 8.5 {Item:{id:"minecraft:suspicious_stew",count:1}}
+
+case match_21 45
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+0 hold 0 stone
+0 cmd summon allay 8.5 161 8.5
+1 interact 0 E0
+2 cmd summon item 10.5 160 8.5 {Item:{id:"minecraft:cobblestone",count:1}}
+
+case match_22 45
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+0 hold 0 ominous_bottle[ominous_bottle_amplifier=2]
+0 cmd summon allay 8.5 161 8.5
+1 interact 0 E0
+2 cmd summon item 10.5 160 8.5 {Item:{id:"minecraft:ominous_bottle",count:1}}
+
+case match_23 45
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+0 hold 0 potion[potion_contents={potion:"minecraft:swiftness"},custom_name="Bob"]
+0 cmd summon allay 8.5 161 8.5
+1 interact 0 E0
+2 cmd summon item 10.5 160 8.5 {Item:{id:"minecraft:potion",count:1,components:{"minecraft:potion_contents":{potion:"minecraft:swiftness"}}}}
+
+# Finding, picking up and leaving alone
+
+case fetch_full 200
+0 fresh
+0 mode 0 survival
+0 at 0 28.5 160 12.5
+0 hold 0 diamond 5
+0 cmd summon allay 26.5 161 12.5 {Inventory:[{id:"minecraft:diamond",count:60}]}
+3 interact 0 E0
+5 cmd summon item 8.5 160 8.5 {Item:{id:"minecraft:diamond",count:7}}
+
+case griefing 200
+0 fresh
+0 cmd gamerule mob_griefing false
+0 mode 0 survival
+0 at 0 8.5 160 12.5
+0 hold 0 diamond 5
+0 cmd summon allay 8.5 161 8.5 {Inventory:[{id:"minecraft:diamond",count:4}]}
+3 interact 0 E0
+5 cmd summon item 2.5 160 2.5 {Item:{id:"minecraft:diamond",count:7}}
+199 cmd gamerule mob_griefing true
+
+case delay 200
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 12.5
+0 hold 0 diamond 5
+0 cmd summon allay 8.5 161 8.5
+3 interact 0 E0
+5 cmd summon item 2.5 160 2.5 {Item:{id:"minecraft:diamond",count:7},PickupDelay:100}
+
+case range_16 25
+0 fresh
+0 mode 0 survival
+0 at 0 -13.5 162 8.5
+0 cmd summon allay -13.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+0 cmd summon item 2.5 161 8.5 {NoGravity:1b,Item:{id:"minecraft:diamond",count:7}}
+
+case range_31 25
+0 fresh
+0 mode 0 survival
+0 at 0 -13.5 162 8.5
+0 cmd summon allay -13.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+0 cmd summon item 17.5 161 8.5 {NoGravity:1b,Item:{id:"minecraft:diamond",count:7}}
+
+case range_32 25
+0 fresh
+0 mode 0 survival
+0 at 0 -13.5 162 8.5
+0 cmd summon allay -13.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+0 cmd summon item 18.5 161 8.5 {NoGravity:1b,Item:{id:"minecraft:diamond",count:7}}
+
+case range_nobody_24 25
+0 fresh
+0 cmd summon allay -13.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}}}
+0 cmd summon item 10.5 161 8.5 {NoGravity:1b,Item:{id:"minecraft:diamond",count:7}}
+
+case range_up_15 25
+0 fresh
+0 mode 0 survival
+0 at 0 -13.5 162 8.5
+0 cmd summon allay -13.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+0 cmd summon item -13.5 176 8.5 {NoGravity:1b,Item:{id:"minecraft:diamond",count:7}}
+
+case range_up_17 25
+0 fresh
+0 mode 0 survival
+0 at 0 -13.5 162 8.5
+0 cmd summon allay -13.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+0 cmd summon item -13.5 178 8.5 {NoGravity:1b,Item:{id:"minecraft:diamond",count:7}}
+
+case touch_cooldown 90
+0 fresh
+0 cmd summon allay 8.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Brain:{memories:{"minecraft:item_pickup_cooldown_ticks":{value:60}}}}
+3 cmd execute at @e[type=allay] run summon item ~ ~ ~ {NoGravity:1b,Item:{id:"minecraft:diamond",count:7}}
+
+case touch_pickupdelay 60
+0 fresh
+0 cmd summon allay 8.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}}}
+3 cmd execute at @e[type=allay] run summon item ~ ~ ~ {PickupDelay:30s,NoGravity:1b,Item:{id:"minecraft:diamond",count:7}}
+
+case touch_nohand 40
+0 fresh
+0 cmd summon allay 8.5 161 8.5
+3 cmd execute at @e[type=allay] run summon item ~ ~ ~ {NoGravity:1b,Item:{id:"minecraft:diamond",count:7}}
+
+case touch_full 40
+0 fresh
+0 cmd summon allay 8.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Inventory:[{id:"minecraft:diamond",count:60}]}
+3 cmd execute at @e[type=allay] run summon item ~ ~ ~ {NoGravity:1b,Item:{id:"minecraft:diamond",count:7}}
+
+case touch_full16 40
+0 fresh
+0 cmd summon allay 8.5 161 8.5 {equipment:{mainhand:{id:"minecraft:ender_pearl",count:1}},Inventory:[{id:"minecraft:ender_pearl",count:10}]}
+3 cmd execute at @e[type=allay] run summon item ~ ~ ~ {NoGravity:1b,Item:{id:"minecraft:ender_pearl",count:9}}
+
+case touch_mixed 40
+0 fresh
+0 cmd summon allay 8.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Inventory:[{id:"minecraft:emerald",count:6}]}
+3 cmd execute at @e[type=allay] run summon item ~ ~ ~ {NoGravity:1b,Item:{id:"minecraft:diamond",count:7}}
+
+case touch_mixed_damage 40
+0 fresh
+0 cmd summon allay 8.5 161 8.5 {equipment:{mainhand:{id:"minecraft:iron_sword",count:1}},Inventory:[{id:"minecraft:iron_sword",count:1}]}
+3 cmd execute at @e[type=allay] run summon item ~ ~ ~ {NoGravity:1b,Item:{id:"minecraft:iron_sword",count:1}}
+
+case touch_griefing 40
+0 fresh
+0 cmd gamerule mob_griefing false
+0 cmd summon allay 8.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}}}
+3 cmd execute at @e[type=allay] run summon item ~ ~ ~ {NoGravity:1b,Item:{id:"minecraft:diamond",count:7}}
+40 cmd gamerule mob_griefing true
+
+case touch_thrown 40
+0 fresh
+0 cmd summon allay 8.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}}}
+3 cmd execute at @e[type=allay] run summon item ~ ~ ~ {Thrower:[I;0,0,0,1],NoGravity:1b,Item:{id:"minecraft:diamond",count:7}}
+
+case wall 60
+0 fresh
+0 cmd fill 5 160 -16 5 171 32 stone
+0 cmd summon allay -3.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}}}
+0 cmd summon item 8.5 161 8.5 {NoGravity:1b,Item:{id:"minecraft:diamond",count:7}}
+
+case nearest 60
+0 fresh
+0 cmd summon allay -3.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}}}
+0 cmd summon item 8.5 161 8.5 {NoGravity:1b,Item:{id:"minecraft:diamond",count:7}}
+0 cmd summon item -3.5 161 15.5 {NoGravity:1b,Item:{id:"minecraft:diamond",count:3}}
+
+# Bringing it back
+
+case deliver_5 200
+0 fresh
+0 mode 0 survival
+0 at 0 -8.5 161 8.5
+0 cmd summon allay -13.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Inventory:[{id:"minecraft:diamond",count:3}],Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+
+case deliver_20 200
+0 fresh
+0 mode 0 survival
+0 at 0 6.5 161 8.5
+0 cmd summon allay -13.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Inventory:[{id:"minecraft:diamond",count:3}],Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+
+case deliver_31 200
+0 fresh
+0 mode 0 survival
+0 at 0 17.5 161 8.5
+0 cmd summon allay -13.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Inventory:[{id:"minecraft:diamond",count:3}],Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+
+case deliver_47 200
+0 fresh
+0 mode 0 survival
+0 at 0 33.5 161 8.5
+0 cmd summon allay -13.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Inventory:[{id:"minecraft:diamond",count:3}],Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+
+case deliver_60 200
+0 fresh
+0 mode 0 survival
+0 at 0 46.5 161 8.5
+0 cmd summon allay -13.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Inventory:[{id:"minecraft:diamond",count:3}],Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+
+case deliver_65 200
+0 fresh
+0 mode 0 survival
+0 at 0 51.5 161 8.5
+0 cmd summon allay -13.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Inventory:[{id:"minecraft:diamond",count:3}],Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+
+case toss_0 12
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 161 8.5
+0 cmd summon allay 6.5 161 8.5 {attributes:[{id:"minecraft:flying_speed",base:0},{id:"minecraft:movement_speed",base:0}],equipment:{mainhand:{id:"minecraft:diamond",count:1}},Inventory:[{id:"minecraft:diamond",count:20}],Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+
+case toss_4 12
+0 fresh
+0 mode 0 survival
+0 at 0 4.5 161 8.5
+0 cmd summon allay 6.5 161 8.5 {attributes:[{id:"minecraft:flying_speed",base:0},{id:"minecraft:movement_speed",base:0}],equipment:{mainhand:{id:"minecraft:diamond",count:1}},Inventory:[{id:"minecraft:diamond",count:20}],Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+
+case toss_12 12
+0 fresh
+0 mode 0 survival
+0 at 0 10.1 161 8.5
+0 cmd summon allay 6.5 161 8.5 {attributes:[{id:"minecraft:flying_speed",base:0},{id:"minecraft:movement_speed",base:0}],equipment:{mainhand:{id:"minecraft:diamond",count:1}},Inventory:[{id:"minecraft:diamond",count:20}],Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+
+case nblock_0 12
+0 fresh
+0 mode 0 survival
+0 at 0 30 161 8.5
+0 cmd setblock 8 161 8 note_block
+0 cmd summon allay 6.5 161 8.5 {attributes:[{id:"minecraft:flying_speed",base:0},{id:"minecraft:movement_speed",base:0}],equipment:{mainhand:{id:"minecraft:diamond",count:1}},Inventory:[{id:"minecraft:diamond",count:20}],Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]},"minecraft:liked_noteblock":{value:{pos:[I;8,161,8],dimension:"minecraft:overworld"}},"minecraft:liked_noteblock_cooldown_ticks":{value:500}}}}
+
+case nblock_4 12
+0 fresh
+0 mode 0 survival
+0 at 0 30 161 8.5
+0 cmd setblock 6 160 8 note_block
+0 cmd summon allay 6.5 161 8.5 {attributes:[{id:"minecraft:flying_speed",base:0},{id:"minecraft:movement_speed",base:0}],equipment:{mainhand:{id:"minecraft:diamond",count:1}},Inventory:[{id:"minecraft:diamond",count:20}],Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]},"minecraft:liked_noteblock":{value:{pos:[I;6,160,8],dimension:"minecraft:overworld"}},"minecraft:liked_noteblock_cooldown_ticks":{value:500}}}}
+
+case nblock_8 12
+0 fresh
+0 mode 0 survival
+0 at 0 30 161 8.5
+0 cmd setblock 9 160 8 note_block
+0 cmd summon allay 6.5 161 8.5 {attributes:[{id:"minecraft:flying_speed",base:0},{id:"minecraft:movement_speed",base:0}],equipment:{mainhand:{id:"minecraft:diamond",count:1}},Inventory:[{id:"minecraft:diamond",count:20}],Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]},"minecraft:liked_noteblock":{value:{pos:[I;9,160,8],dimension:"minecraft:overworld"}},"minecraft:liked_noteblock_cooldown_ticks":{value:500}}}}
+
+case like_steps_far 160
+0 fresh
+0 mode 0 survival
+0 at 0 20 161 8.5
+0 cmd summon allay -13.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Inventory:[{id:"minecraft:diamond",count:20}],Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+20 at 0 60 161 8.5
+40 at 0 -13.5 161 8.5
+
+case like_wall 80
+0 fresh
+0 mode 0 survival
+0 at 0 20 161 8.5
+0 cmd summon allay -13.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Inventory:[{id:"minecraft:diamond",count:20}],Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+0 cmd fill 5 160 -16 5 171 32 stone
+
+case like_below 100
+0 fresh
+0 mode 0 survival
+0 at 0 -13.5 180 8.5
+0 cmd summon allay -13.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Inventory:[{id:"minecraft:diamond",count:20}],Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+
+case throw_moving 120
+0 fresh
+0 mode 0 survival
+0 at 0 -5.5 161 8.5
+0 cmd summon allay -13.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Inventory:[{id:"minecraft:diamond",count:20}],Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+1 at 0 -5.40 161 8.5
+2 at 0 -5.30 161 8.5
+3 at 0 -5.20 161 8.5
+4 at 0 -5.10 161 8.5
+5 at 0 -5.00 161 8.5
+6 at 0 -4.90 161 8.5
+7 at 0 -4.80 161 8.5
+8 at 0 -4.70 161 8.5
+9 at 0 -4.60 161 8.5
+10 at 0 -4.50 161 8.5
+11 at 0 -4.40 161 8.5
+12 at 0 -4.30 161 8.5
+13 at 0 -4.20 161 8.5
+14 at 0 -4.10 161 8.5
+15 at 0 -4.00 161 8.5
+16 at 0 -3.90 161 8.5
+17 at 0 -3.80 161 8.5
+18 at 0 -3.70 161 8.5
+19 at 0 -3.60 161 8.5
+20 at 0 -3.50 161 8.5
+21 at 0 -3.40 161 8.5
+22 at 0 -3.30 161 8.5
+23 at 0 -3.20 161 8.5
+24 at 0 -3.10 161 8.5
+25 at 0 -3.00 161 8.5
+26 at 0 -2.90 161 8.5
+27 at 0 -2.80 161 8.5
+28 at 0 -2.70 161 8.5
+29 at 0 -2.60 161 8.5
+30 at 0 -2.50 161 8.5
+31 at 0 -2.40 161 8.5
+32 at 0 -2.30 161 8.5
+33 at 0 -2.20 161 8.5
+34 at 0 -2.10 161 8.5
+35 at 0 -2.00 161 8.5
+36 at 0 -1.90 161 8.5
+37 at 0 -1.80 161 8.5
+38 at 0 -1.70 161 8.5
+39 at 0 -1.60 161 8.5
+40 at 0 -1.50 161 8.5
+41 at 0 -1.40 161 8.5
+42 at 0 -1.30 161 8.5
+43 at 0 -1.20 161 8.5
+44 at 0 -1.10 161 8.5
+45 at 0 -1.00 161 8.5
+46 at 0 -0.90 161 8.5
+47 at 0 -0.80 161 8.5
+48 at 0 -0.70 161 8.5
+49 at 0 -0.60 161 8.5
+50 at 0 -0.50 161 8.5
+51 at 0 -0.40 161 8.5
+52 at 0 -0.30 161 8.5
+53 at 0 -0.20 161 8.5
+54 at 0 -0.10 161 8.5
+55 at 0 0.00 161 8.5
+56 at 0 0.10 161 8.5
+57 at 0 0.20 161 8.5
+58 at 0 0.30 161 8.5
+59 at 0 0.40 161 8.5
+60 at 0 0.50 161 8.5
+61 at 0 0.60 161 8.5
+62 at 0 0.70 161 8.5
+63 at 0 0.80 161 8.5
+64 at 0 0.90 161 8.5
+65 at 0 1.00 161 8.5
+66 at 0 1.10 161 8.5
+67 at 0 1.20 161 8.5
+68 at 0 1.30 161 8.5
+69 at 0 1.40 161 8.5
+70 at 0 1.50 161 8.5
+71 at 0 1.60 161 8.5
+72 at 0 1.70 161 8.5
+73 at 0 1.80 161 8.5
+74 at 0 1.90 161 8.5
+75 at 0 2.00 161 8.5
+76 at 0 2.10 161 8.5
+77 at 0 2.20 161 8.5
+78 at 0 2.30 161 8.5
+79 at 0 2.40 161 8.5
+80 at 0 2.50 161 8.5
+81 at 0 2.60 161 8.5
+82 at 0 2.70 161 8.5
+83 at 0 2.80 161 8.5
+84 at 0 2.90 161 8.5
+85 at 0 3.00 161 8.5
+86 at 0 3.10 161 8.5
+87 at 0 3.20 161 8.5
+88 at 0 3.30 161 8.5
+89 at 0 3.40 161 8.5
+90 at 0 3.50 161 8.5
+91 at 0 3.60 161 8.5
+92 at 0 3.70 161 8.5
+93 at 0 3.80 161 8.5
+94 at 0 3.90 161 8.5
+95 at 0 4.00 161 8.5
+96 at 0 4.10 161 8.5
+97 at 0 4.20 161 8.5
+98 at 0 4.30 161 8.5
+99 at 0 4.40 161 8.5
+
+case throw_up 80
+0 fresh
+0 mode 0 survival
+0 at 0 -10 166 8.5
+0 cmd summon allay -13.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Inventory:[{id:"minecraft:diamond",count:20}],Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+
+case throw_down 80
+0 fresh
+0 mode 0 survival
+0 at 0 -10 154 8.5
+0 cmd summon allay -13.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Inventory:[{id:"minecraft:diamond",count:20}],Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+
+case griefing_deliver 80
+0 fresh
+0 mode 0 survival
+0 at 0 -5 161 8.5
+0 cmd summon allay -13.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Inventory:[{id:"minecraft:diamond",count:20}],Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+0 cmd gamerule mob_griefing false
+80 cmd gamerule mob_griefing true
+
+case nohand_deliver 60
+0 fresh
+0 mode 0 survival
+0 at 0 -5 161 8.5
+0 cmd summon allay -13.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Inventory:[{id:"minecraft:diamond",count:20}],Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+0 cmd item replace entity @e[type=allay] weapon.mainhand with air
+
+case like_creative 80
+0 fresh
+0 mode 0 creative
+0 at 0 20 161 8.5
+0 cmd summon allay -13.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Inventory:[{id:"minecraft:diamond",count:20}],Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+
+case like_spectator 80
+0 fresh
+0 mode 0 spectator
+0 at 0 20 161 8.5
+0 cmd summon allay -13.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Inventory:[{id:"minecraft:diamond",count:20}],Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+
+case like_turns_spectator 80
+0 fresh
+0 mode 0 survival
+0 at 0 20 161 8.5
+0 cmd summon allay -13.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Inventory:[{id:"minecraft:diamond",count:20}],Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+20 mode 0 spectator
+60 mode 0 survival
+
+case like_dies 100
+0 fresh
+0 mode 0 survival
+0 at 0 20 161 8.5
+0 cmd summon allay -13.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Inventory:[{id:"minecraft:diamond",count:20}],Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+20 die 0
+
+# Which comes first
+
+case both 80
+0 fresh
+0 mode 0 survival
+0 at 0 26.5 161 8.5
+0 cmd summon item 0.5 161 8.5 {NoGravity:1b,Item:{id:"minecraft:diamond",count:1}}
+0 cmd summon allay 6.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Inventory:[{id:"minecraft:diamond",count:3}],Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+
+case late_item 80
+0 fresh
+0 mode 0 survival
+0 at 0 26.5 161 8.5
+25 cmd summon item 8.5 161 8.5 {NoGravity:1b,Item:{id:"minecraft:diamond",count:1}}
+0 cmd summon allay 6.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Inventory:[{id:"minecraft:diamond",count:3}],Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+
+case full 60
+0 fresh
+0 mode 0 survival
+0 at 0 26.5 161 8.5
+0 cmd summon item 0.5 161 8.5 {NoGravity:1b,Item:{id:"minecraft:diamond",count:1}}
+0 cmd summon allay 6.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Inventory:[{id:"minecraft:diamond",count:64}],Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+
+case two 100
+0 fresh
+0 mode 0 survival
+0 at 0 26.5 161 8.5
+0 cmd summon item 0.5 161 8.5 {NoGravity:1b,Item:{id:"minecraft:diamond",count:1}}
+0 cmd summon item -5.5 161 8.5 {NoGravity:1b,Item:{id:"minecraft:diamond",count:1}}
+0 cmd summon allay 6.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+
+case rest_item 80
+0 fresh
+0 mode 0 survival
+0 at 0 26.5 161 8.5
+0 cmd summon item 0.5 161 8.5 {NoGravity:1b,Item:{id:"minecraft:diamond",count:1}}
+0 cmd summon allay 6.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]},"minecraft:item_pickup_cooldown_ticks":{value:40}}}}
+
+case rest_loaded 80
+0 fresh
+0 mode 0 survival
+0 at 0 26.5 161 8.5
+0 cmd summon item 0.5 161 8.5 {NoGravity:1b,Item:{id:"minecraft:diamond",count:1}}
+0 cmd summon allay 6.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Inventory:[{id:"minecraft:diamond",count:3}],Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]},"minecraft:item_pickup_cooldown_ticks":{value:40}}}}
+
+case moving 60
+0 fresh
+0 cmd summon item 14.5 161 8.5 {NoGravity:1b,Item:{id:"minecraft:diamond",count:1}}
+20 cmd kill @e[type=item]
+0 cmd summon allay 6.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+
+case swap 60
+0 fresh
+0 cmd summon item 20.5 161 8.5 {NoGravity:1b,Item:{id:"minecraft:diamond",count:1}}
+12 cmd summon item 0.5 161 8.5 {NoGravity:1b,Item:{id:"minecraft:diamond",count:1}}
+0 cmd summon allay 6.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+
+case throng 60
+0 fresh
+0 mode 0 survival
+0 at 0 26.5 161 8.5
+0 cmd summon item 0.5 161 8.5 {NoGravity:1b,Item:{id:"minecraft:diamond",count:1}}
+0 cmd summon item 0.5 161 10.5 {NoGravity:1b,Item:{id:"minecraft:diamond",count:3}}
+0 cmd summon item -2.5 161 8.5 {NoGravity:1b,Item:{id:"minecraft:diamond",count:1}}
+0 cmd summon allay 6.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+
+# Following
+
+case follow_5 40
+0 fresh
+0 mode 0 survival
+0 at 0 -8.5 161 8.5
+0 cmd summon allay -13.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+
+case follow_12 40
+0 fresh
+0 mode 0 survival
+0 at 0 -1.5 161 8.5
+0 cmd summon allay -13.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+
+case follow_15 40
+0 fresh
+0 mode 0 survival
+0 at 0 1.5 161 8.5
+0 cmd summon allay -13.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+
+case follow_16 40
+0 fresh
+0 mode 0 survival
+0 at 0 2.5 161 8.5
+0 cmd summon allay -13.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+
+case follow_24 40
+0 fresh
+0 mode 0 survival
+0 at 0 10.5 161 8.5
+0 cmd summon allay -13.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+
+case follow_40 40
+0 fresh
+0 mode 0 survival
+0 at 0 26.5 161 8.5
+0 cmd summon allay -13.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+
+case follow_63 40
+0 fresh
+0 mode 0 survival
+0 at 0 49.5 161 8.5
+0 cmd summon allay -13.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+
+case follow_65 40
+0 fresh
+0 mode 0 survival
+0 at 0 51.5 161 8.5
+0 cmd summon allay -13.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+
+# Note blocks
+
+case note_range_15 30
+0 fresh
+0 cmd summon allay 6.5 161 8.5 {attributes:[{id:"minecraft:flying_speed",base:0},{id:"minecraft:movement_speed",base:0}]}
+0 cmd setblock -9 161 8 note_block
+2 emit -8.5 161.5 8.5 note_block_play
+
+case note_range_16 30
+0 fresh
+0 cmd summon allay 6.5 161 8.5 {attributes:[{id:"minecraft:flying_speed",base:0},{id:"minecraft:movement_speed",base:0}]}
+0 cmd setblock -10 161 8 note_block
+2 emit -9.5 161.5 8.5 note_block_play
+
+case note_range_17 30
+0 fresh
+0 cmd summon allay 6.5 161 8.5 {attributes:[{id:"minecraft:flying_speed",base:0},{id:"minecraft:movement_speed",base:0}]}
+0 cmd setblock -11 161 8 note_block
+2 emit -10.5 161.5 8.5 note_block_play
+
+case note_wool 30
+0 fresh
+0 cmd fill 3 160 6 3 165 10 white_wool
+0 cmd summon allay 6.5 161 8.5 {attributes:[{id:"minecraft:flying_speed",base:0},{id:"minecraft:movement_speed",base:0}]}
+0 cmd setblock 0 161 8 note_block
+2 emit 0.5 161.5 8.5 note_block_play
+
+case note_gone 40
+0 fresh
+0 cmd summon allay 6.5 161 8.5 {attributes:[{id:"minecraft:flying_speed",base:0},{id:"minecraft:movement_speed",base:0}]}
+2 emit 0.5 161.5 8.5 note_block_play
+
+case note_pair 120
+0 fresh
+0 cmd summon allay 6.5 161 8.5 {attributes:[{id:"minecraft:flying_speed",base:0},{id:"minecraft:movement_speed",base:0}]}
+0 cmd setblock 0 161 8 note_block
+0 cmd setblock 12 161 8 note_block
+2 emit 0.5 161.5 8.5 note_block_play
+30 emit 12.5 161.5 8.5 note_block_play
+60 emit 0.5 161.5 8.5 note_block_play P0
+90 cmd setblock 0 161 8 air
+91 emit 12.5 161.5 8.5 note_block_play
+
+case note_held 60
+0 fresh
+0 cmd summon allay 6.5 161 8.5 {attributes:[{id:"minecraft:flying_speed",base:0},{id:"minecraft:movement_speed",base:0}]}
+0 cmd setblock 0 161 8 note_block
+2 emit -5.5 161.5 8.5 note_block_play
+4 emit 0.5 161.5 8.5 note_block_play
+5 emit 0.5 161.5 8.5 note_block_play
+30 emit 0.5 161.5 8.5 step P0
+35 emit 0.5 161.5 8.5 note_block_play
+
+case note_save 60
+0 fresh
+0 cmd summon allay 6.5 161 8.5 {attributes:[{id:"minecraft:flying_speed",base:0},{id:"minecraft:movement_speed",base:0}]}
+0 cmd setblock -7 161 8 note_block
+2 emit -6.5 161.5 8.5 note_block_play
+6 save
+7 restore
+40 save
+41 restore
+
+case note_far 700
+0 fresh
+0 mode 0 survival
+0 at 0 28.5 162 8.5
+0 cmd setblock 0 160 8 note_block
+0 cmd summon allay 1.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Inventory:[{id:"minecraft:diamond",count:3}],Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]},"minecraft:item_pickup_cooldown_ticks":{value:40}}}}
+2 emit 0.5 160.5 8.5 note_block_play P0
+160 cmd summon item 8.5 161 8.5 {NoGravity:1b,Item:{id:"minecraft:diamond",count:2}}
+580 cmd summon item 8.5 161 8.5 {NoGravity:1b,Item:{id:"minecraft:diamond",count:2}}
+
+case note_broken 200
+0 fresh
+0 mode 0 survival
+0 at 0 28.5 162 8.5
+0 cmd setblock 0 160 8 note_block
+0 cmd summon allay 6.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Inventory:[{id:"minecraft:diamond",count:3}],Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]},"minecraft:item_pickup_cooldown_ticks":{value:40}}}}
+2 emit 0.5 160.5 8.5 note_block_play P0
+30 cmd setblock 0 160 8 stone
+
+case note_two 160
+0 fresh
+0 cmd setblock 0 160 8 note_block
+0 cmd setblock 14 160 8 note_block
+0 cmd summon allay 6.5 161 8.5
+2 emit 0.5 160.5 8.5 note_block_play
+40 emit 14.5 160.5 8.5 note_block_play
+80 emit 14.5 160.5 8.5 note_block_play
+120 emit 0.5 160.5 8.5 note_block_play
+
+case note_noai 60
+0 fresh
+0 cmd setblock 0 160 8 note_block
+0 cmd summon allay 6.5 161 8.5 {NoAI:1b,Brain:{memories:{"minecraft:item_pickup_cooldown_ticks":{value:40}}},DuplicationCooldown:30L,Health:10f}
+2 emit 0.5 160.5 8.5 note_block_play
+
+case note_home_31 120
+0 fresh
+0 mode 0 survival
+0 at 0 -13.5 175 8.5
+0 cmd setblock 17 160 8 note_block
+0 cmd summon allay -13.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Inventory:[{id:"minecraft:diamond",count:2}],Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]},"minecraft:liked_noteblock":{value:{pos:[I;17,160,8],dimension:"minecraft:overworld"}},"minecraft:liked_noteblock_cooldown_ticks":{value:500}}}}
+
+case note_home_60 120
+0 fresh
+0 mode 0 survival
+0 at 0 -13.5 175 8.5
+0 cmd setblock 46 160 8 note_block
+0 cmd summon allay -13.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Inventory:[{id:"minecraft:diamond",count:2}],Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]},"minecraft:liked_noteblock":{value:{pos:[I;46,160,8],dimension:"minecraft:overworld"}},"minecraft:liked_noteblock_cooldown_ticks":{value:500}}}}
+
+case note_ends 90
+0 fresh
+0 mode 0 survival
+0 at 0 31.5 161 8.5
+0 cmd setblock 6 160 8 note_block
+0 cmd summon allay 6.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]},"minecraft:liked_noteblock":{value:{pos:[I;6,160,8],dimension:"minecraft:overworld"}},"minecraft:liked_noteblock_cooldown_ticks":{value:20}}}}
+
+case note_away_loaded 90
+0 fresh
+0 cmd setblock 28 160 8 note_block
+0 cmd summon allay 6.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Inventory:[{id:"minecraft:diamond",count:3}],Brain:{memories:{"minecraft:liked_noteblock":{value:{pos:[I;28,160,8],dimension:"minecraft:overworld"}},"minecraft:liked_noteblock_cooldown_ticks":{value:400},"minecraft:item_pickup_cooldown_ticks":{value:60}}}}
+
+# Jukeboxes and copies
+
+case box_range_9 50
+0 fresh
+0 mode 0 survival
+0 at 0 6.5 170 8.5
+0 hold 0 music_disc_cat
+0 cmd summon allay 6.5 161 8.5 {attributes:[{id:"minecraft:flying_speed",base:0},{id:"minecraft:movement_speed",base:0}]}
+0 cmd setblock 15 161 8 jukebox
+2 use 0 15 161 8 up
+
+case box_range_10 50
+0 fresh
+0 mode 0 survival
+0 at 0 6.5 170 8.5
+0 hold 0 music_disc_cat
+0 cmd summon allay 6.5 161 8.5 {attributes:[{id:"minecraft:flying_speed",base:0},{id:"minecraft:movement_speed",base:0}]}
+0 cmd setblock 16 161 8 jukebox
+2 use 0 16 161 8 up
+
+case box_range_11 50
+0 fresh
+0 mode 0 survival
+0 at 0 6.5 170 8.5
+0 hold 0 music_disc_cat
+0 cmd summon allay 6.5 161 8.5 {attributes:[{id:"minecraft:flying_speed",base:0},{id:"minecraft:movement_speed",base:0}]}
+0 cmd setblock 17 161 8 jukebox
+2 use 0 17 161 8 up
+
+case box_range_12 50
+0 fresh
+0 mode 0 survival
+0 at 0 6.5 170 8.5
+0 hold 0 music_disc_cat
+0 cmd summon allay 6.5 161 8.5 {attributes:[{id:"minecraft:flying_speed",base:0},{id:"minecraft:movement_speed",base:0}]}
+0 cmd setblock 18 161 8 jukebox
+2 use 0 18 161 8 up
+
+case box_wool 30
+0 fresh
+0 mode 0 survival
+0 at 0 6.5 170 8.5
+0 hold 0 music_disc_cat
+0 cmd fill 8 160 6 8 165 10 white_wool
+0 cmd summon allay 6.5 161 8.5 {attributes:[{id:"minecraft:flying_speed",base:0},{id:"minecraft:movement_speed",base:0}]}
+0 cmd setblock 9 161 8 jukebox
+2 use 0 9 161 8 up
+
+case box_swap 120
+0 fresh
+0 mode 0 survival
+0 at 0 6.5 170 8.5
+0 hold 0 music_disc_cat
+0 cmd summon allay 6.5 161 8.5 {attributes:[{id:"minecraft:flying_speed",base:0},{id:"minecraft:movement_speed",base:0}]}
+0 cmd setblock 9 161 8 jukebox
+0 cmd setblock 4 161 8 jukebox
+2 use 0 9 161 8 up
+10 hold 0 music_disc_cat
+11 use 0 4 161 8 up
+34 hold 0 air
+36 use 0 9 161 8 up
+90 use 0 4 161 8 up
+
+case box_leave 120
+0 fresh
+0 mode 0 survival
+0 at 0 6.5 170 8.5
+0 hold 0 music_disc_cat
+0 cmd summon allay 6.5 161 8.5 {attributes:[{id:"minecraft:flying_speed",base:0},{id:"minecraft:movement_speed",base:0}]}
+0 cmd setblock 9 161 8 jukebox
+2 use 0 9 161 8 up
+30 cmd tp @e[type=allay] 19.6 161 8.5
+70 cmd tp @e[type=allay] 6.5 161 8.5
+
+case box_break 140
+0 fresh
+0 cmd summon allay 6.5 161 8.5
+0 cmd setblock 9 161 8 jukebox
+0 mode 0 survival
+0 at 0 14.5 175 8.5
+0 hold 0 music_disc_cat
+2 use 0 9 161 8 up
+50 cmd setblock 9 161 8 air
+
+case box_eject 140
+0 fresh
+0 cmd summon allay 6.5 161 8.5
+0 cmd setblock 9 161 8 jukebox
+0 mode 0 survival
+0 at 0 14.5 175 8.5
+0 hold 0 music_disc_cat
+2 use 0 9 161 8 up
+50 hold 0 air
+51 use 0 9 161 8 up
+
+case box_two 200
+0 fresh
+0 cmd summon allay 6.5 161 8.5
+0 cmd setblock 9 161 8 jukebox
+0 cmd setblock 4 161 8 jukebox
+0 mode 0 survival
+0 at 0 14.5 175 8.5
+0 hold 0 music_disc_cat
+2 use 0 9 161 8 up
+10 hold 0 music_disc_cat
+11 use 0 4 161 8 up
+50 hold 0 air
+51 use 0 4 161 8 up
+100 use 0 9 161 8 up
+
+case box_restore 100
+0 fresh
+0 cmd summon allay 6.5 161 8.5
+0 cmd setblock 9 161 8 jukebox
+0 mode 0 survival
+0 at 0 14.5 175 8.5
+0 hold 0 music_disc_cat
+2 use 0 9 161 8 up
+30 save
+31 restore
+
+case copy_traits 40
+0 fresh
+0 mode 0 creative
+0 at 0 6.5 162 10.5
+0 cmd setblock 9 161 8 jukebox
+0 hold 0 music_disc_cat
+0 cmd summon allay 6.5 161 8.5 {CustomName:"Bob",Health:7f,PersistenceRequired:1b,Tags:["a"],Glowing:1b,Fire:0s}
+2 use 0 9 161 8 up
+5 hold 0 amethyst_shard 3
+7 interact 0 E0
+8 pockets 0
+9 save
+10 interact 0 E0
+11 save
+
+case copy_sneak 40
+0 fresh
+0 mode 0 survival
+0 at 0 6.5 162 10.5
+0 sneak 0 true
+0 cmd setblock 9 161 8 jukebox
+0 hold 0 music_disc_cat
+0 cmd summon allay 6.5 161 8.5 {NoAI:1b,Silent:1b}
+2 use 0 9 161 8 up
+5 hold 0 amethyst_shard 1
+7 interact 0 E0
+8 pockets 0
+9 save
+
+case copy_held 40
+0 fresh
+0 mode 0 survival
+0 at 0 6.5 162 10.5
+0 cmd setblock 9 161 8 jukebox
+0 hold 0 music_disc_cat
+0 cmd summon allay 6.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Inventory:[{id:"minecraft:diamond",count:3}]}
+2 use 0 9 161 8 up
+5 hold 0 amethyst_shard 3
+7 interact 0 E0
+9 save
+
+# Healing, harm and death
+
+case heal 200
+0 fresh
+0 cmd summon allay 6.5 161 8.5 {Health:5f}
+
+case heal_noai 60
+0 fresh
+0 cmd summon allay 6.5 161 8.5 {Health:5f,NoAI:1b}
+
+case hurt_other 200
+0 fresh
+0 mode 0 survival
+0 at 0 6.5 161 10.5
+0 cmd summon allay 6.5 161 8.5
+20 punch 0 allay
+
+case hurt_liked 100
+0 fresh
+0 mode 0 survival
+0 mode 1 survival
+0 at 0 6.5 161 10.5
+0 at 1 6.5 161 6.5
+0 hold 0 diamond 3
+0 cmd summon allay 6.5 161 8.5
+2 interact 0 E0
+4 punch 0 allay
+6 cmd damage @e[type=allay,limit=1] 1 arrow by P0
+8 cmd damage @e[type=allay,limit=1] 1 magic
+30 cmd damage @e[type=allay,limit=1] 1 generic
+50 cmd damage @e[type=allay,limit=1] 1 mob_attack
+70 punch 1 allay
+
+case hurt_loaded 100
+0 fresh
+0 mode 0 survival
+0 at 0 -5.5 161 10.5
+0 cmd summon allay 6.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Inventory:[{id:"minecraft:diamond",count:3}]}
+10 cmd damage @e[type=allay,limit=1] 5 generic
+60 save
+
+case die_loaded 40
+0 fresh
+0 mode 0 survival
+0 at 0 -5.5 161 10.5
+0 cmd summon allay 6.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:2}},Inventory:[{id:"minecraft:diamond",count:3}]}
+10 kill
+
+case die_rule 40
+0 fresh
+0 cmd gamerule mob_drops false
+0 cmd summon allay 6.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:2}},Inventory:[{id:"minecraft:diamond",count:3}]}
+10 kill
+40 cmd gamerule mob_drops true
+
+case die_vanish 40
+0 fresh
+0 cmd summon allay 6.5 161 8.5 {equipment:{mainhand:{id:"minecraft:iron_sword",count:1,components:{"minecraft:enchantments":{"minecraft:vanishing_curse":1}}}},Inventory:[{id:"minecraft:iron_sword",count:1,components:{"minecraft:enchantments":{"minecraft:vanishing_curse":1}}}]}
+10 kill
+
+case die_chance 40
+0 fresh
+0 cmd summon allay 6.5 161 8.5 {drop_chances:{mainhand:0f},equipment:{mainhand:{id:"minecraft:iron_sword",count:1}}}
+10 kill
+
+case fire 100
+0 fresh
+0 cmd summon allay 6.5 161 8.5 {Fire:60s}
+
+case egg 40
+0 fresh
+0 mode 0 survival
+0 at 0 6.5 161 10.5
+0 hold 0 allay_spawn_egg[custom_name="Bob"] 2
+2 use 0 6 159 8 up
+5 save

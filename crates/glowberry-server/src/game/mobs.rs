@@ -1,5 +1,6 @@
 //! Entity ticking, mob interactions and client tracking on the game thread.
 
+pub(crate) mod allay;
 mod aquatic;
 mod bat;
 mod breeding;
@@ -577,6 +578,7 @@ impl Game {
             Some(FlightGoal::Drift) => self.fly_ghast(slot),
             Some(FlightGoal::Swoop) => self.fly_phantom(slot),
             Some(FlightGoal::Perch) if self.fly_parrot(slot, target) => return,
+            Some(FlightGoal::Fetch) => self.fly_allay(slot),
             Some(FlightGoal::Pollinate) if self.fly_bee(slot, target) => return,
             _ => {}
         }
@@ -837,6 +839,11 @@ impl Game {
         {
             return false;
         }
+        if let Some(trusts) = self.entities.mob(slot).ty.hooks.trusts
+            && attacker.is_some_and(|p| trusts(self.entities.mob(slot), p.uuid.as_u128()))
+        {
+            return false;
+        }
         if victim == vanilla::creaking::NAME
             && !kind.has(tags::damage_type::BYPASSES_INVULNERABILITY)
             && let Some(pos) = vanilla::creaking::home(self.entities.mob(slot))
@@ -1060,7 +1067,11 @@ impl Game {
         if kind != DamageKind::Spit
             && !mob.ty.hooks.mount.is_some_and(vanilla::mounts::Kind::llama)
             && mob.ty.hostile.is_none()
-            && mob.ty.hooks.flight.is_none()
+            && match mob.ty.hooks.flight {
+                None => true,
+                Some(FlightGoal::Fetch) => kind.has(tags::damage_type::PANIC_CAUSES),
+                Some(_) => false,
+            }
         {
             mob.flee();
         }
@@ -1172,6 +1183,11 @@ impl Game {
                     event: 3,
                 }),
             );
+            if let Some(belongings) = self.entities.mob(slot).ty.hooks.belongings {
+                for stack in belongings(self.entities.mob_mut(slot)) {
+                    self.mob_drop(pos, stack);
+                }
+            }
             if self
                 .world
                 .game_rules()
@@ -1755,7 +1771,7 @@ fn metadata(mob: &Mob, full: bool) -> Bytes {
     let name = if full { custom_name(mob) } else { None };
     let particles = mob.effects.particles();
     let ageable = mob.ty.hostile.is_none()
-        && mob.ty.hooks.flight != Some(FlightGoal::Roost)
+        && !mob.ty.hooks.flight.is_some_and(FlightGoal::ageless)
         && mob.data::<Golem>().is_none()
         && !matches!(
             mob.type_id.name(),
