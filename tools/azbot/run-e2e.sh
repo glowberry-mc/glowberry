@@ -22,7 +22,7 @@ structures=true
 args=("--$mode")
 case "$mode" in
     scoreboard|chat|sleep|damage|glide|throw|projectiles|enchant-effects|fish|combat|ride|minecart|boat) ;;
-    border|execute|functions|admin|storm|mounts|village-mobs|far-mobs) structures=false ;;
+    border|execute|functions|command-blocks|admin|storm|mounts|village-mobs|far-mobs) structures=false ;;
     walk-flat|remote) args=() ;;
     walk-seed-42) level=normal; args=() ;;
     nether|portal-entities) level=normal; structures=false ;;

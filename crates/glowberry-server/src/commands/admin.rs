@@ -675,6 +675,21 @@ pub(super) fn stop_server(game: &mut Game) {
 pub(super) fn permissions_changed(game: &Game, player: Uuid) {
     if let Some(player) = game.all_players().find(|p| p.uuid == player) {
         game.commands.send_tree(&game.shared, player);
+        if game.commands.permission(&game.shared, player.uuid) >= 2 {
+            for (_, players, entities) in game.entity_sets() {
+                if !players.iter().any(|p| p.conn == player.conn) {
+                    continue;
+                }
+                for &id in &player.tracking {
+                    if let Some(slot) = entities.by_id(id)
+                        && slot.pool() == crate::entity::CARTS
+                        && let Some(orders) = super::super::carts::orders(entities.cart(slot))
+                    {
+                        player.send_bytes(orders);
+                    }
+                }
+            }
+        }
     }
 }
 

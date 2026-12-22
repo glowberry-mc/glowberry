@@ -207,7 +207,7 @@ fn command_cart_obeys_the_game_rule() {
             RuleValue::Bool(enabled),
         );
         for _ in 0..4 {
-            game.world.step_time_and_weather();
+            game.world.tick();
             game.tick_entities();
         }
         assert_eq!(
@@ -254,13 +254,11 @@ fn command_carts_match_vanilla() {
             }
             if source == "summon" {
                 let command = format!("summon command_block_minecart ~ ~ ~ {{{fields}}}");
-                assert!(crate::game::commands::cart_command(
+                crate::game::commands::console(
                     &mut game,
-                    [4.5, 100., 8.5],
-                    None,
-                    true,
-                    &command
-                ));
+                    &format!("execute positioned 4.5 100. 8.5 run {command}"),
+                );
+                assert!(game.entities.has_carts());
             } else {
                 let nbt = saved_compound(&format!(
                     "{{id:'minecraft:command_block_minecart',Pos:[4.5d,100.0625d,8.5d],\

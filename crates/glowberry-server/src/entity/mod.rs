@@ -986,6 +986,32 @@ impl Entities {
         }
     }
 
+    /// Marks an entity that isn't a mob for the next sweep. It stops counting
+    /// at once but keeps its place, so whoever goes through the list can.
+    pub fn discard(&mut self, slot: Slot) {
+        match slot.pool() {
+            ITEMS => self.item_mut(slot).removed = true,
+            ORBS => self.orb_mut(slot).count = 0,
+            ARROWS => self.arrow_mut(slot).removed = true,
+            FALLING_BLOCKS => self.falling_block_mut(slot).removed = true,
+            TNT => self.tnt_mut(slot).removed = true,
+            FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => {
+                self.fireball_mut(slot).removed = true
+            }
+            CARTS => self.cart_mut(slot).removed = true,
+            BOATS => self.boat_mut(slot).removed = true,
+            CLOUDS => self.cloud_mut(slot).removed = true,
+            BOBBERS => self.bobber_mut(slot).removed = true,
+            PAINTINGS => self.painting_mut(slot).removed = true,
+            FRAMES => self.frame_mut(slot).removed = true,
+            CRYSTALS => self.crystal_mut(slot).removed = true,
+            EYES => self.eye_mut(slot).ticks = u8::MAX,
+            OMINOUS_ITEMS => self.ominous_item_mut(slot).removed = true,
+            FANGS => self.fangs_mut(slot).warmup = -23,
+            _ => unreachable!("mobs die instead"),
+        }
+    }
+
     pub fn sweep(&mut self) -> Vec<i32> {
         self.remove_where(|entities, slot| entities.removed(slot))
     }

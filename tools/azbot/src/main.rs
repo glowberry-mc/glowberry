@@ -91,6 +91,7 @@ mod bundles;
 mod cauldrons;
 mod chat;
 mod combat;
+mod command_blocks;
 mod companions;
 mod consume;
 mod copper;
@@ -204,6 +205,7 @@ async fn main() -> AppExit {
             "--smelt" => state.smelt = true,
             "--advancements" => state.advancements = Some(false),
             "--advancements-restart" => state.advancements = Some(true),
+            "--command-blocks" => state.command_blocks = true,
             "--functions" => state.functions = Some(false),
             "--functions-restart" => state.functions = Some(true),
             "--bundles" => state.bundles = Some(false),
@@ -362,6 +364,7 @@ pub struct State {
     shelves: bool,
     storage: Option<storage::Visit>,
     bundles: Option<bool>,
+    command_blocks: bool,
     functions: Option<bool>,
     loot: Option<bool>,
     advancements: Option<bool>,
@@ -701,6 +704,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if let Some(restart) = state.advancements {
         return advancements::handle(bot, event, state.book, restart).await;
+    }
+    if state.command_blocks {
+        return command_blocks::handle(bot, event).await;
     }
     if let Some(restart) = state.functions {
         return functions::handle(bot, event, restart).await;

@@ -14,8 +14,9 @@ import java.util.function.Consumer;
 /**
  * Adds a call to the probe's recorder at the start of a few of Mojang's
  * methods. Both probes record block changes. The fire probe also sees
- * scheduled ticks, the redstone probe events and sounds. Only method
- * names and signatures are needed.
+ * scheduled ticks, the redstone probe events and sounds, and for its command
+ * layouts the ticks and commands. Only method names and signatures are
+ * needed.
  */
 public final class ProbeAgent {
     static final String OBJECT = "Ljava/lang/Object;";
@@ -46,11 +47,15 @@ public final class ProbeAgent {
                                 + "Lnet/minecraft/world/level/block/state/BlockState;",
                             code -> code.aload(0).aload(1).aload(2).invokestatic(recorder, "set",
                                 MethodTypeDesc.ofDescriptor("(" + OBJECT + OBJECT + OBJECT + ")V")));
-                        case "net/minecraft/world/ticks/LevelTicks" -> fire
-                            ? hook(loader, bytes, "schedule", "(Lnet/minecraft/world/ticks/ScheduledTick;)V",
-                                code -> code.aload(0).aload(1).invokestatic(recorder, "schedule",
-                                    MethodTypeDesc.ofDescriptor("(" + OBJECT + OBJECT + ")V")))
-                            : null;
+                        case "net/minecraft/world/ticks/LevelTicks" -> hook(loader, bytes, "schedule",
+                            "(Lnet/minecraft/world/ticks/ScheduledTick;)V",
+                            code -> code.aload(0).aload(1).invokestatic(recorder, "schedule",
+                                MethodTypeDesc.ofDescriptor("(" + OBJECT + OBJECT + ")V")));
+                        case "net/minecraft/commands/Commands" -> fire ? null
+                            : hook(loader, bytes, "performPrefixedCommand",
+                                "(Lnet/minecraft/commands/CommandSourceStack;Ljava/lang/String;)V",
+                                code -> code.aload(1).aload(2).invokestatic(recorder, "command",
+                                    MethodTypeDesc.ofDescriptor("(" + OBJECT + OBJECT + ")V")));
                         case "net/minecraft/server/level/ServerLevel" -> {
                             if (fire) yield null;
                             byte[] next = hook(loader, bytes, "blockEvent",

@@ -351,6 +351,7 @@ fn placement_matches_vanilla() {
             hungry: false,
             may_build: true,
             can_edit: true,
+            operator: false,
             text_filtering: false,
         };
         let result = use_item_on(
@@ -439,6 +440,7 @@ impl Player {
             hungry: false,
             may_build: true,
             can_edit: true,
+            operator: false,
             text_filtering: false,
         }
     }

@@ -12,6 +12,7 @@ use crate::{
     block::{BlockWorld, flags},
     block_entity::{
         BlockEntityData, StorageBlockEntity, StorageKind,
+        command::Orders,
         furnace::{Furnace, FurnaceKind},
     },
     game::{
@@ -72,6 +73,9 @@ enum Kind<'a> {
     Book([i32; 3], usize),
     Button([i32; 3], i32),
     Summon(&'a str, [f64; 3], &'a str),
+    /// A console command whose `~` counts from the layout's corner.
+    Run(&'a str),
+    Rule(&'a str),
     Data([i32; 3], &'a str),
     Kill,
     Items([i32; 3], usize, &'a str, i32),
@@ -193,8 +197,12 @@ fn parse(layouts: &str) -> Vec<Layout<'_>> {
             "summon" => Kind::Summon(
                 fields[2],
                 [3, 4, 5].map(|index| fields[index].parse().unwrap()),
-                fields.get(6).copied().unwrap_or(""),
+                fields
+                    .get(6)
+                    .map_or("", |nbt| &line[line.find(nbt).unwrap()..]),
             ),
+            "run" => Kind::Run(line.split_once(" run ").unwrap().1),
+            "rule" => Kind::Rule(line.split_once(" rule ").unwrap().1),
             _ => {
                 let first = if fields[1] == "place" { 2 } else { 1 };
                 let min = [number(first), number(first + 1), number(first + 2)];
@@ -447,6 +455,21 @@ fn apply(game: &mut Game, layout: &Layout<'_>, action: &Action<'_>) {
             game.summon_for_trace(kind, [x, f64::from(layout.y) + y, z], nbt);
             return;
         }
+        Kind::Run(_) | Kind::Rule(_) => {
+            let command = match action.kind {
+                Kind::Run(command) => {
+                    format!("execute positioned 0.0 {}.0 0.0 run {command}", layout.y)
+                }
+                Kind::Rule(rule) => format!("gamerule {rule}"),
+                _ => unreachable!(),
+            };
+            crate::game::commands::console(game, &command);
+            // The probe leaves out what the layout's own commands ask for.
+            if let Some(trace) = &mut game.world.trace {
+                trace.retain(|t| !matches!(t, Traced::Scheduled(..)));
+            }
+            return;
+        }
         Kind::Kill => {
             if game.entities.has_carts() {
                 // Use the real selector so items released by the kill survive.
@@ -504,6 +527,28 @@ fn drain_trace(out: &mut String, prefix: &str, layout: &Layout<'_>, game: &mut G
             {
                 writeln!(out, "{prefix}ticker {}", layout.at(pos)).unwrap();
             }
+            Traced::Command([x, y, z], command)
+                if layout.inside(BlockPos::new(
+                    x.floor() as i32,
+                    y.floor() as i32,
+                    z.floor() as i32,
+                )) =>
+            {
+                let y = y - f64::from(layout.y);
+                writeln!(out, "{prefix}run {x:?} {y:?} {z:?} {command}").unwrap();
+            }
+            Traced::Scheduled(pos, id, delay, priority)
+                if layout.name.starts_with("command_") && layout.inside(pos) =>
+            {
+                let name = BlockId(id).name();
+                let name = name.strip_prefix("minecraft:").unwrap_or(name);
+                writeln!(
+                    out,
+                    "{prefix}t {} {name} {delay} {priority}",
+                    layout.at(pos)
+                )
+                .unwrap();
+            }
             Traced::Set(pos, state) if layout.inside(pos) => {
                 writeln!(out, "{prefix}s {}={}", layout.at(pos), state.id()).unwrap();
             }
@@ -549,6 +594,66 @@ fn drain_trace(out: &mut String, prefix: &str, layout: &Layout<'_>, game: &mut G
             }
             _ => {}
         }
+    }
+}
+
+/// What each command block and cart would save, without the time in its
+/// last output, and what the comparators read.
+fn command_trace(out: &mut String, prefix: &str, layout: &Layout<'_>, game: &Game) {
+    let now = game.world.game_time();
+    let mut row = |at: &str, switch: [i8; 3], orders: &Orders| {
+        let [auto, powered, met] = switch;
+        write!(
+            out,
+            "{prefix}k {at} {auto} {powered} {met} {} {} {} ",
+            u8::from(orders.track),
+            u8::from(orders.record),
+            orders.successes
+        )
+        .unwrap();
+        match orders.last_run {
+            Some(at) => write!(out, "{}", now - at).unwrap(),
+            None => out.push_str("never"),
+        }
+        if let Some(output) = &orders.output {
+            let text = crate::game::commands::plain(output);
+            let clock = text.starts_with('[') && text.as_bytes().get(9) == Some(&b']');
+            write!(
+                out,
+                " {}{}",
+                if clock { "[time]" } else { "" },
+                &text[if clock { 10 } else { 0 }..]
+            )
+            .unwrap();
+        }
+        out.push('\n');
+    };
+    let [min_x, min_z, max_x, max_z] = layout.bounds;
+    let mut signals = Vec::new();
+    for y in layout.bottom..=layout.top {
+        for z in min_z..=max_z {
+            for x in min_x..=max_x {
+                let pos = BlockPos::new(x, layout.y + y, z);
+                let at = layout.at(pos);
+                if let Some(block) = game.world.command_block(pos) {
+                    let switch = [block.auto, block.powered, block.met].map(i8::from);
+                    row(&at, switch, &block.orders);
+                } else if let Some(BlockEntityData::Comparator(signal)) =
+                    game.world.block_entity(pos).map(|e| &e.data)
+                {
+                    signals.push((at, *signal));
+                }
+            }
+        }
+    }
+    for slot in game.entities.all_slots() {
+        if slot.pool() == crate::entity::CARTS {
+            let data = game.entities.cart(slot).data();
+            row("cart", [-1; 3], &data.map(Orders::read).unwrap_or_default());
+        }
+    }
+    for (at, signal) in signals {
+        writeln!(out, "{prefix}out {at} {signal}").unwrap();
     }
 }
 
@@ -1071,6 +1176,9 @@ fn run(layouts: &[Layout<'_>]) -> String {
             game.world.trace = None;
             let snapshot = layout.snapshot(&mut previous, |pos| game.world.block(pos).id().into());
             writeln!(out, "{prefix}={snapshot}").unwrap();
+            if layout.name.starts_with("command_") {
+                command_trace(&mut out, &prefix, layout, &game);
+            }
             if layout.name.starts_with("transfer_") {
                 if tick == 0 && !layout.name.starts_with("transfer_reload") {
                     extraction_trace(
@@ -1278,6 +1386,7 @@ type Grouped<'a> = BTreeMap<(usize, &'a str, i32), BTreeMap<&'a str, Vec<String>
 fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
     let mut grouped = Grouped::new();
     let mut cases: Vec<&str> = Vec::new();
+    let barrier = glowberry_data::block::BARRIER.0.to_string();
     for line in trace.lines() {
         let mut fields = line.splitn(4, ' ');
         let case = fields.next().unwrap();
@@ -1298,6 +1407,21 @@ fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
         }
         // Player footsteps need the distance walked before the stroke.
         if case == "stroke_drag" && kind == "p" && rest.starts_with("block.stone.step ") {
+            continue;
+        }
+        // A clone puts a barrier down first, which no client hears about.
+        if case.starts_with("command_") && kind == "s" && rest.split('=').nth(1) == Some(&barrier) {
+            continue;
+        }
+        // Vanilla still lists a pig while it falls over.
+        if case == "command_comparators" && kind == "n" && tick >= 12 && rest.starts_with("pig ") {
+            continue;
+        }
+        // A blast tears up random blocks and flings what they drop.
+        if case == "command_blocks"
+            && (kind == "n" && rest.starts_with("item ")
+                || tick == 17 && matches!(kind, "s" | "x" | "="))
+        {
             continue;
         }
         if kind == "p" && rest.starts_with("entity.arrow.") {
@@ -1375,6 +1499,7 @@ fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
         let kind = if (case.starts_with("transfer_")
             && matches!(kind, "s" | "l" | "e" | "p" | "ticker"))
             || (case.starts_with("craft_") && matches!(kind, "s" | "l" | "e" | "p" | "eject"))
+            || (case.starts_with("command_") && matches!(kind, "s" | "l" | "t" | "run"))
             || (case.starts_with("lectern_") && matches!(kind, "s" | "l" | "p"))
             || (matches!(
                 case,
@@ -1416,6 +1541,12 @@ fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
     // Random drop offsets change the position ordering of simultaneous
     // items. Slot order is checked separately against the block entity.
     for ((_, name, _), row) in &mut grouped {
+        // Vanilla lists carts by the sections they are in.
+        if name.starts_with("command_cart")
+            && let Some(carts) = row.get_mut("k")
+        {
+            carts.sort_unstable();
+        }
         let Some(items) = row.get_mut("n") else {
             continue;
         };
@@ -1479,7 +1610,7 @@ fn differences(expected: &str, actual: &str) -> Vec<String> {
             .map(|(want, got)| {
                 let kind = [
                     "s", "e", "l", "p", "x", "=", "m", "b", "v", "n", "u", "c", "d", "display",
-                    "eject", "sky", "ordered", "slots", "pull",
+                    "eject", "sky", "ordered", "slots", "pull", "k", "out",
                 ]
                 .into_iter()
                 .find(|kind| want.1.get(kind) != got.1.get(kind))

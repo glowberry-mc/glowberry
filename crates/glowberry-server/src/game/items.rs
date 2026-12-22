@@ -328,6 +328,12 @@ impl Game {
                     for packet in packets {
                         player.send_bytes(packet.clone());
                     }
+                    if slot.pool() == crate::entity::CARTS
+                        && self.commands.permission(&self.shared, player.uuid) >= 2
+                        && let Some(orders) = super::carts::orders(entities.cart(slot))
+                    {
+                        player.send_bytes(orders);
+                    }
                     if crate::entity::riding::Vehicle::of(slot).is_some() {
                         super::leads::pair_links(entities, player, id);
                     }

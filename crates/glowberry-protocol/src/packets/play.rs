@@ -11,7 +11,7 @@ use crate::{
     packets::{
         block::{
             BlockPos, Hand, PickItemFromBlock, PickItemFromEntity, PlayerAction, PlayerInput,
-            UseItem, UseItemOn,
+            SetCommandBlock, UseItem, UseItemOn,
         },
         common::{Payload, read_payload},
         config::{ClientInformation, MainHand},
@@ -48,6 +48,7 @@ pub enum Serverbound {
     PlayerLoaded,
     ClientInformation(ClientInformation),
     SetCreativeModeSlot(SetCreativeModeSlot),
+    SetCommandBlock(SetCommandBlock),
     SetCommandMinecart {
         entity: i32,
         command: String,
@@ -230,6 +231,7 @@ impl Serverbound {
             serverbound::CLIENT_INFORMATION => {
                 Self::ClientInformation(ClientInformation::read(&mut r)?)
             }
+            serverbound::SET_COMMAND_BLOCK => Self::SetCommandBlock(SetCommandBlock::read(&mut r)?),
             serverbound::SET_COMMAND_MINECART => Self::SetCommandMinecart {
                 entity: r.varint()?,
                 command: r.string(32767)?.to_owned(),

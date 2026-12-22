@@ -108,6 +108,34 @@ public final class RedstoneProbe {
             }
         }
 
+        /** Set while the layout itself runs a command. */
+        static boolean ours;
+
+        static boolean commands() {
+            return out != null && !ours && layout.name().startsWith("command_");
+        }
+
+        /** Something in the world is about to run a command. */
+        public static void command(Object source, Object text) {
+            if (!commands()) return;
+            var at = ((net.minecraft.commands.CommandSourceStack) source).getPosition();
+            if (!inside(BlockPos.containing(at))) return;
+            line("run " + at.x + " " + (at.y - layout.y()) + " " + at.z + " " + text);
+        }
+
+        public static void schedule(Object ticks, Object object) {
+            if (!commands()) return;
+            var tick = (ScheduledTick<?>) object;
+            // A tick that is already queued isn't queued again.
+            if (inside(tick.pos()) && tick.type() instanceof Block block
+                    && !((net.minecraft.world.ticks.LevelTicks<Block>) ticks).hasScheduledTick(tick.pos(), block)) {
+                line("t " + at(tick.pos()) + " " + BuiltInRegistries.BLOCK.getKey(block).getPath() + " "
+                    + (tick.triggerTick() - ((ServerLevel) world).getGameTime()) + " " + tick.priority().getValue());
+            }
+        }
+
+        static ServerLevel world;
+
         public static void spawn(Object object) {
             if (out == null || !layout.name().startsWith("craft_") || !(object instanceof ItemEntity item)) return;
             var v = item.getDeltaMovement();
@@ -184,6 +212,7 @@ public final class RedstoneProbe {
         initialise.invoke(server);
         var world = server.overworld();
         world.getGameRules().set(GameRules.RANDOM_TICK_SPEED, 0, server);
+        Recorder.world = world;
         var circuits = layouts(Path.of(args[1]));
         var extra = new java.util.HashSet<net.minecraft.world.level.ChunkPos>();
         for (Layout circuit : circuits) {
@@ -427,6 +456,7 @@ public final class RedstoneProbe {
                                     if (!row.isEmpty()) Recorder.line("slots " + Recorder.at(pos) + row);
                                 }
                     }
+                    if (layout.name().startsWith("command_")) commandBlocks(world, layout);
                     moving(world, layout);
                     entities(world, layout);
                     Recorder.out = null;
@@ -671,8 +701,12 @@ public final class RedstoneProbe {
                 world.setBlockEntity(net.minecraft.world.level.block.entity.BlockEntity.loadStatic(
                     pos, world.getBlockState(pos), saved, world.registryAccess()));
             }
-            case "cmd" -> server.getCommands().performPrefixedCommand(
-                server.createCommandSourceStack().withSuppressedOutput(), action.text());
+            case "cmd" -> {
+                Recorder.ours = true;
+                server.getCommands().performPrefixedCommand(
+                    server.createCommandSourceStack().withSuppressedOutput(), action.text());
+                Recorder.ours = false;
+            }
             default -> throw new IllegalArgumentException(action.kind());
         }
     }
@@ -749,6 +783,45 @@ public final class RedstoneProbe {
                 + " " + piston.getDirection().getName() + " " + piston.isExtending() + " "
                 + piston.isSourcePiston() + " " + piston.getProgress(1.0F));
         }
+    }
+
+    /** What each command block and cart would save, without the time in its last output. */
+    static void commandBlocks(ServerLevel world, Layout layout) {
+        int[] bounds = layout.bounds();
+        for (int y = layout.bottom(); y <= layout.top(); y++)
+            for (int z = bounds[1]; z <= bounds[3]; z++)
+                for (int x = bounds[0]; x <= bounds[2]; x++) {
+                    var pos = new BlockPos(x, layout.y() + y, z);
+                    var state = world.getBlockState(pos);
+                    var entity = world.getBlockEntity(pos);
+                    if (entity == null) continue;
+                    var saved = entity.saveWithoutMetadata(world.registryAccess());
+                    if (saved.contains("SuccessCount")) commandRow(world, Recorder.at(pos), saved);
+                    else if (state.is(Blocks.COMPARATOR))
+                        Recorder.line("out " + Recorder.at(pos) + " " + saved.getIntOr("OutputSignal", -1));
+                }
+        for (Entity entity : world.getAllEntities()) {
+            if (entity.getType() != EntityTypes.COMMAND_BLOCK_MINECART) continue;
+            var saved = net.minecraft.world.level.storage.TagValueOutput.createWithContext(
+                net.minecraft.util.ProblemReporter.DISCARDING, world.registryAccess());
+            entity.saveWithoutId(saved);
+            commandRow(world, "cart", saved.buildResult());
+        }
+    }
+
+    static void commandRow(ServerLevel world, String at, net.minecraft.nbt.CompoundTag saved) {
+        var row = new StringBuilder("k " + at);
+        for (var key : List.of("auto", "powered", "conditionMet", "TrackOutput", "UpdateLastExecution"))
+            row.append(" ").append(saved.getByteOr(key, (byte) -1));
+        row.append(" ").append(saved.getIntOr("SuccessCount", -1)).append(" ");
+        long last = saved.getLongOr("LastExecution", -1);
+        row.append(last == -1 ? "never" : world.getGameTime() - last);
+        if (saved.contains("LastOutput")) {
+            var ops = world.registryAccess().createSerializationContext(net.minecraft.nbt.NbtOps.INSTANCE);
+            var text = net.minecraft.network.chat.ComponentSerialization.CODEC.parse(ops, saved.get("LastOutput")).getOrThrow();
+            row.append(" ").append(text.getString().replaceFirst("^\\[\\d\\d:\\d\\d:\\d\\d\\]", "[time]"));
+        }
+        Recorder.line(row.toString());
     }
 
     static String contents(ItemStack stack) {
@@ -866,6 +939,13 @@ public final class RedstoneProbe {
                 String command = "item replace block " + pos.getX() + " " + pos.getY() + " " + pos.getZ()
                     + " container." + fields[5] + " with " + fields[6] + " " + fields[7];
                 layout.actions().add(new Action(tick, period, "cmd", pos, pos, null, command));
+            } else if (fields[1].equals("rule")) {
+                layout.actions().add(new Action(tick, period, "cmd", null, null, null,
+                    "gamerule " + fields[2] + " " + fields[3]));
+            } else if (fields[1].equals("run")) {
+                // `~` coordinates count from the layout's corner.
+                String command = "execute positioned 0.0 " + layout.y() + ".0 0.0 run " + line.split("\\s+", 3)[2];
+                layout.actions().add(new Action(tick, period, "cmd", null, null, null, command));
             } else if (fields[1].equals("kill")) {
                 layout.actions().add(new Action(tick, period, "cmd", null, null, null, "kill @e[type=!player]"));
             } else if (fields[1].equals("time")) {

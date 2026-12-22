@@ -222,6 +222,47 @@ impl PickItemFromBlock {
     }
 }
 
+/// What sets off the command block a player has edited.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommandMode {
+    Chain,
+    Repeat,
+    Impulse,
+}
+
+/// `set_command_block`: an operator is done in the command block editor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SetCommandBlock {
+    pub pos: BlockPos,
+    pub command: String,
+    pub mode: CommandMode,
+    pub track_output: bool,
+    pub conditional: bool,
+    pub always_active: bool,
+}
+
+impl SetCommandBlock {
+    pub(super) fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        let pos = BlockPos::read(r)?;
+        let command = r.string(32767)?.to_owned();
+        let mode = match r.varint()? {
+            0 => CommandMode::Chain,
+            1 => CommandMode::Repeat,
+            2 => CommandMode::Impulse,
+            _ => return Err(DecodeError::Invalid("invalid command block mode")),
+        };
+        let flags = r.u8()?;
+        Ok(Self {
+            pos,
+            command,
+            mode,
+            track_output: flags & 1 != 0,
+            conditional: flags & 2 != 0,
+            always_active: flags & 4 != 0,
+        })
+    }
+}
+
 /// `pick_item_from_entity`: middle click on an entity.
 #[derive(Clone, Copy, Debug)]
 pub struct PickItemFromEntity {

@@ -42,6 +42,21 @@ Run `python3 tools/admin-probe/tick_end.py "$ref"` in the repository root with a
 
 The client checks position, position-and-rotation, rotation-only, status-only and vehicle movement packets, confirming that only `move_player_pos` and `move_player_pos_rot` count towards the one-per-client-tick limit, that only `client_tick_end` (and a new login) resets it rather than server ticks, teleport accepts, respawn or dimension changes, and that a second position packet disconnects with `multiplayer.disconnect.invalid_player_movement`.
 
+## Command blocks
+
+Run `python3 tools/admin-probe/command_blocks.py "$ref/<mode>" <mode>` in the repository root for each mode below, with a fresh `$ref` outside the checkout. This accepts the Minecraft EULA for temporary offline servers on loopback. Add a server binary after the mode to drive Glowberry, then run `python3 tools/admin-probe/command_blocks.py compare <vanilla.tsv> <glowberry.tsv>`.
+
+| Mode | What it records |
+| --- | --- |
+| `players` | Opening, editing, breaking and copying a block at each permission level and game mode |
+| `editor` | Every change of mode and flags on each kind of block, powered and not, and bad input |
+| `placing` | Items with and without block entity data, at each level |
+| `commands` | What a block may run, its name, its output and who hears of it |
+| `carts` | The cart editor, its metadata and items with entity data |
+| `restart` | A running chain and what is saved, before and after a restart |
+
+Some steps race the server's ticks and can land one step later. Glowberry has no `/clear` and doesn't answer `block_entity_tag_query`, which shows in `players` and `carts`. It also differs on purpose where vanilla shows a command to players who can't edit it: pick block with data and a cart's metadata reach operators only, and an item's entity data takes level 2.
+
 ## Forced chunks, searches and spreads
 
 Run `python3 tools/admin-probe/locations.py "$ref/<mode>" <mode>` in the repository root for each mode below, with a fresh `$ref` outside the checkout. This accepts the Minecraft EULA for temporary offline servers on loopback. Modes can run side by side. `locate` tries every structure, biome and tag from seven places and takes most of an hour. The others take a few minutes each.

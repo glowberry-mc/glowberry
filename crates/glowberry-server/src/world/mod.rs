@@ -125,6 +125,7 @@ use tracing::{error, info};
 use crate::{
     block_entity::{
         BlockEntityData, LocalPos, StorageBlockEntity, StorageKind, TickerKind,
+        command::CommandBlock,
         furnace::{FurnaceKind, Tick as FurnaceTick},
         transfer::{HopperContents, hopper_facing},
     },
@@ -190,7 +191,7 @@ impl LightWorld for Loaded<'_> {
 
 /// One step of a block update trace, including writes hidden from players.
 #[cfg(test)]
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum Traced {
     Ticker(BlockPos),
     Set(BlockPos, BlockState),
@@ -203,6 +204,8 @@ pub(crate) enum Traced {
     Explosion([f64; 3], f32),
     Scheduled(BlockPos, u16, u32, i8),
     Heard(u16, [f64; 3]),
+    /// A command block or cart gives its command.
+    Command([f64; 3], Box<str>),
 }
 
 /// Changes produced by ticking world time and weather for one game tick.
@@ -2094,6 +2097,10 @@ impl World {
                             chunk
                                 .set_block_entity(local, BlockEntityData::from_nbt(Box::new(data)));
                         }
+                        "minecraft:command_block" => chunk.set_block_entity(
+                            local,
+                            BlockEntityData::Command(Box::new(CommandBlock::new(state.block()))),
+                        ),
                         "minecraft:brushable_block" | "minecraft:beacon" | "minecraft:conduit" => {
                             let data = glowberry_nbt::Compound::new()
                                 .with("id", kind.name())

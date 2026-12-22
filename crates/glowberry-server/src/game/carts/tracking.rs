@@ -26,13 +26,8 @@ fn metadata(cart: &Cart) -> Bytes {
         EntityData::VarInt(if cart.hurt_reversed { -1 } else { 1 }),
     ));
     values.push((10, EntityData::Float(cart.hurt)));
-    match cart.kind {
-        Kind::Furnace => values.push((13, EntityData::Bool(cart.fuel > 0))),
-        Kind::Command => values.push((
-            13,
-            EntityData::String(cart.data().and_then(|n| n.str("Command")).unwrap_or("")),
-        )),
-        _ => {}
+    if cart.kind == Kind::Furnace {
+        values.push((13, EntityData::Bool(cart.fuel > 0)));
     }
     encode(&play::SetEntityData {
         entity_id: cart.id,
@@ -53,10 +48,7 @@ pub(in crate::game) fn pairing(cart: &Cart) -> SmallVec<[Bytes; 3]> {
         head_yaw: 0.,
         data: 0,
     }));
-    if cart.fuel > 0
-        || cart.kind == Kind::Command
-        || cart.hurt_ticks > 0
-        || cart.data().is_some_and(|n| n.contains("CustomName"))
+    if cart.fuel > 0 || cart.hurt_ticks > 0 || cart.data().is_some_and(|n| n.contains("CustomName"))
     {
         out.push(metadata(cart));
     }
@@ -69,7 +61,43 @@ pub(in crate::game) fn pairing(cart: &Cart) -> SmallVec<[Bytes; 3]> {
     out
 }
 
+/// A command cart's command and what it last said, which the editor reads.
+/// Vanilla sends them to everyone. Here only those who may edit them get
+/// them, so nobody else can read a command.
+pub(in crate::game) fn orders(cart: &Cart) -> Option<Bytes> {
+    if cart.kind != Kind::Command {
+        return None;
+    }
+    let orders = cart.data().map(Orders::read).unwrap_or_default();
+    let output = orders.output.map_or_else(Text::default, Text::from_nbt);
+    Some(encode(&play::SetEntityData {
+        entity_id: cart.id,
+        values: &[
+            (13, EntityData::String(&orders.command)),
+            (14, EntityData::Text(&output)),
+        ],
+    }))
+}
+
 impl Game {
+    /// Sends a command cart's orders to the operators who see it.
+    pub(super) fn show_orders(&self, slot: Slot) {
+        let cart = self.entities.cart(slot);
+        let mut viewers = self
+            .players
+            .iter()
+            .filter(|p| p.tracking.contains(&cart.id))
+            .filter(|p| self.commands.permission(&self.shared, p.uuid) >= 2)
+            .peekable();
+        if viewers.peek().is_some()
+            && let Some(body) = orders(cart)
+        {
+            for viewer in viewers {
+                viewer.send_bytes(body.clone());
+            }
+        }
+    }
+
     pub(in crate::game) fn sync_cart(&mut self, slot: Slot, has_viewers: bool) {
         let improved = self.world.cart_speed_limit().is_some();
         let cart = self.entities.cart_mut(slot);

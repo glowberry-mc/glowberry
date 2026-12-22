@@ -203,7 +203,7 @@ fn kill(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Co
     let sender = source.conn(game);
     let targets = match context.get("targets") {
         Some(Argument::Entity(selector, _)) => selector.select_entities(game, source.origin(game)),
-        _ if matches!(source, Sender::Branch(_)) => {
+        _ if matches!(source, Sender::Branch(branch) if branch.actor.is_some()) => {
             Selector::parse(&mut Cursor::new("@s", 0), true, true, false)?
                 .select_entities(game, source.origin(game))
         }
@@ -272,16 +272,25 @@ fn kill(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Co
     // Remove non-living entities in one pass per dimension, before a
     // falling block can land or primed TNT can explode.
     for dimension in Dimension::ALL {
-        if discard.iter().any(|&(dim, _)| dim == dimension) {
-            game.enter(dimension);
-            let gone = game.entities.remove_where(|entities, slot| {
-                let remove = discard.remove(&(dimension, slot));
-                if remove && slot.pool() == crate::entity::FRAMES {
-                    game.world.maps().remove_frame(entities.frame(slot));
-                }
-                game.views_changed |= remove && slot.pool() == crate::entity::PEARLS;
-                remove
-            });
+        if !discard.iter().any(|&(dim, _)| dim == dimension) {
+            continue;
+        }
+        game.enter(dimension);
+        for &(_, slot) in discard.iter().filter(|(dim, _)| *dim == dimension) {
+            if slot.pool() == crate::entity::FRAMES {
+                game.world.maps().remove_frame(game.entities.frame(slot));
+            }
+            game.views_changed |= slot.pool() == crate::entity::PEARLS;
+            if game.entity_pass == Some(dimension) {
+                // A cart gave the command on its turn in the list, which has
+                // to stay as it is. The sweep at the end takes them out.
+                game.entities.discard(slot);
+            }
+        }
+        if game.entity_pass != Some(dimension) {
+            let gone = game
+                .entities
+                .remove_where(|_, slot| discard.contains(&(dimension, slot)));
             game.untrack_entities(&gone);
         }
     }
@@ -540,16 +549,19 @@ fn message(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(),
             sender_name: &source.name(game),
         });
         for p in game.all_players().filter(|p| targets.contains(&p.conn)) {
-            remote::console_reply(
-                game,
-                &Text::translate(
-                    "commands.message.display.outgoing",
-                    [
-                        display_name(game.world.board(), p).into(),
-                        body.clone().into(),
-                    ],
-                ),
+            let sent = Text::translate(
+                "commands.message.display.outgoing",
+                [
+                    display_name(game.world.board(), p).into(),
+                    body.clone().into(),
+                ],
             );
+            match source {
+                Sender::Branch(branch) if branch.post => {
+                    branch.complain(game, sent.color("gray").italic());
+                }
+                _ => remote::console_reply(game, &sent),
+            }
             if p.client.visibility == Visibility::Full {
                 p.send_bytes(packet.clone());
             }

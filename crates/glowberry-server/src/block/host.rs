@@ -9,6 +9,7 @@ use crate::{
 };
 use engine::{
     BlockEntities, Host, Policy, Sky,
+    vanilla::command::CommandSwitch,
     vanilla::redstone::{Fill, held},
 };
 use glowberry_block_updates::MovingBlock;
@@ -143,6 +144,17 @@ impl BlockEntities for World {
     }
     fn set_comparator(&mut self, pos: BlockPos, signal: u8) {
         self.set_block_entity(pos, BlockEntityData::Comparator(signal));
+    }
+    fn command_switch(&self, pos: BlockPos) -> Option<CommandSwitch> {
+        Some(self.command_block(pos)?.switch())
+    }
+    fn set_command_switch(&mut self, pos: BlockPos, switch: CommandSwitch) {
+        if let Some(block) = self.command_block_mut(pos) {
+            block.powered = switch.powered;
+            block.auto = switch.auto;
+            block.met = switch.met;
+            block.orders.successes = switch.successes;
+        }
     }
     fn viewers(&self, pos: BlockPos) -> u8 {
         self.open_inventories.viewers(pos).min(255) as u8

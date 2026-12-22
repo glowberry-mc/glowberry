@@ -5,12 +5,14 @@ use glowberry_anvil::{RespawnPoint, RuleKind, RuleValue, VANILLA_RULES, gamerule
 use glowberry_data::BlockState;
 use glowberry_protocol::packets::block::BlockPos;
 
+use glowberry_block_updates::scheduled::TickStorage;
+
 use super::*;
 use crate::{
     block::{self, BlockWorld},
     block_entity::BlockEntityData,
     player_data::OVERWORLD,
-    world::chunk::ChunkPos,
+    world::{chunk::ChunkPos, scheduled::Kind},
 };
 
 const PLAYERS: CommandArgument = CommandArgument::Entity {
@@ -266,6 +268,27 @@ pub(super) fn box_volume(min: BlockPos, max: BlockPos) -> i64 {
     dx.saturating_mul(dy).saturating_mul(dz)
 }
 
+/// Gives the block at `pos` new block entity data, if its kind has any.
+pub(super) fn store_data(
+    game: &mut Game,
+    pos: BlockPos,
+    mut data: Box<glowberry_nbt::Compound>,
+) -> bool {
+    let Some(kind) = game.world.block(pos).block().data().block_entity_type() else {
+        return false;
+    };
+    data.insert("id", kind.name());
+    data.insert("x", pos.x);
+    data.insert("y", pos.y);
+    data.insert("z", pos.z);
+    let mut entity = BlockEntityData::from_nbt(data);
+    writing::resolve_block(game, pos, &mut entity);
+    let was_auto = game.is_always_active(pos);
+    game.world.set_block_entity(pos, entity);
+    game.command_block_rewritten(pos, was_auto);
+    true
+}
+
 fn setblock(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
     let pos = resolve_block_pos(game, source, context, "pos").expect("pos argument");
     let Some(&Argument::BlockState(state, ref nbt)) = context.get("block") else {
@@ -275,33 +298,23 @@ fn setblock(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<()
     if context.has_literal("keep") && !game.world.block(pos).data().is_air() {
         return Err(CommandError::new("commands.setblock.failed"));
     }
-    // `destroy` behaves as `replace` until item drops exist.
     let changed = {
         let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+        let destroyed = context.has_literal("destroy") && !level.block(pos).data().is_air();
+        if destroyed {
+            level.break_unsupported(pos);
+        }
         let changed = level.set_block(pos, state, block::flags::DEFAULT);
         let effects = level.effects;
         game.apply_effects(effects);
-        changed
+        changed || destroyed
     };
-    // Block entity data only lands on a block that has one.
-    let kind = state.block().data().block_entity_type();
-    let stored = match (nbt, kind) {
-        (Some(data), Some(kind)) => {
-            let mut data = data.clone();
-            data.insert("id", kind.name());
-            data.insert("x", pos.x);
-            data.insert("y", pos.y);
-            data.insert("z", pos.z);
-            let mut entity = BlockEntityData::from_nbt(data);
-            writing::resolve_block(game, pos, &mut entity);
-            game.world.set_block_entity(pos, entity);
-            if !changed {
-                game.send_block_entity(pos);
-            }
-            true
-        }
-        _ => false,
-    };
+    let stored = nbt
+        .as_ref()
+        .is_some_and(|data| store_data(game, pos, data.clone()));
+    if stored && !changed {
+        game.send_block_entity(pos);
+    }
     if !changed && !stored {
         return Err(CommandError::new("commands.setblock.failed"));
     }
@@ -319,7 +332,7 @@ fn setblock(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<()
 fn fill(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
     let from = resolve_block_pos(game, source, context, "from").expect("from argument");
     let to = resolve_block_pos(game, source, context, "to").expect("to argument");
-    let Some(&Argument::BlockState(block_state, _)) = context.get("block") else {
+    let Some(&Argument::BlockState(block_state, ref nbt)) = context.get("block") else {
         unreachable!()
     };
     let (min, max) = bounding_box(from, to);
@@ -344,6 +357,8 @@ fn fill(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Co
     let keep = context.has_literal("keep");
     let hollow = context.has_literal("hollow");
     let outline = context.has_literal("outline");
+    let destroy = context.has_literal("destroy");
+    let mut furnished = Vec::new();
 
     let mut changed = 0i32;
     {
@@ -379,18 +394,31 @@ fn fill(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Co
                     } else {
                         block_state
                     };
+                    let destroyed = destroy && !level.block(pos).data().is_air();
+                    if destroyed {
+                        level.break_unsupported(pos);
+                    }
                     if level.set_block(
                         pos,
                         target,
                         block::flags::DEFAULT | block::flags::NO_RESHAPE,
-                    ) {
+                    ) || destroyed
+                    {
                         changed += 1;
+                    }
+                    if target == block_state && nbt.is_some() {
+                        furnished.push(pos);
                     }
                 }
             }
         }
         let effects = level.effects;
         game.apply_effects(effects);
+    }
+    if let Some(nbt) = nbt {
+        for pos in furnished {
+            store_data(game, pos, nbt.clone());
+        }
     }
     if changed == 0 {
         return Err(CommandError::new("commands.fill.failed"));
@@ -402,6 +430,32 @@ fn fill(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Co
         Text::translate("commands.fill.success", [changed.into()]),
     );
     Ok(())
+}
+
+/// The block and fluid ticks waiting inside a box, which a clone takes
+/// along, in the order they were asked for.
+fn pending_ticks(game: &Game, min: BlockPos, max: BlockPos) -> Vec<(Kind, BlockPos, u16, u32, i8)> {
+    let now = game.world.game_time();
+    let mut found = Vec::new();
+    for x in min.x >> 4..=max.x >> 4 {
+        for z in min.z >> 4..=max.z >> 4 {
+            let at = ChunkPos { x, z };
+            let Some(ticks) = game.world.ticks(at) else {
+                continue;
+            };
+            for kind in [Kind::Block, Kind::Fluid] {
+                ticks.for_each_pending(kind, at, now, |id, pos, delay, priority| {
+                    if (min.x..=max.x).contains(&pos.x)
+                        && (min.y..=max.y).contains(&pos.y)
+                        && (min.z..=max.z).contains(&pos.z)
+                    {
+                        found.push((kind, pos, id, delay.max(0) as u32, priority));
+                    }
+                });
+            }
+        }
+    }
+    found
 }
 
 fn clone_blocks(
@@ -476,16 +530,21 @@ fn clone_blocks(
                     continue;
                 }
                 let to = BlockPos::new(x + offset[0], y + offset[1], z + offset[2]);
-                copies.push((from, to, state));
+                let data = game
+                    .world
+                    .block_entity(from)
+                    .map(|entity| Box::new(entity.data.save_nbt(from, game.world.game_time())));
+                copies.push((from, to, state, data));
             }
         }
     }
+    let ticks = pending_ticks(game, src_min, src_max);
 
     let mut changed = 0i32;
     {
         let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
         if move_mode {
-            for &(from, _, _) in &copies {
+            for &(from, ..) in &copies {
                 level.set_block(
                     from,
                     BlockState::AIR,
@@ -493,13 +552,23 @@ fn clone_blocks(
                 );
             }
         }
-        for &(_, to, state) in &copies {
+        for &(_, to, state, _) in &copies {
             if level.set_block(to, state, block::flags::DEFAULT | block::flags::NO_RESHAPE) {
                 changed += 1;
             }
         }
         let effects = level.effects;
         game.apply_effects(effects);
+    }
+    for (_, to, _, data) in copies {
+        if let Some(data) = data {
+            store_data(game, to, data);
+            game.send_block_entity(to);
+        }
+    }
+    for (kind, pos, id, delay, priority) in ticks {
+        let to = BlockPos::new(pos.x + offset[0], pos.y + offset[1], pos.z + offset[2]);
+        game.world.schedule_tick(kind, to, id, delay, priority);
     }
     if changed == 0 {
         return Err(CommandError::new("commands.clone.failed"));

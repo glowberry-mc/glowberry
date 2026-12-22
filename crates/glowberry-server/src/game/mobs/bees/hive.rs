@@ -194,6 +194,8 @@ impl Game {
         }
         let mut entity = entity.clone();
         entity.remove("UUID");
+        // An item can claim any riders, a command cart among them.
+        entity.remove("Passengers");
         entity.insert("hive_pos", bee::coordinates(pos));
         entity.insert("NoGravity", true);
         if let Some(flower) = flower

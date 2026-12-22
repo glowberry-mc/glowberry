@@ -4,8 +4,8 @@
 
 use std::{rc::Rc, task::Poll};
 
-use super::{chain::Store, *};
-use crate::world::View;
+use super::{chain::Store, voice::Voice, *};
+use crate::world::{View, chunk::ChunkPos};
 
 /// The level every command here asks for, checked again before it goes on.
 pub(super) const LEVEL: u8 = 2;
@@ -22,6 +22,8 @@ pub(super) const FULL: &str = "Too many commands are waiting. Try again shortly.
 pub(super) type Outcome = Result<i32, CommandError>;
 
 pub(super) enum Job {
+    /// A chunk that a command block's chain runs into.
+    Load(ChunkPos),
     Locate(locate::Search),
     Spread(spread::Spread),
 }
@@ -30,6 +32,11 @@ impl Job {
     /// `reads` is how many more chunks may be asked for.
     fn poll(&mut self, game: &mut Game, source: Sender, reads: &mut usize) -> Poll<Outcome> {
         match self {
+            Self::Load(pos) if game.world.loaded(*pos).is_some() => Poll::Ready(Ok(1)),
+            Self::Load(pos) => {
+                game.world.chunk(*pos);
+                Poll::Pending
+            }
             Self::Locate(search) => search.poll(game, source, reads),
             Self::Spread(spread) => spread.poll(game, source, reads),
         }
@@ -38,6 +45,7 @@ impl Job {
     /// The chunks this has asked for and not yet looked at.
     fn reading(&self) -> usize {
         match self {
+            Self::Load(_) => 0,
             Self::Locate(search) => search.reading(),
             Self::Spread(spread) => spread.reading(),
         }
@@ -64,6 +72,8 @@ pub(in crate::game) struct Later {
     kept: Vec<View>,
     /// Where the replies go if it came over RCON.
     capture: Option<remote::Capture>,
+    /// The command block or cart that gave it.
+    voice: Option<Rc<Voice>>,
 }
 
 impl Later {
@@ -71,6 +81,7 @@ impl Later {
     pub(in crate::game) fn views(&self, dimension: Dimension) -> impl Iterator<Item = View> {
         let (one, many) = match &self.held.job {
             _ if self.held.source.dimension() != dimension => (None, None),
+            &Job::Load(center) => (Some(View { center, radius: 1 }), None),
             Job::Locate(search) => (search.load_view(), None),
             Job::Spread(spread) => (None, Some(spread.views())),
         };
@@ -142,6 +153,7 @@ pub(super) fn hold(game: &mut Game, held: Held) {
         held,
         kept: Vec::new(),
         capture: game.capture.borrow().clone(),
+        voice: game.voice.clone(),
     });
 }
 
@@ -162,6 +174,7 @@ impl Game {
             }
             let source = command.held.source.enter(self);
             self.capture.get_mut().clone_from(&command.capture);
+            self.voice.clone_from(&command.voice);
             let outcome = command.held.job.poll(self, source, &mut reads);
             self.enter(dimension);
             let Poll::Ready(outcome) = outcome else {
@@ -170,6 +183,7 @@ impl Game {
                     self.views_changed = true;
                 }
                 self.capture.take();
+                self.voice = None;
                 self.later.push(command);
                 continue;
             };
@@ -184,12 +198,21 @@ impl Game {
             {
                 error.send(self, source, &held.input);
             }
+            let count = |outcome| {
+                if let Some(voice) = &command.voice {
+                    voice.count(outcome);
+                }
+            };
             if let Some((run, returning)) = held.then {
-                run.resume(self, value, returning);
+                run.resume(self, value, returning, &mut { count });
                 self.enter(dimension);
+            } else {
+                count(value);
             }
             self.capture.take();
+            self.voice = None;
         }
+        self.resume_posts();
     }
 }
 

@@ -1,4 +1,4 @@
-use super::{BlockWorld, Blocks, Effect};
+use super::{BlockWorld, Blocks, Effect, vanilla::command::CommandSwitch};
 use crate::{MovingBlock, scheduled::TickStorage};
 use glowberry_data::BlockState;
 use glowberry_protocol::packets::block::BlockPos;
@@ -27,6 +27,13 @@ pub trait BlockEntities {
     fn viewers(&self, _pos: BlockPos) -> u8 {
         0
     }
+    /// What decides when the command block at `pos` runs. None without one, or
+    /// in a host that runs no commands.
+    fn command_switch(&self, _pos: BlockPos) -> Option<CommandSwitch> {
+        None
+    }
+    /// Store it through the save barrier. Do not notify comparators here.
+    fn set_command_switch(&mut self, _pos: BlockPos, _switch: CommandSwitch) {}
     /// Read a piston carrier without taking a mutable chunk or advancing it.
     fn moving_block(&self, pos: BlockPos) -> Option<MovingBlock>;
     /// Store the new carrier and append it once to the ordered piston list.

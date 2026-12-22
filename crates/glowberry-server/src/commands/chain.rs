@@ -19,13 +19,14 @@ type ResultOf<T> = Result<T, CommandError>;
 pub(in crate::game) struct Source {
     pub(super) actor: Option<i32>,
     pub(super) silent: bool,
-    pub(super) cart: bool,
+    /// A command block or cart, which `Game::voice` speaks for.
+    pub(super) post: bool,
     pub(super) reply: Option<ConnId>,
     pub(super) player: Option<usize>,
     pub(super) pos: [f64; 3],
     pub(super) rot: [f32; 2],
     /// The player whose permission level the command needs. A sign or a
-    /// cart brings its own.
+    /// command block brings its own.
     owner: Option<Uuid>,
     dim: Dimension,
     eyes: bool,
@@ -38,18 +39,6 @@ impl Source {
             return source;
         }
         let (pos, yaw, pitch) = sender.location(game);
-        let (silent, cart, actor) = match sender {
-            Sender::Cart {
-                entity_id,
-                track_output,
-                ..
-            } => (!track_output, true, entity_id),
-            _ => (
-                false,
-                false,
-                sender.player().ok().map(|i| game.players[i].entity_id),
-            ),
-        };
         Self {
             pos,
             rot: [yaw, pitch],
@@ -60,10 +49,21 @@ impl Source {
                 _ => None,
             },
             reply: sender.conn(game),
-            silent,
-            cart,
+            silent: false,
+            post: false,
             player: None,
+            actor: sender.player().ok().map(|i| game.players[i].entity_id),
+        }
+    }
+
+    /// A command block, or the cart `actor`.
+    pub(super) fn at_post(game: &Game, pos: [f64; 3], rot: [f32; 2], actor: Option<i32>) -> Self {
+        Self {
+            pos,
+            rot,
             actor,
+            post: true,
+            ..Self::new(game, Sender::Console)
         }
     }
 
@@ -109,7 +109,13 @@ impl Source {
     }
 
     pub(super) fn reply(self, game: &Game, text: Text) {
-        if self.silent || self.cart {
+        if self.silent {
+            return;
+        }
+        if self.post {
+            if game.world.game_rules().send_command_feedback() {
+                self.complain(game, text);
+            }
             return;
         }
         if let Some(conn) = self.reply {
@@ -118,6 +124,18 @@ impl Source {
             }
         } else {
             remote::console_reply(game, &text);
+        }
+    }
+
+    /// A reply that a command failed, which a command block hears whatever
+    /// the rules say.
+    pub(super) fn complain(self, game: &Game, text: Text) {
+        if !self.post {
+            self.reply(game, text);
+        } else if !self.silent
+            && let Some(voice) = &game.voice
+        {
+            voice.hear(&text);
         }
     }
 

@@ -2,11 +2,13 @@
 //! below it gets its normal turn later in the block entity phase.
 use super::{
     Game,
+    commands::{self, voice},
     explosion::{Explosion, Interaction, Source},
     redstone::Present,
 };
 use crate::{
     block::{BlockWorld, Effect, rails},
+    block_entity::command::{Orders, Start},
     entity::{
         CARTS, Slot,
         cart::{Cart, Kind},
@@ -18,8 +20,8 @@ use crate::{
 use bytes::Bytes;
 use glowberry_data::{Aabb, EntityTypeId, SoundEventId, block, property::POWERED, tags};
 use glowberry_protocol::{
-    encode,
-    item::ItemStack,
+    Text, encode,
+    item::{Component, ItemStack},
     packets::{
         block::{BlockPos, Hand, Sound},
         play::{self, EntityData, GameMode},
@@ -31,15 +33,27 @@ use uuid::Uuid;
 #[cfg(test)]
 mod tests;
 mod tracking;
-pub(super) use tracking::pairing;
+pub(super) use tracking::{orders, pairing};
 
 impl Cart {
     pub(in crate::game) fn from_item(
         held: &ItemStack,
         pos: BlockPos,
         state: glowberry_data::BlockState,
+        operator: bool,
     ) -> Option<Self> {
-        let kind = Kind::parse(held.item().name())?;
+        let mut kind = Kind::parse(held.item().name())?;
+        // Data may turn it into another kind of cart.
+        let saved = match crate::enchantments::component(held, "minecraft:entity_data") {
+            Some(Some(Component::EntityData(saved))) if operator => {
+                kind = u16::try_from(saved.kind)
+                    .ok()
+                    .and_then(|id| Kind::parse(glowberry_data::EntityTypeId(id).name()))
+                    .unwrap_or(kind);
+                Some(&saved.data)
+            }
+            _ => None,
+        };
         let offset = if rails::rise(state).is_some() {
             0.5
         } else {
@@ -51,7 +65,12 @@ impl Cart {
             f64::from(pos.z) + 0.5,
         ];
         let mut cart = Cart::new(kind, crate::host::uuid().as_u128(), at);
-        if let Some(Some(glowberry_protocol::item::Component::Text(name))) =
+        if let Some(saved) = saved {
+            let mut nbt = saved.as_compound().clone();
+            nbt.remove("UUID");
+            cart = crate::entity::saved::furnished_cart(kind, &nbt, cart);
+        }
+        if let Some(Some(Component::Text(name))) =
             crate::enchantments::component(held, "minecraft:custom_name")
         {
             cart.data_mut().insert("CustomName", name.clone());
@@ -75,7 +94,7 @@ impl Game {
         if !player.can_place(&self.world, pos, held) {
             return false;
         }
-        let Some(cart) = Cart::from_item(held, pos, state) else {
+        let Some(cart) = Cart::from_item(held, pos, state, self.is_builder(index)) else {
             return false;
         };
         let consume = player.game_mode != GameMode::Creative;
@@ -382,39 +401,76 @@ impl Game {
         }
     }
 
+    /// Runs a command cart's command, at most once every four ticks.
     fn run_cart_command(&mut self, slot: Slot) {
         let cart = self.entities.cart(slot);
-        if cart.command_delay != 0
-            || !self
-                .world
-                .game_rules()
-                .get_bool("minecraft:command_blocks_work", true)
-        {
+        if cart.command_delay != 0 || self.is_cart_waiting(cart.id) {
             return;
         }
         let now = self.world.game_time();
-        let data = cart.data();
-        if data.and_then(|n| n.long("LastExecution")) == Some(now) {
+        let works = self
+            .world
+            .game_rules()
+            .get_bool("minecraft:command_blocks_work", true);
+        let mut orders = cart.data().map(Orders::read).unwrap_or_default();
+        let start = orders.start(now, works);
+        if start == Start::Already {
             return;
         }
-        // Both LOAD and operator summons execute regardless of allow_op_features.
-        let command = data
-            .and_then(|n| n.str("Command"))
-            .unwrap_or_default()
-            .to_owned();
-        let track_output = data.and_then(|n| n.bool("TrackOutput")).unwrap_or(true);
-        let (id, origin) = (cart.id, cart.pos);
-        let success = !command.is_empty()
-            && super::commands::cart_command(self, origin, Some(id), track_output, &command);
-        if let Some(slot) = self.entities.by_id(id) {
-            let cart = self.entities.cart_mut(slot);
-            cart.command_delay = 4;
-            let data = cart.data_mut();
-            data.insert("SuccessCount", i32::from(success));
-            if data.bool("UpdateLastExecution") != Some(false) {
-                data.insert("LastExecution", now);
+        let (id, pos) = (cart.id, cart.pos);
+        let name = commands::entity_display_name(self.world.board(), &self.entities, slot);
+        let track = orders.track;
+        let cart = self.entities.cart_mut(slot);
+        cart.command_delay = 4;
+        orders.write(cart.data_mut());
+        if let Start::Run(command) = start {
+            let post = voice::Post {
+                name,
+                track,
+                pos,
+                rot: [0.; 2],
+                entity_id: Some(id),
+            };
+            let voice = voice::perform(self, post, &command);
+            if voice.is_waiting() {
+                self.hold_cart(id, now, voice);
+            } else {
+                self.finish_cart_command(id, now, &voice);
             }
+        } else {
+            self.show_orders(slot);
         }
+    }
+
+    /// Notes how a cart's command went, unless the cart went with it.
+    pub(super) fn finish_cart_command(&mut self, id: i32, at: i64, voice: &voice::Voice) {
+        let Some(slot) = self.entities.by_id(id) else {
+            return;
+        };
+        let cart = self.entities.cart_mut(slot);
+        let mut orders = cart.data().map(Orders::read).unwrap_or_default();
+        orders.finish(at, voice.successes(), voice.take_output());
+        orders.write(cart.data_mut());
+        self.show_orders(slot);
+    }
+
+    pub(super) fn edit_command_cart(&mut self, index: usize, id: i32, command: &str, track: bool) {
+        if !self.is_builder(index) {
+            voice::refuse_edit(self, index);
+            return;
+        }
+        let Some(slot) = self.entities.by_id(id) else {
+            return;
+        };
+        if slot.pool() != CARTS || self.entities.cart(slot).kind != Kind::Command {
+            return;
+        }
+        let cart = self.entities.cart_mut(slot);
+        let mut orders = cart.data().map(Orders::read).unwrap_or_default();
+        orders.replace(command, track);
+        orders.write(cart.data_mut());
+        self.show_orders(slot);
+        voice::confirm_edit(self, index, command);
     }
 }
 

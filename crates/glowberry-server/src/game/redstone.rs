@@ -324,7 +324,7 @@ impl super::Game {
             }
             Dispense::Cart(at, stack) => {
                 if let Some(mut cart) =
-                    crate::entity::cart::Cart::from_item(&stack, at, self.world.block(at))
+                    crate::entity::cart::Cart::from_item(&stack, at, self.world.block(at), false)
                 {
                     // A dispenser places the axle an eighth of a block past the centre.
                     for i in [0, 2] {

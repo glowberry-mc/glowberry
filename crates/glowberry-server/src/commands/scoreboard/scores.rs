@@ -262,6 +262,7 @@ fn sync(game: &Game, name: &str, id: usize) {
     }
 }
 pub(super) fn trigger(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf {
+    let name = game.players[i.player()?].name.clone();
     let mut r = args(ctx);
     let key = r.token();
     let b = game.world.board();
@@ -269,7 +270,6 @@ pub(super) fn trigger(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf
     if criterion(&b.objectives[id]) != "trigger" {
         return Err(CommandError::new("commands.trigger.failed.invalid"));
     }
-    let name = game.players[i.player()?].name.clone();
     let score = b
         .score(&name, id)
         .filter(|s| s.enabled)

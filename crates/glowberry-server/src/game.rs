@@ -67,6 +67,7 @@ mod carts;
 mod cauldrons;
 mod chat;
 mod combat;
+mod command_blocks;
 #[path = "commands/mod.rs"]
 mod commands;
 mod filter;
@@ -342,6 +343,10 @@ pub(crate) struct Game {
     commands: commands::Commands,
     /// Set while a command from RCON runs.
     capture: std::cell::RefCell<Option<commands::remote::Capture>>,
+    /// Set while a command block or cart's command runs.
+    voice: Option<std::rc::Rc<commands::voice::Voice>>,
+    /// Command blocks and carts held up by a command or a chunk.
+    posts: Vec<command_blocks::Waiting>,
     notices: Notices,
     /// Management clients have yet to hear that a save ended.
     saving: bool,
@@ -375,6 +380,8 @@ pub(crate) struct Game {
     /// Per-tick cache of `minecraft:max_entity_cramming`, populated while
     /// ticking entities and players so each turn avoids a rule lookup by name.
     cramming_limit: Option<i32>,
+    /// The dimension whose entities are having their turns.
+    entity_pass: Option<Dimension>,
 }
 
 pub(crate) struct Player {
@@ -527,6 +534,8 @@ impl Player {
             can_edit: self.game_mode.may_build()
                 && !self.vitals.is_dead()
                 && self.awaiting_teleport.is_none(),
+            // `Game::is_builder` knows, for the code that asks.
+            operator: false,
             text_filtering: self.client.text_filtering,
         }
     }
@@ -776,6 +785,8 @@ impl Game {
             masks: None,
             profiles: Default::default(),
             capture: Default::default(),
+            voice: None,
+            posts: Vec::new(),
             notices,
             saving: false,
             shared,
@@ -824,6 +835,7 @@ impl Game {
             orb_entity_type,
             entity_chunks: HashMap::new(),
             cramming_limit: None,
+            entity_pass: None,
         }
     }
 
@@ -1459,6 +1471,10 @@ impl Game {
             ));
             return;
         }
+        if self.world.command_block(pos).is_some() {
+            self.show_command_block(index, pos);
+            return;
+        }
         if let Some(kind) = StationKind::at(name) {
             if kind == StationKind::Beacon && !self.unlocked(index, pos, "container.beacon") {
                 return;
@@ -2001,24 +2017,8 @@ impl Game {
                 entity,
                 command,
                 track_output,
-            } => {
-                if player.game_mode == GameMode::Creative
-                    && self.commands.permission(&self.shared, player.uuid) >= 2
-                    && let Some(slot) = self.reachable_vehicle(index, entity)
-                    && slot.pool() == crate::entity::CARTS
-                {
-                    let cart = self.entities.cart_mut(slot);
-                    if cart.kind == crate::entity::cart::Kind::Command {
-                        let data = cart.data_mut();
-                        data.insert("Command", command);
-                        data.insert("TrackOutput", track_output);
-                        if !track_output {
-                            data.remove("LastOutput");
-                        }
-                        cart.sync.dirty = true;
-                    }
-                }
-            }
+            } => self.edit_command_cart(index, entity, &command, track_output),
+            play::Serverbound::SetCommandBlock(edit) => self.edit_command_block(index, edit),
             play::Serverbound::SignUpdate { pos, lines, front } => {
                 self.finish_sign(index, pos, front, *lines)
             }
@@ -2463,6 +2463,10 @@ impl Game {
         {
             self.release_sign_editors();
         }
+        if index >= self.players.len() {
+            return;
+        }
+        let operator = self.is_builder(index);
         let Game {
             players,
             world,
@@ -2471,10 +2475,11 @@ impl Game {
             changes,
             ..
         } = self;
-        let Some(player) = players.get(index) else {
-            return;
+        let player = &players[index];
+        let actor = Actor {
+            operator,
+            ..player.actor()
         };
-        let actor = player.actor();
         let item = match packet.hand {
             Hand::Main => actor.main_hand,
             Hand::Off => actor.off_hand,
@@ -2607,20 +2612,24 @@ impl Game {
     /// Pick block: the block's item into the hand, from the inventory or
     /// out of nowhere.
     fn pick_block(&mut self, index: usize, packet: PickItemFromBlock) {
-        let player = &mut self.players[index];
+        let player = &self.players[index];
         if !player.actor().can_reach(packet.pos) {
             return;
         }
         if self.world.loaded(ChunkPos::of_block(packet.pos)).is_none() {
             return;
         }
-        // Block entity data would come along with `include_data`; there are
-        // no block entities yet.
         let item = self.world.block(packet.pos).block().as_item();
-        let stack = ItemStack::new(item, 1, None);
+        let mut stack = ItemStack::new(item, 1, None);
         if stack.is_empty() {
             return;
         }
+        // Only command blocks bring their data along so far. Vanilla gives
+        // it to anyone in creative, which shows them the command.
+        if packet.include_data && self.is_builder(index) {
+            stack = self.copy_command_block(packet.pos, stack);
+        }
+        let player = &mut self.players[index];
         let selected = player.inventory.pick(stack);
         player.send(&SetHeldSlot(selected as i32));
         let Player { inventory, out, .. } = player;
@@ -3279,6 +3288,7 @@ fn send_effects(players: &[Player], rng: &mut Rng, effects: impl IntoIterator<It
             | Effect::FallingBlock { .. }
             | Effect::PrimeTnt { .. }
             | Effect::Dispense { .. }
+            | Effect::Command { .. }
             | Effect::HarvestHive { .. }
             | Effect::OpenMenu { .. }
             | Effect::SwapShelves { .. }
@@ -3330,6 +3340,7 @@ mod tests {
     mod admin;
     mod archaeology;
     mod border;
+    mod command_blocks;
     mod fluids;
     mod gamerules;
     mod paintings;

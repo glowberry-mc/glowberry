@@ -7,7 +7,7 @@
 
 mod behaviour;
 pub(crate) use engine::bubble;
-pub(crate) use engine::vanilla::gravity;
+pub(crate) use engine::vanilla::{command, gravity};
 mod host;
 mod interact;
 #[cfg(test)]

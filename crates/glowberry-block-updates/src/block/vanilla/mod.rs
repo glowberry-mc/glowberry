@@ -3,6 +3,7 @@ mod attached;
 pub use attached::ring_bell;
 pub mod attachments;
 mod berries;
+pub mod command;
 pub mod compost;
 mod connecting;
 mod copper;
