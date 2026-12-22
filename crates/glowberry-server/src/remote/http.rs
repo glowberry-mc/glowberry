@@ -51,9 +51,14 @@ impl<'a> Request<'a> {
     }
 
     fn header(&self, name: &str) -> Option<&'a str> {
-        let mut headers = self.headers.iter();
+        self.all(name).next()
+    }
+
+    /// A header can come more than once.
+    fn all(&self, name: &str) -> impl Iterator<Item = &'a str> {
+        let headers = self.headers.iter();
         headers
-            .find(|(other, _)| other.eq_ignore_ascii_case(name))
+            .filter(move |(other, _)| other.eq_ignore_ascii_case(name))
             .map(|(_, value)| *value)
     }
 }
@@ -67,16 +72,18 @@ pub(super) fn answer(head: &[u8], access: &Access) -> Result<String, Refusal> {
     let mut protocol = "";
     // Only programs can send this header, so where they run is no concern.
     let secret = if let Some(value) = request.header("authorization") {
-        value.strip_prefix("Bearer ")
+        value.strip_prefix("Bearer ").map(str::to_owned)
     } else {
-        let offered = request.header("sec-websocket-protocol").unwrap_or_default();
+        // One list, however many headers a proxy splits it over.
+        let offered: Vec<_> = request.all("sec-websocket-protocol").collect();
+        let offered = offered.join(",");
         let secret = offered
             .split_once(',')
             .filter(|(name, _)| name.trim() == PROTOCOL)
-            .map(|(_, secret)| secret.trim());
+            .map(|(_, secret)| secret.trim().to_owned());
         if secret.is_some() {
-            let origin = request.header("origin");
-            if !origin.is_some_and(|origin| access.origins.iter().any(|known| known == origin)) {
+            let known = |origin| access.origins.iter().any(|known| known == origin);
+            if request.header("origin").is_none() || !request.all("origin").all(known) {
                 return Err(unauthorised("Origin Not Allowed", false));
             }
             protocol = "sec-websocket-protocol: minecraft-v1\r\n";
@@ -184,6 +191,24 @@ mod tests {
                 open(&format!("{offer}{origin}")).contains(expected),
                 "{origin}"
             );
+        }
+    }
+
+    #[test]
+    fn repeated_headers_count_as_well() {
+        let protocol = "Sec-WebSocket-Protocol: ";
+        let whole = format!("{protocol}minecraft-v1, {SECRET}\r\n");
+        let split = format!("{protocol}minecraft-v1\r\n{protocol}{SECRET}\r\n");
+        let good = "Origin: https://panel.example\r\n";
+        let bad = "Origin: https://evil.example\r\n";
+        for (headers, expected) in [
+            (format!("{split}{good}"), "HTTP/1.1 101"),
+            (format!("{split}{bad}"), "Origin Not Allowed"),
+            (format!("{whole}{good}{good}"), "HTTP/1.1 101"),
+            (format!("{whole}{good}{bad}"), "Origin Not Allowed"),
+            (format!("{whole}{bad}{good}"), "Origin Not Allowed"),
+        ] {
+            assert!(open(&headers).contains(expected), "{headers}");
         }
     }
 

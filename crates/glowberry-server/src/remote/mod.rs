@@ -139,11 +139,14 @@ impl Services {
             && let Some(api) = self.management.clone()
         {
             let address = (settings.host.as_str(), settings.port);
-            // Java takes the IPv4 address of a name with both, `localhost` included.
+            // Java takes the IPv4 address of a name with both, `localhost`
+            // included, and doesn't turn to the other when that one is taken.
             let bound = async {
-                let mut found: Vec<_> = lookup_host(address).await?.collect();
-                found.sort_by_key(SocketAddr::is_ipv6);
-                TcpListener::bind(&found[..]).await
+                let found = lookup_host(address).await?;
+                match found.min_by_key(SocketAddr::is_ipv6) {
+                    Some(address) => TcpListener::bind(address).await,
+                    None => Err(io::ErrorKind::AddrNotAvailable.into()),
+                }
             };
             if let Some(listener) =
                 opened("Management server", bound.await, TcpListener::local_addr)

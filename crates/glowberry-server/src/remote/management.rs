@@ -151,7 +151,10 @@ async fn talk(
         loop {
             match decoder.next() {
                 Ok(Some(event)) => {
-                    began = None;
+                    // A ping between fragments leaves the clock running.
+                    if !decoder.is_fragmented() {
+                        began = None;
+                    }
                     match event {
                         Event::Text(message) => {
                             let reply = api.answer(&message).await?;
@@ -175,6 +178,7 @@ async fn talk(
         let deadline = if decoder.is_partial() {
             *began.get_or_insert_with(Instant::now) + MESSAGE_TIMEOUT
         } else {
+            began = None;
             heard + PING_INTERVAL * if pinged { 2 } else { 1 }
         };
         tokio::select! {
@@ -586,6 +590,10 @@ mod tests {
         [&[first, 0xfe], &length[..], &[0; 4], content].concat()
     }
 
+    fn masked_control(first: u8) -> Vec<u8> {
+        vec![first, 0x80, 0, 0, 0, 0]
+    }
+
     #[tokio::test]
     async fn hostile_frames_close_the_session() {
         let (address, _stop, _) = service().await;
@@ -621,6 +629,30 @@ mod tests {
             assert_eq!(frame(&mut silent).await, None);
         };
         timeout(Duration::from_secs(20), dropped).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn pings_do_not_extend_a_message() {
+        let (address, _stop, _) = service().await;
+        let mut stream = connect(address).await;
+        // Pings alone keep a session open for as long as they come.
+        let ping = masked_control(0x89);
+        let start = Instant::now();
+        while start.elapsed() < MESSAGE_TIMEOUT + Duration::from_secs(1) {
+            stream.write_all(&ping).await.unwrap();
+            assert_eq!(frame(&mut stream).await, Some((10, Vec::new())));
+            sleep(Duration::from_millis(200)).await;
+        }
+        let started = Instant::now();
+        stream.write_all(&masked(0x01, b"[")).await.unwrap();
+        loop {
+            if stream.write_all(&ping).await.is_err() || frame(&mut stream).await.is_none() {
+                break;
+            }
+            assert!(started.elapsed() < MESSAGE_TIMEOUT * 2, "still open");
+            sleep(Duration::from_millis(200)).await;
+        }
+        assert!(started.elapsed() >= MESSAGE_TIMEOUT);
     }
 
     #[tokio::test]
@@ -688,6 +720,12 @@ mod tests {
             (
                 Some(-32602),
                 json!({ "id": 1, "method": list, "params": { "remove": [] } }),
+            ),
+            (
+                Some(-32602),
+                json!({ "id": 1, "method": "ip_bans/add", "params": [[
+                    { "ip": "192.0.2.1", "expires": "9999-12-31T23:59:59-01:00" }
+                ]] }),
             ),
             (Some(0), json!({ "method": "nope" })),
             (Some(0), json!({ "id": 1, "result": 1 })),

@@ -161,8 +161,8 @@ class Management:
         while isinstance(message := self.read(quiet), dict):
             self.heard.append(notice(message))
         found, self.heard = self.heard, []
-        # A stock server still has these to say when its port opens.
-        return [notice for notice in found if notice[0] not in ("server/started", "server/activity")]
+        # A stock server still has this to say when its port opens.
+        return [notice for notice in found if notice[0] != "server/started"]
 
     def close(self):
         self.reader.close()

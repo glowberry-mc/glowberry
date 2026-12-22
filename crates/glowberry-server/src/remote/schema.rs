@@ -2,6 +2,7 @@
 //! clients send and answers `rpc.discover`.
 
 use serde_json::{Map, Value, json};
+use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
 
 /// The kind of value a parameter or a result holds.
 #[derive(Clone, Copy)]
@@ -152,14 +153,50 @@ impl Shape {
     }
 }
 
-/// Seconds since 1970.
-pub(crate) fn time(value: &Value) -> Option<i64> {
-    use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+/// A date in whole seconds, in UTC. Only the years 0000 to 9999 there can be
+/// written back as RFC 3339. The offset has Java's limit of 18 hours.
+pub(crate) fn time(value: &Value) -> Option<OffsetDateTime> {
     let time = OffsetDateTime::parse(value.as_str()?, &Rfc3339).ok()?;
-    Some(time.unix_timestamp())
+    if time.offset().whole_seconds().abs() > 18 * 60 * 60 {
+        return None;
+    }
+    let time = time.checked_to_offset(UtcOffset::UTC)?;
+    time.replace_nanosecond(0)
+        .ok()
+        .filter(|time| (0..=9999).contains(&time.year()))
 }
 
 /// Checked by [`Shape::Int`] already. Drops any fraction, as in vanilla.
 pub(crate) fn int(value: &Value) -> i32 {
     value.as_f64().unwrap_or_default() as i32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Recorded from vanilla, except for the last two, which it accepts.
+    #[test]
+    fn dates_stay_within_what_can_be_written_back() {
+        for date in [
+            "9999-12-31T23:59:59Z",
+            "9999-12-31T23:59:59+01:00",
+            "0000-01-01T00:00:00Z",
+            "0000-01-01T00:00:00-01:00",
+            "2099-01-01T00:00:00+18:00",
+        ] {
+            assert_eq!(Shape::Time.check(&date.into()), Ok(()), "{date}");
+            assert!(time(&date.into()).unwrap().format(&Rfc3339).is_ok());
+        }
+        for date in [
+            "9999-12-31T23:59:59-23:59",
+            "0000-01-01T00:00:00+23:59",
+            "2099-01-01T00:00:00+18:01",
+            "2099-02-29T00:00:00Z",
+            "9999-12-31T23:59:59-01:00",
+            "0000-01-01T00:00:00+01:00",
+        ] {
+            assert!(Shape::Time.check(&date.into()).is_err(), "{date}");
+        }
+    }
 }

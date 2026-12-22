@@ -7,7 +7,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
@@ -68,7 +68,8 @@ impl Notices {
         }
     }
 
-    /// Someone has proved who they are and is about to join.
+    /// Someone has proved who they are and is about to join. As in vanilla, an
+    /// offline login proves nothing and isn't reported.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub fn activity(&self) {
         let Some(channel) = &self.0 else {
@@ -107,12 +108,12 @@ pub(crate) fn ip_ban(entry: &IpBanEntry) -> Value {
     ban
 }
 
-fn add_terms(ban: &mut Value, reason: &str, source: &str, until: Option<i64>) {
+fn add_terms(ban: &mut Value, reason: &str, source: &str, until: Option<OffsetDateTime>) {
     if reason != DEFAULT_BAN_REASON {
         ban["reason"] = reason.into();
     }
     ban["source"] = source.into();
-    let until = until.and_then(|until| OffsetDateTime::from_unix_timestamp(until).ok());
+    let until = until.and_then(|until| until.checked_to_offset(UtcOffset::UTC));
     if let Some(until) = until.and_then(|until| until.format(&Rfc3339).ok()) {
         ban["expires"] = until.into();
     }

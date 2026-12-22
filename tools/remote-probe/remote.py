@@ -248,6 +248,8 @@ def alice_next(client):
 
 def rcon_stop(server):
     client = Rcon(server.rcon)
+    # A stock server hangs up once it has saved, which a busy disk holds back.
+    client.socket.settimeout(60)
     reply = client.exchange(packet(9, 2, b"stop"))
     after = client.read()
     client.close()
@@ -268,8 +270,12 @@ def rcon(work, binary):
             }
 
     def quiet():
-        with Server(work / "rcon-quiet", binary, broadcast_rcon_to_ops="false") as server:
-            return {"quiet feedback": rcon_feedback(server), "quiet log": server.chat_lines()}
+        with Server(work / "rcon-quiet", binary, broadcast_rcon_to_ops="false",
+                    op_permission_level=-1) as server:
+            trace = {"quiet feedback": rcon_feedback(server), "quiet log": server.chat_lines()}
+            Rcon(server.rcon).run("op Bob")
+            levels = [entry["level"] for entry in json.loads((server.work / "ops.json").read_text())]
+            return trace | {"operator levels": sorted(levels)}
 
     def blank():
         with Server(work / "rcon-blank", binary, **{"rcon.password": ""}) as server:
@@ -444,7 +450,9 @@ def management_params(server):
     # Vanilla words these after its own codecs, so only the code counts.
     for method, params in [
             ("operators/add", [[{}]]), ("ip_bans/set", [[{}]]),
-            ("bans/add", [[{"player": {"name": "Alice"}, "expires": "soon"}]]),
+            *(("bans/add", [[{"player": {"name": "Alice"}, "expires": date}]]) for date in [
+                "soon", "9999-12-31T23:59:59-23:59", "0000-01-01T00:00:00+23:59",
+                "2099-01-01T00:00:00+18:01"]),
             ("server/system_message", [{"message": {"literal": "x"}}]),
             ("gamerules/update", [{"key": "nope", "value": True}]),
             ("gamerules/update", [{"key": "minecraft:keep_inventory"}]),
@@ -538,6 +546,9 @@ def management_lists(server):
             ("ip_bans/set", [[{"ip": "192.0.2.1"}, {"ip": "192.0.2.3"}]]),
             ("ip_bans/add", [[{"ip": "192.0.2.1"}]]),
             ("ip_bans/remove", [["192.0.2.3", "192.0.2.4"]]), ("ip_bans/clear",),
+            ("ip_bans/add", [[{"ip": "192.0.2.5", "expires": "9999-12-31T23:59:59Z"},
+                              {"ip": "192.0.2.6", "expires": "2099-01-01T00:00:00+18:00"}]]),
+            ("ip_bans/remove", [["192.0.2.5", "192.0.2.6"]]),
             ("server/system_message", [{"message": {"literal": "hi"}, "overlay": False}]),
             ("server/system_message", [{"message": {}, "overlay": False}]),
             ("server/system_message", [{"message": {
@@ -561,8 +572,9 @@ def management_lists(server):
         [sorted(re.findall(r"[\w.]+", body[:-1].decode("latin-1"))), body[-1]] for _, body in seen]
 
     for name, method, params in [
-            ("kick", "players/kick", [[{"player": person}]]),
-            ("kick with a message", "players/kick", [[{"player": exact, "message": {"literal": "bye"}}]]),
+            ("kick", "players/kick", [[{"player": {"name": "ALICE", "extra": 1}}]]),
+            ("kick with a message", "players/kick", [[{
+                "player": {"id": server.alice.upper(), "name": "Else"}, "message": {"literal": "bye"}}]]),
             ("ban", "bans/add", [[{"player": person, "reason": "spam",
                                    "expires": "2099-01-01T00:00:00Z"}]]),
             ("ip ban", "ip_bans/add", [[{"player": person}]])]:

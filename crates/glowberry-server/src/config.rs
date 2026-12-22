@@ -413,7 +413,7 @@ impl Config {
         );
         let broadcast_console_to_ops = boolean(key, &value)?;
         let (key, value) = get("op-permission-level", "4", "GLOWBERRY_OP_PERMISSION_LEVEL");
-        let op_permission_level = parse::<u8>(key, &value)?.clamp(1, 4);
+        let op_permission_level = parse::<i32>(key, &value)?.clamp(0, 4) as u8;
         let enabled = boolean("enable-rcon", &file.take("enable-rcon", "false"))?;
         let port = file.take("rcon.port", "25575");
         let password = Secret::from(file.take("rcon.password", ""));
@@ -1037,6 +1037,20 @@ mod tests {
         assert!(saved.online_mode);
         assert!(saved.whitelist_enabled);
         assert!(fs::read_to_string(&path).unwrap().starts_with(original));
+    }
+
+    #[test]
+    fn operator_level_keeps_zero_across_restarts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE);
+        let config = Config::load_at(&path, true, |_| None).unwrap();
+        assert_eq!(config.op_permission_level.get(), 4);
+        // Recorded from vanilla, which takes the nearest level.
+        for (saved, level) in [("0", 0), ("-1", 0), ("1", 1), ("5", 4)] {
+            config.save_property("op-permission-level", saved).unwrap();
+            let config = Config::load_at(&path, true, |_| None).unwrap();
+            assert_eq!(config.op_permission_level.get(), level, "{saved}");
+        }
     }
 
     #[test]

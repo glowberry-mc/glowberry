@@ -41,7 +41,12 @@ struct Frame {
 impl Decoder {
     /// Whether the peer still owes the rest of a message.
     pub fn is_partial(&self) -> bool {
-        !self.buffer.is_empty() || self.message.is_some()
+        !self.buffer.is_empty() || self.is_fragmented()
+    }
+
+    /// Whether the peer is between the first and last frame of a message.
+    pub fn is_fragmented(&self) -> bool {
+        self.message.is_some()
     }
 
     /// The next event in what has arrived so far.
