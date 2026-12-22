@@ -21,6 +21,9 @@ pub(in crate::game) fn poll(game: &mut Game, requests: &mut crate::remote::Reque
     for _ in 0..requests.len() {
         match requests.try_recv() {
             Ok(Request::Command { line, reply }) => run(game, &line, reply),
+            Ok(Request::Players(reply)) => {
+                let _ = reply.send(game.all_players().map(|p| p.name.clone()).collect());
+            }
             Err(_) => return,
         }
     }

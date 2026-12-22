@@ -4,13 +4,14 @@
 //! do networking and hand the work to the game thread over a bounded queue.
 
 mod gate;
+mod query;
 mod rcon;
 
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use tokio::{
     io::{AsyncWrite, AsyncWriteExt},
-    net::{TcpListener, TcpStream},
+    net::{TcpListener, TcpStream, UdpSocket},
     sync::{mpsc, oneshot, watch},
     time::timeout,
 };
@@ -36,6 +37,8 @@ pub(crate) enum Request {
         line: String,
         reply: oneshot::Sender<String>,
     },
+    /// Answers with the names of everyone online.
+    Players(oneshot::Sender<Vec<String>>),
 }
 
 pub(crate) type Requests = mpsc::Receiver<Request>;
@@ -50,7 +53,9 @@ pub(crate) struct Services {
 impl Services {
     /// `None` when every service is off.
     pub fn new(config: &Config) -> Option<(Self, Requests)> {
-        config.rcon.as_ref()?;
+        if config.rcon.is_none() && config.query_port.is_none() {
+            return None;
+        }
         let (requests, receiver) = mpsc::channel(QUEUE);
         let stop = watch::Sender::new(false);
         Some((Self { requests, stop }, receiver))
@@ -61,13 +66,27 @@ impl Services {
         if let Some(rcon) = &shared.config.rcon {
             if rcon.password.is_blank() {
                 warn!("rcon.password is blank, so RCON stays off");
-            } else if let Some(listener) = listen("RCON", shared, rcon.port).await {
+            } else if let Some(listener) =
+                listen("RCON", shared, rcon.port, TcpListener::bind).await
+            {
                 let password = rcon.password.clone();
                 let requests = self.requests.clone();
                 accept(listener, self.stop.subscribe(), move |peer| {
                     rcon::session(peer, password.clone(), requests.clone())
                 });
             }
+        }
+        if let Some(port) = shared.config.query_port
+            && let Some(socket) = listen("Query", shared, port, UdpSocket::bind).await
+        {
+            let query = query::Query::new(socket, shared.clone(), self.requests.clone());
+            let mut stop = self.stop.subscribe();
+            tokio::spawn(async move {
+                tokio::select! {
+                    _ = stop.wait_for(|stop| *stop) => {}
+                    () = query.serve() => {}
+                }
+            });
         }
     }
 
@@ -78,12 +97,18 @@ impl Services {
     }
 }
 
-async fn listen(name: &str, shared: &Shared, port: u16) -> Option<TcpListener> {
+/// Opens a port on the game's own address.
+async fn listen<T, F: Future<Output = std::io::Result<T>>>(
+    name: &str,
+    shared: &Shared,
+    port: u16,
+    bind: impl Fn(SocketAddr) -> F,
+) -> Option<T> {
     let address = SocketAddr::new(shared.config.bind.ip(), port);
-    match TcpListener::bind(address).await {
-        Ok(listener) => {
+    match bind(address).await {
+        Ok(socket) => {
             info!("{name} listening on {address}");
-            Some(listener)
+            Some(socket)
         }
         Err(error) => {
             warn!("{name} can't listen on {address}: {error}");

@@ -104,7 +104,7 @@ enum ConnError {
 }
 
 /// Stores the time at which the burst allowance will have fully refilled.
-fn charge(next: &mut Instant, now: Instant, cost: Duration, burst: Duration) -> bool {
+pub(crate) fn charge(next: &mut Instant, now: Instant, cost: Duration, burst: Duration) -> bool {
     let deadline = (*next).max(now) + cost;
     if deadline - now > burst {
         return false;
