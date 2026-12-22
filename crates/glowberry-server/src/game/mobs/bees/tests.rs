@@ -1608,6 +1608,8 @@ fn matches_vanilla_sting_delays() {
                 "{name}: {actual}% early replans, vanilla {expected}%"
             );
         }
-        compare_samples(&name, group.vanilla, group.observed, 3.0);
+        // Two vanilla recordings can differ enough to read 3.0, and a bee on
+        // a 10 tick replan cycle reads 3.47.
+        compare_samples(&name, group.vanilla, group.observed, 3.4);
     }
 }
