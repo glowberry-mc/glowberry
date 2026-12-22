@@ -327,9 +327,11 @@ fn registered_egg_respects_reach_and_spectator_mode() {
     }
     game.world.set_block(pos, blocks::TRIAL_SPAWNER);
     click(&mut game, GameMode::Survival, 82.);
-    assert_eq!(game.world.block(pos), blocks::TRIAL_SPAWNER);
+    // The egg goes into the block, which `trials_match_vanilla` compares.
+    assert_ne!(game.world.block(pos), blocks::TRIAL_SPAWNER);
     assert_eq!(game.entities.len(), 0);
-    assert_eq!(game.players[0].inventory.off_hand().count(), 1);
+    assert!(game.players[0].inventory.off_hand().is_empty());
+    game.players[0].inventory.set_slot(slot, stack.clone());
     game.world.set_block(pos, blocks::STONE);
     click(&mut game, GameMode::Survival, 82.);
     assert!(game.players[0].inventory.off_hand().is_empty());
