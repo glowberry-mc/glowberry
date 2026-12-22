@@ -575,9 +575,7 @@ impl Ground {
 
 impl Navigation for Ground {
     fn can_plan(&self, terrain: &dyn Terrain, mob: &Mob) -> bool {
-        mob.on_ground
-            || physics::fluid_at(terrain, block_at(mob.pos))
-                .is_some_and(|(height, _)| mob.pos[1] < height)
+        mob.on_ground || physics::fluid_over(terrain, mob.pos).is_some()
     }
 
     fn start(&self, view: &mut View<'_>, mob: &Mob) -> Option<BlockPos> {

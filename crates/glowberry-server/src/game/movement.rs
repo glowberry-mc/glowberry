@@ -105,6 +105,10 @@ impl<'a> Nearby<'a> {
 }
 
 impl Terrain for Nearby<'_> {
+    fn seals_below(&self, state: BlockState) -> bool {
+        self.world.seals_below(state)
+    }
+
     fn block(&self, pos: BlockPos) -> BlockState {
         if ChunkPos::of_block(pos) == self.centre
             && let Some(chunk) = self.chunk
@@ -764,7 +768,7 @@ impl Game {
                 *vy = (*vy - gravity as f32) * 0.98;
             }
         }
-        let submerged = physics::in_water(&terrain, p.actor().eye_position());
+        let submerged = physics::eyes_in_water(&terrain, p.actor().eye_position());
         let swimming = p.sprinting
             && !p.gliding()
             && !p.flying

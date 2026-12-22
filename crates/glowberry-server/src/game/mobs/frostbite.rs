@@ -111,7 +111,7 @@ impl Game {
             let exposed = powder && !mob.freeze_immune_wearables();
             freeze(self.entities.mob_mut(slot), exposed)
         } else if let Some(target) = mob.ty.hooks.water_conversion {
-            let wet = physics::in_water(
+            let wet = physics::eyes_in_water(
                 &self.world,
                 [mob.pos[0], mob.pos[1] + mob.dimensions()[2], mob.pos[2]],
             );

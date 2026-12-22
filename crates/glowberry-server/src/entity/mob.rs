@@ -1635,23 +1635,16 @@ impl Mob {
             }
         }
         let mut feet = block_at([x, y + 0.05, z]);
-        let (surface, water) = physics::fluid_at(terrain, feet)?;
-        if water {
-            // A swimmer crossing a boundary between stacked water blocks
-            // stays submerged in the top ninth of the lower block.
-            if y + 0.05 < surface {
-                return Some(TravelFluid::Water);
-            }
-            feet.y += 1;
-            return ((self.ty.hooks.swimmer.is_some() || self.ty.hooks.aquatic_hunter)
-                && terrain.block(feet).data().fluid.is_water())
-            .then_some(TravelFluid::Water);
+        if physics::in_water(terrain, [x, y + 0.05, z]) {
+            return Some(TravelFluid::Water);
         }
         // Only hopping mobs swim in lava here. Striders have their own support rules.
-        if !matches!(self.ty.hooks.attack, Some(AttackGoal::Hop(_))) {
+        if !matches!(self.ty.hooks.attack, Some(AttackGoal::Hop(_)))
+            || !physics::is_lava(terrain.block(feet))
+        {
             return None;
         }
-        let depth = surface - y;
+        let depth = physics::fluid_at(terrain, feet)?.0 - y;
         if depth > 0.4 {
             return Some(TravelFluid::Lava { shallow: false });
         }
@@ -1799,7 +1792,7 @@ impl Mob {
                 .hostile
                 .as_ref()
                 .is_some_and(|hostile| hostile.water_breathing)
-            && physics::in_water(terrain, eye)
+            && physics::eyes_in_water(terrain, eye)
             && crate::block::bubble::drag(terrain.block(block_at(eye))).is_none()
         {
             if self.effects.level("minecraft:breath_of_the_nautilus") == 0 {
@@ -1952,9 +1945,8 @@ impl Mob {
                 self.vel[axis] = 0.0;
             }
         }
-        let in_lava = self.ty.hooks.lava_walker
-            && physics::fluid_at(terrain, block_at(self.pos))
-                .is_some_and(|(surface, water)| !water && self.pos[1] < surface);
+        let in_lava =
+            self.ty.hooks.lava_walker && physics::fluid_over(terrain, self.pos) == Some(false);
         if in_lava {
             let mut above = block_at(self.pos);
             above.y += 1;

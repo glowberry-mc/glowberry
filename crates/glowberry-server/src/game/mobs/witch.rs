@@ -32,7 +32,7 @@ impl Game {
                 }
             }
         } else {
-            let drink = if physics::in_water(&self.world, eyes)
+            let drink = if physics::eyes_in_water(&self.world, eyes)
                 && mob.effects.level("minecraft:water_breathing") == 0
                 && self.rng.next_f32() < 0.15
             {

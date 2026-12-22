@@ -1,9 +1,8 @@
 //! Launch and flight parameters shared by registered projectiles.
 
 use glowberry_data::Aabb;
-use glowberry_protocol::packets::block::BlockPos;
 
-use super::physics::{Terrain, fluid_at};
+use super::physics::{Terrain, fluid_over};
 use crate::rng::Rng;
 
 use super::{arrow, fireball};
@@ -237,19 +236,16 @@ pub fn touches_water(terrain: &dyn Terrain, bounds: Aabb) -> bool {
     touches_fluid(terrain, bounds, true)
 }
 
-/// Full columns cover the gap above a fluid's exposed surface.
+/// Tests the lowest point of the box in each block it reaches.
 pub fn touches_fluid(terrain: &dyn Terrain, bounds: Aabb, water_only: bool) -> bool {
     let min = bounds.min.map(|v| (v + 0.001).floor() as i32);
     let max = bounds.max.map(|v| (v - 0.001).floor() as i32);
     for x in min[0]..=max[0] {
         for z in min[2]..=max[2] {
             for y in min[1]..=max[1] {
-                let pos = BlockPos::new(x, y, z);
-                if let Some((surface, water)) = fluid_at(terrain, pos)
-                    && (water || !water_only)
-                    && (surface >= bounds.min[1] + 0.001
-                        || fluid_at(terrain, BlockPos::new(x, y + 1, z))
-                            .is_some_and(|(_, above)| above == water))
+                let low = f64::from(y).max(bounds.min[1] + 0.001);
+                if fluid_over(terrain, [f64::from(x), low, f64::from(z)])
+                    .is_some_and(|water| water || !water_only)
                 {
                     return true;
                 }

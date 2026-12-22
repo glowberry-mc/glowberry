@@ -90,14 +90,14 @@ impl Orb {
 
         let [x, y, z] = self.pos;
         let block = BlockPos::new(x.floor() as i32, y.floor() as i32, z.floor() as i32);
-        if physics::in_water(world, [x, y + SIZE * 0.5, z]) {
+        if physics::eyes_in_water(world, [x, y + SIZE * 0.85, z]) {
             self.velocity[0] *= 0.99;
             self.velocity[1] = (self.velocity[1] + 0.0005).min(0.06);
             self.velocity[2] *= 0.99;
         } else if !self.saved.no_gravity && !physics::is_stuck(world, &self.hitbox()) {
             self.velocity[1] -= 0.03;
         }
-        if let Some((_, false)) = physics::fluid_at(world, block) {
+        if physics::is_lava(world.block(block)) {
             self.velocity = [
                 f64::from((rng.next_f32() - rng.next_f32()) * 0.2),
                 0.2,

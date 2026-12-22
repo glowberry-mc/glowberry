@@ -3272,6 +3272,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     mod signed_chat;
     pub(super) mod storage;
+    mod surface;
     mod workstations;
     mod writing;
     use super::*;
