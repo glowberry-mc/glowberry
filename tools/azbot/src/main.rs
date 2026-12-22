@@ -61,6 +61,8 @@
 //! With `--slime` it checks hopping, bites, splitting and slimeball drops.
 //! With `--spider` it checks a spider's calm in daylight, its climb into a pen
 //! at night, its bite and drops, and a cave spider's poison.
+//! With `--trials` it fights a trial for its key, opens a vault once and takes
+//! a hit from a breeze.
 //! With `--enderman` it angers an enderman with a stare, waits for one to set
 //! down the sand it was summoned with, and drives one out of water.
 use std::{
@@ -139,6 +141,7 @@ mod strider;
 mod suffocate;
 mod throw;
 mod timber;
+mod trials;
 mod utility;
 mod villager;
 mod villager_breed;
@@ -201,6 +204,7 @@ async fn main() -> AppExit {
             "--guardian" => state.guardian = true,
             "--bucket" => state.bucket = true,
             "--copper" => state.copper = true,
+            "--trials" => state.trials = true,
             "--wither" => state.wither = true,
             "--cauldron" => state.cauldron = true,
             "--plants" => state.plants = true,
@@ -341,6 +345,7 @@ pub struct State {
     guardian: bool,
     bucket: bool,
     copper: bool,
+    trials: bool,
     wither: bool,
     cauldron: bool,
     plants: bool,
@@ -632,6 +637,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.plants {
         return plants::handle(bot, event).await;
+    }
+    if state.trials {
+        return trials::handle(bot, event).await;
     }
     if state.wither {
         return wither::handle(bot, event).await;

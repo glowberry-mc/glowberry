@@ -586,7 +586,7 @@ pub(in crate::game) fn open_replay() -> (TestWorld, Replay) {
         packets.push(join_probe(&mut game, [8.5, 300., 8.5]));
         let player = &mut game.players[index];
         player.uuid = uuid::Uuid::from_u128(index as u128 + 1);
-        player.name = format!("P{index}").into();
+        player.name = format!("P{index}");
         player.awaiting_teleport = None;
         names.insert(index as u128 + 1, format!("P{index}"));
     }

@@ -502,3 +502,46 @@ GLOWBERRY_GUARDIAN_SPAWNS="$ref/guardian-spawns.txt" cargo test -p glowberry-ser
 creature lists on each face of a monument and one block beyond. The
 [structure replay](../structure-probe/README.md#guardian-bounds-and-elders)
 combines these rows with the start and the three elder saves.
+
+## Trial chambers
+
+```sh
+for plots in trials vaults ominous; do
+    tools/spawn-probe/run.sh "$plots" "$ref/$plots"
+done
+GLOWBERRY_TRIAL_TRACE="$ref/trials/trials.txt" \
+GLOWBERRY_VAULT_TRACE="$ref/vaults/vaults.txt" \
+GLOWBERRY_OMINOUS_TRACE="$ref/ominous/ominous.txt" \
+cargo test -p glowberry-server --lib -- trials_match_vanilla vaults_match_vanilla releases_match_vanilla
+```
+
+Each mode runs the plots in the script of the same name. `trials.txt`
+explains the format. The probe reseeds the world's random before each tick,
+so the trial and vault replays compare every change to the block, its saved
+data, the packets two players see, the mobs and the items in order.
+
+- `trials.txt` fights every shipped configuration to its reward, plain and
+  ominous. It also adds a second player late, turns trials with Bad Omen and
+  Trial Omen, reloads them midway and changes the game rules, difficulty,
+  walls and range.
+- `vaults.txt` offers right and wrong keys, opens plain and ominous vaults
+  with several players, and reloads them while they pay out.
+- `ominous.txt` releases 64 of each item. The spread of a shot is an entity's
+  own random, so the replay compares each axis as a distribution.
+
+## Breezes
+
+```sh
+tools/spawn-probe/run.sh breezes "$ref/breezes"
+GLOWBERRY_BREEZE_TRACE="$ref/breezes/breezes.txt" cargo test -p glowberry-server --lib breezes_match_vanilla
+```
+
+A breeze draws from its own random. The replay fights a standing player on
+open ground on three difficulties, under a roof and with nobody there. It
+compares the time between moves, jump angles and speeds, landing places,
+slides, shot counts and aim. Each pair of distributions has to agree to
+within what chance allows one time in a thousand.
+
+The other plots are certain and compared tick by tick: 15 projectiles
+fired at a breeze, the throw from both kinds of wind charge, a button with
+`mob_griefing` off and on, and the landing sound after three falls.
