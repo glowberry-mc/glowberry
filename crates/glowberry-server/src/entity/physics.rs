@@ -177,6 +177,11 @@ pub trait Terrain {
         [[-limit, limit]; 2]
     }
 
+    /// The height below which nothing survives.
+    fn void(&self) -> f64 {
+        f64::from(crate::world::chunk::MIN_Y - 64)
+    }
+
     fn bright_outside(&self) -> bool {
         true
     }
@@ -244,6 +249,10 @@ impl Terrain for crate::world::World {
     fn seals_below(&self, state: BlockState) -> bool {
         self.block_rules
             .face_supports(state, Direction::Down, crate::block::Support::Full)
+    }
+
+    fn void(&self) -> f64 {
+        f64::from(self.min_y()) - 64.
     }
 
     fn border_bounds(&self) -> [[f64; 2]; 2] {

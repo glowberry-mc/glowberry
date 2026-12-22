@@ -211,3 +211,46 @@ fn a_mob_moved_every_tick_is_never_shown_afresh() {
         "{x} {y} {z}"
     );
 }
+
+#[test]
+fn a_command_into_the_end_keeps_the_way_a_mob_faces() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = open_game(dir.path());
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    summon(&mut game, "bat", ",Rotation:[37f,12f]");
+    // The command can't name the End while it is off, which it is for every
+    // other test in this process.
+    let slot = slots(&game)[0];
+    let id = game.entities.identity(slot).0;
+    let to = [22.5, 75., 6.5];
+    game.transfer_tree(id, Dimension::Overworld, Dimension::End, to, None);
+    game.enter(Dimension::End);
+    let [slot] = slots(&game)[..] else {
+        panic!("the bat should be alone in the End")
+    };
+    let bat = game.entities.mob(slot);
+    assert_eq!([bat.yaw, bat.pitch, bat.head_yaw], [37., 12., 37.]);
+}
+
+#[test]
+fn the_void_reaches_mobs_that_never_move() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = open_game(dir.path());
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    summon(&mut game, "bat", "");
+    console(&mut game, "tp @e[tag=moved] 3.5 -600 2.5");
+    game.tick();
+    game.tick();
+    let [slot] = slots(&game)[..] else {
+        panic!("the bat should have survived the first hit")
+    };
+    assert_eq!(game.entities.mob(slot).health, 2.);
+    for _ in 0..12 {
+        game.tick();
+    }
+    assert!(
+        slots(&game)
+            .iter()
+            .all(|&slot| game.entities.mob(slot).health <= 0.)
+    );
+}

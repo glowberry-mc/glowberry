@@ -29,7 +29,7 @@ use super::{
     physics::{self, BubbleContact, BubbleSurfaces, Terrain},
     saved,
 };
-use crate::{rng::Rng, vitals::DamageKind, world::chunk::MIN_Y};
+use crate::{rng::Rng, vitals::DamageKind};
 
 pub const BABY_AGE: i32 = -24_000;
 pub const BREEDING_COOLDOWN: i32 = 6000;
@@ -1643,7 +1643,8 @@ impl Mob {
         {
             return None;
         }
-        let animate = self.flags.0 / MobFlags::DAMAGE_TICK <= 10 || bypass;
+        // Even the void has to wait between hits.
+        let animate = self.flags.0 / MobFlags::DAMAGE_TICK <= 10;
         let taken = if animate {
             self.flags.clear_damage_cooldown();
             self.flags.0 |= 20 * MobFlags::DAMAGE_TICK;
@@ -1929,6 +1930,9 @@ impl Mob {
             // seated after its own tick (so it pushes from its previous
             // position); a player rider is seated on the vehicle's turn or
             // moved by the controlling client.
+            if self.pos[1] < terrain.void() {
+                result.damage = Some((Hazard::Void, 4.));
+            }
             if result.damage.is_none() {
                 self.advance_life(rng, &mut result);
             }
@@ -2100,7 +2104,7 @@ impl Mob {
         } else if moved.delta[1] < 0.0 && !web && !slow_falling && levitation == 0 {
             self.fall -= moved.delta[1];
         }
-        if self.pos[1] < f64::from(MIN_Y - 64) {
+        if self.pos[1] < terrain.void() {
             result.damage = Some((Hazard::Void, 4.));
         }
         let airborne = !matches!(

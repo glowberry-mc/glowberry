@@ -336,6 +336,8 @@ impl Game {
         portal: Option<f32>,
     ) {
         let turn = portal.unwrap_or(0.);
+        // The End portal leaves everything facing west.
+        let to_platform = portal.is_some() && to == Dimension::End;
         self.enter(from);
         let Some(root) = self.entities.by_id(root_id) else {
             return;
@@ -376,7 +378,7 @@ impl Game {
                     };
                     value
                 };
-                if !relocate(&mut value, target, turn, to == Dimension::End) {
+                if !relocate(&mut value, target, turn, to_platform) {
                     return;
                 }
                 uuids.push(uuid::Uuid::from_u128(uuid));
