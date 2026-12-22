@@ -1221,6 +1221,88 @@ fn a_raid_wakes_with_the_raiders_it_had() {
 }
 
 #[test]
+fn a_raider_that_comes_and_goes_counts_once() {
+    const FAR: ChunkPos = ChunkPos { x: 4, z: 4 };
+    let (_dir, mut game) = village(9);
+    let _client = join_probe(&mut game, HERO);
+    game.call_raid(0, 1);
+    field(&mut game);
+    let fielded = raiders(&game);
+    game.entities.put(fielded[0], [72.5, -60., 72.5]);
+    let health = game.world.raids.list[0].total_health;
+    for _ in 0..3 {
+        unload(&mut game, |pos| pos == FAR);
+        tick(&mut game, 25);
+        let raid = &game.world.raids.list[0];
+        assert_eq!(raid.members.len(), fielded.len() - 1);
+        assert!(raid.total_health < health);
+        load(&mut game, FAR);
+        tick(&mut game, 25);
+        let raid = &game.world.raids.list[0];
+        assert_eq!(raid.members.len(), fielded.len());
+        assert_eq!(raid.total_health, health);
+    }
+    let back = raiders(&game)
+        .into_iter()
+        .find(|&slot| game.entities.mob(slot).pos[0] > 64.)
+        .unwrap();
+    slay(&mut game, back, None);
+    game.sweep_entities();
+    tick(&mut game, 25);
+    let raid = &game.world.raids.list[0];
+    assert_eq!(raid.members.len(), fielded.len() - 1);
+    assert_eq!(raid.total_health, health);
+}
+
+#[test]
+fn unloading_the_village_over_and_over_only_delays_the_win() {
+    let (_dir, mut game) = village(9);
+    let _client = join_probe(&mut game, HERO);
+    game.call_raid(0, 1);
+    game.world.raids.list[0].waves = 1;
+    field(&mut game);
+    for slot in raiders(&game) {
+        slay(&mut game, slot, Some(0));
+    }
+    // A chunk a raider could be in stays away throughout.
+    unload(&mut game, |pos| pos == ChunkPos { x: 4, z: 4 });
+    let home = ChunkPos { x: 0, z: 0 };
+    let mut rounds = 0;
+    while game.world.raids.list[0].status == Status::Ongoing {
+        rounds += 1;
+        assert!(rounds < 10, "still waiting");
+        unload(&mut game, |pos| pos == home);
+        tick(&mut game, 1);
+        load(&mut game, home);
+        tick(&mut game, 200);
+    }
+    assert_eq!(game.world.raids.list[0].status, Status::Victory);
+    assert!(rounds > 1);
+}
+
+#[test]
+fn a_wave_lands_inside_a_border_that_has_shrunk() {
+    let (_dir, mut game) = village(9);
+    let _client = join_probe(&mut game, HERO);
+    game.call_raid(0, 1);
+    while game.world.raids.list[0].landing.is_none() {
+        game.tick_raids();
+    }
+    let mut border = game.world.border();
+    border.packet.center = [8.5, 8.5];
+    border.packet.size = 64.;
+    border.packet.target = 64.;
+    game.world.set_border(border);
+    field(&mut game);
+    let landed = raiders(&game);
+    assert!(!landed.is_empty());
+    for slot in landed {
+        let at = game.entities.mob(slot).pos;
+        assert!(at[0].abs() < 41. && at[2].abs() < 41., "{at:?}");
+    }
+}
+
+#[test]
 fn raiders_tour_the_beds_around_them() {
     let (_dir, mut game) = village(9);
     let _client = join_probe(&mut game, HERO);
