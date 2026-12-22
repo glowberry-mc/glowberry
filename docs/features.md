@@ -68,11 +68,15 @@ Use a fresh test world. Previously saved void chunks stay void. End cities, the 
 
 ## Mobs and entities
 
-Farm animals, villagers, cod, salmon, tropical fish, pufferfish, squid, glow squid, axolotls, tadpoles, zombies, frostbite, creepers, skeletons, strays, spiders, cave spiders, slimes, endermen, piglins, piglin brutes, zombified piglins, hoglins, zoglins, arrows, ice balls, End crystals, falling blocks, dropped items and experience orbs load and save in each dimension's vanilla entity regions. Unsupported entities and passenger trees stay untouched in the world files for vanilla to load again.
+Farm animals, villagers, cod, salmon, tropical fish, pufferfish, squid, glow squid, axolotls, tadpoles, zombies, frostbite, creepers, skeletons, strays, spiders, cave spiders, slimes, endermen, piglins, piglin brutes, zombified piglins, hoglins, zoglins, arrows, ice balls, End crystals, armour stands, falling blocks, dropped items and experience orbs load and save in each dimension's vanilla entity regions. Unsupported entities and passenger trees stay untouched in the world files for vanilla to load again.
 
 Operators can use `/kill @e[type=pig]` to kill loaded pigs or `/kill @e[type=item]` to clear dropped items. **`/kill @e` includes players across all open dimensions.** Add a distance such as `distance=..16` to stay within 16 blocks in the current dimension. With `mob_drops` on, mobs drop their usual loot and can drop experience if a player hit them recently. Unsupported entities and passenger trees are outside the simulation and `/kill` leaves them alone.
 
 Use `/kill @e[type=#minecraft:undead]` for a type tag or `/kill @e[type=!player,type=!item]` to spare players and dropped items. The `name` filter uses the server's English names, such as `/kill @e[name="Primed TNT"]`. A dropped item's entity name takes precedence over the stack's `item_name`. Potions and tipped arrows take their names from their contents. An anvil rename does not change this filter.
+
+### Armour stands
+
+Place a stand by hand or from a dispenser, then click it to put on, swap or take off armour and held items. A stand's height, arms, base plate, pose, name and locked slots all come from vanilla's NBT with `/summon armor_stand`, and `Marker` stands take no space. Two quick hits break one and drop it with everything it wears. Stands fall, float, ride and are pushed by pistons and water as in vanilla, and worn enchantments still work. Saves load both ways with vanilla.
 
 ### Natural spawning
 
@@ -111,7 +115,7 @@ Redstone runs in vanilla's order, tick for tick. The [redstone probe](../tools/r
 - **Power and logic.** Wire, torches, repeaters, comparators, levers, buttons, pressure plates, tripwire, daylight detectors, lamps, redstone blocks, target blocks, note blocks and trapped chests carry and switch power. Copper bulbs toggle and bells ring on a rising edge, including a pulse from a lightning rod.
 - **Pistons and observers.** Pistons and sticky pistons push up to 12 blocks with slime, honey and quasi-connectivity. Moving blocks push nearby entities. Slime launches them, including primed TNT and falling blocks. Honey carries grounded entities sideways. A shulker box broken by a piston keeps its contents. Observers watch for changes.
 - **Rails, doors and TNT.** Powered and activator rails light along their line, and rail junctions switch with power. Detector rails recheck occupied tracks every 20 ticks. Comparators read container carts and command carts through the rail. Doors, trapdoors and fence gates open when powered. Powered TNT primes, falls and explodes.
-- **Containers and comparators.** Dispensers shoot arrows, prime TNT and throw other items out. Droppers pass items into the container they face and keep the item if it will not fit. Hoppers and droppers work with brewing stands, composters, crafters, decorated pots, chiselled bookshelves, jukeboxes, shelves and container minecarts. Hoppers move items between containers, collect dropped stacks and lock when powered. Comparators read chests, barrels, hoppers, furnaces, dispensers, droppers, shulker boxes, cakes, composters and cauldrons.
+- **Containers and comparators.** Dispensers shoot arrows, prime TNT, place and dress armour stands and throw other items out. Droppers pass items into the container they face and keep the item if it will not fit. Hoppers and droppers work with brewing stands, composters, crafters, decorated pots, chiselled bookshelves, jukeboxes, shelves and container minecarts. Hoppers move items between containers, collect dropped stacks and lock when powered. Comparators read chests, barrels, hoppers, furnaces, dispensers, droppers, shulker boxes, cakes, composters and cauldrons.
 
 Current redstone limits:
 

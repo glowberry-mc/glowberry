@@ -106,6 +106,7 @@ impl Game {
                 crate::entity::painting::NAME,
                 "minecraft:item_frame",
                 "minecraft:glow_item_frame",
+                crate::entity::stand::NAME,
             ])
             .chain(crate::entity::boat::Kind::names())
             .chain(crate::entity::cart::KINDS.map(|k| k.name()))
@@ -127,6 +128,7 @@ impl Game {
                 | crate::entity::painting::NAME
                 | "minecraft:item_frame"
                 | "minecraft:glow_item_frame"
+                | crate::entity::stand::NAME
         ) || crate::entity::cart::Kind::parse(name).is_some()
             || crate::entity::boat::Kind::parse(name).is_some()
             || projectile::TYPES.iter().any(|ty| ty.name == name)
@@ -339,6 +341,7 @@ impl Game {
             EYES => self.tick_eye(slot),
             crate::entity::OMINOUS_ITEMS => self.tick_ominous_item(slot),
             crate::entity::FANGS => self.tick_fangs(slot),
+            crate::entity::STANDS => self.tick_armor_stand(slot),
             _ => self.tick_mob(slot, shade),
         }
         if let Some(before) = before {

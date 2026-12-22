@@ -424,6 +424,9 @@ impl Game {
                 if mob.health > 0.0 && mob.death_ticks < 20 {
                     consider(Living::Mob(other), mob.uuid.as_u128(), mob.pos, mob.bbox());
                 }
+            } else if other.pool() == crate::entity::STANDS && !self.entities.intangible(other) {
+                let stand = self.entities.stand(other);
+                consider(Living::Stand(other), stand.uuid, stand.pos, stand.bounds());
             }
         });
 
@@ -618,6 +621,8 @@ impl Game {
         self.entities.visit_sections(&area, |other| {
             if other.is_mob() && self.entities.mob(other).health > 0.0 {
                 targets.push(Living::Mob(other));
+            } else if other.pool() == crate::entity::STANDS && !self.entities.intangible(other) {
+                targets.push(Living::Stand(other));
             }
         });
         let cause = self.fireball_shooter(owner);
@@ -659,6 +664,9 @@ impl Game {
                 Living::Mob(slot) => {
                     self.damage_mob_from(slot, damage, "minecraft:fireworks", source, 0, false);
                 }
+                Living::Stand(slot) => {
+                    self.damage_stand(slot, damage, DamageKind::Fireworks, source);
+                }
             }
         }
     }
@@ -688,6 +696,9 @@ impl Game {
         match victim {
             Living::Player(index) => {
                 self.hurt_with_source(index, source_kind, damage, source);
+            }
+            Living::Stand(stand) => {
+                self.damage_stand(stand, damage, source_kind, source);
             }
             Living::Mob(target) => {
                 self.damage_mob_from(
@@ -868,28 +879,34 @@ impl Game {
             direction: Some([velocity[0], velocity[2]]),
             ..HitSource::default()
         };
+        let kind = if shooter.is_some() {
+            DamageKind::Fireball
+        } else {
+            DamageKind::UnattributedFireball
+        };
         match victim {
+            Living::Stand(target) => {
+                let stand = self.entities.stand_mut(target);
+                let previous = stand.fire;
+                if !large {
+                    stand.ignite(fireball::BURN_TICKS);
+                }
+                if !self.damage_stand(target, direct_damage, kind, source) {
+                    self.entities.stand_mut(target).set_fire(previous);
+                }
+            }
             Living::Mob(target) => {
                 let mob = self.entities.mob_mut(target);
                 let previous = mob.fire;
                 if !large {
                     mob.ignite(fireball::BURN_TICKS);
                 }
-                let name = if shooter.is_some() {
-                    "minecraft:fireball"
-                } else {
-                    "minecraft:unattributed_fireball"
-                };
+                let name = kind.registry_name();
                 if !self.damage_mob_from(target, direct_damage, name, source, 0, false) {
                     self.entities.mob_mut(target).fire = previous;
                 }
             }
             Living::Player(index) => {
-                let kind = if shooter.is_some() {
-                    DamageKind::Fireball
-                } else {
-                    DamageKind::UnattributedFireball
-                };
                 let previous = self.players[index].projectile_fire;
                 if !large {
                     self.set_player_alight(index, fireball::BURN_TICKS);
@@ -940,6 +957,9 @@ impl Game {
         };
         let hurt = match victim {
             Living::Mob(target) => self.damage_mob_from(target, amount, name, source, 0, false),
+            Living::Stand(target) => {
+                self.damage_stand(target, amount, DamageKind::named(name).unwrap(), source)
+            }
             Living::Player(index) => {
                 self.hurt_with_source(index, DamageKind::named(name).unwrap(), amount, source)
             }

@@ -63,6 +63,7 @@ enum Target {
     Player(usize),
     Mob(Slot),
     Crystal(Slot),
+    Stand(Slot),
 }
 
 impl Game {
@@ -506,6 +507,12 @@ impl Game {
             {
                 let crystal = self.entities.crystal(slot);
                 consider(Target::Crystal(slot), crystal.id, crystal.pos, bounds);
+            } else if slot.pool() == crate::entity::STANDS
+                && !self.entities.intangible(slot)
+                && let Some(bounds) = self.entities.bounds(slot)
+            {
+                let stand = self.entities.stand(slot);
+                consider(Target::Stand(slot), stand.id, stand.pos, bounds);
             }
         });
         let arrow = self.entities.arrow_mut(slot);
@@ -599,6 +606,7 @@ impl Game {
         let (target_id, target_type) = match target {
             Target::Player(index) => (self.players[index].entity_id, "minecraft:player"),
             Target::Crystal(slot) => (self.entities.crystal(slot).id, crate::entity::crystal::NAME),
+            Target::Stand(slot) => (self.entities.stand(slot).id, crate::entity::stand::NAME),
             Target::Mob(slot) => {
                 let mob = self.entities.mob(slot);
                 (mob.id, mob.type_id.name())
@@ -621,6 +629,11 @@ impl Game {
             }
             Target::Mob(slot) => {
                 super::effects::Living::Mob(slot)
+                    .enchantment_context(self)
+                    .event
+            }
+            Target::Stand(slot) => {
+                super::effects::Living::Stand(slot)
                     .enchantment_context(self)
                     .event
             }
@@ -703,6 +716,7 @@ impl Game {
                 landed
             }
             Target::Crystal(victim) => self.hit_crystal(victim, owner.map(|(id, ..)| id), false),
+            Target::Stand(victim) => self.damage_stand(victim, damage, kind, source),
             Target::Mob(victim) => {
                 let mob = self.entities.mob_mut(victim);
                 let previous_fire = mob.fire;
@@ -748,6 +762,9 @@ impl Game {
                     Target::Mob(mob) => {
                         self.channel(slot, self.entities.mob(mob).pos, Some(context))
                     }
+                    Target::Stand(stand) => {
+                        self.channel(slot, self.entities.stand(stand).pos, Some(context))
+                    }
                     Target::Crystal(_) => {}
                 }
             }
@@ -759,6 +776,7 @@ impl Game {
             let living = match target {
                 Target::Player(index) => Some(super::effects::Living::Player(index)),
                 Target::Mob(slot) => Some(super::effects::Living::Mob(slot)),
+                Target::Stand(slot) => Some(super::effects::Living::Stand(slot)),
                 Target::Crystal(_) => None,
             };
             if let Some(living) = living {

@@ -308,6 +308,7 @@ impl Game {
                             super::paintings::pairing(entities.painting(slot))
                         }
                         crate::entity::FRAMES => super::frames::pairing(entities.frame(slot)),
+                        crate::entity::STANDS => super::stands::pairing(entities.stand(slot)),
                         CRYSTALS => super::crystals::pairing(entities.crystal(slot)),
                         crate::entity::FANGS => {
                             smallvec::smallvec![super::mobs::illager::pair_fangs(
@@ -355,6 +356,7 @@ impl Game {
                 CLOUDS => self.sync_cloud(slot, has_viewers),
                 BOBBERS => self.sync_bobber(slot, has_viewers),
                 EYES => self.sync_eye(slot, has_viewers),
+                crate::entity::STANDS => self.sync_stand(slot, has_viewers),
                 _ => self.sync_mob(slot, has_viewers),
             }
         }
@@ -475,6 +477,7 @@ fn visible(entities: &Entities, slot: Slot, player: &super::Player) -> bool {
             super::ominous::visible(entities.ominous_item(slot), player, range)
         }
         EYES => super::eyes::visible(entities.eye(slot), player, range),
+        crate::entity::STANDS => super::stands::visible(entities, slot, player, range),
         _ => entities.mob(slot).visible_from(player.position, range),
     }
 }

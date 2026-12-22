@@ -1,0 +1,115 @@
+# What breaks an armour stand and what comes off it.
+plot second hit
+each 1 2 3 4 5 6 7 | cmd kill @e[type=!player] ; cmd summon armor_stand 8.5 80 8.5 ; tick 2 ; Alice hit last ; tick $ ; Alice hit last ; tick 1
+plot dressed
+cmd summon armor_stand 8.5 80 8.5 {ShowArms:1b,CustomName:"Bert",equipment:{head:{id:"minecraft:iron_helmet",count:1},chest:{id:"minecraft:iron_chestplate",count:1},legs:{id:"minecraft:iron_leggings",count:1},feet:{id:"minecraft:iron_boots",count:1},mainhand:{id:"minecraft:stick",count:7},offhand:{id:"minecraft:bone",count:1}}}
+tick 2
+Alice hit e1
+tick 1
+Alice hit e1
+tick 1
+plot cursed
+cmd summon armor_stand 8.5 80 8.5 {equipment:{head:{id:"minecraft:iron_helmet",count:1,components:{"minecraft:enchantments":{"minecraft:vanishing_curse":1}}},chest:{id:"minecraft:iron_chestplate",count:1,components:{"minecraft:damage":100,"minecraft:enchantments":{"minecraft:thorns":7}}}},drop_chances:{chest:0.0f}}
+tick 2
+Alice hit e1
+tick 1
+Alice hit e1
+tick 1
+plot no drops
+cmd gamerule entity_drops false
+cmd summon armor_stand 8.5 80 8.5 {equipment:{head:{id:"minecraft:iron_helmet",count:1}}}
+tick 2
+Alice hit e1
+Alice hit e1
+tick 1
+cmd gamerule entity_drops true
+cmd gamerule mob_drops false
+cmd summon armor_stand 8.5 80 8.5 {equipment:{head:{id:"minecraft:iron_helmet",count:1}}}
+tick 2
+Alice hit last
+Alice hit last
+tick 1
+cmd gamerule mob_drops true
+plot who hits
+cmd gamemode creative Alice
+cmd summon armor_stand 8.5 80 8.5 {CustomName:"Bert",equipment:{head:{id:"minecraft:iron_helmet",count:1}}}
+tick 2
+Alice hit last
+tick 1
+cmd summon armor_stand 8.5 80 8.5 {Invulnerable:1b,equipment:{head:{id:"minecraft:iron_helmet",count:1}}}
+tick 2
+Alice hit last
+tick 1
+cmd kill @e[type=!player]
+cmd summon armor_stand 8.5 80 8.5 {Marker:1b}
+tick 2
+Alice hit last
+tick 1
+cmd kill @e[type=!player]
+cmd gamemode adventure Alice
+cmd summon armor_stand 8.5 80 8.5
+tick 2
+Alice hit last
+Alice hit last
+tick 1
+cmd kill @e[type=!player]
+cmd gamemode spectator Alice
+cmd summon armor_stand 8.5 80 8.5
+tick 2
+Alice hit last
+Alice hit last
+tick 1
+cmd kill @e[type=!player]
+cmd gamemode survival Alice
+cmd summon armor_stand 8.5 80 8.5 {Invulnerable:1b}
+tick 2
+Alice hit last
+Alice hit last
+tick 1
+cmd kill @e[type=!player]
+cmd summon armor_stand 8.5 80 8.5 {Marker:1b}
+tick 2
+Alice hit last
+Alice hit last
+tick 1
+cmd kill @e[type=!player]
+cmd summon armor_stand 8.5 80 8.5 {Invisible:1b}
+tick 2
+Alice hit last
+Alice hit last
+tick 1
+cmd kill @e[type=!player]
+cmd summon armor_stand 8.5 80 8.5 {Small:1b}
+tick 2
+Alice hit last
+Alice hit last
+tick 1
+cmd kill @e[type=!player]
+cmd summon armor_stand 8.5 80 8.5
+tick 2
+Alice at 8.5 80 2.0
+Alice hit last
+tick 1
+Alice at 8.5 80 5.5
+plot two players
+cmd summon armor_stand 8.5 80 8.5
+tick 2
+Alice hit e1
+tick 1
+Bob hit e1
+tick 1
+plot weapons
+each diamond_sword stick iron_axe bow diamond_axe mace trident netherite_spear | cmd kill @e[type=!player] ; cmd item replace entity Alice weapon.mainhand with $ ; cmd summon armor_stand 8.5 80 8.5 ; tick 30 ; Alice hit last ; tick 1 ; Alice hit last ; tick 1
+plot enchanted weapon
+cmd item replace entity Alice weapon.mainhand with diamond_sword[enchantments={fire_aspect:2,knockback:2}]
+cmd summon armor_stand 8.5 80 8.5
+tick 30
+Alice hit last
+tick 1
+Alice hit last
+tick 3
+plot half broken
+cmd summon armor_stand 8.5 80 8.5
+tick 2
+Alice hit e1
+tick 1

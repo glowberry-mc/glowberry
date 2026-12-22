@@ -1,8 +1,12 @@
 use super::*;
 use crate::{
-    entity::mob::{
-        Mob,
-        vanilla::{illager, mounts, nether},
+    entity::{
+        STANDS,
+        mob::{
+            Mob,
+            vanilla::{illager, mounts, nether},
+        },
+        stand::Stand,
     },
     inventory,
 };
@@ -201,6 +205,11 @@ pub(super) fn count(game: &mut Game, sender: Sender, ctx: &Context<'_>) -> Resul
                                 .sum()
                         })
                     }
+                    STANDS => slots
+                        .clone()
+                        .filter_map(|i| stand_slot(pool.stand(slot), i))
+                        .map(check)
+                        .sum(),
                     _ if slot.is_mob() => {
                         mob_slots(pool.mob(slot), slots.clone(), item.is_some(), check)
                     }
@@ -212,6 +221,16 @@ pub(super) fn count(game: &mut Game, sender: Sender, ctx: &Context<'_>) -> Resul
     }
     game.enter(home);
     Ok(total)
+}
+
+fn stand_slot(stand: &Stand, index: usize) -> Option<&ItemStack> {
+    let slot = match index {
+        98 | 99 => index - 98,
+        100..=103 => index - 100 + crate::entity::stand::FEET,
+        105 | 106 => index - 105 + crate::entity::stand::HEAD + 1,
+        _ => return None,
+    };
+    Some(stand.worn(slot))
 }
 
 fn mob_slots(

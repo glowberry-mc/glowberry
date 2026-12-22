@@ -104,6 +104,7 @@ impl Living {
     pub(super) fn position(self, game: &Game) -> [f64; 3] {
         match self {
             Self::Mob(slot) => game.entities.mob(slot).pos,
+            Self::Stand(slot) => game.entities.stand(slot).pos,
             Self::Player(index) => game.players[index].position,
         }
     }
@@ -111,6 +112,7 @@ impl Living {
     pub(super) fn bounds(self, game: &Game) -> Aabb {
         match self {
             Self::Mob(slot) => game.entities.mob(slot).bbox(),
+            Self::Stand(slot) => game.entities.stand(slot).bounds(),
             Self::Player(index) => game.players[index].hitbox(),
         }
     }
@@ -125,13 +127,23 @@ impl Living {
     fn grounded(self, game: &Game) -> bool {
         match self {
             Self::Mob(slot) => game.entities.mob(slot).on_ground,
+            Self::Stand(slot) => game.entities.stand(slot).grounded(),
             Self::Player(index) => game.players[index].on_ground,
+        }
+    }
+
+    pub(super) fn velocity(self, game: &Game) -> [f64; 3] {
+        match self {
+            Self::Mob(slot) => game.entities.mob(slot).vel,
+            Self::Stand(slot) => game.entities.stand(slot).vel,
+            Self::Player(index) => game.players[index].known_movement,
         }
     }
 
     pub(super) fn resistance_scale(self, game: &Game) -> f64 {
         match self {
             Self::Mob(slot) => game.entities.mob(slot).knockback_scale(),
+            Self::Stand(slot) => game.entities.stand(slot).knockback_scale(),
             Self::Player(index) => game.players[index].knockback_scale(),
         }
     }
@@ -322,6 +334,13 @@ impl Game {
             && let Some(slot) = self.entities.by_id(id).filter(|s| s.is_mob())
         {
             Living::Mob(slot)
+        } else if player.tracking.contains(&id)
+            && let Some(slot) = self
+                .entities
+                .by_id(id)
+                .filter(|s| s.pool() == crate::entity::STANDS)
+        {
+            Living::Stand(slot)
         } else {
             return;
         };
@@ -514,6 +533,14 @@ impl Game {
                 if mob.health > 0.0 && intersects(&area, &mob.bbox()) {
                     targets.push(Living::Mob(slot));
                 }
+            } else if slot.pool() == crate::entity::STANDS
+                && !self.entities.intangible(slot)
+                && self
+                    .entities
+                    .bounds(slot)
+                    .is_some_and(|bounds| intersects(&area, &bounds))
+            {
+                targets.push(Living::Stand(slot));
             }
         });
         targets
@@ -550,6 +577,15 @@ impl Game {
                 }
                 true
             }
+            Living::Stand(slot) => {
+                if !self.damage_stand(slot, damage, kind, HitSource::melee(attacker)) {
+                    return false;
+                }
+                let strength = knockback * target.resistance_scale(self);
+                self.entities.stand_mut(slot).knockback(facing, strength);
+                self.stand_thorns(slot, index);
+                true
+            }
         }
     }
 
@@ -560,6 +596,7 @@ impl Game {
             match target {
                 Living::Player(i) => self.set_player_alight(i, flame),
                 Living::Mob(slot) => self.entities.mob_mut(slot).ignite(flame),
+                Living::Stand(slot) => self.entities.stand_mut(slot).ignite(flame),
             }
         }
         for effect in enchantments::inflicted(weapon, context, &mut self.rng) {
@@ -667,6 +704,7 @@ impl Game {
                     }
                     mob.sync.mark_urgent();
                 }
+                Living::Stand(slot) => self.entities.stand_mut(slot).push(impulse),
             }
         }
     }

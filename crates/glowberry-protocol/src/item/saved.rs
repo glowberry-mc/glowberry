@@ -97,7 +97,10 @@ impl ItemStack {
         let invalid = DecodeError::Invalid;
         let name = nbt.str("id").ok_or(invalid("saved item has no id"))?;
         let item = StaticRegistry::get("minecraft:item")
-            .and_then(|items| items.id_of(name))
+            .and_then(|items| match name.contains(':') {
+                true => items.id_of(name),
+                false => items.id_of(&format!("minecraft:{name}")),
+            })
             .filter(|&id| id != 0)
             .ok_or(invalid("saved item has an unknown id"))?;
         let count = match nbt.get("count") {

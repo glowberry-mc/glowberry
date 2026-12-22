@@ -128,6 +128,7 @@ mod shriekers;
 mod sleep;
 mod spawners;
 mod spawning;
+mod stands;
 mod statistics;
 mod stats;
 mod storage;
@@ -2205,10 +2206,13 @@ impl Game {
             play::Serverbound::Interact {
                 entity_id,
                 hand,
+                location,
                 secondary,
             } => {
                 self.set_sneaking(index, secondary);
-                self.interact_mob(index, entity_id, hand);
+                if !self.use_stand(index, entity_id, hand, location) {
+                    self.interact_mob(index, entity_id, hand);
+                }
             }
             play::Serverbound::UseItem(packet) => self.use_equipped_item(index, packet),
             play::Serverbound::PickItemFromBlock(packet) => self.pick_block(index, packet),
@@ -2462,6 +2466,7 @@ impl Game {
         let Game {
             players,
             world,
+            entities,
             rules,
             changes,
             ..
@@ -2482,7 +2487,7 @@ impl Game {
         let mut pass = false;
         let mut wear = 0;
         if can_use && !handled {
-            let obstacles: Vec<Aabb> = players.iter().map(Player::hitbox).collect();
+            let obstacles = obstacles(players, entities, pos);
             let before = world.block(pos);
             let mut level = BlockWorld::new(world, rules, changes);
             let result = block::use_item_on(&mut level, &actor, item, packet.hand, hit, &obstacles);
@@ -2569,7 +2574,9 @@ impl Game {
             self.open_sign(index, pos, true);
         }
         if pass {
-            if self.place_wall_entity(index, pos, hit.face, packet.hand) {
+            if self.place_wall_entity(index, pos, hit.face, packet.hand)
+                || self.place_stand(index, hit, packet.hand)
+            {
                 return;
             }
             let slot = bows::hand_slot(&self.players[index], packet.hand);
@@ -3182,6 +3189,24 @@ impl Game {
     }
 }
 
+/// The boxes a player's new block at or beside `pos` must stay clear of.
+fn obstacles(players: &[Player], entities: &Entities, pos: BlockPos) -> Vec<Aabb> {
+    let near = Aabb {
+        min: [pos.x, pos.y, pos.z].map(|v| f64::from(v) - 1.0),
+        max: [pos.x, pos.y, pos.z].map(|v| f64::from(v) + 3.0),
+    };
+    let mut boxes: Vec<_> = players
+        .iter()
+        .filter(|player| player.game_mode != GameMode::Spectator)
+        .map(Player::hitbox)
+        .collect();
+    entities.visit_sections(&near, |slot| {
+        let bounds = entities.blocks_building(slot);
+        boxes.extend(bounds.filter(|bounds| crate::entity::intersects(bounds, &near)));
+    });
+    boxes
+}
+
 /// Sends `level_event`s to players within 64 blocks, and sounds to those
 /// in earshot (16 blocks, further for loud ones), except any left out.
 /// Block ticks and drops are the caller's: see `Game::apply_effects`.
@@ -3311,6 +3336,7 @@ mod tests {
     mod scoreboard;
     #[cfg(not(target_arch = "wasm32"))]
     mod signed_chat;
+    mod stands;
     pub(super) mod storage;
     mod surface;
     mod workstations;

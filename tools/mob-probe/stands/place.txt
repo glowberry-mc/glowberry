@@ -1,0 +1,114 @@
+# Where an armour stand may go and which way it faces.
+plot turning
+cmd item replace entity Alice weapon.mainhand with armor_stand 16
+each 0 22 23 45 67 68 90 112 113 157 158 180 -22 -23 -68 -90 -113 -158 -179 | cmd item replace entity Alice weapon.mainhand with armor_stand 2 ; Alice at 8.5 80 5.5 $ 30 ; Alice use 8 79 8 up 0.5 1 0.5 ; cmd kill @e[type=armor_stand]
+plot landing faces
+cmd item replace entity Alice weapon.mainhand with armor_stand 16
+cmd setblock 8 82 8 stone
+each north south east west up down | cmd item replace entity Alice weapon.mainhand with armor_stand 2 ; Alice use 8 82 8 $ 0.5 0.5 0.5 ; cmd kill @e[type=armor_stand]
+plot landing blocks
+cmd item replace entity Alice weapon.mainhand with armor_stand 16
+each stone_slab stone_slab[type=top] snow[layers=1] snow[layers=4] white_carpet oak_fence cactus soul_sand short_grass tall_grass water lava torch oak_sign farmland dirt_path glass oak_leaves chest[facing=north] hopper lectern flower_pot cobweb powder_snow ladder[facing=north] scaffolding[distance=0] end_rod stone_pressure_plate | cmd item replace entity Alice weapon.mainhand with armor_stand 2 ; cmd setblock 8 80 8 $ ; Alice use 8 80 8 up 0.5 1 0.5 ; cmd kill @e[type=armor_stand] ; cmd setblock 8 80 8 air
+plot room above
+cmd item replace entity Alice weapon.mainhand with armor_stand 16
+each stone water short_grass torch oak_slab[type=top] oak_slab[type=bottom] white_carpet glass_pane | cmd setblock 8 81 8 $ ; Alice use 8 79 8 up 0.5 1 0.5 ; cmd kill @e[type=armor_stand] ; cmd setblock 8 81 8 air
+each stone oak_slab[type=bottom] | cmd setblock 8 82 8 $ ; Alice use 8 79 8 up 0.5 1 0.5 ; cmd kill @e[type=armor_stand] ; cmd setblock 8 82 8 air
+each stone oak_fence oak_trapdoor[facing=west,open=true] | cmd setblock 9 80 8 $ ; Alice use 8 79 8 up 0.5 1 0.5 ; cmd kill @e[type=armor_stand] ; cmd setblock 9 80 8 air
+plot shared cell
+cmd item replace entity Alice weapon.mainhand with armor_stand 16
+cmd summon item 8.5 80 8.5 {Item:{id:stone,count:1},PickupDelay:32767s}
+Alice use 8 79 8 up 0.5 1 0.5
+cmd kill @e[type=!player]
+tick 21
+cmd kill @e[type=!player]
+tick 1
+cmd summon pig 8.5 80 8.5 {NoAI:1b}
+Alice use 8 79 8 up 0.5 1 0.5
+cmd kill @e[type=!player]
+tick 21
+cmd kill @e[type=!player]
+tick 1
+cmd summon pig 9.15 80 8.5 {NoAI:1b}
+Alice use 8 79 8 up 0.5 1 0.5
+cmd kill @e[type=!player]
+tick 21
+cmd kill @e[type=!player]
+tick 1
+cmd summon pig 9.25 80 8.5 {NoAI:1b}
+Alice use 8 79 8 up 0.5 1 0.5
+cmd kill @e[type=!player]
+tick 21
+cmd kill @e[type=!player]
+tick 1
+cmd summon arrow 8.5 80 8.5 {NoGravity:1b}
+Alice use 8 79 8 up 0.5 1 0.5
+cmd kill @e[type=!player]
+tick 21
+cmd kill @e[type=!player]
+tick 1
+cmd summon armor_stand 8.5 80 8.5 {Marker:1b}
+Alice use 8 79 8 up 0.5 1 0.5
+cmd kill @e[type=!player]
+tick 21
+cmd kill @e[type=!player]
+tick 1
+cmd summon armor_stand 8.5 80 8.5 {Small:1b}
+Alice use 8 79 8 up 0.5 1 0.5
+cmd kill @e[type=!player]
+tick 21
+cmd kill @e[type=!player]
+tick 1
+cmd summon experience_orb 8.5 80 8.5
+Alice use 8 79 8 up 0.5 1 0.5
+cmd kill @e[type=!player]
+tick 21
+cmd kill @e[type=!player]
+tick 1
+cmd summon minecart 8.5 80 8.5
+Alice use 8 79 8 up 0.5 1 0.5
+cmd kill @e[type=!player]
+tick 21
+cmd kill @e[type=!player]
+tick 1
+cmd summon oak_boat 8.5 80 8.5
+Alice use 8 79 8 up 0.5 1 0.5
+cmd kill @e[type=!player]
+tick 21
+cmd kill @e[type=!player]
+tick 1
+cmd summon item_frame 8 80 8 {Facing:1b,block_pos:[I;8,80,8]}
+Alice use 8 79 8 up 0.5 1 0.5
+cmd kill @e[type=!player]
+tick 21
+cmd kill @e[type=!player]
+tick 1
+Bob at 8.5 80 8.5
+Alice use 8 79 8 up 0.5 1 0.5
+cmd gamemode spectator Bob
+Alice use 8 79 8 up 0.5 1 0.5
+cmd gamemode survival Bob
+plot item data
+each armor_stand[custom_name="Bert"] armor_stand[entity_data={id:"minecraft:armor_stand",Small:1b,ShowArms:1b,Pose:{Head:[10f,0f,0f]}}] armor_stand[entity_data={id:"minecraft:armor_stand",Marker:1b,Invisible:1b}] armor_stand[entity_data={id:"minecraft:pig",Small:1b}] armor_stand[entity_data={id:"minecraft:armor_stand",Rotation:[45f,10f],Motion:[0.0,1.0,0.0],NoGravity:1b,Health:4f,Tags:["a"]}] armor_stand[entity_data={id:"minecraft:armor_stand",CustomName:"Inner"},custom_name="Outer"] armor_stand[entity_data={id:"minecraft:armor_stand",equipment:{head:{id:"minecraft:stone",count:1}},DisabledSlots:5}] armor_stand[custom_data={a:1}] | cmd item replace entity Alice weapon.mainhand with $ 2 ; Alice use 8 79 8 up 0.5 1 0.5 ; cmd kill @e[type=armor_stand]
+plot modes
+cmd item replace entity Alice weapon.mainhand with armor_stand 4
+cmd gamemode creative Alice
+Alice use 8 79 8 up 0.5 1 0.5
+cmd kill @e[type=armor_stand]
+cmd gamemode adventure Alice
+Alice use 8 79 8 up 0.5 1 0.5
+cmd item replace entity Alice weapon.mainhand with armor_stand[can_place_on={blocks:"stone"}] 4
+Alice use 8 79 8 up 0.5 1 0.5
+cmd kill @e[type=armor_stand]
+cmd gamemode spectator Alice
+Alice use 8 79 8 up 0.5 1 0.5
+cmd gamemode survival Alice
+cmd item replace entity Alice weapon.offhand with armor_stand 4
+cmd item replace entity Alice weapon.mainhand with stick
+Alice use 8 79 8 up 0.5 1 0.5
+Alice use 8 79 8 up 0.5 1 0.5 off
+cmd kill @e[type=armor_stand]
+Alice sneak true
+cmd setblock 8 80 8 chest
+cmd item replace entity Alice weapon.mainhand with armor_stand 4
+Alice use 8 80 8 up 0.5 1 0.5
+Alice sneak false

@@ -14,7 +14,6 @@ const MISSING: [&str; 9] = [
     "crystal",
     "eye",
     "shulker",
-    "armor_stand",
     "display",
     "marker",
     "interaction",

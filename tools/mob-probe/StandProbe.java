@@ -1,0 +1,364 @@
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import io.netty.buffer.ByteBufUtil;
+import io.netty.buffer.Unpooled;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.Holder;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.*;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.gameevent.BlockPositionSource;
+import net.minecraft.world.level.gameevent.GameEvent;
+import net.minecraft.world.level.gameevent.GameEventListener;
+import net.minecraft.world.level.gameevent.PositionSource;
+import net.minecraft.world.level.gamerules.GameRules;
+import net.minecraft.world.level.storage.TagValueOutput;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * Runs the plots in a script file and records what each step does to the
+ * entities and what every client hears about them. The replay reads the
+ * steps back from the recording, so a plot only has to be written once.
+ */
+final class StandProbe {
+    static ServerLevel world;
+    static java.io.PrintWriter out;
+    static final Map<String, Watcher> clients = new LinkedHashMap<>();
+    static final Map<Integer, String> names = new HashMap<>();
+    static final Map<Integer, String> shown = new HashMap<>();
+    static final List<String> events = new ArrayList<>();
+    static int now;
+    static int sequence;
+
+    static void run(ServerLevel level, List<String> scripts) throws Exception {
+        world = level;
+        out = MobProbe.dump;
+        var rules = world.getGameRules();
+        var server = world.getServer();
+        rules.set(GameRules.SPAWN_MOBS, false, server);
+        rules.set(GameRules.ADVANCE_TIME, false, server);
+        rules.set(GameRules.ADVANCE_WEATHER, false, server);
+        rules.set(GameRules.RANDOM_TICK_SPEED, 0, server);
+        MobProbe.forceArea(world, 2);
+        for (var chunk : new BlockPos[]{new BlockPos(8, 80, 8), new BlockPos(8, 96, 8)})
+            world.getChunk(chunk).getListenerRegistry(chunk.getY() >> 4).register(new Ear(chunk));
+        for (var name : List.of("Alice", "Bob")) join(name);
+        for (var script : scripts) play(Path.of(script));
+    }
+
+    /** Each script gets a recording of its own, under the same name. */
+    static void play(Path script) throws Exception {
+        try (var file = new java.io.PrintWriter(Files.newBufferedWriter(Path.of(script.getFileName().toString())))) {
+            out = file;
+            for (var line : Files.readAllLines(script)) {
+                line = line.strip();
+                if (line.isEmpty() || line.startsWith("#")) continue;
+                // each a b c | step $ ; step
+                if (line.startsWith("each ")) {
+                    int bar = line.indexOf('|');
+                    for (var value : line.substring(5, bar).strip().split(" "))
+                        for (var part : line.substring(bar + 1).split(" ; ")) record(part.strip().replace("$", value));
+                } else record(line);
+            }
+        }
+    }
+
+    static void record(String line) throws Exception {
+        out.println("> " + line);
+        step(line);
+        settle();
+    }
+
+    static void join(String name) throws Exception {
+        var client = new Watcher();
+        clients.put(name, client);
+        client.player = client.join(world, new com.mojang.authlib.GameProfile(
+            new java.util.UUID(0, clients.size()), name));
+        names.put(client.player.getId(), name);
+        client.player.setPos(8.5, 80, 5.5);
+        accept(client.player);
+        world.getChunkSource().move(client.player);
+        for (int i = 0; i < 40; i++) {
+            client.player.connection.chunkSender.sendNextChunks(client.player);
+            client.player.connection.chunkSender.onChunkBatchReceivedByClient(64);
+        }
+        client.lines.clear();
+    }
+
+    static void accept(ServerPlayer player) throws Exception {
+        var pending = net.minecraft.server.network.ServerGamePacketListenerImpl.class.getDeclaredField("awaitingPositionFromClient");
+        pending.setAccessible(true);
+        pending.set(player.connection, null);
+    }
+
+    static void command(String line) {
+        var server = world.getServer();
+        server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput()
+            .withCallback((ok, value) -> out.println("R " + ok + " " + value)), line);
+    }
+
+    static void step(String line) throws Exception {
+        var words = line.split(" ");
+        now = 0;
+        switch (words[0]) {
+            case "plot" -> reset();
+            case "cmd" -> command(line.substring(4));
+            case "tick" -> {
+                for (int i = 0; i < Integer.parseInt(words[1]); i++) tick();
+            }
+            case "trace" -> {
+                for (int i = 0; i < Integer.parseInt(words[1]); i++) { tick(); states(); }
+            }
+            case "join" -> join(words[1]);
+            case "leave" -> {
+                var client = clients.remove(words[1]);
+                world.getServer().getPlayerList().remove(client.player);
+            }
+            default -> act(clients.get(words[0]), words);
+        }
+    }
+
+    static void act(Watcher client, String[] words) throws Exception {
+        var player = client.player;
+        var off = words[words.length - 1].equals("off");
+        var hand = off ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
+        switch (words[1]) {
+            case "at" -> {
+                player.setPos(number(words, 2), number(words, 3), number(words, 4));
+                if (words.length > 5) {
+                    player.setYRot((float) number(words, 5));
+                    player.setXRot((float) number(words, 6));
+                }
+                world.getChunkSource().move(player);
+                accept(player);
+            }
+            case "sneak" -> player.setShiftKeyDown(Boolean.parseBoolean(words[2]));
+            case "input" -> player.connection.handlePlayerInput(new ServerboundPlayerInputPacket(
+                new net.minecraft.world.entity.player.Input(false, false, false, false, false, words[2].equals("sneak"), false)));
+            case "use" -> {
+                var pos = new BlockPos((int) number(words, 2), (int) number(words, 3), (int) number(words, 4));
+                var at = new Vec3(pos.getX() + number(words, 6), pos.getY() + number(words, 7), pos.getZ() + number(words, 8));
+                player.connection.handleUseItemOn(new ServerboundUseItemOnPacket(hand,
+                    new BlockHitResult(at, Direction.byName(words[5]), pos, false), ++sequence));
+            }
+            case "air" -> player.connection.handleUseItem(new ServerboundUseItemPacket(hand, ++sequence, player.getYRot(), player.getXRot()));
+            case "tap" -> player.connection.handleInteract(new ServerboundInteractPacket(id(words[2]), hand,
+                new Vec3(number(words, 3), number(words, 4), number(words, 5)), player.isShiftKeyDown()));
+            case "hit" -> player.connection.handleAttack(new ServerboundAttackPacket(id(words[2])));
+            default -> throw new IllegalArgumentException(String.join(" ", words));
+        }
+    }
+
+    static double number(String[] words, int index) { return Double.parseDouble(words[index]); }
+
+    static int id(String name) {
+        // The newest entity other than a drop.
+        if (name.equals("last")) return entities().stream().filter(e -> !(e instanceof ItemEntity)).toList().getLast().getId();
+        return names.entrySet().stream().filter(e -> e.getValue().equals(name)).findFirst().orElseThrow().getKey();
+    }
+
+    /** One tick in the server's own order: the level, then each connection. */
+    static void tick() throws Exception {
+        now++;
+        MinecraftClock.advance(world);
+        world.tick(() -> true);
+        for (var client : List.copyOf(clients.values())) {
+            client.player.connection.tick();
+            accept(client.player);
+        }
+        events();
+    }
+
+    static void events() {
+        for (var line : events) out.println("V " + now + " " + line);
+        events.clear();
+        for (var entry : clients.entrySet()) {
+            for (var line : entry.getValue().lines) out.println(entry.getKey() + " " + now + " " + line);
+            entry.getValue().lines.clear();
+        }
+    }
+
+    static void settle() {
+        label();
+        events();
+        states();
+        for (var entry : clients.entrySet()) {
+            var player = entry.getValue().player;
+            var held = "main " + stack(player.getMainHandItem()) + " off " + stack(player.getOffhandItem())
+                + " riding " + (player.getVehicle() == null ? "-" : name(player.getVehicle().getId()));
+            if (!held.equals(entry.getValue().held)) out.println("H " + entry.getKey() + " " + held);
+            entry.getValue().held = held;
+        }
+    }
+
+    static List<Entity> entities() {
+        var all = new ArrayList<Entity>();
+        for (var entity : world.getAllEntities()) if (!(entity instanceof Player)) all.add(entity);
+        all.sort(java.util.Comparator.comparingInt(Entity::getId));
+        return all;
+    }
+
+    static void label() { for (var entity : entities()) name(entity.getId()); }
+
+    static String name(int id) {
+        return names.computeIfAbsent(id, i -> "e" + (names.size() - clients.size() + 1));
+    }
+
+    static void states() {
+        var present = new java.util.HashSet<Integer>();
+        for (var entity : entities()) {
+            present.add(entity.getId());
+            String text;
+            if (entity instanceof ItemEntity item) {
+                text = "item " + stack(item.getItem());
+            } else {
+                var output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, world.registryAccess());
+                entity.saveWithoutId(output);
+                var tag = output.buildResult();
+                tag.remove("UUID");
+                text = MobProbeName.of(entity) + " " + tag;
+            }
+            if (!text.equals(shown.put(entity.getId(), text))) out.println("E " + now + " " + name(entity.getId()) + " " + text);
+        }
+        for (var id : new ArrayList<>(shown.keySet())) {
+            if (!present.contains(id)) {
+                shown.remove(id);
+                out.println("E " + now + " " + name(id) + " gone");
+            }
+        }
+    }
+
+    static String stack(net.minecraft.world.item.ItemStack stack) {
+        return stack.isEmpty() ? "-" : MobProbe.stackBytes(world, stack);
+    }
+
+    static void reset() throws Exception {
+        for (var client : clients.values()) {
+            client.player.stopRiding();
+            client.player.setShiftKeyDown(false);
+            client.player.getInventory().clearContent();
+            client.player.removeAllEffects();
+            client.player.setHealth(20);
+            client.player.setPos(8.5, 80, 5.5);
+            client.player.setYRot(0);
+            client.player.setXRot(0);
+            client.player.setDeltaMovement(Vec3.ZERO);
+            client.held = null;
+            accept(client.player);
+        }
+        for (var entity : entities()) entity.discard();
+        command("fill 0 78 0 15 90 15 air");
+        command("fill 0 79 0 15 79 15 stone");
+        for (int i = 0; i < 2; i++) tick();
+        names.clear();
+        shown.clear();
+        for (var entry : clients.entrySet()) {
+            names.put(entry.getValue().player.getId(), entry.getKey());
+            entry.getValue().lines.clear();
+        }
+        events.clear();
+    }
+
+    static final class MinecraftClock {
+        static java.lang.reflect.Field field;
+        static void advance(ServerLevel world) throws Exception {
+            if (field == null) {
+                field = net.minecraft.server.MinecraftServer.class.getDeclaredField("tickCount");
+                field.setAccessible(true);
+            }
+            field.setInt(world.getServer(), field.getInt(world.getServer()) + 1);
+        }
+    }
+
+    static final class MobProbeName {
+        static String of(Entity entity) { return BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).getPath(); }
+    }
+
+    /** Hears every game event near the plot. */
+    record Ear(BlockPos at) implements GameEventListener {
+        @Override public PositionSource getListenerSource() { return new BlockPositionSource(at); }
+        @Override public int getListenerRadius() { return 8; }
+        @Override public boolean handleGameEvent(ServerLevel level, Holder<GameEvent> event, GameEvent.Context context, Vec3 pos) {
+            if (BlockPos.containing(pos).getY() >> 4 != at.getY() >> 4) return false;
+            var source = context.sourceEntity();
+            events.add(event.unwrapKey().orElseThrow().identifier().getPath() + " " + MobProbe.vector(pos) + " "
+                + (source == null ? "-" : source instanceof Player ? names.get(source.getId()) : MobProbeName.of(source)));
+            return false;
+        }
+    }
+
+    /** Keeps the packets about entities, sounds and particles as their wire bytes. */
+    static final class Watcher extends MobProbe.CombatClient {
+        final List<String> lines = new ArrayList<>();
+        ServerPlayer player;
+        String held;
+
+        @Override public void send(Packet<?> packet, io.netty.channel.ChannelFutureListener listener, boolean flush) {
+            switch (packet) {
+                case ClientboundBundlePacket bundle -> bundle.subPackets().forEach(this::send);
+                case ClientboundSoundPacket p -> add("sound", ClientboundSoundPacket.STREAM_CODEC, p, 0, 8,
+                    p.getSound().value().location().getPath() + " " + p.getSource() + " " + p.getX() + "," + p.getY() + "," + p.getZ() + " " + p.getVolume() + " " + p.getPitch());
+                case ClientboundSoundEntityPacket p -> add("voice", ClientboundSoundEntityPacket.STREAM_CODEC, p, 0, 8,
+                    p.getSound().value().location().getPath() + " " + p.getSource() + " " + name(p.getId()) + " " + p.getVolume() + " " + p.getPitch());
+                case ClientboundLevelParticlesPacket p -> add("particles", ClientboundLevelParticlesPacket.STREAM_CODEC, p, 0, 0, p.toString());
+                case ClientboundLevelEventPacket p -> add("level", ClientboundLevelEventPacket.STREAM_CODEC, p, 0, 0, p.toString());
+                case ClientboundEntityEventPacket p -> {
+                    var entity = p.getEntity(world);
+                    if (entity != null) lines.add("event " + name(entity.getId()) + " " + p.getEventId());
+                }
+                case ClientboundAddEntityPacket p -> {
+                    if (!names.containsKey(p.getId()) && world.getEntity(p.getId()) == null) return;
+                    lines.add("add " + name(p.getId()) + " " + BuiltInRegistries.ENTITY_TYPE.getKey(p.getType()).getPath() + " "
+                        + MobProbe.vector(new Vec3(p.getX(), p.getY(), p.getZ())) + " " + p.getYRot() + " " + p.getXRot()
+                        + " " + p.getYHeadRot() + " " + p.getData());
+                }
+                case ClientboundRemoveEntitiesPacket p -> p.entityIds().forEach((int id) -> lines.add("remove " + name(id)));
+                case ClientboundSetEntityDataPacket p -> {
+                    if (!mine(p.id()))
+                        add("data " + name(p.id()), ClientboundSetEntityDataPacket.STREAM_CODEC, p, p.id(), 0, p.packedItems().toString());
+                }
+                case ClientboundSetEquipmentPacket p -> add("equip " + name(p.getEntity()), ClientboundSetEquipmentPacket.STREAM_CODEC, p, p.getEntity(), 0, p.getSlots().toString());
+                case ClientboundUpdateAttributesPacket p -> {
+                    if (!mine(p.getEntityId()))
+                        add("attributes " + name(p.getEntityId()), ClientboundUpdateAttributesPacket.STREAM_CODEC, p, p.getEntityId(), 0, p.getValues().toString());
+                }
+                case ClientboundDamageEventPacket p -> lines.add("damage " + name(p.entityId()) + " " + p.sourceType().value().msgId());
+                case ClientboundHurtAnimationPacket p -> lines.add("hurt " + name(p.id()));
+                case ClientboundSetEntityMotionPacket p -> lines.add("motion " + name(p.id()) + " " + MobProbe.vector(p.movement()));
+                case ClientboundSetPassengersPacket p -> lines.add("riders " + name(p.getVehicle()) + " "
+                    + java.util.Arrays.stream(p.getPassengers()).mapToObj(StandProbe::name).toList());
+                case ClientboundEntityPositionSyncPacket p -> add("sync " + name(p.id()), ClientboundEntityPositionSyncPacket.STREAM_CODEC, p, p.id(), 0, p.position().toString());
+                case ClientboundAnimatePacket p -> lines.add("animate " + name(p.getId()) + " " + p.getAction());
+                default -> {}
+            }
+        }
+
+        boolean mine(int id) { return names.containsKey(id) && clients.containsKey(names.get(id)); }
+
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        void add(String kind, net.minecraft.network.codec.StreamCodec codec, Packet<?> packet, int id, int tail, String note) {
+            var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), world.registryAccess());
+            codec.encode(buffer, packet);
+            if (id != 0) buffer.readVarInt();
+            var hex = ByteBufUtil.hexDump(buffer, buffer.readerIndex(), buffer.readableBytes() - tail);
+            buffer.release();
+            lines.add(kind + " " + hex + " # " + note);
+        }
+    }
+}

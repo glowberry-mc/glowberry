@@ -1,0 +1,116 @@
+# Statistics, potions, sweeping hits, effects on motion and late viewers.
+plot statistics
+cmd scoreboard objectives add placed minecraft.used:minecraft.armor_stand
+cmd scoreboard objectives add dealt minecraft.custom:minecraft.damage_dealt
+cmd scoreboard objectives add sword minecraft.used:minecraft.iron_sword
+cmd scoreboard objectives add killed totalKillCount
+cmd scoreboard objectives add helmet minecraft.used:minecraft.iron_helmet
+cmd item replace entity Alice weapon.mainhand with armor_stand 2
+Alice use 8 79 8 up 0.5 1 0.5
+cmd scoreboard players get Alice placed
+cmd item replace entity Alice weapon.mainhand with iron_helmet
+Alice tap last 0 1.7 0
+tick 2
+cmd scoreboard players get Alice helmet
+cmd item replace entity Alice weapon.mainhand with iron_sword
+tick 20
+Alice hit last
+Alice hit last
+tick 1
+cmd scoreboard players get Alice dealt
+cmd scoreboard players get Alice sword
+cmd scoreboard players get Alice killed
+plot potions
+cmd summon armor_stand 8.5 80 8.5
+tick 2
+cmd summon splash_potion 8.5 82.5 8.5 {Item:{id:"minecraft:splash_potion",count:1,components:{"minecraft:potion_contents":{potion:"minecraft:long_poison"}}}}
+tick 12
+cmd summon splash_potion 8.5 82.5 8.5 {Item:{id:"minecraft:splash_potion",count:1,components:{"minecraft:potion_contents":{potion:"minecraft:harming"}}}}
+tick 12
+cmd summon area_effect_cloud 8.5 80 8.5 {Radius:3f,Duration:60,WaitTime:0,potion_contents:{potion:"minecraft:swiftness"}}
+tick 25
+cmd summon splash_potion 8.5 82.5 8.5 {Item:{id:"minecraft:splash_potion",count:1,components:{"minecraft:potion_contents":{potion:"minecraft:water"}}}}
+cmd data merge entity @e[type=armor_stand,limit=1] {Fire:200s}
+tick 12
+plot sweep
+cmd summon armor_stand 9.3 80 8.5 {Tags:["a"]}
+cmd summon armor_stand 7.7 80 8.5 {Marker:1b}
+cmd summon pig 8.5 80 8.5 {NoAI:1b}
+cmd item replace entity Alice weapon.mainhand with iron_sword
+tick 20
+Alice hit last
+tick 2
+plot sprint hit
+cmd summon armor_stand 8.5 80 8.5 {equipment:{chest:{id:"minecraft:netherite_chestplate",count:1}}}
+cmd item replace entity Alice weapon.mainhand with iron_sword[enchantments={knockback:2}]
+tick 20
+Alice hit last
+trace 8
+plot swept off
+cmd summon armor_stand 8.5 80 8.5
+cmd item replace entity Alice weapon.mainhand with iron_sword[enchantments={knockback:2}]
+tick 20
+Alice hit last
+trace 8
+plot floating
+cmd summon armor_stand 8.5 80 8.5
+tick 2
+cmd effect give @e[type=armor_stand] levitation 1
+trace 24
+plot drifting down
+cmd summon armor_stand 8.5 84 8.5
+cmd effect give @e[type=armor_stand] slow_falling 5
+trace 24
+plot cart in the way
+cmd fill 4 80 8 12 80 8 rail[shape=east_west]
+cmd summon armor_stand 8.9 80 8.5
+cmd summon minecart 8.5 80.0625 8.5
+trace 6
+plot chest cart in the way
+cmd fill 4 80 8 12 80 8 rail[shape=east_west]
+cmd summon armor_stand 8.9 80 8.5
+cmd summon chest_minecart 8.5 80.0625 8.5
+trace 6
+plot boat in the way
+cmd summon oak_boat 8.5 80 8.5
+cmd summon armor_stand 9.0 80 8.5
+trace 6
+plot late viewer
+cmd summon armor_stand 8.5 80 8.5 {Small:1b,ShowArms:1b,Pose:{Head:[10f,20f,30f],LeftLeg:[1f,2f,3f]},CustomName:"Bert",Fire:200s,equipment:{head:{id:"minecraft:iron_helmet",count:1},mainhand:{id:"minecraft:stick",count:1}},Rotation:[90f,10f]}
+tick 1
+leave Bob
+join Bob
+tick 2
+plot kill
+cmd summon armor_stand 8.5 80 8.5 {equipment:{head:{id:"minecraft:iron_helmet",count:1}}}
+tick 2
+cmd kill @e[type=armor_stand]
+tick 2
+plot scaled
+cmd summon armor_stand 8.5 80 8.5 {attributes:[{id:"minecraft:scale",base:2.0},{id:"minecraft:max_health",base:40.0},{id:"minecraft:gravity",base:0.02}]}
+tick 2
+cmd data merge entity @e[type=armor_stand,limit=1] {Health:35f}
+cmd data get entity @e[type=armor_stand,limit=1] Health
+Alice hit last
+tick 1
+Alice hit last
+tick 2
+plot dimensions
+cmd summon armor_stand 8.5 80 8.5 {attributes:[{id:"minecraft:gravity",base:0.02}]}
+cmd tp @e[type=armor_stand] 8.5 82 8.5
+trace 8
+plot release
+cmd summon armor_stand 8.5 80 8.5 {active_effects:[{id:"minecraft:oozing",duration:200},{id:"minecraft:weaving",duration:200},{id:"minecraft:wind_charged",duration:200}]}
+tick 2
+Alice hit last
+tick 1
+Alice hit last
+tick 5
+plot release by kill
+cmd summon armor_stand 8.5 80 8.5 {active_effects:[{id:"minecraft:oozing",duration:200}]}
+tick 2
+cmd kill @e[type=armor_stand]
+tick 5
+plot release by death
+cmd summon armor_stand 8.5 80 8.5 {active_effects:[{id:"minecraft:oozing",duration:200}],Health:0f}
+tick 25

@@ -17,6 +17,7 @@ use crate::{
 pub(crate) enum Living {
     Player(usize),
     Mob(Slot),
+    Stand(Slot),
 }
 
 impl Living {
@@ -24,6 +25,7 @@ impl Living {
         match self {
             Self::Player(index) => game.players[index].entity_id,
             Self::Mob(slot) => game.entities.mob(slot).id,
+            Self::Stand(slot) => game.entities.stand(slot).id,
         }
     }
 
@@ -31,6 +33,11 @@ impl Living {
         match self {
             Self::Player(index) => &mut game.players[index].effects,
             Self::Mob(slot) => &mut game.entities.mob_mut(slot).effects,
+            Self::Stand(slot) => {
+                let stand = game.entities.stand_mut(slot);
+                stand.wake();
+                &mut stand.effects
+            }
         }
     }
 
@@ -38,6 +45,8 @@ impl Living {
         match self {
             Self::Player(index) => game.players[index].vitals.health,
             Self::Mob(slot) => game.entities.mob(slot).health,
+            Self::Stand(slot) if game.entities.removed(slot) => 0.0,
+            Self::Stand(slot) => game.entities.stand(slot).health,
         }
     }
 
@@ -45,6 +54,7 @@ impl Living {
         match self {
             Self::Player(_) => EntityTypeId::from_name("minecraft:player").unwrap(),
             Self::Mob(slot) => game.entities.mob(slot).type_id,
+            Self::Stand(_) => EntityTypeId::from_name(crate::entity::stand::NAME).unwrap(),
         }
     }
 
@@ -64,6 +74,14 @@ impl Living {
                 mob.fire <= 0
                     && !tags::entity_type::IMMUNE_TO_FREEZING.contains(mob.type_id.0)
                     && !mob.freeze_immune_wearables()
+            }
+            Self::Stand(slot) => {
+                let stand = game.entities.stand(slot);
+                stand.fire <= 0
+                    && !stand.gear().any(|(slot, stack)| {
+                        slot >= crate::entity::stand::FEET
+                            && tags::item::FREEZE_IMMUNE_WEARABLES.contains(stack.item().0)
+                    })
             }
         }
     }
@@ -332,6 +350,11 @@ impl Game {
                 mob.health = mob.health.min(mob.max_health());
                 mob.sync.mark_effects_changed();
             }
+            Living::Stand(slot) => {
+                let stand = self.entities.stand_mut(slot);
+                stand.health = stand.health.min(stand.max_health());
+                stand.set(crate::entity::stand::Flags::DIRTY, true);
+            }
         }
     }
 
@@ -424,6 +447,9 @@ impl Game {
             Living::Mob(s) => {
                 self.damage_mob_from(s, amount, kind.registry_name(), source, 0, false);
             }
+            Living::Stand(s) => {
+                self.damage_stand(s, amount, kind, source);
+            }
         }
     }
 
@@ -447,6 +473,11 @@ impl Game {
                     mob.health = (mob.health + amount).min(cap);
                     mob.sync.dirty = true;
                 }
+            }
+            (Living::Stand(slot), Action::Heal(amount)) => {
+                let stand = self.entities.stand_mut(slot);
+                stand.health = (stand.health + amount).min(stand.max_health());
+                stand.set(crate::entity::stand::Flags::DIRTY, true);
             }
             (Living::Player(index), Action::Exhaust(amount)) => {
                 self.players[index].add_exhaustion(amount)
@@ -478,6 +509,9 @@ impl Game {
             Living::Player(index) => self.hurt(index, kind, amount),
             Living::Mob(slot) => {
                 self.damage_mob(slot, amount, kind.registry_name(), None, 0, false);
+            }
+            Living::Stand(slot) => {
+                self.damage_stand(slot, amount, kind, Default::default());
             }
         }
     }
@@ -558,6 +592,7 @@ impl Game {
         match target {
             Living::Player(index) => self.players[index].frozen_ticks,
             Living::Mob(slot) => self.entities.mob(slot).frozen_ticks,
+            Living::Stand(slot) => self.entities.stand(slot).frozen_ticks,
         }
     }
 
@@ -584,12 +619,23 @@ impl Game {
                 self.entities.mob_mut(slot).frozen_ticks = ticks;
                 self.broadcast_entity(id, encode(&packet));
             }
+            Living::Stand(slot) => {
+                let stand = self.entities.stand_mut(slot);
+                stand.frozen_ticks = ticks;
+                stand.wake();
+                self.broadcast_entity(id, encode(&packet));
+            }
         }
     }
 
     pub(super) fn tick_mob_freezing(&mut self, slot: Slot, powder: bool) {
         let mob = self.entities.mob(slot);
         self.tick_freezing(Living::Mob(slot), powder, u64::from(mob.ticks));
+    }
+
+    pub(super) fn tick_stand_freezing(&mut self, slot: Slot, powder: bool) {
+        let ticks = self.entities.stand(slot).ticks;
+        self.tick_freezing(Living::Stand(slot), powder, ticks.into());
     }
 
     fn tick_freezing(&mut self, target: Living, powder: bool, age: u64) {

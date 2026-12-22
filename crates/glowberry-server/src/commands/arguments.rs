@@ -517,7 +517,12 @@ impl Selector {
                 .map(|(i, p)| (Living::Player(i), p)),
             game.entities
                 .mob_slots()
-                .map(|slot| (Living::Mob(slot), &game.entities, slot)),
+                .map(|slot| (Living::Mob(slot), &game.entities, slot))
+                .chain(
+                    game.entities
+                        .stand_slots()
+                        .map(|slot| (Living::Stand(slot), &game.entities, slot)),
+                ),
         )
     }
 

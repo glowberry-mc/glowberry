@@ -1,0 +1,113 @@
+# Damage from things other than a punch.
+plot damage types
+each arrow bad_respawn_point cactus campfire cramming dragon_breath drown dry_out ender_pearl explosion fall falling_anvil falling_block falling_stalactite fireball fireworks fly_into_wall freeze generic generic_kill hot_floor in_fire in_wall indirect_magic lava lightning_bolt mace_smash magic mob_attack mob_attack_no_aggro mob_projectile on_fire out_of_world outside_border player_attack player_explosion sonic_boom spear spit stalagmite starve sting sweet_berry_bush thorns thrown trident unattributed_fireball wind_charge wither wither_skull | cmd kill @e[type=!player] ; cmd summon armor_stand 8.5 80 8.5 ; tick 2 ; cmd damage @e[type=armor_stand,limit=1] 3 minecraft:$ ; tick 1
+plot damage by Alice
+each arrow cactus explosion player_explosion fall fireball in_fire indirect_magic mace_smash magic mob_attack mob_projectile on_fire player_attack spear thorns thrown trident wind_charge | cmd kill @e[type=!player] ; cmd summon armor_stand 8.5 80 8.5 ; tick 2 ; cmd damage @e[type=armor_stand,limit=1] 3 minecraft:$ by Alice ; tick 1 ; cmd damage @e[type=armor_stand,limit=1] 3 minecraft:$ by Alice ; tick 1
+plot invulnerable
+each player_attack arrow explosion out_of_world generic_kill in_fire on_fire lava | cmd kill @e[type=!player] ; cmd summon armor_stand 8.5 80 8.5 {Invulnerable:1b} ; tick 2 ; cmd damage @e[type=armor_stand,limit=1] 3 minecraft:$ ; tick 1
+plot marker
+each player_attack arrow explosion out_of_world generic_kill in_fire on_fire | cmd kill @e[type=!player] ; cmd summon armor_stand 8.5 80 8.5 {Marker:1b} ; tick 2 ; cmd damage @e[type=armor_stand,limit=1] 3 minecraft:$ ; tick 1
+plot burning down
+cmd summon armor_stand 8.5 80 8.5 {equipment:{head:{id:"minecraft:iron_helmet",count:1}}}
+tick 2
+each 1 2 3 4 5 6 7 8 | cmd damage @e[type=armor_stand,limit=1] 4 minecraft:on_fire
+tick 1
+plot small amounts
+cmd summon armor_stand 8.5 80 8.5
+tick 2
+each 1 2 3 4 5 6 7 8 9 10 | cmd damage @e[type=armor_stand,limit=1] 2 minecraft:in_fire ; tick 5
+plot fire block
+cmd summon armor_stand 8.5 80 8.5
+cmd setblock 8 79 8 netherrack
+cmd setblock 8 80 8 fire
+trace 30
+cmd setblock 8 80 8 air
+trace 40
+plot lava
+cmd summon armor_stand 8.5 80 8.5
+cmd setblock 8 80 8 lava
+trace 30
+plot cactus and magma
+cmd setblock 9 79 8 sand
+cmd setblock 9 80 8 cactus
+cmd summon armor_stand 8.7 80 8.5
+tick 5
+cmd kill @e[type=!player]
+cmd setblock 9 80 8 air
+cmd setblock 8 79 8 magma_block
+cmd summon armor_stand 8.5 80 8.5
+tick 5
+cmd kill @e[type=!player]
+cmd setblock 8 79 8 stone
+cmd setblock 8 80 8 campfire
+cmd summon armor_stand 8.5 80.5 8.5
+tick 30
+cmd kill @e[type=!player]
+cmd setblock 8 80 8 sweet_berry_bush[age=3]
+cmd summon armor_stand 8.5 80 8.5
+tick 5
+plot inside stone
+Alice at 1.5 80 14.5
+cmd summon armor_stand 8.5 80 8.5
+cmd fill 8 80 8 8 82 8 stone
+tick 20
+plot projectiles
+cmd gamemode creative Alice
+cmd gamemode creative Bob
+each arrow spectral_arrow trident snowball small_fireball wind_charge ender_pearl llama_spit fireball splash_potion experience_bottle shulker_bullet dragon_fireball wither_skull breeze_wind_charge firework_rocket | cmd kill @e[type=!player] ; cmd fill 0 80 0 15 84 15 air ; cmd fill 0 79 0 15 79 15 stone ; cmd fill 5 78 5 11 79 11 stone ; cmd summon armor_stand 8.5 80 8.5 ; tick 2 ; cmd summon $ 6.5 81 8.5 {Motion:[1.0,0.0,0.0]} ; tick 6
+cmd gamemode survival Alice
+cmd gamemode survival Bob
+plot burning arrow
+cmd summon armor_stand 8.5 80 8.5
+tick 2
+cmd summon arrow 6.5 81 8.5 {Motion:[1.0,0.0,0.0],Fire:200s,PierceLevel:2b}
+tick 6
+plot arrow and helmet
+cmd summon armor_stand 8.5 80 8.5 {equipment:{head:{id:"minecraft:iron_helmet",count:1}}}
+tick 2
+cmd summon arrow 6.5 81 8.5 {Motion:[1.0,0.0,0.0]}
+tick 6
+plot arrow at small, marker and invulnerable
+each Small Marker Invulnerable Invisible | cmd kill @e[type=!player] ; cmd summon armor_stand 8.5 80 8.5 {$:1b} ; tick 2 ; cmd summon arrow 6.5 80.5 8.5 {Motion:[1.0,0.05,0.0]} ; tick 6
+plot blasts
+cmd gamemode creative Alice
+cmd gamemode creative Bob
+cmd summon armor_stand 8.5 80 8.5 {equipment:{head:{id:"minecraft:iron_helmet",count:1}}}
+tick 2
+cmd summon tnt 10.5 80 8.5 {fuse:1}
+tick 3
+plot far blast
+cmd summon armor_stand 8.5 80 8.5
+tick 2
+cmd summon tnt 15.5 80 8.5 {fuse:1}
+tick 5
+cmd gamemode survival Alice
+cmd gamemode survival Bob
+plot falling
+cmd summon armor_stand 8.5 100 8.5
+tick 45
+plot anvil
+cmd summon armor_stand 8.5 80 8.5
+tick 2
+cmd setblock 8 88 8 anvil
+tick 40
+plot lightning
+cmd summon armor_stand 8.5 80 8.5
+tick 2
+cmd summon lightning_bolt 8.5 80 8.5
+trace 12
+plot void
+cmd summon armor_stand 8.5 80 8.5 {equipment:{head:{id:"minecraft:iron_helmet",count:1}}}
+tick 2
+cmd tp @e[type=armor_stand] 8.5 -127 8.5
+trace 5
+plot potions
+cmd summon armor_stand 8.5 80 8.5
+tick 2
+cmd effect give @e[type=armor_stand] poison 5
+cmd effect give @e[type=armor_stand] instant_damage 1
+cmd effect give @e[type=armor_stand] invisibility 5
+cmd effect give @e[type=armor_stand] glowing 5
+tick 3
+cmd effect clear @e[type=armor_stand]
+tick 3

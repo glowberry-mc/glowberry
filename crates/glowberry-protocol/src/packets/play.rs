@@ -95,6 +95,8 @@ pub enum Serverbound {
     Interact {
         entity_id: i32,
         hand: Hand,
+        /// Where the crosshair meets the entity, from its feet.
+        location: [f64; 3],
         secondary: bool,
     },
     PlayerInput(PlayerInput),
@@ -272,17 +274,10 @@ impl Serverbound {
             serverbound::INTERACT => {
                 let entity_id = r.varint()?;
                 let hand = Hand::read(&mut r)?;
-                // The interaction position is only needed for position-specific actions.
-                let prefix = r.u8()?;
-                if prefix != 0 {
-                    r.bytes(5)?;
-                    if prefix & 4 != 0 {
-                        r.varint()?;
-                    }
-                }
                 Self::Interact {
                     entity_id,
                     hand,
+                    location: r.packed_vector()?,
                     secondary: r.bool()?,
                 }
             }
@@ -1395,6 +1390,30 @@ impl Clientbound for LevelParticles {
     }
 }
 
+/// A burst of chips from a block.
+pub struct BlockParticles {
+    pub state: u32,
+    pub position: [f64; 3],
+    pub delta: [f32; 3],
+    pub speed: f32,
+    pub count: i32,
+}
+
+impl Clientbound for BlockParticles {
+    const ID: i32 = clientbound::LEVEL_PARTICLES;
+    fn write(&self, out: &mut BytesMut) {
+        let id = glowberry_data::StaticRegistry::get("minecraft:particle_type")
+            .and_then(|registry| registry.id_of("minecraft:block"))
+            .expect("vanilla particle");
+        out.put_varint(id as i32);
+        out.put_varint(self.state as i32);
+        out.put_bool(false);
+        out.put_bool(false);
+        let speed = [self.speed; 3];
+        particle_distribution(out, self.position, self.delta, speed, self.count, 0);
+    }
+}
+
 /// A uniform burst with a separate initial speed on each axis.
 pub struct DirectedParticles {
     /// Colour and power for spell particles.
@@ -1582,6 +1601,10 @@ pub const TRIDENT_FOIL: u8 = 12;
 pub const LIVING_HAND_STATES: u8 = 8;
 pub const LIVING_HEALTH: u8 = 9;
 pub const MOB_FLAGS: u8 = 15;
+pub const STAND_FLAGS: u8 = 15;
+/// The first of a stand's six parts: head, body, left arm, right arm, left
+/// leg and right leg.
+pub const STAND_POSE: u8 = 16;
 pub const CREEPER_SWELL: u8 = 16;
 pub const CREEPER_POWERED: u8 = 17;
 pub const CREEPER_IGNITED: u8 = 18;
@@ -1616,6 +1639,8 @@ pub enum EntityData<'a> {
     OptionalText(Option<&'a Text>),
     ItemStack(&'a ItemStack),
     Bool(bool),
+    /// Three angles in degrees.
+    Rotations([f32; 3]),
     BlockPos(BlockPos),
     OptionalBlockPos(Option<BlockPos>),
     Direction(glowberry_data::property::Direction),
@@ -1701,6 +1726,12 @@ impl Clientbound for SetEntityData<'_> {
                 EntityData::Bool(b) => {
                     out.put_varint(8);
                     out.put_bool(b);
+                }
+                EntityData::Rotations(angles) => {
+                    out.put_varint(9);
+                    for angle in angles {
+                        out.put_f32(angle);
+                    }
                 }
                 EntityData::BlockPos(pos) => {
                     out.put_varint(10);
@@ -2106,6 +2137,7 @@ mod tests {
             Serverbound::Interact {
                 entity_id: 300,
                 hand: Hand::Off,
+                location: [0.0, 0.0, 0.0],
                 secondary: true
             }
         ));

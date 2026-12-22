@@ -3,7 +3,7 @@
 use crate::{
     block::{BlockWorld, dispenser::Target},
     entity::{
-        Slot, intersects,
+        STANDS, Slot, intersects,
         mob::MobSound,
         riding::{Steering, put_on_saddle},
     },
@@ -58,9 +58,21 @@ impl Game {
                 if mob.health > 0. && intersects(&area, &mob.bbox()) {
                     candidates.push(slot);
                 }
+            } else if matches!(target, Target::Equip)
+                && slot.pool() == STANDS
+                && intersects(&area, &self.entities.stand(slot).bounds())
+            {
+                candidates.push(slot);
             }
         });
         for slot in candidates {
+            if slot.pool() == STANDS {
+                if let Some(to) = self.stand_takes(slot, stack) {
+                    self.dress_stand(slot, to, stack.with_count(1));
+                    return true;
+                }
+                continue;
+            }
             let mob = self.entities.mob_mut(slot);
             let (pos, id, silent) = (mob.pos, mob.id, mob.flags.silent() || mob.ticks == 0);
             if matches!(target, Target::Shear) {

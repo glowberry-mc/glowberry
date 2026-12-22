@@ -25,7 +25,7 @@ pub(in crate::game) fn egg_data(stack: &ItemStack) -> Option<(EntityTypeId, Comp
     }
 }
 
-fn name(stack: &ItemStack) -> Option<&Tag> {
+pub(in crate::game) fn name(stack: &ItemStack) -> Option<&Tag> {
     match enchanting::component(stack, "minecraft:custom_name") {
         Some(Some(Component::Text(name))) => Some(name),
         _ => None,

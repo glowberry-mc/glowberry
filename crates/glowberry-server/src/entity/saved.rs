@@ -28,6 +28,7 @@ use super::{
     orb::Orb,
     painting::{self, Painting},
     projectile,
+    stand::{self, Flags, Stand},
     tnt::{self, PrimedTnt},
 };
 
@@ -96,7 +97,10 @@ impl EntityTree {
         // standalone codec alone (such as a projectile) is insufficient.
         if !matches!(
             entity,
-            StoredEntity::Mob(_) | StoredEntity::Cart(_) | StoredEntity::Boat(_)
+            StoredEntity::Mob(_)
+                | StoredEntity::Cart(_)
+                | StoredEntity::Boat(_)
+                | StoredEntity::Stand(_)
         ) {
             return None;
         }
@@ -140,6 +144,7 @@ pub enum StoredEntity {
     Eye(Eye),
     OminousItem(OminousItem),
     Fangs(super::Fangs),
+    Stand(Stand),
     Mob(Mob),
     Tree(Box<EntityTree>),
     Raw(Arc<[u8]>),
@@ -217,6 +222,7 @@ impl StoredEntity {
             Self::Eye(entity) => entity.uuid,
             Self::OminousItem(entity) => entity.uuid,
             Self::Fangs(entity) => entity.uuid,
+            Self::Stand(entity) => entity.uuid,
             Self::Tree(tree) => return tree.entity.uuid(),
             Self::Raw(_) => return None,
         })
@@ -263,6 +269,7 @@ impl StoredEntity {
             "minecraft:item_frame" | "minecraft:glow_item_frame" => {
                 read_frame(nbt, base).map(Self::Frame)
             }
+            stand::NAME => Some(Self::Stand(read_stand(nbt, base))),
             painting::NAME => read_painting(nbt, base).map(Self::Painting),
             crystal::NAME => read_crystal(nbt, base).map(Self::Crystal),
             "minecraft:evoker_fangs" if base.velocity == [0.; 3] => {
@@ -324,6 +331,7 @@ impl StoredEntity {
                 }
                 Ok(nbt)
             }
+            Self::Stand(entity) => Ok(write_stand(entity)),
             Self::Mob(mob) => Ok(write_mob(mob)),
             Self::Tree(tree) => tree.into_nbt(),
             Self::Raw(bytes) => Ok(glowberry_nbt::read_disk_compound_slice(
@@ -1021,6 +1029,153 @@ fn write_painting(p: Painting) -> Compound {
         painting::variants().entries[usize::from(p.variant.id)],
     );
     nbt
+}
+
+/// NBT flags of a stand. `NoGravity`, `Silent` and `Marker` are only saved
+/// while set.
+const STAND_FLAGS: [(&str, Flags, bool); 8] = [
+    ("Small", Flags::SMALL, true),
+    ("ShowArms", Flags::ARMS, true),
+    ("NoBasePlate", Flags::NO_BASE, true),
+    ("Invisible", Flags::INVISIBLE, true),
+    ("Invulnerable", Flags::INVULNERABLE, true),
+    ("Marker", Flags::MARKER, false),
+    ("NoGravity", Flags::NO_GRAVITY, false),
+    ("Silent", Flags::SILENT, false),
+];
+
+/// Every stand walks at this speed, or would.
+const STAND_SPEED: (&str, f64) = ("minecraft:movement_speed", 0.7);
+
+fn read_stand(nbt: &Compound, base: Base) -> Stand {
+    let [yaw, pitch] = base.rotation;
+    let mut stand = Stand::new(base.uuid, base.pos, yaw % 360.0);
+    stand.pitch = (pitch % 360.0).clamp(-90.0, 90.0);
+    stand.vel = base.velocity;
+    stand.sent_vel = base.velocity.map(|v| v as f32);
+    stand.set(Flags::GROUNDED, base.on_ground);
+    for (key, flag, _) in STAND_FLAGS {
+        stand.set(flag, nbt.bool(key).unwrap_or(false));
+    }
+    stand.effects = crate::effects::Effects::load(nbt);
+    stand.fall = nbt
+        .double("fall_distance")
+        .filter(|n| n.is_finite())
+        .unwrap_or(0.0);
+    stand.fire = nbt.short("Fire").unwrap_or(0);
+    stand.air = nbt.short("Air").unwrap_or(stand.air);
+    stand.frozen_ticks = nbt
+        .int("TicksFrozen")
+        .unwrap_or(0)
+        .clamp(0, i32::from(crate::effects::FULLY_FROZEN)) as u8;
+    stand.death_ticks = nbt.short("DeathTime").unwrap_or(0).clamp(0, 20) as u8;
+    stand.portal_cooldown = portal_cooldown(nbt);
+    stand.disabled = nbt.int("DisabledSlots").unwrap_or(0);
+    if let Some(pose) = nbt.compound("Pose") {
+        for (part, (key, _)) in stand::PARTS.into_iter().enumerate() {
+            if let Some([x, y, z, ..]) = pose.list(key)
+                && let (Some(x), Some(y), Some(z)) = (x.as_float(), y.as_float(), z.as_float())
+            {
+                let angle = |v: f32| if v.is_finite() { v % 360.0 } else { 0.0 };
+                stand.turn(part, [x, y, z].map(angle));
+            }
+        }
+    }
+    if let Some(equipment) = nbt.compound("equipment") {
+        for (slot, key) in stand::SLOTS.into_iter().enumerate() {
+            if let Some(stack) = equipment
+                .compound(key)
+                .and_then(|item| ItemStack::from_nbt(item).ok())
+            {
+                stand.wear(slot, stack);
+            }
+        }
+    }
+    let mut extra = Compound::new();
+    for (key, value) in nbt.iter() {
+        let kept = match key {
+            "CustomName" | "Tags" | "data" | "attributes" | "locator_bar_icon" => true,
+            "CustomNameVisible" | "Glowing" | "HasVisualFire" => value.as_bool() == Some(true),
+            _ => false,
+        };
+        if kept {
+            extra.insert(key, value.clone());
+        }
+    }
+    stand.extra = (!extra.is_empty()).then(|| Arc::new(extra));
+    stand.read_attributes();
+    let max = stand.max_health();
+    stand.health = nbt
+        .float("Health")
+        .filter(|health| health.is_finite())
+        .unwrap_or(max)
+        .clamp(0.0, max);
+    stand
+}
+
+fn write_stand(stand: Stand) -> Compound {
+    let mut nbt = Base {
+        uuid: stand.uuid,
+        pos: stand.pos,
+        velocity: stand.vel,
+        rotation: [stand.yaw, stand.pitch],
+        on_ground: stand.grounded(),
+    }
+    .write(stand::NAME, SavedFields::default());
+    for (key, flag, always) in STAND_FLAGS {
+        if always || stand.is(flag) {
+            nbt.insert(key, stand.is(flag));
+        }
+    }
+    let mut pose = Compound::new();
+    for (part, angles) in stand.turned() {
+        pose.insert(stand::PARTS[part].0, angles.map(Tag::Float).to_vec());
+    }
+    let mut equipment = Compound::new();
+    for (slot, stack) in stand.gear() {
+        if let Some(item) = stack.to_nbt(|_| {}) {
+            equipment.insert(stand::SLOTS[slot], item);
+        }
+    }
+    if !equipment.is_empty() {
+        nbt.insert("equipment", equipment);
+    }
+    let mut attributes = Vec::new();
+    if let Some(extra) = &stand.extra {
+        for (key, value) in extra.iter() {
+            if key == "attributes" {
+                attributes = value.as_list().unwrap_or_default().to_vec();
+            } else {
+                nbt.insert(key, value.clone());
+            }
+        }
+    }
+    let (speed, value) = STAND_SPEED;
+    if stand.ticks > 0
+        && !attributes
+            .iter()
+            .any(|row| row.as_compound().and_then(|row| row.str("id")) == Some(speed))
+    {
+        let row = Compound::new().with("id", speed).with("base", value);
+        attributes.push(Tag::compound(row));
+    }
+    stand.effects.save(&mut nbt);
+    if stand.frozen_ticks > 0 {
+        nbt.insert("TicksFrozen", i32::from(stand.frozen_ticks));
+    }
+    nbt.with("Pose", pose)
+        .with("DisabledSlots", stand.disabled)
+        .with("Health", stand.health)
+        .with("DeathTime", i16::from(stand.death_ticks))
+        .with("Fire", stand.fire)
+        .with("Air", stand.air)
+        .with("fall_distance", stand.fall)
+        .with("PortalCooldown", i32::from(stand.portal_cooldown))
+        .with("attributes", attributes)
+        .with("Brain", Compound::new().with("memories", Compound::new()))
+        .with("FallFlying", false)
+        .with("current_impulse_context_reset_grace_time", 0_i32)
+        .with("HurtTime", 0_i16)
 }
 
 fn read_frame(nbt: &Compound, base: Base) -> Option<super::frame::Frame> {
@@ -2175,6 +2330,7 @@ mod tests {
                         | StoredEntity::Fangs(_)
                         | StoredEntity::Cart(_)
                         | StoredEntity::Boat(_)
+                        | StoredEntity::Stand(_)
                         | StoredEntity::Tnt(_) => {}
                         StoredEntity::Raw(_) => raw += 1,
                     }

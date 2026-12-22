@@ -25,6 +25,7 @@ pub mod physics;
 pub mod projectile;
 pub mod riding;
 pub mod saved;
+pub mod stand;
 pub mod tnt;
 
 use std::{collections::HashMap, hash::BuildHasherDefault};
@@ -114,7 +115,8 @@ pub const FRAMES: usize = BOATS + 1;
 pub const FANGS: usize = FRAMES + 1;
 pub const PAINTINGS: usize = FANGS + 1;
 pub const OMINOUS_ITEMS: usize = PAINTINGS + 1;
-const FIRST_MOB: usize = OMINOUS_ITEMS + 1;
+pub const STANDS: usize = OMINOUS_ITEMS + 1;
+const FIRST_MOB: usize = STANDS + 1;
 
 #[derive(Clone)]
 pub struct Fangs {
@@ -186,6 +188,7 @@ pub struct Entities {
     frames: Pool<frame::Frame>,
     paintings: Pool<painting::Painting>,
     ominous_items: Pool<OminousItem>,
+    stands: Pool<stand::Stand>,
     mobs: Vec<Pool<Mob>>,
     pub links: riding::Links,
     /// Victim id to attacker id and victim tick. Only mobs hit in this session need an entry.
@@ -536,6 +539,22 @@ impl Entities {
         self.ominous_items.get_mut(slot)
     }
 
+    pub fn stand(&self, slot: Slot) -> &stand::Stand {
+        debug_assert_eq!(slot.pool(), STANDS);
+        self.stands.get(slot)
+    }
+    pub fn stand_mut(&mut self, slot: Slot) -> &mut stand::Stand {
+        debug_assert_eq!(slot.pool(), STANDS);
+        self.stands.get_mut(slot)
+    }
+    pub fn add_stand(&mut self, mut entity: stand::Stand) -> Slot {
+        entity.sent_angles =
+            [entity.yaw, entity.pitch].map(glowberry_protocol::packets::play::pack_angle);
+        let (id, pos) = (entity.id, entity.pos);
+        let slot = self.stands.add(STANDS, entity);
+        self.insert(slot, id, pos)
+    }
+
     pub fn add_eye(&mut self, entity: Eye) -> Slot {
         let (id, pos) = (entity.id, entity.pos);
         let slot = self.eyes.add(EYES, entity);
@@ -672,6 +691,11 @@ impl Entities {
                 (!self.removed(slot)).then(|| StoredEntity::Painting(self.painting(slot).clone()))
             }
             FRAMES => (!self.removed(slot)).then(|| StoredEntity::Frame(self.frame(slot).clone())),
+            STANDS => {
+                let stand = self.stand(slot);
+                (!stand.removed() && (include_dying || stand.health > 0.))
+                    .then(|| StoredEntity::Stand(stand.clone()))
+            }
             _ => self.snapshot_mob_with(slot, include_dying),
         }
     }
@@ -688,10 +712,19 @@ impl Entities {
             CARTS => self.cart(slot).on_ground,
             BOATS => self.boat(slot).on_ground,
             CLOUDS => false,
+            STANDS => self.stand(slot).grounded(),
             BOBBERS => self.bobber(slot).grounded(),
             FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES | EYES => false,
             _ => self.mob(slot).on_ground,
         }
+    }
+
+    /// The box of an entity that keeps players from building where it is.
+    pub fn blocks_building(&self, slot: Slot) -> Option<Aabb> {
+        let solid = slot.is_mob()
+            || matches!(slot.pool(), CARTS | BOATS | TNT | CRYSTALS)
+            || slot.pool() == STANDS && !self.stand(slot).is(stand::Flags::MARKER);
+        solid.then(|| self.bounds(slot)).flatten()
     }
 
     /// The entity's box, unless it is on its way out.
@@ -732,6 +765,10 @@ impl Entities {
             PAINTINGS => (!self.removed(slot)).then(|| self.painting(slot).bounds()),
             FRAMES => (!self.removed(slot)).then(|| self.frame(slot).bounds()),
             EYES | FANGS | OMINOUS_ITEMS => None,
+            STANDS => {
+                let stand = self.stand(slot);
+                (!stand.removed() && stand.health > 0.).then(|| stand.bounds())
+            }
             CARTS => {
                 let cart = self.cart(slot);
                 (!cart.removed).then(|| cart.bounds())
@@ -755,11 +792,17 @@ impl Entities {
         }
     }
 
-    /// How many entities' boxes meet `area`, mobs alone with `living`.
+    /// Whether blocks and builders treat an entity as if it were not there.
+    pub fn intangible(&self, slot: Slot) -> bool {
+        slot.pool() == STANDS && self.stand(slot).is(stand::Flags::MARKER)
+    }
+
+    /// How many entities' boxes meet `area`, living ones alone with `living`.
     pub fn count_in(&self, area: &Aabb, living: bool) -> u32 {
         let mut count = 0;
         self.visit_sections(area, |slot| {
-            if (!living || slot.is_mob())
+            if (!living || slot.is_mob() || slot.pool() == STANDS)
+                && !self.intangible(slot)
                 && self
                     .bounds(slot)
                     .is_some_and(|bounds| intersects(area, &bounds))
@@ -836,6 +879,10 @@ impl Entities {
                 let eye = self.eye(slot);
                 (eye.id, eye.uuid, eye.pos)
             }
+            STANDS => {
+                let stand = self.stand(slot);
+                (stand.id, stand.uuid, stand.pos)
+            }
             _ => {
                 let mob = self.mob(slot);
                 (mob.id, mob.uuid.as_u128(), mob.pos)
@@ -878,6 +925,7 @@ impl Entities {
             FRAMES => (self.frame(slot).name(), &self.frame(slot).saved.extra),
             CRYSTALS => (crystal::NAME, &self.crystal(slot).saved.extra),
             EYES => (eye::NAME, &self.eye(slot).saved.extra),
+            STANDS => (stand::NAME, &self.stand(slot).extra),
             OMINOUS_ITEMS => (ominous::NAME, &self.ominous_item(slot).saved.extra),
             _ => {
                 let mob = self.mob(slot);
@@ -906,6 +954,7 @@ impl Entities {
             FRAMES => &mut self.frame_mut(slot).saved.extra,
             CRYSTALS => &mut self.crystal_mut(slot).saved.extra,
             EYES => &mut self.eye_mut(slot).saved.extra,
+            STANDS => &mut self.stand_mut(slot).extra,
             OMINOUS_ITEMS => &mut self.ominous_item_mut(slot).saved.extra,
             FANGS => &mut self.fangs_mut(slot).saved.extra,
             CLOUDS => &mut self.cloud_mut(slot).saved.extra,
@@ -931,6 +980,7 @@ impl Entities {
             CRYSTALS => self.crystal(slot).removed,
             EYES => self.eye(slot).expired(),
             OMINOUS_ITEMS => self.ominous_item(slot).removed,
+            STANDS => self.stand(slot).removed(),
             FANGS => self.fangs(slot).warmup < -22,
             _ => self.mob(slot).death_ticks >= 20,
         }
@@ -994,6 +1044,7 @@ impl Entities {
                 CRYSTALS => self.crystals.remove(slot),
                 EYES => self.eyes.remove(slot),
                 OMINOUS_ITEMS => self.ominous_items.remove(slot),
+                STANDS => self.stands.remove(slot),
                 FANGS => self.fangs.remove(slot),
                 pool => self.mobs[pool - FIRST_MOB].remove(slot),
             }
@@ -1051,6 +1102,11 @@ impl Entities {
             CARTS => &mut self.cart_mut(slot).velocity,
             BOATS => &mut self.boat_mut(slot).velocity,
             BOBBERS => &mut self.bobber_mut(slot).velocity,
+            STANDS => {
+                let stand = self.stand_mut(slot);
+                stand.set(stand::Flags::URGENT, true);
+                &mut stand.vel
+            }
             EYES | CRYSTALS | FANGS | FRAMES | PAINTINGS | OMINOUS_ITEMS | CLOUDS => return,
             _ => &mut self.mob_mut(slot).vel,
         };
@@ -1072,6 +1128,11 @@ impl Entities {
             BOATS => &mut self.boat_mut(slot).pos,
             CLOUDS => &mut self.cloud_mut(slot).pos,
             BOBBERS => &mut self.bobber_mut(slot).pos,
+            STANDS => {
+                let stand = self.stand_mut(slot);
+                stand.wake();
+                &mut stand.pos
+            }
             EYES | CRYSTALS | FANGS | OMINOUS_ITEMS | FRAMES | PAINTINGS => return None,
             _ => &mut self.mob_mut(slot).pos,
         })
@@ -1084,6 +1145,7 @@ impl Entities {
         match slot.pool() {
             ARROWS => 0.13,
             BOATS => 0.5625,
+            STANDS => self.stand(slot).eye()[1] - self.stand(slot).pos[1],
             TNT => 0.15,
             WIND_CHARGES | FRAMES | PAINTINGS => 0.,
             EYES | OMINOUS_ITEMS => 0.25 * SHARE,
@@ -1115,6 +1177,7 @@ impl Entities {
             FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => self.fireball(slot).rotation,
             CARTS => self.cart(slot).rotation,
             BOATS => self.boat(slot).rotation,
+            STANDS => [self.stand(slot).yaw, self.stand(slot).pitch],
             CRYSTALS => self.crystal(slot).rotation,
             EYES => self.eye(slot).rotation,
             FANGS => [self.fangs(slot).yaw, 0.],
@@ -1141,6 +1204,11 @@ impl Entities {
             }
             CARTS => self.cart_mut(slot).rotation = rotation,
             BOATS => self.boat_mut(slot).rotation = rotation,
+            STANDS => {
+                let stand = self.stand_mut(slot);
+                [stand.yaw, stand.pitch] = rotation;
+                stand.set(stand::Flags::URGENT, true);
+            }
             CRYSTALS => self.crystal_mut(slot).rotation = rotation,
             EYES => self.eye_mut(slot).rotation = rotation,
             FANGS => self.fangs_mut(slot).yaw = rotation[0],
@@ -1165,6 +1233,7 @@ impl Entities {
             TNT => self.tnt_mut(slot).on_ground = true,
             CARTS => self.cart_mut(slot).on_ground = true,
             BOATS => self.boat_mut(slot).on_ground = true,
+            STANDS => self.stand_mut(slot).set(stand::Flags::GROUNDED, true),
             CRYSTALS => self.crystal_mut(slot).on_ground = true,
             FIREBALLS
             | LARGE_FIREBALLS
@@ -1201,6 +1270,7 @@ impl Entities {
         match slot.pool() {
             CARTS => self.cart_mut(slot).sync.impulse = true,
             BOATS => self.boat_mut(slot).sync.impulse = true,
+            STANDS => self.stand_mut(slot).set(stand::Flags::URGENT, true),
             CRYSTALS => self.crystal_mut(slot).velocity = [0.; 3],
             EYES => self.eye_mut(slot).velocity = [0.; 3],
             _ if slot.is_mob() => {
@@ -1222,6 +1292,7 @@ impl Entities {
             if self
                 .bounds(slot)
                 .is_some_and(|bounds| intersects(area, &bounds))
+                && !self.intangible(slot)
             {
                 lifted.push(slot);
             }
@@ -1242,6 +1313,10 @@ impl Entities {
             false
         });
         lifted
+    }
+
+    pub fn stand_slots(&self) -> impl Iterator<Item = Slot> + '_ {
+        self.all_slots().filter(|slot| slot.pool() == STANDS)
     }
 
     pub fn has_boats(&self) -> bool {

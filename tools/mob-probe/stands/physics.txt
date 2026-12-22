@@ -1,0 +1,135 @@
+# How a stand moves and what moves it.
+plot fall
+cmd summon armor_stand 8.5 86 8.5
+trace 25
+plot marker and no gravity
+cmd summon armor_stand 8.5 83 8.5 {Marker:1b}
+cmd summon armor_stand 10.5 83 8.5 {NoGravity:1b}
+cmd summon armor_stand 6.5 83 8.5 {Marker:1b,Motion:[0.2,0.2,0.0]}
+cmd summon armor_stand 4.5 83 8.5 {NoGravity:1b,Motion:[0.2,0.2,0.0]}
+cmd summon armor_stand 4.5 83 4.5 {Small:1b}
+trace 14
+plot shove
+cmd summon armor_stand 8.5 80 8.5
+tick 2
+cmd data merge entity @e[type=armor_stand,limit=1] {Motion:[0.4,0.2,0.1]}
+trace 20
+plot shove still
+cmd summon armor_stand 8.5 80 8.5 {NoGravity:1b}
+tick 2
+cmd data merge entity @e[type=armor_stand,limit=1] {Motion:[0.4,0.0,0.1]}
+trace 6
+cmd data merge entity @e[type=armor_stand,limit=1] {NoGravity:0b}
+trace 6
+plot water
+cmd fill 6 80 6 10 82 10 glass
+cmd fill 7 80 7 9 82 9 water
+cmd summon armor_stand 8.5 82 8.5
+trace 30
+cmd fill 6 80 6 10 82 10 air
+plot stream
+cmd setblock 6 80 8 water
+cmd summon armor_stand 7.5 80 8.5
+trace 25
+plot lava pool
+cmd setblock 8 80 8 lava
+cmd summon armor_stand 8.5 80 8.5 {Invulnerable:1b}
+trace 12
+plot under water long
+cmd fill 6 80 6 10 83 10 glass
+cmd fill 7 80 7 9 83 9 water
+cmd summon armor_stand 8.5 80 8.5
+tick 20
+tick 320
+cmd fill 6 80 6 10 83 10 air
+plot surfaces
+each slime_block soul_sand ice cobweb powder_snow ladder[facing=south] bubble_column[drag=false] sweet_berry_bush[age=3] | cmd kill @e[type=!player] ; cmd setblock 8 80 8 $ strict ; cmd summon armor_stand 8.5 82 8.5 ; trace 14
+plot honey
+cmd kill @e[type=!player]
+cmd setblock 8 80 8 honey_block strict
+cmd summon armor_stand 8.5 82 8.5
+tick 14
+plot ice slide
+cmd fill 4 79 8 14 79 8 ice
+cmd summon armor_stand 5.5 80 8.5
+tick 2
+cmd data merge entity @e[type=armor_stand,limit=1] {Motion:[0.4,0.0,0.0]}
+trace 12
+plot floor removed
+cmd summon armor_stand 8.5 80 8.5
+tick 5
+cmd setblock 8 79 8 air
+trace 6
+plot wall of stone
+cmd summon armor_stand 8.5 80 8.5
+tick 5
+cmd setblock 8 80 8 stone
+trace 6
+plot piston
+cmd setblock 6 80 8 piston[facing=east]
+cmd summon armor_stand 7.5 80 8.5
+tick 5
+cmd setblock 6 81 8 redstone_block
+trace 6
+plot piston slime
+cmd setblock 5 80 8 piston[facing=east]
+cmd setblock 6 80 8 slime_block
+cmd summon armor_stand 7.5 80 8.5
+cmd summon armor_stand 7.5 80 5.5 {Marker:1b}
+tick 5
+cmd setblock 5 81 8 redstone_block
+trace 10
+plot piston up
+cmd setblock 8 79 8 piston[facing=up]
+cmd summon armor_stand 8.5 80 8.5
+tick 5
+cmd setblock 8 79 9 redstone_block
+trace 5
+cmd setblock 8 79 9 stone
+trace 6
+plot cart picks up
+cmd fill 4 80 8 12 80 8 rail[shape=east_west]
+cmd summon armor_stand 9.5 80 8.5
+tick 2
+cmd summon minecart 5.5 80 8.5 {Motion:[0.4,0.0,0.0]}
+trace 14
+plot cart beside
+cmd setblock 8 80 8 rail[shape=east_west]
+cmd summon minecart 8.5 80.0625 8.5
+cmd summon armor_stand 9.3 80 8.5
+trace 8
+plot chest cart
+cmd fill 4 80 8 12 80 8 rail[shape=east_west]
+cmd summon armor_stand 9.5 80 8.5
+tick 2
+cmd summon chest_minecart 5.5 80 8.5 {Motion:[0.4,0.0,0.0]}
+trace 14
+plot boat picks up
+cmd summon oak_boat 8.5 80 8.5
+cmd summon armor_stand 9.4 80 8.5
+trace 8
+plot pig pushes
+cmd summon armor_stand 8.5 80 8.5
+cmd summon pig 8.8 80 8.5 {NoAI:1b}
+trace 6
+plot stands together
+cmd summon armor_stand 8.5 80 8.5
+cmd summon armor_stand 8.7 80 8.5
+trace 6
+plot player pushes
+cmd summon armor_stand 8.5 80 8.5
+tick 2
+Alice at 8.3 80 8.5
+trace 6
+plot seated
+cmd summon minecart 8.5 80 8.5 {Passengers:[{id:"minecraft:armor_stand"}]}
+tick 2
+trace 2
+cmd kill @e[type=!player]
+cmd summon armor_stand 8.5 80 8.5 {Passengers:[{id:"minecraft:pig",NoAI:1b}]}
+trace 4
+plot rising block
+cmd summon armor_stand 8.5 80 8.5
+tick 3
+cmd summon falling_block 8.5 84 8.5 {BlockState:{Name:"minecraft:sand"},Time:1}
+trace 16

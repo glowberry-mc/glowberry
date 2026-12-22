@@ -217,6 +217,10 @@ impl Game {
                 entity.id = id;
                 self.entities.add_eye(entity)
             }
+            StoredEntity::Stand(mut entity) => {
+                entity.id = id;
+                self.entities.add_stand(entity)
+            }
             StoredEntity::Mob(mut mob) => {
                 crate::entity::mob::vanilla::mounts::start_pose(&mut mob, self.world.game_time());
                 if let Some(villager) = mob.villager_mut() {
@@ -736,7 +740,7 @@ pub(super) mod tests {
 
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     #[allow(unsafe_code)]
-    fn heap_bytes() -> usize {
+    pub(in crate::game) fn heap_bytes() -> usize {
         #[repr(C)]
         struct MallocInfo {
             values: [usize; 10],
@@ -750,7 +754,7 @@ pub(super) mod tests {
     }
 
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    fn benchmark_phase(
+    pub(in crate::game) fn benchmark_phase(
         game: &mut Game,
         mut prepare: impl FnMut(&mut Game, usize),
     ) -> (f64, u128, u128) {

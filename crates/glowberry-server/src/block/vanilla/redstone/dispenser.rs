@@ -47,6 +47,7 @@ pub enum Dispense {
     /// A rail in front or one block below the mouth of the dispenser.
     Cart(BlockPos, ItemStack),
     Release(BlockPos, ItemStack),
+    Stand(BlockPos, ItemStack),
     /// Shot as the projectile the item is.
     Shoot(ItemStack),
     Boat(boat::Kind, [f64; 3], ItemStack),
@@ -378,6 +379,7 @@ impl Pulse {
                     at[1] += rise;
                     self.release(level, Dispense::Boat(kind, at, one));
                 }
+                Action::Stand => self.release(level, Dispense::Stand(front, one)),
                 Action::Spawn => return target(level, Target::Spawn),
                 Action::Tnt => {
                     if !prime(level, front, None) {

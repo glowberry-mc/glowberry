@@ -40,6 +40,8 @@ impl Game {
                     if off { inv.off_hand() } else { inv.main_hand() }.clone()
                 }
                 Living::Mob(slot) => self.entities.mob(slot).equipment(hand),
+                // Nothing that finishes a stand can be survived.
+                Living::Stand(_) => return false,
             };
             let Some(component) = protection(&stack) else {
                 continue;
@@ -59,6 +61,7 @@ impl Game {
                         },
                     );
                 }
+                Living::Stand(_) => return false,
                 Living::Mob(slot) => {
                     let mob = self.entities.mob_mut(slot);
                     mob.health = 1.;
@@ -89,7 +92,7 @@ impl Game {
             });
             match target {
                 Living::Player(_) => self.players.iter().for_each(|p| p.send_bytes(body.clone())),
-                Living::Mob(_) => self.broadcast_entity(entity_id, body),
+                Living::Mob(_) | Living::Stand(_) => self.broadcast_entity(entity_id, body),
             }
             return true;
         }

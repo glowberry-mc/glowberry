@@ -80,6 +80,7 @@ use azalea::{ClientInformation, WalkDirection, core::position::ChunkPos, prelude
 mod admin;
 mod advancements;
 mod aquatic;
+mod armour_stands;
 mod beacon;
 mod boat;
 mod border;
@@ -192,6 +193,8 @@ async fn main() -> AppExit {
             "--special-crafting" => state.special_crafting = true,
             "--far-mobs" => state.far_mobs = Some(false),
             "--far-mobs-restart" => state.far_mobs = Some(true),
+            "--armour-stands" => state.armour_stands = Some(false),
+            "--armour-stands-restart" => state.armour_stands = Some(true),
             "--decor" => state.decor = Some(false),
             "--decor-restart" => state.decor = Some(true),
             "--maps" => state.maps = true,
@@ -343,6 +346,7 @@ pub struct State {
     craft: bool,
     special_crafting: bool,
     far_mobs: Option<bool>,
+    armour_stands: Option<bool>,
     decor: Option<bool>,
     decor_wire: decor::Wire,
     maps: bool,
@@ -724,6 +728,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if let Some(restart) = state.far_mobs {
         return far_mobs::handle(bot, event, restart).await;
+    }
+    if let Some(restart) = state.armour_stands {
+        return armour_stands::handle(bot, event, restart).await;
     }
     if let Some(restart) = state.decor {
         return decor::handle(bot, event, restart, state.decor_wire).await;

@@ -171,6 +171,27 @@ impl<'a> Reader<'a> {
         Ok(Uuid::from_u128(u128::from_be_bytes(self.array()?)))
     }
 
+    /// Reads what [`WriteExt::put_packed_velocity`] writes.
+    pub fn packed_vector(&mut self) -> Result<[f64; 3], DecodeError> {
+        const QUANTISED_ZERO: f64 = 16_383.0;
+
+        let first = self.u8()?;
+        if first == 0 {
+            return Ok([0.0; 3]);
+        }
+        let low = u32::from(first) | u32::from(self.u8()?) << 8;
+        let high = u32::from_be_bytes(self.array()?);
+        let mut scale = u64::from(low & 3);
+        if low & 4 != 0 {
+            scale |= u64::from(self.varint()? as u32) << 2;
+        }
+        let axes = [low >> 3 | (high & 3) << 13, high >> 2, high >> 17];
+        Ok(axes.map(|axis| {
+            let axis = f64::from(axis & 0x7FFF).min(2.0 * QUANTISED_ZERO);
+            (axis / QUANTISED_ZERO - 1.0) * scale as f64
+        }))
+    }
+
     pub fn varint(&mut self) -> Result<i32, DecodeError> {
         let mut value = 0u32;
         for i in 0..5 {
@@ -260,6 +281,17 @@ mod tests {
             let mut bytes = Vec::new();
             bytes.put_packed_velocity(value);
             assert_eq!(bytes, expected, "{value:?}");
+            let read = Reader::new(&bytes).packed_vector().unwrap();
+            let limit = ((1_u64 << 34) - 1) as f64;
+            let scale = read.into_iter().map(f64::abs).fold(1.0, f64::max).ceil();
+            for (read, value) in read.into_iter().zip(value) {
+                let value = if value.is_nan() {
+                    0.0
+                } else {
+                    value.clamp(-limit, limit)
+                };
+                assert!((read - value).abs() <= scale * 1.0e-4, "{read} {value}");
+            }
         }
     }
 

@@ -62,6 +62,8 @@ pub(super) struct Explosion {
     pub source: Option<Source>,
 }
 
+const EXPLOSION_RESISTANCE: &str = "minecraft:explosion_knockback_resistance";
+
 impl Explosion {
     fn is_wind(&self) -> bool {
         matches!(
@@ -317,6 +319,27 @@ impl Game {
                     }
                     push(&mut self.entities.cart_mut(slot).velocity, impact.impulse);
                 }
+                crate::entity::STANDS if !self.entities.removed(slot) => {
+                    let stand = self.entities.stand(slot);
+                    let resistance = stand.attribute(EXPLOSION_RESISTANCE, 0.0)
+                        + stand
+                            .gear()
+                            .map(|(slot, stack)| {
+                                crate::enchantments::attribute_value(
+                                    stack,
+                                    1 << slot,
+                                    EXPLOSION_RESISTANCE,
+                                    0.0,
+                                )
+                            })
+                            .sum::<f64>();
+                    let eye = stand.eye()[1] - pos[1];
+                    let impact = blast.impact(&self.world, pos, eye, stand.bounds(), resistance);
+                    if !wind {
+                        self.damage_stand(slot, impact.damage, kind, Default::default());
+                    }
+                    self.entities.stand_mut(slot).push(impact.impulse);
+                }
                 TNT => {
                     let entity = self.entities.tnt(slot);
                     if entity.removed {
@@ -331,14 +354,14 @@ impl Game {
                     if mob.death_ticks >= 20 {
                         continue;
                     }
-                    let resistance = mob.attribute("minecraft:explosion_knockback_resistance", 0.0)
+                    let resistance = mob.attribute(EXPLOSION_RESISTANCE, 0.0)
                         + mob
                             .equipped()
                             .map(|(slot, _, stack)| {
                                 crate::enchantments::attribute_value(
                                     &stack,
                                     1 << slot,
-                                    "minecraft:explosion_knockback_resistance",
+                                    EXPLOSION_RESISTANCE,
                                     0.0,
                                 )
                             })
@@ -396,7 +419,7 @@ impl Game {
                     crate::enchantments::attribute_value(
                         player.inventory.slot(slot),
                         crate::enchantments::armour_mask(slot),
-                        "minecraft:explosion_knockback_resistance",
+                        EXPLOSION_RESISTANCE,
                         0.0,
                     )
                 })

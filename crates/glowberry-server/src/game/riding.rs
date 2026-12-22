@@ -693,7 +693,7 @@ impl Game {
         self.passenger_fall(id, landing);
     }
 
-    fn passenger_fall(&mut self, vehicle: i32, landing: Landing) {
+    pub(super) fn passenger_fall(&mut self, vehicle: i32, landing: Landing) {
         let riders: SmallVec<[_; 2]> = self.entities.links.riders(vehicle).collect();
         for id in riders {
             if let Some(i) = self.players.iter().position(|p| p.entity_id == id) {
@@ -776,6 +776,10 @@ impl Game {
                 )
             }
             Vehicle::Mob(slot) => dismount_position(&self.world, self.entities.mob(slot), p.yaw),
+            Vehicle::Stand(slot) => {
+                let [x, _, z] = self.entities.stand(slot).pos;
+                [x, self.entities.stand(slot).bounds().max[1], z]
+            }
         };
         let angles = [p.yaw, p.pitch];
         self.teleport_player(index, at, angles, [false; 5]);

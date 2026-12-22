@@ -7,7 +7,8 @@ use crate::{
 use glowberry_data::packets::play::clientbound as id;
 use glowberry_protocol::Reader;
 
-const KINDS: [&str; 9] = [
+const KINDS: [&str; 10] = [
+    "armor_stand",
     "pig",
     "item",
     "oak_boat",
