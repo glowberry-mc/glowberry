@@ -9,6 +9,7 @@ use crate::{
     entity::mob::villager::Place,
     game::{
         entity_chunks::tests::{TestWorld, join_probe, load, open_game},
+        portals::Travel,
         projectiles::HitSource,
     },
     net::OutboundReceiver,
@@ -62,17 +63,29 @@ fn abandon(game: &mut Game) {
     }
 }
 
-/// Unloads the chunks that pass, and what stands in them.
+/// Unloads the chunks that pass, and what stands in them. The rest of the
+/// village stays, whoever is about.
 fn unload(game: &mut Game, gone: impl Fn(ChunkPos) -> bool) {
-    let views: Vec<_> = game.players.iter().map(|player| player.view).collect();
-    for player in &mut game.players {
-        player.view = View {
-            center: ChunkPos { x: 0, z: 0 },
-            radius: 32,
-        };
-    }
-    game.world.unload_unless(|pos| !gone(pos));
-    game.unload_entities();
+    let nowhere = View {
+        center: ChunkPos { x: 9999, z: 9999 },
+        radius: 0,
+    };
+    let views: Vec<_> = game
+        .players
+        .iter_mut()
+        .map(|player| std::mem::replace(&mut player.view, nowhere))
+        .collect();
+    let around = -10..=10;
+    let around = around
+        .clone()
+        .flat_map(|x| around.clone().map(move |z| ChunkPos { x, z }));
+    let travels = around
+        .filter(|&pos| !gone(pos))
+        .map(|pos| Travel::holding(game.dimension(), pos))
+        .collect();
+    let travels = std::mem::replace(&mut game.travels, travels);
+    game.unload_chunks();
+    game.travels = travels;
     for (player, view) in game.players.iter_mut().zip(views) {
         player.view = view;
     }
