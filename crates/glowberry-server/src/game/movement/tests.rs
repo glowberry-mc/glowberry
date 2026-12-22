@@ -1,10 +1,14 @@
 use super::*;
 use crate::{
+    effects::{Effect, EffectId},
     entity::{
         projectile::{RocketFlight, Thrown},
         saved::StoredEntity,
     },
-    game::entity_chunks::tests::{TestWorld, join_probe, load, open_game},
+    game::{
+        effects::Living,
+        entity_chunks::tests::{TestWorld, join_probe, load, open_game},
+    },
     vitals::Vitals,
 };
 use glowberry_anvil::{RuleValue, gamerules::find_rule};
@@ -1036,7 +1040,7 @@ fn sweep_exclusions_cover_spectator_flying_honey_slide_and_unloaded_chunks() {
     assert!(!game.players[0].on_ground);
     assert_eq!(game.players[0].motion.velocity[1], 0.0);
 
-    // Creative flight on a solid floor clears on_ground and vertical velocity.
+    // Creative flight on a solid floor clears on_ground. Vertical speed fades.
     game.set_game_mode(0, GameMode::Creative);
     game.handle_packet(0, play::Serverbound::PlayerAbilities { flying: true });
     assert!(game.players[0].flying);
@@ -1044,7 +1048,7 @@ fn sweep_exclusions_cover_spectator_flying_honey_slide_and_unloaded_chunks() {
     game.players[0].motion.velocity[1] = -0.5;
     game.tick_movement(0);
     assert!(!game.players[0].on_ground);
-    assert_eq!(game.players[0].motion.velocity[1], 0.0);
+    assert_eq!(game.players[0].motion.velocity[1], -0.3);
     game.set_game_mode(0, GameMode::Survival);
 
     // Sliding down the side of a honey block clears on_ground even if it was set.
@@ -2021,5 +2025,208 @@ fn position_while_awaiting_teleport_still_counts() {
     game.handle_packet(0, play::Serverbound::AcceptTeleportation(tp_id));
     game.handle_packet(0, play::Serverbound::MovePlayer(pos));
     assert!(game.players.is_empty());
+    game.shutdown();
+}
+
+/// Lays the floor, fill, ceiling and step of a recorded jumping course.
+fn jump_course(game: &mut Game, row: &[&str]) {
+    let block = |name: &str| {
+        glowberry_data::BlockId::from_name(&format!("minecraft:{name}"))
+            .unwrap()
+            .default_state()
+    };
+    let [depth, ceiling, step] = [6, 7, 8].map(|i| row[i].parse::<i32>().unwrap());
+    for x in 6..11 {
+        for z in 0..16 {
+            for y in 99..106 {
+                let state = if y == 99 {
+                    block(row[4])
+                } else if y == ceiling || (y == 100 && step > 0 && z >= step) {
+                    blocks::STONE
+                } else if y < 100 + depth {
+                    block(row[5])
+                } else {
+                    blocks::AIR
+                };
+                game.world.set_block(BlockPos::new(x, y, z), state);
+            }
+        }
+    }
+}
+
+fn movement_tick(game: &mut Game) {
+    game.tick_movement(0);
+    let p = &mut game.players[0];
+    p.last_tick_position = p.position;
+}
+
+fn jumps(game: &Game) -> i32 {
+    game.players[0].statistics.get(
+        glowberry_data::stat_type::CUSTOM,
+        glowberry_data::custom_stat::JUMP,
+    )
+}
+
+/// Replays each recorded course and returns the lines that differ.
+fn replay_jumps(game: &mut Game, trace: &str) -> Vec<String> {
+    let mut wrong = Vec::new();
+    for case in trace.split("case ").skip(1) {
+        let mut lines = case.lines().enumerate();
+        let row: Vec<_> = lines.next().unwrap().1.split(' ').collect();
+        reset(game);
+        jump_course(game, &row);
+        game.set_game_mode(0, GameMode::from_name(row[1]).unwrap());
+        game.clear_effects(Living::Player(0), None);
+        let p = &mut game.players[0];
+        p.position = [8.5, 100., 1.5];
+        p.last_tick_position = p.position;
+        p.on_ground = true;
+        p.statistics = Default::default();
+        let boost: u8 = row[3].parse().unwrap();
+        if boost > 0 {
+            let id = EffectId::named("minecraft:jump_boost").unwrap();
+            game.add_effect(Living::Player(0), Effect::new(id, 9999, boost - 1, true));
+        }
+        movement_tick(game);
+        for (n, line) in lines {
+            let step: Vec<_> = line.split(' ').collect();
+            // Four settling ticks and reports come before the course.
+            if n == if row[1] == "spectator" { 5 } else { 9 } {
+                game.players[0].sprinting = row[2] == "true";
+                if row[9] == "ride" {
+                    let at = game.players[0].position;
+                    let pig = game.summon("minecraft:pig", at, Compound::new()).unwrap();
+                    let id = game.entities.identity(pig).0;
+                    game.board_player(0, id);
+                }
+            }
+            let matches = match step[0] {
+                "tick" => {
+                    movement_tick(game);
+                    let (ours, theirs) = (game.players[0].on_ground, step[1] == "true");
+                    // A rider's own flag changes nothing. In fluids and on
+                    // ladders ours waits for the landing packet.
+                    let waits = matches!(row[5], "water" | "lava" | "ladder");
+                    row[9] == "ride" || ours == theirs || (waits && theirs)
+                }
+                "glide" => {
+                    game.start_gliding(0);
+                    game.players[0].gliding() == (step[1] == "true")
+                }
+                "fly" => {
+                    let flying = step[1] == "true";
+                    game.handle_packet(0, play::Serverbound::PlayerAbilities { flying });
+                    game.players[0].flying == flying
+                }
+                _ => {
+                    let [y, z] = [1, 2].map(|i| step[i].parse().unwrap());
+                    report(game, y, z, step[3] == "true");
+                    if let Some(id) = game.players[0].awaiting_teleport {
+                        game.handle_packet(0, play::Serverbound::AcceptTeleportation(id));
+                    }
+                    jumps(game) == step[5].parse::<i32>().unwrap()
+                        && game.players[0].vitals.exhaustion == step[6].parse::<f32>().unwrap()
+                }
+            };
+            if !matches {
+                let p = &game.players[0];
+                wrong.push(format!(
+                    "{} {n} {line}: {} {} {} {:?}",
+                    row[0],
+                    p.on_ground,
+                    jumps(game),
+                    p.vitals.exhaustion,
+                    p.motion.velocity
+                ));
+            }
+        }
+        if game.players[0].controls.vehicle != 0 {
+            game.dismount(0);
+            game.entities.remove_where(|_, _| true);
+        }
+    }
+    wrong
+}
+
+#[test]
+fn jumps_match_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_JUMP_TRACE") else {
+        return;
+    };
+    let (_dir, mut game) = fixture();
+    let wrong = replay_jumps(&mut game, &std::fs::read_to_string(path).unwrap());
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    game.shutdown();
+}
+
+/// Sends each reported height after a tick, one block forward every ten.
+fn hop(game: &mut Game, steps: impl IntoIterator<Item = (f64, bool)>) {
+    for (y, on_ground) in steps {
+        movement_tick(game);
+        let z = game.players[0].position[2] + 0.1;
+        report(game, y, z, on_ground);
+    }
+}
+
+/// A short part of the recorded courses, so a break shows without them.
+#[test]
+fn jumps_cost_what_vanilla_charges() {
+    let (_dir, mut game) = fixture();
+    for z in 0..16 {
+        for x in 7..=9 {
+            game.world.set_block(BlockPos::new(x, 99, z), blocks::STONE);
+        }
+    }
+    let ready = |game: &mut Game, sprinting: bool| {
+        settle_on_pad(game, 100., 1.5);
+        let p = &mut game.players[0];
+        p.statistics = Default::default();
+        p.sprinting = sprinting;
+        p.vitals.exhaustion = 0.;
+    };
+    for (sprinting, cost) in [(false, 0.05), (true, 0.2)] {
+        ready(&mut game, sprinting);
+        for jump in 1..=3 {
+            // The last report lands, and sprinting there costs a little too.
+            let mut steps = jump_steps(100.);
+            steps.pop();
+            let before = game.players[0].vitals.exhaustion;
+            hop(&mut game, steps);
+            assert_eq!(jumps(&game), jump);
+            assert!((game.players[0].vitals.exhaustion - before - cost).abs() < 1e-6);
+            hop(&mut game, [(100., true)]);
+        }
+    }
+
+    // Straight after a shallow glide the server still has the player in the
+    // air. Vanilla ignores that jump and counts the next one.
+    ready(&mut game, true);
+    hop(&mut game, [(100.42, false), (100.75, false), (101., false)]);
+    movement_tick(&mut game);
+    game.start_gliding(0);
+    assert!(game.players[0].gliding());
+    hop(
+        &mut game,
+        [100.75, 100.5, 100.25, 100.].map(|y| (y, y == 100.)),
+    );
+    hop(&mut game, jump_steps(100.));
+    assert_eq!(jumps(&game), 1);
+    hop(&mut game, jump_steps(100.));
+    assert_eq!(jumps(&game), 2);
+
+    // Jump Boost takes the player clear of the floor for the whole jump.
+    ready(&mut game, false);
+    let id = EffectId::named("minecraft:jump_boost").unwrap();
+    game.add_effect(Living::Player(0), Effect::new(id, 9999, 1, true));
+    let (mut y, mut speed) = (100., 0.62);
+    while y + speed > 100. {
+        y += speed;
+        speed = (speed - 0.08) * 0.98;
+        hop(&mut game, [(y, false)]);
+        if y + speed > 100. {
+            assert!(!game.players[0].on_ground, "{y}");
+        }
+        assert_eq!(jumps(&game), 1);
+    }
     game.shutdown();
 }

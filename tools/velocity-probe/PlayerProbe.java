@@ -69,6 +69,7 @@ public class PlayerProbe {
                     if (args.length > 0 && args[0].equals("hunger")) hunger(server.overworld(), out);
                     else if (args.length > 0 && args[0].equals("stats")) statistics(server.overworld(), out);
                     else if (args.length > 0 && args[0].equals("actions")) actions(server.overworld(), out);
+                    else if (args.length > 0 && args[0].equals("jumps")) jumps(server.overworld(), out);
                     else record(server.overworld(), out);
                     if (out.checkError()) throw new IllegalStateException("Writing players.txt");
                 }
@@ -781,6 +782,185 @@ public class PlayerProbe {
         }
         server.getPlayerList().remove(p);
         server.getPlayerList().remove(observer.player);
+    }
+
+    /** One course for a client that holds jump. The trace carries every packet, so the replay needs no client. */
+    record Course(String name, String mode, boolean sprint, int boost, String floor, String fill, int depth,
+                  int ceiling, int step, String timing, int jumps) {
+        Course(String name, boolean sprint) { this(name, "survival", sprint, 0, "stone", "air", 1, 0, 0, "steady", 3); }
+        Course mode(String to) { return new Course(name, to, sprint, boost, floor, fill, depth, ceiling, step, timing, jumps); }
+        Course boost(int to) { return new Course(name, mode, sprint, to, floor, fill, depth, ceiling, step, timing, jumps); }
+        Course floor(String to) { return new Course(name, mode, sprint, boost, to, fill, depth, ceiling, step, timing, jumps); }
+        Course fill(String to, int deep) { return new Course(name, mode, sprint, boost, floor, to, deep, ceiling, step, timing, jumps); }
+        Course ceiling(int to) { return new Course(name, mode, sprint, boost, floor, fill, depth, to, step, timing, jumps); }
+        Course step(int to) { return new Course(name, mode, sprint, boost, floor, fill, depth, ceiling, to, timing, jumps); }
+        Course timing(String to) { return new Course(name, mode, sprint, boost, floor, fill, depth, ceiling, step, to, jumps); }
+        double ground(double z) {
+            if (step > 0 && z + 0.3 > step) return 101;
+            return floor.equals("soul_sand") ? 99.875 : floor.equals("honey_block") ? 99.9375 : 100;
+        }
+    }
+
+    static void jumps(ServerLevel world, PrintWriter out) {
+        world.getGameRules().set(GameRules.NATURAL_HEALTH_REGENERATION, false, world.getServer());
+        world.getServer().setDifficulty(Difficulty.NORMAL, true);
+        var courses = new ArrayList<Course>();
+        for (boolean sprint : List.of(false, true)) {
+            String pace = sprint ? "sprint" : "walk";
+            var base = new Course(pace, sprint);
+            courses.add(base);
+            for (String timing : List.of("paired", "late", "snap", "slab"))
+                courses.add(new Course(pace + "_" + timing, sprint).timing(timing));
+            courses.add(new Course(pace + "_step", sprint).step(4));
+            courses.add(new Course(pace + "_ceiling", sprint).ceiling(102));
+            courses.add(new Course(pace + "_ceiling_paired", sprint).ceiling(102).timing("paired"));
+            courses.add(new Course(pace + "_boost", sprint).boost(2));
+            courses.add(new Course(pace + "_boost_ceiling", sprint).boost(2).ceiling(102));
+            for (String floor : List.of("slime_block", "honey_block", "soul_sand"))
+                courses.add(new Course(pace + "_" + floor, sprint).floor(floor));
+            courses.add(new Course(pace + "_creative", sprint).mode("creative"));
+            courses.add(new Course(pace + "_puddle", sprint).fill("water", 1));
+            for (String fluid : List.of("water", "lava"))
+                courses.add(new Course(pace + "_" + fluid, sprint).fill(fluid, 4).timing("rise"));
+            courses.add(new Course(pace + "_ladder", sprint).fill("ladder", 4).timing("rise"));
+            courses.add(new Course(pace + "_powder", sprint).fill("powder_snow", 4).timing("rise"));
+            courses.add(new Course(pace + "_flying", sprint).mode("creative").timing("fly"));
+            courses.add(new Course(pace + "_spectator", sprint).mode("spectator").timing("fly"));
+            courses.add(new Course(pace + "_riding", sprint).timing("ride"));
+            courses.add(new Course(pace + "_gliding", sprint).timing("glide"));
+        }
+        for (var c : courses) jumps(world, out, c);
+    }
+
+    static void jumps(ServerLevel world, PrintWriter out, Course c) {
+        // Clear first, or lava placed beside the last course's water would harden.
+        for (boolean clear : List.of(true, false))
+        for (int z = 0; z < 16; z++) for (int x = 6; x < 11; x++) for (int y = 99; y < 106; y++) {
+            String block = clear ? "air" : y == 99 ? c.floor : y == c.ceiling || y == 100 && c.step > 0 && z >= c.step ? "stone"
+                : y < 100 + c.depth ? c.fill : "air";
+            world.setBlock(new BlockPos(x, y, z), BuiltInRegistries.BLOCK.getValue(
+                net.minecraft.resources.Identifier.withDefaultNamespace(block)).defaultBlockState(), 18);
+        }
+        var client = new Client(world, c.name);
+        var p = client.player;
+        p.setGameMode(GameType.byName(c.mode));
+        // Lava would add the exhaustion of its damage.
+        if (c.fill.equals("lava")) p.addEffect(new net.minecraft.world.effect.MobEffectInstance(MobEffects.FIRE_RESISTANCE, 9999));
+        client.reset(1.5, true);
+        if (c.boost > 0) p.addEffect(new net.minecraft.world.effect.MobEffectInstance(MobEffects.JUMP_BOOST, 9999, c.boost - 1));
+        if (c.timing.equals("glide")) p.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.ELYTRA));
+        out.printf("case %s %s %b %d %s %s %d %d %d %s%n", c.name, c.mode, c.sprint, c.boost, c.floor, c.fill,
+            c.depth, c.ceiling, c.step, c.timing);
+        for (int i = 0; i < 4; i++) {
+            tick(out, client);
+            if (!c.mode.equals("spectator")) move(out, client, c.ground(1.5), 1.5, true);
+        }
+        p.setSprinting(c.sprint);
+        if (c.timing.equals("ride")) {
+            var pig = net.minecraft.world.entity.EntityTypes.PIG.create(world, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+            pig.setNoAi(true);
+            pig.setPos(8.5, 100, 1.5);
+            world.addFreshEntity(pig);
+            if (!p.startRiding(pig, true, true)) throw new IllegalStateException("riding");
+        }
+        double pace = c.sprint ? 0.28 : 0.21, y = c.ground(1.5), z = 1.5;
+        var path = new ArrayList<double[]>();
+        switch (c.timing) {
+            // The old hunger plot: back on the floor one tick after takeoff.
+            case "snap" -> {
+                for (int i = 0; i < 6; i++) path.add(new double[]{i % 2 == 0 ? 100.42 : 100, z += pace, i % 2});
+            }
+            // Walking up and down half a block never leaves the ground.
+            case "slab" -> {
+                for (int i = 0; i < 6; i++) path.add(new double[]{i % 2 == 0 ? 100.5 : 100, z, 1});
+            }
+            // Swim up from the floor or climb for six ticks, then let go and sink back.
+            case "rise" -> {
+                double drag = switch (c.fill) { case "water" -> 0.8; case "lava" -> 0.5; default -> 0; };
+                double sink = c.fill.equals("water") ? 0.005 : 0.02;
+                for (int rise = 0; rise < 2; rise++) {
+                    double vy = 0;
+                    for (int i = 0; i < 6 || y > 100; i++) {
+                        if (drag == 0) vy = i < 6 ? 0.1176 : -0.15;
+                        else if (i < 6) vy += 0.04;
+                        y = Math.max(100, y + vy);
+                        vy = vy * drag - sink;
+                        path.add(new double[]{y, z, y == 100 ? 1 : 0});
+                    }
+                }
+            }
+            case "ride" -> {
+                for (int i = 0; i < 12; i++) path.add(new double[]{100 + i % 6 * 0.1, z, i % 6 == 0 ? 1 : 0});
+            }
+            // Jump, open the wings or start flying near the top, land, then jump again at once.
+            case "glide", "fly" -> {
+                for (double h : new double[]{100.42, 100.7532, 101.0013, 100.9, 100.75, 100.6, 100.4, 100.2, 100,
+                        100.42, 100.7532, 101.0013, 101.1661, 101.2492, 101.2522, 101.1768, 101.0244, 100.7967, 100.4952, 100.1213,
+                        100, 100.42, 100.7532})
+                    path.add(new double[]{h, z += pace, h == 100 ? 1 : 0});
+            }
+            default -> {
+                // Gravity 0.08 then drag 0.98, with a new jump on the tick after each landing.
+                double vy = 0, power = (0.42F + 0.1F * c.boost) * (c.floor.equals("honey_block") ? 0.5 : 1);
+                boolean grounded = true;
+                for (int jump = 0; jump < c.jumps || !grounded; ) {
+                    if (grounded) { vy = Math.max(vy, power); jump++; }
+                    double next = z + pace;
+                    if (y >= c.ground(next)) z = next;
+                    y += vy;
+                    if (c.ceiling > 0 && y > c.ceiling - 1.8) { y = c.ceiling - 1.8; vy = 0; }
+                    grounded = y <= c.ground(z);
+                    if (grounded) {
+                        y = c.ground(z);
+                        vy = c.floor.equals("slime_block") ? -vy : 0;
+                    }
+                    vy = (vy - 0.08) * 0.98;
+                    path.add(new double[]{y, z, grounded ? 1 : 0});
+                }
+            }
+        }
+        for (int i = 0; i < path.size(); i++) {
+            // Two client ticks in one server tick, or a server tick with no packet from the client.
+            if (!c.timing.equals("paired") || i % 2 == 0) tick(out, client);
+            if (c.timing.equals("late") && i % 3 == 0) tick(out, client);
+            if (c.timing.equals("glide") && i == 3) {
+                client.glide();
+                out.println("glide " + p.isFallFlying());
+            }
+            if (c.timing.equals("fly") && i == 3) fly(out, client, true);
+            double[] at = path.get(i);
+            move(out, client, at[0], at[1], at[2] == 1);
+            // The client stops flying when it lands.
+            if (c.timing.equals("fly") && i == 8 && !c.mode.equals("spectator")) fly(out, client, false);
+        }
+        tick(out, client);
+        if (p.getVehicle() != null) p.getVehicle().discard();
+        world.getServer().getPlayerList().remove(p);
+    }
+
+    static void fly(PrintWriter out, Client client, boolean flying) {
+        var abilities = new net.minecraft.world.entity.player.Abilities();
+        abilities.flying = flying;
+        client.player.connection.handlePlayerAbilities(new net.minecraft.network.protocol.game.ServerboundPlayerAbilitiesPacket(abilities));
+        out.println("fly " + client.player.getAbilities().flying);
+    }
+
+    static void tick(PrintWriter out, Client client) {
+        client.step();
+        out.println("tick " + client.player.onGround());
+    }
+
+    static void move(PrintWriter out, Client client, double y, double z, boolean ground) {
+        client.move(y, z, ground);
+        boolean corrected = client.correction != null;
+        client.ack();
+        var p = client.player;
+        var output = net.minecraft.world.level.storage.TagValueOutput.createWithContext(
+            net.minecraft.util.ProblemReporter.DISCARDING, p.registryAccess());
+        p.getFoodData().addAdditionalSaveData(output);
+        out.printf("move %s %s %b %b %d %s%n", y, z, ground, corrected,
+            p.getStats().getValue(net.minecraft.stats.Stats.CUSTOM.get(net.minecraft.stats.Stats.JUMP)),
+            output.buildResult().getFloatOr("foodExhaustionLevel", 0));
     }
 
     static void vitals(PrintWriter out, String action, ServerPlayer player) {

@@ -120,7 +120,7 @@ impl Player {
         }
     }
 
-    pub(super) fn travel(&mut self, delta: [f64; 3], wet: bool, submerged: bool, climbing: bool) {
+    pub(super) fn travel(&mut self, delta: [f64; 3], climbing: bool) {
         if self.controls.vehicle != 0 || self.game_mode == GameMode::Spectator {
             return;
         }
@@ -129,9 +129,9 @@ impl Player {
         let distance = || (x * x + y * y + z * z).sqrt();
         let (id, metres) = if self.motion.swimming() {
             (stat::SWIM_ONE_CM, distance())
-        } else if submerged {
+        } else if self.motion.submerged() {
             (stat::WALK_UNDER_WATER_ONE_CM, distance())
-        } else if wet {
+        } else if self.motion.wet() {
             (stat::WALK_ON_WATER_ONE_CM, horizontal)
         } else if climbing && y > 0. {
             (stat::CLIMB_ONE_CM, y)

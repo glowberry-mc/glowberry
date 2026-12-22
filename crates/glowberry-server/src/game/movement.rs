@@ -177,6 +177,7 @@ const GLIDE_SENT: u8 = 2;
 const SUBMERGED: u8 = 4;
 const PISTON_PUSH: u8 = 8;
 const POSITION_RECEIVED: u8 = 16;
+const WET: u8 = 32;
 
 impl Motion {
     pub(super) fn swimming(&self) -> bool {
@@ -186,6 +187,16 @@ impl Motion {
     #[cfg(test)]
     pub(super) fn start_swimming(&mut self) {
         self.flags |= SWIMMING;
+    }
+
+    /// Whether the last tick left the player in water, and with their eyes
+    /// under it. Vanilla charges a move for where the tick left the player.
+    pub(super) fn wet(&self) -> bool {
+        self.flags & WET != 0
+    }
+
+    pub(super) fn submerged(&self) -> bool {
+        self.flags & SUBMERGED != 0
     }
 
     /// Clears the per-client-tick position flag so the next position-bearing
@@ -436,10 +447,8 @@ impl Player {
                 || terrain.block(feet) == blocks::POWDER_SNOW
                 || physics::touches_block(&terrain, self.hitbox(), blocks::COBWEB)
                 || (!self.on_ground && terrain.sliding(self.position)));
-        // Crossing the surface changes the distance category on the next tick.
-        let submerged = wet && self.motion.flags & SUBMERGED != 0;
         let climbing = dy > 0. && terrain.climbing(feet);
-        self.travel(delta, wet, submerged, climbing);
+        self.travel(delta, climbing);
         (wet, cushioned)
     }
 
@@ -607,7 +616,10 @@ impl Game {
         if !player.vitals.is_dead() && player.game_mode != GameMode::Spectator {
             let dy = position[1] - from[1];
             if was_on_ground && !player.on_ground && dy > 0. {
-                player.motion.velocity[1] = player.motion.velocity[1].max(dy.min(0.42) as f32);
+                // A lower rise is a jump stopped by a ceiling or honey.
+                let boost = f64::from(player.effects.level("minecraft:jump_boost"));
+                let jump = dy.min(0.42 + 0.1 * boost);
+                player.motion.velocity[1] = player.motion.velocity[1].max(jump as f32);
             }
             self.moved(index, from, was_on_ground);
         }
@@ -655,7 +667,9 @@ impl Game {
                     && !tags::block::CAN_GLIDE_THROUGH.contains(terrain.block(feet).block().0))
             {
                 p.motion.wing = 0;
-                p.motion.velocity = [0.; 3];
+                // Speed left from a shallow glide keeps the server's player off
+                // the ground, so vanilla ignores a jump straight after landing.
+                p.motion.velocity = [0., p.motion.velocity[1], 0.];
             }
         }
         if p.gliding() {
@@ -712,8 +726,11 @@ impl Game {
             }
             let vy = &mut p.motion.velocity[1];
             let climbing = terrain.climbing(block_at(p.position));
-            if p.flying
-                || p.controls.vehicle != 0
+            if p.flying && p.game_mode != GameMode::Spectator && p.controls.vehicle == 0 {
+                // What is left when flight ends holds off the landing, as above.
+                *vy = if vy.abs() < 0.003 { 0. } else { *vy * 0.6 };
+                p.on_ground = false;
+            } else if p.controls.vehicle != 0
                 || p.game_mode == GameMode::Spectator
                 || !chunks_loaded(&self.world, &terrain, &bounds)
             {
@@ -783,6 +800,9 @@ impl Game {
         p.motion.flags = (p.motion.flags & POSITION_RECEIVED) | if swimming { SWIMMING } else { 0 };
         if submerged {
             p.motion.flags |= SUBMERGED;
+        }
+        if touches_fluid(&terrain, p.hitbox(), true) {
+            p.motion.flags |= WET;
         }
         // The eye check uses the previous tick's pose before a low roof forces a crawl.
         p.fit_stance(&terrain);

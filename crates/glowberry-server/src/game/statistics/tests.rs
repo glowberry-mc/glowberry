@@ -501,6 +501,8 @@ fn movement(game: &mut Game, check: &mut impl FnMut(&Game, &str)) {
     }
     game.players[0].sprinting = false;
     game.players[0].position = [8.5, 105., 8.5];
+    // The recorder ticks here too, which takes the player out of the water.
+    game.tick_movement(0);
     game.players[0].inventory.set_slot(6, stack("elytra", 1));
     game.start_gliding(0);
     ticks(game, 5);
