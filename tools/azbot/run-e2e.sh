@@ -27,7 +27,7 @@ case "$mode" in
     walk-seed-42) level=normal; args=() ;;
     nether|portal-entities) level=normal; structures=false ;;
     piglin|ghast|strider|spawning|locations) level=normal ;;
-    armour-stands|decor|utility|wildlife|special-mobs|stats|advancements|survival|craft|special-crafting|maps|effects|beacon|brew|smelt|bucket|aquatic|guardian|sea-life|hopper|brush|crafter|shelves|loot|bundles|storage|copper|trials|wither|cauldron|plants|bees|farm|transform|adventure|interact|consume|growth|trees|spread|fire|natural|gravity|villager|village|villager-breed|breed|raid|companions|farm-animals|mob|path|zombie|zombie-variants|illagers|creeper|hostiles|skeleton|slime|spider|enderman|piston-entities|redstone|sculk|warden|fortress|recipe|workstations|signs|timber|end|end-eye) ;;
+    armour-stands|decor|utility|wildlife|special-mobs|stats|advancements|survival|craft|special-crafting|maps|effects|beacon|brew|smelt|bucket|aquatic|guardian|sea-life|hopper|brush|crafter|shelves|loot|bundles|storage|copper|trials|wither|cauldron|plants|bees|farm|transform|adventure|interact|consume|growth|trees|spread|fire|natural|gravity|villager|village|villager-breed|breed|raid|companions|farm-animals|mob|path|zombie|zombie-variants|illagers|creeper|hostiles|skeleton|slime|spider|enderman|piston-entities|redstone|sculk|warden|allay-sniffer|fortress|recipe|workstations|signs|timber|end|end-eye) ;;
     *) echo "Unknown bot mode: $mode" >&2; exit 2 ;;
 esac
 
@@ -299,6 +299,7 @@ case "$mode" in
         grep -Fq "Only the shrieker that can summon gave a warning" bot.txt
         grep -Fq "A warden climbed out, followed the footsteps, roared and struck" bot.txt
         ;;
+    allay-sniffer) grep -Fq "An allay fetched diamonds for a player and a note block, danced and was copied" bot.txt ;;
     sculk) grep -Fq "Sculk sensor lit the lamp for footsteps and a goat horn" bot.txt ;;
     wither) grep -Fq "Wither charged, exploded and took damage" bot.txt ;;
     scoreboard) grep -Fq "Sidebar, team and bossbar survived restart" bot.txt ;;

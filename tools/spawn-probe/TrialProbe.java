@@ -443,6 +443,24 @@ public final class TrialProbe {
                 players.get(i).connection.handleMovePlayer(new ServerboundMovePlayerPacket.Pos(spots[i], f.length < 5, false));
                 if (!players.get(i).position().equals(spots[i])) used.add("refused " + i + " " + players.get(i).position());
             }
+            // interact <player> <mob> [off], a right click on it
+            case "interact" -> {
+                var player = players.get(Integer.parseInt(f[0]));
+                var hand = f.length > 2 ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
+                var result = player.interactOn(entity(world, f[1]), hand, Vec3.ZERO);
+                var held = player.getItemInHand(hand);
+                used.add("used " + f[0] + " " + result.consumesAction() + " " + BuiltInRegistries.ITEM.getKey(held.getItem()) + " " + held.getCount());
+            }
+            // shove <mob> <x> <y> <z>
+            case "shove" -> entity(world, f[0]).setPos(Double.parseDouble(f[1]), Double.parseDouble(f[2]), Double.parseDouble(f[3]));
+            // Writes what a player carries.
+            case "pockets" -> {
+                var text = new StringBuilder("pockets " + f[0]);
+                var pack = players.get(Integer.parseInt(f[0])).getInventory();
+                for (int i = 0; i < pack.getContainerSize(); i++) if (!pack.getItem(i).isEmpty())
+                    text.append(" ").append(i).append("=").append(label(pack.getItem(i).toString()));
+                used.add(text.toString());
+            }
             case "sneak" -> players.get(Integer.parseInt(f[0])).setShiftKeyDown(Boolean.parseBoolean(f[1]));
             // emit <x> <y> <z> <event> [player or mob]
             case "emit" -> {
@@ -459,6 +477,7 @@ public final class TrialProbe {
                     warn(player, 0, 0, 0);
                     player.setShiftKeyDown(false);
                     player.getAdvancements().revoke(avoided(world), "avoid_vibration");
+                    for (var name : DELIVERIES) player.getAdvancements().revoke(advancement(world, "husbandry/" + name), name);
                     player.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.KNOCKBACK_RESISTANCE).setBaseValue(0);
                 }
             }
@@ -625,6 +644,13 @@ public final class TrialProbe {
 
     static void mind(ServerLevel world, List<String> lines) {
         for (var entity : entities(world)) {
+            if (entity instanceof ItemEntity) {
+                var data = save(entity);
+                // The delay counts down by one, so write the tick it ends on.
+                int delay = data.getIntOr("PickupDelay", 0);
+                tell(lines, "stack " + names.getOrDefault(entity.getUUID(), "-"), label(data.get("Item").toString()) + " "
+                    + (delay > 0 && delay < 32767 ? "until " + (delay + beat) : "" + delay) + " " + label(String.valueOf(data.get("Thrower"))));
+            }
             if (!(entity instanceof Mob)) continue;
             var data = save(entity);
             var name = names.getOrDefault(entity.getUUID(), "-");
@@ -640,7 +666,7 @@ public final class TrialProbe {
                     told.remove(key);
                     lines.add("forgot " + key.substring(7));
                 }
-            for (var key : List.of("anger", "listener", "PersistenceRequired", "drop_chances"))
+            for (var key : List.of("anger", "listener", "PersistenceRequired", "drop_chances", "equipment", "Inventory"))
                 if (data.contains(key)) tell(lines, "mind " + name + " " + key, label(data.get(key).toString()));
         }
         for (int i = 0; i < players.size(); i++) {
@@ -657,8 +683,14 @@ public final class TrialProbe {
         }
     }
 
+    static final List<String> DELIVERIES = List.of("allay_deliver_item_to_player", "allay_deliver_cake_to_note_block");
+
     static net.minecraft.advancements.AdvancementHolder avoided(ServerLevel world) {
-        return world.getServer().getAdvancements().get(net.minecraft.resources.Identifier.withDefaultNamespace("adventure/avoid_vibration"));
+        return advancement(world, "adventure/avoid_vibration");
+    }
+
+    static net.minecraft.advancements.AdvancementHolder advancement(ServerLevel world, String name) {
+        return world.getServer().getAdvancements().get(net.minecraft.resources.Identifier.withDefaultNamespace(name));
     }
 
     static void track(Entity entity, List<String> lines) {
@@ -689,6 +721,8 @@ public final class TrialProbe {
                 return p.id() > players.size() ? "" : "motion " + who(world.getEntity(p.id())) + " " + p.movement();
             if (packet instanceof ClientboundUpdateMobEffectPacket p && p.getEntityId() > players.size()) return "";
             if (packet instanceof ClientboundEntityEventPacket p) return "status " + who(p.getEntity(world)) + " " + p.getEventId();
+            if (packet instanceof ClientboundTakeItemEntityPacket p) return "take " + who(world.getEntity(p.itemId())) + " " + who(world.getEntity(p.playerId())) + " " + p.amount();
+            if (packet instanceof ClientboundSetEquipmentPacket p) return "equip " + who(world.getEntity(p.getEntity())) + " " + label(p.getSlots().toString());
             if (packet instanceof ClientboundCooldownPacket p) return "cooldown " + p.cooldownGroup() + " " + p.duration();
             if (packet instanceof ClientboundAnimatePacket p) return "animate " + who(world.getEntity(p.getId())) + " " + p.getAction();
             if (packet instanceof ClientboundSetEntityDataPacket p) {

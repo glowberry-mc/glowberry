@@ -1160,6 +1160,33 @@ hits and resin bursts, comparator strength at two heights, leash removal and pha
 acquisition at fixed distances. Holding the bird in place stops it circling
 into range. Resin positions and counts vary with the shuffle.
 
+## Allays
+
+```sh
+tools/mob-probe/run.sh "$ref/allays" allays
+GLOWBERRY_ALLAY_TRACE="$ref/allays/allays.txt" cargo test -p glowberry-server --lib matches_vanilla_allay_trace -- --nocapture
+```
+
+`allays.txt` holds the plots. They run on the spawn probe's plot runner, which
+adds `interact` for a click on a mob and writes what each click left in the
+hand. The plots cover giving and taking, which items match, the search box and
+its walls, picking up, throwing, following, note blocks, jukeboxes, copying,
+healing, hits, deaths, a save partway through each of these, and what two
+viewers are sent. Set `GLOWBERRY_ALLAY_CASE` to a name or the start of one to
+replay part of it.
+
+The replay lets each allay move, then puts it where vanilla's went, so one
+different turn can't spoil the rest of a plot. Memories, listener, pocket,
+health, saved form, packets, throws and advancements must match on every tick.
+At least seven in ten turns of flight on an errand must come out exact before
+the correction. An allay looks for items every 20 ticks from a random start, so a
+fresh recording can disagree on a plot where that tick decides what it sees.
+
+`tools/mob-probe/run.sh "$ref/idle" allays allay-idle` records allays with
+nothing to do. Set `GLOWBERRY_ALLAY_IDLE_TRACE` to its `allay-idle.txt` for
+`idle_allays_drift_like_vanilla`, which compares how much they move and how far
+they get.
+
 ## Horses, llamas and camels
 
 Choose a fresh directory outside the checkout for each recording. Use the

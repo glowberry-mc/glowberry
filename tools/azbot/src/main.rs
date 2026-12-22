@@ -14,6 +14,7 @@
 //! With `--hopper` it checks furnace automation, dropped items and redstone locking.
 //! With `--bees` it checks pollination, hive comparators, smoke and harvesting.
 //! With `--farm-animals` it checks milk, stew, dyeing, shearing and grazing.
+//! With `--allay-sniffer` an allay runs errands, dances and is copied.
 //! With `--farm` it tills and waters a plot, grows wheat and composts seeds.
 //! With `--transform` it checks tool transformations, honeycomb and wear.
 //! With `--trees` it grows an oak, a 2x2 spruce and a huge crimson fungus.
@@ -79,6 +80,7 @@ use azalea::{ClientInformation, WalkDirection, core::position::ChunkPos, prelude
 
 mod admin;
 mod advancements;
+mod allay_sniffer;
 mod aquatic;
 mod armour_stands;
 mod beacon;
@@ -249,6 +251,7 @@ async fn main() -> AppExit {
             "--piston-entities" => state.piston_entities = true,
             "--redstone" => state.redstone = true,
             "--sculk" => state.sculk = true,
+            "--allay-sniffer" => state.allay_sniffer = true,
             "--warden" | "--warden-restart" => state.warden = Some(arg.ends_with("restart")),
             "--glide" => state.glide = Some(glide::Role::Pilot),
             "--glide-watch" => state.glide = Some(glide::Role::Viewer),
@@ -389,6 +392,7 @@ pub struct State {
     piston_entities: bool,
     redstone: bool,
     sculk: bool,
+    allay_sniffer: bool,
     warden: Option<bool>,
     signs: Option<signs::Wire>,
     mob: bool,
@@ -611,6 +615,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.sculk {
         return sculk::handle(bot, event).await;
+    }
+    if state.allay_sniffer {
+        return allay_sniffer::handle(bot, event).await;
     }
     if let Some(restart) = state.warden {
         return warden::handle(bot, event, restart).await;

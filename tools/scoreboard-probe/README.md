@@ -67,8 +67,8 @@ and vehicles with AI disabled.
 The replay checks root, named and list compound filters and compares command
 storage after both matching and mismatched writes. It reads the same entity
 snapshots for the frame and age queries as it does for `if data`, since
-Glowberry lacks `data get`. The replay records explicit differences for foxes
-and allays, which Glowberry cannot summon, and unsupported live stores for
+Glowberry lacks `data get`. The replay records explicit differences for foxes,
+which Glowberry cannot summon, and unsupported live stores for
 `Fuse` on cows and `Invulnerable` on pigs.
 
 The replay reads the cows' health, position, yaw and

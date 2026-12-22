@@ -265,7 +265,13 @@ const EQUIPMENT: [&str; 8] = [
 impl Mob {
     pub fn equip_loot(&mut self, name: &str, stack: &glowberry_protocol::item::ItemStack) {
         self.set_equipment(name, stack, Some(2.0));
-        std::sync::Arc::make_mut(self.extra.as_mut().unwrap()).insert("PersistenceRequired", true);
+        self.persist();
+    }
+
+    /// Keeps it from despawning.
+    pub(crate) fn persist(&mut self) {
+        std::sync::Arc::make_mut(self.extra.get_or_insert_with(Default::default))
+            .insert("PersistenceRequired", true);
     }
 
     pub(crate) fn set_equipment(
@@ -292,6 +298,27 @@ impl Mob {
                 .compound_mut("drop_chances")
                 .unwrap()
                 .insert(name, chance);
+        }
+    }
+
+    /// Puts `stack` in its hand, or empties it. A drop chance stays as it is.
+    pub(crate) fn hold(&mut self, stack: &glowberry_protocol::item::ItemStack) {
+        const KEY: &str = "equipment";
+        let extra = std::sync::Arc::make_mut(self.extra.get_or_insert_with(Default::default));
+        let mut worn = match extra.remove(KEY) {
+            Some(glowberry_nbt::Tag::Compound(worn)) => *worn,
+            _ => glowberry_nbt::Compound::new(),
+        };
+        if let Some(stack) = stack.to_nbt(|_| {}) {
+            worn.insert("mainhand", stack);
+        } else {
+            worn.remove("mainhand");
+        }
+        if !worn.is_empty() {
+            extra.insert(KEY, worn);
+        }
+        if extra.is_empty() {
+            self.extra = None;
         }
     }
 

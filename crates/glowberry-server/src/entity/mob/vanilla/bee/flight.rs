@@ -10,7 +10,7 @@ use smallvec::smallvec;
 
 pub(in crate::entity::mob::vanilla) struct Air;
 
-fn open(view: &View<'_>, at: BlockPos) -> bool {
+pub(in crate::entity::mob::vanilla) fn open(view: &View<'_>, at: BlockPos) -> bool {
     if !view.loaded(at) {
         return false;
     }

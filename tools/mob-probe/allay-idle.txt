@@ -1,0 +1,27 @@
+# Allays with nothing to do, for TrialProbe.
+
+case idle 1500
+0 fresh
+0 cmd summon allay 0.5 161 0.5
+0 cmd summon allay 14.5 161 0.5
+0 cmd summon allay 0.5 161 14.5
+0 cmd summon allay 14.5 161 14.5
+0 cmd summon allay 28.5 161 0.5
+0 cmd summon allay 28.5 161 14.5
+0 cmd summon allay 0.5 165 28.5
+0 cmd summon allay 14.5 170 28.5
+
+case watched 1200
+0 fresh
+0 mode 0 survival
+0 mode 1 survival
+0 at 0 4 161 4
+0 at 1 14 161 14
+0 cmd summon allay 0.5 161 0.5
+0 cmd summon allay 0.5 164 0.5
+0 cmd summon allay 0.5 161 8.5
+0 cmd summon allay 0.5 164 8.5
+0 cmd summon allay 8.5 161 0.5
+0 cmd summon allay 8.5 164 0.5
+0 cmd summon allay 8.5 161 8.5
+0 cmd summon allay 8.5 164 8.5

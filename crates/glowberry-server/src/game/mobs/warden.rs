@@ -21,7 +21,7 @@ use crate::{
     },
     game::effects::Living,
     vitals::DamageKind,
-    world::vibrations::{Flight, Hearing},
+    world::vibrations::{Flight, Hearing, Listens},
 };
 
 const DISTURBED: u8 = 35;
@@ -74,7 +74,7 @@ pub(crate) fn listen(game: &mut Game, slot: Slot) {
         (mob.id, mob.uuid.as_u128()),
         mob_eyes(mob),
         EARSHOT,
-        hearing,
+        (Listens::Prey, hearing),
     );
 }
 

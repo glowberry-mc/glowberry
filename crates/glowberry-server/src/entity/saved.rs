@@ -1667,7 +1667,11 @@ fn saves_age(mob: &Mob) -> bool {
     !matches!(
         mob.type_id.name(),
         "minecraft:iron_golem" | super::mob::vanilla::copper::NAME
-    ) && mob.ty.hooks.flight != Some(super::mob::FlightGoal::Roost)
+    ) && !mob
+        .ty
+        .hooks
+        .flight
+        .is_some_and(super::mob::FlightGoal::ageless)
         && (mob.ty.hostile.is_none() || mob.ty.breeding.is_some())
         && !mob
             .ty
