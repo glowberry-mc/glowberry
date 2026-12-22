@@ -572,7 +572,7 @@ GLOWBERRY_WARDEN_TRACE="$ref/wardens/wardens.txt" \
 cargo test -p glowberry-server --lib -- shriekers_match_vanilla wardens_match_vanilla
 ```
 
-The recording takes about three minutes. Set `GLOWBERRY_WARDEN_CASE` to the
+The recording takes about five minutes. Set `GLOWBERRY_WARDEN_CASE` to the
 start of a plot's name to replay only those plots.
 
 - `shriekers.txt` covers what sets a shrieker off, who shares the warning,
@@ -582,6 +582,9 @@ start of a plot's name to replay only those plots.
 - `wardens.txt` covers which vibrations a warden answers, projectiles and
   their throwers, sniffing, anger, roaring, melee, the sonic boom, digging
   away, a save in the middle of each, and who gets credit for sneaking past.
+  It also covers letting go of someone out of reach, a save that names a
+  suspect twice, dying or being removed, and monster spawners by day and
+  night, with and without `custom_spawn_rules`.
 
 `fresh` reseeds the world's random before each whole tick and writes out
 every memory, suspect, vibration in flight and saved warning as it changes.

@@ -5,6 +5,7 @@ use glowberry_protocol::{
     encode,
     packets::play::{self, VibrationTarget},
 };
+use smallvec::SmallVec;
 
 use super::{
     Game, GameMode, HitSource, Mob, Pursuit, Slot, Target, distance_squared,
@@ -14,7 +15,7 @@ use crate::{
     entity::{
         intersects,
         mob::vanilla::warden::{
-            AGITATED, ANGRY, Act, EARSHOT, PATIENCE, SNIFF, Timer, UNSET, mind, mind_mut,
+            AGITATED, ANGRY, Act, EARSHOT, PATIENCE, SNIFF, Suspect, Timer, UNSET, mind, mind_mut,
         },
         physics,
     },
@@ -57,19 +58,24 @@ pub(crate) fn listen(game: &mut Game, slot: Slot) {
     #[cfg(test)]
     tests::pin(game, slot);
     let mob = game.entities.mob(slot);
-    if mob.no_ai || mob.health <= 0. {
+    if mob.no_ai {
         return;
     }
     let mind = mind(mob);
     let hearing = if mind.flight.is_some() {
         Hearing::Waiting
-    } else if mind.running(Timer::Hearing) || mind.buried() {
+    } else if mind.running(Timer::Hearing) || mind.buried() || mob.health <= 0. {
+        // Even a dying one can be slipped past.
         Hearing::Shut
     } else {
         Hearing::Open
     };
-    game.world
-        .file_ears(mob.uuid.as_u128(), mob_eyes(mob), EARSHOT, hearing);
+    game.world.file_ears(
+        (mob.id, mob.uuid.as_u128()),
+        mob_eyes(mob),
+        EARSHOT,
+        hearing,
+    );
 }
 
 /// Something bumped into it, or it into them.
@@ -291,21 +297,45 @@ impl Game {
             mind.recall -= 1;
         }
         let recalls = mind.recall == 0;
-        for suspect in &mut mind.suspects {
-            suspect.known = (suspect.known || recalls) && self.living(suspect.uuid).is_some();
+        let about = self.suspects_about(&mind.suspects);
+        mind.suspects.retain_mut(|suspect| {
+            let found = about
+                .binary_search_by_key(&suspect.uuid, |&(uuid, _)| uuid)
+                .ok()
+                .and_then(|index| about[index].1);
+            suspect.known = (suspect.known || recalls) && found.is_some();
             suspect.anger = suspect.anger.saturating_sub(1);
-        }
-        mind.suspects.retain(|suspect| {
             suspect.anger > 0
-                && (!suspect.known
-                    || self
-                        .living(suspect.uuid)
-                        .is_none_or(|who| self.blamable(who).is_some()))
+                && (!suspect.known || found.is_some_and(|who| self.blamable(who).is_some()))
         });
         let mob = self.entities.mob_mut(slot);
         let dirty = mind.show_mood();
         *mind_mut(mob) = mind;
         mob.sync.dirty |= dirty;
+    }
+
+    /// Finds the suspects in one pass over the dimension, in UUID order.
+    fn suspects_about(&self, suspects: &[Suspect]) -> SmallVec<[(u128, Option<Living>); 4]> {
+        let mut about = suspects
+            .iter()
+            .map(|suspect| (suspect.uuid, None))
+            .collect::<SmallVec<[_; 4]>>();
+        if about.is_empty() {
+            return about;
+        }
+        about.sort_unstable_by_key(|&(uuid, _)| uuid);
+        let mut note = |uuid: u128, who: Living| {
+            if let Ok(index) = about.binary_search_by_key(&uuid, |&(uuid, _)| uuid) {
+                about[index].1.get_or_insert(who);
+            }
+        };
+        for (index, player) in self.players.iter().enumerate() {
+            note(player.uuid.as_u128(), Living::Player(index));
+        }
+        for slot in self.entities.mob_slots() {
+            note(self.entities.mob(slot).uuid.as_u128(), Living::Mob(slot));
+        }
+        about
     }
 
     /// The one it is angriest with, players first.
@@ -395,20 +425,31 @@ impl Game {
         let target = mind.target;
         if target != 0 {
             mind.set(Timer::Dig, PATIENCE);
-            if let Some(victim) = self.suspect(target) {
+            let angry = mind.anger(target) >= ANGRY;
+            let victim = self.suspect(target);
+            if angry && let Some(victim) = victim {
                 return self.fight(slot, victim);
             }
             let gone = self.living(target).is_none();
             let mind = mind_mut(self.entities.mob_mut(slot));
             mind.target = 0;
-            if gone {
+            if victim.is_some() {
+                // It has calmed down, but still bears what grudge is left.
+            } else if gone {
                 for suspect in &mut mind.suspects {
                     suspect.known &= suspect.uuid != target;
                 }
             } else {
                 mind.suspects.retain(|suspect| suspect.uuid != target);
             }
-            self.warden_begins(slot, Act::Idle);
+            if mind.act != Act::Booming {
+                self.warden_begins(slot, Act::Idle);
+            }
+        }
+        if mind_mut(self.entities.mob_mut(slot)).act == Act::Booming {
+            // The charge runs its course with nobody left to fire at, while
+            // the warden goes about its business.
+            self.charge_boom(slot, None);
         }
 
         let mind = mind_mut(self.entities.mob_mut(slot));
@@ -635,17 +676,7 @@ impl Game {
         let near = within(pos, target.feet, BOOM_RANGE);
         if mind.act == Act::Booming {
             target.pursuit = Some(Pursuit::Hold);
-            let charged = !mind.running(Timer::Charge) && !mind.running(Timer::Boomed);
-            let over = mind.clock >= BOOM;
-            if charged && !over {
-                mind.set(Timer::Boomed, 26);
-                if near {
-                    self.sonic_boom(slot, victim, eyes);
-                }
-            } else if over {
-                mind.begin(Act::Idle);
-                mind.set(Timer::Boom, 40);
-            }
+            self.charge_boom(slot, near.then_some((victim, eyes)));
             return Some(target);
         }
         if !mind.running(Timer::Boom) && near {
@@ -669,6 +700,21 @@ impl Game {
             self.strike_living(slot, victim, DAMAGE);
         }
         Some(target)
+    }
+
+    /// Works up to a boom, fires it at whoever is in range and rests.
+    fn charge_boom(&mut self, slot: Slot, victim: Option<(Living, [f64; 3])>) {
+        let mind = mind_mut(self.entities.mob_mut(slot));
+        if mind.clock >= BOOM {
+            // It may have set off after a noise since it lost its target.
+            mind.act = Act::Idle;
+            mind.set(Timer::Boom, 40);
+        } else if !mind.running(Timer::Charge) && !mind.running(Timer::Boomed) {
+            mind.set(Timer::Boomed, 26);
+            if let Some((victim, eyes)) = victim {
+                self.sonic_boom(slot, victim, eyes);
+            }
+        }
     }
 
     /// Goes through walls, armour and shields alike.

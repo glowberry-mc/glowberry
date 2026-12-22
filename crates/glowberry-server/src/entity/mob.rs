@@ -576,6 +576,9 @@ pub struct MobHooks {
     pub(crate) struck: Option<fn(&mut crate::game::Game, super::Slot, i32, bool)>,
     /// Wardens take no notice of it.
     pub hushed: bool,
+    /// Has no natural spawns, but a monster spawner has to find it a place as
+    /// dark as any monster's.
+    pub dark_spawner: bool,
     /// Its blows put a raised shield away for this many ticks.
     pub shield_break: u16,
     /// The volume of its steps.
@@ -794,6 +797,7 @@ impl MobHooks {
         touched: None,
         struck: None,
         hushed: false,
+        dark_spawner: false,
         shield_break: 0,
         footfall: 0.15,
         sound: None,

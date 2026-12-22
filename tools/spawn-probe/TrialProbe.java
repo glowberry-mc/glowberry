@@ -423,8 +423,9 @@ public final class TrialProbe {
             case "note" -> noted = true;
             // From here on every entity moves freely and is written out each tick.
             case "track" -> tracking = true;
-            // From here on the world's random is reseeded before the whole tick.
-            case "seed" -> seeded = true;
+            // From here on the world's random is reseeded before the whole tick,
+            // or with "off" only before the block takes its turn.
+            case "seed" -> seeded = !rest.equals("off");
             // From here on what mobs remember and players are warned of is written out as it changes.
             case "mind" -> minding = true;
             // walk <player> <x> <y> <z> [air], as the player's own client reports it
