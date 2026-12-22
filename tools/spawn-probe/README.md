@@ -194,7 +194,9 @@ against water, seagrass, clay, air and stone in an ocean and in lush caves.
 Each row counts successful rolls over 128 seeds. The column runs from two
 blocks below the feet to one above. Light and elevation vary independently.
 Groups of four over 256 seeds give salmon sizes, baby counts and the
-frequency of tropical fish sharing the first fish's colours.
+frequency of tropical fish sharing the first fish's colours. Frogs, turtles,
+dolphins and nautiluses share the recording. Its `land` rows place frogs and
+turtles over several grounds, heights and light levels.
 
 ```sh
 work="$(mktemp -d)"

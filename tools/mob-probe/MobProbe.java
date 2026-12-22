@@ -1936,7 +1936,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = List.of("push", "guardian-boxed", "guardian-review", "guardians", "guardian-spawns", "wither", "paintings", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "zombie-doors", "mob-pickup", "creeper-drops", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
+            boolean live = WildlifeProbe.MODES.contains(args[0]) || List.of("push", "guardian-boxed", "guardian-review", "guardians", "guardian-spawns", "wither", "paintings", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "zombie-doors", "mob-pickup", "creeper-drops", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
                 "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
@@ -2050,7 +2050,7 @@ public final class MobProbe {
                     case "village" -> village(server.overworld());
                     case "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat" -> trades(server.overworld(), mapsEnabled);
                     case "villager-restock" -> villagerRestock(server.overworld());
-                    default -> throw new IllegalArgumentException(args[0]);
+                    default -> WildlifeProbe.run(server.overworld(), args[0]);
                 }
             }
             server.close();
@@ -2062,6 +2062,13 @@ public final class MobProbe {
     }
 
     static boolean mapsEnabled, repeatMaps, rebalance;
+    /** Moves a ridden mob on the server, as the rider's client would. */
+    static boolean steered;
+
+    static boolean biomeHasWrecks() {
+        var biome = System.getenv("MOB_PROBE_BIOME");
+        return biome != null && biome.endsWith("ocean");
+    }
 
     static GameTestServer probeServer(LevelStorageSource.LevelStorageAccess storage, PackRepository packs, long seed, boolean flat) throws Exception {
         var configData = WorldDataConfiguration.DEFAULT;
@@ -2081,8 +2088,14 @@ public final class MobProbe {
                 var holder = registries.lookupOrThrow(Registries.BIOME)
                     .getOrThrow(ResourceKey.create(Registries.BIOME, Identifier.parse(biome)));
                 var settings = ((FlatLevelSource) dimensions.overworld()).settings();
+                // An ocean keeps the structures a dolphin leads to.
+                var wrecks = registries.lookupOrThrow(Registries.STRUCTURE_SET);
+                Optional<net.minecraft.core.HolderSet<net.minecraft.world.level.levelgen.structure.StructureSet>> structures =
+                    biome.endsWith("ocean") ? Optional.of(net.minecraft.core.HolderSet.direct(
+                        wrecks.getOrThrow(net.minecraft.world.level.levelgen.structure.BuiltinStructureSets.SHIPWRECKS),
+                        wrecks.getOrThrow(net.minecraft.world.level.levelgen.structure.BuiltinStructureSets.OCEAN_RUINS))) : Optional.empty();
                 var generator = new FlatLevelSource(settings.withBiomeAndLayers(
-                    settings.getLayersInfo(), Optional.empty(), holder));
+                    settings.getLayersInfo(), structures, holder));
                 dimensions = dimensions.replaceOverworldGenerator(registries, generator);
             }
             var baked = dimensions.bake(context.datapackDimensions().lookupOrThrow(Registries.LEVEL_STEM));
@@ -2091,7 +2104,7 @@ public final class MobProbe {
             var data = new PrimaryLevelData(settings, baked.specialWorldProperty(), com.mojang.serialization.Lifecycle.stable());
             // Skip spawn preparation so every requested chunk is still a protochunk.
             data.setInitialized(true);
-            var options = new WorldOptions(seed, mapsEnabled, false);
+            var options = new WorldOptions(seed, mapsEnabled || biomeHasWrecks(), false);
             var generation = new WorldGenSettings(options, dimensions);
             return new WorldLoader.DataLoadOutput<>(new WorldDataAndGenSettings(data, generation), baked.dimensionsRegistryAccess());
         }, WorldStem::new, Util.backgroundExecutor(), executor)).get();
@@ -2173,7 +2186,9 @@ public final class MobProbe {
 
         ServerPlayer join(ServerLevel level, GameProfile profile) {
             var server = level.getServer();
-            var player = new ServerPlayer(server, level, profile, ClientInformation.createDefault());
+            var player = new ServerPlayer(server, level, profile, ClientInformation.createDefault()) {
+                @Override public boolean isClientAuthoritative() { return !steered; }
+            };
             server.getPlayerList().placeNewPlayer(this, player, CommonListenerCookie.createInitial(profile, false));
             player.setGameMode(GameType.SURVIVAL);
             player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
@@ -6566,7 +6581,8 @@ public final class MobProbe {
 
     static List<net.minecraft.world.entity.EntityType<? extends Mob>> waterTypes() { return List.of(
         EntityTypes.COD, EntityTypes.SALMON, EntityTypes.TROPICAL_FISH, EntityTypes.PUFFERFISH,
-        EntityTypes.SQUID, EntityTypes.GLOW_SQUID, EntityTypes.AXOLOTL, EntityTypes.TADPOLE); }
+        EntityTypes.SQUID, EntityTypes.GLOW_SQUID, EntityTypes.AXOLOTL, EntityTypes.TADPOLE,
+        EntityTypes.DOLPHIN, EntityTypes.NAUTILUS); }
 
     static void school(ServerLevel world, ServerPlayer player, String scenario) {
         var at = new BlockPos(8, 80, 8);
@@ -7699,7 +7715,7 @@ public final class MobProbe {
         for (String biome : List.of("ocean", "lush_caves")) {
             var key = ResourceKey.create(Registries.BIOME, Identifier.parse(biome));
             var holder = biomes.getOrThrow(key);
-            for (int y : new int[] {-40, 29, 30, 31, 32, 33, 34, 48, 49, 50, 51, 52, 53, 61, 62, 63, 64, 65, 100}) {
+            for (int y : new int[] {-40, 29, 30, 31, 32, 33, 34, 36, 37, 38, 39, 40, 44, 48, 49, 50, 51, 52, 53, 61, 62, 63, 64, 65, 100}) {
                 var point = new BlockPos(8, y, 8);
                 for (int light : new int[] {0, 1, 7, 15}) {
                     // Four blocks from two below the spawn to one above.
@@ -7743,6 +7759,43 @@ public final class MobProbe {
                     }
                 }
             }
+        }
+        for (var type : List.<net.minecraft.world.entity.EntityType<? extends Mob>>of(EntityTypes.FROG, EntityTypes.TURTLE)) {
+            for (int y : new int[] {40, 58, 62, 63, 64, 65, 66, 67, 68, 80}) for (int light : new int[] {0, 7, 8, 9, 15}) {
+                var point = new BlockPos(8, y, 8);
+                for (var ground : List.of(Blocks.GRASS_BLOCK, Blocks.MUD, Blocks.SAND, Blocks.RED_SAND, Blocks.MANGROVE_ROOTS, Blocks.MUDDY_MANGROVE_ROOTS, Blocks.CLAY, Blocks.STONE)) {
+                    var level = (ServerLevelAccessor) Proxy.newProxyInstance(ServerLevelAccessor.class.getClassLoader(),
+                        new Class<?>[] {ServerLevelAccessor.class}, (self, method, values) -> switch (method.getName()) {
+                            case "getBlockState", "getFluidState" -> {
+                                var state = (((BlockPos)values[0]).getY() < y ? ground : Blocks.AIR).defaultBlockState();
+                                yield method.getName().equals("getBlockState") ? state : state.getFluidState();
+                            }
+                            case "getSeaLevel" -> 63;
+                            case "getRawBrightness", "getBrightness", "getMaxLocalRawBrightness" -> light;
+                            default -> method.isDefault()
+                                ? java.lang.reflect.InvocationHandler.invokeDefault(self, method, values)
+                                : method.invoke(world, values);
+                        });
+                    int count = 0;
+                    if (SpawnPlacements.isSpawnPositionOk(type, level, point))
+                        for (int seed = 0; seed < 128; seed++)
+                            if (SpawnPlacements.checkSpawnRules(type, level, EntitySpawnReason.NATURAL, point, new LegacyRandomSource(seed * 7919L))) count++;
+                    dump.printf("land %s %d %d %s %d%n", BuiltInRegistries.ENTITY_TYPE.getKey(type), y, light, BuiltInRegistries.BLOCK.getKey(ground), count);
+                }
+            }
+            int young = 0;
+            for (int seed = 0; seed < 512; seed++) {
+                net.minecraft.world.entity.SpawnGroupData group = null;
+                for (int i = 0; i < 5; i++) {
+                    var mob = type.create(world, EntitySpawnReason.NATURAL);
+                    mob.setPos(8.5, 64, 8.5);
+                    mob.getRandom().setSeed(seed * 7919L + i * 17);
+                    group = mob.finalizeSpawn(world, world.getCurrentDifficultyAt(new BlockPos(8, 64, 8)), EntitySpawnReason.NATURAL, group);
+                    if (mob.isBaby()) young++;
+                    if (seed == 0 && i == 0) dump.printf("first %s %s%n", BuiltInRegistries.ENTITY_TYPE.getKey(type), saveMob(world, mob));
+                }
+            }
+            dump.printf("young %s %d%n", BuiltInRegistries.ENTITY_TYPE.getKey(type), young);
         }
         var at = new BlockPos(8, 50, 8);
         for (var type : waterTypes()) {
