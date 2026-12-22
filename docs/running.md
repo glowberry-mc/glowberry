@@ -57,7 +57,7 @@ On first start, Glowberry writes `server.properties` in its working directory wi
 | `force-gamemode` | `false` | `GLOWBERRY_FORCE_GAMEMODE` |
 | `hardcore` | `false` | `GLOWBERRY_HARDCORE` |
 | `difficulty` | `easy` | |
-| `op-permission-level` | `4` (1 to 4) | `GLOWBERRY_OP_PERMISSION_LEVEL` |
+| `op-permission-level` | `4` (0 to 4) | `GLOWBERRY_OP_PERMISSION_LEVEL` |
 | `enforce-whitelist` | `false` | `GLOWBERRY_ENFORCE_WHITELIST` |
 | `broadcast-console-to-ops` | `true` | `GLOWBERRY_BROADCAST_CONSOLE_TO_OPS` |
 | `max-players` | `20` | |

@@ -14,6 +14,7 @@ use std::{
 use std::{net::IpAddr, time::UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 #[cfg(not(target_arch = "wasm32"))]
 use tracing::warn;
 use uuid::Uuid;
@@ -85,14 +86,14 @@ pub struct IpBanEntry {
 
 impl PlayerBanEntry {
     /// When the ban ends, or `None` if it doesn't.
-    pub fn until(&self) -> Option<i64> {
-        parse_timestamp(&self.expires)
+    pub fn until(&self) -> Option<OffsetDateTime> {
+        parse_ban_date(&self.expires)
     }
 }
 
 impl IpBanEntry {
-    pub fn until(&self) -> Option<i64> {
-        parse_timestamp(&self.expires)
+    pub fn until(&self) -> Option<OffsetDateTime> {
+        parse_ban_date(&self.expires)
     }
 }
 
@@ -289,12 +290,12 @@ impl AdminLists {
         name: String,
         source: String,
         reason: Option<String>,
-        until: Option<i64>,
+        until: Option<OffsetDateTime>,
     ) -> PlayerBanEntry {
         let entry = PlayerBanEntry {
             uuid,
             name,
-            created: format_ban_date(now_unix_secs()),
+            created: format_ban_date(now()),
             source,
             expires: until.map_or_else(|| "forever".to_owned(), format_ban_date),
             reason: reason.unwrap_or_else(|| DEFAULT_BAN_REASON.to_owned()),
@@ -338,11 +339,11 @@ impl AdminLists {
         ip: String,
         source: String,
         reason: Option<String>,
-        until: Option<i64>,
+        until: Option<OffsetDateTime>,
     ) -> IpBanEntry {
         let entry = IpBanEntry {
             ip,
-            created: format_ban_date(now_unix_secs()),
+            created: format_ban_date(now()),
             source,
             expires: until.map_or_else(|| "forever".to_owned(), format_ban_date),
             reason: reason.unwrap_or_else(|| DEFAULT_BAN_REASON.to_owned()),
@@ -440,7 +441,7 @@ impl AdminLists {
     }
 
     fn prune_expired_players(&mut self) {
-        let now = now_unix_secs();
+        let now = now();
         let before = self.banned_players.len();
         self.banned_players
             .retain(|entry| !is_expired(&entry.expires, now));
@@ -450,7 +451,7 @@ impl AdminLists {
     }
 
     fn prune_expired_ips(&mut self) {
-        let now = now_unix_secs();
+        let now = now();
         let before = self.banned_ips.len();
         self.banned_ips
             .retain(|entry| !is_expired(&entry.expires, now));
@@ -470,7 +471,7 @@ fn ban_disconnect_json(
         "translate": reason_key,
         "with": [reason],
     });
-    if let Some(expires) = parse_timestamp(expires).and_then(expiry_message) {
+    if let Some(expires) = parse_ban_date(expires).and_then(expiry_message) {
         base["extra"] = serde_json::json!([{
             "translate": expiration_key,
             "with": [expires],
@@ -510,38 +511,43 @@ fn write_list<T: Serialize>(path: &Path, entries: &[T], label: &str) {
     }
 }
 
-fn now_unix_secs() -> i64 {
+fn now() -> OffsetDateTime {
     crate::host::system_time()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
+        .ok()
+        .and_then(|since| OffsetDateTime::from_unix_timestamp(since.as_secs() as i64).ok())
+        .unwrap_or(OffsetDateTime::UNIX_EPOCH)
 }
 
 const BAN_DATE: &[time::format_description::BorrowedFormatItem<'static>] = time::macros::format_description!(
     "[year]-[month]-[day] [hour]:[minute]:[second] [offset_hour sign:mandatory][offset_minute]"
 );
 
+/// Keeps whatever it can't read as a date, so one bad entry doesn't lose the
+/// list. Such a ban never ends.
 fn read_ban_date<'de, D: serde::Deserializer<'de>>(input: D) -> Result<String, D::Error> {
-    let text = String::deserialize(input)?;
-    Ok(parse_timestamp(&text).map_or(text, format_ban_date))
+    let text = match serde_json::Value::deserialize(input)? {
+        serde_json::Value::String(text) => text,
+        other => other.to_string(),
+    };
+    Ok(parse_ban_date(&text).map_or(text, format_ban_date))
 }
 
-fn local_time(timestamp: i64) -> time::OffsetDateTime {
-    use time::{OffsetDateTime, UtcOffset};
-    let instant = OffsetDateTime::from_unix_timestamp(timestamp).unwrap();
+/// The same instant on the server's clock, or as it is if that falls outside
+/// the years a date can hold.
+fn local_time(instant: OffsetDateTime) -> OffsetDateTime {
+    use time::UtcOffset;
     let offset = UtcOffset::local_offset_at(instant).unwrap_or(UtcOffset::UTC);
     instant.checked_to_offset(offset).unwrap_or(instant)
 }
 
-fn format_ban_date(unix_secs: i64) -> String {
-    local_time(unix_secs).format(BAN_DATE).unwrap()
+fn format_ban_date(date: OffsetDateTime) -> String {
+    let local = local_time(date).format(BAN_DATE);
+    local.expect("every date has the parts of a ban date")
 }
 
-fn parse_timestamp(text: &str) -> Option<i64> {
-    Some(
-        time::OffsetDateTime::parse(text, BAN_DATE)
-            .ok()?
-            .unix_timestamp(),
-    )
+fn parse_ban_date(text: &str) -> Option<OffsetDateTime> {
+    OffsetDateTime::parse(text, BAN_DATE).ok()
 }
 
 // Locale.ROOT distinguishes UTC from other zones at zero offset, including London in winter.
@@ -554,9 +560,9 @@ fn utc_zone() -> bool {
         .is_none_or(|name| name == "UTC" || name == ":UTC")
 }
 
-fn expiry_message(timestamp: i64) -> Option<String> {
+fn expiry_message(date: OffsetDateTime) -> Option<String> {
     use time::macros::format_description;
-    let local = local_time(timestamp);
+    let local = local_time(date);
     let format = if local.offset().is_utc() {
         if utc_zone() {
             format_description!("[year]-[month]-[day] at [hour]:[minute]:[second] UTC")
@@ -571,8 +577,8 @@ fn expiry_message(timestamp: i64) -> Option<String> {
     local.format(format).ok()
 }
 
-fn is_expired(expires: &str, now: i64) -> bool {
-    expires != "forever" && parse_timestamp(expires).is_some_and(|until| until <= now)
+fn is_expired(expires: &str, now: OffsetDateTime) -> bool {
+    expires != "forever" && parse_ban_date(expires).is_some_and(|until| until <= now)
 }
 
 #[cfg(test)]
@@ -715,6 +721,69 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
+    /// None of these may panic or cost the list its other bans. Vanilla reads
+    /// the first four as dates outside the years 0000 to 9999.
+    #[test]
+    fn a_bad_ban_date_keeps_every_ban() {
+        use serde_json::json;
+        let dates = [
+            json!("9999-12-31 23:59:59 -0100"),
+            json!("9999-12-31 23:59:59 -2359"),
+            json!("10000-01-01 00:59:59 +0000"),
+            json!("99999999999-01-01 00:00:00 +0000"),
+            json!("9999-12-31 23:59:59 +0000"),
+            json!("soon"),
+            json!(""),
+            json!(5),
+            json!(null),
+        ];
+        let name = |i: usize| format!("Player{i}");
+        let players: Vec<_> = (0..dates.len())
+            .map(|i| {
+                json!({ "uuid": Uuid::from_u128(i as u128).to_string(), "name": name(i),
+                    "created": dates[i], "source": "Server", "expires": dates[i], "reason": "" })
+            })
+            .collect();
+        let ips: Vec<_> = (0..dates.len())
+            .map(|i| {
+                json!({ "ip": format!("192.0.2.{i}"), "created": dates[i], "source": "Server",
+                    "expires": dates[i], "reason": "" })
+            })
+            .collect();
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join(BANNED_PLAYERS_FILE),
+            json!(players).to_string(),
+        )
+        .unwrap();
+        fs::write(dir.path().join(BANNED_IPS_FILE), json!(ips).to_string()).unwrap();
+        // The second time round reads what the first wrote.
+        for _ in 0..2 {
+            let mut lists = AdminLists::load(dir.path(), false);
+            for i in 0..dates.len() {
+                let id = Uuid::from_u128(i as u128);
+                let ip = Ipv4Addr::new(192, 0, 2, i as u8).into();
+                assert!(lists.check_login(id, Ipv4Addr::LOCALHOST.into()).is_err());
+                assert!(lists.check_login(Uuid::max(), ip).is_err());
+            }
+            for ban in lists.banned_players() {
+                notices::ban(&ban);
+            }
+            for ban in lists.banned_ips() {
+                notices::ip_ban(&ban);
+            }
+            lists.ban_player(Uuid::max(), "Eve".into(), "Server".into(), None);
+            lists.pardon_player(Uuid::max());
+            lists.ban_ip("192.0.2.99".into(), "Server".into(), None);
+            lists.pardon_ip("192.0.2.99");
+            assert_eq!(lists.banned_players().len(), dates.len());
+            assert_eq!(lists.banned_ips().len(), dates.len());
+        }
+        // Years before 0000 are over, as in vanilla.
+        assert!(is_expired("0000-01-01 00:00:00 +0100", now()));
+        assert!(is_expired("-9999-01-01 00:00:00 +0100", now()));
+    }
+
     #[test]
     fn expiring_ban_matches_login_recording() {
         let dir = tempfile::tempdir().unwrap();
@@ -755,12 +824,11 @@ mod tests {
 
     #[test]
     fn ban_timestamps_round_trip() {
-        let ts = 1_796_588_514;
-        let formatted = format_ban_date(ts);
-        assert_eq!(parse_timestamp(&formatted), Some(ts));
+        let date = OffsetDateTime::from_unix_timestamp(1_796_588_514).unwrap();
+        assert_eq!(parse_ban_date(&format_ban_date(date)), Some(date));
         assert_eq!(
-            parse_timestamp("2026-12-06 21:00:00 +0100"),
-            parse_timestamp("2026-12-06 20:00:00 +0000")
+            parse_ban_date("2026-12-06 21:00:00 +0100"),
+            parse_ban_date("2026-12-06 20:00:00 +0000")
         );
     }
 }

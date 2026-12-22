@@ -11,6 +11,7 @@ use crate::{
 use glowberry_anvil::{RuleDef, RuleKind, RuleValue, VANILLA_RULES, gamerules::find_rule};
 use serde_json::{Value, json};
 use std::{fmt::Display, net::IpAddr};
+use time::OffsetDateTime;
 
 pub(crate) use profiles::{Profile, Query};
 
@@ -369,7 +370,7 @@ pub(crate) static METHODS: &[Method] = {
                         super::Text::translate("multiplayer.disconnect.kicked", [])
                     });
                     admin::disconnect_player(game, conn, &reason);
-                    kicked.push(kick["player"].clone());
+                    kicked.push(named(&kick["player"]));
                 }
                 Ok(kicked.into())
             },
@@ -838,6 +839,16 @@ fn find_online(game: &Game, player: &Value) -> Option<ConnId> {
         .map(|p| p.conn)
 }
 
+/// A player as the client named them, without what the API doesn't know.
+fn named(player: &Value) -> Value {
+    let id = player["id"]
+        .as_str()
+        .and_then(|id| Uuid::parse_str(id).ok());
+    let id = id.map(|id| ("id", id.to_string()));
+    let name = player["name"].as_str().map(|name| ("name", name.into()));
+    id.into_iter().chain(name).collect()
+}
+
 fn online(game: &Game) -> Value {
     let players = game.all_players();
     players.map(|p| notices::player(p.uuid, &p.name)).collect()
@@ -910,7 +921,7 @@ fn demote(game: &mut Game, players: &[Uuid]) {
 struct Terms {
     reason: Option<String>,
     source: String,
-    until: Option<i64>,
+    until: Option<OffsetDateTime>,
 }
 
 impl Terms {
@@ -925,7 +936,7 @@ impl Terms {
         }
     }
 
-    fn matches(&self, reason: &str, source: &str, until: Option<i64>) -> bool {
+    fn matches(&self, reason: &str, source: &str, until: Option<OffsetDateTime>) -> bool {
         self.reason
             .as_deref()
             .unwrap_or(crate::admin::DEFAULT_BAN_REASON)

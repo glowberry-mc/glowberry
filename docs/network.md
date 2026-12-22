@@ -55,7 +55,7 @@ game thread through one queue of 32 requests, which it empties once per tick.
 
 | Limit | Value |
 | --- | --- |
-| Connections, for each TCP service | 32 logging in, four of them per IPv4 address or IPv6 /64, and 16 logged in. More are closed at once |
+| Connections, for each TCP service | 32 logging in, four of them per IPv4 address or IPv6 /64, and 16 logged in. More are closed at once, though the management server answers a client past the 16 with status 503 first |
 | Login | 10 seconds. A wrong password or secret is answered after one second. RCON closes the connection after five refusals |
 | RCON packet | 1,460 bytes with its length, finished within 10 seconds. Replies are cut at 1 MiB and sent 4,096 UTF-16 units at a time |
 | RCON idle time | 10 minutes |
@@ -82,6 +82,10 @@ Differences from vanilla:
   challenge even if the status request names another.
 - The management server refuses numbers it can't use, such as a view distance
   of 100 or a player limit below zero. Vanilla stores them.
+- It refuses dates that fall outside the years 0000 to 9999 in UTC, such as
+  `9999-12-31T23:59:59-01:00`. A ban file can hold one, and that ban never ends.
+- It checks every `Origin` header and reads several `Sec-WebSocket-Protocol`
+  headers as one list. Vanilla reads the first of each.
 - It only answers at `/`, and closes with code 1001 when the server stops.
 - `server/started` is never sent, since the port opens once the world is loaded.
   The world upgrade notices aren't sent either.
