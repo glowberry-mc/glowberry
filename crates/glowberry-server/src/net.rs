@@ -469,11 +469,11 @@ async fn status(conn: &mut Conn, shared: &Shared) -> Result<(), ConnError> {
                 let mut json = serde_json::json!({
                     "version": { "name": VERSION_NAME, "protocol": PROTOCOL_VERSION },
                     "players": {
-                        "max": shared.config.max_players,
+                        "max": shared.config.max_players.get(),
                         "online": shared.online.load(Ordering::Relaxed),
                         "sample": [],
                     },
-                    "description": { "text": shared.config.motd },
+                    "description": { "text": shared.config.motd.get() },
                     "enforcesSecureChat": shared.config.secure_chat(),
                 });
                 if let Some(contact) = &shared.config.contact {
@@ -536,7 +536,7 @@ async fn login(
         return Err(ConnError::Refused("banned or not whitelisted".into()));
     }
 
-    if !bypasses_limit && shared.online.load(Ordering::Relaxed) >= shared.config.max_players {
+    if !bypasses_limit && shared.online.load(Ordering::Relaxed) >= shared.config.max_players.get() {
         refuse_login(conn, &translated("multiplayer.disconnect.server_full")).await?;
         return Err(ConnError::Refused("server full".into()));
     }
@@ -653,6 +653,8 @@ async fn authenticate(
                 other => return Err(unexpected(conn, other).await),
             }
             info!("Authenticated {name} with UUID {}", joined.uuid);
+            let admin = shared.admin.read();
+            admin.expect("admin lock poisoned").notices.activity();
             Ok(joined)
         }
         Ok(Ok(None)) => {

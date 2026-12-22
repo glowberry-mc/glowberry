@@ -106,14 +106,14 @@ impl Query {
 
     fn basic(&self, reply: &mut Vec<u8>) {
         let config = &self.shared.config;
-        text(reply, &config.motd);
+        text(reply, &config.motd.get());
         text(reply, "SMP");
         text(reply, &self.world());
         text(
             reply,
             &self.shared.online.load(Ordering::Relaxed).to_string(),
         );
-        text(reply, &config.max_players.to_string());
+        text(reply, &config.max_players.get().to_string());
         reply.extend_from_slice(&config.bind.port().to_le_bytes());
         text(reply, &self.address());
     }
@@ -134,14 +134,14 @@ impl Query {
         let config = &self.shared.config;
         let mut out = b"splitnum\0\x80\0".to_vec();
         for (key, value) in [
-            ("hostname", config.motd.as_str()),
+            ("hostname", config.motd.get().as_str()),
             ("gametype", "SMP"),
             ("game_id", "MINECRAFT"),
             ("version", glowberry_data::VERSION_NAME),
             ("plugins", ""),
             ("map", &self.world()),
             ("numplayers", &players.len().to_string()),
-            ("maxplayers", &config.max_players.to_string()),
+            ("maxplayers", &config.max_players.get().to_string()),
             ("hostport", &config.bind.port().to_string()),
             ("hostip", &self.address()),
         ] {

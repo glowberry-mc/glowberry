@@ -23,7 +23,7 @@ args=("--$mode")
 case "$mode" in
     scoreboard|chat|sleep|damage|glide|throw|projectiles|enchant-effects|fish|combat|ride|minecart|boat) ;;
     border|execute|admin|storm|mounts|village-mobs) structures=false ;;
-    walk-flat) args=() ;;
+    walk-flat|remote) args=() ;;
     walk-seed-42) level=normal; args=() ;;
     nether|portal-entities) level=normal; structures=false ;;
     piglin|ghast|strider|spawning) level=normal ;;
@@ -63,7 +63,8 @@ export GLOWBERRY_ONLINE_MODE=false GLOWBERRY_WHITELIST=false GLOWBERRY_GAMEMODE=
 export GLOWBERRY_EULA=true
 export GLOWBERRY_VIEW_DISTANCE=6 GLOWBERRY_WORLDGEN_THREADS=2
 export RUST_LOG=info NO_COLOR=1
-address="127.0.0.1:${GLOWBERRY_TEST_PORT:-25650}"
+port=${GLOWBERRY_TEST_PORT:-25650}
+address=127.0.0.1:$port
 
 status=0
 if [[ $mode == end || $mode == end-eye ]]; then
@@ -113,6 +114,10 @@ JSON
                 sleep 0.1
             done
         fi
+        if [[ $mode == remote ]]; then
+            timeout 90 python3 "$root/tools/remote-probe/live.py" "$port" $((port + 1)) $((port + 2)) > observer.log 2>&1 &
+            observer=$!
+        fi
         timeout 300 "$bot" alice "$address" "$@" >> bot.log 2>&1 || status=$?
         if [[ $mode == mounts && $status == 0 ]]; then
             deadline=$((SECONDS + 30))
@@ -141,6 +146,19 @@ JSON
             printf '%s\n' '[{"uuid":"40f5db53-a47a-33ee-b1f6-db0e20deded4","name":"alice"}]' > whitelist.json
             ;;
         chat) echo "chat-spam-threshold-seconds=4" > server.properties ;;
+        remote)
+            cat > server.properties <<PROPERTIES
+enable-query=true
+query.port=$port
+enable-rcon=true
+rcon.port=$((port + 1))
+rcon.password=swordfish
+management-server-enabled=true
+management-server-port=$((port + 2))
+management-server-secret=0123456789abcdefghijABCDEFGHIJ0123456789
+management-server-tls-enabled=false
+PROPERTIES
+            ;;
     esac
     if [[ $mode == special-mobs ]]; then
         mkdir -p world/players/stats
@@ -214,6 +232,10 @@ case "$mode" in
             echo 'The Timber test did not finish' >&2
             exit 1
         fi
+        ;;
+    remote)
+        grep -Fq "chat: [Rcon] hello over RCON" bot.txt
+        grep -Fq "chat: hello from a panel" bot.txt
         ;;
     utility) grep -Fq "Spawned and named a cow in survival" bot.txt ;;
     wildlife)

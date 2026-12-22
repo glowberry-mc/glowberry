@@ -325,6 +325,22 @@ fn kill(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Co
     Ok(())
 }
 
+/// Puts everyone in the default mode while `force-gamemode` is on.
+pub(super) fn apply_forced_mode(game: &mut Game) {
+    if !game.shared.config.force_game_mode.get() {
+        return;
+    }
+    let mode = game.world.default_game_mode();
+    let original = game.dimension();
+    let targets: Vec<_> = game.all_players().map(|p| p.conn).collect();
+    for conn in targets {
+        if let Some(index) = game.locate(conn) {
+            game.set_game_mode(index, mode);
+        }
+    }
+    game.enter(original);
+}
+
 fn default_gamemode(
     game: &mut Game,
     source: Sender,
@@ -334,16 +350,7 @@ fn default_gamemode(
         unreachable!("the parser requires a game mode");
     };
     game.world.set_default_game_mode(mode);
-    if game.shared.config.force_game_mode {
-        let original = game.dimension();
-        let targets: Vec<_> = game.all_players().map(|p| p.conn).collect();
-        for conn in targets {
-            if let Some(index) = game.locate(conn) {
-                game.set_game_mode(index, mode);
-            }
-        }
-        game.enter(original);
-    }
+    apply_forced_mode(game);
     feedback(
         game,
         source,
@@ -459,7 +466,7 @@ fn list_players(game: &Game, source: Sender, format: impl Fn(&Player) -> Text) {
             "commands.list.players",
             [
                 (game.online() as i32).into(),
-                (game.shared.config.max_players as i32).into(),
+                (game.shared.config.max_players.get() as i32).into(),
                 names.into(),
             ],
         ),

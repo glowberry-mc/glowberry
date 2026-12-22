@@ -24,7 +24,7 @@ impl Game {
             return;
         }
 
-        let radius = i32::from(self.shared.config.simulation_distance).min(8);
+        let radius = i32::from(self.shared.config.simulation_distance.get()).min(8);
         for index in 0..self.players.len() {
             if self.players[index].game_mode == GameMode::Spectator {
                 continue;

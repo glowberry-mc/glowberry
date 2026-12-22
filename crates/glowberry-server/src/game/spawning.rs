@@ -374,7 +374,7 @@ impl Game {
                 entity_chunks: &self.entity_chunks,
             },
             &self.players,
-            u32::from(self.shared.config.simulation_distance),
+            u32::from(self.shared.config.simulation_distance.get()),
         );
     }
 }

@@ -734,6 +734,26 @@ impl Clientbound for SetChunkCacheCenter {
     }
 }
 
+/// The view distance, after it changes on a running server.
+pub struct SetChunkCacheRadius(pub i32);
+
+impl Clientbound for SetChunkCacheRadius {
+    const ID: i32 = clientbound::SET_CHUNK_CACHE_RADIUS;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.0);
+    }
+}
+
+/// The simulation distance, after it changes on a running server.
+pub struct SetSimulationDistance(pub i32);
+
+impl Clientbound for SetSimulationDistance {
+    const ID: i32 = clientbound::SET_SIMULATION_DISTANCE;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.0);
+    }
+}
+
 pub struct ChunkBatchStart;
 
 impl Clientbound for ChunkBatchStart {

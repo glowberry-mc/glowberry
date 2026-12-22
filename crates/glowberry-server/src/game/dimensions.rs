@@ -63,6 +63,12 @@ impl Game {
         self.world.dimension()
     }
 
+    /// Whether a save still has chunks to copy in any dimension.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn is_saving(&self) -> bool {
+        self.world.is_saving() || self.parked.iter().any(|p| p.world.is_saving())
+    }
+
     pub(super) fn is_open(&self, dimension: Dimension) -> bool {
         self.dimension() == dimension
             || self.parked.iter().any(|p| p.world.dimension() == dimension)

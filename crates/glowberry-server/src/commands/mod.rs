@@ -11,6 +11,8 @@ mod effects;
 mod experience;
 mod feedback;
 mod loot;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod management;
 mod names;
 pub(super) mod profiles;
 mod recipe;

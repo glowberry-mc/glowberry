@@ -230,7 +230,11 @@ fn op(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Comm
     {
         let mut admin = game.shared.admin.write().expect("admin lock poisoned");
         for (uuid, name) in targets {
-            if admin.grant(uuid, name.clone(), game.shared.config.op_permission_level) {
+            if admin.grant(
+                uuid,
+                name.clone(),
+                game.shared.config.op_permission_level.get(),
+            ) {
                 changed.push((uuid, name));
             }
         }
@@ -239,9 +243,7 @@ fn op(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Comm
         return Err(CommandError::new("commands.op.failed"));
     }
     for (uuid, name) in changed {
-        if let Some(player) = game.all_players().find(|p| p.uuid == uuid) {
-            game.commands.send_tree(&game.shared, player);
-        }
+        permissions_changed(game, uuid);
         feedback(
             game,
             source,
@@ -266,9 +268,7 @@ fn deop(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Co
         return Err(CommandError::new("commands.deop.failed"));
     }
     for (uuid, name) in changed {
-        if let Some(player) = game.all_players().find(|p| p.uuid == uuid) {
-            game.commands.send_tree(&game.shared, player);
-        }
+        permissions_changed(game, uuid);
         feedback(
             game,
             source,
@@ -489,7 +489,7 @@ fn show_banlist(game: &Game, source: Sender, include_players: bool, include_ips:
     }
 }
 
-fn disconnect_player(game: &mut Game, conn: ConnId, reason: &Text) {
+pub(super) fn disconnect_player(game: &mut Game, conn: ConnId, reason: &Text) {
     let home = game.dimension();
     if let Some(i) = game.locate(conn) {
         game.players[i].send(&play::Disconnect(reason));
@@ -498,8 +498,8 @@ fn disconnect_player(game: &mut Game, conn: ConnId, reason: &Text) {
     }
 }
 
-fn enforce_whitelist(game: &mut Game) {
-    if !game.shared.config.enforce_whitelist {
+pub(super) fn enforce_whitelist(game: &mut Game) {
+    if !game.shared.config.enforce_whitelist.get() {
         return;
     }
     let admin = game.shared.admin.read().expect("admin lock poisoned");
@@ -656,6 +656,11 @@ fn whitelist_reload(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<
 
 fn stop(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<(), CommandError> {
     feedback(game, source, Text::translate("commands.stop.stopping", []));
+    stop_server(game);
+    Ok(())
+}
+
+pub(super) fn stop_server(game: &mut Game) {
     let reason = Text::translate("multiplayer.disconnect.server_shutdown", []);
     let conns: Vec<ConnId> = game.all_players().map(|p| p.conn).collect();
     for conn in conns {
@@ -664,7 +669,13 @@ fn stop(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<(), CommandE
     #[cfg(feature = "embedded")]
     crate::host::stop();
     game.shared.shutdown.notify_one();
-    Ok(())
+}
+
+/// Shows a player the commands they can use now.
+pub(super) fn permissions_changed(game: &Game, player: Uuid) {
+    if let Some(player) = game.all_players().find(|p| p.uuid == player) {
+        game.commands.send_tree(&game.shared, player);
+    }
 }
 
 fn save_all(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<(), CommandError> {

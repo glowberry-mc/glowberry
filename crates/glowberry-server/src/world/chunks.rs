@@ -271,7 +271,6 @@ impl Chunks {
     }
 
     /// Whether the save under way still has chunks to copy.
-    #[cfg(any(test, feature = "embedded"))]
     pub fn is_saving(&self) -> bool {
         !self.waiting.is_empty()
     }

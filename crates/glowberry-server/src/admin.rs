@@ -18,6 +18,8 @@ use serde::{Deserialize, Serialize};
 use tracing::warn;
 use uuid::Uuid;
 
+use crate::notices::{self, Notices};
+
 /// Vanilla's default ban reason when none is given.
 pub const DEFAULT_BAN_REASON: &str = "Banned by an operator.";
 
@@ -81,8 +83,22 @@ pub struct IpBanEntry {
     pub reason: String,
 }
 
+impl PlayerBanEntry {
+    /// When the ban ends, or `None` if it doesn't.
+    pub fn until(&self) -> Option<i64> {
+        parse_timestamp(&self.expires)
+    }
+}
+
+impl IpBanEntry {
+    pub fn until(&self) -> Option<i64> {
+        parse_timestamp(&self.expires)
+    }
+}
+
 #[derive(Default)]
 pub struct AdminLists {
+    pub notices: Notices,
     #[cfg(not(target_arch = "wasm32"))]
     dir: Option<PathBuf>,
     ops: Vec<OpEntry>,
@@ -115,6 +131,7 @@ impl AdminLists {
         let banned_players = read_list(&dir.join(BANNED_PLAYERS_FILE), BANNED_PLAYERS_FILE);
         let banned_ips = read_list(&dir.join(BANNED_IPS_FILE), BANNED_IPS_FILE);
         Self {
+            notices: Notices::default(),
             dir: Some(dir),
             ops,
             whitelist,
@@ -152,25 +169,39 @@ impl AdminLists {
     }
 
     pub fn grant(&mut self, uuid: Uuid, name: String, level: u8) -> bool {
-        if self.ops.iter().any(|entry| entry.uuid == uuid) {
+        if self.is_operator(uuid) {
             return false;
         }
-        self.ops.push(OpEntry {
+        self.set_operator(OpEntry {
             uuid,
             name,
             level,
             bypasses_player_limit: false,
         });
-        self.write_list(OPS_FILE, &self.ops);
         true
     }
 
+    /// Adds an operator or replaces their level.
+    pub fn set_operator(&mut self, entry: OpEntry) {
+        self.ops.retain(|other| other.uuid != entry.uuid);
+        self.notices
+            .send_with("operators/added", || notices::operator(&entry));
+        self.ops.push(entry);
+        self.write_list(OPS_FILE, &self.ops);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn operators(&self) -> &[OpEntry] {
+        &self.ops
+    }
+
     pub fn deop(&mut self, uuid: Uuid) -> bool {
-        let before = self.ops.len();
-        self.ops.retain(|entry| entry.uuid != uuid);
-        if self.ops.len() == before {
+        let Some(index) = self.ops.iter().position(|entry| entry.uuid == uuid) else {
             return false;
-        }
+        };
+        let entry = self.ops.remove(index);
+        self.notices
+            .send_with("operators/removed", || notices::operator(&entry));
         self.write_list(OPS_FILE, &self.ops);
         true
     }
@@ -202,19 +233,32 @@ impl AdminLists {
         if self.whitelist.iter().any(|entry| entry.uuid == uuid) {
             return false;
         }
+        self.notices
+            .send_with("allowlist/added", || notices::player(uuid, &name));
         self.whitelist.push(WhitelistEntry { uuid, name });
         self.write_list(WHITELIST_FILE, &self.whitelist);
         true
     }
 
     pub fn whitelist_remove(&mut self, uuid: Uuid) -> bool {
-        let before = self.whitelist.len();
-        self.whitelist.retain(|entry| entry.uuid != uuid);
-        if self.whitelist.len() == before {
+        let Some(index) = self.whitelist.iter().position(|entry| entry.uuid == uuid) else {
             return false;
-        }
+        };
+        let entry = self.whitelist.remove(index);
+        self.notices
+            .send_with("allowlist/removed", || notices::player(uuid, &entry.name));
         self.write_list(WHITELIST_FILE, &self.whitelist);
         true
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn whitelist(&self) -> &[WhitelistEntry] {
+        &self.whitelist
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn whitelist_enabled(&self) -> bool {
+        self.whitelist_enabled
     }
 
     pub fn whitelist_names(&self) -> Vec<String> {
@@ -235,26 +279,43 @@ impl AdminLists {
         if self.banned_players.iter().any(|entry| entry.uuid == uuid) {
             return None;
         }
+        Some(self.set_player_ban(uuid, name, source, reason, None))
+    }
+
+    /// Bans a player until a time, or for good. Replaces an earlier ban.
+    pub fn set_player_ban(
+        &mut self,
+        uuid: Uuid,
+        name: String,
+        source: String,
+        reason: Option<String>,
+        until: Option<i64>,
+    ) -> PlayerBanEntry {
         let entry = PlayerBanEntry {
             uuid,
             name,
             created: format_ban_date(now_unix_secs()),
             source,
-            expires: "forever".to_owned(),
+            expires: until.map_or_else(|| "forever".to_owned(), format_ban_date),
             reason: reason.unwrap_or_else(|| DEFAULT_BAN_REASON.to_owned()),
         };
+        self.banned_players.retain(|other| other.uuid != uuid);
+        self.notices
+            .send_with("bans/added", || notices::ban(&entry));
         self.banned_players.push(entry.clone());
         self.write_list(BANNED_PLAYERS_FILE, &self.banned_players);
-        Some(entry)
+        entry
     }
 
     pub fn pardon_player(&mut self, uuid: Uuid) -> bool {
         self.prune_expired_players();
-        let before = self.banned_players.len();
-        self.banned_players.retain(|entry| entry.uuid != uuid);
-        if self.banned_players.len() == before {
+        let mut bans = self.banned_players.iter();
+        let Some(index) = bans.position(|entry| entry.uuid == uuid) else {
             return false;
-        }
+        };
+        let entry = self.banned_players.remove(index);
+        self.notices
+            .send_with("bans/removed", || notices::player(uuid, &entry.name));
         self.write_list(BANNED_PLAYERS_FILE, &self.banned_players);
         true
     }
@@ -269,16 +330,29 @@ impl AdminLists {
         if self.banned_ips.iter().any(|entry| entry.ip == ip) {
             return None;
         }
+        Some(self.set_ip_ban(ip, source, reason, None))
+    }
+
+    pub fn set_ip_ban(
+        &mut self,
+        ip: String,
+        source: String,
+        reason: Option<String>,
+        until: Option<i64>,
+    ) -> IpBanEntry {
         let entry = IpBanEntry {
             ip,
             created: format_ban_date(now_unix_secs()),
             source,
-            expires: "forever".to_owned(),
+            expires: until.map_or_else(|| "forever".to_owned(), format_ban_date),
             reason: reason.unwrap_or_else(|| DEFAULT_BAN_REASON.to_owned()),
         };
+        self.banned_ips.retain(|other| other.ip != entry.ip);
+        self.notices
+            .send_with("ip_bans/added", || notices::ip_ban(&entry));
         self.banned_ips.push(entry.clone());
         self.write_list(BANNED_IPS_FILE, &self.banned_ips);
-        Some(entry)
+        entry
     }
 
     pub fn pardon_ip(&mut self, ip: &str) -> bool {
@@ -288,6 +362,7 @@ impl AdminLists {
         if self.banned_ips.len() == before {
             return false;
         }
+        self.notices.send_with("ip_bans/removed", || ip.into());
         self.write_list(BANNED_IPS_FILE, &self.banned_ips);
         true
     }

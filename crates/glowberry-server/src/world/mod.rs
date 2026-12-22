@@ -2575,6 +2575,12 @@ impl World {
         info!(dimension = self.dimension.id(), chunks, "saving the world");
     }
 
+    /// Whether the save under way still has chunks to hand over.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn is_saving(&self) -> bool {
+        self.chunks.is_saving()
+    }
+
     /// Hands the IO thread the next few chunks of the save under way. The
     /// game thread only copies them; building the NBT and writing happen on
     /// the IO thread.

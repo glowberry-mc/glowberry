@@ -36,7 +36,7 @@ impl Game {
     /// nobody can bypass protection, so vanilla leaves spawn open.
     pub(super) fn spawn_protects(&self, index: usize, pos: BlockPos) -> bool {
         let [x, _, z] = self.world.spawn().pos;
-        let radius = self.shared.config.spawn_protection;
+        let radius = self.shared.config.spawn_protection.get();
         if radius == 0
             || self.world.dimension() != crate::world::Dimension::Overworld
             || pos.x.abs_diff(x).max(pos.z.abs_diff(z)) > radius

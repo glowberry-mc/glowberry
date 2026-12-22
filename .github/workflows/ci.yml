@@ -161,6 +161,11 @@ jobs:
           python3 tools/admin-probe/gamerules.py "$RUNNER_TEMP/gamerules"
           GLOWBERRY_GAMERULE_TRACE="$RUNNER_TEMP/gamerules" python3 tools/admin-probe/gamerules.py target/debug/glowberry
 
+      - name: Compare remote administration with vanilla
+        run: |
+          python3 tools/remote-probe/remote.py "$RUNNER_TEMP/remote"
+          GLOWBERRY_REMOTE_TRACE="$RUNNER_TEMP/remote" python3 tools/remote-probe/remote.py target/debug/glowberry
+
       - name: Check the server for embedded generator output
         run: python3 .github/scripts/check-release-data.py target/debug/glowberry
 
@@ -257,7 +262,7 @@ jobs:
         shard:
           - village-mobs villager-breed end portal-entities gravity piston-entities craft stats advancements loot special-crafting maps decor timber slime fire storm
           - fortress skeleton hostiles end-eye villager village breed path throw projectiles fish aquatic guardian utility brew combat damage glide execute
-          - spawning piglin hopper crafter storage copper wither zombie zombie-variants creeper mob bucket sleep bees effects enchant-effects chat scoreboard admin
+          - spawning piglin hopper crafter storage copper wither zombie zombie-variants creeper mob bucket sleep bees effects enchant-effects chat scoreboard admin remote
           - enderman nether survival walk-seed-42 plants strider ride companions wildlife minecart boat recipe workstations beacon signs interact consume border
           - special-mobs brush shelves smelt bundles mounts spider redstone sculk walk-flat ghast illagers cauldron farm farm-animals transform adventure growth trees spread natural
     steps:

@@ -33,8 +33,8 @@ fn console_grant_logs_the_advancement_title() {
 fn whitelist_enforcement_reaches_the_nether_and_kicks_unlisted_operators() {
     let (dir, mut game, mut alice) = joined_game();
     let config = &mut Arc::get_mut(&mut game.shared).unwrap().config;
-    config.enforce_whitelist = true;
-    config.op_permission_level = 2;
+    config.enforce_whitelist.set(true);
+    config.op_permission_level.set(2);
     let mut bob = join_reader(&mut game, 2, "bob");
     game.change_dimension(1, Dimension::Nether, [0., 70., 0.], None, false);
     while bob.try_recv().is_ok() {}
@@ -135,7 +135,7 @@ fn slot_bypass_is_separate_from_operator_permission() {
     ]);
     std::fs::write(dir.path().join("ops.json"), ops.to_string()).unwrap();
     let mut game = open_game(dir.path());
-    Arc::get_mut(&mut game.shared).unwrap().config.max_players = 1;
+    game.shared.config.max_players.set(1);
     let _alice = join_reader(&mut game, 1, "alice");
     game.change_dimension(0, Dimension::Nether, [0., 70., 0.], None, false);
     game.enter(Dimension::Overworld);
@@ -180,10 +180,7 @@ fn console_feedback_obeys_both_broadcast_switches() {
 #[test]
 fn forced_default_reaches_other_dimensions_but_players_cannot_override_it() {
     let (_dir, mut game, _alice) = joined_game();
-    Arc::get_mut(&mut game.shared)
-        .unwrap()
-        .config
-        .force_game_mode = true;
+    game.shared.config.force_game_mode.set(true);
     let _bob = join_reader(&mut game, 2, "bob");
     game.change_dimension(1, Dimension::Nether, [0., 70., 0.], None, false);
     commands::console(&mut game, "defaultgamemode adventure");
@@ -513,5 +510,63 @@ fn rcon_output_returns_to_the_client_and_reaches_operators() {
         output.contains("192.0.2.9 was banned by Server"),
         "{output}"
     );
+    game.shutdown();
+}
+
+#[test]
+fn management_waits_for_unknown_players_and_changes_the_view() {
+    use crate::remote::{Call, Outcome, Request};
+    let (_dir, mut game, mut alice) = joined_game();
+    let config = &mut Arc::get_mut(&mut game.shared).unwrap().config;
+    config.online_mode = true;
+    game.players[0].client.view_distance = 32;
+    while alice.try_recv().is_ok() {}
+    let (sender, mut requests) = tokio::sync::mpsc::channel(4);
+    let mut run = |game: &mut Game, calls: Vec<Call>, profiles| {
+        let (reply, outcome) = tokio::sync::oneshot::channel();
+        let request = Request::Management {
+            calls,
+            profiles,
+            reply,
+        };
+        assert!(sender.try_send(request).is_ok());
+        commands::remote::poll(game, &mut requests);
+        outcome.blocking_recv().unwrap()
+    };
+    let call = |name, param| Call {
+        method: management::METHODS.iter().find(|m| m.name == name).unwrap(),
+        param,
+    };
+
+    let people = serde_json::json!([{ "player": { "name": "Bob" } }]);
+    let calls = vec![
+        call("operators/add", people),
+        call("serversettings/view_distance/set", 3.into()),
+        call("serversettings/view_distance/set", 100.into()),
+    ];
+    let Outcome::Unknown(calls, unknown) = run(&mut game, calls, None) else {
+        panic!("Bob should need a lookup");
+    };
+    assert_eq!(unknown.len(), 1);
+    assert_eq!(
+        game.shared.config.view_distance.get(),
+        10,
+        "nothing ran yet"
+    );
+
+    let bob = Uuid::from_u128(2);
+    let found = Some(vec![(bob, "Bob".to_owned())]);
+    let Outcome::Done(results) = run(&mut game, calls, found) else {
+        panic!("a second lookup would never end");
+    };
+    assert_eq!(
+        results[0].as_ref().unwrap()[0]["player"]["id"],
+        bob.to_string()
+    );
+    assert!(game.shared.admin.read().unwrap().is_operator(bob));
+    assert_eq!(results[1], Ok(3.into()));
+    assert!(results[2].is_err());
+    assert_eq!(game.players[0].view.radius, 3);
+    assert_eq!(messages(&mut alice, out::SET_CHUNK_CACHE_RADIUS).len(), 1);
     game.shutdown();
 }
