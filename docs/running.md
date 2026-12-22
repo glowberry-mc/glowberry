@@ -64,6 +64,11 @@ On first start, Glowberry writes `server.properties` in its working directory wi
 | `max-world-size` | `29999984` blocks from zero on each horizontal axis, clamped to 1 through 29999984. Each dimension has its own `/worldborder` inside this limit | |
 | `spawn-protection` | `16` blocks around Overworld spawn with operators present. `0` disables it | |
 | `network-compression-threshold` | `256` bytes. A negative value disables compression | |
+| `enable-rcon`, `rcon.port`, `rcon.password`, `broadcast-rcon-to-ops` | `false`, `25575`, blank, `true`. See [remote administration](#remote-administration) | |
+| `enable-query`, `query.port` | `false`, `25565` | |
+| `management-server-enabled`, `-host`, `-port`, `-secret`, `-allowed-origins` | `false`, `localhost`, `0` (any free port, logged at startup), made on first use, blank | |
+| `management-server-tls-enabled`, `-tls-keystore`, `-tls-keystore-password` | `true`, blank, blank | `MINECRAFT_MANAGEMENT_TLS_KEYSTORE_PASSWORD` for the password |
+| `status-heartbeat-interval` | `0` seconds between status notices to management clients. `0` turns them off | |
 | `connection-burst` | `8` connections per address before throttling. `0` disables the per-address throttle and pending connection cap | `GLOWBERRY_CONNECTION_BURST` |
 
 Setting `allow-flight=true` disables the floating kick. Only creative and spectator players have the flight ability.
@@ -93,6 +98,26 @@ Use `op alice` to grant the configured level and `deop alice` to revoke it. Exis
 Use `whitelist add alice`, `whitelist list` and `whitelist remove alice`, or edit `whitelist.json` and run `whitelist reload`. With `enforce-whitelist=true` and the whitelist on, enabling or reloading the list, removing a name or revoking operator access disconnects everyone missing from the list, including operators. An unlisted operator can still log back in. Bans in `banned-players.json` and `banned-ips.json` apply to operators too. Use `banlist`, `pardon alice` and `pardon-ip 192.0.2.1` to inspect or remove them.
 
 At level 2 or above, use `fetchprofile name alice`, `fetchprofile id <uuid>` or `fetchprofile entity @p`. Online lookups run in the background. Even in offline mode, vanilla asks Mojang first for name lookups such as `fetchprofile name`, `op`, `whitelist add` and `ban`. It uses the premium UUID when available. Glowberry always derives the offline UUID locally in offline mode, matching the UUID the player will log in with. A UUID alone needs a known profile in offline mode.
+
+## Remote administration
+
+RCON, Query and the management server are off by default. A disabled service opens no port. RCON and Query listen on the address in `server-ip`. See [their limits](network.md#remote-administration).
+
+**RCON** runs console commands over TCP with full operator access. It has no encryption, so the password and every command cross the network in plain text. Keep `rcon.port` behind a firewall, or bind the server to a private address and connect through a VPN or an SSH tunnel. Use a long random password. With a blank password the port stays closed. Operators see what RCON changes unless `broadcast-rcon-to-ops=false`.
+
+**Query** answers server lists over UDP on `query.port`. Anyone who can reach the port can read the message of the day, the world name, the address in `server-ip` and the names of everyone online.
+
+**The management server** speaks JSON-RPC over WebSocket with vanilla's method names. A client sends the 40 character secret as `Authorization: Bearer <secret>`. Browsers offer the subprotocols `minecraft-v1` and the secret instead, and their page's origin has to be in `management-server-allowed-origins`. The secret gives full control of the server. Glowberry writes one to `server.properties` if it is blank, so keep that file private.
+
+TLS is on by default and needs a PKCS#12 keystore and the `openssl` command. The server will not start if it can't read the keystore. Turn TLS off only when the port stays on this machine or behind a proxy that adds it. To make a self-signed keystore for testing:
+
+```sh
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+  -subj /CN=localhost -addext subjectAltName=DNS:localhost -keyout key.pem -out cert.pem
+openssl pkcs12 -export -inkey key.pem -in cert.pem -out management.p12
+```
+
+Settings changed through the API are saved to `server.properties`. These methods answer with an error, as Glowberry has nothing behind them yet: `accept_transfers`, `entity_broadcast_range`, `hide_online_players`, `pause_when_empty_seconds`, `player_idle_timeout` and `status_replies` under `serversettings`, each with its `/set`. `rpc.discover` lists the methods that work.
 
 ## Worlds and saves
 

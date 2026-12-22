@@ -43,6 +43,7 @@ use crate::{
     host::Instant,
     inventory::Inventory,
     net::{InboundPermit, Outbound},
+    notices::{self, Notices},
     player_data,
     recipe_book::RecipeBook,
     rng::Rng,
@@ -70,6 +71,8 @@ mod commands;
 mod filter;
 pub(crate) mod scoreboard;
 pub(crate) use commands::json_to_nbt;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use commands::management;
 mod cooldowns;
 mod crystals;
 mod death_protection;
@@ -326,6 +329,9 @@ pub(crate) struct Game {
     commands: commands::Commands,
     /// Set while a command from RCON runs.
     capture: std::cell::RefCell<Option<commands::remote::Capture>>,
+    notices: Notices,
+    /// Management clients have yet to hear that a save ended.
+    saving: bool,
     #[cfg(feature = "plugins")]
     plugins: Option<Box<plugins::Host>>,
     #[cfg(feature = "plugins")]
@@ -723,6 +729,12 @@ impl Game {
 
     fn with_commands(shared: Arc<Shared>, world: World, commands: commands::Commands) -> Self {
         let spawning = spawning::Cycle::new();
+        let notices = shared
+            .admin
+            .read()
+            .expect("admin lock poisoned")
+            .notices
+            .clone();
         let [x, y, z] = world.spawn().pos;
         let spawn = [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5];
         let player_entity_type = StaticRegistry::get("minecraft:entity_type")
@@ -745,6 +757,8 @@ impl Game {
             masks: None,
             profiles: Default::default(),
             capture: Default::default(),
+            notices,
+            saving: false,
             shared,
             world,
             players: Vec::new(),
@@ -867,7 +881,7 @@ impl Game {
     }
 
     fn view_for(&self, center: ChunkPos, requested: u8) -> View {
-        let radius = i32::from(requested.clamp(2, self.shared.config.view_distance));
+        let radius = i32::from(requested.clamp(2, self.shared.config.view_distance.get()));
         View { center, radius }
     }
 
@@ -950,7 +964,7 @@ impl Game {
         advancements: crate::advancements::Saved,
     ) {
         // Several logins may have passed the early check before any finished.
-        if self.online() >= self.shared.config.max_players
+        if self.online() >= self.shared.config.max_players.get()
             && !self
                 .shared
                 .admin
@@ -984,7 +998,7 @@ impl Game {
         let abilities = restored.as_ref().map(|r| r.abilities).unwrap_or_default();
         let game_mode = restored
             .as_ref()
-            .filter(|_| !self.shared.config.force_game_mode)
+            .filter(|_| !self.shared.config.force_game_mode.get())
             .and_then(|r| r.game_mode)
             .unwrap_or_else(|| self.world.default_game_mode());
         let mut inventory = Inventory::new();
@@ -1125,9 +1139,9 @@ impl Game {
             entity_id,
             hardcore: self.world.hardcore(),
             dimensions: &Dimension::ALL.map(Dimension::id),
-            max_players: config.max_players as i32,
-            view_distance: i32::from(config.view_distance),
-            simulation_distance: i32::from(config.simulation_distance),
+            max_players: config.max_players.get() as i32,
+            view_distance: i32::from(config.view_distance.get()),
+            simulation_distance: i32::from(config.simulation_distance.get()),
             reduced_debug_info: game_rules.reduced_debug_info(),
             show_death_screen: !game_rules.immediate_respawn(),
             limited_crafting: game_rules.limited_crafting(),
@@ -1229,6 +1243,9 @@ impl Game {
         .color("yellow");
         player.out.release_login();
         self.restore_pearls(&mut player);
+        self.notices.send_with("players/joined", || {
+            notices::player(player.uuid, &player.name)
+        });
         let index = self.add_player(player);
         self.watch_player(index);
         self.restore_vehicle(index);
@@ -1540,6 +1557,9 @@ impl Game {
         self.discard_pearls(player.uuid.as_u128());
         // Dropping `player` drops its queue, which closes the connection.
         info!(name = %player.name, "left");
+        self.notices.send_with("players/left", || {
+            notices::player(player.uuid, &player.name)
+        });
         self.shared.online.store(self.online(), Ordering::Relaxed);
         self.broadcast(&play::PlayerInfoRemove(&[player.uuid]));
         self.broadcast(&play::RemoveEntities(&[player.entity_id]));
@@ -1710,6 +1730,9 @@ impl Game {
         value: glowberry_anvil::RuleValue,
     ) {
         self.world.set_game_rule(rule, value);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.notices
+            .send_with("gamerules/updated", || management::game_rule(rule, value));
         match (rule.name, value) {
             ("advance_time", _) => self.broadcast_time(),
             ("reduced_debug_info", glowberry_anvil::RuleValue::Bool(reduced)) => {
@@ -2648,6 +2671,25 @@ impl Game {
         }
     }
 
+    /// Fits everyone's view to a new `view-distance`.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn view_distance_changed(&mut self) {
+        let distance = self.shared.config.view_distance.get();
+        self.broadcast(&play::SetChunkCacheRadius(distance.into()));
+        let here = self.dimension();
+        for dimension in Dimension::ALL {
+            if self.is_open(dimension) {
+                self.enter(dimension);
+                for index in 0..self.players.len() {
+                    let player = &self.players[index];
+                    let view = self.view_for(player.view.center, player.client.view_distance);
+                    self.set_view(index, view);
+                }
+            }
+        }
+        self.enter(here);
+    }
+
     fn set_view(&mut self, index: usize, view: View) {
         let player = &mut self.players[index];
         if view == player.view {
@@ -2935,7 +2977,7 @@ impl Game {
             player.command_spam = (player.command_spam - 1).max(0);
             player.chat_spam = (player.chat_spam - 1).max(0);
             player.creative_drop_spam = player.creative_drop_spam.saturating_sub(1);
-            if player.floating_too_long(self.shared.config.allow_flight) {
+            if player.floating_too_long(self.shared.config.allow_flight.get()) {
                 timed_out.push((player.conn, "Flying is not enabled on this server"));
                 continue;
             }
@@ -2978,6 +3020,8 @@ impl Game {
     /// and the level's files are handed over now; the chunks follow a few
     /// a tick, each as it stands now (see `world/chunks.rs`).
     pub(crate) fn save(&mut self) {
+        self.notices.send("server/saving");
+        self.saving = true;
         let here = self.dimension();
         for dimension in Dimension::ALL {
             if self.is_open(dimension) {

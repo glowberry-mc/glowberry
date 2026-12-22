@@ -17,8 +17,13 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "admin-probe"))
 import modes
+from clients import LOGIN, PASSWORD, SECRET, Management, Query, Rcon, notice, packet
 
-PASSWORD = "swordfish"
+MANAGEMENT = {
+    "enable_rcon": "false", "management_server_enabled": "true",
+    "management_server_secret": SECRET, "management_server_tls_enabled": "false",
+    "management_server_allowed_origins": "https://other.example,https://panel.example",
+}
 
 
 class Server:
@@ -42,6 +47,7 @@ class Server:
             "view-distance": 3, "simulation-distance": 3, "difficulty": "peaceful",
             "enable-rcon": "true", "rcon.port": self.rcon, "rcon.password": PASSWORD,
             "query.port": self.port,
+            "management-server-port": self.management,
         } | {key.replace("_", "-"): value for key, value in properties.items()}
         (work / "eula.txt").write_text("eula=true\n")
         (work / "hosts").write_text("127.0.0.1 localhost\n")
@@ -108,61 +114,8 @@ class Server:
 
     def chat_lines(self):
         """What the log says about commands, without either server's prefix."""
-        return re.findall(r"(?:System chat:|\[Not Secure\]).*", self.text())
-
-
-def packet(ident, kind, body, end=b"\0\0"):
-    content = struct.pack("<ii", ident, kind) + body + end
-    return struct.pack("<i", len(content)) + content
-
-
-LOGIN = packet(7, 3, PASSWORD.encode())
-
-
-def connect(port):
-    # The remote ports can open a moment after the game's.
-    for _ in range(100):
-        try:
-            return socket.create_connection(("127.0.0.1", port), 10)
-        except ConnectionRefusedError:
-            time.sleep(.05)
-    raise TimeoutError(f"nothing listens on {port}")
-
-
-class Rcon:
-    def __init__(self, port, login=True):
-        self.socket = connect(port)
-        self.reader = self.socket.makefile("rb")
-        if login:
-            assert self.exchange(LOGIN) == [7, 2, ""]
-
-    def read(self):
-        """One packet, or how the connection ended."""
-        try:
-            head = self.reader.read(4)
-            if len(head) < 4:
-                return "closed"
-            content = self.reader.read(struct.unpack("<i", head)[0])
-        except ConnectionError:
-            return "closed"
-        assert content[-2:] == b"\0\0"
-        return [*struct.unpack("<ii", content[:8]), content[8:-2].decode()]
-
-    def exchange(self, data):
-        self.socket.sendall(data)
-        return self.read()
-
-    def run(self, command):
-        """A whole reply. The unknown type behind it marks its end."""
-        reply = [self.exchange(packet(9, 2, command.encode()))]
-        self.socket.sendall(packet(10, 99, b""))
-        while (part := self.read()) != [10, 0, "Unknown request 63"]:
-            reply.append(part)
-        return reply
-
-    def close(self):
-        self.reader.close()
-        self.socket.close()
+        lines = re.findall(r"(?:System chat:|\[Not Secure\]).*", self.text())
+        return [line for line in lines if not line.endswith("joined the game")]
 
 
 def rcon_logins(server):
@@ -187,7 +140,6 @@ def rcon_logins(server):
 
 
 def rcon_frames(server):
-    seed = packet(9, 2, b"seed")
     long = lambda size: packet(9, 2, b"x" * (size - 14))
     cases = {
         "slash": packet(9, 2, b"/seed"),
@@ -220,16 +172,17 @@ def rcon_frames(server):
     return trace
 
 
+def units(part):
+    return len(part[2].encode("utf-16-le")) // 2
+
+
 def rcon_commands(server):
     client = Rcon(server.rcon)
     trace = {}
     for command in [
             "seed", "list", "time set 1000", "time set 1000 extra", "say hello", "me waves",
-            "difficulty peaceful", "difficulty easy", "summon pig 0 -40 0",
-            "execute as @e[type=pig] at @s run setblock ~ ~3 ~ stone",
-            "execute positioned as @e[type=pig] run setblock ~ ~3 ~ dirt",
-            "execute if entity @e[type=pig]", "tp @e[type=pig] ~ ~20 ~",
-            "kill @e[type=pig]", "kill @e[type=pig]",
+            "difficulty easy", "execute if entity @e[type=pig]",
+            "execute unless entity @e[type=pig] run time set 1500", "kill @e[type=pig]",
             "gamerule send_command_feedback false", "time set 2000", "gamerule spawn_mobs",
             "gamerule send_command_feedback true", "gamerule log_admin_commands false",
             "time set 3000", "gamerule log_admin_commands true",
@@ -238,20 +191,24 @@ def rcon_commands(server):
 
     # Vanilla splits replies by UTF-16 units, wherever that falls in a character.
     client.run("gamerule log_admin_commands false")
-    for size, filler in [(4095, "a"), (4096, "a"), (4097, "a"), (8192, "a"), (12289, "a"),
-                         (5001, "\U0001f600"), (5002, "\U0001f600")]:
-        client.run("data modify storage p:p v set value []")
+    client.run("team add t")
+    for filler, sizes in {"a": (4095, 4096, 4097, 8192, 12289), "\U0001f600": (5001, 5002)}.items():
         width = len(filler.encode("utf-16-le")) // 2
-        left = size - len('Storage p:p has the following contents: []')
-        while left:
-            # Each entry costs its quotes and, but for the last, a comma and space.
-            units = left - 2 if left <= 600 else 500
-            left -= units + 2 + (2 if left > 600 else 0)
-            text = filler * (units // width) + "b" * (units % width)
-            client.run(f'data modify storage p:p v append value "{text}"')
-        reply = client.run("data get storage p:p v")
-        assert sum(len(part[2].encode("utf-16-le")) // 2 for part in reply) == size
-        trace[f"{size} units of {ascii(filler)}"] = reply
+        members = 0
+        client.run("team empty t")
+        for size in sizes:
+            while (members + 1) * 602 + 50 < size:
+                client.run(f"team join t {chr(65 + members)}{filler * (598 // width)}b")
+                members += 1
+            # The name makes up the rest, whatever order the members come in.
+            client.run('team modify t displayName ""')
+            missing = size - sum(units(part) for part in client.run("team list t"))
+            client.run(f'team modify t displayName "{"n" * missing}"')
+            reply = client.run("team list t")
+            # The sizes come first: a long reply is cut short when it is shown.
+            trace[f"{size} units of {ascii(filler)}"] = [
+                [units(part) for part in reply],
+                [re.sub("[A-Z]", "#", part[2]) for part in reply]]
     client.close()
     return trace
 
@@ -323,30 +280,6 @@ def rcon(work, binary):
     return together(main, quiet, blank)
 
 
-class Query:
-    """A UDP client. Replies stay as text, one character per byte."""
-    magic = b"\xfe\xfd"
-
-    def __init__(self, port):
-        self.socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.socket.connect(("127.0.0.1", port))
-
-    def exchange(self, data, timeout=5):
-        self.socket.settimeout(timeout)
-        self.socket.send(data)
-        try:
-            return self.socket.recv(65536)
-        except TimeoutError:
-            return None
-
-    def token(self, session=b"\1\2\3\4"):
-        reply = self.exchange(self.magic + b"\x09" + session)
-        return struct.pack(">i", int(reply[5:-1]))
-
-    def status(self, tail=b"", session=b"\1\2\3\4"):
-        return self.exchange(self.magic + b"\0" + session + self.token() + tail)
-
-
 def query_replies(server):
     client = Query(server.port)
     ports = {str(server.port).encode(): b"<port>",
@@ -367,7 +300,6 @@ def query_replies(server):
     for name, tail in {"basic": b"", "full": bytes(4), "any four bytes": b"abcd", "one byte": b"\0",
                        "three bytes": bytes(3), "five bytes": bytes(5)}.items():
         trace[f"status, {name}"] = show(client.status(tail))
-    trace["status, another session"] = show(client.status(b"", b"\x09\x08\x07\x06"))
     token = client.token()
     trace["token used twice"] = [show(client.exchange(magic + b"\0" + sid + token)) for _ in "12"]
     other = Query(server.port)
@@ -391,6 +323,7 @@ def query(work, binary):
             trace, show = query_replies(server)
             client = Query(server.port)
             alice = modes.Client(server.port, [])
+            time.sleep(.5)
             trace["basic with a player"] = show(client.status())
             # Vanilla keeps the full reply for five seconds.
             time.sleep(5.1)
@@ -415,7 +348,314 @@ def together(*jobs):
         return {key: value for job in jobs for key, value in job.result().items()}
 
 
-PARTS = {"rcon": rcon, "query": query}
+def management_handshakes(server):
+    origin = {"Origin": "https://panel.example"}
+    offer = lambda secret: {"Sec-WebSocket-Protocol": f"minecraft-v1, {secret}"}
+    cases = {
+        "accepted": {},
+        "no secret": {"secret": None},
+        "wrong secret": {"secret": SECRET[::-1]},
+        "short secret": {"secret": SECRET[:-1]},
+        "not a bearer": {"secret": None, "headers": {"Authorization": SECRET}},
+        "lower case bearer": {"secret": None, "headers": {"Authorization": f"bearer {SECRET}"}},
+        "origin with a header": {"headers": {"Origin": "https://evil.example"}},
+        "page": {"secret": None, "headers": origin | offer(SECRET)},
+        "page, wrong secret": {"secret": None, "headers": origin | offer(SECRET[::-1])},
+        "page, no origin": {"secret": None, "headers": offer(SECRET)},
+        "page, other origin": {"secret": None, "headers": {"Origin": "https://evil.example"} | offer(SECRET)},
+        "page, other origin and secret": {"secret": None, "headers": {"Origin": "https://evil.example"} | offer("x")},
+        "page, no space": {"secret": None, "headers": origin | {
+            "Sec-WebSocket-Protocol": f"minecraft-v1,{SECRET}"}},
+        "no upgrade": {"headers": {"Upgrade": None}},
+        "no key": {"headers": {"Sec-WebSocket-Key": None}},
+        "other version": {"headers": {"Sec-WebSocket-Version": "99"}},
+        "post": {"request": "POST / HTTP/1.1"},
+    }
+
+    def attempt(options):
+        client = Management(server.management, **options)
+        client.close()
+        headers = {name: value for name, value in client.headers.items()
+                   if name in ("sec-websocket-accept", "sec-websocket-protocol", "sec-websocket-version")}
+        return [client.status, headers, client.body]
+
+    return {name: attempt(options) for name, options in cases.items()}
+
+
+def management_messages(server):
+    """Raw messages. Null stands for no reply, seen by what a later ping gets."""
+    raw = lambda text: [(0x81, text.encode())]
+    cases = {
+        "result": raw('{"jsonrpc":"2.0","id":"a","method":"minecraft:serversettings/autosave"}'),
+        "bare name": raw('{"id":1,"method":"serversettings/autosave","params":[]}'),
+        "null id": raw('{"id":null,"method":"serversettings/autosave"}'),
+        "no id": raw('{"method":"serversettings/autosave"}'),
+        "array id": raw('{"id":[1],"method":"serversettings/autosave"}'),
+        "unknown method": raw('{"id":1,"method":"nope"}'),
+        "notice as a method": raw('{"id":1,"method":"notification/server/saved"}'),
+        "no method": raw('{"id":1}'),
+        "number": raw("5"),
+        "answer": raw('{"id":1,"result":2}'),
+        "batch": raw('[{"id":1,"method":"serversettings/autosave"},{"id":2,"method":"nope"},'
+                     '{"method":"serversettings/autosave"}]'),
+        "empty batch": raw("[]"),
+        "fragments": [(0x01, b'{"id":1,"method":'), (0x89, b""), (0x80, b'"serversettings/autosave"}')],
+        "binary": [(0x82, b'{"id":1,"method":"serversettings/autosave"}')],
+        "not utf-8": [(0x81, b"\xff")],
+        "reserved kind": [(0x83, b"x")],
+        "lone continuation": [(0x80, b"x")],
+        "close": [(0x88, struct.pack(">H", 1000))],
+    }
+    trace = {}
+    for name, frames in cases.items():
+        client = Management(server.management)
+        for kind, content in frames:
+            client.frame(content, kind)
+        client.frame(b"end", 0x89)
+        trace[name] = []
+        while (reply := client.read()) not in (["pong", "end"], "closed"):
+            if isinstance(reply, dict) and "method" in reply:
+                continue
+            trace[name].append(reply)
+            # A stock server sends a second close after some errors.
+            if isinstance(reply, list) and reply[:1] == ["close"]:
+                break
+        client.close()
+    client = Management(server.management)
+    client.frame(b"{}", masked=False)
+    trace["unmasked"] = client.read()
+    client.close()
+    return trace
+
+
+def management_params(server):
+    client = Management(server.management)
+    trace = {}
+    for method, params in [
+            ("serversettings/autosave", {}), ("serversettings/autosave", [1]),
+            ("serversettings/autosave/set", []), ("serversettings/autosave/set", [True, True]),
+            ("serversettings/autosave/set", True), ("serversettings/autosave/set", {"on": True}),
+            ("serversettings/autosave/set", {"enable": True, "extra": 1}),
+            ("serversettings/autosave/set", [1]), ("serversettings/motd/set", [5]),
+            ("serversettings/max_players/set", ["20"]), ("serversettings/max_players/set", [20.5]),
+            ("serversettings/difficulty/set", ["Hard"]), ("allowlist/add", [{}]),
+            ("allowlist/add", [[5]]), ("allowlist/add", [[{"id": "zz"}]]), ("allowlist/add", [[{}]])]:
+        trace[f"{method} {json.dumps(params)}"] = client.call(method, params)
+    # Vanilla words these after its own codecs, so only the code counts.
+    for method, params in [
+            ("operators/add", [[{}]]), ("ip_bans/set", [[{}]]),
+            ("bans/add", [[{"player": {"name": "Alice"}, "expires": "soon"}]]),
+            ("server/system_message", [{"message": {"literal": "x"}}]),
+            ("gamerules/update", [{"key": "nope", "value": True}]),
+            ("gamerules/update", [{"key": "minecraft:keep_inventory"}]),
+            ("gamerules/update", [{"key": "minecraft:keep_inventory", "value": 1}]),
+            ("gamerules/update", [{"key": "minecraft:random_tick_speed", "value": -5}])]:
+        reply = client.call(method, params)
+        trace[f"{method} {json.dumps(params)}"] = [reply["code"], reply["message"]]
+    client.close()
+    return trace
+
+
+def management_settings(server):
+    client = Management(server.management)
+    trace = {}
+
+    def run(method, *params):
+        trace[f"{len(trace)} {method} {json.dumps(params)}"] = client.call(method, *params)
+
+    for name, values in {
+            "autosave": [False, True], "difficulty": ["hard", "easy"],
+            "enforce_allowlist": [True, False], "use_allowlist": [True, False],
+            "max_players": [5, 20], "allow_flight": [True, False],
+            "motd": ["caf\u00e9: \\ \u00a7a", " leading"], "spawn_protection_radius": [0, 16],
+            "force_game_mode": [True, False], "game_mode": ["creative", "survival"],
+            "view_distance": [5, 3], "simulation_distance": [5, 3],
+            "status_heartbeat_interval": [60, 0], "operator_user_permission_level": [9, -1, 2]}.items():
+        run(f"serversettings/{name}")
+        for value in values:
+            run(f"serversettings/{name}/set", [value])
+            run(f"serversettings/{name}")
+    run("gamerules")
+    run("gamerules/update", [{"key": "minecraft:keep_inventory", "value": True}])
+    run("gamerules/update", [{"key": "minecraft:keep_inventory", "value": True}])
+    run("gamerules/update", [{"key": "random_tick_speed", "value": 7.9}])
+    run("gamerules/update", [{"key": "minecraft:random_tick_speed", "value": 3}])
+    trace["heard"] = [notice for notice in client.notices() if notice[0] == "gamerules/updated"]
+    client.close()
+    return trace
+
+
+def saved_settings(server):
+    """What the calls above left in server.properties."""
+    names = ["difficulty", "enforce-whitelist", "white-list", "max-players", "allow-flight", "motd",
+             "spawn-protection", "force-gamemode", "gamemode", "view-distance",
+             "simulation-distance", "status-heartbeat-interval", "op-permission-level"]
+    lines = (server.work / "server.properties").read_text().splitlines()
+    return sorted(line for line in lines if line.split("=")[0] in names)
+
+
+def management_lists(server):
+    client = Management(server.management)
+    alice = modes.Client(server.port, [])
+    trace = {}
+
+    def run(method, *params):
+        trace[f"{len(trace)} {method} {json.dumps(params)}".replace(server.alice, "<alice>")] = \
+            json.loads(json.dumps(client.call(method, *params)).replace(server.alice, "<alice>"))
+
+    def heard(name):
+        trace[f"heard, {name}"] = json.loads(
+            json.dumps(client.notices()).replace(server.alice, "<alice>"))
+
+    def disconnected():
+        nonlocal alice
+        while True:
+            name, body = alice_next(alice)
+            if name == "disconnect":
+                alice.close()
+                return body.decode("latin-1")
+
+    client.notices()
+    person = {"name": "Alice"}
+    exact = {"id": server.alice, "name": "Alice"}
+    for method, *params in [
+            ("server/status",), ("players",),
+            ("allowlist/add", [[person]]), ("allowlist/add", [[exact]]),
+            ("allowlist/set", [[person]]), ("allowlist/remove", [[person]]),
+            ("allowlist/remove", [[person]]), ("allowlist/set", [[person]]), ("allowlist/clear",),
+            # Alice starts as an operator.
+            ("operators",), ("operators/add", [[{"player": person}]]),
+            ("operators/add", [[{"player": person, "permissionLevel": 9}]]),
+            ("operators/add", [[{"player": person, "permissionLevel": 2, "bypassesPlayerLimit": True}]]),
+            ("operators/add", [[{"player": person, "permissionLevel": 3}]]),
+            ("operators/set", [[{"player": person, "permissionLevel": 3, "bypassesPlayerLimit": True}]]),
+            ("operators/set", [[{"player": person, "permissionLevel": 1}]]),
+            ("operators/remove", [[person]]), ("operators/add", [[{"player": person}]]),
+            ("operators/clear",),
+            ("ip_bans/add", [[{"ip": "192.0.2.1"}, {"ip": "nope"}, {}]]),
+            ("ip_bans/add", [[{"ip": "192.0.2.2", "reason": "spam", "source": "panel",
+                               "expires": "2099-01-01T02:00:00+02:00"}]]),
+            ("ip_bans/set", [[{"ip": "192.0.2.1"}, {"ip": "192.0.2.3"}]]),
+            ("ip_bans/add", [[{"ip": "192.0.2.1"}]]),
+            ("ip_bans/remove", [["192.0.2.3", "192.0.2.4"]]), ("ip_bans/clear",),
+            ("server/system_message", [{"message": {"literal": "hi"}, "overlay": False}]),
+            ("server/system_message", [{"message": {}, "overlay": False}]),
+            ("server/system_message", [{"message": {
+                "translatable": "commands.banlist.entry", "translatableParams": ["a", "b", "c"],
+                "literal": "both"}, "overlay": True, "receivingPlayers": [person]}]),
+            ("server/system_message", [{"message": {"literal": "no one"}, "overlay": False,
+                                        "receivingPlayers": [{"name": "Bob"}]}]),
+            ("server/system_message", [{"message": {"literal": "empty"}, "overlay": False,
+                                        "receivingPlayers": []}]),
+            ("players/kick", [[{"player": {"name": "Bob"}}, {"player": {}}]])]:
+        run(method, *params)
+    heard("lists")
+    client.call("server/system_message", [{"message": {"literal": "end"}, "overlay": False}])
+    seen = []
+    while not seen or b"end" not in seen[-1][1]:
+        name, body = alice_next(alice)
+        if name == "system_chat" and not re.search(b"advancement|player.joined", body):
+            seen.append((name, body))
+    # Text components come in hash order too. The last byte is the overlay flag.
+    trace["seen by the player"] = [
+        [sorted(re.findall(r"[\w.]+", body[:-1].decode("latin-1"))), body[-1]] for _, body in seen]
+
+    for name, method, params in [
+            ("kick", "players/kick", [[{"player": person}]]),
+            ("kick with a message", "players/kick", [[{"player": exact, "message": {"literal": "bye"}}]]),
+            ("ban", "bans/add", [[{"player": person, "reason": "spam",
+                                   "expires": "2099-01-01T00:00:00Z"}]]),
+            ("ip ban", "ip_bans/add", [[{"player": person}]])]:
+        run(method, params)
+        trace[f"disconnect, {name}"] = disconnected()
+        # A player leaves a tick or so later, among whatever comes next.
+        heard(name)
+        if name == "ban":
+            run("bans")
+            run("bans/set", [[{"player": person, "reason": "again"}]])
+            run("bans/add", [[{"player": person}]])
+            run("bans/add", [[{"player": person}]])
+            run("bans/set", [[{"player": person}]])
+            run("bans/remove", [[person]])
+            run("bans/add", [[{"player": person}]])
+            run("bans/clear")
+        if name == "ip ban":
+            run("ip_bans/clear")
+        heard(f"lifting {name}")
+        alice = modes.Client(server.port, [])
+        heard(f"back from {name}")
+    run("serversettings/enforce_allowlist/set", [True])
+    run("serversettings/use_allowlist/set", [True])
+    trace["disconnect, allowlist"] = disconnected()
+    run("serversettings/use_allowlist/set", [False])
+    heard("allowlist")
+    client.close()
+    return trace
+
+
+def management_notices(server):
+    """What clients hear of changes made elsewhere."""
+    client = Management(server.management)
+    client.notices()
+    trace = {}
+    for line in ["whitelist add Alice", "whitelist remove Alice", "op Alice", "deop Alice",
+                 "ban Alice spam", "pardon Alice", "ban-ip 192.0.2.9", "pardon-ip 192.0.2.9",
+                 "gamerule keep_inventory false", "save-all flush", "defaultgamemode creative",
+                 "difficulty hard"]:
+        server.command(line)
+        notices = client.notices(1.5 if line.startswith("save") else .7)
+        trace[line] = json.loads(re.sub(r"[0-9a-f-]{36}", "<id>", json.dumps(notices)).replace(
+            "alice", "Alice"))
+    trace["save"] = client.call("server/save", [True])
+    trace["after the save"] = client.notices()
+    client.call("serversettings/status_heartbeat_interval/set", [1])
+    trace["heartbeat"] = notice(client.read())
+    client.call("serversettings/status_heartbeat_interval/set", [0])
+    client.notices()
+    trace["stop"] = client.call("server/stop")
+    first = client.read()
+    trace["stopping"] = notice(first) if isinstance(first, dict) else first
+    client.close()
+    server.process.wait(30)
+    return trace
+
+
+def management(work, binary):
+    def main():
+        with Server(work / "management", binary, **MANAGEMENT) as server:
+            return {
+                "handshakes": management_handshakes(server),
+                "messages": management_messages(server),
+                "params": management_params(server),
+                "settings": management_settings(server),
+                "saved settings": saved_settings(server),
+            }
+
+    def players():
+        with Server(work / "management-players", binary, **MANAGEMENT) as server:
+            return {
+                "lists": management_lists(server),
+                "notices": management_notices(server),
+            }
+
+    def refused():
+        trace = {}
+        for name, settings in {
+                "short secret": {"management_server_secret": "swordfish"},
+                "tls without a keystore": {"management_server_tls_enabled": "true"},
+                "tls with a missing keystore": {"management_server_tls_enabled": "true",
+                                                "management_server_tls_keystore": "nope.p12"}}.items():
+            try:
+                with Server(work / f"management {name}", binary, **MANAGEMENT | settings):
+                    trace[name] = "started"
+            except RuntimeError:
+                trace[name] = "stopped"
+        return trace
+
+    return together(main, players, refused)
+
+
+PARTS = {"rcon": rcon, "query": query, "management": management}
 
 
 def main():

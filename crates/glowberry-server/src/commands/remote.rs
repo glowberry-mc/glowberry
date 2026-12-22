@@ -17,16 +17,73 @@ pub(in crate::game) struct Capture {
 #[cfg(not(target_arch = "wasm32"))]
 pub(in crate::game) fn poll(game: &mut Game, requests: &mut crate::remote::Requests) {
     use crate::remote::Request;
+    report(game);
     // Only what is waiting now: new requests can't hold up the tick.
     for _ in 0..requests.len() {
         match requests.try_recv() {
             Ok(Request::Command { line, reply }) => run(game, &line, reply),
+            Ok(Request::Management {
+                calls,
+                profiles,
+                reply,
+            }) => {
+                let _ = reply.send(manage(game, calls, profiles));
+            }
             Ok(Request::Players(reply)) => {
                 let _ = reply.send(game.all_players().map(|p| p.name.clone()).collect());
             }
             Err(_) => return,
         }
     }
+}
+
+/// Sends management clients the notices that no single change sets off.
+#[cfg(not(target_arch = "wasm32"))]
+fn report(game: &mut Game) {
+    const TICKS_PER_SECOND: u64 = 20;
+    let interval = u64::from(game.shared.config.status_heartbeat_interval.get());
+    if interval > 0 && game.ticks.is_multiple_of(interval * TICKS_PER_SECOND) {
+        game.notices
+            .send_with("server/status", || super::management::status(game));
+    }
+    if game.saving && !game.is_saving() {
+        game.saving = false;
+        game.notices.send("server/saved");
+    }
+}
+
+/// The most players looked up for one message.
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_LOOKUPS: usize = 64;
+
+/// Runs a batch of management calls. `looked_up` holds the players an earlier
+/// attempt asked for.
+#[cfg(not(target_arch = "wasm32"))]
+fn manage(
+    game: &mut Game,
+    calls: Vec<crate::remote::Call>,
+    looked_up: Option<Vec<profiles::Profile>>,
+) -> crate::remote::Outcome {
+    use super::management::{Action, unknown_profiles};
+    use crate::remote::Outcome;
+    game.enter(Dimension::Overworld);
+    if let Some(found) = looked_up {
+        for profile in found {
+            game.profiles.remember(profile);
+        }
+    } else {
+        let unknown = calls.iter();
+        let unknown = unknown.flat_map(|call| unknown_profiles(game, call.method, &call.param));
+        let unknown: Vec<_> = unknown.take(MAX_LOOKUPS).collect();
+        if !unknown.is_empty() {
+            return Outcome::Unknown(calls, unknown);
+        }
+    }
+    let run = |call: &crate::remote::Call| match call.method.action {
+        Action::Call(run) | Action::CallWithProfiles(run) => run(game, &call.param),
+        Action::Unsupported | Action::Notice => unreachable!("refused before it got here"),
+    };
+    Outcome::Done(calls.iter().map(run).collect())
 }
 
 #[cfg(not(target_arch = "wasm32"))]

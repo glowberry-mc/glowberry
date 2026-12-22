@@ -24,15 +24,15 @@ const FILE: &str = "server.properties";
 #[derive(Clone)]
 pub struct Config {
     pub bind: SocketAddr,
-    pub motd: String,
+    pub motd: Live<String>,
     pub contact: Option<String>,
-    pub max_players: usize,
+    pub max_players: Live<usize>,
     /// New connections per source address before throttling. Zero disables it.
     pub connection_burst: u32,
     /// Chunks around each player that are sent to the client.
-    pub view_distance: u8,
+    pub view_distance: Live<u8>,
     /// Chunks around each player that tick.
-    pub simulation_distance: u8,
+    pub simulation_distance: Live<u8>,
     /// Packets at least this big are compressed.
     pub compression_threshold: Option<usize>,
     /// Encrypt connections and check players with Mojang's session server, as
@@ -44,17 +44,20 @@ pub struct Config {
     pub command_spam_threshold_seconds: i32,
     pub text_filtering_config: String,
     pub text_filtering_version: i32,
-    pub allow_flight: bool,
+    pub allow_flight: Live<bool>,
     pub whitelist_enabled: bool,
-    pub enforce_whitelist: bool,
+    pub enforce_whitelist: Live<bool>,
     pub broadcast_console_to_ops: bool,
     pub rcon: Option<Rcon>,
     pub broadcast_rcon_to_ops: bool,
     /// The UDP port for server details, when `enable-query` is on.
     pub query_port: Option<u16>,
-    pub op_permission_level: u8,
+    pub management: Option<Management>,
+    /// Seconds between status notices to management clients. Zero sends none.
+    pub status_heartbeat_interval: Live<u32>,
+    pub op_permission_level: Live<u8>,
     pub max_world_size: i32,
-    pub spawn_protection: u32,
+    pub spawn_protection: Live<u32>,
     pub difficulty: Difficulty,
     /// Where `hasJoined` lives. Not a setting: tests point it at a fake.
     pub session_server: String,
@@ -75,7 +78,7 @@ pub struct Config {
     /// The game mode new players start in, vanilla's `gamemode`.
     pub game_mode: GameMode,
     /// Apply the default mode on every login, vanilla’s `force-gamemode`.
-    pub force_game_mode: bool,
+    pub force_game_mode: Live<bool>,
     /// Enable `hardcore` when creating a world. Existing worlds keep their setting.
     pub hardcore: bool,
     /// Shows tick time, chunk generation and memory under the player list,
@@ -85,6 +88,31 @@ pub struct Config {
     pub properties_path: Option<PathBuf>,
 }
 
+/// A setting the management server can change while the server runs.
+pub struct Live<T>(std::sync::RwLock<T>);
+
+impl<T: Clone> Live<T> {
+    pub fn get(&self) -> T {
+        self.0.read().expect("setting lock poisoned").clone()
+    }
+
+    pub fn set(&self, value: T) {
+        *self.0.write().expect("setting lock poisoned") = value;
+    }
+}
+
+impl<T: Clone> Clone for Live<T> {
+    fn clone(&self) -> Self {
+        self.get().into()
+    }
+}
+
+impl<T> From<T> for Live<T> {
+    fn from(value: T) -> Self {
+        Self(value.into())
+    }
+}
+
 /// Commands over TCP, when `enable-rcon` is on.
 #[derive(Clone)]
 pub struct Rcon {
@@ -92,11 +120,67 @@ pub struct Rcon {
     pub password: Secret,
 }
 
+/// The JSON-RPC API, when `management-server-enabled` is on.
+#[derive(Clone)]
+pub struct Management {
+    pub host: String,
+    /// Zero picks a free port.
+    pub port: u16,
+    pub secret: Secret,
+    /// Sites whose pages may connect.
+    pub origins: Vec<String>,
+    /// `None` serves plain text.
+    pub tls: Option<Keystore>,
+}
+
+/// A certificate and its key, in a PKCS#12 file.
+#[derive(Clone)]
+pub struct Keystore {
+    pub path: PathBuf,
+    pub password: Secret,
+}
+
+impl Management {
+    /// Fails without repeating the secret, which might be half right.
+    fn check_secret(&self) -> Result<(), String> {
+        let secret = &self.secret.0;
+        let valid = secret.len() == 40 && secret.bytes().all(|c| c.is_ascii_alphanumeric());
+        if valid || secret.is_empty() {
+            Ok(())
+        } else {
+            Err("management-server-secret must be 40 letters and digits".into())
+        }
+    }
+}
+
 /// A password that stays out of logs: `Debug` hides it and nothing prints it.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Secret(String);
 
 impl Secret {
+    /// As vanilla makes them: 40 letters and digits.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn generate() -> Self {
+        const ALPHABET: &[u8; 62] =
+            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+        let mut secret = String::new();
+        while secret.len() < 40 {
+            let mut bytes = [0; 64];
+            getrandom::fill(&mut bytes).expect("reading random bytes");
+            // Drop what would favour the start of the alphabet.
+            let even = bytes.iter().filter(|byte| **byte < 248);
+            secret.extend(even.map(|byte| char::from(ALPHABET[usize::from(byte % 62)])));
+        }
+        secret.truncate(40);
+        Self(secret)
+    }
+
+    /// For a program that reads a password as one line.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn line(&self) -> String {
+        format!("{}\n", self.0)
+    }
+
     pub fn is_blank(&self) -> bool {
         self.0.is_empty()
     }
@@ -242,6 +326,13 @@ impl Config {
                 }
             }
             config.properties_path = Some(path.to_owned());
+            if let Some(management) = &mut config.management
+                && management.secret.is_blank()
+            {
+                let secret = Secret::generate();
+                management.secret = secret.clone();
+                config.save_property("management-server-secret", &secret.0)?;
+            }
         }
         Ok(config)
     }
@@ -256,7 +347,7 @@ impl Config {
         env: impl Fn(&str) -> Option<OsString>,
         default_threads: fn() -> usize,
     ) -> Result<Self, String> {
-        let env_text = |key| env(key).and_then(|value| value.into_string().ok());
+        let env_text = |key: &str| env(key).and_then(|value| value.into_string().ok());
         let address = file.take("server-ip", "");
         let port = file.take("server-port", "25565");
         let bind = if let Some(bind) = env_text("GLOWBERRY_BIND") {
@@ -336,6 +427,9 @@ impl Config {
         let enabled = boolean("enable-query", &file.take("enable-query", "false"))?;
         let port = file.take("query.port", "25565");
         let query_port = enabled.then(|| parse("query.port", &port)).transpose()?;
+        let management = Self::management(file, env_text)?;
+        let heartbeat = file.take("status-heartbeat-interval", "0");
+        let heartbeat = parse::<u32>("status-heartbeat-interval", &heartbeat)?;
         let world = file.take("level-name", "world");
         let compression = file.take(
             "network-compression-threshold",
@@ -353,17 +447,19 @@ impl Config {
         };
         Ok(Self {
             bind,
-            motd,
+            motd: motd.into(),
             contact: Some(contact).filter(|value| !value.is_empty()),
             max_players: parse::<i32>("max-players", &file.take("max-players", "20"))?
                 .try_into()
+                .map(usize::into)
                 .map_err(|_| "max-players must be at least 0")?,
             connection_burst,
-            view_distance,
+            view_distance: view_distance.into(),
             simulation_distance: distance_in_chunks(
                 "simulation-distance",
                 &file.take("simulation-distance", "10"),
-            )?,
+            )?
+            .into(),
             compression_threshold,
             online_mode,
             enforce_secure_profile: boolean(
@@ -384,13 +480,15 @@ impl Config {
                 "text-filtering-version",
                 &file.take("text-filtering-version", "0"),
             )?,
-            allow_flight,
-            enforce_whitelist,
+            allow_flight: allow_flight.into(),
+            enforce_whitelist: enforce_whitelist.into(),
             broadcast_console_to_ops,
             rcon,
             broadcast_rcon_to_ops,
             query_port,
-            op_permission_level,
+            management,
+            status_heartbeat_interval: heartbeat.into(),
+            op_permission_level: op_permission_level.into(),
             whitelist_enabled: whitelist.eq_ignore_ascii_case("true"),
             max_world_size: parse::<i32>(
                 "max-world-size",
@@ -401,7 +499,9 @@ impl Config {
                 "spawn-protection",
                 &file.take("spawn-protection", "16"),
             )?
-            .max(0) as u32,
+            .max(0)
+            .cast_unsigned()
+            .into(),
             difficulty,
             session_server: "https://sessionserver.mojang.com".into(),
             world: env("GLOWBERRY_WORLD").map_or_else(|| world.into(), PathBuf::from),
@@ -421,7 +521,7 @@ impl Config {
                 None => default_threads(),
             },
             game_mode: parse_game_mode(&game_mode),
-            force_game_mode,
+            force_game_mode: force_game_mode.into(),
             hardcore,
             tab_stats: env_text("GLOWBERRY_TAB_STATS")
                 .map(|value| boolean("GLOWBERRY_TAB_STATS", &value))
@@ -429,6 +529,42 @@ impl Config {
                 .unwrap_or(false),
             properties_path: None,
         })
+    }
+
+    fn management(
+        file: &mut Properties,
+        env_text: impl Fn(&str) -> Option<String>,
+    ) -> Result<Option<Management>, String> {
+        let mut take = |key, default| (key, file.take(key, default));
+        let (key, enabled) = take("management-server-enabled", "false");
+        let enabled = boolean(key, &enabled)?;
+        let (_, host) = take("management-server-host", "localhost");
+        let port = take("management-server-port", "0");
+        let (_, secret) = take("management-server-secret", "");
+        let (_, origins) = take("management-server-allowed-origins", "");
+        let tls = take("management-server-tls-enabled", "true");
+        let (_, path) = take("management-server-tls-keystore", "");
+        let (_, password) = take("management-server-tls-keystore-password", "");
+        if !enabled {
+            return Ok(None);
+        }
+        let password = env_text("MINECRAFT_MANAGEMENT_TLS_KEYSTORE_PASSWORD").unwrap_or(password);
+        let management = Management {
+            host: host.trim().to_owned(),
+            port: parse(port.0, &port.1)?,
+            secret: secret.into(),
+            origins: origins
+                .split(',')
+                .map(|origin| origin.trim().to_owned())
+                .filter(|origin| !origin.is_empty())
+                .collect(),
+            tls: boolean(tls.0, &tls.1)?.then(|| Keystore {
+                path: path.into(),
+                password: password.into(),
+            }),
+        };
+        management.check_secret()?;
+        Ok(Some(management))
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -594,7 +730,19 @@ impl Properties {
 }
 
 fn write_property(text: &mut String, key: &str, value: &str) {
-    writeln!(text, "{key}={}", value.replace(':', "\\:")).unwrap();
+    write!(text, "{key}=").unwrap();
+    for (at, c) in value.char_indices() {
+        match c {
+            '\n' => text.push_str("\\n"),
+            '\r' => text.push_str("\\r"),
+            '\t' => text.push_str("\\t"),
+            ':' | '\\' => text.extend(['\\', c]),
+            // Spaces before a value are dropped on reading.
+            ' ' if at == 0 => text.push_str("\\ "),
+            _ => text.push(c),
+        }
+    }
+    text.push('\n');
 }
 
 fn next_line<'a>(rest: &mut &'a str) -> &'a str {
@@ -698,16 +846,16 @@ mod tests {
         let path = dir.0.join(FILE);
         let config = Config::load_at(&path, true, |_| None).unwrap();
         assert_eq!(config.bind, "0.0.0.0:25565".parse().unwrap());
-        assert_eq!(config.motd, "A Minecraft Server");
+        assert_eq!(config.motd.get(), "A Minecraft Server");
         assert_eq!(config.contact, None);
-        assert_eq!(config.max_players, 20);
-        assert_eq!(config.view_distance, 10);
-        assert_eq!(config.simulation_distance, 10);
+        assert_eq!(config.max_players.get(), 20);
+        assert_eq!(config.view_distance.get(), 10);
+        assert_eq!(config.simulation_distance.get(), 10);
         assert_eq!(config.compression_threshold, Some(256));
         assert!(config.online_mode);
         assert!(config.whitelist_enabled);
         assert_eq!(config.max_world_size, 29_999_984);
-        assert_eq!(config.spawn_protection, 16);
+        assert_eq!(config.spawn_protection.get(), 16);
         assert_eq!(config.difficulty, Difficulty::Easy);
         assert_eq!(config.world, Path::new("world"));
         assert_eq!(config.level_type, LevelType::Normal);
@@ -722,6 +870,43 @@ mod tests {
         assert!(!original.contains("experimental-end"));
         Config::load_at(&path, true, |_| None).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    }
+
+    #[test]
+    fn management_makes_its_own_secret_and_refuses_a_weak_one() {
+        let dir = TestDir::new();
+        let path = dir.0.join(FILE);
+        fs::write(&path, "management-server-enabled=true\n").unwrap();
+        let first = Config::load_at(&path, true, |_| None).unwrap();
+        let first = first.management.unwrap().secret;
+        let again = Config::load_at(&path, true, |_| None).unwrap();
+        assert!(!first.is_blank() && first == again.management.unwrap().secret);
+        assert!(!format!("{first:?}").contains(&first.0));
+
+        fs::write(
+            &path,
+            "management-server-enabled=true\nmanagement-server-secret=hunter22\n",
+        )
+        .unwrap();
+        let error = Config::load_at(&path, false, |_| None).err().unwrap();
+        assert!(error.contains("management-server-secret") && !error.contains("hunter22"));
+    }
+
+    #[test]
+    fn saved_values_read_back_whatever_they_hold() {
+        let dir = TestDir::new();
+        let path = dir.0.join(FILE);
+        let config = Config::load_at(&path, true, |_| None).unwrap();
+        for motd in [
+            "  two spaces",
+            "a\\b: c=d #e",
+            "line\nmotd=other\r\n\t!",
+            "\\",
+        ] {
+            config.save_property("motd", motd).unwrap();
+            let saved = Config::load_at(&path, false, |_| None).unwrap();
+            assert_eq!(saved.motd.get(), motd);
+        }
     }
 
     #[test]
@@ -743,7 +928,7 @@ mod tests {
         fs::set_permissions(&target, fs::Permissions::from_mode(0o640)).unwrap();
         symlink("managed.properties", &path).unwrap();
         let config = Config::load_at(&path, true, |_| None).unwrap();
-        assert_eq!(config.motd, " leading\n🍒berries");
+        assert_eq!(config.motd.get(), " leading\n🍒berries");
         assert_eq!(config.difficulty, Difficulty::Normal);
         assert!(fs::read_to_string(&path).unwrap().starts_with(original));
 
@@ -831,22 +1016,22 @@ mod tests {
         })
         .unwrap();
         assert_eq!(config.bind, "127.0.0.1:25599".parse().unwrap());
-        assert_eq!(config.motd, "From the environment");
+        assert_eq!(config.motd.get(), "From the environment");
         assert_eq!(config.contact, None);
         assert!(!config.online_mode);
         assert!(!config.whitelist_enabled);
         assert_eq!(config.seed, None);
         assert_eq!(config.level_type, LevelType::Flat);
-        assert_eq!(config.simulation_distance, 7);
+        assert_eq!(config.simulation_distance.get(), 7);
         assert_eq!(config.compression_threshold, None);
-        assert!(config.hardcore && config.force_game_mode);
+        assert!(config.hardcore && config.force_game_mode.get());
         assert_eq!(config.connection_burst, 0);
         assert_eq!(config.worldgen_threads, 1);
 
         let saved = Config::load_at(&path, true, |_| None).unwrap();
         assert_eq!(saved.bind, "127.0.0.1:25570".parse().unwrap());
         assert_eq!(saved.seed, Some(42));
-        assert!(!saved.hardcore && !saved.force_game_mode);
+        assert!(!saved.hardcore && !saved.force_game_mode.get());
         assert_eq!(saved.connection_burst, 40);
         assert!((2..=4).contains(&saved.worldgen_threads));
         assert!(saved.online_mode);

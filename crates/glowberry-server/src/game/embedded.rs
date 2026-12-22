@@ -115,11 +115,11 @@ impl Settings {
             max_world_size: self.max_world_size.clamp(1, crate::world::border::LIMIT),
             level_type: self.level_type,
             generate_structures: self.generate_structures,
-            view_distance: self.view_distance,
-            simulation_distance: self.simulation_distance,
+            view_distance: self.view_distance.into(),
+            simulation_distance: self.simulation_distance.into(),
             game_mode: self.game_mode,
-            max_players: usize::from(self.max_players),
-            spawn_protection: self.spawn_protection,
+            max_players: usize::from(self.max_players).into(),
+            spawn_protection: self.spawn_protection.into(),
             difficulty: self.difficulty,
             online_mode: false,
             whitelist_enabled: false,
@@ -229,14 +229,14 @@ impl Embedded {
             {
                 let mut admin = game.shared.admin.write().expect("admin lock");
                 admin.check_login_as(uuid, ip, operator)?;
-                if game.online() >= game.shared.config.max_players {
+                if game.online() >= game.shared.config.max_players.get() {
                     return Err("multiplayer.disconnect.server_full".into());
                 }
                 if operator {
                     admin.grant(
                         uuid,
                         name.to_owned(),
-                        game.shared.config.op_permission_level,
+                        game.shared.config.op_permission_level.get(),
                     );
                 } else {
                     admin.deop(uuid);
@@ -252,7 +252,7 @@ impl Embedded {
                 name: name.to_owned(),
                 properties: Vec::new(),
                 client: ClientInformation {
-                    view_distance: game.shared.config.view_distance,
+                    view_distance: game.shared.config.view_distance.get(),
                     ..Default::default()
                 },
                 out,

@@ -4,21 +4,28 @@
 //! do networking and hand the work to the game thread over a bounded queue.
 
 mod gate;
+mod http;
+mod management;
 mod query;
 mod rcon;
+pub(crate) mod schema;
+mod tls;
+mod websocket;
 
-use std::{net::SocketAddr, sync::Arc, time::Duration};
+use std::{io, net::SocketAddr, sync::Arc, time::Duration};
 
 use tokio::{
     io::{AsyncWrite, AsyncWriteExt},
-    net::{TcpListener, TcpStream, UdpSocket},
+    net::{TcpListener, TcpStream, UdpSocket, lookup_host},
     sync::{mpsc, oneshot, watch},
     time::timeout,
 };
 use tracing::{info, warn};
 
 use crate::{Shared, config::Config, net::DISCONNECT_TIMEOUT};
+use crate::{game::management::Profile, notices::Notices};
 use gate::{Gate, Login};
+pub(crate) use management::{Call, Outcome};
 
 /// Requests waiting for the game thread, which takes them once per tick.
 const QUEUE: usize = 32;
@@ -37,6 +44,13 @@ pub(crate) enum Request {
         line: String,
         reply: oneshot::Sender<String>,
     },
+    /// Runs calls from a management client in order, all in one tick.
+    Management {
+        calls: Vec<Call>,
+        /// Players looked up since the last attempt, if there was one.
+        profiles: Option<Vec<Profile>>,
+        reply: oneshot::Sender<Outcome>,
+    },
     /// Answers with the names of everyone online.
     Players(oneshot::Sender<Vec<String>>),
 }
@@ -48,27 +62,56 @@ type Stop = watch::Receiver<bool>;
 pub(crate) struct Services {
     requests: mpsc::Sender<Request>,
     stop: watch::Sender<bool>,
+    management: Option<Arc<management::Api>>,
+    /// Off unless the management server is on.
+    pub notices: Notices,
 }
 
 impl Services {
-    /// `None` when every service is off.
-    pub fn new(config: &Config) -> Option<(Self, Requests)> {
-        if config.rcon.is_none() && config.query_port.is_none() {
-            return None;
+    /// `None` when every service is off. Fails when the management server is
+    /// on without what it needs to be safe.
+    pub fn new(config: &Config) -> Result<Option<(Self, Requests)>, String> {
+        if config.rcon.is_none() && config.query_port.is_none() && config.management.is_none() {
+            return Ok(None);
         }
         let (requests, receiver) = mpsc::channel(QUEUE);
-        let stop = watch::Sender::new(false);
-        Some((Self { requests, stop }, receiver))
+        let mut notices = Notices::default();
+        let management = match &config.management {
+            None => None,
+            Some(settings) => {
+                notices = Notices::new();
+                Some(Arc::new(management::Api {
+                    access: http::Access {
+                        secret: settings.secret.clone(),
+                        origins: settings.origins.clone(),
+                    },
+                    tls: settings.tls.as_ref().map(tls::load).transpose()?,
+                    notices: notices.clone(),
+                    requests: requests.clone(),
+                    session_server: config.session_server.clone(),
+                }))
+            }
+        };
+        let services = Self {
+            requests,
+            stop: watch::Sender::new(false),
+            management,
+            notices,
+        };
+        Ok(Some((services, receiver)))
     }
 
-    /// As in vanilla, a service that can't start leaves the server running.
+    /// As in vanilla, a service that can't open its port leaves the server running.
     pub async fn start(&self, shared: &Arc<Shared>) {
+        let host = shared.config.bind.ip();
         if let Some(rcon) = &shared.config.rcon {
             if rcon.password.is_blank() {
                 warn!("rcon.password is blank, so RCON stays off");
-            } else if let Some(listener) =
-                listen("RCON", shared, rcon.port, TcpListener::bind).await
-            {
+            } else if let Some(listener) = opened(
+                "RCON",
+                TcpListener::bind((host, rcon.port)).await,
+                TcpListener::local_addr,
+            ) {
                 let password = rcon.password.clone();
                 let requests = self.requests.clone();
                 accept(listener, self.stop.subscribe(), move |peer| {
@@ -77,41 +120,67 @@ impl Services {
             }
         }
         if let Some(port) = shared.config.query_port
-            && let Some(socket) = listen("Query", shared, port, UdpSocket::bind).await
+            && let Some(socket) = opened(
+                "Query",
+                UdpSocket::bind((host, port)).await,
+                UdpSocket::local_addr,
+            )
         {
             let query = query::Query::new(socket, shared.clone(), self.requests.clone());
             let mut stop = self.stop.subscribe();
             tokio::spawn(async move {
                 tokio::select! {
-                    _ = stop.wait_for(|stop| *stop) => {}
+                    () = stopped(&mut stop) => {}
                     () = query.serve() => {}
                 }
             });
+        }
+        if let Some(settings) = &shared.config.management
+            && let Some(api) = self.management.clone()
+        {
+            let address = (settings.host.as_str(), settings.port);
+            // Java takes the IPv4 address of a name with both, `localhost` included.
+            let bound = async {
+                let mut found: Vec<_> = lookup_host(address).await?.collect();
+                found.sort_by_key(SocketAddr::is_ipv6);
+                TcpListener::bind(&found[..]).await
+            };
+            if let Some(listener) =
+                opened("Management server", bound.await, TcpListener::local_addr)
+            {
+                if api.tls.is_none() {
+                    warn!(
+                        "The management server has TLS off, so its secret crosses the network in plain text"
+                    );
+                }
+                accept(listener, self.stop.subscribe(), move |peer| {
+                    management::session(peer, api.clone())
+                });
+            }
         }
     }
 
     /// Lets answers already on their way out finish, for a moment at most.
     pub async fn stop(self) {
+        self.notices.send("server/stopping");
         self.stop.send_replace(true);
         let _ = timeout(DISCONNECT_TIMEOUT, self.stop.closed()).await;
     }
 }
 
-/// Opens a port on the game's own address.
-async fn listen<T, F: Future<Output = std::io::Result<T>>>(
+/// Reports a port as open, or why it isn't.
+fn opened<T>(
     name: &str,
-    shared: &Shared,
-    port: u16,
-    bind: impl Fn(SocketAddr) -> F,
+    socket: io::Result<T>,
+    address: impl Fn(&T) -> io::Result<SocketAddr>,
 ) -> Option<T> {
-    let address = SocketAddr::new(shared.config.bind.ip(), port);
-    match bind(address).await {
-        Ok(socket) => {
+    match socket.and_then(|socket| Ok((address(&socket)?, socket))) {
+        Ok((address, socket)) => {
             info!("{name} listening on {address}");
             Some(socket)
         }
         Err(error) => {
-            warn!("{name} can't listen on {address}: {error}");
+            warn!("{name} can't open its port: {error}");
             None
         }
     }
@@ -124,6 +193,11 @@ struct Peer {
     stop: Stop,
 }
 
+/// Waits for the server to stop, without holding the signal's lock after.
+async fn stopped(stop: &mut Stop) {
+    let _ = stop.wait_for(|stop| *stop).await;
+}
+
 fn accept<F>(listener: TcpListener, mut stop: Stop, serve: impl Fn(Peer) -> F + Send + 'static)
 where
     F: Future<Output = ()> + Send + 'static,
@@ -132,7 +206,7 @@ where
         let gate = Arc::new(Gate::default());
         loop {
             let accepted = tokio::select! {
-                _ = stop.wait_for(|stop| *stop) => return,
+                () = stopped(&mut stop) => return,
                 accepted = listener.accept() => accepted,
             };
             match accepted {

@@ -34,6 +34,7 @@ mod loot;
 mod memory;
 #[cfg_attr(target_arch = "wasm32", path = "net/local.rs")]
 mod net;
+mod notices;
 // Only the list of enabled packs is needed without the disk loader.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod packs;
@@ -191,7 +192,18 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
             tracing::warn!("No player certificate keys available, secure chat is disabled");
         }
     }
-    let admin = admin::AdminLists::load(".", config.whitelist_enabled);
+    // Before the world opens, since a mistake in the settings ends here.
+    let (services, remote) = match remote::Services::new(&config) {
+        Ok(services) => services.unzip(),
+        Err(message) => {
+            error!("{message}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut admin = admin::AdminLists::load(".", config.whitelist_enabled);
+    if let Some(services) = &services {
+        admin.notices = services.notices.clone();
+    }
     let shared = Arc::new(Shared {
         config,
         online: AtomicUsize::new(0),
@@ -243,7 +255,6 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
     // A guest owns thread-local state. Wait for that thread to finish
     // initialisation before accepting connections to a modded server.
     let (started, ready) = std::sync::mpsc::sync_channel(1);
-    let (services, remote) = remote::Services::new(&shared.config).unzip();
     let (failure, mut failed) = tokio::sync::watch::channel(false);
     let game_failure = failure.clone();
     let game = std::thread::Builder::new()

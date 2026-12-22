@@ -10,7 +10,7 @@ use tokio::{
 };
 use tracing::{info, warn};
 
-use super::{FAILED_LOGIN_DELAY, LOGIN_TIMEOUT, MESSAGE_TIMEOUT, Peer, Request, write};
+use super::{FAILED_LOGIN_DELAY, LOGIN_TIMEOUT, MESSAGE_TIMEOUT, Peer, Request, stopped, write};
 use crate::config::Secret;
 
 /// The largest content vanilla takes, which leaves its length out.
@@ -57,7 +57,7 @@ async fn serve(peer: Peer, password: &Secret, requests: &mpsc::Sender<Request>) 
             deadline = Instant::now() + IDLE_TIMEOUT;
         }
         let packet = tokio::select! {
-            _ = stop.wait_for(|stop| *stop) => return None,
+            () = stopped(&mut stop) => return None,
             packet = timeout_at(deadline, read(&mut stream)) => packet.ok()??,
         };
         let Packet { id, kind, body } = packet;

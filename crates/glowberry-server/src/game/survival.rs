@@ -1078,7 +1078,7 @@ impl Game {
         let to = player.position;
         let delta: [f64; 3] = std::array::from_fn(|i| to[i] - from[i]);
         let (in_water, cushioned) =
-            player.move_contacts(&self.world, delta, self.shared.config.allow_flight);
+            player.move_contacts(&self.world, delta, self.shared.config.allow_flight.get());
         if was_on_ground && !player.on_ground && delta[1] > 0.0 {
             player.statistics.custom(glowberry_data::custom_stat::JUMP);
             // A jump.

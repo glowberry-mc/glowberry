@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::{Duration, Instant};
 
-type Profile = (Uuid, String);
+pub(crate) type Profile = (Uuid, String);
 
 #[derive(Default)]
 pub(in crate::game) struct Profiles {
@@ -22,7 +22,7 @@ pub(in crate::game) struct Profiles {
 }
 
 impl Profiles {
-    fn remember(&mut self, profile: Profile) {
+    pub(super) fn remember(&mut self, profile: Profile) {
         self.cache
             .retain(|(id, name)| *id != profile.0 && !name.eq_ignore_ascii_case(&profile.1));
         if self.cache.len() == 64 {
@@ -88,7 +88,7 @@ fn valid(name: &str) -> bool {
     (1..=16).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-fn by_id(game: &Game, id: Uuid) -> Option<Profile> {
+pub(super) fn by_id(game: &Game, id: Uuid) -> Option<Profile> {
     game.all_players()
         .find(|p| p.uuid == id)
         .map(|p| (id, p.name.clone()))
@@ -194,7 +194,7 @@ struct Request {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone)]
-enum Query {
+pub(crate) enum Query {
     Name(String),
     Id(Uuid),
 }
@@ -209,7 +209,16 @@ impl Query {
         .is_some()
     }
 
-    fn lookup(&self, server: &str) -> Option<Profile> {
+    /// The player a management client means, by id if there is one.
+    pub(super) fn from_json(player: &serde_json::Value) -> Option<Self> {
+        if let Some(id) = player["id"].as_str() {
+            return Uuid::parse_str(id).ok().map(Self::Id);
+        }
+        let name = player["name"].as_str().filter(|name| valid(name))?;
+        Some(Self::Name(name.to_owned()))
+    }
+
+    pub(crate) fn lookup(&self, server: &str) -> Option<Profile> {
         let url = match self {
             Self::Name(name) => {
                 let base = if server == "https://sessionserver.mojang.com" {

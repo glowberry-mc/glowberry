@@ -47,6 +47,46 @@ Glowberry stores `elytra_movement_check` for vanilla worlds. Elytra flight
 simulation is still pending.
 The game also limits nesting in command syntax and SNBT to protect its stack.
 
+## Remote administration
+
+[RCON, Query and the management server](running.md#remote-administration) are
+off by default and start no task until enabled. Their tasks hand work to the
+game thread through one queue of 32 requests, which it empties once per tick.
+
+| Limit | Value |
+| --- | --- |
+| Connections, for each TCP service | 32 logging in, four of them per IPv4 address or IPv6 /64, and 16 logged in. More are closed at once |
+| Login | 10 seconds. A wrong password or secret is answered after one second. RCON closes the connection after five refusals |
+| RCON packet | 1,460 bytes with its length, finished within 10 seconds. Replies are cut at 1 MiB and sent 4,096 UTF-16 units at a time |
+| RCON idle time | 10 minutes |
+| Query replies | 200 per second for each kind after a burst of 200, across all addresses |
+| Query token | Valid for 30 to 60 seconds and only for the address it was sent to |
+| Management handshake | 8 KiB |
+| Management message | 64 KiB across its fragments, finished within 10 seconds, with up to 64 requests in a batch |
+| Management profile lookups | 64 per message and 20 seconds for all of them |
+| Management keepalive | A ping after 30 quiet seconds, then 30 seconds to answer |
+| Management notices | A client 1,024 behind is disconnected |
+| Blocked write | 10 seconds |
+
+Passwords and secrets are compared in constant time and never logged. Query
+answers a stranger with a challenge of 24 bytes at most. Only an address that
+repeats its token gets a status, so a spoofed source draws no more than the
+challenge. Tokens are computed from the address and the time and nothing is
+stored for each address.
+
+Differences from vanilla:
+
+- RCON accepts packets that arrive split or several at a time. Vanilla drops
+  the connection.
+- Vanilla's Query tokens last longer, and its replies use the session of the
+  challenge even if the status request names another.
+- The management server refuses numbers it can't use, such as a view distance
+  of 100 or a player limit below zero. Vanilla stores them.
+- It only answers at `/`, and closes with code 1001 when the server stops.
+- `server/started` is never sent, since the port opens once the world is loaded.
+  The world upgrade notices aren't sent either.
+- `rpc.discover` leaves out unsupported methods and descriptions.
+
 ## Fuzzing
 
 The `fuzz/` manifest is a separate workspace. With nightly Rust,
