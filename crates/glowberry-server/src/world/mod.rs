@@ -30,7 +30,7 @@ mod dimension;
 #[cfg(feature = "embedded")]
 pub(crate) mod embedded;
 mod end_exit;
-mod forced;
+pub(crate) mod forced;
 pub(crate) use end_exit::EXIT_CHUNKS;
 pub(crate) mod entity_storage;
 pub mod flat;
@@ -2582,14 +2582,9 @@ impl World {
     }
 
     /// Unloads every chunk `keep` says no one needs, saving those that
-    /// changed. Chunks held for `/forceload` stay without being asked about.
+    /// changed.
     pub fn unload_unless(&mut self, mut keep: impl FnMut(ChunkPos) -> bool) {
-        let forced = &self.forced;
-        let unload: Vec<_> = self
-            .chunks
-            .keys()
-            .filter(|&p| !keep(p) && !forced.holds(p))
-            .collect();
+        let unload: Vec<_> = self.chunks.keys().filter(|&p| !keep(p)).collect();
         for pos in unload {
             self.ticking.remove(&pos);
             self.listeners.unload(pos);

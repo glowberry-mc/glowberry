@@ -2957,7 +2957,7 @@ impl Game {
         self.entities
             .portal_exits
             .retain(|&(_, expires)| expires > self.ticks);
-        let hold_exit = self.world.needs_end_exit() && !self.players.is_empty();
+        let hold_exit = self.holds_end_exit();
         // Only one dolphin's search is out at a time.
         let guide = self.entities.guides.values().find_map(Guide::load_view);
         if self.entities.guide_view != guide {
@@ -3031,19 +3031,7 @@ impl Game {
         }
 
         if self.ticks.is_multiple_of(20) {
-            self.unload_entities();
-            let (players, travels) = (&self.players, &self.travels);
-            let dimension = self.world.dimension();
-            let later: Vec<_> = self.later.iter().flat_map(|c| c.views(dimension)).collect();
-            self.world.unload_unless(|pos| {
-                players.iter().any(|p| p.view.contains(pos))
-                    || self.entities.held_by_pearl(pos)
-                    || later.iter().any(|view| view.contains(pos))
-                    || self.entities.exit_views().any(|view| view.contains(pos))
-                    || (hold_exit && crate::world::EXIT_CHUNKS.contains(&pos))
-                    || self.crossings.iter().any(|trip| trip.holds(dimension, pos))
-                    || travels.iter().any(|travel| travel.holds(dimension, pos))
-            });
+            self.unload_chunks();
         }
         self.world.continue_save();
     }
