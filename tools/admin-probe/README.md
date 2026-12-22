@@ -49,6 +49,9 @@ Run `python3 tools/admin-probe/locations.py "$ref/<mode>" <mode>` in the reposit
 | `complete` | Tab completions for the three commands |
 | `surfaces`, `heights` | Which blocks `/spreadplayers` lands on, and how `under` picks a floor |
 | `spacing`, `teams`, `refusals` | Distances, team grouping, the world border, other dimensions and failures |
+| `edges` | Spreads at, across and far beyond the edge of the world |
+| `dead` | Spreads that name a player who has died, in their first second and after it |
+| `far` | Searches and forced chunks from beyond the edge of the world |
 
 Record the command trees with `tools/run-java.sh tools/scoreboard-probe/ScoreboardProbe.java "$ref/tree" locations`. Then replay the lot:
 

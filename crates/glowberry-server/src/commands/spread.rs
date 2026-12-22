@@ -14,6 +14,10 @@ use crate::world::{View, World, chunk::ChunkPos};
 
 /// How often groups are moved apart or off bad ground before giving up.
 const ROUNDS: u32 = 10_000;
+/// How far out vanilla still finds ground, near enough.
+const REACH: f64 = 33_553_000.0;
+/// The edge of the world, where whoever lands further out is put.
+const EDGE: f64 = 3.0e7;
 /// Pairs compared in a tick, so impossible ground can't hold the game up.
 const SLICE: usize = 200_000;
 
@@ -40,15 +44,15 @@ pub(super) fn register(commands: &mut Dispatcher) {
         max: None,
     };
     commands.register(
-        Builder::literal("spreadplayers").requires(2).then(
-            arg("center", CommandArgument::Vec2).then(
+        Builder::literal("spreadplayers")
+            .requires(later::LEVEL)
+            .then(arg("center", CommandArgument::Vec2).then(
                 arg("spreadDistance", least(0.)).then(
                     arg("maxRange", least(1.)).then(targets()).then(
                         Builder::literal("under").then(arg("maxHeight", height).then(targets())),
                     ),
                 ),
-            ),
-        ),
+            )),
     );
 }
 
@@ -68,6 +72,8 @@ struct Group {
 }
 
 pub(super) struct Spread {
+    /// Who the feedback comes from, even once they have gone.
+    name: Text,
     center: [f64; 2],
     apart: f64,
     range: f64,
@@ -76,8 +82,11 @@ pub(super) struct Spread {
     teams: bool,
     groups: Vec<Group>,
     rounds: u32,
-    /// Chunks looked at or asked for since the groups last moved.
+    /// Chunks looked at or needed since the groups last moved.
     waiting: Vec<ChunkPos>,
+    /// Chunks asked for that aren't here yet, even if the group that needed
+    /// one has moved on.
+    asked: Vec<ChunkPos>,
 }
 
 fn start(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
@@ -112,6 +121,7 @@ fn start(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Comma
         _ => top,
     };
     let mut spread = Spread {
+        name: source.name(game),
         center: center.horizontal(source.location(game, ctx).0),
         apart: apart.into(),
         range: range.into(),
@@ -120,6 +130,7 @@ fn start(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Comma
         groups: Vec::new(),
         rounds: 0,
         waiting: Vec::new(),
+        asked: Vec::new(),
     };
     for members in group(game, targets, teams) {
         let at = spread.scatter(&mut game.world);
@@ -170,6 +181,10 @@ impl Spread {
         self.waiting
             .iter()
             .map(|&center| View { center, radius: 1 })
+    }
+
+    pub fn reading(&self) -> usize {
+        self.asked.len()
     }
 
     fn scatter(&self, world: &mut World) -> [f64; 2] {
@@ -228,7 +243,11 @@ impl Spread {
         self.groups[index].ground = None;
     }
 
-    pub fn poll(&mut self, game: &mut Game, source: Sender) -> Poll<Outcome> {
+    /// `reads` is how many more chunks may be asked for.
+    pub fn poll(&mut self, game: &mut Game, source: Sender, reads: &mut usize) -> Poll<Outcome> {
+        *reads += self.asked.len();
+        self.asked.retain(|&pos| game.world.is_loading(pos));
+        *reads -= self.asked.len();
         let pairs = self.groups.len().pow(2);
         for _ in 0..(SLICE / pairs).max(1) {
             if self.rounds == ROUNDS {
@@ -243,19 +262,31 @@ impl Spread {
             let mut moved = false;
             for index in 0..self.groups.len() {
                 let group = &self.groups[index];
-                let [x, z] = group.at.map(|n| n.floor() as i32);
-                let pos = ChunkPos::of_block(BlockPos { x, y: 0, z });
-                if !self.waiting.contains(&pos) {
-                    self.waiting.push(pos);
-                }
-                if group.ground.is_some() {
-                    continue;
-                }
-                if game.world.chunk(pos).is_none() {
-                    loading = true;
-                    continue;
-                }
-                match ground(&game.world, x, z, self.ceiling) {
+                let found = if group.at.iter().any(|n| n.abs() > REACH) {
+                    None
+                } else {
+                    // Whoever lands past the edge ends up on it, so that is
+                    // the ground that matters. No chunk past it is loaded.
+                    let [x, z] = group.at.map(|n| n.floor().clamp(-EDGE, EDGE - 1.) as i32);
+                    let pos = ChunkPos::of_block(BlockPos { x, y: 0, z });
+                    if !self.waiting.contains(&pos) {
+                        self.waiting.push(pos);
+                    }
+                    if group.ground.is_some() {
+                        continue;
+                    }
+                    if game.world.loaded(pos).is_none() {
+                        loading = true;
+                        if *reads > 0 && !self.asked.contains(&pos) {
+                            *reads -= 1;
+                            self.asked.push(pos);
+                            game.world.chunk(pos);
+                        }
+                        continue;
+                    }
+                    ground(&game.world, x, z, self.ceiling)
+                };
+                match found {
                     Some(y) => self.groups[index].ground = Some(y),
                     None => {
                         let at = self.scatter(&mut game.world);
@@ -309,17 +340,10 @@ impl Spread {
 
     fn finish(&self, game: &mut Game, source: Sender) -> i32 {
         let dimension = game.dimension();
-        let landings: Vec<[f64; 3]> = self
-            .groups
-            .iter()
-            .map(|group| {
-                let [x, z] = group.at.map(|n| n.floor() + 0.5);
-                [x, group.ground.expect("ground was found"), z]
-            })
-            .collect();
         let mut total = 0.;
         let mut count = 0;
         for (index, group) in self.groups.iter().enumerate() {
+            let y = group.ground.expect("ground was found");
             // Measured between the spots chosen, not the blocks landed on.
             let nearest = self
                 .groups
@@ -331,7 +355,14 @@ impl Spread {
             for &member in &group.members {
                 total += nearest;
                 count += 1;
-                game.spread_to(member, dimension, landings[index]);
+                // A player past the edge ends up right on it. Anything else
+                // stays in the last chunk that is loaded.
+                let edge = match member {
+                    Member::Player(_) => EDGE,
+                    Member::Entity(_) => EDGE - 0.5,
+                };
+                let [x, z] = group.at.map(|n| (n.floor() + 0.5).clamp(-edge, edge));
+                game.spread_to(member, dimension, [x, y, z]);
                 game.enter(dimension);
             }
         }
@@ -340,9 +371,10 @@ impl Spread {
         } else {
             total / f64::from(count)
         };
-        feedback(
+        feedback_from(
             game,
             source,
+            &self.name,
             Text::translate(
                 self.key(
                     "commands.spreadplayers.success.teams",
@@ -379,6 +411,11 @@ impl Game {
                     return;
                 };
                 let player = &self.players[index];
+                // Vanilla counts the dead but leaves them be, once the body
+                // has had its second to go.
+                if player.vitals.is_dead() {
+                    return;
+                }
                 let angles = [player.yaw, player.pitch];
                 if self.dimension() == dimension {
                     let relative = [false, false, false, true, true];

@@ -1,6 +1,6 @@
 """Record location searches, forced chunks and spreads on offline dedicated servers.
 
-Usage: locations.py <fresh directory> <locate|force|poi|worlds|complete|surfaces|heights|spacing|teams|refusals> [server binary]
+Usage: locations.py <fresh directory> <locate|force|poi|worlds|complete|surfaces|heights|spacing|teams|refusals|edges|dead|far> [server binary]
 Set GLOWBERRY_SERVER_JAR to use another jar. Give a server binary to drive it
 instead of vanilla, for reading the two side by side.
 
@@ -181,7 +181,12 @@ class Server:
             self.leave()
         if self.process.poll() is None:
             self.console("stop")
-            self.process.wait(timeout=120)
+            try:
+                self.process.wait(timeout=60)
+            except subprocess.TimeoutExpired:
+                # A world with chunks at its very edge never finishes saving.
+                self.process.kill()
+                self.process.wait()
         self.log.close()
 
 
@@ -661,10 +666,140 @@ def refusals(server, out, place, pigs, others):
         server.row("at", "nether under", name, field(server, "entity @s", "Pos"))
 
 
-PARTS = {"surfaces": surfaces, "heights": heights, "spacing": spacing, "teams": teams, "refusals": refusals}
+HUGE = "100000000000000000000"
 
 
-MODES = {"locate": locate, "force": force, "poi": poi, "complete": complete, "worlds": worlds} | {name: spread(name) for name in PARTS}
+def edges(server, out, place, pigs, others):
+    """Spreads around, across and far beyond the edge of the world.
+
+    Vanilla crashes when it lands around x or z 33553000, so nothing here aims there."""
+    alice = ["Alice"]
+
+    def settled(label, command, names):
+        value(server, command)
+        # The next move puts a player who landed outside on the edge.
+        for client in others:
+            client.barrier()
+        server.idle(0.2)
+        for name in names:
+            pos = field(server, f"entity {name}", "Pos")
+            server.row("at", label, name, pos)
+            print("   ", label, name, pos)
+
+    for center in ("30000100 0", "-30000100 0", "0 30000100", "0 -30000100", "30000004 -30000004", "33000000 0",
+                   "30000000 30000000", "29999996 -29999996", "34000000 0", "0 -34000000", "2147483647 0",
+                   f"{HUGE} 0", f"0 -{HUGE}", f"{HUGE} {HUGE}"):
+        for _ in range(3):
+            settled(f"centre {center}", f"spreadplayers {center} 0 5 false Alice", alice)
+    for reach in (30000000, 100000000, HUGE):
+        for _ in range(4):
+            settled(f"range {reach}", f"spreadplayers 0 0 0 {reach} false Alice", alice)
+    settled("under", "spreadplayers 30000100 0 0 5 under 0 false Alice", alice)
+    settled("far corner", f"spreadplayers {HUGE} {HUGE} 0 {HUGE} false Alice", alice)
+    # A mob has no client to correct it.
+    server.do("tp Alice 29999990.5 -60 0.5")
+    server.do("summon pig 29999985.5 -60 0.5 {NoAI:1b,Tags:[a,p0]}")
+    settled("mob", "spreadplayers 30000010 0 0 5 false @e[tag=p0]", ["@e[tag=p0,limit=1]"])
+    server.row("join", "Bob")
+    others.append(Client(server.port, "Bob"))
+    # The world border would kill him out there.
+    server.do("gamemode creative Bob")
+    for center, apart, reach in (
+            ("30000100 0", 0, 5), ("30000100 0", 6, 5), ("30000000 30000000", 3, 5), ("0 0", 1000, 30000000),
+            ("0 0", 0, HUGE), ("0 0", HUGE, HUGE), ("0 0", HUGE, 5), (f"{HUGE} 0", 3, 5)):
+        settled(f"two {center} {apart} {reach}", f"spreadplayers {center} {apart} {reach} false @a", ["Alice", "Bob"])
+
+
+def dead(server, out, place, pigs, others):
+    """A spread naming a player who has died and hasn't respawned."""
+    server.row("join", "Bob")
+    bob = Client(server.port, "Bob")
+    others.append(bob)
+
+    def seen(label):
+        """What Bob's client was told to do about its position."""
+        bob.send("chat_command", string("list"))
+        names = []
+        while True:
+            name, body = bob._read_packet()
+            if name in ("player_position", "respawn", "player_combat_kill"):
+                names.append(name)
+            if name == "system_chat" and b"commands.list.players" in body:
+                break
+        server.row("seen", label, " ".join(names) or "-")
+        print("   ", label, names)
+
+    def ask(label, command):
+        place(label, command, ["Bob"])
+        server.row("health", "Bob", field(server, "entity Bob", "Health"))
+        server.row("in", label, "Bob", field(server, "entity Bob", "Dimension"))
+        seen(label)
+
+    def die(label):
+        # A player can't be hurt until their client has the new dimension.
+        bob.send("player_loaded")
+        server.wait(1)
+        server.do("tp Bob 5.5 -60 5.5")
+        seen(f"{label} waits")
+        server.do("kill Bob")
+
+    server.do("gamemode survival Bob")
+    ask("alive", "spreadplayers 1020 1020 0 5 false Bob")
+    ask("alive nether", "execute in minecraft:the_nether run spreadplayers 0 0 0 20 false Bob")
+    server.do("execute in minecraft:overworld run tp Bob 5.5 -60 5.5")
+    nether = "execute in minecraft:the_nether run spreadplayers 0 0 3 20"
+    here = "spreadplayers 1020 1020 3 5"
+    # The body goes a second after a death, which decides whether it travels.
+    for age in ("fresh", "gone"):
+        for label, tail in (("name", "false Bob"), ("all", "false @a"), ("entities", "false @e[type=player,name=Bob]")):
+            for place_label, command in (("here", here), ("nether", nether)):
+                die(f"{age} {label} {place_label}")
+                if age == "gone":
+                    server.wait(2)
+                ask(f"{age} {label} {place_label}", f"{command} {tail}")
+                bob.send("client_command", var(0))
+                server.row("respawn", "Bob")
+                server.wait(0.5)
+                seen(f"{age} {label} {place_label} respawns")
+                server.do("execute in minecraft:overworld run tp Alice 0.5 -60 0.5")
+
+
+def far(work, binary, out):
+    """Searches and forced chunks from beyond the edge of the world."""
+    for name, properties in {"flat": FLAT, "normal": {}}.items():
+        server = Server(work / name, out, binary, **properties)
+        try:
+            server.join()
+            server.row("world", name)
+            if name == "flat":
+                server.do("forceload add 29999990 0 29999999 0")
+                server.do("forceload add -30000000 -30000000")
+                server.wait(4)
+                server.do("setblock 29999992 -50 3 lodestone")
+                server.do("setblock -29999998 -50 -29999998 lodestone")
+            for x, z in ((29999999, 0), (30000000, 0), (30000100, 0), (-30000100, -30000100), (2147480000, 0),
+                         (2147483647, 2147483647), (-2147483648, 0), (HUGE, 0), (f"-{HUGE}", HUGE)):
+                at = f"execute positioned {x} 64 {z} run"
+                for tail in ("structure village_plains", "structure stronghold", "biome plains", "biome desert",
+                             "poi lodestone"):
+                    record(server, f"{at} locate {tail}")
+                if name == "flat":
+                    for tail in ("query ~ ~", "add ~ ~", "add 0 0 ~ ~", "remove ~ ~"):
+                        value(server, f"{at} forceload {tail}")
+            if name == "flat":
+                for tail in ("query", f"add {HUGE} 0", "add 2147483647 0", "add 2147483648 0", f"add ~{HUGE} 0",
+                             f"query ~{HUGE} ~-{HUGE}", "add -2147483648 -2147483648 2147483647 2147483647",
+                             f"remove ~{HUGE} 0", "query"):
+                    value(server, f"forceload {tail}")
+        finally:
+            server.stop()
+
+
+PARTS = {"surfaces": surfaces, "heights": heights, "spacing": spacing, "teams": teams, "refusals": refusals,
+         "edges": edges, "dead": dead}
+
+
+MODES = {"locate": locate, "force": force, "poi": poi, "complete": complete, "worlds": worlds, "far": far} | {name: spread(name) for name in PARTS}
 
 if __name__ == "__main__":
     target = Path(sys.argv[1]).resolve()

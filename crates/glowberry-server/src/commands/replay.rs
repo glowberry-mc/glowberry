@@ -65,6 +65,8 @@ type Outcome = [String; 2];
 struct Replay {
     game: Game,
     players: Vec<(String, OutboundReceiver)>,
+    /// Chat Alice was sent and nobody has read yet.
+    heard: Vec<Tag>,
     dir: tempfile::TempDir,
 }
 
@@ -86,6 +88,7 @@ impl Replay {
         Self {
             game: open_config(config, crate::entity::mob::MobRegistry::vanilla()),
             players: Vec::new(),
+            heard: Vec::new(),
             dir,
         }
     }
@@ -104,22 +107,32 @@ impl Replay {
             },
             Ok(None),
         );
+        if name == "Alice" {
+            let uuid = uuid::Uuid::from_u128(1);
+            let admin = &self.game.shared.admin;
+            admin.write().unwrap().op(uuid, name.to_owned());
+        }
         self.players.push((name.to_owned(), packets));
     }
 
     /// The chat Alice has been sent since the last time.
     fn chat(&mut self) -> Vec<Tag> {
-        let mut messages = Vec::new();
+        self.receive();
+        std::mem::take(&mut self.heard)
+    }
+
+    /// Reads every packet, so a long command can't fill a queue and
+    /// disconnect someone.
+    fn receive(&mut self) {
         for (name, packets) in &mut self.players {
             while let Ok(packet) = packets.try_recv() {
                 let mut r = Reader::new(&packet);
                 if r.varint().unwrap() == id::SYSTEM_CHAT && name == "Alice" {
                     let body = r.bytes(r.remaining()).unwrap();
-                    messages.extend(component(body));
+                    self.heard.extend(component(body));
                 }
             }
         }
-        messages
     }
 
     fn settled(&mut self) -> bool {
@@ -146,6 +159,15 @@ impl Replay {
 
     fn tick(&mut self) {
         self.game.tick();
+        self.receive();
+        // Nobody is here to answer, and a slow machine takes a while.
+        for conn in 1..=self.players.len() as u64 {
+            if let Some(player) = self.game.locate(conn) {
+                let player = &mut self.game.players[player];
+                player.keep_alive_pending = None;
+                player.chunks.batches_in_flight = 0;
+            }
+        }
         self.game.enter(Dimension::Overworld);
     }
 
@@ -160,6 +182,32 @@ impl Replay {
         }
         for _ in 0..(seconds * 20.) as u32 {
             self.tick();
+        }
+    }
+
+    /// Lets the chunks around everyone load. Vanilla's `/tp` waits for them.
+    fn arrive(&mut self) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        loop {
+            self.tick();
+            let game = &self.game;
+            let here = game.players.iter().all(|player| {
+                let [x, _, z] = player.position.map(|n| n.floor() as i32 >> 4);
+                (-1..=1).all(|dx| {
+                    (-1..=1).all(|dz| {
+                        let pos = crate::world::chunk::ChunkPos {
+                            x: x + dx,
+                            z: z + dz,
+                        };
+                        game.world.loaded(pos).is_some()
+                    })
+                })
+            });
+            if here {
+                return;
+            }
+            assert!(std::time::Instant::now() < deadline, "chunks didn't load");
+            std::thread::sleep(std::time::Duration::from_millis(5));
         }
     }
 
@@ -190,7 +238,10 @@ impl Replay {
             panic!("{target} {path}: {replies:?}");
         };
         let shown = plain(reply);
-        shown.split_once(": ").expect(&shown).1.to_owned()
+        let Some((_, value)) = shown.split_once(": ") else {
+            panic!("{target} {path}: {shown}");
+        };
+        value.to_owned()
     }
 
     fn value(&mut self, command: &str) -> (Vec<Tag>, Outcome) {
@@ -289,6 +340,23 @@ fn take_distance(tag: &mut Tag) -> Option<(String, usize)> {
     found
 }
 
+/// Takes the distance off what `/locate` found.
+fn take_blocks_away(tag: &mut Tag) -> Option<i32> {
+    let mut parts = tag
+        .as_compound_mut()?
+        .remove("with")?
+        .into_list()?
+        .into_vec();
+    let blocks = parts.pop()?.as_int();
+    tag.as_compound_mut()?.insert("with", parts);
+    blocks
+}
+
+/// The furthest vanilla can measure before the square overflows an integer.
+const MEASURED: i32 = 46_340;
+
+const EDGE: f64 = 3.0e7;
+
 /// What has to hold after any successful spread, vanilla's or ours.
 fn check_spread(command: &str, (distance, groups): &(String, usize), landings: &Landings) {
     let (_, tail) = command.split_once("spreadplayers ").unwrap();
@@ -297,8 +365,18 @@ fn check_spread(command: &str, (distance, groups): &(String, usize), landings: &
     let middle = |at: usize| number(at) + if words[at].contains('.') { 0. } else { 0.5 };
     let (center, apart, range) = ([middle(0), middle(1)], number(2), number(3));
     let mut nearest = Vec::new();
+    let mut clamped = false;
     for (tag, [x, _, z]) in landings {
         for (at, center) in [x, z].into_iter().zip(center) {
+            // Whoever lands past the edge of the world is put back on it.
+            if at.abs() >= EDGE - 1. {
+                assert!(
+                    center.abs() + range >= EDGE - 1. && at.abs() <= EDGE,
+                    "{command}: {tag} at {at}"
+                );
+                clamped = true;
+                continue;
+            }
             assert_eq!(at.rem_euclid(1.), 0.5, "{command}: {tag}");
             let block = at.floor();
             let reach = (center - range).floor()..=(center + range).floor();
@@ -310,8 +388,15 @@ fn check_spread(command: &str, (distance, groups): &(String, usize), landings: &
             .filter(|&gap| gap > 0.);
         let gap = gaps.fold(f64::INFINITY, f64::min);
         // Both ends of a gap were rounded to the middle of a block.
-        assert!(gap > apart - 2f64.sqrt(), "{command}: {tag} has {gap}");
+        assert!(
+            clamped || gap > apart - 2f64.sqrt(),
+            "{command}: {tag} has {gap}"
+        );
         nearest.push(gap);
+    }
+    // The distances are between the spots chosen, out past the edge.
+    if clamped {
+        return;
     }
     // The recording doesn't follow every entity of a crowd, nor what killed
     // pigs drop, and groups can share a spot when there is no least distance.
@@ -389,6 +474,9 @@ fn replay(trace: &str) {
                     landed.clear();
                 }
                 replay.run(rest);
+                if rest.starts_with("tp ") {
+                    replay.arrive();
+                }
             }
             "test" => {
                 let (condition, expected) = rest.split_once('\t').unwrap();
@@ -441,18 +529,44 @@ fn replay(trace: &str) {
                 {
                     continue;
                 }
+                if rest.contains(" run locate ") {
+                    // Vanilla gives up on a village by the last integer.
+                    if format!("{expected:?}").contains("command.failed") {
+                        continue;
+                    }
+                    let blocks = replies.first().cloned().as_mut().and_then(take_blocks_away);
+                    if blocks.is_some_and(|blocks| blocks > MEASURED) {
+                        for tag in replies.iter_mut().chain(&mut expected) {
+                            take_blocks_away(tag).expect(&context);
+                        }
+                    }
+                }
                 let distance = [&mut replies, &mut expected]
                     .map(|tags| tags.iter_mut().find_map(take_distance));
                 assert_eq!(replies, expected, "{context}");
                 compared += 1;
                 let mut landings: [Landings; 2] = Default::default();
                 while let Some(at) = rows.next_if(|row| row.starts_with("at\t")) {
-                    let [_, _, tag, pos] = at.split('\t').collect::<Vec<_>>()[..] else {
+                    let [_, name, tag, pos] = at.split('\t').collect::<Vec<_>>()[..] else {
                         panic!("{at}");
                     };
-                    let expected = position(pos);
+                    let mut expected = position(pos);
+                    if tag.starts_with('@') {
+                        // Vanilla leaves a mob past the edge of the world.
+                        for n in [0, 2] {
+                            expected[n] = expected[n].clamp(0.5 - EDGE, EDGE - 0.5);
+                        }
+                    }
                     let target = if tag == "Alice" { "@s" } else { tag };
                     let got = position(&replay.field(&format!("entity {target}"), "Pos"));
+                    if name.starts_with("fresh ") || name.starts_with("gone ") {
+                        // Vanilla moves a body in its first second. Here it
+                        // stays from the start.
+                        let there = [5.5, -60., 5.5];
+                        assert_eq!(got, there, "{context}: {tag} moved");
+                        assert!(expected == there || name.starts_with("fresh "));
+                        continue;
+                    }
                     let nether = rest.contains("the_nether");
                     // A mob without AI falls here and has had a tick to.
                     if !(-0.1..=0.).contains(&(got[1] - expected[1])) && !nether {
@@ -472,8 +586,12 @@ fn replay(trace: &str) {
                         check_spread(rest, distance.as_ref().unwrap(), landings);
                     }
                     let [ours, theirs] = &landings;
-                    let apart =
-                        |landings: &Landings, a: usize, b: usize| landings[a].1 != landings[b].1;
+                    // Two spots past the edge can both end up in a corner.
+                    let edge = |at: &[f64; 3]| at.iter().any(|n| n.abs() >= EDGE - 1.);
+                    let apart = |landings: &Landings, a: usize, b: usize| {
+                        let [a, b] = [a, b].map(|n| landings[n].1);
+                        a != b || edge(&a)
+                    };
                     let spaced = !rest.contains("spreadplayers 1020 1020 0 ");
                     for a in 0..ours.len() {
                         for b in 0..a {
@@ -487,6 +605,18 @@ fn replay(trace: &str) {
                     }
                 }
             }
+            "respawn" => {
+                let player = replay.players.iter().position(|(name, _)| name == rest);
+                let player = replay.game.locate(player.unwrap() as u64 + 1).unwrap();
+                replay.game.respawn(player);
+            }
+            "health" => {
+                let (name, expected) = rest.split_once('\t').unwrap();
+                let got = replay.field(&format!("entity {name}"), "Health");
+                assert_eq!(got, expected, "{label} {name}");
+            }
+            // What the client was told, for reading.
+            "seen" | "in" => {}
             "files" => {
                 let last = now.take().unwrap();
                 last.game.shutdown();
@@ -534,6 +664,9 @@ replays! {
     spread_spacing_matches_vanilla "spacing",
     spread_teams_match_vanilla "teams",
     spread_refusals_match_vanilla "refusals",
+    spread_edges_match_vanilla "edges",
+    spread_of_the_dead_matches_vanilla "dead",
+    far_places_match_vanilla "far",
 }
 
 /// `world::locate` checks the biomes, several at a time. End cities never

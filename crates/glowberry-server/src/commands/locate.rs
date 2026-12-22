@@ -20,7 +20,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
     };
     commands.register(
         Builder::literal("locate")
-            .requires(2)
+            .requires(later::LEVEL)
             .then(target("structure", STRUCTURES))
             .then(target("biome", BIOMES))
             .then(target("poi", poi::REGISTRY)),
@@ -115,6 +115,8 @@ enum Place {
 }
 
 fn start(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+    // A worker would run a search even if nobody waited for its answer.
+    later::room(game)?;
     let [x, y, z] = source.location(game, ctx).0.map(|n| n.floor() as i32);
     let from = BlockPos { x, y, z };
     let kind = ["structure", "biome", "poi"]
@@ -143,7 +145,19 @@ impl Search {
         }
     }
 
-    pub fn poll(&mut self, game: &mut Game, source: Sender) -> std::task::Poll<Outcome> {
+    pub fn reading(&self) -> usize {
+        match &self.place {
+            Place::Poi(search) => search.reading(),
+            _ => 0,
+        }
+    }
+
+    pub fn poll(
+        &mut self,
+        game: &mut Game,
+        source: Sender,
+        reads: &mut usize,
+    ) -> std::task::Poll<Outcome> {
         // Where it is, whether that height counts, and what was found.
         let (kind, found) = match &mut self.place {
             Place::Structure(search) => {
@@ -163,7 +177,7 @@ impl Search {
                 ("biome", found.map(named))
             }
             Place::Poi(search) => {
-                let found = std::task::ready!(search.poll(&game.world));
+                let found = std::task::ready!(search.poll(&game.world, reads));
                 let named =
                     |point: poi::Point| (point.at, entries(poi::REGISTRY)[usize::from(point.kind)]);
                 ("poi", found.map(named))

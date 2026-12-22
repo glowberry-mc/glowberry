@@ -5,7 +5,7 @@ mod tree;
 pub(super) use tree::register;
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 use crate::world::chunk::{ChunkPos, HEIGHTMAPS};
 use arguments::Target;
 use glowberry_protocol::packets::block::BlockPos;
@@ -24,6 +24,9 @@ pub(in crate::game) struct Source {
     pub(super) player: Option<usize>,
     pub(super) pos: [f64; 3],
     pub(super) rot: [f32; 2],
+    /// The player whose permission level the command needs. A sign or a
+    /// cart brings its own.
+    owner: Option<Uuid>,
     dim: Dimension,
     eyes: bool,
 }
@@ -52,6 +55,10 @@ impl Source {
             rot: [yaw, pitch],
             dim: game.dimension(),
             eyes: false,
+            owner: match sender {
+                Sender::Player(i) if context.origin.is_none() => Some(game.players[i].uuid),
+                _ => None,
+            },
             reply: sender.conn(game),
             silent,
             cart,
@@ -62,6 +69,13 @@ impl Source {
 
     pub(super) fn dimension(self) -> Dimension {
         self.dim
+    }
+
+    /// Whether whoever ran a command that waits may still run it, online or
+    /// not.
+    pub(super) fn may_go_on(self, game: &Game) -> bool {
+        self.owner
+            .is_none_or(|uuid| game.commands.permission(&game.shared, uuid) >= later::LEVEL)
     }
 
     pub(super) fn reply(self, game: &Game, text: Text) {
@@ -275,6 +289,7 @@ pub(super) fn run(
         .world
         .game_rules()
         .get_int("minecraft:max_command_sequence_length", 65536) as usize;
+    let mut refused = false;
     for branch in branches.into_iter().take(max) {
         let sender = branch.source.enter(game);
         step.result.set(None);
@@ -308,8 +323,12 @@ pub(super) fn run(
         if let Some(store) = branch.stores {
             store.write(game, outcome.as_ref().ok().copied());
         }
+        // Reported once, even in a fork.
+        let mut full = |error: &CommandError| {
+            error.key == later::FULL && !std::mem::replace(&mut refused, true)
+        };
         if let Err(error) = outcome
-            && !forked
+            && (!forked || full(&error))
         {
             error.send(game, sender, input);
         }

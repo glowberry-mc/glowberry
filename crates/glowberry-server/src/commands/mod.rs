@@ -1678,6 +1678,11 @@ impl From<Option<ConnId>> for FeedbackSource {
 
 pub(super) fn feedback(game: &Game, source: impl Into<Sender>, text: Text) {
     let source = source.into();
+    feedback_from(game, source, &source.name(game), text);
+}
+
+/// [`feedback`] for a command that waited, whose sender may have gone.
+fn feedback_from(game: &Game, source: Sender, name: &Text, text: Text) {
     let kind = match source {
         Sender::Cart { track_output, .. } if !track_output => return,
         Sender::Branch(branch) if branch.silent => return,
@@ -1695,7 +1700,7 @@ pub(super) fn feedback(game: &Game, source: impl Into<Sender>, text: Text) {
     {
         return;
     }
-    send_feedback(game, kind, &source.name(game), text);
+    send_feedback(game, kind, name, text);
 }
 
 fn log_message(text: &Text) {
