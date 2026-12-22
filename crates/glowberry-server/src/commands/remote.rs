@@ -1,16 +1,29 @@
 //! Commands sent over RCON. They run as the console does, except that the
 //! replies go back to the client and the log and operators see them as `Rcon`.
+use std::{cell::RefCell, rc::Rc};
+
 use super::*;
 use tokio::sync::oneshot;
 
 /// The most reply text kept for one command.
 const MAX_REPLY: usize = 1024 * 1024;
 
-/// Collects the replies to one command. A command waiting for a profile
-/// lookup keeps it until the lookup ends.
-pub(in crate::game) struct Capture {
-    reply: oneshot::Sender<String>,
+/// Collects the replies to one command. Whatever still waits for a profile
+/// lookup, chunks or a search holds on to it, and the client gets the text
+/// when the last of them is done.
+pub(in crate::game) type Capture = Rc<RefCell<Replies>>;
+
+pub(in crate::game) struct Replies {
+    client: Option<oneshot::Sender<String>>,
     text: String,
+}
+
+impl Drop for Replies {
+    fn drop(&mut self) {
+        if let Some(client) = self.client.take() {
+            let _ = client.send(std::mem::take(&mut self.text));
+        }
+    }
 }
 
 /// Takes what the remote services have asked for since the last tick.
@@ -88,8 +101,11 @@ fn manage(
 
 #[cfg(not(target_arch = "wasm32"))]
 fn run(game: &mut Game, line: &str, reply: oneshot::Sender<String>) {
-    let text = String::new();
-    *game.capture.get_mut() = Some(Capture { reply, text });
+    let replies = Replies {
+        client: Some(reply),
+        text: String::new(),
+    };
+    *game.capture.get_mut() = Some(Rc::new(RefCell::new(replies)));
     game.enter(Dimension::Overworld);
     let input = line.strip_prefix('/').unwrap_or(line);
     dispatch(game, Sender::Console, input, 4, None);
@@ -98,17 +114,16 @@ fn run(game: &mut Game, line: &str, reply: oneshot::Sender<String>) {
 
 /// Sends the collected text, unless the command is still waiting.
 pub(super) fn finish(game: &mut Game) {
-    if let Some(Capture { reply, text }) = game.capture.take() {
-        let _ = reply.send(text);
-    }
+    game.capture.take();
 }
 
 /// Answers the console, or the RCON client whose command is running.
 pub(super) fn console_reply(game: &Game, message: &Text) {
-    let mut capture = game.capture.borrow_mut();
-    let Some(Capture { text, .. }) = capture.as_mut() else {
+    let capture = game.capture.borrow();
+    let Some(capture) = capture.as_ref() else {
         return log_message(message);
     };
+    let text = &mut capture.borrow_mut().text;
     text.push_str(&names::plain(message));
     text.truncate(text.floor_char_boundary(MAX_REPLY));
 }

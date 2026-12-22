@@ -83,6 +83,8 @@ impl Replay {
             generate_structures: !properties.contains(r#""generate-structures": "false""#),
             seed: Some(42),
             online_mode: false,
+            // As recorded, so no slime joins in.
+            difficulty: glowberry_anvil::Difficulty::Peaceful,
             ..Config::default()
         };
         Self {

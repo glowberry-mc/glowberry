@@ -249,6 +249,37 @@ fn a_waiting_spread_leaves_the_dead_where_they_are() {
 const FAR: &str = "spreadplayers 9000 9000 0 20 false @e[tag=spread]";
 
 #[test]
+fn a_waiting_command_answers_over_rcon() {
+    use tokio::sync::oneshot::error::TryRecvError;
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = open_game(dir.path());
+    pigs(&mut game, 2);
+    let (sender, mut requests) = tokio::sync::mpsc::channel(4);
+    let mut send = |game: &mut Game, line: &str| {
+        let (reply, output) = tokio::sync::oneshot::channel();
+        let line = line.to_owned();
+        let request = crate::remote::Request::Command { line, reply };
+        assert!(sender.try_send(request).is_ok());
+        remote::poll(game, &mut requests);
+        output
+    };
+    let mut found = send(&mut game, "locate poi minecraft:lodestone");
+    let mut spread = send(&mut game, &format!("execute as @e run {FAR}"));
+    assert_eq!(found.try_recv(), Err(TryRecvError::Empty));
+    // Another command isn't held up, and gets only its own reply.
+    let mut seed = send(&mut game, "seed");
+    assert!(seed.try_recv().unwrap().starts_with("Seed: "));
+    assert_eq!(spread.try_recv(), Err(TryRecvError::Empty));
+    finish(&mut game, |_| {});
+    let found = found.try_recv().unwrap();
+    assert!(found.starts_with("Could not find"), "{found}");
+    // Both branches of the fork are in the one reply.
+    let spread = spread.try_recv().unwrap();
+    assert_eq!(spread.matches("Spread 2").count(), 2, "{spread}");
+    game.shutdown();
+}
+
+#[test]
 fn feedback_names_a_sender_who_has_gone() {
     let dir = tempfile::tempdir().unwrap();
     let mut game = open_game(dir.path());
