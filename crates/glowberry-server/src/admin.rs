@@ -70,6 +70,8 @@ pub struct PlayerBanEntry {
     pub source: String,
     #[serde(deserialize_with = "read_ban_date")]
     pub expires: String,
+    /// Vanilla leaves this out when none was given.
+    #[serde(default = "default_reason")]
     pub reason: String,
 }
 
@@ -81,7 +83,13 @@ pub struct IpBanEntry {
     pub source: String,
     #[serde(deserialize_with = "read_ban_date")]
     pub expires: String,
+    /// Vanilla leaves this out when none was given.
+    #[serde(default = "default_reason")]
     pub reason: String,
+}
+
+fn default_reason() -> String {
+    DEFAULT_BAN_REASON.to_owned()
 }
 
 impl PlayerBanEntry {
@@ -782,6 +790,28 @@ mod tests {
         // Years before 0000 are over, as in vanilla.
         assert!(is_expired("0000-01-01 00:00:00 +0100", now()));
         assert!(is_expired("-9999-01-01 00:00:00 +0100", now()));
+    }
+
+    #[test]
+    fn bans_vanilla_saved_without_a_reason_still_count() {
+        let id = Uuid::from_u128(1);
+        let dir = tempfile::tempdir().unwrap();
+        let terms =
+            r#""created": "2026-12-06 20:00:00 +0000", "source": "Server", "expires": "forever""#;
+        let write = |file, who: String| {
+            fs::write(dir.path().join(file), format!("[{{ {who}, {terms} }}]")).unwrap();
+        };
+        write(
+            BANNED_PLAYERS_FILE,
+            format!(r#""uuid": "{id}", "name": "Eve""#),
+        );
+        write(BANNED_IPS_FILE, r#""ip": "192.0.2.1""#.to_owned());
+        let mut lists = AdminLists::load(dir.path(), false);
+        let ip = Ipv4Addr::new(192, 0, 2, 1).into();
+        let local = Ipv4Addr::LOCALHOST.into();
+        assert!(lists.check_login(id, local).is_err());
+        assert!(lists.check_login(Uuid::max(), ip).is_err());
+        assert_eq!(lists.banned_players()[0].reason, DEFAULT_BAN_REASON);
     }
 
     #[test]
