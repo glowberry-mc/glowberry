@@ -1848,11 +1848,7 @@ impl Mob {
             use vanilla::aquatic::Breath;
             let breathes = match kind.breath {
                 Breath::Anywhere => true,
-                // `in_water` takes the top ninth of any block for air, even
-                // deep down.
-                Breath::Surface => ![0., 1. / 8.]
-                    .iter()
-                    .any(|rise| physics::in_water(terrain, [x, eye[1] + rise, z])),
+                Breath::Surface => !physics::eyes_in_water(terrain, eye),
                 Breath::Water => {
                     wet || self.ty.hostile.as_ref().is_some_and(|h| h.water_breathing)
                         || (kind.amphibious && terrain.rains_at(block_at(self.pos)))
