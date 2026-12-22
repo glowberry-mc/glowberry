@@ -1560,6 +1560,13 @@ impl Game {
         if let Some(reason) = kick_reason {
             player.send(&play::Disconnect(&Text::plain(reason.to_owned())));
         }
+        // From here the file is the only home of a mount that leaves too.
+        if let Some(root) = self.player_tree(&player) {
+            let tree = self.entities.all_slots();
+            let tree = tree.filter(|&slot| self.entities.root(slot) == root);
+            let uuids = tree.map(|slot| self.entities.identity(slot).1);
+            self.world.homes().release(uuids);
+        }
         if let Some(root) = self.save_player(&mut player) {
             let gone = self
                 .entities
@@ -3046,6 +3053,7 @@ impl Game {
         self.notices.send("server/saving");
         self.saving = true;
         let here = self.dimension();
+        let mut complete = true;
         for dimension in Dimension::ALL {
             if self.is_open(dimension) {
                 self.enter(dimension);
@@ -3053,10 +3061,11 @@ impl Game {
                 self.save_players();
                 // As after a reload, a fed dolphin looks for its landmark anew.
                 self.entities.guides.clear();
-                self.save_entities();
+                complete &= self.save_entities();
                 self.world.begin_save();
             }
         }
+        self.entities_saved(complete);
         self.world.save_level_files();
         self.enter(here);
     }
@@ -3068,6 +3077,12 @@ impl Game {
     /// plain `save-all` never wait like this.
     pub(crate) fn save_and_flush(&mut self) {
         self.save();
+        self.flush_dimensions();
+        self.drop_left_copies();
+    }
+
+    /// Waits until every dimension has written all it has been sent.
+    fn flush_dimensions(&mut self) {
         let here = self.dimension();
         let mut flushed = Vec::new();
         for dimension in Dimension::ALL {

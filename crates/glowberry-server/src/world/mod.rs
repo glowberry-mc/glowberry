@@ -32,6 +32,7 @@ pub(crate) mod embedded;
 mod end_exit;
 pub(crate) mod forced;
 pub(crate) use end_exit::EXIT_CHUNKS;
+pub(crate) mod entity_homes;
 pub(crate) mod entity_storage;
 pub mod flat;
 pub(crate) mod fluid;
@@ -94,6 +95,7 @@ use std::{
 use bytes::Bytes;
 use chunk::{Chunk, ChunkPos};
 use chunks::Chunks;
+use entity_homes::Homes;
 use entity_storage::{EntityRead, EntityWrite};
 use flat::FlatGenerator;
 use generation::{Nether, Overworld, Terrain};
@@ -537,6 +539,7 @@ pub struct World {
     /// Recent surface-class edits and chunk loads/unloads for the path cache.
     surface_changes: crate::entity::physics::ChangeLog,
     io: Io,
+    homes: Homes,
     mobs: Arc<MobRegistry>,
     pub block_rules: Arc<crate::block::Rules>,
     overworld: Option<Arc<generation::Overworld>>,
@@ -717,6 +720,7 @@ impl World {
             tracing::warn!(%error, "cannot read map ids, disabling map extension");
             i32::MAX
         });
+        let homes = Homes::new(dimension);
         let io = Io::start(
             dir.to_owned(),
             dimension,
@@ -724,6 +728,7 @@ impl World {
             seed,
             config.worldgen_threads,
             mobs.clone(),
+            homes.clone(),
         );
         let state = LevelState {
             improved_carts: crate::packs::improved_carts(&level),
@@ -772,6 +777,7 @@ impl World {
             mobs,
             Arc::new(crate::block::Rules::vanilla()),
             portals::Portals::read(dir, dimension),
+            homes,
         );
         world.claims = claims::Claims::read(dir, dimension);
         world.lodestones = lodestones::Lodestones::read(dir, dimension);
@@ -843,6 +849,7 @@ impl World {
             Arc::new(MobRegistry::vanilla()),
             Arc::new(crate::block::Rules::vanilla()),
             portals::Portals::default(),
+            Homes::new(dimension),
         );
         world.staged = Some(overworld.clone());
         world.overworld = Some(overworld);
@@ -871,6 +878,7 @@ impl World {
                 state.seed,
                 self.mobs.clone(),
                 self.block_rules.clone(),
+                self.homes.in_dimension(dimension),
             );
             world.time = self.time;
             return world;
@@ -887,6 +895,7 @@ impl World {
                 state.seed,
                 state.worldgen_threads,
                 self.mobs.clone(),
+                self.homes.in_dimension(dimension),
             );
             let mut world = Self::empty(
                 dimension,
@@ -895,6 +904,7 @@ impl World {
                 self.mobs.clone(),
                 self.block_rules.clone(),
                 portals::Portals::read(&self.dir, dimension),
+                self.homes.in_dimension(dimension),
             );
             world.claims = claims::Claims::read(&self.dir, dimension);
             world.lodestones = lodestones::Lodestones::read(&self.dir, dimension);
@@ -915,6 +925,7 @@ impl World {
         mobs: Arc<MobRegistry>,
         block_rules: Arc<crate::block::Rules>,
         portals: portals::Portals,
+        homes: Homes,
     ) -> Self {
         Self {
             dimension,
@@ -945,6 +956,7 @@ impl World {
             path_changes: Default::default(),
             surface_changes: Default::default(),
             io,
+            homes,
             mobs,
             block_rules,
             overworld: None,
@@ -1727,8 +1739,32 @@ impl World {
         std::mem::take(&mut self.entities_read)
     }
 
-    pub fn save_entities(&self, pos: ChunkPos, write: EntityWrite) {
-        self.io.send(Request::SaveEntities(pos, Box::new(write)));
+    /// Hands the IO thread a pass of entity writes. `live` has the UUID of
+    /// everything the game still has, in any dimension: the IO thread keeps
+    /// the last stored copy of those, whatever the writes leave out.
+    pub fn save_entities(&self, writes: Vec<(ChunkPos, EntityWrite)>, live: Vec<u128>) {
+        let save = self.homes.sent();
+        self.io.send(Request::BeginEntities(live, save));
+        for (pos, write) in writes {
+            self.io.send(Request::SaveEntities(pos, Box::new(write)));
+        }
+        self.io.send(Request::EndEntities);
+    }
+
+    /// Tells the IO thread it has every write of full save `save`.
+    pub fn entities_saved(&self, save: u64) {
+        self.io.send(Request::EntitiesSaved(save));
+    }
+
+    /// What the IO threads of every dimension know about stored entities.
+    pub fn homes(&self) -> &Homes {
+        &self.homes
+    }
+
+    /// Holds the IO thread up until the returned sender is dropped.
+    #[cfg(test)]
+    pub fn pause_io(&self) -> std::sync::mpsc::Sender<()> {
+        self.io.pause()
     }
 
     pub fn is_loading(&self, pos: ChunkPos) -> bool {

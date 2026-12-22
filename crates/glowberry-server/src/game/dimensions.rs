@@ -279,8 +279,10 @@ impl Game {
             if !parked.players.is_empty()
                 || !parked.world.is_idle()
                 || !parked.entities.is_empty()
-                // Removals the next unload has yet to write.
+                // Removals to write, or copies that have to wait for another
+                // dimension's write.
                 || !parked.entity_chunks.is_empty()
+                || !parked.world.homes().is_settled()
                 || dimension == Dimension::Overworld
                 || self.later.iter().any(|command| command.is_in(dimension))
             {
@@ -348,6 +350,9 @@ impl Game {
             }
         }
         self.enter(Dimension::Overworld);
+        self.entities_saved(true);
+        self.flush_dimensions();
+        self.drop_left_copies();
         for parked in self.parked.drain(..) {
             parked.world.shutdown();
         }

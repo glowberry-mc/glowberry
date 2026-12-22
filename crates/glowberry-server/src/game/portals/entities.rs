@@ -831,6 +831,8 @@ mod tests {
             assert!(game.entities.is_empty());
             assert!(game.world.is_idle());
             game.enter(Dimension::Overworld);
+            // It stays open while an entity write is queued.
+            game.flush_dimensions();
             game.ticks += 601;
             game.close_idle_dimensions();
             assert!(!game.is_open(Dimension::Nether));
@@ -906,6 +908,7 @@ mod tests {
         game.ticks += 300;
         game.finish_dimension_tick();
         game.enter(Dimension::Overworld);
+        game.flush_dimensions();
         game.ticks += 601;
         game.close_idle_dimensions();
         assert!(!game.is_open(Dimension::Nether));

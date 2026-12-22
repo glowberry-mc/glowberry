@@ -39,6 +39,20 @@ pub(super) struct Travel {
     held: [ChunkPos; 2],
 }
 
+#[cfg(test)]
+impl Travel {
+    /// Only there to keep a chunk loaded.
+    pub(super) fn holding(dimension: Dimension, pos: ChunkPos) -> Self {
+        Self {
+            conn: 0,
+            from: dimension,
+            to: dimension,
+            arrival: Arrival::EndPlatform,
+            held: [pos; 2],
+        }
+    }
+}
+
 enum Arrival {
     NetherPortal {
         exit: BlockPos,

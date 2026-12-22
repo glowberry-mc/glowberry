@@ -218,18 +218,17 @@ fn save_entities(
     entries: Vec<crate::entity::saved::StoredEntity>,
     extra: Option<std::sync::Arc<glowberry_nbt::Compound>>,
 ) {
-    world.save_entities(
-        pos,
-        EntityWrite {
-            entries: entries
-                .into_iter()
-                .enumerate()
-                .map(|(index, entry)| (index as i32, entry))
-                .collect(),
-            extra,
-            mode: WriteMode::Whole,
-        },
-    );
+    let write = EntityWrite {
+        entries: entries
+            .into_iter()
+            .enumerate()
+            .map(|(index, entry)| (index as i32, entry))
+            .collect(),
+        extra,
+        mode: WriteMode::Whole,
+    };
+    // Nothing is simulated, so no entity can be in two places.
+    world.save_entities(vec![(pos, write)], Vec::new());
 }
 
 const PREGEN_BENCH_USAGE: &str = "usage: glowberry pregen-bench [--dimension ID] [--seed N] [--threads N] [--warmup-blocks N] [--centre-x N] [--centre-z N] [--radius-blocks N] [--world DIR] [--keep-world] [--json] [--fingerprint | --record-reference FILE | --check-reference FILE]";

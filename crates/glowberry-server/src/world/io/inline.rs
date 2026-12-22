@@ -28,6 +28,7 @@ impl Io {
         terrain: Terrain,
         seed: i64,
         mobs: Arc<MobRegistry>,
+        homes: Homes,
     ) -> Self {
         let (requests, inbox) = channel();
         let (out, loaded) = channel();
@@ -51,7 +52,7 @@ impl Io {
             PathBuf::new(),
             dimension,
             regions(false),
-            EntityStorage::in_memory(regions(true), mobs),
+            EntityStorage::with_regions(regions(true), mobs, homes),
             generation,
             glowberry_terrain::zoom_seed(seed),
             copies.clone(),
@@ -117,7 +118,10 @@ impl Io {
                     data,
                     statistics,
                     advancements,
-                } => files.save_player(uuid, *data, statistics, *advancements),
+                } => {
+                    driver.worker.entities.player_saved(&data);
+                    files.save_player(uuid, *data, statistics, *advancements);
+                }
                 other => driver.deferred.push_back(other),
             }
         }
@@ -377,7 +381,7 @@ impl RegionStorage {
         }
     }
 
-    fn memory(&self) -> Option<(&Files, Dimension)> {
+    pub(super) fn memory(&self) -> Option<(&Files, Dimension)> {
         match self {
             Self::Memory {
                 files, dimension, ..
