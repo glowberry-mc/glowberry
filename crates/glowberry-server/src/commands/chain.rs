@@ -247,6 +247,7 @@ impl Branch {
         sender: Sender,
         ctx: &Context<'_>,
         out: &mut run::Branches,
+        held: &run::Held,
     ) -> ResultOf<()> {
         let s = &mut self.source;
         if ctx.has_literal("if") || ctx.has_literal("unless") {
@@ -254,7 +255,7 @@ impl Branch {
                 return Ok(());
             }
         } else if ctx.has_literal("store") {
-            self.stores = Some(Rc::new(Store::bind(game, sender, ctx, self.stores)?));
+            self.stores = Some(Rc::new(Store::bind(game, sender, ctx, self.stores, held)?));
         } else if ctx.has_literal("on") {
             if let Some(id) = s.actor {
                 for actor in relations(game, id, ctx.literals[0]) {
@@ -568,6 +569,8 @@ pub(super) struct Store {
     previous: Option<Rc<Self>>,
     success: bool,
     target: Destination,
+    /// What it takes out of its run's room, given back as it goes.
+    _charge: run::Charge,
 }
 
 #[derive(PartialEq)]
@@ -583,6 +586,7 @@ impl Store {
         sender: Sender,
         ctx: &Context<'_>,
         previous: Option<Rc<Self>>,
+        held: &run::Held,
     ) -> ResultOf<Self> {
         let target = if ctx.has_literal("score") {
             let key = ctx.word("objective");
@@ -618,10 +622,18 @@ impl Store {
                 *scale,
             )
         };
+        let names = match &target {
+            Destination::Score(names, _) => {
+                names.iter().map(String::capacity).sum::<usize>()
+                    + names.capacity() * size_of::<String>()
+            }
+            Destination::Data(..) | Destination::Bar(..) => 0,
+        };
         Ok(Self {
             target,
             success: ctx.has_literal("success"),
             previous,
+            _charge: held.charge(size_of::<Self>() + names),
         })
     }
     pub(super) fn write(&self, game: &mut Game, result: Option<i32>) {

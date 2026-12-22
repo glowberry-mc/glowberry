@@ -386,6 +386,75 @@ fn pigs(game: &mut Game, count: usize) {
     }
 }
 
+/// The most a run of `function` holds, and how often it counted.
+fn peak(game: &mut Game, function: &str) -> (i32, usize) {
+    run::PEAK.set(0);
+    console(game, "scoreboard players set n o 0");
+    console(game, &format!("function t:{function}"));
+    (score(game, "n").unwrap(), run::PEAK.get())
+}
+
+/// A score store names everyone it writes to, for each branch.
+#[test]
+fn what_stores_name_counts_towards_the_limit() {
+    let (_dir, mut game) = world(&[
+        (
+            "data/t/function/store.mcfunction",
+            "scoreboard players add n o 1\nexecute if score n o matches ..50 \\\n \
+             positioned ~ ~1 ~ store result score * o run function t:store",
+        ),
+        (
+            "data/t/function/deep.mcfunction",
+            "scoreboard players add n o 1\nexecute positioned ~ ~1 ~ \\\n \
+             store result score * o run function t:deep",
+        ),
+    ]);
+    for holder in 0..400 {
+        console(&mut game, &format!("scoreboard players set h{holder} o 0"));
+    }
+    let (times, held) = peak(&mut game, "store");
+    assert_eq!(times, 51);
+    assert!(held > 50 * 400 * size_of::<String>(), "{held} bytes");
+    // Nothing is left over to count against the next.
+    assert_eq!(peak(&mut game, "store").1, held);
+
+    let (times, held) = peak(&mut game, "deep");
+    assert!((1000..10_000).contains(&times), "{times}");
+    assert!(held < 65 << 20, "{held} bytes");
+}
+
+/// Each different set of arguments makes room for the tag's every member.
+#[test]
+fn a_large_tag_with_a_macro_is_bounded() {
+    const MEMBERS: usize = 3000;
+    let mut files = vec![(
+        "data/t/function/m.mcfunction".to_owned(),
+        "$scoreboard players add $(UUID) o 1".to_owned(),
+    )];
+    let mut members = vec!["\"t:m\"".to_owned()];
+    for n in 1..MEMBERS {
+        files.push((format!("data/t/function/f{n}.mcfunction"), COUNT.to_owned()));
+        members.push(format!("\"t:f{n}\""));
+    }
+    let tag = format!("{{\"values\":[{}]}}", members.join(","));
+    files.push(("data/t/tags/function/all.json".to_owned(), tag));
+    let files: Vec<_> = files.iter().map(|(a, b)| (&**a, &**b)).collect();
+    let (_dir, mut game) = world(&files);
+    console(&mut game, "scoreboard players set n o 0");
+    pigs(&mut game, 1500);
+    // 1,500 plans of 3,000 slots don't fit, so none of them runs.
+    console(
+        &mut game,
+        "execute as @e[type=pig] run function #t:all with entity @s",
+    );
+    assert_eq!(score(&game, "n"), Some(0));
+    console(
+        &mut game,
+        "execute as @e[type=pig,limit=2] run function #t:all with entity @s",
+    );
+    assert_eq!(score(&game, "n"), Some(2 * (MEMBERS as i32 - 1)));
+}
+
 #[test]
 fn a_function_that_forks_into_itself_stays_small() {
     let (_dir, mut game) = world(&[
