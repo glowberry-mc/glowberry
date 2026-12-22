@@ -1468,9 +1468,13 @@ modes.
 mkdir -p "$ref/traces"
 for mode in frogs frog-hunt frog-breed frog-leaps frog-pool \
     turtles turtle-eggs turtle-home turtle-sea turtle-homing \
-    dolphins dolphin-company dolphin-treasure \
-    nautiluses nautilus-rides zombie-nautiluses; do
+    dolphins dolphin-company dolphin-anger dolphin-treasure \
+    nautiluses nautilus-rides zombie-nautiluses undead-shells \
+    sea-life-feeding; do
+  # Ruins only stand in an ocean.
+  [ "$mode" != dolphin-treasure ] || export MOB_PROBE_BIOME=minecraft:ocean
   tools/mob-probe/run.sh "$ref/$mode" "$mode"
+  unset MOB_PROBE_BIOME
   mv "$ref/$mode/mobs.txt" "$ref/traces/$mode.txt"
 done
 GLOWBERRY_WILDLIFE_TRACE="$ref/traces" cargo test -p glowberry-server --lib -- \
@@ -1482,22 +1486,32 @@ GLOWBERRY_WILDLIFE_TRACE="$ref/traces" cargo test -p glowberry-server --lib -- \
   colours of magma cube. `frog-breed` follows a carrier to the water and a
   clutch through to tadpoles.
 - `turtles` and `turtle-sea` record pace on sand and in water, digging and the
-  size of a clutch. `turtle-home` and `turtle-homing` place a gravid turtle at
-  several distances from its beach. `turtle-eggs` counts cracks through the
-  night and breakage under feet, falls and mobs with `mob_griefing` on and off.
+  size of a clutch. `turtle-home` follows 200 gravid turtles until they lay, then
+  stranded ones, and loads some on their last ticks of childhood.
+  `turtle-homing` holds 400 turtles far from their beach and logs every hop.
+  `turtle-eggs` counts cracks through the night and breakage under feet, falls
+  and mobs with `mob_griefing` on and off.
 - `dolphins` records roaming, surfacing, leaping, drying out and stranding.
   `dolphin-company` places a swimmer, a pod and a dropped toy nearby.
+  `dolphin-anger` strikes one, alone or with a friend, then moves the attacker
+  about, swims a bystander past it and counts who gets grace.
   `dolphin-treasure` follows a fed dolphin to an ocean ruin.
 - `nautiluses` records roaming, rams, taming, feeding, growth and time on deck.
   `nautilus-rides` drives a saddled one through each input, a dash and its rest.
   `zombie-nautiluses` tames and rides the undead kind and lists its coats.
+  `undead-shells` puts both kinds through Peaceful, dry land and daylight and
+  measures how far they stray, wild, tame and saddled.
+- `sea-life-feeding` offers food to adults, babies and those carrying eggs. It
+  also uses every spawn egg on an adult of its own kind.
 
 Roaming, digging and choice of target are random, so their replays compare
-means with an allowance of five standard errors. Damage, food, drops, dash
-timing and riding speeds have to match exactly.
+means with an allowance of five standard errors, up to a cap. The digging one
+also compares the middle time, since most turtles lay within a few ticks of
+one another. Damage, food, drops, dash timing and riding speeds have to match
+exactly.
 
-`turtle-raid`, `dolphin-play` and `dolphin-grudge` were
-used for constants and have no replay. Natural packs are in the
+`turtle-raid`, `dolphin-play` and `dolphin-grudge` were used for constants and
+have no replay. Natural packs are in the
 [spawn recording](../spawn-probe/README.md#aquatic-mobs). Run
 `tools/azbot/run-e2e.sh sea-life <server> <bot>` for a tadpole growing up, a
 hatching clutch, the dolphin's grace and a nautilus ride.

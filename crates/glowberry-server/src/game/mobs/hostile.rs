@@ -10,7 +10,7 @@ use crate::{
     entity::{
         Entities,
         mob::{
-            AttackGoal, block_at,
+            AttackGoal, TravelFluid, block_at,
             hostile::{Despawn, Hostile, HostileState, Melee},
         },
         physics,
@@ -104,7 +104,7 @@ impl Game {
         let [x, y, z] = mob.pos;
         let eye = block_at([x, y + mob.dimensions()[2], z]);
         let feet = block_at(mob.pos);
-        let wet = physics::in_water(&self.world, [x, y + 0.05, z])
+        let wet = mob.travel_fluid(&self.world) == Some(TravelFluid::Water)
             || self.world.rains_at(eye)
             || self.world.rains_at(feet);
         let damage = mob.tick_fire(wet);
@@ -114,9 +114,10 @@ impl Game {
             && self.world.sees_sky(eye)
             && self.rng.next_f32() < 0.04
         {
-            if mob.equipment("head").is_empty() {
+            let shade = mob.ty.hooks.sunshade;
+            if mob.equipment(shade).is_empty() {
                 mob.ignite(160);
-            } else if self.rng.below(2) != 0 {
+            } else if shade == "head" && self.rng.below(2) != 0 {
                 self.wear_mob_armour(slot, 5, "head", 1);
             }
         }

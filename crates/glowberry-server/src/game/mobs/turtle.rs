@@ -1,14 +1,14 @@
 //! Turtles roam the sea, come home to lay and make for the water when
-//! they're stranded. They dig while they fidget around the nest.
+//! they're stranded. They dig as they cross and recross the nest.
 
 use super::*;
 use crate::{
     block::{BlockWorld, flags},
-    entity::mob::{block_at, heading, navigation::Step},
+    entity::mob::{approach_angle, block_at, heading, navigation::Step},
     world::World,
 };
 use glowberry_data::{BlockState, block, property};
-use vanilla::turtle::{self, EGGS, HOMING, LAYING, RESTLESS, has, set};
+use vanilla::turtle::{self, EGGS, Effort, HOMING, LAYING, RESTLESS, has, set};
 
 /// How close to home it digs, and how close is close enough.
 const BEACH: f64 = 9.;
@@ -16,8 +16,11 @@ const HOME: f64 = 7.;
 /// An adult further off than this now and then heads home.
 const FAR: f64 = 16.;
 const HOP: f64 = 16.;
-const DIG_TICKS: u8 = 200;
-const DIG_REACH: f64 = 0.87;
+/// The odds of setting off on each goal update, and of losing interest
+/// before each leg.
+const HOMESICK: u32 = 350;
+const DISTRACTED: u32 = 25;
+const DIG_TICKS: u8 = 201;
 const RETRY: u8 = 40;
 
 fn go(at: BlockPos) -> Target {
@@ -99,6 +102,7 @@ fn passable(world: &World, at: BlockPos) -> bool {
 impl Game {
     pub(crate) fn turtle_goal(&mut self, slot: Slot, target: Option<Target>) -> Option<Target> {
         let mob = self.entities.mob_mut(slot);
+        turtle::note_age(mob);
         if mob.no_ai || mob.health <= 0. || mob.vehicle != 0 {
             return None;
         }
@@ -118,20 +122,26 @@ impl Game {
         let away = (dx * dx + dy * dy + dz * dz).sqrt();
         if eggs && away < BEACH {
             set(mob, HOMING, false);
-            return self.dig_nest(slot);
+            // It never strolls with eggs to lay. When it isn't heading for
+            // its nest, it keeps setting off for home, even from on top of it.
+            return self
+                .dig_nest(slot)
+                .or_else(|| self.hop_home(slot, home, away));
         }
         if !eggs && target.is_some_and(|t| t.pursuit.is_some()) {
             return target;
         }
-        let homesick =
-            mob.age >= 0 && away > FAR && (eggs || (mob.goal_update() && self.rng.below(700) == 0));
+        let homesick = mob.age >= 0
+            && (eggs || (away > FAR && mob.goal_update() && self.rng.below(HOMESICK) == 0));
         if homesick && !has(mob, HOMING) {
             mob.reset_navigation();
             turtle::set_bound(mob, None);
             set(mob, HOMING, true);
         }
         if has(mob, HOMING) {
-            if away >= HOME {
+            // One with eggs to lay sets straight off again.
+            let strays = mob.path_target().is_none() && !eggs && self.rng.below(DISTRACTED) == 0;
+            if away >= HOME && !strays {
                 return self.hop_home(slot, home, away);
             }
             set(mob, HOMING, false);
@@ -147,7 +157,8 @@ impl Game {
         }
     }
 
-    /// One leg of the way home. The bearing is loose until it gets close.
+    /// One leg of the way home. The bearing is often loose far from home,
+    /// and now and then close to it. Due east stands in for no bearing.
     fn hop_home(&mut self, slot: Slot, home: BlockPos, away: f64) -> Option<Target> {
         let mob = self.entities.mob(slot);
         if let Some(leg) = mob.path_target() {
@@ -156,7 +167,7 @@ impl Game {
         let (pos, [dx, dz]) = (mob.pos, gap(mob.pos, home));
         let bearing = dz.atan2(dx);
         for _ in 0..10 {
-            let loose = away > HOP && self.rng.below(2) == 0;
+            let loose = self.rng.below(if away > HOP { 2 } else { 4 }) == 0;
             let spread: f64 = if loose { 90. } else { 18. };
             let turn = bearing + self.rng.between_f64(-spread, spread).to_radians();
             let [x, z] = [pos[0] + turn.cos() * HOP, pos[2] + turn.sin() * HOP];
@@ -176,20 +187,15 @@ impl Game {
     fn dig_nest(&mut self, slot: Slot) -> Option<Target> {
         let mob = self.entities.mob_mut(slot);
         let nest = turtle::bound(mob).filter(|&at| is_nest(&self.world, at));
-        let near = |mob: &Mob, nest| {
-            let [dx, dz] = gap(mob.pos, nest);
-            dx.hypot(dz) < DIG_REACH && mob.on_ground
-        };
-        let there = nest.is_some_and(|nest| near(mob, nest));
-        let due = turtle::due(mob, RETRY);
-        if due && !turtle::persists(mob, there) {
-            // It picks a fresh spot once it has had a wander.
-            turtle::set_bound(mob, None);
-            return None;
-        }
         let nest = match nest {
             Some(nest) => nest,
-            None if due => {
+            None => {
+                if turtle::bound(mob).is_some() {
+                    turtle::forget_nest(mob, false);
+                }
+                if !turtle::rested(mob) || !turtle::due(mob, RETRY) {
+                    return None;
+                }
                 let at = block_at(mob.pos);
                 let world = &self.world;
                 let nest = nearest(world, at, [16, 2], is_sand, |sand| {
@@ -201,20 +207,28 @@ impl Game {
                 turtle::set_bound(mob, nest);
                 nest?
             }
-            None => return None,
         };
-        if !near(mob, nest) {
-            // Between tries it fidgets, so it may wander off the nest.
-            let walking = mob.path_target() == Some(nest);
-            // A route may end in the next cell, which can leave it just out of
-            // reach. After a few tries, or once it has begun to dig, it shuffles
-            // straight over.
-            if (has(mob, LAYING) || turtle::tries(mob) > 3)
-                && let Some(last) = shuffle(mob, nest)
-            {
-                return Some(last);
+        let [dx, dz] = gap(mob.pos, nest);
+        let dy = f64::from(nest.y) + 0.5 - mob.pos[1];
+        let there = dx * dx + dy * dy + dz * dz < 1.;
+        match turtle::strive(mob, there) {
+            Effort::GiveUp => {
+                turtle::forget_nest(mob, true);
+                return None;
             }
-            return (due || walking).then(|| go_beside(nest));
+            Effort::SetOff => {
+                mob.reset_navigation();
+                let at = block_at(mob.pos);
+                let beside = (at.x - nest.x).abs() + (at.z - nest.z).abs() <= 1;
+                return (!beside).then(|| go_beside(nest));
+            }
+            // Between tries it crosses the nest and leaves it again, even
+            // once it has begun to dig.
+            Effort::Wait if !there => {
+                let walking = mob.path_target() == Some(nest);
+                return walking.then(|| go_beside(nest));
+            }
+            Effort::Wait => {}
         }
         set(mob, LAYING, true);
         if turtle::dig(mob) < DIG_TICKS {
@@ -253,7 +267,9 @@ impl Game {
             && mob.travel_fluid(&self.world).is_none()
         {
             let [x, _, z] = mob.pos;
-            mob.yaw = heading(step.point[0] - x, step.point[2] - z);
+            // A sharp turn takes two ticks. The first swings it off its line.
+            let ahead = heading(step.point[0] - x, step.point[2] - z);
+            mob.yaw = approach_angle(mob.yaw, ahead, 90.);
         }
         step
     }

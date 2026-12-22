@@ -280,6 +280,8 @@ pub struct Clutch {
     /// Asked once per goal update after the shared minimum courtship.
     pub ready: fn(u8, &mut Rng) -> bool,
     pub conceive: fn(&mut Mob),
+    /// Turns down its food until it has laid.
+    pub laden: fn(&Mob) -> bool,
 }
 
 pub struct Variant {
@@ -551,6 +553,11 @@ pub struct MobHooks {
     pub grazes: bool,
     /// Lays eggs after courtship instead of bearing a child.
     pub clutch: Option<&'static Clutch>,
+    /// Breeds without ever being young itself, so its egg does nothing for
+    /// an adult.
+    pub no_young: bool,
+    /// The equipment slot that keeps the sun off a mob that burns in it.
+    pub sunshade: &'static str,
     /// Falls hurt this much less.
     pub fall_cushion: f32,
     pub eating_volume: f32,
@@ -753,6 +760,8 @@ impl MobHooks {
         interact: None,
         grazes: false,
         clutch: None,
+        no_young: false,
+        sunshade: "head",
         fall_cushion: 0.,
         eating_volume: 1.,
         goal: None,

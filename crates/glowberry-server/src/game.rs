@@ -2958,6 +2958,12 @@ impl Game {
             .portal_exits
             .retain(|&(_, expires)| expires > self.ticks);
         let hold_exit = self.world.needs_end_exit() && !self.players.is_empty();
+        // Only one dolphin's search is out at a time.
+        let guide = self.entities.guides.values().find_map(Guide::load_view);
+        if self.entities.guide_view != guide {
+            self.entities.guide_view = guide;
+            self.views_changed = true;
+        }
         let changed = std::mem::take(&mut self.views_changed) | self.world.forced.is_stale();
         if self.world.plan_forced_loads() || changed {
             // Updating player views cancels pending loads outside them. Keep
@@ -2971,7 +2977,6 @@ impl Game {
                 .iter()
                 .filter(|draw| draw.dimension == self.dimension())
                 .filter_map(|draw| draw.load_view());
-            let guides = self.entities.guides.values().filter_map(Guide::load_view);
             let views = self
                 .players
                 .iter()
@@ -2980,7 +2985,7 @@ impl Game {
                 .chain(self.entities.exit_views())
                 .chain(maps)
                 .chain(self.later.iter().flat_map(|c| c.views(self.dimension())))
-                .chain(guides)
+                .chain(guide)
                 .chain(self.world.chest_views());
             // Keep outstanding fountain requests through player view changes.
             let exit = hold_exit.then_some(View {
@@ -3058,6 +3063,8 @@ impl Game {
                 self.enter(dimension);
                 self.flush_scores();
                 self.save_players();
+                // As after a reload, a fed dolphin looks for its landmark anew.
+                self.entities.guides.clear();
                 self.save_entities();
                 self.world.begin_save();
             }

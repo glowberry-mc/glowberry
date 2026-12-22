@@ -4,7 +4,10 @@ mod ground;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{HashMap, VecDeque};
+use std::{
+    collections::{HashMap, VecDeque},
+    hash::BuildHasherDefault,
+};
 
 use glowberry_protocol::packets::block::BlockPos;
 use smallvec::SmallVec;
@@ -13,7 +16,7 @@ use super::{Mob, Pursuit, Target, block_at};
 use crate::{
     entity::physics::{Terrain, TerrainChange, TerrainChanges},
     rng::Rng,
-    world::chunk::ChunkPos,
+    world::{ChunkHasher, chunk::ChunkPos},
 };
 
 pub use ground::{
@@ -106,6 +109,11 @@ pub trait Navigation: Sync {
     fn project(&self, view: &mut View<'_>, target: BlockPos) -> Option<BlockPos>;
     fn edges(&self, view: &mut View<'_>, mob: &Mob, from: BlockPos) -> Edges;
     fn waypoint(&self, terrain: &dyn Terrain, mob: &Mob, node: BlockPos) -> [f64; 3];
+    /// Whether the mob is close enough to `point`, its waypoint for `node`, to
+    /// make for the next one.
+    fn passed(&self, mob: &Mob, _node: BlockPos, point: [f64; 3]) -> bool {
+        mob.at_waypoint(point)
+    }
     fn sample(&self, view: &mut View<'_>, mob: &Mob, rng: &mut Rng, panic: bool) -> Destinations;
     fn step_height(&self) -> f64;
 }
@@ -128,7 +136,7 @@ impl View<'_> {
 #[derive(Default)]
 pub struct SearchScratch {
     cells: ground::Cache,
-    seen: HashMap<BlockPos, usize>,
+    seen: HashMap<BlockPos, usize, BuildHasherDefault<ChunkHasher>>,
     nodes: Vec<SearchNode>,
     open: OpenSet,
     route: Vec<i64>,
@@ -263,9 +271,10 @@ impl SearchScratch {
         end.is_some_and(|end| manhattan(self.nodes[end].pos, target) <= 1)
     }
 
-    /// Measures the walk to each cell around the mob, for `strolls_to`, in
-    /// tenths of a block. A step up or down makes a move longer.
-    pub fn survey(&mut self, terrain: &dyn Terrain, mob: &Mob, budget: usize) {
+    /// Measures the walk to each cell up to `reach` blocks along either axis,
+    /// for `strolls_to`, in tenths of a block. A step up or down makes a
+    /// move longer. A way round outside that square is always a detour.
+    pub fn survey(&mut self, terrain: &dyn Terrain, mob: &Mob, reach: u32, budget: usize) {
         self.seen.clear();
         let evaluator = mob.ty.navigation;
         self.cells.prepare(terrain);
@@ -274,11 +283,15 @@ impl SearchScratch {
         let Some(start) = evaluator.start(&mut view, mob) else {
             return;
         };
+        let at = block_at(mob.pos);
         seen.insert(start, 0);
         let mut queue = VecDeque::from([start]);
         while let Some(from) = queue.pop_front() {
             let walked = seen[&from];
             for (pos, _) in evaluator.edges(&mut view, mob, from) {
+                if at.x.abs_diff(pos.x).max(at.z.abs_diff(pos.z)) > reach {
+                    continue;
+                }
                 let cost = walked + octile(from, pos);
                 if cost <= budget && seen.get(&pos).is_none_or(|&best| cost < best) {
                     seen.insert(pos, cost);
@@ -1108,7 +1121,7 @@ impl Path {
         {
             passed(mob, node)
         } else {
-            mob.at_waypoint(point)
+            evaluator.passed(mob, node, point)
         };
         // A wandering or attacking bee can aim ahead along a leg. A turn back
         // or across an opening needs the current waypoint first.

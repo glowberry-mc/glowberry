@@ -403,10 +403,10 @@ impl Game {
                     }
                 });
         }
-        for friend in pod {
-            let friend = self.entities.mob_mut(friend);
+        for other in pod {
+            let friend = self.entities.mob_mut(other);
             if friend.health > 0. {
-                (resents.remember)(friend, attacker);
+                (resents.remember)(friend, attacker, other == slot);
             }
         }
     }

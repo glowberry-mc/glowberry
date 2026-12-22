@@ -130,7 +130,8 @@ use crate::{
 
 /// Chunk positions hash with a rotate and a multiply: the light engine
 /// looks chunks up for every voxel it crosses a chunk border into. Entity
-/// ids use it too, for the lookups entity tracking makes each tick.
+/// ids use it too, for the lookups entity tracking makes each tick, and so
+/// do the cells of a path search.
 #[derive(Default)]
 pub struct ChunkHasher(u64);
 

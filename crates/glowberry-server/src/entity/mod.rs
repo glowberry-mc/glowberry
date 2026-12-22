@@ -194,10 +194,13 @@ pub struct Entities {
     pub(crate) neutral_pending: HashMap<i32, mob::PendingAnger>,
     /// Active door-breaking progress per mob entity id.
     pub(crate) door_breaks: HashMap<i32, mob::DoorBreak>,
-    /// Zombies on their way to turtle eggs, by entity id.
+    /// Zombies on their way to turtle eggs, by entity id. Kept as `guides`.
     pub(crate) egg_raids: HashMap<i32, mob::EggRaid>,
-    /// The way to a landmark for each fed dolphin, by entity id.
+    /// The way to a landmark for each fed dolphin, by entity id. Its goal
+    /// takes the entry out each tick and only puts it back to carry on.
     pub(crate) guides: HashMap<i32, crate::game::Guide>,
+    /// Chunks last held for the guide whose search is loading a start.
+    pub(crate) guide_view: Option<crate::world::View>,
     pub(crate) waypoints: Vec<(i32, u128, crate::game::scoreboard::Beacon)>,
     pub portal_exits: Vec<(ChunkPos, u64)>,
     order: Vec<Slot>,

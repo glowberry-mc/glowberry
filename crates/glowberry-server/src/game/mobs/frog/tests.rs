@@ -525,3 +525,76 @@ fn a_tempted_frog_stops_short_of_the_player() {
     let gap = flat(game.entities.mob(slot).pos, [16.5, 80., 8.5]);
     assert!((2.4..2.5).contains(&gap), "{gap}");
 }
+
+/// Whether `kind`'s egg, used on an adult, brings a young one.
+fn hatches(game: &mut Game, kind: &str) -> bool {
+    game.entities.remove_where(|_, _| true);
+    let name = format!("minecraft:{kind}");
+    let slot = game.summon(&name, CENTRE, Compound::new()).unwrap();
+    game.entities.mob_mut(slot).age = 0;
+    let id = game.entities.mob(slot).id;
+    game.players[0].tracking.insert(id);
+    let hand = crate::inventory::HOTBAR.start;
+    let egg = crate::loot::farm_stack(&format!("{kind}_spawn_egg"), 3);
+    game.players[0].inventory.set_slot(hand, egg);
+    game.interact_mob(0, id, Hand::Main);
+    let around = game.entities.mob(slot).bbox();
+    let mut young = false;
+    game.entities.visit_sections(&around, |other| {
+        young |= other.is_mob() && game.entities.mob(other).age < 0;
+    });
+    let left = game.players[0].inventory.slot(hand).count();
+    if young {
+        assert_eq!(left, 2, "{kind}");
+    }
+    game.close_open_container(0, false);
+    young
+}
+
+#[test]
+fn only_kinds_with_a_young_form_take_their_own_egg() {
+    let (_dir, mut game) = arena();
+    let _packets = join_probe(&mut game, CENTRE);
+    game.players[0].game_mode = GameMode::Survival;
+    game.players[0].awaiting_teleport = None;
+    assert!(!hatches(&mut game, "frog"));
+    assert!(hatches(&mut game, "turtle"));
+    let Some(text) = recording("sea-life-feeding") else {
+        return;
+    };
+    let mut checks = 0;
+    let mut gaps = Vec::new();
+    for f in text.lines().map(|l| l.split(' ').collect::<Vec<_>>()) {
+        let known = |name: &str| {
+            glowberry_data::EntityTypeId::from_name(&format!("minecraft:{name}"))
+                .is_some_and(|id| game.world.mob_registry().get(id).is_some())
+        };
+        if f[0] == "egg" && known(f[1]) {
+            checks += 1;
+            if hatches(&mut game, f[1]) != (f[4] == "[young]") {
+                gaps.push(f[1]);
+            }
+        }
+    }
+    // These have foals in vanilla that Glowberry leaves out so far.
+    assert_eq!(gaps, ["mule", "skeleton_horse", "zombie_horse"]);
+    assert!(checks > 50, "{checks}");
+}
+
+#[test]
+fn a_tadpole_loaded_on_its_last_tick_turns_into_a_frog() {
+    let (_dir, mut game) = arena();
+    for age in [23_999, 24_000] {
+        game.entities.remove_where(|_, _| true);
+        let nbt = Compound::new().with("Age", age);
+        let slot = game.summon("minecraft:tadpole", CENTRE, nbt).unwrap();
+        let area = game.entities.mob(slot).bbox();
+        run(&mut game, slot);
+        game.sweep_entities();
+        let mut kinds = Vec::new();
+        game.entities.visit_sections(&area, |other| {
+            kinds.push(game.entities.mob(other).type_id.name());
+        });
+        assert_eq!(kinds, ["minecraft:frog"], "Age {age}");
+    }
+}

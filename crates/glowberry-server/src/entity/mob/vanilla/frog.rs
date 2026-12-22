@@ -170,7 +170,9 @@ pub(super) static FROG: MobType = MobType {
                 mob.reset_navigation();
                 begin(mob, Act::Stroll, SEARCH);
             },
+            laden: |_| false,
         }),
+        no_young: true,
         eating_volume: 2.,
         fall_cushion: 5.,
         // Its fright runs on to the end of its last route.

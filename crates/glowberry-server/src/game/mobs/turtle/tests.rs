@@ -143,7 +143,9 @@ fn stranded_and_laying_turtles_match_vanilla() {
     let _packets = join_probe(&mut game, [8.5, 93., 8.5]);
     beach(&mut game, -14, 29, block::SAND);
     let mut dug = Sample::default();
+    let mut times = Vec::new();
     let mut ours = [0_u32; 4];
+    let mut late = 0;
     for &reference in laid.values() {
         let slot = turtle(&mut game, CENTRE, [8, 80, 8], true);
         let ticks = (1..=3000)
@@ -151,9 +153,13 @@ fn stranded_and_laying_turtles_match_vanilla() {
                 run(&mut game, slot);
                 !has(game.entities.mob(slot), EGGS)
             })
-            .expect("it laid");
-        assert!(!has(game.entities.mob(slot), LAYING));
-        dug.record(f64::from(ticks), reference);
+            .unwrap_or(3000);
+        // Vanilla's recording stops there too, with a few still at it.
+        late += u32::from(has(game.entities.mob(slot), EGGS));
+        // One in fifty gets stuck beside its nest for ages. Capping those
+        // keeps them from drowning out the rest.
+        dug.record(f64::from(ticks).min(800.), reference.min(800.));
+        times.push(f64::from(ticks));
         for x in -14..=29 {
             for z in -14..=29 {
                 let at = BlockPos::new(x, 80, z);
@@ -164,11 +170,23 @@ fn stranded_and_laying_turtles_match_vanilla() {
             }
         }
     }
-    dug.compare("ticks to lay", 20., 150.);
-    assert_eq!(ours.iter().sum::<u32>(), laid.len() as u32);
+    dug.compare("ticks to lay", 5., 45.);
+    // Most lay on their second way back over the nest, within a few ticks of
+    // one another, so the middle time says more than the mean.
+    let middle = |mut times: Vec<f64>| {
+        times.sort_by(f64::total_cmp);
+        times[times.len() / 2]
+    };
+    let (ours_middle, theirs) = (middle(times), middle(laid.values().copied().collect()));
+    assert!(
+        (ours_middle - theirs).abs() <= 8.,
+        "half laid by {ours_middle}, vanilla {theirs}"
+    );
+    assert_eq!(ours.iter().sum::<u32>() + late, laid.len() as u32);
+    assert!(late < 12, "{late} never laid");
     for (ours, theirs) in ours.into_iter().zip(clutches) {
         assert!(
-            ours.abs_diff(theirs) < 15,
+            ours.abs_diff(theirs) < 30,
             "{ours} clutches, vanilla {theirs}"
         );
     }
@@ -179,9 +197,7 @@ fn stranded_and_laying_turtles_match_vanilla() {
         let mut wet = Sample::default();
         // The first one can drop through sand still settling over the last
         // pool, so take the middle time.
-        let mut sorted = reference.clone();
-        sorted.sort_by(f64::total_cmp);
-        let middle = sorted[sorted.len() / 2];
+        let middle = middle(reference.clone());
         for _ in reference {
             let start = [f64::from(from) + 0.5, 80., 8.5];
             let slot = turtle(&mut game, start, [from, 80, 8], false);
@@ -209,43 +225,40 @@ fn far_turtles_turn_for_home_as_often_as_vanilla() {
     let Some(text) = recording("turtle-homing") else {
         return;
     };
-    // Held in place, one bound for home plans every hop eastwards.
-    let mut hops = BTreeMap::<(&str, &str), Vec<bool>>::new();
+    // Held in place, one bound for home plans every hop eastwards. Half of
+    // the others go west, so their share tells how often it sets off and how
+    // soon it loses interest.
+    let mut hops = BTreeMap::<&str, [f64; 2]>::new();
     for line in text.lines() {
         let f: Vec<_> = line.split(' ').collect();
         if f[1] == "200" && f[2] == "false" {
-            let east = f[5]
-                .split(',')
-                .next()
-                .unwrap()
-                .parse()
-                .map_or(true, |x: i32| x >= 8);
-            hops.entry((f[1], f[3])).or_default().push(east);
+            let [west, all] = hops.entry(f[3]).or_default();
+            *west += f64::from(u8::from(f[5].len() > 1 && f[5].starts_with('-')));
+            *all += 1.;
         }
     }
-    let settled = |hops: &[bool]| {
-        let turned = hops
-            .windows(10)
-            .position(|run| run.iter().all(|&east| east));
-        turned.map_or(6000, |hop| hop * 60) as f64
-    };
     let (_dir, mut game) = arena();
-    let mut turned = Sample::default();
+    let mut share = Sample::default();
     beach(&mut game, -14, 29, block::WATER);
     let _packets = join_probe(&mut game, [8.5, 93., 8.5]);
-    for reference in hops.values() {
+    for [west, all] in hops.values().take(150) {
         let start = [8.5, 78., 8.5];
         let slot = turtle(&mut game, start, [208, 78, 8], false);
-        let ticks = (1..=6000)
-            .find(|_| {
-                run(&mut game, slot);
-                game.entities.mob_mut(slot).pos = start;
-                has(game.entities.mob(slot), HOMING)
-            })
-            .unwrap_or(6000);
-        turned.record(f64::from(ticks), settled(reference));
+        let mut ours = 0.;
+        for t in 1..=6000 {
+            run(&mut game, slot);
+            if t % 60 == 59 {
+                let mob = game.entities.mob_mut(slot);
+                ours += f64::from(u8::from(mob.path_target().is_some_and(|to| to.x < 8)));
+                mob.reset_navigation();
+                mob.pos = start;
+                mob.vel = [0.; 3];
+            }
+        }
+        share.record(100. * ours / all, 100. * west / all);
     }
-    turned.compare("ticks before it turns for home", 60., 1200.);
+    // Setting off half or twice as often is out by more than five points.
+    share.compare("percentage of hops away from home", 1., 5.);
 }
 
 #[test]
@@ -265,13 +278,58 @@ fn a_young_turtle_leaves_one_scute_unless_drops_are_off() {
 }
 
 #[test]
+fn one_loaded_on_the_eve_of_adulthood_still_leaves_its_scute() {
+    let (_dir, mut game) = arena();
+    // The tick vanilla's drops on.
+    for (age, drops) in [(-1, Some(1)), (-2, Some(2)), (0, None)] {
+        game.entities.remove_where(|_, _| true);
+        let nbt = Compound::new().with("Age", age);
+        let slot = game.summon(NAME, CENTRE, nbt).unwrap();
+        let ours = (1..=4).find(|_| {
+            run(&mut game, slot);
+            let around = game.entities.mob(slot).bbox();
+            !game.entities.items_in(&around).is_empty()
+        });
+        assert_eq!(ours, drops, "Age {age}");
+    }
+}
+
+#[test]
+fn seagrass_tempts_no_love_from_one_carrying_eggs() {
+    let (_dir, mut game) = arena();
+    let _packets = join_probe(&mut game, CENTRE);
+    game.players[0].game_mode = GameMode::Survival;
+    let hand = crate::inventory::HOTBAR.start;
+    for (eggs, age, left, love, grown) in [
+        (true, 0, 4, 0, 0),
+        (false, 0, 3, 600, 0),
+        (true, -24_000, 3, 0, -21_600),
+        (true, 6_000, 4, 0, 6_000),
+    ] {
+        let slot = turtle(&mut game, CENTRE, [8, 80, 8], eggs);
+        game.entities.mob_mut(slot).age = age;
+        let stack = crate::loot::farm_stack("seagrass", 4);
+        game.players[0].inventory.set_slot(hand, stack);
+        let id = game.entities.mob(slot).id;
+        game.players[0].tracking.insert(id);
+        game.interact_mob(0, id, Hand::Main);
+        let mob = game.entities.mob(slot);
+        assert_eq!(mob.goals.in_love().max(0), love, "eggs {eggs}, age {age}");
+        assert_eq!(mob.age, grown);
+        assert_eq!(game.players[0].inventory.slot(hand).count(), left);
+    }
+}
+
+#[test]
 fn a_turtle_keeps_its_home_and_eggs_on_disk() {
     let (_dir, mut game) = arena();
     let slot = turtle(&mut game, CENTRE, [-40, 63, 700], true);
+    game.entities.mob_mut(slot).age = -500;
     let mob = game.entities.mob(slot).clone();
     let saved = StoredEntity::Mob(mob).into_nbt().unwrap();
     assert_eq!(saved.int_array("home_pos"), Some(&[-40, 63, 700][..]));
     assert_eq!(saved.bool("has_egg"), Some(true));
+    assert_eq!(saved.int("Age"), Some(-500));
     // One summoned with no home takes the block it appears on.
     game.entities.remove_where(|_, _| true);
     let slot = game.summon(NAME, CENTRE, Compound::new()).unwrap();

@@ -327,6 +327,39 @@ fn shipwreck_map_search_and_missing_destination() {
 }
 
 #[test]
+fn one_landmark_search_leaves_the_workers_before_the_next_joins() {
+    let scratch = tempfile::tempdir().unwrap();
+    let world = World::open(&Config {
+        world: scratch.path().to_owned(),
+        level_type: LevelType::Flat,
+        ..Config::default()
+    })
+    .unwrap();
+    let look = || {
+        let target = MapTarget {
+            structures: &[],
+            decoration: "",
+            radius: 1,
+            zoom: 0,
+            skip_known: false,
+        };
+        world.search_landmark(BlockPos::new(0, 0, 0), target)
+    };
+    let resume = world.io.pause();
+    let first = look();
+    assert!(first.is_some() && look().is_none());
+    // The dolphin is gone, but its job is still in the queue.
+    drop(first);
+    assert!(look().is_none());
+    drop(resume);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while look().is_none() {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+#[test]
 fn breaking_an_unopened_camp_chest_still_locates_its_map() {
     use crate::block_entity::{StorageBlockEntity, StorageKind};
     use glowberry_data::block;
