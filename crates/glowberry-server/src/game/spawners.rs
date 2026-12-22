@@ -479,6 +479,9 @@ impl Game {
                 );
             }
             Some(NaturalSpawn::Animal { ground_tag }) => {
+                if ty.hooks().beach && !super::spawning::on_beach(pos.y, self.world.sea_level()) {
+                    return false;
+                }
                 let below = self.world.block(BlockPos::new(pos.x, pos.y - 1, pos.z));
                 let Some(chunk) = self.world.loaded(ChunkPos::of_block(pos)) else {
                     return false;

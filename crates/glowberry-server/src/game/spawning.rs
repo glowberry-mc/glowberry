@@ -781,7 +781,9 @@ impl SpawnWorld<'_> {
                         || tags::block::LEAVES.contains(below.block().0))
             }
             NaturalSpawn::Animal { ground_tag } => {
-                if !ground_tag.contains(below.block().0) {
+                if !ground_tag.contains(below.block().0)
+                    || (ty.hooks().beach && !on_beach(pos.y, self.terrain.sea_level()))
+                {
                     return false;
                 }
                 let (sky, block, _, _) = environment();
@@ -991,6 +993,11 @@ pub(crate) const ANIMAL_MIN_LIGHT: u8 = 9;
 /// midnight under an open sky still counts as bright.
 pub(crate) fn animal_light_allows(sky: u8, block: u8) -> bool {
     sky.max(block) >= ANIMAL_MIN_LIGHT
+}
+
+/// Turtles come up no more than three blocks above the sea.
+pub(crate) fn on_beach(y: i32, sea_level: i32) -> bool {
+    y < sea_level + 4
 }
 
 /// Floor tag and raw-light check for [`NaturalSpawn::Animal`], used by monster

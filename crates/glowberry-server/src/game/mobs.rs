@@ -35,6 +35,7 @@ mod silverfish;
 #[cfg(test)]
 mod special_tests;
 mod spider;
+mod turtle;
 #[cfg(test)]
 mod variants;
 mod village;
