@@ -27,7 +27,7 @@ case "$mode" in
     walk-seed-42) level=normal; args=() ;;
     nether|portal-entities) level=normal; structures=false ;;
     piglin|ghast|strider|spawning|locations) level=normal ;;
-    decor|utility|wildlife|special-mobs|stats|advancements|survival|craft|special-crafting|maps|effects|beacon|brew|smelt|bucket|aquatic|guardian|sea-life|hopper|brush|crafter|shelves|loot|bundles|storage|copper|trials|wither|cauldron|plants|bees|farm|transform|adventure|interact|consume|growth|trees|spread|fire|natural|gravity|villager|village|villager-breed|breed|companions|farm-animals|mob|path|zombie|zombie-variants|illagers|creeper|hostiles|skeleton|slime|spider|enderman|piston-entities|redstone|sculk|fortress|recipe|workstations|signs|timber|end|end-eye) ;;
+    decor|utility|wildlife|special-mobs|stats|advancements|survival|craft|special-crafting|maps|effects|beacon|brew|smelt|bucket|aquatic|guardian|sea-life|hopper|brush|crafter|shelves|loot|bundles|storage|copper|trials|wither|cauldron|plants|bees|farm|transform|adventure|interact|consume|growth|trees|spread|fire|natural|gravity|villager|village|villager-breed|breed|raid|companions|farm-animals|mob|path|zombie|zombie-variants|illagers|creeper|hostiles|skeleton|slime|spider|enderman|piston-entities|redstone|sculk|fortress|recipe|workstations|signs|timber|end|end-eye) ;;
     *) echo "Unknown bot mode: $mode" >&2; exit 2 ;;
 esac
 
@@ -206,7 +206,7 @@ settings.write_bytes(gzip.compress(data.replace(old, string(b"minecraft:snowy_pl
 PYTHON
     fi
     run_visit "${args[@]}"
-    if [[ ( $mode == border || $mode == locations || $mode == scoreboard || $mode == advancements || $mode == loot || $mode == decor || $mode == bundles || $mode == functions || $mode == storage || $mode == village || $mode == boat || $mode == mounts || $mode == far-mobs ) && $status == 0 ]]; then
+    if [[ ( $mode == border || $mode == locations || $mode == scoreboard || $mode == advancements || $mode == loot || $mode == decor || $mode == bundles || $mode == functions || $mode == storage || $mode == village || $mode == raid || $mode == boat || $mode == mounts || $mode == far-mobs ) && $status == 0 ]]; then
         mv server.log first-server.log
         run_visit "--$mode-restart"
     fi
@@ -270,6 +270,10 @@ case "$mode" in
     village)
         grep -Fq 'one farmer claimed the composter' bot.txt
         grep -Fq 'unloaded claim survived and map points to the village' bot.txt
+        ;;
+    raid)
+        grep -Fq 'The same two raiders came back after the restart' bot.txt
+        grep -Fq 'Won the raid after the restart' bot.txt
         ;;
     sculk) grep -Fq "Sculk sensor lit the lamp for footsteps and a goat horn" bot.txt ;;
     wither) grep -Fq "Wither charged, exploded and took damage" bot.txt ;;

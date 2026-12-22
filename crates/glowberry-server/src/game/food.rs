@@ -117,16 +117,7 @@ impl Game {
             _ => None,
         };
         if let Some(level) = omen {
-            let fresh = self.players[index].effects.level("minecraft:bad_omen") == 0;
-            if self.add_effect(target, Effect::bad_omen(level)) && fresh {
-                self.entity_sound_from(
-                    "minecraft:event.mob_effect.bad_omen",
-                    position,
-                    1.,
-                    1.,
-                    SoundSource::Players as i32,
-                );
-            }
+            self.add_effect(target, Effect::bad_omen(level));
         }
         if let Some(Some(Component::Other(V::List(effects)))) =
             component(stack, "minecraft:suspicious_stew_effects")

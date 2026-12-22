@@ -56,6 +56,7 @@
 //! With `--villager` it trades with a farmer and checks a baby villager refuses.
 //! With `--village` and `--village-restart` it checks claims and a cartographer map.
 //! With `--far-mobs` and `--far-mobs-restart` it looks for entities summoned far from any player after a kill.
+//! With `--raid` and `--raid-restart` it calls a raid and wins it after a restart.
 //! With `--villager-breed` it feeds villagers and checks they need a bed to breed.
 //! With `--fortress` it fights a blaze, a wither skeleton and a magma cube, and
 //! checks a monster spawner.
@@ -124,6 +125,7 @@ mod piglin;
 mod piston_entities;
 mod plants;
 mod projectiles;
+mod raid;
 mod recipe;
 mod redstone;
 mod ride;
@@ -261,6 +263,8 @@ async fn main() -> AppExit {
             "--zombie" => state.zombie = true,
             "--zombie-variants" => state.zombie_variants = true,
             "--illagers" => state.illagers = true,
+            "--raid" => state.raid = Some(raid::Visit::Start),
+            "--raid-restart" => state.raid = Some(raid::Visit::Return),
             "--storm" => state.storm = true,
             "--creeper" => state.creeper = true,
             "--hostiles" => state.hostiles = true,
@@ -391,6 +395,7 @@ pub struct State {
     zombie: bool,
     zombie_variants: bool,
     illagers: bool,
+    raid: Option<raid::Visit>,
     storm: bool,
     creeper: bool,
     hostiles: bool,
@@ -575,6 +580,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.illagers {
         return illagers::handle(bot, event).await;
+    }
+    if let Some(visit) = state.raid {
+        return raid::handle(bot, event, visit).await;
     }
     if state.zombie_variants {
         return zombie_variants::handle(bot, event).await;

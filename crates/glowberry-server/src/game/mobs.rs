@@ -769,7 +769,15 @@ impl Game {
         if self.entities.mob(slot).ty.hooks.attack == Some(crate::entity::mob::AttackGoal::Gaze) {
             return self.hurt_enderman(slot, amount, source, attack, looting, bypass);
         }
-        self.hurt_mob_from(slot, amount, source, attack, looting, bypass)
+        if self.world.raids.list.is_empty() || self.entities.mob(slot).health <= 0. {
+            return self.hurt_mob_from(slot, amount, source, attack, looting, bypass);
+        }
+        self.raider_hit(slot);
+        let hurt = self.hurt_mob_from(slot, amount, source, attack, looting, bypass);
+        if self.entities.mob(slot).health <= 0. {
+            self.raider_killed(slot, attack.cause.map(|(id, _)| id));
+        }
+        hurt
     }
 
     fn hurt_mob_from(

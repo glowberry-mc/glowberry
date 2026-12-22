@@ -101,6 +101,11 @@ impl Dimension {
         self.settings().logical_height
     }
 
+    /// Whether a raid omen can call a raid here.
+    pub const fn can_start_raid(self) -> bool {
+        self.settings().can_start_raid
+    }
+
     /// The dimension type's water evaporation attribute.
     pub const fn water_evaporates(self) -> bool {
         self.settings().water_evaporates

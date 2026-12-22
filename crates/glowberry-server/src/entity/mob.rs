@@ -590,6 +590,8 @@ pub struct MobHooks {
     pub equipment_pickup: EquipmentPickup,
     /// Whether this mob type supports `CanBreakDoors` and breaking doors on Hard.
     pub breaks_doors: bool,
+    /// When its paths go through closed wooden doors, which it opens.
+    pub opens_doors: Option<fn(&Mob) -> bool>,
     /// Immune to everything in the `is_fire` damage tag, and never alight.
     pub fire_immune: bool,
     /// Hurt by 1 each tick spent in water or rain.
@@ -782,6 +784,7 @@ impl MobHooks {
         picks_up_loot: false,
         equipment_pickup: EquipmentPickup::Standard,
         breaks_doors: false,
+        opens_doors: None,
         fire_immune: false,
         water_sensitive: false,
         flight: None,

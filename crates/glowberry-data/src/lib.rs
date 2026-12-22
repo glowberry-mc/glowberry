@@ -434,6 +434,7 @@ pub struct DimensionType {
     pub has_fixed_time: bool,
     pub default_clock: Option<&'static str>,
     pub water_evaporates: bool,
+    pub can_start_raid: bool,
     pub snow_golem_melts: bool,
     pub fast_lava: bool,
     pub infiniburn: TagKey,

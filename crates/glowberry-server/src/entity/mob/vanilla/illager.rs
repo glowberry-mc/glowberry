@@ -54,6 +54,7 @@ const fn melee(damage: f32, speed: f64) -> Melee {
 }
 
 pub(super) const RAIDER: MobHooks = MobHooks {
+    persistent: Some(|mob| raid(mob).is_some()),
     summoned: Some(|mob, nbt, _| {
         if !nbt.contains("equipment") {
             equip(mob);
@@ -126,6 +127,7 @@ const VINDICATOR: MobType = MobType {
     sounds: &sounds!("vindicator"),
     hooks: MobHooks {
         attack: Some(AttackGoal::Raider(Role::Vindicator)),
+        opens_doors: Some(|mob| raid(mob).is_some()),
         ..RAIDER
     },
     ..skeleton::SKELETON
@@ -376,7 +378,8 @@ pub fn equip(mob: &mut Mob) {
     }
 }
 
-pub fn banner(mob: &mut Mob) {
+/// The banner a captain wears, as saved.
+fn ominous_banner() -> Compound {
     let layers = [
         ("cyan", "rhombus"),
         ("light_gray", "stripe_bottom"),
@@ -411,14 +414,26 @@ pub fn banner(mob: &mut Mob) {
                 vec![Tag::from("minecraft:banner_patterns")],
             ),
         );
-    let head = Compound::new()
+    Compound::new()
         .with("id", "minecraft:white_banner")
         .with("count", 1_i32)
-        .with("components", components);
+        .with("components", components)
+}
+
+pub fn is_ominous(stack: &ItemStack) -> bool {
+    static BANNER: OnceLock<ItemStack> = OnceLock::new();
+    stack.item().name() == "minecraft:white_banner"
+        && crate::inventory::same_stack(
+            stack,
+            BANNER.get_or_init(|| ItemStack::from_nbt(&ominous_banner()).unwrap()),
+        )
+}
+
+pub fn banner(mob: &mut Mob) {
     let extra = Arc::make_mut(mob.extra.get_or_insert_with(Default::default));
     extra.insert("PatrolLeader", true);
     for (key, value) in [
-        ("equipment", Tag::compound(head)),
+        ("equipment", Tag::compound(ominous_banner())),
         ("drop_chances", Tag::Float(2.)),
     ] {
         if extra.compound(key).is_none() {
@@ -426,6 +441,48 @@ pub fn banner(mob: &mut Mob) {
         }
         extra.compound_mut(key).unwrap().insert("head", value);
     }
+}
+
+/// The raid a raider has joined. Vanilla's own keys hold it, so a raider
+/// loads into the raid it left.
+pub fn raid(mob: &Mob) -> Option<i32> {
+    mob.extra.as_ref()?.int("RaidId")
+}
+
+pub fn join_raid(mob: &mut Mob, raid: i32, wave: i32) {
+    let extra = Arc::make_mut(mob.extra.get_or_insert_with(Default::default));
+    extra.insert("RaidId", raid);
+    extra.insert("Wave", wave);
+}
+
+/// The wave it came with stays on its record.
+pub fn leave_raid(mob: &mut Mob) {
+    if raid(mob).is_some() {
+        Arc::make_mut(mob.extra.as_mut().unwrap()).remove("RaidId");
+    }
+}
+
+/// Whether it would join a raid it wandered into. Every raider would but
+/// a witch, which only does if it came with a patrol or a wave.
+pub fn joins_raids(mob: &Mob) -> bool {
+    if mob.ty.hooks.attack == Some(AttackGoal::Witch) {
+        mob.state[2] != 0
+    } else {
+        mob.extra
+            .as_ref()
+            .is_none_or(|extra| extra.bool("CanJoinRaid") != Some(false))
+    }
+}
+
+/// Marks a witch as one that came with a wave.
+pub fn recruit_witch(mob: &mut Mob) {
+    mob.state[2] = 1;
+}
+
+pub fn is_captain(mob: &Mob) -> bool {
+    mob.extra
+        .as_ref()
+        .is_some_and(|extra| extra.bool("PatrolLeader") == Some(true))
 }
 
 const SNOW_GOLEM: MobType = MobType {

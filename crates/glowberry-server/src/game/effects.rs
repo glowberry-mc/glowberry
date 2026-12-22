@@ -1,7 +1,7 @@
 //! Applies status effects to living entities on the game thread.
 
 use glowberry_data::{Aabb, EntityTypeId, StaticRegistry, block, tags};
-use glowberry_protocol::packets::play::{self, AttributeModifier, EntityData};
+use glowberry_protocol::packets::play::{self, AttributeModifier, EntityData, SoundSource};
 use glowberry_protocol::{encode, packets::block::BlockPos};
 use smallvec::SmallVec;
 
@@ -251,11 +251,23 @@ impl Game {
         if immunity.is_some_and(|tag| tag.contains(target.entity_type(self).0)) {
             return false;
         }
+        // An omen is heard as it starts, whatever brings it.
+        let sound = match effect.id.name() {
+            "minecraft:bad_omen" => Some("minecraft:event.mob_effect.bad_omen"),
+            "minecraft:raid_omen" => Some("minecraft:event.mob_effect.raid_omen"),
+            "minecraft:trial_omen" => Some("minecraft:event.mob_effect.trial_omen"),
+            _ => None,
+        }
+        .filter(|_| target.effects(self).level(effect.id.name()) == 0);
         let entity_id = target.id(self);
         let Some(packet) = target.effects(self).add(entity_id, effect) else {
             return false;
         };
         self.status_packet(target, Change::Updated(packet));
+        if let (Some(sound), Living::Player(index)) = (sound, target) {
+            let at = self.players[index].position;
+            self.entity_sound_from(sound, at, 1., 1., SoundSource::Players as i32);
+        }
         self.effect_metadata_changed(target, source_id);
         true
     }
@@ -350,7 +362,7 @@ impl Game {
         });
     }
 
-    fn tick_effects(&mut self, target: Living, age: u64, undead: bool) {
+    pub(super) fn tick_effects(&mut self, target: Living, age: u64, undead: bool) {
         if target.health(self) > 0.0 {
             let actions: SmallVec<[Action; 4]> = target
                 .effects(self)
@@ -491,7 +503,7 @@ impl Game {
             return;
         }
         let target = Living::Player(index);
-        if self.players[index].effects.iter().next().is_some() {
+        if self.players[index].effects.iter().next().is_some() && !self.tick_omens(index) {
             self.tick_effects(target, self.ticks, false);
         }
         let powder = in_powder_snow(&self.world, self.players[index].hitbox());

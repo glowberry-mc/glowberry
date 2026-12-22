@@ -56,6 +56,7 @@ mod population;
 mod portals;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod pregen;
+pub(crate) mod raids;
 #[cfg(test)]
 mod save_test;
 pub(crate) mod schedule;
@@ -575,6 +576,7 @@ pub struct World {
     pub(crate) lodestones: lodestones::Lodestones,
     pub(crate) forced: forced::Forced,
     pub(crate) claims: claims::Claims,
+    pub(crate) raids: raids::Raids,
     end_exit: end_exit::Exit,
     /// Only non-empty entity chunks and read errors need a game-thread reply.
     entities_read: Vec<(ChunkPos, Result<Box<EntityRead>, ()>)>,
@@ -790,6 +792,7 @@ impl World {
             homes,
         );
         world.claims = claims::Claims::read(dir, dimension);
+        world.raids = raids::Raids::read(dir, dimension);
         world.lodestones = lodestones::Lodestones::read(dir, dimension);
         world.forced = forced::Forced::read(dir, dimension);
         world.overworld = overworld;
@@ -919,6 +922,7 @@ impl World {
                 self.homes.in_dimension(dimension),
             );
             world.claims = claims::Claims::read(&self.dir, dimension);
+            world.raids = raids::Raids::read(&self.dir, dimension);
             world.lodestones = lodestones::Lodestones::read(&self.dir, dimension);
             world.forced = forced::Forced::read(&self.dir, dimension);
             if dimension == Dimension::End {
@@ -988,6 +992,7 @@ impl World {
             hearts: Vec::new(),
             portals,
             claims: Default::default(),
+            raids: Default::default(),
             lodestones: Default::default(),
             forced: Default::default(),
             end_exit: end_exit::Exit::IDLE,
@@ -2739,6 +2744,9 @@ impl World {
         }
         if let Some(data) = self.forced.snapshot() {
             self.io.send(Request::SaveDimensionData(forced::FILE, data));
+        }
+        if let Some(data) = self.raids.snapshot() {
+            self.io.send(Request::SaveDimensionData(raids::FILE, data));
         }
         if let Some(blocks) = self.portals.take_unsaved() {
             self.io.send(Request::SavePortals(blocks));

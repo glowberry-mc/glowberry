@@ -294,6 +294,9 @@ ticks when the target is at y 0 and the captain is at y -60.
 The [mob probe](../mob-probe/README.md#illagers-and-witches)
 covers combat and saves.
 
+The [raid recordings](../mob-probe/README.md#raids) cover a wave's raiders and
+where they land.
+
 ## Phantom packs
 
 Run `tools/spawn-probe/run.sh phantoms > phantoms.txt` outside the tracked

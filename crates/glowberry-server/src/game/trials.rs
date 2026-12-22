@@ -14,7 +14,7 @@ use glowberry_protocol::{
     item::ItemStack,
     packets::{
         block::{BlockPos, LevelEvent, Sound},
-        play::{GameMode, SoundSource},
+        play::GameMode,
     },
 };
 
@@ -467,13 +467,6 @@ impl Game {
         let target = Living::Player(index);
         self.clear_effects(target, EffectId::named("minecraft:bad_omen"));
         self.add_effect(target, Effect::omen("minecraft:trial_omen", ticks, 0));
-        self.entity_sound_from(
-            "minecraft:event.mob_effect.trial_omen",
-            self.players[index].position,
-            1.,
-            1.,
-            SoundSource::Players as i32,
-        );
         Some(index)
     }
 
