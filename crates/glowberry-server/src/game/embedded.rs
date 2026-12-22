@@ -197,7 +197,9 @@ impl Embedded {
         let files = Files::new(files, base);
         let game = host.run(|| {
             let world = World::embedded(&config, files.clone(), rules)?;
-            Ok::<_, String>(Game::new(Shared::local(config), world))
+            let mut game = Game::new(Shared::local(config), world);
+            super::commands::functions::load(&mut game);
+            Ok::<_, String>(game)
         })?;
         let (send, events) = mpsc::channel();
         Ok(Self {

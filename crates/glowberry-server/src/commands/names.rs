@@ -137,6 +137,8 @@ pub(super) fn plain(message: &Text) -> String {
 fn append_text(tag: &Tag, text: &mut String) {
     match tag {
         Tag::Int(n) => text.push_str(&n.to_string()),
+        Tag::Long(n) => text.push_str(&n.to_string()),
+        Tag::Float(n) => text.push_str(&format!("{n:?}")),
         Tag::String(value) => text.push_str(value),
         Tag::List(parts) => {
             for part in parts {

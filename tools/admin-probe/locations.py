@@ -84,10 +84,9 @@ class Server:
             "".join(f"{key}={value}\n" for key, value in settings.items()))
         env = dict(os.environ, GLOWBERRY_DATA_DIR=str(data), GLOWBERRY_EXPERIMENTAL_END="true")
         env.setdefault("GLOWBERRY_CACHE", str(work.parent / "cache"))
-        jar = os.getenv("GLOWBERRY_SERVER_JAR", root / f"data/server-{version['id']}.jar")
         command = [binary] if binary else [
             "java", "-XX:ActiveProcessorCount=2", "-Xmx2G", "-Djdk.net.hosts.file=hosts",
-            "-Dhttps.proxyHost=127.0.0.1", "-Dhttps.proxyPort=1", "-jar", str(jar), "nogui",
+            "-Dhttps.proxyHost=127.0.0.1", "-Dhttps.proxyPort=1", *self.vanilla(), "nogui",
         ]
         self.log = (work / "console.log").open("a+")
         self.began = self.log.seek(0, os.SEEK_END)
@@ -95,6 +94,10 @@ class Server:
             ["nice", "-n", "15", *command], cwd=work, stdin=subprocess.PIPE, stdout=self.log,
             stderr=subprocess.STDOUT, text=True, env=env)
         self.client = None
+
+    def vanilla(self):
+        """What Java is told to run."""
+        return ["-jar", str(os.getenv("GLOWBERRY_SERVER_JAR", root / f"data/server-{version['id']}.jar"))]
 
     def row(self, *cells):
         self.out.write("\t".join(map(str, cells)) + "\n")

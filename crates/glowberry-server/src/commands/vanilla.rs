@@ -98,6 +98,7 @@ pub(super) fn register(commands: &mut Dispatcher, has_feature: &dyn Fn(&str) -> 
     );
     commands.register(literal("tp").requires(2).redirect(teleport_node));
     chain::register(commands);
+    functions::register(commands);
     tags::register(commands);
     scoreboard::register(commands);
     admin::register(commands);
@@ -256,6 +257,9 @@ fn kill(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Co
     if count == 0 {
         return Err(CommandError::new("argument.entity.notfound.entity"));
     }
+    let source = source.pinned(game);
+    let source_name = source.name(game);
+    let home = game.dimension();
 
     let mut name = None;
     let mut discard = std::collections::HashSet::new();
@@ -318,12 +322,12 @@ fn kill(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Co
         }
     }
     {
-        let source = Sender::restore(game, sender);
+        game.enter(home);
         let response = match name {
             Some(name) => Text::translate("commands.kill.success.single", [name.into()]),
             None => Text::translate("commands.kill.success.multiple", [(count as i32).into()]),
         };
-        feedback(game, source, response);
+        feedback_from(game, source, &source_name, response);
     }
     Ok(())
 }
@@ -612,7 +616,7 @@ fn kick(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Co
             .unwrap_or_else(|| Text::plain(message.raw.to_owned())),
         _ => Text::translate("multiplayer.disconnect.kicked", []),
     };
-    let source_conn = source.conn(game);
+    let source = source.pinned(game);
     let sender = source.name(game);
     let Some(Argument::Entity(selector, _)) = context.get("targets") else {
         unreachable!()
@@ -635,7 +639,7 @@ fn kick(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Co
             "commands.kick.success",
             [name.into(), reason.clone().into()],
         );
-        send_feedback(game, source_conn, &sender, text);
+        feedback_from(game, source, &sender, text);
     }
     Ok(())
 }
@@ -656,9 +660,9 @@ fn teleport(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<()
     if targets.is_empty() {
         return Err(CommandError::new("argument.entity.notfound.entity"));
     }
-    let (origin, yaw, pitch) = source.location(game, context);
+    let (origin, yaw, pitch) = source.location(game);
     let dimension = game.dimension();
-    let sender = source.conn(game);
+    let source = source.pinned(game);
     let sender_name = source.name(game);
     let (position, rotation, relative, location) =
         if let Some(Argument::Position(location)) = context.get("location") {
@@ -736,7 +740,7 @@ fn teleport(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<()
     } else {
         teleport_location_response(single, who, position)
     };
-    send_feedback(game, sender, &sender_name, response);
+    feedback_from(game, source, &sender_name, response);
     Ok(())
 }
 

@@ -16,6 +16,11 @@ use super::{
     policy::{self, Verdict},
 };
 
+/// The most a JSON resource can hold.
+const MAX_RESOURCE: u64 = 1 << 20;
+/// Generated functions run to megabytes.
+const MAX_FUNCTION: u64 = 64 << 20;
+
 /// Directory names vanilla read before 1.21 and no longer does. A pack that
 /// still uses them does nothing in vanilla either, which is worth saying.
 const LEGACY_KINDS: [&str; 13] = [
@@ -84,7 +89,9 @@ pub fn classify(rest: &str) -> Kind<'_> {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Report {
-    pub functions: BTreeSet<Box<str>>,
+    /// Function files by id.
+    pub functions: BTreeMap<String, Vec<u8>>,
+    pub function_tags: BTreeMap<String, Vec<u8>>,
     /// Advancements, block transformers and supported recipes
     /// in the same layout as the server jar.
     pub recipes: BTreeMap<String, Vec<u8>>,
@@ -110,21 +117,30 @@ impl Report {
                 continue;
             };
             let kind = classify(rest);
-            // Keep only names so execute can distinguish absent functions from inert ones.
-            if let Some(id) = rest
-                .strip_prefix("function/")
-                .and_then(|p| p.strip_suffix(".mcfunction"))
-            {
-                report.functions.insert(format!("{namespace}:{id}").into());
-            } else if let Some(id) = rest
-                .strip_prefix("tags/function/")
-                .and_then(|p| p.strip_suffix(".json"))
-            {
-                report.functions.insert(format!("#{namespace}:{id}").into());
-            }
             let label = match kind {
+                Kind::Element("function") => {
+                    let name = rest
+                        .strip_prefix("function/")
+                        .and_then(|name| name.strip_suffix(".mcfunction"))
+                        .expect("classified by both");
+                    let bytes = resource(pack, &path, &mut archive, MAX_FUNCTION)?;
+                    report
+                        .functions
+                        .insert(format!("{namespace}:{name}"), bytes);
+                    continue;
+                }
+                Kind::Tags("function") => {
+                    let name = rest
+                        .strip_prefix("tags/function/")
+                        .and_then(|name| name.strip_suffix(".json"))
+                        .expect("classified by both");
+                    let bytes = resource(pack, &path, &mut archive, MAX_RESOURCE)?;
+                    let id = format!("{namespace}:{name}");
+                    report.function_tags.insert(id, bytes);
+                    continue;
+                }
                 Kind::Element("block_transformer") if is_baked_resource(&path) => {
-                    let bytes = resource(pack, &path, &mut archive)?;
+                    let bytes = resource(pack, &path, &mut archive, MAX_RESOURCE)?;
                     glowberry_data::transform::validate(&bytes).map_err(|field| {
                         io::Error::new(
                             io::ErrorKind::InvalidData,
@@ -135,7 +151,7 @@ impl Report {
                     continue;
                 }
                 Kind::Element("advancement") => {
-                    let bytes = resource(pack, &path, &mut archive)?;
+                    let bytes = resource(pack, &path, &mut archive, MAX_RESOURCE)?;
                     if let Ok(doc) = serde_json::from_slice::<serde_json::Value>(&bytes)
                         && doc["criteria"].is_object()
                     {
@@ -145,7 +161,7 @@ impl Report {
                     "advancement".to_owned()
                 }
                 Kind::Element("recipe") => {
-                    let bytes = resource(pack, &path, &mut archive)?;
+                    let bytes = resource(pack, &path, &mut archive, MAX_RESOURCE)?;
                     if let Ok(doc) = serde_json::from_slice::<serde_json::Value>(&bytes)
                         && let Some(kind) = doc["type"].as_str()
                         && (glowberry_data::recipes::CraftingKind::lookup(kind).is_some()
@@ -241,8 +257,8 @@ fn resource(
     pack: &Found,
     path: &str,
     archive: &mut Option<Archive<fs::File>>,
+    limit: u64,
 ) -> io::Result<Vec<u8>> {
-    const LIMIT: u64 = 1 << 20;
     if pack.zip && archive.is_none() {
         *archive = Some(Archive::open(fs::File::open(&pack.path)?)?);
     }
@@ -256,8 +272,8 @@ fn resource(
     for root in roots {
         let name = format!("{root}data/{path}");
         let bytes = match archive {
-            Some(zip) => zip.read(&name, LIMIT)?,
-            None => super::read_file(&pack.path.join(name), LIMIT)?,
+            Some(zip) => zip.read(&name, limit)?,
+            None => super::read_file(&pack.path.join(name), limit)?,
         };
         if let Some(bytes) = bytes {
             return Ok(bytes);

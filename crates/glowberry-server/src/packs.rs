@@ -1,6 +1,6 @@
 //! Data packs: finding them, settling which are on, and saying what Glowberry
 //! does with what they hold. Advancements, block transformers and supported recipes
-//! feed the data image.
+//! feed the data image. Functions go to the game thread, which compiles them.
 //! Other resources are reported, and unsafe changes stop the world opening.
 //!
 //! Packs come from `mods/` beside the server, for every world, and from the
@@ -69,16 +69,25 @@ pub struct Listed {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Packs {
     listed: Vec<Listed>,
-    functions: Box<[Box<str>]>,
+}
+
+/// A function or function tag file, and the pack it came from.
+pub struct FunctionFile {
+    pub id: String,
+    pub pack: String,
+    pub bytes: Vec<u8>,
+}
+
+/// What the enabled packs hold for `/function`, until the game compiles it.
+#[derive(Default)]
+pub struct FunctionFiles {
+    /// One file per id, from the highest pack that has it.
+    pub functions: Vec<FunctionFile>,
+    /// Every file, lowest pack first: a tag adds to those below.
+    pub tags: Vec<FunctionFile>,
 }
 
 impl Packs {
-    pub fn has_function(&self, id: &str) -> bool {
-        self.functions
-            .binary_search_by(|name| name.as_ref().cmp(id))
-            .is_ok()
-    }
-
     pub fn enabled(&self) -> impl Iterator<Item = &Listed> {
         self.listed.iter().filter(|pack| pack.enabled)
     }
@@ -131,6 +140,7 @@ pub struct Opened {
     pub packs: Packs,
     pub lists: Option<Lists>,
     pub recipes: Option<glowberry_bake::MemorySource>,
+    pub functions: FunctionFiles,
 }
 
 /// Finds the packs for a world, settles which are on and reports what each
@@ -151,6 +161,7 @@ pub fn open(mods: &Path, world: &Path, level: Option<&LevelData>) -> Result<Open
             packs: Packs::default(),
             lists: None,
             recipes: None,
+            functions: FunctionFiles::default(),
         });
     }
 
@@ -173,7 +184,8 @@ pub fn open(mods: &Path, world: &Path, level: Option<&LevelData>) -> Result<Open
     let Selection { on, off, lists } = select(saved, local, wants_features)?;
     enabled.extend(on);
 
-    let mut functions = std::collections::BTreeSet::new();
+    let mut functions = std::collections::BTreeMap::new();
+    let mut tags = Vec::new();
     let mut recipes = std::collections::BTreeMap::new();
     let mut refusals = Vec::new();
     for pack in &enabled {
@@ -181,7 +193,15 @@ pub fn open(mods: &Path, world: &Path, level: Option<&LevelData>) -> Result<Open
             .map_err(|e| format!("data pack {} can't be read: {e}", pack.id))
             .and_then(|report| {
                 report.log(pack)?;
-                functions.extend(report.functions);
+                let file = |(id, bytes): (String, Vec<u8>)| FunctionFile {
+                    id,
+                    pack: pack.id.clone(),
+                    bytes,
+                };
+                tags.extend(report.function_tags.into_iter().map(file));
+                for file in report.functions.into_iter().map(file) {
+                    functions.insert(file.id.clone(), file);
+                }
                 recipes.extend(report.recipes);
                 Ok(())
             });
@@ -207,9 +227,10 @@ pub fn open(mods: &Path, world: &Path, level: Option<&LevelData>) -> Result<Open
     packs.extend(enabled.map(listed(Origin::World, true)));
     packs.extend(off.into_iter().map(listed(Origin::World, false)));
     Ok(Opened {
-        packs: Packs {
-            listed: packs,
-            functions: functions.into_iter().collect(),
+        packs: Packs { listed: packs },
+        functions: FunctionFiles {
+            functions: functions.into_values().collect(),
+            tags,
         },
         lists,
         recipes: (!recipes.is_empty()).then(|| glowberry_bake::MemorySource::new(recipes)),

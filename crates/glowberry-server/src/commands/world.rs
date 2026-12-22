@@ -212,7 +212,7 @@ pub(super) fn resolve_block_pos(
         return None;
     };
     let source = source.into();
-    let (pos, yaw, pitch) = source.location(game, context);
+    let (pos, yaw, pitch) = source.location(game);
     let pos = match source {
         Sender::Branch(s) if coords.local => s.anchor(game),
         _ => pos,
@@ -525,7 +525,7 @@ fn setworldspawn(
     }
     let [yaw, pitch] = match context.get("rotation") {
         Some(Argument::Rotation(rot)) => {
-            let (_, yaw, pitch) = source.location(game, context);
+            let (_, yaw, pitch) = source.location(game);
             rot.rotation([yaw, pitch])
         }
         _ => [0.0, 0.0],
@@ -583,7 +583,7 @@ fn spawnpoint(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<
     }
     let [yaw, pitch] = match context.get("rotation") {
         Some(Argument::Rotation(rot)) => {
-            let (_, yaw, pitch) = source.location(game, context);
+            let (_, yaw, pitch) = source.location(game);
             rot.rotation([yaw, pitch])
         }
         _ => [0.0, 0.0],
@@ -1189,7 +1189,7 @@ mod tests {
         let parsed = game.commands.dispatcher.parse(cmd, 0, 4);
         if let Some(run_cmd) = parsed.execute.filter(|_| parsed.cursor == cmd.len()) {
             let mut outcome = None;
-            chain::run(
+            run::line(
                 game,
                 Sender::Player(0),
                 cmd,
@@ -1340,7 +1340,7 @@ mod tests {
         game.enter(crate::world::Dimension::End);
         let parsed = game.commands.dispatcher.parse("time query time", 0, 4);
         let mut end_res = None;
-        chain::run(
+        run::line(
             &mut game,
             Sender::Console,
             "time query time",
@@ -1552,7 +1552,7 @@ mod tests {
 
             while let Some(line) = lines.next() {
                 if let Some(setup) = line.strip_prefix("setup\t") {
-                    dispatch(game, Sender::Player(0), setup, 4, None);
+                    dispatch(game, Sender::Player(0), setup, 4);
                     drain_packets(rx);
                     continue;
                 }

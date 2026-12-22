@@ -67,6 +67,15 @@ impl<'a> Cursor<'a> {
     }
 
     pub fn string(&mut self) -> Result<String, CommandError> {
+        self.text(false)
+    }
+
+    /// A string as SNBT writes it, which has more escapes than an argument.
+    pub fn snbt_string(&mut self) -> Result<String, CommandError> {
+        self.text(true)
+    }
+
+    fn text(&mut self, snbt: bool) -> Result<String, CommandError> {
         let Some(quote @ ('\'' | '"')) = self.peek() else {
             return Ok(self.word().to_owned());
         };
@@ -77,6 +86,7 @@ impl<'a> Cursor<'a> {
                 ch if ch == quote => return Ok(value),
                 '\\' => match self.read() {
                     Some(ch) if ch == quote || ch == '\\' => value.push(ch),
+                    Some(ch) if snbt && let Some(ch) = self.escape(ch) => value.push(ch),
                     Some(ch) => {
                         return Err(CommandError::with_args(
                             "parsing.quote.escape",
@@ -90,6 +100,27 @@ impl<'a> Cursor<'a> {
             }
         }
         Err(self.error("parsing.quote.expected.end"))
+    }
+
+    /// What a letter after a backslash stands for in SNBT.
+    fn escape(&mut self, letter: char) -> Option<char> {
+        let digits = match letter {
+            'b' => return Some('\u{8}'),
+            'f' => return Some('\u{c}'),
+            'n' => return Some('\n'),
+            'r' => return Some('\r'),
+            's' => return Some(' '),
+            't' => return Some('\t'),
+            '\'' | '"' => return Some(letter),
+            'x' => 2,
+            'u' => 4,
+            'U' => 8,
+            _ => return None,
+        };
+        let code = self.rest().get(..digits)?;
+        let ch = char::from_u32(u32::from_str_radix(code, 16).ok()?)?;
+        self.pos += digits;
+        Some(ch)
     }
 
     pub fn error(&self, key: &'static str) -> CommandError {
@@ -488,15 +519,6 @@ impl Selector {
                 .mob_slots()
                 .map(|slot| (Living::Mob(slot), &game.entities, slot)),
         )
-    }
-
-    /// Explicit selector coordinates override the sign's position one axis at a time.
-    pub fn set_origin(&mut self, position: [f64; 3]) {
-        if let Self::Query(query) = self {
-            for (axis, fallback) in query.origin.iter_mut().zip(position) {
-                axis.get_or_insert(fallback);
-            }
-        }
     }
 
     pub fn select_players(&self, game: &Game, source: Sender) -> Vec<ConnId> {
@@ -1019,7 +1041,6 @@ pub(super) fn parse_float(
 }
 
 pub(super) fn parse_time(reader: &mut Cursor<'_>, min: i32) -> Result<i32, CommandError> {
-    let start = reader.pos;
     let amount = reader.number()?;
     let unit = match reader.peek() {
         Some(ch) if ch.is_ascii_alphabetic() => {
@@ -1032,13 +1053,21 @@ pub(super) fn parse_time(reader: &mut Cursor<'_>, min: i32) -> Result<i32, Comma
         'd' => 24_000.0,
         's' => 20.0,
         't' => 1.0,
-        _ => return Err(CommandError::at("argument.time.invalid_unit", start)),
+        _ => return Err(CommandError::at("argument.time.invalid_unit", reader.pos)),
     };
-    let ticks = (amount * scale).round() as i32;
+    let ticks = (amount * scale).round();
+    if ticks > f64::from(i32::MAX) {
+        return Err(CommandError::with_args(
+            "argument.time.tick_count_too_high",
+            [i32::MAX.into(), (ticks as i64).into()],
+            Some(reader.pos),
+        ));
+    }
+    let ticks = ticks as i32;
     if ticks < min {
         return Err(CommandError::with_args(
             "argument.time.tick_count_too_low",
-            [min.into(), ticks.into()],
+            [min.into(), i64::from(ticks).into()],
             Some(reader.pos),
         ));
     }
@@ -1049,23 +1078,39 @@ pub(super) fn parse_resource_location<'a>(
     reader: &mut Cursor<'a>,
 ) -> Result<&'a str, CommandError> {
     let start = reader.pos;
+    let id = read_id(reader)?;
+    if id.is_empty() {
+        return Err(CommandError::at("argument.id.invalid", start));
+    }
+    Ok(id)
+}
+
+/// A function's name, or a tag's after a `#`. Vanilla lets either be empty.
+pub(super) fn parse_function(reader: &mut Cursor<'_>) -> Result<String, CommandError> {
+    let mark = if reader.eat('#') { "#" } else { "" };
+    let id = read_id(reader)?;
+    Ok(format!("{mark}{}", normalise_id(id)))
+}
+
+fn read_id<'a>(reader: &mut Cursor<'a>) -> Result<&'a str, CommandError> {
+    let start = reader.pos;
     while reader.peek().is_some_and(|ch| {
         ch.is_ascii_lowercase() || ch.is_ascii_digit() || matches!(ch, '_' | '-' | '.' | ':' | '/')
     }) {
         reader.read();
     }
     let id = &reader.input[start..reader.pos];
-    if id.is_empty() || id.matches(':').count() > 1 {
+    if id.matches(':').count() > 1 {
         return Err(CommandError::at("argument.id.invalid", start));
     }
     Ok(id)
 }
 
 pub(super) fn normalise_id(raw: &str) -> std::borrow::Cow<'_, str> {
-    if raw.contains(':') {
-        std::borrow::Cow::Borrowed(raw)
-    } else {
-        std::borrow::Cow::Owned(format!("minecraft:{raw}"))
+    match raw.split_once(':') {
+        Some(("", path)) => std::borrow::Cow::Owned(format!("minecraft:{path}")),
+        Some(_) => std::borrow::Cow::Borrowed(raw),
+        None => std::borrow::Cow::Owned(format!("minecraft:{raw}")),
     }
 }
 
@@ -1507,7 +1552,7 @@ fn parse_snbt(reader: &mut Cursor<'_>, depth: usize) -> Result<Tag, CommandError
     match reader.peek() {
         Some('{') => parse_snbt_compound(reader, depth).map(Tag::compound),
         Some('[') => parse_snbt_list_or_array(reader, depth),
-        Some('"' | '\'') => Ok(Tag::string(reader.string()?)),
+        Some('"' | '\'') => Ok(Tag::string(reader.snbt_string()?)),
         Some(_) => parse_snbt_scalar(reader),
         None => Err(reader.error("parsing.expected.value")),
     }
@@ -1515,7 +1560,8 @@ fn parse_snbt(reader: &mut Cursor<'_>, depth: usize) -> Result<Tag, CommandError
 
 pub(super) fn parse_compound(reader: &mut Cursor<'_>) -> Result<Compound, CommandError> {
     if reader.peek() != Some('{') {
-        return Err(reader.error("parsing.expected.compound"));
+        parse_snbt(reader, 0)?;
+        return Err(reader.error("argument.nbt.expected.compound"));
     }
     parse_snbt_compound(reader, 0)
 }
@@ -1530,7 +1576,7 @@ fn parse_snbt_compound(reader: &mut Cursor<'_>, depth: usize) -> Result<Compound
     loop {
         reader.skip_whitespace();
         let start = reader.pos;
-        let key = reader.string()?;
+        let key = reader.snbt_string()?;
         if reader.pos == start {
             return Err(reader.error("parsing.expected.key"));
         }
@@ -1687,7 +1733,7 @@ fn parse_snbt_scalar(reader: &mut Cursor<'_>) -> Result<Tag, CommandError> {
     if let Ok(v) = token.parse::<i32>() {
         return Ok(Tag::Int(v));
     }
-    if token.contains('.')
+    if token.contains(['.', 'e', 'E'])
         && let Ok(v) = token.parse::<f64>()
     {
         return Ok(Tag::Double(v));

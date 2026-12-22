@@ -22,7 +22,7 @@ pub(super) fn trace(mode: &str) -> Option<String> {
     Some(std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display())))
 }
 
-fn hex(text: &str) -> Vec<u8> {
+pub(super) fn hex(text: &str) -> Vec<u8> {
     let pairs = text.as_bytes().chunks(2);
     pairs
         .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
@@ -31,7 +31,7 @@ fn hex(text: &str) -> Vec<u8> {
 
 /// A chat message, unless it announces an advancement. Those carry a
 /// player's UUID.
-fn component(mut body: &[u8]) -> Option<Tag> {
+pub(super) fn component(mut body: &[u8]) -> Option<Tag> {
     let message = tidy(read_network_slice(&mut body, Limits::network()).unwrap());
     let key = message
         .as_compound()
@@ -55,24 +55,30 @@ fn tidy(tag: Tag) -> Tag {
     }
 }
 
-fn plain(tag: &Tag) -> String {
+pub(super) fn plain(tag: &Tag) -> String {
     names::plain(&Text::from_nbt(tag.clone()))
 }
 
-/// A command's success and result, as `execute store` leaves them.
-type Outcome = [String; 2];
+fn function_level(properties: &str) -> u8 {
+    let properties: serde_json::Value = serde_json::from_str(properties).unwrap_or_default();
+    let level = properties["function-permission-level"].as_str();
+    level.map_or(2, |level| level.parse::<i32>().unwrap().clamp(0, 4) as u8)
+}
 
-struct Replay {
-    game: Game,
-    players: Vec<(String, OutboundReceiver)>,
+/// A command's success and result, as `execute store` leaves them.
+pub(super) type Outcome = [String; 2];
+
+pub(super) struct Replay {
+    pub(super) game: Game,
+    pub(super) players: Vec<(String, OutboundReceiver)>,
     /// Chat Alice was sent and nobody has read yet.
     heard: Vec<Tag>,
-    dir: tempfile::TempDir,
+    pub(super) dir: tempfile::TempDir,
 }
 
 impl Replay {
     /// Opens a world with the properties the recording's server had.
-    fn open(dir: tempfile::TempDir, properties: &str) -> Self {
+    pub(super) fn open(dir: tempfile::TempDir, properties: &str) -> Self {
         let level_type = match properties.contains("minecraft:flat") {
             true => LevelType::Flat,
             false => LevelType::Normal,
@@ -85,6 +91,7 @@ impl Replay {
             online_mode: false,
             // As recorded, so no slime joins in.
             difficulty: glowberry_anvil::Difficulty::Peaceful,
+            function_permission_level: function_level(properties),
             ..Config::default()
         };
         Self {
@@ -95,7 +102,7 @@ impl Replay {
         }
     }
 
-    fn join(&mut self, name: &str) {
+    pub(super) fn join(&mut self, name: &str) {
         let (out, packets) = crate::net::play_channel();
         self.game.join(
             crate::game::Joining {
@@ -118,7 +125,7 @@ impl Replay {
     }
 
     /// The chat Alice has been sent since the last time.
-    fn chat(&mut self) -> Vec<Tag> {
+    pub(super) fn chat(&mut self) -> Vec<Tag> {
         self.receive();
         std::mem::take(&mut self.heard)
     }
@@ -159,7 +166,7 @@ impl Replay {
         })
     }
 
-    fn tick(&mut self) {
+    pub(super) fn tick(&mut self) {
         self.game.tick();
         self.receive();
         // Nobody is here to answer, and a slow machine takes a while.
@@ -175,7 +182,7 @@ impl Replay {
 
     /// Lets the world run on. Its workers need real time to load chunks in,
     /// which isn't counted.
-    fn wait(&mut self, seconds: f64) {
+    pub(super) fn wait(&mut self, seconds: f64) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while !self.settled() {
             assert!(std::time::Instant::now() < deadline, "chunks didn't load");
@@ -188,7 +195,7 @@ impl Replay {
     }
 
     /// Lets the chunks around everyone load. Vanilla's `/tp` waits for them.
-    fn arrive(&mut self) {
+    pub(super) fn arrive(&mut self) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         loop {
             self.tick();
@@ -213,7 +220,20 @@ impl Replay {
         }
     }
 
-    fn run(&mut self, command: &str) -> Vec<Tag> {
+    /// The body of the suggestions Alice was sent, in hex.
+    pub(super) fn suggestions(&mut self) -> String {
+        let packets = &mut self.players[0].1;
+        loop {
+            let packet = packets.try_recv().expect("suggestions were sent");
+            let mut r = Reader::new(&packet);
+            if r.varint().unwrap() == id::COMMAND_SUGGESTIONS {
+                let body = r.bytes(r.remaining()).unwrap();
+                return body.iter().map(|byte| format!("{byte:02x}")).collect();
+            }
+        }
+    }
+
+    pub(super) fn run(&mut self, command: &str) -> Vec<Tag> {
         self.chat();
         // A spread can take Alice to another dimension.
         let alice = match self.players.is_empty() {
@@ -221,7 +241,7 @@ impl Replay {
             false => self.game.locate(1),
         };
         let source = alice.map_or(Sender::Console, Sender::Player);
-        dispatch(&mut self.game, source, command, 4, None);
+        dispatch(&mut self.game, source, command, 4);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
         while !self.game.later.is_empty() {
             assert!(std::time::Instant::now() < deadline, "{command} hangs");
@@ -234,7 +254,7 @@ impl Replay {
         messages
     }
 
-    fn field(&mut self, target: &str, path: &str) -> String {
+    pub(super) fn field(&mut self, target: &str, path: &str) -> String {
         let replies = self.run(&format!("data get {target} {path}"));
         let [reply] = &replies[..] else {
             panic!("{target} {path}: {replies:?}");
@@ -246,7 +266,7 @@ impl Replay {
         value.to_owned()
     }
 
-    fn value(&mut self, command: &str) -> (Vec<Tag>, Outcome) {
+    pub(super) fn value(&mut self, command: &str) -> (Vec<Tag>, Outcome) {
         self.game
             .world
             .store_command_data("probe:out", Default::default());
@@ -287,7 +307,7 @@ impl Replay {
         let mut passed = false;
         let game = &mut self.game;
         let context = &parsed.context;
-        chain::run(game, Sender::Console, &command, context, run, |n| {
+        run::line(game, Sender::Console, &command, context, run, |n| {
             passed |= n.is_some_and(|n| n > 0);
         });
         self.game.enter(Dimension::Overworld);
@@ -296,9 +316,10 @@ impl Replay {
 }
 
 /// Saved data as the recording prints it.
-fn json(tag: &Tag) -> serde_json::Value {
+pub(super) fn json(tag: &Tag) -> serde_json::Value {
     match tag {
         Tag::Int(n) => (*n).into(),
+        Tag::Long(n) => (*n).into(),
         Tag::IntArray(numbers) => numbers.to_vec().into(),
         Tag::String(text) => (&**text).into(),
         Tag::List(tags) => tags.iter().map(json).collect(),

@@ -490,6 +490,14 @@ impl World {
                     .expect("inline IO")
                     .data(super::trader::FILE),
             ),
+            schedule: super::schedule::Schedule::load(
+                self.io
+                    .files()
+                    .expect("inline IO")
+                    .data(super::schedule::FILE),
+            ),
+            // An embedded world has no packs.
+            functions: Default::default(),
             rain_level,
             thunder_level,
             players_read: Vec::new(),

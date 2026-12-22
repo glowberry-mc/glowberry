@@ -107,6 +107,7 @@ mod farm;
 mod farm_animals;
 mod fish;
 mod fortress;
+mod functions;
 mod ghast;
 mod glide;
 mod gravity;
@@ -197,6 +198,8 @@ async fn main() -> AppExit {
             "--smelt" => state.smelt = true,
             "--advancements" => state.advancements = Some(false),
             "--advancements-restart" => state.advancements = Some(true),
+            "--functions" => state.functions = Some(false),
+            "--functions-restart" => state.functions = Some(true),
             "--bundles" => state.bundles = Some(false),
             "--bundles-restart" => state.bundles = Some(true),
             "--loot" => state.loot = Some(false),
@@ -349,6 +352,7 @@ pub struct State {
     shelves: bool,
     storage: Option<storage::Visit>,
     bundles: Option<bool>,
+    functions: Option<bool>,
     loot: Option<bool>,
     advancements: Option<bool>,
     aquatic: bool,
@@ -679,6 +683,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if let Some(restart) = state.advancements {
         return advancements::handle(bot, event, state.book, restart).await;
+    }
+    if let Some(restart) = state.functions {
+        return functions::handle(bot, event, restart).await;
     }
     if let Some(restart) = state.bundles {
         return bundles::handle(bot, event, restart).await;

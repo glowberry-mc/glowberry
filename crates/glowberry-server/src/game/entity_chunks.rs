@@ -490,7 +490,9 @@ pub(super) mod tests {
             config,
             shutdown: Default::default(),
         });
-        Game::new(shared, world)
+        let mut game = Game::new(shared, world);
+        crate::game::commands::functions::load(&mut game);
+        game
     }
 
     pub(in crate::game) fn load(game: &mut Game, pos: ChunkPos) {
