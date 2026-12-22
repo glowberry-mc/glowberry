@@ -39,6 +39,7 @@ impl Game {
             mob.ty.hooks.companion(),
             Some(Companion::Cat | Companion::Wolf)
         ) && vanilla::companions::owner(mob).is_none()
+            || mob.ty.riding.swims() && !vanilla::mounts::tame(mob)
         {
             return;
         }

@@ -28,6 +28,7 @@ mod ghast;
 mod guardian;
 pub(super) mod illager;
 mod mounts;
+mod nautilus;
 mod phantom;
 mod pickup;
 mod rabbit;
@@ -392,6 +393,9 @@ impl Game {
             if self.entities.removed(slot) {
                 return;
             }
+        }
+        if self.entities.mob(slot).ty.riding.swims() {
+            self.tick_swimming_mount(slot);
         }
         self.tick_mob_effects(slot);
         if self.entities.mob(slot).ty.hooks.attack == Some(AttackGoal::Vex) {
@@ -931,7 +935,7 @@ impl Game {
             if enchanting::immune(&equipment, mask, context) {
                 return false;
             }
-            let barding = mob.ty.hooks.mount.is_some();
+            let barding = mob.ty.hooks.mount.is_some() || mob.ty.riding.swims();
             if uses_armour && ((2..=5).contains(&slot) || slot == 6 && barding) {
                 let group = if slot == 6 { 9 } else { i32::from(slot) + 2 };
                 let [points, toughness] = armour(&equipment, group);

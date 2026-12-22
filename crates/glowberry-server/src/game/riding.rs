@@ -8,7 +8,10 @@ use super::{
 use crate::entity::{
     BOATS, CARTS, Slot, boat,
     item::BLOCK_DROP_DELAY,
-    mob::{Hazard, Mob, Pursuit, Target, block_at, vanilla::mounts},
+    mob::{
+        Hazard, Mob, Pursuit, Target, block_at,
+        vanilla::{mounts, nautilus::Reins},
+    },
     physics,
     riding::{Drive, Exit, Steering, Vehicle, put_on_saddle},
     saved::{EntityTree, read_uuid, uuid_words},
@@ -42,7 +45,7 @@ pub(super) fn controls(player: &Player, mob: &Mob) -> bool {
         return false;
     }
     match steering(mob) {
-        Some(Steering::Jump) => mounts::tame(mob) && !mounts::sitting(mob),
+        Some(Steering::Jump | Steering::Swim) => mounts::tame(mob) && !mounts::sitting(mob),
         Some(Steering::Stick { item, .. }) => {
             [player.inventory.main_hand(), player.inventory.off_hand()]
                 .iter()
@@ -80,6 +83,14 @@ fn steering_speed(mob: &mut Mob) -> f32 {
     // steps and includes one tick just beyond the half turn.
     let step = (f64::from(elapsed) * 32768. / f64::from(total)).round();
     base * (1. + 1.15 * (step * std::f64::consts::PI / 32768.).sin() as f32)
+}
+
+fn jump_power(charge: u8) -> f64 {
+    if charge >= 90 {
+        1.
+    } else {
+        0.4 + f64::from(charge) / 225.
+    }
 }
 
 fn jump_velocity(mob: &Mob, power: f64) -> f64 {
@@ -240,7 +251,7 @@ impl Game {
         let Some(rules) = &mob.ty.riding.saddle else {
             return false;
         };
-        let horse = matches!(rules.steering, Steering::Jump);
+        let horse = matches!(rules.steering, Steering::Jump | Steering::Swim);
         if mob.age < 0 || horse && !mounts::tame(mob) {
             return false;
         }
@@ -454,7 +465,10 @@ impl Game {
 
     pub(super) fn charge_jump(&mut self, index: usize, strength: u8) {
         if let Some(Vehicle::Mob(slot)) = self.vehicle(index)
-            && matches!(steering(self.entities.mob(slot)), Some(Steering::Jump))
+            && matches!(
+                steering(self.entities.mob(slot)),
+                Some(Steering::Jump | Steering::Swim)
+            )
             && self
                 .entities
                 .links
@@ -510,6 +524,29 @@ impl Game {
             player.controls.reported = false;
             return None;
         }
+        if mob.ty.riding.swims() {
+            let key = |mask| f64::from(u8::from(player.controls.input.0 & mask != 0));
+            let ahead = key(1) - key(2);
+            let reins = Reins {
+                yaw: player.yaw,
+                pitch: player.pitch,
+                forward: if ahead < 0. { ahead * 0.5 } else { ahead },
+                sideways: key(4) - key(8),
+            };
+            let charge = player.controls.jump.take().map(jump_power);
+            let reported = player.controls.reported;
+            self.rein(slot, &reins, charge, reported);
+            if reported {
+                return Some(Drive::Reported);
+            }
+            let mob = self.entities.mob(slot);
+            let wet = mob.travel_fluid(&self.world).is_some();
+            return Some(Drive::Input {
+                forward: reins.forward,
+                sideways: reins.sideways,
+                speed: if wet { 0. } else { mob.speed() as f32 * 0.02 },
+            });
+        }
         let mob = self.entities.mob_mut(slot);
         mob.yaw = player.yaw;
         mob.head_yaw = player.yaw;
@@ -528,11 +565,7 @@ impl Game {
                 && (!camel || mob.state[2] == 0)
                 && mob.on_ground
             {
-                let power = if charge >= 90 {
-                    1.
-                } else {
-                    0.4 + f64::from(charge) / 225.
-                };
+                let power = jump_power(charge);
                 if camel {
                     let [x, z] = player.forward();
                     let distance = 22.2222 * mob.speed() * power;

@@ -15,9 +15,10 @@ impl Game {
         }
     }
 
-    fn open_mount(&mut self, index: usize, slot: Slot) {
+    pub(super) fn open_mount(&mut self, index: usize, slot: Slot) {
         let mob = self.entities.mob(slot);
-        if mob.ty.hooks.mount.is_none() || !mounts::tame(mob) || mob.age < 0 || mob.health <= 0. {
+        let rideable = mob.ty.hooks.mount.is_some() || mob.ty.riding.swims();
+        if !rideable || !mounts::tame(mob) || mob.age < 0 || mob.health <= 0. {
             return;
         }
         let menu = Menu::read(mob);
@@ -59,7 +60,7 @@ impl Game {
     ) -> bool {
         let mob = self.entities.mob(slot);
         let Some(kind) = mob.ty.hooks.mount else {
-            return false;
+            return mob.ty.riding.swims() && self.use_swimming_mount(index, slot, hand, held);
         };
         let player = &self.players[index];
         let id = mob.id;

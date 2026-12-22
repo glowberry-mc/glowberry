@@ -814,8 +814,9 @@ fn aquatic_packs_and_placements_match_vanilla() {
     let mut packs = 0;
     let mut rules = 0;
     let mut types = 0;
+    let mut land = 0;
     let mut sizes = [[0_i32; 3]; 2];
-    let mut baby = [[0_i32; 2]; 2];
+    let mut baby = std::collections::BTreeMap::<_, [i32; 2]>::new();
     let mut matching = [0_i32; 2];
     let mut group = aquatic::Group::default();
     let mut last = (String::new(), 0);
@@ -837,6 +838,41 @@ fn aquatic_packs_and_placements_match_vanilla() {
         }
         let id = EntityTypeId::from_name(fields[1]).unwrap();
         let ty = mobs.get(id).unwrap();
+        if let Some(NaturalSpawn::Animal { ground_tag }) = ty.natural_spawn() {
+            match fields[0] {
+                "land" => {
+                    let floor = glowberry_data::BlockId::from_name(fields[4]).unwrap();
+                    let y = fields[2].parse::<i32>().unwrap();
+                    let allowed = animal_allows(
+                        ground_tag,
+                        floor.default_state(),
+                        0,
+                        fields[3].parse().unwrap(),
+                    ) && (!ty.hooks().beach || on_beach(y, 63));
+                    assert_eq!(if allowed { "128" } else { "0" }, fields[5], "{line}");
+                    land += 1;
+                }
+                "young" => {
+                    let theirs = fields[2].parse::<i32>().unwrap();
+                    let ours = (0..2048)
+                        .filter(|&seed| {
+                            let mut mob = Mob::new(ty, 1, [0.; 3]);
+                            mob.set_generated(
+                                0,
+                                1,
+                                glowberry_anvil::Difficulty::Normal,
+                                &mut FeatureRandom::new(seed * 7919),
+                            );
+                            mob.age < 0
+                        })
+                        .count() as i32;
+                    assert_eq!(ours == 0, theirs == 0, "{line}");
+                    assert!((ours - theirs).abs() < 70, "{line} got {ours}");
+                }
+                _ => {}
+            }
+            continue;
+        }
         let Some(NaturalSpawn::Water(species)) = ty.natural_spawn() else {
             assert_eq!(id.name(), "minecraft:tadpole");
             continue;
@@ -881,7 +917,11 @@ fn aquatic_packs_and_placements_match_vanilla() {
                 mob.id = i32::from(index) + 1;
                 mob.set_generated(
                     0,
-                    if species.jet { index } else { 0 },
+                    if ty.hooks().young_chance > 0. {
+                        index
+                    } else {
+                        0
+                    },
                     glowberry_anvil::Difficulty::Normal,
                     &mut rng,
                 );
@@ -901,11 +941,10 @@ fn aquatic_packs_and_placements_match_vanilla() {
                         assert_eq!(mob.age < 0, small);
                         assert!(mob.variant < 4);
                     }
-                    "minecraft:squid" | "minecraft:glow_squid" => {
-                        baby[0][usize::from(id.name() == "minecraft:glow_squid")] +=
-                            i32::from(small);
-                        baby[1][usize::from(id.name() == "minecraft:glow_squid")] +=
-                            i32::from(mob.age < 0);
+                    name if ty.hooks().young_chance > 0. => {
+                        let [theirs, ours] = baby.entry(name).or_default();
+                        *theirs += i32::from(small);
+                        *ours += i32::from(mob.age < 0);
                     }
                     "minecraft:tropical_fish" => {
                         if index == 0 {
@@ -933,13 +972,14 @@ fn aquatic_packs_and_placements_match_vanilla() {
         })
         .sum();
     assert_eq!(packs, total);
-    assert_eq!(types, 7);
+    assert_eq!(types, 9);
     assert!(rules > 7_000 && sizes[0].iter().sum::<i32>() == 1024);
     for i in 0..3 {
         assert!((sizes[0][i] - sizes[1][i]).abs() < 85, "{sizes:?}");
     }
-    for i in 0..2 {
-        assert!((baby[0][i] - baby[1][i]).abs() < 40, "{baby:?}");
+    assert_eq!((land, baby.len()), (800, 4), "{baby:?}");
+    for (name, [theirs, ours]) in baby {
+        assert!((theirs - ours).abs() < 40, "{name} {theirs} {ours}");
     }
     assert!((matching[0] - matching[1]).abs() < 90, "{matching:?}");
 }

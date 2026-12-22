@@ -1615,6 +1615,7 @@ pub enum EntityData<'a> {
     PigSound(u8),
     ChickenVariant(u8),
     ChickenSound(u8),
+    ZombieNautilusVariant(u8),
     /// A villager's type, profession and level.
     VillagerData {
         kind: u8,
@@ -1746,6 +1747,7 @@ impl Clientbound for SetEntityData<'_> {
                 EntityData::PigSound(id) => write_variant(out, 29, id),
                 EntityData::ChickenVariant(id) => write_variant(out, 30, id),
                 EntityData::ChickenSound(id) => write_variant(out, 31, id),
+                EntityData::ZombieNautilusVariant(id) => write_variant(out, 32, id),
                 EntityData::VillagerData {
                     kind,
                     profession,

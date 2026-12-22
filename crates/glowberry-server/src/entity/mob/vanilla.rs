@@ -38,6 +38,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
     registry.register(rabbit::NAME, &rabbit::RABBIT);
     registry.register(frog::NAME, &frog::FROG);
     registry.register("minecraft:dolphin", &dolphin::DOLPHIN);
+    registry.register(nautilus::NAME, &nautilus::NAUTILUS);
     registry.register(turtle::NAME, &turtle::TURTLE);
     registry.register(ghast::NAME, &ghast::GHAST);
     registry.register(wither::NAME, &wither::WITHER);
@@ -96,6 +97,7 @@ pub(crate) mod ghast;
 pub(crate) mod guardian;
 pub(crate) mod illager;
 pub(crate) mod mounts;
+pub(crate) mod nautilus;
 pub(crate) mod nether;
 pub(crate) mod phantom;
 pub(crate) mod rabbit;

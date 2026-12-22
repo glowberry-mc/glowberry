@@ -220,9 +220,9 @@ impl Group {
             | "minecraft:mule"
             | "minecraft:skeleton_horse"
             | "minecraft:zombie_horse" => 0.2,
-            _ => 0.05,
+            _ => mob.ty.hooks.young_chance,
         };
-        if index > 0 && rng.next_f32() <= chance {
+        if index > 0 && rng.next_f32() <= chance && chance > 0. {
             mob.set_age(BABY_AGE);
         }
     }
@@ -268,16 +268,15 @@ impl Group {
         if matches!(kind, Some(Jockey::ZombieHorse | Jockey::Strider)) {
             return jockeys::roll(kind, false, rng);
         }
+        if let Some(waits) = mob.ty.hooks.first_waits {
+            waits(mob, rng);
+        }
         match name {
             "minecraft:cave_spider" => {
                 initialise(mob);
                 return None;
             }
             "minecraft:camel_husk" | "minecraft:zombie_nautilus" => {
-                if name == "minecraft:zombie_nautilus" {
-                    rng.below(1);
-                    rng.below(1201);
-                }
                 if index > 0 {
                     rng.next_f32();
                 }
@@ -356,7 +355,8 @@ impl Group {
                 mob.ty.natural_spawn,
                 Some(NaturalSpawn::Animal { .. } | NaturalSpawn::Ocelot)
             ) || mob.ty.hooks.mount.is_some()
-                || mob.ty.hooks.swimmer.is_some_and(|s| s.jet) =>
+                || matches!(mob.ty.natural_spawn, Some(NaturalSpawn::Water(_)))
+                    && mob.ty.hooks.young_chance > 0. =>
             {
                 if let Some(voice) = &mob.ty.voice
                     && let Some(registry) = glowberry_data::SyncedRegistry::get(voice.registry)

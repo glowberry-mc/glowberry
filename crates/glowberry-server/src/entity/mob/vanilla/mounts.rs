@@ -42,6 +42,7 @@ impl Kind {
 
 pub fn tame(mob: &Mob) -> bool {
     mob.ty.hooks.mount.is_some_and(Kind::camel)
+        || mob.ty.riding.swims() && companions::owner(mob).is_some()
         || mob
             .extra
             .as_ref()
