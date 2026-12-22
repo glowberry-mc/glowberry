@@ -51,8 +51,9 @@ PYTHON
 main="$(basename "$source" .java)"
 classes="$repo/target/tools/$version/$main"
 mkdir -p "$classes" "$work"
-if [ ! "$classes/$main.class" -nt "$source" ]; then
-    javac -nowarn -cp "$classpath" -d "$classes" "$source"
+sources="$(dirname "$source")"
+if [ ! -e "$classes/$main.class" ] || [ -n "$(find "$sources" -maxdepth 1 -name '*.java' -newer "$classes/$main.class")" ]; then
+    javac -nowarn -cp "$classpath" -sourcepath "$sources" -d "$classes" "$source"
 fi
 cd "$work"
 exec nice -n 15 java -Xmx2g -cp "$classes:$classpath" "$main" "$@"
