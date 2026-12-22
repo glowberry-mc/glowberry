@@ -11,6 +11,9 @@ pub(super) const FILE: &str = "data/minecraft/raids.dat";
 
 /// Ticks before the first wave, and between waves.
 pub(crate) const COUNTDOWN: i32 = 300;
+/// Ticks one wave may spend waiting for chunks to load, over any number of
+/// times its village unloads.
+const PATIENCE: i32 = 4 * COUNTDOWN;
 /// Quiet ticks after the last raider before the village has won.
 pub(crate) const QUIET: i32 = 40;
 /// Ticks a raid lasts at most.
@@ -59,7 +62,7 @@ impl Status {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Member {
     pub id: i32,
-    uuid: uuid::Uuid,
+    pub uuid: uuid::Uuid,
     pub health: f32,
     /// The door it has opened and which way it was going.
     pub door: Option<(BlockPos, [f64; 2])>,
@@ -134,6 +137,9 @@ pub(crate) struct Raid {
     pub total_health: f32,
     pub heroes: Vec<u128>,
     pub members: Vec<Member>,
+    /// Raiders let go of because their chunk went, whose health has come
+    /// off the total. It goes back on if they return.
+    pub away: Vec<uuid::Uuid>,
     pub bar: Bar,
     /// Where the next wave lands, once somewhere has been found.
     pub landing: Option<BlockPos>,
@@ -146,6 +152,9 @@ pub(crate) struct Raid {
     /// Ticks left for its villagers and raiders to load after a restart or
     /// after its village was unloaded.
     grace: i32,
+    /// Ticks it may still wait like that before the next wave, so unloading
+    /// its village again and again can't put off the end for ever.
+    patience: i32,
     /// Ticks since it was won or lost. Vanilla starts this again on load.
     pub since: i32,
 }
@@ -167,6 +176,7 @@ impl Raid {
             total_health: 0.,
             heroes: Vec::new(),
             members: Vec::new(),
+            away: Vec::new(),
             bar: Bar {
                 uuid: crate::host::uuid(),
                 ..Default::default()
@@ -176,6 +186,7 @@ impl Raid {
             sites: Vec::new(),
             anchor: None,
             grace: 0,
+            patience: PATIENCE,
             since: 0,
         }
     }
@@ -186,8 +197,8 @@ impl Raid {
         self.wave < self.waves + i32::from(self.omen > 1)
     }
 
-    /// Counts a raider as here. One whose chunk was away comes back
-    /// without adding to the total. Returns whether it is new here.
+    /// Counts a raider as here. One back after a restart is in the saved
+    /// total already. Returns whether it is new here.
     pub fn met(&mut self, mob: &Mob) -> bool {
         if let Some(member) = self.members.iter_mut().find(|m| m.uuid == mob.uuid) {
             // It has a new id if its chunk was away.
@@ -195,13 +206,27 @@ impl Raid {
             member.health = mob.health;
             return false;
         }
+        if let Some(at) = self.away.iter().position(|&uuid| uuid == mob.uuid) {
+            self.away.swap_remove(at);
+            self.total_health += mob.health;
+        }
         self.members.push(Member::new(mob));
         true
     }
 
     /// Its village has unloaded, so what comes back does so bit by bit.
     pub fn sleep(&mut self) {
-        self.grace = COUNTDOWN;
+        self.grace = COUNTDOWN.min(self.patience);
+    }
+
+    /// Clears the field for the next wave.
+    pub fn advance(&mut self) {
+        self.wave += 1;
+        self.started = true;
+        self.total_health = 0.;
+        self.members.clear();
+        self.away.clear();
+        self.patience = PATIENCE;
     }
 
     /// Whether raiders that aren't here may only be in chunks yet to load.
@@ -221,6 +246,7 @@ impl Raid {
             return false;
         }
         self.grace -= 1;
+        self.patience -= 1;
         let fielded = self.wave > 0 && self.countdown == 0 && self.quiet <= 1;
         if village && (!fielded || everywhere()) {
             self.grace = 0;

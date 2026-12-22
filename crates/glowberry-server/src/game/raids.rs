@@ -539,7 +539,7 @@ impl Game {
         if raid.status == Status::Ongoing && !loading {
             // Raiders let go a moment ago don't hold the next wave up.
             if raid.countdown == 0 && raid.members.is_empty() && raid.more_waves() {
-                let kept = raid.landing.take().filter(|&at| self.ticks_at(at));
+                let kept = raid.landing.take().filter(|&at| self.can_land(at));
                 match kept.or_else(|| self.landing_spot(raid)) {
                     Some(at) => self.spawn_wave(raid, at),
                     // Nowhere at all to land calls the whole raid off.
@@ -561,6 +561,10 @@ impl Game {
         self.world.ticking_chunk(ChunkPos::of_block(at)).is_some()
     }
 
+    fn can_land(&self, at: BlockPos) -> bool {
+        self.ticks_at(at) && self.world.border().contains(at)
+    }
+
     fn count_down(&mut self, raid: &mut Raid) {
         if raid.countdown <= 0 && raid.wave > 0 {
             raid.countdown = COUNTDOWN;
@@ -568,8 +572,9 @@ impl Game {
             self.name_raid(raid, Title::Plain);
             return;
         }
-        // The chunk a spot is in can unload again before the wave lands.
-        if raid.countdown % 5 == 0 && !raid.landing.is_some_and(|at| self.ticks_at(at)) {
+        // The spot can unload or end up outside the border before the wave
+        // lands.
+        if raid.countdown % 5 == 0 && !raid.landing.is_some_and(|at| self.can_land(at)) {
             raid.landing = self.landing_spot(raid);
         }
         if raid.countdown == COUNTDOWN {
@@ -620,10 +625,7 @@ impl Game {
     }
 
     fn spawn_wave(&mut self, raid: &mut Raid, at: BlockPos) {
-        raid.wave += 1;
-        raid.started = true;
-        raid.total_health = 0.;
-        raid.members.clear();
+        raid.advance();
         let extra = raid.wave > raid.waves;
         let row = (raid.wave.min(raid.waves).clamp(1, 7) - 1) as usize;
         let difficulty = self.world.difficulty();
@@ -752,6 +754,8 @@ impl Game {
                 illager::leave_raid(mob);
             } else if expecting {
                 return true;
+            } else {
+                raid.away.push(member.uuid);
             }
             lost += member.health;
             false
