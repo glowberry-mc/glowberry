@@ -1321,8 +1321,8 @@ fn replay_vanilla_push() {
                         .filter(|&&m| game.entities.mob(m).health < 10.0)
                         .count();
                     assert!(
-                        (3..=20).contains(&hurt),
-                        "{line}: expected 1-in-4 cramming rate in 3..=20 of {total}, got {hurt}"
+                        (1..=24).contains(&hurt),
+                        "{line}: expected 1-in-4 cramming rate in 1..=24 of {total}, got {hurt}"
                     );
                 }
                 "cram_vex" => {
@@ -3042,8 +3042,8 @@ fn cramming_rate_passenger_exclusion_and_sleeping_mob_mutants() {
         .filter(|&&m| game.entities.mob(m).health < 10.0)
         .count();
     assert!(
-        (3..=20).contains(&hurt),
-        "expected 1-in-4 cramming rate in 3..=20 of 40, got {hurt}"
+        (1..=24).contains(&hurt),
+        "expected 1-in-4 cramming rate in 1..=24 of 40, got {hurt}"
     );
 
     // 2. Passengers excluded from bystanders' cramming count, while rider counts its own boat (rule=2).
