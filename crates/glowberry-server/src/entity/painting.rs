@@ -44,6 +44,10 @@ pub struct Painting {
 }
 
 impl Painting {
+    pub fn rotation(&self) -> [f32; 2] {
+        [f32::from(self.facing()) * 90., 0.]
+    }
+
     pub fn facing(&self) -> u8 {
         FACES.iter().position(|&f| f == self.face).unwrap() as u8
     }

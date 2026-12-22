@@ -130,6 +130,10 @@ impl Source {
         Sender::Branch(self)
     }
 
+    pub(super) fn sees_from_eyes(self) -> bool {
+        self.eyes
+    }
+
     pub(super) fn anchor(self, game: &Game) -> [f64; 3] {
         let mut pos = self.pos;
         if self.eyes
@@ -142,25 +146,31 @@ impl Source {
     }
 
     fn face(&mut self, game: &Game, target: [f64; 3]) {
-        let from = self.anchor(game);
-        let [x, y, z] = std::array::from_fn(|i| target[i] - from[i]);
-        self.rot = [
-            wrap_degrees(z.atan2(x).to_degrees() as f32 - 90.),
-            wrap_degrees(-y.atan2(x.hypot(z)).to_degrees() as f32),
-        ];
+        self.rot = look(self.anchor(game), target);
     }
 }
 
-struct Body {
-    id: i32,
-    dim: Dimension,
-    pos: [f64; 3],
-    rot: [f32; 2],
-    height: f64,
+/// The yaw and pitch that look from one place at another.
+pub(super) fn look(from: [f64; 3], at: [f64; 3]) -> [f32; 2] {
+    let [x, y, z] = std::array::from_fn(|i| at[i] - from[i]);
+    [
+        wrap_degrees(z.atan2(x).to_degrees() as f32 - 90.),
+        wrap_degrees(-y.atan2(x.hypot(z)).to_degrees() as f32),
+    ]
+}
+
+/// A player or an entity as commands see it.
+pub(super) struct Body {
+    pub(super) id: i32,
+    pub(super) dim: Dimension,
+    pub(super) pos: [f64; 3],
+    pub(super) rot: [f32; 2],
+    /// How far the eyes are above the feet.
+    pub(super) height: f64,
 }
 
 impl Body {
-    fn find(game: &Game, id: i32) -> Option<Self> {
+    pub(super) fn find(game: &Game, id: i32) -> Option<Self> {
         game.entity_sets().find_map(|(dim, players, pool)| {
             if let Some(p) = players.iter().find(|p| p.entity_id == id) {
                 return Some(Self::player(dim, p));
@@ -179,28 +189,20 @@ impl Body {
     }
     fn entity(dim: Dimension, pool: &crate::entity::Entities, slot: crate::entity::Slot) -> Self {
         let (id, _, pos) = pool.identity(slot);
-        let (rot, height) = if slot.is_mob() {
-            let m = pool.mob(slot);
-            let height =
-                m.ty.breeding
-                    .as_ref()
-                    .filter(|_| m.age < 0)
-                    .map_or(m.ty.eye_height, |b| b.baby_eye_height);
-            ([m.yaw, m.pitch], height)
-        } else if slot.pool() == crate::entity::BOATS {
-            (pool.boat(slot).rotation, 0.)
+        let height = if slot.is_mob() {
+            pool.mob(slot).dimensions()[2]
         } else {
-            ([0.; 2], 0.)
+            pool.eye_height(slot)
         };
         Self {
             id,
             dim,
             pos,
-            rot,
+            rot: pool.rotation(slot),
             height,
         }
     }
-    fn target(game: &Game, target: Target) -> Option<Self> {
+    pub(super) fn target(game: &Game, target: Target) -> Option<Self> {
         game.entity_sets()
             .find_map(|(dim, players, pool)| match target {
                 Target::Player(conn) => players

@@ -29,6 +29,7 @@ mod scoreboard;
 mod spread;
 mod summon;
 mod tags;
+mod teleport;
 mod vanilla;
 mod world;
 mod writing;
@@ -55,8 +56,8 @@ use super::{ConnId, Game, Player, play};
 use crate::{Shared, world::Dimension};
 
 #[cfg(feature = "plugins")]
-pub(super) use vanilla::teleport_location_response;
-pub(super) use vanilla::valid_teleport_position;
+pub(super) use teleport::teleport_location_response;
+pub(super) use teleport::valid_teleport_position;
 
 use arguments::{BlockPredicate, Coordinates, Cursor, SELECTORS, Selector};
 pub(super) use names::entity_display_name;

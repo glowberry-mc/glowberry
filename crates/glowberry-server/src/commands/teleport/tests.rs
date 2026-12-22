@@ -1,0 +1,213 @@
+use super::*;
+use crate::{
+    game::entity_chunks::tests::{load, open_game},
+    net::OutboundReceiver,
+    world::chunk::ChunkPos,
+};
+use glowberry_data::packets::play::clientbound as id;
+use glowberry_protocol::Reader;
+
+const KINDS: [&str; 9] = [
+    "pig",
+    "item",
+    "oak_boat",
+    "minecart",
+    "arrow",
+    "tnt",
+    "experience_orb",
+    "painting",
+    "item_frame",
+];
+
+fn console(game: &mut Game, command: &str) {
+    dispatch(game, Sender::Console, command, 4);
+    game.enter(Dimension::Overworld);
+}
+
+fn summon(game: &mut Game, kind: &str, nbt: &str) {
+    console(
+        game,
+        &format!(
+            "summon {kind} 4.5 -60 4.5 {{NoAI:1b,NoGravity:1b,Tags:[moved],Motion:[1d,1d,1d]{nbt}}}"
+        ),
+    );
+}
+
+fn watcher(game: &mut Game) -> OutboundReceiver {
+    let (out, packets) = crate::net::play_channel();
+    game.join(
+        crate::game::Joining {
+            conn: 1,
+            ip: std::net::Ipv4Addr::LOCALHOST.into(),
+            uuid: Uuid::from_u128(1),
+            name: "Alice".to_owned(),
+            properties: Vec::new(),
+            client: Default::default(),
+            out,
+        },
+        Ok(None),
+    );
+    game.players[0].game_mode = crate::game::GameMode::Spectator;
+    game.teleport_player(0, [0.5, -60., 0.5], [0.; 2], [false; 5]);
+    packets
+}
+
+/// The ids of the packets sent since the last time.
+fn kinds_sent(packets: &mut OutboundReceiver) -> Vec<i32> {
+    std::iter::from_fn(|| packets.try_recv().ok())
+        .map(|packet| Reader::new(&packet).varint().unwrap())
+        .collect()
+}
+
+fn slots(game: &Game) -> Vec<crate::entity::Slot> {
+    game.entities.all_slots().collect()
+}
+
+#[test]
+fn every_kind_moves_and_crosses() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = open_game(dir.path());
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    for kind in KINDS {
+        let nbt = match kind {
+            "item" => r#",Item:{id:"minecraft:stick",count:1}"#,
+            _ => "",
+        };
+        summon(&mut game, kind, nbt);
+    }
+    let before: Vec<_> = slots(&game)
+        .into_iter()
+        .map(|slot| game.entities.identity(slot).1)
+        .collect();
+    assert_eq!(before.len(), KINDS.len());
+    for line in [
+        "tp @e[tag=moved] 9.5 -58 9.5",
+        "execute in the_nether run tp @e[tag=moved] 9.5 100 9.5",
+    ] {
+        console(&mut game, line);
+        let (dimension, y) = match line.contains("the_nether") {
+            true => (Dimension::Nether, 100),
+            false => (Dimension::Overworld, -58),
+        };
+        game.enter(dimension);
+        let mut after = Vec::new();
+        for slot in slots(&game) {
+            let (_, uuid, at) = game.entities.identity(slot);
+            after.push(uuid);
+            let kind = game.entities.description(slot).0;
+            // What hangs is put on the wall of the block it is sent to.
+            assert_eq!(at.map(|n| n.floor() as i32), [9, y, 9], "{kind}");
+            if slot.is_mob() {
+                assert_eq!(game.entities.mob(slot).vel, [0.; 3], "{kind}");
+            }
+        }
+        assert_eq!(after, before);
+    }
+    game.enter(Dimension::Overworld);
+    assert!(slots(&game).is_empty());
+}
+
+#[test]
+fn riders_picked_with_their_mount_cross_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = open_game(dir.path());
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    summon(
+        &mut game,
+        "pig",
+        r#",Passengers:[{id:"chicken",Tags:[moved],Passengers:[{id:"bat",Tags:[moved]}]}]"#,
+    );
+    console(
+        &mut game,
+        "execute in the_nether run tp @e[tag=moved] 9.5 100 9.5",
+    );
+    assert!(slots(&game).is_empty());
+    game.enter(Dimension::Nether);
+    let entities = &game.entities;
+    let mut seats: Vec<_> = slots(&game)
+        .into_iter()
+        .map(|slot| {
+            let mount = entities.parent(slot).and_then(|id| entities.by_id(id));
+            let mount = mount.map(|mount| entities.description(mount).0);
+            (entities.description(slot).0, mount)
+        })
+        .collect();
+    seats.sort_unstable();
+    assert_eq!(
+        seats,
+        [
+            ("minecraft:bat", Some("minecraft:chicken")),
+            ("minecraft:chicken", Some("minecraft:pig")),
+            ("minecraft:pig", None),
+        ]
+    );
+    // A rider that is sent off alone gets down.
+    game.enter(Dimension::Overworld);
+    summon(
+        &mut game,
+        "pig",
+        r#",Passengers:[{id:"parrot",Tags:[alone]}]"#,
+    );
+    console(
+        &mut game,
+        "execute in the_nether run tp @e[tag=alone] 2.5 100 2.5",
+    );
+    let left = slots(&game)[0];
+    let left = game.entities.identity(left).0;
+    assert_eq!(game.entities.links.riders(left).count(), 0);
+    game.enter(Dimension::Nether);
+    let parrot = slots(&game)
+        .into_iter()
+        .find(|&slot| game.entities.description(slot).0 == "minecraft:parrot")
+        .unwrap();
+    assert_eq!(game.entities.parent(parrot), None);
+    assert_eq!(game.entities.identity(parrot).2, [2.5, 100., 2.5]);
+}
+
+/// Data packs animate mobs with a teleport every tick.
+#[test]
+fn a_mob_moved_every_tick_is_never_shown_afresh() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = open_game(dir.path());
+    let mut packets = watcher(&mut game);
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    summon(&mut game, "pig", "");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !kinds_sent(&mut packets).contains(&id::ADD_ENTITY) {
+        assert!(std::time::Instant::now() < deadline, "nobody saw the pig");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        game.players[0].chunks.batches_in_flight = 0;
+        game.tick();
+        game.enter(Dimension::Overworld);
+    }
+    // It is still drifting from how it was summoned.
+    console(&mut game, "tp @e[tag=moved] 4.5 -60 4.5");
+    game.tick();
+    game.enter(Dimension::Overworld);
+    kinds_sent(&mut packets);
+    let mut moves = 0;
+    for _ in 0..40 {
+        console(
+            &mut game,
+            "execute as @e[tag=moved] at @s run tp @s ~0.05 ~ ~ ~5 ~",
+        );
+        game.tick();
+        game.enter(Dimension::Overworld);
+        let sent = kinds_sent(&mut packets);
+        for unwanted in [id::ADD_ENTITY, id::REMOVE_ENTITIES, id::TELEPORT_ENTITY] {
+            assert!(!sent.contains(&unwanted), "{sent:?}");
+        }
+        moves += sent
+            .iter()
+            .filter(|&&kind| kind == id::MOVE_ENTITY_POS_ROT || kind == id::ENTITY_POSITION_SYNC)
+            .count();
+    }
+    // One a tick at most.
+    assert!((10..=40).contains(&moves), "{moves}");
+    let pig = slots(&game)[0];
+    let [x, y, z] = game.entities.identity(pig).2;
+    assert!(
+        (x - 6.5).abs() < 1e-6 && [y, z] == [-60., 4.5],
+        "{x} {y} {z}"
+    );
+}

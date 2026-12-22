@@ -671,6 +671,14 @@ impl Villager {
 
     pub(super) fn read(&mut self, key: &str, value: &Tag) -> bool {
         match key {
+            "sleeping_pos" => {
+                let Some(&[x, y, z]) = value.as_int_array() else {
+                    return false;
+                };
+                self.sleeping = Some(BlockPos::new(x, y, z));
+                true
+            }
+            // How Glowberry used to save it.
             "SleepingX" | "SleepingY" | "SleepingZ" => {
                 let Tag::Int(value) = *value else {
                     return false;
@@ -748,9 +756,7 @@ impl Villager {
 
     fn write(&self, nbt: &mut Compound) {
         if let Some(bed) = self.sleeping {
-            nbt.insert("SleepingX", bed.x);
-            nbt.insert("SleepingY", bed.y);
-            nbt.insert("SleepingZ", bed.z);
+            nbt.insert("sleeping_pos", vec![bed.x, bed.y, bed.z]);
         }
         nbt.insert(
             "VillagerData",

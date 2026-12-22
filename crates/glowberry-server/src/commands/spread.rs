@@ -425,7 +425,11 @@ impl Game {
                     self.change_dimension(index, dimension, to, angles, false);
                 }
             }
-            Member::Entity(id) => self.move_entity(id, dimension, to),
+            Member::Entity(id) => {
+                if let Some(slot) = self.move_entity(id, dimension, to) {
+                    self.settle_entity(slot, None);
+                }
+            }
         }
     }
 }

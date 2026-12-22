@@ -2101,7 +2101,7 @@ impl Mob {
             self.fall -= moved.delta[1];
         }
         if self.pos[1] < f64::from(MIN_Y - 64) {
-            result.damage = Some((Hazard::Void, f32::MAX));
+            result.damage = Some((Hazard::Void, 4.));
         }
         let airborne = !matches!(
             self.ty.hooks.flight,

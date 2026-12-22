@@ -9,6 +9,7 @@ use glowberry_nbt::Tag;
 use glowberry_protocol::{
     Reader,
     nbt::{Limits, read_network_slice},
+    packets::config::ClientInformation,
 };
 
 use super::*;
@@ -73,6 +74,10 @@ pub(super) struct Replay {
     pub(super) players: Vec<(String, OutboundReceiver)>,
     /// Chat Alice was sent and nobody has read yet.
     heard: Vec<Tag>,
+    /// How far everyone who joins asks to see.
+    pub(super) view: u8,
+    /// Everything else everyone was sent, if anything wants it.
+    pub(super) seen: Option<Vec<(String, bytes::Bytes)>>,
     pub(super) dir: tempfile::TempDir,
 }
 
@@ -98,6 +103,8 @@ impl Replay {
             game: open_config(config, crate::entity::mob::MobRegistry::vanilla()),
             players: Vec::new(),
             heard: Vec::new(),
+            view: 2,
+            seen: None,
             dir,
         }
     }
@@ -111,7 +118,10 @@ impl Replay {
                 uuid: uuid::Uuid::from_u128(self.players.len() as u128 + 1),
                 name: name.to_owned(),
                 properties: Vec::new(),
-                client: Default::default(),
+                client: ClientInformation {
+                    view_distance: self.view,
+                    ..Default::default()
+                },
                 out,
             },
             Ok(None),
@@ -139,6 +149,8 @@ impl Replay {
                 if r.varint().unwrap() == id::SYSTEM_CHAT && name == "Alice" {
                     let body = r.bytes(r.remaining()).unwrap();
                     self.heard.extend(component(body));
+                } else if let Some(seen) = &mut self.seen {
+                    seen.push((name.clone(), packet));
                 }
             }
         }
@@ -318,7 +330,10 @@ impl Replay {
 /// Saved data as the recording prints it.
 pub(super) fn json(tag: &Tag) -> serde_json::Value {
     match tag {
+        Tag::Byte(n) => (*n).into(),
         Tag::Int(n) => (*n).into(),
+        Tag::Float(n) => (*n).into(),
+        Tag::Double(n) => (*n).into(),
         Tag::Long(n) => (*n).into(),
         Tag::IntArray(numbers) => numbers.to_vec().into(),
         Tag::String(text) => (&**text).into(),

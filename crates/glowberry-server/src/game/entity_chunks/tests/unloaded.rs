@@ -165,6 +165,46 @@ fn a_flush_straight_after_a_far_summon_keeps_it_through_a_kill() {
     }
 }
 
+/// `/tp` sends things to chunks that nobody has loaded.
+#[test]
+fn a_teleport_into_an_unloaded_chunk_survives_a_kill() {
+    for dimension in [Dimension::Overworld, Dimension::Nether] {
+        let dir = world("far-teleport");
+        blank(&dir, Dimension::Overworld);
+        blank(&dir, Dimension::Nether);
+        let mut game = open(&dir);
+        let [far, beside] = EITHER;
+        load(&mut game, far);
+        let boat = Stack("oak_boat", 1, vec![Stack("cow", 2, vec![])]).nbt(HERE);
+        game.summon("minecraft:oak_boat", HERE, boat).unwrap();
+        pig(&mut game, 3, HERE);
+        game.save_and_flush();
+        let there = |id| (dimension, beside, id);
+        let here = |id| (Dimension::Overworld, far, id);
+        assert_eq!(on_disk(&dir), [1, 2, 3].map(here));
+        let [x, y, z] = BESIDE;
+        let name = dimension.id();
+        console(
+            &mut game,
+            &format!("execute in {name} run tp @e {x} {y} {z}"),
+        );
+        // Killed before anything is saved, it is all where it was.
+        assert_eq!(on_disk(&killed(&dir)), [1, 2, 3].map(here));
+        game.save_and_flush();
+        let killed = killed(&dir);
+        assert_eq!(on_disk(&killed), [1, 2, 3].map(there));
+        game.enter(dimension);
+        game.unload_chunks();
+        drain(&mut game);
+        assert!(game.entities.is_empty());
+        game.shutdown();
+        for dir in [&killed, &dir] {
+            assert_eq!(on_disk(dir), [1, 2, 3].map(there));
+            assert_eq!(revisit(dir, dimension), [1, 2, 3]);
+        }
+    }
+}
+
 #[test]
 fn a_mob_in_a_loaded_chunk_no_player_sees_survives_its_unload() {
     let dir = world("far-loaded");

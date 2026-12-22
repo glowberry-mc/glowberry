@@ -1,7 +1,11 @@
 //! Contact is detected during movement. Keep the tree in its original pools
 //! until the destination is ready so a save always sees one complete tree.
 use super::{Axis, BlockPos, ChunkPos, Dimension, Game, load_exit, portal, scaled_exit};
-use crate::entity::{self, Slot, riding::Vehicle, saved::StoredEntity};
+use crate::entity::{
+    self, Slot,
+    riding::{LeadTarget, Vehicle},
+    saved::StoredEntity,
+};
 use crate::world::View;
 use glowberry_data::{Aabb, BlockState, block, property::AXIS};
 use smallvec::SmallVec;
@@ -321,33 +325,9 @@ impl Game {
         false
     }
 
-    /// Moves an entity a command has placed. Its riders go with it.
-    pub(in crate::game) fn move_entity(&mut self, id: i32, to: Dimension, target: [f64; 3]) {
-        let sets = self.entity_sets();
-        let Some(from) = sets
-            .filter_map(|(dimension, _, pool)| pool.by_id(id).map(|_| dimension))
-            .next()
-        else {
-            return;
-        };
-        self.enter(from);
-        self.unseat(id);
-        let Some(slot) = self.entities.by_id(id) else {
-            return;
-        };
-        if slot.is_mob() {
-            self.wake_villager(slot, self.world.game_time());
-        }
-        if from == to {
-            self.entities.put(slot, target);
-        } else {
-            self.transfer_tree(id, from, to, target, None);
-        }
-    }
-
     /// `portal` is how far a portal turns what it carries. Its exit chunks
     /// also stay loaded for a while, which a command's don't.
-    fn transfer_tree(
+    pub(in crate::game) fn transfer_tree(
         &mut self,
         root_id: i32,
         from: Dimension,
@@ -360,21 +340,20 @@ impl Game {
         let Some(root) = self.entities.by_id(root_id) else {
             return;
         };
+        // Riders arrive before what carries them, which sets their turn in
+        // the tick.
         let mut ids = SmallVec::<[(i32, Option<i32>); 4]>::new();
-        ids.push((root_id, None));
-        let mut i = 0;
-        while i < ids.len() {
-            let parent = ids[i].0;
-            ids.extend(
-                self.entities
-                    .links
-                    .riders(parent)
-                    .map(|id| (id, Some(parent))),
-            );
-            i += 1;
+        let mut waiting = SmallVec::<[(i32, Option<i32>); 4]>::new();
+        waiting.push((root_id, None));
+        while let Some(next) = waiting.pop() {
+            ids.push(next);
+            let riders = self.entities.links.riders(next.0);
+            waiting.extend(riders.map(|id| (id, Some(next.0))));
         }
+        ids.reverse();
         let timer = duration(&self.entities, root);
         let mut moving = Vec::with_capacity(ids.len());
+        let mut uuids = SmallVec::<[uuid::Uuid; 4]>::new();
         let mut players = SmallVec::<[(i32, i32); 2]>::new();
         for &(id, parent) in &ids {
             if let Some(slot) = self.entities.by_id(id) {
@@ -400,6 +379,7 @@ impl Game {
                 if !relocate(&mut value, target, turn, to == Dimension::End) {
                     return;
                 }
+                uuids.push(uuid::Uuid::from_u128(uuid));
                 moving.push((value, id, parent));
             } else if let Some(parent) = parent
                 && self.players.iter().any(|p| p.entity_id == id)
@@ -414,6 +394,12 @@ impl Game {
         let gone = self
             .entities
             .remove_where(|entities, s| entities.root(s) == root);
+        for lead in &mut self.entities.links.leads {
+            // It has gone for good, unlike one that unloaded.
+            if matches!(lead.target, LeadTarget::Entity(uuid) if uuids.contains(&uuid)) {
+                lead.unresolved_ticks = 100;
+            }
+        }
         self.untrack_entities(&gone);
         self.enter(to);
         let center = ChunkPos::containing(target[0], target[2]);
@@ -423,14 +409,18 @@ impl Game {
                 self.world.chunk(pos);
             }
         }
+        let mut seats = SmallVec::<[(i32, Slot); 4]>::new();
         for (value, id, parent) in moving {
             let slot = self.install_entity(value, id);
             if let Some(parent) = parent {
-                if let Some(mount) = self.entities.by_id(parent) {
-                    self.entities.mount(mount, slot);
-                }
-            } else {
+                seats.push((parent, slot));
+            } else if portal.is_some() {
                 update_cooldown(&mut self.entities, slot, |_| timer);
+            }
+        }
+        for (parent, slot) in seats {
+            if let Some(mount) = self.entities.by_id(parent) {
+                self.entities.mount(mount, slot);
             }
         }
         for (id, parent) in players {
@@ -445,6 +435,11 @@ impl Game {
             self.board_player(index, parent);
         }
     }
+}
+
+fn place<T>(at: &mut T, target: T) -> bool {
+    *at = target;
+    true
 }
 
 fn relocate(value: &mut StoredEntity, target: [f64; 3], turn: f32, end: bool) -> bool {
@@ -475,7 +470,15 @@ fn relocate(value: &mut StoredEntity, target: [f64; 3], turn: f32, end: bool) ->
         StoredEntity::Fireball(e) => (&mut e.pos, &mut e.velocity, &mut e.rotation[0]),
         StoredEntity::FallingBlock(e) => (&mut e.pos, &mut e.velocity, &mut e.rotation[0]),
         StoredEntity::Tnt(e) => (&mut e.pos, &mut e.velocity, &mut e.rotation[0]),
-        _ => return false,
+        // Portals leave the rest alone, so only a command brings them here.
+        StoredEntity::Crystal(e) => (&mut e.pos, &mut e.velocity, &mut e.rotation[0]),
+        StoredEntity::Eye(e) => (&mut e.pos, &mut e.velocity, &mut e.rotation[0]),
+        StoredEntity::Cloud(e) => return place(&mut e.pos, target),
+        StoredEntity::OminousItem(e) => return place(&mut e.pos, target),
+        StoredEntity::Fangs(e) => return place(&mut e.pos, target),
+        StoredEntity::Frame(e) => return place(&mut e.anchor, entity::mob::block_at(target)),
+        StoredEntity::Painting(e) => return place(&mut e.anchor, entity::mob::block_at(target)),
+        StoredEntity::Tree(_) | StoredEntity::Raw(_) => return false,
     };
     *pos = target;
     let turn = if end { 90. - *yaw } else { turn };

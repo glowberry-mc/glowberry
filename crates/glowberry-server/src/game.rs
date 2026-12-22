@@ -132,6 +132,7 @@ mod statistics;
 mod stats;
 mod storage;
 mod survival;
+mod teleport;
 mod tnt;
 mod trials;
 mod vaults;
