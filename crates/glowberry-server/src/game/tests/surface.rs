@@ -6,7 +6,7 @@ use glowberry_nbt::{Compound, Tag};
 
 use super::*;
 use crate::{
-    entity::{Slot, mob::TravelFluid, physics},
+    entity::{Slot, mob::TravelFluid, physics, projectile},
     vitals::Vitals,
 };
 
@@ -151,6 +151,60 @@ fn a_covered_block_carries_what_floats_in_it() {
     game.shutdown();
 }
 
+/// Only eyes, over a source, count the gap under a sturdy block as water.
+#[test]
+fn a_ceiling_closes_the_gap_for_eyes_alone() {
+    let (_dir, mut game, _packets) = swimmer_game();
+    let gap = [8.5, f64::from(CELL) + 0.95, 8.5];
+    let flowing = blocks::WATER
+        .with(glowberry_data::property::LEVEL, 3)
+        .unwrap();
+    let top_slab = blocks::OAK_SLAB.with_str("type", "top").unwrap();
+    for (fluid, cover, eyes) in [
+        (blocks::WATER, blocks::ICE, true),
+        (blocks::WATER, blocks::AIR, false),
+        (blocks::WATER, top_slab, false),
+        (flowing, blocks::ICE, false),
+    ] {
+        pool(&mut game, fluid, cover);
+        assert_eq!(
+            physics::eyes_in_water(&game.world, gap),
+            eyes,
+            "{fluid:?} under {cover:?}"
+        );
+        assert_eq!(physics::fluid_over(&game.world, gap), None);
+    }
+    // An orb looks out from near its top, so it floats under ice and sinks in the open.
+    place_player(&mut game, 20.0);
+    for (cover, floats) in [(blocks::ICE, true), (blocks::AIR, false)] {
+        pool(&mut game, blocks::WATER, cover);
+        let slot = summon(&mut game, "experience_orb", 0.48, Compound::new());
+        game.tick_dimension();
+        let y = game.entities.identity(slot).2[1] - f64::from(CELL);
+        assert_eq!(y > 0.48, floats, "orb under {cover:?} went to {y}");
+    }
+    game.shutdown();
+}
+
+#[test]
+fn a_shot_is_wet_once_its_lowest_point_is() {
+    let (_dir, mut game, _packets) = swimmer_game();
+    pool(&mut game, blocks::WATER, blocks::AIR);
+    for (offset, wet) in [(0.88, true), (0.89, false)] {
+        let y = f64::from(CELL) + offset;
+        let bounds = glowberry_data::Aabb {
+            min: [8.25, y, 8.25],
+            max: [8.75, y + 0.5, 8.75],
+        };
+        assert_eq!(
+            projectile::touches_water(&game.world, bounds),
+            wet,
+            "from {offset} up"
+        );
+    }
+    game.shutdown();
+}
+
 fn float_data(kind: &str) -> Compound {
     match kind {
         "item" => Compound::new().with(
@@ -218,22 +272,25 @@ fn matches_vanilla_surface_trace() {
         }
         let offset: f64 = rest[0].parse().unwrap();
         let (fluid, cover) = (cell.0.data().fluid, cell.1.data().fluid);
-        let level = if offset < 1.0 {
-            physics::fluid_level(fluid, cover)
+        // The same fluid overhead leaves no surface to be near.
+        let (base, near) = if offset < 1.0 {
+            (0.0, fluid)
         } else {
-            1.0 + physics::fluid_level(cover, blocks::AIR.data().fluid)
+            (1.0, cover)
         };
+        let open = offset >= 1.0 || !fluid.is_same_kind(cover);
+        let surface = base + f64::from(near.amount()) / 9.0;
         // Vanilla counts a body as wet from a thousandth under the surface. Ours
         // has to sink further, by a margin that differs between callers.
         let margin = match fields[..2] {
             // Ours looks at the feet, so misses water around a body standing in lava.
-            ["feet", _] if fluid.is_lava() && cover.is_water() => continue,
+            ["feet", _] if fluid.is_lava() && cover.is_water() && offset < 1.0 => continue,
             ["feet", "player"] => 0.1,
             ["feet", _] => 0.05,
             ["swim", "feet"] => 0.001,
             _ => 0.0,
         };
-        if (0.0..margin).contains(&(f64::from(level) - offset)) {
+        if open && (0.0..margin).contains(&(surface - offset)) {
             continue;
         }
         let group = format!("{} {}", fields[0], fields[1]);
@@ -256,7 +313,7 @@ fn matches_vanilla_surface_trace() {
                 });
             }
             // Ours only drown once their feet are in water too.
-            ["eye", "pig"] if fluid.is_lava() => {}
+            ["eye", "pig"] if fluid.is_lava() && cover.is_water() && offset >= 1.0 => {}
             ["eye", "pig"] => {
                 let slot = mob_eyes_at(&mut game, "pig", offset);
                 game.entities.mob_mut(slot).air = 200;
