@@ -15,7 +15,7 @@ use crate::{
         },
         physics,
     },
-    game::{effects::Living, ray::Ray},
+    game::{effects::Living, projectiles::HitSource, ray::Ray},
 };
 
 impl Game {
@@ -361,6 +361,7 @@ impl Game {
                 match victim {
                     Living::Player(index) => can_see(mob, &self.players[index]),
                     Living::Mob(slot) => sees(mob, mob_eyes(self.entities.mob(slot)), &self.world),
+                    Living::Stand(slot) => sees(mob, self.entities.stand(slot).eye(), &self.world),
                 }
             });
             return Some(self.frostbite_attack(slot, victim, visible));
@@ -535,6 +536,10 @@ impl Game {
                 let mob = self.entities.mob(slot);
                 (mob.pos, mob_eyes(mob), mob.bbox())
             }
+            Living::Stand(slot) => {
+                let stand = self.entities.stand(slot);
+                (stand.pos, stand.eye(), stand.bounds())
+            }
         };
         (
             Target {
@@ -588,6 +593,15 @@ impl Game {
                 Some(source),
                 0,
                 false,
+            ),
+            Living::Stand(slot) => self.damage_stand(
+                slot,
+                damage,
+                mob.ty.hooks.melee_kind,
+                HitSource {
+                    cause: Some(source),
+                    ..Default::default()
+                },
             ),
         };
         if hurt

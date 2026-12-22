@@ -126,7 +126,7 @@ impl Game {
             return;
         }
         let Some(bucket) = bucket else {
-            let obstacles: Vec<Aabb> = self.players.iter().map(Player::hitbox).collect();
+            let obstacles = super::obstacles(&self.players, &self.entities, hit);
             let actor = player.actor();
             let item = if hand == Hand::Off {
                 actor.off_hand

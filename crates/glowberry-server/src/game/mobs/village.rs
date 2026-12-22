@@ -564,6 +564,7 @@ impl Game {
                 match victim {
                     Living::Mob(other) => self.entities.mob_mut(other).vel[1] += lift,
                     Living::Player(index) => self.players[index].add_motion([0., lift, 0.]),
+                    Living::Stand(other) => self.entities.stand_mut(other).push([0., lift, 0.]),
                 }
             }
             self.entity_sound(

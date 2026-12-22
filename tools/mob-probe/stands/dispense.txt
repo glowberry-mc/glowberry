@@ -1,0 +1,46 @@
+# The dispenser's armour stand.
+plot six ways
+each down north south east west | cmd setblock 8 82 8 dispenser[facing=$]{Items:[{Slot:0b,id:"minecraft:armor_stand",count:2}]} ; cmd setblock 8 83 8 redstone_block ; tick 6 ; cmd kill @e[type=armor_stand] ; cmd fill 8 82 8 8 83 9 air strict ; cmd kill @e[type=!player]
+cmd setblock 8 82 8 dispenser[facing=up]{Items:[{Slot:0b,id:"minecraft:armor_stand",count:2}]}
+cmd setblock 8 81 8 redstone_block
+tick 6
+plot blocked
+each stone water short_grass oak_fence white_carpet oak_slab[type=bottom] air | cmd setblock 8 80 7 $ ; cmd setblock 8 80 8 dispenser[facing=north]{Items:[{Slot:0b,id:"minecraft:armor_stand",count:2}]} ; cmd setblock 8 81 8 redstone_block ; tick 6 ; cmd fill 8 80 7 8 81 8 air strict ; cmd kill @e[type=!player]
+cmd setblock 8 81 7 stone
+cmd setblock 8 80 8 dispenser[facing=north]{Items:[{Slot:0b,id:"minecraft:armor_stand",count:2}]}
+cmd setblock 8 80 9 redstone_block
+tick 6
+cmd fill 8 80 7 8 81 9 air strict
+cmd summon pig 8.5 80 7.5 {NoAI:1b}
+cmd setblock 8 80 8 dispenser[facing=north]{Items:[{Slot:0b,id:"minecraft:armor_stand",count:2}]}
+cmd setblock 8 80 9 redstone_block
+tick 6
+plot dispensed data
+cmd setblock 8 80 8 dispenser[facing=east]{Items:[{Slot:0b,id:"minecraft:armor_stand",count:1,components:{"minecraft:custom_name":"Bert","minecraft:entity_data":{id:"minecraft:armor_stand",Small:1b,ShowArms:1b}}}]}
+cmd setblock 8 80 9 redstone_block
+tick 6
+plot dispensed armour
+Alice at 1.5 80 14.5
+Bob at 14.5 80 14.5
+cmd summon armor_stand 8.5 80 7.5
+tick 2
+cmd setblock 8 80 8 dispenser[facing=north]{Items:[{Slot:0b,id:"minecraft:iron_helmet",count:1}]}
+cmd setblock 8 80 9 redstone_block
+tick 6
+cmd setblock 8 80 9 air
+cmd data merge block 8 80 8 {Items:[{Slot:0b,id:"minecraft:shield",count:1}]}
+cmd setblock 8 80 9 redstone_block
+tick 6
+cmd setblock 8 80 9 air
+cmd data merge block 8 80 8 {Items:[{Slot:0b,id:"minecraft:golden_helmet",count:1}]}
+cmd setblock 8 80 9 redstone_block
+tick 6
+cmd kill @e[type=!player]
+cmd setblock 8 80 9 air
+cmd summon armor_stand 8.5 80 7.5 {ShowArms:1b}
+cmd data merge block 8 80 8 {Items:[{Slot:0b,id:"minecraft:shield",count:1}]}
+cmd setblock 8 80 9 redstone_block
+tick 6
+cmd kill @e[type=!player]
+cmd setblock 8 80 9 air
+each {Marker:1b} {DisabledSlots:16} {DisabledSlots:4096} {DisabledSlots:1048576} | cmd summon armor_stand 8.5 80 7.5 $ ; cmd data merge block 8 80 8 {Items:[{Slot:0b,id:"minecraft:iron_helmet",count:1}]} ; cmd setblock 8 80 9 redstone_block ; tick 6 ; cmd kill @e[type=!player] ; cmd setblock 8 80 9 air

@@ -116,6 +116,9 @@ impl super::Game {
             .map(|player| (player.hitbox(), player.on_ground, player.cause()));
         let entities = (0..view.entities.len()).filter_map(|index| {
             let slot = view.entities.at(index);
+            if view.entities.intangible(slot) {
+                return None;
+            }
             let cause = if listening {
                 super::shriekers::cause(view.entities, view.players, slot)
             } else {
@@ -309,6 +312,16 @@ impl super::Game {
                 self.launch_boat(boat, &stack);
             }
             Dispense::Release(at, stack) => self.release_bucket(at, &stack),
+            Dispense::Stand(cell, stack) => {
+                let yaw = match facing {
+                    Direction::South => 0.,
+                    Direction::West => 90.,
+                    Direction::North => 180.,
+                    _ => 270.,
+                };
+                let [x, y, z] = [cell.x, cell.y, cell.z].map(f64::from);
+                self.dispense_stand(&stack, [x + 0.5, y, z + 0.5], yaw);
+            }
             Dispense::Cart(at, stack) => {
                 if let Some(mut cart) =
                     crate::entity::cart::Cart::from_item(&stack, at, self.world.block(at))

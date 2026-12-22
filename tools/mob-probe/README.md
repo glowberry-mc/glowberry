@@ -1490,6 +1490,39 @@ The last two rows record the tick and x coordinate of each drop in level
 order. Both supports go before the next tick, in reverse placement order.
 The east painting still drops first on tick 101.
 
+## Armour stands
+
+`script` runs the plots in the files it is given and writes one recording
+for each. Pass full paths, because the probe runs in the output directory.
+
+```sh
+ref=$(mktemp -d)
+tools/mob-probe/run.sh "$ref" script "$PWD"/tools/mob-probe/stands/*.txt
+GLOWBERRY_STAND_TRACE="$ref" cargo test -p glowberry-server --lib stands_match_vanilla
+```
+
+Alice stands beside each plot and Bob watches. Every step records the
+stands' saved NBT and position, what each client was told about them, the
+drops, sounds, particles and game events, and both players' stacks. `each`
+repeats its steps for every word before the bar, in place of `$`. The
+replay reads the steps back from the recording. Set `GLOWBERRY_STAND_FAULTS`
+to a file for the full list of differences.
+
+| Script | Covers |
+| --- | --- |
+| `place` | Facing, faces, landing blocks, room and entities in the way |
+| `use`, `slots` | Which slot a click reaches, swaps, locks, names and game modes |
+| `hit`, `harm` | Hits, weapons, fire, blasts, projectiles and drops |
+| `physics` | Falling, fluids, bubble columns, pistons, carts and seats |
+| `data` | Summoned NBT, poses, flags, attributes and effects |
+| `dispense` | Placing and dressing from a dispenser |
+| `more`, `around` | Worn enchantments, potions, lightning, death effects and what blocks building |
+
+The replay leaves out what Glowberry lacks for every entity: sliding down
+honey blocks, the wither rose's effect and the `projectile_shoot` event of
+a summoned projectile. Glowberry has no `/data` or `/item` for entities, so
+the replay makes those edits itself.
+
 ## Wither
 
 Run `tools/mob-probe/run.sh "$ref" wither` in a fresh directory. Replay with

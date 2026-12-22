@@ -132,6 +132,8 @@ impl Pushes {
                 pool.item_mut(slot).on_ground = grounded;
             } else if slot.is_mob() {
                 pool.mob_mut(slot).on_ground = grounded;
+            } else if slot.pool() == crate::entity::STANDS {
+                pool.stand_mut(slot).pushed(grounded);
             }
             Some(moved.delta)
         });

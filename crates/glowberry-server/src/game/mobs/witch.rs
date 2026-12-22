@@ -86,6 +86,7 @@ impl Game {
             let (velocity, effects) = match victim {
                 Living::Player(i) => (self.players[i].motion.velocity(), &self.players[i].effects),
                 Living::Mob(s) => (self.entities.mob(s).vel, &self.entities.mob(s).effects),
+                Living::Stand(s) => (self.entities.stand(s).vel, &self.entities.stand(s).effects),
             };
             let [vx, _, vz] = velocity;
             let [tx, _, tz] = target.feet;

@@ -1317,6 +1317,10 @@ impl Game {
                         .game_rules()
                         .get_bool("minecraft:mob_griefing", true)
             }
+            Living::Stand(_) => !self
+                .world
+                .game_rules()
+                .get_bool("minecraft:mob_griefing", true),
         };
         if careful || self.world.rng.below(if landed { 3 } else { 100 }) != 0 {
             return;
@@ -1359,6 +1363,14 @@ impl Game {
                 Living::Mob(slot) => {
                     !tags::entity_type::DOES_NOT_BREAK_BRITTLE_ICE
                         .contains(self.entities.mob(slot).type_id.0)
+                        && self
+                            .world
+                            .game_rules()
+                            .get_bool("minecraft:mob_griefing", true)
+                }
+                Living::Stand(_) => {
+                    !tags::entity_type::DOES_NOT_BREAK_BRITTLE_ICE
+                        .contains(entity.entity_type(self).0)
                         && self
                             .world
                             .game_rules()

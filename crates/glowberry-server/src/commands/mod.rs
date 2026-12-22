@@ -80,6 +80,25 @@ pub(super) fn probe_tag(snbt: &str) -> glowberry_nbt::Compound {
         .unwrap_or_else(|e| panic!("{} in {snbt}", e.key))
 }
 
+#[cfg(test)]
+pub(super) fn probe_block(text: &str) -> glowberry_data::BlockState {
+    arguments::parse_block_state(&mut Cursor::new(text, 0))
+        .unwrap_or_else(|e| panic!("{} in {text}", e.key))
+        .0
+}
+
+#[cfg(test)]
+pub(super) fn probe_stack(text: &str) -> glowberry_protocol::item::ItemStack {
+    // The count is an argument of its own.
+    let (item, count) = text
+        .rsplit_once(' ')
+        .and_then(|(item, count)| Some((item, count.parse().ok()?)))
+        .unwrap_or((text, 1));
+    arguments::parse_item_stack(&mut Cursor::new(item, 0))
+        .unwrap_or_else(|e| panic!("{} in {text}", e.key))
+        .with_count(count)
+}
+
 /// Carts can only dispatch world commands. The console has no player identity.
 #[derive(Clone, Copy)]
 pub(super) enum Sender {

@@ -159,6 +159,22 @@ impl Living {
                 }
                 .at(&game.world, m.type_id.name(), m.pos, m.bbox(), m.vel)
             }
+            Self::Stand(slot) => {
+                let s = game.entities.stand(slot);
+                enchantments::Event {
+                    ground: s.grounded(),
+                    riding: s.vehicle != 0,
+                    tick: s.ticks.into(),
+                    ..Default::default()
+                }
+                .at(
+                    &game.world,
+                    crate::entity::stand::NAME,
+                    s.pos,
+                    s.bounds(),
+                    s.vel,
+                )
+            }
         }
     }
 
@@ -166,7 +182,7 @@ impl Living {
         match self {
             Self::Player(_) => 7,
             Self::Mob(slot) if game.entities.mob(slot).ty.hostile.is_some() => 5,
-            Self::Mob(_) => 6,
+            Self::Mob(_) | Self::Stand(_) => 6,
         }
     }
 }
@@ -206,7 +222,7 @@ impl Game {
         self.boot_effects(Living::Mob(slot), boots, movement, changed, replaced);
     }
 
-    fn boot_effects(
+    pub(super) fn boot_effects(
         &mut self,
         wearer: Living,
         boots: ItemStack,
@@ -223,6 +239,7 @@ impl Game {
             match wearer {
                 Living::Player(index) => self.players[index].location_groups,
                 Living::Mob(slot) => self.entities.mob(slot).effects.location_groups(),
+                Living::Stand(slot) => self.entities.stand(slot).effects.location_groups(),
             }
         };
         let mut evaluated = 0;
@@ -232,7 +249,8 @@ impl Game {
         for (level, effect) in enchantments::effects(&boots, FEET) {
             match effect.action {
                 Action::LocationWear(_) if changed || replaced => (),
-                Action::Frost(_) if replaced || (changed && matches!(wearer, Living::Mob(_))) => (),
+                Action::Frost(_)
+                    if replaced || (changed && !matches!(wearer, Living::Player(_))) => {}
                 Action::LocationAttribute(group, ..) if changed || replaced => {
                     context.event.active = previous & group != 0;
                 }
@@ -272,7 +290,7 @@ impl Game {
                         {
                             self.wear_equipment(index, 8, cost, 52)
                         }
-                        Living::Mob(slot) if self.wear_mob_armour(slot, 2, "feet", cost) => {
+                        Living::Mob(_) | Living::Stand(_) if self.wear_boots(wearer, cost) => {
                             next = 0;
                             speed = 0.;
                             efficiency = 0.;
@@ -333,7 +351,21 @@ impl Game {
                         .effects
                         .set_location(next, speed, efficiency);
                 }
+                Living::Stand(slot) => {
+                    self.entities
+                        .stand_mut(slot)
+                        .effects
+                        .set_location(next, speed, efficiency);
+                }
             }
+        }
+    }
+
+    fn wear_boots(&mut self, wearer: Living, cost: u16) -> bool {
+        match wearer {
+            Living::Player(_) => false,
+            Living::Mob(slot) => self.wear_mob_armour(slot, 2, "feet", cost),
+            Living::Stand(slot) => self.wear_stand_gear(slot, crate::entity::stand::FEET, cost),
         }
     }
 

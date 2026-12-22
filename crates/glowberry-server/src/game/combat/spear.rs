@@ -192,7 +192,7 @@ impl Game {
             if eject {
                 match victim {
                     Living::Player(i) => self.dismount(i),
-                    Living::Mob(_) => self.unseat(id),
+                    Living::Mob(_) | Living::Stand(_) => self.unseat(id),
                 }
             }
             if landed || push || eject {
@@ -244,9 +244,6 @@ impl Game {
     }
 
     fn combat_velocity(&self, target: Living) -> [f64; 3] {
-        match target {
-            Living::Player(i) => self.players[i].known_movement,
-            Living::Mob(slot) => self.entities.mob(slot).vel,
-        }
+        target.velocity(self)
     }
 }

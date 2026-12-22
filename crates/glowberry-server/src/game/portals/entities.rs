@@ -97,6 +97,7 @@ fn update_cooldown(
         entity::TNT => &mut entities.tnt_mut(slot).portal_cooldown,
         entity::ARROWS => &mut entities.arrow_mut(slot).portal_cooldown,
         entity::FALLING_BLOCKS => &mut entities.falling_block_mut(slot).portal_cooldown,
+        entity::STANDS => &mut entities.stand_mut(slot).portal_cooldown,
         entity::FIREBALLS | entity::LARGE_FIREBALLS | entity::ICE_BALLS..=entity::WIND_CHARGES => {
             &mut entities.fireball_mut(slot).portal_cooldown
         }
@@ -463,6 +464,11 @@ fn relocate(value: &mut StoredEntity, target: [f64; 3], turn: f32, end: bool) ->
         StoredEntity::Boat(e) => {
             e.sync.base = target;
             (&mut e.pos, &mut e.velocity, &mut e.rotation[0])
+        }
+        StoredEntity::Stand(e) => {
+            e.sent_pos = target;
+            e.wake();
+            (&mut e.pos, &mut e.vel, &mut e.yaw)
         }
         StoredEntity::Cart(e) => {
             e.sync.base = target;

@@ -325,6 +325,9 @@ pub(super) fn waypoint(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultO
                 crate::game::effects::Living::Mob(slot) => std::sync::Arc::make_mut(
                     game.entities.mob_mut(slot).extra.get_or_insert_default(),
                 ),
+                crate::game::effects::Living::Stand(slot) => std::sync::Arc::make_mut(
+                    game.entities.stand_mut(slot).extra.get_or_insert_default(),
+                ),
             };
             let mut icon = data
                 .remove("locator_bar_icon")

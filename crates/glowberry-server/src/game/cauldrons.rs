@@ -30,7 +30,13 @@ type LowerWater = fn(&mut BlockWorld<'_>, BlockPos);
 
 #[derive(Clone, Copy)]
 enum Contact {
-    Body { burning: bool },
+    Body {
+        burning: bool,
+    },
+    /// A body that finds lava itself instead of on the way through it.
+    Lava {
+        burning: bool,
+    },
     Arrow,
     Portals,
 }
@@ -97,7 +103,7 @@ impl World {
                         }
                         continue;
                     }
-                    if matches!(kind, Contact::Arrow)
+                    if matches!(kind, Contact::Arrow | Contact::Lava { .. })
                         && physics::is_lava(state)
                         && let Some((surface, _)) = physics::fluid_at(self, pos)
                         && overlaps(Aabb {
@@ -115,8 +121,10 @@ impl World {
                     else {
                         continue;
                     };
-                    if matches!(kind, Contact::Body { burning: false })
-                        && matches!(effect.action, InsideAction::Extinguish(_))
+                    if matches!(
+                        kind,
+                        Contact::Body { burning: false } | Contact::Lava { burning: false }
+                    ) && matches!(effect.action, InsideAction::Extinguish(_))
                     {
                         continue;
                     }
@@ -200,7 +208,7 @@ impl Game {
         }
     }
 
-    fn cauldron_extinguish_sound(&mut self, pos: [f64; 3], category: i32) {
+    pub(super) fn cauldron_extinguish_sound(&mut self, pos: [f64; 3], category: i32) {
         let pitch = 1.6 + (self.rng.next_f32() - self.rng.next_f32()) * 0.4;
         self.entity_sound_from(
             "minecraft:entity.generic.extinguish_fire",
@@ -296,6 +304,35 @@ impl Game {
             {
                 self.cauldron_lava_sound(pos, category);
             }
+        }
+    }
+
+    pub(super) fn tick_stand_contact(&mut self, slot: Slot) {
+        let stand = self.entities.stand(slot);
+        if stand.removed() || stand.health <= 0.0 {
+            return;
+        }
+        let pos = stand.pos;
+        let burning = stand.fire > 0;
+        let contact = self
+            .world
+            .stationary_contact(stand.bounds(), Contact::Lava { burning });
+        self.entity_portal(slot, contact.portal);
+        for &(kind, amount) in &contact.damage {
+            if kind == DamageKind::InFire {
+                self.entities.stand_mut(slot).ignite(160);
+            }
+            self.damage_stand(slot, amount, kind, Default::default());
+        }
+        if self.entities.stand(slot).removed() {
+            return;
+        }
+        if !contact.water.is_empty() {
+            self.use_cauldron_water(contact, None);
+            self.entities.stand_mut(slot).set_fire(0);
+            self.cauldron_extinguish_sound(pos, 6);
+        } else if contact.lava {
+            self.entities.stand_mut(slot).ignite(LAVA_FIRE_TICKS);
         }
     }
 

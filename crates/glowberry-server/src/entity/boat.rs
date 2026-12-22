@@ -170,16 +170,16 @@ impl Boat {
 /// The keel and the rim can be in different cells. A sloping stream
 /// supports the hull at the highest surface under it.
 #[derive(Default)]
-struct Water {
-    surface: Option<f64>,
+pub(super) struct Water {
+    pub surface: Option<f64>,
     under: bool,
     flowing: bool,
-    current: [f64; 2],
+    pub current: [f64; 2],
     column: Option<bool>,
 }
 
 impl Water {
-    fn sample(world: &dyn Terrain, bounds: Aabb, mut after_move: Option<&mut f64>) -> Self {
+    pub fn sample(world: &dyn Terrain, bounds: Aabb, mut after_move: Option<&mut f64>) -> Self {
         let mut water = Self::default();
         let [x0, y0, z0] = bounds.min.map(|n| n.floor() as i32);
         let [x1, _, z1] = bounds.max.map(|n| n.ceil() as i32);
@@ -216,21 +216,19 @@ impl Water {
                         continue;
                     }
                     water.surface = Some(top.max(water.surface.unwrap_or(top)));
-                    if !fluid.is_source() {
-                        for (axis, (dx, dz)) in [(1, 0), (0, 1)].into_iter().enumerate() {
-                            let amount = |d: i32| {
-                                let other = world
-                                    .block(BlockPos::new(x + dx * d, y, z + dz * d))
-                                    .data()
-                                    .fluid;
-                                if other.is_water() {
-                                    other.amount()
-                                } else {
-                                    fluid.amount()
-                                }
-                            };
-                            water.current[axis] += f64::from(amount(-1)) - f64::from(amount(1));
-                        }
+                    for (axis, (dx, dz)) in [(1, 0), (0, 1)].into_iter().enumerate() {
+                        let amount = |d: i32| {
+                            let other = world
+                                .block(BlockPos::new(x + dx * d, y, z + dz * d))
+                                .data()
+                                .fluid;
+                            if other.is_water() {
+                                other.amount()
+                            } else {
+                                fluid.amount()
+                            }
+                        };
+                        water.current[axis] += f64::from(amount(-1)) - f64::from(amount(1));
                     }
                 }
             }

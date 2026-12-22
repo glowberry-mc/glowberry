@@ -135,6 +135,9 @@ impl Game {
             max: std::array::from_fn(|i| bounds.max[i] + [4.0, 2.0, 4.0][i]),
         };
         let scale = potion::scale(&stack);
+        if water {
+            self.douse_stands(&area, pos);
+        }
         for (target, feet, hitbox) in self.living_targets(area) {
             if water {
                 // Water measures to the entity position, even on a direct hit.
@@ -154,7 +157,12 @@ impl Game {
                             self.magic_damage(target, 1.0, source);
                         }
                     }
+                    Living::Stand(_) => {}
                 }
+                continue;
+            }
+            // Potions and their clouds leave stands alone.
+            if matches!(target, Living::Stand(_)) {
                 continue;
             }
             let power = if matches!(impact, Impact::Direct(hit) if hit == target) {

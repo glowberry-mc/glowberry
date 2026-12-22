@@ -1,0 +1,100 @@
+# What a resting stand does to the blocks and players around it.
+plot plates
+cmd setblock 8 80 8 oak_pressure_plate
+cmd summon armor_stand 8.5 80 8.5
+tick 3
+cmd execute if block 8 80 8 oak_pressure_plate[powered=true]
+cmd setblock 8 80 8 air
+cmd setblock 8 80 8 stone_pressure_plate
+tick 3
+cmd execute if block 8 80 8 stone_pressure_plate[powered=true]
+cmd kill @e[type=armor_stand]
+tick 25
+cmd summon armor_stand 8.5 80 8.5 {Marker:1b}
+tick 3
+cmd execute if block 8 80 8 stone_pressure_plate[powered=true]
+cmd setblock 8 80 8 air
+cmd setblock 8 80 8 oak_pressure_plate
+tick 3
+cmd execute if block 8 80 8 oak_pressure_plate[powered=true]
+cmd kill @e[type=armor_stand]
+cmd setblock 8 80 8 tripwire
+cmd summon armor_stand 8.5 80 8.5 {Marker:1b}
+tick 3
+cmd execute if block 8 80 8 tripwire[powered=true]
+cmd kill @e[type=armor_stand]
+cmd summon armor_stand 8.5 80 8.5
+tick 3
+cmd execute if block 8 80 8 tripwire[powered=true]
+plot building
+cmd summon armor_stand 8.5 80 8.5
+tick 2
+cmd item replace entity Alice weapon.mainhand with stone 8
+Alice use 8 79 8 up 0.5 1 0.5
+cmd execute if block 8 80 8 stone
+cmd item replace entity Alice weapon.mainhand with oak_slab 8
+Alice use 8 79 8 up 0.5 1 0.5
+cmd execute if block 8 80 8 oak_slab
+cmd item replace entity Alice weapon.mainhand with torch 8
+Alice use 8 79 8 up 0.5 1 0.5
+cmd execute if block 8 80 8 torch
+plot building through a marker
+cmd summon armor_stand 8.5 80 8.5 {Marker:1b}
+tick 2
+cmd item replace entity Alice weapon.mainhand with stone 8
+Alice use 8 79 8 up 0.5 1 0.5
+cmd execute if block 8 80 8 stone
+plot other things in the way
+each pig minecart oak_boat tnt arrow experience_orb falling_block | cmd summon $ 8.5 80 8.5 ; cmd item replace entity Alice weapon.mainhand with stone 8 ; Alice use 8 79 8 up 0.5 1 0.5 ; cmd setblock 8 80 8 air ; cmd kill @e[type=!player] ; tick 21 ; cmd kill @e[type=!player] ; tick 1
+plot sweep nearby
+cmd summon armor_stand 9.1 80 8.3
+cmd summon armor_stand 8.0 80 8.3 {Marker:1b}
+cmd summon pig 8.5 80 8.5 {NoAI:1b}
+cmd item replace entity Alice weapon.mainhand with iron_sword
+tick 20
+Alice hit last
+tick 2
+plot farmland
+cmd setblock 8 80 8 farmland
+cmd summon armor_stand 8.5 84 8.5
+tick 20
+cmd execute if block 8 80 8 farmland
+plot ore and dripleaf
+cmd setblock 8 80 8 redstone_ore
+cmd summon armor_stand 8.5 81 8.5
+tick 4
+cmd execute if block 8 80 8 redstone_ore[lit=true]
+cmd kill @e[type=armor_stand]
+cmd setblock 8 80 8 big_dripleaf
+cmd summon armor_stand 8.5 81 8.5
+tick 14
+cmd execute if block 8 80 8 big_dripleaf[tilt=none]
+plot lead
+cmd summon armor_stand 8.5 80 8.5
+tick 2
+cmd item replace entity Alice weapon.mainhand with lead 3
+Alice tap last 0 1 0
+tick 2
+cmd item replace entity Alice weapon.mainhand with name_tag[custom_name="Fred"] 2
+Alice tap last 0 1 0
+tick 2
+cmd item replace entity Alice weapon.mainhand with water_bucket
+Alice tap last 0 1 0
+tick 2
+cmd item replace entity Alice weapon.mainhand with saddle
+Alice tap last 0 1 0
+tick 2
+plot creative invisible
+cmd gamemode creative Alice
+cmd summon armor_stand 8.5 80 8.5 {Invisible:1b}
+tick 2
+Alice hit last
+tick 1
+cmd gamemode survival Alice
+plot ladder
+cmd fill 8 80 9 8 84 9 stone
+cmd fill 8 80 8 8 84 8 ladder[facing=north]
+cmd summon armor_stand 8.5 84 8.5
+trace 12
+cmd effect give @e[type=armor_stand] wither 5
+trace 3

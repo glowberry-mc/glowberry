@@ -223,6 +223,7 @@ impl Game {
         let yaw = match victim {
             Living::Player(index) => self.players[index].yaw,
             Living::Mob(slot) => self.entities.mob(slot).head_yaw,
+            Living::Stand(slot) => self.entities.stand(slot).yaw,
         };
         let spread = (-2. * (1. - self.rng.next_f64()).ln()).sqrt()
             * (std::f64::consts::TAU * self.rng.next_f64()).cos();

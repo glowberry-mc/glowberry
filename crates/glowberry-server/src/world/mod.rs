@@ -202,6 +202,7 @@ pub(crate) enum Traced {
     Level(glowberry_protocol::packets::block::LevelEvent),
     Explosion([f64; 3], f32),
     Scheduled(BlockPos, u16, u32, i8),
+    Heard(u16, [f64; 3]),
 }
 
 /// Changes produced by ticking world time and weather for one game tick.

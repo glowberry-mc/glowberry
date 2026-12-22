@@ -15,6 +15,7 @@ pub(super) enum Action<'a> {
     Insert,
     Shoot(&'a Compound),
     Boat,
+    Stand,
     Cart,
     Spawn,
     Tnt,
@@ -43,6 +44,7 @@ impl<'a> Action<'a> {
             "insert_into_container" => Self::Insert,
             "shoot_projectile" => Self::Shoot(data),
             "place_boat" => Self::Boat,
+            "place_armor_stand" => Self::Stand,
             "place_minecart" => Self::Cart,
             "spawn_mob" => Self::Spawn,
             "spawn_tnt" => Self::Tnt,
@@ -61,9 +63,7 @@ impl<'a> Action<'a> {
                     .id_of(data.str("transformer")?)?,
             ),
             "charge_respawn_anchor" => Self::Charge,
-            "brush_armadillo" | "place_armor_stand" | "equip_chest" | "equip_sulfur_cube" => {
-                Self::Unavailable
-            }
+            "brush_armadillo" | "equip_chest" | "equip_sulfur_cube" => Self::Unavailable,
             "spawn_wither_from_wither_skeleton_skull" => Self::Wither,
             _ => return None,
         })

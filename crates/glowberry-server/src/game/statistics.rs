@@ -109,7 +109,7 @@ impl Player {
                     };
                     saddle.distance_stat
                 }
-                None => return,
+                Some(Vehicle::Stand(_)) | None => return,
             };
             let metres = (0..3)
                 .map(|i| (self.position[i] - self.last_tick_position[i]).powi(2))

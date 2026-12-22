@@ -638,6 +638,10 @@ impl World {
         sneaking: bool,
         affected: Option<BlockState>,
     ) {
+        #[cfg(test)]
+        if let Some(trace) = &mut self.trace {
+            trace.push(super::Traced::Heard(id, source));
+        }
         if !self.listening() {
             return;
         }
@@ -767,6 +771,12 @@ impl World {
         half: f64,
         sneaking: bool,
     ) {
+        #[cfg(test)]
+        if !self.listening()
+            && let Some(trace) = &mut self.trace
+        {
+            trace.push(super::Traced::Heard(id, source));
+        }
         if !self.listening() {
             return;
         }

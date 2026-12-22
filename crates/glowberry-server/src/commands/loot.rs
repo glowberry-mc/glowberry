@@ -76,6 +76,10 @@ fn roll(
     };
     if let Some(Argument::Entity(selector, _)) = c.get("victim") {
         let targets = selector.select_living(game, source);
+        if matches!(targets.as_slice(), [Living::Stand(_)]) {
+            // What a broken stand leaves isn't loot.
+            return Ok(("minecraft:entities/armor_stand".to_owned(), Vec::new()));
+        }
         let [Living::Mob(slot)] = targets.as_slice() else {
             return Err(CommandError::new("argument.entity.notfound.entity"));
         };

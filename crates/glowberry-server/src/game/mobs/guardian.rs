@@ -82,10 +82,7 @@ impl Game {
         let charge = charge + 1;
         guardian::set_charge(mob, charge);
         let id = mob.id;
-        let victim_id = match victim {
-            Living::Player(index) => self.players[index].entity_id,
-            Living::Mob(other) => self.entities.mob(other).id,
-        };
+        let victim_id = victim.id(self);
         if charge == WARMUP {
             let mob = self.entities.mob_mut(slot);
             guardian::set_beam_id(mob, victim_id);
@@ -116,6 +113,8 @@ impl Game {
                 Living::Mob(other) => {
                     self.damage_mob(other, magic, name, source, 0, false);
                 }
+                // Magic passes through a stand.
+                Living::Stand(_) => {}
             }
             self.strike_living(slot, victim, if elder { 8. } else { 6. });
             self.entities.mob_mut(slot).goal_target = 0;

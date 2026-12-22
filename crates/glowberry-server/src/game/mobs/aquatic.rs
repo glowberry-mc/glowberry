@@ -250,7 +250,7 @@ impl Game {
                             kind: play::GameEventKind::PufferfishSting,
                             param: 0.,
                         }),
-                        Living::Mob(_) => {
+                        Living::Mob(_) | Living::Stand(_) => {
                             self.entity_sound("minecraft:entity.puffer_fish.sting", pos, 1.0, 1.0)
                         }
                     }

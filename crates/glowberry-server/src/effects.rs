@@ -194,7 +194,10 @@ impl Effect {
         Self {
             id,
             duration: nbt.int("duration").unwrap_or_default(),
-            amplifier: nbt.int("amplifier").unwrap_or_default().clamp(0, 255) as u8,
+            amplifier: match nbt.get("amplifier") {
+                Some(&Tag::Byte(level)) => level as u8,
+                _ => nbt.int("amplifier").unwrap_or_default().clamp(0, 255) as u8,
+            },
             flags: u8::from(nbt.bool("ambient").unwrap_or(false))
                 | (u8::from(particles) << 1)
                 | (u8::from(icon) << 2),
@@ -207,7 +210,7 @@ impl Effect {
     fn details_nbt(&self) -> Compound {
         let mut nbt = Compound::new().with("show_icon", self.flags & ICON != 0);
         if self.amplifier != 0 {
-            nbt.insert("amplifier", i32::from(self.amplifier));
+            nbt.insert("amplifier", Tag::Byte(self.amplifier as i8));
         }
         if self.duration != 0 {
             nbt.insert("duration", self.duration);
