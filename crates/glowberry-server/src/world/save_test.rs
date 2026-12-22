@@ -359,34 +359,6 @@ fn a_save_leaves_the_portal_list_to_the_io_thread() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// These start again from nothing, so the next save writes over them.
-#[test]
-fn a_level_file_that_cannot_be_read_is_kept_under_another_name() {
-    let dir = temp_world("damaged-level-files");
-    World::open(&flat(&dir)).unwrap().shutdown();
-    let folder = Dimension::Overworld.folder(&dir);
-    let files = [
-        dir.join("data/minecraft/game_rules.dat"),
-        dir.join("data/minecraft/world_clocks.dat"),
-        dir.join("data/minecraft/weather.dat"),
-        folder.join("data/glowberry/portals.dat"),
-        folder.join("data/glowberry/claims.dat"),
-        folder.join("data/glowberry/lodestones.dat"),
-    ];
-    for path in &files {
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, "cut short").unwrap();
-    }
-    World::open(&flat(&dir)).unwrap().shutdown();
-    for path in &files {
-        let mut copy = path.clone().into_os_string();
-        copy.push(".unreadable-1");
-        assert_eq!(fs::read(&copy).unwrap(), b"cut short", "{copy:?}");
-    }
-    assert!(GameRules::read(&dir).unwrap().is_some());
-    let _ = fs::remove_dir_all(&dir);
-}
-
 /// A server killed part-way through a save has whole files: the level's
 /// files and the chunks already written are new, the rest are as they were.
 /// Killed after the save, it has the one tick the save began at, though

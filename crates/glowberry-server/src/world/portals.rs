@@ -91,7 +91,6 @@ impl Portals {
             Err(e) if e.kind() == ErrorKind::NotFound => return Self::default(),
             Err(e) => {
                 tracing::warn!("can't open {}: {e}", path.display());
-                crate::damaged::keep_copy(&path);
                 return Self::default();
             }
         };
@@ -102,10 +101,7 @@ impl Portals {
                 portals = Self::from_blocks(blocks.unwrap_or_default());
                 portals.unsaved = legacy;
             }
-            Err(e) => {
-                tracing::warn!("can't read {}: {e}", path.display());
-                crate::damaged::keep_copy(&path);
-            }
+            Err(e) => tracing::warn!("can't read {}: {e}", path.display()),
         }
         portals
     }
