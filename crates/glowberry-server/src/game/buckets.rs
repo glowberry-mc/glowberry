@@ -465,6 +465,7 @@ mod tests {
             hungry: false,
             may_build: true,
             can_edit: true,
+            operator: false,
             text_filtering: false,
         };
         let ray = ray::Ray::from_actor(&actor);
@@ -591,6 +592,7 @@ mod tests {
             hungry: false,
             may_build: true,
             can_edit: true,
+            operator: false,
             text_filtering: false,
         };
         let powdered = glowberry_protocol::packets::block::BlockHit {

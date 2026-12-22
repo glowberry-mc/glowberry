@@ -24,7 +24,8 @@ const MAX_HELD: usize = 64 << 20;
 
 pub(super) type Branches = SmallVec<[Branch; 1]>;
 
-/// Hears how each command outside a function went.
+/// Hears how each command outside a function went. One that waits is heard
+/// of when it has finished.
 type Observe<'a> = &'a mut dyn FnMut(Option<i32>);
 
 /// Runs a parsed line and every function it calls.
@@ -457,7 +458,13 @@ impl Run {
     }
 
     /// Picks up after a command that had to wait.
-    pub(super) fn resume(mut self, game: &mut Game, outcome: Option<i32>, returning: bool) {
+    pub(super) fn resume(
+        mut self,
+        game: &mut Game,
+        outcome: Option<i32>,
+        returning: bool,
+        observe: Observe<'_>,
+    ) {
         // A reward goes on whoever earned it, but not what earned it.
         if let Some(source) = self.tasks.first().and_then(Task::source)
             && !source.may_go_on(game)
@@ -472,14 +479,12 @@ impl Run {
         if returning {
             self.answer(outcome, 1);
         }
-        self.go_on(game, None, &mut |_| {});
+        self.go_on(game, None, observe);
     }
 
     fn go_on(mut self, game: &mut Game, mut wait: Option<Wait>, observe: Observe<'_>) {
         loop {
             if let Some(wait) = wait {
-                // As good as passed for a command block.
-                observe(Some(1));
                 later::hold(
                     game,
                     later::Held {
@@ -637,7 +642,7 @@ impl Run {
                     // Report an unsupported destination once, even in a fork.
                     if error.key == nbt::UNSUPPORTED {
                         if !std::mem::replace(&mut reported, true) {
-                            sender.reply(
+                            sender.complain(
                                 game,
                                 Text::plain(format!("{}: {}", error.key, step.path().raw))
                                     .color("red"),
@@ -682,6 +687,9 @@ impl Run {
                     _ => None,
                 };
                 let times = branches.len() as u32;
+                if self.under_way().is_none() {
+                    (0..times).for_each(|_| observe(value));
+                }
                 for store in branches.into_iter().filter_map(|branch| branch.stores) {
                     store.write(game, value);
                 }
@@ -762,8 +770,6 @@ impl Run {
                         then: None,
                     },
                 );
-                // As good as passed for a command block. Stores wait.
-                observe(Some(1));
                 if at.returning {
                     return None;
                 }

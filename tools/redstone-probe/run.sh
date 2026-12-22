@@ -17,12 +17,16 @@ if [ -n "${GLOWBERRY_DATA_DIR:-}" ]; then
 else
     data="$repo/data/datagen-work"
 fi
-jar="$(find "$data/versions" -name 'server-*.jar' 2>/dev/null | head -n 1)"
-if [ -z "$jar" ]; then
-    echo "no server jar under $data/versions: run cargo xtask datagen first" >&2
+# A version bump can leave several servers and library versions there.
+version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$(dirname "$data")/generated/version.json")"
+bundle="$(dirname "$data")/server-$version.jar"
+jar="$data/versions/$version/server-$version.jar"
+if [ ! -f "$jar" ]; then
+    echo "no $jar: run cargo xtask datagen first" >&2
     exit 1
 fi
-classpath="$jar:$(find "$data/libraries" -name '*.jar' | sort | paste -sd :)"
+libraries="$(unzip -p "$bundle" META-INF/libraries.list | awk -F '\t' -v base="$data/libraries/" 'NF { print base $3 }' | paste -sd :)"
+classpath="$jar:$libraries"
 classes="$repo/target/tools/RedstoneProbe"
 agent="$classes/agent.jar"
 mkdir -p "$classes" "$work"

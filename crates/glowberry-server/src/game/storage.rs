@@ -32,6 +32,10 @@ pub(super) mod lock;
 impl Game {
     pub(super) fn place_container(&mut self, pos: BlockPos, stack: Option<&ItemStack>) {
         let block = self.world.block(pos).block();
+        if self.world.command_block(pos).is_some() {
+            self.furnish_command_block(pos, stack);
+            return;
+        }
         if let Some(kind) = StorageKind::for_block(block) {
             let mut storage = StorageBlockEntity::new(kind);
             if let crate::block_entity::StorageItems::Crafter { triggered, .. } =

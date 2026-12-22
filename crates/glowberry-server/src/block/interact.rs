@@ -184,10 +184,9 @@ pub fn player_break(
     predicted: bool,
 ) -> Option<(BlockState, bool)> {
     let state = level.block(pos);
-    // Command, structure and jigsaw blocks need an operator, and there are none.
     if !can_destroy(actor.main_hand, actor.creative)
         || !actor.creative && state.block().data().destroy_speed < 0.0
-        || level.rules.needs_operator(state)
+        || !actor.operator && level.rules.needs_operator(state)
     {
         return None;
     }

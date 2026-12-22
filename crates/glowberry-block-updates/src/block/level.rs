@@ -330,6 +330,11 @@ pub enum Effect<D> {
         facing: Direction,
         item: D,
     },
+    /// The command block at `pos` is due. The next scheduled tick waits for
+    /// what its chain does.
+    Command {
+        pos: BlockPos,
+    },
     /// A block took a block event, which the players near it hear about.
     BlockEvent(crate::scheduled::BlockEvent),
 }

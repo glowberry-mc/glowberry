@@ -322,6 +322,19 @@ impl ChunkTicks {
         now: i64,
         mut visit: impl FnMut(&'static str, BlockPos, i32, i32),
     ) {
+        self.for_each_pending(kind, at, now, |id, pos, delay, priority| {
+            visit(kind.name(id), pos, delay, i32::from(priority))
+        });
+    }
+
+    /// Visits the ticks waiting for `kind` in the order they were asked for.
+    pub fn for_each_pending(
+        &self,
+        kind: Kind,
+        at: ChunkPos,
+        now: i64,
+        mut visit: impl FnMut(u16, BlockPos, i32, i8),
+    ) {
         let queue = &self.queues[kind as usize];
         if queue.is_empty() {
             return;
@@ -335,7 +348,7 @@ impl ChunkTicks {
                 .due
                 .saturating_sub(now)
                 .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
-            visit(kind.name(tick.id), pos, delay, i32::from(tick.priority));
+            visit(tick.id, pos, delay, tick.priority);
         }
     }
 }

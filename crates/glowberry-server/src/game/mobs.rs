@@ -287,6 +287,7 @@ impl Game {
                     .get_int("minecraft:max_entity_cramming", 24),
             );
         }
+        self.entity_pass = Some(self.dimension());
         // Drops appended during this pass get their first tick next time.
         for index in 0..self.entities.len() {
             let slot = self.entities.at(index);
@@ -298,6 +299,7 @@ impl Game {
             }
         }
         self.world.blame(Cause::default());
+        self.entity_pass = None;
         self.cramming_limit = prev_cramming;
         self.tick_knots();
     }
@@ -325,6 +327,8 @@ impl Game {
             _ => None,
         };
         match slot.pool() {
+            // A command killed it earlier in the pass.
+            _ if self.entities.removed(slot) => {}
             ITEMS => self.tick_item(slot),
             ORBS => self.tick_orb(slot),
             ARROWS => self.tick_arrow(slot),

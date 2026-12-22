@@ -31,6 +31,7 @@ mod summon;
 mod tags;
 mod teleport;
 mod vanilla;
+pub(super) mod voice;
 mod world;
 mod writing;
 pub(super) use arguments::Origin;
@@ -99,15 +100,10 @@ pub(super) fn probe_stack(text: &str) -> glowberry_protocol::item::ItemStack {
         .with_count(count)
 }
 
-/// Carts can only dispatch world commands. The console has no player identity.
+/// The console has no player identity. Command blocks and carts are branches.
 #[derive(Clone, Copy)]
 pub(super) enum Sender {
     Player(usize),
-    Cart {
-        pos: [f64; 3],
-        entity_id: Option<i32>,
-        track_output: bool,
-    },
     Branch(chain::Source),
     Console,
 }
@@ -131,7 +127,6 @@ impl Sender {
         match self {
             Self::Branch(branch) => Origin::Branch(branch.pos, branch.actor),
             Self::Player(i) => Origin::Player(&game.players[i]),
-            Self::Cart { pos, .. } => Origin::Position(pos),
             Self::Console => Origin::Position(game.world.spawn().pos.map(f64::from)),
         }
     }
@@ -150,12 +145,9 @@ impl Sender {
     }
 
     fn name(self, game: &Game) -> Text {
-        let entity_actor = match self {
-            Self::Branch(branch) => branch.actor,
-            Self::Cart { entity_id, .. } => entity_id,
-            _ => None,
-        };
-        if let Some(actor) = entity_actor {
+        if let Self::Branch(branch) = self
+            && let Some(actor) = branch.actor
+        {
             for (_, players, pool) in game.entity_sets() {
                 if let Some(player) = players.iter().find(|p| p.entity_id == actor) {
                     return display_name(game.world.board(), player);
@@ -165,8 +157,10 @@ impl Sender {
                 }
             }
         }
-        if matches!(self, Self::Cart { .. }) {
-            return Text::translate("entity.minecraft.command_block_minecart", []);
+        if let Self::Branch(chain::Source { post: true, .. }) = self
+            && let Some(voice) = &game.voice
+        {
+            return voice.name().clone();
         }
         self.player().map_or_else(
             |_| Text::plain(remote::console_name(game)),
@@ -179,7 +173,14 @@ impl Sender {
             Self::Branch(branch) => branch.reply(game, text),
             Self::Player(i) => system(&game.players[i], text),
             Self::Console => remote::console_reply(game, &text),
-            Self::Cart { .. } => {}
+        }
+    }
+
+    /// Says why a command failed.
+    fn complain(self, game: &Game, text: Text) {
+        match self {
+            Self::Branch(branch) => branch.complain(game, text),
+            _ => self.reply(game, text),
         }
     }
 
@@ -191,7 +192,6 @@ impl Sender {
                 (player.position, player.yaw, player.pitch)
             }
             Self::Console => (self.origin(game).position(), 0., 0.),
-            Self::Cart { pos, .. } => (pos, 0., 0.),
         }
     }
 }
@@ -266,7 +266,7 @@ impl CommandError {
 
     fn send(self, game: &Game, source: Sender, input: &str) {
         let message = Text::translate(self.key, self.args);
-        source.reply(game, Text::default().color("red").append(message));
+        source.complain(game, Text::default().color("red").append(message));
         if let Some(cursor) = self.cursor {
             let before = &input[..cursor];
             let start = tail(before);
@@ -276,7 +276,9 @@ impl CommandError {
             if start > 0 {
                 context = context.append(Text::plain("..."));
             }
-            context = context.append(Text::plain(before[start..].to_owned()));
+            if start < cursor {
+                context = context.append(Text::plain(before[start..].to_owned()));
+            }
             if cursor < input.len() {
                 context = context.append(
                     Text::plain(input[cursor..].to_owned())
@@ -289,7 +291,7 @@ impl CommandError {
                     .color("red")
                     .italic(),
             );
-            source.reply(game, Text::default().color("red").append(context));
+            source.complain(game, Text::default().color("red").append(context));
         }
     }
 }
@@ -525,6 +527,12 @@ pub(super) fn execute(game: &mut Game, source: usize, input: &str) {
     dispatch(game, source.into(), input, level);
 }
 
+/// Saved text as a player reads it.
+#[cfg(test)]
+pub(super) fn plain(tag: &glowberry_nbt::Tag) -> String {
+    names::plain(&Text::from_nbt(tag.clone()))
+}
+
 /// The permission belongs to the trusted sign, even for an operator clicking
 /// it. Nothing is said about how the command went.
 pub(super) fn sign_command(
@@ -537,41 +545,6 @@ pub(super) fn sign_command(
     let sign = chain::Source::at_sign(game, source, pos);
     let input = input.strip_prefix('/').unwrap_or(input);
     dispatch(game, Sender::Branch(sign), input, 2);
-}
-
-pub(super) fn cart_command(
-    game: &mut Game,
-    pos: [f64; 3],
-    entity_id: Option<i32>,
-    track_output: bool,
-    input: &str,
-) -> bool {
-    let input = input.strip_prefix('/').unwrap_or(input);
-    let parsed = game.commands.dispatcher.parse(input, 0, 2);
-    if parsed.cursor != input.len() {
-        return false;
-    }
-    let sender = Sender::Cart {
-        pos,
-        entity_id,
-        track_output,
-    };
-    match parsed.execute {
-        Some(Execute::World(run)) if parsed.context.next.is_none() => {
-            let source = chain::Source::new(game, sender);
-            let passed = run(game, sender, &parsed.context).is_ok();
-            later::queue(game, source, &parsed.context, input);
-            passed
-        }
-        Some(run @ (Execute::World(_) | Execute::Condition)) => {
-            let mut success = false;
-            run::line(game, sender, input, &parsed.context, run, |outcome| {
-                success |= outcome.is_some()
-            });
-            success
-        }
-        _ => false,
-    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1754,10 +1727,14 @@ pub(super) fn feedback(game: &Game, source: impl Into<Sender>, text: Text) {
 /// [`feedback`] for a command that waited, whose sender may have gone.
 fn feedback_from(game: &Game, source: Sender, name: &Text, text: Text) {
     let kind = match source {
-        Sender::Cart { track_output, .. } if !track_output => return,
         Sender::Branch(branch) if branch.silent => return,
-        Sender::Cart { .. } => FeedbackSource::CommandBlock,
-        Sender::Branch(branch) if branch.cart => FeedbackSource::CommandBlock,
+        Sender::Branch(branch) if branch.post => {
+            if !game.voice.as_ref().is_some_and(|voice| voice.is_tracked()) {
+                return;
+            }
+            branch.reply(game, text.clone());
+            FeedbackSource::CommandBlock
+        }
         Sender::Branch(branch) => branch.reply.into(),
         Sender::Player(i) => FeedbackSource::Player(game.players[i].conn),
         Sender::Console => FeedbackSource::Console,

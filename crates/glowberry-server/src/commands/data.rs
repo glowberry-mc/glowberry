@@ -1,7 +1,7 @@
-//! Read-only inspection of entity and block entity NBT data.
+//! `/data`: reads entities and block entities, and merges into the latter.
 
 use super::*;
-use glowberry_nbt::Tag;
+use glowberry_nbt::{Compound, Tag};
 
 pub(super) fn register(commands: &mut Dispatcher) {
     let literal = Builder::literal;
@@ -14,25 +14,33 @@ pub(super) fn register(commands: &mut Dispatcher) {
     )
     .suggests(suggest_entities);
     commands.register(
-        literal("data").requires(2).then(
-            literal("get")
-                .then(
-                    literal("entity").then(
-                        target.executes(entity).then(
-                            Builder::argument("path", CommandArgument::NbtPath)
-                                .executes(entity)
-                                .then(
-                                    Builder::argument("scale", CommandArgument::Double)
-                                        .executes(entity),
-                                ),
+        literal("data")
+            .requires(2)
+            .then(literal("merge").then(literal("block").then(
+                Builder::argument("pos", CommandArgument::BlockPos).then(
+                    Builder::argument("nbt", CommandArgument::NbtCompound).executes(merge_block),
+                ),
+            )))
+            .then(
+                literal("get")
+                    .then(
+                        literal("entity").then(
+                            target.executes(entity).then(
+                                Builder::argument("path", CommandArgument::NbtPath)
+                                    .executes(entity)
+                                    .then(
+                                        Builder::argument("scale", CommandArgument::Double)
+                                            .executes(entity),
+                                    ),
+                            ),
+                        ),
+                    )
+                    .then(
+                        literal("block").then(
+                            Builder::argument("pos", CommandArgument::BlockPos).executes(block),
                         ),
                     ),
-                )
-                .then(
-                    literal("block")
-                        .then(Builder::argument("pos", CommandArgument::BlockPos).executes(block)),
-                ),
-        ),
+            ),
     );
 }
 
@@ -201,6 +209,46 @@ fn block(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), C
         ),
     );
     Ok(())
+}
+
+fn merge_block(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+    let Some(Argument::NbtCompound(changes)) = context.get("nbt") else {
+        unreachable!()
+    };
+    let address = chain::nbt::Address::bind(game, source, context, "pos")?;
+    let pos = world::resolve_block_pos(game, source, context, "pos").unwrap();
+    let old = address
+        .load(game)
+        .ok_or_else(|| CommandError::new("commands.data.block.invalid"))?;
+    let mut new = old.clone();
+    merge(&mut new, changes);
+    if new == old {
+        return Err(CommandError::new("commands.data.merge.failed"));
+    }
+    world::store_data(game, pos, Box::new(new));
+    game.send_block_entity(pos);
+    feedback(
+        game,
+        source,
+        Text::translate(
+            "commands.data.block.modified",
+            [pos.x.into(), pos.y.into(), pos.z.into()],
+        ),
+    );
+    Ok(())
+}
+
+/// Lays `changes` over `data`, going into the compounds both have.
+fn merge(data: &mut Compound, changes: &Compound) {
+    for (key, change) in changes {
+        match (data.get_mut(key), change.as_compound()) {
+            (Some(Tag::Compound(old)), Some(change)) => merge(old, change),
+            (Some(old), _) => *old = change.clone(),
+            (None, _) => {
+                data.insert(key, change.clone());
+            }
+        }
+    }
 }
 
 fn format_float(n: f32) -> String {

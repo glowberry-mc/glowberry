@@ -189,7 +189,12 @@ impl<W: Host> BlockWorld<'_, W> {
                 return Some(TickPause::Thaw(pos, state));
             }
             (self.behaviour(state).scheduled_tick)(self, pos, state);
-            if matches!(self.effects.last(),Some(Effect::Dispense{item,..}) if W::pause(item)) {
+            let interaction = match self.effects.last() {
+                Some(Effect::Dispense { item, .. }) => W::pause(item),
+                Some(Effect::Command { .. }) => true,
+                _ => false,
+            };
+            if interaction {
                 return Some(TickPause::Interaction);
             }
         }

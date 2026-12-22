@@ -158,6 +158,9 @@ impl Budget {
             }
             BlockEntityData::Brush(brush) => self.fields(&brush.data, 0),
             BlockEntityData::Hive(hive) => self.fields(&hive.data, 0),
+            BlockEntityData::Command(block) => {
+                self.fields(&block.save(glowberry_nbt::Compound::new()), 0)
+            }
             BlockEntityData::Beacon(beacon) => beacon
                 .extra
                 .as_ref()

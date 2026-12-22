@@ -25,7 +25,7 @@ use super::{
     send_effects,
 };
 use crate::{
-    block::{self, BlockWorld},
+    block::{self, Actor, BlockWorld},
     block_entity::{BlockEntityData, StorageKind},
     enchantments::{self as enchanting, Context as EnchantContext},
     entity::{item::BLOCK_DROP_DELAY, physics},
@@ -594,6 +594,7 @@ impl Game {
         pos: BlockPos,
         predicted: bool,
     ) -> Option<(BlockState, bool)> {
+        let operator = self.is_builder(index);
         let Game {
             players,
             world,
@@ -607,7 +608,10 @@ impl Game {
         }
         let tool = player.inventory.main_hand().clone();
         let luck = player.effects.luck();
-        let actor = player.actor();
+        let actor = Actor {
+            operator,
+            ..player.actor()
+        };
         // Breaking the block removes its block entity, so take it first to
         // drop what it holds, and put it back if the block stays.
         let metadata = world.block_entity(pos).and_then(|e| e.metadata()).cloned();
@@ -936,6 +940,10 @@ impl Game {
                     }
                 }
                 block::Effect::Dispense { pos, facing, item } => self.dispense(pos, facing, item),
+                block::Effect::Command { pos } => {
+                    send_effects(&self.players, &mut self.rng, rest.drain(..));
+                    self.run_command_block(pos);
+                }
                 block::Effect::CopperGolem { pos } => self.build_copper_golem(pos),
                 block::Effect::BuildWither { pos } => self.build_wither(pos),
                 block::Effect::BuildDefender { pos } => self.build_defender(pos),

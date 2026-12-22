@@ -586,3 +586,31 @@ export GLOWBERRY_REDSTONE_LAYOUTS="$PWD/tools/redstone-probe/wither.txt"
 tools/redstone-probe/run.sh "$ref" "$GLOWBERRY_REDSTONE_LAYOUTS"
 GLOWBERRY_REDSTONE_TRACE="$ref/vanilla.txt" cargo test -p glowberry-server --lib matches_vanilla_redstone_traces
 ```
+
+## Command blocks
+
+`commands.txt` covers impulse, chain and repeating blocks and command carts:
+power that flickers, conditions, turning and looping chains, the sequence
+limit, comparators, the game rules, commands that change their own chain,
+`/setblock`, `/fill`, `/clone` and `/data`, reloads and activator rails.
+`run <command>` gives a console command whose `~` counts from the layout's
+corner and `rule <name> <value>` sets a game rule.
+
+The `command_` cases add these rows. The replay checks the first two in order
+with the block changes.
+
+| Row | What it holds |
+| --- | --- |
+| `run x y z command` | A block or cart giving its command, and from where |
+| `t pos block delay priority` | A scheduled tick being asked for |
+| `k pos auto powered conditionMet TrackOutput UpdateLastExecution SuccessCount age output` | What the block entity would save. `age` counts ticks since `LastExecution` |
+| `out pos signal` | What a comparator puts out |
+
+A TNT blast tears up random blocks, so that tick only compares the command
+blocks.
+
+```sh
+export GLOWBERRY_REDSTONE_LAYOUTS="$PWD/tools/redstone-probe/commands.txt"
+tools/redstone-probe/run.sh "$ref" "$GLOWBERRY_REDSTONE_LAYOUTS"
+GLOWBERRY_REDSTONE_TRACE="$ref/vanilla.txt" cargo test -p glowberry-server --lib matches_vanilla_redstone_traces
+```

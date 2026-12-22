@@ -43,6 +43,16 @@ fn console(game: &mut Game, command: &str) {
     game.enter(Dimension::Overworld);
 }
 
+fn post(entity_id: Option<i32>) -> voice::Post {
+    voice::Post {
+        name: Text::plain("@"),
+        track: true,
+        pos: [0.; 3],
+        rot: [0.; 2],
+        entity_id,
+    }
+}
+
 fn finish(game: &mut Game, mut check: impl FnMut(&Game)) {
     let deadline = Instant::now() + Duration::from_secs(120);
     while !game.later.is_empty() {
@@ -184,7 +194,9 @@ fn forks_and_carts_cannot_pile_up_searches() {
     assert_eq!(game.later.len(), WAITING);
     assert_eq!(chat(&mut packets), [FULL], "said once for the fork");
     for _ in 0..100 {
-        assert!(!cart_command(&mut game, [0.; 3], None, true, search));
+        let post = post(None);
+        let voice = voice::perform(&mut game, post, search);
+        assert!(!voice.is_waiting() && voice.successes() == 0);
     }
     run(&mut game, 1, search);
     assert_eq!(chat(&mut packets), [FULL]);
@@ -307,7 +319,8 @@ fn feedback_names_a_sender_who_has_gone() {
         .unwrap()
         .1;
     let back = "spreadplayers 5000 5000 0 20 false @e[tag=spread]";
-    assert!(cart_command(&mut game, [0.; 3], Some(cart), true, back));
+    let voice = voice::perform(&mut game, post(Some(cart)), back);
+    assert!(voice.is_waiting());
     assert_eq!(game.later.len(), 1);
     console(&mut game, "kill @e[tag=cart]");
     chat(&mut bob);

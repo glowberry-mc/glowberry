@@ -1507,6 +1507,15 @@ pub(super) fn parse_item_stack(reader: &mut Cursor<'_>) -> Result<ItemStack, Com
                         CommandError::at("arguments.item.component.malformed", val_start)
                     })?;
                 }
+                // The id of the data may come without its namespace.
+                if matches!(
+                    full_comp.as_str(),
+                    "minecraft:entity_data" | "minecraft:block_entity_data"
+                ) && let Some(full) =
+                    ComponentType::from_name(&full_comp).and_then(|ty| ty.canonical_nbt(&tag))
+                {
+                    tag = full;
+                }
                 components.insert(full_comp.clone(), tag);
                 added_keys.push((full_comp, val_start));
             }

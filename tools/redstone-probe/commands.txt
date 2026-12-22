@@ -1,0 +1,435 @@
+# Command blocks. See the README for the rows these add.
+
+# Power arrives, stays and leaves, then comes back while a tick waits.
+case command_impulse 8 16 -1 3
+0 0 -1 0 15 -1 15 stone
+0 run setblock ~2 ~ ~2 command_block{Command:"say needs"}
+0 run setblock ~6 ~ ~2 command_block{Command:"say always",auto:1b}
+0 run setblock ~10 ~ ~2 command_block{Command:"setblock ~ ~2 ~ stone",auto:1b}
+2 1 0 2 redstone_block
+5 1 0 2 air
+6 1 0 2 redstone_block
+7 1 0 2 air
+8 1 0 2 redstone_block
+9 run data merge block ~2 ~ ~2 {auto:1b}
+10 1 0 2 air
+11 5 0 2 redstone_block
+12 run data merge block ~6 ~ ~2 {auto:0b}
+13 5 0 2 air
+14 5 0 2 redstone_block
+
+# The same change undone before the tick runs, and a lever beside each kind.
+case command_flicker 16 14 -1 2
+0 0 -1 0 15 -1 15 stone
+0 run setblock ~2 ~ ~2 command_block{Command:"say impulse"}
+0 run setblock ~6 ~ ~2 repeating_command_block{Command:"say repeat"}
+0 run setblock ~10 ~ ~2 chain_command_block{Command:"say chain"}
+2 1 0 2 redstone_block
+2 1 0 2 air
+2 5 0 2 redstone_block
+2 5 0 2 air
+2 9 0 2 redstone_block
+2 9 0 2 air
+5 1 0 2 redstone_block
+5 5 0 2 redstone_block
+5 9 0 2 redstone_block
+8 1 0 2 air
+8 5 0 2 air
+8 1 0 2 redstone_block
+8 5 0 2 redstone_block
+9 5 0 2 air
+10 5 0 2 redstone_block
+12 5 0 2 air
+12 1 0 2 air
+
+# Repeating blocks, always active and not, switched by /data.
+case command_repeat 24 14 -1 2
+0 0 -1 0 15 -1 15 stone
+0 run setblock ~2 ~ ~2 repeating_command_block{Command:"say always",auto:1b}
+0 run setblock ~6 ~ ~2 repeating_command_block{Command:"say needs"}
+0 run setblock ~10 ~ ~2 repeating_command_block{Command:""}
+0 run setblock ~13 ~ ~2 repeating_command_block{Command:"",auto:1b}
+3 5 0 2 redstone_block
+3 9 0 2 redstone_block
+6 5 0 2 air
+6 run data merge block ~2 ~ ~2 {auto:0b}
+8 run data merge block ~2 ~ ~2 {auto:1b}
+10 1 0 2 redstone_block
+11 run data merge block ~6 ~ ~2 {auto:1b}
+12 5 0 2 redstone_block
+
+# A straight chain, one block of which needs redstone, and one each way round.
+case command_chain 32 10 -1 8
+0 0 -1 0 15 -1 15 stone
+0 run setblock ~1 ~ ~1 command_block[facing=east]{Command:"say a"}
+0 run setblock ~2 ~ ~1 chain_command_block[facing=east]{Command:"say b",auto:1b}
+0 run setblock ~3 ~ ~1 chain_command_block[facing=east]{Command:"say c"}
+0 run setblock ~4 ~ ~1 chain_command_block[facing=up]{Command:"say d",auto:1b}
+0 run setblock ~4 ~1 ~1 chain_command_block[facing=south]{Command:"say e",auto:1b}
+0 run setblock ~4 ~1 ~2 chain_command_block[facing=west]{Command:"say f",auto:1b}
+0 run setblock ~3 ~1 ~2 chain_command_block[facing=north]{Command:"say g",auto:1b}
+0 run setblock ~3 ~1 ~1 chain_command_block[facing=up]{Command:"say h",auto:1b}
+0 run setblock ~3 ~2 ~1 command_block[facing=up]{Command:"say never",auto:1b}
+0 run setblock ~9 ~4 ~5 repeating_command_block[facing=down]{Command:"say top",auto:1b}
+0 run setblock ~9 ~3 ~5 chain_command_block[facing=down]{Command:"say below",auto:1b}
+0 run setblock ~9 ~2 ~5 chain_command_block[facing=north]{Command:"say north",auto:1b}
+0 run setblock ~9 ~2 ~4 repeating_command_block[facing=north]{Command:"say never",auto:0b}
+2 0 0 1 redstone_block
+4 0 0 1 air
+6 3 0 0 redstone_block
+7 0 0 1 redstone_block
+8 1 0 2 redstone_block
+
+# Conditions, with a predecessor that fails, passes, is empty or is no command block.
+case command_conditions 48 12 -1 4
+0 0 -1 0 15 -1 15 stone
+0 run setblock ~1 ~ ~1 command_block[facing=east]{Command:"say a"}
+0 run setblock ~2 ~ ~1 chain_command_block[facing=east,conditional=true]{Command:"execute if block ~ ~-1 ~ air",auto:1b}
+0 run setblock ~3 ~ ~1 chain_command_block[facing=east,conditional=true]{Command:"say after a failure",auto:1b}
+0 run setblock ~4 ~ ~1 chain_command_block[facing=east]{Command:"say anyway",auto:1b}
+0 run setblock ~5 ~ ~1 chain_command_block[facing=east,conditional=true]{Command:"say after a pass",auto:1b}
+0 run setblock ~6 ~ ~1 chain_command_block[facing=east,conditional=true]{Command:"",auto:1b}
+0 run setblock ~7 ~ ~1 chain_command_block[facing=east,conditional=true]{Command:"say after an empty one",auto:1b}
+0 run setblock ~8 ~ ~1 chain_command_block[facing=east,conditional=true]{Command:"say needs power"}
+0 run setblock ~9 ~ ~1 chain_command_block[facing=east,conditional=true]{Command:"say after a skip",auto:1b}
+0 run setblock ~2 ~ ~4 command_block[facing=east,conditional=true]{Command:"say nothing behind",auto:1b}
+0 run setblock ~5 ~ ~4 command_block[facing=east]{Command:"say behind",auto:1b}
+0 run setblock ~6 ~ ~4 command_block[facing=east,conditional=true]{Command:"say beside"}
+0 run setblock ~7 ~ ~4 chain_command_block[facing=east]{Command:"say beyond",auto:1b}
+0 run setblock ~2 ~ ~7 repeating_command_block[facing=east,conditional=true]{Command:"say repeats",auto:1b}
+0 run setblock ~1 ~ ~7 command_block[facing=east]{Command:"setblock ~ ~2 ~ stone"}
+0 run setblock ~3 ~ ~7 chain_command_block[facing=east]{Command:"say on",auto:1b}
+2 0 0 1 redstone_block
+3 6 0 5 redstone_block
+4 1 0 8 redstone_block
+5 0 0 1 air
+6 1 0 8 air
+6 0 0 1 redstone_block
+8 1 0 8 redstone_block
+8 6 0 5 air
+9 6 0 5 redstone_block
+
+# Loops, with and without a record of the last run, and two heads for one chain.
+case command_loops 56 8 -1 3
+0 0 -1 0 15 -1 15 stone
+0 rule max_command_sequence_length 12
+0 run setblock ~1 ~ ~1 command_block[facing=east]{Command:"say a"}
+0 run setblock ~2 ~ ~1 chain_command_block[facing=south]{Command:"say b",auto:1b}
+0 run setblock ~2 ~ ~2 chain_command_block[facing=west]{Command:"say c",auto:1b}
+0 run setblock ~1 ~ ~2 chain_command_block[facing=north]{Command:"say d",auto:1b}
+0 run setblock ~5 ~ ~1 command_block[facing=east]{Command:"say e"}
+0 run setblock ~6 ~ ~1 chain_command_block[facing=east]{Command:"say f",auto:1b}
+0 run setblock ~7 ~ ~1 chain_command_block[facing=west]{Command:"say g",auto:1b}
+0 run setblock ~5 ~ ~5 command_block[facing=east]{Command:"say h",UpdateLastExecution:0b}
+0 run setblock ~6 ~ ~5 chain_command_block[facing=east]{Command:"say i",auto:1b,UpdateLastExecution:0b}
+0 run setblock ~7 ~ ~5 chain_command_block[facing=west]{Command:"say j",auto:1b,UpdateLastExecution:0b}
+0 run setblock ~10 ~ ~5 command_block[facing=east]{Command:"say one"}
+0 run setblock ~12 ~ ~5 command_block[facing=west]{Command:"say two"}
+0 run setblock ~11 ~ ~5 chain_command_block[facing=south]{Command:"say shared",auto:1b}
+0 run setblock ~11 ~ ~6 chain_command_block[facing=south]{Command:"say shared too",auto:1b}
+2 0 0 1 redstone_block
+2 4 0 1 redstone_block
+2 4 0 5 redstone_block
+2 9 0 5 redstone_block
+2 13 0 5 redstone_block
+5 9 0 5 air
+5 9 0 5 redstone_block
+8 rule max_command_sequence_length 65536
+
+# The rule cuts a chain short. It counts commands that a block's own command runs too.
+case command_limit 64 12 -1 3
+0 0 -1 0 15 -1 15 stone
+0 rule max_command_sequence_length 4
+0 run setblock ~1 ~ ~1 command_block[facing=east]{Command:"say a"}
+0 run setblock ~2 ~ ~1 chain_command_block[facing=east]{Command:"say b",auto:1b}
+0 run setblock ~3 ~ ~1 chain_command_block[facing=east]{Command:"say c"}
+0 run setblock ~4 ~ ~1 chain_command_block[facing=east]{Command:"say d",auto:1b}
+0 run setblock ~5 ~ ~1 chain_command_block[facing=east]{Command:"execute as @e run say e",auto:1b}
+0 run setblock ~6 ~ ~1 chain_command_block[facing=east]{Command:"say f",auto:1b}
+0 run setblock ~7 ~ ~1 chain_command_block[facing=east]{Command:"say g",auto:1b}
+2 0 0 1 redstone_block
+3 0 0 1 air
+4 rule max_command_sequence_length 0
+5 0 0 1 redstone_block
+6 0 0 1 air
+7 rule max_command_sequence_length 1
+8 0 0 1 redstone_block
+9 0 0 1 air
+10 rule max_command_sequence_length 5
+11 0 0 1 redstone_block
+12 rule max_command_sequence_length 65536
+
+# Comparators along a chain: how many succeeded, over 15, a failure and no change.
+case command_comparators 72 16 -1 3
+0 0 -1 0 15 -1 15 stone
+0 summon pig 6.5 0 14.5 {NoAI:1b,Silent:1b}
+0 summon pig 8.5 0 14.5 {NoAI:1b,Silent:1b}
+0 summon pig 10.5 0 14.5 {NoAI:1b,Silent:1b}
+0 run setblock ~2 ~ ~4 command_block[facing=east]{Command:"execute as @e[type=pig] run say a"}
+0 run setblock ~3 ~ ~4 chain_command_block[facing=east]{Command:"fill ~ ~2 ~6 ~5 ~2 ~8 glass",auto:1b}
+0 run setblock ~4 ~ ~4 chain_command_block[facing=east]{Command:"say c",auto:1b}
+0 run setblock ~5 ~ ~4 chain_command_block[facing=east]{Command:"no such command",auto:1b}
+0 run setblock ~6 ~ ~4 chain_command_block[facing=east]{Command:"say e",auto:1b,TrackOutput:0b}
+0 2 0 5 6 0 5 comparator[facing=north]
+0 2 0 6 6 0 6 redstone_wire
+0 6 0 3 comparator[facing=south]
+0 6 0 2 redstone_wire
+2 1 0 4 redstone_block
+6 1 0 4 air
+8 1 0 4 redstone_block
+12 run kill @e[type=pig]
+13 1 0 4 air
+14 1 0 4 redstone_block
+
+# A counter feeds the next block in the same tick only through its comparator.
+case command_feedback 80 14 -1 2
+0 0 -1 0 15 -1 15 stone
+0 run setblock ~2 ~ ~2 repeating_command_block[facing=south]{Command:"execute unless block ~2 ~ ~ redstone_wire[power=0]",auto:1b}
+0 3 0 2 comparator[facing=west]
+0 4 0 2 5 0 2 redstone_wire
+0 run setblock ~6 ~ ~2 command_block[facing=south]{Command:"say pulse"}
+4 run setblock ~2 ~ ~2 repeating_command_block[facing=south]{Command:"say up",auto:1b}
+8 run data merge block ~2 ~ ~2 {SuccessCount:7}
+10 run data merge block ~2 ~ ~2 {Command:"no such command"}
+
+# The rule stops blocks at once and lets waiting ones go on later.
+case command_rule 88 18 -1 3
+0 0 -1 0 15 -1 15 stone
+0 run setblock ~2 ~ ~2 command_block[facing=east]{Command:"say a"}
+0 run setblock ~3 ~ ~2 chain_command_block[facing=east]{Command:"say b",auto:1b}
+0 run setblock ~2 ~ ~5 repeating_command_block[facing=east]{Command:"say c",auto:1b}
+0 run setblock ~3 ~ ~5 chain_command_block[facing=east]{Command:"say d",auto:1b}
+0 run setblock ~2 ~ ~8 command_block[facing=east]{Command:"gamerule command_blocks_work false"}
+0 run setblock ~3 ~ ~8 chain_command_block[facing=east]{Command:"say after",auto:1b}
+0 run setblock ~8 ~ ~8 command_block{Command:"say same tick"}
+2 1 0 2 redstone_block
+4 1 0 8 redstone_block
+4 7 0 8 redstone_block
+6 1 0 2 air
+7 1 0 2 redstone_block
+9 run setblock ~10 ~ ~2 command_block{Command:"say set while off",auto:1b}
+11 rule command_blocks_work true
+13 1 0 2 air
+14 1 0 2 redstone_block
+15 run data merge block ~2 ~ ~5 {auto:1b}
+16 1 0 5 redstone_block
+
+# Commands that change the chain under them.
+case command_edits 96 10 -1 4
+0 0 -1 0 15 -1 15 stone
+0 run setblock ~1 ~ ~1 command_block[facing=east]{Command:"setblock ~2 ~ ~ air"}
+0 run setblock ~2 ~ ~1 chain_command_block[facing=east]{Command:"say b",auto:1b}
+0 run setblock ~3 ~ ~1 chain_command_block[facing=east]{Command:"say gone",auto:1b}
+0 run setblock ~4 ~ ~1 chain_command_block[facing=east]{Command:"say out of reach",auto:1b}
+0 run setblock ~1 ~ ~3 command_block[facing=east]{Command:"setblock ~ ~ ~ air"}
+0 run setblock ~2 ~ ~3 chain_command_block[facing=east]{Command:"say after a removal",auto:1b}
+0 run setblock ~1 ~ ~5 command_block[facing=east]{Command:"setblock ~ ~ ~ command_block[facing=up]{Command:\"say new\",auto:1b}"}
+0 run setblock ~2 ~ ~5 chain_command_block[facing=east]{Command:"say after a turn",auto:1b}
+0 run setblock ~1 ~1 ~5 chain_command_block[facing=up]{Command:"say above",auto:1b}
+0 run setblock ~1 ~ ~7 command_block[facing=east]{Command:"data merge block ~1 ~ ~ {Command:\"say changed\"}"}
+0 run setblock ~2 ~ ~7 chain_command_block[facing=east]{Command:"data merge block ~ ~ ~ {Command:\"say mine\",SuccessCount:9,LastOutput:'kept'}",auto:1b}
+0 run setblock ~3 ~ ~7 chain_command_block[facing=east]{Command:"setblock ~1 ~ ~ chain_command_block[facing=east]{Command:\"say made\",auto:1b}",auto:1b}
+0 run setblock ~1 ~ ~9 repeating_command_block[facing=east]{Command:"setblock ~ ~ ~ command_block{Command:\"say once\",auto:1b}",auto:1b}
+0 run setblock ~2 ~ ~9 chain_command_block[facing=east]{Command:"say behind it",auto:1b}
+0 run setblock ~1 ~ ~11 command_block[facing=east]{Command:"setblock ~ ~ ~ chain_command_block[facing=up]"}
+0 run setblock ~2 ~ ~11 chain_command_block[facing=east]{Command:"say old way",auto:1b}
+0 run setblock ~1 ~1 ~11 chain_command_block[facing=up]{Command:"say new way",auto:1b}
+0 run setblock ~1 ~ ~13 command_block[facing=east]{Command:"fill ~ ~ ~ ~2 ~ ~ stone"}
+0 run setblock ~2 ~ ~13 chain_command_block[facing=east]{Command:"say covered",auto:1b}
+2 0 0 1 redstone_block
+2 0 0 3 redstone_block
+2 0 0 5 redstone_block
+2 0 0 7 redstone_block
+2 0 0 11 redstone_block
+2 0 0 13 redstone_block
+
+# /setblock, /fill, /clone and /data on them, a piston, TNT and a break.
+case command_blocks 104 24 -1 4
+0 0 -1 0 15 -1 15 stone
+0 run setblock ~1 ~ ~1 command_block[facing=east]{Command:"say a",auto:1b}
+0 run setblock ~1 ~ ~3 repeating_command_block[facing=east]{Command:"say b"}
+0 0 0 3 redstone_block
+0 run setblock ~5 ~ ~5 command_block[facing=up]{Command:"say pushed"}
+0 4 0 5 sticky_piston[facing=east]
+0 run setblock ~9 ~ ~9 command_block[facing=up]{Command:"say blown"}
+0 10 0 9 dirt
+3 run setblock ~1 ~ ~1 repeating_command_block[facing=east]
+4 run setblock ~1 ~ ~1 command_block[facing=west]{Command:"say other"}
+5 run setblock ~1 ~ ~1 command_block[facing=east]
+6 run clone ~1 ~ ~3 ~1 ~ ~3 ~3 ~ ~3
+7 run fill ~1 ~ ~10 ~3 ~ ~10 command_block{Command:"say filled",auto:1b}
+8 run fill ~1 ~ ~10 ~3 ~ ~10 repeating_command_block replace command_block
+9 run data merge block ~1 ~ ~10 {auto:1b}
+10 run data merge block ~2 ~ ~10 {Command:"say merged"}
+11 run data merge block ~2 ~ ~10 {auto:1b}
+12 4 0 4 redstone_block
+14 run setblock ~1 ~ ~3 air destroy
+15 run fill ~1 ~ ~10 ~3 ~ ~10 air destroy
+16 summon tnt 10.5 0 10.5 {fuse:2}
+20 run clone ~3 ~ ~3 ~3 ~ ~3 ~6 ~ ~12 replace move
+22 run setblock ~6 ~ ~12 command_block{Command:"say kept"} keep
+
+# Two blocks on one tick run in the order they were told, and may stop each other.
+case command_order 112 10 -1 3
+0 0 -1 0 15 -1 15 stone
+0 run setblock ~2 ~ ~2 command_block{Command:"setblock ~ ~2 ~ stone"}
+0 run setblock ~4 ~ ~2 command_block{Command:"setblock ~-2 ~2 ~ air"}
+0 run setblock ~7 ~ ~2 command_block{Command:"setblock ~2 ~ ~ air"}
+0 run setblock ~9 ~ ~2 command_block{Command:"say too late"}
+0 run setblock ~2 ~ ~6 command_block{Command:"setblock ~1 ~ ~ redstone_block"}
+0 run setblock ~4 ~ ~6 command_block{Command:"setblock ~-1 ~ ~ air"}
+0 run setblock ~8 ~ ~6 repeating_command_block{Command:"setblock ~1 ~ ~ redstone_block",auto:1b}
+0 run setblock ~10 ~ ~6 command_block{Command:"setblock ~-1 ~ ~ air"}
+2 4 0 3 redstone_block
+2 2 0 3 redstone_block
+2 7 0 3 redstone_block
+2 9 0 3 redstone_block
+2 1 0 6 redstone_block
+
+# The way they face sets the rotation and position of the command.
+case command_facing 120 6 -1 6
+0 0 -1 0 15 -1 15 stone
+0 run setblock ~3 ~2 ~3 command_block[facing=north]{Command:"setblock ^ ^ ^2 stone",auto:1b}
+0 run setblock ~8 ~2 ~3 command_block[facing=south]{Command:"setblock ^ ^ ^2 stone",auto:1b}
+0 run setblock ~12 ~2 ~3 command_block[facing=east]{Command:"setblock ^ ^ ^2 stone",auto:1b}
+0 run setblock ~3 ~2 ~9 command_block[facing=west]{Command:"setblock ^ ^ ^2 stone",auto:1b}
+0 run setblock ~8 ~2 ~9 command_block[facing=up]{Command:"setblock ^ ^ ^2 stone",auto:1b}
+0 run setblock ~12 ~2 ~9 command_block[facing=down]{Command:"setblock ^1 ^ ^2 stone",auto:1b}
+
+# The block entity comes back from its saved form, waiting or not.
+case command_reload 128 14 -1 2
+0 0 -1 0 15 -1 15 stone
+0 run setblock ~2 ~ ~2 repeating_command_block[facing=east]{Command:"say a",auto:1b}
+0 run setblock ~3 ~ ~2 chain_command_block[facing=east]{Command:"say b",auto:1b}
+0 run setblock ~2 ~ ~5 command_block[facing=east]{Command:"say c"}
+3 reload 2 0 2
+4 reload 3 0 2
+5 1 0 5 redstone_block
+5 reload 2 0 5
+7 reload 2 0 5
+8 2 0 6 redstone_block
+9 1 0 5 air
+10 2 0 6 air
+11 1 0 5 redstone_block
+
+# Carts on activator rails: the wait before the first command and between them.
+case command_cart 136 40 -1 3
+0 0 -1 0 15 -1 15 stone
+0 2 0 2 activator_rail[shape=east_west]
+0 summon command_block_minecart 2.5 0.0625 2.5 {Command:"say a"}
+0 6 0 2 detector_rail[shape=east_west]
+0 6 0 3 comparator[facing=north]
+0 6 0 4 redstone_wire
+0 summon command_block_minecart 6.5 0.0625 2.5 {Command:"say never",SuccessCount:5}
+0 10 0 2 activator_rail[shape=east_west]
+0 summon command_block_minecart 10.5 0.0625 2.5 {Command:"kill @s"}
+0 13 0 2 activator_rail[shape=east_west]
+0 summon command_block_minecart 13.5 0.0625 2.5 {Command:"no such command"}
+0 2 0 8 activator_rail[shape=east_west]
+0 summon command_block_minecart 2.5 0.0625 8.5 {Command:""}
+0 6 0 8 activator_rail[shape=east_west]
+0 summon command_block_minecart 6.5 0.0625 8.5 {Command:"say still",UpdateLastExecution:0b,TrackOutput:0b}
+2 2 0 1 redstone_block
+2 10 0 1 redstone_block
+2 13 0 1 redstone_block
+2 2 0 7 redstone_block
+2 6 0 7 redstone_block
+16 2 0 1 air
+17 2 0 1 redstone_block
+18 2 0 1 air
+22 2 0 1 redstone_block
+23 rule command_blocks_work false
+30 rule command_blocks_work true
+
+# A cart that rolls over three powered rails and past an unpowered one.
+case command_cart_rolling 144 40 -1 2
+0 0 -1 0 15 -1 15 stone
+0 1 -1 2 3 -1 2 redstone_block
+0 1 0 2 3 0 2 powered_rail[shape=east_west]
+0 6 -1 2 8 -1 2 redstone_block
+0 4 0 2 5 0 2 rail[shape=east_west]
+0 6 0 2 8 0 2 activator_rail[shape=east_west]
+0 9 0 2 13 0 2 rail[shape=east_west]
+0 14 0 2 stone
+0 summon command_block_minecart 1.5 0.0625 2.5 {Command:"say rolling",Motion:[0.2d,0d,0d]}
+
+# When /data on `auto` makes a block run, with power beside it or not.
+case command_merge 152 22 -1 3
+0 0 -1 0 15 -1 15 stone
+0 run setblock ~1 ~ ~1 command_block{Command:"say a"}
+0 run setblock ~4 ~ ~1 command_block{Command:"say b"}
+0 run setblock ~7 ~ ~1 repeating_command_block{Command:"say c"}
+0 run setblock ~10 ~ ~1 chain_command_block{Command:"say d"}
+0 run setblock ~13 ~ ~1 command_block[conditional=true]{Command:"say e"}
+0 5 0 1 redstone_block
+0 11 0 1 redstone_block
+0 1 0 6 redstone_block
+0 run setblock ~2 ~ ~6 command_block{Command:"say beside power"}
+0 run setblock ~5 ~ ~6 command_block{Command:"say was powered",powered:1b}
+0 run setblock ~8 ~ ~6 repeating_command_block{Command:"say was powered too",powered:1b}
+2 run data merge block ~1 ~ ~1 {auto:1b}
+2 run data merge block ~4 ~ ~1 {auto:1b}
+2 run data merge block ~7 ~ ~1 {auto:1b}
+2 run data merge block ~10 ~ ~1 {auto:1b}
+2 run data merge block ~13 ~ ~1 {auto:1b}
+4 run data merge block ~1 ~ ~1 {auto:1b}
+4 run data merge block ~7 ~ ~1 {auto:1b}
+6 run data merge block ~1 ~ ~1 {auto:0b}
+6 run data merge block ~7 ~ ~1 {auto:0b}
+8 run data merge block ~1 ~ ~1 {auto:1b}
+8 run data merge block ~7 ~ ~1 {auto:1b}
+8 run data merge block ~7 ~ ~1 {auto:0b}
+10 run data merge block ~7 ~ ~1 {auto:1b}
+12 2 0 7 stone
+12 5 0 7 stone
+12 8 0 7 stone
+14 5 0 7 redstone_block
+14 8 0 7 redstone_block
+16 5 0 7 air
+16 8 0 7 air
+18 run setblock ~8 ~ ~6 repeating_command_block[conditional=true]{Command:"say conditional",auto:1b}
+
+# What a command says along a block of its own, and output of more than one line.
+case command_output 160 8 -1 4
+0 0 -1 0 15 -1 15 stone
+0 summon pig 6.5 0 14.5 {NoAI:1b,Silent:1b,Tags:[a]}
+0 summon pig 8.5 0 14.5 {NoAI:1b,Silent:1b,Tags:[b]}
+0 run setblock ~2 ~ ~2 command_block[facing=east]{Command:"execute as @e[type=pig,distance=..20] run data get entity @s Tags"}
+0 run setblock ~3 ~ ~2 chain_command_block[facing=east]{Command:"execute as @e[type=pig,distance=..20] at @s run setblock ~ ~2 ~ stone",auto:1b}
+0 run setblock ~4 ~ ~2 chain_command_block[facing=east]{Command:"execute as @e[type=pig,distance=..20] run return 9",auto:1b}
+0 run setblock ~5 ~ ~2 chain_command_block[facing=east]{Command:"execute if entity @e[type=pig,distance=..20]",auto:1b}
+0 run setblock ~6 ~ ~2 chain_command_block[facing=east]{Command:"say quiet",auto:1b,LastOutput:"old"}
+0 run setblock ~7 ~ ~2 chain_command_block[facing=east]{Command:"",auto:1b,LastOutput:"old",SuccessCount:4}
+0 run setblock ~8 ~ ~2 chain_command_block[facing=east]{Command:"Searge",auto:1b}
+0 run setblock ~2 ~ ~5 command_block[facing=east]{Command:"",LastOutput:"old",SuccessCount:4}
+0 run setblock ~5 ~ ~5 command_block[facing=east]{Command:"Searge"}
+2 1 0 2 redstone_block
+2 1 0 5 redstone_block
+2 4 0 5 redstone_block
+4 1 0 5 air
+
+# When a repeating block reads its condition, data that says it is powered, an
+# empty head, a new state on the same block and a block that runs twice as fast.
+case command_state 168 16 -1 3
+0 0 -1 0 15 -1 15 stone
+0 run setblock ~1 ~ ~1 command_block[facing=east]{Command:"say behind",SuccessCount:1}
+0 run setblock ~2 ~ ~1 repeating_command_block[facing=east,conditional=true]{Command:"data merge block ~-1 ~ ~ {SuccessCount:0}",auto:1b}
+0 run setblock ~5 ~ ~1 command_block{Command:"say both",auto:1b,powered:1b}
+0 run setblock ~8 ~ ~1 command_block[facing=east]{Command:""}
+0 run setblock ~9 ~ ~1 chain_command_block[facing=east]{Command:"say after nothing",auto:1b}
+0 run setblock ~1 ~ ~5 command_block[facing=east]{Command:"say same block"}
+0 run setblock ~4 ~ ~5 repeating_command_block[facing=east]{Command:"say still going",auto:1b}
+0 run setblock ~8 ~ ~5 chain_command_block[facing=east]{Command:"say x",auto:1b}
+0 run setblock ~2 ~ ~9 repeating_command_block[facing=east]{Command:"data merge block ~ ~ ~ {auto:0b}",auto:1b}
+0 run setblock ~6 ~ ~9 repeating_command_block[facing=east,conditional=true]{Command:"say never",auto:1b}
+2 7 0 1 redstone_block
+3 run setblock ~1 ~ ~5 command_block[facing=west]
+3 run setblock ~4 ~ ~5 repeating_command_block[facing=west]
+3 run setblock ~8 ~ ~5 chain_command_block[facing=west]
+5 0 0 5 redstone_block
+6 run data merge block ~1 ~ ~1 {SuccessCount:3}
+6 run data merge block ~2 ~ ~1 {Command:"say on"}
+8 run setblock ~1 ~ ~5 command_block[facing=west]{Command:"say again"}
+9 run setblock ~2 ~ ~9 repeating_command_block[facing=east]{Command:"say once more",auto:1b}
+10 run fill ~2 ~ ~9 ~2 ~ ~9 repeating_command_block[facing=south]
+12 run setblock ~2 ~ ~9 command_block[facing=south]{Command:"say other kind"}

@@ -917,9 +917,25 @@ fn read_cart(kind: Kind, nbt: &Compound, base: Base) -> Cart {
             cart.push = [x, 0., z];
         }
         Kind::Tnt => cart.fuse = nbt.int("fuse").unwrap_or(-1),
+        // Reading a command counts as giving a new one.
+        Kind::Command if nbt.str("Command").is_some_and(|c| !c.is_empty()) => {
+            cart.data_mut().insert("SuccessCount", 0);
+        }
         _ => {}
     }
     cart
+}
+
+/// A cart placed with data from its item, where `placed` was going.
+pub fn furnished_cart(kind: Kind, nbt: &Compound, placed: Cart) -> Cart {
+    let base = Base {
+        uuid: placed.uuid,
+        pos: placed.pos,
+        velocity: placed.velocity,
+        rotation: placed.rotation,
+        on_ground: placed.on_ground,
+    };
+    read_cart(kind, nbt, base)
 }
 
 fn write_cart(cart: Cart) -> Compound {
@@ -950,6 +966,10 @@ fn write_cart(cart: Cart) -> Compound {
         }
         Kind::Tnt => {
             nbt.insert("fuse", cart.fuse);
+        }
+        // One that has yet to run keeps only what it was given.
+        Kind::Command if !nbt.contains("UpdateLastExecution") => {
+            crate::block_entity::command::Orders::read(&nbt).write(&mut nbt);
         }
         _ => {}
     }

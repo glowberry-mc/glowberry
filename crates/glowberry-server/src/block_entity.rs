@@ -23,6 +23,7 @@ use crate::{effects::EffectId, world::chunk::ChunkPos};
 
 pub mod brewing;
 pub mod campfire;
+pub mod command;
 pub mod display;
 pub mod furnace;
 mod hive;
@@ -527,6 +528,7 @@ pub enum BlockEntityData {
     EndPortal,
     Sign(Box<Sign>),
     Lectern(Box<Lectern>),
+    Command(Box<command::CommandBlock>),
     /// Any block entity type Glowberry doesn't model yet, preserved losslessly.
     Unmodelled(Box<Compound>),
 }
@@ -644,6 +646,8 @@ impl BlockEntityData {
                 data.remove("total_ejections_needed");
             }
             Self::Unmodelled(nbt)
+        } else if id == command::ID {
+            Self::Command(Box::new(command::CommandBlock::load(*nbt)))
         } else if id == "minecraft:lectern" {
             Self::Lectern(Box::new(Lectern::load(*nbt)))
         } else if matches!(
@@ -916,6 +920,7 @@ impl BlockEntityData {
             }
             Self::Sign(sign) => sign.save(base(sign.id())),
             Self::Lectern(desk) => desk.save(base("minecraft:lectern")),
+            Self::Command(block) => block.save(base(command::ID)),
             Self::EndPortal => base("minecraft:end_portal"),
             Self::Hive(hive) => hive.snapshot(time),
             Self::Beacon(beacon) => {
@@ -988,6 +993,9 @@ pub fn write_chunk_block_entities(block_entities: &[BlockEntity], out: &mut Byte
                 .map(|id| id as i32),
             BlockEntityData::Lectern(_) => StaticRegistry::get("minecraft:block_entity_type")
                 .and_then(|r| r.id_of("minecraft:lectern"))
+                .map(|id| id as i32),
+            BlockEntityData::Command(_) => StaticRegistry::get("minecraft:block_entity_type")
+                .and_then(|r| r.id_of(command::ID))
                 .map(|id| id as i32),
             BlockEntityData::Hive(_) => StaticRegistry::get("minecraft:block_entity_type")
                 .and_then(|r| r.id_of("minecraft:beehive"))

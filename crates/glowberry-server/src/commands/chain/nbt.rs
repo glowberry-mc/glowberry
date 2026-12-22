@@ -184,10 +184,14 @@ impl Address {
         }
         match self {
             Self::Storage(id) => game.world.store_command_data(id, data),
-            Self::Block(_, pos) => game.world.set_block_entity(
-                *pos,
-                crate::block_entity::BlockEntityData::from_nbt(Box::new(data)),
-            ),
+            Self::Block(_, pos) => {
+                let was_auto = game.is_always_active(*pos);
+                game.world.set_block_entity(
+                    *pos,
+                    crate::block_entity::BlockEntityData::from_nbt(Box::new(data)),
+                );
+                game.command_block_rewritten(*pos, was_auto);
+            }
             _ => unreachable!(),
         }
     }
