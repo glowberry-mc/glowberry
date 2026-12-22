@@ -47,7 +47,7 @@ pub struct BlockStateProperty {
 
 /// NBT known to have a compound root.
 #[derive(Clone, Debug)]
-pub struct CompoundData(Tag);
+pub struct CompoundData(pub(super) Tag);
 
 impl CompoundData {
     pub fn new(compound: Compound) -> Self {

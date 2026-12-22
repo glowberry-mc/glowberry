@@ -1,6 +1,6 @@
 """Record the command block editor and what each player may do with one.
 
-Usage: command_blocks.py <fresh directory> <players|editor|placing|commands|carts|restart> [server binary]
+Usage: command_blocks.py <fresh directory> <players|editor|placing|commands|carts|restart|watch> [server binary]
        command_blocks.py compare <vanilla.tsv> <glowberry.tsv>
 Set GLOWBERRY_SERVER_JAR to use another jar. Give a server binary to drive it
 instead of vanilla. `compare` then prints the steps that went differently,
@@ -31,6 +31,7 @@ CLOCK = re.compile(r"\[\d\d:\d\d:\d\d\]")
 FLOOR = -61
 CHAIN, REPEAT, IMPULSE = 0, 1, 2
 TRACK, CONDITIONAL, AUTO = 1, 2, 4
+SECRET = b"the hidden word"
 
 
 def identifier(registry, name):
@@ -124,6 +125,8 @@ class Probe(Server):
     def seen(self, name, packet, body):
         """What of a packet matters here, or nothing."""
         stream = io.BytesIO(body)
+        if SECRET in body:
+            return "tells the command"
         if packet == "system_chat":
             return clock(text(body[:-1]))
         if packet == "block_update":
@@ -563,7 +566,88 @@ def restart(work, binary, out):
         server.stop()
 
 
-MODES = {"players": players, "editor": editor, "commands": commands, "carts": carts, "placing": placing, "restart": restart}
+def watch(work, binary, out):
+    """What others see of an operator's items, edits from afar and merges that change nothing."""
+    server = Probe(work / "server", out, binary, ["L4", "L0"])
+    secret = SECRET.decode()
+    block = f'{{id:"minecraft:command_block",components:{{"minecraft:block_entity_data":{{id:"minecraft:command_block",Command:"{secret}"}}}}}}'
+    try:
+        # A block below that turns to dirt would make a command block read its power again.
+        server.set("gamerule random_tick_speed 0", "gamerule spawn_mobs false", "difficulty easy", "gamemode creative L4", "tp L4 0.5 -60 2.5 0 0",
+                   "tp L0 0.5 -60 7.5 180 0", f'setblock {NEXT} command_block{{Command:"{secret}",LastOutput:"{secret}"}}')
+        server.row("case", "pick")
+        server.act("L4", "pick_item_from_block", at(*BLOCK) + b"\1")
+        server.row("case", "pairing")
+        server.enter("L1")
+        server.set("tp L1 0.5 -60 8.5 180 0", f"setblock {NEXT} air")
+        drop = var(4) + at(0, 0, 0) + b"\0" + var(0)
+        for label, item in (
+            ("picked", None),
+            ("shulker box", f"shulker_box[container=[{{slot:0,item:{block}}}]]"),
+            ("bundle", f"bundle[bundle_contents=[{block}]]"),
+            ("crossbow", f"crossbow[charged_projectiles=[{block}]]"),
+            ("chest", f'chest[block_entity_data={{id:"minecraft:chest",Items:[{{Slot:0b,{block[1:]}]}}]'),
+            ("cart", f'command_block_minecart[entity_data={{id:"command_block_minecart",Command:"{secret}"}}]'),
+        ):
+            server.row("case", label)
+            if item:
+                server.set(f"give L4 {item}")
+            server.act("L4", "player_action", drop)
+            server.set("kill @e[type=item]")
+        for label, line in (
+            ("mob", f"summon zombie 3.5 -60 4.5 {{NoAI:1b,equipment:{{mainhand:{block}}}}}"),
+            ("frame", f"summon item_frame 4 -60 4 {{Facing:1b,block_pos:[I;4,-60,4],Item:{block}}}"),
+            ("shelf", f"setblock 5 -60 4 oak_shelf{{Items:[{{Slot:0b,{block[1:]}]}}"),
+            ("campfire", f"setblock 6 -60 4 campfire{{Items:[{{Slot:0b,{block[1:]}]}}"),
+            ("pot", f"setblock 7 -60 4 decorated_pot{{item:{block}}}"),
+            ("sand", f"setblock 8 -60 4 suspicious_sand{{item:{block}}}"),
+        ):
+            server.row("case", label)
+            server.set(line)
+        server.row("case", "arrives")
+        server.quit("L1")
+        server.enter("L1")
+
+        for x in (30, 300):
+            server.row("case", "far edit", x)
+            server.set(f"forceload add {x} 2", f"tp L1 {x}.5 -60 6.5")
+            server.gather(2)
+            server.set(f"setblock {x} -60 2 command_block")
+            server.edit("L4", (x, -60, 2), "say far", IMPULSE, TRACK)
+            server.ask(f"data get block {x} -60 2")
+            last = max(server.carts, default=0)
+            server.set(f'summon command_block_minecart {x}.5 -60 4.5 {{Command:"say old"}}')
+            # Nobody may have been told of the furthest one, but ids count up.
+            tries = [max(server.carts)] if max(server.carts) > last else range(last + 1, last + 4)
+            server.row("case", "far cart", x)
+            for entity in tries:
+                server.people["L4"].send("set_command_minecart", var(entity) + string("say far") + b"\1")
+                server.gather(0.15)
+            server.ask(f"data get entity @e[type=command_block_minecart,x={x},y=-60,z=4,distance=..3,limit=1]")
+
+        server.row("case", "merges")
+        for kind, more in (("command_block", '{Command:"say old"}'), ("chest", "{Lock:{count:3}}")):
+            server.set(f"setblock {NEXT} air", f"setblock {NEXT} {kind}{more}")
+            for change in ("{}", "{x:99}", "{y:3,z:4}", '{id:"minecraft:furnace"}', '{id:"furnace",x:1}', more,
+                           '{x:99,CustomName:"new"}', "{keepPacked:0b}", "{keepPacked:1b}", "{extra:1}"):
+                server.ask(f"data merge block {NEXT} {change}", f"data get block {NEXT}")
+
+        server.row("case", "powered chain to repeat")
+        for below in ("dirt", None):
+            server.set("setblock 2 -57 2 air", "setblock 2 -61 2 grass_block", "setblock 3 -60 2 redstone_block",
+                       f"setblock {NEXT} air",
+                       f'setblock {NEXT} chain_command_block[facing=up]{{Command:"setblock ~ ~3 ~ stone",auto:1b}}')
+            if below:
+                server.set(f"setblock 2 -61 2 {below}")
+            server.edit("L4", BLOCK, "setblock ~ ~3 ~ glass", REPEAT, TRACK)
+            server.set(f'data merge block {NEXT} {{Command:""}}')
+            server.ask(f"data get block {NEXT}", "execute if block 2 -57 2 glass")
+    finally:
+        server.stop()
+
+
+MODES = {"players": players, "editor": editor, "commands": commands, "carts": carts, "placing": placing, "restart": restart,
+         "watch": watch}
 
 STAMP = re.compile(r"\x1b\[[0-9;]*m|^\S+Z\s+(INFO|WARN|ERROR) \S+: ")
 ECHOES = ("block_update", "container_set_slot", "open_sign_editor", "set_held_slot")

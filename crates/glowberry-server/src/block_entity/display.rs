@@ -2,7 +2,7 @@
 use super::{load_items, save_items};
 use glowberry_data::SyncedRegistry;
 use glowberry_nbt::{Compound, Limits, Tag, read_network};
-use glowberry_protocol::item::ItemStack;
+use glowberry_protocol::item::{ItemStack, public_data};
 use std::sync::OnceLock;
 
 pub const POT: &str = "minecraft:decorated_pot";
@@ -291,6 +291,6 @@ impl Display {
                 self.extra.byte("align_items_to_bottom").unwrap_or_default(),
             );
         }
-        Tag::compound(data)
+        public_data(data)
     }
 }

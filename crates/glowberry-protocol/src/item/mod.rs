@@ -4,6 +4,7 @@ mod component;
 mod dispense;
 mod hashed;
 mod persistent;
+mod public;
 mod saved;
 #[cfg(test)]
 mod tests;
@@ -26,6 +27,7 @@ pub use component::{
     BlockStateProperty, Component, ComponentValue, CompoundData, Enchantment, EntityData,
 };
 pub use hashed::{HashedPatchMap, HashedStack, UnsupportedComponentHash};
+pub use public::public_data;
 
 pub fn dye_id(colour: &str) -> Option<i32> {
     persistent::DYE_COLOURS

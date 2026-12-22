@@ -523,6 +523,10 @@ pub struct World {
     /// Open sign editors only. Removing the block revokes the edit even if
     /// another sign takes its place in the same tick.
     pub(crate) sign_editors: HashMap<BlockPos, (i32, bool)>,
+    /// Command blocks whose command has yet to finish, each with the number
+    /// of its run. Replacing the block takes it off, so the run can't pass
+    /// its result to the block that comes after it.
+    pub(crate) running_commands: Vec<(BlockPos, u32)>,
     pub(crate) open_inventories: OpenInventories,
     pub(crate) shulker_lids: Vec<(BlockPos, u8)>,
     /// Deactivation sounds for block changes, including plain replacements.
@@ -964,6 +968,7 @@ impl World {
             open_inventories: OpenInventories::default(),
             shulker_lids: Vec::new(),
             sign_editors: HashMap::new(),
+            running_commands: Vec::new(),
             removed_beacons: Vec::new(),
             container_changes: Vec::new(),
             brush_previews: Vec::new(),
@@ -2139,6 +2144,7 @@ impl World {
                 if !self.sign_editors.is_empty() {
                     self.sign_editors.remove(&pos);
                 }
+                self.running_commands.retain(|(at, _)| *at != pos);
                 if state == block::END_PORTAL {
                     chunk.set_block_entity(local, BlockEntityData::EndPortal);
                 }

@@ -336,6 +336,7 @@ pub enum EntityPose {
 }
 
 /// Equipment slots use their wire ordinal, with bit seven marking another stack.
+/// Only others are sent it, so the stacks go out in their public form.
 pub struct SetEquipment<'a> {
     pub entity_id: i32,
     pub slots: &'a [(u8, crate::item::ItemStack)],
@@ -348,7 +349,9 @@ impl Clientbound for SetEquipment<'_> {
         out.put_varint(self.entity_id);
         for (index, (slot, stack)) in self.slots.iter().enumerate() {
             out.put_u8(*slot | if index + 1 < self.slots.len() { 128 } else { 0 });
-            stack.encode_optional(out, crate::item::StackCodec::Trusted);
+            stack
+                .public()
+                .encode_optional(out, crate::item::StackCodec::Trusted);
         }
     }
 }

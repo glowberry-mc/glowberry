@@ -47,9 +47,9 @@ impl Voice {
     }
 
     /// Only the last message is kept.
-    pub(super) fn hear(&self, text: &Text) {
+    pub(super) fn hear(&self, text: Text) {
         if self.track {
-            let said = Text::plain(clock()).append(text.clone());
+            let said = Text::plain(clock()).append(text);
             self.output.replace(Some(said.to_nbt()));
         }
     }

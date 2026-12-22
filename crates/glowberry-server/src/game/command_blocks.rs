@@ -13,7 +13,7 @@
 use std::rc::Rc;
 
 use glowberry_data::{
-    BlockId, block as blocks,
+    block as blocks,
     property::{CONDITIONAL, FACING},
 };
 use glowberry_protocol::{
@@ -54,8 +54,9 @@ pub(super) struct Waiting {
 }
 
 enum Then {
-    /// The block at `at` finishes its command and passes the chain on.
-    Finish(Walk, BlockId),
+    /// The block at `at` finishes the run with this number and passes the
+    /// chain on, unless it was replaced.
+    Finish(Walk, u32),
     /// The chunk at `at` is in, so the chain visits it.
     Visit(Walk),
     /// The cart with this id finishes the command it was given at a tick.
@@ -112,8 +113,12 @@ impl Game {
             Some(Trigger::Repeat) => {
                 let dimension = self.dimension();
                 if self.posts.iter().any(|post| {
-                    post.dimension == dimension
-                        && matches!(&post.then, Then::Finish(walk, _) | Then::Visit(walk) if walk.head == pos)
+                    let head = match &post.then {
+                        Then::Finish(walk, run) if self.is_running(*run) => walk.head,
+                        Then::Visit(walk) => walk.head,
+                        _ => return false,
+                    };
+                    post.dimension == dimension && head == pos
                 }) {
                     self.repeat(pos, state, switch);
                     return;
@@ -262,19 +267,36 @@ impl Game {
             rot: rotation(command::facing(state)),
             entity_id: None,
         };
+        self.command_runs = self.command_runs.wrapping_add(1);
+        let run = self.command_runs;
+        self.world.running_commands.push((pos, run));
         let voice = voice::perform(self, post, &command);
         if voice.is_waiting() {
-            return self.hold_chain(Then::Finish(walk, state.block()), voice);
+            return self.hold_chain(Then::Finish(walk, run), voice);
         }
-        self.finish_command(pos, state.block(), walk.started, &voice);
+        self.end_run(run);
+        // Whatever the command did, the same kind of block takes its result.
+        if self.world.block(pos).block() == state.block() {
+            self.finish_command(pos, walk.started, &voice);
+        }
         Next::On
     }
 
-    /// Notes how a command went, if the same kind of block is still there.
-    fn finish_command(&mut self, pos: BlockPos, was: BlockId, at: i64, voice: &voice::Voice) {
-        if self.world.block(pos).block() == was
-            && let Some(block) = self.world.command_block_mut(pos)
-        {
+    /// Whether the block that began a run is still there.
+    fn is_running(&self, run: u32) -> bool {
+        self.world.running_commands.iter().any(|&(_, id)| id == run)
+    }
+
+    /// Ends a run and says whether its block was still there.
+    fn end_run(&mut self, run: u32) -> bool {
+        let there = self.is_running(run);
+        self.world.running_commands.retain(|&(_, id)| id != run);
+        there
+    }
+
+    /// Notes how the command of the block at `pos` went.
+    fn finish_command(&mut self, pos: BlockPos, at: i64, voice: &voice::Voice) {
+        if let Some(block) = self.world.command_block_mut(pos) {
             block
                 .orders
                 .finish(at, voice.successes(), voice.take_output());
@@ -320,8 +342,11 @@ impl Game {
                     self.finish_cart_command(id, at, &post.voice);
                     continue;
                 }
-                Then::Finish(walk, block) => {
-                    self.finish_command(walk.at, block, walk.started, &post.voice);
+                Then::Finish(walk, run) => {
+                    if !self.end_run(run) {
+                        continue;
+                    }
+                    self.finish_command(walk.at, walk.started, &post.voice);
                     self.edit_blocks(|level| redstone::notify_comparators(level, walk.at));
                     walk
                 }
@@ -357,6 +382,8 @@ impl Game {
         });
     }
 
+    /// Takes an edit from the editor. As in vanilla, the block can be any
+    /// distance away.
     pub(super) fn edit_command_block(&mut self, index: usize, edit: SetCommandBlock) {
         if !self.is_builder(index) {
             voice::refuse_edit(self, index);

@@ -1723,7 +1723,8 @@ impl Clientbound for SetEntityData<'_> {
                 }
                 EntityData::ItemStack(stack) => {
                     out.put_varint(7);
-                    stack.encode_optional(out, StackCodec::Trusted);
+                    // Everyone who tracks the entity gets this.
+                    stack.public().encode_optional(out, StackCodec::Trusted);
                 }
                 EntityData::Bool(b) => {
                     out.put_varint(8);

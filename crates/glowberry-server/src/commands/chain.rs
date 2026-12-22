@@ -135,7 +135,7 @@ impl Source {
         } else if !self.silent
             && let Some(voice) = &game.voice
         {
-            voice.hear(&text);
+            voice.hear(text);
         }
     }
 

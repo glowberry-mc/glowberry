@@ -454,6 +454,7 @@ impl Game {
         self.show_orders(slot);
     }
 
+    /// The same for a cart: any one in the player's dimension will do.
     pub(super) fn edit_command_cart(&mut self, index: usize, id: i32, command: &str, track: bool) {
         if !self.is_builder(index) {
             voice::refuse_edit(self, index);
