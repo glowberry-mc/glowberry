@@ -146,6 +146,35 @@ pub enum StoredEntity {
 }
 
 impl StoredEntity {
+    /// Adds this entity's UUID and its passengers'. Dormant entries stay
+    /// encoded, so they have none to give.
+    pub fn uuids(&self, into: &mut Vec<u128>) {
+        fn tree(node: &EntityTree, into: &mut Vec<u128>) {
+            node.entity.uuids(into);
+            node.passengers.iter().for_each(|p| tree(p, into));
+        }
+        match self {
+            Self::Tree(root) => tree(root, into),
+            _ => into.extend(self.uuid()),
+        }
+    }
+
+    /// Whether `keep` wants this entity. Passengers it refuses leave with
+    /// their own riders, and so do the riders of a refused root.
+    pub fn keep(&mut self, keep: &mut impl FnMut(u128) -> bool) -> bool {
+        fn tree(node: &mut EntityTree, keep: &mut dyn FnMut(u128) -> bool) -> bool {
+            if !node.entity.uuid().is_none_or(&mut *keep) {
+                return false;
+            }
+            node.passengers.retain_mut(|p| tree(p, keep));
+            true
+        }
+        match self {
+            Self::Tree(root) => tree(root, keep),
+            _ => self.uuid().is_none_or(keep),
+        }
+    }
+
     pub fn uuid(&self) -> Option<u128> {
         Some(match self {
             Self::Mob(mob) => mob.uuid.as_u128(),

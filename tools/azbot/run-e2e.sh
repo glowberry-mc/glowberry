@@ -22,7 +22,7 @@ structures=true
 args=("--$mode")
 case "$mode" in
     scoreboard|chat|sleep|damage|glide|throw|projectiles|enchant-effects|fish|combat|ride|minecart|boat) ;;
-    border|execute|admin|storm|mounts|village-mobs) structures=false ;;
+    border|execute|admin|storm|mounts|village-mobs|far-mobs) structures=false ;;
     walk-flat|remote) args=() ;;
     walk-seed-42) level=normal; args=() ;;
     nether|portal-entities) level=normal; structures=false ;;
@@ -132,7 +132,11 @@ JSON
             observer=
             cat observer.log >> bot.log
         fi
-        if ! kill -TERM "$pid" 2>/dev/null || ! wait "$pid"; then
+        if [[ ${1:-} == --far-mobs ]]; then
+            # What the save wrote has to be enough on its own.
+            kill -KILL "$pid"
+            wait "$pid" 2>/dev/null || true
+        elif ! kill -TERM "$pid" 2>/dev/null || ! wait "$pid"; then
             echo 'Glowberry exited unexpectedly' >&2
             status=1
         fi
@@ -164,7 +168,7 @@ PROPERTIES
         mkdir -p world/players/stats
         echo '{"stats":{"minecraft:custom":{"minecraft:time_since_rest":1000000000}}}' > world/players/stats/40f5db53-a47a-33ee-b1f6-db0e20deded4.json
     fi
-    if [[ $mode == admin || $mode == village || $mode == mounts ]]; then
+    if [[ $mode == admin || $mode == village || $mode == mounts || $mode == far-mobs ]]; then
         export GLOWBERRY_VIEW_DISTANCE=3
     fi
     if [[ $mode == storm ]]; then
@@ -188,7 +192,7 @@ settings.write_bytes(gzip.compress(data.replace(old, string(b"minecraft:snowy_pl
 PYTHON
     fi
     run_visit "${args[@]}"
-    if [[ ( $mode == border || $mode == locations || $mode == scoreboard || $mode == advancements || $mode == loot || $mode == decor || $mode == bundles || $mode == storage || $mode == village || $mode == boat || $mode == mounts ) && $status == 0 ]]; then
+    if [[ ( $mode == border || $mode == locations || $mode == scoreboard || $mode == advancements || $mode == loot || $mode == decor || $mode == bundles || $mode == storage || $mode == village || $mode == boat || $mode == mounts || $mode == far-mobs ) && $status == 0 ]]; then
         mv server.log first-server.log
         run_visit "--$mode-restart"
     fi

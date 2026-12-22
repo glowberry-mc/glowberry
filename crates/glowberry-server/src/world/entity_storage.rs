@@ -11,11 +11,14 @@ use glowberry_anvil::EntityChunk;
 #[cfg(not(target_arch = "wasm32"))]
 use glowberry_anvil::{Compression, Compressor};
 use glowberry_data::{VERSION_NAME, WORLD_VERSION, spawns::Counts};
-use glowberry_nbt::Compound;
+use glowberry_nbt::{Compound, Tag};
 use tracing::error;
 
 use super::chunk::ChunkPos;
-use crate::entity::{mob::MobRegistry, saved::StoredEntity};
+use crate::entity::{
+    mob::MobRegistry,
+    saved::{StoredEntity, read_uuid},
+};
 
 pub struct EntityRead {
     pub entries: Vec<StoredEntity>,
@@ -28,8 +31,27 @@ pub struct EntityWrite {
     pub entries: Vec<(i32, StoredEntity)>,
     pub extra: Option<Arc<Compound>>,
     /// An entity can leave the loaded area before its destination has been
-    /// read. Keep whatever the destination already holds in that case.
-    pub append: bool,
+    /// read. Keep whatever the destination already holds in that case, but
+    /// not these UUIDs: those copies are older than the game's.
+    pub append: Option<Vec<u128>>,
+}
+
+/// Whether a stored entity stays when the given UUIDs are replaced. Takes
+/// them out of its passengers too and leaves the rest of its NBT alone.
+fn keep_stored(entity: &mut Compound, replaced: &[u128]) -> bool {
+    if read_uuid(entity, "UUID").is_some_and(|uuid| replaced.contains(&uuid)) {
+        return false;
+    }
+    if let Some(Tag::List(riders)) = entity.get_mut("Passengers") {
+        let mut kept = Vec::from(std::mem::take(riders));
+        kept.retain_mut(|rider| {
+            rider
+                .as_compound_mut()
+                .is_none_or(|rider| keep_stored(rider, replaced))
+        });
+        *riders = kept.into();
+    }
+    true
 }
 
 pub struct EntityStorage {
@@ -110,12 +132,16 @@ impl EntityStorage {
     }
 
     pub fn save(&mut self, pos: ChunkPos, mut write: EntityWrite) -> Result<(), String> {
-        let mut chunk = if write.append {
-            self.read_chunk(pos)?
-        } else {
-            None
+        let mut stored = match &write.append {
+            Some(_) => self.read_chunk(pos)?,
+            None => None,
+        };
+        if let (Some(chunk), Some(replaced)) = (&mut stored, &write.append) {
+            chunk
+                .entities
+                .retain_mut(|entity| keep_stored(entity, replaced));
         }
-        .unwrap_or_else(|| EntityChunk {
+        let mut chunk = stored.unwrap_or_else(|| EntityChunk {
             data_version: WORLD_VERSION,
             position: [pos.x, pos.z],
             entities: Vec::new(),

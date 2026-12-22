@@ -535,6 +535,41 @@ mod tests {
         game.enter(Dimension::Overworld);
     }
 
+    /// The chunks around a portal exit or a respawn point stay loaded while
+    /// a player waits for the rest. Their entities have to stay with them.
+    #[test]
+    fn mobs_stay_in_chunks_a_traveller_waits_for() {
+        use super::super::{Arrival, Travel};
+        let dir =
+            TestWorld(std::env::temp_dir().join(format!("glowberry-wait-{}", Uuid::new_v4())));
+        let mut game = open_game(&dir.0);
+        load(&mut game, ORIGIN);
+        let pig = |game: &mut Game| {
+            let data = Compound::new().with("NoAI", true);
+            game.summon("minecraft:pig", [8.5, 100., 8.5], data)
+                .unwrap();
+        };
+        pig(&mut game);
+        game.travels.push(Travel {
+            conn: 1,
+            from: Dimension::Nether,
+            to: Dimension::Overworld,
+            arrival: Arrival::EndPlatform,
+            held: [ORIGIN; 2],
+        });
+        game.ticks = 20;
+        game.finish_dimension_tick();
+        assert!(game.world.loaded(ORIGIN).is_some());
+        let stayed = game.entities.len();
+        game.travels.clear();
+        pig(&mut game);
+        game.shutdown();
+        let mut game = open_game(&dir.0);
+        load(&mut game, ORIGIN);
+        assert_eq!((stayed, game.entities.len()), (1, 2));
+        game.shutdown();
+    }
+
     #[test]
     fn portal_leads_expire_in_the_destination() {
         let trace = std::env::var("GLOWBERRY_PORTAL_LEASH")
@@ -845,7 +880,7 @@ mod tests {
         assert!(game.is_open(Dimension::Nether));
         assert_eq!(game.crossings.len(), 1);
         game.enter(Dimension::Overworld);
-        game.unload_entities();
+        game.unload_chunks();
         assert_eq!(game.entities.len(), 2);
         game.enter(Dimension::Nether);
         let [low, high] = game.crossings[0].held;

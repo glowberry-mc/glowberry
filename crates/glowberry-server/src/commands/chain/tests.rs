@@ -284,7 +284,7 @@ fn execute_outcomes_match_vanilla() {
         row("block\t")
     );
     game.enter(Dimension::Nether);
-    game.unload_entities();
+    game.unload_chunks();
     game.enter(Dimension::Overworld);
     game.save_and_flush();
     drop(game);

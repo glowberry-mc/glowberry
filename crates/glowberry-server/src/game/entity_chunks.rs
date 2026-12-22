@@ -1,15 +1,26 @@
 //! Entity chunk residency and snapshots on the game thread. Live entities
 //! stay in their simulation pools. Only chunks with saved state need an entry.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use glowberry_data::spawns::Counts;
 use glowberry_nbt::Compound;
 
-use super::{Game, Player};
+use super::{
+    Game, Player,
+    portals::{Crossing, Travel},
+};
 use crate::{
     entity::{Entities, Slot, saved::StoredEntity},
-    world::{World, chunk::ChunkPos, entity_storage::EntityWrite},
+    world::{
+        Dimension, EXIT_CHUNKS, View, World,
+        chunk::ChunkPos,
+        entity_storage::{EntityRead, EntityWrite},
+        forced::Forced,
+    },
 };
 
 #[derive(Default)]
@@ -20,6 +31,9 @@ pub(super) struct EntityChunkState {
     /// A previous save may still contain live entities that have since left.
     saved_live: bool,
     failed: bool,
+    /// UUIDs a save added to the stored chunk while it wasn't loaded. The
+    /// game still has those entities, so the stored copies are out of date.
+    appended: Box<[u128]>,
 }
 
 impl EntityChunkState {
@@ -28,10 +42,43 @@ impl EntityChunkState {
     }
 }
 
+/// Everything that keeps chunks loaded. A chunk and its entities have to
+/// leave together: a chunk that stayed without them would save over the
+/// copy they left on disk.
+struct Holds {
+    dimension: Dimension,
+    end_exit: bool,
+    crossings: Vec<Crossing>,
+    travels: Vec<Travel>,
+    commands: Vec<View>,
+    forced: Forced,
+}
+
+impl Holds {
+    fn contain(&self, players: &[Player], entities: &Entities, pos: ChunkPos) -> bool {
+        players.iter().any(|p| p.view.contains(pos))
+            || self.forced.holds(pos)
+            || self.commands.iter().any(|view| view.contains(pos))
+            || entities.held_by_pearl(pos)
+            || entities.exit_views().any(|view| view.contains(pos))
+            || (self.end_exit && EXIT_CHUNKS.contains(&pos))
+            || self.crossings.iter().any(|t| t.holds(self.dimension, pos))
+            || self.travels.iter().any(|t| t.holds(self.dimension, pos))
+    }
+}
+
 impl Game {
     pub(super) fn install_entities(&mut self) {
-        for (pos, result) in self.world.entity_reads() {
-            let mut state = EntityChunkState::default();
+        let mut reads = self.world.entity_reads();
+        self.drop_stored_copies(&mut reads);
+        for (pos, result) in reads {
+            let mut state = EntityChunkState {
+                saved_live: self
+                    .entity_chunks
+                    .get(&pos)
+                    .is_some_and(|state| state.saved_live),
+                ..Default::default()
+            };
             match result {
                 Err(()) => state.failed = true,
                 Ok(read) => {
@@ -52,6 +99,55 @@ impl Game {
             }
             self.entity_chunks.insert(pos, state);
         }
+    }
+
+    /// A save or a crash can leave a stored copy of an entity that is live
+    /// here or stored in another chunk too. The live one wins, as in vanilla.
+    fn drop_stored_copies(&mut self, reads: &mut [(ChunkPos, Result<Box<EntityRead>, ()>)]) {
+        let mut arriving = Vec::new();
+        for read in reads.iter().filter_map(|(_, read)| read.as_ref().ok()) {
+            read.entries.iter().for_each(|e| e.uuids(&mut arriving));
+        }
+        if arriving.is_empty() {
+            return;
+        }
+        let arriving: HashSet<_> = arriving.into_iter().collect();
+        let mut taken: HashSet<_> = self
+            .entities
+            .all_slots()
+            .map(|slot| self.entities.identity(slot).1)
+            .filter(|uuid| arriving.contains(uuid))
+            .collect();
+        for (pos, read) in reads {
+            let Ok(read) = read else { continue };
+            let mut dropped = false;
+            let appended = self.entity_chunks.get(pos).map(|state| &state.appended);
+            read.entries.retain_mut(|entry| {
+                entry.keep(&mut |uuid| {
+                    let replaced = appended.is_some_and(|uuids| uuids.contains(&uuid));
+                    let keep = !replaced && taken.insert(uuid);
+                    if !keep && !replaced {
+                        tracing::warn!(
+                            x = pos.x,
+                            z = pos.z,
+                            uuid = %uuid::Uuid::from_u128(uuid),
+                            "dropped a stored copy of a live entity"
+                        );
+                    }
+                    dropped |= !keep;
+                    keep
+                })
+            });
+            if dropped {
+                // The next save has to take the copy off the disk.
+                self.entity_chunks.entry(*pos).or_default().saved_live = true;
+            }
+        }
+    }
+
+    /// Whether the End keeps the chunks its exit portal will stand in.
+    pub(super) fn holds_end_exit(&self) -> bool {
+        self.world.needs_end_exit() && !self.players.is_empty()
     }
 
     pub(super) fn install_entity(&mut self, entry: StoredEntity, id: i32) -> Slot {
@@ -130,29 +226,35 @@ impl Game {
         }
     }
 
+    /// Saves every live entity, including those in chunks that aren't loaded
+    /// or are still loading: a kill right after must not lose them.
     pub(super) fn save_entities(&mut self) {
-        self.persist_entities(false, |world, _, _, pos| world.has_entity_chunk(pos));
+        self.persist_entities(false, |_, _, _, _| true);
     }
 
-    pub(super) fn unload_entities(&mut self) {
-        // An in-flight load may already have read this position. Wait for
-        // it before saving anything that has crossed over into that chunk.
-        let crossings = std::mem::take(&mut self.crossings);
+    /// Unloads the chunks nothing holds any more, along with their entities.
+    pub(super) fn unload_chunks(&mut self) {
         let dimension = self.dimension();
         let commands = self.later.iter().flat_map(|c| c.views(dimension));
-        let commands: Vec<_> = commands.collect();
+        let holds = Holds {
+            dimension,
+            end_exit: self.holds_end_exit(),
+            commands: commands.collect(),
+            crossings: std::mem::take(&mut self.crossings),
+            travels: std::mem::take(&mut self.travels),
+            forced: std::mem::take(&mut self.world.forced),
+        };
+        // An in-flight load may already have read this position. Wait for
+        // it before letting go of anything that crossed into that chunk.
         self.persist_entities(true, |world, players, entities, pos| {
-            !crossings
-                .iter()
-                .any(|trip| trip.holds(world.dimension(), pos))
-                && !world.is_loading(pos)
-                && !(world.has_entity_chunk(pos)
-                    && (players.iter().any(|p| p.view.contains(pos)) || world.forced.holds(pos)))
-                && !entities.held_by_pearl(pos)
-                && !entities.exit_views().any(|view| view.contains(pos))
-                && !commands.iter().any(|view| view.contains(pos))
+            !world.is_loading(pos) && !holds.contain(players, entities, pos)
         });
-        self.crossings = crossings;
+        let (players, entities) = (&self.players, &self.entities);
+        self.world
+            .unload_unless(|pos| holds.contain(players, entities, pos));
+        self.crossings = holds.crossings;
+        self.travels = holds.travels;
+        self.world.forced = holds.forced;
     }
 
     pub(super) fn shutdown_entities(&mut self) {
@@ -225,11 +327,15 @@ impl Game {
                 continue;
             }
             let append = !self.world.has_entity_chunk(pos);
+            let state = self.entity_chunks.entry(pos).or_default();
+            state.saved_live = !entries.is_empty();
+            let mut replaced = std::mem::take(&mut state.appended).into_vec();
             let extra = if append {
+                let earlier = replaced.len();
+                entries.iter().for_each(|(_, e)| e.uuids(&mut replaced));
+                state.appended = replaced[earlier..].into();
                 None
             } else {
-                let state = self.entity_chunks.entry(pos).or_default();
-                state.saved_live = !entries.is_empty();
                 entries.extend(
                     state
                         .raw
@@ -246,7 +352,7 @@ impl Game {
                 EntityWrite {
                     entries,
                     extra,
-                    append,
+                    append: append.then_some(replaced),
                 },
             );
         }
@@ -268,6 +374,7 @@ impl Game {
 #[cfg(test)]
 pub(super) mod tests {
     mod movement;
+    mod unloaded;
     use std::{
         fs,
         path::{Path, PathBuf},
@@ -1324,8 +1431,7 @@ pub(super) mod tests {
         game.tick_entities();
         assert!(game.entities.item(slot).pos[0] > 16.0);
         assert!(game.world.loaded(EAST).is_none());
-        game.unload_entities();
-        game.world.unload_unless(|_| false);
+        game.unload_chunks();
         assert_eq!(game.entities.len(), 0);
         assert!(game.entities.orb_slots().next().is_none());
         game.world.shutdown();

@@ -224,7 +224,7 @@ fn save_entities(
                 .map(|(index, entry)| (index as i32, entry))
                 .collect(),
             extra,
-            append: false,
+            append: None,
         },
     );
 }
