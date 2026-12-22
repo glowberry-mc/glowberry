@@ -506,7 +506,7 @@ impl Game {
         let efficiency =
             enchanting::attribute_value(tool, enchanting::MAIN, "minecraft:mining_efficiency", 0.0)
                 as f32;
-        let submerged = if physics::in_water(&self.world, player.eye_position()) {
+        let submerged = if physics::eyes_in_water(&self.world, player.eye_position()) {
             enchanting::attribute_value(
                 player.inventory.slot(5),
                 enchanting::HEAD,
@@ -1129,7 +1129,7 @@ impl Game {
         if in_water {
             // Wading counts horizontal travel. A swimmer also pays for diving.
             let distance = if player.motion.swimming()
-                || crate::entity::physics::in_water(&self.world, player.actor().eye_position())
+                || crate::entity::physics::eyes_in_water(&self.world, player.actor().eye_position())
             {
                 (horizontal * horizontal + delta[1] * delta[1]).sqrt()
             } else {

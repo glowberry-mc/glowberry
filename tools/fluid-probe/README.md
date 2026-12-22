@@ -103,3 +103,27 @@ An item name in these layouts tells the probe to empty that bucket.
 Each case compares block states and the order of pending fluid ticks for
 20 ticks. The [mob probe](../mob-probe/README.md#aquatic-mobs) checks the
 animal and its item components separately.
+
+## Surface heights
+
+`SurfaceProbe.java` records what happens near the top of a block of fluid.
+Eyes and feet stand at heights around the open surface (8/9 of a block for a
+source) with water, flowing water, a waterlogged slab, air, ice, stone or lava
+overhead. Items, orbs, arrows, tridents, snowballs, carts and boats start at
+five heights and drift for 20 ticks. The last rows list every block state that
+closes the gap above a source for a pair of eyes.
+
+```sh
+work="$(mktemp -d)"
+tools/run-java.sh tools/fluid-probe/SurfaceProbe.java "$work"
+GLOWBERRY_SURFACE_TRACE="$work/surface.txt" cargo test -p glowberry-server --lib matches_vanilla_surface_trace
+```
+
+A block with the same fluid above it is full. Eyes also count as under water in
+the top ninth of a source below a block with a solid underside, such as ice.
+Feet, items and vehicles there are above the surface.
+
+The replay skips rows where Glowberry differs for other reasons. A body must
+sink up to a tenth of a block below the surface before it counts as wet, water
+around the body of someone standing in lava is missed, and honey blocks count as
+open underneath.

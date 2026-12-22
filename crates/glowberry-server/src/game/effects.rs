@@ -501,7 +501,7 @@ impl Game {
             return;
         }
         let eye = player.actor().eye_position();
-        let submerged = physics::in_water(&self.world, eye)
+        let submerged = physics::eyes_in_water(&self.world, eye)
             && crate::block::bubble::drag(self.world.block(crate::entity::mob::block_at(eye)))
                 .is_none();
         let old_air = player.air;

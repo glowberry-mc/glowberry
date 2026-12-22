@@ -154,12 +154,13 @@ impl Bobber {
         let water = terrain.block(at).data().fluid;
         let wet = water.is_water();
         let above = BlockPos::new(at.x, at.y + 1, at.z);
-        let height = if !wet {
-            0.0
-        } else if terrain.block(above).data().fluid.is_water() {
-            1.0
+        let height = if wet {
+            f64::from(physics::fluid_level(
+                water,
+                terrain.block(above).data().fluid,
+            ))
         } else {
-            f64::from(f32::from(water.amount()) / 9.0)
+            0.0
         };
         let surface = f64::from(at.y) + height;
         let submerged = wet && self.pos[1] + 0.001 < surface;

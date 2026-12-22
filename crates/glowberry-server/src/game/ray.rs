@@ -4,7 +4,10 @@ use glowberry_data::{Aabb, block as blocks, property::Direction};
 
 use glowberry_protocol::packets::block::BlockPos;
 
-use crate::block::{self, Actor};
+use crate::{
+    block::{self, Actor},
+    entity::physics,
+};
 
 const UNIT_BOX: Aabb = Aabb {
     min: [0.0; 3],
@@ -249,11 +252,8 @@ impl Ray {
                     .block(block::relative(pos, Direction::Up))
                     .data()
                     .fluid;
-                let covered = fluid.is_same_kind(above);
                 let mut shape = UNIT_BOX;
-                if !covered {
-                    shape.max[1] = f64::from(f32::from(fluid.amount()) / 9.);
-                }
+                shape.max[1] = f64::from(physics::fluid_level(fluid, above));
                 if let Some(liquid) = self.clip(origin, &shape)
                     && best.is_none_or(|solid| liquid.0 < solid.0)
                 {

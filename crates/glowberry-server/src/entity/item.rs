@@ -284,11 +284,7 @@ impl DroppedItem {
 /// The drag from water or lava the item floats in, if it is deep enough.
 fn fluid_drag(terrain: &dyn Terrain, item: &DroppedItem) -> Option<f64> {
     let [x, y, z] = item.pos;
-    let pos = BlockPos::new(x.floor() as i32, y.floor() as i32, z.floor() as i32);
-    let (surface, water) = physics::fluid_at(terrain, pos)?;
-    if surface - y <= 0.1 {
-        return None;
-    }
+    let water = physics::fluid_over(terrain, [x, y + 0.1, z])?;
     Some(if water {
         f64::from(0.99f32)
     } else {

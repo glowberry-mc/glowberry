@@ -5,7 +5,7 @@
 use std::cell::Cell;
 
 use glowberry_data::{
-    Aabb, BlockState, block,
+    Aabb, BlockState, FluidState, block,
     property::{Direction, FACING},
 };
 use glowberry_protocol::packets::block::BlockPos;
@@ -166,6 +166,12 @@ pub trait Terrain {
         crate::block::LandingRule::Normal
     }
 
+    /// Whether a block's whole underside is solid, leaving a pair of eyes no
+    /// air above the source beneath it.
+    fn seals_below(&self, state: BlockState) -> bool {
+        is_full_block(state)
+    }
+
     fn border_bounds(&self) -> [[f64; 2]; 2] {
         let limit = f64::from(crate::world::border::LIMIT);
         [[-limit, limit]; 2]
@@ -235,6 +241,11 @@ impl Terrain for crate::world::World {
         self.block_rules.landing(state)
     }
 
+    fn seals_below(&self, state: BlockState) -> bool {
+        self.block_rules
+            .face_supports(state, Direction::Down, crate::block::Support::Full)
+    }
+
     fn border_bounds(&self) -> [[f64; 2]; 2] {
         self.border().bounds()
     }
@@ -287,20 +298,51 @@ impl Terrain for crate::world::World {
     }
 }
 
+/// How much of its block a fluid fills with nothing on top of it.
+fn open_level(fluid: FluidState) -> f32 {
+    f32::from(fluid.amount()) / 9.0
+}
+
+/// How much of its block a fluid fills. The same fluid above leaves no gap.
+pub fn fluid_level(fluid: FluidState, above: FluidState) -> f32 {
+    if fluid.is_same_kind(above) {
+        1.0
+    } else {
+        open_level(fluid)
+    }
+}
+
 /// The fluid in the block at `pos`: the height of its surface and whether
-/// it is water (else lava).
+/// it is water (else lava). To test a point, [`fluid_over`] reads less.
 pub fn fluid_at(terrain: &dyn Terrain, pos: BlockPos) -> Option<(f64, bool)> {
     let fluid = terrain.block(pos).data().fluid;
     if fluid.is_empty() {
         return None;
     }
-    // Sources and falling fluid fill most of the block; flowing fluid less.
-    let height = if fluid.is_source() || fluid.is_falling() {
-        8.0 / 9.0
-    } else {
-        f64::from(fluid.amount()) / 9.0
+    let above = terrain.block(BlockPos::new(pos.x, pos.y + 1, pos.z));
+    let level = fluid_level(fluid, above.data().fluid);
+    Some((f64::from(pos.y) + f64::from(level), fluid.is_water()))
+}
+
+/// The fluid whose surface is above `point`: true for water, false for lava.
+pub fn fluid_over(terrain: &dyn Terrain, point: [f64; 3]) -> Option<bool> {
+    submerged(terrain, point, false)
+}
+
+/// Every wet entity asks this each tick, so the block above is only read for
+/// a point too high for the fluid to cover by itself.
+fn submerged(terrain: &dyn Terrain, point: [f64; 3], eyes: bool) -> Option<bool> {
+    let [x, y, z] = point.map(|v| v.floor() as i32);
+    let fluid = terrain.block(BlockPos::new(x, y, z)).data().fluid;
+    if fluid.is_empty() {
+        return None;
+    }
+    let covered = || {
+        let above = terrain.block(BlockPos::new(x, y + 1, z));
+        fluid.is_same_kind(above.data().fluid)
+            || eyes && fluid.is_source() && terrain.seals_below(above)
     };
-    Some((f64::from(pos.y) + height, fluid.is_water()))
+    (point[1] - f64::from(y) < f64::from(open_level(fluid)) || covered()).then(|| fluid.is_water())
 }
 
 pub fn touches_block(terrain: &dyn Terrain, bounds: Aabb, state: BlockState) -> bool {
@@ -314,12 +356,13 @@ pub fn touches_block(terrain: &dyn Terrain, bounds: Aabb, state: BlockState) -> 
 
 /// Whether the point is under the surface of water.
 pub fn in_water(terrain: &dyn Terrain, point: [f64; 3]) -> bool {
-    let pos = BlockPos::new(
-        point[0].floor() as i32,
-        point[1].floor() as i32,
-        point[2].floor() as i32,
-    );
-    fluid_at(terrain, pos).is_some_and(|(surface, water)| water && point[1] < surface)
+    fluid_over(terrain, point) == Some(true)
+}
+
+/// Whether eyes at this point are under water. Unlike the rest of the body,
+/// they find no gap between a source and a solid ceiling such as ice.
+pub fn eyes_in_water(terrain: &dyn Terrain, eyes: [f64; 3]) -> bool {
+    submerged(terrain, eyes, true) == Some(true)
 }
 
 pub fn is_lava(state: BlockState) -> bool {

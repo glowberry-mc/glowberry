@@ -194,12 +194,7 @@ impl Water {
                         continue;
                     }
                     let above = world.block(BlockPos::new(x, y + 1, z)).data();
-                    let height = if above.fluid.is_water() {
-                        1.
-                    } else {
-                        f32::from(fluid.amount()) / 9.
-                    };
-                    let top = f64::from(y as f32 + height);
+                    let top = f64::from(y as f32 + physics::fluid_level(fluid, above.fluid));
                     if top > rim {
                         water.under = true;
                         water.flowing |= !fluid.is_source();
