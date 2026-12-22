@@ -68,3 +68,24 @@ GLOWBERRY_LOCATE_TRACE="$ref" cargo test --release -p glowberry-server --lib -- 
 `/spreadplayers` is random, so the replay compares its reply without the distance. It then checks both recordings for range, spacing, shared team spots, the height landed on and that the distance adds up. Add a server binary after the mode to drive that instead of vanilla.
 
 Run `tools/azbot/run-e2e.sh locations <server> <bot>` as an operator in survival. The bot forces a chunk 4,000 blocks away and watches a hopper there before and after a restart, finds a village and a desert, and spreads itself near spawn.
+
+## Teleports
+
+Run `python3 tools/admin-probe/teleport.py "$ref/<mode>" <mode>` in the repository root for each mode below, with a fresh `$ref` outside the checkout. This accepts the Minecraft EULA for temporary offline servers on loopback. Modes can run side by side. The world is frozen, so each row shows what the command did before anything ticked. Two clients watch.
+
+| Mode | What it records |
+| --- | --- |
+| `forms` | Every form of `/teleport` and `/tp`, with replies, results and errors |
+| `mobs`, `flying`, `placed`, `others` | Every kind of entity moved near, far and to the Nether |
+| `riders`, `players`, `turns` | Mounts, riders and players on either, and how a turn carries over |
+| `leads`, `sleepers` | Leads pulled apart and a villager taken out of bed |
+| `crossings`, `views`, `far` | Other dimensions, what viewers are sent and chunks nobody has loaded |
+| `many` | Several targets at once, and functions that move a mob every tick |
+
+Then replay the lot:
+
+```sh
+GLOWBERRY_TELEPORT_TRACE="$ref" cargo test -p glowberry-server --lib teleport::recorded
+```
+
+The replay skips the kinds Glowberry can't summon or select yet. [recorded.rs](../../crates/glowberry-server/src/commands/teleport/recorded.rs) lists those and every other known difference with its reason. A villager summoned into a bed that is already marked occupied never falls asleep of its own accord, so vanilla lets it walk away asleep. Glowberry gets it up beside the bed, as vanilla does with one that went to bed itself.

@@ -376,7 +376,11 @@ impl Game {
     }
 
     /// Find the exit while the bed still exists. Straw beds break on waking.
-    fn free_bed(&mut self, head: BlockPos, rotation: [f32; 2]) -> Option<([f64; 3], [f32; 2])> {
+    pub(super) fn free_bed(
+        &mut self,
+        head: BlockPos,
+        rotation: [f32; 2],
+    ) -> Option<([f64; 3], [f32; 2])> {
         let state = self.world.block(head);
         let facing = state
             .get(FACING)

@@ -1034,7 +1034,7 @@ impl Entities {
         })
     }
 
-    pub(crate) fn set_piston_velocity(&mut self, slot: Slot, axis: usize, speed: f64) {
+    pub(crate) fn set_velocity(&mut self, slot: Slot, axis: usize, speed: f64) {
         let velocity = match slot.pool() {
             ITEMS => {
                 let item = self.item_mut(slot);
@@ -1077,19 +1077,138 @@ impl Entities {
         })
     }
 
-    /// Puts an entity down somewhere else in its dimension.
+    /// How far up anything but a mob has its eyes, which commands can look
+    /// at and from.
+    pub(crate) fn eye_height(&self, slot: Slot) -> f64 {
+        const SHARE: f64 = 0.85;
+        match slot.pool() {
+            ARROWS => 0.13,
+            BOATS => 0.5625,
+            TNT => 0.15,
+            WIND_CHARGES | FRAMES | PAINTINGS => 0.,
+            EYES | OMINOUS_ITEMS => 0.25 * SHARE,
+            FANGS => 0.8 * SHARE,
+            _ => self
+                .bounds(slot)
+                .map_or(0., |b| (b.max[1] - b.min[1]) * SHARE),
+        }
+    }
+
+    /// Adds the ids of all the entities an entity carries, however deep.
+    pub(crate) fn aboard(&self, id: i32, into: &mut Vec<i32>) {
+        for rider in self.links.riders(id) {
+            if self.by_id(rider).is_some() {
+                into.push(rider);
+                self.aboard(rider, into);
+            }
+        }
+    }
+
+    /// The yaw and pitch it saves.
+    pub(crate) fn rotation(&self, slot: Slot) -> [f32; 2] {
+        match slot.pool() {
+            ITEMS => [self.item(slot).yaw, self.item(slot).pitch],
+            ORBS => self.orb(slot).rotation,
+            ARROWS => self.arrow(slot).rotation,
+            FALLING_BLOCKS => self.falling_block(slot).rotation,
+            TNT => self.tnt(slot).rotation,
+            FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => self.fireball(slot).rotation,
+            CARTS => self.cart(slot).rotation,
+            BOATS => self.boat(slot).rotation,
+            CRYSTALS => self.crystal(slot).rotation,
+            EYES => self.eye(slot).rotation,
+            FANGS => [self.fangs(slot).yaw, 0.],
+            FRAMES => self.frame(slot).rotation(),
+            PAINTINGS => self.painting(slot).rotation(),
+            CLOUDS | BOBBERS | OMINOUS_ITEMS => [0.; 2],
+            _ => [self.mob(slot).yaw, self.mob(slot).pitch],
+        }
+    }
+
+    /// Faces it another way, if its kind can turn.
+    pub(crate) fn turn(&mut self, slot: Slot, rotation: [f32; 2]) {
+        match slot.pool() {
+            ITEMS => {
+                let item = self.item_mut(slot);
+                [item.yaw, item.pitch] = rotation;
+            }
+            ORBS => self.orb_mut(slot).rotation = rotation,
+            ARROWS => self.arrow_mut(slot).rotation = rotation,
+            FALLING_BLOCKS => self.falling_block_mut(slot).rotation = rotation,
+            TNT => self.tnt_mut(slot).rotation = rotation,
+            FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => {
+                self.fireball_mut(slot).rotation = rotation;
+            }
+            CARTS => self.cart_mut(slot).rotation = rotation,
+            BOATS => self.boat_mut(slot).rotation = rotation,
+            CRYSTALS => self.crystal_mut(slot).rotation = rotation,
+            EYES => self.eye_mut(slot).rotation = rotation,
+            FANGS => self.fangs_mut(slot).yaw = rotation[0],
+            // Paintings and frames look the way they hang.
+            FRAMES | PAINTINGS | CLOUDS | BOBBERS | OMINOUS_ITEMS => {}
+            _ => {
+                let mob = self.mob_mut(slot);
+                [mob.yaw, mob.pitch] = rotation;
+                mob.head_yaw = mob.yaw;
+                mob.sync.mark_urgent();
+            }
+        }
+    }
+
+    /// Calls it on the ground until its next tick finds out.
+    pub(crate) fn ground(&mut self, slot: Slot) {
+        match slot.pool() {
+            ITEMS => self.item_mut(slot).on_ground = true,
+            ORBS => self.orb_mut(slot).on_ground = true,
+            ARROWS => self.arrow_mut(slot).on_ground = true,
+            FALLING_BLOCKS => self.falling_block_mut(slot).on_ground = true,
+            TNT => self.tnt_mut(slot).on_ground = true,
+            CARTS => self.cart_mut(slot).on_ground = true,
+            BOATS => self.boat_mut(slot).on_ground = true,
+            CRYSTALS => self.crystal_mut(slot).on_ground = true,
+            FIREBALLS
+            | LARGE_FIREBALLS
+            | ICE_BALLS..=WIND_CHARGES
+            | EYES
+            | FANGS
+            | FRAMES
+            | PAINTINGS
+            | CLOUDS
+            | BOBBERS
+            | OMINOUS_ITEMS => {}
+            _ => self.mob_mut(slot).on_ground = true,
+        }
+    }
+
+    /// Puts an entity down somewhere else in its dimension, at rest. It
+    /// keeps the distance it has fallen. A painting or a frame goes in the
+    /// block `to` is in and still faces the same way.
     pub(crate) fn put(&mut self, slot: Slot, to: [f64; 3]) {
-        let Some(pos) = self.position_mut(slot) else {
-            return;
-        };
-        let before = std::mem::replace(pos, to);
+        let before = self.identity(slot).2;
+        match slot.pool() {
+            FRAMES => self.frame_mut(slot).anchor = mob::block_at(to),
+            PAINTINGS => self.painting_mut(slot).anchor = mob::block_at(to),
+            CRYSTALS => self.crystal_mut(slot).pos = to,
+            EYES => self.eye_mut(slot).pos = to,
+            FANGS => self.fangs_mut(slot).pos = to,
+            OMINOUS_ITEMS => self.ominous_item_mut(slot).pos = to,
+            _ => *self.position_mut(slot).expect("an entity that moves") = to,
+        }
         self.refile(slot, before);
-        if slot.is_mob() {
-            let mob = self.mob_mut(slot);
-            mob.sync.mark_urgent();
-            mob.reset_navigation();
-        } else if slot.pool() == ITEMS {
-            self.item_mut(slot).sync.urgent = true;
+        for axis in 0..3 {
+            self.set_velocity(slot, axis, 0.);
+        }
+        match slot.pool() {
+            CARTS => self.cart_mut(slot).sync.impulse = true,
+            BOATS => self.boat_mut(slot).sync.impulse = true,
+            CRYSTALS => self.crystal_mut(slot).velocity = [0.; 3],
+            EYES => self.eye_mut(slot).velocity = [0.; 3],
+            _ if slot.is_mob() => {
+                let mob = self.mob_mut(slot);
+                mob.sync.mark_urgent();
+                mob.reset_navigation();
+            }
+            _ => {}
         }
     }
 

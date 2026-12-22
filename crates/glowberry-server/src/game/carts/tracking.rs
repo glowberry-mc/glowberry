@@ -83,10 +83,8 @@ impl Game {
             cart.sync.impulse = false;
             return;
         }
-        if !std::mem::take(&mut cart.sync.impulse)
-            && !cart.sync.dirty
-            && cart.age % UPDATE_INTERVAL != 1
-        {
+        let impulse = std::mem::take(&mut cart.sync.impulse);
+        if !impulse && !cart.sync.dirty && cart.age % UPDATE_INTERVAL != 1 {
             return;
         }
         let mut out = SmallVec::<[Bytes; 4]>::new();
@@ -97,7 +95,7 @@ impl Game {
         }
         let sync = &mut cart.sync;
         if improved {
-            if cart.steps.is_empty() && refresh {
+            if cart.steps.is_empty() && (refresh || impulse) {
                 cart.steps.push(play::CartStep {
                     position: cart.pos,
                     velocity: cart.velocity,

@@ -124,7 +124,7 @@ impl Pushes {
                 slime.then_some(sign)
             };
             if let Some(speed) = speed {
-                pool.set_piston_velocity(slot, axis, speed);
+                pool.set_velocity(slot, axis, speed);
             }
             let grounded = moved.collided[1] && sign < 0.;
             if slot.pool() == crate::entity::ITEMS {

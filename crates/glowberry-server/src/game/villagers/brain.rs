@@ -173,6 +173,8 @@ impl Game {
             if activity == Activity::Rest
                 && Kind::Bed.matches(state)
                 && state.get(OCCUPIED) == Some(true)
+                // A command can take it out of a bed without waking it.
+                && crate::entity::mob::block_at(pos) == bed
             {
                 self.end_courtship(slot);
                 return Some(hold);
@@ -639,19 +641,13 @@ impl Game {
         };
         villager.memories.last_woken = Some(now);
         let before = mob.pos;
-        mob.pos = [
-            f64::from(bed.x) + 0.5,
-            f64::from(bed.y) + 1.0,
-            f64::from(bed.z) + 0.5,
-        ];
-        mob.sync.dirty = true;
-        self.entities.refile(slot, before);
-        let state = self.world.block(bed);
-        if Kind::Bed.matches(state)
-            && let Some(free) = state.with(OCCUPIED, false)
-        {
-            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
-            level.set_block(bed, free, flags::DEFAULT);
+        let facing = [mob.yaw, mob.pitch];
+        // It gets up beside the bed even if it was moved while asleep.
+        if let Some((pos, [yaw, pitch])) = self.free_bed(bed, facing) {
+            let mob = self.entities.mob_mut(slot);
+            (mob.pos, mob.yaw, mob.pitch) = (pos, yaw, pitch);
+            mob.sync.dirty = true;
+            self.entities.refile(slot, before);
         }
     }
 

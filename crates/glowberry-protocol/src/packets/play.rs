@@ -864,8 +864,9 @@ impl Clientbound for EntityEvent {
     }
 }
 
-/// Looks from the player's feet towards a position or entity anchor.
+/// Looks from the player's eyes or feet towards a position or entity anchor.
 pub struct PlayerLookAt {
+    pub from_eyes: bool,
     pub position: [f64; 3],
     /// Entity id and whether to aim at its eyes. The position is the fallback.
     pub entity: Option<(i32, bool)>,
@@ -874,7 +875,7 @@ pub struct PlayerLookAt {
 impl Clientbound for PlayerLookAt {
     const ID: i32 = clientbound::PLAYER_LOOK_AT;
     fn write(&self, out: &mut BytesMut) {
-        out.put_varint(0); // feet
+        out.put_varint(i32::from(self.from_eyes));
         self.position.iter().for_each(|&v| out.put_f64(v));
         out.put_bool(self.entity.is_some());
         if let Some((id, eyes)) = self.entity {

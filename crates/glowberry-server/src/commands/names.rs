@@ -25,7 +25,18 @@ fn name(entities: &Entities, slot: Slot) -> (&'static str, Name<'_>) {
     let (kind, custom) = entities.description(slot);
     let name = match custom {
         Some(tag) => Name::Custom(tag),
-        None if slot.is_mob() => Name::Translated(entities.mob(slot).ty.translation.into()),
+        None if slot.is_mob() => {
+            let mob = entities.mob(slot);
+            let key = mob.ty.translation;
+            Name::Translated(match mob.villager() {
+                // Villagers go by their trade.
+                Some(villager) => {
+                    let trade = villager.profession_name().trim_start_matches("minecraft:");
+                    format!("{key}.{trade}").into()
+                }
+                None => key.into(),
+            })
+        }
         None if slot.pool() == ITEMS => item_name(&entities.item(slot).stack),
         None if slot.pool() == FALLING_BLOCKS => {
             let block = entities.falling_block(slot).state.block();
