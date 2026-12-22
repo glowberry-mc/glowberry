@@ -40,6 +40,8 @@ mod packs;
 mod player_data;
 mod potion;
 mod recipe_book;
+#[cfg(not(target_arch = "wasm32"))]
+mod remote;
 mod rng;
 mod vitals;
 mod world;
@@ -241,6 +243,7 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
     // A guest owns thread-local state. Wait for that thread to finish
     // initialisation before accepting connections to a modded server.
     let (started, ready) = std::sync::mpsc::sync_channel(1);
+    let (services, remote) = remote::Services::new(&shared.config).unzip();
     let (failure, mut failed) = tokio::sync::watch::channel(false);
     let game_failure = failure.clone();
     let game = std::thread::Builder::new()
@@ -248,7 +251,10 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
         .spawn(move || {
             game::run(
                 game_shared,
-                receiver,
+                game::Inbox {
+                    events: receiver,
+                    remote,
+                },
                 world,
                 registrations.after_break,
                 launch_plan,
@@ -273,7 +279,10 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
         .expect("building the Tokio runtime");
     let shutdown_shared = shared.clone();
     let result = runtime.block_on(async {
-        tokio::select! {
+        if let Some(services) = &services {
+            services.start(&shared).await;
+        }
+        let result = tokio::select! {
             result = net::serve(shared, events, guest_payloads, improved_carts, custom_transformers, failure.subscribe()) => result,
             _ = failed.changed() => {
                 drop(failed);
@@ -290,7 +299,11 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
                 info!("stopping the server");
                 Ok(())
             }
+        };
+        if let Some(services) = services {
+            services.stop().await;
         }
+        result
     });
     // Dropping the runtime drops every connection and with them the last
     // event senders, which tells the game thread to save and stop.

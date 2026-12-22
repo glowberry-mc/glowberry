@@ -562,13 +562,16 @@ fn message(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(),
             sender_name: &source.name(game),
         });
         for p in game.all_players().filter(|p| targets.contains(&p.conn)) {
-            log_message(&Text::translate(
-                "commands.message.display.outgoing",
-                [
-                    display_name(game.world.board(), p).into(),
-                    body.clone().into(),
-                ],
-            ));
+            remote::console_reply(
+                game,
+                &Text::translate(
+                    "commands.message.display.outgoing",
+                    [
+                        display_name(game.world.board(), p).into(),
+                        body.clone().into(),
+                    ],
+                ),
+            );
             if p.client.visibility == Visibility::Full {
                 p.send_bytes(packet.clone());
             }

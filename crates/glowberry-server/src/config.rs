@@ -48,6 +48,8 @@ pub struct Config {
     pub whitelist_enabled: bool,
     pub enforce_whitelist: bool,
     pub broadcast_console_to_ops: bool,
+    pub rcon: Option<Rcon>,
+    pub broadcast_rcon_to_ops: bool,
     pub op_permission_level: u8,
     pub max_world_size: i32,
     pub spawn_protection: u32,
@@ -79,6 +81,45 @@ pub struct Config {
     pub tab_stats: bool,
     /// Only a running server writes changes made by commands to this file.
     pub properties_path: Option<PathBuf>,
+}
+
+/// Commands over TCP, when `enable-rcon` is on.
+#[derive(Clone)]
+pub struct Rcon {
+    pub port: u16,
+    pub password: Secret,
+}
+
+/// A password that stays out of logs: `Debug` hides it and nothing prints it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Secret(String);
+
+impl Secret {
+    pub fn is_blank(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Takes the same time wherever a guess goes wrong and whatever its length.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn matches(&self, guess: &[u8]) -> bool {
+        use ring::{hmac, rand};
+        let key = hmac::Key::generate(hmac::HMAC_SHA256, &rand::SystemRandom::new())
+            .expect("reading random bytes");
+        !self.is_blank()
+            && hmac::verify(&key, guess, hmac::sign(&key, self.0.as_bytes()).as_ref()).is_ok()
+    }
+}
+
+impl From<String> for Secret {
+    fn from(value: String) -> Self {
+        Self(value)
+    }
+}
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret(..)")
+    }
 }
 
 /// The world types Glowberry can generate.
@@ -280,6 +321,16 @@ impl Config {
         let broadcast_console_to_ops = boolean(key, &value)?;
         let (key, value) = get("op-permission-level", "4", "GLOWBERRY_OP_PERMISSION_LEVEL");
         let op_permission_level = parse::<u8>(key, &value)?.clamp(1, 4);
+        let enabled = boolean("enable-rcon", &file.take("enable-rcon", "false"))?;
+        let port = file.take("rcon.port", "25575");
+        let password = Secret::from(file.take("rcon.password", ""));
+        let rcon = enabled
+            .then(|| parse("rcon.port", &port).map(|port| Rcon { port, password }))
+            .transpose()?;
+        let broadcast_rcon_to_ops = boolean(
+            "broadcast-rcon-to-ops",
+            &file.take("broadcast-rcon-to-ops", "true"),
+        )?;
         let world = file.take("level-name", "world");
         let compression = file.take(
             "network-compression-threshold",
@@ -331,6 +382,8 @@ impl Config {
             allow_flight,
             enforce_whitelist,
             broadcast_console_to_ops,
+            rcon,
+            broadcast_rcon_to_ops,
             op_permission_level,
             whitelist_enabled: whitelist.eq_ignore_ascii_case("true"),
             max_world_size: parse::<i32>(

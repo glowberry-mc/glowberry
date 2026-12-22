@@ -189,6 +189,7 @@ struct Request {
     sender: Option<ConnId>,
     input: String,
     query: Query,
+    capture: Option<remote::Capture>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -282,6 +283,7 @@ pub(super) fn defer(game: &mut Game, source: Sender, input: &str, c: &Context<'_
         sender: source.conn(game),
         input: input.to_owned(),
         query,
+        capture: game.capture.take(),
     });
     true
 }
@@ -321,6 +323,7 @@ pub(in crate::game) fn poll(game: &mut Game) {
         game.enter(Dimension::Overworld);
         (Sender::Console, 4)
     };
+    *game.capture.get_mut() = request.capture;
     // Reparse at the current level. Run the handler directly so a miss
     // reports an unknown profile instead of scheduling the same request again.
     let parsed = game.commands.dispatcher.parse(&request.input, 0, level);
@@ -340,6 +343,7 @@ pub(in crate::game) fn poll(game: &mut Game) {
             e.send(game, source, &request.input);
         }
     }
+    remote::finish(game);
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
