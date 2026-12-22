@@ -407,7 +407,12 @@ impl Game {
             tracing::warn!(player = %player.uuid, "Dropping RootVehicle with a missing seat");
             return;
         };
-        if !self.tree_uuids_available(&tree) {
+        // A crash can leave a mount in another dimension's chunk too.
+        let elsewhere = self.entity_worlds().any(|(_, pool)| {
+            let mut slots = pool.all_slots();
+            slots.any(|slot| tree.contains_uuid(pool.identity(slot).1))
+        });
+        if elsewhere || !self.tree_uuids_available(&tree) {
             tracing::warn!(player = %self.players[index].uuid, "Dropping RootVehicle with a duplicate UUID");
             return;
         }

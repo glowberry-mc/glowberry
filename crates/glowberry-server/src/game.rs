@@ -3053,7 +3053,6 @@ impl Game {
         self.notices.send("server/saving");
         self.saving = true;
         let here = self.dimension();
-        let mut complete = true;
         for dimension in Dimension::ALL {
             if self.is_open(dimension) {
                 self.enter(dimension);
@@ -3061,11 +3060,11 @@ impl Game {
                 self.save_players();
                 // As after a reload, a fed dolphin looks for its landmark anew.
                 self.entities.guides.clear();
-                complete &= self.save_entities();
+                self.save_entities();
                 self.world.begin_save();
             }
         }
-        self.entities_saved(complete);
+        self.entities_saved();
         self.world.save_level_files();
         self.enter(here);
     }

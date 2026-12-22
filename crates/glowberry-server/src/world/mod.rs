@@ -1740,11 +1740,11 @@ impl World {
     }
 
     /// Hands the IO thread a pass of entity writes. `live` has the UUID of
-    /// everything the game still has, in any dimension: the IO thread keeps
+    /// everything that is still about, in any dimension: the IO thread keeps
     /// the last stored copy of those, whatever the writes leave out.
     pub fn save_entities(&self, writes: Vec<(ChunkPos, EntityWrite)>, live: Vec<u128>) {
-        let save = self.homes.sent();
-        self.io.send(Request::BeginEntities(live, save));
+        let pass = self.homes.sent();
+        self.io.send(Request::BeginEntities(live, pass));
         for (pos, write) in writes {
             self.io.send(Request::SaveEntities(pos, Box::new(write)));
         }

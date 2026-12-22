@@ -3,7 +3,7 @@
 //! chunk or a player's file, which a different thread writes.
 
 use std::{
-    collections::HashSet,
+    collections::HashMap,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
@@ -19,18 +19,29 @@ pub struct Homes {
 
 #[derive(Default)]
 pub(super) struct Shared {
-    /// Entities the game has let go of whose new home isn't on disk yet.
-    released: HashSet<u128>,
-    /// Full saves begun and the last one whose entities are all on disk.
-    /// Each writes every live entity where it is, so any copy left behind
-    /// earlier has a newer one by then.
+    /// Entities the game has let go of, each with the pass that takes it to
+    /// its new home, until its bytes are on disk there.
+    released: HashMap<u128, u64>,
+    /// Numbers the passes and full saves in the order the game sends them.
+    sent: u64,
+    /// The last full save sent and the last one whose entities are all on
+    /// disk. Each writes every live entity where it is, so any copy left
+    /// behind in an earlier pass has a newer one by then.
     begun: u64,
     stored: u64,
     /// A bit for each dimension that has yet to finish the last one begun.
     awaiting: u8,
     dimensions: [Counts; 3],
     #[cfg(test)]
-    fail_writes: [bool; 3],
+    failures: [Failures; 3],
+}
+
+/// What a test makes go wrong.
+#[cfg(test)]
+#[derive(Clone, Copy, Default)]
+pub struct Failures {
+    pub reads: bool,
+    pub writes: bool,
 }
 
 /// What a dimension's IO thread still has to do about its entities.
@@ -40,12 +51,9 @@ pub(super) struct Counts {
     queued: usize,
     /// Copies left behind by entities that are stored somewhere else next.
     pub left: usize,
-    /// Chunks whose last write failed.
+    /// Chunks with something they have yet to store after a failure.
     pub unwritten: usize,
 }
-
-/// Marks a save that couldn't store every live entity.
-const INCOMPLETE: u8 = 0x80;
 
 impl Homes {
     pub fn new(dimension: Dimension) -> Self {
@@ -69,15 +77,32 @@ impl Homes {
     /// Call it before sending the write that has these entities, or the
     /// write could finish first.
     pub fn release(&self, uuids: impl IntoIterator<Item = u128>) {
-        self.lock().released.extend(uuids);
+        let mut shared = self.lock();
+        let pass = shared.sent + 1;
+        let uuids = uuids.into_iter().map(|uuid| (uuid, pass));
+        shared.released.extend(uuids);
     }
 
-    /// Counts a pass about to be sent and returns the full save it is part
-    /// of, or the next one.
+    /// Adds the entities the game has let go of that aren't on disk yet.
+    pub fn add_released(&self, into: &mut Vec<u128>) {
+        into.extend(self.lock().released.keys());
+    }
+
+    /// These are back in the game, so it answers for them again.
+    pub fn returned(&self, uuids: &[u128]) {
+        self.lock().settle(uuids, u64::MAX);
+    }
+
+    /// Counts a pass about to be sent and returns its number.
     pub(super) fn sent(&self) -> u64 {
         let mut shared = self.lock();
         shared.dimensions[self.dimension].queued += 1;
-        shared.next_save()
+        shared.sent += 1;
+        shared.sent
+    }
+
+    pub(super) fn stored(&self) -> u64 {
+        self.lock().stored
     }
 
     pub fn has_left_copies(&self) -> bool {
@@ -97,13 +122,11 @@ impl Homes {
 
     /// Begins a full save's last step once its writes are sent. Each open
     /// dimension then has to report the number this returns.
-    pub fn begin(&self, open: impl Iterator<Item = Dimension>, complete: bool) -> u64 {
+    pub fn begin(&self, open: impl Iterator<Item = Dimension>) -> u64 {
         let mut shared = self.lock();
         shared.awaiting = open.fold(0, |bits, dimension| bits | 1 << dimension as u8);
-        if !complete {
-            shared.awaiting |= INCOMPLETE;
-        }
-        shared.begun += 1;
+        shared.sent += 1;
+        shared.begun = shared.sent;
         shared.begun
     }
 
@@ -111,7 +134,9 @@ impl Homes {
         let mut shared = self.lock();
         if save == shared.begun {
             shared.awaiting &= !(1 << self.dimension);
-            if shared.awaiting == 0 {
+            // One the game let go of before the save can be in a player's
+            // file that failed to write.
+            if shared.awaiting == 0 && shared.released.values().all(|&pass| pass > save) {
                 shared.stored = save;
             }
         }
@@ -125,15 +150,15 @@ impl Homes {
         counts.unwritten = unwritten;
     }
 
-    /// Makes this dimension's entity writes fail, or lets them through again.
+    /// Makes this dimension's entity chunks fail to read or write from now on.
     #[cfg(test)]
-    pub fn fail_writes(&self, fail: bool) {
-        self.lock().fail_writes[self.dimension] = fail;
+    pub fn fail(&self, failures: Failures) {
+        self.lock().failures[self.dimension] = failures;
     }
 
     #[cfg(test)]
-    pub(super) fn writes_fail(&self) -> bool {
-        self.lock().fail_writes[self.dimension]
+    pub(super) fn failures(&self) -> Failures {
+        self.lock().failures[self.dimension]
     }
 
     /// Entities let go of without a stored home, and copies left behind and
@@ -147,33 +172,47 @@ impl Homes {
 }
 
 impl Shared {
-    /// The full save that will next store every live entity.
-    pub(super) fn next_save(&self) -> u64 {
-        self.begun + 1
-    }
-
-    pub(super) fn stored(&self) -> u64 {
-        self.stored
-    }
-
-    pub(super) fn is_released(&self, uuid: u128) -> bool {
-        self.released.contains(&uuid)
-    }
-
     pub(super) fn has_released(&self) -> bool {
         !self.released.is_empty()
     }
 
-    /// These are on disk, or the game has them again.
-    pub(super) fn settle(&mut self, uuids: &[u128]) {
+    /// These are on disk as of pass `at`. One let go of since then still has
+    /// a newer write to come.
+    pub(super) fn settle(&mut self, uuids: &[u128], at: u64) {
         if self.released.is_empty() {
             return;
         }
         for uuid in uuids {
-            self.released.remove(uuid);
+            if self.released.get(uuid).is_some_and(|&pass| pass <= at) {
+                self.released.remove(uuid);
+            }
         }
         if self.released.is_empty() {
             self.released.shrink_to_fit();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A player's file that fails to write isn't tried again, so nothing else
+    /// has the mount they left with.
+    #[test]
+    fn a_save_is_not_stored_while_an_older_release_is_not() {
+        let homes = Homes::new(Dimension::Overworld);
+        let save = || {
+            let save = homes.begin([Dimension::Overworld].into_iter());
+            homes.finished(save);
+            homes.stored() == save
+        };
+        homes.release([1]);
+        assert!(!save());
+        // An older write of it doesn't count.
+        homes.lock().settle(&[1], 0);
+        assert!(!save());
+        homes.returned(&[1]);
+        assert!(save());
     }
 }
