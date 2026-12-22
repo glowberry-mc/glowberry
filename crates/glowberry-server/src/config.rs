@@ -50,6 +50,8 @@ pub struct Config {
     pub broadcast_console_to_ops: bool,
     pub rcon: Option<Rcon>,
     pub broadcast_rcon_to_ops: bool,
+    /// The UDP port for server details, when `enable-query` is on.
+    pub query_port: Option<u16>,
     pub op_permission_level: u8,
     pub max_world_size: i32,
     pub spawn_protection: u32,
@@ -331,6 +333,9 @@ impl Config {
             "broadcast-rcon-to-ops",
             &file.take("broadcast-rcon-to-ops", "true"),
         )?;
+        let enabled = boolean("enable-query", &file.take("enable-query", "false"))?;
+        let port = file.take("query.port", "25565");
+        let query_port = enabled.then(|| parse("query.port", &port)).transpose()?;
         let world = file.take("level-name", "world");
         let compression = file.take(
             "network-compression-threshold",
@@ -384,6 +389,7 @@ impl Config {
             broadcast_console_to_ops,
             rcon,
             broadcast_rcon_to_ops,
+            query_port,
             op_permission_level,
             whitelist_enabled: whitelist.eq_ignore_ascii_case("true"),
             max_world_size: parse::<i32>(
