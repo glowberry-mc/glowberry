@@ -1,12 +1,11 @@
 //! Macro lines: `$` lines whose `$(name)` parts are filled in from a compound
 //! when the function is called.
 
+use std::borrow::Cow;
+
 use glowberry_nbt::{Compound, Tag};
 
-use super::super::data;
-
-/// As much as a whole line may hold.
-const MAX_VALUE: usize = 2_000_000;
+use super::{super::data, Command, MAX_COMMAND};
 
 /// A line's text up to each variable, then the variable's name.
 fn parts(line: &str) -> impl Iterator<Item = Result<(&str, Option<&str>), ()>> {
@@ -40,30 +39,47 @@ pub(super) fn valid(line: &str) -> bool {
     }) && variables > 0
 }
 
-/// Fills a valid line in, or names the first argument it lacks.
-pub(super) fn expand<'a>(line: &'a str, arguments: &Compound) -> Result<String, &'a str> {
-    let mut out = String::with_capacity(line.len());
-    for (text, name) in parts(line).flatten() {
-        out.push_str(text);
-        if let Some(name) = name {
-            append(&mut out, arguments.get(name).ok_or(name)?);
-        }
-    }
-    Ok(out)
+/// Why a line can't be filled in.
+#[derive(Debug, PartialEq)]
+pub(super) enum Refusal<'a> {
+    Missing(&'a str),
+    TooLong(String),
 }
 
-/// Numbers lose their type and strings their quotes. The rest stays SNBT.
-fn append(out: &mut String, value: &Tag) {
-    match value {
-        Tag::Byte(n) => out.push_str(&n.to_string()),
-        Tag::Short(n) => out.push_str(&n.to_string()),
-        Tag::Int(n) => out.push_str(&n.to_string()),
-        Tag::Long(n) => out.push_str(&n.to_string()),
-        Tag::Float(n) => out.push_str(&decimal(f64::from(*n))),
-        Tag::Double(n) => out.push_str(&decimal(*n)),
-        Tag::String(text) => out.push_str(text),
-        other => out.push_str(&data::snbt_within(other, MAX_VALUE).unwrap_or_default()),
+/// Fills a valid line in, as long as that fits in a command.
+pub(super) fn expand<'a>(line: &'a str, arguments: &Compound) -> Result<String, Refusal<'a>> {
+    let mut names = parts(line).flatten().filter_map(|(_, name)| name);
+    if let Some(missing) = names.find(|name| !arguments.contains(name)) {
+        return Err(Refusal::Missing(missing));
     }
+    let mut out = Command::default();
+    for (text, name) in parts(line).flatten() {
+        out.append(text);
+        if let Some(value) = name.and_then(|name| arguments.get(name)) {
+            match text_of(value) {
+                Some(text) => out.append(&text),
+                None => out.units += MAX_COMMAND,
+            }
+        }
+        out.check(false).map_err(Refusal::TooLong)?;
+    }
+    Ok(out.text)
+}
+
+/// Numbers lose their type and strings their quotes. The rest stays SNBT,
+/// unless that alone is more than a line holds.
+fn text_of(value: &Tag) -> Option<Cow<'_, str>> {
+    Some(Cow::Owned(match value {
+        Tag::Byte(n) => n.to_string(),
+        Tag::Short(n) => n.to_string(),
+        Tag::Int(n) => n.to_string(),
+        Tag::Long(n) => n.to_string(),
+        Tag::Float(n) => decimal(f64::from(*n)),
+        Tag::Double(n) => decimal(*n),
+        Tag::String(text) => return Some(Cow::Borrowed(text)),
+        // UTF-8 takes up to three bytes for one of the units a line counts.
+        other => data::snbt_within(other, 3 * MAX_COMMAND)?,
+    }))
 }
 
 /// No exponent, at most 15 decimal places and no zero before the point.
@@ -110,6 +126,27 @@ mod tests {
     }
 
     #[test]
+    fn a_line_holds_two_million_characters() {
+        // Two units each, as Java counts them.
+        let v = "😀".repeat(1000);
+        let arguments = Compound::new().with("v", v.as_str()).with("w", "x");
+        let line = "$(v)".repeat(MAX_COMMAND / 2000);
+        let filled = expand(&line, &arguments).unwrap();
+        assert_eq!(filled.encode_utf16().count(), MAX_COMMAND);
+        for (more, length) in [("$(w)$(w)", 2_000_001), ("ab$(v)$(v)", 2_002_002)] {
+            let head = "😀".repeat(256);
+            let reason = format!("Command too long: {length} characters, contents: {head}...");
+            let line = format!("{line}{more}");
+            assert_eq!(expand(&line, &arguments), Err(Refusal::TooLong(reason)));
+        }
+        // What is missing is said first.
+        assert_eq!(
+            expand(&format!("{line}$(w)$(none)"), &arguments),
+            Err(Refusal::Missing("none"))
+        );
+    }
+
+    #[test]
     fn a_line_needs_closed_variables() {
         assert!(valid("say $(a)$() $ ( )"));
         for line in [
@@ -121,6 +158,9 @@ mod tests {
         ] {
             assert!(!valid(line), "{line}");
         }
-        assert_eq!(expand("$(a) $(b)", &Compound::new().with("a", 1)), Err("b"));
+        assert_eq!(
+            expand("$(a) $(b)", &Compound::new().with("a", 1)),
+            Err(Refusal::Missing("b"))
+        );
     }
 }

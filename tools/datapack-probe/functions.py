@@ -1,6 +1,7 @@
 """Record functions, /return and /schedule on offline dedicated servers.
 
-Usage: functions.py <fresh directory> <run|macros|limits|depth|forks|ticks|loading|levels|high_levels|bad_levels|contexts|queues> [server binary]
+Usage: functions.py <fresh directory> <run|macros|limits|depth|forks|ticks|loading|levels|high_levels|bad_levels|contexts|queues|pending|long|overflow_calls|
+                    overflow_lines|overflow_tags|overflow_ifs> [server binary]
 Set GLOWBERRY_SERVER_JAR to use another jar. Give a server binary to drive it
 instead of vanilla, for reading the two side by side.
 
@@ -75,7 +76,8 @@ class Probe(Server):
         with ZipFile(jar) as bundle:
             lists = {folder: bundle.read(f"META-INF/{folder}.list").decode() for folder in ("versions", "libraries")}
         jars = [unpacked / folder / line.split("\t")[2] for folder, lines in lists.items() for line in lines.splitlines() if line]
-        return ["-XX:TieredStopAtLevel=1", "-cp", os.pathsep.join(map(str, jars)), "net.minecraft.server.Main"]
+        # What piles up in the `overflow` modes takes gigabytes.
+        return ["-Xmx3G", "-XX:TieredStopAtLevel=1", "-cp", os.pathsep.join(map(str, jars)), "net.minecraft.server.Main"]
 
     def later(self, command, done):
         """Queue a command. `done` gets the chat it sent. Rows keep their order."""
@@ -320,6 +322,8 @@ BASIC = {
     "#t:none": [],
     "#t:single": ["t:three"],
     "#t:optional": [{"id": "t:missing", "required": False}, "t:one"],
+    "#t:two": ["t:tag_two", "t:void"],
+    "#t:asked": ["t:if_tag", "t:void", "t:void"],
     "#t:broken": ["t:missing", "t:one"],
     "#t:minus": ["t:five", "t:minus", "t:minus", "t:minus"],
 }
@@ -955,6 +959,8 @@ def advancement(function):
 QUEUES = {
     **{f"t:{name}": "\n".join([f"scoreboard players add {name} o 1"] * 15) for name in ("a", "b", "tick_a", "tick_b")},
     "t:one": say("one"), "t:broken": "$say $(v)",
+    "#t:two": ["t:tag_two", "t:void"],
+    "#t:asked": ["t:if_tag", "t:void", "t:void"],
     "#t:broken": ["t:a", "t:broken", "t:b"], "#t:pair": ["t:a", "t:b"],
     "#minecraft:tick": ["t:tick_a", "t:broken", "t:tick_b"],
     "t:grants": "advancement grant @s only t:outer\n" + say("after the grant") + "\nadvancement revoke @s only t:outer",
@@ -1006,8 +1012,139 @@ def queues(work, binary, out):
         server.stop()
 
 
+NEXT = "scoreboard players add n o 1\n"
+WIDE = "execute as @e[tag=q] as @e[tag=q]"
+# Each leaves its siblings waiting while the first goes deeper.
+RUNAWAYS = {
+    "wide": f"{NEXT}{WIDE} run function t:wide",
+    "line": f"{NEXT}{WIDE} run function t:line\nsay never",
+    "lines": f"{NEXT}{WIDE} run function t:lines\n" + "say never\n" * 50,
+    "tag": f"{NEXT}{WIDE} run function #t:members",
+    "if": f"{NEXT}{WIDE} if function t:if run say never",
+    "return": f"{NEXT}return run {WIDE} run function t:return",
+    "stores": f"{NEXT}{WIDE} store result score x o run function t:stores",
+    "macro": f"{NEXT}${WIDE} run function t:macro {{v:$(v)}}",
+    "missing": f"{NEXT}{WIDE} run function #t:broken",
+    "tag_two": f"{NEXT}{WIDE} run function #t:two",
+    "if_tag": f"{NEXT}{WIDE} if function #t:asked run say never",
+}
+PENDING = {
+    "t:loop": f"{NEXT}execute as @e[tag=p] run function t:loop",
+    "t:loop_macro": "$scoreboard players add n o $(v)\n$execute as @e[tag=p] run function t:loop_macro {v:$(v)}",
+    **{f"t:{name}": body for name, body in RUNAWAYS.items()},
+    "t:void": "",
+    "t:number": "$return $(v)",
+    "#t:members": ["t:tag", "t:void", "t:void"],
+    "#t:two": ["t:tag_two", "t:void"],
+    "#t:asked": ["t:if_tag", "t:void", "t:void"],
+    "#t:broken": ["t:missing", "t:void", "t:number"],
+    # Changes what the branches after it would read.
+    "t:mutate": "$tellraw @a 'read $(v)'\nexecute store result storage p:m v int 1 run scoreboard players add m o 1",
+    "t:mutate_self": "$tellraw @a 'tags $(Tags)'\ntag @e[tag=p] add seen",
+    "t:fork_mutate": "execute as @e[tag=p] run function t:mutate with storage p:m\n" + say("after"),
+    # Whether a branch's failure is stored before the others run.
+    "t:told": "\n".join(f'execute if score got o matches {n} run tellraw @a "got {n}"' for n in (0, 3, 7)) + "\nreturn 3",
+    "#t:partly": ["t:told", "t:number"],
+}
+
+
+def pending(work, binary, out):
+    """When each branch reads its arguments and stores a failure."""
+    server = Probe(work / "server", out, binary, {"pending": PENDING})
+    try:
+        server.join()
+        plots(server)
+        server.do("scoreboard players set m o 0")
+        server.store("p:m", "{v:0}")
+        for line in ("function t:fork_mutate", "execute as @e[tag=p] run function t:mutate with storage p:m",
+                     "execute as @e[tag=p] run function t:mutate_self with entity @s"):
+            server.command(line)
+        for tail in ("t:told", "#t:partly {v:x}", "#t:partly {v:4}", "#t:partly {w:4}"):
+            server.do("scoreboard players set got o 7")
+            server.command(f"execute as @e[tag=p] store result score got o run function {tail}")
+            server.command("scoreboard players get got o")
+        server.do("scoreboard players set n o 0")
+        for name in ("loop", "loop_macro {v:1}"):
+            server.value(f"function t:{name}")
+            server.command("scoreboard players get n o")
+        server.logged(r"stopped|ERROR")
+    finally:
+        server.stop()
+
+
+def overflow(*names):
+    """How much can wait in a run. Vanilla stalls for half a minute over each
+    of these, which would time a player out, and they are split between
+    servers that can run side by side."""
+    def record(work, binary, out):
+        server = Probe(work / "server", out, binary, {"pending": PENDING})
+        try:
+            server.ready()
+            server.do("scoreboard objectives add o dummy")
+            server.do("gamerule max_entity_cramming 0")
+            server.do("forceload add 0 0 15 31")
+            server.wait(3)
+            for n in range(40):
+                server.do(f"summon pig {n % 8 * 2} -60 {8 + n // 8 * 2} {{NoAI:1b,Tags:[q]}}")
+            for name in names:
+                server.do("scoreboard players set n o 0")
+                server.do(f"scoreboard players set {name}_result o -1")
+                server.do(f"execute store result score {name}_result o run function t:{name}" + (" {v:1}" if name == "macro" else ""))
+                server.do(f"scoreboard players operation {name} o = n o")
+            # No one can log in before the last has stopped.
+            server.console("say overflowed")
+            while "overflowed" not in (server.work / "console.log").read_text(errors="replace"):
+                time.sleep(0.2)
+            server.join()
+            for name in names:
+                server.command(f"scoreboard players get {name} o")
+                server.command(f"scoreboard players get {name}_result o")
+            server.logged(r"stopped|ERROR|Memory")
+        finally:
+            server.stop()
+    return record
+
+
+def long(work, binary, out):
+    """Macro lines that fill in to more than a line may hold."""
+    start, piece = 'execute if entity @e[tag=no_body] run tellraw @a "', 30_000
+    room = 2_000_000 - len(start) - 1
+    server = Probe(work / "server", out, binary, {"long": {
+        # As long as a line may be, when `v` is a piece long and `w` empty.
+        "t:line": f"${start}" + "$(v)" * (room // piece) + "x" * (room % piece) + '$(w)"',
+        "t:after": say("before") + "\nfunction t:line with storage p:l\n" + say("after"),
+        "t:bad": "$nonsenses " + "$(v)" * (room // piece + 1),
+        "t:missing": "$nonsenses " + "$(v)" * (room // piece + 1) + "$(none)",
+        "t:list": "$nonsenses " + "$(l)" * 100,
+        "t:text": "$nonsenses " + "$(v)" * (room // piece) + "x" * piece + "$(v)" + "x" * piece,
+        # These never load.
+        "t:continued": "\\\n".join(["x" * piece] * (room // piece + 5)),
+        "t:continued_end": "\\\n".join(["x" * piece] * (room // piece + 5)) + "\\",
+        "#t:tag": ["t:after", "t:line"],
+    }})
+    try:
+        server.join()
+        plots(server)
+        for letter in "aé😀":
+            for w in ("", "x"):
+                v = letter * (piece * 2 // len(letter.encode("utf-16-le")))
+                server.store("p:l", f'{{v:"{v}",w:"{w}"}}')
+                for line in ("function t:line with storage p:l", "execute as @e[tag=p] run function t:line with storage p:l"):
+                    server.both(line)
+        for line in ("function t:after", "function #t:tag with storage p:l", "return run function t:line with storage p:l",
+                     "function t:bad with storage p:l", "function t:text with storage p:l", "function t:missing with storage p:l"):
+            server.both(line)
+        server.store("p:l", "{l:[" + ",".join(["{a:1b,b:[1.5d,2.5d],c:'it\\'s'}"] * 900) + "]}")
+        server.both("function t:list with storage p:l")
+        server.logged(r"ERROR|too long|continuation")
+    finally:
+        server.stop()
+
+
 MODES = {"run": run, "macros": macros, "limits": limits, "depth": depth, "forks": forks, "ticks": ticks, "loading": loading, "levels": levels,
-         "high_levels": high_levels, "bad_levels": bad_levels, "contexts": contexts, "queues": queues}
+         "high_levels": high_levels, "bad_levels": bad_levels, "contexts": contexts, "queues": queues, "pending": pending, "long": long,
+         "overflow_calls": overflow("wide", "line", "macro"), "overflow_lines": overflow("lines", "return", "stores"),
+         "overflow_tags": overflow("tag", "tag_two", "missing"), "overflow_ifs": overflow("if", "if_tag")}
 
 if __name__ == "__main__":
     work = Path(sys.argv[1]).resolve()

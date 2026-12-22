@@ -58,7 +58,7 @@ mod portals;
 pub mod pregen;
 #[cfg(test)]
 mod save_test;
-mod schedule;
+pub(crate) mod schedule;
 pub(crate) mod scheduled;
 pub(crate) mod scoreboard;
 mod sequences;

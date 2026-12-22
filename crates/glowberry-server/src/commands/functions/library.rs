@@ -9,11 +9,8 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
 };
 
-use super::{super::*, macros};
+use super::{super::*, Command, MAX_COMMAND, macros};
 use crate::packs::{FunctionFile, FunctionFiles};
-
-/// The longest command a line can hold, continuations included.
-const MAX_COMMAND: usize = 2_000_000;
 
 #[derive(Clone, Copy)]
 struct Span {
@@ -25,7 +22,35 @@ struct Span {
 struct Entry {
     name: Span,
     first: u32,
+    /// The top bit marks a function with macro lines.
     count: u32,
+}
+
+const MACRO: u32 = 1 << 31;
+
+impl Entry {
+    fn len(&self) -> u32 {
+        self.count & !MACRO
+    }
+}
+
+/// What a name stands for: one function or a tag's.
+#[derive(Clone, Copy)]
+pub(in crate::game::commands) enum Called {
+    One(u32),
+    Tag(u32),
+}
+
+impl Called {
+    pub(in crate::game::commands) fn functions<'a>(&'a self, library: &'a Library) -> &'a [u32] {
+        match self {
+            Self::One(function) => std::slice::from_ref(function),
+            Self::Tag(tag) => {
+                let tag = &library.tags[*tag as usize];
+                &library.members[tag.first as usize..][..tag.count as usize]
+            }
+        }
+    }
 }
 
 pub(in crate::game::commands) struct Library {
@@ -48,24 +73,28 @@ impl Library {
         for file in &files.functions {
             let first = writer.lines.len();
             let source = String::from_utf8_lossy(&file.bytes);
-            let compiled = compile(
-                &source,
-                |line| {
-                    let span = writer.intern(line);
-                    writer.lines.push(span);
-                },
-                dispatcher,
-                level,
-            );
-            if let Err(error) = compiled {
-                writer.lines.truncate(first);
-                tracing::error!("Failed to load function {}: {error}", file.id);
-                continue;
+            let lines = match compile(&source, dispatcher, level) {
+                Ok(lines) => lines,
+                Err(error) => {
+                    tracing::error!("Failed to load function {}: {error}", file.id);
+                    continue;
+                }
+            };
+            let mut count = u32::try_from(lines.len())
+                .ok()
+                .filter(|count| count & MACRO == 0)
+                .expect("a file has fewer lines than that");
+            for line in lines {
+                if line.starts_with('$') {
+                    count |= MACRO;
+                }
+                let span = writer.intern(&line);
+                writer.lines.push(span);
             }
             functions.push(Entry {
                 name: writer.intern(&file.id),
                 first: first as u32,
-                count: (writer.lines.len() - first) as u32,
+                count,
             });
         }
         // The files come sorted by id.
@@ -117,9 +146,8 @@ impl Library {
             .map(|(index, _)| index as u32)
     }
 
-    pub(super) fn tag(&self, id: &str) -> Option<&[u32]> {
-        let (_, tag) = self.find(&self.tags, id)?;
-        Some(&self.members[tag.first as usize..][..tag.count as usize])
+    pub(super) fn tag(&self, id: &str) -> Option<u32> {
+        self.find(&self.tags, id).map(|(index, _)| index as u32)
     }
 
     pub(in crate::game::commands) fn name(&self, function: u32) -> &str {
@@ -127,7 +155,7 @@ impl Library {
     }
 
     pub(in crate::game::commands) fn len(&self, function: u32) -> u32 {
-        self.functions[function as usize].count
+        self.functions[function as usize].len()
     }
 
     pub(in crate::game::commands) fn line(&self, function: u32, line: u32) -> &str {
@@ -135,8 +163,8 @@ impl Library {
         self.text(self.lines[(entry.first + line) as usize])
     }
 
-    pub(super) fn is_macro(&self, function: u32) -> bool {
-        (0..self.len(function)).any(|line| self.line(function, line).starts_with('$'))
+    pub(in crate::game::commands) fn is_macro(&self, function: u32) -> bool {
+        self.functions[function as usize].count & MACRO != 0
     }
 
     /// Names of the functions, then of the tags.
@@ -187,13 +215,13 @@ fn trim(line: &str) -> &str {
     line.trim_matches(|ch| ch <= ' ')
 }
 
-/// Hands every command in a file to `keep`, or says why the file is refused.
-fn compile(
-    source: &str,
-    mut keep: impl FnMut(&str),
+/// Every command in a file, or why the file is refused.
+fn compile<'a>(
+    source: &'a str,
     dispatcher: &Dispatcher,
     level: u8,
-) -> Result<(), String> {
+) -> Result<Vec<Cow<'a, str>>, String> {
+    let mut lines = Vec::new();
     let mut rest = Some(source);
     let mut number = 0;
     let mut next = || {
@@ -213,15 +241,20 @@ fn compile(
         Some((trim(line), number))
     };
     while let Some((line, number)) = next() {
-        let mut line = Cow::Borrowed(line);
-        while let Some(start) = line.strip_suffix('\\') {
-            let (more, _) = next().ok_or("Line continuation at end of file")?;
-            line = Cow::Owned(format!("{start}{more}"));
+        let mut end = line;
+        let mut joined = Command::default();
+        while let Some(start) = end.strip_suffix('\\') {
+            joined.append(start);
+            joined.check(true)?;
+            (end, _) = next().ok_or("Line continuation at end of file")?;
         }
-        let length = line.encode_utf16().count();
-        if length > MAX_COMMAND {
-            return Err(format!("Command too long: {length} characters"));
-        }
+        let line = if joined.units == 0 && end.len() <= MAX_COMMAND {
+            Cow::Borrowed(end)
+        } else {
+            joined.append(end);
+            joined.check(false)?;
+            Cow::Owned(joined.text)
+        };
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
@@ -243,9 +276,9 @@ fn compile(
         } else if let Err(error) = dispatcher.check(&line, level) {
             return Err(format!("Whilst parsing command on line {number}: {error}"));
         }
-        keep(&line);
+        lines.push(line);
     }
-    Ok(())
+    Ok(lines)
 }
 
 /// One line of a tag file.
