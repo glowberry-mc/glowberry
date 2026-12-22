@@ -3,7 +3,7 @@
 use crate::{
     EntityTypeId,
     bake::gameplay::spawning::{
-        biome_data, light_data, spawn_targets, structure_data, variant_data,
+        biome_data, dolphin_landmarks, light_data, spawn_targets, structure_data, variant_data,
     },
 };
 
@@ -151,6 +151,11 @@ pub fn overworld_sky_light() -> &'static [(i64, f32)] {
 pub fn surface_slime_chance(day_time: i64) -> f32 {
     let phases = &light_data().surface_slime;
     phases[day_time.div_euclid(24_000).rem_euclid(phases.len() as i64) as usize]
+}
+
+/// The structures a fed dolphin leads the way to.
+pub fn dolphin_located() -> &'static [&'static str] {
+    dolphin_landmarks()
 }
 
 pub fn overworld_spawn_targets() -> &'static [[Option<[f32; 2]>; 6]] {

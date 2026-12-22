@@ -17,6 +17,7 @@ pub(crate) mod breeze;
 mod copper;
 mod creaking;
 mod cube;
+mod dolphin;
 mod doors;
 mod eggs;
 mod enderman;
@@ -57,6 +58,8 @@ use glowberry_protocol::{
     },
 };
 use smallvec::SmallVec;
+
+pub(crate) use dolphin::Guide;
 
 use super::{Game, Player, projectiles::HitSource};
 use crate::{

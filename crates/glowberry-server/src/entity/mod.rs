@@ -196,6 +196,8 @@ pub struct Entities {
     pub(crate) door_breaks: HashMap<i32, mob::DoorBreak>,
     /// Zombies on their way to turtle eggs, by entity id.
     pub(crate) egg_raids: HashMap<i32, mob::EggRaid>,
+    /// The way to a landmark for each fed dolphin, by entity id.
+    pub(crate) guides: HashMap<i32, crate::game::Guide>,
     pub(crate) waypoints: Vec<(i32, u128, crate::game::scoreboard::Beacon)>,
     pub portal_exits: Vec<(ChunkPos, u64)>,
     order: Vec<Slot>,
@@ -969,6 +971,7 @@ impl Entities {
                 self.neutral_pending.remove(&id);
                 self.door_breaks.remove(&id);
                 self.egg_raids.remove(&id);
+                self.guides.remove(&id);
             }
             match slot.pool() {
                 ITEMS => self.items.remove(slot),

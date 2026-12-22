@@ -3,7 +3,7 @@ use std::sync::OnceLock;
 use glowberry_bake::{Error, Pod, Section, Source, Span, Str, Writer, Zeroable};
 use serde_json::Value;
 
-use super::{File, Tag};
+use super::{File, OrderedTags, Tag};
 use crate::{
     BiomeClimate, EntityTypeId, SyncedRegistry,
     spawns::{
@@ -33,6 +33,7 @@ pub(crate) struct Sections {
     variants: Section<VariantRoot>,
     light: Section<LightRoot>,
     targets: Section<TargetRoot>,
+    landmarks: Section<LandmarkRoot>,
 }
 
 #[repr(C)]
@@ -126,6 +127,12 @@ struct SkyFrame {
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
+struct LandmarkRoot {
+    dolphin: Span<Str>,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
 struct TargetRoot {
     targets: Span<Target>,
 }
@@ -166,6 +173,7 @@ impl Sections {
             variants: out.try_section(|out| variants(source, out))?,
             light: out.try_section(|out| light(source, out))?,
             targets: out.try_section(|out| targets(source, out))?,
+            landmarks: out.try_section(|out| landmarks(source, out))?,
         })
     }
 }
@@ -292,6 +300,24 @@ pub(crate) fn spawn_targets() -> &'static [SpawnTarget] {
             .map(|r| std::array::from_fn(|i| ((r.present & (1 << i)) != 0).then_some(r.ranges[i])))
             .collect::<Vec<_>>()
             .leak()
+    })
+}
+
+pub(crate) fn dolphin_landmarks() -> &'static [&'static str] {
+    static DATA: OnceLock<&[&str]> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let view = crate::bake::section(|root| root.spawning.landmarks);
+        let names = view.slice(view.dolphin).iter().map(|&name| view.str(name));
+        names.collect::<Vec<_>>().leak()
+    })
+}
+
+fn landmarks(source: &dyn Source, out: &mut Writer) -> Result<LandmarkRoot, Error> {
+    let mut tags = OrderedTags::default();
+    let names = tags.entries(source, "worldgen/structure", "minecraft:dolphin_located")?;
+    let names: Vec<_> = names.iter().map(|name| out.str_shared(name)).collect();
+    Ok(LandmarkRoot {
+        dolphin: out.slice(&names),
     })
 }
 

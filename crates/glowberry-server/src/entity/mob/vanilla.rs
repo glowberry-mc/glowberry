@@ -37,6 +37,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
     registry.register(bat::NAME, &bat::BAT);
     registry.register(rabbit::NAME, &rabbit::RABBIT);
     registry.register(frog::NAME, &frog::FROG);
+    registry.register("minecraft:dolphin", &dolphin::DOLPHIN);
     registry.register(turtle::NAME, &turtle::TURTLE);
     registry.register(ghast::NAME, &ghast::GHAST);
     registry.register(wither::NAME, &wither::WITHER);
@@ -85,6 +86,7 @@ pub(crate) mod copper;
 pub(crate) mod creaking;
 pub(crate) mod creeper;
 pub(crate) mod cube;
+pub(crate) mod dolphin;
 pub(crate) mod enderman;
 mod endermite;
 pub(crate) mod farm;

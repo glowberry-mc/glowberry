@@ -1,0 +1,427 @@
+//! A dolphin comes up for air first. Fed, it leads the way to a wreck or a
+//! ruin; otherwise it leaps, plays with whatever floats and keeps swimmers
+//! company.
+
+use super::*;
+use crate::{
+    effects::{Effect, EffectId},
+    entity::mob::{TravelFluid, block_at},
+    game::{effects::Living, ray::Ray},
+    world::{World, chunk::ChunkPos},
+};
+use glowberry_data::{Aabb, block, villagers::MapTarget};
+use std::{sync::Arc, task::Poll};
+use vanilla::dolphin::{self, FED, GRUDGE, PLAYING, RESTLESS, has, set};
+
+/// Notices a swimmer this close, and gives one up beyond `COMPANY`.
+const NOTICE: f64 = 10.;
+const COMPANY: f64 = 16.;
+const BESIDE: f64 = 2.5;
+const GRACE: i32 = 100;
+const TOYS: f64 = 8.;
+/// Goal updates between looks for a toy or tries at a leap, on average.
+const TOY_CHANCE: u32 = 60;
+const LEAP_CHANCE: u32 = 50;
+const RUNWAY: i32 = 6;
+const ARRIVED: f64 = 4.;
+const LEG: f64 = 16.;
+
+/// The way to a landmark. Only dolphins that have been fed have one.
+pub(crate) enum Guide {
+    Searching(Box<crate::world::MapSearch>),
+    Leading(BlockPos),
+}
+
+impl Guide {
+    pub(crate) fn load_view(&self) -> Option<crate::world::View> {
+        match self {
+            Self::Searching(search) => search.load_view(),
+            Self::Leading(_) => None,
+        }
+    }
+}
+
+fn grow(at: Aabb, by: f64) -> Aabb {
+    Aabb {
+        min: at.min.map(|v| v - by),
+        max: at.max.map(|v| v + by),
+    }
+}
+
+/// Straight there in open water, or round whatever is in the way.
+fn swim_to(world: &World, mob: &Mob, feet: [f64; 3], speed: f64) -> Target {
+    let pursuit = if Ray::between(mob.pos, feet).hits_collision(world) {
+        Pursuit::Walk { speed }
+    } else {
+        Pursuit::Swim { speed }
+    };
+    Target {
+        feet,
+        eyes: None,
+        pursuit: Some(pursuit),
+    }
+}
+
+/// Leaps follow the nearest compass point.
+fn compass(mob: &Mob) -> [i32; 2] {
+    let quarter = (mob.yaw / 90.).round() as i32;
+    [[0, 1], [-1, 0], [0, -1], [1, 0]][quarter.rem_euclid(4) as usize]
+}
+
+/// Water ahead at the surface, with room above it to clear.
+fn runway(world: &World, mob: &Mob) -> bool {
+    let ([dx, dz], from) = (compass(mob), block_at(mob.pos));
+    (0..=RUNWAY).all(|ahead| {
+        let at = BlockPos::new(from.x + dx * ahead, from.y, from.z + dz * ahead);
+        let above = |dy| world.block(BlockPos::new(at.x, at.y + dy, at.z));
+        above(0).data().fluid.is_water() && above(1).data().is_air() && above(2).data().is_air()
+    })
+}
+
+impl Game {
+    pub(crate) fn dolphin_goal(&mut self, slot: Slot, _: Option<Target>) -> Option<Target> {
+        let mob = self.entities.mob(slot);
+        if mob.health <= 0. {
+            return None;
+        }
+        let wet = mob.travel_fluid(&self.world) == Some(TravelFluid::Water);
+        let damp = wet || self.world.rains_at(block_at(mob.pos));
+        if dolphin::dry(self.entities.mob_mut(slot), damp) {
+            self.damage_mob(slot, 1., "minecraft:dry_out", None, 0, false);
+        }
+        self.throw_toy(slot);
+        let mob = self.entities.mob(slot);
+        if mob.no_ai || mob.health <= 0. || mob.vehicle != 0 || !wet {
+            return None;
+        }
+        if dolphin::breathless(mob) {
+            let [x, y, z] = mob.pos;
+            return Some(Target {
+                feet: [x, y + 8., z],
+                eyes: None,
+                pursuit: Some(Pursuit::Swim { speed: 1. }),
+            });
+        }
+        if has(mob, FED)
+            && let Some(target) = self.guide(slot)
+        {
+            return Some(target);
+        }
+        let mob = self.entities.mob(slot);
+        if mob.goal_update() && self.rng.below(LEAP_CHANCE) == 0 && runway(&self.world, mob) {
+            self.leap_out(slot);
+            return None;
+        }
+        self.settle_grudge(slot)
+            .or_else(|| self.swim_along(slot))
+            .or_else(|| self.chase_toy(slot))
+    }
+
+    fn leap_out(&mut self, slot: Slot) {
+        let mob = self.entities.mob_mut(slot);
+        let [dx, dz] = compass(mob).map(f64::from);
+        mob.vel[0] += dx * 0.6;
+        mob.vel[1] += 0.7;
+        mob.vel[2] += dz * 0.6;
+        mob.reset_navigation();
+        mob.sync.mark_urgent();
+        let (pos, silent) = (mob.pos, mob.flags.silent());
+        if !silent {
+            self.entity_sound("minecraft:entity.dolphin.jump", pos, 1., 1.);
+        }
+    }
+
+    /// Its strolls come before its grudges, so few chases end in a bite.
+    fn settle_grudge(&mut self, slot: Slot) -> Option<Target> {
+        let mob = self.entities.mob(slot);
+        if !has(mob, GRUDGE) || mob.has_path() {
+            return None;
+        }
+        if mob.goal_update() && self.rng.below(dolphin::STROLL) == 0 {
+            set(self.entities.mob_mut(slot), RESTLESS, true);
+            return None;
+        }
+        let index = self
+            .players
+            .iter()
+            .position(|p| p.entity_id == mob.goal_target)
+            .filter(|&i| hostile::attackable(&self.players[i]))
+            .filter(|&i| {
+                distance_squared(mob.pos, self.players[i].position) < COMPANY * COMPANY
+                    && self.world.difficulty() != glowberry_anvil::Difficulty::Peaceful
+            });
+        let Some(index) = index else {
+            let mob = self.entities.mob_mut(slot);
+            mob.goal_target = 0;
+            set(mob, GRUDGE, false);
+            return None;
+        };
+        let player = &self.players[index];
+        let feet = player.position;
+        let reach = hostile::melee_reach(mob.bbox(), player.hitbox(), 0.8);
+        if dolphin::bites(self.entities.mob_mut(slot), reach)
+            && self.strike_living(slot, Living::Player(index), 3.)
+        {
+            let mob = self.entities.mob(slot);
+            if !mob.flags.silent() {
+                self.entity_sound("minecraft:entity.dolphin.attack", mob.pos, 1., 1.);
+            }
+        }
+        Some(swim_to(&self.world, self.entities.mob(slot), feet, 1.2))
+    }
+
+    /// Whoever it swims with gets its grace, now and then again.
+    fn swim_along(&mut self, slot: Slot) -> Option<Target> {
+        let mob = self.entities.mob(slot);
+        let swimmer = |id: i32, range: f64| {
+            self.players
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| (id == 0 || p.entity_id == id) && p.motion.swimming())
+                .filter(|(_, p)| p.game_mode != GameMode::Spectator && !p.vitals.is_dead())
+                .map(|(i, p)| (i, distance_squared(mob.pos, p.position)))
+                .filter(|(_, away)| *away < range * range)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+        };
+        let current = (mob.goal_target != 0)
+            .then(|| swimmer(mob.goal_target, COMPANY))
+            .flatten();
+        let met = current.is_none();
+        let update = mob.goal_update();
+        let found = current.or_else(|| swimmer(0, NOTICE).filter(|_| update));
+        let id = mob.id;
+        let Some((index, away)) = found else {
+            self.entities.mob_mut(slot).goal_target = 0;
+            return None;
+        };
+        self.entities.mob_mut(slot).goal_target = self.players[index].entity_id;
+        if (met || update && self.rng.below(6) == 0)
+            && let Some(grace) = EffectId::named("minecraft:dolphins_grace")
+        {
+            let grace = Effect::new(grace, GRACE, 0, true);
+            self.add_effect_from(Living::Player(index), grace, Some(id));
+        }
+        let feet = self.players[index].position;
+        if away < BESIDE * BESIDE {
+            return Some(Target {
+                feet,
+                eyes: None,
+                pursuit: Some(Pursuit::Hold),
+            });
+        }
+        Some(swim_to(&self.world, self.entities.mob(slot), feet, 1.))
+    }
+
+    fn chase_toy(&mut self, slot: Slot) -> Option<Target> {
+        let mob = self.entities.mob(slot);
+        let keen = mob.picks_up_loot()
+            && (has(mob, PLAYING)
+                || (mob.goal_update() && mob.age >= 0 && self.rng.below(TOY_CHANCE) == 0));
+        if !keen {
+            return None;
+        }
+        let mut best = f64::MAX;
+        let mut toy = None;
+        self.entities
+            .visit_items_in(&grow(mob.bbox(), TOYS), |other| {
+                let item = self.entities.item(other);
+                let away = distance_squared(mob.pos, item.pos);
+                if !item.removed
+                    && item.pickup_delay == 0
+                    && away < best
+                    && physics::in_water(&self.world, item.pos)
+                {
+                    best = away;
+                    toy = Some(other);
+                }
+            });
+        set(self.entities.mob_mut(slot), PLAYING, toy.is_some());
+        let toy = toy?;
+        let mob = self.entities.mob(slot);
+        let feet = self.entities.item(toy).pos;
+        let touch = grow(mob.bbox(), 0.25);
+        if (0..3).all(|i| (touch.min[i]..touch.max[i]).contains(&feet[i])) {
+            self.grab_toy(slot, toy);
+            return None;
+        }
+        Some(swim_to(&self.world, mob, feet, 1.2))
+    }
+
+    fn grab_toy(&mut self, slot: Slot, toy: Slot) {
+        let item = self.entities.item_mut(toy);
+        item.removed = true;
+        let (item_id, stack) = (item.id, item.stack.clone());
+        let mob = self.entities.mob_mut(slot);
+        set(mob, PLAYING, false);
+        mob.set_equipment("mainhand", &stack, Some(2.));
+        let id = mob.id;
+        self.broadcast_entity(
+            item_id,
+            encode(&play::TakeItemEntity {
+                item_entity_id: item_id,
+                collector_entity_id: id,
+                amount: stack.count(),
+            }),
+        );
+        self.show_toy(id, stack);
+    }
+
+    /// It lets go on the very next tick, flicking the item ahead of it.
+    fn throw_toy(&mut self, slot: Slot) {
+        let mob = self.entities.mob(slot);
+        if mob.extra.is_none() {
+            return;
+        }
+        let stack = mob.equipment("mainhand");
+        if stack.is_empty() {
+            return;
+        }
+        let (id, pos) = (mob.id, mob.pos);
+        let (sin, cos) = f64::from(mob.yaw).to_radians().sin_cos();
+        let (rise, level) = f64::from(-mob.pitch).to_radians().sin_cos();
+        let turn = self.rng.next_f64() * std::f64::consts::TAU;
+        let stray = self.rng.next_f64() * 0.02;
+        let lift = self.rng.between_f64(-0.1, 0.1);
+        let vel = [
+            -sin * level * 0.3 + turn.cos() * stray,
+            rise * 0.3 + lift,
+            cos * level * 0.3 + turn.sin() * stray,
+        ];
+        let extra = self.entities.mob_mut(slot).extra.as_mut();
+        if let Some(held) = extra.and_then(|n| Arc::make_mut(n).compound_mut("equipment")) {
+            held.remove("mainhand");
+        }
+        self.show_toy(id, ItemStack::EMPTY);
+        self.spawn_item(pos, vel, stack, crate::entity::item::THROWN_DELAY, None);
+    }
+
+    fn show_toy(&self, id: i32, stack: ItemStack) {
+        self.broadcast_entity(
+            id,
+            encode(&play::SetEquipment {
+                entity_id: id,
+                slots: &[(0, stack)],
+            }),
+        );
+    }
+
+    /// Leads the way in legs, once a worldgen worker has found the landmark.
+    fn guide(&mut self, slot: Slot) -> Option<Target> {
+        let mob = self.entities.mob(slot);
+        let (id, pos) = (mob.id, mob.pos);
+        let landmark = match self.entities.guides.get_mut(&id) {
+            Some(&mut Guide::Leading(at)) => at,
+            Some(Guide::Searching(search)) => match self.world.poll_start(search) {
+                Poll::Pending => return None,
+                Poll::Ready(Some((ChunkPos { x, z }, _))) => {
+                    let at = BlockPos::new(x * 16, 0, z * 16);
+                    self.entities.guides.insert(id, Guide::Leading(at));
+                    at
+                }
+                Poll::Ready(None) => return self.stop_guiding(slot),
+            },
+            None if self.world.searches_maps() => {
+                let target = MapTarget {
+                    structures: glowberry_data::spawns::dolphin_located(),
+                    decoration: "",
+                    radius: 50,
+                    zoom: 0,
+                    skip_known: false,
+                };
+                let search = Box::new(self.world.search_map(block_at(pos), target));
+                self.entities.guides.insert(id, Guide::Searching(search));
+                return None;
+            }
+            None => return self.stop_guiding(slot),
+        };
+        let [dx, dz] = [
+            f64::from(landmark.x) - pos[0],
+            f64::from(landmark.z) - pos[2],
+        ];
+        let away = dx.hypot(dz);
+        if away < ARRIVED {
+            return self.stop_guiding(slot);
+        }
+        let leg = away.min(LEG);
+        let ahead = [pos[0] + dx / away * leg, pos[1], pos[2] + dz / away * leg];
+        // A shoal or an island in between needs a way round.
+        let clear = !Ray::between(pos, ahead).hits_collision(&self.world)
+            && physics::in_water(&self.world, ahead);
+        let mob = self.entities.mob(slot);
+        if clear {
+            return Some(swim_to(&self.world, mob, ahead, 1.12));
+        }
+        if let Some(bound) = mob.path_target() {
+            let bound = [bound.x, bound.y, bound.z].map(|v| f64::from(v) + 0.5);
+            return Some(detour(bound));
+        }
+        if !mob.goal_update() {
+            return None;
+        }
+        let bearing = dz.atan2(dx);
+        (0..10).find_map(|_| {
+            let turn = bearing + self.rng.between_f64(-60., 60.).to_radians();
+            let reach = self.rng.between_f64(4., LEG);
+            let at = [
+                pos[0] + turn.cos() * reach,
+                pos[1] + self.rng.between_f64(-4., 4.),
+                pos[2] + turn.sin() * reach,
+            ];
+            let open = self.world.block(block_at(at)) == block::WATER;
+            open.then(|| detour(at))
+        })
+    }
+
+    fn stop_guiding(&mut self, slot: Slot) -> Option<Target> {
+        let mob = self.entities.mob_mut(slot);
+        set(mob, FED, false);
+        let id = mob.id;
+        self.entities.guides.remove(&id);
+        None
+    }
+
+    pub(crate) fn feed_dolphin(&mut self, index: usize, slot: Slot, hand: Hand) -> bool {
+        let mob = self.entities.mob_mut(slot);
+        let player = &mut self.players[index];
+        let held = player
+            .inventory
+            .slot(super::super::bows::hand_slot(player, hand));
+        let item = held.item();
+        if mob.health <= 0. || !tags::item::FISHES.contains(item.0) {
+            return false;
+        }
+        let young = mob.age < 0;
+        if young {
+            // A tenth of its childhood, in whole seconds.
+            mob.age += (-mob.age / 20 / 10).max(0) * 20;
+        } else {
+            set(mob, FED, true);
+        }
+        let (pos, silent) = (mob.pos, mob.flags.silent());
+        player.statistics.used(item);
+        if player.game_mode != GameMode::Creative {
+            player.inventory.consume(hand == Hand::Off, 1);
+        }
+        if young {
+            self.send_growth_particle(slot);
+        }
+        if !silent {
+            self.entity_sound("minecraft:entity.dolphin.eat", pos, 1., 1.);
+        }
+        true
+    }
+}
+
+fn detour(feet: [f64; 3]) -> Target {
+    Target {
+        feet,
+        eyes: None,
+        pursuit: Some(Pursuit::Visit {
+            speed: 1.12,
+            close: 1.5,
+        }),
+    }
+}
+
+#[cfg(test)]
+pub(super) mod tests;
