@@ -269,7 +269,7 @@ impl StoredEntity {
             "minecraft:item_frame" | "minecraft:glow_item_frame" => {
                 read_frame(nbt, base).map(Self::Frame)
             }
-            stand::NAME => Some(Self::Stand(read_stand(nbt, base))),
+            stand::NAME => read_stand(nbt, base).map(Self::Stand),
             painting::NAME => read_painting(nbt, base).map(Self::Painting),
             crystal::NAME => read_crystal(nbt, base).map(Self::Crystal),
             "minecraft:evoker_fangs" if base.velocity == [0.; 3] => {
@@ -1047,7 +1047,8 @@ const STAND_FLAGS: [(&str, Flags, bool); 8] = [
 /// Every stand walks at this speed, or would.
 const STAND_SPEED: (&str, f64) = ("minecraft:movement_speed", 0.7);
 
-fn read_stand(nbt: &Compound, base: Base) -> Stand {
+/// None keeps the stand as saved, when it wears something unreadable.
+fn read_stand(nbt: &Compound, base: Base) -> Option<Stand> {
     let [yaw, pitch] = base.rotation;
     let mut stand = Stand::new(base.uuid, base.pos, yaw % 360.0);
     stand.pitch = (pitch % 360.0).clamp(-90.0, 90.0);
@@ -1083,11 +1084,8 @@ fn read_stand(nbt: &Compound, base: Base) -> Stand {
     }
     if let Some(equipment) = nbt.compound("equipment") {
         for (slot, key) in stand::SLOTS.into_iter().enumerate() {
-            if let Some(stack) = equipment
-                .compound(key)
-                .and_then(|item| ItemStack::from_nbt(item).ok())
-            {
-                stand.wear(slot, stack);
+            if let Some(item) = equipment.compound(key).filter(|item| !item.is_empty()) {
+                stand.wear(slot, ItemStack::from_nbt(item).ok()?);
             }
         }
     }
@@ -1110,7 +1108,7 @@ fn read_stand(nbt: &Compound, base: Base) -> Stand {
         .filter(|health| health.is_finite())
         .unwrap_or(max)
         .clamp(0.0, max);
-    stand
+    Some(stand)
 }
 
 fn write_stand(stand: Stand) -> Compound {

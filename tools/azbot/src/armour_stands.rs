@@ -188,9 +188,9 @@ async fn knock_over(bot: &Client) -> Result<()> {
     has(bot, "minecraft:golden_boots").await?;
 
     let stand = stands().as_ref().unwrap()[&PLACED].id;
+    // Together, as a busy client can let the second one come too late.
     for _ in 0..2 {
         bot.write_packet(ServerboundAttack { entity_id: stand });
-        bot.wait_ticks(2).await;
     }
     wait_for(bot, "two quick hits left the stand up", || {
         Ok(stands().as_ref().unwrap()[&PLACED].gone)

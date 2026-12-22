@@ -311,7 +311,9 @@ impl Stand {
                 _ => {}
             }
         }
-        base * relative * total
+        // A save can hold NaN, or infinities that make one.
+        let value = base * relative * total;
+        if value.is_nan() { default } else { value }
     }
 
     /// Keeps the attributes a tick needs beside the pose instead of
