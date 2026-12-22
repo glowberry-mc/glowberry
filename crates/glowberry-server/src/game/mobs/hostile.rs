@@ -45,8 +45,11 @@ impl Game {
         } else {
             return false;
         };
-        let persistent = self.entities.excluded_from_spawn_caps(slot)
-            || crate::entity::mob::vanilla::zombie::keeps_villager(mob);
+        let keeps_villager = crate::entity::mob::vanilla::zombie::keeps_villager(mob);
+        // A raid holds its raiders here, so this is where one that is over lets go.
+        let persistent = keeps_villager
+            || self.entities.excluded_from_spawn_caps(slot)
+                && !(self.retire_raider(slot) && !self.entities.excluded_from_spawn_caps(slot));
         let mob = self.entities.mob_mut(slot);
         let peaceful = rules.in_peaceful && self.world.difficulty() == Difficulty::Peaceful;
         let mut discard = peaceful;

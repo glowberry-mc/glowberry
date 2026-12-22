@@ -5,12 +5,21 @@
 use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::packets::block::BlockPos;
 
-use crate::entity::saved::uuid_words;
+use crate::entity::{mob::Mob, saved::uuid_words};
 
 pub(super) const FILE: &str = "data/minecraft/raids.dat";
 
 /// Ticks before the first wave, and between waves.
 pub(crate) const COUNTDOWN: i32 = 300;
+/// Quiet ticks after the last raider before the village has won.
+pub(crate) const QUIET: i32 = 40;
+/// Ticks a raid lasts at most.
+pub(crate) const EXPIRY: i64 = 48_000;
+pub(crate) const MAX_OMEN: i32 = 5;
+/// The waves Hard calls for. A stronger omen adds one.
+const MAX_WAVES: i32 = 7;
+/// Further out than any world reaches.
+const LIMIT: i32 = 30_000_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Status {
@@ -50,6 +59,7 @@ impl Status {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Member {
     pub id: i32,
+    uuid: uuid::Uuid,
     pub health: f32,
     /// The door it has opened and which way it was going.
     pub door: Option<(BlockPos, [f64; 2])>,
@@ -58,10 +68,11 @@ pub(crate) struct Member {
 }
 
 impl Member {
-    pub fn new(id: i32, health: f32) -> Self {
+    pub fn new(mob: &Mob) -> Self {
         Self {
-            id,
-            health,
+            id: mob.id,
+            uuid: mob.uuid,
+            health: mob.health,
             door: None,
             beds: [None; 2],
         }
@@ -85,6 +96,14 @@ pub(crate) enum Title {
     Remaining(u8),
     Victory,
     Defeat,
+}
+
+/// A site a villager holds, and the villager if it is loaded. The claims
+/// file has the rest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Claim {
+    pub site: BlockPos,
+    pub villager: Option<i32>,
 }
 
 /// What the players nearby are shown. None of it is saved.
@@ -120,8 +139,13 @@ pub(crate) struct Raid {
     pub landing: Option<BlockPos>,
     /// Where its captain's banner lies, while it has no captain.
     pub banner: Option<[f64; 3]>,
-    /// Ticks left for its villagers and raiders to load after a restart.
-    expected: i32,
+    /// The beds, bells and job sites claimed around it when it last looked.
+    pub sites: Vec<BlockPos>,
+    /// The claim that last showed its centre is in the village.
+    pub anchor: Option<Claim>,
+    /// Ticks left for its villagers and raiders to load after a restart or
+    /// after its village was unloaded.
+    grace: i32,
     /// Ticks since it was won or lost. Vanilla starts this again on load.
     pub since: i32,
 }
@@ -149,7 +173,9 @@ impl Raid {
             },
             landing: None,
             banner: None,
-            expected: 0,
+            sites: Vec::new(),
+            anchor: None,
+            grace: 0,
             since: 0,
         }
     }
@@ -162,43 +188,71 @@ impl Raid {
 
     /// Counts a raider as here. One whose chunk was away comes back
     /// without adding to the total. Returns whether it is new here.
-    pub fn met(&mut self, id: i32, health: f32) -> bool {
-        if let Some(member) = self.members.iter_mut().find(|member| member.id == id) {
-            member.health = health;
+    pub fn met(&mut self, mob: &Mob) -> bool {
+        if let Some(member) = self.members.iter_mut().find(|m| m.uuid == mob.uuid) {
+            // It has a new id if its chunk was away.
+            member.id = mob.id;
+            member.health = mob.health;
             return false;
         }
-        self.members.push(Member::new(id, health));
+        self.members.push(Member::new(mob));
         true
     }
 
-    /// Whether to hold everything after a restart, until the village and
-    /// any wave that was in the field have loaded. Vanilla saves its
-    /// villages apart from their villagers but doesn't wait for raiders, so
-    /// it can call a second wave or a win while their chunks load.
-    pub fn waiting(&mut self, village: bool) -> bool {
-        let fielded = self.wave > 0 && self.countdown == 0 && self.quiet <= 1;
-        if village && !(fielded && self.members.is_empty()) {
-            self.expected = 0;
-        }
-        self.expected = (self.expected - 1).max(0);
-        self.expected > 0
+    /// Its village has unloaded, so what comes back does so bit by bit.
+    pub fn sleep(&mut self) {
+        self.grace = COUNTDOWN;
     }
 
+    /// Whether raiders that aren't here may only be in chunks yet to load.
+    pub fn expecting(&self) -> bool {
+        self.grace > 0
+    }
+
+    /// Whether some of its villagers or raiders may still be loading after
+    /// a restart or a sleep. That holds back the next wave, a win and a
+    /// loss, but not a fight. The file doesn't say how many raiders were
+    /// left, so with a wave in the field this waits for every chunk they
+    /// could be in. Vanilla saves its villages apart from their villagers
+    /// and doesn't wait for raiders, so it can call a second wave or a win
+    /// while their chunks load.
+    pub fn loading(&mut self, village: bool, everywhere: impl FnOnce() -> bool) -> bool {
+        if self.grace == 0 {
+            return false;
+        }
+        self.grace -= 1;
+        let fielded = self.wave > 0 && self.countdown == 0 && self.quiet <= 1;
+        if village && (!fielded || everywhere()) {
+            self.grace = 0;
+        }
+        self.grace > 0
+    }
+
+    /// A raid as saved. A file can hold anything, so its counts and timers
+    /// are brought within what a raid can reach.
     fn decode(nbt: &Compound) -> Option<Self> {
         let &[x, y, z] = nbt.int_array("center")? else {
             return None;
         };
-        let int = |key| nbt.int(key).unwrap_or_default();
-        let mut raid = Self::new(nbt.int("id")?, BlockPos::new(x, y, z), int("group_count"));
+        let [x, y, z] = [x, y, z].map(|n| n.clamp(-LIMIT, LIMIT));
+        let int = |key, most| nbt.int(key).unwrap_or_default().clamp(0, most);
+        let waves = int("group_count", MAX_WAVES);
+        let mut raid = Self::new(nbt.int("id")?, BlockPos::new(x, y, z), waves);
         raid.status = Status::named(nbt.str("status")?)?;
         raid.active = nbt.bool("active").unwrap_or(true);
         raid.started = nbt.bool("started").unwrap_or_default();
-        raid.ticks = nbt.long("ticks_active").unwrap_or_default();
-        raid.omen = int("raid_omen_level");
-        raid.wave = int("groups_spawned");
-        raid.countdown = int("cooldown_ticks");
-        raid.quiet = int("post_raid_ticks");
-        raid.total_health = nbt.float("total_health").unwrap_or_default();
+        raid.ticks = nbt
+            .long("ticks_active")
+            .unwrap_or_default()
+            .clamp(0, EXPIRY);
+        raid.omen = int("raid_omen_level", MAX_OMEN);
+        raid.wave = int("groups_spawned", MAX_WAVES + 1);
+        raid.countdown = int("cooldown_ticks", COUNTDOWN);
+        raid.quiet = int("post_raid_ticks", QUIET);
+        raid.total_health = nbt
+            .float("total_health")
+            .filter(|health| health.is_finite())
+            .unwrap_or_default();
         raid.heroes = nbt
             .list("heroes_of_the_village")
             .into_iter()
@@ -210,7 +264,7 @@ impl Raid {
                     .fold(0, |uuid, &word| (uuid << 32) | u128::from(word as u32))
             })
             .collect();
-        raid.expected = COUNTDOWN;
+        raid.sleep();
         Some(raid)
     }
 
@@ -243,9 +297,6 @@ impl Raid {
 #[derive(Debug, Default)]
 pub(crate) struct Raids {
     pub list: Vec<Raid>,
-    /// The beds, bells and job sites claimed by villagers, gathered again
-    /// each tick of a raid.
-    pub sites: Vec<BlockPos>,
     /// The last id given out. Vanilla starts from 2.
     last_id: i32,
     /// Vanilla counts every tick here and reads it for nothing but its
@@ -263,7 +314,6 @@ impl Raids {
                 .flatten()
                 .filter_map(|tag| Raid::decode(tag.as_compound()?))
                 .collect(),
-            sites: Vec::new(),
             last_id: data.int("next_id").unwrap_or(1),
             clock: data.int("tick").unwrap_or_default(),
             dirty: false,
@@ -309,7 +359,7 @@ impl Raids {
     }
 
     pub fn next_id(&mut self) -> i32 {
-        self.last_id = self.last_id.max(1) + 1;
+        self.last_id = self.last_id.max(1).checked_add(1).unwrap_or(2);
         self.dirty = true;
         self.last_id
     }

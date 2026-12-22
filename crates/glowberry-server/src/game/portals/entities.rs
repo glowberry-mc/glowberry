@@ -452,6 +452,7 @@ fn relocate(value: &mut StoredEntity, target: [f64; 3], turn: f32, end: bool) ->
         StoredEntity::Mob(m) => {
             m.head_yaw += if end { 90. - m.yaw } else { turn };
             m.sync.base = target;
+            crate::entity::mob::vanilla::illager::leave_raid(m);
             (&mut m.pos, &mut m.vel, &mut m.yaw)
         }
         StoredEntity::Item(e) => {

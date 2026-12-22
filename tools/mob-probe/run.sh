@@ -34,6 +34,9 @@ if [[ ${1:-} == raids ]]; then
     record timeline normal 0
     record timeline hard 4
     record endings early-loss loss loss-later peaceful peaceful-early rule names health
+    record endings unload unload-near unload-wave unload-apart
+    record tour 600 24,0 24,0 40,0 44,0 48,0 52,0 64,0 72,0 80,0
+    record tour 600 0,0 33,33 40,40 30,38 0,47 0,52 0,-47 -47,0 -48,0
     record waves 120 normal:0 normal:1 normal:2 normal:3 normal:4 easy:0 easy:4
     record waves 120 hard:0 hard:2 hard:3 hard:4
     exit
