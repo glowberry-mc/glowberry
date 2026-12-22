@@ -14,6 +14,9 @@ pub const EARSHOT: u8 = 16;
 pub const ANGRY: u8 = 80;
 pub const AGITATED: u8 = 40;
 pub const FURIOUS: u8 = 150;
+/// The most suspects it takes from a save. It hears too seldom, and forgets
+/// too soon, to be after this many.
+const SUSPECTS: usize = 64;
 /// Undisturbed for this long, it digs back down.
 pub const PATIENCE: u32 = 1200;
 /// Its first look for a scent comes at any point in the second.
@@ -291,6 +294,7 @@ pub(super) static WARDEN: MobType = MobType {
         }),
         stroll_speed: Some(0.5),
         hushed: true,
+        dark_spawner: true,
         fire_immune: true,
         shield_break: 100,
         knockback_resistance: 1.,
@@ -337,7 +341,7 @@ fn read(mob: &mut Mob, key: &str, tag: &Tag) -> bool {
     let mind = mind_mut(mob);
     match key {
         "anger" => {
-            mind.suspects = data
+            let mut suspects = data
                 .list("suspects")
                 .into_iter()
                 .flatten()
@@ -350,7 +354,16 @@ fn read(mob: &mut Mob, key: &str, tag: &Tag) -> bool {
                         known: false,
                     })
                 })
-                .collect();
+                .collect::<Vec<_>>();
+            // The last entry for somebody is the one that counts.
+            suspects.reverse();
+            suspects.sort_by_key(|suspect| suspect.uuid);
+            suspects.dedup_by_key(|suspect| suspect.uuid);
+            suspects.retain(|suspect| suspect.anger > 0);
+            suspects.sort_by_key(|suspect| std::cmp::Reverse(suspect.anger));
+            suspects.truncate(SUSPECTS);
+            suspects.shrink_to_fit();
+            mind.suspects = suspects;
             true
         }
         "listener" => {

@@ -400,6 +400,7 @@ impl Game {
         if gone.is_empty() {
             return;
         }
+        self.world.close_ears(gone);
         for player in &mut self.players {
             // A removed vehicle leaves its passenger at the last seat position.
             if player.controls.vehicle != 0 && gone.contains(&player.controls.vehicle) {

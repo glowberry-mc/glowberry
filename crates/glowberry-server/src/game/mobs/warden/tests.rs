@@ -159,7 +159,10 @@ fn anger_text(nbt: &Compound, names: &HashMap<u128, String>) -> String {
                     .get(&crate::entity::saved::read_uuid(entry, "uuid")?)
                     .cloned()?,
             };
-            Some(format!("{name}={}", entry.int("anger")?))
+            // We drop somebody it isn't angry with straight away. Vanilla
+            // keeps them until the next beat.
+            let anger = entry.int("anger")?;
+            (anger > 0).then(|| format!("{name}={anger}"))
         })
         .collect::<Vec<_>>();
     suspects.sort();
@@ -311,6 +314,10 @@ impl Watch {
         let game = &mut self.replay.game;
         match verb {
             "seed" | "mind" | "track" | "note" | "traits" | "save" => {}
+            "discard" => {
+                let gone = game.entities.remove_where(|_, slot| slot.is_mob());
+                game.untrack_entities(&gone);
+            }
             "kill" => {
                 for slot in game.entities.mob_slots().collect::<Vec<_>>() {
                     game.damage_mob(slot, f32::MAX, "minecraft:generic_kill", None, 0, true);
@@ -398,15 +405,12 @@ impl Watch {
                         cause = player.cause();
                         sneaking = player.sneaking;
                     } else {
-                        let slot = game
-                            .entities
-                            .all_slots()
-                            .find(|&slot| {
-                                self.names.get(&game.entities.identity(slot).1)
-                                    == Some(&(*name).to_owned())
-                            })
-                            .unwrap();
-                        cause = game.entity_cause(slot);
+                        let slot = game.entities.all_slots().find(|&slot| {
+                            self.names.get(&game.entities.identity(slot).1)
+                                == Some(&(*name).to_owned())
+                        });
+                        // Once it has died nobody is behind the noise.
+                        cause = slot.map_or(cause, |slot| game.entity_cause(slot));
                     }
                 }
                 game.world
@@ -912,6 +916,81 @@ fn a_mind_reads_back_as_it_was_saved() {
         assert_eq!(super::mind(&read).act, act);
         assert_eq!(StoredEntity::Mob(read).into_nbt().unwrap(), saved);
     }
+}
+
+#[test]
+fn a_mind_reads_each_suspect_once_and_keeps_the_angriest() {
+    let (_dir, mut replay) = open_replay();
+    let game = &mut replay.game;
+    let crowd = (100..400)
+        .map(|n| format!("{{uuid:[I;0,0,0,{n}],anger:{}}}", n % 90))
+        .collect::<Vec<_>>()
+        .join(",");
+    let nbt = format!(
+        "{{anger:{{suspects:[{crowd},{{uuid:[I;0,0,0,1],anger:120}},\
+         {{uuid:[I;0,0,0,2],anger:99}},{{uuid:[I;0,0,0,1],anger:110}},\
+         {{uuid:[I;0,0,0,2],anger:0}}]}}}}"
+    );
+    console(game, &format!("summon warden 8.5 160 8.5 {nbt}"));
+    let slot = game.entities.mob_slots().next().unwrap();
+    let suspects = &mind(game.entities.mob(slot)).suspects;
+    assert_eq!((suspects[0].uuid, suspects[0].anger), (1, 110));
+    assert_eq!(suspects.len(), 64);
+    let uuids = suspects.iter().map(|suspect| suspect.uuid);
+    assert_eq!(
+        uuids.collect::<std::collections::HashSet<_>>().len(),
+        suspects.len()
+    );
+    assert!(suspects.iter().all(|suspect| suspect.anger >= 69));
+    assert_eq!(mind(game.entities.mob(slot)).anger(2), 0);
+}
+
+#[test]
+fn it_lets_go_of_someone_it_cannot_reach() {
+    let (_dir, mut replay) = open_replay();
+    let game = &mut replay.game;
+    game.players[0].position = [8.5, 290., 8.5];
+    game.players[0].game_mode = GameMode::Survival;
+    let player = game.players[0].uuid.as_u128();
+    console(game, "summon warden 8.5 160 8.5");
+    let slot = game.entities.mob_slots().next().unwrap();
+    let mind_now = mind_mut(game.entities.mob_mut(slot));
+    mind_now.provoke(player, ANGRY + 1);
+    mind_now.target = player;
+    let mut held = 0;
+    for tick in 1..=60 {
+        game.players[0].position = [8.5, 290., 8.5];
+        game.players[0].vitals.health = 20.;
+        game.world.tick();
+        game.tick_dimension();
+        if mind(game.entities.mob(slot)).target != 0 {
+            held = tick;
+        }
+    }
+    // Two beats take it from 81 to 79.
+    assert!((20..=40).contains(&held), "{held}");
+    let mind = mind(game.entities.mob(slot));
+    assert!((76..ANGRY).contains(&mind.anger(player)));
+    assert_eq!(mind.act, Act::Idle);
+}
+
+#[test]
+fn its_ears_go_with_it() {
+    let (_dir, mut replay) = open_replay();
+    let game = &mut replay.game;
+    for x in [4.5, 12.5] {
+        console(game, &format!("summon warden {x} 160 8.5"));
+    }
+    game.world.tick();
+    game.tick_dimension();
+    assert_eq!(game.world.ears(), (2, true));
+    for left in [1, 0] {
+        let slot = game.entities.mob_slots().next().unwrap();
+        let gone = game.entities.remove_where(|_, other| other == slot);
+        game.untrack_entities(&gone);
+        assert_eq!(game.world.ears(), (left, left > 0));
+    }
+    assert!(!game.world.listening());
 }
 
 #[test]

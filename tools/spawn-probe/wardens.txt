@@ -531,15 +531,6 @@ case lost_creative 400
 0 cmd summon warden 8.5 160 8.5 {anger:{suspects:[{uuid:[I;0,0,0,1],anger:150}]},Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
 100 mode 0 creative
 
-case lost_away 400
-0 fresh
-0 mode 0 survival
-0 at 0 8.5 160 -13.5
-0 cmd effect give P0 resistance infinite 255
-0 cmd attribute P0 minecraft:knockback_resistance base set 1
-0 cmd summon warden 8.5 160 8.5 {anger:{suspects:[{uuid:[I;0,0,0,1],anger:150}]},Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
-100 at 0 8.5 300 8.5
-
 case two 500
 0 fresh
 0 mode 0 survival
@@ -1030,3 +1021,174 @@ case avoid_leap 30
 17 walk 0 13.3 160.5 12.5 air
 18 walk 0 13.7 160.5 12.5 air
 19 walk 0 14.1 160.5 12.5 air
+
+# Letting go of someone out of reach once it has calmed down.
+
+case lost_away 2900
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 -13.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {anger:{suspects:[{uuid:[I;0,0,0,1],anger:150}]},Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+100 at 0 8.5 290 8.5
+
+case lost_away_hit 2000
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 12.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+8 cmd damage @e[type=warden,limit=1] 5 mob_attack by P0
+40 at 0 8.5 290 8.5
+
+case lost_away_noisy 2700
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 -13.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {anger:{suspects:[{uuid:[I;0,0,0,1],anger:150}]},Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+100 at 0 8.5 290 8.5
+150-900/150 emit 8.5 160 16.5 step P0
+
+case lost_away_other 2000
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 -13.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 mode 1 survival
+0 at 1 8.5 160 16.5
+0 cmd effect give P1 resistance infinite 255
+0 cmd attribute P1 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {anger:{suspects:[{uuid:[I;0,0,0,1],anger:150},{uuid:[I;0,0,0,2],anger:40}]},Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+100 at 0 8.5 290 8.5
+1300-1700/45 emit 8.5 160 16.5 step P1
+
+each 86 90 92
+case lost_away_boom_% 760
+0 fresh
+0 cmd fill 8 160 18 8 169 18 stone
+0 mode 0 survival
+0 at 0 8.5 170 18.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {anger:{suspects:[{uuid:[I;0,0,0,1],anger:%}]},Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+
+# A save that names somebody twice.
+
+case twice 120
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 16.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 mode 1 survival
+0 at 1 8.5 160 0.5
+0 cmd effect give P1 resistance infinite 255
+0 cmd attribute P1 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {anger:{suspects:[{uuid:[I;0,0,0,1],anger:50},{uuid:[I;0,0,0,2],anger:0},{uuid:[I;0,0,0,1],anger:70},{uuid:[I;0,0,0,2],anger:30},{uuid:[I;0,0,0,2],anger:20}]},Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+
+case twice_down 120
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 16.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 mode 1 survival
+0 at 1 8.5 160 0.5
+0 cmd effect give P1 resistance infinite 255
+0 cmd attribute P1 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {anger:{suspects:[{uuid:[I;0,0,0,1],anger:70},{uuid:[I;0,0,0,1],anger:50},{uuid:[I;0,0,0,2],anger:0}]},Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+
+case twice_angry 160
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 16.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {anger:{suspects:[{uuid:[I;0,0,0,1],anger:60},{uuid:[I;0,0,0,1],anger:60}]},Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+
+# One that is dying or gone still being slipped past. The player hovers,
+# so that no step of their own comes first.
+
+each 5 7 15 24 25
+case deaf_kill_% 45
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 162 12.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+3 sneak 0 true
+5 kill
+% emit 8.5 160 12.5 step P0
+
+each 5 6
+case deaf_discard_% 45
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 162 12.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+3 sneak 0 true
+5 discard
+% emit 8.5 160 12.5 step P0
+
+case deaf_kill_loud 60
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 162 12.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+5 kill
+7 emit 8.5 160 16.5 step P0
+
+# Out of a monster spawner, whose draws alone are seeded.
+
+case spawner_plain 90
+0 fresh
+0 seed off
+0 cmd gamerule spawn_mobs false
+0 mode 0 creative
+0 at 0 8.5 160 20.5
+0 cmd time set 18000
+0 put spawner{SpawnData:{entity:{id:"minecraft:warden"}},MinSpawnDelay:20,MaxSpawnDelay:20,SpawnCount:4,SpawnRange:4,MaxNearbyEntities:6,RequiredPlayerRange:16,Delay:0}
+90 cmd time set 6000
+90 cmd gamerule spawn_mobs true
+
+case spawner_named 90
+0 fresh
+0 seed off
+0 cmd gamerule spawn_mobs false
+0 mode 0 creative
+0 at 0 8.5 160 20.5
+0 cmd time set 18000
+0 put spawner{SpawnData:{entity:{id:"minecraft:warden",Health:400f}},MinSpawnDelay:20,MaxSpawnDelay:20,SpawnCount:4,SpawnRange:4,MaxNearbyEntities:6,RequiredPlayerRange:16,Delay:0}
+90 cmd time set 6000
+90 cmd gamerule spawn_mobs true
+
+case spawner_ruled 90
+0 fresh
+0 seed off
+0 cmd gamerule spawn_mobs false
+0 mode 0 creative
+0 at 0 8.5 160 20.5
+0 cmd time set 18000
+0 put spawner{SpawnData:{entity:{id:"minecraft:warden"},custom_spawn_rules:{block_light_limit:{min_inclusive:0,max_inclusive:15},sky_light_limit:{min_inclusive:0,max_inclusive:15}}},MinSpawnDelay:20,MaxSpawnDelay:20,SpawnCount:4,SpawnRange:4,MaxNearbyEntities:6,RequiredPlayerRange:16,Delay:0}
+90 cmd time set 6000
+90 cmd gamerule spawn_mobs true
+
+case spawner_day 60
+0 fresh
+0 seed off
+0 cmd gamerule spawn_mobs false
+0 mode 0 creative
+0 at 0 8.5 160 20.5
+0 cmd time set 6000
+0 put spawner{SpawnData:{entity:{id:"minecraft:warden"}},MinSpawnDelay:20,MaxSpawnDelay:20,SpawnCount:4,SpawnRange:4,MaxNearbyEntities:6,RequiredPlayerRange:16,Delay:0}
+60 cmd gamerule spawn_mobs true

@@ -500,6 +500,7 @@ impl Game {
                 | NaturalSpawn::Exposed { .. }
                 | NaturalSpawn::Submerged { .. },
             ) => {}
+            _ if ty.hooks().dark_spawner => {}
             _ => return true,
         }
         let shade = current_shade(&self.world);

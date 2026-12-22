@@ -405,10 +405,13 @@ pub(crate) enum Hearing {
 /// What a mob hears. It takes the event on its own turn.
 struct Ear {
     entity: u128,
+    /// Its network id, which removals go by.
+    id: i32,
     eyes: [f64; 3],
     chunk: ChunkPos,
     range: u8,
-    /// When it last moved. One that stops saying where it is has gone.
+    /// When it last moved. One that stops saying where it is has stopped
+    /// listening.
     seen: i64,
     /// It has no attention to spare.
     hearing: Hearing,
@@ -454,14 +457,21 @@ impl Listeners {
     pub(super) fn begin_tick(&mut self, time: i64) {
         self.starts.clear();
         if self.ears.iter().any(|ear| ear.seen + 1 < time) {
-            let mut ears = std::mem::take(&mut self.ears);
-            ears.retain(|ear| {
-                let here = ear.seen + 1 >= time;
-                if !here {
-                    self.count(ear.chunk, false);
-                }
-                here
-            });
+            self.keep_ears(|ear| ear.seen + 1 >= time);
+        }
+    }
+
+    fn keep_ears(&mut self, keep: impl Fn(&Ear) -> bool) {
+        let mut ears = std::mem::take(&mut self.ears);
+        ears.retain(|ear| {
+            let kept = keep(ear);
+            if !kept {
+                self.count(ear.chunk, false);
+            }
+            kept
+        });
+        // The last one takes the list's memory with it.
+        if !ears.is_empty() {
             self.ears = ears;
         }
     }
@@ -528,7 +538,13 @@ impl World {
     }
 
     /// Files a mob's ears where it now stands.
-    pub(crate) fn file_ears(&mut self, entity: u128, eyes: [f64; 3], range: u8, hearing: Hearing) {
+    pub(crate) fn file_ears(
+        &mut self,
+        (id, entity): (i32, u128),
+        eyes: [f64; 3],
+        range: u8,
+        hearing: Hearing,
+    ) {
         let time = self.game_time();
         let chunk = ChunkPos::containing(eyes[0], eyes[2]);
         let listeners = &mut self.listeners;
@@ -536,6 +552,7 @@ impl World {
             listeners.count(chunk, true);
             listeners.ears.push(Ear {
                 entity,
+                id,
                 eyes,
                 chunk,
                 range,
@@ -550,7 +567,22 @@ impl World {
             listeners.count(chunk, true);
         }
         let ear = &mut listeners.ears[index];
+        ear.id = id;
         (ear.eyes, ear.chunk, ear.seen, ear.hearing) = (eyes, chunk, time, hearing);
+    }
+
+    /// How many mobs are listening and whether that takes any memory.
+    #[cfg(test)]
+    pub(crate) fn ears(&self) -> (usize, bool) {
+        let ears = &self.listeners.ears;
+        (ears.len(), ears.capacity() > 0)
+    }
+
+    /// Entities that have left the world hear nothing more.
+    pub(crate) fn close_ears(&mut self, gone: &[i32]) {
+        if self.listeners.ears.iter().any(|ear| gone.contains(&ear.id)) {
+            self.listeners.keep_ears(|ear| !gone.contains(&ear.id));
+        }
     }
 
     /// Whoever has slipped past a listener since the last call.
