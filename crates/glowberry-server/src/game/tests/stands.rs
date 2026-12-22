@@ -1197,18 +1197,22 @@ fn a_stand_keeps_its_space_unless_it_is_a_marker() {
     }
 }
 
+fn read_stored(game: &Game, nbt: Compound) -> StoredEntity {
+    StoredEntity::read_counting(nbt, game.world.mob_registry(), &mut Default::default())
+        .ok()
+        .unwrap()
+}
+
 #[test]
 fn a_saved_stand_comes_back_the_same() {
     let nbt = probe_tag(
-        r#"{id:"minecraft:armor_stand",Pos:[8.5d,80.0d,8.5d],Rotation:[45.0f,0.0f],Small:1b,ShowArms:1b,Marker:1b,DisabledSlots:4144959,CustomName:"Bert",Pose:{Head:[10.0f,20.0f,30.0f]},equipment:{head:{id:"minecraft:iron_helmet",count:1}},Tags:["a"]}"#,
+        r#"{id:"minecraft:armor_stand",UUID:[I;1,2,3,4],Motion:[0.0d,0.0d,0.0d],Pos:[8.5d,80.0d,8.5d],Rotation:[45.0f,0.0f],Small:1b,ShowArms:1b,Marker:1b,DisabledSlots:4144959,CustomName:"Bert",Pose:{Head:[10.0f,20.0f,30.0f]},equipment:{head:{id:"minecraft:iron_helmet",count:1}},Tags:["a"]}"#,
     );
     let game = Replay::new().game;
     let read = |nbt| {
-        StoredEntity::read_counting(nbt, game.world.mob_registry(), &mut Default::default())
-            .ok()
-            .unwrap()
-            .into_nbt()
-            .unwrap()
+        let stored = read_stored(&game, nbt);
+        assert!(matches!(stored, StoredEntity::Stand(_)));
+        stored.into_nbt().unwrap()
     };
     let once = read(nbt.clone());
     let mut differ = Vec::new();
@@ -1219,6 +1223,37 @@ fn a_saved_stand_comes_back_the_same() {
     }
     assert!(differ.is_empty(), "{differ:?}");
     assert_eq!(once, read(once.clone()));
+}
+
+#[test]
+fn a_stand_keeps_gear_glowberry_cannot_read() {
+    let nbt = probe_tag(
+        r#"{id:"minecraft:armor_stand",UUID:[I;1,2,3,4],Motion:[0.0d,0.0d,0.0d],Pos:[8.5d,80.0d,8.5d],Rotation:[0.0f,0.0f],equipment:{head:{id:"mod:hat",count:1}}}"#,
+    );
+    let game = Replay::new().game;
+    assert_eq!(read_stored(&game, nbt.clone()).into_nbt().unwrap(), nbt);
+}
+
+#[test]
+fn broken_attributes_fall_back_to_the_defaults() {
+    let attributes = ["max_health", "scale", "gravity"].map(|name| {
+        Tag::compound(
+            Compound::new()
+                .with("id", format!("minecraft:{name}"))
+                .with("base", f64::NAN),
+        )
+    });
+    let nbt = probe_tag(
+        r#"{id:"minecraft:armor_stand",UUID:[I;1,2,3,4],Motion:[0.0d,0.0d,0.0d],Pos:[8.5d,80.0d,8.5d],Rotation:[0.0f,0.0f]}"#,
+    )
+    .with("attributes", attributes.to_vec());
+    let game = Replay::new().game;
+    let StoredEntity::Stand(stand) = read_stored(&game, nbt) else {
+        panic!("the stand should load")
+    };
+    assert_eq!(stand.health, 20.0);
+    let plain = crate::entity::stand::Stand::new(1, [0.0; 3], 0.0);
+    assert_eq!(stand.dimensions(), plain.dimensions());
 }
 
 #[test]
