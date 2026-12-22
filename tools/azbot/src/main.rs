@@ -126,6 +126,7 @@ mod redstone;
 mod ride;
 mod scoreboard;
 mod sculk;
+mod sea_life;
 mod shelves;
 mod signs;
 mod skeleton;
@@ -203,6 +204,7 @@ async fn main() -> AppExit {
             "--shelves" => state.shelves = true,
             "--aquatic" => state.aquatic = true,
             "--guardian" => state.guardian = true,
+            "--sea-life" => state.sea_life = true,
             "--bucket" => state.bucket = true,
             "--copper" => state.copper = true,
             "--trials" => state.trials = true,
@@ -346,6 +348,7 @@ pub struct State {
     advancements: Option<bool>,
     aquatic: bool,
     guardian: bool,
+    sea_life: bool,
     bucket: bool,
     copper: bool,
     trials: bool,
@@ -656,6 +659,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.cauldron {
         return cauldrons::handle(bot, event).await;
+    }
+    if state.sea_life {
+        return sea_life::handle(bot, event).await;
     }
     if state.guardian {
         return guardian::handle(bot, event).await;
