@@ -125,5 +125,6 @@ Feet, items and vehicles there are above the surface.
 
 The replay skips rows where Glowberry differs for other reasons. A body must
 sink up to a tenth of a block below the surface before it counts as wet, water
-around the body of someone standing in lava is missed, and honey blocks count as
-open underneath.
+around the body of someone standing in lava is missed (which also spares a pig
+there from drowning), and honey blocks count as open underneath. It doesn't check
+the path of a shot that starts inside a slab.

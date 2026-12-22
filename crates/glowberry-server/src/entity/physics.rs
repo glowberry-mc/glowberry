@@ -305,7 +305,7 @@ fn open_level(fluid: FluidState) -> f32 {
 
 /// How much of its block a fluid fills. The same fluid above leaves no gap.
 pub fn fluid_level(fluid: FluidState, above: FluidState) -> f32 {
-    if fluid.is_same_kind(above) {
+    if !fluid.is_empty() && fluid.is_same_kind(above) {
         1.0
     } else {
         open_level(fluid)
