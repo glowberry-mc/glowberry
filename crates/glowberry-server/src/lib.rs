@@ -15,6 +15,8 @@ mod container;
 #[cfg(not(target_arch = "wasm32"))]
 mod content;
 mod crafting;
+#[cfg(not(target_arch = "wasm32"))]
+mod damaged;
 mod dyes;
 mod effects;
 mod enchantments;
@@ -200,7 +202,13 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
             return ExitCode::FAILURE;
         }
     };
-    let mut admin = admin::AdminLists::load(".", config.whitelist_enabled);
+    let mut admin = match admin::AdminLists::load(".", config.whitelist_enabled) {
+        Ok(admin) => admin,
+        Err(message) => {
+            error!("{message}");
+            return ExitCode::FAILURE;
+        }
+    };
     if let Some(services) = &services {
         admin.notices = services.notices.clone();
     }

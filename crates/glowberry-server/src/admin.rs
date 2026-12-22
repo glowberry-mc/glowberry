@@ -5,18 +5,13 @@
 //! thread. Every file is read and written in vanilla's JSON layout so servers
 //! can swap between Glowberry and vanilla without converting lists.
 
-#[cfg(not(target_arch = "wasm32"))]
-use std::{
-    fs,
-    io::ErrorKind,
-    path::{Path, PathBuf},
-};
-use std::{net::IpAddr, time::UNIX_EPOCH};
+mod files;
 
+use std::{net::IpAddr, path::PathBuf, time::UNIX_EPOCH};
+
+use files::{List, Listed, read_ban_date, read_ban_text, read_flag, read_level, read_text};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
-#[cfg(not(target_arch = "wasm32"))]
-use tracing::warn;
 use uuid::Uuid;
 
 use crate::notices::{self, Notices};
@@ -24,72 +19,108 @@ use crate::notices::{self, Notices};
 /// Vanilla's default ban reason when none is given.
 pub const DEFAULT_BAN_REASON: &str = "Banned by an operator.";
 
-const OPS_FILE: &str = "ops.json";
-const WHITELIST_FILE: &str = "whitelist.json";
-const BANNED_PLAYERS_FILE: &str = "banned-players.json";
-const BANNED_IPS_FILE: &str = "banned-ips.json";
-
-mod uuid_str {
-    use serde::{Deserialize, Deserializer, Serializer, de};
-    use uuid::Uuid;
-
-    pub fn serialize<S: Serializer>(uuid: &Uuid, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(&uuid.to_string())
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Uuid, D::Error> {
-        let text = String::deserialize(deserializer)?;
-        Uuid::parse_str(&text).map_err(de::Error::custom)
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpEntry {
-    #[serde(with = "uuid_str")]
+    #[serde(with = "files::uuid_text")]
     pub uuid: Uuid,
+    #[serde(deserialize_with = "read_text")]
     pub name: String,
+    #[serde(default, deserialize_with = "read_level")]
     pub level: u8,
-    #[serde(rename = "bypassesPlayerLimit", default)]
+    #[serde(
+        rename = "bypassesPlayerLimit",
+        default,
+        deserialize_with = "read_flag"
+    )]
     pub bypasses_player_limit: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WhitelistEntry {
-    #[serde(with = "uuid_str")]
+    #[serde(with = "files::uuid_text")]
     pub uuid: Uuid,
+    #[serde(deserialize_with = "read_text")]
     pub name: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlayerBanEntry {
-    #[serde(with = "uuid_str")]
+    #[serde(with = "files::uuid_text")]
     pub uuid: Uuid,
+    #[serde(deserialize_with = "read_text")]
     pub name: String,
-    #[serde(deserialize_with = "read_ban_date")]
+    #[serde(default = "today", deserialize_with = "read_ban_date")]
     pub created: String,
+    #[serde(default = "unknown_source", deserialize_with = "read_ban_text")]
     pub source: String,
-    #[serde(deserialize_with = "read_ban_date")]
+    #[serde(default = "forever", deserialize_with = "read_ban_date")]
     pub expires: String,
     /// Vanilla leaves this out when none was given.
-    #[serde(default = "default_reason")]
+    #[serde(default = "default_reason", deserialize_with = "read_ban_text")]
     pub reason: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IpBanEntry {
+    #[serde(deserialize_with = "read_text")]
     pub ip: String,
-    #[serde(deserialize_with = "read_ban_date")]
+    #[serde(default = "today", deserialize_with = "read_ban_date")]
     pub created: String,
+    #[serde(default = "unknown_source", deserialize_with = "read_ban_text")]
     pub source: String,
-    #[serde(deserialize_with = "read_ban_date")]
+    #[serde(default = "forever", deserialize_with = "read_ban_date")]
     pub expires: String,
     /// Vanilla leaves this out when none was given.
-    #[serde(default = "default_reason")]
+    #[serde(default = "default_reason", deserialize_with = "read_ban_text")]
     pub reason: String,
+}
+
+fn today() -> String {
+    format_ban_date(now())
+}
+
+fn unknown_source() -> String {
+    "(Unknown)".to_owned()
+}
+
+fn forever() -> String {
+    "forever".to_owned()
 }
 
 fn default_reason() -> String {
     DEFAULT_BAN_REASON.to_owned()
+}
+
+impl Listed for OpEntry {
+    const FILE: &'static str = "ops.json";
+    type Key<'a> = Uuid;
+    fn key(&self) -> Uuid {
+        self.uuid
+    }
+}
+
+impl Listed for WhitelistEntry {
+    const FILE: &'static str = "whitelist.json";
+    type Key<'a> = Uuid;
+    fn key(&self) -> Uuid {
+        self.uuid
+    }
+}
+
+impl Listed for PlayerBanEntry {
+    const FILE: &'static str = "banned-players.json";
+    type Key<'a> = Uuid;
+    fn key(&self) -> Uuid {
+        self.uuid
+    }
+}
+
+impl Listed for IpBanEntry {
+    const FILE: &'static str = "banned-ips.json";
+    type Key<'a> = &'a str;
+    fn key(&self) -> &str {
+        &self.ip
+    }
 }
 
 impl PlayerBanEntry {
@@ -108,46 +139,33 @@ impl IpBanEntry {
 #[derive(Default)]
 pub struct AdminLists {
     pub notices: Notices,
-    #[cfg(not(target_arch = "wasm32"))]
+    /// Local lists have no folder and live only for this session.
     dir: Option<PathBuf>,
-    ops: Vec<OpEntry>,
-    whitelist: Vec<WhitelistEntry>,
+    ops: List<OpEntry>,
+    whitelist: List<WhitelistEntry>,
     whitelist_enabled: bool,
-    banned_players: Vec<PlayerBanEntry>,
-    banned_ips: Vec<IpBanEntry>,
+    banned_players: List<PlayerBanEntry>,
+    banned_ips: List<IpBanEntry>,
 }
 
 impl AdminLists {
+    /// Fails if a ban list can't be read, since starting without it would
+    /// lift every ban. Without the operators or the whitelist nobody gets in
+    /// who shouldn't, so those start empty.
     #[cfg(not(target_arch = "wasm32"))]
-    fn write_list<T: Serialize>(&self, name: &str, entries: &[T]) {
-        if let Some(dir) = &self.dir {
-            write_list(&dir.join(name), entries, name);
-        }
-    }
-
-    // Local lists live only for this session.
-    #[cfg(target_arch = "wasm32")]
-    fn write_list<T>(&self, _: &str, _: &[T]) {}
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn load(dir: impl Into<PathBuf>, whitelist_enabled: bool) -> Self {
+    pub fn load(dir: impl Into<PathBuf>, whitelist_enabled: bool) -> Result<Self, String> {
         let dir = dir.into();
-        let mut ops: Vec<OpEntry> = read_list(&dir.join(OPS_FILE), OPS_FILE);
-        for entry in &mut ops {
-            entry.level = entry.level.min(4);
-        }
-        let whitelist = read_list(&dir.join(WHITELIST_FILE), WHITELIST_FILE);
-        let banned_players = read_list(&dir.join(BANNED_PLAYERS_FILE), BANNED_PLAYERS_FILE);
-        let banned_ips = read_list(&dir.join(BANNED_IPS_FILE), BANNED_IPS_FILE);
-        Self {
+        let refuse =
+            |error| format!("{error}. Fix the file, or move it away to start without its bans");
+        Ok(Self {
             notices: Notices::default(),
-            dir: Some(dir),
-            ops,
-            whitelist,
+            ops: List::read_or_empty(&dir),
+            whitelist: List::read_or_empty(&dir),
             whitelist_enabled,
-            banned_players,
-            banned_ips,
-        }
+            banned_players: List::read(&dir).map_err(refuse)?,
+            banned_ips: List::read(&dir).map_err(refuse)?,
+            dir: Some(dir),
+        })
     }
 
     pub fn permission(&self, uuid: Uuid) -> u8 {
@@ -157,8 +175,10 @@ impl AdminLists {
             .map_or(0, |entry| entry.level)
     }
 
+    /// Counts operators in the file that couldn't be read, so a damaged list
+    /// doesn't open the spawn area to everyone.
     pub fn has_operators(&self) -> bool {
-        !self.ops.is_empty()
+        !self.ops.is_empty() || self.ops.incomplete()
     }
 
     pub fn is_operator(&self, uuid: Uuid) -> bool {
@@ -196,7 +216,7 @@ impl AdminLists {
         self.notices
             .send_with("operators/added", || notices::operator(&entry));
         self.ops.push(entry);
-        self.write_list(OPS_FILE, &self.ops);
+        self.ops.save(self.dir.as_deref());
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -211,7 +231,7 @@ impl AdminLists {
         let entry = self.ops.remove(index);
         self.notices
             .send_with("operators/removed", || notices::operator(&entry));
-        self.write_list(OPS_FILE, &self.ops);
+        self.ops.save(self.dir.as_deref());
         true
     }
 
@@ -234,7 +254,7 @@ impl AdminLists {
     pub fn reload_whitelist(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(dir) = &self.dir {
-            self.whitelist = read_list(&dir.join(WHITELIST_FILE), WHITELIST_FILE);
+            self.whitelist.reload(dir);
         }
     }
 
@@ -245,7 +265,7 @@ impl AdminLists {
         self.notices
             .send_with("allowlist/added", || notices::player(uuid, &name));
         self.whitelist.push(WhitelistEntry { uuid, name });
-        self.write_list(WHITELIST_FILE, &self.whitelist);
+        self.whitelist.save(self.dir.as_deref());
         true
     }
 
@@ -256,7 +276,7 @@ impl AdminLists {
         let entry = self.whitelist.remove(index);
         self.notices
             .send_with("allowlist/removed", || notices::player(uuid, &entry.name));
-        self.write_list(WHITELIST_FILE, &self.whitelist);
+        self.whitelist.save(self.dir.as_deref());
         true
     }
 
@@ -312,7 +332,7 @@ impl AdminLists {
         self.notices
             .send_with("bans/added", || notices::ban(&entry));
         self.banned_players.push(entry.clone());
-        self.write_list(BANNED_PLAYERS_FILE, &self.banned_players);
+        self.banned_players.save(self.dir.as_deref());
         entry
     }
 
@@ -325,7 +345,7 @@ impl AdminLists {
         let entry = self.banned_players.remove(index);
         self.notices
             .send_with("bans/removed", || notices::player(uuid, &entry.name));
-        self.write_list(BANNED_PLAYERS_FILE, &self.banned_players);
+        self.banned_players.save(self.dir.as_deref());
         true
     }
 
@@ -360,7 +380,7 @@ impl AdminLists {
         self.notices
             .send_with("ip_bans/added", || notices::ip_ban(&entry));
         self.banned_ips.push(entry.clone());
-        self.write_list(BANNED_IPS_FILE, &self.banned_ips);
+        self.banned_ips.save(self.dir.as_deref());
         entry
     }
 
@@ -372,18 +392,18 @@ impl AdminLists {
             return false;
         }
         self.notices.send_with("ip_bans/removed", || ip.into());
-        self.write_list(BANNED_IPS_FILE, &self.banned_ips);
+        self.banned_ips.save(self.dir.as_deref());
         true
     }
 
     pub fn banned_players(&mut self) -> Vec<PlayerBanEntry> {
         self.prune_expired_players();
-        self.banned_players.clone()
+        self.banned_players.to_vec()
     }
 
     pub fn banned_ips(&mut self) -> Vec<IpBanEntry> {
         self.prune_expired_ips();
-        self.banned_ips.clone()
+        self.banned_ips.to_vec()
     }
 
     fn profiles(&self) -> impl Iterator<Item = (Uuid, &str)> {
@@ -454,7 +474,7 @@ impl AdminLists {
         self.banned_players
             .retain(|entry| !is_expired(&entry.expires, now));
         if self.banned_players.len() != before {
-            self.write_list(BANNED_PLAYERS_FILE, &self.banned_players);
+            self.banned_players.save(self.dir.as_deref());
         }
     }
 
@@ -464,7 +484,7 @@ impl AdminLists {
         self.banned_ips
             .retain(|entry| !is_expired(&entry.expires, now));
         if self.banned_ips.len() != before {
-            self.write_list(BANNED_IPS_FILE, &self.banned_ips);
+            self.banned_ips.save(self.dir.as_deref());
         }
     }
 }
@@ -488,37 +508,6 @@ fn ban_disconnect_json(
     base.to_string()
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn read_list<T: for<'de> Deserialize<'de>>(path: &Path, label: &str) -> Vec<T> {
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Vec::new(),
-        Err(error) => {
-            warn!(%error, "could not read {label}");
-            return Vec::new();
-        }
-    };
-    match serde_json::from_slice(&bytes) {
-        Ok(entries) => entries,
-        Err(error) => {
-            warn!(%error, "could not parse {label}");
-            Vec::new()
-        }
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn write_list<T: Serialize>(path: &Path, entries: &[T], label: &str) {
-    let Ok(bytes) = serde_json::to_vec_pretty(entries) else {
-        warn!("could not encode {label}");
-        return;
-    };
-    let temp = path.with_extension("json.tmp");
-    if let Err(error) = fs::write(&temp, &bytes).and_then(|()| fs::rename(&temp, path)) {
-        warn!(%error, "could not write {label}");
-    }
-}
-
 fn now() -> OffsetDateTime {
     crate::host::system_time()
         .duration_since(UNIX_EPOCH)
@@ -530,16 +519,6 @@ fn now() -> OffsetDateTime {
 const BAN_DATE: &[time::format_description::BorrowedFormatItem<'static>] = time::macros::format_description!(
     "[year]-[month]-[day] [hour]:[minute]:[second] [offset_hour sign:mandatory][offset_minute]"
 );
-
-/// Keeps whatever it can't read as a date, so one bad entry doesn't lose the
-/// list. Such a ban never ends.
-fn read_ban_date<'de, D: serde::Deserializer<'de>>(input: D) -> Result<String, D::Error> {
-    let text = match serde_json::Value::deserialize(input)? {
-        serde_json::Value::String(text) => text,
-        other => other.to_string(),
-    };
-    Ok(parse_ban_date(&text).map_or(text, format_ban_date))
-}
 
 /// The same instant on the server's clock, or as it is if that falls outside
 /// the years a date can hold.
@@ -592,7 +571,16 @@ fn is_expired(expires: &str, now: OffsetDateTime) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::{IpAddr, Ipv4Addr};
+    use std::{
+        fs,
+        net::{IpAddr, Ipv4Addr},
+        path::Path,
+    };
+
+    const OPS_FILE: &str = OpEntry::FILE;
+    const WHITELIST_FILE: &str = WhitelistEntry::FILE;
+    const BANNED_PLAYERS_FILE: &str = PlayerBanEntry::FILE;
+    const BANNED_IPS_FILE: &str = IpBanEntry::FILE;
 
     fn temp_dir(tag: &str) -> PathBuf {
         let dir =
@@ -660,7 +648,7 @@ mod tests {
         let bob = Uuid::parse_str("fedcba98-7654-3210-fedc-ba9876543210").unwrap();
         let charlie = Uuid::parse_str("11111111-2222-3333-4444-555555555555").unwrap();
 
-        let mut lists = AdminLists::load(&dir, true);
+        let mut lists = AdminLists::load(&dir, true).unwrap();
         assert_eq!(lists.permission(alice), 4);
         assert!(lists.bypasses_player_limit(alice));
         assert!(
@@ -693,12 +681,419 @@ mod tests {
         assert!(lists.op(charlie, "Charlie".into()));
         assert!(lists.deop(alice));
 
-        let reloaded = AdminLists::load(&dir, true);
+        let reloaded = AdminLists::load(&dir, true).unwrap();
         assert_eq!(reloaded.permission(alice), 0);
         assert_eq!(reloaded.permission(charlie), 4);
         assert_eq!(reloaded.whitelist_names(), vec!["Alice", "Charlie"]);
 
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    const PLAYER_FILES: [&str; 3] = [OPS_FILE, WHITELIST_FILE, BANNED_PLAYERS_FILE];
+    const FILES: [&str; 4] = [
+        OPS_FILE,
+        WHITELIST_FILE,
+        BANNED_PLAYERS_FILE,
+        BANNED_IPS_FILE,
+    ];
+    const LOCAL: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
+
+    /// A full entry for a player or address known by number.
+    fn entry(file: &str, id: u8) -> serde_json::Value {
+        let mut entry = serde_json::json!({
+            "uuid": Uuid::from_u128(id.into()).to_string(), "name": format!("Player{id}"),
+            "ip": format!("192.0.2.{id}"), "level": 3, "bypassesPlayerLimit": true,
+            "created": "2026-12-06 20:00:00 +0000", "source": "Server",
+            "expires": "forever", "reason": "testing",
+        });
+        let unused: &[&str] = match file {
+            OPS_FILE => &["ip", "created", "source", "expires", "reason"],
+            BANNED_PLAYERS_FILE => &["ip", "level", "bypassesPlayerLimit"],
+            BANNED_IPS_FILE => &["uuid", "name", "level", "bypassesPlayerLimit"],
+            _ => &[
+                "ip",
+                "level",
+                "bypassesPlayerLimit",
+                "created",
+                "source",
+                "expires",
+                "reason",
+            ],
+        };
+        for key in unused {
+            entry.as_object_mut().unwrap().remove(*key);
+        }
+        entry
+    }
+
+    fn good(file: &str) -> String {
+        serde_json::to_string_pretty(&[entry(file, 1), entry(file, 2), entry(file, 3)]).unwrap()
+    }
+
+    /// The numbers in effect in one list.
+    fn listed(lists: &AdminLists, file: &str) -> Vec<u128> {
+        let ids: Vec<Uuid> = match file {
+            OPS_FILE => lists.ops.iter().map(|e| e.uuid).collect(),
+            WHITELIST_FILE => lists.whitelist.iter().map(|e| e.uuid).collect(),
+            BANNED_PLAYERS_FILE => lists.banned_players.iter().map(|e| e.uuid).collect(),
+            _ => {
+                let last = |e: &IpBanEntry| e.ip.rsplit('.').next().unwrap().parse().unwrap();
+                return lists.banned_ips.iter().map(last).collect();
+            }
+        };
+        ids.into_iter().map(|id| id.as_u128()).collect()
+    }
+
+    /// Adds number 9 to every list, as a command would.
+    fn change(lists: &mut AdminLists) {
+        let id = Uuid::from_u128(9);
+        lists.grant(id, "Player9".into(), 4);
+        lists.whitelist_add(id, "Player9".into());
+        lists.ban_player(id, "Player9".into(), "Server".into(), None);
+        lists.ban_ip("192.0.2.9".into(), "Server".into(), None);
+    }
+
+    #[test]
+    fn one_bad_entry_costs_only_itself() {
+        use serde_json::{Value, json};
+        let with = |file, key: &str, value| {
+            let mut entry = entry(file, 2);
+            entry[key] = value;
+            entry
+        };
+        let mut cases: Vec<(&str, Value)> = Vec::new();
+        for file in FILES {
+            for bad in [
+                json!({}),
+                json!(null),
+                json!("Player2"),
+                json!(5),
+                json!([]),
+            ] {
+                cases.push((file, bad));
+            }
+        }
+        for file in PLAYER_FILES {
+            cases.push((file, json!({ "name": "Player2" })));
+            cases.push((file, json!({ "uuid": Uuid::from_u128(2).to_string() })));
+            cases.push((file, with(file, "name", json!(null))));
+            for uuid in [
+                json!("nonsense"),
+                json!(""),
+                json!(5),
+                json!(null),
+                json!({}),
+            ] {
+                cases.push((file, with(file, "uuid", uuid)));
+            }
+        }
+        for level in [json!("high"), json!(null), json!(true)] {
+            cases.push((OPS_FILE, with(OPS_FILE, "level", level)));
+        }
+        let bad = with(OPS_FILE, "bypassesPlayerLimit", json!({}));
+        cases.push((OPS_FILE, bad));
+        cases.push((BANNED_IPS_FILE, with(BANNED_IPS_FILE, "ip", json!(null))));
+
+        for (file, bad) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join(file);
+            fs::write(
+                &path,
+                json!([entry(file, 1), bad, entry(file, 3)]).to_string(),
+            )
+            .unwrap();
+            // The second time round reads what the first wrote.
+            for expected in [&[1, 3][..], &[1, 3, 9]] {
+                let mut lists = AdminLists::load(dir.path(), true).unwrap();
+                assert_eq!(listed(&lists, file), expected, "{file} with {bad}");
+                change(&mut lists);
+                let saved: Vec<Value> = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+                assert!(saved.contains(&bad), "{file} lost {bad}");
+                assert_eq!(saved.len(), 4);
+            }
+            let names = fs::read_dir(dir.path()).unwrap();
+            assert_eq!(names.count(), FILES.len(), "no copy is needed");
+        }
+    }
+
+    #[test]
+    fn odd_values_read_as_in_vanilla() {
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        let write = |file: &str, entries: serde_json::Value| {
+            fs::write(dir.path().join(file), entries.to_string()).unwrap();
+        };
+        let levels = [
+            (json!("2"), 2),
+            (json!(2.7), 2),
+            (json!(9), 4),
+            (json!(-1), 0),
+            (json!(4_294_967_298_i64), 2),
+        ];
+        let mut ops: Vec<_> = (1..)
+            .zip(&levels)
+            .map(|(id, (level, _))| {
+                let mut op = entry(OPS_FILE, id);
+                op["level"] = level.clone();
+                op
+            })
+            .collect();
+        // Vanilla gives an operator without a level the lowest.
+        ops.push(
+            json!({ "uuid": "1-2-3-4-5", "name": 7, "bypassesPlayerLimit": "TRUE", "note": 1 }),
+        );
+        write(OPS_FILE, json!(ops));
+        write(
+            BANNED_IPS_FILE,
+            json!([
+                { "ip": "192.0.2.1" },
+                { "ip": "192.0.2.2", "source": null, "reason": {}, "created": [], "expires": {} },
+            ]),
+        );
+        let mut lists = AdminLists::load(dir.path(), false).unwrap();
+        for (id, (_, level)) in (1..).zip(levels) {
+            assert_eq!(lists.permission(Uuid::from_u128(id)), level);
+        }
+        let short = Uuid::parse_str("00000001-0002-0003-0004-000000000005").unwrap();
+        assert!(lists.is_operator(short) && lists.bypasses_player_limit(short));
+        assert_eq!(lists.permission(short), 0);
+        assert_eq!(lists.profile_by_id(short).unwrap().1, "7");
+        for ip in [[192, 0, 2, 1], [192, 0, 2, 2]] {
+            assert!(lists.check_login(Uuid::max(), ip.into()).is_err());
+        }
+        assert_eq!(lists.banned_ips()[0].source, "(Unknown)");
+    }
+
+    #[test]
+    fn the_last_of_two_entries_counts() {
+        for file in FILES {
+            let dir = tempfile::tempdir().unwrap();
+            let mut last = entry(file, 1);
+            if file == OPS_FILE {
+                last["level"] = 1.into();
+            }
+            let entries = serde_json::json!([entry(file, 1), entry(file, 2), last]);
+            fs::write(dir.path().join(file), entries.to_string()).unwrap();
+            let mut lists = AdminLists::load(dir.path(), false).unwrap();
+            assert_eq!(listed(&lists, file), [2, 1]);
+            let id = Uuid::from_u128(1);
+            if file == OPS_FILE {
+                assert_eq!(lists.permission(id), 1);
+            }
+            lists.deop(id);
+            lists.whitelist_remove(id);
+            lists.pardon_player(id);
+            lists.pardon_ip("192.0.2.1");
+            assert_eq!(listed(&lists, file), [2]);
+        }
+    }
+
+    #[test]
+    fn loose_json_reads_as_in_vanilla() {
+        for file in FILES {
+            let good = good(file);
+            for text in [
+                format!("\u{feff}{good}"),
+                format!("// People\n# and more\n/* here */{good}"),
+                good.replace("\n  },", "\n  } // gone, but not forgotten\n,"),
+                good.replace('"', "'"),
+                good.replace("\": ", ": ").replace("    \"", "    "),
+                good.replace("},", "};"),
+                good.replace("\n]", ",\n]"),
+                good.replace("\n  }", ",\n  }"),
+            ] {
+                let dir = tempfile::tempdir().unwrap();
+                fs::write(dir.path().join(file), &text).unwrap();
+                let lists = AdminLists::load(dir.path(), false).expect(&text);
+                assert_eq!(listed(&lists, file), [1, 2, 3], "{text}");
+                assert!(!lists.ops.incomplete());
+            }
+            for text in ["", " \n", "\u{feff}", "[]"] {
+                let dir = tempfile::tempdir().unwrap();
+                fs::write(dir.path().join(file), text).unwrap();
+                let lists = AdminLists::load(dir.path(), false).unwrap();
+                assert!(listed(&lists, file).is_empty());
+                assert!(!lists.ops.incomplete());
+            }
+        }
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_parsed_is_never_lost() {
+        for file in FILES {
+            let good = good(file);
+            for text in [
+                &good[..good.len() / 2],
+                &good[..good.len() - 2],
+                &good[..good.len() - 8],
+                "null",
+                "{}",
+                "\"Player1\"",
+                &format!("{good}]"),
+                &good.replacen(':', "", 1),
+                &good.replacen('{', "{ level: 1 2,", 1),
+                &format!("/* {good}"),
+            ] {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join(file);
+                fs::write(&path, text).unwrap();
+                let lists = AdminLists::load(dir.path(), true);
+                if [BANNED_PLAYERS_FILE, BANNED_IPS_FILE].contains(&file) {
+                    // Nobody gets in while the bans are unknown.
+                    assert!(lists.err().unwrap().contains(file), "{text}");
+                    assert_eq!(fs::read_to_string(&path).unwrap(), text);
+                    continue;
+                }
+                let mut lists = lists.unwrap();
+                assert!(lists.check_login(Uuid::from_u128(1), LOCAL).is_err());
+                assert_eq!(lists.has_operators(), file == OPS_FILE);
+                let copy = |n| dir.path().join(format!("{file}.unreadable-{n}"));
+                fs::write(copy(1), "from an earlier start").unwrap();
+                change(&mut lists);
+                lists.deop(Uuid::from_u128(9));
+                lists.whitelist_remove(Uuid::from_u128(9));
+                assert_eq!(
+                    fs::read_to_string(copy(1)).unwrap(),
+                    "from an earlier start"
+                );
+                assert_eq!(fs::read_to_string(copy(2)).unwrap(), text);
+                assert!(!copy(3).exists());
+                assert_eq!(fs::read_to_string(&path).unwrap(), "[]");
+                assert!(!lists.has_operators());
+            }
+        }
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_opened_is_never_lost() {
+        for file in FILES {
+            for folder in [true, false] {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join(file);
+                if folder {
+                    fs::create_dir(&path).unwrap();
+                } else {
+                    fs::write(&path, good(file)).unwrap();
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+                    }
+                    if fs::read(&path).is_ok() {
+                        continue; // Nothing stops root.
+                    }
+                }
+                let lists = AdminLists::load(dir.path(), true);
+                if [BANNED_PLAYERS_FILE, BANNED_IPS_FILE].contains(&file) {
+                    assert!(lists.err().unwrap().contains(file));
+                    continue;
+                }
+                let mut lists = lists.unwrap();
+                assert!(lists.check_login(Uuid::from_u128(1), LOCAL).is_err());
+                change(&mut lists);
+                let copy = dir.path().join(format!("{file}.unreadable-1"));
+                assert_eq!(copy.is_dir(), folder);
+                assert!(copy.exists());
+                assert_eq!(
+                    listed(&AdminLists::load(dir.path(), true).unwrap(), file),
+                    [9]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_failed_reload_keeps_the_whitelist() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(WHITELIST_FILE);
+        fs::write(&path, good(WHITELIST_FILE)).unwrap();
+        let mut lists = AdminLists::load(dir.path(), true).unwrap();
+        fs::write(&path, "[{").unwrap();
+        lists.reload_whitelist();
+        assert_eq!(listed(&lists, WHITELIST_FILE), [1, 2, 3]);
+        assert!(lists.check_login(Uuid::from_u128(4), LOCAL).is_err());
+        change(&mut lists);
+        let copy = dir.path().join("whitelist.json.unreadable-1");
+        assert_eq!(fs::read_to_string(copy).unwrap(), "[{");
+        lists.reload_whitelist();
+        assert_eq!(listed(&lists, WHITELIST_FILE), [1, 2, 3, 9]);
+    }
+
+    /// Set `GLOWBERRY_LIST_TRACE` to a recording from `tools/admin-probe/lists.py`.
+    #[test]
+    fn damaged_lists_match_vanilla() {
+        use serde_json::{Value, json};
+        let Some(trace) = std::env::var_os("GLOWBERRY_LIST_TRACE") else {
+            return;
+        };
+        let trace = Path::new(&trace);
+        let read =
+            |path: &Path| -> Value { serde_json::from_slice(&fs::read(path).unwrap()).unwrap() };
+        let sorted = |mut entries: Vec<Value>| {
+            entries.sort_by_key(Value::to_string);
+            entries
+        };
+        let vanilla = read(&trace.join("vanilla.json"));
+        for (case, results) in vanilla.as_object().unwrap() {
+            for file in FILES {
+                let result = &results[file.strip_suffix(".json").unwrap()];
+                let dir = tempfile::tempdir().unwrap();
+                let before = trace.join("before").join(case).join(file);
+                if before.exists() {
+                    fs::copy(before, dir.path().join(file)).unwrap();
+                }
+                let mut entries = result["entries"].as_array().unwrap().clone();
+                for entry in &mut entries {
+                    if entry["reason"].is_null() && file.starts_with("banned") {
+                        entry["reason"] = DEFAULT_BAN_REASON.into();
+                    }
+                }
+                let Ok(mut lists) = AdminLists::load(dir.path(), true) else {
+                    assert!(!result["error"].is_null(), "{case}: refused {file}");
+                    continue;
+                };
+                let ours: Vec<Value> = match file {
+                    OPS_FILE => lists.ops.iter().map(|e| json!(e)).collect(),
+                    WHITELIST_FILE => lists.whitelist.iter().map(|e| json!(e)).collect(),
+                    BANNED_PLAYERS_FILE => lists
+                        .banned_players
+                        .iter()
+                        .map(|e| {
+                            json!({ "uuid": e.uuid.to_string(), "name": e.name, "source": e.source,
+                            "reason": e.reason, "forever": e.until().is_none() })
+                        })
+                        .collect(),
+                    _ => lists
+                        .banned_ips
+                        .iter()
+                        .map(|e| {
+                            json!({ "ip": e.ip, "source": e.source, "reason": e.reason,
+                            "forever": e.until().is_none() })
+                        })
+                        .collect(),
+                };
+                // Vanilla ignores a UUID without dashes. Glowberry takes it.
+                if result["error"].is_null() && (case != "bare subject" || file == BANNED_IPS_FILE)
+                {
+                    assert_eq!(sorted(ours), sorted(entries), "{case}: {file}");
+                } else {
+                    for entry in entries {
+                        assert!(ours.contains(&entry), "{case}: {file} lost {entry}");
+                    }
+                }
+                // Nothing vanilla would still have on disk may be missing.
+                change(&mut lists);
+                let who = |entry: &Value| entry.get("uuid").or(entry.get("ip")).cloned();
+                let after = read(&dir.path().join(file));
+                let after: Vec<_> = after.as_array().unwrap().iter().map(who).collect();
+                for entry in result["entries"].as_array().unwrap() {
+                    // Both drop a ban that has run out.
+                    if case != "past expires" {
+                        assert!(after.contains(&who(entry)), "{case}: {file} lost {entry}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -719,7 +1114,7 @@ mod tests {
 ]"#,
         )
         .unwrap();
-        let mut lists = AdminLists::load(&dir, false);
+        let mut lists = AdminLists::load(&dir, false).unwrap();
         assert!(
             lists
                 .check_login(bob, IpAddr::V4(Ipv4Addr::LOCALHOST))
@@ -767,7 +1162,7 @@ mod tests {
         fs::write(dir.path().join(BANNED_IPS_FILE), json!(ips).to_string()).unwrap();
         // The second time round reads what the first wrote.
         for _ in 0..2 {
-            let mut lists = AdminLists::load(dir.path(), false);
+            let mut lists = AdminLists::load(dir.path(), false).unwrap();
             for i in 0..dates.len() {
                 let id = Uuid::from_u128(i as u128);
                 let ip = Ipv4Addr::new(192, 0, 2, i as u8).into();
@@ -806,7 +1201,7 @@ mod tests {
             format!(r#""uuid": "{id}", "name": "Eve""#),
         );
         write(BANNED_IPS_FILE, r#""ip": "192.0.2.1""#.to_owned());
-        let mut lists = AdminLists::load(dir.path(), false);
+        let mut lists = AdminLists::load(dir.path(), false).unwrap();
         let ip = Ipv4Addr::new(192, 0, 2, 1).into();
         let local = Ipv4Addr::LOCALHOST.into();
         assert!(lists.check_login(id, local).is_err());
@@ -822,7 +1217,7 @@ mod tests {
             include_bytes!("../../../tools/admin-probe/expiry.json"),
         )
         .unwrap();
-        let mut lists = AdminLists::load(dir.path(), false);
+        let mut lists = AdminLists::load(dir.path(), false).unwrap();
         for name in ["timed", "snow"] {
             let uuid = crate::net::offline_uuid(name);
             let json = lists

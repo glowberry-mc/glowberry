@@ -37,7 +37,7 @@ fn reader_level(dir: &TestWorld, game: &Game, level: u8) {
         game.players[1].uuid
     );
     std::fs::write(dir.0.join("ops.json"), ops).unwrap();
-    *game.shared.admin.write().unwrap() = crate::admin::AdminLists::load(&dir.0, false);
+    *game.shared.admin.write().unwrap() = crate::admin::AdminLists::load(&dir.0, false).unwrap();
 }
 
 fn stack(name: &str) -> ItemStack {

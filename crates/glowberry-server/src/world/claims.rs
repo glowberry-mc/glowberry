@@ -49,6 +49,7 @@ impl Claims {
             Ok(None) => Self::default(),
             Err(error) => {
                 tracing::warn!(%error, "could not read villager claims");
+                crate::damaged::keep_copy(&path);
                 Self::default()
             }
         }

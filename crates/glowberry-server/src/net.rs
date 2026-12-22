@@ -977,10 +977,13 @@ mod tests {
             },
             online: AtomicUsize::new(0),
             session_id: Uuid::nil(),
-            admin: std::sync::RwLock::new(crate::admin::AdminLists::load(
-                std::env::temp_dir().join("glowberry-net-test-empty"),
-                false,
-            )),
+            admin: std::sync::RwLock::new(
+                crate::admin::AdminLists::load(
+                    std::env::temp_dir().join("glowberry-net-test-empty"),
+                    false,
+                )
+                .unwrap(),
+            ),
             shutdown: tokio::sync::Notify::new(),
         }
     }
@@ -1649,7 +1652,7 @@ mod tests {
     #[test]
     fn mapped_peer_matches_ipv4_ban() {
         let dir = tempfile::tempdir().unwrap();
-        let mut lists = crate::admin::AdminLists::load(dir.path(), false);
+        let mut lists = crate::admin::AdminLists::load(dir.path(), false).unwrap();
         lists
             .ban_ip("192.0.2.1".into(), "Server".into(), None)
             .unwrap();
@@ -1733,7 +1736,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
 
         let shared = Shared {
-            admin: std::sync::RwLock::new(crate::admin::AdminLists::load(&dir, true)),
+            admin: std::sync::RwLock::new(crate::admin::AdminLists::load(&dir, true).unwrap()),
             ..offline()
         };
         let (mut client, server) = start(shared, Logins::default()).await;
@@ -1745,7 +1748,7 @@ mod tests {
         );
         assert!(server.await.unwrap().is_err());
 
-        let mut lists = crate::admin::AdminLists::load(&dir, false);
+        let mut lists = crate::admin::AdminLists::load(&dir, false).unwrap();
         lists.ban_player(
             offline_uuid("Bob"),
             "Bob".into(),
@@ -1763,7 +1766,7 @@ mod tests {
         assert_eq!(reason["with"][0], "Rule break");
         assert!(server.await.unwrap().is_err());
 
-        let mut lists = crate::admin::AdminLists::load(&dir, false);
+        let mut lists = crate::admin::AdminLists::load(&dir, false).unwrap();
         lists.ban_ip("127.0.0.1".into(), "Server".into(), Some("Spam".into()));
         let shared = Shared {
             admin: std::sync::RwLock::new(lists),
