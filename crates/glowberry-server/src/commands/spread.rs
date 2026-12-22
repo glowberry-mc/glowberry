@@ -262,7 +262,8 @@ impl Spread {
             let mut moved = false;
             for index in 0..self.groups.len() {
                 let group = &self.groups[index];
-                let found = if group.at.iter().any(|n| n.abs() > REACH) {
+                let found = if !group.at.iter().all(|n| n.abs() <= REACH) {
+                    // Nor is there any at a place that isn't a number.
                     None
                 } else {
                     // Whoever lands past the edge ends up on it, so that is

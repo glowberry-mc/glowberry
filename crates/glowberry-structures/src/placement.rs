@@ -35,6 +35,10 @@ use crate::{
     start::{Bounds, Start},
 };
 
+/// About as far out as vanilla looks at a chunk, well past the edge of the
+/// world. A command can search from the last integer.
+const FURTHEST: i32 = 2_097_000;
+
 /// What a start may ask about ground that hasn't been generated yet.
 pub trait Terrain {
     /// One above the highest block the terrain's estimate of a column has
@@ -584,7 +588,8 @@ impl Structures {
                     .find_map(|((x, z), index)| {
                         let cell = (from.0 + x * spacing, from.1 + z * spacing);
                         let chunk = self.candidate(&set.spread, cell);
-                        self.fits(terrain, set, chunk, target.structures)
+                        let near = [chunk.0, chunk.1].map(|n| (-FURTHEST..=FURTHEST).contains(&n));
+                        (near == [true; 2] && self.fits(terrain, set, chunk, target.structures))
                             .then_some((chunk, index))
                     });
                 let Some((chunk, index)) = found else {
@@ -880,4 +885,57 @@ fn concurrent_start_lookups_compute_once() {
         single.calls.load(Ordering::SeqCst),
         "concurrent lookups should compute the candidate only once"
     );
+}
+
+#[cfg(test)]
+#[test]
+fn searches_past_the_last_chunk_find_nothing() {
+    struct Plains(u16);
+
+    impl Terrain for Plains {
+        fn height(&self, _: Heightmap, _: i32, _: i32) -> i32 {
+            64
+        }
+        fn biome(&self, _: [i32; 3]) -> u16 {
+            self.0
+        }
+        fn sea_level(&self) -> i32 {
+            63
+        }
+        fn column(&self, _: i32, _: i32) -> Box<[Estimate]> {
+            vec![Estimate::Air; 384].into_boxed_slice()
+        }
+        fn is_cold(&self, _: u16, _: [i32; 3]) -> bool {
+            false
+        }
+    }
+
+    let tag = TagKey::lookup(
+        "minecraft:worldgen/biome",
+        "minecraft:has_structure/village_plains",
+    );
+    let plains = Plains(tag.unwrap().ids()[0]);
+    let structures = Structures::overworld(42);
+    let target = glowberry_data::villagers::MapTarget {
+        structures: &["minecraft:village_plains"],
+        decoration: "",
+        radius: 3,
+        zoom: 0,
+        skip_known: false,
+    };
+    let search = |x: i32, z: i32| {
+        structures.exploration_candidate(&plains, (x >> 4, z >> 4), target, &mut 0)
+    };
+    // The second is past the edge of the world, where vanilla still looks.
+    assert!(search(0, 0).is_some());
+    assert!(search(-30_000_100, -30_000_100).is_some());
+    for (x, z) in [
+        (1 << 30, 0),
+        (2_147_480_000, 0),
+        (i32::MAX, i32::MAX),
+        (i32::MIN, 0),
+        (i32::MIN, i32::MAX),
+    ] {
+        assert_eq!(search(x, z), None, "{x} {z}");
+    }
 }
