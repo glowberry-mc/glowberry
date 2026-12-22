@@ -2219,14 +2219,16 @@ fn jumps_cost_what_vanilla_charges() {
     let id = EffectId::named("minecraft:jump_boost").unwrap();
     game.add_effect(Living::Player(0), Effect::new(id, 9999, 1, true));
     let (mut y, mut speed) = (100., 0.62);
+    movement_tick(&mut game);
     while y + speed > 100. {
         y += speed;
         speed = (speed - 0.08) * 0.98;
-        hop(&mut game, [(y, false)]);
-        if y + speed > 100. {
-            assert!(!game.players[0].on_ground, "{y}");
-        }
+        let z = game.players[0].position[2] + 0.1;
+        report(&mut game, y, z, false);
         assert_eq!(jumps(&game), 1);
+        // Checked before the next report, which would overwrite it.
+        movement_tick(&mut game);
+        assert!(!game.players[0].on_ground, "{y}");
     }
     game.shutdown();
 }
