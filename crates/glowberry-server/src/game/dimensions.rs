@@ -350,7 +350,7 @@ impl Game {
             }
         }
         self.enter(Dimension::Overworld);
-        self.entities_saved(true);
+        self.entities_saved();
         self.flush_dimensions();
         self.drop_left_copies();
         for parked in self.parked.drain(..) {

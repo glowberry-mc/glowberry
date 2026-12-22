@@ -2,7 +2,7 @@
 //! with the next flush and never lets two copies of one entity live.
 
 use super::*;
-use crate::world::Dimension;
+use crate::world::{Dimension, entity_homes::Failures};
 use glowberry_data::block;
 
 fn world(name: &str) -> TestWorld {
@@ -716,6 +716,10 @@ fn a_waiting_command_keeps_the_mobs_around_its_chunks() {
     assert_eq!(revisit(&dir, Dimension::Overworld), [1]);
 }
 
+const WRITES: Failures = Failures {
+    reads: false,
+    writes: true,
+};
 const EITHER: [ChunkPos; 2] = [FAR, ChunkPos { x: 313, z: 312 }];
 
 /// The UUIDs' last words in each entity chunk and in players' files.
@@ -903,7 +907,7 @@ fn a_failed_write_is_tried_again_at_the_next_flush() {
     // removal nor the new home can be written.
     remove(&mut game, 1);
     move_pig(&mut game, 2, BESIDE);
-    game.world.homes().fail_writes(true);
+    game.world.homes().fail(WRITES);
     game.unload_chunks();
     drain(&mut game);
     assert!(game.entities.is_empty() && game.entity_chunks.is_empty());
@@ -919,7 +923,7 @@ fn a_failed_write_is_tried_again_at_the_next_flush() {
     assert_eq!(live(&game), [2]);
     game.unload_chunks();
 
-    game.world.homes().fail_writes(false);
+    game.world.homes().fail(Failures::default());
     game.save_and_flush();
     assert_eq!(game.world.homes().outstanding(), [0; 3]);
     assert_eq!(on_disk(&dir), [(Dimension::Overworld, beside, 2)]);
@@ -936,14 +940,191 @@ fn a_save_that_failed_elsewhere_does_not_free_the_copy() {
     game.save_and_flush();
     let [far, beside] = EITHER;
     cross(&mut game, 1, Dimension::Nether, BESIDE);
-    game.world.homes().fail_writes(true);
+    game.world.homes().fail(WRITES);
     game.save_and_flush();
     assert_eq!(on_disk(&dir), [(Dimension::Overworld, far, 1)]);
-    game.world.homes().fail_writes(false);
+    game.world.homes().fail(Failures::default());
     game.save_and_flush();
     assert_eq!(on_disk(&dir), [(Dimension::Nether, beside, 1)]);
     assert_eq!(game.world.homes().outstanding(), [0; 3]);
     game.shutdown();
+}
+
+const GARBAGE: &[u8] = b"not a chunk";
+
+/// Leaves an entity chunk that can't be read.
+fn spoil(dir: &TestWorld, pos: ChunkPos) {
+    let mut storage = RegionStorage::new(overworld_folder(&dir.0), Compression::default(), 1);
+    storage.write(pos.x, pos.z, GARBAGE).unwrap();
+    storage.close_all();
+}
+
+fn is_spoilt(dir: &TestWorld, pos: ChunkPos) -> bool {
+    let mut storage = RegionStorage::new(overworld_folder(&dir.0), Compression::default(), 1);
+    storage.read(pos.x, pos.z).unwrap().as_deref() == Some(GARBAGE)
+}
+
+/// Nothing can be stored in the chunk the mob reached, whether the game has
+/// seen that yet or not, so the copy it left has to stay.
+#[test]
+fn an_unreadable_chunk_keeps_neither_a_mob_nor_the_last_copy_from_it() {
+    for loaded in [false, true] {
+        let dir = world("far-unreadable");
+        blank(&dir, Dimension::Overworld);
+        let [far, beside] = EITHER;
+        spoil(&dir, beside);
+        let mut game = open(&dir);
+        pig(&mut game, 1, HERE);
+        game.save_and_flush();
+        if loaded {
+            load(&mut game, beside);
+        }
+        move_pig(&mut game, 1, BESIDE);
+        for _ in 0..2 {
+            game.save_and_flush();
+            assert_eq!(live(&game), [1]);
+            assert_eq!(stored(&dir, far), [1]);
+        }
+        for _ in 0..2 {
+            game.unload_chunks();
+            drain(&mut game);
+            assert_eq!(live(&game), if loaded { vec![1] } else { vec![] });
+        }
+        assert_eq!(stored(&dir, far), [1]);
+        assert_eq!(game.world.loaded_chunks(), 0);
+        if loaded {
+            // It can leave again, and nothing is left waiting for the chunk.
+            move_pig(&mut game, 1, HERE);
+            game.save_and_flush();
+            game.unload_chunks();
+            assert!(game.entities.is_empty() && game.entity_chunks.is_empty());
+        }
+        game.shutdown();
+        assert!(is_spoilt(&dir, beside));
+        assert_eq!(revisit(&killed(&dir), Dimension::Overworld), [1]);
+    }
+}
+
+/// A chunk that can be read again takes everything that waited for it.
+#[test]
+fn writes_wait_for_a_chunk_that_can_not_be_read() {
+    let dir = world("far-waits");
+    blank(&dir, Dimension::Overworld);
+    let [far, beside] = EITHER;
+    write_stored(&dir, beside, vec![Stack("pig", 9, vec![]).nbt(BESIDE)]);
+    let mut game = open(&dir);
+    for id in 1..=3 {
+        pig(&mut game, id, HERE);
+    }
+    game.save_and_flush();
+    game.world.homes().fail(Failures {
+        reads: true,
+        writes: false,
+    });
+    move_pig(&mut game, 1, BESIDE);
+    game.unload_chunks();
+    drain(&mut game);
+    assert!(game.entities.is_empty());
+    game.world.homes().fail(Failures::default());
+    assert_eq!(stored(&dir, far), [1, 2, 3]);
+    load(&mut game, far);
+    load(&mut game, beside);
+    assert_eq!(live(&game), [1, 2, 3, 9]);
+    game.save_and_flush();
+    assert_eq!(game.world.homes().outstanding(), [0; 3]);
+    assert_eq!(stored(&dir, far), [2, 3]);
+    assert_eq!(stored(&dir, beside), [1, 9]);
+    game.shutdown();
+}
+
+/// A kill in the middle of a crossing can leave the mob in both dimensions.
+/// Whichever loads first keeps it, riders and all.
+#[test]
+fn a_mob_stored_in_two_dimensions_only_loads_once() {
+    let template = world("far-both");
+    blank(&template, Dimension::Overworld);
+    blank(&template, Dimension::Nether);
+    let mut game = open(&template);
+    let [far, beside] = EITHER;
+    let boat = Stack("oak_boat", 1, vec![Stack("cow", 2, vec![])]).nbt(HERE);
+    game.summon("minecraft:oak_boat", HERE, boat).unwrap();
+    pig(&mut game, 3, HERE);
+    game.save_and_flush();
+    let slot = game.entities.all_slots().next().unwrap();
+    let id = game.entities.identity(slot).0;
+    game.move_entity(id, Dimension::Nether, BESIDE);
+    game.enter(Dimension::Overworld);
+    cross(&mut game, 3, Dimension::Nether, BESIDE);
+    for dimension in [Dimension::Overworld, Dimension::Nether] {
+        game.enter(dimension);
+        game.unload_chunks();
+        drain(&mut game);
+    }
+    let killed_midway = killed(&template);
+    game.shutdown();
+    let mut both = [(Dimension::Overworld, far), (Dimension::Nether, beside)];
+    let twice: Vec<_> = both
+        .iter()
+        .flat_map(|&(dimension, pos)| [1, 2, 3].map(|id| (dimension, pos, id)))
+        .collect();
+    assert_eq!(on_disk(&killed_midway), twice);
+    for _ in 0..2 {
+        let dir = killed(&killed_midway);
+        let mut game = open(&dir);
+        for (dimension, pos) in both {
+            game.enter(dimension);
+            load(&mut game, pos);
+            // The other dimension is parked, not closed.
+            hold(&mut game, dimension, pos);
+        }
+        assert!(game.entities.is_empty());
+        game.enter(both[0].0);
+        assert_eq!(live(&game), [1, 2, 3]);
+        game.save_and_flush();
+        let once = [1, 2, 3].map(|id| (both[0].0, both[0].1, id));
+        assert_eq!(on_disk(&dir), once);
+        game.shutdown();
+        both.reverse();
+    }
+}
+
+/// The same goes for the mount in a player's file.
+#[test]
+fn a_mount_that_is_live_in_another_dimension_is_not_restored() {
+    let dir = world("far-both-mount");
+    blank(&dir, Dimension::Overworld);
+    for elsewhere in [false, true] {
+        let mut game = open(&dir);
+        pig(&mut game, 1, HERE);
+        let _packets = join_probe(&mut game, HERE);
+        let player = game.players[0].uuid;
+        let slot = game.entities.find_mob_by_uuid(1).unwrap();
+        game.board_player(0, game.entities.identity(slot).0);
+        game.leave(1, None);
+        game.shutdown();
+        assert_eq!(mount_on_disk(&dir, player), Some(1));
+
+        let mut game = open(&dir);
+        if elsewhere {
+            game.enter(Dimension::Nether);
+            pig(&mut game, 1, BESIDE);
+            game.enter(Dimension::Overworld);
+        }
+        let file = glowberry_anvil::PlayerData::read(&dir.0, player.as_u128());
+        let (out, _packets) = crate::net::play_channel();
+        let joining = crate::game::Joining {
+            conn: 1,
+            ip: std::net::Ipv4Addr::LOCALHOST.into(),
+            uuid: player,
+            name: "Rider".into(),
+            properties: Vec::new(),
+            client: Default::default(),
+            out,
+        };
+        game.join(joining, Ok(file.unwrap()));
+        assert_eq!(live(&game), if elsewhere { vec![] } else { vec![1] });
+        game.shutdown();
+    }
 }
 
 struct Random(u64);
@@ -957,7 +1138,7 @@ impl Random {
 
 /// Mobs come, go, move and change dimension around two chunks in each of two
 /// dimensions, while those load, unload and save in any order and some
-/// writes fail. Whenever the IO threads have caught up, every live mob that
+/// reads and writes fail. Whenever the IO threads have caught up, every live mob that
 /// was ever saved has to be on disk, and a load may never add one that is
 /// live or gone.
 #[test]
@@ -975,12 +1156,12 @@ fn model(dir: &TestWorld, seed: u64) {
     use std::collections::{BTreeMap, BTreeSet};
     const SPOTS: [[f64; 3]; 2] = [HERE, BESIDE];
     const BOTH: [Dimension; 2] = [Dimension::Overworld, Dimension::Nether];
-    let writes_work = |game: &Game| {
+    let disk_works = |game: &Game| {
         for dimension in BOTH {
             game.world
                 .homes()
                 .in_dimension(dimension)
-                .fail_writes(false);
+                .fail(Failures::default());
         }
     };
     let mut game = open(dir);
@@ -1027,7 +1208,7 @@ fn model(dir: &TestWorld, seed: u64) {
             }
             (9, _) => game.save(),
             (10, _) => {
-                writes_work(&game);
+                disk_works(&game);
                 game.save_and_flush();
                 let disk: BTreeMap<_, _> = on_disk(dir)
                     .into_iter()
@@ -1037,7 +1218,10 @@ fn model(dir: &TestWorld, seed: u64) {
                 assert_eq!(on_disk(dir).len(), homes.len(), "seed {seed}: {log:?}");
                 assert_eq!(game.world.homes().outstanding(), [0; 3]);
             }
-            (11, _) => game.world.homes().fail_writes(random.below(2) == 0),
+            (11, _) => game.world.homes().fail(Failures {
+                reads: random.below(3) == 0,
+                writes: random.below(2) == 0,
+            }),
             _ => game.unload_chunks(),
         }
         // Sometimes the next step overtakes the IO threads.
@@ -1057,8 +1241,14 @@ fn model(dir: &TestWorld, seed: u64) {
             assert!(once && ids.iter().all(expected), "seed {seed}: {log:?}");
         }
     }
-    // Everything comes back once, first here and then after a restart.
-    writes_work(&game);
+    // Everything comes back once, first here and then after a restart. A chunk
+    // that failed to load has to go before it can be read again.
+    disk_works(&game);
+    game.travels.clear();
+    for dimension in BOTH {
+        game.enter(dimension);
+        game.unload_chunks();
+    }
     for restart in [false, true] {
         if restart {
             game.shutdown();

@@ -145,8 +145,8 @@ pub enum Request {
         /// Held if the chunk is a copy of one still loaded.
         copy: Option<Reserved>,
     },
-    /// A save or an unload: every UUID the game still has and the number of
-    /// the full save that is under way or next, then the writes, then the end.
+    /// A save or an unload: every UUID that is still about and the pass's
+    /// number, then the writes, then the end.
     BeginEntities(Vec<u128>, u64),
     SaveEntities(ChunkPos, Box<EntityWrite>),
     EndEntities,
@@ -1186,7 +1186,7 @@ impl Worker {
             Request::SaveEntities(pos, write) => {
                 self.failed |= !self.entities.save(pos, *write);
             }
-            Request::BeginEntities(live, save) => self.entities.begin(live, save),
+            Request::BeginEntities(live, pass) => self.entities.begin(live, pass),
             Request::EndEntities => self.failed |= !self.entities.end(),
             Request::EntitiesSaved(save) => {
                 // A mount in a player's file is only stored if that was.

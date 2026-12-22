@@ -9,17 +9,13 @@ use std::{
 
 #[cfg(target_arch = "wasm32")]
 use super::io::write_region;
-use super::{
-    entity_homes::{Homes, Shared},
-    io::RegionStorage,
-    timing,
-};
+use super::{entity_homes::Homes, io::RegionStorage, timing};
 #[cfg(not(target_arch = "wasm32"))]
 use glowberry_anvil::{Compression, Compressor};
 use glowberry_anvil::{EntityChunk, PlayerData};
 use glowberry_data::{VERSION_NAME, WORLD_VERSION, spawns::Counts};
 use glowberry_nbt::{Compound, Tag};
-use tracing::{error, warn};
+use tracing::error;
 
 use super::chunk::ChunkPos;
 use crate::entity::{
@@ -120,8 +116,8 @@ fn take_out(entities: &mut Vec<Compound>, gone: &dyn Fn(Option<u128>) -> bool) {
 struct Hidden {
     /// [`WriteMode::Spare`] copies of entities last seen in this chunk.
     spares: Box<[u128]>,
-    /// Copies of entities that are somewhere else now, each with the full
-    /// save that will have stored it there at the latest.
+    /// Copies of entities that are somewhere else now, each with the pass
+    /// that left it. The next full save stores it there at the latest.
     left: Vec<(u128, u64)>,
 }
 
@@ -138,13 +134,34 @@ impl Hidden {
 
 /// The writes of one save or unload.
 struct Pass {
-    /// Sorted UUIDs of everything the game still has, in any dimension.
+    /// Sorted UUIDs of everything that is still about, in any dimension.
     live: Vec<u128>,
-    /// The next full save, or the one these writes belong to.
-    save: u64,
     written: HashSet<u128>,
     /// Chunks an entity has left. Its new home may be later in this pass.
     waiting: Vec<(ChunkPos, EntityWrite)>,
+}
+
+/// What a chunk has yet to store. However it failed, what it was given stays
+/// here until its bytes are on disk.
+enum Unwritten {
+    /// The disk didn't take this. Loads read it instead.
+    Chunk(Tag),
+    /// The stored chunk can't be read, so it is left alone and these wait to
+    /// be merged into it, in order.
+    Writes(Vec<EntityWrite>),
+}
+
+impl Unwritten {
+    /// Adds a write to those that wait. The game's own list of what a chunk
+    /// holds replaces the one before it.
+    fn wait(writes: &mut Vec<EntityWrite>, write: EntityWrite) {
+        match write.mode {
+            WriteMode::Whole => writes.clear(),
+            WriteMode::Spare => writes.retain(|w| w.mode != WriteMode::Spare),
+            WriteMode::HandOver => {}
+        }
+        writes.push(write);
+    }
 }
 
 /// Stores a dimension's entities and never drops the last copy of one that
@@ -158,9 +175,14 @@ pub struct EntityStorage {
     mobs: Arc<MobRegistry>,
     homes: Homes,
     hidden: HashMap<ChunkPos, Hidden>,
-    /// What chunks should hold whose last write failed, if anything.
-    unwritten: HashMap<ChunkPos, Option<Vec<u8>>>,
+    /// Grows by each chunk that fails for as long as the disk is broken.
+    /// Nothing holds the game back meanwhile.
+    unwritten: HashMap<ChunkPos, Unwritten>,
+    /// Chunks whose failure is logged. Trying them again says nothing.
+    failing: HashSet<ChunkPos>,
     pass: Option<Pass>,
+    /// The last pass begun here.
+    seen: u64,
     /// The last full save whose writes have all been handled here.
     handled: u64,
 }
@@ -186,21 +208,27 @@ impl EntityStorage {
             homes,
             hidden: HashMap::new(),
             unwritten: HashMap::new(),
+            failing: HashSet::new(),
             pass: None,
+            seen: 0,
             handled: 0,
         }
     }
 
-    /// The chunk and the bytes it was read from.
+    /// The chunk and the bytes on disk it came from.
     fn read_chunk(&mut self, pos: ChunkPos) -> Result<Option<(EntityChunk, Vec<u8>)>, String> {
-        let bytes = match self.unwritten.get(&pos) {
-            Some(bytes) => bytes.clone(),
-            None => self.regions.read(pos.x, pos.z).map_err(|e| e.to_string())?,
+        let (chunk, bytes) = match self.unwritten.get(&pos) {
+            Some(Unwritten::Chunk(nbt)) => {
+                let nbt = nbt.as_compound().cloned().unwrap_or_default();
+                (EntityChunk::from_nbt(nbt), Vec::new())
+            }
+            Some(Unwritten::Writes(_)) => return Err("it still can't be read".into()),
+            None => match self.read_bytes(pos)? {
+                Some(bytes) => (EntityChunk::from_bytes(&bytes), bytes),
+                None => return Ok(None),
+            },
         };
-        let Some(bytes) = bytes else {
-            return Ok(None);
-        };
-        let chunk = EntityChunk::from_bytes(&bytes).map_err(|e| e.to_string())?;
+        let chunk = chunk.map_err(|e| e.to_string())?;
         if chunk.position != [pos.x, pos.z] {
             return Err(format!(
                 "entity chunk is misplaced, with Position {:?}",
@@ -224,7 +252,10 @@ impl EntityStorage {
         {
             let (_, write) = pass.waiting.swap_remove(at);
             let result = self.write(pos, write, true);
-            log(pos, result.map(drop));
+            self.check(pos, result.map(drop));
+        }
+        if let Some(Unwritten::Writes(_)) = self.unwritten.get(&pos) {
+            self.retry_chunk(pos);
         }
         let result = self.read_chunk(pos).and_then(|chunk| {
             let Some((mut chunk, _)) = chunk else {
@@ -234,11 +265,6 @@ impl EntityStorage {
                 take_out(&mut chunk.entities, &|uuid| {
                     uuid.is_some_and(|uuid| hidden.contains(uuid))
                 });
-            }
-            if self.unwritten.contains_key(&pos) {
-                let mut back = Vec::new();
-                uuids_in(&chunk.entities, &mut back);
-                self.homes.lock().settle(&back);
             }
             if chunk.entities.is_empty() && chunk.extra.is_empty() {
                 return Ok(None);
@@ -265,13 +291,13 @@ impl EntityStorage {
         })
     }
 
-    /// Starts a pass. `live` has every UUID the game still has, in any
-    /// dimension, wherever it will be saved.
-    pub fn begin(&mut self, mut live: Vec<u128>, save: u64) {
+    /// Starts pass `number`. `live` has every UUID the game still has or has
+    /// let go of without it being on disk yet, in any dimension.
+    pub fn begin(&mut self, mut live: Vec<u128>, number: u64) {
         live.sort_unstable();
+        self.seen = number;
         self.pass = Some(Pass {
             live,
-            save,
             written: HashSet::new(),
             waiting: Vec::new(),
         });
@@ -283,7 +309,7 @@ impl EntityStorage {
                 pass.waiting.push((pos, write));
             }
         });
-        log(pos, result)
+        self.check(pos, result)
     }
 
     /// Ends the pass. Everything that arrived somewhere is stored by now, so
@@ -296,7 +322,7 @@ impl EntityStorage {
         let mut ok = true;
         for (pos, write) in waiting.into_iter().flatten() {
             let result = self.write(pos, write, true);
-            ok &= log(pos, result.map(drop));
+            ok &= self.check(pos, result.map(drop));
         }
         ok &= self.drop_left_copies();
         self.pass = None;
@@ -305,21 +331,16 @@ impl EntityStorage {
     }
 
     /// Every write of full save `save` has been handled here. The save counts
-    /// as stored once no failed write is left.
+    /// as stored once nothing here is unwritten.
     pub fn reached(&mut self, save: u64) {
         self.handled = save;
     }
 
-    /// Tries failed writes again.
+    /// Tries what failed again.
     pub fn retry(&mut self) -> bool {
         let mut ok = true;
         for pos in self.unwritten.keys().copied().collect::<Vec<_>>() {
-            let result = self.read_chunk(pos).and_then(|chunk| {
-                let here = chunk.map_or_else(Vec::new, |(chunk, _)| self.at_home(pos, &chunk));
-                let bytes = self.unwritten.remove(&pos).expect("a listed chunk");
-                self.put(pos, bytes, here)
-            });
-            ok &= log(pos, result);
+            ok &= self.retry_chunk(pos);
         }
         if self.unwritten.is_empty() {
             self.homes.finished(self.handled);
@@ -329,6 +350,49 @@ impl EntityStorage {
         ok
     }
 
+    fn retry_chunk(&mut self, pos: ChunkPos) -> bool {
+        let result = if let Some(Unwritten::Writes(writes)) = self.unwritten.get_mut(&pos) {
+            let writes = std::mem::take(writes);
+            self.unwritten.remove(&pos);
+            // If the first can't be merged yet, the rest go back behind it.
+            let mut result = Ok(());
+            for write in writes {
+                result = self.write(pos, write, true).map(drop);
+            }
+            result
+        } else {
+            self.read_chunk(pos).and_then(|chunk| match chunk {
+                Some((chunk, _)) => self.store(pos, chunk, &[]),
+                None => Ok(()),
+            })
+        };
+        self.check(pos, result)
+    }
+
+    /// Says whether a chunk is stored as it should be. A failure is logged
+    /// once until it is.
+    fn check(&mut self, pos: ChunkPos, result: Result<(), String>) -> bool {
+        match result {
+            Ok(()) => {
+                // A write that waits for the end of its pass proves nothing.
+                if !self.unwritten.contains_key(&pos) {
+                    self.failing.remove(&pos);
+                }
+                true
+            }
+            Err(error) => {
+                if self.failing.insert(pos) {
+                    error!(
+                        x = pos.x,
+                        z = pos.z,
+                        "saving entity chunk: {error}. Every save tries it again"
+                    );
+                }
+                false
+            }
+        }
+    }
+
     fn report(&mut self, ended_pass: bool) {
         if self.hidden.is_empty() {
             self.hidden.shrink_to_fit();
@@ -336,31 +400,32 @@ impl EntityStorage {
         if self.unwritten.is_empty() {
             self.unwritten.shrink_to_fit();
         }
+        if self.failing.is_empty() {
+            self.failing.shrink_to_fit();
+        }
         let left = self.hidden.values().map(|hidden| hidden.left.len()).sum();
         self.homes.report(left, self.unwritten.len(), ended_pass);
     }
 
-    /// Whether a stored copy is all there may be on disk of an entity that
-    /// has gone elsewhere. Full save `save` stores it there at the latest.
-    fn is_needed(&self, shared: &Shared, uuid: u128, save: u64) -> bool {
-        let live = self.pass.as_ref().is_none_or(|pass| {
-            pass.live.binary_search(&uuid).is_ok() && !pass.written.contains(&uuid)
-        });
-        shared.is_released(uuid) || (live && shared.stored() < save)
+    /// Whether the copy that pass `left` left behind is all there may be on
+    /// disk of an entity. `stored` is the last full save that is stored.
+    fn is_needed(&self, uuid: u128, left: u64, stored: u64) -> bool {
+        left > stored
+            && self.pass.as_ref().is_none_or(|pass| {
+                pass.live.binary_search(&uuid).is_ok() && !pass.written.contains(&uuid)
+            })
     }
 
     /// Drops the copies left behind that nothing needs any more.
     fn drop_left_copies(&mut self) -> bool {
+        let stored = self.homes.stored();
         let mut done = Vec::new();
-        {
-            let shared = self.homes.lock();
-            for (&pos, hidden) in &self.hidden {
-                let gone = hidden.left.iter().copied();
-                let gone = gone.filter(|&(uuid, save)| !self.is_needed(&shared, uuid, save));
-                let gone: Vec<_> = gone.map(|(uuid, _)| uuid).collect();
-                if !gone.is_empty() {
-                    done.push((pos, gone));
-                }
+        for (&pos, hidden) in &self.hidden {
+            let gone = hidden.left.iter().copied();
+            let gone = gone.filter(|&(uuid, left)| !self.is_needed(uuid, left, stored));
+            let gone: Vec<_> = gone.map(|(uuid, _)| uuid).collect();
+            if !gone.is_empty() {
+                done.push((pos, gone));
             }
         }
         let mut ok = true;
@@ -376,43 +441,44 @@ impl EntityStorage {
                     return Ok(());
                 };
                 take_out(&mut chunk.entities, &|uuid| uuid.is_some_and(gone));
-                self.store(pos, chunk, Some(before))
+                self.store(pos, chunk, &before)
             });
-            ok &= log(pos, result);
+            ok &= self.check(pos, result);
         }
         ok
     }
 
     /// Merges `write` into the stored chunk. Unless this is its `last` turn,
-    /// it is handed back if it would leave a copy behind.
+    /// it is handed back if it would leave a copy behind. After an error it
+    /// is in [`Self::unwritten`], and the stored chunk is as it was.
     fn write(
         &mut self,
         pos: ChunkPos,
         mut write: EntityWrite,
         last: bool,
     ) -> Result<Option<EntityWrite>, String> {
+        if let Some(Unwritten::Writes(writes)) = self.unwritten.get_mut(&pos) {
+            Unwritten::wait(writes, write);
+            return Err("it still can't be read".into());
+        }
         let whole = write.mode == WriteMode::Whole;
         let mut here = Vec::new();
         write.entries.iter().for_each(|(_, e)| e.uuids(&mut here));
         here.sort_unstable();
         let is_here = |uuid: u128| here.binary_search(&uuid).is_ok();
 
-        let nothing_elsewhere = self.pass.as_ref().is_some_and(|pass| pass.live.is_empty())
-            && !self.homes.lock().has_released();
+        // Nothing the chunk stores can be the last copy of anything then.
+        let nothing_elsewhere = self.pass.as_ref().is_some_and(|p| p.live.is_empty());
         let stored = if whole && nothing_elsewhere {
             None
         } else {
             match self.read_chunk(pos) {
-                // The game has all of it, so there is nothing to lose here.
-                Err(error) if whole => {
-                    warn!(
-                        x = pos.x,
-                        z = pos.z,
-                        "replacing a stored entity chunk: {error}"
-                    );
-                    None
+                Ok(stored) => stored,
+                Err(error) => {
+                    let writes = Unwritten::Writes(vec![write]);
+                    self.unwritten.insert(pos, writes);
+                    return Err(error);
                 }
-                stored => stored?,
             }
         };
         let (mut chunk, before) = stored.unzip();
@@ -425,20 +491,15 @@ impl EntityStorage {
             uuids_in(&chunk.entities, &mut stored);
             stored.sort_unstable();
             stored.dedup();
-            let shared = self.homes.lock();
-            let next = self
-                .pass
-                .as_ref()
-                .map_or(shared.next_save(), |pass| pass.save);
+            let last_stored = self.homes.stored();
             for uuid in stored {
                 if !is_here(uuid) && has_left(uuid) {
-                    let save = hidden.and_then(|h| h.left(uuid)).unwrap_or(next);
-                    if self.is_needed(&shared, uuid, save) {
-                        left.push((uuid, save));
+                    let pass = hidden.and_then(|h| h.left(uuid)).unwrap_or(self.seen);
+                    if self.is_needed(uuid, pass, last_stored) {
+                        left.push((uuid, pass));
                     }
                 }
             }
-            drop(shared);
             if !last && !left.is_empty() {
                 return Ok(Some(write));
             }
@@ -462,9 +523,9 @@ impl EntityStorage {
         }
         write.entries.sort_unstable_by_key(|&(order, _)| order);
         for (_, entry) in write.entries {
-            chunk
-                .entities
-                .push(entry.into_nbt().map_err(|e| e.to_string())?);
+            // Only a dormant entity's bytes need decoding, and those were
+            // encoded here.
+            chunk.entities.push(entry.into_nbt().expect("our own NBT"));
         }
         let spares: Box<[u128]> = if write.mode == WriteMode::Spare {
             here.into()
@@ -476,7 +537,8 @@ impl EntityStorage {
         } else {
             self.hidden.insert(pos, Hidden { spares, left });
         }
-        self.store(pos, chunk, before).map(|()| None)
+        self.store(pos, chunk, &before.unwrap_or_default())
+            .map(|()| None)
     }
 
     /// The entities a chunk is about to be the home of: all but the copies
@@ -490,50 +552,34 @@ impl EntityStorage {
         here
     }
 
-    /// Writes a chunk unless it matches `before`, which the last read gave.
-    fn store(
-        &mut self,
-        pos: ChunkPos,
-        chunk: EntityChunk,
-        before: Option<Vec<u8>>,
-    ) -> Result<(), String> {
+    /// Puts a chunk on disk unless that has it already, as `before`. Only then
+    /// do its entities count as stored.
+    fn store(&mut self, pos: ChunkPos, chunk: EntityChunk, before: &[u8]) -> Result<(), String> {
         let here = self.at_home(pos, &chunk);
-        let bytes = if chunk.entities.is_empty() && chunk.extra.is_empty() {
-            None
+        let empty = chunk.entities.is_empty() && chunk.extra.is_empty();
+        let nbt = Tag::compound(chunk.into_nbt());
+        let written = if empty {
+            self.write_bytes(pos, None)
         } else {
-            let bytes = timing::SERIALISE.measure(|| chunk.to_bytes());
-            Some(bytes.map_err(|e| e.to_string())?)
+            let bytes = timing::SERIALISE.measure(|| glowberry_nbt::to_disk_bytes("", &nbt));
+            bytes.map_err(|e| e.to_string()).and_then(|bytes| {
+                // Nothing moves in a chunk that isn't loaded.
+                if bytes == before {
+                    return Ok(());
+                }
+                self.write_bytes(pos, Some(&bytes))
+            })
         };
-        // Nothing moves in a chunk that isn't loaded.
-        if bytes.is_some() && bytes == before && !self.unwritten.contains_key(&pos) {
-            self.settle(&here);
-            return Ok(());
-        }
-        self.put(pos, bytes, here)
-    }
-
-    /// Puts a chunk on disk, or keeps it for [`Self::retry`].
-    fn put(
-        &mut self,
-        pos: ChunkPos,
-        bytes: Option<Vec<u8>>,
-        here: Vec<u128>,
-    ) -> Result<(), String> {
-        if let Err(error) = self.write_bytes(pos, bytes.as_deref()) {
-            self.unwritten.insert(pos, bytes);
-            return Err(error);
+        if written.is_err() {
+            self.unwritten.insert(pos, Unwritten::Chunk(nbt));
+            return written;
         }
         self.unwritten.remove(&pos);
-        self.settle(&here);
-        Ok(())
-    }
-
-    /// Notes that these entities are on disk where they belong.
-    fn settle(&mut self, here: &[u128]) {
-        self.homes.lock().settle(here);
+        self.homes.lock().settle(&here, self.seen);
         if let Some(pass) = &mut self.pass {
             pass.written.extend(here);
         }
+        Ok(())
     }
 
     /// Notes that a player's file is written. It is the home of a vehicle
@@ -546,13 +592,21 @@ impl EntityStorage {
         {
             let mut uuids = Vec::new();
             uuids_in(std::slice::from_ref(root), &mut uuids);
-            shared.settle(&uuids);
+            shared.settle(&uuids, u64::MAX);
         }
+    }
+
+    fn read_bytes(&mut self, pos: ChunkPos) -> Result<Option<Vec<u8>>, String> {
+        #[cfg(test)]
+        if self.homes.failures().reads {
+            return Err("a test stopped it".into());
+        }
+        self.regions.read(pos.x, pos.z).map_err(|e| e.to_string())
     }
 
     fn write_bytes(&mut self, pos: ChunkPos, bytes: Option<&[u8]>) -> Result<(), String> {
         #[cfg(test)]
-        if self.homes.writes_fail() {
+        if self.homes.failures().writes {
             return Err("a test stopped it".into());
         }
         let Some(bytes) = bytes else {
@@ -566,10 +620,72 @@ impl EntityStorage {
     }
 }
 
-/// Logs a failed write and says whether it was fine.
-fn log(pos: ChunkPos, result: Result<(), String>) -> bool {
-    if let Err(error) = &result {
-        error!(x = pos.x, z = pos.z, "saving entity chunk: {error}");
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::{Dimension, entity_homes::Failures};
+    use std::{io::Write, sync::Mutex};
+
+    #[derive(Clone, Default)]
+    struct Log(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Log {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().write(bytes)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
     }
-    result.is_ok()
+
+    #[test]
+    fn a_broken_disk_is_logged_once_until_it_works() {
+        let dir = std::env::temp_dir().join(format!("glowberry-log-{}", uuid::Uuid::new_v4()));
+        let homes = Homes::new(Dimension::Overworld);
+        let mobs = Arc::new(MobRegistry::vanilla());
+        let mut storage = EntityStorage::new(&dir, mobs, homes.clone());
+        let pos = ChunkPos { x: 0, z: 0 };
+        // One leaves the chunk each time, so the write waits for its new home.
+        let mut save = |failures, entity: Option<Compound>| {
+            homes.fail(failures);
+            storage.begin(vec![1], homes.sent());
+            let entry = entity.map(|nbt| {
+                let nbt = glowberry_nbt::to_disk_bytes("", &Tag::compound(nbt));
+                (0, StoredEntity::Raw(nbt.unwrap().into()))
+            });
+            let write = EntityWrite {
+                entries: entry.into_iter().collect(),
+                extra: None,
+                mode: WriteMode::Whole,
+            };
+            storage.save(pos, write);
+            storage.end();
+            storage.reached(homes.begin([Dimension::Overworld].into_iter()));
+            storage.retry()
+        };
+        let log = Log::default();
+        let writer = log.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(move || writer.clone())
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            let [reads, writes] = [true, false].map(|reads| Failures {
+                reads,
+                writes: !reads,
+            });
+            for failures in [reads, writes] {
+                let one = Compound::new().with("UUID", vec![0_i32, 0, 0, 1]);
+                assert!(save(Failures::default(), Some(one)));
+                for _ in 0..3 {
+                    assert!(!save(failures, None));
+                }
+                assert!(save(Failures::default(), None));
+                assert_eq!(homes.outstanding(), [0; 3]);
+            }
+        });
+        let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+        assert_eq!(log.matches("ERROR").count(), 2, "{log}");
+    }
 }

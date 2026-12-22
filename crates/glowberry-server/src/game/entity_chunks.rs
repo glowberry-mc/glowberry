@@ -98,9 +98,11 @@ impl Game {
         }
     }
 
-    /// A crash can leave an entity stored in two chunks, or in one it had
-    /// left. The copy that is live already wins, as in vanilla. The copies a
-    /// save makes for a chunk that isn't loaded never get here: the IO thread
+    /// A crash can leave an entity stored in two chunks, even of different
+    /// dimensions. The copy that is live already wins, as in vanilla. If that
+    /// one has unloaded again by the time the other loads, both stay: nothing
+    /// remembers which entities are in the chunks on disk. The copies a save
+    /// makes for a chunk that isn't loaded never get here, as the IO thread
     /// knows the game has those entities.
     fn drop_stored_copies(&mut self, reads: &mut [(ChunkPos, Result<Box<EntityRead>, ()>)]) {
         let mut arriving = Vec::new();
@@ -112,11 +114,11 @@ impl Game {
         }
         arriving.sort_unstable();
         let mut taken: HashSet<_> = self
-            .entities
-            .all_slots()
-            .map(|slot| self.entities.identity(slot).1)
+            .entity_worlds()
+            .flat_map(|(_, pool)| pool.all_slots().map(|slot| pool.identity(slot).1))
             .filter(|uuid| arriving.binary_search(uuid).is_ok())
             .collect();
+        self.world.homes().returned(&arriving);
         if taken.is_empty() && arriving.windows(2).all(|pair| pair[0] != pair[1]) {
             return;
         }
@@ -230,26 +232,23 @@ impl Game {
     }
 
     /// Saves every live entity, including those in chunks that aren't loaded
-    /// or are still loading: a kill right after must not lose them. Returns
-    /// whether all of them had somewhere to go.
-    pub(super) fn save_entities(&mut self) -> bool {
-        self.persist_entities(false, |_, _, _, _| true)
+    /// or are still loading: a kill right after must not lose them.
+    pub(super) fn save_entities(&mut self) {
+        self.persist_entities(false, |_, _, _, _| true);
     }
 
     /// Ends a save of every open dimension's players and entities, once all
     /// of it is sent. The copies that entities left behind can go when each
     /// dimension has written its part.
-    pub(super) fn entities_saved(&self, complete: bool) {
+    pub(super) fn entities_saved(&self) {
         let worlds = || self.entity_worlds().map(|(world, _)| world);
-        let save = self
-            .world
-            .homes()
-            .begin(worlds().map(World::dimension), complete);
+        let save = self.world.homes().begin(worlds().map(World::dimension));
         worlds().for_each(|world| world.entities_saved(save));
     }
 
-    /// Every UUID the game still has, in any dimension. A mount that a
-    /// player's file will hold is one of them.
+    /// Every UUID the game still has, in any dimension, or has let go of
+    /// without it being on disk yet. A mount that a player's file will hold
+    /// is one of them.
     fn live_uuids(&self) -> Vec<u128> {
         let entities = || self.entity_worlds().map(|(_, entities)| entities);
         let mut live = Vec::with_capacity(entities().map(Entities::len).sum());
@@ -257,6 +256,7 @@ impl Game {
             let slots = entities.all_slots().filter(|&slot| !entities.removed(slot));
             live.extend(slots.map(|slot| entities.identity(slot).1));
         }
+        self.world.homes().add_released(&mut live);
         live
     }
 
@@ -288,10 +288,22 @@ impl Game {
             travels: std::mem::take(&mut self.travels),
             forced: std::mem::take(&mut self.world.forced),
         };
+        // An unreadable chunk can't take what wandered in, so that stays in
+        // the game.
+        let failed = self.entity_chunks.iter().filter(|(_, state)| state.failed);
+        let mut unreadable: Vec<_> = failed.map(|(&pos, _)| pos).collect();
+        unreadable.retain(|&pos| {
+            self.entities.all_slots().any(|slot| {
+                let [x, _, z] = self.entities.identity(self.entities.root(slot)).2;
+                !self.entities.removed(slot) && ChunkPos::containing(x, z) == pos
+            })
+        });
         // An in-flight load may already have read this position. Wait for
         // it before letting go of anything that crossed into that chunk.
         self.persist_entities(true, |world, players, entities, pos| {
-            !world.is_loading(pos) && !holds.contain(players, entities, pos)
+            !world.is_loading(pos)
+                && !unreadable.contains(&pos)
+                && !holds.contain(players, entities, pos)
         });
         let (players, entities) = (&self.players, &self.entities);
         self.world
@@ -309,7 +321,7 @@ impl Game {
         &mut self,
         unload: bool,
         selected: impl Fn(&World, &[Player], &Entities, ChunkPos) -> bool,
-    ) -> bool {
+    ) {
         // Player files own these roots through autosave, logout and shutdown.
         let mut mounted: smallvec::SmallVec<[_; 4]> = self
             .players
@@ -363,26 +375,11 @@ impl Game {
             }
             self.world.homes().release(released);
         }
-        let mut complete = true;
         let mut writes = Vec::with_capacity(chunks.len());
         for (pos, mut entries) in chunks {
-            if self
-                .entity_chunks
-                .get(&pos)
-                .is_some_and(|state| state.failed)
-            {
-                tracing::error!(
-                    x = pos.x,
-                    z = pos.z,
-                    entities = entries.len(),
-                    "cannot save live entities to an unreadable entity chunk"
-                );
-                complete &= entries.is_empty();
-                continue;
-            }
             let state = self.entity_chunks.entry(pos).or_default();
             state.saved_live = !entries.is_empty();
-            let (mode, extra) = if self.world.has_entity_chunk(pos) {
+            let (mode, extra) = if self.world.has_entity_chunk(pos) && !state.failed {
                 entries.extend(
                     state
                         .raw
@@ -422,7 +419,6 @@ impl Game {
         }
         self.world.snapshot_claims(unload, claims);
         self.untrack_entities(&gone);
-        complete
     }
 }
 
