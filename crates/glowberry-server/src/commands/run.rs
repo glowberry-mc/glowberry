@@ -6,7 +6,7 @@
 //! and a run that queues too much stops. A command that has to wait for a
 //! chunk or a worker takes the rest of its function with it.
 
-use std::{rc::Rc, sync::Arc};
+use std::{cell::Cell, rc::Rc, sync::Arc};
 
 use smallvec::{SmallVec, smallvec};
 
@@ -46,12 +46,47 @@ pub(super) fn line(
     }
 }
 
+/// Counts the bytes of what a run's branches share, which no one task owns.
+#[derive(Default)]
+pub(super) struct Held(Rc<Cell<usize>>);
+
+impl Held {
+    pub(super) fn charge(&self, bytes: usize) -> Charge {
+        self.0.set(self.0.get() + bytes);
+        Charge {
+            held: Rc::clone(&self.0),
+            bytes,
+        }
+    }
+}
+
+/// A part of [`Held`] that is given back when this is dropped.
+pub(super) struct Charge {
+    held: Rc<Cell<usize>>,
+    bytes: usize,
+}
+
+impl Drop for Charge {
+    fn drop(&mut self) {
+        self.held.set(self.held.get() - self.bytes);
+    }
+}
+
+/// What two stores cost has no part in whether they are the same.
+impl PartialEq for Charge {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
 pub(super) struct Run {
     library: Option<Rc<Library>>,
     /// What is left to do, the next last.
     tasks: Vec<Task>,
     /// What `tasks` adds up to.
     load: Load,
+    /// What the stores its branches share take, wherever they wait.
+    held: Held,
     /// Too much waits, so nothing more runs.
     full: bool,
     /// What is left of `limit`. Going through several steps of an `execute`
@@ -180,6 +215,7 @@ impl Run {
             library: functions::library(game),
             tasks: Vec::new(),
             load: Load::default(),
+            held: Held::default(),
             full: false,
             budget: limit,
             limit,
@@ -252,9 +288,13 @@ impl Run {
         true
     }
 
+    fn bytes(&self) -> usize {
+        self.load.bytes + self.held.0.get()
+    }
+
     /// The bytes that can still be held.
     fn room(&self) -> usize {
-        MAX_HELD.saturating_sub(self.load.bytes)
+        MAX_HELD.saturating_sub(self.bytes())
     }
 
     /// Fills in the functions a branch calls, up to one that can't be, and
@@ -269,9 +309,15 @@ impl Run {
         let library = self.library.as_ref().expect("the functions were found");
         let functions = called.functions(library);
         let mut count = functions.len();
-        let mut filled = Vec::new();
+        // Every plan of a tag with a macro in it has a slot for each member.
+        let macros = functions.iter().any(|&function| library.is_macro(function));
+        let slots = if macros { count } else { 0 };
+        *room = room
+            .checked_sub(size_of::<Plan>() + slots * size_of::<Option<Filled>>())
+            .ok_or(Full)?;
+        let mut filled = Vec::with_capacity(slots);
         let mut refusal = None;
-        if functions.iter().any(|&function| library.is_macro(function)) {
+        if macros {
             for &function in functions {
                 match functions::fill(game, function, arguments, room) {
                     Ok(lines) => filled.push(lines),
@@ -340,10 +386,10 @@ impl Run {
         let load = self.load_of(&task);
         self.load.entries += load.entries;
         self.load.bytes += load.bytes;
-        self.full |= self.load.entries > MAX_WAITING || self.load.bytes > MAX_HELD;
+        self.full |= self.load.entries > MAX_WAITING || self.bytes() > MAX_HELD;
         self.tasks.push(task);
         #[cfg(test)]
-        PEAK.set(PEAK.get().max(self.load.bytes));
+        PEAK.set(PEAK.get().max(self.bytes()));
     }
 
     fn pop(&mut self) -> Option<Task> {
@@ -587,7 +633,7 @@ impl Run {
             let mut reported = false;
             for branch in branches {
                 let sender = branch.source.enter(game);
-                if let Err(error) = branch.expand(game, sender, step, &mut next) {
+                if let Err(error) = branch.expand(game, sender, step, &mut next, &self.held) {
                     // Report an unsupported destination once, even in a fork.
                     if error.key == nbt::UNSUPPORTED {
                         if !std::mem::replace(&mut reported, true) {
@@ -601,7 +647,7 @@ impl Run {
                         error.send(game, sender, input);
                     }
                 }
-                if size_of_val(&*next) > self.room() {
+                if size_of_val(&*next) >= self.room() {
                     self.full = true;
                     return None;
                 }
