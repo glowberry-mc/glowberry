@@ -9,7 +9,10 @@ use std::{
 };
 
 use super::{
-    ChunkPos, Dimension, Loaded, World, bench, entity_storage::EntityWrite, io, pipeline::around,
+    ChunkPos, Dimension, Loaded, World, bench,
+    entity_storage::{EntityWrite, WriteMode},
+    io,
+    pipeline::around,
     storage, timing,
 };
 use crate::{
@@ -224,7 +227,7 @@ fn save_entities(
                 .map(|(index, entry)| (index as i32, entry))
                 .collect(),
             extra,
-            append: None,
+            mode: WriteMode::Whole,
         },
     );
 }

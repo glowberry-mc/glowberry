@@ -2,7 +2,7 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 #[cfg(target_arch = "wasm32")]
 use super::io::write_region;
@@ -30,28 +30,70 @@ pub struct EntityWrite {
     /// Network ids give the insertion order across the separate pools.
     pub entries: Vec<(i32, StoredEntity)>,
     pub extra: Option<Arc<Compound>>,
-    /// An entity can leave the loaded area before its destination has been
-    /// read. Keep whatever the destination already holds in that case, but
-    /// not these UUIDs: those copies are older than the game's.
-    pub append: Option<Vec<u128>>,
+    pub mode: WriteMode,
 }
 
-/// Whether a stored entity stays when the given UUIDs are replaced. Takes
-/// them out of its passengers too and leaves the rest of its NBT alone.
-fn keep_stored(entity: &mut Compound, replaced: &[u128]) -> bool {
-    if read_uuid(entity, "UUID").is_some_and(|uuid| replaced.contains(&uuid)) {
-        return false;
+/// An entity can be in a chunk the game hasn't loaded, or hasn't read yet.
+/// Whatever that chunk already stores stays, bar older copies of the same
+/// entities.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum WriteMode {
+    /// The game has the whole chunk, so this is all of it.
+    Whole,
+    /// Adds copies of entities the game keeps, in case it is killed.
+    Spare,
+    /// Adds entities the game is letting go of.
+    HandOver,
+}
+
+/// Takes the given UUIDs, which are sorted, out of a stored chunk. Riders
+/// that aren't among them stay, without the vehicle they had. Nothing is
+/// rebuilt if there is nothing to take.
+fn take_out(entities: &mut Vec<Compound>, uuids: &[u128]) {
+    fn riders(entity: &Compound) -> impl Iterator<Item = &Compound> {
+        let riders = entity.list("Passengers").into_iter().flatten();
+        riders.filter_map(Tag::as_compound)
     }
-    if let Some(Tag::List(riders)) = entity.get_mut("Passengers") {
-        let mut kept = Vec::from(std::mem::take(riders));
-        kept.retain_mut(|rider| {
-            rider
-                .as_compound_mut()
-                .is_none_or(|rider| keep_stored(rider, replaced))
-        });
-        *riders = kept.into();
+    fn listed(entity: &Compound, uuids: &[u128]) -> bool {
+        read_uuid(entity, "UUID").is_some_and(|uuid| uuids.binary_search(&uuid).is_ok())
     }
-    true
+    fn affected(entity: &Compound, uuids: &[u128]) -> bool {
+        listed(entity, uuids) || riders(entity).any(|rider| affected(rider, uuids))
+    }
+    /// Returns the entity if it stays. Riders left behind go in `kept`.
+    fn part(mut entity: Compound, uuids: &[u128], kept: &mut Vec<Compound>) -> Option<Compound> {
+        if !affected(&entity, uuids) {
+            return Some(entity);
+        }
+        let stays = !listed(&entity, uuids);
+        let mut seated = Vec::new();
+        for rider in entity
+            .remove("Passengers")
+            .and_then(Tag::into_list)
+            .into_iter()
+            .flatten()
+        {
+            let rider = rider.into_compound().and_then(|r| part(r, uuids, kept));
+            if stays {
+                seated.extend(rider.map(Tag::compound));
+            } else {
+                kept.extend(rider);
+            }
+        }
+        if !seated.is_empty() {
+            entity.insert("Passengers", seated);
+        }
+        stays.then_some(entity)
+    }
+    if uuids.is_empty() || !entities.iter().any(|entity| affected(entity, uuids)) {
+        return;
+    }
+    let mut kept = Vec::with_capacity(entities.len());
+    for entity in std::mem::take(entities) {
+        let entity = part(entity, uuids, &mut kept);
+        kept.extend(entity);
+    }
+    *entities = kept;
 }
 
 pub struct EntityStorage {
@@ -59,6 +101,10 @@ pub struct EntityStorage {
     #[cfg(not(target_arch = "wasm32"))]
     compressor: Compressor,
     mobs: Arc<MobRegistry>,
+    /// The sorted UUIDs of each chunk's [`WriteMode::Spare`] copies. The game
+    /// still has those entities, or had them until after its last write here,
+    /// so a load leaves the copies out and the next write replaces them.
+    spares: HashMap<ChunkPos, Box<[u128]>>,
 }
 
 impl EntityStorage {
@@ -70,6 +116,7 @@ impl EntityStorage {
             regions: RegionStorage::new(dimension.join("entities"), compression, 4),
             compressor: Compressor::new(compression),
             mobs,
+            spares: HashMap::new(),
         }
     }
 
@@ -80,10 +127,12 @@ impl EntityStorage {
             #[cfg(not(target_arch = "wasm32"))]
             compressor: Compressor::new(Compression::default()),
             mobs,
+            spares: HashMap::new(),
         }
     }
 
-    fn read_chunk(&mut self, pos: ChunkPos) -> Result<Option<EntityChunk>, String> {
+    /// The chunk and the bytes it was read from.
+    fn read_chunk(&mut self, pos: ChunkPos) -> Result<Option<(EntityChunk, Vec<u8>)>, String> {
         let Some(bytes) = self.regions.read(pos.x, pos.z).map_err(|e| e.to_string())? else {
             return Ok(None);
         };
@@ -96,16 +145,22 @@ impl EntityStorage {
         }
         if chunk.data_version != WORLD_VERSION {
             return Err(format!(
-                "entity chunk has data version {}, expected {WORLD_VERSION}. +                 Open the world in vanilla {VERSION_NAME} once to upgrade it",
+                "entity chunk has data version {}, expected {WORLD_VERSION}. \
+                 Open the world in vanilla {VERSION_NAME} once to upgrade it",
                 chunk.data_version
             ));
         }
-        Ok(Some(chunk))
+        Ok(Some((chunk, bytes)))
     }
 
     pub fn load(&mut self, pos: ChunkPos) -> Result<Option<Box<EntityRead>>, ()> {
         let result = self.read_chunk(pos).and_then(|chunk| {
-            let Some(chunk) = chunk else { return Ok(None) };
+            let Some((mut chunk, _)) = chunk else {
+                return Ok(None);
+            };
+            if let Some(spares) = self.spares.get(&pos) {
+                take_out(&mut chunk.entities, spares);
+            }
             if chunk.entities.is_empty() && chunk.extra.is_empty() {
                 return Ok(None);
             }
@@ -131,17 +186,45 @@ impl EntityStorage {
         })
     }
 
-    pub fn save(&mut self, pos: ChunkPos, mut write: EntityWrite) -> Result<(), String> {
-        let mut stored = match &write.append {
-            Some(_) => self.read_chunk(pos)?,
-            None => None,
-        };
-        if let (Some(chunk), Some(replaced)) = (&mut stored, &write.append) {
-            chunk
-                .entities
-                .retain_mut(|entity| keep_stored(entity, replaced));
+    pub fn save(&mut self, pos: ChunkPos, write: EntityWrite) -> Result<(), String> {
+        let mode = write.mode;
+        let mut uuids = Vec::new();
+        if mode != WriteMode::Whole {
+            write.entries.iter().for_each(|(_, e)| e.uuids(&mut uuids));
+            uuids.sort_unstable();
         }
-        let mut chunk = stored.unwrap_or_else(|| EntityChunk {
+        let old = self.spares.remove(&pos).unwrap_or_default();
+        let result = self.write(pos, write, &old, &uuids);
+        if mode == WriteMode::Spare {
+            // The old copies are still there if the write failed.
+            let spares = if result.is_ok() { uuids.into() } else { old };
+            if !spares.is_empty() {
+                self.spares.insert(pos, spares);
+            }
+        }
+        if self.spares.is_empty() {
+            self.spares.shrink_to_fit();
+        }
+        result
+    }
+
+    fn write(
+        &mut self,
+        pos: ChunkPos,
+        mut write: EntityWrite,
+        spares: &[u128],
+        uuids: &[u128],
+    ) -> Result<(), String> {
+        let stored = match write.mode {
+            WriteMode::Whole => None,
+            WriteMode::Spare | WriteMode::HandOver => self.read_chunk(pos)?,
+        };
+        let (mut chunk, before) = stored.unzip();
+        if let Some(chunk) = &mut chunk {
+            take_out(&mut chunk.entities, spares);
+            take_out(&mut chunk.entities, uuids);
+        }
+        let mut chunk = chunk.unwrap_or_else(|| EntityChunk {
             data_version: WORLD_VERSION,
             position: [pos.x, pos.z],
             entities: Vec::new(),
@@ -154,17 +237,20 @@ impl EntityStorage {
                 .push(entry.into_nbt().map_err(|e| e.to_string())?);
         }
         if chunk.entities.is_empty() && chunk.extra.is_empty() {
-            self.regions.clear(pos.x, pos.z).map_err(|e| e.to_string())
-        } else {
-            let bytes = timing::SERIALISE
-                .measure(|| chunk.to_bytes())
-                .map_err(|e| e.to_string())?;
-            #[cfg(target_arch = "wasm32")]
-            let res = write_region(&mut self.regions, pos, &bytes);
-            #[cfg(not(target_arch = "wasm32"))]
-            let res =
-                super::io::write_region_with(&mut self.regions, &mut self.compressor, pos, &bytes);
-            res.map_err(|e| e.to_string())
+            return self.regions.clear(pos.x, pos.z).map_err(|e| e.to_string());
         }
+        let bytes = timing::SERIALISE
+            .measure(|| chunk.to_bytes())
+            .map_err(|e| e.to_string())?;
+        // Nothing moves in a chunk that isn't loaded.
+        if before.is_some_and(|before| before == bytes) {
+            return Ok(());
+        }
+        #[cfg(target_arch = "wasm32")]
+        let res = write_region(&mut self.regions, pos, &bytes);
+        #[cfg(not(target_arch = "wasm32"))]
+        let res =
+            super::io::write_region_with(&mut self.regions, &mut self.compressor, pos, &bytes);
+        res.map_err(|e| e.to_string())
     }
 }

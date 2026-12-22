@@ -18,7 +18,7 @@ use crate::{
     world::{
         Dimension, EXIT_CHUNKS, View, World,
         chunk::ChunkPos,
-        entity_storage::{EntityRead, EntityWrite},
+        entity_storage::{EntityRead, EntityWrite, WriteMode},
         forced::Forced,
     },
 };
@@ -31,9 +31,6 @@ pub(super) struct EntityChunkState {
     /// A previous save may still contain live entities that have since left.
     saved_live: bool,
     failed: bool,
-    /// UUIDs a save added to the stored chunk while it wasn't loaded. The
-    /// game still has those entities, so the stored copies are out of date.
-    appended: Box<[u128]>,
 }
 
 impl EntityChunkState {
@@ -101,8 +98,10 @@ impl Game {
         }
     }
 
-    /// A save or a crash can leave a stored copy of an entity that is live
-    /// here or stored in another chunk too. The live one wins, as in vanilla.
+    /// A crash can leave an entity stored in two chunks, or in one it had
+    /// left. The copy that is live already wins, as in vanilla. The copies a
+    /// save makes for a chunk that isn't loaded never get here: the IO thread
+    /// knows the game has those entities.
     fn drop_stored_copies(&mut self, reads: &mut [(ChunkPos, Result<Box<EntityRead>, ()>)]) {
         let mut arriving = Vec::new();
         for read in reads.iter().filter_map(|(_, read)| read.as_ref().ok()) {
@@ -111,22 +110,24 @@ impl Game {
         if arriving.is_empty() {
             return;
         }
-        let arriving: HashSet<_> = arriving.into_iter().collect();
+        arriving.sort_unstable();
         let mut taken: HashSet<_> = self
             .entities
             .all_slots()
             .map(|slot| self.entities.identity(slot).1)
-            .filter(|uuid| arriving.contains(uuid))
+            .filter(|uuid| arriving.binary_search(uuid).is_ok())
             .collect();
+        if taken.is_empty() && arriving.windows(2).all(|pair| pair[0] != pair[1]) {
+            return;
+        }
         for (pos, read) in reads {
             let Ok(read) = read else { continue };
             let mut dropped = false;
-            let appended = self.entity_chunks.get(pos).map(|state| &state.appended);
-            read.entries.retain_mut(|entry| {
-                entry.keep(&mut |uuid| {
-                    let replaced = appended.is_some_and(|uuids| uuids.contains(&uuid));
-                    let keep = !replaced && taken.insert(uuid);
-                    if !keep && !replaced {
+            let mut kept = Vec::with_capacity(read.entries.len());
+            for entry in std::mem::take(&mut read.entries) {
+                let mut keep = |uuid| {
+                    let keep = taken.insert(uuid);
+                    if !keep {
                         tracing::warn!(
                             x = pos.x,
                             z = pos.z,
@@ -136,8 +137,10 @@ impl Game {
                     }
                     dropped |= !keep;
                     keep
-                })
-            });
+                };
+                entry.keep(&mut keep, &mut kept);
+            }
+            read.entries = kept;
             if dropped {
                 // The next save has to take the copy off the disk.
                 self.entity_chunks.entry(*pos).or_default().saved_live = true;
@@ -312,7 +315,11 @@ impl Game {
                 chunks.entry(pos).or_default();
             }
         }
-        for (pos, mut entries) in chunks {
+        // An entity that moved is stored where it went before the chunk it
+        // left is cleared. A kill in between can then only leave two copies.
+        let (arrivals, cleared): (Vec<_>, Vec<_>) =
+            chunks.into_iter().partition(|(_, e)| !e.is_empty());
+        for (pos, mut entries) in arrivals.into_iter().chain(cleared) {
             if self
                 .entity_chunks
                 .get(&pos)
@@ -326,23 +333,20 @@ impl Game {
                 );
                 continue;
             }
-            let append = !self.world.has_entity_chunk(pos);
             let state = self.entity_chunks.entry(pos).or_default();
             state.saved_live = !entries.is_empty();
-            let mut replaced = std::mem::take(&mut state.appended).into_vec();
-            let extra = if append {
-                let earlier = replaced.len();
-                entries.iter().for_each(|(_, e)| e.uuids(&mut replaced));
-                state.appended = replaced[earlier..].into();
-                None
-            } else {
+            let (mode, extra) = if self.world.has_entity_chunk(pos) {
                 entries.extend(
                     state
                         .raw
                         .iter()
                         .map(|(id, bytes)| (*id, StoredEntity::Raw(bytes.clone()))),
                 );
-                state.extra.clone()
+                (WriteMode::Whole, state.extra.clone())
+            } else if unload {
+                (WriteMode::HandOver, None)
+            } else {
+                (WriteMode::Spare, None)
             };
             for (_, entry) in &entries {
                 self.world.collect_claims(pos, entry, &mut claims);
@@ -352,7 +356,7 @@ impl Game {
                 EntityWrite {
                     entries,
                     extra,
-                    append: append.then_some(replaced),
+                    mode,
                 },
             );
         }
