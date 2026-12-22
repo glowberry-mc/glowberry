@@ -93,7 +93,13 @@ impl Query {
 pub(super) struct Locate {
     pub query: Query,
     pub reply: Sender<Option<Candidate>>,
+    /// A dolphin's place in the queue. The job keeps it even once the
+    /// dolphin has lost interest.
+    _turn: Option<Turn>,
 }
+
+/// Held by the one landmark search that may be out at a time.
+type Turn = Arc<()>;
 
 pub(super) enum Work {
     Locate(Box<Locate>),
@@ -161,9 +167,31 @@ enum Waiting {
 pub(crate) struct Search {
     query: Query,
     waiting: Waiting,
+    turn: Option<Turn>,
 }
 
 impl Search {
+    #[cfg(test)]
+    pub(crate) fn loading(at: ChunkPos) -> Self {
+        let target = MapTarget {
+            structures: &[],
+            decoration: "",
+            radius: 0,
+            zoom: 0,
+            skip_known: false,
+        };
+        Self {
+            query: Query {
+                from: BlockPos::new(at.x << 4, 0, at.z << 4),
+                target,
+                checked: 0,
+                assemble: None,
+            },
+            waiting: Waiting::Loading(at),
+            turn: None,
+        }
+    }
+
     /// Keep an in-flight destination when an unrelated player's view moves.
     pub fn load_view(&self) -> Option<super::View> {
         match self.waiting {
@@ -181,16 +209,28 @@ impl World {
             && self.state().maps.last != i32::MAX
     }
 
-    fn locate(&self, query: Query) -> Waiting {
+    fn locate(&self, query: Query, turn: Option<Turn>) -> Waiting {
         let (reply, result) = channel();
         self.io.send(Request::MapWork(Work::Locate(Box::new(Locate {
             query,
             reply,
+            _turn: turn,
         }))));
         Waiting::Searching(result)
     }
 
+    /// Looks for a landmark to swim to. `None` until the last such search
+    /// has left the workers, so any number of dolphins queue one job.
+    pub(crate) fn search_landmark(&self, origin: BlockPos, target: MapTarget) -> Option<Search> {
+        let turn = &self.state().maps.landmark;
+        (Arc::strong_count(turn) == 1).then(|| self.search(origin, target, Some(Arc::clone(turn))))
+    }
+
     pub(crate) fn search_map(&self, origin: BlockPos, target: MapTarget) -> Search {
+        self.search(origin, target, None)
+    }
+
+    fn search(&self, origin: BlockPos, target: MapTarget, turn: Option<Turn>) -> Search {
         let query = Query {
             from: origin,
             target,
@@ -199,7 +239,8 @@ impl World {
         };
         Search {
             query,
-            waiting: self.locate(query),
+            waiting: self.locate(query, turn.clone()),
+            turn,
         }
     }
 
@@ -272,7 +313,7 @@ impl World {
     }
 
     fn next_candidate<T>(&self, search: &mut Search) -> Poll<Option<T>> {
-        search.waiting = self.locate(search.query);
+        search.waiting = self.locate(search.query, search.turn.clone());
         Poll::Pending
     }
 
@@ -340,6 +381,7 @@ pub(crate) struct Maps {
     pending: HashMap<i32, bool>,
     active: HashMap<i32, Active>,
     chests: Vec<chest::Chest>,
+    landmark: Turn,
 }
 
 impl Maps {
@@ -351,6 +393,7 @@ impl Maps {
             pending: HashMap::new(),
             active: HashMap::new(),
             chests: Vec::new(),
+            landmark: Turn::default(),
         }
     }
 

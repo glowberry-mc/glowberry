@@ -41,6 +41,8 @@ fn eggs_crack_hatch_and_break_as_vanilla() {
     let eggs = |count: u8| TURTLE_EGG.with(property::EGGS, count).unwrap();
     game.world.set_block(BlockPos::new(8, 79, 8), SAND);
     let mut checks = 0;
+    // Only pooled daytime rows can tell one egg in 500 from one in 1,000.
+    let mut daytime = [[0; 2]; 2];
     for line in text.lines() {
         let f: Vec<_> = line.split(' ').collect();
         match f[0] {
@@ -54,6 +56,11 @@ fn eggs_crack_hatch_and_break_as_vanilla() {
                     ours += u32::from(game.world.block(NEST) != eggs(1));
                 }
                 agree(line, [ours, trials], [cracked, trials]);
+                if cracked < trials {
+                    for (pool, cracked) in daytime.iter_mut().zip([ours, cracked]) {
+                        *pool = [pool[0] + cracked, pool[1] + trials];
+                    }
+                }
             }
             "under" => {
                 game.world.set_day_time(21500);
@@ -93,6 +100,7 @@ fn eggs_crack_hatch_and_break_as_vanilla() {
         checks += 1;
     }
     assert!(checks > 30, "{checks}");
+    agree("all day", daytime[0], daytime[1]);
 }
 
 #[test]
@@ -126,4 +134,29 @@ fn raid(game: &mut Game) -> Option<u32> {
         run(game, slot);
         game.world.block(NEST) != TURTLE_EGG
     })
+}
+
+#[test]
+fn a_raid_ends_with_its_mind_or_the_griefing_rule() {
+    let (_dir, mut game) = arena();
+    game.world.set_day_time(18000);
+    for griefing in [true, false] {
+        rule(&mut game, "minecraft:mob_griefing", true);
+        game.entities.remove_where(|_, _| true);
+        game.world.set_block(NEST, TURTLE_EGG);
+        let slot = game
+            .summon("minecraft:zombie", CENTRE, Compound::new())
+            .unwrap();
+        let mob = game.entities.mob_mut(slot);
+        (mob.age, mob.on_ground) = (0, true);
+        let id = mob.id;
+        for _ in 0..30 {
+            run(&mut game, slot);
+        }
+        assert!(game.entities.egg_raids.contains_key(&id));
+        game.entities.mob_mut(slot).no_ai = !griefing;
+        rule(&mut game, "minecraft:mob_griefing", !griefing);
+        run(&mut game, slot);
+        assert!(!game.entities.egg_raids.contains_key(&id));
+    }
 }

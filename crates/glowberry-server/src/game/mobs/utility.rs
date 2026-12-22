@@ -86,7 +86,7 @@ impl Game {
                     return false;
                 };
                 let parent = self.entities.mob(slot);
-                if parent.type_id != kind {
+                if parent.type_id != kind || parent.ty.hooks.no_young {
                     return false;
                 }
                 let ty = self.world.mob_registry().get(kind).unwrap();

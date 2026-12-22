@@ -60,22 +60,48 @@ pub fn set_bound(mob: &mut Mob, at: Option<BlockPos>) {
     }
 }
 
-/// Counts the tries it makes at reaching its nest. After about a minute's
-/// worth it lets a stroll take it somewhere else first.
-pub fn persists(mob: &mut Mob, near: bool) -> bool {
-    const TRIES: u8 = 31;
-    const REST: u8 = 10;
-    let tries = &mut mob.state[3];
-    *tries = match *tries {
-        t if t >= TRIES + REST => 0,
-        t if near && t < TRIES => t.saturating_sub(1),
-        t => t + 1,
-    };
-    *tries < TRIES
+pub enum Effort {
+    Wait,
+    SetOff,
+    GiveUp,
 }
 
-pub fn tries(mob: &Mob) -> u8 {
-    mob.state[3]
+/// Every tick it spends off its nest wears its patience, and every tick on
+/// it restores some. It sets off for the nest each time that comes to
+/// another two seconds, and gives up after a minute.
+pub fn strive(mob: &mut Mob, there: bool) -> Effort {
+    const RETRY: i16 = 40;
+    const LIMIT: i16 = 1200;
+    let spent = patience(mob);
+    set_patience(mob, spent + if there { -1 } else { 1 });
+    match spent {
+        _ if there => Effort::Wait,
+        _ if spent > LIMIT => Effort::GiveUp,
+        _ if spent % RETRY == 0 => Effort::SetOff,
+        _ => Effort::Wait,
+    }
+}
+
+/// Drops the nest it had in mind. It strolls for a while before it picks
+/// another if it gave up on the last.
+pub fn forget_nest(mob: &mut Mob, tired: bool) {
+    set_bound(mob, None);
+    set_patience(mob, if tired { -400 } else { 0 });
+}
+
+/// True once it may look for a nest again.
+pub fn rested(mob: &mut Mob) -> bool {
+    let left = patience(mob).min(0);
+    set_patience(mob, (left + 1).min(0));
+    left == 0
+}
+
+fn patience(mob: &Mob) -> i16 {
+    i16::from_le_bytes([mob.state[3], mob.state[4]])
+}
+
+fn set_patience(mob: &mut Mob, ticks: i16) {
+    mob.state[3..].copy_from_slice(&ticks.to_le_bytes());
 }
 
 /// Its pace on land. The slowest shuffle barely depends on its speed.
@@ -92,9 +118,8 @@ pub fn dig(mob: &mut Mob) -> u8 {
 /// Drops the eggs and everything to do with laying them.
 pub fn finish_laying(mob: &mut Mob) {
     set(mob, EGGS | LAYING | HOMING, false);
-    set_bound(mob, None);
+    forget_nest(mob, false);
     mob.state[1] = 0;
-    mob.state[3] = 0;
 }
 
 /// Runs at most once every `every` ticks, when a route can be planned.
@@ -107,9 +132,19 @@ pub fn due(mob: &mut Mob, every: u8) -> bool {
     due
 }
 
+/// Runs before the tick's ageing, so one loaded on the last tick of its
+/// childhood still counts as young.
+pub fn note_age(mob: &mut Mob) {
+    if mob.age < 0 {
+        set(mob, YOUNG, true);
+    }
+}
+
 fn grow(mob: &mut Mob, _: &mut Rng) -> Option<PendingDrop> {
     let grown = has(mob, YOUNG) && mob.age >= 0;
-    set(mob, YOUNG, mob.age < 0);
+    if grown {
+        set(mob, YOUNG, false);
+    }
     grown.then_some(&MobDrop {
         table: "minecraft:gameplay/turtle_grow",
         sound: None,
@@ -133,6 +168,7 @@ static SHELL: aquatic::Swimmer = aquatic::Swimmer {
     air: 300,
     goal: SwimGoal::Roam,
     school: None,
+    growth: aquatic::Growth::Ageable,
     spawn: None,
     amphibious: true,
     breath: Breath::Anywhere,
@@ -188,6 +224,7 @@ pub(super) static TURTLE: MobType = MobType {
         clutch: Some(&Clutch {
             ready: |_, _| true,
             conceive: |mob| set(mob, EGGS, true),
+            laden: |mob| has(mob, EGGS),
         }),
         spares_eggs: true,
         hatched: Some(set_home),
@@ -211,7 +248,6 @@ pub(super) static TURTLE: MobType = MobType {
             let BlockPos { x, y, z } = home(mob).unwrap_or_else(|| block_at(mob.pos));
             nbt.insert("home_pos", Tag::IntArray(Box::new([x, y, z])));
             nbt.insert("has_egg", has(mob, EGGS));
-            nbt.insert("InLove", mob.goals.in_love());
         }),
         ..MobHooks::DEFAULT
     },
@@ -223,7 +259,6 @@ fn read(mob: &mut Mob, key: &str, tag: &Tag) -> bool {
             set_home(mob, BlockPos::new(at[0], at[1], at[2]));
         }
         ("has_egg", Tag::Byte(egg)) => set(mob, EGGS, *egg != 0),
-        ("InLove", Tag::Int(ticks)) => mob.goals.set_in_love(*ticks),
         _ => return false,
     }
     true

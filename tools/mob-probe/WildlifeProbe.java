@@ -28,7 +28,7 @@ import net.minecraft.world.phys.Vec3;
 
 /** Records frogs, turtles, dolphins and nautiluses for MobProbe. */
 final class WildlifeProbe {
-    static final List<String> MODES = List.of("wildlife-types", "frogs", "frog-hunt", "frog-breed", "frog-jump", "frog-leaps", "frog-pool", "frog-eggs", "turtles", "turtle-eggs", "turtle-home", "turtle-sea", "turtle-homing", "turtle-raid", "dolphins", "dolphin-company", "dolphin-play", "dolphin-treasure", "dolphin-grudge", "nautiluses", "nautilus-rides", "zombie-nautiluses");
+    static final List<String> MODES = List.of("wildlife-types", "frogs", "frog-hunt", "frog-breed", "frog-jump", "frog-leaps", "frog-pool", "frog-eggs", "turtles", "turtle-eggs", "turtle-home", "turtle-sea", "turtle-homing", "turtle-raid", "dolphins", "dolphin-company", "dolphin-play", "dolphin-treasure", "dolphin-grudge", "dolphin-anger", "nautiluses", "nautilus-rides", "zombie-nautiluses", "undead-shells", "sea-life-feeding");
 
     static java.io.PrintWriter dump;
     static ServerLevel world;
@@ -66,6 +66,9 @@ final class WildlifeProbe {
             case "dolphin-play" -> dolphinPlay();
             case "dolphin-treasure" -> dolphinTreasure();
             case "dolphin-grudge" -> dolphinGrudge();
+            case "dolphin-anger" -> dolphinAnger();
+            case "undead-shells" -> undeadShells();
+            case "sea-life-feeding" -> feeding();
             case "nautiluses" -> nautiluses();
             case "nautilus-rides" -> nautilusRides();
             case "zombie-nautiluses" -> zombieNautiluses();
@@ -657,17 +660,24 @@ final class WildlifeProbe {
         }
     }
 
+    /** Seeds in a row give nearly the same first few rolls, so spread them out. */
+    static long mix(long seed) {
+        seed = (seed + 1) * 0x9E3779B97F4A7C15L;
+        seed = (seed ^ seed >>> 30) * 0xBF58476D1CE4E5B9L;
+        return seed ^ seed >>> 27;
+    }
+
     static void turtleHome() throws Exception {
         biome("minecraft:beach");
         frogArena("stone");
         command("fill -14 79 -14 29 79 29 sand");
         player.setPos(8.5, 93, 8.5);
-        for (int seed = 0; seed < 48; seed++) {
+        for (int seed = 0; seed < 200; seed++) {
             command("fill -14 80 -14 29 80 29 air");
-            settle(7000 + seed);
-            var turtle = spawn(EntityTypes.TURTLE, 8.5, 80, 8.5, seed * 123L);
+            settle(mix(seed * 31L + 7));
+            var turtle = spawn(EntityTypes.TURTLE, 8.5, 80, 8.5, mix(seed));
             merge(turtle, "{home_pos:[I;8,80,8],has_egg:1b}");
-            follow("lay", seed, turtle, 3000, 20);
+            follow("lay", seed, turtle, 3000, seed < 40 ? 1 : 20);
             for (var at : BlockPos.betweenClosed(-14, 80, -14, 29, 80, 29)) if (world.getBlockState(at).is(Blocks.TURTLE_EGG))
                 dump.printf("clutch %d %d,%d,%d %s%n", seed, at.getX(), at.getY(), at.getZ(), world.getBlockState(at));
         }
@@ -698,6 +708,17 @@ final class WildlifeProbe {
             var turtle = spawn(EntityTypes.TURTLE, 8.5, 78, 8.5, seed * 123L);
             merge(turtle, "{home_pos:[I;" + (8 + away) + ",80,8]" + (seed % 4 == 3 ? ",has_egg:1b" : "") + "}");
             follow("far" + away + (seed % 4 == 3 ? "egg" : ""), seed, turtle, 1000, 40);
+        }
+        // Loaded on the last tick of childhood.
+        for (int age : new int[]{-1, -2, 0}) {
+            settle(6310);
+            var turtle = spawn(EntityTypes.TURTLE, 8.5, 80, 8.5, 9);
+            merge(turtle, "{Age:" + age + "}");
+            for (int t = 1; t <= 4; t++) {
+                tick();
+                dump.printf("loaded %d %d %s %s%n", age, t, MobProbe.saveMob(world, turtle).get("Age"),
+                    world.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, MobProbe.PLOT).stream().map(i -> i.getItem().toString().replace(' ', '_')).toList());
+            }
         }
         // A baby one tick from adulthood.
         for (boolean drops : new boolean[]{true, false}) {
@@ -756,18 +777,24 @@ final class WildlifeProbe {
             if (young && away != 200) continue;
             settle(7500 + away);
             var turtles = new ArrayList<Mob>();
-            for (int i = 0; i < 24; i++) {
-                var turtle = spawn(EntityTypes.TURTLE, 8.5, 78, 8.5, i * 123L);
-                merge(turtle, "{home_pos:[I;" + (8 + away) + ",78,8]" + (young ? ",Age:-24000" : "") + "}");
+            // Eight blocks apart, so they don't jostle. Hops are given from the turtle.
+            int count = away == 200 && !young ? 400 : 24;
+            for (int i = 0; i < count; i++) {
+                int x = 7 * (i % 20) - 60, z = 7 * (i / 20) - 60;
+                var turtle = spawn(EntityTypes.TURTLE, x + 0.5, 78, z + 0.5, mix(i));
+                merge(turtle, "{home_pos:[I;" + (x + away) + ",78," + z + "]" + (young ? ",Age:-24000" : "") + "}");
                 turtles.add(turtle);
             }
             for (int t = 1; t <= 6000; t++) {
                 tick();
-                if (t % 60 == 59) for (int i = 0; i < 24; i++) {
+                if (t % 60 == 59) for (int i = 0; i < count; i++) {
                     var turtle = turtles.get(i);
-                    dump.printf("homing %d %b %d %d %s%n", away, young, i, t, bound(turtle));
+                    int x = 7 * (i % 20) - 60, z = 7 * (i / 20) - 60;
+                    var at = turtle.getNavigation().getTargetPos();
+                    boolean idle = at == null || turtle.getNavigation().isDone();
+                    dump.printf("homing %d %b %d %d %s%n", away, young, i, t, idle ? "-" : at.getX() - x + "," + (at.getY() - 78) + "," + (at.getZ() - z));
                     turtle.getNavigation().stop();
-                    turtle.setPos(8.5, 78, 8.5);
+                    turtle.setPos(x + 0.5, 78, z + 0.5);
                     turtle.setDeltaMovement(Vec3.ZERO);
                 }
                 client.events.clear();
@@ -902,6 +929,238 @@ final class WildlifeProbe {
             }
             dump.printf("leaps %d %d %d%n", seed, near, leaps);
         }
+    }
+
+    /** Who a struck dolphin is after, what ends it, and who gets its grace meanwhile. */
+    static void dolphinAnger() throws Exception {
+        biome("minecraft:ocean");
+        deepSea();
+        world.getServer().setDifficulty(net.minecraft.world.Difficulty.NORMAL, true);
+        for (int t = 0; t < 80; t++) { tick(); player.doTick(); }
+        for (String how : List.of("still", "swim", "pod-swim", "pod-still", "bystander", "far20", "creative", "peaceful")) for (int seed = 0; seed < 12; seed++) {
+            settle(8950 + seed);
+            var other = new Listener().join(world, "Bystander");
+            other.setNoGravity(true);
+            other.setPos(8.5, 96, 8.5);
+            world.getServer().setDifficulty(net.minecraft.world.Difficulty.NORMAL, true);
+            player.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+            player.setPos(14.5, 74, 8.5);
+            for (int i = 0; i < 70; i++) { other.doTick(); tick(); }
+            var dolphin = spawn(EntityTypes.DOLPHIN, 8.5, 74, 8.5, seed * 123L);
+            var friend = how.startsWith("pod") ? spawn(EntityTypes.DOLPHIN, 5.5, 74, 8.5, seed * 321L) : null;
+            tick();
+            dolphin.hurtServer(world, dolphin.damageSources().playerAttack(player), 1);
+            String last = "";
+            int angry = 0, mine = 0, later = 0, calm = 0, theirs = 0, bites = 0, bitten = 0;
+            for (int t = 1; t <= 400; t++) {
+                double x = 14.5, z = 8.5;
+                if (how.endsWith("swim")) { x = dolphin.getX() + 6 * Math.sin(t * 0.03); z = dolphin.getZ() + 6 * Math.cos(t * 0.03); }
+                if (how.startsWith("far") && t > 40) x = dolphin.getX() + Integer.parseInt(how.substring(3));
+                if (how.equals("creative") && t == 40) player.setGameMode(net.minecraft.world.level.GameType.CREATIVE);
+                if (how.equals("peaceful") && t == 40) world.getServer().setDifficulty(net.minecraft.world.Difficulty.PEACEFUL, true);
+                boolean swims = how.endsWith("swim");
+                player.setPos(x, swims ? dolphin.getY() : 74, z);
+                player.setSwimming(swims);
+                if (how.equals("bystander")) other.setPos(dolphin.getX() + 5 * Math.sin(t * 0.03), dolphin.getY(), dolphin.getZ() + 5 * Math.cos(t * 0.03));
+                other.setSwimming(how.equals("bystander"));
+                for (var p : List.of(player, other)) { p.removeAllEffects(); p.setHealth(20); p.setAirSupply(300); }
+                boolean cross = dolphin.getTarget() == player;
+                tick();
+                boolean grace = player.hasEffect(net.minecraft.world.effect.MobEffects.DOLPHINS_GRACE);
+                if (cross) { angry++; if (grace) mine++; } else { calm++; if (grace) later++; }
+                if (other.hasEffect(net.minecraft.world.effect.MobEffects.DOLPHINS_GRACE)) theirs++;
+                if (player.getHealth() < 20) bites++;
+                if (other.getHealth() < 20) bitten++;
+                player.doTick();
+                other.doTick();
+                var now = (dolphin.getTarget() == null ? "none" : dolphin.getTarget() == player ? "attacker" : "other")
+                    + " " + (friend == null ? "-" : friend.getTarget() == null ? "none" : friend.getTarget() == player ? "attacker" : "other");
+                if (!now.equals(last) || t % 80 == 0) dump.printf("anger %s %d %d %s %.2f %.2f%n", how, seed, t, now, dolphin.distanceTo(player), friend == null ? 0. : friend.distanceTo(player));
+                last = now;
+            }
+            dump.printf("angered %s %d angry=%d grace=%d calm=%d grace=%d bystander=%d bites=%d,%d%n", how, seed, angry, mine, calm, later, theirs, bites, bitten);
+            other.connection.onDisconnect(new net.minecraft.network.DisconnectionDetails(net.minecraft.network.chat.Component.empty()));
+        }
+        world.getServer().setDifficulty(net.minecraft.world.Difficulty.NORMAL, true);
+        // A toy already held, with and without a mind to throw it.
+        for (boolean still : new boolean[]{true, false}) {
+            settle(8990);
+            player.setPos(8.5, 96, 8.5);
+            var dolphin = spawn(EntityTypes.DOLPHIN, 8.5, 74, 8.5, 5);
+            merge(dolphin, "{NoAI:" + (still ? 1 : 0) + "b,equipment:{mainhand:{id:\"minecraft:stick\",count:2}},drop_chances:{mainhand:2.0f}}");
+            for (int t = 1; t <= 100; t++) {
+                tick();
+                var nbt = MobProbe.saveMob(world, dolphin);
+                if (t < 4 || t == 100) dump.printf("held %b %d %s %s %s%n", still, t, dolphin.getMainHandItem().toString().replace(' ', '_'), nbt.get("equipment"), nbt.get("drop_chances"));
+            }
+        }
+    }
+
+    /** What Peaceful, dry land, daylight and a saddle do to a zombie nautilus. */
+    static void undeadShells() throws Exception {
+        biome("minecraft:ocean");
+        deepSea();
+        command("fill 0 90 0 20 90 20 stone");
+        command("fill 40 90 0 60 90 20 stone");
+        command("fill 40 95 0 60 95 20 stone");
+        player.setPos(8.5, 100, 30.5);
+        command("time set 6000");
+        for (int i = 0; i < 20; i++) tick();
+        var kinds = List.of(EntityTypes.ZOMBIE_NAUTILUS, EntityTypes.NAUTILUS);
+        for (var type : kinds) for (String how : List.of("wild", "tame", "saddled", "ridden")) {
+            world.getServer().setDifficulty(net.minecraft.world.Difficulty.NORMAL, true);
+            settle(9700);
+            var shell = shellOf(type, 8.5, 74, how, 5);
+            if (how.equals("ridden")) { player.setPos(9.5, 74, 8.5); player.startRiding(shell, true, false); }
+            tick();
+            world.getServer().setDifficulty(net.minecraft.world.Difficulty.PEACEFUL, true);
+            for (int t = 1; t <= 100; t++) tick();
+            dump.printf("peaceful %s %s %b%n", name(shell), how, !shell.isRemoved());
+            player.stopRiding();
+            player.setPos(8.5, 100, 30.5);
+        }
+        world.getServer().setDifficulty(net.minecraft.world.Difficulty.NORMAL, true);
+        for (String how : List.of("wild", "tame", "saddled", "armoured", "helmet", "roofed", "night", "wet", "noai", "alive")) for (int seed = 0; seed < 6; seed++) {
+            command("time set " + (how.equals("night") ? 18000 : 6000));
+            settle(9720 + seed);
+            var shell = shellOf(how.equals("alive") ? EntityTypes.NAUTILUS : EntityTypes.ZOMBIE_NAUTILUS, how.equals("roofed") ? 50.5 : 10.5, how.equals("wet") ? 79 : 91, how, seed);
+            if (how.equals("noai")) shell.setNoAi(true);
+            int lit = -1;
+            for (int t = 1; t <= 400 && shell.isAlive(); t++) {
+                tick();
+                if (lit < 0 && shell.isOnFire()) lit = t;
+                if (t % 20 == 0 || t > 295 && t < 345) dump.printf("deck %s %d %d %d %.1f %d %b%n", how, seed, t, shell.getAirSupply(), shell.getHealth(), shell.getRemainingFireTicks(), shell.isOnFire());
+            }
+            dump.printf("lit %s %d %d %b %s%n", how, seed, lit, shell.isAlive(), shell.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.BODY).toString().replace(' ', '_'));
+        }
+        command("time set 18000");
+        for (var type : kinds) for (String how : List.of("wild", "tame", "saddled", "wild-saddled")) for (int seed = 0; seed < 12; seed++) {
+            settle(9740 + seed);
+            var shell = shellOf(type, 8.5, 74, how, seed);
+            player.setPos(8.5, 100, 8.5);
+            double far = 0, farAcross = 0, travelled = 0;
+            var last = shell.position();
+            for (int t = 1; t <= 1200; t++) {
+                tick();
+                double x = shell.getX() - 8.5, y = shell.getY() - 74, z = shell.getZ() - 8.5;
+                far = Math.max(far, Math.sqrt(x * x + y * y + z * z));
+                farAcross = Math.max(farAcross, Math.hypot(x, z));
+                travelled += shell.position().distanceTo(last);
+                last = shell.position();
+                if (t % 40 == 0) dump.printf("moor-at %s %s %d %d %s%n", name(shell), how, seed, t, MobProbe.vector(shell.position()));
+            }
+            dump.printf("moor %s %s %d %.3f %.3f %.3f%n", name(shell), how, seed, far, farAcross, travelled);
+        }
+        moorings();
+    }
+
+    /** Where the mooring lies after a move, a saddle, a ride or a lost saddle. */
+    static void moorings() throws Exception {
+        for (var type : List.of(EntityTypes.ZOMBIE_NAUTILUS, EntityTypes.NAUTILUS)) for (String how : List.of("tame-moved", "saddled-moved", "saddle-after", "ridden-over", "unsaddled")) for (int seed = 0; seed < 6; seed++) {
+            settle(9780 + seed);
+            var shell = shellOf(type, -30.5, 74, how.startsWith("tame") || how.equals("saddle-after") ? "tame" : "saddled", seed);
+            for (int t = 1; t <= 10; t++) tick();
+            player.setPos(8.5, 100, 8.5);
+            if (how.equals("ridden-over")) {
+                player.setPos(-29.5, 74, 8.5);
+                player.startRiding(shell, true, false);
+                for (int t = 1; t <= 10; t++) tick();
+            }
+            shell.setPos(8.5, 74, 8.5);
+            if (how.equals("ridden-over")) for (int t = 1; t <= 10; t++) tick();
+            player.stopRiding();
+            player.setPos(8.5, 100, 8.5);
+            if (how.equals("saddle-after")) shell.setItemSlot(net.minecraft.world.entity.EquipmentSlot.SADDLE, new ItemStack(Items.SADDLE));
+            if (how.equals("unsaddled")) shell.setItemSlot(net.minecraft.world.entity.EquipmentSlot.SADDLE, ItemStack.EMPTY);
+            for (int t = 1; t <= 1200; t++) {
+                tick();
+                if (t % 100 == 0) dump.printf("mooring %s %s %d %d %s%n", name(shell), how, seed, t, MobProbe.vector(shell.position()));
+            }
+        }
+    }
+
+    static net.minecraft.world.entity.TamableAnimal shellOf(EntityType<? extends Mob> type, double x, double y, String how, long seed) {
+        var shell = (net.minecraft.world.entity.TamableAnimal) spawn(type, x, y, 8.5, seed * 123L);
+        if (!how.startsWith("wild")) shell.tame(player);
+        if (List.of("saddled", "wild-saddled", "ridden").contains(how)) shell.setItemSlot(net.minecraft.world.entity.EquipmentSlot.SADDLE, new ItemStack(Items.SADDLE));
+        if (how.equals("armoured")) shell.setItemSlot(net.minecraft.world.entity.EquipmentSlot.BODY, new ItemStack(Items.IRON_NAUTILUS_ARMOR));
+        if (how.equals("helmet")) shell.setItemSlot(net.minecraft.world.entity.EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+        return shell;
+    }
+
+    /** Who eats what at which age, and whose spawn egg makes a baby. */
+    static void feeding() throws Exception {
+        biome("minecraft:ocean");
+        deepSea();
+        world.getServer().setDifficulty(net.minecraft.world.Difficulty.NORMAL, true);
+        player.setPos(9.5, 74, 8.5);
+        for (var type : List.of(EntityTypes.NAUTILUS, EntityTypes.ZOMBIE_NAUTILUS)) for (boolean tame : new boolean[]{false, true}) for (int age : new int[]{-24000, -100, 0})
+            for (var item : List.of(Items.PUFFERFISH, Items.PUFFERFISH_BUCKET, Items.COD, Items.SADDLE, Items.IRON_NAUTILUS_ARMOR)) {
+                settle(9850);
+                var shell = shellOf(type, 8.5, 74, tame ? "tame" : "wild", 5);
+                shell.setAge(age);
+                for (int go = 1; go <= (item == Items.PUFFERFISH ? 12 : 2); go++) offer(shell, item, (tame ? "tame " : "wild ") + age + " " + go, "");
+            }
+        for (String state : List.of("{has_egg:1b}", "{has_egg:0b}", "{has_egg:1b,Age:-24000}", "{has_egg:1b,Age:6000}")) {
+            settle(9860);
+            var turtle = spawn(EntityTypes.TURTLE, 8.5, 74, 8.5, 5);
+            merge(turtle, state);
+            offer(turtle, Items.SEAGRASS, state, " egg=" + MobProbe.saveMob(world, turtle).get("has_egg"));
+        }
+        for (String state : List.of("{Brain:{memories:{\"minecraft:is_pregnant\":{value:{}}}}}", "{}")) {
+            settle(9870);
+            var frog = spawn(EntityTypes.FROG, 8.5, 74, 8.5, 5);
+            merge(frog, state);
+            offer(frog, Items.SLIME_BALL, state.length() > 2 ? "pregnant" : "plain", "");
+        }
+        // Growing up from the last tick before it.
+        for (var type : List.<EntityType<? extends Mob>>of(EntityTypes.TADPOLE, EntityTypes.TURTLE, EntityTypes.DOLPHIN, EntityTypes.NAUTILUS)) for (int left : new int[]{2, 1, 0}) {
+            settle(9880);
+            var mob = spawn(type, 8.5, 74, 8.5, 5);
+            merge(mob, "{Age:" + (type == EntityTypes.TADPOLE ? 24000 - left : -left) + "}");
+            for (int t = 1; t <= 3; t++) {
+                tick();
+                var now = world.getEntities((Entity) null, new AABB(-72, 60, -72, 88, 100, 88), e -> e != player);
+                dump.printf("grow %s %d %d %s%n", name(mob), left, t, now.stream().map(e -> name(e) + (e instanceof Mob m && m.isBaby() ? "-young" : "")
+                    + (e instanceof net.minecraft.world.entity.item.ItemEntity i ? "-" + i.getItem().getItem() : "")).toList().toString().replace(" ", ""));
+            }
+        }
+        for (var type : BuiltInRegistries.ENTITY_TYPE) {
+            var egg = BuiltInRegistries.ITEM.getOptional(Identifier.parse("minecraft:" + BuiltInRegistries.ENTITY_TYPE.getKey(type).getPath() + "_spawn_egg"));
+            if (egg.isEmpty()) continue;
+            settle(9890);
+            if (!(type.create(world, EntitySpawnReason.COMMAND) instanceof Mob mob)) continue;
+            mob.setPos(8.5, 90, 8.5);
+            // A llama without a strength can't hold its own pack.
+            mob.finalizeSpawn(world, world.getCurrentDifficultyAt(mob.blockPosition()), EntitySpawnReason.COMMAND, null);
+            mob.setNoAi(true);
+            mob.setBaby(false);
+            if (!world.addFreshEntity(mob)) continue;
+            player.setPos(9.5, 90, 8.5);
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(egg.get(), 3));
+            net.minecraft.world.InteractionResult result;
+            try {
+                result = mob.interact(player, InteractionHand.MAIN_HAND, Vec3.ZERO);
+            } catch (IllegalArgumentException refused) {
+                dump.printf("egg %s refused%n", name(mob));
+                continue;
+            }
+            var young = world.getEntities((Entity) null, new AABB(-72, 60, -72, 88, 120, 88), e -> e != player && e != mob && e.getType() == type);
+            dump.printf("egg %s %s %d %s%n", name(mob), result.getClass().getSimpleName(), player.getMainHandItem().getCount(),
+                young.stream().map(e -> e instanceof Mob m && m.isBaby() ? "young" : "adult").toList());
+            player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+        }
+    }
+
+    static void offer(Mob mob, net.minecraft.world.item.Item item, String label, String more) {
+        player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(item, item == Items.PUFFERFISH_BUCKET ? 1 : 4));
+        client.events.clear();
+        var result = mob.interact(player, InteractionHand.MAIN_HAND, Vec3.ZERO);
+        var nbt = MobProbe.saveMob(world, mob);
+        dump.printf("offer %s %s %s %s %s age=%s love=%s owner=%b persistent=%s equipment=%s%s %s riding=%b%n", name(mob), label.replace(' ', '/'), BuiltInRegistries.ITEM.getKey(item).getPath(), result.getClass().getSimpleName(),
+            player.getMainHandItem().toString().replace(' ', '_'), nbt.get("Age"), nbt.get("InLove"), nbt.contains("Owner"), nbt.get("PersistenceRequired"), nbt.get("equipment"), more, client.events.toString().replace(' ', '_'), player.isPassenger());
+        player.stopRiding();
+        player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
     }
 
     static void nautiluses() throws Exception {

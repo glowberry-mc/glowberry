@@ -11,11 +11,11 @@ use crate::{
 };
 use glowberry_data::{Aabb, block, villagers::MapTarget};
 use std::{sync::Arc, task::Poll};
-use vanilla::dolphin::{self, FED, GRUDGE, PLAYING, RESTLESS, has, set};
+use vanilla::dolphin::{self, COMPANY, FED, GRUDGE, LOYAL, PLAYING, RESTLESS, has, set};
 
-/// Notices a swimmer this close, and gives one up beyond `COMPANY`.
+/// Notices a swimmer this close, and gives one up beyond `RANGE`.
 const NOTICE: f64 = 10.;
-const COMPANY: f64 = 16.;
+const RANGE: f64 = 16.;
 const BESIDE: f64 = 2.5;
 const GRACE: i32 = 100;
 const TOYS: f64 = 8.;
@@ -80,6 +80,10 @@ fn runway(world: &World, mob: &Mob) -> bool {
 
 impl Game {
     pub(crate) fn dolphin_goal(&mut self, slot: Slot, _: Option<Target>) -> Option<Target> {
+        // Whatever stops it leading the way, its search and the chunks
+        // that holds go with the entry unless it is put back below.
+        let id = self.entities.mob(slot).id;
+        let guide = self.entities.guides.remove(&id);
         let mob = self.entities.mob(slot);
         if mob.health <= 0. {
             return None;
@@ -89,13 +93,19 @@ impl Game {
         if dolphin::dry(self.entities.mob_mut(slot), damp) {
             self.damage_mob(slot, 1., "minecraft:dry_out", None, 0, false);
         }
+        if self.entities.mob(slot).no_ai {
+            return None;
+        }
         self.throw_toy(slot);
         let mob = self.entities.mob(slot);
-        if mob.no_ai || mob.health <= 0. || mob.vehicle != 0 || !wet {
+        if mob.health <= 0. || mob.vehicle != 0 || !wet {
             return None;
         }
         if dolphin::breathless(mob) {
             let [x, y, z] = mob.pos;
+            if let Some(guide) = guide.filter(|_| has(mob, FED)) {
+                self.entities.guides.insert(id, guide);
+            }
             return Some(Target {
                 feet: [x, y + 8., z],
                 eyes: None,
@@ -103,7 +113,7 @@ impl Game {
             });
         }
         if has(mob, FED)
-            && let Some(target) = self.guide(slot)
+            && let Some(target) = self.guide(slot, guide)
         {
             return Some(target);
         }
@@ -112,8 +122,9 @@ impl Game {
             self.leap_out(slot);
             return None;
         }
-        self.settle_grudge(slot)
-            .or_else(|| self.swim_along(slot))
+        let foe = self.foe(slot);
+        self.swim_along(slot)
+            .or_else(|| self.settle_grudge(slot, foe?))
             .or_else(|| self.chase_toy(slot))
     }
 
@@ -131,14 +142,10 @@ impl Game {
         }
     }
 
-    /// Its strolls come before its grudges, so few chases end in a bite.
-    fn settle_grudge(&mut self, slot: Slot) -> Option<Target> {
+    /// The player it bears a grudge against. This is what ends the grudge.
+    fn foe(&mut self, slot: Slot) -> Option<usize> {
         let mob = self.entities.mob(slot);
-        if !has(mob, GRUDGE) || mob.has_path() {
-            return None;
-        }
-        if mob.goal_update() && self.rng.below(dolphin::STROLL) == 0 {
-            set(self.entities.mob_mut(slot), RESTLESS, true);
+        if !has(mob, GRUDGE) {
             return None;
         }
         let index = self
@@ -147,16 +154,29 @@ impl Game {
             .position(|p| p.entity_id == mob.goal_target)
             .filter(|&i| hostile::attackable(&self.players[i]))
             .filter(|&i| {
-                distance_squared(mob.pos, self.players[i].position) < COMPANY * COMPANY
+                let away = distance_squared(mob.pos, self.players[i].position);
+                (has(mob, LOYAL) || away < RANGE * RANGE)
                     && self.world.difficulty() != glowberry_anvil::Difficulty::Peaceful
             });
-        let Some(index) = index else {
+        if index.is_none() {
             let mob = self.entities.mob_mut(slot);
             mob.goal_target = 0;
-            set(mob, GRUDGE, false);
-            return None;
-        };
+            set(mob, GRUDGE | LOYAL, false);
+        }
+        index
+    }
+
+    /// Its strolls come before its grudges, so few chases end in a bite.
+    fn settle_grudge(&mut self, slot: Slot, index: usize) -> Option<Target> {
+        let mob = self.entities.mob(slot);
         let player = &self.players[index];
+        if mob.has_path() || distance_squared(mob.pos, player.position) >= RANGE * RANGE {
+            return None;
+        }
+        if mob.goal_update() && self.rng.below(dolphin::STROLL) == 0 {
+            set(self.entities.mob_mut(slot), RESTLESS, true);
+            return None;
+        }
         let feet = player.position;
         let reach = hostile::melee_reach(mob.bbox(), player.hitbox(), 0.8);
         if dolphin::bites(self.entities.mob_mut(slot), reach)
@@ -170,31 +190,40 @@ impl Game {
         Some(swim_to(&self.world, self.entities.mob(slot), feet, 1.2))
     }
 
-    /// Whoever it swims with gets its grace, now and then again.
+    /// Whoever it swims with gets its grace, now and then again. That is
+    /// never the player it bears a grudge against, but others will do.
     fn swim_along(&mut self, slot: Slot) -> Option<Target> {
         let mob = self.entities.mob(slot);
-        let swimmer = |id: i32, range: f64| {
+        let grudge = has(mob, GRUDGE);
+        let swimmer = |range: f64, known: bool| {
+            // The grudge has the only place to keep an id.
             self.players
                 .iter()
                 .enumerate()
-                .filter(|(_, p)| (id == 0 || p.entity_id == id) && p.motion.swimming())
+                .filter(|(_, p)| p.motion.swimming())
+                .filter(|(_, p)| {
+                    if p.entity_id == mob.goal_target {
+                        !grudge
+                    } else {
+                        grudge || !known || mob.goal_target == 0
+                    }
+                })
                 .filter(|(_, p)| p.game_mode != GameMode::Spectator && !p.vitals.is_dead())
                 .map(|(i, p)| (i, distance_squared(mob.pos, p.position)))
                 .filter(|(_, away)| *away < range * range)
                 .min_by(|a, b| a.1.total_cmp(&b.1))
         };
-        let current = (mob.goal_target != 0)
-            .then(|| swimmer(mob.goal_target, COMPANY))
-            .flatten();
+        let current = has(mob, COMPANY).then(|| swimmer(RANGE, true)).flatten();
         let met = current.is_none();
         let update = mob.goal_update();
-        let found = current.or_else(|| swimmer(0, NOTICE).filter(|_| update));
+        let found = current.or_else(|| swimmer(NOTICE, false).filter(|_| update));
+        let mob = self.entities.mob_mut(slot);
         let id = mob.id;
-        let Some((index, away)) = found else {
-            self.entities.mob_mut(slot).goal_target = 0;
-            return None;
-        };
-        self.entities.mob_mut(slot).goal_target = self.players[index].entity_id;
+        set(mob, COMPANY, found.is_some());
+        if !grudge {
+            mob.goal_target = found.map_or(0, |(i, _)| self.players[i].entity_id);
+        }
+        let (index, away) = found?;
         if (met || update && self.rng.below(6) == 0)
             && let Some(grace) = EffectId::named("minecraft:dolphins_grace")
         {
@@ -288,8 +317,14 @@ impl Game {
             cos * level * 0.3 + turn.sin() * stray,
         ];
         let extra = self.entities.mob_mut(slot).extra.as_mut();
-        if let Some(held) = extra.and_then(|n| Arc::make_mut(n).compound_mut("equipment")) {
+        if let Some(extra) = extra.map(Arc::make_mut)
+            && let Some(held) = extra.compound_mut("equipment")
+        {
             held.remove("mainhand");
+            // Vanilla's save keeps the drop chance, but no empty equipment.
+            if held.is_empty() {
+                extra.remove("equipment");
+            }
         }
         self.show_toy(id, ItemStack::EMPTY);
         self.spawn_item(pos, vel, stack, crate::entity::item::THROWN_DELAY, None);
@@ -306,18 +341,17 @@ impl Game {
     }
 
     /// Leads the way in legs, once a worldgen worker has found the landmark.
-    fn guide(&mut self, slot: Slot) -> Option<Target> {
+    fn guide(&mut self, slot: Slot, guide: Option<Guide>) -> Option<Target> {
         let mob = self.entities.mob(slot);
         let (id, pos) = (mob.id, mob.pos);
-        let landmark = match self.entities.guides.get_mut(&id) {
-            Some(&mut Guide::Leading(at)) => at,
-            Some(Guide::Searching(search)) => match self.world.poll_start(search) {
-                Poll::Pending => return None,
-                Poll::Ready(Some((ChunkPos { x, z }, _))) => {
-                    let at = BlockPos::new(x * 16, 0, z * 16);
-                    self.entities.guides.insert(id, Guide::Leading(at));
-                    at
+        let landmark = match guide {
+            Some(Guide::Leading(at)) => at,
+            Some(Guide::Searching(mut search)) => match self.world.poll_start(&mut search) {
+                Poll::Pending => {
+                    self.entities.guides.insert(id, Guide::Searching(search));
+                    return None;
                 }
+                Poll::Ready(Some((ChunkPos { x, z }, _))) => BlockPos::new(x * 16, 0, z * 16),
                 Poll::Ready(None) => return self.stop_guiding(slot),
             },
             None if self.world.searches_maps() => {
@@ -328,8 +362,10 @@ impl Game {
                     zoom: 0,
                     skip_known: false,
                 };
-                let search = Box::new(self.world.search_map(block_at(pos), target));
-                self.entities.guides.insert(id, Guide::Searching(search));
+                // The others wait their turn, and hold nothing meanwhile.
+                let search = self.world.search_landmark(block_at(pos), target)?;
+                let search = Guide::Searching(Box::new(search));
+                self.entities.guides.insert(id, search);
                 return None;
             }
             None => return self.stop_guiding(slot),
@@ -342,6 +378,7 @@ impl Game {
         if away < ARRIVED {
             return self.stop_guiding(slot);
         }
+        self.entities.guides.insert(id, Guide::Leading(landmark));
         let leg = away.min(LEG);
         let ahead = [pos[0] + dx / away * leg, pos[1], pos[2] + dz / away * leg];
         // A shoal or an island in between needs a way round.
@@ -373,10 +410,7 @@ impl Game {
     }
 
     fn stop_guiding(&mut self, slot: Slot) -> Option<Target> {
-        let mob = self.entities.mob_mut(slot);
-        set(mob, FED, false);
-        let id = mob.id;
-        self.entities.guides.remove(&id);
+        set(self.entities.mob_mut(slot), FED, false);
         None
     }
 

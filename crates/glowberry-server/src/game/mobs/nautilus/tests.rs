@@ -360,3 +360,171 @@ fn both_kinds_keep_their_owner_and_coat_on_disk() {
         assert_eq!(saved.int_array("Owner").map(<[i32]>::len), Some(4));
     }
 }
+
+const KINDS: [&str; 2] = [nautilus::NAME, "minecraft:zombie_nautilus"];
+
+/// One set up as the probe's: `wild`, `tame`, `saddled` or `wild-saddled`.
+fn kept(game: &mut Game, kind: &str, at: [f64; 3], how: &str) -> Slot {
+    game.entities.remove_where(|_, _| true);
+    let slot = game.summon(kind, at, Compound::new()).unwrap();
+    if !how.starts_with("wild") {
+        companions::tame(game.entities.mob_mut(slot), uuid::Uuid::from_u128(5));
+    }
+    if how.ends_with("saddled") {
+        let saddle = farm_stack("saddle", 1);
+        game.entities.mob_mut(slot).equip_loot("saddle", &saddle);
+    }
+    slot
+}
+
+#[test]
+fn neither_kind_leaves_on_peaceful() {
+    let (_dir, mut game) = sea();
+    let _packets = join_probe(&mut game, [9.5, 74., 8.5]);
+    for kind in KINDS {
+        for how in ["wild", "tame", "saddled"] {
+            game.world
+                .set_difficulty(glowberry_anvil::Difficulty::Normal);
+            let slot = kept(&mut game, kind, MIDDLE, how);
+            run(&mut game, slot);
+            game.world
+                .set_difficulty(glowberry_anvil::Difficulty::Peaceful);
+            for _ in 0..100 {
+                run(&mut game, slot);
+            }
+            let mob = game.entities.mob(slot);
+            assert_eq!((mob.death_ticks, mob.health), (0, 15.), "{how} {kind}");
+        }
+    }
+}
+
+#[test]
+fn daylight_burns_the_undead_kind_unless_its_body_is_armoured() {
+    let (_dir, mut game) = sea();
+    for x in 0..=20 {
+        for z in 0..=20 {
+            game.world.set_block(BlockPos::new(x, 90, z), block::STONE);
+        }
+    }
+    let undead = KINDS[1];
+    for (how, burns) in [
+        ("wild", true),
+        ("saddled", true),
+        ("helmet", true),
+        ("noai", true),
+        ("armoured", false),
+        ("night", false),
+        ("wet", false),
+    ] {
+        let at = if how == "wet" {
+            MIDDLE
+        } else {
+            [10.5, 91., 10.5]
+        };
+        let slot = kept(&mut game, undead, at, how);
+        let time = if how == "night" { 18000 } else { 6000 };
+        game.world.set_day_time(time);
+        let mob = game.entities.mob_mut(slot);
+        match how {
+            "noai" => mob.no_ai = true,
+            "helmet" => mob.equip_loot("head", &farm_stack("iron_helmet", 1)),
+            "armoured" => mob.equip_loot("body", &farm_stack("iron_nautilus_armor", 1)),
+            _ => {}
+        }
+        let lit = (1..=400).any(|_| {
+            run(&mut game, slot);
+            game.entities.mob(slot).fire > 0
+        });
+        assert_eq!(lit, burns, "{how}");
+        let mob = game.entities.mob(slot);
+        // Out of the sun, the undead need no water at all.
+        assert_eq!(mob.air, 300, "{how}");
+        assert!(burns || mob.health == 15., "{how}");
+    }
+}
+
+#[test]
+fn a_tame_one_moors_as_close_as_vanillas() {
+    let Some(text) = recording("undead-shells") else {
+        return;
+    };
+    let (_dir, mut game) = sea();
+    game.world.set_day_time(18000);
+    for ((kind, how), lines) in group(&text, "moor", 2) {
+        // Left to itself the undead kind dawdles beside vanilla's, too slow
+        // to try the longer leash. The test below checks that one.
+        if kind == "zombie_nautilus" && how != "saddled" {
+            continue;
+        }
+        let kind = format!("minecraft:{kind}");
+        let mut strayed = Sample::default();
+        for f in lines {
+            let slot = kept(&mut game, &kind, MIDDLE, how);
+            let far = (0..1200).fold(0_f64, |far, _| {
+                run(&mut game, slot);
+                let pos = game.entities.mob(slot).pos;
+                far.max(distance_squared(pos, MIDDLE).sqrt())
+            });
+            strayed.record(far, f[4].parse().unwrap());
+        }
+        let limit = if how == "saddled" { 3. } else { 12. };
+        strayed.compare(
+            &format!("furthest from its mooring, {how} {kind}"),
+            1.,
+            limit,
+        );
+    }
+}
+
+#[test]
+fn both_kinds_turn_back_at_the_end_of_their_leash() {
+    let (_dir, mut game) = sea();
+    for kind in KINDS {
+        for (how, stay) in [
+            ("wild", None),
+            ("tame", Some(LOOSE)),
+            ("saddled", Some(MOORED)),
+        ] {
+            let slot = kept(&mut game, kind, MIDDLE, how);
+            assert!(game.nautilus_goal(slot, None).is_none(), "{how} {kind}");
+            for (away, back) in [(-1., false), (1., stay.is_some())] {
+                let x = MIDDLE[0] - stay.unwrap_or(LOOSE) - away;
+                game.entities.mob_mut(slot).pos[0] = x;
+                let goal = game.nautilus_goal(slot, None);
+                assert_eq!(goal.is_some(), back, "{how} {kind} {away}");
+                if let Some(goal) = goal {
+                    assert_eq!(goal.feet, [8.5, 74.5, 8.5]);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_wild_young_one_grows_on_fish_and_is_not_tamed() {
+    let (_dir, mut game) = sea();
+    let _packets = join_probe(&mut game, [9.5, 74., 8.5]);
+    game.players[0].game_mode = GameMode::Survival;
+    let grown = [
+        -21_600, -19_440, -17_500, -15_760, -14_200, -12_780, -11_520,
+    ];
+    let slot = nautilus(&mut game, MIDDLE);
+    game.entities.mob_mut(slot).age = -24_000;
+    for age in grown {
+        offer(&mut game, slot, "pufferfish", 4);
+        assert_eq!(game.entities.mob(slot).age, age);
+        assert!(!mounts::tame(game.entities.mob(slot)));
+        let hand = crate::inventory::HOTBAR.start;
+        assert_eq!(game.players[0].inventory.slot(hand).count(), 3);
+    }
+    let left = offer(&mut game, slot, "pufferfish_bucket", 1);
+    assert_eq!(left, "minecraft:water_bucket");
+    assert_eq!(game.entities.mob(slot).age, -10_380);
+    offer(&mut game, slot, "cod", 4);
+    assert_eq!(game.entities.mob(slot).age, -9_360);
+    assert_eq!(offer(&mut game, slot, "saddle", 1), "minecraft:saddle");
+    let mob = game.entities.mob(slot).clone();
+    assert!(mob.equipment("saddle").is_empty() && !mounts::tame(&mob));
+    let saved = StoredEntity::Mob(mob).into_nbt().unwrap();
+    assert_eq!(saved.bool("PersistenceRequired"), Some(true));
+}

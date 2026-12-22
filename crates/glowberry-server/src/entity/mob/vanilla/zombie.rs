@@ -400,6 +400,15 @@ pub(super) static NAUTILUS: MobType = MobType {
     eye_height: 0.2751_f32 as f64,
     speed: 1.1_f32 as f64,
     sounds: &sounds!("zombie_nautilus"),
+    // A mount outlasts Peaceful, and its armour covers all of it.
+    hostile: Some(Hostile {
+        burns_in_daylight: true,
+        despawn: Despawn {
+            in_peaceful: false,
+            ..Despawn::MONSTER
+        },
+        ..MOUNT.hostile.unwrap()
+    }),
     riding: &Riding {
         follows_rider: true,
         ..nautilus::riding(None)
@@ -418,6 +427,8 @@ pub(super) static NAUTILUS: MobType = MobType {
         }),
         knockback_resistance: 0.3_f32 as f64,
         aquatic_hunter: true,
+        sunshade: "body",
+        goal: Some(crate::game::Game::nautilus_goal),
         metadata: Some(|mob, values| {
             nautilus::metadata(mob, values);
             values.push((21, EntityData::ZombieNautilusVariant(mob.variant)));

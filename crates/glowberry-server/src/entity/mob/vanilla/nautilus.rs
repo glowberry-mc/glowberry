@@ -173,7 +173,7 @@ static SHELL: aquatic::Swimmer = aquatic::Swimmer {
     }),
     resents: Some(Resentment {
         pod: 0.,
-        remember: |mob, attacker| {
+        remember: |mob, attacker, _| {
             mob.goal_target = attacker;
             set(mob, GRUDGE, true);
         },

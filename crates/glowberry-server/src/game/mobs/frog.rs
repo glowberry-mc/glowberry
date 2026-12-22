@@ -415,7 +415,8 @@ impl Game {
         if hemmed && self.rng.below(5) < 2 {
             return false;
         }
-        self.pathfinder.survey(&self.world, mob, 70);
+        let reach = LEAP_REACH as u32;
+        self.pathfinder.survey(&self.world, mob, reach, 70);
         for _ in 0..20 {
             let mut draw = self.rng.below(total);
             let Some(&target) = cells.iter().find(|&&at| {

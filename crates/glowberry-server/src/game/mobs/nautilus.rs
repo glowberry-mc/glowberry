@@ -23,11 +23,12 @@ const RAM: f64 = 0.61;
 const RAM_REST: u8 = 82;
 /// It gives up on a ram that hits nothing.
 const RAM_TICKS: u8 = 40;
-/// How far a saddled one strays from where it was left.
-const STAY: f64 = 16.;
+/// How far a tame one strays from where it was left, saddled or not.
+const MOORED: f64 = 16.;
+const LOOSE: f64 = 32.;
 const BREATH: i32 = 60;
 
-/// Where a saddled nautilus was left.
+/// Where a tame nautilus was left.
 #[derive(Clone)]
 struct Mooring(BlockPos);
 
@@ -132,14 +133,19 @@ impl Game {
             return target;
         }
         let mob = self.entities.mob_mut(slot);
-        if mob.equipment("saddle").is_empty() {
+        if !mounts::tame(mob) {
             return target;
         }
+        let stay = if mob.equipment("saddle").is_empty() {
+            LOOSE
+        } else {
+            MOORED
+        };
         let at = block_at(mob.pos);
         mob.data.get_or_insert_with(|| Box::new(Mooring(at)));
         let Mooring(moored) = *mob.data()?;
         let feet = [moored.x, moored.y, moored.z].map(|v| f64::from(v) + 0.5);
-        if distance_squared(mob.pos, feet) < STAY * STAY {
+        if distance_squared(mob.pos, feet) < stay * stay {
             return target;
         }
         Some(Target {
@@ -147,7 +153,7 @@ impl Game {
             eyes: None,
             pursuit: Some(Pursuit::Visit {
                 speed: 1.,
-                close: STAY as f32 / 2.,
+                close: stay as f32 / 2.,
             }),
         })
     }
@@ -215,11 +221,21 @@ impl Game {
         let player = &self.players[index];
         let (item, off) = (held.item(), hand == Hand::Off);
         if !mounts::tame(mob) {
-            if !tags::item::NAUTILUS_TAMING_ITEMS.contains(item.0) {
+            // A young one only grows on fish, which the shared path sees to.
+            let young = mob.can_grow() && mob.ty.breeding.is_some();
+            let wanted = if young {
+                tags::item::NAUTILUS_FOOD
+            } else {
+                tags::item::NAUTILUS_TAMING_ITEMS
+            };
+            if !wanted.contains(item.0) {
                 return false;
             }
             Arc::make_mut(mob.extra.get_or_insert_with(Default::default))
                 .insert("PersistenceRequired", true);
+            if young {
+                return false;
+            }
             let (id, uuid) = (mob.id, player.uuid);
             let tamed = self.rng.below(3) == 0;
             if tamed {

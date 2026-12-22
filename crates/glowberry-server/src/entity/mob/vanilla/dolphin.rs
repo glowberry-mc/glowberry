@@ -13,6 +13,10 @@ pub const GRUDGE: u8 = 1 << 1;
 pub const PLAYING: u8 = 1 << 2;
 /// Sets off on a stroll straight away.
 pub const RESTLESS: u8 = 1 << 3;
+/// It took up the grudge for one of its pod, which no distance settles.
+pub const LOYAL: u8 = 1 << 4;
+/// Keeping a swimmer company.
+pub const COMPANY: u8 = 1 << 5;
 pub const STROLL: u32 = 10;
 
 const AIR: i16 = 4800;
@@ -144,9 +148,10 @@ static POD: aquatic::Swimmer = aquatic::Swimmer {
     }),
     resents: Some(Resentment {
         pod: 16.,
-        remember: |mob, attacker| {
+        remember: |mob, attacker, struck| {
             mob.goal_target = attacker;
             set(mob, GRUDGE, true);
+            set(mob, LOYAL, !struck);
         },
     }),
     steer: Some(swim),

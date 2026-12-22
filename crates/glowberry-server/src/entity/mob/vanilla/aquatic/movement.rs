@@ -17,6 +17,9 @@ pub(in crate::entity::mob::vanilla) struct Water {
     pub settles: bool,
     /// Heads for the first open point it draws, not the nearest of ten.
     pub first: bool,
+    /// Never cuts a corner on land, and turns for the next cell half its width
+    /// from the middle of this one, though it aims for the far corner.
+    pub square: bool,
 }
 
 impl Water {
@@ -27,6 +30,7 @@ impl Water {
         reach: [10, 5],
         settles: false,
         first: false,
+        square: false,
     };
     /// Wide, steep legs through open water.
     pub const SEA: Self = Self {
@@ -50,6 +54,7 @@ impl Water {
     pub const BEACH: Self = Self {
         reach: [16, 3],
         settles: false,
+        square: true,
         ..Self::SHORE
     };
 }
@@ -125,7 +130,11 @@ impl Navigation for Water {
 
     fn edges(&self, view: &mut View<'_>, mob: &Mob, from: BlockPos) -> Edges {
         if self.amphibious && !open(view, from) {
-            return self.ground.edges(view, mob, from);
+            let mut edges = self.ground.edges(view, mob, from);
+            if self.square {
+                edges.retain(|(to, _)| to.x == from.x || to.z == from.z);
+            }
+            return edges;
         }
         DIRECTIONS_3D
             .into_iter()
@@ -155,6 +164,14 @@ impl Navigation for Water {
             f64::from(at.y) + 0.25,
             f64::from(at.z) + 0.5,
         ]
+    }
+
+    fn passed(&self, mob: &Mob, node: BlockPos, [x, y, z]: [f64; 3]) -> bool {
+        mob.at_waypoint(if self.square {
+            [f64::from(node.x) + 0.5, y, f64::from(node.z) + 0.5]
+        } else {
+            [x, y, z]
+        })
     }
 
     fn sample(&self, view: &mut View<'_>, mob: &Mob, rng: &mut Rng, _: bool) -> Destinations {

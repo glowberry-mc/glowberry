@@ -29,20 +29,21 @@ impl Game {
     /// Walks to the nest and stamps on it. A target worth attacking comes first.
     pub(super) fn egg_raid(&mut self, slot: Slot, busy: bool) -> Option<Target> {
         let mob = self.entities.mob(slot);
-        if !mob.ty.hooks.raids_eggs || mob.no_ai || mob.health <= 0. {
+        if !mob.ty.hooks.raids_eggs {
             return None;
         }
-        let (id, pos) = (mob.id, mob.pos);
+        // It only goes back in at the end, so giving up anywhere ends the raid.
+        let id = mob.id;
+        let raid = self.entities.egg_raids.remove(&id);
+        let mob = self.entities.mob(slot);
+        let pos = mob.pos;
         let searches = mob.ticks.wrapping_add(id as u32).is_multiple_of(SEARCH);
-        if busy || mob.panicking() || mob.vehicle != 0 {
-            self.entities.egg_raids.remove(&id);
+        if mob.no_ai || mob.health <= 0. || busy || mob.panicking() || mob.vehicle != 0 {
             return None;
         }
-        let raid = self.entities.egg_raids.get(&id).copied();
         let mut raid = match raid.filter(|raid| is_eggs(self.world.block(raid.pos))) {
             Some(raid) => raid,
             None => {
-                self.entities.egg_raids.remove(&id);
                 if !searches {
                     return None;
                 }
@@ -67,7 +68,6 @@ impl Game {
             target.pursuit = Some(Pursuit::Hold);
             raid.stamps += 1;
             if raid.stamps >= STAMPS {
-                self.entities.egg_raids.remove(&id);
                 self.entities.mob_mut(slot).vel[1] = 0.3;
                 let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
                 block::crush_eggs(&mut level, raid.pos);

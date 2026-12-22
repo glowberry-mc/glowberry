@@ -39,7 +39,7 @@ impl Game {
             mob.ty.hooks.companion(),
             Some(Companion::Cat | Companion::Wolf)
         ) && vanilla::companions::owner(mob).is_none()
-            || mob.ty.riding.swims() && !vanilla::mounts::tame(mob)
+            || mob.ty.riding.swims() && mob.age >= 0 && !vanilla::mounts::tame(mob)
         {
             return;
         }
@@ -51,6 +51,15 @@ impl Game {
             return;
         }
         let in_love = mob.age == 0 && mob.goals.in_love() <= 0;
+        if in_love
+            && mob
+                .ty
+                .hooks
+                .clutch
+                .is_some_and(|clutch| (clutch.laden)(mob))
+        {
+            return;
+        }
         if in_love {
             mob.goals.set_in_love(LOVE_TICKS);
             saved::record_love_cause(mob, self.players[player].uuid);

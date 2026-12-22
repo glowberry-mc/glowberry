@@ -71,7 +71,8 @@ pub struct Resentment {
     /// Others of its kind this close join in.
     pub pod: f64,
     /// Given the attacker's network id.
-    pub remember: fn(&mut Mob, i32),
+    /// Takes the attacker, and whether it was this one that got hurt.
+    pub remember: fn(&mut Mob, i32, bool),
 }
 
 pub type SwimSteer = fn(&mut Mob, Option<navigation::Step>, bool, &mut Rng) -> bool;

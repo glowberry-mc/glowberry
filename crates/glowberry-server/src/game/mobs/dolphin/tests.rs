@@ -309,3 +309,228 @@ fn a_strike_turns_the_pod_and_fish_feed_it() {
     assert_eq!(saved.bool("GotFish"), Some(true));
     assert_eq!(saved.int("Moistness"), Some(2400));
 }
+
+/// Struck by the first player, who is six blocks off.
+fn struck(game: &mut Game, pod: bool) -> (Slot, Option<Slot>) {
+    let slot = dolphin(game, [8.5, 74., 8.5], Compound::new());
+    let friend = pod.then(|| {
+        game.summon("minecraft:dolphin", [5.5, 74., 8.5], Compound::new())
+            .unwrap()
+    });
+    let player = &mut game.players[0];
+    player.game_mode = GameMode::Survival;
+    player.spawn_protection = 0;
+    player.position = [14.5, 74., 8.5];
+    let cause = Some((player.entity_id, player.position));
+    game.damage_mob(slot, 1., "minecraft:player_attack", cause, 0, false);
+    (slot, friend)
+}
+
+#[test]
+fn a_grudge_lasts_as_long_as_in_vanilla() {
+    let Some(text) = recording("dolphin-anger") else {
+        return;
+    };
+    let (_dir, mut game) = sea();
+    let _packets = [[14.5, 74., 8.5], [8.5, 96., 8.5]].map(|at| join_probe(&mut game, at));
+    game.players[1].game_mode = GameMode::Survival;
+    game.players[1].spawn_protection = 0;
+    let grace = EffectId::named("minecraft:dolphins_grace").unwrap();
+    for ((how, _), lines) in group(&text, "angered", 1) {
+        let mut cross = Sample::default();
+        let mut gifts = Sample::default();
+        for f in lines {
+            game.world
+                .set_difficulty(glowberry_anvil::Difficulty::Normal);
+            let (slot, friend) = struck(&mut game, how.starts_with("pod"));
+            let foe = game.players[0].entity_id;
+            let around = |game: &Game, t: i32, away: f64| {
+                let ([x, y, z], turn) = (game.entities.mob(slot).pos, f64::from(t) * 0.03);
+                [x + away * turn.sin(), y, z + away * turn.cos()]
+            };
+            for player in &mut game.players {
+                player.motion = Default::default();
+            }
+            if how.ends_with("swim") {
+                game.players[0].motion.start_swimming();
+            }
+            game.players[1].position = [8.5, 96., 8.5];
+            if how == "bystander" {
+                game.players[1].motion.start_swimming();
+            }
+            let mut ours = [0.; 2];
+            for t in 1..=400 {
+                if how.ends_with("swim") {
+                    game.players[0].position = around(&game, t, 6.);
+                }
+                if how == "bystander" {
+                    game.players[1].position = around(&game, t, 5.);
+                }
+                match how {
+                    "far20" if t > 40 => {
+                        let [x, ..] = game.entities.mob(slot).pos;
+                        game.players[0].position = [x + 20., 74., 8.5];
+                    }
+                    "creative" if t == 40 => game.players[0].game_mode = GameMode::Creative,
+                    "peaceful" if t == 40 => game
+                        .world
+                        .set_difficulty(glowberry_anvil::Difficulty::Peaceful),
+                    _ => {}
+                }
+                let angry = has(game.entities.mob(slot), GRUDGE);
+                for slot in friend.into_iter().chain([slot]) {
+                    run(&mut game, slot);
+                }
+                let mob = game.entities.mob(slot);
+                if angry && has(mob, GRUDGE) {
+                    assert_eq!(mob.goal_target, foe, "{how} at {t}");
+                    ours[0] += 1.;
+                }
+                for (i, player) in game.players.iter_mut().enumerate() {
+                    let given = player.effects.iter().any(|e| e.id == grace);
+                    assert!(!(given && i == 0 && angry), "{how} at {t}");
+                    ours[1] += f64::from(u8::from(given && i == 1));
+                    player.effects.clear(None);
+                    player.vitals.health = 20.;
+                }
+                assert_eq!(game.players[1].vitals.health, 20.);
+            }
+            if let Some(friend) = friend {
+                assert!(has(game.entities.mob(friend), GRUDGE), "{how}");
+            }
+            let theirs = |i: usize| {
+                let count = f[i].rsplit('=').next().unwrap();
+                count.parse::<f64>().unwrap()
+            };
+            cross.record(ours[0], theirs(3));
+            gifts.record(ours[1], theirs(7));
+        }
+        // Ours follows a bystander more slowly than vanilla's, which soon
+        // leaves its attacker behind. The gifts still have to agree.
+        if how != "bystander" {
+            let still = how.ends_with("still");
+            let limit = if still { 170. } else { 5. };
+            cross.compare(&format!("ticks cross, {how}"), 3., limit);
+        }
+        gifts.compare(&format!("gifts to the bystander, {how}"), 2., 10.);
+    }
+}
+
+#[test]
+fn a_struck_dolphin_neither_forgives_nor_blames_a_bystander() {
+    let (_dir, mut game) = sea();
+    let _packets = [[14.5, 74., 8.5], [8.5, 74., 12.5]].map(|at| join_probe(&mut game, at));
+    game.world
+        .set_difficulty(glowberry_anvil::Difficulty::Normal);
+    let grace = EffectId::named("minecraft:dolphins_grace").unwrap();
+    let foe = game.players[0].entity_id;
+    for swims in [false, true] {
+        let (slot, _) = struck(&mut game, false);
+        for player in &mut game.players {
+            player.motion = Default::default();
+            player.motion.start_swimming();
+        }
+        if !swims {
+            game.players[0].motion = Default::default();
+        }
+        for t in 1..=100 {
+            let [x, y, z] = game.entities.mob(slot).pos;
+            game.players[0].position = [x + 6., y, z];
+            game.players[1].position = [x, y, z + 4.];
+            run(&mut game, slot);
+            let mob = game.entities.mob(slot);
+            assert!(has(mob, GRUDGE), "forgot at {t}");
+            assert_eq!(mob.goal_target, foe, "turned on somebody else at {t}");
+            let effects = &game.players[0].effects;
+            assert!(!effects.iter().any(|e| e.id == grace), "grace at {t}");
+        }
+        let effects = &mut game.players[1].effects;
+        assert!(effects.iter().any(|e| e.id == grace));
+        effects.clear(None);
+    }
+}
+
+#[test]
+fn nothing_but_leading_the_way_keeps_a_guide() {
+    let (_dir, mut game) = sea();
+    let wreck = BlockPos::new(8, 0, 40);
+    for how in ["on", "fed", "mind", "land", "seat", "dead", "gone", "save"] {
+        let nbt = Compound::new().with("GotFish", true);
+        let slot = dolphin(&mut game, [8.5, 74., 8.5], nbt);
+        let id = game.entities.mob(slot).id;
+        game.entities.guides.insert(id, Guide::Leading(wreck));
+        run(&mut game, slot);
+        assert!(game.entities.guides.contains_key(&id), "{how}");
+        let mob = game.entities.mob_mut(slot);
+        match how {
+            "fed" => set(mob, FED, false),
+            "mind" => mob.no_ai = true,
+            "land" => mob.pos[1] = 82.,
+            "seat" => mob.vehicle = 1,
+            "dead" => mob.health = 0.,
+            "gone" => {
+                game.entities.remove_where(|_, _| true);
+            }
+            "save" => game.save(),
+            _ => {}
+        }
+        if !matches!(how, "gone" | "save") {
+            run(&mut game, slot);
+        }
+        assert_eq!(game.entities.guides.contains_key(&id), how == "on", "{how}");
+    }
+}
+
+#[test]
+fn a_shoal_of_fed_dolphins_sends_one_search_and_holds_its_chunks_only_while_it_lasts() {
+    let (_dir, mut game) = sea();
+    // Somebody has to keep the pod's own chunks loaded.
+    let _packets = join_probe(&mut game, [8.5, 96., 8.5]);
+    game.entities.remove_where(|_, _| true);
+    let pod: Vec<_> = (0..20)
+        .map(|i| {
+            let at = [f64::from(i) - 1.5, 74., 8.5];
+            let nbt = Compound::new().with("GotFish", true);
+            game.summon("minecraft:dolphin", at, nbt).unwrap()
+        })
+        .collect();
+    for &slot in &pod {
+        run(&mut game, slot);
+    }
+    assert_eq!(game.entities.guides.len(), 1);
+    // One that has got as far as loading its landmark holds the chunks.
+    let id = *game.entities.guides.keys().next().unwrap();
+    let search = crate::world::MapSearch::loading(ChunkPos { x: 90, z: 90 });
+    let search = Guide::Searching(Box::new(search));
+    game.entities.guides.insert(id, search);
+    game.finish_dimension_tick();
+    assert!(game.entities.guide_view.is_some());
+    let slot = game.entities.by_id(id).unwrap();
+    game.entities.mob_mut(slot).no_ai = true;
+    run(&mut game, slot);
+    game.views_changed = false;
+    game.finish_dimension_tick();
+    assert!(game.entities.guide_view.is_none());
+}
+
+#[test]
+fn a_mindless_dolphin_keeps_its_toy_and_a_throw_leaves_no_empty_equipment() {
+    let (_dir, mut game) = sea();
+    for mindless in [true, false] {
+        let slot = dolphin(&mut game, [8.5, 74., 8.5], Compound::new());
+        let mob = game.entities.mob_mut(slot);
+        let stick = crate::loot::farm_stack("stick", 2);
+        mob.set_equipment("mainhand", &stick, Some(2.));
+        mob.no_ai = mindless;
+        for _ in 0..5 {
+            run(&mut game, slot);
+        }
+        let mob = game.entities.mob(slot).clone();
+        assert_eq!(mob.equipment("mainhand").is_empty(), !mindless);
+        let saved = StoredEntity::Mob(mob).into_nbt().unwrap();
+        assert_eq!(saved.contains("equipment"), mindless);
+        // Vanilla's save keeps the chance after the throw too.
+        let chances = saved.compound("drop_chances").unwrap();
+        assert_eq!(chances.float("mainhand"), Some(2.));
+    }
+}
