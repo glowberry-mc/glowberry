@@ -279,6 +279,8 @@ impl Game {
             if !parked.players.is_empty()
                 || !parked.world.is_idle()
                 || !parked.entities.is_empty()
+                // Removals the next unload has yet to write.
+                || !parked.entity_chunks.is_empty()
                 || dimension == Dimension::Overworld
                 || self.later.iter().any(|command| command.is_in(dimension))
             {

@@ -23,18 +23,23 @@ fn open(dir: &TestWorld) -> Game {
     open_game(&dir.0)
 }
 
-/// A world with blank chunks already saved in the Nether and the End, so
-/// loading them reads the disk without generating terrain.
+/// Saves blank chunks around [`FAR`], so loading them reads the disk without
+/// generating terrain.
+fn blank(dir: &TestWorld, dimension: Dimension) {
+    let mut game = open(dir);
+    game.enter(dimension);
+    for pos in area() {
+        game.world.add_test_chunk(pos, 0);
+        let corner = BlockPos::new(pos.x * 16, 0, pos.z * 16);
+        game.world.set_block(corner, block::BEDROCK);
+    }
+    game.shutdown();
+}
+
+/// The Nether and the End would take a while to generate.
 fn prepared(dir: &TestWorld, dimension: Dimension) -> Game {
     if dimension != Dimension::Overworld {
-        let mut game = open(dir);
-        game.enter(dimension);
-        for pos in area() {
-            game.world.add_test_chunk(pos, 0);
-            let corner = BlockPos::new(pos.x * 16, 0, pos.z * 16);
-            game.world.set_block(corner, block::BEDROCK);
-        }
-        game.shutdown();
+        blank(dir, dimension);
     }
     open(dir)
 }
@@ -292,4 +297,416 @@ fn a_stored_copy_of_a_live_entity_is_dropped() {
     game.shutdown();
     let stored = EntityChunk::from_bytes(&storage.read(312, 312).unwrap().unwrap()).unwrap();
     assert_eq!(stored.entities.len(), 3);
+}
+
+fn pig(game: &mut Game, id: i32, pos: [f64; 3]) {
+    let nbt = format!("{{UUID:[I;0,0,0,{id}],NoAI:1b,NoGravity:1b}}");
+    let nbt = crate::game::commands::saved_compound(&nbt).unwrap();
+    game.summon("minecraft:pig", pos, nbt).unwrap();
+}
+
+const HERE: [f64; 3] = [5000.5, 100.0, 5000.5];
+/// In the chunk after [`FAR`].
+const BESIDE: [f64; 3] = [5016.5, 100.0, 5000.5];
+
+fn move_pig(game: &mut Game, id: u128, to: [f64; 3]) {
+    let slot = game.entities.find_mob_by_uuid(id).unwrap();
+    let before = std::mem::replace(&mut game.entities.mob_mut(slot).pos, to);
+    game.entities.refile(slot, before);
+}
+
+fn remove(game: &mut Game, id: u128) {
+    let gone = game
+        .entities
+        .remove_where(|entities, slot| entities.identity(slot).1 == id);
+    assert_eq!(gone.len(), 1);
+}
+
+/// Asks for a stored chunk and waits until the IO thread has read it. Nothing
+/// ticks, so the game has yet to see what was read.
+fn read_ahead(game: &mut Game, pos: ChunkPos) {
+    assert!(game.world.chunk(pos).is_none());
+    game.world.flush_save().recv().unwrap();
+    assert!(game.world.is_loading(pos));
+}
+
+fn tick_until(game: &mut Game, mut done: impl FnMut(&Game) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while !done(game) {
+        assert!(Instant::now() < deadline, "nothing came of it");
+        std::thread::sleep(Duration::from_millis(1));
+        game.world.tick();
+        game.install_entities();
+    }
+}
+
+/// The UUIDs' last words in a stored entity chunk, passengers included.
+fn stored(dir: &TestWorld, pos: ChunkPos) -> Vec<u32> {
+    fn collect(entity: &Compound, ids: &mut Vec<u32>) {
+        ids.push(entity.int_array("UUID").unwrap()[3] as u32);
+        for rider in entity.list("Passengers").into_iter().flatten() {
+            collect(rider.as_compound().unwrap(), ids);
+        }
+    }
+    let mut storage = RegionStorage::new(overworld_folder(&dir.0), Compression::default(), 1);
+    let mut ids = Vec::new();
+    if let Some(bytes) = storage.read(pos.x, pos.z).unwrap() {
+        let chunk = EntityChunk::from_bytes(&bytes).unwrap();
+        chunk.entities.iter().for_each(|e| collect(e, &mut ids));
+    }
+    ids.sort_unstable();
+    ids
+}
+
+#[test]
+fn an_entity_removed_while_its_chunk_loads_stays_gone() {
+    for flushes in 0..=2 {
+        let dir = world("far-removed");
+        blank(&dir, Dimension::Overworld);
+        let mut game = open(&dir);
+        pig(&mut game, 1, HERE);
+        pig(&mut game, 2, HERE);
+        game.save_and_flush();
+        read_ahead(&mut game, FAR);
+        remove(&mut game, 1);
+        game.save();
+        for _ in 0..flushes {
+            game.save_and_flush();
+        }
+        if flushes > 0 {
+            assert_eq!(revisit(&killed(&dir), Dimension::Overworld), [2]);
+        }
+        load(&mut game, FAR);
+        assert_eq!(live(&game), [2], "{flushes} flushes");
+        game.shutdown();
+        assert_eq!(revisit(&dir, Dimension::Overworld), [2]);
+    }
+}
+
+#[test]
+fn an_entity_that_leaves_a_loading_chunk_is_only_where_it_went() {
+    for returns in [false, true] {
+        let dir = world("far-left");
+        blank(&dir, Dimension::Overworld);
+        let mut game = open(&dir);
+        pig(&mut game, 1, HERE);
+        pig(&mut game, 2, HERE);
+        game.save_and_flush();
+        read_ahead(&mut game, FAR);
+        move_pig(&mut game, 1, BESIDE);
+        game.save();
+        let expected = if returns {
+            move_pig(&mut game, 1, HERE);
+            game.save();
+            HERE
+        } else {
+            // Nothing holds the chunk it reached, so it goes to the disk.
+            game.unload_chunks();
+            assert_eq!(live(&game), [2]);
+            BESIDE
+        };
+        load(&mut game, FAR);
+        assert_eq!(live(&game), if returns { vec![1, 2] } else { vec![2] });
+        load(&mut game, ChunkPos::containing(BESIDE[0], BESIDE[2]));
+        assert_eq!(live(&game), [1, 2]);
+        let slot = game.entities.find_mob_by_uuid(1).unwrap();
+        assert_eq!(game.entities.mob(slot).pos, expected);
+        game.shutdown();
+        assert_eq!(revisit(&dir, Dimension::Overworld), [1, 2]);
+    }
+}
+
+/// Only a chunk that is still generating can be cancelled.
+#[test]
+fn an_entity_removed_around_a_cancelled_load_stays_gone() {
+    let dir = world("far-cancelled");
+    let mut game = open(&dir);
+    game.enter(Dimension::Nether);
+    let view = View {
+        center: FAR,
+        radius: 1,
+    };
+    for id in 1..=3 {
+        pig(&mut game, id, HERE);
+    }
+    game.save_and_flush();
+    game.world.set_views(vec![view]);
+    assert!(game.world.chunk(FAR).is_none());
+    remove(&mut game, 1);
+    game.save();
+    game.world.set_views(Vec::new());
+    tick_until(&mut game, |game| !game.world.is_loading(FAR));
+    assert!(
+        game.world.loaded(FAR).is_none(),
+        "the load wasn't cancelled"
+    );
+    remove(&mut game, 2);
+    game.save();
+    game.world.set_views(vec![view]);
+    assert!(game.world.chunk(FAR).is_none());
+    tick_until(&mut game, |game| game.world.loaded(FAR).is_some());
+    assert_eq!(live(&game), [3]);
+    game.shutdown();
+    assert_eq!(revisit(&dir, Dimension::Nether), [3]);
+}
+
+#[test]
+fn an_entity_removed_from_a_chunk_that_failed_to_load_stays_gone() {
+    let dir = world("far-failed");
+    let region = Dimension::Overworld.folder(&dir.0).join("region");
+    let mut storage = RegionStorage::new(region, Compression::default(), 1);
+    storage.write(FAR.x, FAR.z, b"not a chunk").unwrap();
+    storage.close_all();
+    let mut game = open(&dir);
+    pig(&mut game, 1, HERE);
+    pig(&mut game, 2, HERE);
+    game.save_and_flush();
+    read_ahead(&mut game, FAR);
+    remove(&mut game, 1);
+    game.save();
+    tick_until(&mut game, |game| game.world.loaded(FAR).is_some());
+    assert!(!game.world.has_entity_chunk(FAR));
+    game.save_and_flush();
+    assert_eq!(stored(&dir, FAR), [2]);
+    game.unload_chunks();
+    assert!(game.entities.is_empty());
+    game.shutdown();
+    assert_eq!(stored(&dir, FAR), [2]);
+}
+
+#[test]
+fn a_dimension_stays_open_until_its_removals_are_saved() {
+    let dir = world("far-closing");
+    let mut game = prepared(&dir, Dimension::Nether);
+    game.enter(Dimension::Nether);
+    pig(&mut game, 1, HERE);
+    game.save_and_flush();
+    remove(&mut game, 1);
+    game.enter(Dimension::Overworld);
+    game.ticks += 601;
+    game.close_idle_dimensions();
+    assert!(game.is_open(Dimension::Nether));
+    game.enter(Dimension::Nether);
+    game.unload_chunks();
+    assert!(game.entity_chunks.is_empty());
+    game.enter(Dimension::Overworld);
+    game.ticks += 601;
+    game.close_idle_dimensions();
+    assert!(!game.is_open(Dimension::Nether));
+    game.shutdown();
+    assert!(revisit(&dir, Dimension::Nether).is_empty());
+}
+
+fn write_stored(dir: &TestWorld, pos: ChunkPos, entities: Vec<Compound>) {
+    let mut storage = RegionStorage::new(overworld_folder(&dir.0), Compression::default(), 1);
+    let chunk = EntityChunk {
+        data_version: WORLD_VERSION,
+        position: [pos.x, pos.z],
+        entities,
+        extra: Compound::new(),
+    };
+    storage
+        .write(pos.x, pos.z, &chunk.to_bytes().unwrap())
+        .unwrap();
+    storage.close_all();
+}
+
+/// `kind`, its UUID and its riders, stacked a block apart.
+struct Stack(&'static str, i32, Vec<Stack>);
+
+impl Stack {
+    fn nbt(self, pos: [f64; 3]) -> Compound {
+        let Self(kind, id, riders) = self;
+        let nbt = Compound::new()
+            .with("id", format!("minecraft:{kind}"))
+            .with("Pos", Vec::from(pos.map(Tag::Double)))
+            .with("Motion", vec![Tag::Double(0.0); 3])
+            .with("Rotation", vec![Tag::Float(0.0); 2])
+            .with("NoAI", true)
+            .with("UUID", vec![0_i32, 0, 0, id]);
+        if riders.is_empty() {
+            return nbt;
+        }
+        let above = [pos[0], pos[1] + 1.0, pos[2]];
+        let riders = riders.into_iter().map(|r| Tag::compound(r.nbt(above)));
+        nbt.with("Passengers", riders.collect::<Vec<_>>())
+    }
+}
+
+/// The trees and which of their UUIDs were live elsewhere come from a run of
+/// vanilla 26.4. It refuses only those entities. Their riders stay where
+/// they were stored with their own riders on their backs.
+#[test]
+fn a_live_uuid_only_drops_its_own_entity_from_a_stored_tree() {
+    let dir = world("far-trees");
+    let pair = |ids: [i32; 3]| {
+        let [boat, cow, chicken] = ids;
+        let riders = vec![Stack("chicken", chicken, vec![])];
+        Stack("oak_boat", boat, vec![Stack("cow", cow, riders)]).nbt(HERE)
+    };
+    let two_seats = Stack(
+        "oak_boat",
+        40,
+        vec![
+            Stack("cow", 41, vec![]),
+            Stack("pig", 42, vec![Stack("chicken", 43, vec![])]),
+        ],
+    );
+    let tower = Stack("chicken", 52, vec![Stack("rabbit", 53, vec![])]);
+    let tower = Stack("cow", 50, vec![Stack("pig", 51, vec![tower])]);
+    let trees = vec![
+        pair([10, 11, 12]),
+        pair([20, 21, 22]),
+        pair([30, 31, 32]),
+        two_seats.nbt(HERE),
+        tower.nbt(HERE),
+    ];
+    write_stored(&dir, FAR, trees);
+    let mut game = open(&dir);
+    load(&mut game, ORIGIN);
+    let elsewhere = [10, 21, 32, 40, 50, 51];
+    for id in elsewhere {
+        pig(&mut game, id, [8.5, -60.0, 8.5]);
+    }
+    load(&mut game, FAR);
+    let all = [
+        10, 11, 12, 20, 21, 22, 30, 31, 32, 40, 41, 42, 43, 50, 51, 52, 53,
+    ];
+    assert_eq!(live(&game), all);
+    let mut vehicles: Vec<_> = game
+        .entities
+        .all_slots()
+        .filter_map(|slot| {
+            let (id, uuid, _) = game.entities.identity(slot);
+            let vehicle = game.entities.links.vehicle(id)?;
+            let vehicle = game.entities.by_id(vehicle).unwrap();
+            Some((uuid, game.entities.identity(vehicle).1))
+        })
+        .collect();
+    vehicles.sort_unstable();
+    assert_eq!(vehicles, [(12, 11), (31, 30), (43, 42), (53, 52)]);
+    for (id, up) in [(11, 1.0), (22, 2.0), (41, 1.0), (42, 1.0), (52, 2.0)] {
+        let slot = game.entities.find_mob_by_uuid(id).unwrap();
+        assert_eq!(
+            game.entities.mob(slot).pos,
+            [HERE[0], HERE[1] + up, HERE[2]]
+        );
+    }
+    game.save_and_flush();
+    let far: Vec<_> = all
+        .into_iter()
+        .filter(|id| !elsewhere.contains(&(*id as i32)))
+        .collect();
+    assert_eq!(stored(&dir, FAR), far);
+    game.shutdown();
+    assert_eq!(stored(&dir, FAR), far);
+}
+
+/// The same goes for a copy the IO thread replaces in the stored chunk.
+#[test]
+fn replacing_a_stored_entity_keeps_its_riders() {
+    let dir = world("far-replaced");
+    let chicken = vec![Stack("chicken", 3, vec![])];
+    let boat = Stack("oak_boat", 1, vec![Stack("cow", 2, chicken)]);
+    let cart = Stack("minecart", 4, vec![Stack("cow", 5, vec![])]);
+    write_stored(&dir, FAR, vec![boat.nbt(HERE), cart.nbt(HERE)]);
+    let mut game = open(&dir);
+    pig(&mut game, 1, HERE);
+    pig(&mut game, 5, HERE);
+    game.shutdown();
+    assert_eq!(stored(&dir, FAR), [1, 2, 3, 4, 5]);
+    let mut storage = RegionStorage::new(overworld_folder(&dir.0), Compression::default(), 1);
+    let chunk = EntityChunk::from_bytes(&storage.read(FAR.x, FAR.z).unwrap().unwrap()).unwrap();
+    let cart = chunk.entities.iter().find(|e| {
+        let uuid = e.int_array("UUID").unwrap();
+        uuid[3] == 4
+    });
+    assert!(!cart.unwrap().contains("Passengers"));
+    assert_eq!(revisit(&dir, Dimension::Overworld), [1, 2, 3, 4, 5]);
+}
+
+#[test]
+fn a_far_entity_that_did_not_change_is_not_written_again() {
+    let dir = world("far-unchanged");
+    let mut game = open(&dir);
+    summon_mixed(&mut game, Dimension::Overworld);
+    game.save_and_flush();
+    let region = overworld_folder(&dir.0).join("r.9.9.mca");
+    let written = || fs::metadata(&region).unwrap().modified().unwrap();
+    let before = written();
+    std::thread::sleep(Duration::from_millis(20));
+    game.save_and_flush();
+    // Letting go of them has nothing to add either.
+    game.unload_chunks();
+    assert!(game.entities.is_empty());
+    game.save_and_flush();
+    assert_eq!(written(), before);
+    game.shutdown();
+    assert_eq!(
+        revisit(&dir, Dimension::Overworld),
+        [1, 2, 3, 4, 5, 6, 7, 8, 9]
+    );
+}
+
+#[test]
+fn a_forced_chunk_keeps_its_mobs_until_it_is_let_go() {
+    let dir = world("far-forced");
+    let mut game = open(&dir);
+    console(&mut game, "forceload add 5000 5000");
+    run(&mut game, 1);
+    // One waits at the edge of the area, before that chunk has loaded.
+    pig(&mut game, 1, HERE);
+    pig(&mut game, 2, [HERE[0] + 32.0, HERE[1], HERE[2]]);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while game.world.loaded_chunks() < 25 {
+        assert!(Instant::now() < deadline, "the area didn't load");
+        run(&mut game, 1);
+    }
+    run(&mut game, 45);
+    assert_eq!(live(&game), [1, 2]);
+    game.save();
+    run(&mut game, 45);
+    game.world.flush_save().recv().unwrap();
+    let killed = killed(&dir);
+    game.shutdown();
+    for dir in [&killed, &dir] {
+        let mut game = open(dir);
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while live(&game) != [1, 2] {
+            assert!(Instant::now() < deadline, "found {:?}", live(&game));
+            run(&mut game, 1);
+        }
+        run(&mut game, 45);
+        assert_eq!(live(&game), [1, 2]);
+        console(&mut game, "forceload remove 5000 5000");
+        run(&mut game, 45);
+        assert_eq!(game.world.loaded_chunks(), 0);
+        assert!(game.entities.is_empty() && game.entity_chunks.is_empty());
+        game.shutdown();
+        assert_eq!(revisit(dir, Dimension::Overworld), [1, 2]);
+    }
+}
+
+#[test]
+fn a_waiting_command_keeps_the_mobs_around_its_chunks() {
+    let dir = world("far-waiting");
+    let mut game = open(&dir);
+    let beside = ChunkPos::containing(BESIDE[0], BESIDE[2]);
+    load(&mut game, ORIGIN);
+    load(&mut game, beside);
+    pig(&mut game, 1, BESIDE);
+    pig(&mut game, 2, [8.5, -60.0, 8.5]);
+    // Lands in FAR, which can't arrive while nothing ticks the world.
+    let spread = "execute positioned 8.5 -60 8.5 run spreadplayers 5000 5000 0 1 false @e[type=pig,distance=..1]";
+    console(&mut game, spread);
+    assert_eq!(game.later.len(), 1);
+    game.unload_chunks();
+    assert!(game.world.loaded(beside).is_some());
+    assert_eq!(live(&game), [1]);
+    game.save_and_flush();
+    assert_eq!(revisit(&killed(&dir), Dimension::Overworld), [1]);
+    run(&mut game, 45);
+    assert!(game.later.is_empty() && game.entities.is_empty());
+    game.shutdown();
+    assert_eq!(revisit(&dir, Dimension::Overworld), [1]);
 }

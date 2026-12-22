@@ -159,19 +159,43 @@ impl StoredEntity {
         }
     }
 
-    /// Whether `keep` wants this entity. Passengers it refuses leave with
-    /// their own riders, and so do the riders of a refused root.
-    pub fn keep(&mut self, keep: &mut impl FnMut(u128) -> bool) -> bool {
-        fn tree(node: &mut EntityTree, keep: &mut dyn FnMut(u128) -> bool) -> bool {
-            if !node.entity.uuid().is_none_or(&mut *keep) {
-                return false;
+    /// Adds what `keep` wants of this entity and its riders. The riders of
+    /// one it refuses stay where they are with their own riders, no longer
+    /// mounted.
+    pub fn keep(self, keep: &mut impl FnMut(u128) -> bool, into: &mut Vec<Self>) {
+        fn tree(
+            node: EntityTree,
+            keep: &mut dyn FnMut(u128) -> bool,
+            into: &mut Vec<StoredEntity>,
+        ) -> Option<EntityTree> {
+            let EntityTree { entity, passengers } = node;
+            let stays = entity.uuid().is_none_or(&mut *keep);
+            let mut seated = Vec::with_capacity(passengers.len());
+            for rider in passengers {
+                let Some(rider) = tree(rider, keep, into) else {
+                    continue;
+                };
+                if stays {
+                    seated.push(rider);
+                } else {
+                    into.push(StoredEntity::Tree(Box::new(rider)));
+                }
             }
-            node.passengers.retain_mut(|p| tree(p, keep));
-            true
+            stays.then_some(EntityTree {
+                entity,
+                passengers: seated,
+            })
         }
         match self {
-            Self::Tree(root) => tree(root, keep),
-            _ => self.uuid().is_none_or(keep),
+            Self::Tree(root) => {
+                let root = tree(*root, keep, into);
+                into.extend(root.map(|root| Self::Tree(Box::new(root))));
+            }
+            _ => {
+                if self.uuid().is_none_or(keep) {
+                    into.push(self);
+                }
+            }
         }
     }
 
