@@ -997,20 +997,18 @@ pub(super) fn parse_float(
     min: Option<f32>,
     max: Option<f32>,
 ) -> Result<f32, CommandError> {
+    // A number too long for a float reads as infinity, which no argument takes.
+    let (min, max) = (min.unwrap_or(f32::MIN), max.unwrap_or(f32::MAX));
     let start = reader.pos;
     let value = reader.number()? as f32;
-    if let Some(min) = min
-        && value < min
-    {
+    if value < min {
         return Err(CommandError::with_args(
             "argument.float.low",
             [min.into(), value.into()],
             Some(start),
         ));
     }
-    if let Some(max) = max
-        && value > max
-    {
+    if value > max {
         return Err(CommandError::with_args(
             "argument.float.big",
             [max.into(), value.into()],

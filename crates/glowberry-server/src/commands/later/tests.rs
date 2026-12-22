@@ -137,6 +137,27 @@ fn spreads_stay_in_the_world() {
         let said = chat(&mut packets).concat();
         assert!(said.contains("Could not spread"), "{place}: {said}");
     }
+    // Vanilla refuses a range or a distance that doesn't fit a float.
+    let endless = "1".repeat(40);
+    for place in [format!("0 0 0 {endless}"), format!("0 0 {endless} 5")] {
+        run(&mut game, 1, &format!("spreadplayers {place} false Alice"));
+        assert!(game.later.is_empty());
+        assert_eq!(game.players[0].position, before, "{place}");
+        let said = chat(&mut packets).concat();
+        assert!(
+            said.contains("Float must not be more than"),
+            "{place}: {said}"
+        );
+    }
+    // A centre can be infinite, which leaves nowhere to go.
+    let endless = "1".repeat(400);
+    run(
+        &mut game,
+        1,
+        &format!("spreadplayers {endless} 0 0 5 false Alice"),
+    );
+    finish(&mut game, |_| {});
+    assert_eq!(game.players[0].position, before);
     game.shutdown();
     let mut files = Vec::new();
     regions(dir.path(), &mut files);
