@@ -166,6 +166,8 @@ impl Game {
                 (mob.health > 0. && mob.death_ticks < 20 && !mob.ty.hooks.hushed)
                     .then(|| mob.uuid.as_u128())
             }
+            // Wardens leave armour stands alone.
+            Living::Stand(_) => None,
         }
     }
 
@@ -282,6 +284,7 @@ impl Game {
         match who {
             Living::Player(index) => self.players[index].position,
             Living::Mob(slot) => self.entities.mob(slot).pos,
+            Living::Stand(slot) => self.entities.stand(slot).pos,
         }
     }
 
@@ -758,6 +761,7 @@ impl Game {
                     }
                 }
             }
+            Living::Stand(_) => {}
         }
     }
 }
