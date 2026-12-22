@@ -59,6 +59,7 @@ pub(super) const ZOMBIE: MobType = MobType {
     initial_state: [1, 0, 1, 0, 0],
     sounds: &sounds!("zombie"),
     hooks: MobHooks {
+        raids_eggs: true,
         breaks_doors: true,
         generated: Some(|mob, _, difficulty, rng| {
             use std::sync::{Arc, OnceLock};
@@ -281,6 +282,7 @@ pub(super) static DROWNED: MobType = MobType {
         ..ZOMBIE.hostile.unwrap()
     }),
     hooks: MobHooks {
+        raids_eggs: true,
         breaks_doors: true,
         aquatic_hunter: true,
         seeks_shore: true,

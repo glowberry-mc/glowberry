@@ -37,6 +37,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
     registry.register(bat::NAME, &bat::BAT);
     registry.register(rabbit::NAME, &rabbit::RABBIT);
     registry.register(frog::NAME, &frog::FROG);
+    registry.register(turtle::NAME, &turtle::TURTLE);
     registry.register(ghast::NAME, &ghast::GHAST);
     registry.register(wither::NAME, &wither::WITHER);
     registry.register(phantom::NAME, &phantom::PHANTOM);
@@ -100,6 +101,7 @@ mod skeleton;
 pub(crate) mod spider;
 pub(crate) mod storm;
 pub(crate) mod strider;
+pub(crate) mod turtle;
 mod villager;
 pub(crate) mod wither;
 pub(crate) mod wither_skeleton;
