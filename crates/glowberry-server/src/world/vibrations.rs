@@ -4,12 +4,13 @@ use super::{World, chunk::ChunkPos};
 use crate::{
     block::{BlockWorld, Changes, Rules},
     block_entity::BlockEntityData,
+    entity::saved,
 };
 use glowberry_block_updates::block::vanilla::redstone::sensor::range;
 use glowberry_data::{
     BlockState, StaticRegistry, block,
     game_event::*,
-    property::{SCULK_SENSOR_PHASE, SculkListeningPhase},
+    property::{SCULK_SENSOR_PHASE, SHRIEKING, SculkListeningPhase},
     tags,
 };
 use glowberry_nbt::{Compound, Tag};
@@ -45,6 +46,7 @@ impl Rules {
         for state in [block::SCULK_SENSOR, block::CALIBRATED_SCULK_SENSOR] {
             self.register_listener(state.block(), World::hear_sensor);
         }
+        self.register_listener(block::SCULK_SHRIEKER.block(), World::hear_shrieker);
         let groups: &[&[u16]] = &[
             &[STEP, SWIM, FLAP, RESONATE_1],
             &[BOUNCE, HIT_GROUND, PROJECTILE_LAND, SPLASH, RESONATE_2],
@@ -100,131 +102,229 @@ pub(crate) fn centre(pos: BlockPos) -> [f64; 3] {
     [pos.x, pos.y, pos.z].map(|n| f64::from(n) + 0.5)
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Reading {
-    distance: f32,
-    event: u16,
-    offset: [i8; 3],
-    pub(super) remaining: u8,
-    pub last: u8,
-    calibrated: bool,
+/// Who set off a game event, for the listeners that hold somebody to account.
+/// Zero stands for nobody.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Cause {
+    pub entity: u128,
+    /// Who shot the entity, threw it or holds its reins.
+    pub owner: u128,
+    pub projectile: bool,
+    /// A player answers for it.
+    pub player: bool,
+    /// Wardens take no notice.
+    pub hushed: bool,
 }
 
-// The usual sensor fits beside the block entity discriminant. Only imported
-// sensors carrying extra keys need a separate allocation.
+/// A vibration on its way to the listener that picked it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Flight {
+    pub event: u16,
+    pub source: [f64; 3],
+    pub distance: f32,
+    /// Ticks to go.
+    pub remaining: u8,
+    /// Clients have been shown where it is heading.
+    pub shown: bool,
+    pub cause: Cause,
+}
+
+impl Flight {
+    fn length(distance: f32) -> u8 {
+        distance as u8
+    }
+
+    /// Where it has got to and how long clients should draw it for. After a
+    /// reload it sets off again from the middle.
+    pub fn show(&mut self, target: [f64; 3]) -> Option<([f64; 3], i32)> {
+        if std::mem::replace(&mut self.shown, true) {
+            return None;
+        }
+        let length = Self::length(self.distance);
+        let left = self.remaining.min(length);
+        let share = if length == 0 {
+            0.
+        } else {
+            f64::from(length - left) / f64::from(length)
+        };
+        let from = std::array::from_fn(|i| self.source[i] + (target[i] - self.source[i]) * share);
+        Some((from, left.into()))
+    }
+
+    /// Counts a tick and says whether it arrives on this one.
+    pub fn advance(&mut self) -> bool {
+        self.remaining = self.remaining.saturating_sub(1);
+        self.remaining == 0
+    }
+
+    /// We save the selected event directly. A vanilla selector candidate
+    /// that has yet to start travelling is not imported.
+    pub fn load(listener: &Compound, range: f32) -> Option<Self> {
+        let event = listener.compound("event")?;
+        let id = StaticRegistry::get("minecraft:game_event")?.id_of(event.str("game_event")?)?;
+        let Some([Tag::Double(x), Tag::Double(y), Tag::Double(z)]) = event.list("pos") else {
+            return None;
+        };
+        let distance = event
+            .float("distance")
+            .filter(|d| (0.0..=range + 1.).contains(d))?;
+        let owner = saved::read_uuid(event, "projectile_owner").unwrap_or_default();
+        Some(Self {
+            event: id as u16,
+            source: [*x, *y, *z],
+            distance,
+            remaining: listener.int("event_delay").unwrap_or(1).clamp(0, 16) as u8,
+            shown: false,
+            cause: Cause {
+                entity: saved::read_uuid(event, "source").unwrap_or_default(),
+                owner,
+                projectile: owner != 0,
+                // The one who picks it up looks for them again.
+                player: true,
+                hushed: false,
+            },
+        })
+    }
+
+    /// A listener's saved form, with or without something in flight.
+    pub fn save(flight: Option<&Self>) -> Compound {
+        let mut listener = Compound::new()
+            .with("event_delay", flight.map_or(0, |f| i32::from(f.remaining)))
+            .with("selector", Compound::new().with("tick", -1i64));
+        if let Some(flight) = flight {
+            let name = StaticRegistry::get("minecraft:game_event").unwrap().entries
+                [usize::from(flight.event)];
+            let mut event = Compound::new()
+                .with("game_event", name)
+                .with("distance", flight.distance)
+                .with("pos", Tag::list(flight.source.map(Tag::Double)));
+            let Cause {
+                entity,
+                owner,
+                projectile,
+                ..
+            } = flight.cause;
+            for (key, uuid) in [
+                ("source", entity),
+                ("projectile_owner", if projectile { owner } else { 0 }),
+            ] {
+                if uuid != 0 {
+                    event.insert(key, saved::uuid_words(uuid));
+                }
+            }
+            listener.insert("event", event);
+        }
+        listener
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Sensor,
+    Calibrated,
+    Shrieker,
+}
+
+/// A block that listens. Only a vibration in flight or unknown saved keys
+/// need an allocation.
 #[derive(Clone, Debug)]
-pub enum Sensor {
-    Plain(Reading),
-    Custom(Box<(Reading, Compound)>),
+pub struct Sensor {
+    kind: Kind,
+    /// The frequency a sensor heard last, or the warning a shrieker is giving.
+    pub last: u8,
+    held: Option<Box<Held>>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Held {
+    extra: Compound,
+    flight: Option<Flight>,
 }
 
 impl Sensor {
-    pub fn reading(&self) -> &Reading {
-        match self {
-            Self::Plain(value) => value,
-            Self::Custom(data) => &data.0,
-        }
-    }
-    fn reading_mut(&mut self) -> &mut Reading {
-        match self {
-            Self::Plain(value) => value,
-            Self::Custom(data) => &mut data.0,
-        }
-    }
-    pub fn extra(&self) -> Option<&Compound> {
-        match self {
-            Self::Plain(_) => None,
-            Self::Custom(data) => Some(&data.1),
-        }
-    }
-}
-
-impl Reading {
     pub fn new(state: BlockState) -> Self {
         Self {
-            calibrated: range(state) == 16,
-            ..Self::default()
+            kind: if state.block() == block::SCULK_SHRIEKER.block() {
+                Kind::Shrieker
+            } else if range(state) == 16 {
+                Kind::Calibrated
+            } else {
+                Kind::Sensor
+            },
+            last: 0,
+            held: None,
         }
     }
-    pub fn id(self) -> &'static str {
-        if self.calibrated {
-            "minecraft:calibrated_sculk_sensor"
+
+    pub fn id(&self) -> &'static str {
+        match self.kind {
+            Kind::Sensor => "minecraft:sculk_sensor",
+            Kind::Calibrated => "minecraft:calibrated_sculk_sensor",
+            Kind::Shrieker => "minecraft:sculk_shrieker",
+        }
+    }
+
+    /// The name of the number each kind saves.
+    fn memory(&self) -> &'static str {
+        match self.kind {
+            Kind::Shrieker => "warning_level",
+            _ => "last_vibration_frequency",
+        }
+    }
+
+    pub fn extra(&self) -> Option<&Compound> {
+        self.held.as_ref().map(|held| &held.extra)
+    }
+
+    pub(crate) fn flight(&self) -> Option<&Flight> {
+        self.held.as_ref()?.flight.as_ref()
+    }
+
+    fn set_flight(&mut self, flight: Option<Flight>) {
+        if flight.is_none() && self.extra().is_none_or(Compound::is_empty) {
+            self.held = None;
         } else {
-            "minecraft:sculk_sensor"
+            self.held.get_or_insert_default().flight = flight;
         }
     }
+
     pub fn load(mut data: Compound) -> BlockEntityData {
         let mut sensor = Self {
-            calibrated: data.str("id") == Some("minecraft:calibrated_sculk_sensor"),
-            last: data
-                .int("last_vibration_frequency")
-                .unwrap_or_default()
-                .clamp(0, 15) as u8,
-            ..Self::default()
+            kind: match data.str("id") {
+                Some("minecraft:calibrated_sculk_sensor") => Kind::Calibrated,
+                Some("minecraft:sculk_shrieker") => Kind::Shrieker,
+                _ => Kind::Sensor,
+            },
+            last: 0,
+            held: None,
         };
-        // We save the selected event directly. A vanilla selector candidate
-        // that has yet to start travelling is not imported.
-        if let Some(listener) = data.compound("listener")
-            && let Some(event) = listener.compound("event")
-            && let Some(name) = event.str("game_event")
-            && let Some(id) = StaticRegistry::get("minecraft:game_event")
-                .unwrap()
-                .id_of(name)
-            && let Some([Tag::Double(x), Tag::Double(y), Tag::Double(z)]) = event.list("pos")
-            && let Some(distance) = event.float("distance").filter(|d| (0.0..=17.0).contains(d))
-        {
-            sensor.event = id as u16;
-            sensor.distance = distance;
-            sensor.remaining = listener.int("event_delay").unwrap_or(1).clamp(1, 16) as u8;
-            sensor.offset = [("x", x), ("y", y), ("z", z)]
-                .map(|(key, n)| (n.floor() - f64::from(data.int(key).unwrap_or_default())) as i8);
-        }
-        for key in [
-            "id",
-            "x",
-            "y",
-            "z",
-            "keepPacked",
-            "last_vibration_frequency",
-            "listener",
-        ] {
+        let memory = sensor.memory();
+        sensor.last = data.int(memory).unwrap_or_default().clamp(0, 15) as u8;
+        let flight = data
+            .compound("listener")
+            .and_then(|listener| Flight::load(listener, 16.));
+        for key in ["id", "x", "y", "z", "keepPacked", memory, "listener"] {
             data.remove(key);
         }
         if data.compound("components").is_some_and(Compound::is_empty) {
             data.remove("components");
         }
-        BlockEntityData::Sensor(if data.is_empty() {
-            Sensor::Plain(sensor)
-        } else {
-            Sensor::Custom(Box::new((sensor, data)))
-        })
+        if flight.is_some() || !data.is_empty() {
+            sensor.held = Some(Box::new(Held {
+                extra: data,
+                flight,
+            }));
+        }
+        BlockEntityData::Sensor(sensor)
     }
-    pub fn save(self, pos: BlockPos, mut data: Compound, extra: Option<&Compound>) -> Compound {
-        let mut listener = Compound::new()
-            .with("event_delay", i32::from(self.remaining))
-            .with("selector", Compound::new().with("tick", -1i64));
-        if self.remaining > 0 {
-            let source = centre(pos);
-            let coords: [Tag; 3] =
-                std::array::from_fn(|i| Tag::Double(source[i] + f64::from(self.offset[i])));
-            let name =
-                StaticRegistry::get("minecraft:game_event").unwrap().entries[self.event as usize];
-            listener.insert(
-                "event",
-                Compound::new()
-                    .with("game_event", name)
-                    .with("distance", self.distance)
-                    .with("pos", Tag::list(coords)),
-            );
-        }
+
+    pub fn save(&self, mut data: Compound) -> Compound {
         data.insert("components", Compound::new());
-        if let Some(extra) = extra {
-            for (key, value) in extra.iter() {
-                data.insert(key, value.clone());
-            }
+        for (key, value) in self.extra().into_iter().flat_map(Compound::iter) {
+            data.insert(key, value.clone());
         }
-        data.with("last_vibration_frequency", i32::from(self.last))
-            .with("listener", listener)
+        data.with(self.memory(), i32::from(self.last))
+            .with("listener", Flight::save(self.flight()))
     }
 }
 
@@ -235,9 +335,37 @@ pub(crate) struct GameEvent {
     pub origin: BlockPos,
     pub sneaking: bool,
     pub affected: Option<BlockState>,
+    pub cause: Cause,
+}
+
+fn distance(a: [f64; 3], b: [f64; 3]) -> f32 {
+    (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>().sqrt() as f32
 }
 
 impl GameEvent {
+    fn quiet(self) -> bool {
+        self.sneaking && tags::game_event::IGNORE_VIBRATIONS_SNEAKING.contains(self.id)
+    }
+
+    /// Quiet feet and wool make no vibrations.
+    fn muffled(self) -> bool {
+        self.quiet()
+            || self
+                .affected
+                .is_some_and(|s| tags::block::DAMPENS_VIBRATIONS.contains(s.block().0))
+    }
+
+    fn flight(self, distance: f32) -> Flight {
+        Flight {
+            event: self.id,
+            source: self.source,
+            distance,
+            remaining: Flight::length(distance).max(1),
+            shown: false,
+            cause: self.cause,
+        }
+    }
+
     pub(crate) fn in_range(self, pos: BlockPos, radius: u8) -> bool {
         let delta = [
             self.origin.x.abs_diff(pos.x),
@@ -260,6 +388,31 @@ pub(super) struct Listeners {
     nearby: [u32; 256],
     // A loaded flight also waits one turn, but cannot be replaced.
     starts: HashMap<BlockPos, Start>,
+    /// Listeners that move share the counts above, but not the positions.
+    ears: Vec<Ear>,
+    /// Who kept something from hearing them by sneaking.
+    slipped: Vec<u128>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Hearing {
+    Open,
+    /// A vibration is on its way already.
+    Waiting,
+    Shut,
+}
+
+/// What a mob hears. It takes the event on its own turn.
+struct Ear {
+    entity: u128,
+    eyes: [f64; 3],
+    chunk: ChunkPos,
+    range: u8,
+    /// When it last moved. One that stops saying where it is has gone.
+    seen: i64,
+    /// It has no attention to spare.
+    hearing: Hearing,
+    heard: Option<(i64, Flight)>,
 }
 
 #[derive(PartialEq)]
@@ -274,6 +427,8 @@ impl Default for Listeners {
             chunks: HashMap::default(),
             nearby: [0; 256],
             starts: HashMap::new(),
+            ears: Vec::new(),
+            slipped: Vec::new(),
         }
     }
 }
@@ -296,8 +451,19 @@ impl Listeners {
         }
     }
 
-    pub(super) fn begin_tick(&mut self) {
+    pub(super) fn begin_tick(&mut self, time: i64) {
         self.starts.clear();
+        if self.ears.iter().any(|ear| ear.seen + 1 < time) {
+            let mut ears = std::mem::take(&mut self.ears);
+            ears.retain(|ear| {
+                let here = ear.seen + 1 >= time;
+                if !here {
+                    self.count(ear.chunk, false);
+                }
+                here
+            });
+            self.ears = ears;
+        }
     }
 
     pub(super) fn load(&mut self, rules: &Rules, pos: ChunkPos, chunk: &super::chunk::Chunk) {
@@ -306,7 +472,7 @@ impl Listeners {
                 self.add(at);
                 let local = super::LocalPos::from_block(at).unwrap();
                 if matches!(chunk.block_entity(local).map(|be| &be.data),
-                    Some(BlockEntityData::Sensor(sensor)) if sensor.reading().remaining != 0)
+                    Some(BlockEntityData::Sensor(sensor)) if sensor.flight().is_some())
                 {
                     self.starts.insert(at, Start::Resuming);
                 }
@@ -358,7 +524,77 @@ impl Listeners {
 
 impl World {
     pub(crate) fn listening(&self) -> bool {
-        !self.listeners.chunks.is_empty()
+        !self.listeners.chunks.is_empty() || !self.listeners.ears.is_empty()
+    }
+
+    /// Files a mob's ears where it now stands.
+    pub(crate) fn file_ears(&mut self, entity: u128, eyes: [f64; 3], range: u8, hearing: Hearing) {
+        let time = self.game_time();
+        let chunk = ChunkPos::containing(eyes[0], eyes[2]);
+        let listeners = &mut self.listeners;
+        let Some(index) = listeners.ears.iter().position(|ear| ear.entity == entity) else {
+            listeners.count(chunk, true);
+            listeners.ears.push(Ear {
+                entity,
+                eyes,
+                chunk,
+                range,
+                seen: time,
+                hearing,
+                heard: None,
+            });
+            return;
+        };
+        if listeners.ears[index].chunk != chunk {
+            listeners.count(listeners.ears[index].chunk, false);
+            listeners.count(chunk, true);
+        }
+        let ear = &mut listeners.ears[index];
+        (ear.eyes, ear.chunk, ear.seen, ear.hearing) = (eyes, chunk, time, hearing);
+    }
+
+    /// Whoever has slipped past a listener since the last call.
+    pub(crate) fn take_slipped(&mut self) -> Vec<u128> {
+        std::mem::take(&mut self.listeners.slipped)
+    }
+
+    /// Notes who slipped past something at `pos`. It needn't have been able to
+    /// hear them, only not to have a vibration on its way already.
+    fn slip_past(&mut self, event: GameEvent, pos: BlockPos, range: u8, waiting: bool) {
+        if !waiting && event.cause.player && event.quiet() && event.in_range(pos, range) {
+            self.listeners.slipped.push(event.cause.entity);
+        }
+    }
+
+    /// What a mob caught before this tick, now that it turns to it.
+    pub(crate) fn take_heard(&mut self, entity: u128) -> Option<Flight> {
+        let time = self.game_time();
+        let ear = self
+            .listeners
+            .ears
+            .iter_mut()
+            .find(|ear| ear.entity == entity)?;
+        let (_, flight) = ear.heard.take_if(|(at, _)| *at < time)?;
+        Some(flight)
+    }
+
+    /// Holds `cause` responsible for the events until it is called again.
+    pub(crate) fn blame(&mut self, cause: Cause) -> Cause {
+        std::mem::replace(&mut self.cause, cause)
+    }
+
+    /// [`Self::game_event`] for an event with a cause of its own.
+    pub(crate) fn caused_event(
+        &mut self,
+        rules: &Rules,
+        id: u16,
+        source: [f64; 3],
+        sneaking: bool,
+        cause: Cause,
+    ) {
+        let before = self.blame(cause);
+        self.game_event(rules, id, source, sneaking, None);
+        self.blame(before);
     }
 
     #[inline]
@@ -386,6 +622,7 @@ impl World {
                     origin,
                     sneaking,
                     affected,
+                    cause: self.cause,
                 },
             );
         }
@@ -407,6 +644,52 @@ impl World {
             for receive in rules.handlers(state) {
                 receive(self, rules, pos, state, event);
             }
+        }
+        if !self.listeners.ears.is_empty() {
+            self.reach_ears(rules, event);
+        }
+    }
+
+    fn reach_ears(&mut self, rules: &Rules, event: GameEvent) {
+        if !tags::game_event::WARDEN_CAN_LISTEN.contains(event.id) {
+            return;
+        }
+        if event.quiet() {
+            for index in 0..self.listeners.ears.len() {
+                let ear = &self.listeners.ears[index];
+                let at = crate::entity::mob::block_at(ear.eyes);
+                self.slip_past(
+                    event,
+                    at,
+                    ear.range,
+                    ear.hearing == Hearing::Waiting || ear.heard.is_some(),
+                );
+            }
+        }
+        if event.cause.hushed || event.muffled() {
+            return;
+        }
+        let time = self.game_time();
+        let freq = rules.frequency(event.id);
+        for index in 0..self.listeners.ears.len() {
+            let ear = &self.listeners.ears[index];
+            let at = crate::entity::mob::block_at(ear.eyes);
+            if ear.hearing != Hearing::Open
+                || ear.entity == event.cause.entity
+                || !event.in_range(at, ear.range)
+            {
+                continue;
+            }
+            let distance = distance(event.source, ear.eyes);
+            if ear.heard.is_some_and(|(when, held)| {
+                when != time
+                    || distance > held.distance
+                    || distance == held.distance && freq <= rules.frequency(held.event)
+            }) || crate::game::ray::vibration_blocked(self, centre(event.origin), centre(at))
+            {
+                continue;
+            }
+            self.listeners.ears[index].heard = Some((time, event.flight(distance)));
         }
     }
 
@@ -467,67 +750,84 @@ impl World {
     }
 
     fn hear_sensor(&mut self, rules: &Rules, pos: BlockPos, state: BlockState, event: GameEvent) {
-        let GameEvent {
-            id,
-            origin,
-            source,
-            sneaking,
-            affected,
-        } = event;
-        let freq = rules.frequency(id);
-        if freq == 0
-            || !tags::game_event::VIBRATIONS.contains(id)
-            || sneaking && tags::game_event::IGNORE_VIBRATIONS_SNEAKING.contains(id)
-            || affected.is_some_and(|s| tags::block::DAMPENS_VIBRATIONS.contains(s.block().0))
-            || pos == origin && matches!(id, BLOCK_PLACE | BLOCK_DESTROY)
+        let freq = rules.frequency(event.id);
+        if freq == 0 || !tags::game_event::VIBRATIONS.contains(event.id) {
+            return;
+        }
+        if event.quiet() {
+            let waiting = self.block_entity(pos).is_some_and(
+                |be| matches!(&be.data, BlockEntityData::Sensor(s) if s.flight().is_some()),
+            );
+            self.slip_past(event, pos, range(state), waiting);
+        }
+        if event.muffled()
+            || pos == event.origin && matches!(event.id, BLOCK_PLACE | BLOCK_DESTROY)
             || state.get(SCULK_SENSOR_PHASE) != Some(SculkListeningPhase::Inactive)
         {
             return;
         }
-        if !event.in_range(pos, range(state)) {
+        self.catch_event(rules, pos, state, event, range(state));
+    }
+
+    /// Shriekers only care for a sensor's click, and for who made it.
+    fn hear_shrieker(&mut self, rules: &Rules, pos: BlockPos, state: BlockState, event: GameEvent) {
+        if tags::game_event::SHRIEKER_CAN_LISTEN.contains(event.id)
+            && event.cause.player
+            && state.get(SHRIEKING) == Some(false)
+        {
+            self.catch_event(rules, pos, state, event, 8);
+        }
+    }
+
+    fn catch_event(
+        &mut self,
+        rules: &Rules,
+        pos: BlockPos,
+        state: BlockState,
+        event: GameEvent,
+        radius: u8,
+    ) {
+        if !event.in_range(pos, radius) {
             return;
         }
         let target = centre(pos);
-        let distance = (0..3)
-            .map(|i| (source[i] - target[i]).powi(2))
-            .sum::<f64>()
-            .sqrt() as f32;
-        let mut sensor = match self.block_entity(pos).map(|be| &be.data) {
-            Some(BlockEntityData::Sensor(sensor)) => *sensor.reading(),
-            None => Reading::new(state),
+        let distance = distance(event.source, target);
+        let freq = rules.frequency(event.id);
+        let held = match self.block_entity(pos).map(|be| &be.data) {
+            Some(BlockEntityData::Sensor(sensor)) => sensor.flight().copied(),
+            None => None,
             _ => return,
         };
-        if sensor.remaining != 0
-            && (self.listeners.starts.get(&pos) != Some(&Start::Choosing)
-                || distance > sensor.distance
-                || distance == sensor.distance && freq <= rules.frequency(sensor.event))
-        {
+        if held.is_some_and(|held| {
+            self.listeners.starts.get(&pos) != Some(&Start::Choosing)
+                || distance > held.distance
+                || distance == held.distance && freq <= rules.frequency(held.event)
+        }) {
             return;
         }
-        if range(state) == 16 {
+        if radius == 16 {
             let filter =
                 BlockWorld::new(self, rules, &mut Changes::default()).sensor_filter(pos, state);
             if filter != 0 && filter != freq {
                 return;
             }
         }
-        if crate::game::ray::vibration_blocked(self, centre(origin), target) {
+        if crate::game::ray::vibration_blocked(self, centre(event.origin), target) {
             return;
         }
-        if sensor.remaining == 0 {
+        if held.is_none() {
             self.listeners.starts.insert(pos, Start::Choosing);
             self.wake_inventory_at(pos);
         }
-        sensor.event = id;
-        sensor.distance = distance;
-        sensor.remaining = (distance as u8).max(1);
-        sensor.offset = [origin.x - pos.x, origin.y - pos.y, origin.z - pos.z].map(|n| n as i8);
+        let flight = Some(event.flight(distance));
         if let Some(be) = self.block_entity_mut(pos) {
-            if let BlockEntityData::Sensor(current) = &mut be.data {
-                *current.reading_mut() = sensor;
+            if let BlockEntityData::Sensor(sensor) = &mut be.data {
+                sensor.set_flight(flight);
             }
         } else {
-            self.set_block_entity(pos, BlockEntityData::Sensor(Sensor::Plain(sensor)));
+            let mut sensor = Sensor::new(state);
+            sensor.set_flight(flight);
+            self.set_block_entity(pos, BlockEntityData::Sensor(sensor));
         }
     }
 
@@ -537,40 +837,79 @@ impl World {
         pos: BlockPos,
         rules: &Rules,
         changes: &mut Changes,
-    ) -> Vec<crate::block::Effect> {
+    ) -> Listened {
+        let mut listened = Listened::default();
         if self.listeners.starts.contains_key(&pos)
             || !super::scheduled::TickStorage::ready(self, ChunkPos::of_block(pos))
         {
-            return Vec::new();
+            return listened;
         }
         let Some(BlockEntityData::Sensor(sensor)) =
             self.block_entity_mut(pos).map(|be| &mut be.data)
         else {
-            return Vec::new();
+            return listened;
         };
-        let sensor = sensor.reading_mut();
-        sensor.remaining = sensor.remaining.saturating_sub(1);
-        if sensor.remaining != 0 {
-            return Vec::new();
+        let Some(flight) = sensor.held.as_mut().and_then(|held| held.flight.as_mut()) else {
+            self.sleep_inventory(index);
+            return listened;
+        };
+        listened.shown = flight.show(centre(pos));
+        if !flight.advance() {
+            return listened;
         }
-        let freq = rules.frequency(sensor.event);
-        sensor.last = freq;
-        // Power uses the two block centres. Flight time used the exact source.
-        let distance = sensor
-            .offset
-            .iter()
-            .map(|&v| f32::from(v).powi(2))
-            .sum::<f32>()
-            .sqrt();
+        let flight = *flight;
+        sensor.set_flight(None);
+        let freq = rules.frequency(flight.event);
+        if sensor.kind != Kind::Shrieker {
+            sensor.last = freq;
+        }
+        let shrieker = sensor.kind == Kind::Shrieker;
         self.sleep_inventory(index);
+        if shrieker {
+            listened.shriek = Some(flight.cause);
+            return listened;
+        }
+        // Power uses the two block centres. Flight time used the exact source.
+        let distance = distance(flight.source.map(|v| v.floor() + 0.5), centre(pos));
         let state = self.block(pos);
         if freq != 0 && state.get(SCULK_SENSOR_PHASE) == Some(SculkListeningPhase::Inactive) {
+            let before = self.blame(flight.cause);
             let mut level = BlockWorld::new(self, rules, changes);
             level.activate_sensor(pos, state, distance, freq);
-            return level.effects;
+            listened.effects = level.effects;
+            self.blame(before);
         }
-        Vec::new()
+        listened
     }
+
+    /// The warning a shrieker is halfway through giving.
+    pub(crate) fn shrieker_warning(&self, pos: BlockPos) -> u8 {
+        match self.block_entity(pos).map(|be| &be.data) {
+            Some(BlockEntityData::Sensor(sensor)) => sensor.last,
+            _ => 0,
+        }
+    }
+
+    pub(crate) fn set_shrieker_warning(&mut self, pos: BlockPos, level: u8) {
+        if self.shrieker_warning(pos) == level {
+            return;
+        }
+        if let Some(BlockEntityData::Sensor(sensor)) =
+            self.block_entity_mut(pos).map(|be| &mut be.data)
+        {
+            sensor.last = level;
+        }
+    }
+}
+
+/// What came of a listening block's turn.
+#[derive(Default)]
+pub(crate) struct Listened {
+    /// A vibration set off from here and takes this long.
+    pub shown: Option<([f64; 3], i32)>,
+    pub effects: Vec<crate::block::Effect>,
+    /// It reached a shrieker.
+    pub shriek: Option<Cause>,
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -613,14 +952,15 @@ mod tests {
             let BlockEntityData::Sensor(data) = &world.block_entity(sensor).unwrap().data else {
                 panic!()
             };
-            assert_eq!(data.reading().remaining, 0);
+            assert!(data.flight().is_none());
             // In #minecraft:vibrations, so the sensor hears it with the overridden frequency.
             world.game_event(&rules, STEP, [0.5; 3], false, None);
             let BlockEntityData::Sensor(data) = &world.block_entity(sensor).unwrap().data else {
                 panic!()
             };
-            assert_eq!(data.reading().remaining, 2);
-            assert_eq!(rules.frequency(data.reading().event), 15);
+            let flight = data.flight().unwrap();
+            assert_eq!(flight.remaining, 2);
+            assert_eq!(rules.frequency(flight.event), 15);
             assert!(rx.try_recv().is_err());
             world.set_block(sensor, block::AIR);
             assert!(!world.listening());

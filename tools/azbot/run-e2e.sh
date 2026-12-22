@@ -27,7 +27,7 @@ case "$mode" in
     walk-seed-42) level=normal; args=() ;;
     nether|portal-entities) level=normal; structures=false ;;
     piglin|ghast|strider|spawning|locations) level=normal ;;
-    decor|utility|wildlife|special-mobs|stats|advancements|survival|craft|special-crafting|maps|effects|beacon|brew|smelt|bucket|aquatic|guardian|sea-life|hopper|brush|crafter|shelves|loot|bundles|storage|copper|trials|wither|cauldron|plants|bees|farm|transform|adventure|interact|consume|growth|trees|spread|fire|natural|gravity|villager|village|villager-breed|breed|raid|companions|farm-animals|mob|path|zombie|zombie-variants|illagers|creeper|hostiles|skeleton|slime|spider|enderman|piston-entities|redstone|sculk|fortress|recipe|workstations|signs|timber|end|end-eye) ;;
+    decor|utility|wildlife|special-mobs|stats|advancements|survival|craft|special-crafting|maps|effects|beacon|brew|smelt|bucket|aquatic|guardian|sea-life|hopper|brush|crafter|shelves|loot|bundles|storage|copper|trials|wither|cauldron|plants|bees|farm|transform|adventure|interact|consume|growth|trees|spread|fire|natural|gravity|villager|village|villager-breed|breed|raid|companions|farm-animals|mob|path|zombie|zombie-variants|illagers|creeper|hostiles|skeleton|slime|spider|enderman|piston-entities|redstone|sculk|warden|fortress|recipe|workstations|signs|timber|end|end-eye) ;;
     *) echo "Unknown bot mode: $mode" >&2; exit 2 ;;
 esac
 
@@ -144,7 +144,7 @@ JSON
     }
     # Protect the bot during setup, including the fortress trip, until it can set the game rules.
     case "$mode" in
-        special-mobs|maps|village|villager|villager-breed|village-mobs|fortress|spider|brew|smelt|ghast|zombie|skeleton|redstone|sculk|enderman|locations) echo 'difficulty=peaceful' > server.properties ;;
+        special-mobs|maps|village|villager|villager-breed|village-mobs|fortress|spider|brew|smelt|ghast|zombie|skeleton|redstone|sculk|warden|enderman|locations) echo 'difficulty=peaceful' > server.properties ;;
         admin)
             printf "enforce-whitelist=true\nop-permission-level=2\n" > server.properties
             printf '%s\n' '[{"uuid":"40f5db53-a47a-33ee-b1f6-db0e20deded4","name":"alice"}]' > whitelist.json
@@ -206,8 +206,24 @@ settings.write_bytes(gzip.compress(data.replace(old, string(b"minecraft:snowy_pl
 PYTHON
     fi
     run_visit "${args[@]}"
-    if [[ ( $mode == border || $mode == locations || $mode == scoreboard || $mode == advancements || $mode == loot || $mode == decor || $mode == bundles || $mode == functions || $mode == storage || $mode == village || $mode == raid || $mode == boat || $mode == mounts || $mode == far-mobs ) && $status == 0 ]]; then
+    if [[ ( $mode == border || $mode == locations || $mode == scoreboard || $mode == advancements || $mode == loot || $mode == decor || $mode == bundles || $mode == functions || $mode == storage || $mode == village || $mode == raid || $mode == boat || $mode == mounts || $mode == far-mobs || $mode == warden ) && $status == 0 ]]; then
         mv server.log first-server.log
+        if [[ $mode == warden ]]; then
+            # Three more shrieks and their rests would take most of a minute.
+            python3 - world/players/data/40f5db53-a47a-33ee-b1f6-db0e20deded4.dat <<'PYTHON'
+import gzip
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+data = gzip.decompress(path.read_bytes())
+for key, before, after in ((b"warning_level", 1, 3), (b"cooldown_ticks", None, 0)):
+    start = data.index(key) + len(key)
+    assert before in (None, int.from_bytes(data[start : start + 4], "big"))
+    data = data[:start] + after.to_bytes(4, "big") + data[start + 4 :]
+path.write_bytes(gzip.compress(data))
+PYTHON
+        fi
         run_visit "--$mode-restart"
     fi
 fi
@@ -274,6 +290,10 @@ case "$mode" in
     raid)
         grep -Fq 'The same two raiders came back after the restart' bot.txt
         grep -Fq 'Won the raid after the restart' bot.txt
+        ;;
+    warden)
+        grep -Fq "Only the shrieker that can summon gave a warning" bot.txt
+        grep -Fq "A warden climbed out, followed the footsteps, roared and struck" bot.txt
         ;;
     sculk) grep -Fq "Sculk sensor lit the lamp for footsteps and a goat horn" bot.txt ;;
     wither) grep -Fq "Wither charged, exploded and took damage" bot.txt ;;

@@ -296,6 +296,18 @@ impl Game {
             return;
         }
 
+        let touched = self.entities.mob(slot).ty.hooks.touched;
+        for &other in others.iter().filter(|other| other.is_mob()) {
+            if let Some(touched) = touched {
+                touched(self, slot, Living::Mob(other));
+            }
+        }
+        if let Some(touched) = touched {
+            for &index in &players {
+                touched(self, slot, Living::Player(index));
+            }
+        }
+
         let mob = self.entities.mob(slot);
         let has_riders = self.has_passengers(id);
         let in_tree = mob.vehicle != 0 || has_riders;
@@ -520,6 +532,11 @@ impl Game {
 
         if others.is_empty() {
             return;
+        }
+        for &other in others.iter().filter(|other| other.is_mob()) {
+            if let Some(touched) = self.entities.mob(other).ty.hooks.touched {
+                touched(self, other, Living::Player(index));
+            }
         }
         let root_id = self.player_root_id(index);
         for other in others {

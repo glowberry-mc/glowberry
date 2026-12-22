@@ -14,7 +14,7 @@ use crate::{
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::game) enum Living {
+pub(crate) enum Living {
     Player(usize),
     Mob(Slot),
 }

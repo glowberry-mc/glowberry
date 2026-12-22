@@ -304,13 +304,7 @@ impl Game {
                 && !tags::entity_type::CANNOT_BE_PUSHED_ONTO_BOATS
                     .contains(self.entities.mob(other).type_id.0)
             {
-                self.world.game_event(
-                    &self.rules,
-                    glowberry_data::game_event::ENTITY_MOUNT,
-                    pos,
-                    false,
-                    None,
-                );
+                self.mob_event(other, glowberry_data::game_event::ENTITY_MOUNT, pos);
                 self.entities.mount(slot, other);
                 self.send_seats(id);
                 continue;

@@ -1,5 +1,5 @@
 use glowberry_data::property::LIT;
-use glowberry_protocol::packets::block::BlockPos;
+use glowberry_protocol::packets::{block::BlockPos, play::VibrationTarget};
 
 use super::{Game, Player};
 use crate::{
@@ -105,10 +105,16 @@ impl Game {
                 Some(InventoryTick::Beacon(tick)) => self.tick_beacon(pos, tick),
                 Some(InventoryTick::Conduit(tick)) => self.tick_conduit(pos, tick),
                 Some(InventoryTick::Sensor) => {
-                    let effects =
+                    let listened =
                         self.world
                             .tick_sensor(index, pos, &self.rules, &mut self.changes);
-                    self.apply_effects(effects);
+                    if let Some((from, ticks)) = listened.shown {
+                        self.show_vibration(from, ticks, VibrationTarget::Block(pos));
+                    }
+                    self.apply_effects(listened.effects);
+                    if let Some(cause) = listened.shriek {
+                        self.hear_shrieker(pos, cause);
+                    }
                 }
                 Some(InventoryTick::Hive) => self.tick_hive(pos),
                 Some(InventoryTick::Idle) => {}

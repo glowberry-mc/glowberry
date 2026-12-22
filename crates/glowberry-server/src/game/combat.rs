@@ -589,6 +589,18 @@ impl Game {
     }
 
     fn attack_particles(&self, name: &str, pos: [f64; 3], delta: [f32; 3], count: i32) {
+        let speed = if count == 0 { 0.0 } else { 0.2 };
+        self.send_particles(name, pos, delta, speed, count);
+    }
+
+    pub(super) fn send_particles(
+        &self,
+        name: &str,
+        pos: [f64; 3],
+        delta: [f32; 3],
+        speed: f32,
+        count: i32,
+    ) {
         let id = StaticRegistry::get("minecraft:particle_type")
             .and_then(|r| r.id_of(name))
             .expect("attack particle");
@@ -599,7 +611,7 @@ impl Game {
             uniform: false,
             position: pos,
             delta,
-            speed: if count == 0 { 0.0 } else { 0.2 },
+            speed,
             count,
         });
         for player in &self.players {

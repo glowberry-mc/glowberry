@@ -153,6 +153,7 @@ impl<W: Host> BlockWorld<'_, W> {
                 );
             }
         }
+        self.emit_game_event(pos, event::SCULK_SENSOR_TENDRILS_CLICKING, state);
         click(self, pos, state, "minecraft:block.sculk_sensor.clicking");
     }
 }

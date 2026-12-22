@@ -42,6 +42,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.level.levelgen.LegacyRandomSource;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.storage.LevelStorageSource;
 import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.phys.BlockHitResult;
@@ -65,7 +66,11 @@ public final class TrialProbe {
     static final Map<UUID, String> owners = new HashMap<>();
     static int mobs;
     static int drawn;
-    static boolean noted, tracking;
+    static boolean noted, tracking, minding, seeded;
+    static LegacyRandomSource random;
+    static int beat;
+    /** What was last written for each mob and player, so only changes are. */
+    static final Map<String, String> told = new HashMap<>();
     static net.minecraft.world.level.chunk.LevelChunk watched;
     static final List<String> used = new ArrayList<>();
     /** Players fall while they tick, so they return to their spots before each world tick. */
@@ -148,11 +153,13 @@ public final class TrialProbe {
         }
         var field = Level.class.getDeclaredField("random");
         field.setAccessible(true);
-        var random = new LegacyRandomSource(0);
+        random = new LegacyRandomSource(0);
         field.set(world, random);
         for (int i = 0; i < 100; i++) step(world);
-        var source = Path.of(args[0]);
-        script(world, random, source, source.getFileName().toString());
+        for (var arg : args) {
+            var source = Path.of(arg);
+            script(world, random, source, source.getFileName().toString());
+        }
     }
 
     static void script(ServerLevel world, LegacyRandomSource random, Path source, String target) throws Exception {
@@ -222,6 +229,8 @@ public final class TrialProbe {
             players.get(i).resetFallDistance();
             if (!players.get(i).isDeadOrDying()) players.get(i).setHealth(20);
         }
+        // A whole tick's draws then follow from its number alone.
+        if (seeded) random.setSeed(beat * 104729L + 31);
         world.tick(() -> true);
         for (var player : players) {
             player.connection.chunkSender.sendNextChunks(player);
@@ -268,9 +277,7 @@ public final class TrialProbe {
         for (int i = 0; i < players.size(); i++) {
             var player = players.get(i);
             if (player.isRemoved() || player.isDeadOrDying()) {
-                player = server.getPlayerList().respawn(player, false, Entity.RemovalReason.KILLED);
-                player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
-                players.set(i, player);
+                player = respawn(server, i);
             }
             player.setGameMode(GameType.SPECTATOR);
             player.removeAllEffects();
@@ -288,7 +295,8 @@ public final class TrialProbe {
             for (var entity : entities(world)) entity.discard();
         } while (world.getGameTime() % 20 != 0);
         for (var recorder : recorders) recorder.packets.clear();
-        tracking = false;
+        tracking = minding = seeded = false;
+        told.clear();
         watched = null;
         int[] now = {0};
         // Reseed just before the block under test takes its turn and draw
@@ -298,7 +306,7 @@ public final class TrialProbe {
         var dead = new ArrayList<String>();
         Beat.add(world, () -> {
             lost(world, dead::add);
-            random.setSeed(now[0] * 104729L + 31);
+            if (!seeded) random.setSeed(now[0] * 104729L + 31);
         });
         Beat sampler = null;
         names.keySet().removeIf(id -> id.getMostSignificantBits() != 0);
@@ -308,7 +316,7 @@ public final class TrialProbe {
         out.println("case " + head[1] + " " + world.getGameTime());
         String last = "", state = "";
         for (int tick = 0; tick <= ticks; tick++) {
-            now[0] = tick;
+            now[0] = beat = tick;
             boolean acted = false;
             for (var action : actions) {
                 if (!due(action[0], tick)) continue;
@@ -332,7 +340,8 @@ public final class TrialProbe {
             var lines = new ArrayList<>(used);
             used.clear();
             if (tracking) for (var entity : entities(world)) track(entity, lines);
-            else for (var entity : entities(world)) {
+            if (minding) mind(world, lines);
+            if (!tracking) for (var entity : entities(world)) {
                 if (entity.distanceToSqr(Vec3.atCenterOf(SITE)) > 144 || !seen.add(entity.getUUID())) continue;
                 if (entity instanceof Mob mob) {
                     names.put(mob.getUUID(), "M" + mobs++);
@@ -357,9 +366,9 @@ public final class TrialProbe {
             }
             for (int i = 0; i < 2; i++) {
                 for (var packet : recorders.get(i).packets) {
-                    var text = tracking ? watch(packet) : null;
+                    var text = tracking ? watch(world, packet) : null;
                     if (text == null) text = describe(world, packet);
-                    if (text != null) lines.add("see " + i + " " + text);
+                    if (text != null && !text.isEmpty()) lines.add("see " + i + " " + text);
                 }
             }
             for (var recorder : recorders) recorder.packets.clear();
@@ -414,6 +423,82 @@ public final class TrialProbe {
             case "note" -> noted = true;
             // From here on every entity moves freely and is written out each tick.
             case "track" -> tracking = true;
+            // From here on the world's random is reseeded before the whole tick.
+            case "seed" -> seeded = true;
+            // From here on what mobs remember and players are warned of is written out as it changes.
+            case "mind" -> minding = true;
+            // walk <player> <x> <y> <z> [air], as the player's own client reports it
+            case "walk" -> {
+                int i = Integer.parseInt(f[0]);
+                spots[i] = new Vec3(Double.parseDouble(f[1]), Double.parseDouble(f[2]), Double.parseDouble(f[3]));
+                // Nobody answers teleports or ticks the connection, so clear what either would.
+                var listener = net.minecraft.server.network.ServerGamePacketListenerImpl.class;
+                var teleport = listener.getDeclaredField("awaitingPositionFromClient");
+                var moved = listener.getDeclaredField("receivedPositionThisTick");
+                teleport.setAccessible(true);
+                moved.setAccessible(true);
+                teleport.set(players.get(i).connection, null);
+                moved.setBoolean(players.get(i).connection, false);
+                players.get(i).connection.handleMovePlayer(new ServerboundMovePlayerPacket.Pos(spots[i], f.length < 5, false));
+                if (!players.get(i).position().equals(spots[i])) used.add("refused " + i + " " + players.get(i).position());
+            }
+            case "sneak" -> players.get(Integer.parseInt(f[0])).setShiftKeyDown(Boolean.parseBoolean(f[1]));
+            // emit <x> <y> <z> <event> [player or mob]
+            case "emit" -> {
+                var who = f.length < 5 ? null : entity(world, f[4]);
+                var event = BuiltInRegistries.GAME_EVENT.get(net.minecraft.resources.Identifier.withDefaultNamespace(f[3])).orElseThrow();
+                world.gameEvent(who, event, new Vec3(Double.parseDouble(f[0]), Double.parseDouble(f[1]), Double.parseDouble(f[2])));
+            }
+            // Tracks and reseeds everything, with nobody warned yet.
+            case "fresh" -> {
+                tracking = minding = seeded = true;
+                // A block tick still due from the last plot would act on this one.
+                world.getBlockTicks().clearArea(new BoundingBox(-16, 159, -16, 32, 172, 32));
+                for (var player : players) {
+                    warn(player, 0, 0, 0);
+                    player.setShiftKeyDown(false);
+                    player.getAdvancements().revoke(avoided(world), "avoid_vibration");
+                    player.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.KNOCKBACK_RESISTANCE).setBaseValue(0);
+                }
+            }
+            // warn <player> <level> <ticks since the last> <cooldown>
+            case "warn" -> warn(players.get(Integer.parseInt(f[0])), Integer.parseInt(f[1]), Integer.parseInt(f[2]), Integer.parseInt(f[3]));
+            // mine <player> <x> <y> <z>
+            case "mine" -> players.get(Integer.parseInt(f[0])).gameMode.destroyBlock(
+                new BlockPos(Integer.parseInt(f[1]), Integer.parseInt(f[2]), Integer.parseInt(f[3])));
+            case "respawn" -> {
+                respawn(server, Integer.parseInt(f[0]));
+            }
+            // The type's base attributes and what else can be asked of it.
+            case "traits" -> {
+                for (var entity : entities(world)) {
+                    if (!(entity instanceof Mob mob)) continue;
+                    var bases = new java.util.TreeMap<String, Double>();
+                    for (var attribute : BuiltInRegistries.ATTRIBUTE.listElements().toList())
+                        if (mob.getAttributes().hasAttribute(attribute))
+                            bases.put(attribute.key().identifier().getPath(), mob.getAttributeBaseValue(attribute));
+                    used.add("traits " + mob.getType().getCategory() + " " + mob.getBbWidth() + " " + mob.getBbHeight() + " " + mob.getEyeHeight()
+                        + " range=" + mob.getType().clientTrackingRange() + " xp=" + mob.getExperienceReward(world, players.get(0))
+                        + " persistent=" + mob.requiresCustomPersistence() + " far=" + mob.removeWhenFarAway(20000)
+                        + " pushable=" + mob.isPushable() + " fire=" + mob.fireImmune() + " leash=" + mob.canBeLeashed() + " " + bases);
+                }
+            }
+            // Each mob goes through its saved form, as an unloaded chunk would put it.
+            case "restore" -> {
+                for (var entity : entities(world)) {
+                    if (!(entity instanceof Mob)) continue;
+                    var data = save(entity);
+                    data.putString("id", EntityType.getKey(entity.getType()).toString());
+                    entity.discard();
+                    world.addFreshEntity(EntityType.loadEntityRecursive(data, world,
+                        new net.minecraft.world.entity.EntitySpawnRequest(net.minecraft.world.entity.EntitySpawnReason.LOAD, false),
+                        net.minecraft.world.entity.EntityProcessor.NOP));
+                }
+            }
+            // Writes each mob's whole saved form.
+            case "save" -> {
+                for (var entity : entities(world)) if (entity instanceof Mob) used.add("saved " + label(save(entity).toString()));
+            }
             case "at" -> {
                 int i = Integer.parseInt(f[0]);
                 spots[i] = new Vec3(Double.parseDouble(f[1]), Double.parseDouble(f[2]), Double.parseDouble(f[3]));
@@ -503,13 +588,92 @@ public final class TrialProbe {
         }
     }
 
+    static String who(Entity entity) {
+        return entity == null ? "-" : names.getOrDefault(entity.getUUID(), "E?");
+    }
+
+    static Entity entity(ServerLevel world, String name) {
+        for (var entry : names.entrySet()) if (entry.getValue().equals(name)) return world.getEntity(entry.getKey());
+        throw new IllegalArgumentException(name);
+    }
+
+    static ServerPlayer respawn(MinecraftServer server, int i) {
+        // The way a client asks, which also lets the new body be hurt.
+        var connection = players.get(i).connection;
+        connection.handleClientCommand(new net.minecraft.network.protocol.game.ServerboundClientCommandPacket(
+            net.minecraft.network.protocol.game.ServerboundClientCommandPacket.Action.PERFORM_RESPAWN));
+        var player = connection.player;
+        player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
+        players.set(i, player);
+        return player;
+    }
+
+    static void warn(ServerPlayer player, int level, int since, int cooldown) {
+        var data = new CompoundTag();
+        data.putInt("warning_level", level);
+        data.putInt("ticks_since_last_warning", since);
+        data.putInt("cooldown_ticks", cooldown);
+        var saved = save(player);
+        saved.put("warden_spawn_tracker", data);
+        player.load(net.minecraft.world.level.storage.TagValueInput.create(ProblemReporter.DISCARDING, player.level().registryAccess(), saved));
+    }
+
+    static void tell(List<String> lines, String key, String value) {
+        if (!value.equals(told.put(key, value))) lines.add(key + " " + value);
+    }
+
+    static void mind(ServerLevel world, List<String> lines) {
+        for (var entity : entities(world)) {
+            if (!(entity instanceof Mob)) continue;
+            var data = save(entity);
+            var name = names.getOrDefault(entity.getUUID(), "-");
+            var memories = data.getCompoundOrEmpty("Brain").getCompoundOrEmpty("memories");
+            for (var key : memories.keySet()) {
+                var memory = memories.getCompoundOrEmpty(key);
+                // A lifetime is written as the tick it ends on, which stays put.
+                var ends = memory.contains("ttl") ? " until " + (memory.getLongOr("ttl", 0) + beat) : "";
+                tell(lines, "memory " + name + " " + key, label(memory.get("value").toString()) + ends);
+            }
+            for (var key : new ArrayList<>(told.keySet()))
+                if (key.startsWith("memory " + name + " ") && !memories.contains(key.substring(8 + name.length()))) {
+                    told.remove(key);
+                    lines.add("forgot " + key.substring(7));
+                }
+            for (var key : List.of("anger", "listener", "PersistenceRequired", "drop_chances"))
+                if (data.contains(key)) tell(lines, "mind " + name + " " + key, label(data.get(key).toString()));
+        }
+        for (int i = 0; i < players.size(); i++) {
+            // The time since the last warning only counts up, so write where each count starts.
+            var warned = save(players.get(i)).getCompoundOrEmpty("warden_spawn_tracker");
+            int since = warned.getIntOr("ticks_since_last_warning", 0);
+            var text = "level=" + warned.getIntOr("warning_level", 0) + " cooldown=" + (warned.getIntOr("cooldown_ticks", 0) > 0)
+                + " since=" + (since - beat);
+            var before = told.get("warned " + i);
+            tell(lines, "warned " + i, text);
+            if (!text.equals(before)) lines.add("tracker " + i + " " + label(warned.toString()));
+            tell(lines, "health " + i, Float.toString(players.get(i).getHealth()));
+            if (players.get(i).getAdvancements().getOrStartProgress(avoided(world)).isDone()) tell(lines, "avoided " + i, "a vibration");
+        }
+    }
+
+    static net.minecraft.advancements.AdvancementHolder avoided(ServerLevel world) {
+        return world.getServer().getAdvancements().get(net.minecraft.resources.Identifier.withDefaultNamespace("adventure/avoid_vibration"));
+    }
+
     static void track(Entity entity, List<String> lines) {
         if (entity instanceof ServerPlayer) return;
         var name = names.computeIfAbsent(entity.getUUID(), id -> "E" + mobs++);
         var v = entity.getDeltaMovement();
-        lines.add("at " + name + " " + EntityType.getKey(entity.getType()).getPath() + " " + entity.getX() + " " + entity.getY() + " " + entity.getZ()
+        if (minding && !told.containsKey("at " + name)) {
+            // What a mob does every so often is counted from its network id.
+            lines.add("id " + name + " " + entity.getId());
+            if (entity instanceof Mob mob) mob.getRandom().setSeed(beat * 7919L + 17);
+        }
+        var where = EntityType.getKey(entity.getType()).getPath() + " " + entity.getX() + " " + entity.getY() + " " + entity.getZ()
             + " " + v.x + " " + v.y + " " + v.z + " " + entity.getYRot() + " " + entity.getXRot() + " " + entity.getYHeadRot()
-            + " " + entity.onGround() + " " + entity.getPose() + (entity instanceof LivingEntity mob ? " " + mob.getHealth() : ""));
+            + " " + entity.onGround() + " " + entity.getPose() + (entity instanceof LivingEntity mob ? " " + mob.getHealth() : "");
+        if (minding) tell(lines, "at " + name, where);
+        else lines.add("at " + name + " " + where);
         // Whose shot it is, whenever that changes.
         if (entity instanceof net.minecraft.world.entity.projectile.Projectile shot && shot.getOwner() != null) {
             var owner = names.getOrDefault(shot.getOwner().getUUID(), "-");
@@ -517,7 +681,23 @@ public final class TrialProbe {
         }
     }
 
-    static String watch(Packet<?> packet) {
+    static String watch(ServerLevel world, Packet<?> packet) {
+        if (minding) {
+            // Every place is written out already. The rest names whom it is about.
+            if (packet instanceof ClientboundSetEntityMotionPacket p)
+                return p.id() > players.size() ? "" : "motion " + who(world.getEntity(p.id())) + " " + p.movement();
+            if (packet instanceof ClientboundUpdateMobEffectPacket p && p.getEntityId() > players.size()) return "";
+            if (packet instanceof ClientboundEntityEventPacket p) return "status " + who(p.getEntity(world)) + " " + p.getEventId();
+            if (packet instanceof ClientboundCooldownPacket p) return "cooldown " + p.cooldownGroup() + " " + p.duration();
+            if (packet instanceof ClientboundAnimatePacket p) return "animate " + who(world.getEntity(p.getId())) + " " + p.getAction();
+            if (packet instanceof ClientboundSetEntityDataPacket p) {
+                var text = new StringBuilder("metadata " + who(world.getEntity(p.id())));
+                for (var value : p.packedItems()) text.append(" ").append(value.id()).append("=").append(label(value.value().toString()));
+                return text.toString();
+            }
+            if (packet instanceof ClientboundDamageEventPacket p)
+                return "damage " + who(world.getEntity(p.entityId())) + " " + p.sourceType().getRegisteredName() + " " + who(world.getEntity(p.sourceCauseId()));
+        }
         if (packet instanceof ClientboundSoundPacket p)
             return "sound " + p.getSound().getRegisteredName() + " " + p.getSource().getName() + " " + p.getX() + " " + p.getY() + " " + p.getZ()
                 + " " + p.getVolume() + " " + p.getPitch();
@@ -562,7 +742,8 @@ public final class TrialProbe {
                 + " " + p.getVolume() + " " + p.getPitch();
         if (packet instanceof ClientboundLevelParticlesPacket p)
             return "particles " + BuiltInRegistries.PARTICLE_TYPE.getKey(p.particle().getType()) + " " + p.x() + " " + p.y() + " " + p.z()
-                + " " + p.count();
+                + " " + p.count() + (minding ? " " + p.xDist() + " " + p.yDist() + " " + p.zDist() + " " + p.xMaxSpeed() + " " + (p.particle() instanceof net.minecraft.core.particles.VibrationParticleOption v
+                    ? v.getArrivalInTicks() + " " + v.getDestination().getPosition(world).orElse(null) : "-") : "");
         if (packet instanceof ClientboundAddEntityPacket p) {
             shown.put(p.getId(), EntityType.getKey(p.getType()).toString());
             return "add " + EntityType.getKey(p.getType()) + " " + p.getData();
@@ -572,7 +753,8 @@ public final class TrialProbe {
             for (var value : p.packedItems()) text.append(" ").append(value.id()).append("=").append(label(value.value().toString()));
             return text.toString();
         }
-        if (packet instanceof ClientboundUpdateMobEffectPacket p) return "effect " + p.getEffect().getRegisteredName() + " " + p.getEffectAmplifier() + " " + p.getEffectDurationTicks();
+        if (packet instanceof ClientboundUpdateMobEffectPacket p) return "effect " + p.getEffect().getRegisteredName() + " " + p.getEffectAmplifier() + " " + p.getEffectDurationTicks()
+            + (minding ? " " + ((p.isEffectAmbient() ? 1 : 0) | (p.isEffectVisible() ? 2 : 0) | (p.effectShowsIcon() ? 4 : 0) | (p.shouldBlend() ? 8 : 0)) : "");
         if (packet instanceof ClientboundRemoveMobEffectPacket p) return "uneffect " + p.effect().getRegisteredName();
         return null;
     }

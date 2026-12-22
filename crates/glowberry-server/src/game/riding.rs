@@ -329,12 +329,12 @@ impl Game {
         player.controls.vehicle = id;
         player.controls.reported = false;
         let vehicle = self.vehicle(index).expect("supported mount");
-        self.world.game_event(
+        self.world.caused_event(
             &self.rules,
             glowberry_data::game_event::ENTITY_MOUNT,
             self.entities.identity(vehicle.slot()).2,
             false,
-            None,
+            self.players[index].cause(),
         );
         self.position_player(index, vehicle);
         self.trigger(index, "minecraft:started_riding", Default::default());
@@ -738,18 +738,21 @@ impl Game {
         let Some(parent) = self.entities.links.leave(id) else {
             return;
         };
+        let mut cause = Default::default();
         if let Some(slot) = self.entities.by_id(id) {
             self.entities.set_parent(slot, 0);
+            cause = self.entity_cause(slot);
         } else if let Some(p) = self.players.iter_mut().find(|p| p.entity_id == id) {
             p.controls = Controls::default();
+            cause = p.cause();
         }
         if let Some(slot) = self.entities.by_id(parent) {
-            self.world.game_event(
+            self.world.caused_event(
                 &self.rules,
                 glowberry_data::game_event::ENTITY_DISMOUNT,
                 self.entities.identity(slot).2,
                 false,
-                None,
+                cause,
             );
         }
         self.send_seats(parent);

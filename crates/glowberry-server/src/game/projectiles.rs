@@ -66,17 +66,27 @@ enum Target {
 }
 
 impl Game {
-    pub(super) fn launch_projectile(&mut self, ty: &ProjectileType, shot: Shot) {
-        if self.world.listening() {
-            let shooter = self.players.iter().find(|p| p.entity_id == shot.owner.0);
-            self.world.game_event(
-                &self.rules,
-                glowberry_data::game_event::PROJECTILE_SHOOT,
-                shot.position,
-                shooter.is_some_and(|p| p.sneaking),
-                None,
-            );
+    /// A projectile is heard from where its first tick took it, and whoever
+    /// fired it answers for that.
+    pub(super) fn shot_event(&mut self, owner: u128, at: [f64; 3]) {
+        if !self.world.listening() {
+            return;
         }
+        let shooter = self.players.iter().find(|p| p.uuid.as_u128() == owner);
+        let sneaking = shooter.is_some_and(|p| p.sneaking);
+        let cause = if let Some(player) = shooter {
+            player.cause()
+        } else {
+            self.entities
+                .find_mob_by_uuid(owner)
+                .map_or_else(Default::default, |slot| self.entity_cause(slot))
+        };
+        let event = glowberry_data::game_event::PROJECTILE_SHOOT;
+        self.world
+            .caused_event(&self.rules, event, at, sneaking, cause);
+    }
+
+    pub(super) fn launch_projectile(&mut self, ty: &ProjectileType, shot: Shot) {
         match ty.pool {
             ARROWS => {
                 let velocity =
@@ -273,6 +283,10 @@ impl Game {
         let Some(wet) = wet else {
             return;
         };
+        let arrow = self.entities.arrow(slot);
+        if !crossing && !arrow.has_been_shot {
+            self.shot_event(arrow.owner, arrow.pos);
+        }
         let arrow = self.entities.arrow_mut(slot);
         if !crossing {
             arrow.finish_flight(wet);
@@ -527,7 +541,7 @@ impl Game {
             self.world.game_event(
                 &self.rules,
                 glowberry_data::game_event::PROJECTILE_LAND,
-                stop,
+                crate::world::vibrations::centre(pos),
                 false,
                 Some(self.world.block(pos)),
             );

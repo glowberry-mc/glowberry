@@ -152,6 +152,7 @@ mod trials;
 mod utility;
 mod villager;
 mod villager_breed;
+mod warden;
 mod wildlife;
 mod wither;
 mod workstations;
@@ -243,6 +244,7 @@ async fn main() -> AppExit {
             "--piston-entities" => state.piston_entities = true,
             "--redstone" => state.redstone = true,
             "--sculk" => state.sculk = true,
+            "--warden" | "--warden-restart" => state.warden = Some(arg.ends_with("restart")),
             "--glide" => state.glide = Some(glide::Role::Pilot),
             "--glide-watch" => state.glide = Some(glide::Role::Viewer),
             "--border" => state.border = Some(false),
@@ -380,6 +382,7 @@ pub struct State {
     piston_entities: bool,
     redstone: bool,
     sculk: bool,
+    warden: Option<bool>,
     signs: Option<signs::Wire>,
     mob: bool,
     glide: Option<glide::Role>,
@@ -601,6 +604,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.sculk {
         return sculk::handle(bot, event).await;
+    }
+    if let Some(restart) = state.warden {
+        return warden::handle(bot, event, restart).await;
     }
     if state.redstone {
         return redstone::handle(bot, event).await;

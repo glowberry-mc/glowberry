@@ -219,6 +219,8 @@ pub enum Effect<D> {
         except: Option<i32>,
         sound: Sound,
     },
+    /// A sculk shrieker fell silent.
+    Shrieked(BlockPos),
     /// A bucket of water went up in smoke.
     Evaporation(BlockPos),
     /// Dust particles released when a decorated pot accepts an item.

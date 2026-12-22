@@ -648,9 +648,11 @@ impl BlockEntityData {
             Self::Lectern(Box::new(Lectern::load(*nbt)))
         } else if matches!(
             id,
-            "minecraft:sculk_sensor" | "minecraft:calibrated_sculk_sensor"
+            "minecraft:sculk_sensor"
+                | "minecraft:calibrated_sculk_sensor"
+                | "minecraft:sculk_shrieker"
         ) {
-            crate::world::vibrations::Reading::load(*nbt)
+            crate::world::vibrations::Sensor::load(*nbt)
         } else if id == COMPARATOR_ID {
             Self::Comparator(nbt.int("OutputSignal").unwrap_or(0).clamp(0, 15) as u8)
         } else if id == MOVING_ID
@@ -903,11 +905,7 @@ impl BlockEntityData {
                 furnace.write_nbt(&mut nbt);
                 nbt
             }
-            Self::Sensor(sensor) => {
-                sensor
-                    .reading()
-                    .save(pos, base(sensor.reading().id()), sensor.extra())
-            }
+            Self::Sensor(sensor) => sensor.save(base(sensor.id())),
             Self::Comparator(output) => {
                 base(COMPARATOR_ID).with("OutputSignal", i32::from(*output))
             }
@@ -977,7 +975,7 @@ pub fn write_chunk_block_entities(block_entities: &[BlockEntity], out: &mut Byte
                 .and_then(|r| r.id_of(furnace.kind.id()))
                 .map(|id| id as i32),
             BlockEntityData::Sensor(sensor) => StaticRegistry::get("minecraft:block_entity_type")
-                .and_then(|r| r.id_of(sensor.reading().id()))
+                .and_then(|r| r.id_of(sensor.id()))
                 .map(|id| id as i32),
             BlockEntityData::Comparator(_) => StaticRegistry::get("minecraft:block_entity_type")
                 .and_then(|r| r.id_of(COMPARATOR_ID))

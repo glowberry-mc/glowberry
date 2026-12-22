@@ -1151,6 +1151,8 @@ packs. The [block probe](../block-probe/README.md#special-encounters) records
 mining and heart states. Run `cargo test -p glowberry-server --lib portal_room_spawns_silverfish -- --ignored`
 to generate a stronghold with seed 42 and tick its portal room spawner.
 
+Wardens are recorded with the [spawn probe](../spawn-probe/README.md#wardens).
+
 Run `tools/mob-probe/run.sh <fresh-directory> hearts` and set
 `GLOWBERRY_HEART_TRACE` to its `mobs.txt` for `heart_encounters_match_vanilla`.
 This checks sight angles and walls, the day timeline, root blocks, accepted

@@ -26,7 +26,7 @@ use super::{ChunkSender, ConnId, Game, Player, entity_chunks::EntityChunkState, 
 use crate::{
     block::Changes,
     entity::{Entities, mob::navigation::SearchScratch},
-    world::{Dimension, View, World, chunk::ChunkPos},
+    world::{Dimension, View, World, chunk::ChunkPos, vibrations::Cause},
 };
 
 /// Ticks a dimension stays open with no players and no chunks: half a
@@ -107,6 +107,7 @@ impl Game {
                 self.parked.len() - 1
             });
         let parked = &mut self.parked[index];
+        parked.world.blame(self.world.blame(Cause::default()));
         self.world.hand_over(&mut parked.world);
         std::mem::swap(&mut self.world, &mut parked.world);
         std::mem::swap(&mut self.players, &mut parked.players);

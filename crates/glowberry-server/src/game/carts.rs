@@ -457,13 +457,7 @@ impl Game {
                     continue;
                 }
                 if self.entities.links.riders(id).next().is_none() {
-                    self.world.game_event(
-                        &self.rules,
-                        glowberry_data::game_event::ENTITY_MOUNT,
-                        pos,
-                        false,
-                        None,
-                    );
+                    self.mob_event(other, glowberry_data::game_event::ENTITY_MOUNT, pos);
                     self.entities.mount(slot, other);
                     self.send_seats(id);
                 } else if self.is_pushable_entity(other)

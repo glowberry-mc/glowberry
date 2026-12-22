@@ -847,6 +847,7 @@ impl Game {
                     self.world
                         .schedule_tick(Kind::Fluid, pos, fluid.0, delay, 0);
                 }
+                block::Effect::Shrieked(pos) => self.answer_shriek(pos),
                 block::Effect::DropItem { pos, stack } => self.spawn_block_drop(pos, stack),
                 block::Effect::LiftEntities { area } => {
                     for frame in self.entities.lift_above(&area) {
@@ -1104,8 +1105,11 @@ impl Game {
                     None,
                 );
             }
-            player.step_distance += horizontal as f32 * 0.6;
             let landing = !was_on_ground && player.on_ground && player.vitals.fall_distance > 0.;
+            // Careful feet make no steps at all.
+            if !(player.sneaking && player.on_ground) {
+                player.step_distance += horizontal as f32 * 0.6;
+            }
             if landing || player.step_distance > 1. {
                 if player.step_distance > 1. {
                     player.step_distance = player.step_distance.fract();
@@ -1343,6 +1347,11 @@ impl Game {
         {
             self.effect_damage(entity, DamageKind::HotFloor, 1.);
         }
+        if let Living::Player(index) = entity
+            && state.block() == glowberry_data::block::SCULK_SHRIEKER.block()
+        {
+            self.set_off_shrieker(pos, index);
+        }
         let ice = state.block() == glowberry_data::block::BRITTLE_ICE.block();
         let reacts = if ice {
             match entity {
@@ -1562,12 +1571,12 @@ impl Game {
             .statistics
             .damage(glowberry_data::custom_stat::DAMAGE_RESISTED, resisted);
         if player.vitals.health < previous_health {
-            self.world.game_event(
+            self.world.caused_event(
                 &self.rules,
                 glowberry_data::game_event::ENTITY_DAMAGE,
                 player.position,
                 false,
-                None,
+                player.cause(),
             );
             player
                 .statistics
@@ -1643,7 +1652,12 @@ impl Game {
                 self.combat_sound_except(index, sound);
             }
         }
-        if let Some([x, z]) = facing
+        let thrust = facing.or_else(|| {
+            let slot = self.entities.by_id(attack.cause?.0)?;
+            let yaw = f64::from(self.entities.mob(slot).yaw).to_radians();
+            Some([-yaw.sin(), yaw.cos()])
+        });
+        if let Some([x, z]) = thrust
             && attack.melee_knockback > 0.0
             && scale > 0.0
         {
@@ -1734,12 +1748,12 @@ impl Game {
 
     /// Send the death screen and the announcement before dropping the inventory.
     fn die(&mut self, index: usize, attacker: Option<i32>, weapon: Option<&ItemStack>) {
-        self.world.game_event(
+        self.world.caused_event(
             &self.rules,
             glowberry_data::game_event::ENTITY_DIE,
             self.players[index].position,
             false,
-            None,
+            self.players[index].cause(),
         );
         self.dismount(index);
         let stats = &mut self.players[index].statistics;

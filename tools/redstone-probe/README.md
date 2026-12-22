@@ -64,6 +64,9 @@ watch its lamp, sneak back and blow a goat horn while crouching.
 The ignored `vibration_dispatch_benchmark` times step dispatch for 1,000 pigs
 in 108 chunks with no sensors, one distant sensor and 16 nearby sensors.
 
+Shriekers are recorded with the [wardens](../spawn-probe/README.md#wardens)
+they call.
+
 ## Block interactions
 
 The `interact_` layouts use a survival player. Each `touch x y z item`

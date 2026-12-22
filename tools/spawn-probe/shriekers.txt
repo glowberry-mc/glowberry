@@ -1,0 +1,653 @@
+# Shriekers and the warnings they give. TrialProbe.java describes the lines.
+
+# Vanilla tells who threw an item less and less reliably as a session goes on, so this goes first.
+case sensor_item 140
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160 14.5
+0 cmd setblock 8 160 12 sculk_sensor
+3 cmd summon item 8.5 160.5 18.5 {Item:{id:"minecraft:stone"},Thrower:[I;0,0,0,1]}
+5 emit 8.5 160 15.5 hit_ground E0
+
+# What sets one off by foot, and who shares the warning.
+
+each survival adventure creative spectator
+case step_% 100
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 %
+0 at 0 8.5 160.5 8.5
+2 walk 0 8.6 160.5 8.5
+
+case sneak 100
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+0 sneak 0 true
+2 walk 0 8.6 160.5 8.5
+3 sneak 0 false
+
+case placed 200
+0 fresh
+0 put sculk_shrieker[can_summon=false]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+0 warn 0 3 0 0
+2 walk 0 8.6 160.5 8.5
+
+case water 100
+0 fresh
+0 put sculk_shrieker[can_summon=true,waterlogged=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+2 walk 0 8.6 160.5 8.5
+
+case again 420
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+2 walk 0 8.6 160.5 8.5
+50 walk 0 8.7 160.5 8.5
+100 walk 0 8.6 160.5 8.5
+195 walk 0 8.7 160.5 8.5
+200 walk 0 8.7 160.5 8.6
+201 walk 0 8.7 160.5 8.5
+202 walk 0 8.7 160.5 8.6
+203 walk 0 8.6 160.5 8.6
+300 walk 0 8.5 160.5 8.6
+
+each 24.3 24.5 24.6 23.9 24.9
+case share_% 100
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+0 mode 1 survival
+0 mode 2 adventure
+0 mode 3 creative
+0 at 1 8.5 160 %
+0 at 2 % 160 8.5
+0 at 3 8.5 160 10.5
+2 walk 0 8.6 160.5 8.5
+
+each 0 2 3 4
+case levels_% 100
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+0 mode 1 survival
+0 at 1 8.5 160 12.5
+0 warn 1 % 77 0
+0 warn 0 1 500 0
+2 walk 0 8.6 160.5 8.5
+
+each 1 2 3 4 100
+case cooling_% 100
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+0 mode 1 survival
+0 at 1 8.5 160 12.5
+0 warn 1 1 100 %
+0 warn 0 1 500 0
+2 walk 0 8.6 160.5 8.5
+
+each 2 3 100
+case cooling0_% 100
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+0 mode 1 survival
+0 at 1 8.5 160 12.5
+0 warn 0 1 100 %
+0 warn 1 1 500 0
+2 walk 0 8.6 160.5 8.5
+
+each creative spectator
+case viewer_% 100
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+0 mode 1 %
+0 at 1 8.5 160 12.5
+0 warn 1 2 100 0
+2 walk 0 8.6 160.5 8.5
+
+each 48.3 48.6 48.9 47.9
+case dark_% 100
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+0 mode 1 survival
+0 mode 2 creative
+0 mode 3 spectator
+0 at 1 8.5 160 %
+0 at 2 8.5 162 -31.5
+0 at 3 8.5 160 20.5
+2 walk 0 8.6 160.5 8.5
+
+each 0 1 2 3 4
+case decay_% 30
+0 fresh
+0 warn 0 % 11990 0
+0 warn 1 2 12100 0
+0 warn 2 1 11990 50
+0 mode 3 survival
+0 warn 3 2 11990 0
+
+each 0 1 2
+case sound_% 100
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+0 warn 0 % 0 0
+2 walk 0 8.6 160.5 8.5
+
+each 2 3 4 5
+case summon_% 330
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+0 warn 0 3 0 0
+% walk 0 8.6 160.5 8.5
+
+case noplace 330
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+0 cmd fill 0 160 0 16 166 16 stone
+0 put sculk_shrieker[can_summon=true]
+0 cmd setblock 8 161 8 air
+0 cmd setblock 8 162 8 air
+0 warn 0 3 0 0
+2 walk 0 8.6 160.5 8.5
+
+each spawn_wardens spawn_monsters spawn_mobs
+case rule_% 330
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+0 cmd gamerule % false
+0 warn 0 3 0 0
+2 walk 0 8.6 160.5 8.5
+329 cmd gamerule % true
+
+each spawn_wardens spawn_monsters spawn_mobs
+case ruleearly_% 100
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+0 cmd gamerule % false
+0 warn 0 1 0 0
+2 walk 0 8.6 160.5 8.5
+99 cmd gamerule % true
+
+each peaceful easy
+case diff_% 330
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+0 cmd difficulty %
+0 warn 0 3 0 0
+2 walk 0 8.6 160.5 8.5
+
+each -39 -39.6 -41 30
+case near_% 100
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+0 cmd summon warden 8.5 160 %
+2 walk 0 8.6 160.5 8.5
+
+each -39 -41 30
+case neararrives_% 100
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+0 warn 0 3 0 0
+2 walk 0 8.6 160.5 8.5
+50 cmd summon warden 8.5 160 %
+
+each 0 3
+case break_% 300
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+0 warn 0 % 0 0
+2 walk 0 8.6 160.5 8.5
+40 put air
+
+case mine 30
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+2 hold 0 diamond_pickaxe
+3 mine 0 8 160 8
+
+case minesilk 30
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+2 hold 0 diamond_hoe[enchantments={silk_touch:1}]
+3 mine 0 8 160 8
+
+case leave 100
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+2 walk 0 8.6 160.5 8.5
+10 at 0 8.5 160 60.5
+
+case leave3 100
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+0 warn 0 3 0 0
+2 walk 0 8.6 160.5 8.5
+10 at 0 8.5 160 60.5
+
+case placed_still 140
+0 fresh
+0 put sculk_shrieker[can_summon=false]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+2-139/20 walk 0 8.5 160.5 8.5
+
+# What it hears.
+
+case sensor_arrow 140
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160 14.5
+0 cmd setblock 8 160 12 sculk_sensor
+1 aim 0 180 60
+1 hold 0 snowball
+2 throw 0
+
+each step shriek sculk_sensor_tendrils_clicking explode
+case direct_% 60
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160 14.5
+0 cmd setblock 8 160 12 sculk_sensor
+2 emit 8.5 160 10.5 % P0
+
+each 16.5 16.4 17.0 16.9 17.5
+case range_% 60
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+2 emit 8.5 160 % sculk_sensor_tendrils_clicking P0
+
+case wool 60
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 cmd setblock 8 160 10 white_wool
+2 emit 8.5 160.5 12.5 sculk_sensor_tendrils_clicking P0
+
+case busy 200
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+2 emit 8.5 160.5 12.5 sculk_sensor_tendrils_clicking P0
+20 emit 8.5 160.5 12.5 sculk_sensor_tendrils_clicking P0
+95 emit 8.5 160.5 12.5 sculk_sensor_tendrils_clicking P0
+99 emit 8.5 160.5 12.5 sculk_sensor_tendrils_clicking P0
+103 emit 8.5 160.5 12.5 sculk_sensor_tendrils_clicking P0
+
+case coolvib 200
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 warn 0 1 0 60
+2 emit 8.5 160.5 12.5 sculk_sensor_tendrils_clicking P0
+70 emit 8.5 160.5 12.5 sculk_sensor_tendrils_clicking P0
+
+case reloadvib 60
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+2 emit 8.5 160.5 15.5 sculk_sensor_tendrils_clicking P0
+5 reload
+
+case reloadshriek 200
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+0 warn 0 3 0 0
+2 walk 0 8.6 160.5 8.5
+40 reload
+
+case pigstep 60
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 cmd summon pig 8.5 162 8.5
+
+case hear_shriek 160
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+0 cmd setblock 8 160 12 sculk_sensor
+2 walk 0 8.6 160.5 8.5
+
+case twoshriekers 160
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+0 cmd setblock 10 160 8 sculk_shrieker[can_summon=true]
+2 walk 0 8.6 160.5 8.5
+4 walk 0 9.4 160.5 8.5
+6 walk 0 10.5 160.5 8.5
+8 walk 0 10.6 160.5 8.5
+
+case compare 140
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+0 cmd setblock 9 160 8 comparator[facing=west]
+0 cmd setblock 8 160 9 redstone_lamp
+2 walk 0 8.6 160.5 8.5
+
+# Where a warden will come up.
+
+each stone glass water lava oak_leaves smooth_stone_slab smooth_stone_slab[type=top] white_carpet snow[layers=1] snow[layers=8] snow_block magma_block oak_fence sculk powder_snow soul_sand dirt_path honey_block cactus oak_trapdoor[half=top] bedrock ice barrier scaffolding sculk_shrieker hopper farmland
+case floor_% 95
+0 fresh
+0 cmd fill 0 159 0 16 159 16 %
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+0 warn 0 3 0 0
+2 walk 0 8.6 160.5 8.5
+
+each short_grass white_carpet water lava smooth_stone_slab snow[layers=1] rail sculk_vein[down=true] cobweb torch stone_pressure_plate powder_snow
+case body_% 95
+0 fresh
+0 cmd fill 0 160 0 16 160 16 %
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+0 warn 0 3 0 0
+2 walk 0 8.6 160.5 8.5
+
+each 161 162 163 164
+case ceiling_% 95
+0 fresh
+0 cmd fill 0 % 0 16 % 16 stone
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+0 warn 0 3 0 0
+2 walk 0 8.6 160.5 8.5
+
+case light 95
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+0 cmd setblock 8 161 9 glowstone
+0 warn 0 3 0 0
+2 walk 0 8.6 160.5 8.5
+
+each 158 156 154 153 152
+case drop_% 95
+0 fresh
+0 cmd fill 0 159 0 16 159 16 air
+0 cmd fill 0 % 0 16 % 16 stone
+0 cmd setblock 8 159 8 stone
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+0 warn 0 3 0 0
+2 walk 0 8.6 160.5 8.5
+
+each 160 162 164 165 166
+case up_% 95
+0 fresh
+0 cmd fill 0 160 0 16 % 16 stone
+0 cmd fill 8 160 8 8 172 8 air
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+0 warn 0 3 0 0
+2 walk 0 8.6 160.5 8.5
+
+each 161 162 163 164
+case gap_% 95
+0 fresh
+0 cmd fill 0 150 0 16 158 16 air
+0 cmd fill 0 % 0 16 172 16 stone
+0 cmd fill 8 161 8 8 163 8 air
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+0 warn 0 3 0 0
+2 walk 0 8.6 160.5 8.5
+
+each 158 156 154 153 152 151
+case low_% 95
+0 fresh
+0 cmd fill 0 150 0 16 158 16 air
+0 cmd fill 0 159 0 16 159 16 air
+0 cmd fill 0 % 0 16 % 16 stone
+0 cmd setblock 8 159 8 stone
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+0 warn 0 3 0 0
+2 walk 0 8.6 160.5 8.5
+
+case ridden 30
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160 14.5
+0 cmd summon pig 8.5 162 8.5 {Tags:["m"]}
+0 cmd ride P0 mount @e[type=pig,limit=1]
+
+case underwater 95
+0 fresh
+0 cmd fill 0 150 0 16 158 16 air
+0 cmd fill 0 160 0 16 163 16 water
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+0 warn 0 3 0 0
+2 walk 0 8.6 160.5 8.5
+
+case floors 95
+0 fresh
+0 cmd fill -4 156 -4 20 158 20 air
+0 cmd fill -4 163 -4 20 163 20 stone
+0 cmd setblock 8 163 8 air
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+0 warn 0 3 0 0
+2 walk 0 8.6 160.5 8.5
+
+case floorslow 95
+0 fresh
+0 cmd fill -4 154 -4 20 158 20 air
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+0 warn 0 3 0 0
+2 walk 0 8.6 160.5 8.5
+
+case floorsedge 95
+0 fresh
+0 cmd fill -4 165 -4 20 165 20 stone
+0 cmd fill -4 162 -4 20 162 20 stone
+0 cmd setblock 8 162 8 air
+0 cmd setblock 8 165 8 air
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+0 warn 0 3 0 0
+2 walk 0 8.6 160.5 8.5
+
+# Who counts as near.
+
+each 32.5 32.4 32.9 33.0 33.1 32.99 -15.5 -15.6 -15.9 -16.1 -16.4
+case nearedge_% 12
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+0 cmd summon warden 8.5 160 %
+2 walk 0 8.6 160.5 8.5
+
+each 183 184 184.4 184.6 185 185.1 136 134
+case neary_% 12
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+0 cmd summon warden 8.5 % 14.5 {NoGravity:1b,NoAI:1b}
+2 walk 0 8.6 160.5 8.5
+
+case nearname 12
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+0 cmd summon warden 8.5 160 14.5 {NoAI:1b}
+1 kill
+2 walk 0 8.6 160.5 8.5
+
+each 24.49 24.495 24.499
+case shareedge_% 12
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+0 mode 1 survival
+0 at 1 8.5 160 %
+2 walk 0 8.6 160.5 8.5
+
+each 176.1 176.3 176.4 176.6
+case sharey_% 12
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+0 mode 1 survival
+0 at 1 8.5 % 8.5
+2 walk 0 8.6 160.5 8.5
+
+case vib_other 12
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 mode 1 survival
+0 at 1 8.5 160 40.5
+2 emit 8.5 160.5 9.5 sculk_sensor_tendrils_clicking P1
+
+case vib_farplayer 30
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 0 8.5 160 40.5
+2 emit 8.5 160.5 9.5 sculk_sensor_tendrils_clicking P0
+
+case ride 30
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+0 at 0 8.5 160 14.5
+0 cmd summon pig 8.5 163 8.5
+1 cmd ride P0 mount @e[type=pig,limit=1]
+
+# What a player keeps through death and travel.
+
+case tracker 60
+0 fresh
+0 mode 1 survival
+0 at 1 8.5 160 14.5
+0 warn 1 3 50 30
+0 warn 2 2 20 190
+5 die 1
+30 respawn 1
+40 note
+
+# Darkness is only topped up once it has nearly run out.
+
+each 70 71 72 73 74 91 92
+case dark_% 95
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+2 walk 0 8.6 160.5 8.5
+% cmd effect give P0 darkness 11
+
+each 90 91 92
+case darkshort_% 95
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+2 walk 0 8.6 160.5 8.5
+% cmd effect give P0 darkness 10
+
+case darkstrong 95
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+2 walk 0 8.6 160.5 8.5
+60 cmd effect give P0 darkness 5 1
+
+case darkendless 95
+0 fresh
+0 put sculk_shrieker[can_summon=true]
+0 mode 0 survival
+0 at 0 8.5 160.5 8.5
+2 walk 0 8.6 160.5 8.5
+60 cmd effect give P0 darkness infinite
+
+case nether 40
+0 fresh
+0 warn 1 3 50 30
+5 cmd execute in minecraft:the_nether run tp P1 8 200 8
+20 note
+30 cmd execute in minecraft:overworld run tp P1 8.5 300 8.5
