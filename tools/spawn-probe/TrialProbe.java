@@ -62,9 +62,11 @@ public final class TrialProbe {
     static final Set<UUID> seen = new HashSet<>(), gone = new HashSet<>();
     static final Map<Integer, String> shown = new HashMap<>();
     static PrintWriter out;
+    static final Map<UUID, String> owners = new HashMap<>();
     static int mobs;
     static int drawn;
     static boolean noted, tracking;
+    static net.minecraft.world.level.chunk.LevelChunk watched;
     static final List<String> used = new ArrayList<>();
     /** Players fall while they tick, so they return to their spots before each world tick. */
     static final Vec3[] spots = new Vec3[4];
@@ -287,6 +289,7 @@ public final class TrialProbe {
         } while (world.getGameTime() % 20 != 0);
         for (var recorder : recorders) recorder.packets.clear();
         tracking = false;
+        watched = null;
         int[] now = {0};
         // Reseed just before the block under test takes its turn and draw
         // once straight after it, so nothing else in the tick matters.
@@ -367,6 +370,7 @@ public final class TrialProbe {
             var saved = block == null ? "-" : label(block.saveWithoutMetadata(world.registryAccess()).toString());
             if (!saved.equals(last)) lines.add("nbt " + saved);
             last = saved;
+            if (watched != null && watched.tryMarkSaved()) lines.add("unsaved");
             var shown = Integer.toString(Block.getId(world.getBlockState(SITE)));
             if (!shown.equals(state)) lines.add("state " + shown);
             state = shown;
@@ -416,6 +420,23 @@ public final class TrialProbe {
                 players.get(i).setPos(spots[i]);
             }
             case "mode" -> players.get(Integer.parseInt(f[0])).setGameMode(GameType.byName(f[1]));
+            // From here on each tick that leaves the block's chunk to be saved says so.
+            case "clean" -> {
+                watched = world.getChunkAt(SITE);
+                watched.tryMarkSaved();
+            }
+            // Uses the held item, which throws a charge or casts a rod.
+            case "throw" -> {
+                var player = players.get(Integer.parseInt(f[0]));
+                player.gameMode.useItem(player, world, player.getMainHandItem(), InteractionHand.MAIN_HAND);
+            }
+            // aim <player> <yaw> <pitch>
+            case "aim" -> players.get(Integer.parseInt(f[0])).forceSetRotation(Float.parseFloat(f[1]), false, Float.parseFloat(f[2]), false);
+            // punch <player> <entity type>
+            case "punch" -> {
+                for (var entity : entities(world)) if (EntityType.getKey(entity.getType()).getPath().equals(f[1]))
+                    players.get(Integer.parseInt(f[0])).connection.handleAttack(new ServerboundAttackPacket(entity.getId()));
+            }
             case "discard" -> {
                 int left = rest.isEmpty() ? Integer.MAX_VALUE : Integer.parseInt(f[0]);
                 for (var entity : entities(world)) if (entity instanceof Mob && left-- > 0) entity.discard();
@@ -489,6 +510,11 @@ public final class TrialProbe {
         lines.add("at " + name + " " + EntityType.getKey(entity.getType()).getPath() + " " + entity.getX() + " " + entity.getY() + " " + entity.getZ()
             + " " + v.x + " " + v.y + " " + v.z + " " + entity.getYRot() + " " + entity.getXRot() + " " + entity.getYHeadRot()
             + " " + entity.onGround() + " " + entity.getPose() + (entity instanceof LivingEntity mob ? " " + mob.getHealth() : ""));
+        // Whose shot it is, whenever that changes.
+        if (entity instanceof net.minecraft.world.entity.projectile.Projectile shot && shot.getOwner() != null) {
+            var owner = names.getOrDefault(shot.getOwner().getUUID(), "-");
+            if (!owner.equals(owners.put(entity.getUUID(), owner))) lines.add("owner " + name + " " + owner);
+        }
     }
 
     static String watch(Packet<?> packet) {
@@ -502,6 +528,11 @@ public final class TrialProbe {
         if (packet instanceof net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket p) return "motion " + shown.getOrDefault(p.id(), "" + p.id()) + " " + p.movement();
         if (packet instanceof net.minecraft.network.protocol.game.ClientboundDamageEventPacket p)
             return "damage " + shown.getOrDefault(p.entityId(), "" + p.entityId()) + " " + p.sourceType().getRegisteredName() + " " + shown.getOrDefault(p.sourceCauseId(), "" + p.sourceCauseId()) + " " + shown.getOrDefault(p.sourceDirectId(), "" + p.sourceDirectId());
+        if (packet instanceof ClientboundUpdateAdvancementsPacket p) {
+            var earned = p.progress().entrySet().stream().filter(entry -> entry.getValue().isDone())
+                .map(entry -> entry.getKey().toString()).sorted().toList();
+            return earned.isEmpty() ? null : "earned " + String.join(",", earned);
+        }
         if (packet instanceof net.minecraft.network.protocol.game.ClientboundEntityEventPacket p) return "status " + p.getEventId();
         if (packet instanceof ClientboundSetEntityDataPacket p) {
             var text = new StringBuilder("metadata " + shown.getOrDefault(p.id(), "" + p.id()));

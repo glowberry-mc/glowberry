@@ -154,6 +154,16 @@ impl Thrown {
         matches!(self, Self::Wind | Self::Gust)
     }
 
+    /// Whether it turns back from a mob that deflects projectiles.
+    pub fn bounces(self) -> bool {
+        !self.is_wind()
+    }
+
+    /// How many ticks it flies before a punch can turn it.
+    pub fn unturnable_ticks(self) -> u8 {
+        if self == Self::Wind { 5 } else { 0 }
+    }
+
     pub fn projectile(self) -> &'static ProjectileType {
         match self {
             Self::Ice => &ICE_BALL,

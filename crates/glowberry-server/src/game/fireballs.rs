@@ -1,7 +1,7 @@
 //! Ball projectiles on the game thread: flight, impacts and tracking.
 
 use bytes::Bytes;
-use glowberry_data::{Aabb, EntityTypeId};
+use glowberry_data::{Aabb, EntityTypeId, tags};
 use glowberry_protocol::{
     encode,
     packets::{
@@ -23,7 +23,7 @@ use super::{
 use crate::{
     block::{BlockWorld, flags},
     entity::{
-        LARGE_FIREBALLS, Slot,
+        LARGE_FIREBALLS, Slot, WIND_CHARGES,
         fireball::{self, Blast, Fireball},
         intersects,
         projectile::{self, RocketFlight, Thrown, length_squared},
@@ -188,7 +188,7 @@ impl Game {
 
     /// Whether shots bounce off `victim`, at half their speed.
     pub(super) fn deflects(&self, victim: Living) -> bool {
-        glowberry_data::tags::entity_type::DEFLECTS_PROJECTILES.contains(victim.entity_type(self).0)
+        tags::entity_type::DEFLECTS_PROJECTILES.contains(victim.entity_type(self).0)
     }
 
     pub(super) fn deflect_sound(&mut self, victim: Living) {
@@ -247,16 +247,18 @@ impl Game {
     }
 
     pub(super) fn deflect_fireball(&mut self, index: usize, id: i32) -> bool {
-        let Some(slot) = self
-            .entities
-            .by_id(id)
-            .filter(|slot| slot.pool() == LARGE_FIREBALLS)
-        else {
+        let Some(slot) = self.entities.by_id(id).filter(|&slot| {
+            matches!(slot.pool(), LARGE_FIREBALLS | WIND_CHARGES)
+                && EntityTypeId::from_name(self.entities.fireball(slot).name())
+                    .is_some_and(|ty| tags::entity_type::REDIRECTABLE_PROJECTILE.contains(ty.0))
+        }) else {
             return false;
         };
         let player = &self.players[index];
         let fireball = self.entities.fireball_mut(slot);
-        if matches!(fireball.blast, Some(Blast::Skull { .. }))
+        if fireball
+            .thrown
+            .is_some_and(|kind| fireball.flight_ticks < kind.unturnable_ticks())
             || player.game_mode == GameMode::Spectator
             || player.vitals.is_dead()
             || fireball.removed
@@ -384,13 +386,10 @@ impl Game {
         } else {
             SMALL_HIT_MARGIN
         };
+        let turned_back = |victim| thrown.is_none_or(Thrown::bounces) && self.deflects(victim);
         let mut hit: Option<(Living, f64, f64)> = None;
         let mut consider = |victim, uuid: u128, position: [f64; 3], bounds: Aabb| {
             if (!left_owner && uuid == owner) || !intersects(&area, &bounds) {
-                return;
-            }
-            // Wind blows straight through a breeze.
-            if thrown.is_some_and(Thrown::is_wind) && self.deflects(victim) {
                 return;
             }
             let distance =
@@ -432,7 +431,7 @@ impl Game {
         });
 
         let deflector = hit
-            .filter(|&(victim, ..)| self.deflects(victim))
+            .filter(|&(victim, ..)| turned_back(victim))
             .map(|(victim, time, _)| (victim, path.point(time)));
         let fireball = self.entities.fireball_mut(slot);
         fireball.has_been_shot = true;

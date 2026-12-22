@@ -1,5 +1,6 @@
 //! Vaults. Like a spawner, a vault's saved block entity is its whole state. A
-//! vault with nobody near looks for players once a second and writes nothing.
+//! vault with nobody near looks for players once a second and leaves its chunk
+//! clean.
 
 use glowberry_data::{
     BlockState,
@@ -109,20 +110,34 @@ impl Game {
         let next = nbt
             .compound("server_data")
             .and_then(|data| data.long(NEXT_UPDATE));
-        let resting = matches!(phase, VaultPhase::Inactive | VaultPhase::Active);
-        // Vanilla moves the saved time on at every look. Counting on from the
-        // last change keeps the same beat without dirtying the chunk.
-        let due = next.is_none_or(|next| now >= next && (!resting || (now - next) % INTERVAL == 0));
         if phase == VaultPhase::Active && now % INTERVAL == 0 {
             let config = Config::read(nbt.compound("config"));
             self.show_vault_item(pos, &config);
         }
+        let resting = matches!(phase, VaultPhase::Inactive | VaultPhase::Active);
+        let due = next.is_none_or(|next| {
+            // While a save has yet to copy the chunk the time can't move on,
+            // so the looks count on from it.
+            now >= next
+                && (!resting
+                    || (now - next) % INTERVAL == 0
+                    || self
+                        .world
+                        .ticker_nbt_quietly(pos, TickerKind::Vault)
+                        .is_some())
+        });
         if !due {
             return;
         }
         match phase {
             VaultPhase::Inactive | VaultPhase::Active => {
-                if !self.look_for_openers(pos, state, phase) && next.is_some() {
+                if !self.look_for_openers(pos, state, phase) {
+                    // Vanilla saves the chunk for this at every look. It only
+                    // has to be right when something else saves it.
+                    let noted = self.world.ticker_nbt_quietly(pos, TickerKind::Vault);
+                    if let Some(nbt) = noted {
+                        part(nbt, "server_data").insert(NEXT_UPDATE, now + INTERVAL);
+                    }
                     return;
                 }
             }

@@ -787,6 +787,13 @@ impl Game {
         {
             return false;
         }
+        if mob.ty.hooks.spares_own_type
+            && let Some((id, _)) = attack.cause
+            && let Some(cause) = self.entities.by_id(id).filter(|slot| slot.is_mob())
+            && self.entities.mob(cause).type_id == mob.type_id
+        {
+            return false;
+        }
         if victim == vanilla::creaking::NAME
             && !kind.has(tags::damage_type::BYPASSES_INVULNERABILITY)
             && let Some(pos) = vanilla::creaking::home(self.entities.mob(slot))

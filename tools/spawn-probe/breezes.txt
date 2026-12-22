@@ -48,13 +48,104 @@ case idle_% 1000
 0 cmd summon breeze 8.5 160 8.5
 
 # What bounces off a breeze, and how fast.
-each arrow spectral_arrow trident snowball egg small_fireball fireball wither_skull ender_pearl experience_bottle splash_potion ice_ball llama_spit wind_charge breeze_wind_charge
+each arrow spectral_arrow trident snowball egg small_fireball fireball wither_skull ender_pearl experience_bottle splash_potion ice_ball llama_spit
 case shot_% 12
 0 track
 0 mode 0 creative
 0 at 0 16.5 160 8.5
 0 cmd summon breeze 8.5 160 8.5 {NoAI:1b,NoGravity:1b}
 2 cmd summon % 12.5 161 8.5 {Motion:[-1.0,0.0,0.0],HasBeenShot:1b}
+
+# Wind charges hit a breeze like any other mob. A shot hits whatever its path
+# enters during a tick. The one from 12.5 ends a tick just inside the breeze's
+# reach, so it never enters it and flies out of the other side.
+each 10.5 11.5 12.5 13.5 14.5 18.5
+case wind_% 9
+0 track
+0 mode 0 creative
+0 at 0 16.5 160 4.5
+0 cmd summon breeze 8.5 160 8.5 {NoAI:1b,NoGravity:1b}
+2 cmd summon wind_charge % 161 8.5 {Motion:[-1.0,0.0,0.0],HasBeenShot:1b}
+
+each 10.5 11.5 12.5 13.5 14.5 18.5
+case gust_% 9
+0 track
+0 mode 0 creative
+0 at 0 16.5 160 4.5
+0 cmd summon breeze 8.5 160 8.5 {NoAI:1b,NoGravity:1b}
+2 cmd summon breeze_wind_charge % 161 8.5 {Motion:[-1.0,0.0,0.0]}
+
+each 12.5 14.5 22.5
+case thrown_% 14
+0 track
+0 mode 0 survival
+0 at 0 % 160 8.5
+0 aim 0 90 5
+0 cmd summon breeze 8.5 160 8.5 {NoAI:1b,NoGravity:1b}
+0 hold 0 wind_charge
+2 throw 0
+
+case dispensed_wind 14
+0 track
+0 mode 0 creative
+0 at 0 16.5 160 4.5
+0 cmd summon breeze 8.5 160 8.5 {NoAI:1b,NoGravity:1b}
+0 cmd setblock 13 160 8 dispenser[facing=west]{Items:[{Slot:0b,id:"minecraft:wind_charge",count:1}]}
+2 cmd setblock 14 160 8 redstone_block
+
+# Another breeze's charge bursts on it but doesn't hurt it.
+each breeze pig
+case by_% 14
+0 track
+0 mode 0 creative
+0 at 0 16.5 160 4.5
+0 cmd summon breeze 8.5 160 8.5 {NoAI:1b,NoGravity:1b}
+0 cmd summon % 24.5 160 8.5 {NoAI:1b,NoGravity:1b,UUID:[I;1,2,3,4]}
+2 cmd summon breeze_wind_charge 14.5 161 8.5 {Motion:[-0.7,0.0,0.0],acceleration_power:0.0d,Owner:[I;1,2,3,4]}
+
+# A player punches a breeze's charge back at it, which counts as the player's.
+each 1.0 30.0
+case back_% 14
+0 track
+0 cmd advancement revoke P0 everything
+0 mode 0 survival
+0 at 0 14.5 160 8.5
+0 aim 0 90 5
+0 cmd summon breeze 8.5 160 8.5 {NoAI:1b,NoGravity:1b,Health:%f,UUID:[I;1,2,3,4]}
+2 cmd summon breeze_wind_charge 9.5 161 8.5 {Motion:[0.7,0.0,0.0],acceleration_power:0.0d,Owner:[I;1,2,3,4]}
+6 punch 0 breeze_wind_charge
+
+# It goes where the player looks.
+each 45 -10
+case aim_% 14
+0 track
+0 mode 0 survival
+0 at 0 14.5 160 8.5
+0 aim 0 % -30
+0 cmd summon breeze 8.5 160 8.5 {NoAI:1b,NoGravity:1b,UUID:[I;1,2,3,4]}
+2 cmd summon breeze_wind_charge 9.5 161 8.5 {Motion:[0.7,0.0,0.0],acceleration_power:0.0d,Owner:[I;1,2,3,4]}
+6 punch 0 breeze_wind_charge
+
+# A player's own kind only turns after five ticks of flight.
+each 5 6 7 8
+case age_% 12
+0 track
+0 mode 0 survival
+0 at 0 12.5 160 8.5
+0 aim 0 90 5
+2 cmd summon wind_charge 10.6 161 10.5 {Motion:[0.0,0.0,0.01]}
+% punch 0 wind_charge
+
+# A hook that hits a breeze comes back, and can catch whoever cast it.
+each -30 10
+case bobber_% 20
+0 track
+0 mode 0 survival
+0 at 0 12.5 160 8.5
+0 aim 0 90 %
+0 cmd summon breeze 8.5 160 8.5 {NoAI:1b,NoGravity:1b}
+0 hold 0 fishing_rod
+2 throw 0
 
 # How far a charge throws mobs, and the blocks it works.
 each wind_charge breeze_wind_charge

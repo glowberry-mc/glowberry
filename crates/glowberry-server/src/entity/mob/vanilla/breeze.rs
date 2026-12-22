@@ -173,6 +173,7 @@ pub(super) static BREEZE: MobType = MobType {
     },
     hooks: MobHooks {
         attack: Some(AttackGoal::Gusts),
+        spares_own_type: true,
         glides: Some(|mob| mob.breeze_phase() == Phase::Jumping),
         heavy_landing: Some("minecraft:entity.breeze.land"),
         metadata: Some(|mob, values| {

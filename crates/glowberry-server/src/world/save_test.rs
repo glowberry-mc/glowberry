@@ -29,7 +29,7 @@ use super::{
 };
 use crate::{
     block_entity::{
-        BlockEntityData, StorageBlockEntity, StorageKind,
+        BlockEntityData, StorageBlockEntity, StorageKind, TickerKind,
         furnace::{Furnace, FurnaceKind},
     },
     config::{Config, LevelType},
@@ -1600,4 +1600,58 @@ fn imported_lodestones_are_checked_without_loading_the_chunk() {
         assert_eq!(world.loaded_chunks(), 0);
     }
     world.shutdown();
+}
+
+/// A spawner, a trial spawner and a vault in one chunk, by position.
+fn place_tickers(world: &mut World) -> [(BlockPos, TickerKind); 3] {
+    let placed = [
+        (block::SPAWNER, TickerKind::Spawner),
+        (block::TRIAL_SPAWNER, TickerKind::TrialSpawner),
+        (block::VAULT, TickerKind::Vault),
+    ];
+    let mut x = 3;
+    placed.map(|(state, kind)| {
+        x += 2;
+        let pos = BlockPos::new(x, -50, 3);
+        world.set_block(pos, state);
+        if kind == TickerKind::Spawner {
+            let nbt = glowberry_nbt::Compound::new().with("id", "minecraft:mob_spawner");
+            world.set_block_entity(pos, BlockEntityData::from_nbt(Box::new(nbt)));
+        }
+        (pos, kind)
+    })
+}
+
+#[test]
+fn a_chunk_back_before_the_next_tick_lists_its_spawners_and_vaults_once() {
+    let dir = temp_world("save-tickers");
+    let mut world = World::open(&flat(&dir)).unwrap();
+    load_all(&mut world, &[ORIGIN]);
+    let placed = place_tickers(&mut world);
+    world.unload_unless(|_| false);
+    load_all(&mut world, &[ORIGIN]);
+    let mut listed = world.nbt_ticker_positions();
+    listed.sort_by_key(|(pos, _)| pos.x);
+    assert_eq!(listed, placed);
+    world.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn quiet_ticker_notes_neither_copy_nor_dirty_a_chunk() {
+    let dir = temp_world("save-quiet-notes");
+    let mut world = World::open(&flat(&dir)).unwrap();
+    load_all(&mut world, &[ORIGIN]);
+    let [.., (vault, kind)] = place_tickers(&mut world);
+    world.begin_save();
+    assert!(world.ticker_nbt_quietly(vault, kind).is_none());
+    assert_eq!(world.chunks.early_copies(), 0);
+    finish_save(&mut world);
+    world
+        .ticker_nbt_quietly(vault, kind)
+        .unwrap()
+        .insert("note", 1);
+    assert!(!world.chunks[&ORIGIN].is_unsaved(world.game_time()));
+    world.shutdown();
+    let _ = fs::remove_dir_all(&dir);
 }

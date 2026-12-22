@@ -44,6 +44,8 @@ pub struct Bobber {
     pub lure: i32,
     pub removed: bool,
     pub open: bool,
+    /// A mob threw it back, so it may hook its own angler.
+    pub returning: bool,
     pub ticks: u16,
     pub random: CarverRandom,
     phase: Phase,
@@ -70,6 +72,7 @@ impl Bobber {
             lure: 0,
             removed: false,
             open: true,
+            returning: false,
             ticks: 0,
             random: CarverRandom::new(rng.next_u64() as i64),
             phase: Phase::Flying,
@@ -113,6 +116,12 @@ impl Bobber {
 
     pub fn in_range(&self, player: [f64; 3]) -> bool {
         projectile::length_squared(std::array::from_fn(|i| player[i] - self.pos[i])) <= 32.0 * 32.0
+    }
+
+    /// Turns back from a mob it can't hook.
+    pub fn bounce(&mut self) {
+        self.velocity = self.velocity.map(|axis| axis * -0.5);
+        self.returning = true;
     }
 
     pub fn follow(&mut self, bounds: Option<Aabb>) {
