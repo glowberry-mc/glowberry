@@ -31,8 +31,12 @@ use crate::{
         mob::{Mob, Pursuit, Target, block_at, vanilla::illager},
     },
     world::{
+        View,
         chunk::ChunkPos,
-        raids::{COUNTDOWN, Member, Raid, Raids, Status, Title, block_distance},
+        raids::{
+            COUNTDOWN, Claim, EXPIRY, MAX_OMEN, Member, QUIET, Raid, Raids, Status, Title,
+            block_distance,
+        },
     },
 };
 
@@ -40,22 +44,23 @@ const RAID_OMEN: &str = "minecraft:raid_omen";
 const BAD_OMEN: &str = "minecraft:bad_omen";
 const OMEN_POSITION: &str = "raid_omen_position";
 const RAID_OMEN_TICKS: i32 = 600;
-const MAX_OMEN: i32 = 5;
 
 /// How near a raid counts as here: for the bar, for joining it and for a
 /// second omen to feed it.
 const RANGE: i64 = 96;
 /// A raider this far out has left.
 const LEASH: i64 = 112;
+/// How far a raider goes for its next bed.
+const TOUR: i64 = 48;
 /// The claimed sites that place the centre of a new raid.
 const VILLAGE: i64 = 64;
+/// The claims a raid looks at, along each axis from its centre. A raider
+/// can be as far out as its leash and a village starts two sections off.
+const SITES: u32 = LEASH as u32 + 32;
 /// How often a raid looks around.
 const INTERVAL: i64 = 20;
-const EXPIRY: i64 = 48_000;
 /// Ticks the result stays on the bar.
 const RESULT: i32 = 600;
-/// Quiet ticks after the last raider before the village has won.
-const QUIET: i32 = 40;
 const HERO_TICKS: i32 = 48_000;
 /// Landing spots tried each time a raid looks for one.
 const TRIES: u32 = 7;
@@ -152,12 +157,15 @@ fn section(pos: BlockPos) -> [i32; 3] {
     [pos.x >> 4, pos.y >> 4, pos.z >> 4]
 }
 
+/// Whether a site makes a section part of its village by touching it.
+fn covers(site: BlockPos, [x, y, z]: [i32; 3]) -> bool {
+    let [a, b, c] = section(site);
+    a.abs_diff(x) <= 1 && b.abs_diff(y) <= 1 && c.abs_diff(z) <= 1
+}
+
 /// Whether a section touches one with a site a villager has claimed.
-fn in_village(sites: &[BlockPos], [x, y, z]: [i32; 3]) -> bool {
-    sites
-        .iter()
-        .map(|&site| section(site))
-        .any(|[a, b, c]| a.abs_diff(x) <= 1 && b.abs_diff(y) <= 1 && c.abs_diff(z) <= 1)
+fn in_village(sites: &[BlockPos], at: [i32; 3]) -> bool {
+    sites.iter().any(|&site| covers(site, at))
 }
 
 /// The middle of the nearest section still in the village.
@@ -227,7 +235,7 @@ impl Game {
         let at = block_at(player.position);
         player.game_mode != GameMode::Spectator
             && self.world.difficulty() != Difficulty::Peaceful
-            && in_village(&self.claimed_sites(Vec::new()), section(at))
+            && self.claims().any(|claim| covers(claim.site, section(at)))
             && self
                 .world
                 .raids
@@ -263,8 +271,10 @@ impl Game {
             raid.omen = (raid.omen + level).min(MAX_OMEN);
             return;
         }
-        let mut sites = self.claimed_sites(Vec::new());
-        sites.retain(|&site| block_distance(site, at) <= VILLAGE * VILLAGE);
+        let mut sites = Vec::new();
+        self.claimed_sites(&mut sites, |site| {
+            block_distance(site, at) <= VILLAGE * VILLAGE
+        });
         let count = sites.len() as i64;
         let mean = |axis: fn(&BlockPos) -> i32| {
             (sites.iter().map(|site| i64::from(axis(site))).sum::<i64>()).div_euclid(count) as i32
@@ -280,32 +290,85 @@ impl Game {
         self.world.raids.list.push(raid);
     }
 
-    /// The beds, bells and job sites villagers hold here. Loaded villagers
-    /// know their own. The claims file has those across a chunk border.
-    fn claimed_sites(&self, mut sites: Vec<BlockPos>) -> Vec<BlockPos> {
-        sites.clear();
+    /// The beds, bells and job sites villagers hold here, some of them more
+    /// than once. Loaded villagers know their own. The claims file has those
+    /// across a chunk border.
+    fn claims(&self) -> impl Iterator<Item = Claim> + '_ {
+        let loaded = self.entities.mob_slots().flat_map(|slot| {
+            let mob = self.entities.mob(slot);
+            self.held_sites(slot).map(|site| Claim {
+                site,
+                villager: Some(mob.id),
+            })
+        });
+        loaded.chain(self.world.claims.sites().map(|site| Claim {
+            site,
+            villager: None,
+        }))
+    }
+
+    fn held_sites(&self, slot: Slot) -> impl Iterator<Item = BlockPos> + use<> {
         let here = self.dimension() as u8;
-        for slot in self.entities.mob_slots() {
-            let Some(villager) = self.entities.mob(slot).villager() else {
-                continue;
-            };
-            let held = &villager.memories;
-            sites.extend(
+        self.entities
+            .mob(slot)
+            .villager()
+            .map(|villager| {
+                let held = &villager.memories;
                 [
                     held.home,
                     held.job_site.or(held.potential_job_site),
                     held.meeting_point,
                 ]
-                .into_iter()
-                .flatten()
-                .filter(|site| site.dimension == here)
-                .map(|site| site.pos),
-            );
-        }
-        sites.extend(self.world.claims.sites());
+            })
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(move |site| site.dimension == here)
+            .map(|site| site.pos)
+    }
+
+    /// Gathers the claimed sites that pass, each of them once.
+    fn claimed_sites(&self, sites: &mut Vec<BlockPos>, near: impl Fn(BlockPos) -> bool) {
+        sites.clear();
+        sites.extend(
+            self.claims()
+                .map(|claim| claim.site)
+                .filter(|&site| near(site)),
+        );
         sites.sort_unstable_by_key(|site| site.packed());
         sites.dedup();
-        sites
+    }
+
+    /// Takes stock of the claims around a raid. It does so when it looks
+    /// for a landing spot, with raiders about each time it looks around,
+    /// and as soon as the claim it counted on goes.
+    fn survey(&self, raid: &mut Raid) {
+        let centre = raid.centre;
+        self.claimed_sites(&mut raid.sites, |site| {
+            site.x.abs_diff(centre.x) <= SITES && site.z.abs_diff(centre.z) <= SITES
+        });
+    }
+
+    /// Whether the centre of a raid is still in a village. This is asked
+    /// every tick, so it goes by one claim for as long as that is held.
+    fn defended(&self, raid: &mut Raid) -> bool {
+        let at = section(raid.centre);
+        let held = |claim: Claim| {
+            covers(claim.site, at)
+                && match claim.villager {
+                    Some(id) => self
+                        .entities
+                        .by_id(id)
+                        .filter(|slot| slot.is_mob())
+                        .is_some_and(|slot| self.held_sites(slot).any(|site| site == claim.site)),
+                    None => self.world.claims.count(claim.site) > 0,
+                }
+        };
+        if !raid.anchor.is_some_and(held) {
+            raid.anchor = self.claims().find(|claim| covers(claim.site, at));
+            self.survey(raid);
+        }
+        raid.anchor.is_some()
     }
 
     pub(super) fn tick_raids(&mut self) {
@@ -314,13 +377,10 @@ impl Game {
         }
         let mut raids = std::mem::take(&mut self.world.raids);
         raids.tick();
-        raids.sites = self.claimed_sites(std::mem::take(&mut raids.sites));
         self.muster(&mut raids);
-        let Raids { list, sites, .. } = &mut raids;
-        list.retain_mut(|raid| self.tick_raid(raid, sites));
+        raids.list.retain_mut(|raid| self.tick_raid(raid));
         if raids.list.is_empty() {
             raids.list = Vec::new();
-            raids.sites = Vec::new();
         }
         self.world.raids = raids;
     }
@@ -340,12 +400,11 @@ impl Game {
             let mob = self.entities.mob(slot);
             let looks = i64::from(mob.ticks) % INTERVAL == 0;
             if let Some(id) = illager::raid(mob) {
-                let (id, health, member) = (id, mob.health, mob.id);
                 let Some(raid) = raids.list.iter().position(|raid| raid.id == id) else {
                     continue;
                 };
                 let raid = &mut raids.list[raid];
-                if raid.met(member, health) {
+                if raid.met(mob) {
                     self.measure_raid(raid);
                 }
                 if looks && !mob.no_ai {
@@ -388,12 +447,12 @@ impl Game {
         let mob = self.entities.mob_mut(slot);
         illager::join_raid(mob, raid.id, raid.wave);
         raid.total_health += mob.health;
-        raid.members.push(Member::new(mob.id, mob.health));
+        raid.members.push(Member::new(mob));
         self.measure_raid(raid);
     }
 
     /// One tick of a raid. Returns whether it is still on the list.
-    fn tick_raid(&mut self, raid: &mut Raid, sites: &[BlockPos]) -> bool {
+    fn tick_raid(&mut self, raid: &mut Raid) -> bool {
         if !self.raids_allowed() {
             self.hide_raid(raid);
             return false;
@@ -405,11 +464,18 @@ impl Game {
             self.stop_raid(raid);
             return true;
         }
-        raid.active = self
-            .world
-            .ticking_chunk(ChunkPos::of_block(raid.centre))
-            .is_some();
-        if !raid.active {
+        // The bar goes as the village unloads and comes back with it, to
+        // everybody who had it. The next look round sorts out who is here.
+        let awake = self.ticks_at(raid.centre);
+        if awake != std::mem::replace(&mut raid.active, awake) {
+            if awake {
+                self.present_bar(raid, |_| true);
+            } else {
+                self.change_bar(raid, BossChange::Remove);
+                raid.sleep();
+            }
+        }
+        if !awake {
             return true;
         }
         if raid.status.decided() {
@@ -428,14 +494,22 @@ impl Game {
             }
             return true;
         }
-        let village = in_village(sites, section(raid.centre));
-        if raid.waiting(village) {
-            return true;
-        }
+        let village = self.defended(raid);
+        let around = ChunkPos::of_block(raid.centre);
+        let loading = raid.loading(village, || {
+            let view = View {
+                center: around,
+                radius: LEASH as i32 / 16 + 1,
+            };
+            view.chunks().all(|pos| self.world.loaded(pos).is_some())
+        });
 
         let fighting = !raid.members.is_empty();
-        if !village {
-            if let Some(centre) = next_centre(sites, raid.centre) {
+        if fighting && raid.ticks % INTERVAL == 0 {
+            self.survey(raid);
+        }
+        if !village && !loading {
+            if let Some(centre) = next_centre(&raid.sites, raid.centre) {
                 raid.centre = centre;
             } else if raid.wave > 0 {
                 raid.status = Status::Loss;
@@ -447,8 +521,8 @@ impl Game {
         if raid.ticks >= EXPIRY {
             self.stop_raid(raid);
         }
-        if !fighting && raid.more_waves() {
-            self.count_down(raid, sites);
+        if !fighting && !loading && raid.more_waves() {
+            self.count_down(raid);
         }
         if raid.status == Status::Stopped {
             return true;
@@ -462,14 +536,11 @@ impl Game {
             };
             self.name_raid(raid, title);
         }
-        if raid.status == Status::Ongoing {
+        if raid.status == Status::Ongoing && !loading {
             // Raiders let go a moment ago don't hold the next wave up.
             if raid.countdown == 0 && raid.members.is_empty() && raid.more_waves() {
-                match raid
-                    .landing
-                    .take()
-                    .or_else(|| self.landing_spot(raid, sites))
-                {
+                let kept = raid.landing.take().filter(|&at| self.ticks_at(at));
+                match kept.or_else(|| self.landing_spot(raid)) {
                     Some(at) => self.spawn_wave(raid, at),
                     // Nowhere at all to land calls the whole raid off.
                     None => self.stop_raid(raid),
@@ -486,17 +557,22 @@ impl Game {
         true
     }
 
-    fn count_down(&mut self, raid: &mut Raid, sites: &[BlockPos]) {
+    fn ticks_at(&self, at: BlockPos) -> bool {
+        self.world.ticking_chunk(ChunkPos::of_block(at)).is_some()
+    }
+
+    fn count_down(&mut self, raid: &mut Raid) {
         if raid.countdown <= 0 && raid.wave > 0 {
             raid.countdown = COUNTDOWN;
             raid.landing = None;
             self.name_raid(raid, Title::Plain);
             return;
         }
-        if raid.landing.is_none() && raid.countdown % 5 == 0 {
-            raid.landing = self.landing_spot(raid, sites);
+        // The chunk a spot is in can unload again before the wave lands.
+        if raid.countdown % 5 == 0 && !raid.landing.is_some_and(|at| self.ticks_at(at)) {
+            raid.landing = self.landing_spot(raid);
         }
-        if raid.countdown == COUNTDOWN || raid.ticks % INTERVAL == 0 {
+        if raid.countdown == COUNTDOWN {
             self.show_raid(raid);
         }
         raid.countdown = (raid.countdown - 1).max(0);
@@ -506,7 +582,8 @@ impl Game {
 
     /// Somewhere outside the village for the next wave. The ring closes in
     /// by the second, so a village at sea is reached from its own shore.
-    fn landing_spot(&mut self, raid: &Raid, sites: &[BlockPos]) -> Option<BlockPos> {
+    fn landing_spot(&mut self, raid: &mut Raid) -> Option<BlockPos> {
+        self.survey(raid);
         let spread = 0.22 * (raid.countdown / 20) as f32 - 0.24;
         let step = spread.floor() as i32;
         let desperate = raid.countdown / 20 <= DESPERATE;
@@ -527,7 +604,8 @@ impl Game {
             };
             let y = chunk.height(0, (x & 15) as usize, (z & 15) as usize);
             let at = BlockPos::new(x, y, z);
-            if (desperate || !in_village(sites, section(at)))
+            if self.world.border().contains(at)
+                && (desperate || !in_village(&raid.sites, section(at)))
                 && ty.has_spawn_ground(self.world.block(BlockPos::new(x, y - 1, z)))
                 && self.world.block(at).allows_spawn_inside()
                 && self
@@ -630,7 +708,7 @@ impl Game {
         mob.id = self.next_entity_id;
         self.next_entity_id += 1;
         raid.total_health += mob.health;
-        raid.members.push(Member::new(mob.id, mob.health));
+        raid.members.push(Member::new(&mob));
         Some(self.entities.add_mob(mob, self.world.mob_registry()))
     }
 
@@ -662,6 +740,7 @@ impl Game {
     /// off the bar's total, where a kill leaves it alone.
     fn dismiss_raiders(&mut self, raid: &mut Raid) {
         let (centre, before) = (raid.centre, raid.members.len());
+        let expecting = raid.expecting();
         let mut lost = 0.;
         raid.members.retain(|member| {
             let here = self.entities.by_id(member.id).filter(|&slot| slot.is_mob());
@@ -671,6 +750,8 @@ impl Game {
                     return true;
                 }
                 illager::leave_raid(mob);
+            } else if expecting {
+                return true;
             }
             lost += member.health;
             false
@@ -703,8 +784,8 @@ impl Game {
 
     fn stop_raid(&mut self, raid: &mut Raid) {
         raid.status = Status::Stopped;
-        raid.active = false;
         self.hide_raid(raid);
+        raid.active = false;
     }
 
     /// The raid a raider is fighting in, if it is still being fought.
@@ -714,7 +795,9 @@ impl Game {
             return None;
         }
         let id = illager::raid(self.entities.mob(slot))?;
-        raids.iter().position(|raid| raid.id == id)
+        raids
+            .iter()
+            .position(|raid| raid.id == id && raid.status != Status::Stopped)
     }
 
     /// Brings the bar up to date as a raider is hit. Vanilla measures
@@ -757,10 +840,12 @@ impl Game {
         let standing: f32 = raid
             .members
             .iter()
-            .filter_map(|member| self.entities.by_id(member.id))
-            .filter(|slot| slot.is_mob())
+            .map(|member| {
+                let here = self.entities.by_id(member.id).filter(|slot| slot.is_mob());
+                here.map_or(member.health, |slot| self.entities.mob(slot).health.max(0.))
+            })
             // An empty sum is -0, which the bar would send.
-            .fold(0., |sum, slot| sum + self.entities.mob(slot).health.max(0.));
+            .fold(0., |sum, health| sum + health);
         let progress = if raid.total_health > 0. {
             (standing / raid.total_health).clamp(0., 1.)
         } else {
@@ -784,7 +869,10 @@ impl Game {
     fn fill_bar(&self, raid: &mut Raid, progress: f32) {
         if raid.bar.progress != progress {
             raid.bar.progress = progress;
-            self.change_bar(raid, BossChange::Progress(progress));
+            // While it sleeps nobody has the bar to change.
+            if raid.active {
+                self.change_bar(raid, BossChange::Progress(progress));
+            }
         }
     }
 
@@ -817,6 +905,12 @@ impl Game {
                 player.send_bytes(gone.clone());
             }
         }
+        let had = std::mem::replace(&mut raid.bar.viewers, viewers);
+        self.present_bar(raid, |player| !had.contains(&player.entity_id));
+    }
+
+    /// Gives the whole bar to the viewers that pass.
+    fn present_bar(&self, raid: &Raid, to: impl Fn(&Player) -> bool) {
         let shown = encode(&BossEvent(
             raid.bar.uuid,
             BossChange::Add {
@@ -827,17 +921,16 @@ impl Game {
                 flags: 0,
             },
         ));
-        for player in &self.players {
-            if viewers.contains(&player.entity_id) && !raid.bar.viewers.contains(&player.entity_id)
-            {
-                player.send_bytes(shown.clone());
-            }
+        for player in self.raid_viewers(raid).filter(|player| to(player)) {
+            player.send_bytes(shown.clone());
         }
-        raid.bar.viewers = viewers;
     }
 
     fn hide_raid(&self, raid: &mut Raid) {
-        self.change_bar(raid, BossChange::Remove);
+        // A sleeping raid has already taken its bar away.
+        if raid.active {
+            self.change_bar(raid, BossChange::Remove);
+        }
         raid.bar.viewers = Vec::new();
     }
 
@@ -961,22 +1054,18 @@ impl Game {
         }
     }
 
-    /// Whether a raider without a target has a raid to follow. One whose
-    /// raid has gone forgets it.
-    pub(super) fn raiding(&mut self, slot: Slot) -> bool {
-        let Some(id) = illager::raid(self.entities.mob(slot)) else {
-            return false;
-        };
-        let on = self
-            .world
-            .raids
-            .list
-            .iter()
-            .any(|raid| raid.id == id && raid.status != Status::Stopped);
-        if !on {
+    /// Whether a raider without a target has a raid to follow.
+    pub(super) fn raiding(&self, slot: Slot) -> bool {
+        self.raid_of(slot).is_some()
+    }
+
+    /// Lets go of a raider whose raid is over. Returns whether it did.
+    pub(super) fn retire_raider(&mut self, slot: Slot) -> bool {
+        let left = illager::raid(self.entities.mob(slot)).is_some() && self.raid_of(slot).is_none();
+        if left {
             illager::leave_raid(self.entities.mob_mut(slot));
         }
-        on
+        left
     }
 
     /// Where a raider with nobody to fight goes: to a dropped banner, to
@@ -984,12 +1073,12 @@ impl Game {
     pub(super) fn raid_goal(&mut self, slot: Slot) -> Option<Target> {
         let raid = self.raid_of(slot)?;
         let mut raids = std::mem::take(&mut self.world.raids);
-        let goal = self.raid_route(slot, &mut raids.list[raid], &raids.sites);
+        let goal = self.raid_route(slot, &mut raids.list[raid]);
         self.world.raids = raids;
         goal
     }
 
-    fn raid_route(&mut self, slot: Slot, raid: &mut Raid, sites: &[BlockPos]) -> Option<Target> {
+    fn raid_route(&mut self, slot: Slot, raid: &mut Raid) -> Option<Target> {
         let mob = self.entities.mob(slot);
         let walk = |feet, speed| {
             Some(Target {
@@ -1018,6 +1107,7 @@ impl Game {
         if raid.status != Status::Ongoing {
             return None;
         }
+        let sites = &raid.sites;
         let here = in_village(sites, section(block_at(mob.pos)));
         let leg = mob.path_target();
         if !here {
@@ -1065,7 +1155,10 @@ impl Game {
         let mut chosen = None;
         let mut count = 0;
         for &site in sites {
-            if !member.saw(site) && bed(site) {
+            if block_distance(site, block_at(mob.pos)) < TOUR * TOUR
+                && !member.saw(site)
+                && bed(site)
+            {
                 count += 1;
                 if self.rng.below(count) == 0 {
                     chosen = Some(site);

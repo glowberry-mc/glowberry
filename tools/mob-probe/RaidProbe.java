@@ -183,6 +183,20 @@ public final class RaidProbe {
         for (var c : List.copyOf(clients)) if (c.online) c.player.doTick();
     }
 
+    /** Lets the chunks this tick asked for load, and the ones it let go of leave. */
+    static void settle() throws Exception {
+        var poll = MinecraftServer.class.getDeclaredMethod("pollTask");
+        poll.setAccessible(true);
+        for (int i = 0; i < 256 && (boolean) poll.invoke(server); i++) {}
+        for (int task = 0; task < 256 && world.getChunkSource().pollTask(); task++) {}
+    }
+
+    /** Moves a player and the chunks it keeps in, which a real client's next movement packet would do. */
+    static void travel(Client c, double x, double z) {
+        c.player.teleportTo(world, x, -60, z, java.util.Set.of(), 0, 0, true);
+        world.getChunkSource().move(c.player);
+    }
+
     // ---- players ----
 
     static class Client extends Connection {
@@ -931,6 +945,40 @@ public final class RaidProbe {
                     rows("back");
                     dump.printf("raids %s%n", raids());
                 }
+                case "unload", "unload-near", "unload-wave", "unload-apart" -> {
+                    // The chunks go for good, unlike in the plots above, and come back later. One
+                    // player leaves, or both stand in range but too far off to keep the village in. Apart,
+                    // one goes for good while it sleeps and another turns up.
+                    if (!plot.equals("unload")) travel(hero, 98.5, 8.5);
+                    var other = new Client("Other").join(world, 98.5, -60, 12.5);
+                    travel(other, 98.5, 12.5);
+                    if (plot.equals("unload-wave")) wave();
+                    // Just after the bar has been refreshed.
+                    while (raid().getLongOr("ticks_active", -1) % 20 != 1 || raid().getLongOr("ticks_active", -1) < 40) run(1);
+                    if (plot.equals("unload")) travel(hero, 2000.5, 8.5);
+                    for (int x = -11; x <= 11; x++) for (int z = -11; z <= 11; z++) world.setChunkForced(x, z, false);
+                    dump.printf("gone %d%n", tick - begin);
+                    String state = "";
+                    for (int i = 0; i < 400; i++) {
+                        if (i == 100 && plot.equals("unload-apart")) {
+                            travel(hero, 2000.5, 8.5);
+                            travel(new Client("Late").join(world, 98.5, -60, 4.5), 98.5, 4.5);
+                        }
+                        if (i == 200) {
+                            for (int x = -11; x <= 11; x++) for (int z = -11; z <= 11; z++) world.setChunkForced(x, z, true);
+                            if (plot.equals("unload")) travel(hero, 10.5, 8.5);
+                            dump.printf("back %d%n", tick - begin);
+                        }
+                        settle();
+                        step();
+                        watch(begin);
+                        var now = "loaded=" + world.hasChunk(0, 0) + " ticking=" + world.shouldTickBlocksAt(ChunkPos.pack(0, 0)) + " raiders=" + raiders().size();
+                        if (!now.equals(state) || i % 50 == 0) dump.printf("centre %d ticks=%d cooldown=%d %s%n", tick - begin,
+                            raid().getLongOr("ticks_active", -1), raid().getIntOr("cooldown_ticks", -1), now);
+                        state = now;
+                    }
+                    force(world, 11);
+                }
                 case "expiry-countdown" -> {
                     for (int i = 0; i < 200; i++) world.getRaids().tick(world);
                     watch(begin);
@@ -1070,6 +1118,11 @@ public final class RaidProbe {
                 }
             }
             site(BED, HOME, true);
+            // The edge of the world this far east of the village.
+            if (parts[0].equals("border")) {
+                command("worldborder center " + (8 + Integer.parseInt(parts[1]) - 250) + " 8");
+                command("worldborder set 500");
+            }
             if (parts[0].equals("claims")) {
                 // Claims on a ring stretch the village out to where the wave would land.
                 int at = Integer.parseInt(parts[1]);
@@ -1139,6 +1192,30 @@ public final class RaidProbe {
         }
     }
 
+    /**
+     * The only ground a wave can land on unloads after it has been picked, and other ground turns up in the west.
+     * Args: how much of the countdown is left as it goes.
+     */
+    static void vanish(String[] args) throws Exception {
+        force(world, 11);
+        for (int x = -120; x <= 120; x++) for (int z = -120; z <= 120; z++)
+            if (Math.hypot(x, z) >= 3) world.setBlock(new BlockPos(8 + x, -61, 8 + z), Blocks.WATER.defaultBlockState(), 18);
+        for (int x = 80; x <= 112; x++) for (int z = -60; z <= 60; z++) world.setBlock(new BlockPos(8 + x, -61, 8 + z), Blocks.STONE.defaultBlockState(), 18);
+        open(0);
+        int gone = Integer.parseInt(args[1]);
+        while (raid().getIntOr("cooldown_ticks", 0) > gone) run(1);
+        for (int x = 5; x <= 11; x++) for (int z = -11; z <= 11; z++) world.setChunkForced(x, z, false);
+        for (int x = -112; x <= -10; x++) for (int z = -60; z <= 60; z++) world.setBlock(new BlockPos(8 + x, -61, 8 + z), Blocks.STONE.defaultBlockState(), 18);
+        for (int i = 0; i < gone + 5; i++) {
+            settle();
+            step();
+            watch(begin);
+            if (i % 20 == 0) dump.printf("east %d %b%n", tick - begin, world.hasChunk(6, 0));
+            for (var e : world.getAllEntities()) if (e instanceof Raider) { dump.printf("landed %d %s%n", tick - begin, at(e.position())); i = gone + 5; break; }
+        }
+        dump.printf("end %d raiders=%d %s%n", tick - begin, raiders().size(), raid());
+    }
+
     static String mind(Mob m) {
         var target = m.getTarget();
         var going = m.getNavigation().getTargetPos();
@@ -1175,6 +1252,146 @@ public final class RaidProbe {
             step();
         }
         rows("end");
+    }
+
+    /**
+     * The beds one raider sets out for. It is put back each time it picks one. Args: ticks, where it stands, then
+     * claimed beds, all as x,z from the first bed, where the raid is centred.
+     */
+    static void tour(String[] args) throws Exception {
+        force(world, 11);
+        var hero = open(0);
+        hero.player.setGameMode(GameType.SPECTATOR);
+        var beds = new ArrayList<BlockPos>();
+        for (var bed : List.of(args).subList(3, args.length)) {
+            var c = bed.split(",");
+            beds.add(HOME.offset(Integer.parseInt(c[0]), 0, Integer.parseInt(c[1])));
+            site(BED, beds.getLast(), true);
+            dump.printf("bed %s%n", bed);
+        }
+        wave();
+        var stand = args[2].split(",");
+        var spot = new Vec3(8.5 + Integer.parseInt(stand[0]), -60, 11.5 + Integer.parseInt(stand[1]));
+        var kept = reserve();
+        kept.setNoAi(true);
+        var r = (Raider) volunteer(EntityTypes.PILLAGER, spot.x, spot.z);
+        for (int i = 0; i < 25; i++) { r.setPos(spot); step(); kept.setNoAi(true); }
+        dump.printf("stand %s%n", args[2]);
+        dump.printf("centre %s %s%n", raid().get("center"), raiderRow(r));
+        var picks = new TreeMap<String, Integer>();
+        for (int t = 0; t < Integer.parseInt(args[1]); t++) {
+            step();
+            var to = r.getNavigation().getTargetPos();
+            if (r.getNavigation().isDone() || to == null) continue;
+            picks.merge((to.getX() - 8) + "," + (to.getZ() - 8) + String.format(Locale.ROOT, "@%.2f", r.getMoveControl().getSpeedModifier()), 1, Integer::sum);
+            r.getNavigation().stop();
+            r.setPos(spot);
+        }
+        for (var pick : picks.entrySet()) dump.printf("pick %s %d%n", pick.getKey(), pick.getValue());
+        // What it does as the bed it is walking to goes.
+        for (int k = 0; k < 6; k++) {
+            r.getNavigation().stop();
+            r.setPos(spot);
+            BlockPos bed = null;
+            for (int i = 0; i < 400 && bed == null; i++) {
+                step();
+                var to = r.getNavigation().getTargetPos();
+                // It walks to the top of the bed.
+                if (!r.getNavigation().isDone() && to != null && to.distSqr(r.blockPosition()) > 64
+                    && world.getBlockState(to.below()).is(net.minecraft.tags.BlockTags.BEDS)) bed = to.below();
+            }
+            if (bed == null) { dump.printf("lost none %s %s%n", mind(r), raid()); break; }
+            for (int i = 0; i < 5; i++) step();
+            clear(bed);
+            var trail = new ArrayList<String>();
+            for (int i = 0; i < 100; i++) {
+                step();
+                var now = r.getNavigation().isDone() ? "-" : (r.getNavigation().getTargetPos().getX() - 8) + "," + (r.getNavigation().getTargetPos().getZ() - 8);
+                if (trail.isEmpty() || !trail.getLast().endsWith(":" + now)) trail.add(i + ":" + now);
+            }
+            dump.printf("lost %d,%d %s%n", bed.getX() - 8, bed.getZ() - 8, trail);
+            site(BED, bed, true);
+        }
+    }
+
+    /** Which chunks stay in once nobody is near and nothing is forced: during a raid, then without one. */
+    static void held(String[] args) throws Exception {
+        force(world, 11);
+        open(0);
+        for (var c : clients) travel(c, 2000.5, 8.5);
+        for (int x = -11; x <= 11; x++) for (int z = -11; z <= 11; z++) world.setChunkForced(x, z, false);
+        for (int t = 1; t <= 700; t++) {
+            settle();
+            step();
+            if (t == 400) world.getGameRules().set(GameRules.RAIDS, false, server);
+            if (t % 50 != 0) continue;
+            int loaded = 0, blocks = 0, entities = 0;
+            for (int x = -13; x <= 13; x++) for (int z = -13; z <= 13; z++) {
+                if (world.hasChunk(x, z)) loaded++;
+                if (world.shouldTickBlocksAt(ChunkPos.pack(x, z))) blocks++;
+                if (world.areEntitiesActuallyLoadedAndTicking(new ChunkPos(x, z))) entities++;
+            }
+            dump.printf("held %d raids=%d loaded=%d blocks=%d entities=%d centre=%b ticks=%d waves=%d%n", t, raids().getListOrEmpty("raids").size(), loaded, blocks,
+                entities, world.hasChunk(0, 0), raid().getLongOr("ticks_active", -1), raid().getIntOr("groups_spawned", -1));
+        }
+    }
+
+    /**
+     * How long raiders stay members, and stay at all, once the raid is over or they are in another dimension.
+     * Args: ticks, then any of on over lost nether, with -still for raiders without their minds and -reload for ones
+     * put back from what was saved of them.
+     */
+    static void leavers(String[] args) throws Exception {
+        force(world, 11);
+        var nether = server.getLevel(Level.NETHER);
+        ticking.add(nether);
+        force(nether, 1);
+        for (String plot : List.of(args).subList(2, args.length)) {
+            open(0);
+            wave();
+            boolean still = plot.endsWith("still");
+            dump.printf("plot %s raiders=%d%n", plot, raiders().size());
+            var group = new ArrayList<Entity>(raiders());
+            if (plot.startsWith("nether")) {
+                var moved = new ArrayList<Entity>();
+                for (var r : group) moved.add(r.teleport(new net.minecraft.world.level.portal.TeleportTransition(nether, new Vec3(8.5, 100, 8.5),
+                    Vec3.ZERO, 0, 0, net.minecraft.world.level.portal.TeleportTransition.DO_NOTHING)));
+                group = moved;
+            }
+            if (plot.startsWith("over")) world.getGameRules().set(GameRules.RAIDS, false, server);
+            if (plot.startsWith("lost")) { clear(HOME); run(620); }
+            if (plot.endsWith("reload")) {
+                run(2);
+                var again = new ArrayList<Entity>();
+                for (var r : group) {
+                    var saved = save(r);
+                    r.discard();
+                    var copy = EntityType.loadEntityRecursive(TagValueInput.create(ProblemReporter.DISCARDING, world.registryAccess(), saved), r.level(), EntitySpawnReason.LOAD, e -> e);
+                    ((ServerLevel) r.level()).addFreshEntity(copy);
+                    again.add(copy);
+                }
+                group = again;
+            }
+            // Two that were never in the raid, too far off to be brought in.
+            var others = new ArrayList<Mob>(List.of(add(EntityTypes.ZOMBIE, 150.5, -60, 8.5), add(EntityTypes.PILLAGER, 150.5, -60, 12.5)));
+            for (var r : group) { ((Mob) r).setNoAi(still); r.setNoGravity(true); }
+            for (var c : clients) c.player.teleportTo(plot.startsWith("nether") ? nether : world, 900.5, 100, 8.5, java.util.Set.of(), 0, 0, true);
+            String last = "";
+            for (int t = 0; t < Integer.parseInt(args[1]); t++) {
+                int members = 0, left = 0;
+                for (var r : group) if (r != null && !r.isRemoved()) { left++; if (save(r).getIntOr("RaidId", -1) >= 0) members++; }
+                var now = "members=" + members + " left=" + left;
+                for (var other : others) now += " " + kind(other) + "=" + !other.isRemoved();
+                if (!now.equals(last)) dump.printf("tick %d %s%n", t, now);
+                last = now;
+                step();
+            }
+            for (var r : group) if (r != null) r.discard();
+            others.forEach(Entity::discard);
+            clear(HOME);
+            dump.flush();
+        }
+        reset();
     }
 
     /** Raiders shut out of a house by its door. Args: ticks, then kind:difficulty:wave. */

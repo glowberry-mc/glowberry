@@ -1103,8 +1103,12 @@ omen scene drinks bottles of each strength and follows Bad Omen and Raid Omen
 until a raid starts or something stops it. The timeline watches a whole raid
 from seven distances and records its saved form, bar and title each time more
 than a clock changes. The endings cover a lost village, Peaceful, the game
-rule, raiders that vanish and the last few names on the bar. The replay spawns
-its own waves, then swaps in the recorded raiders so the bars can agree.
+rule, raiders that vanish and the last few names on the bar. The `unload` plots
+let the village go and bring it back. The bar goes and returns with it, for
+whoever had it. `tour` puts one raider back in place each time it picks a bed.
+It picks any claimed bed within 48 blocks of itself, even in another
+village. The replay spawns its own waves, then swaps in the recorded raiders so
+the bars can agree.
 Waves are drawn at random, so `waves` counts 120 raids for each difficulty and
 omen and the replay compares how often each group, rider, captain and
 enchanted weapon turns up over 150 of its own.
@@ -1115,12 +1119,19 @@ than replaying. Run each in a fresh directory:
 - `raids spawns 24 town`, or `water:20:112` for a lake with an inner and outer
   radius, shows where waves land. A wave looks for ground at 15 distances, one
   for each second of the countdown, and starts from about 98 blocks. It avoids
-  the village until the last seven seconds.
+  the village until the last seven seconds. `border:60` puts the edge of the
+  world 60 blocks east, and no wave lands beyond it.
+- `raids vanish 200` unloads the chunk a wave was going to land in with 200
+  ticks of the countdown left. The raid picks another spot on its next look,
+  which it takes every five ticks.
 - `raids march hard 1 900 24,24` and `raids doors 200 vindicator:hard:1`
   follow raiders into the village and through a door.
 - `raids habits banner-kinds` drops a banner beside illagers without a captain.
   `witch` hurts a ravager beside a witch, and `camp` leaves a raid alone for
   1,500 ticks.
+- `raids leavers 300 over over-reload nether` follows raiders whose raid is over.
+  They lose `RaidId` at once, mind or no mind. Vanilla keeps the ones that were
+  loaded as it ended until their chunk unloads.
 - `raids leave` saves a raid in its first wave. Copy `$ref/leave/worlds` to
   `$ref/resume/worlds` and run `raids resume` to load the raid before its
   raiders.
