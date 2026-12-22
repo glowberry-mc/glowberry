@@ -233,13 +233,6 @@ impl Game {
     }
 
     pub(super) fn release(&mut self, owner: (i32, u128), mut fireball: Fireball) -> Slot {
-        self.world.game_event(
-            &self.rules,
-            glowberry_data::game_event::PROJECTILE_SHOOT,
-            fireball.pos,
-            false,
-            None,
-        );
         fireball.id = self.next_entity_id;
         self.next_entity_id += 1;
         (fireball.owner_id, fireball.owner) = owner;
@@ -321,7 +314,11 @@ impl Game {
                 ball.pos[0] -= f64::from(side * crate::block::table_cos(angle)) * 0.5;
                 ball.pos[2] += f64::from(crate::block::table_sin(angle)) * 0.5;
             }
-            ball.has_been_shot = true;
+            let shot = std::mem::replace(&mut ball.has_been_shot, true);
+            if !shot {
+                let (owner, pos) = (ball.owner, ball.pos);
+                self.shot_event(owner, pos);
+            }
             self.tick_rocket(slot, false);
             self.entities.refile(slot, before);
             return;
@@ -433,6 +430,9 @@ impl Game {
         let deflector = hit
             .filter(|&(victim, ..)| turned_back(victim))
             .map(|(victim, time, _)| (victim, path.point(time)));
+        if !self.entities.fireball(slot).has_been_shot {
+            self.shot_event(owner, stop);
+        }
         let fireball = self.entities.fireball_mut(slot);
         fireball.has_been_shot = true;
         if spit {
@@ -708,15 +708,18 @@ impl Game {
         let ball = self.entities.fireball_mut(slot);
         ball.removed = true;
         let (id, pos, owner) = (ball.id, ball.pos, ball.owner);
-        let affected = if let Impact::Block(at, _) = impact {
-            Some(self.world.block(at))
+        let (heard, affected) = if let Impact::Block(at, _) = impact {
+            (
+                crate::world::vibrations::centre(at),
+                Some(self.world.block(at)),
+            )
         } else {
-            None
+            (pos, None)
         };
         self.world.game_event(
             &self.rules,
             glowberry_data::game_event::PROJECTILE_LAND,
-            pos,
+            heard,
             false,
             affected,
         );

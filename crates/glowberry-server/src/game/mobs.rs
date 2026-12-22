@@ -41,6 +41,7 @@ mod turtle;
 #[cfg(test)]
 mod variants;
 mod village;
+pub(crate) mod warden;
 mod witch;
 mod wither;
 
@@ -80,7 +81,7 @@ use crate::{
     },
     loot,
     vitals::DamageKind,
-    world::chunk::ChunkPos,
+    world::{chunk::ChunkPos, vibrations::Cause},
 };
 
 #[derive(Debug)]
@@ -294,6 +295,7 @@ impl Game {
                 }
             }
         }
+        self.world.blame(Cause::default());
         self.cramming_limit = prev_cramming;
         self.tick_knots();
     }
@@ -306,6 +308,10 @@ impl Game {
                 .any(|trip| trip.id == self.entities.identity(slot).0)
         {
             return;
+        }
+        if self.world.listening() {
+            let cause = self.entity_cause(slot);
+            self.world.blame(cause);
         }
         let before = match slot.pool() {
             TNT
@@ -668,6 +674,9 @@ impl Game {
         }
         self.mob_boots(slot, before);
         self.tick_mob_contact(slot, before);
+        if let Some(moved) = hooks.after_move {
+            moved(self, slot);
+        }
         self.push_mob_entities(slot);
         self.bubble_particles(result.bubble_surfaces);
         if result.growth_particle {
@@ -716,7 +725,7 @@ impl Game {
                 self.entity_sound(sound.name(), mob.pos, group.volume * 0.15, group.pitch);
             }
         } else if result.step {
-            self.mob_sound(slot, MobSound::Step, 0.15);
+            self.mob_sound(slot, MobSound::Step, hooks.footfall);
         }
     }
 
@@ -1068,6 +1077,9 @@ impl Game {
         if let Some((attacker, _)) = attack.cause {
             let tick = mob.ticks;
             self.entities.attackers.insert(id, (attacker, tick));
+            if let Some(struck) = self.entities.mob(slot).ty.hooks.struck {
+                struck(self, slot, attacker, attack.direct == Some(attacker));
+            }
         }
         if hurt.animate {
             let damage_type = kind.id();
@@ -1099,21 +1111,9 @@ impl Game {
         }
         let protected = hurt.killed && self.protect_death(super::effects::Living::Mob(slot), kind);
         hurt.killed &= !protected;
-        self.world.game_event(
-            &self.rules,
-            glowberry_data::game_event::ENTITY_DAMAGE,
-            pos,
-            false,
-            None,
-        );
+        self.mob_event(slot, glowberry_data::game_event::ENTITY_DAMAGE, pos);
         if hurt.killed {
-            self.world.game_event(
-                &self.rules,
-                glowberry_data::game_event::ENTITY_DIE,
-                pos,
-                false,
-                None,
-            );
+            self.mob_event(slot, glowberry_data::game_event::ENTITY_DIE, pos);
         }
         if hurt.killed
             && victim == "minecraft:villager"
@@ -1453,11 +1453,12 @@ impl Game {
 
     fn mob_sound(&mut self, slot: Slot, action: MobSound, volume: f32) {
         let mob = self.entities.mob(slot);
+        let range = earshot(volume * mob.ty.hooks.voice_volume);
         if mob.flags.silent()
             || !self
                 .players
                 .iter()
-                .any(|p| distance_squared(mob.pos, p.position) < 256.0)
+                .any(|p| distance_squared(mob.pos, p.position) < range * range)
         {
             return;
         }
@@ -1482,16 +1483,17 @@ impl Game {
         if sound.is_empty() || mob.flags.silent() {
             return None;
         }
+        let source = if mob.ty.hostile.is_some() { 5 } else { 6 };
+        if matches!(action, MobSound::Step) {
+            return Some((sound, volume, 1., source));
+        }
         let volume = if matches!(mob.ty.hooks.attack, Some(AttackGoal::Hop(_))) {
             0.4 * cubes::size(mob) as f32
-        } else if !matches!(action, MobSound::Step) {
-            volume * mob.ty.hooks.voice_volume
         } else {
-            volume
+            volume * mob.ty.hooks.voice_volume
         };
         let pitch =
             (self.rng.next_f32() - self.rng.next_f32()) * 0.2 + if mob.age < 0 { 1.5 } else { 1.0 };
-        let source = if mob.ty.hostile.is_some() { 5 } else { 6 };
         Some((sound, volume, pitch, source))
     }
 
@@ -1510,7 +1512,7 @@ impl Game {
         let Some(sound) = SoundEventId::from_name(name) else {
             return;
         };
-        self.broadcast_entity_sound(pos, 16.0, None, |seed| {
+        self.broadcast_entity_sound(pos, earshot(volume), None, |seed| {
             encode(&Sound {
                 sound,
                 source,
@@ -1935,6 +1937,11 @@ pub(super) fn distance_to_box(point: [f64; 3], bounds: Aabb) -> f64 {
     (0..3)
         .map(|i| (point[i] - point[i].clamp(bounds.min[i], bounds.max[i])).powi(2))
         .sum()
+}
+
+/// How far a sound carries. A loud one goes further.
+pub(super) fn earshot(volume: f32) -> f64 {
+    16. * f64::from(volume.max(1.))
 }
 
 pub(super) fn distance_squared(a: [f64; 3], b: [f64; 3]) -> f64 {

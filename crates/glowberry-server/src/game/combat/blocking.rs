@@ -218,12 +218,12 @@ impl Game {
             let disable = if let Some(p) = self.players.iter().find(|p| p.entity_id == attacker) {
                 p.inventory.main_hand().item().melee().disable_ticks
             } else if let Some(slot) = self.entities.by_id(attacker).filter(|s| s.is_mob()) {
-                self.entities
-                    .mob(slot)
-                    .equipment("mainhand")
+                let mob = self.entities.mob(slot);
+                mob.equipment("mainhand")
                     .item()
                     .melee()
                     .disable_ticks
+                    .max(mob.ty.hooks.shield_break)
             } else {
                 0
             };

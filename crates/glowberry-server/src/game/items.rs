@@ -46,7 +46,18 @@ fn toss_velocity(rng: &mut Rng, yaw: f32, pitch: f32) -> [f64; 3] {
 
 impl Game {
     pub(super) fn tick_item(&mut self, slot: Slot) {
+        let item = self.entities.item(slot);
+        let (before, rested) = (item.pos, item.on_ground);
         if let Some((moved, bubbles)) = self.entities.move_item(slot, &self.world, &mut self.rng) {
+            let item = self.entities.item(slot);
+            if item.on_ground && !rested && self.world.listening() {
+                let pos = item.pos;
+                if !crate::entity::physics::in_water(&self.world, pos) {
+                    let event = glowberry_data::game_event::HIT_GROUND;
+                    self.world
+                        .foot_event(&self.rules, event, pos, before, 0.125, false);
+                }
+            }
             self.bubble_particles(bubbles);
             self.item_inside_hopper(slot);
             self.entities.finish_item_tick(slot, moved);

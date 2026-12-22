@@ -574,7 +574,12 @@ impl Game {
         });
         let hurt = match victim {
             Living::Player(index) => {
-                self.hurt_from(index, mob.ty.hooks.melee_kind, damage, Some(source))
+                let mut hit = super::HitSource::melee(Some(source));
+                hit.melee_knockback = 0.5
+                    * mob
+                        .registered_attribute("minecraft:attack_knockback")
+                        .unwrap_or_default();
+                self.hurt_with_source(index, mob.ty.hooks.melee_kind, damage, hit)
             }
             Living::Mob(slot) => self.damage_mob(
                 slot,

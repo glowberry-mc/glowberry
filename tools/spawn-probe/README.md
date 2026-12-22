@@ -562,3 +562,33 @@ The other plots are certain and compared tick by tick:
 
 A thrown, dispensed or cast shot starts off at random, so the replay puts
 Glowberry's on the recorded course after its first tick.
+
+## Wardens
+
+```sh
+tools/spawn-probe/run.sh wardens "$ref/wardens"
+GLOWBERRY_SHRIEKER_TRACE="$ref/wardens/shriekers.txt" \
+GLOWBERRY_WARDEN_TRACE="$ref/wardens/wardens.txt" \
+cargo test -p glowberry-server --lib -- shriekers_match_vanilla wardens_match_vanilla
+```
+
+The recording takes about three minutes. Set `GLOWBERRY_WARDEN_CASE` to the
+start of a plot's name to replay only those plots.
+
+- `shriekers.txt` covers what sets a shrieker off, who shares the warning,
+  its cooldown and decay, death, respawning and dimension changes, the sound
+  for each level, Darkness, the places a warden can come up and the rules
+  that stop it.
+- `wardens.txt` covers which vibrations a warden answers, projectiles and
+  their throwers, sniffing, anger, roaring, melee, the sonic boom, digging
+  away, a save in the middle of each, and who gets credit for sneaking past.
+
+`fresh` reseeds the world's random before each whole tick and writes out
+every memory, suspect, vibration in flight and saved warning as it changes.
+The replay compares all of them every tick, with the block, both players'
+sounds, particles, entity events and effects, and the warden's pose.
+
+A warden draws its route, its ambient calls and the moment it catches a scent
+from its own random. The replay moves Glowberry's warden along the recorded
+route and starts each sniff when the recording does. Between sniffs it only
+checks that the rest is 100 to 200 ticks long.

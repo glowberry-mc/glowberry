@@ -16,6 +16,7 @@ use crate::{
         entered_tripwire, hit_target, is_plate, is_target, is_tripwire, stepped_on,
     },
     entity::{Entities, arrow::Pickup, intersects, projectile},
+    world::vibrations::Cause,
 };
 
 #[cfg(test)]
@@ -107,16 +108,29 @@ impl super::Game {
         };
         let mut level =
             BlockWorld::new(&mut self.world, &self.rules, &mut self.changes).with_entities(&view);
+        let listening = level.world_mut().is_some_and(|world| world.listening());
         let players = view
             .players
             .iter()
             .filter(|player| player.game_mode != GameMode::Spectator)
-            .map(|player| (player.hitbox(), player.on_ground));
+            .map(|player| (player.hitbox(), player.on_ground, player.cause()));
         let entities = (0..view.entities.len()).filter_map(|index| {
             let slot = view.entities.at(index);
-            Some((view.entities.bounds(slot)?, view.entities.on_ground(slot)))
+            let cause = if listening {
+                super::shriekers::cause(view.entities, view.players, slot)
+            } else {
+                Cause::default()
+            };
+            Some((
+                view.entities.bounds(slot)?,
+                view.entities.on_ground(slot),
+                cause,
+            ))
         });
-        for (bounds, grounded) in players.chain(entities) {
+        for (bounds, grounded, cause) in players.chain(entities) {
+            if let Some(world) = level.world_mut() {
+                world.blame(cause);
+            }
             let span = |axis: usize| {
                 (bounds.min[axis] + 1e-5).floor() as i32..=(bounds.max[axis] - 1e-5).floor() as i32
             };
@@ -144,6 +158,7 @@ impl super::Game {
             }
         }
         let effects = level.effects;
+        self.world.blame(Cause::default());
         self.apply_effects(effects);
     }
 

@@ -457,12 +457,12 @@ impl Game {
                 _ => true,
             };
             if vibrates {
-                self.world.game_event(
+                self.world.caused_event(
                     &self.rules,
                     glowberry_data::game_event::ITEM_INTERACT_FINISH,
                     player.position,
                     player.sneaking,
-                    None,
+                    player.cause(),
                 );
             }
         }
@@ -804,12 +804,12 @@ impl Game {
                     } else {
                         glowberry_data::game_event::EQUIP
                     };
-                    self.world.game_event(
+                    self.world.caused_event(
                         &self.rules,
                         event,
                         player.position,
                         player.sneaking,
-                        None,
+                        player.cause(),
                     );
                 }
                 if slot == 2 {

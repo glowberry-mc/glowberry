@@ -374,7 +374,7 @@ impl InventoryTicker {
 
     fn for_entity(pos: BlockPos, data: &BlockEntityData) -> Self {
         let mut ticker = Self::new(pos);
-        if matches!(data, BlockEntityData::Sensor(sensor) if sensor.reading().remaining == 0) {
+        if matches!(data, BlockEntityData::Sensor(sensor) if sensor.flight().is_none()) {
             ticker.status = TickerStatus::Sleeping;
         }
         if let BlockEntityData::Storage(storage) = data
@@ -569,6 +569,8 @@ pub struct World {
     #[cfg(test)]
     population_surface_lit: HashMap<ChunkPos, [bool; 256]>,
     listeners: vibrations::Listeners,
+    /// Whose doing the events of the moment are.
+    cause: vibrations::Cause,
     /// Loaded daylight detectors, which look at the sky once a second.
     daylight_detectors: Vec<BlockPos>,
     pub(crate) hearts: Vec<Heart>,
@@ -988,6 +990,7 @@ impl World {
             #[cfg(test)]
             population_surface_lit: HashMap::new(),
             listeners: vibrations::Listeners::default(),
+            cause: vibrations::Cause::default(),
             daylight_detectors: Vec::new(),
             hearts: Vec::new(),
             portals,
@@ -1352,7 +1355,7 @@ impl World {
 
     fn begin_tick(&mut self, time: i64) {
         self.time = time;
-        self.listeners.begin_tick();
+        self.listeners.begin_tick(time);
         // Commands can enter a parked dimension before its own tick.
         if let Some(state) = self.state.as_mut() {
             state.border_time[self.dimension as usize] = time;
@@ -2074,13 +2077,12 @@ impl World {
                 let removed = chunk.remove_block_entity(local);
                 if let Some(kind) = state.block().data().block_entity_type() {
                     match kind.name() {
-                        "minecraft:sculk_sensor" | "minecraft:calibrated_sculk_sensor" => chunk
-                            .set_block_entity(
-                                local,
-                                BlockEntityData::Sensor(vibrations::Sensor::Plain(
-                                    vibrations::Reading::new(state),
-                                )),
-                            ),
+                        "minecraft:sculk_sensor"
+                        | "minecraft:calibrated_sculk_sensor"
+                        | "minecraft:sculk_shrieker" => chunk.set_block_entity(
+                            local,
+                            BlockEntityData::Sensor(vibrations::Sensor::new(state)),
+                        ),
                         "minecraft:decorated_pot"
                         | "minecraft:shelf"
                         | "minecraft:chiseled_bookshelf"
@@ -2149,6 +2151,7 @@ impl World {
                 if state
                     .get(glowberry_data::property::SCULK_SENSOR_PHASE)
                     .is_some()
+                    || state.block() == block::SCULK_SHRIEKER.block()
                 {
                     let mut ticker = InventoryTicker::new(pos);
                     ticker.status = TickerStatus::Sleeping;

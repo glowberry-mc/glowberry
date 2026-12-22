@@ -1,0 +1,1032 @@
+# Wardens. TrialProbe.java describes the lines.
+
+# Alone.
+
+case traits 5
+0 fresh
+0 cmd summon warden 8.5 160 8.5 {NoAI:1b}
+1 traits
+2 save
+
+case alone_named 1500
+0 fresh
+0 cmd summon warden 8.5 160 8.5 {CustomName:"Bob"}
+
+# What it hears and how it answers.
+
+case steps 700
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 16.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+10-690/10 emit 8.5 160 16.5 step P0
+
+case steps_close 500
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 12.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+10-490/10 emit 8.5 160 12.5 step P0
+
+case once 400
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 16.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+10 emit 8.5 160 16.5 step P0
+
+case creative 400
+0 fresh
+0 mode 0 creative
+0 at 0 8.5 160 16.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+10-390/10 emit 8.5 160 16.5 step P0
+
+case nobody 200
+0 fresh
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+10 emit 8.5 160 16.5 step
+
+case pig 205
+0 fresh
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+0 cmd summon pig 8.5 160 16.5 {NoAI:1b}
+10-200/10 emit 8.5 160 16.5 step E1
+
+case sneak 200
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 16.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+0 sneak 0 true
+10-190/10 emit 8.5 160 16.5 step P0
+
+case wool 200
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 16.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+0 cmd fill 0 160 12 16 166 12 white_wool
+10-190/10 emit 8.5 160 16.5 step P0
+
+each 24.5 24.9 25.0 25.5 23.9
+case range_% 100
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 16.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+10 emit 8.5 160 % explode P0
+
+each step shriek explode sculk_sensor_tendrils_clicking item_interact_start resonate_5 jukebox_play entity_damage projectile_shoot flap
+case event_% 60
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 16.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+10 emit 8.5 160 16.5 % P0
+
+each step flap swim item_interact_start item_interact_finish shriek sculk_sensor_tendrils_clicking jukebox_play block_place entity_damage unequip equip
+case emitall_% 60
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 14.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+10 emit 8.5 160 14.5 % P0
+
+each 24.5 23.5
+case hear_% 40
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 %
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {attributes:[{id:"minecraft:movement_speed",base:0.0d}],Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+5 emit 8.5 160 % step P0
+
+case hearboth 60
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 12.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 mode 1 survival
+0 at 1 8.5 160 4.5
+0 cmd effect give P1 resistance infinite 255
+0 cmd attribute P1 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {attributes:[{id:"minecraft:movement_speed",base:0.0d}],Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+5 emit 8.5 160 12.5 step P0
+5 emit 8.5 160 4.5 hit_ground P1
+
+case hearnear 60
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 12.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 mode 1 survival
+0 at 1 8.5 160 6.5
+0 cmd effect give P1 resistance infinite 255
+0 cmd attribute P1 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {attributes:[{id:"minecraft:movement_speed",base:0.0d}],Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+5 emit 8.5 160 12.5 explode P0
+5 emit 8.5 160 6.5 step P1
+
+case hearwarden 60
+0 fresh
+0 cmd summon warden 8.5 160 8.5 {attributes:[{id:"minecraft:movement_speed",base:0.0d}],Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+0 cmd summon warden 8.5 160 12.5 {NoAI:1b}
+5 emit 8.5 160 12.5 step E1
+
+case noai 60
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 12.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {NoAI:1b}
+5 emit 8.5 160 12.5 step P0
+
+case silent 150
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 12.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {attributes:[{id:"minecraft:movement_speed",base:0.0d}],Silent:1b,Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+5 emit 8.5 160 12.5 step P0
+5 cmd damage @e[type=warden,limit=1] 1 mob_attack by P0
+
+case roarhear 150
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 12.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {attributes:[{id:"minecraft:movement_speed",base:0.0d}],anger:{suspects:[{uuid:[I;0,0,0,1],anger:150}]},Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+50-120/7 emit 8.5 160 12.5 step P0
+
+case boomhear 420
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 18.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {attributes:[{id:"minecraft:movement_speed",base:0.0d}],anger:{suspects:[{uuid:[I;0,0,0,1],anger:150}]},Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+305-400/9 emit 8.5 160 18.5 step P0
+
+# Projectiles, dropped items and blasts.
+
+case projside 160
+0 fresh
+0 mode 0 survival
+0 at 0 31.5 160 16.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+10 cmd summon snowball 8.5 162 27.5 {Owner:[I;0,0,0,1],Motion:[0.0,0.0,-1.0]}
+62 cmd summon snowball 8.5 162 27.5 {Owner:[I;0,0,0,1],Motion:[0.0,0.0,-1.0]}
+
+case projsidefar 160
+0 fresh
+0 mode 0 survival
+0 at 0 49.5 160 16.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+10 cmd summon snowball 8.5 162 27.5 {Owner:[I;0,0,0,1],Motion:[0.0,0.0,-1.0]}
+62 cmd summon snowball 8.5 162 27.5 {Owner:[I;0,0,0,1],Motion:[0.0,0.0,-1.0]}
+
+case landed 260
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 30.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+10 cmd summon snowball 8.5 162 27.5 {Owner:[I;0,0,0,1],Motion:[0.0,0.0,-1.0]}
+80 cmd summon snowball 8.5 162 27.5 {Owner:[I;0,0,0,1],Motion:[0.0,0.0,-1.0]}
+220 cmd summon snowball 8.5 162 27.5 {Owner:[I;0,0,0,1],Motion:[0.0,0.0,-1.0]}
+
+case landedslow 260
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 30.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+10 cmd summon snowball 8.5 162 27.5 {Owner:[I;0,0,0,1],Motion:[0.0,0.0,-1.0]}
+150 cmd summon snowball 8.5 162 27.5 {Owner:[I;0,0,0,1],Motion:[0.0,0.0,-1.0]}
+
+case landedtwo 160
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 30.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 mode 1 survival
+0 at 1 8.5 160 31.5
+0 cmd effect give P1 resistance infinite 255
+0 cmd attribute P1 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+10 cmd summon snowball 8.5 162 27.5 {Owner:[I;0,0,0,1],Motion:[0.0,0.0,-1.0]}
+80 cmd summon snowball 8.5 162 27.5 {Owner:[I;0,0,0,2],Motion:[0.0,0.0,-1.0]}
+
+case landedfar 160
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 45.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+10 cmd summon snowball 8.5 162 27.5 {Owner:[I;0,0,0,1],Motion:[0.0,0.0,-1.0]}
+80 cmd summon snowball 8.5 162 27.5 {Owner:[I;0,0,0,1],Motion:[0.0,0.0,-1.0]}
+
+case landedpig 160
+0 fresh
+0 cmd summon pig 8.5 160 30.5 {NoAI:1b,UUID:[I;0,0,9,9]}
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+10 cmd summon snowball 8.5 162 27.5 {Owner:[I;0,0,9,9],Motion:[0.0,0.0,-1.0]}
+80 cmd summon snowball 8.5 162 27.5 {Owner:[I;0,0,9,9],Motion:[0.0,0.0,-1.0]}
+
+case landedangry 160
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 30.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {anger:{suspects:[{uuid:[I;0,0,0,1],anger:50}]},Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+10 cmd summon snowball 8.5 162 27.5 {Owner:[I;0,0,0,1],Motion:[0.0,0.0,-1.0]}
+80 cmd summon snowball 8.5 162 27.5 {Owner:[I;0,0,0,1],Motion:[0.0,0.0,-1.0]}
+
+case land 300
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 22.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+10 cmd summon snowball 8.5 162 14.5 {Owner:[I;0,0,0,1]}
+100 cmd summon snowball 8.5 162 14.5 {Owner:[I;0,0,0,1]}
+290 cmd summon snowball 8.5 162 14.5 {Owner:[I;0,0,0,1]}
+
+case land2 400
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 40.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+10 cmd summon snowball 8.5 162 14.5 {Owner:[I;0,0,0,1]}
+300 cmd summon snowball 8.5 162 14.5 {Owner:[I;0,0,0,1]}
+
+case landnone 100
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 40.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+10 cmd summon snowball 8.5 162 14.5
+
+case landpig 100
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 40.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon pig 8.5 160 25.5 {NoAI:1b,UUID:[I;1,0,9,9]}
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+10 cmd summon snowball 8.5 162 14.5 {Owner:[I;1,0,9,9]}
+
+case landcreative 100
+0 fresh
+0 mode 0 creative
+0 at 0 8.5 160 40.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+10 cmd summon snowball 8.5 162 14.5 {Owner:[I;0,0,0,1]}
+
+case arrowland 100
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 22.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+10 cmd summon arrow 8.5 162 14.5 {Owner:[I;0,0,0,1],Motion:[0.0,-1.0,0.0]}
+
+case itemland 100
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 22.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+10 cmd summon item 8.5 161 14.5 {Item:{id:"minecraft:stone",count:1},Thrower:[I;0,0,0,1],PickupDelay:100}
+
+case explode 100
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 22.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+10 cmd summon tnt 8.5 160 14.5 {fuse:1}
+
+# Sniffing.
+
+each 12.5 14.4 14.6 15.5 20.5 28.5 32.4 32.6 34.5
+case sniff_% 330
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 %
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+
+each 165 171 179 181 185 190
+case sniffy_% 330
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 % 9.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+
+each creative spectator adventure
+case sniffmode_% 250
+0 fresh
+0 mode 0 %
+0 at 0 8.5 160 12.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+
+case sniffpig 250
+0 fresh
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+0 cmd summon pig 8.5 160 12.5 {NoAI:1b}
+
+each armor_stand bat warden item
+case sniffother_% 250
+0 fresh
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+0 cmd summon % 8.5 160 12.5 {NoAI:1b}
+
+case sniffdig 400
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 12.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:dig_cooldown":{value:{},ttl:20L},"minecraft:sniff_cooldown":{value:{},ttl:10L}}}}
+
+case sniffmove 330
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 24.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+
+# Touches and blows.
+
+case touch 200
+0 fresh
+0 mode 0 survival
+0 at 0 8.9 160 8.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+
+case touchpig 200
+0 fresh
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+0 cmd summon pig 8.9 160 8.5 {NoAI:1b}
+
+case touchcreative 60
+0 fresh
+0 mode 0 creative
+0 at 0 8.9 160 8.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+
+case leash 60
+0 fresh
+0 mode 0 creative
+0 at 0 8.5 160 10.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+0 hold 0 lead
+
+case hit 300
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 11.0
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+10 punch 0 warden
+
+case hitcreative 100
+0 fresh
+0 mode 0 creative
+0 at 0 8.5 160 11.0
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+10 punch 0 warden
+
+case snowball 200
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 18.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+8 cmd summon snowball 8.5 161.5 16.5 {Owner:[I;0,0,0,1],Motion:[0.0,0.0,-1.2]}
+
+case arrowhit 200
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 18.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+8 cmd summon arrow 8.5 161 12.5 {Motion:[0.0,0.0,-1.0],Owner:[I;0,0,0,1],damage:2.0d}
+
+case pighit 30
+0 fresh
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+0 cmd summon pig 8.5 160 12.5 {NoAI:1b}
+8 cmd damage @e[type=warden,limit=1] 5 mob_attack by @e[type=pig,limit=1]
+
+# Its target out of reach.
+
+case pillar 700
+0 fresh
+0 cmd fill 8 160 18 8 169 18 stone
+0 mode 0 survival
+0 at 0 8.5 170 18.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {anger:{suspects:[{uuid:[I;0,0,0,1],anger:150}]},Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+
+case wall 500
+0 fresh
+0 cmd fill -16 160 14 32 172 14 stone
+0 mode 0 survival
+0 at 0 8.5 160 18.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {anger:{suspects:[{uuid:[I;0,0,0,1],anger:150}]},Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+
+each 22.5 23.4 24.5 28.5
+case far_% 400
+0 fresh
+0 cmd fill 0 160 14 16 165 14 stone
+0 cmd fill 0 160 14 0 165 32 stone
+0 cmd fill 16 160 14 16 165 32 stone
+0 mode 0 survival
+0 at 0 8.5 160 %
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {anger:{suspects:[{uuid:[I;0,0,0,1],anger:150}]},Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+
+case chase 260
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 -13.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {anger:{suspects:[{uuid:[I;0,0,0,1],anger:150}]},Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+
+case lost_creative 400
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 -13.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {anger:{suspects:[{uuid:[I;0,0,0,1],anger:150}]},Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+100 mode 0 creative
+
+case lost_away 400
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 -13.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {anger:{suspects:[{uuid:[I;0,0,0,1],anger:150}]},Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+100 at 0 8.5 300 8.5
+
+case two 500
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 16.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 mode 1 survival
+0 at 1 8.5 160 0.5
+0 cmd effect give P1 resistance infinite 255
+0 cmd attribute P1 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+10-490/50 emit 8.5 160 16.5 step P0
+35-490/45 emit 8.5 160 0.5 step P1
+
+# Digging away.
+
+case dig 1450
+0 fresh
+0 mode 0 creative
+0 at 0 8.5 160 12.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+
+case dignear 1450
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 30.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+
+case airdig 160
+0 fresh
+0 cmd summon warden 8.5 168 8.5 {NoGravity:0b}
+
+case airdig2 160
+0 fresh
+0 cmd summon warden 8.5 168 8.5 {NoGravity:1b}
+
+case airplain 60
+0 fresh
+0 cmd summon warden 8.5 168 8.5 {NoGravity:1b,Brain:{memories:{"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+
+case lavadig 160
+0 fresh
+0 cmd fill 0 160 0 16 160 16 lava
+0 cmd summon warden 8.5 160 8.5 {NoGravity:0b}
+
+case lavaplain 60
+0 fresh
+0 cmd fill 0 160 0 16 160 16 lava
+0 cmd summon warden 8.5 160 8.5
+
+case waterdig 300
+0 fresh
+0 cmd fill 0 160 0 16 160 16 water
+0 cmd summon warden 8.5 160 8.5 {NoGravity:0b}
+
+case waterlong 60
+0 fresh
+0 cmd fill 0 160 0 16 160 16 water
+0 cmd summon warden 8.5 160 8.5
+
+case waterplain 60
+0 fresh
+0 cmd fill 0 160 0 16 163 16 water
+0 cmd summon warden 8.5 160 8.5
+
+case restart 160
+0 fresh
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:dig_cooldown":{value:{},ttl:30L}}}}
+60 save
+60 restore
+
+case emergedie 150
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 12.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {Health:5f,Brain:{memories:{"minecraft:is_emerging":{value:{},ttl:134L}}}}
+20 kill
+60 cmd summon warden 8.5 160 8.5 {Health:5f,Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L}}}}
+70 cmd kill @e[type=warden]
+
+case pushed 60
+0 fresh
+0 cmd summon warden 8.5 160 8.5
+5 cmd data modify entity @e[type=warden,limit=1] Motion set value [0.5d,0.2d,0.0d]
+
+# Through a save.
+
+each 12 30 60 110
+case restore_% 420
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 14.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {anger:{suspects:[{uuid:[I;0,0,0,1],anger:70}]},Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L},"minecraft:vibration_cooldown":{value:{},ttl:5L}}}}
+10 emit 8.5 160 14.5 step P0
+% save
+% restore
+
+case restoredig 130
+0 fresh
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L}}}}
+50 save
+50 restore
+
+case restoresniff 300
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 12.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {attributes:[{id:"minecraft:movement_speed",base:0.0d}],Brain:{memories:{"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+60 save
+60 restore
+
+case restoreboom 420
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 18.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {attributes:[{id:"minecraft:movement_speed",base:0.0d}],anger:{suspects:[{uuid:[I;0,0,0,1],anger:150}]},Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+350 save
+350 restore
+
+# Whoever it hurts.
+
+case shield 300
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 11.5
+0 hold 0 shield
+0 aim 0 180 0
+50 throw 0
+60 cmd attribute P0 minecraft:knockback_resistance base set 1
+0 cmd summon warden 8.5 160 8.5 {anger:{suspects:[{uuid:[I;0,0,0,1],anger:150}]},Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+
+case bare 150
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 11.5
+0 cmd summon warden 8.5 160 8.5 {anger:{suspects:[{uuid:[I;0,0,0,1],anger:150}]},Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+
+case armoured 150
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 11.5
+0 cmd item replace entity P0 armor.chest with netherite_chestplate[enchantments={protection:4}]
+0 cmd item replace entity P0 armor.legs with netherite_leggings[enchantments={protection:4}]
+1 cmd summon warden 8.5 160 8.5 {anger:{suspects:[{uuid:[I;0,0,0,1],anger:150}]},Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+
+each easy hard
+case diff_% 150
+0 fresh
+0 cmd difficulty %
+0 mode 0 survival
+0 at 0 8.5 160 11.5
+0 cmd summon warden 8.5 160 8.5 {anger:{suspects:[{uuid:[I;0,0,0,1],anger:150}]},Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+
+case pillarhurt 300
+0 fresh
+0 cmd fill 8 160 18 8 169 18 stone
+0 mode 0 survival
+0 at 0 8.5 170 18.5
+0 cmd summon warden 8.5 160 8.5 {anger:{suspects:[{uuid:[I;0,0,0,1],anger:150}]},Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+
+case pillararmour 300
+0 fresh
+0 cmd fill 8 160 18 8 169 18 stone
+0 mode 0 survival
+0 at 0 8.5 170 18.5
+0 cmd item replace entity P0 armor.chest with netherite_chestplate
+0 cmd item replace entity P0 armor.legs with netherite_leggings[enchantments={protection:4}]
+1 cmd summon warden 8.5 160 8.5 {anger:{suspects:[{uuid:[I;0,0,0,1],anger:150}]},Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+
+case pillarshield 300
+0 fresh
+0 cmd fill 8 160 18 8 169 18 stone
+0 mode 0 survival
+0 at 0 8.5 170 18.5
+0 hold 0 shield
+0 aim 0 180 0
+100 throw 0
+0 cmd summon warden 8.5 160 8.5 {anger:{suspects:[{uuid:[I;0,0,0,1],anger:150}]},Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+
+case lost_die 400
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 12.5
+0 cmd summon warden 8.5 160 8.5 {anger:{suspects:[{uuid:[I;0,0,0,1],anger:150}]},Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+
+# Who gets credit for sneaking past.
+case avoid 20
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 12.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+3 sneak 0 true
+5 emit 8.5 160 12.5 step P0
+
+case avoid_upright 20
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 12.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+5 emit 8.5 160 12.5 step P0
+
+case avoid_other 20
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 12.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+3 sneak 0 true
+5 emit 8.5 160 12.5 block_place P0
+
+case avoid_deaf 20
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 12.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+3 sneak 0 true
+5 emit 8.5 160 12.5 block_attach P0
+
+case avoid_far 20
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 25.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+3 sneak 0 true
+5 emit 8.5 160 25.5 step P0
+
+case avoid_edge 20
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 23.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+3 sneak 0 true
+5 emit 8.5 160 23.5 step P0
+
+case avoid_creative 20
+0 fresh
+0 mode 0 creative
+0 at 0 8.5 160 12.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+3 sneak 0 true
+5 emit 8.5 160 12.5 step P0
+
+case avoid_spectator 20
+0 fresh
+0 mode 0 spectator
+0 at 0 8.5 160 12.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+3 sneak 0 true
+5 emit 8.5 160 12.5 step P0
+
+case avoid_nobody 20
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 12.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+3 sneak 0 true
+5 emit 8.5 160 12.5 step
+
+case avoid_wool 20
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 12.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+0 cmd fill 0 160 10 16 166 10 white_wool
+3 sneak 0 true
+5 emit 8.5 160 12.5 step P0
+
+case avoid_flight 20
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 12.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+3 sneak 0 true
+4 emit 8.5 160 16.5 block_place
+5 emit 8.5 160 12.5 step P0
+
+case avoid_rest 20
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 12.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+3 sneak 0 true
+4 emit 8.5 160 10.5 block_place
+12 emit 8.5 160 12.5 step P0
+
+case avoid_dig 20
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 12.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:2L}}}}
+3 sneak 0 true
+15 emit 8.5 160 12.5 step P0
+
+case avoid_sensor 20
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 12.5
+0 cmd effect give P0 resistance infinite 255
+0 put sculk_sensor
+3 sneak 0 true
+5 emit 8.5 160 12.5 step P0
+
+case avoid_sensor_far 20
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 18.5
+0 cmd effect give P0 resistance infinite 255
+0 put sculk_sensor
+3 sneak 0 true
+5 emit 8.5 160 18.5 step P0
+
+case avoid_sensor_upright 20
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 12.5
+0 cmd effect give P0 resistance infinite 255
+0 put sculk_sensor
+5 emit 8.5 160 12.5 step P0
+
+case avoid_sensor_wool 20
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 12.5
+0 cmd effect give P0 resistance infinite 255
+0 put sculk_sensor
+0 cmd fill 0 160 10 16 166 10 white_wool
+3 sneak 0 true
+5 emit 8.5 160 12.5 step P0
+
+case avoid_sensor_busy 20
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 12.5
+0 cmd effect give P0 resistance infinite 255
+0 put sculk_sensor
+3 sneak 0 true
+3 emit 8.5 160 10.5 block_place
+12 emit 8.5 160 12.5 step P0
+
+case avoid_sensor_flight 20
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 12.5
+0 cmd effect give P0 resistance infinite 255
+0 put sculk_sensor
+3 sneak 0 true
+4 emit 8.5 160 14.5 block_place
+5 emit 8.5 160 12.5 step P0
+
+case avoid_shrieker 20
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 12.5
+0 cmd effect give P0 resistance infinite 255
+0 put sculk_shrieker[can_summon=true]
+3 sneak 0 true
+5 emit 8.5 160 12.5 step P0
+
+case avoid_walk 40
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 12.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+3 sneak 0 true
+5 walk 0 8.5 160 12.5
+6 walk 0 8.7 160 12.5
+7 walk 0 8.9 160 12.5
+8 walk 0 9.1 160 12.5
+9 walk 0 9.3 160 12.5
+10 walk 0 9.5 160 12.5
+11 walk 0 9.7 160 12.5
+12 walk 0 9.9 160 12.5
+13 walk 0 10.1 160 12.5
+14 walk 0 10.3 160 12.5
+15 walk 0 10.5 160 12.5
+16 walk 0 10.7 160 12.5
+17 walk 0 10.9 160 12.5
+18 walk 0 11.1 160 12.5
+19 walk 0 11.3 160 12.5
+20 walk 0 11.5 160 12.5
+21 walk 0 11.7 160 12.5
+22 walk 0 11.9 160 12.5
+23 walk 0 12.1 160 12.5
+24 walk 0 12.3 160 12.5
+25 walk 0 12.5 160 12.5
+26 walk 0 12.7 160 12.5
+27 walk 0 12.9 160 12.5
+28 walk 0 13.1 160 12.5
+29 walk 0 13.3 160 12.5
+
+case avoid_strut 40
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 12.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+5 walk 0 8.5 160 12.5
+6 walk 0 8.7 160 12.5
+7 walk 0 8.9 160 12.5
+8 walk 0 9.1 160 12.5
+9 walk 0 9.3 160 12.5
+10 walk 0 9.5 160 12.5
+11 walk 0 9.7 160 12.5
+12 walk 0 9.9 160 12.5
+13 walk 0 10.1 160 12.5
+14 walk 0 10.3 160 12.5
+15 walk 0 10.5 160 12.5
+16 walk 0 10.7 160 12.5
+17 walk 0 10.9 160 12.5
+18 walk 0 11.1 160 12.5
+19 walk 0 11.3 160 12.5
+20 walk 0 11.5 160 12.5
+21 walk 0 11.7 160 12.5
+22 walk 0 11.9 160 12.5
+23 walk 0 12.1 160 12.5
+24 walk 0 12.3 160 12.5
+25 walk 0 12.5 160 12.5
+26 walk 0 12.7 160 12.5
+27 walk 0 12.9 160 12.5
+28 walk 0 13.1 160 12.5
+29 walk 0 13.3 160 12.5
+
+case avoid_land 30
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 162 12.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+3 sneak 0 true
+5 walk 0 8.5 161.6 12.5 air
+6 walk 0 8.5 161.2 12.5 air
+7 walk 0 8.5 160 12.5
+
+case avoid_landing 30
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 162 12.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+5 walk 0 8.5 161.6 12.5 air
+6 walk 0 8.5 161.2 12.5 air
+7 walk 0 8.5 160 12.5
+
+case avoid_leap 30
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160.5 12.5
+0 cmd effect give P0 resistance infinite 255
+0 cmd summon warden 8.5 160 8.5 {Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L},"minecraft:dig_cooldown":{value:{},ttl:1200L}}}}
+3 sneak 0 true
+5 walk 0 8.5 160.5 12.5 air
+6 walk 0 8.9 160.5 12.5 air
+7 walk 0 9.3 160.5 12.5 air
+8 walk 0 9.7 160.5 12.5 air
+9 walk 0 10.1 160.5 12.5 air
+10 walk 0 10.5 160.5 12.5 air
+11 walk 0 10.9 160.5 12.5 air
+12 walk 0 11.3 160.5 12.5 air
+13 walk 0 11.7 160.5 12.5 air
+14 walk 0 12.1 160.5 12.5 air
+15 walk 0 12.5 160.5 12.5 air
+16 walk 0 12.9 160.5 12.5 air
+17 walk 0 13.3 160.5 12.5 air
+18 walk 0 13.7 160.5 12.5 air
+19 walk 0 14.1 160.5 12.5 air

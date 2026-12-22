@@ -1304,6 +1304,17 @@ pub enum ParticleEffect {
         duration: i32,
     },
     Block(i32),
+    Vibration {
+        target: VibrationTarget,
+        ticks: i32,
+    },
+}
+
+/// Where a vibration is heading: a block, or a height on a moving entity.
+#[derive(Clone, Copy)]
+pub enum VibrationTarget {
+    Block(BlockPos),
+    Entity { id: i32, height: f32 },
 }
 
 pub struct EffectParticles {
@@ -1332,6 +1343,20 @@ impl Clientbound for EffectParticles {
                 out.put_varint(duration);
             }
             ParticleEffect::Block(state) => out.put_varint(state),
+            ParticleEffect::Vibration { target, ticks } => {
+                match target {
+                    VibrationTarget::Block(pos) => {
+                        out.put_varint(0);
+                        out.put_i64(pos.packed());
+                    }
+                    VibrationTarget::Entity { id, height } => {
+                        out.put_varint(1);
+                        out.put_varint(id);
+                        out.put_f32(height);
+                    }
+                }
+                out.put_varint(ticks);
+            }
         }
         out.put_bool(self.override_limiter);
         out.put_bool(false);

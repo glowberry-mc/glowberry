@@ -346,6 +346,8 @@ pub(crate) enum ItemUse {
 
 type DeathDropHook = fn(&Mob) -> (ItemStack, i16);
 type GoalHook = fn(&mut crate::game::Game, super::Slot, Option<Target>) -> Option<Target>;
+type EntityHook = fn(&mut crate::game::Game, super::Slot);
+type TouchHook = fn(&mut crate::game::Game, super::Slot, crate::game::effects::Living);
 type StepHook =
     fn(&mut crate::game::Game, super::Slot, Option<navigation::Step>) -> Option<navigation::Step>;
 type LitterHook<R> = fn(&mut Mob, u16, &mut Option<u8>, &mut R);
@@ -566,6 +568,18 @@ pub struct MobHooks {
     /// Steer by yaw and prepare the next step, including the take-off impulse.
     /// Clear small velocities before applying the impulse.
     pub(crate) prepare_step: Option<StepHook>,
+    /// Runs once it has moved.
+    pub(crate) after_move: Option<EntityHook>,
+    /// Something it pushes, or that pushes it.
+    pub(crate) touched: Option<TouchHook>,
+    /// Runs after damage from the entity with this id, dealt in person or not.
+    pub(crate) struck: Option<fn(&mut crate::game::Game, super::Slot, i32, bool)>,
+    /// Wardens take no notice of it.
+    pub hushed: bool,
+    /// Its blows put a raised shield away for this many ticks.
+    pub shield_break: u16,
+    /// The volume of its steps.
+    pub footfall: f32,
     /// Choose a default appearance for a summon in this biome.
     pub summon_variant: Option<fn(u16, &mut Rng) -> u8>,
     /// Initialise a litter member on the chunk population stream.
@@ -776,6 +790,12 @@ impl MobHooks {
         airborne_waypoint: None,
         block_steps: false,
         voice_volume: 1.0,
+        after_move: None,
+        touched: None,
+        struck: None,
+        hushed: false,
+        shield_break: 0,
+        footfall: 0.15,
         sound: None,
         knockback_resistance: 0.,
         speed_bonus: None,

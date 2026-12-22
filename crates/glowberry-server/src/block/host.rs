@@ -171,7 +171,7 @@ impl BlockEntities for World {
                 Some(BlockEntityData::Sensor(sensor))
                     if state.get(glowberry_data::property::POWER) != Some(0) =>
                 {
-                    sensor.reading().last
+                    sensor.last
                 }
                 _ => 0,
             };

@@ -51,6 +51,7 @@ use crate::{
     world::{
         Dimension, FastSet, View, World,
         chunk::{ChunkPacket, ChunkPos},
+        vibrations::Cause,
     },
 };
 
@@ -77,7 +78,7 @@ mod cooldowns;
 mod crystals;
 mod death_protection;
 mod dimensions;
-mod effects;
+pub(crate) mod effects;
 #[cfg(feature = "embedded")]
 pub mod embedded;
 mod enchantment_effects;
@@ -123,6 +124,7 @@ mod redstone;
 pub(crate) use redstone::Present;
 mod respawn;
 mod riding;
+mod shriekers;
 mod sleep;
 mod spawners;
 mod spawning;
@@ -405,6 +407,7 @@ pub(crate) struct Player {
     /// Ticks until a portal takes the player again.
     portal_cooldown: u32,
     seen_credits: bool,
+    warnings: shriekers::Warnings,
     progress: Box<advancements::Progress>,
     credits_pending: bool,
     sleep: sleep::Sleep,
@@ -892,7 +895,9 @@ impl Game {
     }
 
     fn apply_packet(&mut self, index: usize, packet: play::Serverbound) {
+        self.world.blame(self.players[index].cause());
         self.handle_packet(index, packet);
+        self.world.blame(Cause::default());
         commands::functions::run_rewards(self);
         if self.guest.is_some() {
             self.finish_guest_transfers();
@@ -1088,6 +1093,10 @@ impl Game {
             portal_time: 0,
             portal_cooldown: 0,
             seen_credits: data.as_ref().is_some_and(PlayerData::seen_credits),
+            warnings: data
+                .as_ref()
+                .map(|data| shriekers::Warnings::load(&data.data))
+                .unwrap_or_default(),
             credits_pending: false,
             progress: Box::new(advancements::Progress::new(advancements)),
             sleep: sleep::Sleep::default(),
@@ -1626,6 +1635,7 @@ impl Game {
         data.data.insert("XpSeed", player.enchantment_seed);
         data.data.insert("Air", player.air);
         data.data.insert("seenCredits", player.seen_credits);
+        player.warnings.save(&mut data.data);
         data.data.insert(
             "HurtTime",
             (player.vitals.invulnerable_ticks - 10).clamp(0, 10) as i16,
@@ -2855,10 +2865,14 @@ impl Game {
         );
         self.tick_entities();
         self.tick_lightning();
+        for player in &mut self.players {
+            player.warnings.tick();
+        }
         for i in 0..self.players.len() {
             if self.players[i].credits_pending {
                 continue;
             }
+            self.world.blame(self.players[i].cause());
             self.tick_combat(i);
             self.players[i].tick_statistics(&self.entities);
             self.tick_sleep(i);
@@ -2877,6 +2891,8 @@ impl Game {
             self.pick_up_items(i);
             self.pick_up_arrows(i);
         }
+        self.world.blame(Cause::default());
+        self.praise_sneaks();
         self.cramming_limit = prev_cramming;
         self.pick_up_orbs();
         self.step_on_plates();
@@ -3249,6 +3265,7 @@ fn send_effects(players: &[Player], rng: &mut Rng, effects: impl IntoIterator<It
             | Effect::UseRespawnBlock { .. }
             | Effect::AwardStat { .. }
             | Effect::EatCake { .. }
+            | Effect::Shrieked(_)
             | Effect::ChangeHeldItem { .. } => {
                 continue;
             }

@@ -456,7 +456,7 @@ impl Effects {
         {
             current
                 .merge(effect)
-                .then(|| current.packet(entity_id, true))
+                .then(|| current.packet(entity_id, false))
         } else {
             let packet = effect.packet(entity_id, true);
             active.effects.push(effect);
