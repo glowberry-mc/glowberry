@@ -1,0 +1,997 @@
+use std::{collections::BTreeMap, path::Path};
+
+use glowberry_anvil::{RuleValue, gamerules::find_rule};
+use glowberry_data::packets::play::clientbound;
+use glowberry_protocol::Reader;
+
+use super::*;
+use crate::{
+    entity::mob::villager::Place,
+    game::{
+        entity_chunks::tests::{TestWorld, join_probe, load, open_game},
+        projectiles::HitSource,
+    },
+    net::OutboundReceiver,
+    rng::Rng,
+};
+
+const HOME: BlockPos = BlockPos::new(8, -60, 8);
+const HERO: [f64; 3] = [10.5, -60., 8.5];
+
+/// A flat world with one villager and its claimed bed.
+fn village(radius: i32) -> (TestWorld, Game) {
+    let dir =
+        TestWorld(std::env::temp_dir().join(format!("glowberry-raid-{}", uuid::Uuid::new_v4())));
+    let mut game = open_game(&dir.0);
+    for x in -radius..=radius {
+        for z in -radius..=radius {
+            game.world.chunk(ChunkPos { x, z });
+        }
+    }
+    for x in -radius..=radius {
+        for z in -radius..=radius {
+            load(&mut game, ChunkPos { x, z });
+        }
+    }
+    game.rng = Rng::seeded(42);
+    game.world.set_difficulty(Difficulty::Normal);
+    claim(&mut game, HOME);
+    (dir, game)
+}
+
+fn claim(game: &mut Game, bed: BlockPos) {
+    game.world.set_block(bed, block::RED_BED);
+    let id = game.next_entity_id;
+    game.summon("minecraft:villager", [12.5, -60., 12.5], Default::default())
+        .unwrap();
+    let slot = game.entities.by_id(id).unwrap();
+    let villager = game.entities.mob_mut(slot).villager_mut().unwrap();
+    villager.memories.home = Some(Place {
+        dimension: 0,
+        pos: bed,
+    });
+}
+
+fn abandon(game: &mut Game) {
+    let slots: Vec<_> = game.entities.mob_slots().collect();
+    for slot in slots {
+        if let Some(villager) = game.entities.mob_mut(slot).villager_mut() {
+            villager.memories.home = None;
+        }
+    }
+}
+
+fn raiders(game: &Game) -> Vec<Slot> {
+    game.entities
+        .mob_slots()
+        .filter(|&slot| {
+            let mob = game.entities.mob(slot);
+            mob.health > 0. && illager::raid(mob).is_some()
+        })
+        .collect()
+}
+
+fn clear_raiders(game: &mut Game) {
+    game.entities.remove_where(|entities, slot| {
+        slot.is_mob() && illager::raid(entities.mob(slot)).is_some()
+    });
+}
+
+fn slay(game: &mut Game, slot: Slot, player: Option<usize>) {
+    let cause = player.map(|index| (game.players[index].entity_id, game.players[index].position));
+    let source = if cause.is_some() {
+        "minecraft:player_attack"
+    } else {
+        "minecraft:generic_kill"
+    };
+    game.damage_mob_from(slot, 100_000., source, HitSource::melee(cause), 0, true);
+    assert!(game.entities.mob(slot).health <= 0.);
+}
+
+fn traces(scene: &str) -> Vec<String> {
+    fn search(dir: &Path, file: &str, found: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                search(&path, file, found);
+            } else if path.file_name().is_some_and(|name| name == file) {
+                found.push(std::fs::read_to_string(path).unwrap());
+            }
+        }
+    }
+    let mut found = Vec::new();
+    if let Some(dir) = std::env::var_os("GLOWBERRY_RAID_TRACE") {
+        search(Path::new(&dir), &format!("{scene}.txt"), &mut found);
+        assert!(!found.is_empty(), "no {scene}.txt in the recording");
+    }
+    found
+}
+
+/// A raid as the probe prints it, without its id and its heroes' names.
+fn row(raid: Option<&Raid>) -> String {
+    let Some(raid) = raid else {
+        return "{}".into();
+    };
+    let nbt = raid.encode();
+    let int = |key| nbt.int(key).unwrap();
+    format!(
+        "active:{}b,center:[I;{},{},{}],cooldown_ticks:{},group_count:{},groups_spawned:{},heroes:{},post_raid_ticks:{},raid_omen_level:{},started:{}b,status:\"{}\",ticks_active:{}L,total_health:{:?}f",
+        i32::from(raid.active),
+        raid.centre.x,
+        raid.centre.y,
+        raid.centre.z,
+        int("cooldown_ticks"),
+        int("group_count"),
+        int("groups_spawned"),
+        raid.heroes.len(),
+        int("post_raid_ticks"),
+        int("raid_omen_level"),
+        i32::from(raid.started),
+        nbt.str("status").unwrap(),
+        raid.ticks,
+        raid.total_health,
+    )
+}
+
+fn recorded_row(row: &str) -> String {
+    if row == "{}" {
+        return row.into();
+    }
+    let row = &row[1..row.len() - 1];
+    let start = row.find("heroes_of_the_village:").unwrap();
+    let end = row.find(",id:").unwrap();
+    let heroes = row[start..end].matches("[I;").count();
+    let rest = &row[end + 4..];
+    format!(
+        "{}heroes:{heroes}{}",
+        &row[..start],
+        &rest[rest.find(',').unwrap()..]
+    )
+}
+
+/// The probe's view of a raid: its saved row whenever more than a clock
+/// changes, and each player's bar without its steady climb.
+struct Watch {
+    game: Game,
+    _dir: TestWorld,
+    clients: Vec<(String, OutboundReceiver, Option<f32>)>,
+    shown: String,
+    tick: i64,
+    lines: Vec<String>,
+}
+
+impl Watch {
+    fn new(difficulty: Difficulty, omen: i32) -> Self {
+        let (dir, mut game) = village(11);
+        game.world.set_difficulty(difficulty);
+        let mut watch = Self {
+            game,
+            _dir: dir,
+            clients: Vec::new(),
+            shown: String::new(),
+            tick: 0,
+            lines: Vec::new(),
+        };
+        watch.join("Hero", HERO);
+        watch.game.call_raid(0, omen);
+        watch
+    }
+
+    fn join(&mut self, name: &str, at: [f64; 3]) {
+        let packets = join_probe(&mut self.game, at);
+        self.clients.push((name.into(), packets, None));
+    }
+
+    fn raid(&self) -> Option<&Raid> {
+        self.game.world.raids.list.first()
+    }
+
+    fn look(&mut self) {
+        let row = row(self.raid());
+        let plain = |value: i32| i32::from(value != 0);
+        let steady = self.raid().map_or_else(String::new, |raid| {
+            format!(
+                "{:?}{}{}{}{}{}{}{}{}{}",
+                raid.status,
+                raid.active,
+                raid.started,
+                raid.centre.packed(),
+                raid.omen,
+                raid.wave,
+                raid.heroes.len(),
+                raid.total_health,
+                plain(raid.countdown),
+                plain(raid.quiet),
+            )
+        });
+        if steady != self.shown {
+            self.lines.push(format!("raid {} {row}", self.tick));
+            self.shown = steady;
+        }
+        for (name, packets, last) in &mut self.clients {
+            while let Ok(body) = packets.try_recv() {
+                let Some(event) = bar_event(&body) else {
+                    continue;
+                };
+                if let Some(value) = event.strip_prefix("bar=") {
+                    let value: f32 = value.parse().unwrap();
+                    let steady = last.is_some_and(|last| (value - last - 1. / 300.).abs() < 1e-5);
+                    *last = Some(value);
+                    if steady {
+                        continue;
+                    }
+                }
+                self.lines
+                    .push(format!("event {} {name} {event}", self.tick));
+            }
+        }
+    }
+
+    fn run(&mut self, ticks: i32) {
+        for _ in 0..ticks {
+            self.tick += 1;
+            self.game.tick_raids();
+            self.look();
+        }
+    }
+
+    /// Runs to the next wave and swaps its raiders for as many as the
+    /// recording had, since each wave draws its own.
+    fn wave(&mut self, recorded: &str) {
+        let before = self.raid().unwrap().wave;
+        let mut left = 400;
+        while self.raid().unwrap().wave == before {
+            left -= 1;
+            assert!(left > 0, "no wave");
+            self.run(1);
+        }
+        let row = self
+            .lines
+            .iter()
+            .rposition(|line| line.starts_with("raid "))
+            .unwrap();
+        let total: f32 = field(recorded, "total_health:").parse().unwrap();
+        let mut kinds = BTreeMap::new();
+        kinds.insert(illager::PILLAGER, (total / 24.) as usize);
+        self.compose(&kinds);
+        self.lines[row] = format!("raid {} {}", self.tick, super::tests::row(self.raid()));
+    }
+
+    fn compose(&mut self, kinds: &BTreeMap<&str, usize>) {
+        for slot in raiders(&self.game) {
+            self.game.entities.remove_where(|_, other| other == slot);
+        }
+        let mut raid = self.game.world.raids.list.remove(0);
+        raid.members.clear();
+        raid.total_health = 0.;
+        for kind in Kind::ALL {
+            for _ in 0..kinds.get(kind.name()).copied().unwrap_or(0) {
+                self.game.spawn_raider(&mut raid, kind, HOME).unwrap();
+            }
+        }
+        self.game.world.raids.list.insert(0, raid);
+        // Only the totals changed, which the next look must not report.
+        let lines = self.lines.len();
+        self.look();
+        self.lines.truncate(lines);
+    }
+
+    fn slay_all(&mut self) {
+        for slot in raiders(&self.game) {
+            slay(&mut self.game, slot, Some(0));
+        }
+    }
+}
+
+fn field<'a>(row: &'a str, key: &str) -> &'a str {
+    let start = row.find(key).unwrap() + key.len();
+    row[start..].split([',', '}', 'f']).next().unwrap()
+}
+
+fn bar_event(body: &[u8]) -> Option<String> {
+    let mut packet = Reader::new(body);
+    if packet.varint().unwrap() != clientbound::BOSS_EVENT {
+        return None;
+    }
+    let body = &body[body.len() - packet.remaining()..][16..];
+    let title = |rest: &[u8]| {
+        [
+            (Title::Plain, "event.minecraft.raid"),
+            (
+                Title::Remaining(1),
+                "event.minecraft.raid|'_-_'|event.minecraft.raid.raiders_remaining[1]",
+            ),
+            (
+                Title::Remaining(2),
+                "event.minecraft.raid|'_-_'|event.minecraft.raid.raiders_remaining[2]",
+            ),
+            (Title::Victory, "event.minecraft.raid.victory.full"),
+            (Title::Defeat, "event.minecraft.raid.defeat.full"),
+        ]
+        .into_iter()
+        .find_map(|(title, name)| {
+            let mut expected = bytes::BytesMut::new();
+            title_text(title).to_nbt().write_network(&mut expected);
+            rest.strip_prefix(&expected[..])
+                .map(|rest| (name, rest.to_vec()))
+        })
+        .expect("a known title")
+    };
+    let float = |bytes: &[u8]| f32::from_be_bytes(bytes[..4].try_into().unwrap());
+    Some(match body[0] {
+        0 => {
+            let (name, rest) = title(&body[1..]);
+            assert_eq!(rest[4..], [2, 2, 0]);
+            format!(
+                "bar+{name}:{:?}:RED:NOTCHED_10:falsefalsefalse",
+                float(&rest)
+            )
+        }
+        1 => "bar-".into(),
+        2 => format!("bar={:?}", float(&body[1..])),
+        3 => format!("bar~{}", title(&body[1..]).0),
+        action => panic!("bar action {action}"),
+    })
+}
+
+/// The recording's rows and bar events, in order.
+fn expected<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<String> {
+    lines
+        .filter_map(|line| {
+            let fields: Vec<_> = line.splitn(4, ' ').collect();
+            match fields[..] {
+                ["raid", tick, _] | ["raid", tick, _, _] => Some(format!(
+                    "raid {tick} {}",
+                    recorded_row(line.splitn(3, ' ').nth(2).unwrap())
+                )),
+                ["event", _, _, what] if what.starts_with("bar") => Some(line.to_string()),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+#[track_caller]
+fn compare(name: &str, ours: &[String], vanilla: &[String]) {
+    for (index, (ours, vanilla)) in ours.iter().zip(vanilla).enumerate() {
+        assert_eq!(ours, vanilla, "{name}, line {index}");
+    }
+    assert_eq!(
+        ours.len(),
+        vanilla.len(),
+        "{name}: {:?} against {:?}",
+        ours.last(),
+        vanilla.last()
+    );
+}
+
+#[test]
+fn whole_raids_match_vanilla() {
+    for trace in traces("timeline") {
+        let first = trace
+            .lines()
+            .find(|line| line.starts_with("raid "))
+            .unwrap();
+        let difficulty = match field(first, "group_count:") {
+            "3" => Difficulty::Easy,
+            "5" => Difficulty::Normal,
+            _ => Difficulty::Hard,
+        };
+        let omen = field(first, "raid_omen_level:").parse().unwrap();
+        let mut watch = Watch::new(difficulty, omen);
+        for away in [60, 90, 95, 97, 110, 130] {
+            watch.join(&format!("At{away}"), [8.5 + f64::from(away), -60., 8.5]);
+        }
+        let expected = expected(trace.lines());
+        watch.look();
+        let mut lines = trace.lines().peekable();
+        let last: i64 = expected
+            .last()
+            .and_then(|line| line.split(' ').nth(1))
+            .unwrap()
+            .parse()
+            .unwrap();
+        while watch.tick < last {
+            watch.run(1);
+            while let Some(line) = lines.peek() {
+                let fields: Vec<_> = line.splitn(4, ' ').collect();
+                let [action @ ("member" | "slay"), tick, kind, ..] = fields[..] else {
+                    lines.next();
+                    continue;
+                };
+                if tick.parse::<i64>().unwrap() != watch.tick {
+                    break;
+                }
+                let kind = format!("minecraft:{kind}");
+                if action == "slay" {
+                    let slot = raiders(&watch.game)
+                        .into_iter()
+                        .find(|&slot| watch.game.entities.mob(slot).type_id.name() == kind)
+                        .unwrap();
+                    slay(&mut watch.game, slot, Some(0));
+                    lines.next();
+                    continue;
+                }
+                let mut kinds = BTreeMap::new();
+                while let Some(line) = lines.next_if(|line| line.starts_with("member ")) {
+                    let kind = line.split(' ').nth(2).unwrap();
+                    let kind = Kind::ALL
+                        .into_iter()
+                        .find(|k| k.name().ends_with(kind))
+                        .unwrap();
+                    *kinds.entry(kind.name()).or_default() += 1;
+                }
+                let row = watch
+                    .lines
+                    .iter()
+                    .rposition(|line| line.starts_with("raid "))
+                    .unwrap();
+                watch.compose(&kinds);
+                watch.lines[row] =
+                    format!("raid {} {}", watch.tick, super::tests::row(watch.raid()));
+            }
+        }
+        compare(&format!("{difficulty:?} {omen}"), &watch.lines, &expected);
+        let hero = &watch.game.players[0];
+        let effects = trace
+            .lines()
+            .find(|line| line.starts_with("effects "))
+            .unwrap();
+        assert!(
+            effects.contains(&format!("hero_of_the_village:{}:", omen - 1)),
+            "{effects}"
+        );
+        assert_eq!(
+            i32::from(hero.effects.level("minecraft:hero_of_the_village")),
+            omen
+        );
+        assert!(effects.ends_with("win=1 trigger=1"));
+    }
+}
+
+#[test]
+fn raids_end_as_vanillas_do() {
+    let peaceful = |watch: &mut Watch| watch.game.world.set_difficulty(Difficulty::Peaceful);
+    for trace in traces("endings") {
+        for plot in trace.split("plot ").skip(1) {
+            let name = plot.lines().next().unwrap();
+            let expected = expected(plot.lines());
+            // Each wave's raiders, all of one health in these plots.
+            let waves: Vec<_> = expected
+                .iter()
+                .filter(|line| {
+                    line.starts_with("raid ")
+                        && !line.contains("groups_spawned:0")
+                        && line.contains("ongoing")
+                })
+                .cloned()
+                .collect();
+            let mut watch = Watch::new(Difficulty::Normal, 1);
+            watch.look();
+            match name {
+                "early-loss" => {
+                    watch.run(50);
+                    abandon(&mut watch.game);
+                    watch.run(50);
+                }
+                "loss" => {
+                    watch.wave(&waves[0]);
+                    watch.run(50);
+                    abandon(&mut watch.game);
+                    watch.run(700);
+                }
+                "loss-later" => {
+                    watch.wave(&waves[0]);
+                    watch.slay_all();
+                    watch.run(50);
+                    abandon(&mut watch.game);
+                    watch.run(700);
+                }
+                "peaceful" => {
+                    watch.wave(&waves[0]);
+                    watch.run(30);
+                    peaceful(&mut watch);
+                    watch.run(50);
+                }
+                "peaceful-early" => {
+                    watch.run(50);
+                    peaceful(&mut watch);
+                    watch.run(50);
+                }
+                "rule" => {
+                    watch.wave(&waves[0]);
+                    watch.run(30);
+                    allow_raids(&mut watch.game, false);
+                    watch.run(50);
+                }
+                "names" => {
+                    watch.wave(&waves[0]);
+                    while raiders(&watch.game).len() > 4 {
+                        let last = *raiders(&watch.game).last().unwrap();
+                        slay(&mut watch.game, last, Some(0));
+                    }
+                    for _ in 0..4 {
+                        watch.run(45);
+                        let last = *raiders(&watch.game).last().unwrap();
+                        slay(&mut watch.game, last, Some(0));
+                    }
+                    watch.run(45);
+                }
+                "health" => {
+                    watch.wave(&waves[0]);
+                    watch.run(10);
+                    let hurt = raiders(&watch.game)[0];
+                    for health in [10., 24.] {
+                        watch.game.entities.mob_mut(hurt).health = health;
+                        watch.run(45);
+                    }
+                    let hero = &watch.game.players[0];
+                    let source = HitSource::melee(Some((hero.entity_id, hero.position)));
+                    watch.game.damage_mob_from(
+                        hurt,
+                        5.,
+                        "minecraft:player_attack",
+                        source,
+                        0,
+                        false,
+                    );
+                    watch.run(45);
+                    watch.game.entities.remove_where(|_, other| other == hurt);
+                    watch.run(45);
+                    let other = raiders(&watch.game)[0];
+                    slay(&mut watch.game, other, None);
+                    watch.run(45);
+                }
+                _ => continue,
+            }
+            compare(name, &watch.lines, &expected);
+        }
+    }
+}
+
+fn allow_raids(game: &mut Game, on: bool) {
+    game.world
+        .set_game_rule(find_rule("raids").unwrap(), RuleValue::Bool(on));
+}
+
+fn omen(level: u8) -> Effect {
+    Effect::new(EffectId::named(BAD_OMEN).unwrap(), 6000, level, true)
+}
+
+#[test]
+fn omens_match_vanilla() {
+    for trace in traces("omens") {
+        for plot in trace.split("plot ").skip(1) {
+            let name = plot.lines().next().unwrap();
+            let at = match name {
+                "plain" | "amplified" | "unclaimed" | "spectator" | "creative" | "adventure"
+                | "peaceful" | "rule" | "milk-raid" | "leave-village" | "peaceful-late"
+                | "rule-late" | "spectator-late" | "both" | "lost-village" => HERO,
+                "outside" => [104.5, -60., 8.5],
+                "edge" => [63.5, -60., 40.5],
+                _ => continue,
+            };
+            let expected: Vec<_> = plot
+                .lines()
+                .filter_map(|line| {
+                    let (what, rest) = line.split_once(' ')?;
+                    let (tick, rest) = rest.split_once(' ')?;
+                    match what {
+                        "effects" => Some(format!("{tick} {}", rest.replace(":5999]", ":6000]"))),
+                        "raid" => {
+                            let raid = rest.strip_prefix('[')?.split(']').next()?;
+                            Some(format!(
+                                "{tick} [{}] {}",
+                                raid.split("[I;").nth(1)?,
+                                field(rest, "raid_omen_level:"),
+                            ))
+                        }
+                        _ => None,
+                    }
+                })
+                .collect();
+
+            let (_dir, mut game) = village(8);
+            let _client = join_probe(&mut game, at);
+            if name == "unclaimed" {
+                abandon(&mut game);
+            }
+            game.players[0].game_mode = match name {
+                "spectator" => GameMode::Spectator,
+                "creative" => GameMode::Creative,
+                "adventure" => GameMode::Adventure,
+                _ => GameMode::Survival,
+            };
+            match name {
+                "peaceful" => game.world.set_difficulty(Difficulty::Peaceful),
+                "rule" => allow_raids(&mut game, false),
+                _ => (),
+            }
+            let level = if name == "amplified" { 3 } else { 0 };
+            game.add_effect(Living::Player(0), omen(level));
+            let mut ours = Vec::new();
+            let mut shown = String::new();
+            for tick in 1..=640 {
+                if tick == 100 {
+                    match name {
+                        "milk-raid" => {
+                            game.clear_effects(Living::Player(0), None);
+                        }
+                        "leave-village" => game.players[0].position = [120.5, -60., 8.5],
+                        "peaceful-late" => game.world.set_difficulty(Difficulty::Peaceful),
+                        "rule-late" => allow_raids(&mut game, false),
+                        "spectator-late" => game.players[0].game_mode = GameMode::Spectator,
+                        "both" => {
+                            game.add_effect(Living::Player(0), omen(2));
+                        }
+                        "lost-village" => abandon(&mut game),
+                        _ => (),
+                    }
+                }
+                game.tick_raids();
+                game.tick_player_effects(0);
+                let mut held: Vec<_> = game.players[0]
+                    .effects
+                    .iter()
+                    .map(|effect| {
+                        let name = effect.id.name().strip_prefix("minecraft:").unwrap();
+                        (format!("{name}:{}", effect.amplifier), effect.duration)
+                    })
+                    .collect();
+                held.sort();
+                let now = format!(
+                    "{:?}",
+                    held.iter().map(|(name, _)| name).collect::<Vec<_>>()
+                );
+                if now != shown {
+                    let held: Vec<_> = held
+                        .iter()
+                        .map(|(name, left)| format!("{name}:{left}").replace(":5999", ":6000"))
+                        .collect();
+                    ours.push(format!("{tick} [{}]", held.join(",")));
+                    shown = now;
+                }
+                if let Some(raid) = game.world.raids.list.first() {
+                    let BlockPos { x, y, z } = raid.centre;
+                    let row = format!("[{x},{y},{z}] {}", raid.omen);
+                    ours.push(format!("{tick} {row}"));
+                    ours.push(format!("{} {row}", tick + 1));
+                    break;
+                }
+            }
+            compare(name, &ours, &expected);
+        }
+    }
+}
+
+#[test]
+fn centres_match_vanilla() {
+    let numbers = |list: &str| -> Vec<i32> {
+        list.trim_matches(|c| "[]I;".contains(c))
+            .split(',')
+            .map(|n| n.parse().unwrap())
+            .collect()
+    };
+    for trace in traces("centres") {
+        let (_dir, mut game) = village(9);
+        let _client = join_probe(&mut game, HERO);
+        for line in trace.lines() {
+            abandon(&mut game);
+            game.entities.remove_where(|_, _| true);
+            game.world.raids = Raids::default();
+            let fields: Vec<_> = line.splitn(5, ' ').collect();
+            match fields[..] {
+                ["centre", _, sites, centre] => {
+                    let sites = numbers(sites);
+                    for site in sites.chunks(3) {
+                        claim(&mut game, BlockPos::new(site[0], site[1], site[2]));
+                    }
+                    game.players[0].position =
+                        [f64::from(sites[0]) + 0.5, -60., f64::from(sites[2]) + 0.5];
+                    game.call_raid(0, 1);
+                    let at = game.world.raids.list[0].centre;
+                    assert_eq!(vec![at.x, at.y, at.z], numbers(centre), "{line}");
+                }
+                ["move", away, axis, _, trail] => {
+                    let away: i32 = away.parse().unwrap();
+                    let axis = numbers(axis);
+                    claim(&mut game, HOME);
+                    game.players[0].position = [8.5, -60., 8.5];
+                    game.call_raid(0, 1);
+                    abandon(&mut game);
+                    claim(
+                        &mut game,
+                        BlockPos::new(8 + away * axis[0], -60, 8 + away * axis[1]),
+                    );
+                    let mut ours = Vec::<String>::new();
+                    for tick in 0..25 {
+                        game.tick_raids();
+                        let now = game
+                            .world
+                            .raids
+                            .list
+                            .first()
+                            .map_or("gonenull".into(), |raid| {
+                                let BlockPos { x, y, z } = raid.centre;
+                                let nbt = raid.encode();
+                                format!("{}[I;{x},{y},{z}]", nbt.str("status").unwrap())
+                            });
+                        if ours.last().is_none_or(|last| !last.ends_with(&now)) {
+                            ours.push(format!("{tick}:{now}"));
+                        }
+                    }
+                    assert_eq!(format!("[{}]", ours.join(",")), trail, "{line}");
+                }
+                _ => panic!("{line}"),
+            }
+        }
+    }
+}
+
+/// How often each outcome came up in a number of waves.
+#[derive(Default)]
+struct Tally {
+    waves: f64,
+    seen: BTreeMap<String, f64>,
+}
+
+impl Tally {
+    fn add(&mut self, what: String) {
+        *self.seen.entry(what).or_default() += 1.;
+    }
+}
+
+type Tallies = BTreeMap<(String, i32), Tally>;
+
+fn recorded_waves() -> Tallies {
+    let mut tallies = Tallies::new();
+    for trace in traces("waves") {
+        for line in trace.lines() {
+            let fields: Vec<_> = line.split(' ').collect();
+            let [what, setting, wave, ref rest @ ..] = fields[..] else {
+                continue;
+            };
+            // The late settings only change the odds of enchantments the
+            // chunk's difficulty adds, which patrols cover.
+            if setting.ends_with("late") {
+                continue;
+            }
+            match what {
+                "wave" => {
+                    let wave = rest[0].split('/').next().unwrap().parse().unwrap();
+                    let tally = tallies.entry((setting.into(), wave)).or_default();
+                    tally.waves += 1.;
+                    for kind in rest[1].trim_matches(['{', '}']).split(',') {
+                        tally.add(kind.into());
+                    }
+                    for rider in rest[2]["riders=[".len()..].trim_end_matches(']').split(',') {
+                        if !rider.is_empty() {
+                            tally.add(rider.into());
+                        }
+                    }
+                    tally.add(rest[3].into());
+                }
+                "gear" => {
+                    let tally = tallies
+                        .entry((setting.into(), wave.parse().unwrap()))
+                        .or_default();
+                    for raider in rest {
+                        if raider.contains('/') {
+                            tally.add(raider.replace("/white_banner", ""));
+                        }
+                    }
+                }
+                _ => (),
+            }
+        }
+    }
+    tallies
+}
+
+#[test]
+fn waves_are_drawn_as_vanillas_are() {
+    const SAMPLES: usize = 150;
+    let bare = |name: &str| name.strip_prefix("minecraft:").unwrap_or(name).to_string();
+    let recorded = recorded_waves();
+    if recorded.is_empty() {
+        return;
+    }
+    let (_dir, mut game) = village(1);
+    for ((setting, wave), vanilla) in recorded {
+        if vanilla.waves < 30. {
+            continue;
+        }
+        let (difficulty, amplifier) = setting.split_once(':').unwrap();
+        game.world.set_difficulty(match difficulty {
+            "easy" => Difficulty::Easy,
+            "normal" => Difficulty::Normal,
+            _ => Difficulty::Hard,
+        });
+        let mut ours = Tally::default();
+        for _ in 0..SAMPLES {
+            let mut raid = Raid::new(1, HOME, waves(game.world.difficulty()));
+            raid.omen = amplifier.parse::<i32>().unwrap() + 1;
+            raid.wave = wave - 1;
+            assert!(raid.more_waves(), "{setting} {wave}");
+            game.spawn_wave(&mut raid, HOME);
+            ours.waves += 1.;
+            let mut kinds = BTreeMap::<String, usize>::new();
+            for slot in raiders(&game) {
+                let mob = game.entities.mob(slot);
+                let kind = bare(mob.type_id.name());
+                if illager::is_captain(mob) {
+                    ours.add(format!("leaders=[{kind}]"));
+                }
+                if let Some(mount) = game.entities.links.vehicle(mob.id) {
+                    let mount = game.entities.by_id(mount).unwrap();
+                    let mount = bare(game.entities.mob(mount).type_id.name());
+                    ours.add(format!("{kind}>{mount}"));
+                }
+                let held = mob.equipment("mainhand");
+                if !held.is_empty() {
+                    let mut gear = format!("{kind}/{}", bare(held.item().name()));
+                    for enchantment in crate::enchantments::list(&held, false) {
+                        let registry = SyncedRegistry::get("minecraft:enchantment").unwrap();
+                        let name = registry.entries[enchantment.id as usize];
+                        gear += &format!("+{}{}", bare(name), enchantment.level);
+                    }
+                    ours.add(gear);
+                }
+                *kinds.entry(kind).or_default() += 1;
+            }
+            for (kind, count) in kinds {
+                ours.add(format!("{kind}={count}"));
+            }
+            game.entities.remove_where(|_, _| true);
+        }
+        for what in ours.seen.keys().chain(vanilla.seen.keys()) {
+            let a = ours.seen.get(what).copied().unwrap_or(0.) / ours.waves;
+            let b = vanilla.seen.get(what).copied().unwrap_or(0.) / vanilla.waves;
+            let mean = (a * ours.waves + b * vanilla.waves) / (ours.waves + vanilla.waves);
+            // Several of one kind can share a wave, so the mean can pass one.
+            let spread = mean.max(mean * (6. - mean).max(0.)) / 1.5;
+            let slack = 5. * (spread * (1. / ours.waves + 1. / vanilla.waves)).sqrt();
+            assert!(
+                (a - b).abs() <= slack,
+                "{setting} wave {wave}: {what} {a:.3} a wave, vanilla {b:.3}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_saved_raid_keeps_its_raiders_over_a_restart() {
+    let (dir, mut game) = village(9);
+    let _client = join_probe(&mut game, HERO);
+    game.call_raid(0, 2);
+    while game.world.raids.list[0].wave == 0 {
+        game.tick_raids();
+    }
+    let count = raiders(&game).len();
+    let fallen = raiders(&game)[0];
+    slay(&mut game, fallen, Some(0));
+    game.tick_raids();
+    let before = game.world.raids.list[0].encode();
+    let saved = game.world.raids.snapshot().unwrap();
+
+    // The file on its own, as a start finds it before any chunk is in.
+    let mut raids = Raids::decode(&saved);
+    assert_eq!(raids.list[0].encode(), before);
+    std::mem::swap(&mut game.world.raids, &mut raids);
+    let mut away = Vec::new();
+    for slot in raiders(&game) {
+        away.push(game.entities.mob(slot).pos);
+        game.entities.mob_mut(slot).no_ai = true;
+    }
+    let left: Vec<_> = raiders(&game)
+        .into_iter()
+        .map(|slot| game.entities.mob(slot).clone())
+        .collect();
+    clear_raiders(&mut game);
+    for _ in 0..100 {
+        game.tick_raids();
+    }
+    let raid = &game.world.raids.list[0];
+    assert_eq!(
+        (raid.wave, raid.status),
+        (1, Status::Ongoing),
+        "it waits for its raiders"
+    );
+    for mob in left {
+        game.entities.add_mob(mob, game.world.mob_registry());
+    }
+    for _ in 0..60 {
+        game.tick_raids();
+    }
+    let raid = &game.world.raids.list[0];
+    assert_eq!(raid.members.len(), count - 1);
+    assert_eq!((raid.wave, raid.quiet), (1, 0));
+    let standing = (count - 1) as f32 / count as f32;
+    assert!(
+        (raid.bar.progress - standing).abs() < 1e-5,
+        "the bar picks up where it was"
+    );
+    assert_eq!(raiders(&game).len(), count - 1);
+    for slot in raiders(&game) {
+        slay(&mut game, slot, Some(0));
+    }
+    for _ in 0..20 {
+        game.tick_raids();
+    }
+    assert!(
+        game.world.raids.list[0].countdown > 0,
+        "the next wave is on its way"
+    );
+    drop(dir);
+}
+
+#[test]
+fn a_raid_between_waves_waits_for_its_villagers_after_a_restart() {
+    let (_dir, mut game) = village(1);
+    let _client = join_probe(&mut game, HERO);
+    game.call_raid(0, 1);
+    for _ in 0..50 {
+        game.tick_raids();
+    }
+    let saved = game.world.raids.snapshot().unwrap();
+    game.world.raids = Raids::decode(&saved);
+    abandon(&mut game);
+    for _ in 0..100 {
+        game.tick_raids();
+    }
+    let raid = &game.world.raids.list[0];
+    assert_eq!((raid.status, raid.countdown), (Status::Ongoing, 250));
+    claim(&mut game, HOME);
+    game.tick_raids();
+    assert_eq!(game.world.raids.list[0].countdown, 249);
+    // One that nobody comes back for is still lost in the end.
+    game.world.raids = Raids::decode(&saved);
+    abandon(&mut game);
+    for _ in 0..=COUNTDOWN {
+        game.tick_raids();
+    }
+    assert!(game.world.raids.list.is_empty());
+}
+
+#[test]
+fn waves_land_on_dry_ground_outside_the_village() {
+    let (_dir, mut game) = village(9);
+    let _client = join_probe(&mut game, HERO);
+    // Water everywhere but a strip to the east.
+    for x in -120..60 {
+        for z in -120..136 {
+            game.world.set_block(BlockPos::new(x, -61, z), block::WATER);
+        }
+    }
+    for _ in 0..20 {
+        game.world.raids = Raids::default();
+        game.call_raid(0, 1);
+        while game.world.raids.list[0].wave == 0 {
+            game.tick_raids();
+        }
+        let raid = &game.world.raids.list[0];
+        let sites = game.claimed_sites(Vec::new());
+        for member in &raid.members {
+            let slot = game.entities.by_id(member.id).unwrap();
+            let at = block_at(game.entities.mob(slot).pos);
+            assert!(at.x >= 60, "{at:?}");
+            assert!(!in_village(&sites, section(at)));
+        }
+        clear_raiders(&mut game);
+    }
+}
+
+#[test]
+fn a_world_without_a_raid_holds_nothing_for_one() {
+    let (_dir, mut game) = village(1);
+    let _client = join_probe(&mut game, HERO);
+    game.tick_raids();
+    game.tick_player_effects(0);
+    assert_eq!(game.world.raids.list.capacity(), 0);
+    assert_eq!(game.world.raids.sites.capacity(), 0);
+    game.call_raid(0, 1);
+    allow_raids(&mut game, false);
+    game.tick_raids();
+    assert!(game.world.raids.list.is_empty());
+    assert_eq!(game.world.raids.sites.capacity(), 0);
+}

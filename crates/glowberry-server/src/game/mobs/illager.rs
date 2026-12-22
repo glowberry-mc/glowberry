@@ -73,11 +73,14 @@ impl Game {
                 pursuit: Some(Pursuit::Hold),
             });
         }
+        let raiding = victim.is_none() && self.raiding(slot);
         if attack == AttackGoal::Witch {
-            return self.witch_goal(slot, victim);
+            let goal = self.witch_goal(slot, victim);
+            return goal.or_else(|| raiding.then(|| self.raid_goal(slot))?);
         }
         if attack == AttackGoal::Raider(Role::Evoker) {
-            return self.evoker_goal(slot, victim);
+            let goal = self.evoker_goal(slot, victim);
+            return goal.or_else(|| raiding.then(|| self.raid_goal(slot))?);
         }
         if attack == AttackGoal::Vex {
             return self.vex_goal(slot, victim);
@@ -85,7 +88,11 @@ impl Game {
         let mob = self.entities.mob(slot);
         let Some(victim) = victim else {
             self.entities.mob_mut(slot).set_aggressive(false);
-            return self.patrol_goal(slot);
+            return if raiding {
+                self.raid_goal(slot)
+            } else {
+                self.patrol_goal(slot)
+            };
         };
         let (mut target, eyes, _) = self.melee_target(victim);
         if let Some(ranged) = &hostile.ranged

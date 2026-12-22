@@ -568,6 +568,12 @@ impl World {
             .flatten()
             .map(|data| claims::Claims::decode(&data))
             .unwrap_or_default();
+        let raids = files
+            .data(&dimension_path(dimension, raids::FILE))
+            .ok()
+            .flatten()
+            .map(|data| raids::Raids::decode(&data))
+            .unwrap_or_default();
         let exit = if dimension == Dimension::End {
             end_exit::Exit::load(files.data(end_exit::FILE))
         } else {
@@ -585,6 +591,7 @@ impl World {
             homes,
         );
         world.claims = claims;
+        world.raids = raids;
         world.lodestones = lodestones;
         world.forced = forced;
         world.end_exit = exit;

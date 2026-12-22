@@ -8,7 +8,7 @@ use glowberry_protocol::{
     Clientbound, Reader,
     packets::{
         block::{BlockHit, Hand, UseItem, UseItemOn},
-        play::{RemoveMobEffect, UpdateMobEffect},
+        play::{RemoveMobEffect, SoundSource, UpdateMobEffect},
     },
 };
 

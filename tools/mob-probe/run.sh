@@ -17,4 +17,25 @@ if [[ ${1:-} == aquatic ]]; then
     cat "$work/reload.txt" >> "$work/mobs.txt"
     exit
 fi
+if [[ ${1:-} == raids ]]; then
+    shift
+    # Each scene leaves its own world behind, so each gets its own directory.
+    record() {
+        "$here/../run-java.sh" "$here/RaidProbe.java" "$work/$(tr ' :' '--' <<< "$*")" "$@"
+    }
+    if [[ $# != 0 ]]; then
+        record "$@"
+        exit
+    fi
+    record omens plain amplified unclaimed outside edge spectator creative adventure peaceful rule \
+        milk-raid leave-village lost-village peaceful-late rule-late spectator-late both
+    record centres
+    record timeline easy 1
+    record timeline normal 0
+    record timeline hard 4
+    record endings early-loss loss loss-later peaceful peaceful-early rule names health
+    record waves 120 normal:0 normal:1 normal:2 normal:3 normal:4 easy:0 easy:4
+    record waves 120 hard:0 hard:2 hard:3 hard:4
+    exit
+fi
 exec "$here/../run-java.sh" "$here/MobProbe.java" "$work" "$@"

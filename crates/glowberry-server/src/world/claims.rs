@@ -63,6 +63,11 @@ impl Claims {
             .count()
     }
 
+    /// The sites held by villagers in unloaded chunks.
+    pub(crate) fn sites(&self) -> impl Iterator<Item = BlockPos> + '_ {
+        self.entries.iter().map(|e| BlockPos::from_packed(e[0]))
+    }
+
     pub(super) fn block_changed(&mut self, pos: BlockPos, old: BlockState, new: BlockState) {
         if self.entries.is_empty()
             || (old.block() == new.block()

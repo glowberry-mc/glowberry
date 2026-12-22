@@ -1090,6 +1090,41 @@ Crossbow release times
 vary, so the replay checks the interval range for both runs. Use the
 [patrol probe](../spawn-probe/README.md#outposts-and-patrols) for captains.
 
+## Raids
+
+```sh
+tools/mob-probe/run.sh "$ref" raids
+GLOWBERRY_RAID_TRACE="$ref" cargo test -p glowberry-server --lib game::raids
+```
+
+`RaidProbe` ticks a flat world with one claimed bed. Each scene writes to its
+own folder under `$ref` and the replay reads every one it finds there. The
+omen scene drinks bottles of each strength and follows Bad Omen and Raid Omen
+until a raid starts or something stops it. The timeline watches a whole raid
+from seven distances and records its saved form, bar and title each time more
+than a clock changes. The endings cover a lost village, Peaceful, the game
+rule, raiders that vanish and the last few names on the bar. The replay spawns
+its own waves, then swaps in the recorded raiders so the bars can agree.
+Waves are drawn at random, so `waves` counts 120 raids for each difficulty and
+omen and the replay compares how often each group, rider, captain and
+enchanted weapon turns up over 150 of its own.
+
+Pass a scene after `raids` to record it alone. These are for reading rather
+than replaying. Run each in a fresh directory:
+
+- `raids spawns 24 town`, or `water:20:112` for a lake with an inner and outer
+  radius, shows where waves land. A wave looks for ground at 15 distances, one
+  for each second of the countdown, and starts from about 98 blocks. It avoids
+  the village until the last seven seconds.
+- `raids march hard 1 900 24,24` and `raids doors 200 vindicator:hard:1`
+  follow raiders into the village and through a door.
+- `raids habits banner-kinds` drops a banner beside illagers without a captain.
+  `witch` hurts a ravager beside a witch, and `camp` leaves a raid alone for
+  1,500 ticks.
+- `raids leave` saves a raid in its first wave. Copy `$ref/leave/worlds` to
+  `$ref/resume/worlds` and run `raids resume` to load the raid before its
+  raiders.
+
 ## Special encounters
 
 Run `tools/mob-probe/run.sh <fresh-directory> special`. The probe records

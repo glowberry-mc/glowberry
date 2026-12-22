@@ -115,6 +115,7 @@ mod portals;
 mod potions;
 mod projectiles;
 mod push;
+mod raids;
 mod random_ticks;
 pub(crate) mod ray;
 mod recipes;
@@ -2843,6 +2844,7 @@ impl Game {
         }
         self.send_light_updates();
         self.run_scheduled_ticks();
+        self.tick_raids();
         self.spawn_natural_mobs();
         self.run_random_ticks();
         self.run_block_events();

@@ -99,6 +99,7 @@ pub(super) static WITCH_TYPE: MobType = MobType {
         }),
         read_field: illager::RAIDER.read_field,
         write_fields: illager::RAIDER.write_fields,
+        persistent: illager::RAIDER.persistent,
         metadata: Some(|mob, values| values.push((17, EntityData::Bool(mob.state[0] != 0)))),
         speed_bonus: Some(|mob| if mob.state[0] != 0 { -0.25 } else { 0. }),
         ..MobHooks::DEFAULT
