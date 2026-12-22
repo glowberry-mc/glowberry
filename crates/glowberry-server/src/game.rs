@@ -104,6 +104,7 @@ mod items;
 mod leads;
 mod lightning;
 pub(crate) mod mobs;
+pub(crate) use mobs::Guide;
 mod movement;
 mod ominous;
 mod orbs;
@@ -2960,7 +2961,7 @@ impl Game {
         let changed = std::mem::take(&mut self.views_changed) | self.world.forced.is_stale();
         if self.world.plan_forced_loads() || changed {
             // Updating player views cancels pending loads outside them. Keep
-            // the chunks needed by pearls and cartographers too.
+            // the chunks needed by pearls, cartographers and dolphins too.
             let pearls = self
                 .entities
                 .player_pearls()
@@ -2970,6 +2971,7 @@ impl Game {
                 .iter()
                 .filter(|draw| draw.dimension == self.dimension())
                 .filter_map(|draw| draw.load_view());
+            let guides = self.entities.guides.values().filter_map(Guide::load_view);
             let views = self
                 .players
                 .iter()
@@ -2978,6 +2980,7 @@ impl Game {
                 .chain(self.entities.exit_views())
                 .chain(maps)
                 .chain(self.later.iter().flat_map(|c| c.views(self.dimension())))
+                .chain(guides)
                 .chain(self.world.chest_views());
             // Keep outstanding fountain requests through player view changes.
             let exit = hold_exit.then_some(View {
