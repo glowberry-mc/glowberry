@@ -73,7 +73,7 @@ fn border_matches_vanilla() {
         let parsed = game.commands.dispatcher.parse(cmd, 0, 4);
         let mut actual = Vec::new();
         if let Some(run) = parsed.execute.filter(|_| parsed.cursor == cmd.len()) {
-            chain::run(
+            run::line(
                 &mut game,
                 Sender::Player(0),
                 cmd,
@@ -82,7 +82,7 @@ fn border_matches_vanilla() {
                 |n| actual.push(n),
             );
         } else {
-            dispatch(&mut game, Sender::Player(0), cmd, 4, None);
+            dispatch(&mut game, Sender::Player(0), cmd, 4);
         }
         let outcomes: Vec<_> = rows
             .lines()
@@ -166,7 +166,7 @@ fn border_matches_vanilla() {
                 .world
                 .tick_at(game.world.game_time() + ticks.parse::<i64>().unwrap()),
             ["extra", cmd] => {
-                dispatch(&mut game, Sender::Player(0), cmd, 4, None);
+                dispatch(&mut game, Sender::Player(0), cmd, 4);
                 drain(&mut packets);
             }
             _ => {}
@@ -224,7 +224,7 @@ fn border_sizes_match_each_tick() {
     let run = |game: &mut Game, cmd: &str| {
         let parsed = game.commands.dispatcher.parse(cmd, 0, 4);
         let mut result = None;
-        chain::run(
+        run::line(
             game,
             Sender::Console,
             cmd,

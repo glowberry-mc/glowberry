@@ -20,3 +20,38 @@ kept, since the client shows and picks members in it.
 
 It needs Java 25 and the server jar from `cargo xtask datagen`, either in
 `data/` or next to `GLOWBERRY_DATA_DIR`. Keep the dumps outside the repository.
+
+## Functions
+
+`functions.py` starts a vanilla server with packs of functions and records what
+a client is told, one mode per fresh directory:
+
+```sh
+for mode in run macros limits depth forks ticks loading levels high_levels bad_levels contexts queues; do
+  python3 tools/datapack-probe/functions.py "$ref/$mode" "$mode"
+done
+GLOWBERRY_FUNCTION_TRACE="$ref" cargo test --release -p glowberry-server --lib functions::tests
+```
+
+| Mode | What it records |
+| --- | --- |
+| `run` | Feedback, stores, returns, conditions, tags, errors and completions |
+| `macros` | Every type of argument, `with` sources and lines that don't parse once filled in |
+| `limits`, `depth`, `forks` | What each command costs, where recursion stops and the fork limit |
+| `ticks` | The load and tick tags, `/schedule` and its place in the tick, and the saved file over a restart |
+| `loading` | Comments, continuations, bad lines and tag files, with the server's log |
+| `levels`, `high_levels`, `bad_levels` | `function-permission-level` from -1 to 5 |
+| `contexts` | The console, RCON, signs and advancement rewards |
+| `queues` | Which functions share a command budget, and when a reward runs |
+
+Each takes one to two minutes. A server binary as the third argument is driven
+instead of vanilla, to compare logs or the `queues` mode, whose advancements
+the replay can't load. The command trees come from the scoreboard probe:
+
+```sh
+tools/run-java.sh tools/scoreboard-probe/ScoreboardProbe.java "$ref/trees" functions
+```
+
+Vanilla fails to suggest anything for `/schedule clear` while a tag is
+scheduled. Glowberry suggests the functions. Its log has no stack traces but
+gives the same reasons.

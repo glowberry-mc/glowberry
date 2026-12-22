@@ -2865,12 +2865,13 @@ fn command_fork_and_sequence_limits_and_trader_rule_toggle_live() {
     let obj = game.world.board().objective("cnt").unwrap();
     assert!(game.world.board().score("forks", obj).is_none());
 
-    // Raise max_command_forks to 10, lower max_command_sequence_length to 2: only 2 run.
+    // Raise max_command_forks to 10, lower max_command_sequence_length to 3: the
+    // selector counts towards it, so only 2 run.
     game.world
         .set_game_rule(find_rule("max_command_forks").unwrap(), RuleValue::Int(10));
     game.world.set_game_rule(
         find_rule("max_command_sequence_length").unwrap(),
-        RuleValue::Int(2),
+        RuleValue::Int(3),
     );
     commands::execute(
         &mut game,

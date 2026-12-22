@@ -1186,10 +1186,9 @@ public final class ScoreboardProbe {
         out.println("block\t" + world.getBlockState(new net.minecraft.core.BlockPos(1, 140, 3)));
     }
 
-    /** Trees of the location commands, and the block states behind each point of interest. */
-    private void locations(CommandSourceStack source, CommandDispatcher<CommandSourceStack> dispatcher,
-                           ClientboundCommandsPacket.NodeInspector<CommandSourceStack> inspector) throws Exception {
-        var names = List.of("forceload", "locate", "spreadplayers");
+    /** The nodes of each named command that every permission level is sent. */
+    private void trees(CommandSourceStack source, CommandDispatcher<CommandSourceStack> dispatcher,
+                       ClientboundCommandsPacket.NodeInspector<CommandSourceStack> inspector, List<String> names) throws Exception {
         int level = 0;
         for (var permissions : List.of(LevelBasedPermissionSet.ALL, LevelBasedPermissionSet.MODERATOR,
                 LevelBasedPermissionSet.GAMEMASTER, LevelBasedPermissionSet.ADMIN, LevelBasedPermissionSet.OWNER)) {
@@ -1204,6 +1203,12 @@ public final class ScoreboardProbe {
             }
             level++;
         }
+    }
+
+    /** Trees of the location commands, and the block states behind each point of interest. */
+    private void locations(CommandSourceStack source, CommandDispatcher<CommandSourceStack> dispatcher,
+                           ClientboundCommandsPacket.NodeInspector<CommandSourceStack> inspector) throws Exception {
+        trees(source, dispatcher, inspector, List.of("forceload", "locate", "spreadplayers"));
         for (var block : net.minecraft.core.registries.BuiltInRegistries.BLOCK) {
             for (var state : block.getStateDefinition().getPossibleStates()) {
                 net.minecraft.world.entity.ai.village.poi.PoiTypes.forState(state).ifPresent(kind ->
@@ -1565,6 +1570,12 @@ public final class ScoreboardProbe {
                 out.println("extra\t" + command);
                 server.getCommands().performPrefixedCommand(sender, command);
             }
+            server.getPlayerList().remove(bob);
+            server.getPlayerList().remove(alice);
+            return;
+        }
+        if (mode.equals("functions")) {
+            trees(source.withPosition(alice.position()), dispatcher, inspector, List.of("function", "return", "schedule"));
             server.getPlayerList().remove(bob);
             server.getPlayerList().remove(alice);
             return;

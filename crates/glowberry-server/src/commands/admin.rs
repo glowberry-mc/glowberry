@@ -285,11 +285,11 @@ fn ban(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Com
         Argument::Message(msg) => msg.raw.to_owned(),
         _ => unreachable!(),
     });
-    let source_conn = source.conn(game);
     let source_name = source.player().map_or_else(
         |_| remote::console_name(game).into(),
         |i| game.players[i].name.clone(),
     );
+    let source = source.pinned(game);
     let sender = source.name(game);
 
     let mut banned = Vec::new();
@@ -310,7 +310,7 @@ fn ban(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Com
             "commands.ban.success",
             [entry.name.into(), entry.reason.into()],
         );
-        send_feedback(game, source_conn, &sender, message);
+        feedback_from(game, source, &sender, message);
         let conn = game
             .all_players()
             .find(|p| p.uuid == entry.uuid)
@@ -341,11 +341,11 @@ fn ban_ip(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
         Argument::Message(msg) => msg.raw.to_owned(),
         _ => unreachable!(),
     });
-    let source_conn = source.conn(game);
     let source_name = source.player().map_or_else(
         |_| remote::console_name(game).into(),
         |i| game.players[i].name.clone(),
     );
+    let source = source.pinned(game);
     let sender = source.name(game);
 
     let entry = game
@@ -356,9 +356,9 @@ fn ban_ip(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
         .ban_ip(ip.clone(), source_name, reason)
         .ok_or_else(|| CommandError::new("commands.banip.failed"))?;
 
-    send_feedback(
+    feedback_from(
         game,
-        source_conn,
+        source,
         &sender,
         Text::translate(
             "commands.banip.success",
@@ -373,9 +373,9 @@ fn ban_ip(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
         .collect();
     if !affected.is_empty() {
         let names = list_text(affected.iter().map(|(_, name)| name.clone()));
-        send_feedback(
+        feedback_from(
             game,
-            source_conn,
+            source,
             &sender,
             Text::translate(
                 "commands.banip.info",

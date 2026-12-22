@@ -22,7 +22,7 @@ structures=true
 args=("--$mode")
 case "$mode" in
     scoreboard|chat|sleep|damage|glide|throw|projectiles|enchant-effects|fish|combat|ride|minecart|boat) ;;
-    border|execute|admin|storm|mounts|village-mobs|far-mobs) structures=false ;;
+    border|execute|functions|admin|storm|mounts|village-mobs|far-mobs) structures=false ;;
     walk-flat|remote) args=() ;;
     walk-seed-42) level=normal; args=() ;;
     nether|portal-entities) level=normal; structures=false ;;
@@ -164,6 +164,20 @@ management-server-tls-enabled=false
 PROPERTIES
             ;;
     esac
+    if [[ $mode == functions ]]; then
+        pack=world/datapacks/bot
+        mkdir -p "$pack/data/bot/function" "$pack/data/minecraft/tags/function"
+        echo '{"pack":{"description":"","min_format":129,"max_format":129}}' > "$pack/pack.mcmeta"
+        echo '{"values":["bot:load"]}' > "$pack/data/minecraft/tags/function/load.json"
+        echo '{"values":["bot:tick"]}' > "$pack/data/minecraft/tags/function/tick.json"
+        cd "$pack/data/bot/function"
+        printf '%s\n' 'scoreboard objectives add probe dummy' 'scoreboard players set late probe 0' > load.mcfunction
+        echo 'scoreboard players add ticks probe 1' > tick.mcfunction
+        echo 'scoreboard players set late probe 1' > late.mcfunction
+        printf '%s\n' '# Macros' '$give @s $(item) \' '  $(count)' 'return 7' > kit.mcfunction
+        printf '%s\n' 'scoreboard players add runaway probe 1' 'function bot:runaway' > runaway.mcfunction
+        cd "$work"
+    fi
     if [[ $mode == special-mobs ]]; then
         mkdir -p world/players/stats
         echo '{"stats":{"minecraft:custom":{"minecraft:time_since_rest":1000000000}}}' > world/players/stats/40f5db53-a47a-33ee-b1f6-db0e20deded4.json
@@ -192,7 +206,7 @@ settings.write_bytes(gzip.compress(data.replace(old, string(b"minecraft:snowy_pl
 PYTHON
     fi
     run_visit "${args[@]}"
-    if [[ ( $mode == border || $mode == locations || $mode == scoreboard || $mode == advancements || $mode == loot || $mode == decor || $mode == bundles || $mode == storage || $mode == village || $mode == boat || $mode == mounts || $mode == far-mobs ) && $status == 0 ]]; then
+    if [[ ( $mode == border || $mode == locations || $mode == scoreboard || $mode == advancements || $mode == loot || $mode == decor || $mode == bundles || $mode == functions || $mode == storage || $mode == village || $mode == boat || $mode == mounts || $mode == far-mobs ) && $status == 0 ]]; then
         mv server.log first-server.log
         run_visit "--$mode-restart"
     fi
@@ -262,6 +276,10 @@ case "$mode" in
     scoreboard) grep -Fq "Sidebar, team and bossbar survived restart" bot.txt ;;
     border) grep -Fq "Moving border survived restart" bot.txt ;;
     locations) grep -Fq "A forced chunk kept its hopper running before and after the restart" bot.txt ;;
+    functions)
+        grep -Fq "Macro, return, recursion limit and tick tag verified" bot.txt
+        grep -Fq "Scheduled function survived restart" bot.txt
+        ;;
     execute) grep -Fq "Execute forks, tags, scores and Nether verified" bot.txt ;;
     admin) grep -Fq "Permission changes and whitelist disconnect verified" bot.txt ;;
     chat) grep -Fq "Chat spam disconnect" bot.txt ;;

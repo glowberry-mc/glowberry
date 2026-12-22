@@ -333,6 +333,10 @@ Discovery rejects symbolic links in directory packs. The ZIP reader supports sto
 
 **`/datapack list`** shows the startup selection and the packs that were available then. Restart to pick up changes on disk. Pack title and description hover text is deferred.
 
+**Functions.** `/function`, `/return`, `/schedule`, `execute if|unless function` and the `#minecraft:load` and `#minecraft:tick` tags follow recordings of vanilla. `commands/functions/library.rs` keeps every name and distinct line once in one string, and running a line parses it again. That trades time for memory: parsed arguments would take hundreds of bytes a line. A server whose packs have no functions keeps nothing and ticks nothing. `commands/run.rs` carries out every command that can lead to a function, from a stack on the heap, so endless recursion ends at `max_command_sequence_length`. Command blocks can start there too. `/schedule` saves to `data/minecraft/scheduled_events.dat` as vanilla does.
+
+A command that waits, such as `/locate`, holds up the rest of its function and whatever called it. Vanilla stops its whole tick instead, so there nothing else runs in between. Functions are read at startup only, until stage 4 brings `/reload`.
+
 **What a pack may change, and what happens otherwise.** A pack cannot add blocks, items or entity types. Glowberry reports pack content as follows.
 
 | Content | Action |
@@ -342,9 +346,10 @@ Discovery rejects symbolic links in directory packs. The ZIP reader supports sto
 | A world whose `enabled_features` is more than `minecraft:vanilla` | Startup error |
 | A filter that might hide world generation resources | Startup error. Broad patterns are treated conservatively |
 | Vanilla crafting serializers, `minecraft:stonecutting`, `minecraft:smithing_transform` and `minecraft:smithing_trim` under `data/<namespace>/recipe/` | Baked in pack order at startup. Later definitions of an id take priority |
-| Advancements under `data/<namespace>/advancement/` | Baked at startup with the recipes. Only implemented gameplay events fire. Function rewards need function support |
+| Advancements under `data/<namespace>/advancement/` | Baked at startup with the recipes. Only implemented gameplay events fire. A function reward runs once the command, packet or dimension tick that earned it is done |
+| Functions under `data/<namespace>/function/` and tags under `tags/function/` | Checked at startup and kept as text. A function with a line that doesn't parse is logged and left out, as is a tag that requires it |
 | Other changes to vanilla resources that Glowberry cannot apply yet | Warning per file, or once for an unsupported filter section |
-| New resources of a kind Glowberry doesn't load yet (functions and predicates) | One line per pack with counts per kind |
+| New resources of a kind Glowberry doesn't load yet (predicates) | One line per pack with counts per kind |
 | Pre-1.21 directory names such as `recipes/` or `tags/blocks/` | One line per pack. Vanilla skips these directories too |
 
 The refusal and reporting policy lives in `packs::policy`. The build bakes a sorted table of hashes of vanilla's and the mods' resource paths for the report to consult when it scans a pack, or a pack that overrides a mod's recipe would look like a new resource.
@@ -361,7 +366,7 @@ The refusal and reporting policy lives in `packs::policy`. The build bakes a sor
 
 **`/reload`** rediscovers packs and rebuilds tags, recipes and loot on a worker thread. The game thread waits for running worldgen jobs, swaps the generation at a tick boundary, resends tags, recipes and each player's recipe book, and writes the pack lists to `level.dat`. A failed reload changes nothing. A player who configured against the old generation is sent the new tags on joining. Synced registry entries and worldgen wait for a restart, as in vanilla.
 
-**Worldgen packs** are deferred. Terrain and features already parse vanilla's JSON when a generator is built, so an override is a merge before parsing, but the parsers trust their input, types vanilla doesn't use aren't written, biome placement is baked from the generator's report, and structures are static tables with hand-written pieces. Function rewards still need a command VM.
+**Worldgen packs** are deferred. Terrain and features already parse vanilla's JSON when a generator is built, so an override is a merge before parsing, but the parsers trust their input, types vanilla doesn't use aren't written, biome placement is baked from the generator's report, and structures are static tables with hand-written pieces.
 
 RAM: a pack costs roughly its compact size, a few hundred bytes per recipe or loot table and two bytes per tag member in each order. The risk is the transient parse, so files are parsed one at a time and the heap is trimmed afterwards.
 

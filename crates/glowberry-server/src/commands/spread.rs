@@ -122,7 +122,7 @@ fn start(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Comma
     };
     let mut spread = Spread {
         name: source.name(game),
-        center: center.horizontal(source.location(game, ctx).0),
+        center: center.horizontal(source.location(game).0),
         apart: apart.into(),
         range: range.into(),
         ceiling,

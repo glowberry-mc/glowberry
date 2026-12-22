@@ -2,9 +2,9 @@ use super::*;
 use glowberry_nbt::{Compound, Tag};
 use std::borrow::Cow;
 
-pub(super) const UNSUPPORTED: &str = "Unsupported live entity store path";
+pub(in crate::game::commands) const UNSUPPORTED: &str = "Unsupported live entity store path";
 
-pub(super) enum Address {
+pub(in crate::game::commands) enum Address {
     Storage(String),
     Block(Dimension, BlockPos),
     Entity(Dimension, i32),
@@ -12,7 +12,7 @@ pub(super) enum Address {
 }
 
 impl Address {
-    pub(super) fn bind(
+    pub(in crate::game::commands) fn bind(
         game: &Game,
         sender: Sender,
         ctx: &Context<'_>,
@@ -25,7 +25,14 @@ impl Address {
         } else if ctx.has_literal("block") {
             let pos = world::resolve_block_pos(game, sender, ctx, key).unwrap();
             world::check_pos_loaded(game, pos)?;
-            if game.world.block_entity(pos).is_none() {
+            if game
+                .world
+                .block(pos)
+                .block()
+                .data()
+                .block_entity_type()
+                .is_none()
+            {
                 return Err(CommandError::new("commands.data.block.invalid"));
             }
             Ok(Self::Block(game.dimension(), pos))
@@ -49,12 +56,15 @@ impl Address {
             Self::Storage(id) => Some(game.world.command_storage(id).cloned().unwrap_or_default()),
             Self::Block(dim, pos) => {
                 game.enter(*dim);
-                Some(
-                    game.world
-                        .block_entity(*pos)?
-                        .data
-                        .save_nbt(*pos, game.world.game_time()),
-                )
+                let time = game.world.game_time();
+                if let Some(entity) = game.world.block_entity(*pos) {
+                    return Some(entity.data.save_nbt(*pos, time));
+                }
+                // An untouched container, say, keeps nothing to read.
+                let kind = game.world.block(*pos).block().data().block_entity_type()?;
+                let data = Compound::new().with("id", kind.name());
+                let data = crate::block_entity::BlockEntityData::from_nbt(Box::new(data));
+                Some(data.save_nbt(*pos, time))
             }
             Self::Entity(dim, id) => {
                 game.enter(*dim);
@@ -65,11 +75,17 @@ impl Address {
         }
     }
 
-    pub(super) fn count(&self, game: &mut Game, path: &Path) -> i32 {
+    /// Everything it holds, or `None` once it has gone.
+    pub(in crate::game::commands) fn load(&self, game: &mut Game) -> Option<Compound> {
         let home = game.dimension();
         let data = self.read(game);
         game.enter(home);
-        data.map_or(0, |data| matches_path(&data, &path.nodes))
+        data
+    }
+
+    pub(super) fn count(&self, game: &mut Game, path: &Path) -> i32 {
+        self.load(game)
+            .map_or(0, |data| matches_path(&data, &path.nodes))
     }
 
     pub(super) fn validate_store(&self, game: &Game, path: &Path) -> ResultOf<()> {
@@ -260,6 +276,20 @@ impl Path {
             collect_path(root, data, &self.nodes, &mut out);
         }
         out
+    }
+
+    /// The one tag matching this path inside `root`.
+    pub(in crate::game::commands) fn only<'a>(&self, root: &'a Tag) -> ResultOf<Cow<'a, Tag>> {
+        let mut matches = self.get(root);
+        match matches.len() {
+            0 => Err(CommandError::with_args(
+                "arguments.nbtpath.nothing_found",
+                [self.raw.to_string().into()],
+                None,
+            )),
+            1 => Ok(matches.remove(0)),
+            _ => Err(CommandError::new("commands.data.get.multiple")),
+        }
     }
 }
 

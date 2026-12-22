@@ -339,8 +339,8 @@ pub(in crate::game) fn poll(game: &mut Game) {
     if let Some(Execute::Native(run)) = parsed.execute
         && parsed.cursor == request.input.len()
     {
-        if parsed.context.has_literal("execute") {
-            chain::run(
+        if parsed.context.next.is_some() {
+            run::line(
                 game,
                 source,
                 &request.input,

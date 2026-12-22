@@ -265,7 +265,7 @@ fn run(game: &mut Game, source: Sender, c: &Context<'_>) -> Result<(), CommandEr
             container.changed(&mut game.world);
         }
     } else if let Some(Argument::Position(coords)) = c.get("spawn") {
-        let (pos, yaw, pitch) = source.location(game, c);
+        let (pos, yaw, pitch) = source.location(game);
         let pos = coords.position(pos, yaw, pitch);
         if !valid_teleport_position(pos) {
             return Err(CommandError::new("argument.pos.outofworld"));

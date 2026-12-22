@@ -34,12 +34,12 @@ fn join(game: &mut Game, conn: ConnId, name: &str) -> OutboundReceiver {
 /// Runs a command as the player on `conn`.
 fn run(game: &mut Game, conn: ConnId, command: &str) {
     let player = game.locate(conn).unwrap();
-    dispatch(game, Sender::Player(player), command, 4, None);
+    dispatch(game, Sender::Player(player), command, 4);
     game.enter(Dimension::Overworld);
 }
 
 fn console(game: &mut Game, command: &str) {
-    dispatch(game, Sender::Console, command, 4, None);
+    dispatch(game, Sender::Console, command, 4);
     game.enter(Dimension::Overworld);
 }
 
@@ -188,7 +188,7 @@ fn forks_and_carts_cannot_pile_up_searches() {
     }
     run(&mut game, 1, search);
     assert_eq!(chat(&mut packets), [FULL]);
-    let reading = |game: &Game| -> usize { game.later.iter().map(|c| c.job.reading()).sum() };
+    let reading = |game: &Game| -> usize { game.later.iter().map(|c| c.held.job.reading()).sum() };
     assert_eq!(reading(&game), READS);
     finish(&mut game, |game| assert!(reading(game) <= READS));
     // They all got their turn, and there is room again.

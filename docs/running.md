@@ -58,6 +58,7 @@ On first start, Glowberry writes `server.properties` in its working directory wi
 | `hardcore` | `false` | `GLOWBERRY_HARDCORE` |
 | `difficulty` | `easy` | |
 | `op-permission-level` | `4` (0 to 4) | `GLOWBERRY_OP_PERMISSION_LEVEL` |
+| `function-permission-level` | `2` (0 to 4) | `GLOWBERRY_FUNCTION_PERMISSION_LEVEL` |
 | `enforce-whitelist` | `false` | `GLOWBERRY_ENFORCE_WHITELIST` |
 | `broadcast-console-to-ops` | `true` | `GLOWBERRY_BROADCAST_CONSOLE_TO_OPS` |
 | `max-players` | `20` | |
@@ -166,6 +167,6 @@ A level 4 operator can run `/glowberry reload rtp` to install or replace it whil
 
 ## Data packs
 
-Glowberry finds directory and ZIP data packs in the world's `datapacks/` folder and in the server's `mods/` folder. It reports their contents at startup while support for loading those resources is in development. `/datapack list` shows the enabled and available packs found at startup.
+Glowberry finds directory and ZIP data packs in the world's `datapacks/` folder and in the server's `mods/` folder. It loads their recipes, advancements and functions at startup and reports what it can't use yet. `/datapack list` shows the enabled and available packs found at startup.
 
-A pack that changes world generation or adds a dimension stops the world from opening, and so does a world vanilla made with an experiment turned on. Glowberry would generate vanilla terrain into that world and the seams would stay. Take the pack out of its folder to start without it. Loading tags, recipes and loot tables from packs is [planned in stages](extensibility.md#data-packs).
+A pack that changes world generation or adds a dimension stops the world from opening, and so does a world vanilla made with an experiment turned on. Glowberry would generate vanilla terrain into that world and the seams would stay. Take the pack out of its folder to start without it. Loading tags and loot tables from packs, and `/reload`, are [planned in stages](extensibility.md#data-packs).

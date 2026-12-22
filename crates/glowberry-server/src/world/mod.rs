@@ -58,6 +58,7 @@ mod portals;
 pub mod pregen;
 #[cfg(test)]
 mod save_test;
+mod schedule;
 pub(crate) mod scheduled;
 pub(crate) mod scoreboard;
 mod sequences;
@@ -220,6 +221,9 @@ struct LevelState {
     level: LevelData,
     /// The data packs found for this world, beyond the baked one.
     packs: crate::packs::Packs,
+    functions: crate::packs::FunctionFiles,
+    /// Functions waiting for their game time.
+    schedule: schedule::Schedule,
     seed: i64,
     spawn: Spawn,
     flat: bool,
@@ -635,6 +639,7 @@ impl World {
             packs,
             lists: pack_lists,
             recipes,
+            functions,
         } = crate::packs::open(mods, dir, saved.as_ref())?;
         open(recipes)?;
         let (mut level, terrain, seed) = match saved {
@@ -769,6 +774,11 @@ impl World {
             _lock: Some(lock),
             level,
             packs,
+            functions,
+            schedule: schedule::Schedule::load(
+                glowberry_anvil::world_state::read_saved_data(&dir.join(schedule::FILE))
+                    .map(|saved| saved.map(|(data, _)| data)),
+            ),
         };
         let mut world = Self::empty(
             dimension,
@@ -841,6 +851,8 @@ impl World {
             _lock: None,
             level,
             packs: Default::default(),
+            functions: Default::default(),
+            schedule: Default::default(),
         };
         let mut world = Self::empty(
             dimension,
@@ -1161,6 +1173,11 @@ impl World {
 
     pub fn storm_active(&self) -> bool {
         self.rain_level() * self.thunder_level() > 0.9
+    }
+
+    /// The packs' function files, once.
+    pub(crate) fn take_functions(&mut self) -> crate::packs::FunctionFiles {
+        std::mem::take(&mut self.state_mut().functions)
     }
 
     pub fn packs(&self) -> &crate::packs::Packs {
@@ -2736,6 +2753,9 @@ impl World {
         self.save_command_storage();
         if self.state().save_sequences && std::mem::take(&mut self.state_mut().sequences_changed) {
             self.save_file(LevelFile::Sequences(self.state().sequences.clone()));
+        }
+        if let Some(data) = self.state_mut().schedule.unsaved() {
+            self.save_file(LevelFile::SavedData(schedule::FILE, data));
         }
         let state = self.state();
         self.save_file(LevelFile::GameRules(Box::new(state.game_rules.clone())));

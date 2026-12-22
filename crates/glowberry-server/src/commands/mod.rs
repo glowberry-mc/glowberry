@@ -11,6 +11,7 @@ mod effects;
 mod experience;
 mod feedback;
 mod forceload;
+pub(super) mod functions;
 pub(super) mod later;
 mod locate;
 mod loot;
@@ -23,6 +24,7 @@ mod recipe;
 pub(super) mod remote;
 #[cfg(test)]
 mod replay;
+mod run;
 mod scoreboard;
 mod spread;
 mod summon;
@@ -114,14 +116,10 @@ impl Sender {
         }
     }
 
-    /// A cross-dimension command can move the sender or renumber player slots.
-    fn restore(game: &mut Game, conn: Option<ConnId>) -> Self {
-        if let Some(conn) = conn {
-            Self::Player(game.locate(conn).expect("command sender online"))
-        } else {
-            game.enter(Dimension::Overworld);
-            Self::Console
-        }
+    /// The same sender by its ids. A command that moves or removes players
+    /// renumbers their slots.
+    fn pinned(self, game: &Game) -> Self {
+        Self::Branch(chain::Source::new(game, self))
     }
 
     fn conn(self, game: &Game) -> Option<ConnId> {
@@ -165,16 +163,12 @@ impl Sender {
         }
     }
 
-    fn location(self, game: &Game, context: &Context<'_>) -> ([f64; 3], f32, f32) {
+    fn location(self, game: &Game) -> ([f64; 3], f32, f32) {
         match self {
             Self::Branch(branch) => (branch.pos, branch.rot[0], branch.rot[1]),
             Self::Player(i) => {
                 let player = &game.players[i];
-                (
-                    context.origin.unwrap_or(player.position),
-                    player.yaw,
-                    player.pitch,
-                )
+                (player.position, player.yaw, player.pitch)
             }
             Self::Console => (self.origin(game).position(), 0., 0.),
             Self::Cart { pos, .. } => (pos, 0., 0.),
@@ -189,6 +183,10 @@ enum Execute {
     Native(NativeExecute),
     World(NativeExecute),
     Condition,
+    /// `/function`
+    Function,
+    /// `/return` with a value or `fail`
+    Return,
     #[cfg(feature = "plugins")]
     Plugin {
         slot: usize,
@@ -229,21 +227,28 @@ impl CommandError {
         }
     }
 
+    /// The message on one line of English, as in a log.
+    fn explain(self, input: &str) -> String {
+        let message = names::plain(&Text::translate(self.key, self.args));
+        let Some(cursor) = self.cursor else {
+            return message;
+        };
+        let before = &input[..cursor];
+        let start = tail(before);
+        let dots = if start > 0 { "..." } else { "" };
+        format!(
+            "{message} at position {}: {dots}{}<--[HERE]",
+            before.encode_utf16().count(),
+            &before[start..]
+        )
+    }
+
     fn send(self, game: &Game, source: Sender, input: &str) {
         let message = Text::translate(self.key, self.args);
         source.reply(game, Text::default().color("red").append(message));
         if let Some(cursor) = self.cursor {
             let before = &input[..cursor];
-            // Java counts UTF-16 units. Keep code points intact at the boundary.
-            let mut units = 0;
-            let start = before
-                .char_indices()
-                .rev()
-                .find_map(|(index, ch)| {
-                    units += ch.len_utf16();
-                    (units > 10).then_some(index + ch.len_utf8())
-                })
-                .unwrap_or(0);
+            let start = tail(before);
             let mut context = Text::default()
                 .color("gray")
                 .suggest_command(format!("/{input}"));
@@ -266,6 +271,19 @@ impl CommandError {
             source.reply(game, Text::default().color("red").append(context));
         }
     }
+}
+
+/// Where the last ten characters start. Java counts UTF-16 units. Keep code
+/// points intact at the boundary.
+fn tail(text: &str) -> usize {
+    let mut units = 0;
+    text.char_indices()
+        .rev()
+        .find_map(|(index, ch)| {
+            units += ch.len_utf16();
+            (units > 10).then_some(index + ch.len_utf8())
+        })
+        .unwrap_or(0)
 }
 
 pub(super) struct Commands {
@@ -483,24 +501,21 @@ pub(super) fn execute(game: &mut Game, source: usize, input: &str) {
         game.guest_execute_command(source, level, input);
         return;
     }
-    dispatch(game, source.into(), input, level, None);
+    dispatch(game, source.into(), input, level);
 }
 
-/// The permission belongs to the trusted sign, even for an operator clicking it.
+/// The permission belongs to the trusted sign, even for an operator clicking
+/// it. Nothing is said about how the command went.
 pub(super) fn sign_command(
     game: &mut Game,
     source: usize,
     pos: glowberry_protocol::packets::block::BlockPos,
     input: &str,
 ) {
-    let origin = [pos.x, pos.y, pos.z].map(|n| f64::from(n) + 0.5);
-    dispatch(
-        game,
-        source.into(),
-        input.strip_prefix('/').unwrap_or(input),
-        2,
-        Some(origin),
-    );
+    let pos = [pos.x, pos.y, pos.z].map(|n| f64::from(n) + 0.5);
+    let sign = chain::Source::at_sign(game, source, pos);
+    let input = input.strip_prefix('/').unwrap_or(input);
+    dispatch(game, Sender::Branch(sign), input, 2);
 }
 
 pub(super) fn cart_command(
@@ -522,14 +537,14 @@ pub(super) fn cart_command(
     };
     match parsed.execute {
         Some(Execute::World(run)) if parsed.context.next.is_none() => {
-            let source = chain::Source::new(game, sender, &parsed.context);
+            let source = chain::Source::new(game, sender);
             let passed = run(game, sender, &parsed.context).is_ok();
-            later::queue(game, source, &parsed.context, input, false, None);
+            later::queue(game, source, &parsed.context, input);
             passed
         }
         Some(run @ (Execute::World(_) | Execute::Condition)) => {
             let mut success = false;
-            chain::run(game, sender, input, &parsed.context, run, |outcome| {
+            run::line(game, sender, input, &parsed.context, run, |outcome| {
                 success |= outcome.is_some()
             });
             success
@@ -550,22 +565,13 @@ pub(super) fn console(game: &mut Game, line: &str) {
         Sender::Console,
         input.strip_prefix('/').unwrap_or(input),
         4,
-        None,
     );
 }
 
-fn dispatch(game: &mut Game, source: Sender, input: &str, level: u8, origin: Option<[f64; 3]>) {
-    let mut parsed = game.commands.dispatcher.parse(input, 0, level);
-    if let Some(origin) = origin {
-        parsed.context.origin = Some(origin);
-        for (_, arg) in &mut parsed.context.args {
-            if let Argument::Entity(selector, _) = arg {
-                selector.set_origin(origin);
-            }
-        }
-    }
+fn dispatch(game: &mut Game, source: Sender, input: &str, level: u8) {
+    let parsed = game.commands.dispatcher.parse(input, 0, level);
     #[cfg(not(target_arch = "wasm32"))]
-    if origin.is_none()
+    if !matches!(source, Sender::Branch(_))
         && parsed.cursor == input.len()
         && matches!(parsed.execute, Some(Execute::Native(_)))
         && profiles::defer(game, source, input, &parsed.context)
@@ -573,18 +579,22 @@ fn dispatch(game: &mut Game, source: Sender, input: &str, level: u8, origin: Opt
         return;
     }
     if parsed.cursor == input.len()
-        && parsed.context.has_literal("execute")
-        && let Some(run) = parsed.execute
+        && let Some(execute) = parsed.execute
+        && (parsed.context.next.is_some()
+            || matches!(
+                execute,
+                Execute::Condition | Execute::Function | Execute::Return
+            ))
     {
-        chain::run(game, source, input, &parsed.context, run, |_| {});
+        run::line(game, source, input, &parsed.context, execute, |_| {});
         return;
     }
     let result = match parsed.execute {
         Some(Execute::World(run) | Execute::Native(run)) if parsed.cursor == input.len() => {
             // Taken now, since the command can renumber players.
-            let sender = chain::Source::new(game, source, &parsed.context);
+            let sender = chain::Source::new(game, source);
             let result = run(game, source, &parsed.context);
-            later::queue(game, sender, &parsed.context, input, false, None);
+            later::queue(game, sender, &parsed.context, input);
             result
         }
         #[cfg(feature = "plugins")]
@@ -595,18 +605,12 @@ fn dispatch(game: &mut Game, source: Sender, input: &str, level: u8, origin: Opt
         Some(Execute::Guest) => Err(CommandError::new(
             "Fabric commands cannot run through execute",
         )),
-        _ => Err(parsed.error.unwrap_or_else(|| {
-            let key = if parsed.cursor != input.len() && parsed.node != 0 {
-                "command.unknown.argument"
-            } else {
-                "command.unknown.command"
-            };
-            CommandError::at(key, parsed.cursor)
-        })),
+        _ => Err(parsed.error(input)),
     };
     if let Err(error) = result {
         error.send(game, source, input);
     }
+    functions::run_rewards(game);
 }
 
 #[cfg(feature = "plugins")]
@@ -633,7 +637,7 @@ pub(super) fn complete(game: &mut Game, source: usize, id: i32, input: &str) {
     let start = usize::from(input.starts_with('/'));
     let dispatcher = &game.commands.dispatcher;
     let parsed = dispatcher.parse(input, start, level);
-    let (node, start) = parsed.completion;
+    let (node, mut start) = parsed.completion;
     let prefix = &input[start..];
     let lowercase = prefix.to_ascii_lowercase();
     let mut suggestions = Vec::new();
@@ -668,6 +672,12 @@ pub(super) fn complete(game: &mut Game, source: usize, id: i32, input: &str) {
                         .filter(|key| key.starts_with(&lowercase))
                         .map(|key| suggestion(&key)),
                 );
+            }
+            NodeKind::Argument(_, CommandArgument::Time { .. })
+                if prefix.parse().is_ok_and(f32::is_finite) =>
+            {
+                start = input.len();
+                suggestions.extend(["d", "s", "t"].map(suggestion));
             }
             NodeKind::Argument(_, CommandArgument::Dimension) => {
                 suggestions.extend(
@@ -770,7 +780,7 @@ pub(super) fn complete(game: &mut Game, source: usize, id: i32, input: &str) {
     } else {
         (
             input[..start].encode_utf16().count() as i32,
-            prefix.encode_utf16().count() as i32,
+            input[start..].encode_utf16().count() as i32,
         )
     };
     game.players[source].send(&CommandSuggestions {
@@ -995,6 +1005,15 @@ impl Dispatcher {
         parsed
     }
 
+    /// Why a line of a function can't run at `level`, in English.
+    fn check(&self, input: &str, level: u8) -> Result<(), String> {
+        let parsed = self.parse(input, 0, level);
+        if parsed.cursor == input.len() && parsed.execute.is_some() {
+            return Ok(());
+        }
+        Err(parsed.error(input).explain(input))
+    }
+
     fn parse_children<'a>(
         &self,
         input: &'a str,
@@ -1193,6 +1212,20 @@ struct Parsed<'a> {
     had_errors: bool,
 }
 
+impl Parsed<'_> {
+    /// Why `input` can't run.
+    fn error(self, input: &str) -> CommandError {
+        self.error.unwrap_or_else(|| {
+            let key = if self.cursor != input.len() && self.node != ROOT {
+                "command.unknown.argument"
+            } else {
+                "command.unknown.command"
+            };
+            CommandError::at(key, self.cursor)
+        })
+    }
+}
+
 #[derive(Default)]
 struct Context<'a> {
     next: Option<Box<Context<'a>>>,
@@ -1202,7 +1235,6 @@ struct Context<'a> {
     later: std::cell::Cell<Option<later::Job>>,
     permission: u8,
     raw_args: &'a str,
-    origin: Option<[f64; 3]>,
     args: Vec<(&'static str, Argument<'a>)>,
     /// Matched literal node names, innermost first.
     literals: Vec<&'a str>,
@@ -1395,8 +1427,8 @@ fn parse_arg<'a>(
             }
             Argument::String(id)
         }
+        CommandArgument::Function => Argument::String(arguments::parse_function(reader)?.into()),
         CommandArgument::Heightmap
-        | CommandArgument::Function
         | CommandArgument::FloatRange
         | CommandArgument::SlotSource
         | CommandArgument::ItemPredicate => {
@@ -1473,8 +1505,8 @@ fn parse_arg<'a>(
                 Argument::GameProfile(GameProfileTarget::Name(name))
             }
         }
-        CommandArgument::Component if reader.peek() == Some('\'') => {
-            Argument::Component(Text::plain(reader.string()?))
+        CommandArgument::Component if matches!(reader.peek(), Some('\'' | '"')) => {
+            Argument::Component(Text::plain(reader.snbt_string()?))
         }
         CommandArgument::Component => {
             let start = reader.pos;
@@ -1540,6 +1572,20 @@ fn parse_arg<'a>(
                 ));
             }
             Argument::String(full)
+        }
+        // Vanilla reads an empty id and then trips over what follows it.
+        CommandArgument::ResourceId if reader.peek().is_some_and(|ch| !ch.is_ascii_lowercase()) => {
+            let start = reader.pos;
+            Argument::String(
+                arguments::parse_resource_location(reader)
+                    .map_err(|mut error| {
+                        if reader.pos == start {
+                            error.key = "command.expected.separator";
+                        }
+                        error
+                    })?
+                    .into(),
+            )
         }
         CommandArgument::ResourceId | CommandArgument::Resource(_) => {
             Argument::String(arguments::parse_resource_location(reader)?.into())
@@ -1678,6 +1724,9 @@ impl From<Option<ConnId>> for FeedbackSource {
 
 pub(super) fn feedback(game: &Game, source: impl Into<Sender>, text: Text) {
     let source = source.into();
+    if matches!(source, Sender::Branch(branch) if branch.silent) {
+        return;
+    }
     feedback_from(game, source, &source.name(game), text);
 }
 

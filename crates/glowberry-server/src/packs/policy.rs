@@ -33,7 +33,7 @@ pub fn verdict(kind: Kind<'_>, namespace: &str, baked: bool) -> Verdict {
             Verdict::Refuse
         }
         Kind::Element(_) | Kind::Tags(_) if baked => UNAPPLIED_OVERRIDE,
-        // Inert without the system that reads it: a function nobody runs.
+        // Inert without the system that reads it: a predicate nobody tests.
         Kind::Element(_) | Kind::Tags(_) => Verdict::Count,
         Kind::Legacy(_) | Kind::Other => Verdict::Count,
     }

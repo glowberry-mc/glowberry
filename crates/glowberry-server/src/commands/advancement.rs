@@ -101,7 +101,9 @@ fn change(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
     if targets.is_empty() {
         return Err(CommandError::new("argument.entity.notfound.player"));
     }
-    let sender = source.conn(game);
+    let source = source.pinned(game);
+    let source_name = source.name(game);
+    let home = game.dimension();
     let grant = context.has_literal("grant");
     let (entries, criterion) = scope(context)?;
     let mut changed = false;
@@ -121,7 +123,7 @@ fn change(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
             game.flush_advancements(index, false, false);
         }
     }
-    let source = Sender::restore(game, sender);
+    game.enter(home);
     let mut args = Vec::<TranslationArg>::new();
     if let Some(c) = criterion {
         args.push(tree::criterion_name(c).to_owned().into());
@@ -153,6 +155,6 @@ fn change(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
     if !changed {
         return Err(CommandError::with_args(key, args, None));
     }
-    feedback(game, source, Text::translate(key, args));
+    feedback_from(game, source, &source_name, Text::translate(key, args));
     Ok(())
 }

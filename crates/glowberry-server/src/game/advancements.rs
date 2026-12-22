@@ -222,16 +222,6 @@ impl Game {
         for recipe in entry.recipes() {
             player.inventory.recipe_book_mut().award(recipe);
         }
-        static WARNED: std::sync::Mutex<std::collections::BTreeSet<&str>> =
-            std::sync::Mutex::new(std::collections::BTreeSet::new());
-        if let Some(function) = entry.function()
-            && WARNED.lock().unwrap().insert(function)
-        {
-            tracing::warn!(
-                function,
-                "advancement reward functions require data pack function support"
-            );
-        }
         if !entry.display().is_empty()
             && self
                 .world
@@ -256,6 +246,9 @@ impl Game {
                 text: &text,
                 overlay: false,
             });
+        }
+        if let Some(function) = entry.function() {
+            commands::functions::reward(self, index, function);
         }
     }
 

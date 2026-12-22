@@ -36,7 +36,7 @@ pub(super) fn suggest_types(game: &Game, _: usize, prefix: &str) -> Vec<Suggesti
 }
 
 fn summon(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
-    let (origin, yaw, pitch) = source.location(game, context);
+    let (origin, yaw, pitch) = source.location(game);
     let pos = match context.get("pos") {
         Some(Argument::Position(coords)) => {
             let origin = match source {

@@ -2,7 +2,7 @@ use super::*;
 pub(super) mod nbt;
 pub(super) mod slots;
 mod tree;
-pub(super) use tree::register;
+pub(super) use tree::{register, storage};
 
 #[cfg(test)]
 pub(super) mod tests;
@@ -33,11 +33,11 @@ pub(in crate::game) struct Source {
 
 impl Source {
     /// Who runs a command and where, in a form that outlasts this tick.
-    pub(super) fn new(game: &Game, sender: Sender, context: &Context<'_>) -> Self {
+    pub(super) fn new(game: &Game, sender: Sender) -> Self {
         if let Sender::Branch(source) = sender {
             return source;
         }
-        let (pos, yaw, pitch) = sender.location(game, context);
+        let (pos, yaw, pitch) = sender.location(game);
         let (silent, cart, actor) = match sender {
             Sender::Cart {
                 entity_id,
@@ -51,12 +51,12 @@ impl Source {
             ),
         };
         Self {
-            pos: context.origin.unwrap_or(pos),
+            pos,
             rot: [yaw, pitch],
             dim: game.dimension(),
             eyes: false,
             owner: match sender {
-                Sender::Player(i) if context.origin.is_none() => Some(game.players[i].uuid),
+                Sender::Player(i) => Some(game.players[i].uuid),
                 _ => None,
             },
             reply: sender.conn(game),
@@ -64,6 +64,25 @@ impl Source {
             cart,
             player: None,
             actor,
+        }
+    }
+
+    /// A sign's command, run for whoever clicked it.
+    pub(super) fn at_sign(game: &Game, player: usize, pos: [f64; 3]) -> Self {
+        Self {
+            pos,
+            rot: [0.; 2],
+            owner: None,
+            player: Some(player),
+            ..Self::new(game, Sender::Player(player)).silenced()
+        }
+    }
+
+    /// The same, but keeping its feedback and errors to itself.
+    pub(super) fn silenced(self) -> Self {
+        Self {
+            silent: true,
+            ..self
         }
     }
 
@@ -189,7 +208,7 @@ impl Context<'_> {
             _ => unreachable!("missing {key}"),
         }
     }
-    fn path(&self) -> &Rc<nbt::Path> {
+    pub(super) fn path(&self) -> &Rc<nbt::Path> {
         let Some(Argument::NbtPath(path)) = self.get("path") else {
             unreachable!()
         };
@@ -204,147 +223,19 @@ impl Context<'_> {
 }
 
 #[derive(Clone)]
-struct Branch {
-    source: Source,
-    stores: Option<Rc<Store>>,
-}
-
-pub(super) fn run(
-    game: &mut Game,
-    sender: Sender,
-    input: &str,
-    context: &Context<'_>,
-    run: Execute,
-    mut observe: impl FnMut(Option<i32>),
-) {
-    let home = game.dimension();
-    let source = Source::new(game, sender, context);
-    let reply = source.reply;
-    let mut branches = vec![Branch {
-        source,
-        stores: None,
-    }];
-    let mut next = Vec::new();
-    let mut step = context;
-    let limit = game
-        .world
-        .game_rules()
-        .get_int("minecraft:max_command_forks", 65536) as usize;
-    // A summon changes the executor but does not itself fork the chain.
-    let mut forked = false;
-    while let Some(inner) = step.next.as_deref() {
-        forked |= (step.get("targets").is_some() && !step.has_literal("store"))
-            || step.has_literal("on")
-            || step.has_literal("if")
-            || step.has_literal("unless");
-        if step.has_literal("function") {
-            // A missing function ends the branch silently, even for unless.
-            if let Some(branch) = branches.first() {
-                let name = step.word("name");
-                let (prefix, id) = name.strip_prefix('#').map_or(("", name), |id| ("#", id));
-                let id = format!("{prefix}{}", arguments::normalise_id(id));
-                if game.world.packs().has_function(&id) {
-                    let sender = branch.source.enter(game);
-                    sender.reply(
-                        game,
-                        Text::plain(format!("Function execution is unsupported: {name}"))
-                            .color("red"),
-                    );
-                }
-            }
-            branches.clear();
-            break;
-        }
-        if !step.has_literal("run") {
-            let mut reported = false;
-            for branch in branches.drain(..) {
-                let sender = branch.source.enter(game);
-                if let Err(error) = branch.expand(game, sender, step, &mut next) {
-                    // Report an unsupported destination once, even in a fork.
-                    if error.key == nbt::UNSUPPORTED {
-                        if !reported {
-                            sender.reply(
-                                game,
-                                Text::plain(format!("{}: {}", error.key, step.path().raw))
-                                    .color("red"),
-                            );
-                            reported = true;
-                        }
-                    } else if !forked {
-                        error.send(game, sender, input);
-                    }
-                }
-                if next.len() > limit {
-                    CommandError::with_args("command.forkLimit", [(limit as i32).into()], None)
-                        .send(game, sender, input);
-                    next.clear();
-                    break;
-                }
-            }
-            std::mem::swap(&mut branches, &mut next);
-        }
-        step = inner;
-    }
-    let max = game
-        .world
-        .game_rules()
-        .get_int("minecraft:max_command_sequence_length", 65536) as usize;
-    let mut refused = false;
-    for branch in branches.into_iter().take(max) {
-        let sender = branch.source.enter(game);
-        step.result.set(None);
-        let outcome = match run {
-            Execute::Condition => condition(game, sender, step, true),
-            Execute::Native(f) | Execute::World(f) => {
-                f(game, sender, step).map(|()| step.result.get().unwrap_or(1))
-            }
-            #[cfg(feature = "plugins")]
-            Execute::Plugin { slot, handler } => sender.player().map(|i| {
-                game.plugin_command(i, slot, handler);
-                1
-            }),
-            Execute::Guest => Err(CommandError::new(
-                "Fabric commands cannot run through execute",
-            )),
-        };
-        if later::queue(
-            game,
-            branch.source,
-            step,
-            input,
-            forked,
-            branch.stores.clone(),
-        ) {
-            // As good as passed for a command block. Stores wait.
-            observe(Some(1));
-            continue;
-        }
-        observe(outcome.as_ref().ok().copied());
-        if let Some(store) = branch.stores {
-            store.write(game, outcome.as_ref().ok().copied());
-        }
-        // Reported once, even in a fork.
-        let mut full = |error: &CommandError| {
-            error.key == later::FULL && !std::mem::replace(&mut refused, true)
-        };
-        if let Err(error) = outcome
-            && (!forked || full(&error))
-        {
-            error.send(game, sender, input);
-        }
-    }
-    if reply.is_none_or(|conn| game.locate(conn).is_none()) {
-        game.enter(home);
-    }
+pub(super) struct Branch {
+    pub(super) source: Source,
+    pub(super) stores: Option<Rc<Store>>,
 }
 
 impl Branch {
-    fn expand(
+    /// Takes one step of an `execute`, which can leave any number of branches.
+    pub(super) fn expand(
         mut self,
         game: &mut Game,
         sender: Sender,
         ctx: &Context<'_>,
-        out: &mut Vec<Self>,
+        out: &mut run::Branches,
     ) -> ResultOf<()> {
         let s = &mut self.source;
         if ctx.has_literal("if") || ctx.has_literal("unless") {
@@ -531,7 +422,12 @@ fn holders(game: &Game, sender: Sender, ctx: &Context<'_>, key: &str) -> ResultO
     Ok(names)
 }
 
-fn condition(game: &mut Game, sender: Sender, ctx: &Context<'_>, terminal: bool) -> ResultOf<i32> {
+pub(super) fn condition(
+    game: &mut Game,
+    sender: Sender,
+    ctx: &Context<'_>,
+    terminal: bool,
+) -> ResultOf<i32> {
     let unless = ctx.has_literal("unless");
     let mut counted = false;
     let pos = |key| world::resolve_block_pos(game, sender, ctx, key).unwrap();

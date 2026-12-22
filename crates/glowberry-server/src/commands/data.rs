@@ -148,18 +148,8 @@ fn entity(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
         );
         return Ok(());
     };
-    let matches = path.get(&root);
-    let tag = match matches.as_slice() {
-        [] => {
-            return Err(CommandError::with_args(
-                "arguments.nbtpath.nothing_found",
-                [path.raw.to_string().into()],
-                None,
-            ));
-        }
-        [only] => only.as_ref(),
-        _ => return Err(CommandError::new("commands.data.get.multiple")),
-    };
+    let tag = path.only(&root)?;
+    let tag = tag.as_ref();
     if let Some(&Argument::Double(scale)) = context.get("scale") {
         let Some(number) = tag.as_double() else {
             return Err(CommandError::with_args(
@@ -399,26 +389,39 @@ fn pretty_nbt(value: &Tag) -> Result<Text, CommandError> {
 
 // Leave room for modified UTF-8 expansion in a single chat component.
 pub(super) fn snbt(value: &Tag) -> Result<String, CommandError> {
-    fn append(out: &mut String, tag: &Tag, depth: usize) -> std::fmt::Result {
+    snbt_within(value, 32_000).ok_or_else(|| CommandError::new("parsing.nbt_too_complex"))
+}
+
+/// A tag's SNBT, unless it takes more than about `limit` bytes.
+pub(super) fn snbt_within(value: &Tag, limit: usize) -> Option<String> {
+    fn quoted(s: &str) -> String {
+        let json = serde_json::to_string(s).unwrap();
+        if s.contains('"') && !s.contains('\'') {
+            format!("'{}'", json[1..json.len() - 1].replace("\\\"", "\""))
+        } else {
+            json
+        }
+    }
+    fn append(out: &mut String, tag: &Tag, depth: usize, limit: usize) -> std::fmt::Result {
         use std::fmt::Write;
-        if depth >= 64 || out.len() > 32000 {
+        if depth >= 64 || out.len() > limit {
             return Err(std::fmt::Error);
         }
         match tag {
-            Tag::String(s) => out.push_str(&serde_json::to_string(s).unwrap()),
+            Tag::String(s) => out.push_str(&quoted(s)),
             Tag::Byte(n) => write!(out, "{n}b")?,
             Tag::Short(n) => write!(out, "{n}s")?,
             Tag::Int(n) => write!(out, "{n}")?,
             Tag::Long(n) => write!(out, "{n}L")?,
-            Tag::Float(n) => write!(out, "{n}f")?,
-            Tag::Double(n) => write!(out, "{n}d")?,
+            Tag::Float(n) => write!(out, "{}f", format_float(*n))?,
+            Tag::Double(n) => write!(out, "{}d", format_double(*n))?,
             Tag::List(list) => {
                 out.push('[');
                 for (i, item) in list.iter().enumerate() {
                     if i > 0 {
                         out.push(',');
                     }
-                    append(out, item, depth + 1)?;
+                    append(out, item, depth + 1, limit)?;
                 }
                 out.push(']');
             }
@@ -433,16 +436,16 @@ pub(super) fn snbt(value: &Tag) -> Result<String, CommandError> {
                     {
                         out.push_str(key);
                     } else {
-                        out.push_str(&serde_json::to_string(key).unwrap());
+                        out.push_str(&quoted(key));
                     }
                     out.push(':');
-                    append(out, item, depth + 1)?;
+                    append(out, item, depth + 1, limit)?;
                 }
                 out.push('}');
             }
-            Tag::ByteArray(bytes) => array(out, 'B', bytes, "b")?,
-            Tag::IntArray(ints) => array(out, 'I', ints, "")?,
-            Tag::LongArray(longs) => array(out, 'L', longs, "L")?,
+            Tag::ByteArray(bytes) => array(out, 'B', bytes, "B", limit)?,
+            Tag::IntArray(ints) => array(out, 'I', ints, "", limit)?,
+            Tag::LongArray(longs) => array(out, 'L', longs, "L", limit)?,
         }
         Ok(())
     }
@@ -451,11 +454,12 @@ pub(super) fn snbt(value: &Tag) -> Result<String, CommandError> {
         kind: char,
         values: &[impl std::fmt::Display],
         suffix: &str,
+        limit: usize,
     ) -> std::fmt::Result {
         use std::fmt::Write;
         write!(out, "[{kind};")?;
         for (i, n) in values.iter().enumerate() {
-            if out.len() > 32000 {
+            if out.len() > limit {
                 return Err(std::fmt::Error);
             }
             if i > 0 {
@@ -467,10 +471,8 @@ pub(super) fn snbt(value: &Tag) -> Result<String, CommandError> {
         Ok(())
     }
     let mut out = String::new();
-    if append(&mut out, value, 0).is_err() || out.len() > 32000 {
-        return Err(CommandError::new("parsing.nbt_too_complex"));
-    }
-    Ok(out)
+    let written = append(&mut out, value, 0, limit).is_ok();
+    (written && out.len() <= limit).then_some(out)
 }
 
 #[cfg(test)]
@@ -589,7 +591,7 @@ mod tests {
         let parsed = game.commands.dispatcher.parse(cmd, 0, 4);
         if let Some(run_cmd) = parsed.execute.filter(|_| parsed.cursor == cmd.len()) {
             let mut outcome = None;
-            chain::run(
+            run::line(
                 game,
                 Sender::Player(0),
                 cmd,
@@ -665,22 +667,14 @@ mod tests {
             Sender::Player(0),
             r#"summon pig 1 140 2 {NoAI:1b,Tags:["p1"],Health:7.5f}"#,
             4,
-            None,
         );
         dispatch(
             &mut game,
             Sender::Player(0),
             r#"summon pig 3 140 2 {NoAI:1b,Tags:["rider"],Passengers:[{id:"minecraft:chicken",NoAI:1b,Tags:["seat"]}]}"#,
             4,
-            None,
         );
-        dispatch(
-            &mut game,
-            Sender::Player(0),
-            "give @s diamond_sword 1",
-            4,
-            None,
-        );
+        dispatch(&mut game, Sender::Player(0), "give @s diamond_sword 1", 4);
         drain_chat(&mut rx);
 
         for (cmd, expected_outcome, expected_key) in [
@@ -919,7 +913,7 @@ mod tests {
         let mut lines = trace.lines().peekable();
         while let Some(line) = lines.next() {
             if let Some(setup) = line.strip_prefix("setup\t") {
-                dispatch(&mut game, Sender::Player(0), setup, 4, None);
+                dispatch(&mut game, Sender::Player(0), setup, 4);
                 drain_chat(&mut rx_a);
                 continue;
             }
@@ -934,13 +928,7 @@ mod tests {
                         drain_chat(&mut rx_a);
                     }
                     "player-sword" => {
-                        dispatch(
-                            &mut game,
-                            Sender::Player(0),
-                            "give @s diamond_sword 1",
-                            4,
-                            None,
-                        );
+                        dispatch(&mut game, Sender::Player(0), "give @s diamond_sword 1", 4);
                         drain_chat(&mut rx_a);
                     }
                     _ => {}

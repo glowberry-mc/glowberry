@@ -70,36 +70,6 @@ pub(in crate::game::commands) fn chat_messages(
 }
 
 #[test]
-fn execute_reports_pack_functions_once_per_fork() {
-    use crate::game::entity_chunks::tests::{join_probe, open_game};
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().join("datapacks/probe");
-    let functions = root.join("data/demo/function");
-    std::fs::create_dir_all(&functions).unwrap();
-    let major = glowberry_data::DATA_PACK_VERSION.0;
-    std::fs::write(
-        root.join("pack.mcmeta"),
-        format!(
-            r#"{{"pack":{{"description":"probe","min_format":{major},"max_format":{major}}}}}"#
-        ),
-    )
-    .unwrap();
-    std::fs::write(functions.join("check.mcfunction"), "return 1").unwrap();
-    let mut game = open_game(dir.path());
-    let mut rx = join_probe(&mut game, [0.5, 140., 2.5]);
-    join_probe(&mut game, [0.5, 140., 2.5]);
-    chat_messages(&mut rx);
-    for test in ["if", "unless"] {
-        let cmd = format!("execute as @a {test} function demo:check run say invalid");
-        dispatch(&mut game, Sender::Player(0), &cmd, 4, None);
-        assert_eq!(
-            chat_messages(&mut rx),
-            ["Function execution is unsupported: demo:check"]
-        );
-    }
-}
-
-#[test]
 fn execute_outcomes_match_vanilla() {
     use crate::game::entity_chunks::tests::{join_probe, load, open_game};
     let Some(path) = std::env::var_os("GLOWBERRY_EXECUTE_TRACE") else {
@@ -190,7 +160,7 @@ fn execute_outcomes_match_vanilla() {
         let parsed = game.commands.dispatcher.parse(cmd, 0, 4);
         let mut actual = Vec::new();
         if let Some(run_cmd) = parsed.execute.filter(|_| parsed.cursor == cmd.len()) {
-            run(
+            run::line(
                 &mut game,
                 Sender::Player(0),
                 cmd,
@@ -199,7 +169,7 @@ fn execute_outcomes_match_vanilla() {
                 |n| actual.push(n),
             );
         } else {
-            dispatch(&mut game, Sender::Player(0), cmd, 4, None);
+            dispatch(&mut game, Sender::Player(0), cmd, 4);
         }
         if cmd.starts_with("summon allay ")
             || cmd.starts_with("summon fox ")

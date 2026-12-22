@@ -216,6 +216,7 @@ pub fn run(
     }
     #[cfg(feature = "plugins")]
     game.load_plugins();
+    commands::functions::load(&mut game);
     // Stdin may stay open forever. Its sender must not keep the network
     // event channel alive during shutdown.
     let (lines, console) = std::sync::mpsc::sync_channel(32);
@@ -316,6 +317,7 @@ pub(crate) struct Game {
     trade_draws: crate::entity::mob::villager::Draws,
     /// Commands waiting for a worker or a chunk.
     later: Vec<commands::later::Later>,
+    functions: commands::functions::Functions,
     /// Connections waiting for their player file from the IO thread.
     joining: Vec<Joining>,
     next_entity_id: i32,
@@ -782,6 +784,7 @@ impl Game {
             crossings: Vec::new(),
             trade_draws: Default::default(),
             later: Vec::new(),
+            functions: Default::default(),
             joining: Vec::new(),
             next_entity_id: 1,
             ticks: 0,
@@ -889,6 +892,7 @@ impl Game {
 
     fn apply_packet(&mut self, index: usize, packet: play::Serverbound) {
         self.handle_packet(index, packet);
+        commands::functions::run_rewards(self);
         if self.guest.is_some() {
             self.finish_guest_transfers();
         }
@@ -2756,6 +2760,7 @@ impl Game {
         }
         // Vanilla ticks its levels in this order, the overworld first.
         self.enter(Dimension::Overworld);
+        commands::functions::tick(self);
         self.world.tick();
         let time = self.world.game_time();
         for dimension in Dimension::ALL {
@@ -2777,6 +2782,7 @@ impl Game {
             // A join can leave the game thread in the newcomer's dimension.
             self.enter(dimension);
             self.finish_dimension_tick();
+            commands::functions::run_rewards(self);
         }
         self.finish_maps();
         self.run_later();
@@ -2833,6 +2839,7 @@ impl Game {
             self.apply_time_weather(step);
             self.finish_joins();
             self.enter(Dimension::Overworld);
+            commands::functions::run_scheduled(self);
         }
         self.send_light_updates();
         self.run_scheduled_ticks();

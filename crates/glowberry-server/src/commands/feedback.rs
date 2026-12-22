@@ -306,7 +306,7 @@ fn playsound(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(
         .find_map(|name| SoundSource::parse(name))
         .expect("playsound source literal");
     let targets = select_players(game, source, context, "targets")?;
-    let (origin, yaw, pitch) = source.location(game, context);
+    let (origin, yaw, pitch) = source.location(game);
     let pos = match context.get("pos") {
         Some(Argument::Position(coords)) => coords.position(origin, yaw, pitch),
         _ => origin,
@@ -425,7 +425,7 @@ fn particle(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<()
     let Some(Argument::Particle(particle_id, particle_name)) = context.get("name") else {
         unreachable!()
     };
-    let (origin, yaw, pitch) = source.location(game, context);
+    let (origin, yaw, pitch) = source.location(game);
     let pos = match context.get("pos") {
         Some(Argument::Position(coords)) => coords.position(origin, yaw, pitch),
         _ => origin,

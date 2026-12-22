@@ -108,8 +108,15 @@ fn run(game: &mut Game, line: &str, reply: oneshot::Sender<String>) {
     *game.capture.get_mut() = Some(Rc::new(RefCell::new(replies)));
     game.enter(Dimension::Overworld);
     let input = line.strip_prefix('/').unwrap_or(line);
-    dispatch(game, Sender::Console, input, 4, None);
+    dispatch(game, Sender::Console, input, 4);
     finish(game);
+}
+
+#[cfg(test)]
+pub(super) fn answer(game: &mut Game, line: &str) -> String {
+    let (reply, mut answer) = oneshot::channel();
+    run(game, line, reply);
+    answer.try_recv().unwrap()
 }
 
 /// Sends the collected text, unless the command is still waiting.

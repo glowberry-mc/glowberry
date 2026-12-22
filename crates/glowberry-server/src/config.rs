@@ -56,6 +56,8 @@ pub struct Config {
     /// Seconds between status notices to management clients. Zero sends none.
     pub status_heartbeat_interval: Live<u32>,
     pub op_permission_level: Live<u8>,
+    /// What data pack functions may run.
+    pub function_permission_level: u8,
     pub max_world_size: i32,
     pub spawn_protection: Live<u32>,
     pub difficulty: Difficulty,
@@ -414,6 +416,12 @@ impl Config {
         let broadcast_console_to_ops = boolean(key, &value)?;
         let (key, value) = get("op-permission-level", "4", "GLOWBERRY_OP_PERMISSION_LEVEL");
         let op_permission_level = parse::<i32>(key, &value)?.clamp(0, 4) as u8;
+        let (key, value) = get(
+            "function-permission-level",
+            "2",
+            "GLOWBERRY_FUNCTION_PERMISSION_LEVEL",
+        );
+        let function_permission_level = parse::<i32>(key, &value)?.clamp(0, 4) as u8;
         let enabled = boolean("enable-rcon", &file.take("enable-rcon", "false"))?;
         let port = file.take("rcon.port", "25575");
         let password = Secret::from(file.take("rcon.password", ""));
@@ -489,6 +497,7 @@ impl Config {
             management,
             status_heartbeat_interval: heartbeat.into(),
             op_permission_level: op_permission_level.into(),
+            function_permission_level,
             whitelist_enabled: whitelist.eq_ignore_ascii_case("true"),
             max_world_size: parse::<i32>(
                 "max-world-size",

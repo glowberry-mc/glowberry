@@ -184,13 +184,10 @@ fn a_pack_is_reported_by_what_it_would_change() {
     );
     assert_eq!(
         report.ignored,
-        BTreeMap::from([
-            ("advancement".to_owned(), 1),
-            ("function".to_owned(), 2),
-            ("structure".to_owned(), 1),
-            ("tags/function".to_owned(), 1),
-        ])
+        BTreeMap::from([("advancement".to_owned(), 1), ("structure".to_owned(), 1),])
     );
+    assert!(report.functions.keys().eq(["tweaks:load", "tweaks:tick"]));
+    assert!(report.function_tags.keys().eq(["minecraft:tick"]));
     assert_eq!(report.legacy.iter().collect::<Vec<_>>(), ["recipes"]);
     assert!(report.refused.is_empty());
 
@@ -625,7 +622,8 @@ fn zips_overlays_and_broken_packs() {
     // The overlay for this version adds `b` and replaces `a`; the one for the
     // next version, with its biome, doesn't apply.
     let report = Report::scan(&found[1]).unwrap();
-    assert_eq!(report.ignored, BTreeMap::from([("function".to_owned(), 2)]));
+    assert!(report.functions.keys().eq(["z:a", "z:b"]));
+    assert!(report.ignored.is_empty());
     assert_eq!(report.filters, 1);
     assert!(report.refused.is_empty());
 

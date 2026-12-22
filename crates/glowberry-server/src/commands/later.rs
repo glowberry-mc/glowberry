@@ -44,14 +44,22 @@ impl Job {
     }
 }
 
+/// A command that has to wait, and what it leaves waiting.
+pub(super) struct Held {
+    pub(super) source: chain::Source,
+    pub(super) input: String,
+    /// A failed branch of a fork says nothing.
+    pub(super) quiet: bool,
+    pub(super) stores: Option<Rc<Store>>,
+    pub(super) job: Job,
+    /// The rest of its function, and whether the outcome is what that
+    /// returns.
+    pub(super) then: Option<(Box<run::Run>, bool)>,
+}
+
 /// A command under way.
 pub(in crate::game) struct Later {
-    source: chain::Source,
-    input: String,
-    /// A failed branch of a fork says nothing.
-    quiet: bool,
-    stores: Option<Rc<Store>>,
-    job: Job,
+    held: Held,
     /// The chunks last kept loaded for it.
     kept: Vec<View>,
     /// Where the replies go if it came over RCON.
@@ -61,8 +69,8 @@ pub(in crate::game) struct Later {
 impl Later {
     /// The chunks this command needs loaded in `dimension`.
     pub(in crate::game) fn views(&self, dimension: Dimension) -> impl Iterator<Item = View> {
-        let (one, many) = match &self.job {
-            _ if self.source.dimension() != dimension => (None, None),
+        let (one, many) = match &self.held.job {
+            _ if self.held.source.dimension() != dimension => (None, None),
             Job::Locate(search) => (search.load_view(), None),
             Job::Spread(spread) => (None, Some(spread.views())),
         };
@@ -70,7 +78,7 @@ impl Later {
     }
 
     pub(in crate::game) fn is_in(&self, dimension: Dimension) -> bool {
-        self.source.dimension() == dimension
+        self.held.source.dimension() == dimension
     }
 }
 
@@ -84,7 +92,10 @@ pub(super) fn room(game: &Game) -> Result<(), CommandError> {
 }
 
 fn reads_left(waiting: &[Later]) -> usize {
-    let reading = waiting.iter().map(|command| command.job.reading()).sum();
+    let reading = waiting
+        .iter()
+        .map(|command| command.held.job.reading())
+        .sum();
     READS.saturating_sub(reading)
 }
 
@@ -97,7 +108,7 @@ pub(super) fn start(
     mut job: Job,
 ) -> Result<(), CommandError> {
     // Moving a player can renumber the list a plain sender indexes.
-    let source = Sender::Branch(chain::Source::new(game, source, ctx));
+    let source = Sender::Branch(chain::Source::new(game, source));
     let room = room(game);
     // Asks for nothing it won't be here to look at.
     let mut reads = room.as_ref().map_or(0, |()| reads_left(&game.later));
@@ -112,27 +123,26 @@ pub(super) fn start(
 }
 
 /// Takes on a command that `ctx` was left waiting for.
-pub(super) fn queue(
-    game: &mut Game,
-    source: chain::Source,
-    ctx: &Context<'_>,
-    input: &str,
-    quiet: bool,
-    stores: Option<Rc<Store>>,
-) -> bool {
-    let Some(job) = ctx.later.take() else {
-        return false;
-    };
+pub(super) fn queue(game: &mut Game, source: chain::Source, ctx: &Context<'_>, input: &str) {
+    if let Some(job) = ctx.later.take() {
+        let held = Held {
+            source,
+            input: input.to_owned(),
+            quiet: false,
+            stores: None,
+            job,
+            then: None,
+        };
+        hold(game, held);
+    }
+}
+
+pub(super) fn hold(game: &mut Game, held: Held) {
     game.later.push(Later {
-        source,
-        input: input.to_owned(),
-        quiet,
-        stores,
-        job,
+        held,
         kept: Vec::new(),
         capture: game.capture.borrow().clone(),
     });
-    true
 }
 
 impl Game {
@@ -143,16 +153,16 @@ impl Game {
         }
         let mut reads = reads_left(&self.later);
         for mut command in std::mem::take(&mut self.later) {
-            let dimension = command.source.dimension();
-            if !command.source.may_go_on(self) {
+            let dimension = command.held.source.dimension();
+            if !command.held.source.may_go_on(self) {
                 // As a waiting profile lookup, it goes without a word.
                 self.enter(dimension);
                 self.views_changed |= !command.kept.is_empty();
                 continue;
             }
-            let source = command.source.enter(self);
+            let source = command.held.source.enter(self);
             self.capture.get_mut().clone_from(&command.capture);
-            let outcome = command.job.poll(self, source, &mut reads);
+            let outcome = command.held.job.poll(self, source, &mut reads);
             self.enter(dimension);
             let Poll::Ready(outcome) = outcome else {
                 if !command.views(dimension).eq(command.kept.iter().copied()) {
@@ -164,13 +174,19 @@ impl Game {
                 continue;
             };
             self.views_changed |= !command.kept.is_empty();
-            if let Some(store) = command.stores {
-                store.write(self, outcome.as_ref().ok().copied());
+            let held = command.held;
+            let value = outcome.as_ref().ok().copied();
+            if let Some(store) = held.stores {
+                store.write(self, value);
             }
             if let Err(error) = outcome
-                && !command.quiet
+                && !held.quiet
             {
-                error.send(self, source, &command.input);
+                error.send(self, source, &held.input);
+            }
+            if let Some((run, returning)) = held.then {
+                run.resume(self, value, returning);
+                self.enter(dimension);
             }
             self.capture.take();
         }

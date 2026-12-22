@@ -34,7 +34,7 @@ fn column(game: &Game, source: Sender, ctx: &Context<'_>, name: &str) -> Option<
         return None;
     };
     // Columns ignore how far up or down the source looks.
-    let (origin, yaw, _) = source.location(game, ctx);
+    let (origin, yaw, _) = source.location(game);
     let pos = pos.block_pos(origin, yaw, 0.);
     Some([pos.x, pos.z])
 }
