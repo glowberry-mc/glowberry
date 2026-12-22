@@ -672,6 +672,7 @@ impl World {
             Ok(None) => GameRules::new(WORLD_VERSION),
             Err(e) => {
                 tracing::warn!("can't read game_rules.dat ({e}); using defaults");
+                crate::damaged::keep_copy(&dir.join("data/minecraft/game_rules.dat"));
                 GameRules::new(WORLD_VERSION)
             }
         };
@@ -680,6 +681,7 @@ impl World {
             Ok(None) => WorldClocks::new(WORLD_VERSION),
             Err(e) => {
                 tracing::warn!("can't read world_clocks.dat ({e}); starting at 0");
+                crate::damaged::keep_copy(&dir.join("data/minecraft/world_clocks.dat"));
                 WorldClocks::new(WORLD_VERSION)
             }
         };
@@ -692,6 +694,7 @@ impl World {
             Ok(None) => WeatherData::new(WORLD_VERSION),
             Err(e) => {
                 tracing::warn!("can't read weather.dat ({e}); starting clear");
+                crate::damaged::keep_copy(&dir.join("data/minecraft/weather.dat"));
                 WeatherData::new(WORLD_VERSION)
             }
         };

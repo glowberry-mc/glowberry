@@ -97,6 +97,8 @@ Use `op alice` to grant the configured level and `deop alice` to revoke it. Exis
 
 Use `whitelist add alice`, `whitelist list` and `whitelist remove alice`, or edit `whitelist.json` and run `whitelist reload`. With `enforce-whitelist=true` and the whitelist on, enabling or reloading the list, removing a name or revoking operator access disconnects everyone missing from the list, including operators. An unlisted operator can still log back in. Bans in `banned-players.json` and `banned-ips.json` apply to operators too. Use `banlist`, `pardon alice` and `pardon-ip 192.0.2.1` to inspect or remove them.
 
+An entry the server can't use in any of these four files is ignored and logged with its position. It stays in the file for you to correct. The server won't start if it can't read `banned-players.json` or `banned-ips.json` at all, since that would lift every ban. If `ops.json` or `whitelist.json` can't be read, that list starts empty, so an enabled whitelist lets only operators in. The first change keeps the old file beside the new one as `ops.json.unreadable-1` or `whitelist.json.unreadable-1`. A failed `whitelist reload` keeps the list already in use.
+
 At level 2 or above, use `fetchprofile name alice`, `fetchprofile id <uuid>` or `fetchprofile entity @p`. Online lookups run in the background. Even in offline mode, vanilla asks Mojang first for name lookups such as `fetchprofile name`, `op`, `whitelist add` and `ban`. It uses the premium UUID when available. Glowberry always derives the offline UUID locally in offline mode, matching the UUID the player will log in with. A UUID alone needs a known profile in offline mode.
 
 ## Remote administration

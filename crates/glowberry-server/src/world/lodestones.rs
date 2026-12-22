@@ -45,6 +45,7 @@ impl Lodestones {
             Ok(None) => Self::default(),
             Err(error) => {
                 tracing::warn!(%error, "could not read lodestones");
+                crate::damaged::keep_copy(&path);
                 Self::default()
             }
         };

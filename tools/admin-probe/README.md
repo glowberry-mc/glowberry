@@ -8,6 +8,12 @@ Run `GLOWBERRY_ADMIN_PROBE="$ref" cargo test -p glowberry-server -- game::tests:
 
 Vanilla asks Mojang for names even in offline mode and uses the premium UUID when available. Glowberry derives the offline login UUID locally. The transcript compares the unknown UUID reply separately because vanilla can log it after shutdown starts. Online tests use a loopback fixture.
 
+## Damaged lists
+
+Run `python3 tools/admin-probe/lists.py "$ref"` with a fresh absolute directory outside the checkout, then `GLOWBERRY_LIST_TRACE="$ref" cargo test -p glowberry-server --lib damaged_lists_match_vanilla`. The script writes `ops.json`, `whitelist.json`, `banned-players.json` and `banned-ips.json` with one damaged entry or a damaged document per case. The probe loads each with Mojang's list classes, records who is listed and any error in `vanilla.json`, adds one entry and leaves the saved file under `after/`. No server starts.
+
+Vanilla silently drops an entry with no name or a bad UUID. Any other bad entry stops the read there and loses the rest of the list. A stock server then refuses to start if it was reading a ban list, but carries on with what it has for the other two and writes over the file on the next change. If a file can't be opened, it starts with an empty list even for bans. Glowberry's own rules are in [Console and operators](../../docs/running.md#console-and-operators). It also takes UUIDs without dashes and a comma after the last entry.
+
 ## Game modes
 
 Run `python3 tools/admin-probe/modes.py "$ref"` in the repository root with a fresh directory outside the checkout. This accepts the Minecraft EULA for two temporary offline servers on loopback. Set `GLOWBERRY_SERVER_JAR` to select another bundled jar. Replay both recordings with `GLOWBERRY_MODE_TRACE="$ref" python3 tools/admin-probe/modes.py target/debug/glowberry`.

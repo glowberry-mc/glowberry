@@ -328,7 +328,7 @@ pub(super) mod tests {
         let shared = Arc::new(Shared {
             online: 0.into(),
             session_id: Uuid::new_v4(),
-            admin: RwLock::new(AdminLists::load(&config.world, false)),
+            admin: RwLock::new(AdminLists::load(&config.world, false).unwrap()),
             config,
             shutdown: Default::default(),
         });
