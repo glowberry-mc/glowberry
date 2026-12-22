@@ -12,6 +12,13 @@ pub const STUNG: u8 = 4;
 pub const ROLLING: u8 = 2;
 const HOME: u8 = 16;
 const FLOWER: u8 = 32;
+/// The stages of an angry bee's attack, one at a time. The bee takes its
+/// target on a tick that can't start the attack, waits for a check, then
+/// attacks. Clients are never sent these bits and they are never saved.
+pub const ATTACK_TAKEN: u8 = 64;
+pub const ATTACK_WAITING: u8 = 128;
+pub const ATTACKING: u8 = 1;
+pub const ATTACK: u8 = ATTACK_TAKEN | ATTACK_WAITING | ATTACKING;
 
 pub(super) static BEE: MobType = MobType {
     attributes: &[
@@ -56,7 +63,10 @@ pub(super) static BEE: MobType = MobType {
     },
     hooks: MobHooks {
         neutral: Some(NeutralAnger {
-            on_clear: Some(|mob| set(mob, ROLLING, false)),
+            on_clear: Some(|mob| {
+                set(mob, ROLLING, false);
+                set_attack(mob, 0);
+            }),
             on_activate: Some(crate::game::Game::bee_anger_activated),
             alert_pack: Some(crate::game::Game::alert_bees),
             sync_metadata: true,
@@ -92,14 +102,9 @@ pub fn set(mob: &mut Mob, mask: u8, value: bool) {
     mob.state[0] = (mob.state[0] & !mask) | if value { mask } else { 0 };
 }
 
-/// While angry, `Flight::hovering` says whether the attack has started, or
-/// that the bee took its target this tick.
-pub const ATTACKING: u16 = 1;
-pub const ATTACK_TAKEN: u16 = 2;
-
-/// Whether an angry bee has started its attack.
-pub fn attacking(mob: &Mob) -> bool {
-    anger(mob).is_some() && Flight::of(mob).hovering == ATTACKING
+/// Moves a bee's attack to one of the `ATTACK` stages, or ends it with 0.
+pub fn set_attack(mob: &mut Mob, stage: u8) {
+    mob.state[0] = mob.state[0] & !ATTACK | stage;
 }
 
 #[derive(Clone, Default)]
@@ -142,8 +147,7 @@ pub fn set_flower(mob: &mut Mob, pos: Option<BlockPos>) {
 }
 
 /// During a flower visit, progress includes the approach and hovering only
-/// counts ticks close to the flower. While angry, hovering records whether
-/// the attack has started. After a sting only progress matters.
+/// counts ticks close to the flower. After a sting only progress matters.
 /// Breeding uses the other half of the shared goal memory.
 #[derive(Default)]
 pub struct Flight {

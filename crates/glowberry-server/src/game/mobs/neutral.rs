@@ -229,21 +229,28 @@ impl Game {
     /// pack mates alerted by a hit target on the activation tick even if they
     /// already ticked earlier in the same game tick.
     pub(crate) fn target_player_on_activate(&mut self, slot: Slot, index: usize) {
+        self.acquire_on_activate(slot, index);
+    }
+
+    /// Does the work of `target_player_on_activate`. Returns whether the mob
+    /// now targets the player.
+    pub(super) fn acquire_on_activate(&mut self, slot: Slot, index: usize) -> bool {
         let mob = self.entities.mob(slot);
         let Some(spec) = mob.ty.hooks.neutral else {
-            return;
+            return false;
         };
         if spec.peaceful_passive && self.world.difficulty() == Difficulty::Peaceful {
-            return;
+            return false;
         }
         let player = &self.players[index];
         let range = mob.follow_range();
-        if stored::anger(mob).is_some_and(|state| state.target.is_some())
-            && distance_squared(mob.pos, player.position) <= range * range
-        {
+        let acquired = stored::anger(mob).is_some_and(|state| state.target.is_some())
+            && distance_squared(mob.pos, player.position) <= range * range;
+        if acquired {
             let id = player.entity_id;
             take_target(self.entities.mob_mut(slot), spec, id);
         }
+        acquired
     }
 
     /// Sets or renews anger at a specific player (used by non-hit triggers such

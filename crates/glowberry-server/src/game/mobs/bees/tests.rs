@@ -7,7 +7,7 @@ use crate::{
     rng::Rng,
     world::chunk::ChunkPos,
 };
-use glowberry_anvil::Difficulty;
+use glowberry_anvil::{Difficulty, RuleValue, gamerules::find_rule};
 use glowberry_data::{ItemId, block as blocks, property::HONEY_LEVEL};
 use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::{
@@ -1270,12 +1270,197 @@ fn an_unreachable_hive_is_forgotten_before_the_worker_searches_again() {
     }
 }
 
+fn attacking(game: &Game, slot: Slot) -> bool {
+    bee::has(game.entities.mob(slot), bee::ATTACKING)
+}
+
+/// A plot with a survival player at (8.5, 80, 8.5) and a bee six blocks east.
+fn sting_plot() -> (TestWorld, Game, impl Sized, Slot) {
+    let (dir, mut game) = plot();
+    bee_ground(&mut game);
+    let packets = join_probe(&mut game, [8.5, 80., 8.5]);
+    game.set_game_mode(0, GameMode::Survival);
+    game.players[0].spawn_protection = 0;
+    game.world.set_difficulty(Difficulty::Normal);
+    let slot = game
+        .summon(bee::NAME, [14.5, 81.5, 8.5], Compound::new())
+        .unwrap();
+    (dir, game, packets, slot)
+}
+
+/// Holds the bee in place until its attack starts, which must be on one of
+/// its checks, or until it stings on that same tick.
+fn await_attack(game: &mut Game, slot: Slot, mut each_tick: impl FnMut(&mut Game)) {
+    let pos = game.entities.mob(slot).pos;
+    for _ in 0..22 {
+        each_tick(game);
+        let mob = game.entities.mob_mut(slot);
+        mob.pos = pos;
+        mob.vel = [0.; 3];
+        let check = attack_check(mob);
+        tick(game);
+        if attacking(game, slot) || bee::has(game.entities.mob(slot), bee::STUNG) {
+            assert!(check, "attack started off its check");
+            return;
+        }
+    }
+    panic!("no attack within 22 ticks");
+}
+
+/// Vanilla never drops an attack for another hit, nor puts off its start.
+/// Queue the anger directly, since a bee can't be hurt on every tick.
+#[test]
+fn hitting_a_bee_again_neither_stops_nor_delays_its_attack() {
+    let (_dir, mut game, _packets, slot) = sting_plot();
+    // The bee's age decides its checks, so start from all 20 phases.
+    for phase in 0..20 {
+        let mob = game.entities.mob_mut(slot);
+        mob.pos = [14.5, 81.5, 8.5];
+        mob.ticks = 100 + phase;
+        bee::set(mob, bee::STUNG, false);
+        game.players[0].vitals.health = 20.;
+        game.players[0].vitals.invulnerable_ticks = 0;
+        await_attack(&mut game, slot, |game| {
+            game.queue_neutral_anger(slot, 0);
+        });
+        let mut ticks = 0;
+        while !bee::has(game.entities.mob(slot), bee::STUNG) {
+            assert!(attacking(&game, slot), "phase {phase}: attack dropped");
+            assert!(ticks < 300, "phase {phase}: no sting");
+            game.queue_neutral_anger(slot, 0);
+            tick(&mut game);
+            ticks += 1;
+        }
+        assert!(!attacking(&game, slot), "attack outlived the sting");
+    }
+}
+
+/// Hovering at a flower must not pass for an attack while the player who
+/// angered the bee is out of its range.
+#[test]
+fn an_angry_bee_at_a_flower_still_waits_for_its_attack_check() {
+    let (_dir, mut game, _packets, slot) = sting_plot();
+    game.world.set_block(FLOWER, blocks::POPPY);
+    game.players[0].position = [40.5, 80., 8.5];
+    let mut ticks = 0;
+    loop {
+        assert!(ticks < 1200, "the bee never hovered at the flower");
+        // Keep the anger from running out before the bee finds the flower.
+        if ticks % 200 == 0 {
+            game.start_neutral_anger(slot, 0);
+        }
+        tick(&mut game);
+        ticks += 1;
+        let mob = game.entities.mob(slot);
+        assert!(!attacking(&game, slot), "attack without a target");
+        // Bring the player up on a tick that isn't followed by a check.
+        if Flight::of(mob).hovering == 1 {
+            break;
+        }
+    }
+    let pos = game.entities.mob(slot).pos;
+    game.players[0].position = [pos[0] + 0.5, 80., pos[2]];
+    assert!(anger(game.entities.mob(slot)).is_some());
+    await_attack(&mut game, slot, |_| {});
+}
+
+#[test]
+fn losing_the_target_ends_a_bees_attack() {
+    for loss in ["range", "death", "peaceful"] {
+        let (_dir, mut game, _packets, slot) = sting_plot();
+        game.world.set_game_rule(
+            find_rule("forgive_dead_players").unwrap(),
+            RuleValue::Bool(false),
+        );
+        game.queue_neutral_anger(slot, 0);
+        await_attack(&mut game, slot, |_| {});
+        let health = game.players[0].vitals.health;
+        match loss {
+            "range" => game.players[0].position = [40.5, 80., 8.5],
+            "death" => game.players[0].vitals.health = 0.,
+            _ => game.world.set_difficulty(Difficulty::Peaceful),
+        }
+        tick(&mut game);
+        assert!(anger(game.entities.mob(slot)).is_some(), "{loss}");
+        assert!(!attacking(&game, slot), "{loss}: attack without a target");
+
+        // Anger at a player the bee can't target changes nothing.
+        while !(game.entities.mob(slot).has_path() && attack_check(game.entities.mob(slot))) {
+            tick(&mut game);
+        }
+        let route = game.entities.mob(slot).path_target();
+        if loss != "death" {
+            assert!(game.start_neutral_anger(slot, 0));
+        }
+        assert_eq!(game.entities.mob(slot).path_target(), route, "{loss}");
+        assert!(!bee::has(game.entities.mob(slot), bee::ATTACK), "{loss}");
+        tick(&mut game);
+
+        game.players[0].position = [8.5, 80., 8.5];
+        game.players[0].vitals.health = health;
+        game.world.set_difficulty(Difficulty::Normal);
+        await_attack(&mut game, slot, |_| {});
+    }
+}
+
+/// Vanilla flies as near as it can to a player it can't reach. Around a
+/// glass box that is the cell beside the glass.
+#[test]
+fn an_attack_flies_up_to_a_player_behind_glass() {
+    let (_dir, mut game, _packets, slot) = sting_plot();
+    for x in 7..=9 {
+        for y in 80..=82 {
+            for z in 7..=9 {
+                if (x, z) != (8, 8) || y == 82 {
+                    game.world.set_block(BlockPos::new(x, y, z), blocks::GLASS);
+                }
+            }
+        }
+    }
+    game.queue_neutral_anger(slot, 0);
+    await_attack(&mut game, slot, |_| {});
+    for _ in 0..100 {
+        tick(&mut game);
+        let mob = game.entities.mob(slot);
+        assert!(!bee::has(mob, bee::STUNG), "stung through glass");
+        if block_at(mob.pos) == BlockPos::new(10, 80, 8) {
+            return;
+        }
+    }
+    panic!("the bee never came up to the glass");
+}
+
+/// Notes where an attack's route leads on `tick`. Each change after the
+/// first adds the ticks since the last one to `replans`.
+fn see_target<T: PartialEq>(
+    seen: &mut Option<(T, Option<i32>)>,
+    tick: i32,
+    target: T,
+    replans: &mut Vec<i32>,
+) {
+    match seen {
+        Some((old, changed)) if *old != target => {
+            *old = target;
+            replans.extend(changed.replace(tick).map(|last| tick - last));
+        }
+        Some(_) => {}
+        None => *seen = Some((target, None)),
+    }
+}
+
 /// One `bee-stings` trial: a player at (8.5, 80, 8.5) hits a bee `d` blocks
 /// east, held in the air (`fly`) or on the grass (`rest`) until it has had
 /// a wander route for `seed % 20` ticks. The player stands still
 /// or strafes south at 0.1 blocks a tick. Returns the tick the sting lands,
-/// or -1.
-fn sting_trial(game: &mut Game, start: &str, walk: &str, d: u32, seed: u64) -> i32 {
+/// or -1, and adds the attack's replans to `replans`.
+fn sting_trial(
+    game: &mut Game,
+    start: &str,
+    walk: &str,
+    d: u32,
+    seed: u64,
+    replans: &mut Vec<i32>,
+) -> i32 {
     game.discard_entities_for_trace();
     let player = &mut game.players[0];
     player.position = [8.5, 80., 8.5];
@@ -1286,34 +1471,35 @@ fn sting_trial(game: &mut Game, start: &str, walk: &str, d: u32, seed: u64) -> i
     player.awaiting_teleport = None;
     let y = if start == "rest" { 80. } else { 81.5 };
     let at = [8.5 + f64::from(d), y, 8.5];
-    let slot = game
-        .summon(
-            bee::NAME,
-            at,
-            Compound::new().with("Rotation", Tag::list([Tag::Float(90.), Tag::Float(0.)])),
-        )
-        .unwrap();
+    let facing = || Compound::new().with("Rotation", Tag::list([Tag::Float(90.), Tag::Float(0.)]));
+    let mut slot = game.summon(bee::NAME, at, facing()).unwrap();
+    // Goals update every other tick by entity id. In the recording a bee with
+    // an even seed updates on even ticks, so take another id if ours doesn't.
+    if !(game.entities.mob(slot).id as u64 + seed).is_multiple_of(2) {
+        game.discard_entities_for_trace();
+        slot = game.summon(bee::NAME, at, facing()).unwrap();
+    }
+    // Each seed waits a different number of ticks after the route appears,
+    // which spreads the hit over the bee's 20 tick cycle.
+    let mut extra = (seed % 20) as i32;
     let seed = seed * 31 + u64::from(d);
     game.rng = Rng::seeded(seed * 7919 + 17);
     game.world.rng = Rng::seeded(seed * 104_729 + 5);
-    // Each seed waits a different number of ticks after the route appears,
-    // which spreads the hit over the bee's 20 tick cycle.
-    let mut extra = (seed / 31 % 20) as i32;
-    for _ in 0..200 {
-        if game.entities.mob(slot).has_path() {
+    let mut held = 0;
+    while held < 200 && extra >= 0 {
+        let mob = game.entities.mob_mut(slot);
+        if mob.has_path() {
             extra -= 1;
         }
-        if extra < 0 {
-            break;
-        }
-        let mob = game.entities.mob_mut(slot);
         mob.pos = at;
         mob.vel = [0.; 3];
         tick(game);
+        held += 1;
     }
     let id = game.entities.mob(slot).id;
     game.players[0].tracking.insert(id);
     game.attack(0, id);
+    let mut route = None;
     for t in 1..=300 {
         if walk == "strafe" {
             game.players[0].position[2] += 0.1;
@@ -1323,8 +1509,21 @@ fn sting_trial(game: &mut Game, start: &str, walk: &str, d: u32, seed: u64) -> i
         if bee::has(mob, bee::STUNG) {
             return t;
         }
+        if attacking(game, slot)
+            && let Some(target) = mob.path_target()
+        {
+            see_target(&mut route, t, target, replans);
+        }
     }
     -1
+}
+
+#[derive(Default)]
+struct Stings {
+    vanilla: Vec<i32>,
+    observed: Vec<i32>,
+    vanilla_replans: Vec<i32>,
+    replans: Vec<i32>,
 }
 
 /// Replays the `bee-stings` recording. A hit bee keeps wandering until its
@@ -1338,61 +1537,77 @@ fn matches_vanilla_sting_delays() {
         return;
     };
     let text = std::fs::read_to_string(path).unwrap();
-    let mut cases = std::collections::BTreeMap::<(String, String, u32), Vec<i32>>::new();
+    let mut cases = std::collections::BTreeMap::<(&str, &str, u32), Vec<i32>>::new();
+    let mut groups = std::collections::BTreeMap::<(&str, &str), Stings>::new();
+    let mut route = None;
     for line in text.lines() {
-        let Some(rest) = line.strip_prefix("bsting ") else {
-            continue;
-        };
-        let f: Vec<&str> = rest.split(' ').collect();
-        cases
-            .entry((f[0].into(), f[1].into(), f[2].parse().unwrap()))
-            .or_default()
-            .push(f[4].parse().unwrap());
+        let f: Vec<&str> = line.split(' ').collect();
+        match f[0] {
+            "bsting" => {
+                cases
+                    .entry((f[1], f[2], f[3].parse().unwrap()))
+                    .or_default()
+                    .push(f[5].parse().unwrap());
+                route = None;
+            }
+            // An attack flies at speed 1.4 and a wandering bee at 1.
+            "btick" if f[21] == "1.4000" => {
+                let group = groups.entry((f[1], f[2])).or_default();
+                let tick = f[5].parse().unwrap();
+                see_target(&mut route, tick, f[17], &mut group.vanilla_replans);
+            }
+            _ => {}
+        }
     }
     assert!(!cases.is_empty(), "no bsting lines");
-    let (_dir, mut game) = plot();
-    bee_ground(&mut game);
-    let _packets = join_probe(&mut game, [8.5, 80., 8.5]);
-    game.set_game_mode(0, GameMode::Survival);
-    game.players[0].spawn_protection = 0;
-    game.world.set_difficulty(Difficulty::Normal);
-    let mut groups = std::collections::BTreeMap::<(String, String), (Vec<i32>, Vec<i32>)>::new();
-    for ((start, walk, d), vanilla) in &cases {
+    let (_dir, mut game, _packets, _) = sting_plot();
+    for (&(start, walk, d), vanilla) in &cases {
         assert!(!vanilla.contains(&-1), "{start} {walk} {d}: vanilla missed");
-        let observed: Vec<i32> = (0..vanilla.len() as u64)
-            .map(|seed| sting_trial(&mut game, start, walk, *d, seed))
-            .collect();
-        let group = groups.entry((start.clone(), walk.clone())).or_default();
-        group.0.extend(vanilla);
-        group.1.extend(observed);
+        let group = groups.entry((start, walk)).or_default();
+        for seed in 0..vanilla.len() as u64 {
+            let sting = sting_trial(&mut game, start, walk, d, seed, &mut group.replans);
+            group.observed.push(sting);
+        }
+        group.vanilla.extend(vanilla);
     }
-    for ((start, walk), (mut vanilla, mut observed)) in groups {
+    for ((start, walk), mut group) in groups {
         let name = format!("{start} {walk} stings");
-        assert!(!observed.contains(&-1), "{name}: Glowberry missed");
-        vanilla.sort_unstable();
-        observed.sort_unstable();
+        assert!(!group.observed.contains(&-1), "{name}: Glowberry missed");
+        group.vanilla.sort_unstable();
+        group.observed.sort_unstable();
         let tenth = |ticks: &[i32]| ticks[ticks.len() / 10];
+        let (expected_first, first) = (group.vanilla[0], group.observed[0]);
+        let (expected_tenth, tenth) = (tenth(&group.vanilla), tenth(&group.observed));
         eprintln!(
-            "{name} first and 10th percentile: vanilla {} {}, Glowberry {} {}",
-            vanilla[0],
-            tenth(&vanilla),
-            observed[0],
-            tenth(&observed)
+            "{name} first and 10th percentile: vanilla {expected_first} {expected_tenth}, Glowberry {first} {tenth}"
         );
-        // The early tail is where a sting without the wait shows up.
+        // A sting without the wait shows up at the early end. The first is
+        // a single trial, so it gets more room.
         assert!(
-            observed[0] + 10 >= vanilla[0] && (tenth(&observed) - tenth(&vanilla)).abs() <= 12,
+            first.abs_diff(expected_first) <= 12 && tenth.abs_diff(expected_tenth) <= 8,
             "{name} start too early or late"
         );
         // A bee that takes its target on a check tick flies the rest of its
         // old route first, which gives the long stings.
         let long = |ticks: &[i32]| ticks.iter().filter(|&&t| t > 110).count();
-        let (expected, actual) = (long(&vanilla), long(&observed));
+        let (expected, actual) = (long(&group.vanilla), long(&group.observed));
         eprintln!("{name} over 110 ticks: vanilla {expected}, Glowberry {actual}");
         assert!(
-            actual.abs_diff(expected) <= 2 + expected / 2,
+            actual.abs_diff(expected) <= 4 + expected / 3,
             "{name}: {actual} long stings, vanilla {expected}"
         );
-        compare_samples(&name, vanilla, observed, 8.0);
+        // A strafing player takes 10 ticks to move a block. Only the 1 in 20
+        // roll plans again sooner.
+        if walk == "strafe" {
+            let rolled =
+                |ticks: &[i32]| 100 * ticks.iter().filter(|&&t| t < 10).count() / ticks.len();
+            let (expected, actual) = (rolled(&group.vanilla_replans), rolled(&group.replans));
+            eprintln!("{name} early replans: vanilla {expected}%, Glowberry {actual}%");
+            assert!(
+                actual.abs_diff(expected) <= 6,
+                "{name}: {actual}% early replans, vanilla {expected}%"
+            );
+        }
+        compare_samples(&name, group.vanilla, group.observed, 3.0);
     }
 }

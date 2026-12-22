@@ -13,7 +13,7 @@ use crate::{
         intersects,
         mob::{
             anger, approach_angle, block_at, heading,
-            vanilla::bee::{self, ATTACK_TAKEN, ATTACKING, Flight},
+            vanilla::bee::{self, Flight},
         },
     },
     game::{effects::Living, ray::Ray},
@@ -94,7 +94,9 @@ fn approach(mob: &mut Mob, to: [f64; 3], aim: Aim) {
     };
     let (sin, cos) = f64::from(mob.yaw).to_radians().sin_cos();
     mob.vel[0] -= sin * push;
-    mob.vel[1] += dy.signum() * push;
+    // A bee level with its target pushes down, so one that lands runs along
+    // the ground instead of taking off again.
+    mob.vel[1] += if dy > 0.0 { push } else { -push };
     mob.vel[2] += cos * push;
 }
 
@@ -158,22 +160,24 @@ impl Game {
     /// A bee takes its target as its anger starts, but its attack waits for
     /// the next check. If the bee takes it on a check tick, that check only
     /// counts the bee's current route as one to the player's block, so the
-    /// attack later keeps flying it.
+    /// attack later keeps flying it. Another hit changes neither the
+    /// wait nor the attack, and nor does anger at a player it cannot target.
     pub(crate) fn bee_anger_activated(&mut self, slot: Slot, index: usize) {
-        let block = block_at(self.players[index].position);
+        let acquired = self.acquire_on_activate(slot, index);
         let mob = self.entities.mob_mut(slot);
-        let mut flight = Flight::of(mob);
-        flight.hovering = ATTACK_TAKEN;
-        flight.store(mob);
-        if attack_check(mob) {
-            mob.retarget_path(block);
+        if !acquired || bee::has(mob, bee::ATTACK) {
+            return;
         }
-        self.target_player_on_activate(slot, index);
+        bee::set_attack(mob, bee::ATTACK_TAKEN);
+        if attack_check(mob) {
+            mob.retarget_path(block_at(self.players[index].position));
+        }
     }
 
     fn defend(&mut self, slot: Slot, flight: &mut Flight) -> bool {
         let range = self.entities.mob(slot).follow_range();
         let Some(index) = self.neutral_player_target(slot, range) else {
+            bee::set_attack(self.entities.mob_mut(slot), 0);
             return false;
         };
         let victim = Living::Player(index);
@@ -182,18 +186,14 @@ impl Game {
         let close = distance_squared(mob.pos, eyes) < 4.0;
         bee::set(mob, bee::ROLLING, close);
         flight.progress = 0;
-        match flight.hovering {
-            ATTACKING => {}
-            ATTACK_TAKEN => {
-                flight.hovering = 0;
+        let start = !bee::has(mob, bee::ATTACKING);
+        if start {
+            if bee::has(mob, bee::ATTACK_TAKEN) || !attack_check(mob) {
+                bee::set_attack(mob, bee::ATTACK_WAITING);
                 self.wander_in_air(slot);
                 return true;
             }
-            _ if attack_check(mob) => flight.hovering = ATTACKING,
-            _ => {
-                self.wander_in_air(slot);
-                return true;
-            }
+            bee::set_attack(mob, bee::ATTACKING);
         }
         if hostile::melee_reach(mob.bbox(), bounds, 0.8)
             && !Ray::between(mob.pos, eyes).hits_collision(&self.world)
@@ -211,27 +211,19 @@ impl Game {
                 );
             }
         } else {
-            self.chase(slot, block_at(target.feet));
+            let mob = self.entities.mob_mut(slot);
+            mob.chase_melee(
+                &self.world,
+                &mut self.pathfinder,
+                target.feet,
+                start,
+                &mut self.rng,
+            );
+            if let Some(step) = mob.follow_path(&self.world, 1.4) {
+                approach(mob, step.point, Aim::Waypoint(1.4));
+            }
         }
         true
-    }
-
-    /// The attack keeps a route that still leads to the player's block. It
-    /// plans afresh after the player changes block, and once a route has
-    /// ended, on a 1 in 20 roll each tick.
-    fn chase(&mut self, slot: Slot, victim: BlockPos) {
-        let mob = self.entities.mob_mut(slot);
-        let search = !mob.has_path() && self.rng.below(20) == 0;
-        mob.chase_visit(
-            &self.world,
-            &mut self.pathfinder,
-            victim,
-            search,
-            &mut self.rng,
-        );
-        if let Some(step) = mob.follow_path(&self.world, 1.4) {
-            approach(mob, step.point, Aim::Waypoint(1.4));
-        }
     }
 
     // Workers sharing a flower jostle one another. Apply each bee's

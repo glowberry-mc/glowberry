@@ -282,8 +282,12 @@ impl SearchScratch {
         let evaluator = mob.ty.navigation;
         let mut view = self.view(terrain);
         let start = evaluator.start(&mut view, mob)?;
+        // A flying attack still heads for a player whose own block it can't
+        // enter, and stops as near as it gets.
+        let flying_melee = goal == Intent::Melee && mob.ty.hooks.flight.is_some();
         let destinations = if let Some(target) = target {
-            smallvec::smallvec![evaluator.project(&mut view, target)?]
+            let place = evaluator.project(&mut view, target);
+            smallvec::smallvec![place.or(flying_melee.then_some(target))?]
         } else {
             evaluator.sample(&mut view, mob, rng, goal == Intent::Panic)
         };
@@ -303,7 +307,7 @@ impl SearchScratch {
                 // A wander flight can end one block short. Partial routes
                 // help on long flights, but a local visit needs a full path.
                 None => Some(1),
-                Some(pos) if distance(start, pos) >= range => Some(0),
+                Some(pos) if flying_melee || distance(start, pos) >= range => Some(0),
                 Some(_) => None,
             }
         } else if goal == Intent::Stroll && mob.ty.hooks.swimmer.is_some() {
@@ -461,6 +465,28 @@ impl SearchScratch {
     }
 }
 
+/// A position in 256ths of a block, with the low 21 bits of each axis. That
+/// wraps every 8,192 blocks, far beyond any chase.
+fn pack_feet(feet: [f64; 3]) -> i64 {
+    feet.iter().fold(0, |bits, axis| {
+        bits << 21 | ((axis * 256.0).floor() as i64 & 0x1f_ffff)
+    })
+}
+
+/// Whether `feet` is at least a block from the packed position.
+fn moved_a_block(packed: i64, feet: [f64; 3]) -> bool {
+    let now = pack_feet(feet);
+    let squared: i64 = [0, 21, 42]
+        .into_iter()
+        .map(|shift| {
+            // Sign extend the wrapped difference.
+            let delta = ((now >> shift) - (packed >> shift)) << 43 >> 43;
+            delta * delta
+        })
+        .sum();
+    squared >= 256 * 256
+}
+
 impl Mob {
     pub(crate) fn at_waypoint(&self, point: [f64; 3]) -> bool {
         let width = self.dimensions()[0];
@@ -506,27 +532,33 @@ impl Mob {
         }
     }
 
-    /// Keeps a route that already leads to `target`, even one planned for
-    /// something else and retargeted, and otherwise plans a visit once the
-    /// recompute delay has passed. `search` says whether a mob with no route
-    /// looks for one this tick.
-    pub fn chase_visit(
+    /// Chases a target standing at `feet`. The chase plans as it starts, once
+    /// the target has moved a block from where it stood at the last plan, or
+    /// on a 1 in 20 roll, waiting 4 to 10 ticks between plans. A plan keeps
+    /// a route that already leads to the target's block, even one planned for
+    /// something else and retargeted.
+    pub fn chase_melee(
         &mut self,
         terrain: &dyn Terrain,
         finder: &mut SearchScratch,
-        target: BlockPos,
-        search: bool,
+        feet: [f64; 3],
+        start: bool,
         rng: &mut Rng,
     ) {
+        // `nav_target` only means something else with a goal pending.
+        self.nav_state.set_pending_goal(None);
         self.nav_delay = self.nav_delay.saturating_sub(1);
-        let replan = self
-            .path
-            .as_ref()
-            .map_or(search, |path| path.target != target);
-        if replan && self.nav_delay == 0 {
-            self.nav_delay = 4 + rng.below(7) as u8;
-            self.nav_state.set_pending_goal(None);
-            self.path = finder.find(terrain, self, Intent::Visit, Some(target), rng);
+        let due = start
+            || (self.nav_delay == 0
+                && (moved_a_block(self.nav_target, feet) || rng.below(20) == 0));
+        if !due {
+            return;
+        }
+        self.nav_target = pack_feet(feet);
+        self.nav_delay = 4 + rng.below(7) as u8;
+        let target = block_at(feet);
+        if self.path_target() != Some(target) {
+            self.path = finder.find(terrain, self, Intent::Melee, Some(target), rng);
         }
     }
 
@@ -1035,10 +1067,10 @@ impl Path {
         } else {
             mob.at_waypoint(point)
         };
-        // A wandering bee can aim ahead along a leg. A turn back or across an
-        // opening needs the current waypoint first.
+        // A wandering or attacking bee can aim ahead along a leg. A turn back
+        // or across an opening needs the current waypoint first.
         let ahead = mob.ty.hooks.flight.is_some()
-            && self.goal == Intent::Stroll
+            && matches!(self.goal, Intent::Stroll | Intent::Melee)
             && distance_squared(mob.pos, point) < 4.0
             && self
                 .nodes
@@ -1050,7 +1082,10 @@ impl Path {
                         .sum::<f64>()
                         > 0.0
                 });
-        if reached || ahead {
+        // An attack never turns back to the cell its route starts in.
+        let starting =
+            self.goal == Intent::Melee && self.cursor == 0 && mob.ty.hooks.flight.is_some();
+        if reached || ahead || starting {
             self.cursor += 1;
             self.node_timeout = 0;
             node = BlockPos::from_packed(*self.nodes.get(usize::from(self.cursor))?);
