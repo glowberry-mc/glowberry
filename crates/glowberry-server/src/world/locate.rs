@@ -62,7 +62,9 @@ impl BiomeSearch {
     fn search_ring(&self, sample: &mut Sampler<'_>) -> Option<Found> {
         let [from_x, _, from_z] = self.from;
         ring(self.ring).find_map(|[dx, dz]| {
-            let (x, z) = (from_x + dx * STEP, from_z + dz * STEP);
+            // Vanilla wraps round too, for a search from the last integer.
+            let x = from_x.wrapping_add(dx * STEP);
+            let z = from_z.wrapping_add(dz * STEP);
             self.heights.iter().find_map(|&y| {
                 let biome = sample([x >> 2, y >> 2, z >> 2]);
                 self.wanted.contains(&biome).then_some(([x, y, z], biome))

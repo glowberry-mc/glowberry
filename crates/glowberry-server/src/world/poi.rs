@@ -176,16 +176,18 @@ pub(crate) struct Search {
     /// Chunks still to look in and the least distance to a block of theirs.
     chunks: VecDeque<(i64, ChunkPos)>,
     best: Option<Point>,
-    reading: Option<Receiver<Option<Point>>>,
+    /// A batch the IO thread has, and its size.
+    reading: Option<(Receiver<Option<Point>>, usize)>,
 }
 
 impl Search {
     pub fn new(from: BlockPos, kinds: Kinds) -> Self {
         let centre = ChunkPos::of_block(from);
         let reach = (RANGE / 16) as i32;
+        // A search can start where the chunks around it are out of an i32.
         let axis = |from: i32, chunk: i32| {
-            let nearest = from.clamp(chunk * 16, chunk * 16 + 15);
-            (i64::from(from) - i64::from(nearest)).pow(2)
+            let (from, corner) = (i64::from(from), i64::from(chunk) * 16);
+            (from - from.clamp(corner, corner + 15)).pow(2)
         };
         let mut chunks: Vec<_> = (-reach..=reach)
             .flat_map(|dz| (-reach..=reach).map(move |dx| (dx, dz)))
@@ -212,34 +214,42 @@ impl Search {
         self.best = self.best.into_iter().chain(point).min();
     }
 
-    pub fn poll(&mut self, world: &World) -> Poll<Option<Point>> {
-        if let Some(reading) = &self.reading {
+    /// Saved chunks asked for and not yet looked through.
+    pub fn reading(&self) -> usize {
+        self.reading.as_ref().map_or(0, |&(_, chunks)| chunks)
+    }
+
+    /// `reads` is how many more saved chunks may be asked for.
+    pub fn poll(&mut self, world: &World, reads: &mut usize) -> Poll<Option<Point>> {
+        if let Some((reading, chunks)) = &self.reading {
             let Poll::Ready(point) = locate::poll(reading) else {
                 return Poll::Pending;
             };
+            *reads += chunks;
             self.reading = None;
             self.merge(point);
         }
         let mut saved = Vec::new();
         for _ in 0..LOADED {
-            let next = self
-                .chunks
-                .pop_front()
-                .filter(|&(distance, _)| self.best.is_none_or(|best| distance <= best.distance));
-            let Some((_, pos)) = next else {
+            let next = self.chunks.front();
+            let next = next
+                .filter(|(distance, _)| self.best.is_none_or(|best| *distance <= best.distance));
+            let Some(&(_, pos)) = next else {
                 self.chunks.clear();
                 break;
             };
             if let Some(chunk) = world.loaded(pos) {
                 self.merge(nearest(chunk, pos, self.from, self.kinds));
-            } else {
+            } else if saved.len() < SAVED.min(*reads) {
                 saved.push(pos);
-                if saved.len() == SAVED {
-                    break;
-                }
+            } else {
+                break;
             }
+            self.chunks.pop_front();
         }
         if !saved.is_empty() {
+            let count = saved.len();
+            *reads -= count;
             let (reply, result) = std::sync::mpsc::channel();
             world.io.send(Request::FindPoints(Batch {
                 chunks: saved,
@@ -247,7 +257,7 @@ impl Search {
                 kinds: self.kinds,
                 reply,
             }));
-            self.reading = Some(result);
+            self.reading = Some((result, count));
             return Poll::Pending;
         }
         if self.chunks.is_empty() {

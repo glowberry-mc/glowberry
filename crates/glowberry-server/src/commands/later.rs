@@ -7,6 +7,17 @@ use std::{rc::Rc, task::Poll};
 use super::{chain::Store, *};
 use crate::world::View;
 
+/// The level every command here asks for, checked again before it goes on.
+pub(super) const LEVEL: u8 = 2;
+/// Commands that can wait at once. Vanilla holds its tick up for each one,
+/// so nothing there can pile up.
+const WAITING: usize = 16;
+/// Chunks they can be waiting to read between them. Players' own chunks go
+/// through the same queue.
+const READS: usize = 16;
+/// Said even by a fork, whose errors are otherwise dropped.
+pub(super) const FULL: &str = "Too many commands are waiting. Try again shortly.";
+
 /// A finished command's result, or why it failed.
 pub(super) type Outcome = Result<i32, CommandError>;
 
@@ -16,10 +27,19 @@ pub(super) enum Job {
 }
 
 impl Job {
-    fn poll(&mut self, game: &mut Game, source: Sender) -> Poll<Outcome> {
+    /// `reads` is how many more chunks may be asked for.
+    fn poll(&mut self, game: &mut Game, source: Sender, reads: &mut usize) -> Poll<Outcome> {
         match self {
-            Self::Locate(search) => search.poll(game, source),
-            Self::Spread(spread) => spread.poll(game, source),
+            Self::Locate(search) => search.poll(game, source, reads),
+            Self::Spread(spread) => spread.poll(game, source, reads),
+        }
+    }
+
+    /// The chunks this has asked for and not yet looked at.
+    fn reading(&self) -> usize {
+        match self {
+            Self::Locate(search) => search.reading(),
+            Self::Spread(spread) => spread.reading(),
         }
     }
 }
@@ -32,6 +52,8 @@ pub(in crate::game) struct Later {
     quiet: bool,
     stores: Option<Rc<Store>>,
     job: Job,
+    /// The chunks last kept loaded for it.
+    kept: Vec<View>,
 }
 
 impl Later {
@@ -50,6 +72,20 @@ impl Later {
     }
 }
 
+/// Refuses a command that may have to wait when too many already are.
+pub(super) fn room(game: &Game) -> Result<(), CommandError> {
+    if game.later.len() < WAITING {
+        Ok(())
+    } else {
+        Err(CommandError::new(FULL))
+    }
+}
+
+fn reads_left(waiting: &[Later]) -> usize {
+    let reading = waiting.iter().map(|command| command.job.reading()).sum();
+    READS.saturating_sub(reading)
+}
+
 /// Runs a job as far as it goes now. What is left waits in the context for
 /// whoever ran the command to [`queue`].
 pub(super) fn start(
@@ -60,9 +96,15 @@ pub(super) fn start(
 ) -> Result<(), CommandError> {
     // Moving a player can renumber the list a plain sender indexes.
     let source = Sender::Branch(chain::Source::new(game, source, ctx));
-    match job.poll(game, source) {
+    let room = room(game);
+    // Asks for nothing it won't be here to look at.
+    let mut reads = room.as_ref().map_or(0, |()| reads_left(&game.later));
+    match job.poll(game, source, &mut reads) {
         Poll::Ready(outcome) => ctx.result.set(Some(outcome?)),
-        Poll::Pending => ctx.later.set(Some(job)),
+        Poll::Pending => {
+            room?;
+            ctx.later.set(Some(job));
+        }
     }
     Ok(())
 }
@@ -85,6 +127,7 @@ pub(super) fn queue(
         quiet,
         stores,
         job,
+        kept: Vec::new(),
     });
     true
 }
@@ -95,20 +138,27 @@ impl Game {
         if self.later.is_empty() {
             return;
         }
+        let mut reads = reads_left(&self.later);
         for mut command in std::mem::take(&mut self.later) {
+            let dimension = command.source.dimension();
+            if !command.source.may_go_on(self) {
+                // As a waiting profile lookup, it goes without a word.
+                self.enter(dimension);
+                self.views_changed |= !command.kept.is_empty();
+                continue;
+            }
             let source = command.source.enter(self);
-            let outcome = match command.job.poll(self, source) {
-                Poll::Pending => {
-                    let dimension = command.source.dimension();
-                    self.enter(dimension);
-                    self.views_changed |= command.views(dimension).next().is_some();
-                    self.later.push(command);
-                    continue;
+            let outcome = command.job.poll(self, source, &mut reads);
+            self.enter(dimension);
+            let Poll::Ready(outcome) = outcome else {
+                if !command.views(dimension).eq(command.kept.iter().copied()) {
+                    command.kept = command.views(dimension).collect();
+                    self.views_changed = true;
                 }
-                Poll::Ready(outcome) => outcome,
+                self.later.push(command);
+                continue;
             };
-            self.enter(command.source.dimension());
-            self.views_changed = true;
+            self.views_changed |= !command.kept.is_empty();
             if let Some(store) = command.stores {
                 store.write(self, outcome.as_ref().ok().copied());
             }
@@ -120,3 +170,6 @@ impl Game {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

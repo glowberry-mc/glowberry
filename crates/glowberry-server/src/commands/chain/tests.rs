@@ -49,7 +49,9 @@ fn execute_tree_matches_vanilla() {
     }
 }
 
-fn chat_messages(rx: &mut crate::net::OutboundReceiver) -> Vec<String> {
+pub(in crate::game::commands) fn chat_messages(
+    rx: &mut crate::net::OutboundReceiver,
+) -> Vec<String> {
     use glowberry_data::packets::play::clientbound;
     use glowberry_protocol::{
         Reader,

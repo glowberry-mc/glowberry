@@ -260,8 +260,7 @@ impl super::World {
         }
     }
 
-    /// The chunk, if its entities tick. This is what vanilla means by a
-    /// loaded chunk in a command.
+    /// The chunk, if its entities tick. `execute if loaded` asks for this.
     pub(crate) fn ticking_chunk(&self, pos: ChunkPos) -> Option<&Chunk> {
         self.loaded(pos).filter(|_| !self.forced.entities_wait(pos))
     }
