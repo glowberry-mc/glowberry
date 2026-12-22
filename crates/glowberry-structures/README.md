@@ -226,8 +226,8 @@ second.
   grown by its jigsaw features. In a full world, the surrounding deep
   dark also grows sculk across the city's rooms and walls. The seed 42
   comparison still finds sculk differences inside the piece boxes.
-- Trial spawners and vaults keep their vanilla configuration on disk.
-  Glowberry does not run their gameplay yet.
+- Trial spawners and vaults keep their vanilla configuration on disk. The
+  server runs them from that saved data.
 - Ocean monuments save their elder guardians. Glowberry has no guardian
   simulation or monument-specific natural spawning during play.
 - Mansion vindicators, evokers and allays save as entity data until

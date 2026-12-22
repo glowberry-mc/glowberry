@@ -297,6 +297,13 @@ GLOWBERRY_REDSTONE_LAYOUTS="$work/wind.txt" GLOWBERRY_REDSTONE_TRACE="$work/vani
   cargo test -p glowberry-server matches_vanilla_redstone_traces
 ```
 
+A breeze's charge has a larger burst. Make its layouts from the same circuits.
+
+```sh
+awk '/^case / {keep = $2 ~ /^wind_/} keep' tools/redstone-probe/layouts.txt |
+  sed 's/ wind_charge/ breeze_wind_charge/; s/^case wind_/case gust_/' > "$work/gust.txt"
+```
+
 ## Honey
 
 The `honey` layout drives dispensers holding bottles and shears, then
