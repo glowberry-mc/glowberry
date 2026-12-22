@@ -66,6 +66,17 @@ ENTRIES = {
     "short subject": lambda file, bad: bad | {
         subject(file): "192.0.2" if file == "banned-ips" else "1-2-3-4-5"},
     "spaced subject": lambda file, bad: bad | {subject(file): f" {bad[subject(file)]} "},
+    "long subject": changed(uuid="100000001-0002-0003-0004-000000000005"),
+    "uneven subject": changed(uuid="100000001-002-0003-0004-000000000005"),
+    "largest group": changed(uuid="7fffffffffffffff-2-3-4-5"),
+    "too large group": changed(uuid="8000000000000000-2-3-4-5"),
+    "too large last group": changed(uuid="1-2-3-4-8000000000000000"),
+    "signed group": changed(uuid="+1-2-3-4-5"),
+    "empty group": changed(uuid="1--3-4-5"),
+    "four groups": changed(uuid="1-2-3-4"),
+    "six groups": changed(uuid="1-2-3-4-5-6"),
+    "braced subject": lambda file, bad: changed(uuid=f"{{{bad.get('uuid')}}}")(file, bad),
+    "urn subject": lambda file, bad: changed(uuid=f"urn:uuid:{bad.get('uuid')}")(file, bad),
     "number name": changed(name=5),
     "null name": changed(name=None),
     "object name": changed(name={}),
@@ -112,6 +123,9 @@ def good_text(file):
 
 # Each takes the text of a good file.
 DOCUMENTS = {
+    "comment to carriage return": lambda text: "# People\r" + text,
+    "slashes to carriage return": lambda text: "// People\r" + text,
+    "comment inside to carriage return": lambda text: text.replace("[", "[ # people\r", 1),
     "missing file": lambda text: None,
     "trailing comma": lambda text: text[:-2] + ",\n]",
     "two trailing commas": lambda text: text[:-2] + ",,\n]",
@@ -137,6 +151,14 @@ DOCUMENTS = {
     "invalid utf-8": lambda text: text.encode().replace(b"Middle", b"Mid\xffdle")
         .replace(b"testing", b"test\xffing"),
 }
+
+
+# Written as they are here, since Python would round some of them.
+for number in ("18014398509481986.1", "-18014398509481982.9", "18446744073709551618",
+               "-4294967294", "42949672980e-1", "0.2E+1", "1e31", "1e999", "1e9999", "1e10000",
+               "2e-9999", "2e-10000", "1e99999999999", "[2.7]", '["2"]', '["2.7"]', '"+2"', "-0"):
+    DOCUMENTS[f"level {number}"] = lambda text, number=number: text.replace(
+        '"level": 3', f'"level": {number}', 1)
 
 
 def main():

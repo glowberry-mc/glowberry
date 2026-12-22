@@ -783,6 +783,16 @@ mod tests {
                 json!(5),
                 json!(null),
                 json!({}),
+                // Java refuses all of these too.
+                json!("100000001-0002-0003-0004-000000000005"),
+                json!("8000000000000000-2-3-4-5"),
+                json!("1-2-3-4-8000000000000000"),
+                json!("1--3-4-5"),
+                json!("1-2-3-4"),
+                json!("1-2-3-4-5-6"),
+                json!("00000000000000000000000000000002"),
+                json!("{00000000-0000-0000-0000-000000000002}"),
+                json!("urn:uuid:00000000-0000-0000-0000-000000000002"),
             ] {
                 cases.push((file, with(file, "uuid", uuid)));
             }
@@ -808,11 +818,103 @@ mod tests {
                 assert_eq!(listed(&lists, file), expected, "{file} with {bad}");
                 change(&mut lists);
                 let saved: Vec<Value> = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-                assert!(saved.contains(&bad), "{file} lost {bad}");
+                assert_eq!(saved[1], bad, "{file} moved or lost it");
                 assert_eq!(saved.len(), 4);
             }
             let names = fs::read_dir(dir.path()).unwrap();
             assert_eq!(names.count(), FILES.len(), "no copy is needed");
+        }
+    }
+
+    #[test]
+    fn an_unused_entry_keeps_its_place_and_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(OPS_FILE);
+        let bad = [
+            r#"{ "name": "A",  "name": "B", "level": 18014398509481986.1 }"#,
+            r#"["1e999", 1e999]"#,
+            "null",
+        ];
+        let op = |id| entry(OPS_FILE, id).to_string();
+        let [a, b, c] = bad;
+        let text = format!("[{a}, {}, {}, {b}, {}, {c}]", op(1), op(2), op(3));
+        fs::write(&path, text).unwrap();
+        // Checks what comes in which order, with a number for each operator.
+        let check = |expected: &[&str]| {
+            let text = fs::read_to_string(&path).unwrap();
+            let saved: Vec<&serde_json::value::RawValue> = serde_json::from_str(&text).unwrap();
+            assert_eq!(saved.len(), expected.len(), "{text}");
+            for (saved, expected) in saved.iter().zip(expected) {
+                match expected.parse::<u128>() {
+                    Ok(id) => assert!(saved.get().contains(&Uuid::from_u128(id).to_string())),
+                    Err(_) => assert_eq!(saved.get(), *expected),
+                }
+            }
+        };
+        let mut lists = AdminLists::load(dir.path(), false).unwrap();
+        lists.op(Uuid::from_u128(4), "Player4".into());
+        check(&[a, "1", "2", b, "3", c, "4"]);
+        let mut lists = AdminLists::load(dir.path(), false).unwrap();
+        lists.deop(Uuid::from_u128(1));
+        check(&[a, "2", b, "3", c, "4"]);
+        let two = lists.operators()[0].clone();
+        lists.set_operator(two);
+        check(&[a, b, "3", c, "4", "2"]);
+        for id in [2, 3, 4] {
+            lists.deop(Uuid::from_u128(id));
+        }
+        check(&bad);
+    }
+
+    #[test]
+    fn a_level_keeps_its_low_bits() {
+        let level = |level: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            let id = Uuid::from_u128(1);
+            let op = format!(r#"[{{ "uuid": "{id}", "name": "Player1", "level": {level} }}]"#);
+            fs::write(dir.path().join(OPS_FILE), op).unwrap();
+            let lists = AdminLists::load(dir.path(), false).unwrap();
+            lists.is_operator(id).then(|| lists.permission(id))
+        };
+        for number in [
+            "2",
+            "2.7",
+            "18014398509481986.1",
+            "-18014398509481982.9",
+            "18446744073709551618",
+            "-4294967294",
+            "42949672980e-1",
+            "0.2E+1",
+            "[2.7]",
+        ] {
+            assert_eq!(level(number), Some(2), "{number}");
+        }
+        for number in ["-0", "-3", "1e31", "1e9999", "2e-9999"] {
+            assert_eq!(level(number), Some(0), "{number}");
+        }
+        for number in ["1e10000", "2e-10000", "1e99999999999", r#""2.7""#, "{}"] {
+            assert_eq!(level(number), None, "{number}");
+        }
+    }
+
+    #[test]
+    fn a_ban_after_a_comment_ending_in_a_carriage_return_counts() {
+        for start in ["# People\r[", "// People\r[", "[# People\r", "[// People\r"] {
+            for file in [BANNED_PLAYERS_FILE, BANNED_IPS_FILE] {
+                let dir = tempfile::tempdir().unwrap();
+                fs::write(dir.path().join(file), good(file).replacen('[', start, 1)).unwrap();
+                // The second time round reads what the first wrote.
+                for expected in [&[1, 2, 3][..], &[1, 2, 3, 9]] {
+                    let mut lists = AdminLists::load(dir.path(), false).unwrap();
+                    assert_eq!(listed(&lists, file), expected, "{start:?}");
+                    let (id, ip) = match file {
+                        BANNED_IPS_FILE => (Uuid::max(), Ipv4Addr::new(192, 0, 2, 1).into()),
+                        _ => (Uuid::from_u128(1), LOCAL),
+                    };
+                    assert!(lists.check_login(id, ip).is_err());
+                    change(&mut lists);
+                }
+            }
         }
     }
 
@@ -855,6 +957,14 @@ mod tests {
             assert_eq!(lists.permission(Uuid::from_u128(id)), level);
         }
         let short = Uuid::parse_str("00000001-0002-0003-0004-000000000005").unwrap();
+        for id in ["100000001-002-0003-0004-000000000005", "+1-2-3-4-5"] {
+            let mut op = entry(OPS_FILE, 1);
+            op["uuid"] = id.into();
+            let dir = tempfile::tempdir().unwrap();
+            fs::write(dir.path().join(OPS_FILE), json!([op]).to_string()).unwrap();
+            let lists = AdminLists::load(dir.path(), false).unwrap();
+            assert!(lists.is_operator(short), "{id}");
+        }
         assert!(lists.is_operator(short) && lists.bypasses_player_limit(short));
         assert_eq!(lists.permission(short), 0);
         assert_eq!(lists.profile_by_id(short).unwrap().1, "7");
@@ -947,6 +1057,9 @@ mod tests {
                 let mut lists = lists.unwrap();
                 assert!(lists.check_login(Uuid::from_u128(1), LOCAL).is_err());
                 assert_eq!(lists.has_operators(), file == OPS_FILE);
+                // Starting copies nothing.
+                AdminLists::load(dir.path(), true).unwrap();
+                assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
                 let copy = |n| dir.path().join(format!("{file}.unreadable-{n}"));
                 fs::write(copy(1), "from an earlier start").unwrap();
                 change(&mut lists);
@@ -999,6 +1112,72 @@ mod tests {
                     [9]
                 );
             }
+        }
+    }
+
+    /// Nothing may replace the original until there is a copy of it.
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_copy_puts_off_the_write() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        for file in [OPS_FILE, WHITELIST_FILE] {
+            for linked in [true, false] {
+                let dir = tempfile::tempdir().unwrap();
+                let folder = dir.path().join("lists");
+                fs::create_dir(&folder).unwrap();
+                let path = folder.join(file);
+                let target = dir.path().join("target");
+                let mode = |mode| {
+                    fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+                };
+                if linked {
+                    // The link could be replaced, but a folder can't be copied.
+                    fs::create_dir(&target).unwrap();
+                    symlink(&target, &path).unwrap();
+                } else {
+                    fs::write(&path, "[{").unwrap();
+                    fs::write(path.with_extension("json.tmp"), "").unwrap();
+                    mode(0o555);
+                    if fs::write(folder.join("probe"), "").is_ok() {
+                        continue; // Nothing stops root.
+                    }
+                }
+                let copy = folder.join(format!("{file}.unreadable-1"));
+                let mut lists = AdminLists::load(&folder, true).unwrap();
+                change(&mut lists);
+                assert_eq!(listed(&lists, file), [9]);
+                assert!(!copy.exists());
+                if linked {
+                    assert_eq!(fs::read_link(&path).unwrap(), target);
+                    fs::remove_dir(&target).unwrap();
+                    fs::write(&target, "[{").unwrap();
+                } else {
+                    assert_eq!(fs::read_to_string(&path).unwrap(), "[{");
+                    mode(0o755);
+                }
+                let id = Uuid::from_u128(8);
+                lists.op(id, "Player8".into());
+                lists.whitelist_add(id, "Player8".into());
+                assert_eq!(fs::read_to_string(&copy).unwrap(), "[{");
+                let lists = AdminLists::load(&folder, true).unwrap();
+                assert_eq!(listed(&lists, file), [9, 8]);
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_of_a_symlinked_list_stays_as_it_was() {
+        for file in [OPS_FILE, WHITELIST_FILE] {
+            let dir = tempfile::tempdir().unwrap();
+            let target = dir.path().join("target");
+            fs::write(&target, "[{").unwrap();
+            std::os::unix::fs::symlink(&target, dir.path().join(file)).unwrap();
+            let mut lists = AdminLists::load(dir.path(), true).unwrap();
+            change(&mut lists);
+            fs::write(&target, "edited").unwrap();
+            let copy = dir.path().join(format!("{file}.unreadable-1"));
+            assert_eq!(fs::read_to_string(copy).unwrap(), "[{");
         }
     }
 
@@ -1072,9 +1251,7 @@ mod tests {
                         })
                         .collect(),
                 };
-                // Vanilla ignores a UUID without dashes. Glowberry takes it.
-                if result["error"].is_null() && (case != "bare subject" || file == BANNED_IPS_FILE)
-                {
+                if result["error"].is_null() {
                     assert_eq!(sorted(ours), sorted(entries), "{case}: {file}");
                 } else {
                     for entry in entries {
@@ -1083,13 +1260,15 @@ mod tests {
                 }
                 // Nothing vanilla would still have on disk may be missing.
                 change(&mut lists);
-                let who = |entry: &Value| entry.get("uuid").or(entry.get("ip")).cloned();
-                let after = read(&dir.path().join(file));
-                let after: Vec<_> = after.as_array().unwrap().iter().map(who).collect();
+                let after = fs::read_to_string(dir.path().join(file)).unwrap();
                 for entry in result["entries"].as_array().unwrap() {
                     // Both drop a ban that has run out.
                     if case != "past expires" {
-                        assert!(after.contains(&who(entry)), "{case}: {file} lost {entry}");
+                        let who = entry.get("uuid").or(entry.get("ip")).unwrap();
+                        assert!(
+                            after.contains(&who.to_string()),
+                            "{case}: {file} lost {entry}"
+                        );
                     }
                 }
             }

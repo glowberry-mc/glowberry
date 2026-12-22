@@ -12,7 +12,7 @@ Vanilla asks Mojang for names even in offline mode and uses the premium UUID whe
 
 Run `python3 tools/admin-probe/lists.py "$ref"` with a fresh absolute directory outside the checkout, then `GLOWBERRY_LIST_TRACE="$ref" cargo test -p glowberry-server --lib damaged_lists_match_vanilla`. The script writes `ops.json`, `whitelist.json`, `banned-players.json` and `banned-ips.json` with one damaged entry or a damaged document per case. The probe loads each with Mojang's list classes, records who is listed and any error in `vanilla.json`, adds one entry and leaves the saved file under `after/`. No server starts.
 
-Vanilla silently drops an entry with no name or a bad UUID. Any other bad entry stops the read there and loses the rest of the list. A stock server then refuses to start if it was reading a ban list, but carries on with what it has for the other two and writes over the file on the next change. If a file can't be opened, it starts with an empty list even for bans. Glowberry's own rules are in [Console and operators](../../docs/running.md#console-and-operators). It also takes UUIDs without dashes and a comma after the last entry.
+Vanilla silently drops an entry with no name or a bad UUID. Any other bad entry stops the read there and loses the rest of the list. A stock server then refuses to start if it was reading a ban list, but carries on with what it has for the other two and writes over the file on the next change. If a file can't be opened, it starts with an empty list even for bans. Glowberry's own rules are in [Console and operators](../../docs/running.md#console-and-operators). It also takes a comma after the last entry.
 
 ## Game modes
 

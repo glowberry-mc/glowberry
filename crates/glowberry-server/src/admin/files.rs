@@ -2,19 +2,23 @@
 //! the list its other entries, and nothing in the file is lost on a write.
 
 #[cfg(not(target_arch = "wasm32"))]
-use std::{collections::HashSet, fs, io, io::ErrorKind};
 use std::{
-    hash::Hash,
-    ops::{Deref, DerefMut},
-    path::Path,
+    collections::{BTreeMap, HashSet},
+    fs, io,
+    io::ErrorKind,
 };
+use std::{hash::Hash, ops::Deref, path::Path};
 
+#[cfg(not(target_arch = "wasm32"))]
+use serde::de::value::MapDeserializer;
 use serde::{
     Deserialize, Deserializer, Serialize, Serializer,
     de::{DeserializeOwned, Error as _},
     ser::SerializeSeq,
 };
+#[cfg(not(target_arch = "wasm32"))]
 use serde_json::Value;
+use serde_json::value::RawValue;
 #[cfg(not(target_arch = "wasm32"))]
 use tracing::warn;
 use uuid::Uuid;
@@ -34,8 +38,9 @@ pub(super) trait Listed: Serialize + DeserializeOwned {
 
 pub(super) struct List<T> {
     entries: Vec<T>,
-    /// Entries that can't be used. They go back in the file on every write.
-    unused: Vec<Value>,
+    /// Entries that can't be used, as they are in the file, each with how many
+    /// of `entries` come before it. They keep their place on every write.
+    unused: Vec<(usize, Box<RawValue>)>,
     /// Nothing in the file could be read, so the next write keeps a copy.
     unreadable: bool,
 }
@@ -57,20 +62,51 @@ impl<T> Deref for List<T> {
     }
 }
 
-impl<T> DerefMut for List<T> {
-    fn deref_mut(&mut self) -> &mut Vec<T> {
-        &mut self.entries
+impl<T> List<T> {
+    pub fn push(&mut self, entry: T) {
+        self.entries.push(entry);
+    }
+
+    pub fn remove(&mut self, index: usize) -> T {
+        shift(&mut self.unused, index);
+        self.entries.remove(index)
+    }
+
+    pub fn retain(&mut self, mut keep: impl FnMut(&T) -> bool) {
+        let mut kept = 0;
+        self.entries.retain(|entry| {
+            let keep = keep(entry);
+            if keep {
+                kept += 1;
+            } else {
+                shift(&mut self.unused, kept);
+            }
+            keep
+        });
+    }
+}
+
+/// Moves up the unused entries that come after a removed one.
+fn shift(unused: &mut [(usize, Box<RawValue>)], removed: usize) {
+    for (before, _) in unused {
+        if *before > removed {
+            *before -= 1;
+        }
     }
 }
 
 impl<T: Serialize> Serialize for List<T> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut list = serializer.serialize_seq(Some(self.entries.len() + self.unused.len()))?;
-        for entry in &self.entries {
+        let mut unused = self.unused.iter().peekable();
+        for (index, entry) in self.entries.iter().enumerate() {
+            while let Some((_, raw)) = unused.next_if(|(before, _)| *before <= index) {
+                list.serialize_element(raw)?;
+            }
             list.serialize_element(entry)?;
         }
-        for entry in &self.unused {
-            list.serialize_element(entry)?;
+        for (_, raw) in unused {
+            list.serialize_element(raw)?;
         }
         list.end()
     }
@@ -96,27 +132,21 @@ impl<T: Listed> List<T> {
             Err(error) => return Err(format!("can't read {}: {error}", T::FILE)),
         };
         let mut list = Self::default();
-        if let Ok(entries) = serde_json::from_slice(&bytes) {
-            list.entries = entries;
-        } else {
-            let values = serde_json::from_slice::<Vec<Value>>(&bytes).or_else(|error| {
-                let text = plain_json(&String::from_utf8_lossy(&bytes));
-                if text.is_empty() {
-                    return Ok(Vec::new());
-                }
-                // The first error has the position in the file as it is.
-                serde_json::from_str(&text).map_err(|_| format!("can't parse {}: {error}", T::FILE))
-            })?;
-            for (index, value) in values.into_iter().enumerate() {
-                match T::deserialize(&value) {
-                    Ok(entry) => list.entries.push(entry),
-                    Err(error) => {
-                        let (file, number) = (T::FILE, index + 1);
-                        warn!(
-                            "ignoring entry {number} in {file}, which stays in the file: {error}"
-                        );
-                        list.unused.push(value);
-                    }
+        let values = serde_json::from_slice::<Vec<Box<RawValue>>>(&bytes).or_else(|error| {
+            let text = plain_json(&String::from_utf8_lossy(&bytes));
+            if text.is_empty() {
+                return Ok(Vec::new());
+            }
+            // The first error has the position in the file as it is.
+            serde_json::from_str(&text).map_err(|_| format!("can't parse {}: {error}", T::FILE))
+        })?;
+        for (index, value) in values.into_iter().enumerate() {
+            match read_entry(&value) {
+                Ok(entry) => list.entries.push(entry),
+                Err(error) => {
+                    let (file, number) = (T::FILE, index + 1);
+                    warn!("ignoring entry {number} in {file}, which stays in the file: {error}");
+                    list.unused.push((list.entries.len(), value));
                 }
             }
         }
@@ -130,7 +160,7 @@ impl<T: Listed> List<T> {
         let mut last: Vec<bool> = newest.map(|entry| seen.insert(entry.key())).collect();
         drop(seen);
         if last.contains(&false) {
-            self.entries.retain(|_| last.pop() == Some(true));
+            self.retain(|_| last.pop() == Some(true));
         }
     }
 
@@ -166,7 +196,7 @@ impl<T: Listed> List<T> {
             .map_err(io::Error::from)
             .and_then(|bytes| fs::write(&temp, bytes));
         if written.is_ok() && self.unreadable {
-            if !crate::damaged::keep_copy(&path) {
+            if !keep_copy(&path) {
                 warn!("not saving the change to {}", T::FILE);
                 return;
             }
@@ -178,18 +208,58 @@ impl<T: Listed> List<T> {
     }
 }
 
+/// The last of two fields with one name counts, as in vanilla.
+#[cfg(not(target_arch = "wasm32"))]
+fn read_entry<T: Listed>(entry: &RawValue) -> Result<T, serde_json::Error> {
+    let fields = serde_json::from_str::<BTreeMap<String, &RawValue>>(entry.get())
+        .map_err(|_| serde_json::Error::custom("it is not an object"))?;
+    T::deserialize(MapDeserializer::new(fields.into_iter()))
+}
+
+/// Keeps a file that is about to be replaced as `<name>.unreadable-1`, or the
+/// next free number, and logs it. A link needs no permission to read the file
+/// and leaves it in place until something is renamed over it. A symlink's
+/// target stays open to edits, so that is copied. False if the file would be
+/// lost.
+#[cfg(not(target_arch = "wasm32"))]
+fn keep_copy(path: &Path) -> bool {
+    let copy = (1..)
+        .map(|n| path.with_extension(format!("json.unreadable-{n}")))
+        .find(|copy| fs::symlink_metadata(copy).is_err())
+        .expect("a free name");
+    let kept = if path.is_symlink() {
+        fs::copy(path, &copy).map(drop).inspect_err(|_| {
+            // Half a copy is no use.
+            let _ = fs::remove_file(&copy);
+        })
+    } else {
+        fs::hard_link(path, &copy).or_else(|_| fs::rename(path, &copy))
+    };
+    let (from, to) = (path.display(), copy.display());
+    match kept {
+        Ok(()) => warn!("kept the unreadable {from} as {to}"),
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => {
+            warn!(%error, "could not keep a copy of {from}");
+            return false;
+        }
+    }
+    true
+}
+
 /// Rewrites what vanilla also takes as JSON: a byte order mark, comments,
 /// single quotes, bare words and semicolons between entries. A comma before a
 /// closing bracket goes too, which stops vanilla from starting.
 #[cfg(not(target_arch = "wasm32"))]
 fn plain_json(text: &str) -> String {
+    let line_end = ['\n', '\r'];
     let mut out = String::with_capacity(text.len());
     let mut rest = text.trim_start_matches('\u{feff}').trim_start();
     while let Some(c) = rest.chars().next() {
         let tail = &rest[c.len_utf8()..];
         rest = match c {
-            '#' => tail.split_once('\n').map_or("", |(_, tail)| tail),
-            '/' if tail.starts_with('/') => tail.split_once('\n').map_or("", |(_, tail)| tail),
+            '#' => tail.split_once(line_end).map_or("", |(_, tail)| tail),
+            '/' if tail.starts_with('/') => tail.split_once(line_end).map_or("", |(_, tail)| tail),
             '/' if tail.starts_with('*') => match tail[1..].split_once("*/") {
                 Some((_, tail)) => tail,
                 None => {
@@ -218,7 +288,7 @@ fn plain_json(text: &str) -> String {
                     .unwrap_or(rest.len())
                     .max(c.len_utf8());
                 let word = &rest[..end];
-                if serde_json::from_str::<Value>(word).is_ok() {
+                if serde_json::from_str::<&RawValue>(word).is_ok() {
                     out.push_str(word);
                 } else {
                     out.push_str(&Value::from(word).to_string());
@@ -258,25 +328,34 @@ fn quoted<'a>(quote: char, text: &'a str, out: &mut String) -> &'a str {
     chars.as_str()
 }
 
-/// What vanilla takes as text: any single value, even alone in a list.
-fn text(value: Value) -> Result<String, Value> {
-    match value {
-        Value::String(text) => Ok(text),
-        Value::Number(number) => Ok(number.to_string()),
-        Value::Bool(flag) => Ok(flag.to_string()),
-        Value::Array(mut only) if only.len() == 1 => text(only.remove(0)),
-        other => Err(other),
+/// Vanilla takes a list of one value for the value itself.
+fn single(raw: &RawValue) -> &str {
+    let mut value = raw.get();
+    while let Ok([only]) = serde_json::from_str::<[&RawValue; 1]>(value) {
+        value = only.get();
+    }
+    value
+}
+
+/// What vanilla takes as text: any single value, with a number as written.
+fn text(raw: &RawValue) -> Option<String> {
+    let value = single(raw);
+    match value.as_bytes()[0] {
+        b'"' => serde_json::from_str(value).ok(),
+        b'[' | b'{' | b'n' => None,
+        _ => Some(value.to_owned()),
     }
 }
 
 pub(super) fn read_text<'de, D: Deserializer<'de>>(input: D) -> Result<String, D::Error> {
-    text(Value::deserialize(input)?)
-        .map_err(|value| D::Error::custom(format!("{value} is not text")))
+    let raw = <&RawValue>::deserialize(input)?;
+    text(raw).ok_or_else(|| D::Error::custom(format!("{raw} is not text")))
 }
 
 /// A bad date, source or reason never lifts a ban.
 pub(super) fn read_ban_text<'de, D: Deserializer<'de>>(input: D) -> Result<String, D::Error> {
-    Ok(text(Value::deserialize(input)?).unwrap_or_else(|value| value.to_string()))
+    let raw = <&RawValue>::deserialize(input)?;
+    Ok(text(raw).unwrap_or_else(|| raw.to_string()))
 }
 
 /// Keeps whatever it can't read as a date. Such a ban never ends.
@@ -291,15 +370,41 @@ pub(super) fn read_flag<'de, D: Deserializer<'de>>(input: D) -> Result<bool, D::
 
 /// Vanilla cuts a number down to 32 bits, then to the levels there are.
 pub(super) fn read_level<'de, D: Deserializer<'de>>(input: D) -> Result<u8, D::Error> {
-    let level = match Value::deserialize(input)? {
-        Value::Number(number) => number
-            .as_i64()
-            .or_else(|| number.as_f64().map(|level| level as i64))
-            .map(|level| level as i32),
-        other => text(other).ok().and_then(|text| text.parse().ok()),
+    let raw = <&RawValue>::deserialize(input)?;
+    let level = if single(raw).starts_with('"') {
+        text(raw).and_then(|text| text.parse().ok())
+    } else {
+        low_bits(single(raw))
     };
-    let level = level.ok_or_else(|| D::Error::custom("the level is not a number"))?;
+    let level = level.ok_or_else(|| D::Error::custom(format!("{raw} is not a level")))?;
     Ok(level.clamp(0, 4) as u8)
+}
+
+/// The low 32 bits of the whole part of a JSON number. Works on the digits,
+/// since a float can't hold them all.
+fn low_bits(number: &str) -> Option<i32> {
+    let (sign, digits) = match number.strip_prefix('-') {
+        Some(digits) => (-1, digits),
+        None => (1, number),
+    };
+    let (digits, exponent) = digits.split_once(['e', 'E']).unwrap_or((digits, "0"));
+    let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
+    let exponent: i64 = exponent.parse().ok()?;
+    // Vanilla refuses a number whose point is this far out.
+    if (fraction.len() as i64).checked_sub(exponent)?.abs() >= 10_000 {
+        return None;
+    }
+    let length = whole.len() as i64 + exponent;
+    let digits = whole.bytes().chain(fraction.bytes());
+    let mut bits = 0_i32;
+    for digit in digits
+        .chain(std::iter::repeat(b'0'))
+        .take(length.max(0) as usize)
+    {
+        let digit = char::from(digit).to_digit(10)?;
+        bits = bits.wrapping_mul(10).wrapping_add(digit as i32);
+    }
+    Some(bits.wrapping_mul(sign))
 }
 
 pub(super) mod uuid_text {
@@ -311,20 +416,22 @@ pub(super) mod uuid_text {
 
     pub fn deserialize<'de, D: Deserializer<'de>>(input: D) -> Result<Uuid, D::Error> {
         let text = read_text(input)?;
-        Uuid::parse_str(&text)
-            .ok()
-            .or_else(|| short_uuid(&text))
-            .ok_or_else(|| D::Error::custom(format!("{text:?} is not a UUID")))
+        parse_uuid(&text).ok_or_else(|| D::Error::custom(format!("{text:?} is not a UUID")))
     }
 }
 
-/// Vanilla takes five groups of any length and keeps the low digits of each.
-fn short_uuid(text: &str) -> Option<Uuid> {
+/// Takes only what Java does, so nobody is let in by an id vanilla refuses:
+/// up to 36 characters in five groups, each a signed 64-bit number. The low
+/// digits of each group count.
+fn parse_uuid(text: &str) -> Option<Uuid> {
+    if text.len() > 36 {
+        return None;
+    }
     let groups = text
         .split('-')
-        .map(|group| u64::from_str_radix(group, 16).ok());
+        .map(|group| i64::from_str_radix(group, 16).ok());
     let [a, b, c, d, e] = groups.collect::<Option<Vec<_>>>()?.try_into().ok()?;
-    let low = u64::from(d as u16) << 48 | e & 0xffff_ffff_ffff;
+    let low = u64::from(d as u16) << 48 | e as u64 & 0xffff_ffff_ffff;
     let high = u64::from(a as u32) << 32 | u64::from(b as u16) << 16 | u64::from(c as u16);
     Some(Uuid::from_u64_pair(high, low))
 }
