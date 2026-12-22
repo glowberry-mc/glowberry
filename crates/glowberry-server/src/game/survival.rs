@@ -938,6 +938,7 @@ impl Game {
                 block::Effect::CopperGolem { pos } => self.build_copper_golem(pos),
                 block::Effect::BuildWither { pos } => self.build_wither(pos),
                 block::Effect::BuildDefender { pos } => self.build_defender(pos),
+                block::Effect::Hatch { pos, young, count } => self.hatch(pos, young, count),
                 block::Effect::UseRespawnBlock { entity_id, pos } => {
                     if let Some(index) = self.players.iter().position(|p| p.entity_id == entity_id)
                     {
@@ -1198,6 +1199,8 @@ impl Game {
                 );
             }
             self.land_on_block(bounds, distance, true);
+            let feet = crate::entity::mob::block_at([to[0], to[1] - 0.000_001, to[2]]);
+            self.tread_on_eggs(feet, Living::Player(index), true);
         }
         if let Some(height) = fall {
             let start = [to[0], to[1] + height, to[2]];
@@ -1293,6 +1296,35 @@ impl Game {
         }
     }
 
+    /// Eggs give way under one step in a hundred and one landing in three.
+    pub(super) fn tread_on_eggs(&mut self, pos: BlockPos, entity: Living, landed: bool) {
+        let state = self.world.block(pos);
+        if self.rules.behaviour(state).family
+            != glowberry_block_updates::block::vanilla::Family::TurtleEgg
+        {
+            return;
+        }
+        let careful = match entity {
+            Living::Player(index) => !landed && self.players[index].sneaking,
+            Living::Mob(slot) => {
+                let hooks = &self.entities.mob(slot).ty.hooks;
+                hooks.spares_eggs
+                    || (landed && hooks.raids_eggs)
+                    || !self
+                        .world
+                        .game_rules()
+                        .get_bool("minecraft:mob_griefing", true)
+            }
+        };
+        if careful || self.world.rng.below(if landed { 3 } else { 100 }) != 0 {
+            return;
+        }
+        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        block::trample_eggs(&mut level, pos, state);
+        let effects = level.effects;
+        self.apply_effects(effects);
+    }
+
     pub(super) fn tick_player_footing(&mut self, index: usize) {
         let player = &self.players[index];
         if player.on_ground && player.game_mode != GameMode::Spectator && !player.vitals.is_dead() {
@@ -1306,6 +1338,7 @@ impl Game {
             (at[1] - 0.000_001).floor() as i32,
             at[2].floor() as i32,
         );
+        self.tread_on_eggs(pos, entity, false);
         let state = self.world.block(pos);
         if state.block() == glowberry_data::block::MAGMA_BLOCK.block()
             && !matches!(entity, Living::Player(i) if self.players[i].sneaking)

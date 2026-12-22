@@ -67,6 +67,11 @@ pub fn sun_angle(ticks: i64) -> f32 {
     bezier((low + high) / 2.0, CURVE[1], CURVE[3]) as f32 * TAU
 }
 
+/// `gameplay/turtle_egg_hatch_chance` is certain for the hour before dawn.
+pub fn eggs_ripen(ticks: i64) -> bool {
+    (21_062..21_905).contains(&ticks.rem_euclid(DAY))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -22,6 +22,7 @@ pub use engine::{
 use glowberry_block_updates::block as engine;
 use glowberry_data::property::Direction;
 use glowberry_protocol::packets::block::BlockPos;
+pub(crate) use vanilla::egg::{crush as crush_eggs, trample as trample_eggs};
 #[cfg(test)]
 pub(crate) use vanilla::grow_test_tree;
 pub(crate) use vanilla::wither;

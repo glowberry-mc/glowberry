@@ -4,7 +4,7 @@ use crate::block::Host;
 use glowberry_data::{
     BlockId, BlockState, FluidId, Property, block,
     property::{
-        AGE, BOTTOM, DOUBLE_BLOCK_HALF, Direction, FACING, FLOWER_AMOUNT, HANGING, PICKLES,
+        AGE, BOTTOM, DOUBLE_BLOCK_HALF, Direction, EGGS, FACING, FLOWER_AMOUNT, HANGING, PICKLES,
         SEGMENT_AMOUNT, TallHalf, WATERLOGGED,
     },
     tags,
@@ -13,7 +13,7 @@ use glowberry_protocol::packets::block::BlockPos;
 
 use super::{Behaviour, BlockWorld, Placing, has, set, unless, waterlog};
 use crate::block::{
-    DirectionExt, HORIZONTAL, NEIGHBOUR_ORDER, NeighbourChange, Support, flags, relative,
+    DirectionExt, Effect, HORIZONTAL, NEIGHBOUR_ORDER, NeighbourChange, Support, flags, relative,
 };
 
 fn below<W: Host>(level: &BlockWorld<'_, W>, pos: BlockPos) -> BlockState {
@@ -370,6 +370,38 @@ impl<W: Host> Behaviour<W> {
 }
 
 impl<W: Host> Behaviour<W> {
+    /// Up to four eggs share a block. The host hatches and tramples them.
+    pub const TURTLE_EGG: Self = Behaviour {
+        placement: |context, block| {
+            let current = context.block(context.pos());
+            if current.block() == block {
+                current.with(EGGS, (current.get(EGGS)? + 1).min(4))
+            } else {
+                Some(block.default_state())
+            }
+        },
+        replaceable: |context, state| {
+            !context.sneaking()
+                && context.item.item() == state.block().as_item()
+                && state.get(EGGS) != Some(4)
+        },
+        after_break: |level, pos, state, _| {
+            crack_egg(level, pos, state);
+        },
+        ..Behaviour::LIVE
+    };
+}
+
+/// Takes one egg from a clutch and leaves the rest where they were.
+fn crack_egg<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
+    if let Some(left) = state.get(EGGS).filter(|&eggs| eggs > 1)
+        && let Some(state) = state.with(EGGS, left - 1)
+    {
+        level.set_block(pos, state, flags::SEND);
+    }
+}
+
+impl<W: Host> Behaviour<W> {
     pub const SEA_PICKLE: Self = Behaviour {
         placement: |context, block| {
             let current = context.block(context.pos());
@@ -424,6 +456,28 @@ impl<W: Host> Behaviour<W> {
                 && level.block(pos).data().fluid.is_empty()
         },
         reshape: reshape_unsupported,
+        on_write: |level, pos, _, _| {
+            if let Some(rng) = level.block_random() {
+                let delay = 3600 + W::block_roll(rng, 8400) as u32;
+                level.schedule_tick(pos, delay);
+            }
+        },
+        scheduled_tick: |level, pos, state| {
+            if !(level.behaviour(state).supported)(level, pos, state) {
+                level.set_block(pos, block::AIR, flags::DEFAULT);
+                return;
+            }
+            let count = level
+                .block_random()
+                .map_or(0, |rng| 2 + W::block_roll(rng, 4)) as u8;
+            level.set_block(pos, block::AIR, flags::DEFAULT);
+            level.play_sound(None, pos, "minecraft:block.frogspawn.hatch", 1.0, 1.0);
+            level.emit(Effect::Hatch {
+                pos,
+                young: "minecraft:tadpole",
+                count,
+            });
+        },
         ..Behaviour::LIVE
     };
 }

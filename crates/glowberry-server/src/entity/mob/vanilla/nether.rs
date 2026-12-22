@@ -62,6 +62,7 @@ pub(super) static ZOMBIFIED_PIGLIN: MobType = MobType {
     initial_state: [0; 5],
     sounds: &sounds!("zombified_piglin"),
     hooks: MobHooks {
+        raids_eggs: true,
         breaks_doors: true,
         neutral: Some(NeutralAnger {
             on_clear: Some(|mob| {

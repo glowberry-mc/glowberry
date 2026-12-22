@@ -16,7 +16,10 @@ use glowberry_features::random::FeatureRandom;
 use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::{
     item::ItemStack,
-    packets::{block::BlockPos, play::EntityData},
+    packets::{
+        block::{BlockPos, Hand},
+        play::EntityData,
+    },
 };
 use smallvec::SmallVec;
 use uuid::Uuid;
@@ -59,8 +62,16 @@ impl RegisteredMob {
         self.definition.variant_id(name, false)
     }
 
+    pub fn hooks(self) -> &'static MobHooks {
+        &self.definition.hooks
+    }
+
     pub fn natural_spawn(self) -> Option<NaturalSpawn> {
         self.definition.natural_spawn
+    }
+
+    pub fn hatched(self) -> Option<fn(&mut Mob, BlockPos)> {
+        self.definition.hooks.hatched
     }
 
     /// The box a spawn has to fit in.
@@ -264,6 +275,13 @@ pub struct Breeding {
     pub eating_sound: Option<fn(&Mob) -> &'static str>,
 }
 
+/// How a pair settles who carries the eggs, in place of an instant child.
+pub struct Clutch {
+    /// Asked once per goal update after the shared minimum courtship.
+    pub ready: fn(u8, &mut Rng) -> bool,
+    pub conceive: fn(&mut Mob),
+}
+
 pub struct Variant {
     pub registry: &'static str,
     pub default: &'static str,
@@ -317,7 +335,9 @@ type HitEffect = fn(&Mob, glowberry_anvil::Difficulty, f32) -> Option<(&'static 
 type ScaledAttribute = (&'static str, fn(&Mob) -> f64);
 
 #[derive(Clone, Copy)]
-pub enum ItemUse {
+pub(crate) enum ItemUse {
+    /// Runs on the game thread and returns true if the item had any effect.
+    Game(fn(&mut crate::game::Game, usize, super::Slot, Hand) -> bool),
     Companion(vanilla::companions::Companion),
     Farm(fn(&mut Mob, &ItemStack) -> Option<vanilla::farm::Action>),
 }
@@ -416,6 +436,13 @@ pub(crate) struct DoorBreak {
     pub last_progress: i8,
 }
 
+/// Turtle eggs a zombie is after, and how long it has stood on them.
+#[derive(Clone, Copy)]
+pub(crate) struct EggRaid {
+    pub pos: BlockPos,
+    pub stamps: u8,
+}
+
 /// How a mob picks up ground items when `CanPickUpLoot` is enabled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EquipmentPickup {
@@ -486,7 +513,7 @@ pub struct MobHooks {
     /// An extra drop with its own starting age.
     pub death_drop: Option<DeathDropHook>,
     pub mount: Option<vanilla::mounts::Kind>,
-    pub item_use: Option<ItemUse>,
+    pub(crate) item_use: Option<ItemUse>,
     pub avoids: Option<(f64, &'static [vanilla::companions::Companion])>,
     pub prey: &'static [&'static str],
     /// Attribute bases derived from inline state unless explicitly overridden.
@@ -505,6 +532,8 @@ pub struct MobHooks {
     /// Returns true for a field the type owns. Other fields are retained as NBT.
     pub read_field: Option<fn(&mut Mob, &str, &Tag) -> bool>,
     pub write_fields: Option<fn(&Mob, &mut Compound)>,
+    /// Merges live memories into the brain once unmodelled fields are back.
+    pub write_memories: Option<fn(&Mob, &mut Compound)>,
     pub summoned: Option<fn(&mut Mob, &Compound, &mut Rng)>,
     pub generated: Option<fn(&mut Mob, u16, glowberry_anvil::Difficulty, &mut FeatureRandom)>,
     /// Runs after age advances. Any drop is applied after movement and damage.
@@ -520,6 +549,11 @@ pub struct MobHooks {
     pub glides: Option<fn(&Mob) -> bool>,
     pub interact: Option<InteractHook>,
     pub grazes: bool,
+    /// Lays eggs after courtship instead of bearing a child.
+    pub clutch: Option<&'static Clutch>,
+    /// Falls hurt this much less.
+    pub fall_cushion: f32,
+    pub eating_volume: f32,
     /// Adjust the target after the shared animal goals and before navigation.
     pub(crate) goal: Option<GoalHook>,
     /// Steer by yaw and prepare the next step, including the take-off impulse.
@@ -531,6 +565,8 @@ pub struct MobHooks {
     pub generated_litter: Option<LitterHook<FeatureRandom>>,
     /// Initialise a litter member on the natural spawn stream.
     pub natural_litter: Option<LitterHook<glowberry_features::random::CarverRandom>>,
+    /// Roll a natural spawn's first waits on the level stream.
+    pub first_waits: Option<fn(&mut Mob, &mut glowberry_features::random::CarverRandom)>,
     /// Pathfinding may finish one block from the requested visit.
     pub adjacent_visits: bool,
     /// Decide whether an airborne mob has cleared a path node.
@@ -563,6 +599,18 @@ pub struct MobHooks {
     /// Advances powder snow exposure and returns the replacement and level event.
     pub snow_conversion: Option<SnowConversion>,
     pub lava_walker: bool,
+    /// How long a hit keeps it running.
+    pub panic_ticks: u8,
+    /// Runs on a baby fresh out of the egg, with the egg's block.
+    pub hatched: Option<fn(&mut Mob, BlockPos)>,
+    /// Never breaks turtle eggs underfoot.
+    pub spares_eggs: bool,
+    /// Seeks out turtle eggs to stamp on, so a chance landing spares them.
+    pub raids_eggs: bool,
+    /// Spawns no more than three blocks above the sea.
+    pub beach: bool,
+    /// The odds that each later member of a spawned group is a baby.
+    pub young_chance: f32,
     /// Damage dealt back to a direct melee attacker as thorns, or zero.
     pub retaliation: Option<fn(&Mob, &str, bool) -> f32>,
     /// Runs after the mob survives damage.
@@ -693,6 +741,7 @@ impl MobHooks {
         metadata: None,
         read_field: None,
         write_fields: None,
+        write_memories: None,
         summoned: None,
         generated: None,
         tick: None,
@@ -703,11 +752,15 @@ impl MobHooks {
         glides: None,
         interact: None,
         grazes: false,
+        clutch: None,
+        fall_cushion: 0.,
+        eating_volume: 1.,
         goal: None,
         prepare_step: None,
         summon_variant: None,
         generated_litter: None,
         natural_litter: None,
+        first_waits: None,
         adjacent_visits: false,
         airborne_waypoint: None,
         block_steps: false,
@@ -729,6 +782,12 @@ impl MobHooks {
         water_conversion: None,
         snow_conversion: None,
         lava_walker: false,
+        panic_ticks: 100,
+        hatched: None,
+        spares_eggs: false,
+        raids_eggs: false,
+        beach: false,
+        young_chance: 0.05,
         retaliation: None,
         on_hurt: None,
         forced_stroll: None,
@@ -801,7 +860,9 @@ impl MobType {
 
 pub struct MobDrop {
     pub table: &'static str,
-    pub sound: &'static str,
+    pub sound: Option<&'static str>,
+    /// The `mob_drops` rule stops it.
+    pub ruled: bool,
 }
 
 pub struct Shearing {
@@ -1154,6 +1215,10 @@ pub enum Pursuit {
     },
     /// Walk straight at the target, with no route search.
     Direct,
+    /// The same, at a multiple of its speed.
+    Swim {
+        speed: f64,
+    },
     /// Push along a heading at a speed, as a hopping cube does. No speed
     /// holds it still while it waits to jump.
     Hop {
@@ -1346,7 +1411,8 @@ impl Mob {
         {
             self.voice = random.below(registry.entries.len() as i32) as u8;
         }
-        if group_index > 0 && random.next_f32() <= 0.05 {
+        let young = self.ty.hooks.young_chance;
+        if group_index > 0 && random.next_f32() <= young && young > 0. {
             self.set_age(BABY_AGE);
         }
         self.follow_bonus = random.next_gaussian() * 0.05;
@@ -1607,7 +1673,7 @@ impl Mob {
         if !self.panicking() {
             self.reset_navigation();
         }
-        self.panic_ticks = 100;
+        self.panic_ticks = self.ty.hooks.panic_ticks;
     }
 
     pub fn goal_update(&self) -> bool {
@@ -1713,6 +1779,7 @@ impl Mob {
         result.landing = Some(landing);
         if self.ty.fall_damage && !in_lava {
             let (kind, damage) = landing.damage(self.effects.level("minecraft:jump_boost"), false);
+            let damage = damage - self.ty.hooks.fall_cushion;
             if damage > 0.0 {
                 let hazard = if kind == crate::vitals::DamageKind::Stalagmite {
                     Hazard::Stalagmite
@@ -1768,10 +1835,20 @@ impl Mob {
         let eye = [x, y + eye_height, z];
         let swimmer = self.ty.hooks.swimmer;
         if let Some(kind) = swimmer {
-            if wet
-                || self.ty.hostile.as_ref().is_some_and(|h| h.water_breathing)
-                || (kind.amphibious && terrain.rains_at(block_at(self.pos)))
-            {
+            use vanilla::aquatic::Breath;
+            let breathes = match kind.breath {
+                Breath::Anywhere => true,
+                // `in_water` takes the top ninth of any block for air, even
+                // deep down.
+                Breath::Surface => ![0., 1. / 8.]
+                    .iter()
+                    .any(|rise| physics::in_water(terrain, [x, eye[1] + rise, z])),
+                Breath::Water => {
+                    wet || self.ty.hostile.as_ref().is_some_and(|h| h.water_breathing)
+                        || (kind.amphibious && terrain.rains_at(block_at(self.pos)))
+                }
+            };
+            if breathes {
                 self.air = kind.air;
             } else if self.health > 0.0 && !(kind.amphibious && self.no_ai) {
                 self.air = self.air.saturating_sub(1);
@@ -1913,7 +1990,7 @@ impl Mob {
         };
         let blocked = moved.collided[0] || moved.collided[2];
         let leaving_water = wet
-            && self.ty.hooks.seeks_shore
+            && (self.ty.hooks.seeks_shore || swimmer.is_some_and(|s| s.ashore))
             && step.is_some_and(|next| {
                 next.point[1] > self.pos[1]
                     && !terrain.block(block_at(next.point)).data().fluid.is_water()
@@ -2139,15 +2216,20 @@ impl Mob {
     /// Age and type-specific effects advance after movement and its damage.
     pub fn advance_life(&mut self, rng: &mut Rng, result: &mut MobTick) {
         if self.health > 0.0 {
+            let larva = self
+                .ty
+                .hooks
+                .swimmer
+                .is_some_and(|s| s.growth == vanilla::aquatic::Growth::Larva);
             if (self.ty.hostile.is_none() || self.ty.breeding.is_some())
-                && !self
-                    .ty
-                    .hooks
-                    .swimmer
-                    .is_some_and(|s| s.growth == vanilla::aquatic::Growth::Larva)
+                && !larva
                 && (self.can_grow() || self.age > 0)
             {
                 self.set_age(self.age - self.age.signum());
+            }
+            // A larva counts up to the age at which it changes species.
+            if larva && !self.flags.age_locked() {
+                self.age = self.age.saturating_add(1);
             }
             if self.ty.breeding.is_some() {
                 let ticks = self.goals.in_love();

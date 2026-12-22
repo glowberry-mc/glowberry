@@ -205,11 +205,18 @@ fn swimming_drag_air_and_flops_match_vanilla() {
             _ => {}
         }
     }
-    assert_eq!(count, 8);
+    assert_eq!(count, 10);
+}
+
+/// A wildlife recording by the name of the probe mode that made it.
+pub(in crate::game::mobs) fn recording(mode: &str) -> Option<String> {
+    let folder = std::path::PathBuf::from(std::env::var_os("GLOWBERRY_WILDLIFE_TRACE")?);
+    let path = folder.join(format!("{mode}.txt"));
+    Some(std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display())))
 }
 
 #[derive(Default)]
-struct Sample {
+pub(in crate::game::mobs) struct Sample {
     n: usize,
     actual: f64,
     reference: f64,
@@ -217,7 +224,7 @@ struct Sample {
 }
 
 impl Sample {
-    fn record(&mut self, actual: f64, reference: f64) {
+    pub fn record(&mut self, actual: f64, reference: f64) {
         self.n += 1;
         self.actual += actual;
         self.reference += reference;
@@ -228,7 +235,7 @@ impl Sample {
     // The streams are independent, so the variance of the difference is
     // the sum of both variances. Keep the measured movement bias separate
     // from sampling error and cap the total in blocks (or ticks).
-    fn compare(&self, label: &str, bias: f64, limit: f64) {
+    pub fn compare(&self, label: &str, bias: f64, limit: f64) {
         let n = self.n as f64;
         let (actual, reference) = (self.actual / n, self.reference / n);
         let variance = (self.squares[0] / n - actual * actual).max(0.)
@@ -650,7 +657,7 @@ fn play_dead_frequency_duration_and_recovery_match_vanilla() {
             let mob = game.entities.mob_mut(slot);
             mob.health = health - damage;
             mob.state[1] = 0;
-            game.hurt_swimmer(slot, damage, Some(CENTRE));
+            game.hurt_swimmer(slot, damage, Some((0, CENTRE)));
             if game.entities.mob(slot).state[1] > 0 {
                 played += 1;
             }
@@ -666,7 +673,7 @@ fn play_dead_frequency_duration_and_recovery_match_vanilla() {
     mob.health = 9.;
     mob.state[1] = 0;
     for _ in 0..64 {
-        game.hurt_swimmer(slot, 5., Some(CENTRE));
+        game.hurt_swimmer(slot, 5., Some((0, CENTRE)));
         if game.entities.mob(slot).state[1] != 0 {
             break;
         }
@@ -1036,6 +1043,7 @@ fn aquatic_loot_matches_vanilla() {
                 // At 2,048 kills the lower bound for bone meal is 63, versus 20 at 1%.
                 let p = match key.0 {
                     "minecraft:bone_meal" => 0.05,
+                    "minecraft:cod" if name == "dolphin" => 0.5,
                     "minecraft:ink_sac" | "minecraft:glow_ink_sac" if looting == 3 => {
                         [1., 3., 5., 5., 3., 1.][key.1 as usize - 1] / 18.
                     }
@@ -1054,7 +1062,7 @@ fn aquatic_loot_matches_vanilla() {
         }
         types += 1;
     }
-    assert_eq!(types, 8);
+    assert_eq!(types, 10);
 }
 
 #[test]

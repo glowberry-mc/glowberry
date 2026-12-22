@@ -183,6 +183,11 @@ impl Motion {
         self.flags & SWIMMING != 0
     }
 
+    #[cfg(test)]
+    pub(super) fn start_swimming(&mut self) {
+        self.flags |= SWIMMING;
+    }
+
     /// Clears the per-client-tick position flag so the next position-bearing
     /// `move_player` packet is accepted.
     pub(super) fn end_client_tick(&mut self) {
