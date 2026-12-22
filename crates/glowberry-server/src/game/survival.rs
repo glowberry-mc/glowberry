@@ -1666,7 +1666,7 @@ impl Game {
         }
         let thrust = facing.or_else(|| {
             let slot = self.entities.by_id(attack.cause?.0)?;
-            let yaw = f64::from(self.entities.mob(slot).yaw).to_radians();
+            let yaw = f64::from(self.entities.rotation(slot)[0]).to_radians();
             Some([-yaw.sin(), yaw.cos()])
         });
         if let Some([x, z]) = thrust
