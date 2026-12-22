@@ -462,6 +462,28 @@ fn hunger_matches_vanilla() {
     }
 }
 
+/// The recording's first rows, so a break shows without it.
+#[test]
+fn activities_cost_what_vanilla_charges() {
+    let (_dir, mut game, _rx) = fixture();
+    floor(&mut game, 0, 90..100, blocks::STONE);
+    for (action, exhaustion) in [
+        ("walk", 0.),
+        ("sprint", 0.029000001),
+        ("jump", 0.079),
+        ("land", 0.079),
+        ("sprint_jump", 0.279),
+        ("land", 0.279),
+        ("wade", 0.28190002),
+        ("swim", 0.28570002),
+        ("damage", 0.38570002),
+        ("attack", 0.4857),
+    ] {
+        exercise(&mut game, action);
+        assert_eq!(game.players[0].vitals.exhaustion, exhaustion, "{action}");
+    }
+}
+
 fn exercise(game: &mut Game, action: &str) {
     for y in 0..2 {
         for z in 8..=12 {
@@ -511,10 +533,18 @@ fn exercise(game: &mut Game, action: &str) {
                 "swim" => 100.5,
                 _ => 100.,
             };
-            if action == "wade" {
-                p.on_ground = false;
+            if action.ends_with("jump") {
+                // The recorder lets the last landing settle first. A jump on
+                // the very next tick costs nothing in vanilla either.
+                for _ in 0..12 {
+                    game.tick_movement(0);
+                }
+                game.players[0].on_ground = true;
             }
             game.tick_movement(0);
+            if action == "wade" {
+                game.players[0].on_ground = false;
+            }
             let z = game.players[0].position[2] + 0.287;
             game.move_player(
                 0,

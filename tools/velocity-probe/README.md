@@ -128,6 +128,29 @@ The hovering client is kicked after 81 ticks with flight disabled. The
 Azalea simulates gliding and the bot adds the predicted boost for the
 lifetime of the attachment sent by the server.
 
+### Jumps
+
+The `jumps` mode sends the packets of a client that holds jump, walking and
+sprinting. After each packet it records the jump statistic and exhaustion, and
+after each tick whether the server has the player on the ground.
+
+```sh
+work="$(mktemp -d)"
+printf 'level-seed=42\ngenerate-structures=false\nonline-mode=false\n' > "$work/server.properties"
+tools/run-java.sh tools/velocity-probe/PlayerProbe.java "$work" jumps
+GLOWBERRY_JUMP_TRACE="$work/players.txt" cargo test -p glowberry-server --lib jumps_match_vanilla
+```
+
+The courses cover flat ground, a step up, a slab, a low ceiling, Jump Boost,
+slime, honey, soul sand, a puddle, deep water, lava, a ladder and powder snow.
+They also cover creative, flight, spectators, riding and gliding. In the
+`paired` courses two client ticks share a server tick. In the `late` ones some
+ticks have no packet. Vanilla ignores a jump while the server still has the
+player in the air. That happens after a bounce on slime, straight after landing
+from a shallow glide or creative flight, and after some landings in the
+`paired` courses. The `snap` courses land one tick after takeoff, and only the
+first jump counts.
+
 ## Thrown items
 
 Run from the repository root with Java 25 after data generation. Use a fresh

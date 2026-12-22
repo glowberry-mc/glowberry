@@ -1127,11 +1127,9 @@ impl Game {
             }
         }
         let centimetres = |d: f64| (d * 100.0).round() as i32;
-        if in_water {
+        if player.motion.wet() {
             // Wading counts horizontal travel. A swimmer also pays for diving.
-            let distance = if player.motion.swimming()
-                || crate::entity::physics::eyes_in_water(&self.world, player.actor().eye_position())
-            {
+            let distance = if player.motion.swimming() || player.motion.submerged() {
                 (horizontal * horizontal + delta[1] * delta[1]).sqrt()
             } else {
                 horizontal
