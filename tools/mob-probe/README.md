@@ -705,10 +705,13 @@ A `bsting` line gives the sting tick. A hit bee keeps wandering until
 its next attack check, which comes once every 20 ticks of its life, so
 the attack starts 2 to 20 ticks after the bee takes its target. A bee
 that takes its target on a check tick keeps the rest of its old route
-for the attack while the player stays in the same block. The replay
-compares the spread of sting ticks for each start and player, the
-earliest stings and the number over 110 ticks. Repeat recordings agree
-to about a tick. A `bwander` line gives the tick a fresh bee held in
+for the attack while the player stays in the same block. The attack
+plans again once the player has moved a block, or on a 1 in 20 roll per
+tick, after a delay of 4 to 10 ticks. For each start and player the
+replay compares the spread of sting ticks, the earliest stings and the
+number over 110 ticks. For a strafing player it also compares how many
+replans come within 10 ticks of the last. Repeat recordings agree to
+about a tick. A `bwander` line gives the tick a fresh bee held in
 place starts its first wander route.
 
 ```sh

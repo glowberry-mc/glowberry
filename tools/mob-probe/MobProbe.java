@@ -3597,6 +3597,8 @@ public final class MobProbe {
             bee.setPos(8.5 + d, y, 8.5);
             bee.setYRot(90);
             bee.setYHeadRot(90);
+            // A held bee's head turns back to its body, which sets the way it wanders.
+            bee.setYBodyRot(90);
             if (!world.addFreshEntity(bee)) throw new IllegalStateException("Could not add bee");
             bee.getRandom().setSeed(seed * 31L + d);
             int held = 0;
@@ -3634,6 +3636,7 @@ public final class MobProbe {
             }
             dump.printf(java.util.Locale.ROOT, "bsting %s %s %d %d %d%n", start, walk, d, seed, stung);
         }
+        server.getPlayerList().remove(player);
     }
 
     static void flatGround(ServerLevel world) throws Exception {
