@@ -12,6 +12,7 @@ pub(crate) mod copper;
 
 pub(crate) mod display;
 mod dripstone;
+pub(crate) mod egg;
 mod end_portal;
 mod fire;
 pub(crate) mod interactions;
@@ -136,6 +137,7 @@ pub(super) fn extend(family: Family) -> &'static Behaviour {
         Family::DoublePlant => &tall::DOUBLE_PLANT,
         Family::DryGrass => &plants::DRY_GRASS,
         Family::Eyeblossom => &plants::blossom::FLOWER,
+        Family::TurtleEgg => &egg::EGG,
         Family::Farmland => &attachments::FARMLAND,
         Family::FlowerBed => &plants::FLOWER_BED,
         Family::Fire => &fire::FIRE,

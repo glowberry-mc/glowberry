@@ -18,8 +18,10 @@ mod copper;
 mod creaking;
 mod cube;
 mod doors;
+mod eggs;
 mod enderman;
 mod farm;
+mod frog;
 mod frostbite;
 mod ghast;
 mod guardian;
@@ -502,7 +504,7 @@ impl Game {
                 .ty
                 .hooks
                 .swimmer
-                .is_none_or(|kind| kind.goal == vanilla::aquatic::SwimGoal::Hunt)
+                .is_none_or(|kind| kind.goal == vanilla::aquatic::SwimGoal::Hunt || kind.ashore)
         {
             find_target(mob, &self.players)
         } else {
@@ -569,6 +571,8 @@ impl Game {
             .or_else(|| self.jockey_target(slot))
             .or(target)
             .or_else(|| self.door_break_target(self.entities.mob(slot)));
+        let busy = target.is_some_and(|t| t.pursuit.is_some());
+        let target = self.egg_raid(slot, busy).or(target);
         let drive = self.drive(slot);
         let grazing = self.graze(
             slot,
@@ -622,7 +626,7 @@ impl Game {
         let mob = self.entities.mob(slot);
         let powder = super::effects::in_powder_snow(&self.world, mob.bbox());
         self.tick_mob_freezing(slot, powder);
-        if self.tick_environment_conversion(slot, powder) {
+        if self.tick_environment_conversion(slot, powder) || self.grow_up(slot) {
             return;
         }
         let mob = self.entities.mob(slot);
@@ -663,14 +667,18 @@ impl Game {
         }
         if let Some(drop) = result.drop {
             let mob = self.entities.mob(slot);
-            if mob.health > 0.0 {
+            let allowed = !drop.ruled || {
+                let rules = self.world.game_rules();
+                rules.get_bool("minecraft:mob_drops", true)
+            };
+            if mob.health > 0.0 && allowed {
                 let (pos, silent) = (mob.pos, mob.flags.silent());
                 for stack in loot::entity_roll(&mut self.world, drop.table, mob) {
                     self.mob_drop(pos, stack);
                 }
-                if !silent {
+                if let Some(sound) = drop.sound.filter(|_| !silent) {
                     let pitch = 1.0 + (self.rng.next_f32() - self.rng.next_f32()) * 0.2;
-                    self.entity_sound(drop.sound, pos, 1.0, pitch);
+                    self.entity_sound(sound, pos, 1.0, pitch);
                 }
             }
         }
@@ -919,8 +927,8 @@ impl Game {
             if enchanting::immune(&equipment, mask, context) {
                 return false;
             }
-            if uses_armour && ((2..=5).contains(&slot) || slot == 6 && mob.ty.hooks.mount.is_some())
-            {
+            let barding = mob.ty.hooks.mount.is_some();
+            if uses_armour && ((2..=5).contains(&slot) || slot == 6 && barding) {
                 let group = if slot == 6 { 9 } else { i32::from(slot) + 2 };
                 let [points, toughness] = armour(&equipment, group);
                 defence[0] += points;
@@ -1110,7 +1118,7 @@ impl Game {
             );
         }
         if self.entities.mob(slot).ty.hooks.swimmer.is_some() {
-            self.hurt_swimmer(slot, amount, attack.cause.map(|(_, at)| at));
+            self.hurt_swimmer(slot, amount, attack.cause);
         }
         if !hurt.killed
             && let Some(on_hurt) = self.entities.mob(slot).ty.hooks.on_hurt
@@ -1265,6 +1273,7 @@ impl Game {
         let mob = self.entities.mob_mut(slot);
         match mob.ty.hooks.item_use {
             Some(ItemUse::Companion(kind)) => self.use_companion(index, slot, hand, kind),
+            Some(ItemUse::Game(apply)) => apply(self, index, slot, hand),
             Some(ItemUse::Farm(apply)) => {
                 let player = &self.players[index];
                 let held = player.inventory.slot(super::bows::hand_slot(player, hand));

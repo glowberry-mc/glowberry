@@ -36,6 +36,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
     registry.register(breeze::NAME, &breeze::BREEZE);
     registry.register(bat::NAME, &bat::BAT);
     registry.register(rabbit::NAME, &rabbit::RABBIT);
+    registry.register(frog::NAME, &frog::FROG);
     registry.register(ghast::NAME, &ghast::GHAST);
     registry.register(wither::NAME, &wither::WITHER);
     registry.register(phantom::NAME, &phantom::PHANTOM);
@@ -86,6 +87,7 @@ pub(crate) mod cube;
 pub(crate) mod enderman;
 mod endermite;
 pub(crate) mod farm;
+pub(crate) mod frog;
 pub(crate) mod frostbite;
 pub(crate) mod ghast;
 pub(crate) mod guardian;
@@ -579,7 +581,8 @@ fn lay_egg(mob: &mut Mob, rng: &mut Rng) -> Option<PendingDrop> {
     set_egg_timer(mob, 6000 + rng.below(6000) as i32);
     Some(&MobDrop {
         table: "minecraft:gameplay/chicken_lay",
-        sound: "minecraft:entity.chicken.egg",
+        sound: Some("minecraft:entity.chicken.egg"),
+        ruled: false,
     })
 }
 

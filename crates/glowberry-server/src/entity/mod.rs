@@ -194,6 +194,8 @@ pub struct Entities {
     pub(crate) neutral_pending: HashMap<i32, mob::PendingAnger>,
     /// Active door-breaking progress per mob entity id.
     pub(crate) door_breaks: HashMap<i32, mob::DoorBreak>,
+    /// Zombies on their way to turtle eggs, by entity id.
+    pub(crate) egg_raids: HashMap<i32, mob::EggRaid>,
     pub(crate) waypoints: Vec<(i32, u128, crate::game::scoreboard::Beacon)>,
     pub portal_exits: Vec<(ChunkPos, u64)>,
     order: Vec<Slot>,
@@ -966,6 +968,7 @@ impl Entities {
                 self.attackers.remove(&id);
                 self.neutral_pending.remove(&id);
                 self.door_breaks.remove(&id);
+                self.egg_raids.remove(&id);
             }
             match slot.pool() {
                 ITEMS => self.items.remove(slot),

@@ -4,7 +4,7 @@ mod ground;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use glowberry_protocol::packets::block::BlockPos;
 use smallvec::SmallVec;
@@ -16,7 +16,9 @@ use crate::{
     world::chunk::ChunkPos,
 };
 
-pub use ground::{ENDER_GROUND, FARM_GROUND, GOLEM_GROUND, VILLAGE_GROUND, surface_changed};
+pub use ground::{
+    ENDER_GROUND, FARM_GROUND, GOLEM_GROUND, Ground, VILLAGE_GROUND, surface_changed,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(u8)]
@@ -261,6 +263,38 @@ impl SearchScratch {
         end.is_some_and(|end| manhattan(self.nodes[end].pos, target) <= 1)
     }
 
+    /// Measures the walk to each cell around the mob, for `strolls_to`, in
+    /// tenths of a block. A step up or down makes a move longer.
+    pub fn survey(&mut self, terrain: &dyn Terrain, mob: &Mob, budget: usize) {
+        self.seen.clear();
+        let evaluator = mob.ty.navigation;
+        self.cells.prepare(terrain);
+        let Self { cells, seen, .. } = self;
+        let mut view = View { terrain, cells };
+        let Some(start) = evaluator.start(&mut view, mob) else {
+            return;
+        };
+        seen.insert(start, 0);
+        let mut queue = VecDeque::from([start]);
+        while let Some(from) = queue.pop_front() {
+            let walked = seen[&from];
+            for (pos, _) in evaluator.edges(&mut view, mob, from) {
+                let cost = walked + octile(from, pos);
+                if cost <= budget && seen.get(&pos).is_none_or(|&best| cost < best) {
+                    seen.insert(pos, cost);
+                    queue.push_back(pos);
+                }
+            }
+        }
+    }
+
+    /// Whether the last survey found a way there without a detour.
+    pub fn strolls_to(&self, from: BlockPos, to: BlockPos) -> bool {
+        const DETOUR: usize = 5;
+        let walked = self.seen.get(&to);
+        walked.is_some_and(|&walked| walked <= octile(from, to) + DETOUR)
+    }
+
     fn view<'a>(&'a mut self, terrain: &'a dyn Terrain) -> View<'a> {
         self.cells.prepare(terrain);
         View {
@@ -314,7 +348,10 @@ impl SearchScratch {
             // Vanilla swimmers follow a partial stroll route towards a target
             // behind a wall or beyond the path budget.
             Some(0)
-        } else if goal == Intent::Visit && mob.ty.hooks.adjacent_visits {
+        } else if goal == Intent::Visit
+            // A nest is a visit to the cell above the eggs.
+            && (mob.ty.hooks.adjacent_visits || mob.ty.hooks.raids_eggs)
+        {
             Some(1)
         } else if goal == Intent::Visit && mob.ty.hooks.partial_visits {
             // Even a nearby goal can need a detour longer than the follow range.
@@ -782,6 +819,13 @@ impl Mob {
                         speed: self.speed(),
                     });
                 }
+                Pursuit::Swim { speed } => {
+                    self.reset_navigation();
+                    return Some(Step {
+                        point: feet,
+                        speed: self.speed() * speed,
+                    });
+                }
                 Pursuit::Breed => (Intent::Breed, 1.0),
                 Pursuit::Parent => (
                     Intent::Parent,
@@ -891,12 +935,11 @@ impl Mob {
         }
 
         // Path timeouts must use walking speed on shore as well.
-        let speed = if self.ty.hooks.swimmer.is_some_and(|s| s.amphibious)
-            && self.travel_fluid(terrain).is_none()
-        {
-            speed * 0.075
-        } else {
-            speed
+        let speed = match self.ty.hooks.swimmer.filter(|s| s.amphibious) {
+            Some(kind) if self.travel_fluid(terrain).is_none() && self.speed() > 0. => {
+                (kind.land_pace)(speed * self.speed()) / self.speed()
+            }
+            _ => speed,
         };
         let step = self.follow_path(terrain, speed);
         match target {
@@ -1126,6 +1169,13 @@ impl Path {
 fn distance(a: BlockPos, b: BlockPos) -> f32 {
     let [x, y, z] = [a.x - b.x, a.y - b.y, a.z - b.z].map(|d| d as f32);
     (x * x + y * y + z * z).sqrt()
+}
+
+/// The shortest walk between two cells on open ground, in tenths of a block.
+fn octile(a: BlockPos, b: BlockPos) -> usize {
+    let (x, z) = (a.x.abs_diff(b.x), a.z.abs_diff(b.z));
+    let climb = [0, 4, 10][a.y.abs_diff(b.y).min(2) as usize];
+    (x.max(z) * 10 + x.min(z) * 4 + climb) as usize
 }
 
 fn manhattan(a: BlockPos, b: BlockPos) -> u32 {

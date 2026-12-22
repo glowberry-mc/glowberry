@@ -8,6 +8,50 @@ use navigation::{Destinations, Edges, Navigation, Step, View};
 
 pub(in crate::entity::mob::vanilla) struct Water {
     pub amphibious: bool,
+    /// Leaves the water of its own accord and wanders on land.
+    pub ashore: bool,
+    pub ground: &'static navigation::Ground,
+    /// How far it roams along the ground and up or down.
+    pub reach: [i64; 2],
+    /// Moves a point in the air or the ground to the nearest surface.
+    pub settles: bool,
+    /// Heads for the first open point it draws, not the nearest of ten.
+    pub first: bool,
+}
+
+impl Water {
+    pub const FISH: Self = Self {
+        amphibious: false,
+        ashore: false,
+        ground: &navigation::FARM_GROUND,
+        reach: [10, 5],
+        settles: false,
+        first: false,
+    };
+    /// Wide, steep legs through open water.
+    pub const SEA: Self = Self {
+        reach: [10, 7],
+        first: true,
+        ..Self::FISH
+    };
+    pub const AXOLOTL: Self = Self {
+        amphibious: true,
+        ..Self::FISH
+    };
+    /// At home in water and on land, stepping up whole blocks.
+    pub const SHORE: Self = Self {
+        ashore: true,
+        ground: &navigation::GOLEM_GROUND,
+        reach: [10, 7],
+        settles: true,
+        ..Self::AXOLOTL
+    };
+    /// Roams the open sea and only comes ashore with somewhere to go.
+    pub const BEACH: Self = Self {
+        reach: [16, 3],
+        settles: false,
+        ..Self::SHORE
+    };
 }
 
 fn open(view: &View<'_>, pos: BlockPos) -> bool {
@@ -34,6 +78,22 @@ fn bank(view: &View<'_>, pos: BlockPos) -> bool {
         && state(1).collision.boxes().is_empty()
 }
 
+/// Sinks a point in the air and lifts one in the ground to the surface.
+fn settle(view: &View<'_>, mut pos: BlockPos) -> Option<BlockPos> {
+    let mut rise = 0;
+    for _ in 0..8 {
+        if open(view, pos) || bank(view, pos) {
+            return Some(pos);
+        }
+        if rise == 0 {
+            let solid = !view.terrain.block(pos).data().collision.boxes().is_empty();
+            rise = if solid { 1 } else { -1 };
+        }
+        pos.y += rise;
+    }
+    None
+}
+
 impl Navigation for Water {
     fn can_plan(&self, terrain: &dyn Terrain, mob: &Mob) -> bool {
         !mob.ty.hooks.swimmer.is_some_and(|kind| kind.jet)
@@ -42,11 +102,11 @@ impl Navigation for Water {
 
     fn start(&self, view: &mut View<'_>, mob: &Mob) -> Option<BlockPos> {
         if self.amphibious && mob.travel_fluid(view.terrain) != Some(TravelFluid::Water) {
-            let at = navigation::FARM_GROUND.start(view, mob)?;
+            let at = self.ground.start(view, mob)?;
             if !view.terrain.block(at).data().is_air() {
                 return Some(at);
             }
-            let at = navigation::FARM_GROUND.project(view, at)?;
+            let at = self.ground.project(view, at)?;
             let below = BlockPos::new(at.x, at.y - 1, at.z);
             return Some(if open(view, below) { below } else { at });
         }
@@ -57,7 +117,7 @@ impl Navigation for Water {
         if open(view, target) {
             Some(target)
         } else if self.amphibious {
-            navigation::FARM_GROUND.project(view, target)
+            self.ground.project(view, target)
         } else {
             None
         }
@@ -65,7 +125,7 @@ impl Navigation for Water {
 
     fn edges(&self, view: &mut View<'_>, mob: &Mob, from: BlockPos) -> Edges {
         if self.amphibious && !open(view, from) {
-            return navigation::FARM_GROUND.edges(view, mob, from);
+            return self.ground.edges(view, mob, from);
         }
         DIRECTIONS_3D
             .into_iter()
@@ -74,7 +134,7 @@ impl Navigation for Water {
                 if open(view, next) {
                     return Some((next, 0.0));
                 }
-                if mob.ty.hooks.seeks_shore
+                if (mob.ty.hooks.seeks_shore || self.ashore)
                     && next.y == from.y
                     && !open(view, BlockPos::new(from.x, from.y + 1, from.z))
                 {
@@ -88,7 +148,7 @@ impl Navigation for Water {
 
     fn waypoint(&self, terrain: &dyn Terrain, mob: &Mob, at: BlockPos) -> [f64; 3] {
         if self.amphibious && !terrain.block(at).data().fluid.is_water() {
-            return navigation::FARM_GROUND.waypoint(terrain, mob, at);
+            return self.ground.waypoint(terrain, mob, at);
         }
         [
             f64::from(at.x) + 0.5,
@@ -100,11 +160,31 @@ impl Navigation for Water {
     fn sample(&self, view: &mut View<'_>, mob: &Mob, rng: &mut Rng, _: bool) -> Destinations {
         let at = block_at(mob.pos);
         let mut points = Destinations::new();
+        let [far, deep] = self.reach;
+        if self.ashore {
+            if mob.travel_fluid(view.terrain) != Some(TravelFluid::Water) {
+                return self.ground.sample(view, mob, rng, false);
+            }
+            for _ in 0..10 {
+                let pos = BlockPos::new(
+                    at.x + rng.between(-far, far) as i32,
+                    at.y + rng.between(-deep, deep) as i32,
+                    at.z + rng.between(-far, far) as i32,
+                );
+                let found = if self.settles {
+                    settle(view, pos)
+                } else {
+                    Some(pos)
+                };
+                points.extend(found.filter(|&pos| self.settles || open(view, pos)));
+            }
+            return points;
+        }
         if self.amphibious && mob.travel_fluid(view.terrain) != Some(TravelFluid::Water) {
             // In darkness most walks stay on land. One water search in four
             // fits the crossings over 400 ticks, including repeat walks.
             if mob.ty.hooks.seeks_shore && !view.terrain.bright_outside() && rng.below(4) != 0 {
-                return navigation::FARM_GROUND.sample(view, mob, rng, false);
+                return self.ground.sample(view, mob, rng, false);
             }
             // Look for a shore on this level or a short drop below it.
             let mut best = i32::MAX;
@@ -124,7 +204,7 @@ impl Navigation for Water {
             if !points.is_empty() {
                 return points;
             }
-            return navigation::FARM_GROUND.sample(view, mob, rng, false);
+            return self.ground.sample(view, mob, rng, false);
         }
         if mob.ty.hooks.seeks_shore && !view.terrain.bright_outside() {
             // A resting drowned sinks before the next route search. Look for
@@ -156,12 +236,15 @@ impl Navigation for Water {
         // horizontal plane.
         for attempt in 0..64 {
             let pos = BlockPos::new(
-                at.x + rng.between(-10, 10) as i32,
-                at.y + rng.between(-5, 5) as i32,
-                at.z + rng.between(-10, 10) as i32,
+                at.x + rng.between(-far, far) as i32,
+                at.y + rng.between(-deep, deep) as i32,
+                at.z + rng.between(-far, far) as i32,
             );
             if pos != at && open(view, pos) {
                 points.push(pos);
+                if self.first {
+                    break;
+                }
             }
             if attempt >= 9 && !points.is_empty() {
                 break;
@@ -171,7 +254,7 @@ impl Navigation for Water {
     }
 
     fn step_height(&self) -> f64 {
-        0.6
+        self.ground.step_height
     }
 }
 
@@ -217,7 +300,7 @@ impl Swimmer {
         let (sin, cos) = f64::from(mob.yaw).to_radians().sin_cos();
         let thrust = step.speed
             * if self.amphibious {
-                0.048
+                self.stroke
             } else if self.growth == Growth::Larva {
                 0.010
             } else {

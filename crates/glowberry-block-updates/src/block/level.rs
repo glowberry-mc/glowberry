@@ -284,6 +284,12 @@ pub enum Effect<D> {
     BuildDefender {
         pos: BlockPos,
     },
+    /// Eggs or frogspawn at `pos` hatched. The game places the young.
+    Hatch {
+        pos: BlockPos,
+        young: &'static str,
+        count: u8,
+    },
     /// Check the pumpkin or statue again before replacing it with a mob.
     CopperGolem {
         pos: BlockPos,

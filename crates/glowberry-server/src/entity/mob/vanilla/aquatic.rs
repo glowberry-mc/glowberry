@@ -4,8 +4,11 @@
 mod bucket;
 pub use bucket::{catch, release};
 mod movement;
-pub(super) const WATER: movement::Water = movement::Water { amphibious: false };
-pub(super) const AMPHIBIOUS: movement::Water = movement::Water { amphibious: true };
+pub(super) const WATER: movement::Water = movement::Water::FISH;
+pub(super) const AMPHIBIOUS: movement::Water = movement::Water::AXOLOTL;
+pub(super) const ON_SHORE: movement::Water = movement::Water::SHORE;
+pub(super) const OFF_BEACH: movement::Water = movement::Water::BEACH;
+pub(super) const OPEN_SEA: movement::Water = movement::Water::SEA;
 use super::*;
 
 pub const PLAY_DEAD_MEMORY: &str = "minecraft:play_dead_ticks";
@@ -56,6 +59,21 @@ pub enum SwimGoal {
     Hunt,
 }
 
+/// Where a swimmer catches its breath.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Breath {
+    Water,
+    Surface,
+    Anywhere,
+}
+
+pub struct Resentment {
+    /// Others of its kind this close join in.
+    pub pod: f64,
+    /// Given the attacker's network id.
+    pub remember: fn(&mut Mob, i32),
+}
+
 pub type SwimSteer = fn(&mut Mob, Option<navigation::Step>, bool, &mut Rng) -> bool;
 pub type SwimDrift = fn(&dyn Terrain, &mut Mob, &mut Rng);
 
@@ -77,11 +95,22 @@ pub struct Swimmer {
     pub tracking_range: f64,
     /// Idle roam denominator per goal update.
     pub stroll: u32,
+    /// Turns its walking speed into the one it manages on shore.
+    pub land_pace: fn(f64) -> f64,
+    /// Acceleration of an amphibian in water at speed 1.
+    pub stroke: f64,
+    pub breath: Breath,
+    /// Turns on whoever hits it.
+    pub resents: Option<Resentment>,
+    /// What a larva becomes at this age, and the sound of it.
+    pub adult: Option<(&'static str, i32, &'static str)>,
+    /// Swimming routes can end on the bank.
+    pub ashore: bool,
     pub steer: Option<SwimSteer>,
     pub drift: Option<SwimDrift>,
 }
 
-fn open_water(column: &WaterColumn<'_>) -> bool {
+pub(super) fn open_water(column: &WaterColumn<'_>) -> bool {
     let [below, _, above] = column.blocks;
     below.data().fluid.is_water() && above == block::WATER
 }
@@ -101,6 +130,12 @@ pub const FISH: Swimmer = Swimmer {
     growth: Growth::Fixed,
     tracking_range: 64.,
     stroll: 30,
+    land_pace: |speed| speed * 0.075,
+    stroke: 0.048,
+    breath: Breath::Water,
+    resents: None,
+    adult: None,
+    ashore: false,
     steer: None,
     drift: None,
 };
@@ -255,6 +290,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
             range: 128.,
             goal: SwimGoal::Roam,
             growth: Growth::Larva,
+            adult: Some(("minecraft:frog", 24_000, "minecraft:entity.tadpole.grow_up")),
             tracking_range: 160.,
             stroll: 12,
             school: None,
@@ -286,6 +322,16 @@ pub(super) fn register(registry: &mut MobRegistry) {
     registry.register("minecraft:tadpole", &TADPOLE);
 }
 
+/// Fast swimmers cut a corner of their route once they're this close to it.
+pub fn nears(mob: &Mob, node: BlockPos, radius: f64) -> bool {
+    let away = [
+        f64::from(node.x) + 0.5 - mob.pos[0],
+        f64::from(node.y) - mob.pos[1],
+        f64::from(node.z) + 0.5 - mob.pos[2],
+    ];
+    away.map(|v| v * v).iter().sum::<f64>() < radius * radius
+}
+
 pub const fn definition(
     kind: &'static Swimmer,
     translation: &'static str,
@@ -314,11 +360,7 @@ pub const fn definition(
         max_health,
         sounds,
         speed: if kind.amphibious || larva { 1.0 } else { 0.7 },
-        navigation: if kind.amphibious {
-            &movement::Water { amphibious: true }
-        } else {
-            &WATER
-        },
+        navigation: if kind.amphibious { &AMPHIBIOUS } else { &WATER },
         follow_range: 16.0,
         panic_speed: 1.25,
         tempt_speed: 1.0,
@@ -352,6 +394,8 @@ pub const fn definition(
         },
         food: if hunter {
             Some(tags::item::AXOLOTL_FOOD)
+        } else if larva {
+            Some(tags::item::FROG_FOOD)
         } else {
             None
         },
@@ -385,9 +429,11 @@ pub const fn definition(
                 _ => None,
             },
             persistent: Some(from_bucket),
+            young_chance: if kind.jet { 0.05 } else { 0. },
             metadata: Some(metadata),
             read_field: Some(read),
             write_fields: Some(write),
+            write_memories: if hunter { Some(write_memories) } else { None },
 
             generated: Some(|mob, _, _, rng| {
                 let seed = rng.below(i32::MAX);

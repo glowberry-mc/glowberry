@@ -38,6 +38,7 @@ pub(super) static BAT: MobType = MobType {
         step: "",
     },
     hooks: MobHooks {
+        spares_eggs: true,
         flight: Some(FlightGoal::Roost),
         pushable: false,
         pushes: false,

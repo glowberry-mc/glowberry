@@ -348,13 +348,11 @@ impl Placement {
         match entity.name() {
             "minecraft:armadillo" => Self::ground(0.7, 0.65, tags::block::ARMADILLO_SPAWNABLE_ON),
             "minecraft:fox" => Self::ground(0.6, 0.7, tags::block::FOXES_SPAWNABLE_ON),
-            "minecraft:frog" => Self::ground(0.5, 0.5, tags::block::FROGS_SPAWNABLE_ON),
             "minecraft:goat" => Self::ground(0.9, 1.3, tags::block::GOATS_SPAWNABLE_ON),
             "minecraft:panda" => Self::ground(1.3, 1.25, ANIMALS),
             "minecraft:polar_bear" => {
                 Self::ground(1.4, 1.4, tags::block::POLAR_BEARS_SPAWNABLE_ON_ALTERNATE)
             }
-            "minecraft:turtle" => Self::ground(1.2, 0.4, tags::block::SAND),
             _ => Self::ground(0.9, 1.0, ANIMALS),
         }
     }

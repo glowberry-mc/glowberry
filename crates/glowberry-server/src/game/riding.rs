@@ -649,6 +649,9 @@ impl Game {
         }
         let mob = self.entities.mob(slot);
         self.land_on_block(mob.bbox(), landing.distance, false);
+        let [x, y, z] = pos;
+        let feet = crate::entity::mob::block_at([x, y - 0.000_001, z]);
+        self.tread_on_eggs(feet, super::effects::Living::Mob(slot), true);
         self.passenger_fall(id, landing);
     }
 

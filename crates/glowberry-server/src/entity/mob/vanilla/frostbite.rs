@@ -25,6 +25,7 @@ pub(super) static FROSTBITE: MobType = MobType {
     initial_state: [0, 0, 1, 0, 0],
     sounds: &sounds!("frostbite"),
     hooks: MobHooks {
+        raids_eggs: true,
         breaks_doors: true,
         water_conversion: Some(("minecraft:zombie", 1057)),
         preferred_weapons: Some(tags::item::FROSTBITE_PREFERRED_WEAPONS),

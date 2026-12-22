@@ -1,7 +1,7 @@
 //! Decisions involving other entities run in the swimmer's own tick.
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 use super::*;
 use crate::{
@@ -9,7 +9,7 @@ use crate::{
     entity::{intersects, mob::heading},
     game::{effects::Living, ray::Ray},
 };
-use vanilla::aquatic::{Appearance, SwimGoal};
+use vanilla::aquatic::{Appearance, Resentment, SwimGoal};
 
 fn expanded(bounds: Aabb, distance: f64) -> Aabb {
     Aabb {
@@ -385,7 +385,33 @@ impl Game {
         Some(swim_to(feet, Pursuit::Direct))
     }
 
-    pub(super) fn hurt_swimmer(&mut self, slot: Slot, damage: f32, source: Option<[f64; 3]>) {
+    fn resent(&mut self, slot: Slot, resents: &Resentment, attacker: i32) {
+        if !self
+            .players
+            .iter()
+            .any(|p| p.entity_id == attacker && hostile::attackable(p))
+        {
+            return;
+        }
+        let mob = self.entities.mob(slot);
+        let mut pod = SmallVec::<[Slot; 4]>::from_slice(&[slot]);
+        if resents.pod > 0. {
+            self.entities
+                .visit_sections(&expanded(mob.bbox(), resents.pod), |other| {
+                    if other != slot && other.pool() == slot.pool() {
+                        pod.push(other);
+                    }
+                });
+        }
+        for friend in pod {
+            let friend = self.entities.mob_mut(friend);
+            if friend.health > 0. {
+                (resents.remember)(friend, attacker);
+            }
+        }
+    }
+
+    pub(super) fn hurt_swimmer(&mut self, slot: Slot, damage: f32, cause: Option<(i32, [f64; 3])>) {
         let mob = self.entities.mob_mut(slot);
         let Some(kind) = mob.ty.hooks.swimmer else {
             return;
@@ -394,9 +420,14 @@ impl Game {
             mob.state[1] = 100;
             mob.sync.dirty = true;
         }
-        let Some(source) = source else {
+        let Some((attacker, source)) = cause else {
             return;
         };
+        if let Some(resents) = &kind.resents {
+            self.resent(slot, resents, attacker);
+            return;
+        }
+        let mob = self.entities.mob_mut(slot);
         if kind.goal == SwimGoal::Hunt
             && !mob.no_ai
             && mob.health > 0.0

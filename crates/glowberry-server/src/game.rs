@@ -3224,6 +3224,7 @@ fn send_effects(players: &[Player], rng: &mut Rng, effects: impl IntoIterator<It
             | Effect::CopperGolem { .. }
             | Effect::BuildWither { .. }
             | Effect::BuildDefender { .. }
+            | Effect::Hatch { .. }
             | Effect::UseRespawnBlock { .. }
             | Effect::AwardStat { .. }
             | Effect::EatCake { .. }

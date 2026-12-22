@@ -20,7 +20,6 @@ use super::{
     mob::{
         Mob, MobRegistry, RegisteredMob,
         vanilla::{
-            aquatic,
             mounts::Bases,
             zombie::{self, SpawnBonuses},
         },
@@ -1637,13 +1636,8 @@ fn write_mob(mob: Mob) -> Compound {
             nbt.insert(key, value.clone());
         }
     }
-    if mob
-        .ty
-        .hooks
-        .swimmer
-        .is_some_and(|s| s.goal == aquatic::SwimGoal::Hunt)
-    {
-        aquatic::write_memories(&mob, &mut nbt);
+    if let Some(merge) = mob.ty.hooks.write_memories {
+        merge(&mob, &mut nbt);
     }
     // Build ordinary attribute lists only when saving. Preserve custom bases and modifiers.
     let scaled = mob.ty.hooks.scaled_attributes;
