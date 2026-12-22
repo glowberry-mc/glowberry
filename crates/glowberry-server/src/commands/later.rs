@@ -54,6 +54,8 @@ pub(in crate::game) struct Later {
     job: Job,
     /// The chunks last kept loaded for it.
     kept: Vec<View>,
+    /// Where the replies go if it came over RCON.
+    capture: Option<remote::Capture>,
 }
 
 impl Later {
@@ -128,6 +130,7 @@ pub(super) fn queue(
         stores,
         job,
         kept: Vec::new(),
+        capture: game.capture.borrow().clone(),
     });
     true
 }
@@ -148,6 +151,7 @@ impl Game {
                 continue;
             }
             let source = command.source.enter(self);
+            self.capture.get_mut().clone_from(&command.capture);
             let outcome = command.job.poll(self, source, &mut reads);
             self.enter(dimension);
             let Poll::Ready(outcome) = outcome else {
@@ -155,6 +159,7 @@ impl Game {
                     command.kept = command.views(dimension).collect();
                     self.views_changed = true;
                 }
+                self.capture.take();
                 self.later.push(command);
                 continue;
             };
@@ -167,6 +172,7 @@ impl Game {
             {
                 error.send(self, source, &command.input);
             }
+            self.capture.take();
         }
     }
 }
