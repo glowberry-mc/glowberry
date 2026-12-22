@@ -268,7 +268,14 @@ pub(super) fn box_volume(min: BlockPos, max: BlockPos) -> i64 {
     dx.saturating_mul(dy).saturating_mul(dz)
 }
 
-/// Gives the block at `pos` new block entity data, if its kind has any.
+/// Gives a block that was just put down its block entity data, if its kind
+/// has any.
+fn furnish(game: &mut Game, pos: BlockPos, data: Box<glowberry_nbt::Compound>) -> bool {
+    game.world.running_commands.retain(|(at, _)| *at != pos);
+    store_data(game, pos, data)
+}
+
+/// Rewrites the block entity data of the block at `pos`, if its kind has any.
 pub(super) fn store_data(
     game: &mut Game,
     pos: BlockPos,
@@ -311,7 +318,7 @@ fn setblock(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<()
     };
     let stored = nbt
         .as_ref()
-        .is_some_and(|data| store_data(game, pos, data.clone()));
+        .is_some_and(|data| furnish(game, pos, data.clone()));
     if stored && !changed {
         game.send_block_entity(pos);
     }
@@ -417,7 +424,7 @@ fn fill(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Co
     }
     if let Some(nbt) = nbt {
         for pos in furnished {
-            store_data(game, pos, nbt.clone());
+            furnish(game, pos, nbt.clone());
         }
     }
     if changed == 0 {
@@ -562,7 +569,7 @@ fn clone_blocks(
     }
     for (_, to, _, data) in copies {
         if let Some(data) = data {
-            store_data(game, to, data);
+            furnish(game, to, data);
             game.send_block_entity(to);
         }
     }

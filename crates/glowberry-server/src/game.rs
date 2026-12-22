@@ -347,6 +347,8 @@ pub(crate) struct Game {
     voice: Option<std::rc::Rc<commands::voice::Voice>>,
     /// Command blocks and carts held up by a command or a chunk.
     posts: Vec<command_blocks::Waiting>,
+    /// Numbers the runs of command blocks.
+    command_runs: u32,
     notices: Notices,
     /// Management clients have yet to hear that a save ended.
     saving: bool,
@@ -787,6 +789,7 @@ impl Game {
             capture: Default::default(),
             voice: None,
             posts: Vec::new(),
+            command_runs: 0,
             notices,
             saving: false,
             shared,

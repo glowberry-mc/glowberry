@@ -3,7 +3,7 @@
 
 use glowberry_data::recipes::{CookingKind, CookingRecipe, find_cooking_recipe};
 use glowberry_nbt::{Compound, Tag};
-use glowberry_protocol::item::ItemStack;
+use glowberry_protocol::item::{ItemStack, public_data};
 
 use super::{load_items, save_items};
 
@@ -59,7 +59,7 @@ impl Campfire {
     pub fn update(&self) -> Tag {
         let mut data = Compound::new();
         self.write_items(&mut data);
-        Tag::compound(data)
+        public_data(data)
     }
 
     pub fn insert(&mut self, slot: usize, stack: &ItemStack, recipe: &CookingRecipe) {

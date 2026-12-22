@@ -8,7 +8,7 @@ use glowberry_data::{
     property::{DUSTED, Direction},
 };
 use glowberry_nbt::{Compound, Tag};
-use glowberry_protocol::packets::block::BlockPos;
+use glowberry_protocol::{item::public_data, packets::block::BlockPos};
 
 pub const ID: &str = "minecraft:brushable_block";
 
@@ -30,7 +30,7 @@ impl Brush {
         if let Some(item) = self.data.get("item") {
             tag.insert("item", item.clone());
         }
-        Tag::compound(tag)
+        public_data(tag)
     }
 
     pub fn state(&self, state: BlockState) -> BlockState {
