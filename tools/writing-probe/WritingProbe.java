@@ -322,6 +322,13 @@ public final class WritingProbe {
         face("nbt", "color:'red',has_glowing_text:1b,messages:[{nbt:'id',block:'~4 ~ ~ garbage'},'tail','','']");
         face("nbt", "color:'red',messages:['ok','ok','ok','ok'],filtered_messages:[{selector:'@p garbage'},'','','']");
         face("nbt", "color:'red',messages:['ok','ok','ok','ok'],filtered_messages:['too short']");
+        // Content of the wrong type, alone and beside content that is fine.
+        for (var content : List.of("translate:42", "keybind:42", "translate:42,text:'b'", "text:42,translate:'a'",
+                "translate:42,selector:'@p'", "keybind:42,selector:'@p'", "translate:42,keybind:'key.jump'",
+                "keybind:42,translate:'a'", "translate:'a',keybind:42", "text:42,selector:'@p'", "text:'a',translate:42",
+                "translate:'a',with:[{translate:42}]")) {
+            text("nbt", "{" + content + "},'tail','',''");
+        }
         var sample = ItemStack.CODEC.parse(world.registryAccess().createSerializationContext(NbtOps.INSTANCE),
             net.minecraft.nbt.TagParser.parseCompoundFully("{id:'minecraft:stone',components:{'minecraft:custom_data':{" +
                 "literal:'{selector:\"@p\"}',name:{selector:'@p'},numbers:[1b,2s,3L,4.5f]," +

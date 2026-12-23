@@ -19,6 +19,8 @@ In a valid list the remaining components follow the first component's
 existing siblings. An interpreted component with a malformed style,
 click event or hover event becomes empty text. Trailing characters after
 a selector or block position invalidate the whole sign face in `messages`.
+Content of the wrong type, such as `{translate:42}`, makes way for other
+content in the same component that can be read, and is invalid on its own.
 An invalid `filtered_messages` list is dropped on its own. Vanilla logs
 warnings for these malformed inputs.
 

@@ -42,6 +42,8 @@ final class StandProbe {
     static final Map<String, Watcher> clients = new LinkedHashMap<>();
     static final Map<Integer, String> names = new HashMap<>();
     static final Map<Integer, String> shown = new HashMap<>();
+    /** Everything seen since the plot began, to find what has gone out of sight. */
+    static final Map<String, Entity> met = new HashMap<>();
     static final List<String> events = new ArrayList<>();
     static int now;
     static int sequence;
@@ -144,9 +146,19 @@ final class StandProbe {
         pending.set(player.connection, null);
     }
 
+    /** Writes down why a command failed. */
+    static final net.minecraft.commands.CommandSource COMPLAINTS = new net.minecraft.commands.CommandSource() {
+        @Override public void sendSystemMessage(net.minecraft.network.chat.Component text) {
+            out.println("M " + text.getContents() + " " + text.getSiblings().stream().map(part -> part.getContents()).toList());
+        }
+        @Override public boolean acceptsSuccess() { return false; }
+        @Override public boolean acceptsFailure() { return true; }
+        @Override public boolean shouldInformAdmins() { return false; }
+    };
+
     static void command(String line) {
         var server = world.getServer();
-        server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput()
+        server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSource(COMPLAINTS)
             .withCallback((ok, value) -> out.println("R " + ok + " " + value)), line);
     }
 
@@ -161,6 +173,24 @@ final class StandProbe {
             }
             case "trace" -> {
                 for (int i = 0; i < Integer.parseInt(words[1]); i++) { tick(); states(); }
+            }
+            // store {..}: puts data in storage for a command to copy from
+            case "store" -> world.getServer().getCommandStorage().set(
+                net.minecraft.resources.Identifier.parse("probe:odd"), unreal(line.substring(6)));
+            // peek e1: what it holds, though no loaded chunk may have it
+            case "peek" -> out.println("P " + saved(met.get(words[1])));
+            // load marker {..}: what comes of one read from a save
+            case "load" -> {
+                var tag = unreal(line.split(" ", 3)[2]);
+                tag.putString("id", "minecraft:" + words[1]);
+                tag.putIntArray("UUID", new int[]{1, 2, 3, 4});
+                if (!tag.contains("Pos")) tag.put("Pos", list(8.5, 80, 8.5));
+                if (!tag.contains("Motion")) tag.put("Motion", list(0, 0, 0));
+                if (!tag.contains("Rotation")) tag.put("Rotation", unreal("{r:[0f,0f]}").get("r"));
+                var loaded = net.minecraft.world.entity.EntityType.loadEntityRecursive(tag, world,
+                    new net.minecraft.world.entity.EntitySpawnRequest(net.minecraft.world.entity.EntitySpawnReason.LOAD, false),
+                    entity -> entity);
+                out.println("P " + (loaded == null ? "none" : saved(loaded)));
             }
             case "join" -> join(words[1]);
             // view 20: how many chunks each player sees, for tracking ranges
@@ -213,6 +243,36 @@ final class StandProbe {
         }
     }
 
+    /** Reads a compound, with "NaN" and "Infinity" in a list standing for the numbers no command can write. */
+    static net.minecraft.nbt.CompoundTag unreal(String text) throws Exception {
+        var tag = net.minecraft.nbt.TagParser.parseCompoundFully(text);
+        for (var key : List.of("Pos", "Motion", "Rotation")) {
+            if (!(tag.get(key) instanceof net.minecraft.nbt.ListTag old)) continue;
+            var list = new net.minecraft.nbt.ListTag();
+            for (var part : old) {
+                var word = part.asString().orElse("");
+                list.add(List.of("NaN", "Infinity", "-Infinity").contains(word)
+                    ? net.minecraft.nbt.DoubleTag.valueOf(Double.parseDouble(word)) : part);
+            }
+            tag.put(key, list);
+        }
+        return tag;
+    }
+
+    static net.minecraft.nbt.ListTag list(double... numbers) {
+        var list = new net.minecraft.nbt.ListTag();
+        for (var number : numbers) list.add(net.minecraft.nbt.DoubleTag.valueOf(number));
+        return list;
+    }
+
+    static net.minecraft.nbt.CompoundTag saved(Entity entity) {
+        var output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, world.registryAccess());
+        entity.saveWithoutId(output);
+        var tag = output.buildResult();
+        tag.remove("UUID");
+        return tag;
+    }
+
     static double number(String[] words, int index) { return Double.parseDouble(words[index]); }
 
     static int id(String name) {
@@ -263,7 +323,7 @@ final class StandProbe {
         return all;
     }
 
-    static void label() { for (var entity : entities()) name(entity.getId()); }
+    static void label() { for (var entity : entities()) met.put(name(entity.getId()), entity); }
 
     static String name(int id) {
         return names.computeIfAbsent(id, i -> "e" + (names.size() - clients.size() + 1));
@@ -277,11 +337,7 @@ final class StandProbe {
             if (entity instanceof ItemEntity item) {
                 text = "item " + stack(item.getItem());
             } else {
-                var output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, world.registryAccess());
-                entity.saveWithoutId(output);
-                var tag = output.buildResult();
-                tag.remove("UUID");
-                text = MobProbeName.of(entity) + " " + tag;
+                text = MobProbeName.of(entity) + " " + saved(entity);
             }
             if (!text.equals(shown.put(entity.getId(), text))) out.println("E " + now + " " + name(entity.getId()) + " " + text);
         }
@@ -317,6 +373,7 @@ final class StandProbe {
         for (int i = 0; i < 2; i++) tick();
         names.clear();
         shown.clear();
+        met.clear();
         for (var entry : clients.entrySet()) {
             names.put(entry.getValue().player.getId(), entry.getKey());
             entry.getValue().lines.clear();

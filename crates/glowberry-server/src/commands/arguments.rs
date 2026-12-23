@@ -847,8 +847,11 @@ impl Query {
                 .map(|(a, b)| (a - b).powi(2))
                 .sum::<f64>()
         };
-        let (min, max) = self.distance.unwrap_or((0.0, f64::INFINITY));
-        let range = min.powi(2)..=max.powi(2);
+        // Without a distance to keep to, even a place that is no number is in reach.
+        let in_reach = |dist: f64| {
+            self.distance
+                .is_none_or(|(min, max)| (min.powi(2)..=max.powi(2)).contains(&dist))
+        };
         let matches_holder = |name: &str| {
             self.team.as_ref().is_none_or(|(wanted, inverted)| {
                 (board.team(name).map_or("", |t| t.name()) == wanted) != *inverted
@@ -878,7 +881,7 @@ impl Query {
                 return None;
             }
             let dist = distance(player.position);
-            (range.contains(&dist)
+            (in_reach(dist)
                 && matches_type("minecraft:player")
                 && matches_holder(&player.name)
                 && matches_tags(player.data.as_ref().map(|d| &d.data))
@@ -900,7 +903,7 @@ impl Query {
                     return None;
                 }
                 let dist = distance(pool.identity(slot).2);
-                (range.contains(&dist)
+                (in_reach(dist)
                     && (self.types.is_empty() || matches_type(pool.description(slot).0))
                     && (self.tags.is_empty() || matches_tags(pool.saved_fields(slot).1))
                     && ((self.team.is_none() && self.scores.is_empty())

@@ -26,6 +26,100 @@ pub const NAMES: [&str; 5] = [
     "minecraft:marker",
 ];
 
+/// What vanilla saves for any entity.
+const SHARED: [&str; 21] = [
+    "id",
+    "UUID",
+    "Pos",
+    "Motion",
+    "Rotation",
+    "OnGround",
+    "fall_distance",
+    "Fire",
+    "Air",
+    "Invulnerable",
+    "PortalCooldown",
+    "NoGravity",
+    "Silent",
+    "Glowing",
+    "HasVisualFire",
+    "TicksFrozen",
+    "Tags",
+    "data",
+    "CustomName",
+    "CustomNameVisible",
+    "Passengers",
+];
+
+/// What it has besides for any display.
+const DRAWN: [&str; 12] = [
+    "transformation",
+    "start_interpolation",
+    "interpolation_duration",
+    "teleport_duration",
+    "billboard",
+    "glow_color_override",
+    "view_range",
+    "shadow_radius",
+    "shadow_strength",
+    "width",
+    "height",
+    "brightness",
+];
+
+/// And for each of [`NAMES`] alone.
+const OWN: [&[&str]; 5] = [
+    &["block_state"],
+    &["item", "item_display"],
+    &[
+        "text",
+        "line_width",
+        "background",
+        "text_opacity",
+        "shadow",
+        "see_through",
+        "default_background",
+        "alignment",
+    ],
+    &["width", "height", "response", "attack", "interaction"],
+    &[],
+];
+
+fn known(kind: usize, key: &str) -> bool {
+    SHARED.contains(&key) || kind < 3 && DRAWN.contains(&key) || OWN[kind].contains(&key)
+}
+
+/// Takes what vanilla would not keep out of data a command wrote: fields it
+/// doesn't know, and parts of a block that fit nothing. Whatever is still as
+/// it was in `kept` came with the save and stays.
+pub fn forget(name: &str, nbt: &mut Compound, kept: Option<&Compound>) {
+    let Some(kind) = NAMES.iter().position(|kind| *kind == name) else {
+        return;
+    };
+    let stays = |key: &str, value: &Tag| kept.is_some_and(|kept| kept.get(key) == Some(value));
+    let unknown: Vec<_> = nbt
+        .iter()
+        .filter(|&(key, value)| !known(kind, key) && !stays(key, value))
+        .map(|(key, _)| key.to_owned())
+        .collect();
+    for key in unknown {
+        nbt.remove(&key);
+    }
+    let Some(tag) = nbt
+        .get("block_state")
+        .filter(|tag| !stays("block_state", tag))
+    else {
+        return;
+    };
+    match read_block(tag) {
+        Ok((state, false)) => {
+            nbt.insert("block_state", crate::world::block_entry(state).into_tag());
+        }
+        Err(false) => drop(nbt.remove("block_state")),
+        _ => {}
+    }
+}
+
 /// The names of `billboard`, in network order.
 pub const BILLBOARDS: [&str; 4] = ["fixed", "vertical", "horizontal", "center"];
 /// The names of `item_display`, in network order.
@@ -326,6 +420,13 @@ impl Prop {
         Arc::make_mut(self.extra.get_or_insert_default()).insert(key, value);
     }
 
+    pub fn lose(&mut self, key: &str) {
+        if let Some(extra) = &mut self.extra {
+            Arc::make_mut(extra).remove(key);
+        }
+        self.extra.take_if(|extra| extra.is_empty());
+    }
+
     pub fn kept(&self, key: &str) -> Option<&Tag> {
         self.extra.as_ref()?.get(key)
     }
@@ -387,9 +488,17 @@ impl Prop {
         &mut self.pos
     }
 
-    /// Clients know where it is.
+    /// Clients know where it is, unless that is nowhere.
     pub fn sync_pos(&mut self) {
-        self.sent = None;
+        if !self.is_lost() {
+            self.sent = None;
+        }
+    }
+
+    /// A command can leave it at a place that is no number. Clients go on
+    /// seeing it where they last did.
+    pub fn is_lost(&self) -> bool {
+        self.pos.iter().any(|n| n.is_nan())
     }
 
     pub fn has_moved(&self) -> bool {
@@ -549,6 +658,32 @@ impl Prop {
         }
     }
 
+    /// Takes on as much of an edit as vanilla has read when it trips over a
+    /// place that is no number.
+    pub fn become_lost(&mut self, edited: Self) {
+        let air = self.kept("Air").cloned();
+        self.set_velocity(edited.velocity());
+        self.rotation = edited.rotation;
+        self.set(flag::GROUNDED, edited.is(flag::GROUNDED));
+        *self.pos_mut() = edited.pos;
+        for key in [
+            "Air",
+            "Fire",
+            "fall_distance",
+            "PortalCooldown",
+            "Invulnerable",
+        ] {
+            if let Some(value) = edited.kept(key) {
+                self.keep(key, value.clone());
+            } else {
+                self.lose(key);
+            }
+        }
+        if self.kept("Air") != air.as_ref() {
+            self.dirty |= 1 << play::ENTITY_AIR_SUPPLY;
+        }
+    }
+
     /// The velocity it saves. Nothing ever moves by it.
     pub fn velocity(&self) -> [f64; 3] {
         let saved = self.extra.as_ref().and_then(|nbt| nbt.list("Motion"));
@@ -573,18 +708,23 @@ impl Prop {
     }
 
     /// Reads a saved entity of one of [`NAMES`]. Vanilla puts the default in
-    /// place of anything it can't make sense of.
+    /// place of a value of the wrong type. A field or part of a block that
+    /// means nothing here is kept for the save. [`forget`] takes those out
+    /// of what a command wrote.
     pub fn read(name: &str, nbt: &Compound, uuid: u128, pos: [f64; 3]) -> Option<Self> {
-        let mut extra = shared_fields(nbt);
+        let kind = NAMES.iter().position(|kind| *kind == name)?;
+        let mut extra = extra_fields(kind, nbt);
         let flag = |key| nbt.bool(key).unwrap_or(false);
-        let kind = match NAMES.iter().position(|kind| *kind == name)? {
+        let kind = match kind {
             0 => Kind::Block(match nbt.get("block_state") {
-                Some(tag) => read_block(tag).unwrap_or_else(|unknown| {
-                    if unknown {
+                Some(tag) => {
+                    let read = read_block(tag);
+                    let whole = matches!(read, Ok((_, true)));
+                    if !whole && matches!(tag, Tag::String(_) | Tag::Compound(_)) {
                         extra.insert("block_state", tag.clone());
                     }
-                    block::AIR
-                }),
+                    read.map_or(block::AIR, |(state, _)| state)
+                }
                 None => block::AIR,
             }),
             1 => Kind::Item {
@@ -723,8 +863,8 @@ const STYLES: [(&str, u8); 3] = [
 ];
 
 /// What any entity can have and these almost never do, where it differs from
-/// what every save holds anyway.
-fn shared_fields(nbt: &Compound) -> Compound {
+/// what every save holds anyway, and fields nobody here knows.
+fn extra_fields(kind: usize, nbt: &Compound) -> Compound {
     let mut extra = Compound::new();
     for (key, value) in nbt.iter() {
         let kept = match key {
@@ -746,7 +886,7 @@ fn shared_fields(nbt: &Compound) -> Compound {
                 value.as_int().filter(|ticks| *ticks != 0).map(Tag::from)
             }
             "fall_distance" => value.as_double().filter(|n| *n != 0.0).map(Tag::from),
-            _ => None,
+            _ => (!known(kind, key)).then(|| value.clone()),
         };
         if let Some(value) = kept {
             extra.insert(key, value);
@@ -762,21 +902,32 @@ fn choice(nbt: &Compound, key: &str, names: &[&str]) -> u8 {
         .unwrap_or(0) as u8
 }
 
-/// A block, or whether it is one only another server knows.
-fn read_block(tag: &Tag) -> Result<BlockState, bool> {
-    let (name, properties) = match tag {
+/// A block and whether that is all the tag says, or whether it names one only
+/// another server knows.
+fn read_block(tag: &Tag) -> Result<(BlockState, bool), bool> {
+    let (name, fields) = match tag {
         Tag::String(name) => (&**name, None),
-        Tag::Compound(state) => (state.str("id").ok_or(false)?, state.compound("properties")),
+        Tag::Compound(fields) => (fields.str("id").ok_or(false)?, Some(fields)),
         _ => return Err(false),
     };
     let block = glowberry_data::BlockId::from_name(name).ok_or(true)?;
     let mut state = block.default_state();
-    for (key, value) in properties.into_iter().flat_map(Compound::iter) {
-        if let Some(changed) = value.as_str().and_then(|value| state.with_str(key, value)) {
-            state = changed;
+    let mut whole = true;
+    for (key, value) in fields.into_iter().flat_map(|fields| fields.iter()) {
+        match (key, value) {
+            ("id", _) => {}
+            ("properties", Tag::Compound(properties)) => {
+                for (key, value) in properties.iter() {
+                    match value.as_str().and_then(|value| state.with_str(key, value)) {
+                        Some(changed) => state = changed,
+                        None => whole = false,
+                    }
+                }
+            }
+            _ => whole = false,
         }
     }
-    Ok(state)
+    Ok((state, whole))
 }
 
 /// A stack, or whether it is one only another server knows.

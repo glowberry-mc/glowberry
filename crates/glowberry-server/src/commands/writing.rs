@@ -93,7 +93,8 @@ enum Source {
     Storage(String),
 }
 
-/// Content that needs nothing looked up, plainest first, with its fields.
+/// Content that needs nothing looked up, plainest first, with its fields. Each
+/// kind is known by a string under its own name.
 const PLAIN: [(&str, &[&str]); 3] = [
     ("text", &["text"]),
     ("translate", &["translate", "fallback", "with"]),
@@ -202,8 +203,10 @@ impl<'a> Resolver<'a> {
         if let Some(text) = style::hover_text(fields)? {
             self.resolve(text, depth + 1)?;
         }
-        if fields.contains("text") && fields.str("text").is_none() {
-            return Err(Invalid);
+        for (kind, _) in PLAIN {
+            if fields.contains(kind) && fields.str(kind).is_none() {
+                fields.remove(kind);
+            }
         }
         // With several kinds of content in it, only the plainest one counts.
         if let Some(&(_, own)) = PLAIN.iter().find(|(kind, _)| fields.contains(kind)) {

@@ -1044,7 +1044,7 @@ pub(super) fn compare(path: &str, theirs: &Compound, ours: &Compound, differ: &m
 
 fn close(a: &Tag, b: &Tag) -> bool {
     match (a, b) {
-        (Tag::Double(a), Tag::Double(b)) => (a - b).abs() < 1.0e-6,
+        (Tag::Double(a), Tag::Double(b)) => (a - b).abs() < 1.0e-6 || a.is_nan() && b.is_nan(),
         (Tag::Float(a), Tag::Float(b)) => (a - b).abs() < 1.0e-5 || a.is_nan() && b.is_nan(),
         (Tag::Compound(a), Tag::Compound(b)) => {
             let mut differ = Vec::new();

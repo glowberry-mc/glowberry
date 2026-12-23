@@ -286,3 +286,29 @@ fn styled_nbt_counts_bytes_in_strings_and_keys() {
         assert_eq!(result[0].as_compound().unwrap().str("raw"), Some(""));
     }
 }
+
+#[test]
+fn content_of_the_wrong_type_makes_way_for_content_that_reads() {
+    let (dir, mut game, _) = readers();
+    reader_level(&dir, &game, 2);
+    for (first, lines) in [
+        ("{translate:42}", "['','','','']"),
+        ("{keybind:42}", "['','','','']"),
+        ("{translate:42,text:'b'}", "['b','tail','','']"),
+        (
+            "{text:42,keybind:'key.jump'}",
+            "[{keybind:'key.jump'},'tail','','']",
+        ),
+    ] {
+        let face = format!("messages:[{first},'tail','','']");
+        commands::execute(
+            &mut game,
+            1,
+            &format!("setblock 0 140 0 oak_sign{{allow_op_features:1b,front_text:{{{face}}}}}"),
+        );
+        let saved = round_trip(&game);
+        let front = saved.compound("front_text").unwrap();
+        let wanted = commands::probe_tag(&format!("{{messages:{lines}}}"));
+        assert_eq!(front.get("messages"), wanted.get("messages"), "{first}");
+    }
+}

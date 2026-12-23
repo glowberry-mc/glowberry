@@ -9,7 +9,7 @@ use super::{
 use crate::{
     entity::{
         ITEMS, PROPS, Slot,
-        prop::{Kind, NAMES, flag},
+        prop::{Kind, NAMES, flag, forget},
         riding::Vehicle,
         saved::StoredEntity,
     },
@@ -154,11 +154,16 @@ struct Replay {
     heard: Vec<Line>,
     states: Vec<(usize, i32, Compound)>,
     results: Option<Vec<Option<i32>>>,
+    /// What `store` put by, and what `peek` or `load` found.
+    odd: Compound,
+    found: Option<Option<Compound>>,
     faults: Vec<String>,
     /// Players about to get off what they ride.
     leaving: Vec<usize>,
     /// Whether someone joined this tick. They are shown nothing until the next.
     joined: bool,
+    /// Those that have been somewhere that is no number.
+    lost: BTreeSet<String>,
     /// How far our clock is ahead, once something has shown the time.
     ahead: Option<i64>,
 }
@@ -171,6 +176,23 @@ const UNKNOWN: [&str; 5] = [
     "oak_log[axis=x]",
     "\"@q\"",
 ];
+
+/// Reads a compound, with "NaN" and "Infinity" in a list standing for the
+/// numbers no command can write.
+fn unreal(snbt: &str) -> Compound {
+    let mut nbt = probe_tag(snbt);
+    for key in ["Pos", "Motion", "Rotation"] {
+        let Some(Tag::List(list)) = nbt.get_mut(key) else {
+            continue;
+        };
+        for tag in list.iter_mut() {
+            if let Some(n) = tag.as_str().and_then(|text| text.parse().ok()) {
+                *tag = Tag::Double(n);
+            }
+        }
+    }
+    nbt
+}
 
 fn is_prop(kind: &str) -> bool {
     NAMES
@@ -205,9 +227,12 @@ impl Replay {
             heard: Vec::new(),
             states: Vec::new(),
             results: None,
+            odd: Compound::new(),
+            found: None,
             faults: Vec::new(),
             leaving: Vec::new(),
             joined: false,
+            lost: BTreeSet::new(),
             ahead: None,
         };
         replay.join("Alice");
@@ -251,6 +276,12 @@ impl Replay {
                 .insert(id, kind.strip_prefix("minecraft:").unwrap());
         }
         for slot in self.props() {
+            // Vanilla has none where no chunk is loaded.
+            let [x, _, z] = self.game.entities.prop(slot).pos;
+            let [x, z] = [x, z].map(|n| n.floor() as i32 >> 4);
+            if self.game.world.loaded(ChunkPos { x, z }).is_none() {
+                continue;
+            }
             let mut nbt = self.saved(slot);
             nbt.remove("id");
             nbt.remove("UUID");
@@ -439,6 +470,7 @@ impl Replay {
     fn step(&mut self, line: &str) {
         self.tick = 0;
         self.results = None;
+        self.found = None;
         let words: Vec<_> = line.split(' ').collect();
         let number = |at: usize| words[at].parse::<f64>().unwrap();
         match words[0] {
@@ -493,6 +525,16 @@ impl Replay {
                 self.joined = true;
             }
             "cmd" => self.command(&line[4..]),
+            "store" => self.odd = unreal(&line[6..]),
+            "peek" => {
+                let id = self.entity(words[1]);
+                let slot = self.game.entities.by_id(id).unwrap();
+                self.found = Some(Some(self.saved(slot)));
+            }
+            "load" => {
+                let nbt = unreal(line.splitn(3, ' ').nth(2).unwrap());
+                self.found = Some(self.load(words[1], nbt));
+            }
             "tick" => (0..number(1) as usize).for_each(|_| self.game_tick()),
             "trace" => {
                 for _ in 0..number(1) as usize {
@@ -659,6 +701,15 @@ impl Replay {
                 };
                 self.game.players[index].inventory.set_slot(slot, stack);
             }
+            ["data", "modify", "entity", who, "{}", "merge", _] => {
+                let slot = self.pick(who);
+                let mut nbt = self.saved(slot);
+                for (key, value) in self.odd.iter() {
+                    nbt.insert(key, value.clone());
+                }
+                let done = self.game.edit_prop(slot, nbt);
+                self.results = Some(vec![done.then_some(1)]);
+            }
             ["data", "modify", "entity", who, "text", "set", value] => {
                 self.modify(who, value.strip_prefix("value ").unwrap());
             }
@@ -683,6 +734,29 @@ impl Replay {
         self.game.edit_prop(slot, nbt);
     }
 
+    /// Reads one as from a chunk, and gives what a save would hold of it.
+    fn load(&self, kind: &str, mut nbt: Compound) -> Option<Compound> {
+        nbt.insert("id", format!("minecraft:{kind}"));
+        nbt.insert("UUID", vec![1, 2, 3, 4]);
+        for (key, value) in [("Pos", [8.5, 80.0, 8.5]), ("Motion", [0.0; 3])] {
+            if !nbt.contains(key) {
+                nbt.insert(key, value.map(Tag::Double).to_vec());
+            }
+        }
+        if !nbt.contains("Rotation") {
+            nbt.insert("Rotation", vec![Tag::Float(0.0); 2]);
+        }
+        let mobs = self.game.world.mob_registry();
+        let stored = StoredEntity::read_counting(nbt.clone(), mobs, &mut Default::default());
+        match stored.unwrap() {
+            prop @ StoredEntity::Prop(_) => prop.into_nbt().ok(),
+            dormant => {
+                assert_eq!(dormant.into_nbt().unwrap(), nbt);
+                None
+            }
+        }
+    }
+
     /// Compares a step's outcome with what vanilla's was.
     fn check(&mut self, at: &str, step: &str, lines: &[&str]) {
         self.label(at, lines);
@@ -705,9 +779,37 @@ impl Replay {
                 .collect();
             // Nor how many drops lay about.
             let killed = step.starts_with("cmd kill") && !results.is_empty();
-            if ours != results && !killed {
+            // Vanilla has no result to give for an edit that can't be made.
+            let failed = results.is_empty() && ours == ["false 0"];
+            if ours != results && !killed && !failed {
                 self.faults
                     .push(format!("{at}: came to {ours:?}, not {results:?}"));
+            }
+        }
+        if let Some(ours) = self.found.take() {
+            let theirs = lines
+                .iter()
+                .find_map(|line| line.strip_prefix("P "))
+                .unwrap();
+            let mut differ = Vec::new();
+            match (theirs, ours) {
+                ("none", None) => {}
+                ("none", _) | (_, None) => differ.push(format!("only one has it: {theirs}")),
+                (theirs, Some(mut ours)) => {
+                    ours.remove("id");
+                    ours.remove("UUID");
+                    compare("", &probe_tag(theirs), &ours, &mut differ);
+                }
+            }
+            // What vanilla forgets Glowberry has to have kept.
+            differ.retain(|line| {
+                !["vendor", "bogus", "Tags "]
+                    .iter()
+                    .any(|name| line.contains(name))
+                    && !(line.starts_with("block_state") && step.contains("block_state:{"))
+            });
+            if !differ.is_empty() {
+                self.faults.push(format!("{at}: {}", differ.join("; ")));
             }
         }
         for line in lines.iter().filter(|line| line.starts_with("H ")) {
@@ -778,7 +880,14 @@ impl Replay {
                     }
                     ["E", when, name, kind, nbt] if when.parse() == Ok(tick) && is_prop(kind) => {
                         let mut nbt = probe_tag(nbt);
+                        let mut known = nbt.clone();
+                        forget(&format!("minecraft:{kind}"), &mut known, None);
+                        assert_eq!(known.len(), nbt.len(), "vanilla saves more than {known:?}");
                         nbt.get_mut("text").into_iter().for_each(anonymise);
+                        let place = nbt.list("Pos").unwrap();
+                        if place.iter().any(|n| n.as_double().unwrap().is_nan()) {
+                            self.lost.insert(name.into());
+                        }
                         self.known.insert(name.into(), nbt);
                     }
                     _ => {}
@@ -905,6 +1014,9 @@ impl Replay {
         let about = |line: &Line| {
             let words: Vec<_> = line.0.split([' ', '[', ']', ',']).collect();
             match words.get(2) {
+                // Vanilla tells clients of a place that is no number, or
+                // leaves them with one it has lost. Glowberry does neither.
+                Some(&("sync" | "remove")) if self.lost.contains(words[3]) => false,
                 Some(&"riders") => words[3..].iter().any(|name| self.ours(name)),
                 Some(&("add" | "data" | "motion" | "move" | "sync" | "teleport" | "remove")) => {
                     self.ours(words[3])
@@ -1158,9 +1270,102 @@ fn nobody_hears_of_a_marker() {
 }
 
 #[test]
+fn a_place_no_world_reaches_is_brought_back_to_the_edge() {
+    let mut replay = Replay::new();
+    replay.step("plot far");
+    for (pos, edge) in [
+        ("1.0E40d,80d,8d", [30_000_512.0, 80.0, 8.0]),
+        ("8d,-1.0E40d,8d", [8.0, -20_000_000.0, 8.0]),
+        ("8d,1.0E40d,8d", [8.0, 20_000_000.0, 8.0]),
+        ("8d,80d,-1.0E40d", [8.0, 80.0, -30_000_512.0]),
+    ] {
+        replay.step("cmd kill @e[type=!player]");
+        replay.step("cmd summon text_display 8.5 80 8.5");
+        replay.step("tick 2");
+        replay.step(&format!(
+            "cmd data merge entity @e[type=text_display,limit=1] {{Pos:[{pos}],line_width:71}}"
+        ));
+        assert_eq!(replay.results, Some(vec![Some(1)]));
+        let slot = *replay.props().last().unwrap();
+        assert_eq!(replay.game.entities.prop(slot).pos, edge);
+        replay.step("tick 2");
+    }
+}
+
+#[test]
+fn an_edit_to_a_place_that_is_no_number_fails() {
+    let mut replay = Replay::new();
+    for line in [
+        "plot unreal",
+        "cmd summon text_display 8.5 80 8.5 {Tags:[\"a\"]}",
+        "tick 2",
+        "store {Pos:[9d,\"NaN\",9d],line_width:71}",
+        "cmd data modify entity @e[tag=a,limit=1] {} merge from storage probe:odd",
+    ] {
+        replay.step(line);
+    }
+    assert_eq!(replay.results, Some(vec![None]));
+    replay.step("tick 2");
+    replay.step("cmd data merge entity @e[tag=a,limit=1] {line_width:72}");
+    assert_eq!(replay.results, Some(vec![None]));
+    replay.step("cmd tp @e[tag=a] 9.5 81 8.5");
+    replay.step("tick 2");
+    let saved = replay.saved(replay.props()[0]);
+    assert_eq!(saved.int("line_width"), Some(200));
+    assert!(!saved.contains("vendor"));
+    assert_eq!(
+        replay.game.entities.prop(replay.props()[0]).pos,
+        [9.5, 81.0, 8.5]
+    );
+}
+
+#[test]
+fn a_command_cannot_add_unknown_fields_but_leaves_saved_ones() {
+    let mut replay = Replay::new();
+    replay.step("plot fields");
+    let own = "block_state:{id:\"oak_log\",properties:{axis:\"x\",future:\"on\"}},vendor:42";
+    replay.step(&format!("cmd summon block_display 8.5 80 8.5 {{{own}}}"));
+    let slot = replay.props()[0];
+    assert!(replay.game.entities.prop(slot).extra.is_none());
+
+    let nbt = probe_tag(&format!("{{{own}}}"));
+    let kept = replay.load("block_display", nbt).unwrap();
+    let stored = StoredEntity::read_counting(
+        kept.with("id", "minecraft:block_display")
+            .with("UUID", vec![1, 2, 3, 4]),
+        replay.game.world.mob_registry(),
+        &mut Default::default(),
+    );
+    let Ok(StoredEntity::Prop(prop)) = stored else {
+        panic!("a dormant display")
+    };
+    let slot = replay.game.install_prop(prop);
+    let mut data = replay.saved(slot);
+    data.insert("other", 1);
+    data.insert("view_range", 2.0_f32);
+    assert!(replay.game.edit_prop(slot, data));
+    let Kind::Block(state) = replay.game.entities.prop(slot).kind else {
+        panic!("not a block")
+    };
+    assert_eq!(state, probe_block("oak_log[axis=x]"));
+    let saved = replay.saved(slot);
+    assert_eq!(saved.int("vendor"), Some(42));
+    assert_eq!(saved.float("view_range"), Some(2.0));
+    assert!(!saved.contains("other"));
+    let state = saved.compound("block_state").unwrap();
+    assert_eq!(
+        state.compound("properties").unwrap().str("future"),
+        Some("on")
+    );
+}
+
+#[test]
 fn what_glowberry_cannot_read_is_saved_as_it_came() {
     let game = Replay::new().game;
     for own in [
+        r#"id:"minecraft:marker",vendor:42,width:2.0f"#,
+        r#"id:"minecraft:block_display",block_state:{id:"minecraft:oak_log",properties:{axis:"x",future:"on"}}"#,
+        r#"id:"minecraft:block_display",block_state:{id:"minecraft:oak_log",properties:{axis:"diagonal"}},"mod:glow":{a:1}"#,
         r#"id:"minecraft:block_display",block_state:{id:"mod:thing",properties:{lit:"true"}}"#,
         r#"id:"minecraft:item_display",item:{id:"mod:thing",count:1}"#,
         r#"id:"minecraft:text_display",text:{bogus:1},CustomName:"Sign""#,
