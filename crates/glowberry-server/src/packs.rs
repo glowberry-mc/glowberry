@@ -7,7 +7,7 @@
 //! world's `datapacks/`, as vanilla's do. `docs/extensibility.md` has the
 //! design.
 
-mod meta;
+pub(crate) mod meta;
 #[cfg(not(target_arch = "wasm32"))]
 mod policy;
 #[cfg(not(target_arch = "wasm32"))]

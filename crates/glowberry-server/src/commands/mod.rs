@@ -6,6 +6,7 @@ mod advancement;
 mod arguments;
 mod border;
 mod chain;
+mod client;
 mod compute;
 mod data;
 mod effects;
@@ -1667,6 +1668,7 @@ fn parse_arg<'a>(
                 }
             }
         }
+        CommandArgument::Dialog => client::parse_dialog(reader)?,
         CommandArgument::ItemStack => Argument::ItemStack(arguments::parse_item_stack(reader)?),
         CommandArgument::Dimension => {
             let start = reader.pos;

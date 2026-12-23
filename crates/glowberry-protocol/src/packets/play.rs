@@ -13,7 +13,7 @@ use crate::{
             BlockPos, Hand, PickItemFromBlock, PickItemFromEntity, PlayerAction, PlayerInput,
             SetCommandBlock, UseItem, UseItemOn,
         },
-        common::{Payload, read_payload},
+        common::{PackAnswer, Payload, read_click, read_cookie, read_payload},
         config::{ClientInformation, MainHand},
         inventory::{
             ContainerClick, ContainerClose, PlaceRecipe, RecipeBookChangeSettings,
@@ -126,6 +126,9 @@ pub enum Serverbound {
     /// by display id.
     RecipeBookSeenRecipe(i32),
     SeenAdvancements(Option<String>),
+    ResourcePack(PackAnswer),
+    /// Nobody asks for cookies yet, so only its shape is checked.
+    CookieResponse,
     ModList,
     CustomPayload {
         channel: String,
@@ -369,6 +372,15 @@ impl Serverbound {
                 },
                 _ => Self::Other(id),
             },
+            serverbound::RESOURCE_PACK => Self::ResourcePack(PackAnswer::read(&mut r)?),
+            serverbound::COOKIE_RESPONSE => {
+                read_cookie(&mut r)?;
+                Self::CookieResponse
+            }
+            serverbound::CUSTOM_CLICK_ACTION => {
+                read_click(&mut r)?;
+                Self::Other(id)
+            }
             // The packet table is contiguous. Unsupported vanilla packets are discarded.
             other if other <= serverbound::CUSTOM_CLICK_ACTION => return Ok(Self::Other(other)),
             _ => return Err(DecodeError::Invalid("unknown play packet")),
@@ -1906,6 +1918,24 @@ impl Clientbound for KeepAlive {
     fn write(&self, out: &mut BytesMut) {
         out.put_i64(self.0);
     }
+}
+
+/// Opens a registered dialog, by its place in the synced registry.
+pub struct ShowDialog(pub u32);
+
+impl Clientbound for ShowDialog {
+    const ID: i32 = clientbound::SHOW_DIALOG;
+    fn write(&self, out: &mut BytesMut) {
+        // Zero announces a dialog written out in the packet.
+        out.put_varint(self.0 as i32 + 1);
+    }
+}
+
+pub struct ClearDialog;
+
+impl Clientbound for ClearDialog {
+    const ID: i32 = clientbound::CLEAR_DIALOG;
+    fn write(&self, _: &mut BytesMut) {}
 }
 
 pub struct Disconnect<'a>(pub &'a Text);

@@ -69,6 +69,10 @@ On first start, Glowberry writes `server.properties` in its working directory wi
 | `enable-query`, `query.port` | `false`, `25565` | |
 | `management-server-enabled`, `-host`, `-port`, `-secret`, `-allowed-origins` | `false`, `localhost`, `0` (any free port, logged at startup), made on first use, blank | |
 | `management-server-tls-enabled`, `-tls-keystore`, `-tls-keystore-password` | `true`, blank, blank | `MINECRAFT_MANAGEMENT_TLS_KEYSTORE_PASSWORD` for the password |
+| `resource-pack`, `-id`, `-sha1`, `-prompt`, `require-resource-pack` | Blank and `false`. See [joining](#what-players-see-when-they-join) | |
+| `bug-report-link` | Blank | |
+| `enable-code-of-conduct` | `false` | |
+| `accepts-transfers` | `false` | |
 | `status-heartbeat-interval` | `0` seconds between status notices to management clients. `0` turns them off | |
 | `connection-burst` | `8` connections per address before throttling. `0` disables the per-address throttle and pending connection cap | `GLOWBERRY_CONNECTION_BURST` |
 
@@ -102,6 +106,15 @@ An entry the server can't use in any of these four files is ignored and logged w
 
 At level 2 or above, use `fetchprofile name alice`, `fetchprofile id <uuid>` or `fetchprofile entity @p`. Online lookups run in the background. Even in offline mode, vanilla asks Mojang first for name lookups such as `fetchprofile name`, `op`, `whitelist add` and `ban`. It uses the premium UUID when available. Glowberry always derives the offline UUID locally in offline mode, matching the UUID the player will log in with. A UUID alone needs a known profile in offline mode.
 
+## What players see when they join
+
+- **Resource pack.** Set `resource-pack` to an address players can download from. Glowberry never fetches it. Set `resource-pack-sha1` to the file's SHA-1 so clients notice a new version, and `resource-pack-id` to a UUID of your own so a new address still replaces the old pack. `resource-pack-prompt` takes a JSON text component. With `require-resource-pack=true`, anyone who declines is disconnected. A player whose download fails still gets in, as in vanilla. The log says which settings it couldn't use.
+- **Bug reports.** `bug-report-link` adds an `http` or `https` link to the pause menu and the disconnect screen.
+- **Code of conduct.** Set `enable-code-of-conduct=true` and put one text file per language in `codeofconduct/` beside `server.properties`, such as `en_us.txt`. Players see the one for their language, or `en_us.txt`, and have to accept it to join. The server won't start if the folder is missing or a file isn't UTF-8 or is longer than 32,767 characters.
+- **Transfers.** `/transfer example.com 25565 @a` sends players to another server. That server has to let them in with `accepts-transfers=true`. They log in there as usual, so its bans and whitelist still apply.
+
+All of these are read at startup except `accepts-transfers`, which the management server can change.
+
 ## Remote administration
 
 RCON, Query and the management server are off by default. A disabled service opens no port. RCON and Query listen on the address in `server-ip`. See [their limits](network.md#remote-administration).
@@ -120,7 +133,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
 openssl pkcs12 -export -inkey key.pem -in cert.pem -out management.p12
 ```
 
-Settings changed through the API are saved to `server.properties`. These methods answer with an error, as Glowberry has nothing behind them yet: `accept_transfers`, `entity_broadcast_range`, `hide_online_players`, `pause_when_empty_seconds`, `player_idle_timeout` and `status_replies` under `serversettings`, each with its `/set`. `rpc.discover` lists the methods that work.
+Settings changed through the API are saved to `server.properties`. These methods answer with an error, as Glowberry has nothing behind them yet: `entity_broadcast_range`, `hide_online_players`, `pause_when_empty_seconds`, `player_idle_timeout` and `status_replies` under `serversettings`, each with its `/set`. `rpc.discover` lists the methods that work.
 
 ## Worlds and saves
 

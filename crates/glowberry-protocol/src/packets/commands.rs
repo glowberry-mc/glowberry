@@ -80,6 +80,7 @@ pub enum CommandArgument {
     Vec2,
     ColumnPos,
     Dimension,
+    Dialog,
 }
 
 impl CommandArgument {
@@ -135,6 +136,7 @@ impl CommandArgument {
             Self::Vec2 => "minecraft:vec2",
             Self::ColumnPos => "minecraft:column_pos",
             Self::Dimension => "minecraft:dimension",
+            Self::Dialog => "minecraft:dialog",
         };
         let id = StaticRegistry::get("minecraft:command_argument_type")
             .and_then(|registry| registry.id_of(name))

@@ -649,11 +649,20 @@ pub(crate) static METHODS: &[Method] = {
                 Ok(distance.into())
             },
         ),
-        unsupported("serversettings/accept_transfers", None, ("accepted", Bool)),
-        unsupported(
-            "serversettings/accept_transfers/set",
-            Some(("accept", Bool)),
+        get(
+            "serversettings/accept_transfers",
             ("accepted", Bool),
+            |game, _| Ok(game.shared.config.accepts_transfers.get().into()),
+        ),
+        call(
+            "serversettings/accept_transfers/set",
+            ("accept", Bool),
+            ("accepted", Bool),
+            |game, accept| {
+                let value = *accept == true;
+                set(game, "accepts-transfers", |c| &c.accepts_transfers, value);
+                Ok(accept.clone())
+            },
         ),
         get(
             "serversettings/status_heartbeat_interval",

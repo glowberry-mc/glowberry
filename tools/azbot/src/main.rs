@@ -96,6 +96,7 @@ mod buckets;
 mod bundles;
 mod cauldrons;
 mod chat;
+mod client_config;
 mod combat;
 mod command_blocks;
 mod companions;
@@ -247,6 +248,7 @@ async fn main() -> AppExit {
             "--adventure" => state.farm = Some(farm::Mode::Adventure),
             "--transform" => state.farm = Some(farm::Mode::Transform),
             "--interact" => state.farm = Some(farm::Mode::Interact),
+            "--client-config" => return client_config::run(&name, &addr).await,
             "--consume" => state.consume = true,
             "--growth" => state.farm = Some(farm::Mode::Growth),
             "--trees" => state.farm = Some(farm::Mode::Trees),

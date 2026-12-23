@@ -140,8 +140,10 @@ Current redstone limits:
 - **`/tick`.** Set the rate from 1 to 10,000 ticks a second, freeze the world, step it or sprint. In a frozen world blocks, fluids, mobs, items, clocks and weather stand still. Players carry on, with whatever they ride and everything else aboard. They can still dig, eat, load chunks, take a portal and sleep through the night. A restart returns to 20 ticks a second.
 - **`/stopwatch`.** Named timers that follow the real clock whatever the tick rate. They pause while the server is down.
 - **`/random`.** Rolls and named sequences give vanilla's numbers for the same world seed, before and after a restart. Trades and loot share the sequences.
+- **`/transfer`.** Sends players to another server. `accepts-transfers` lets them in at the other end.
+- **`/dialog`.** Shows a registered dialog, such as `server_links`, or clears one. Dialogs written out in the command are refused for now, and custom button clicks do nothing.
 - **`/version`.** Shows the Minecraft release the server speaks.
-- **Not there yet.** `/debug`, `/perf` and the client's debug charts. `/jfr` records the Java runtime, which Glowberry doesn't have.
+- **Not there yet.** `/posteffect`, `/debug`, `/perf` and the client's debug charts. `/jfr` records the Java runtime, which Glowberry doesn't have.
 
 ## Data and item commands
 

@@ -39,6 +39,12 @@ pub struct Config {
     /// vanilla's `online-mode` does. Off, players get offline UUIDs and no skins.
     pub online_mode: bool,
     pub enforce_secure_profile: bool,
+    /// Let in players whom another server sent here.
+    pub accepts_transfers: Live<bool>,
+    pub resource_pack: PackSettings,
+    pub bug_report_link: String,
+    /// Ask players to accept the text in `codeofconduct/`.
+    pub code_of_conduct: bool,
     pub(crate) certificate_keys: Vec<Vec<u8>>,
     pub chat_spam_threshold_seconds: i32,
     pub command_spam_threshold_seconds: i32,
@@ -113,6 +119,18 @@ impl<T> From<T> for Live<T> {
     fn from(value: T) -> Self {
         Self(value.into())
     }
+}
+
+/// The server resource pack, as written. There is none without a `url`.
+#[derive(Clone)]
+pub struct PackSettings {
+    pub url: String,
+    pub id: String,
+    pub sha1: String,
+    /// A JSON text component.
+    pub prompt: String,
+    /// Disconnect players who decline it.
+    pub required: bool,
 }
 
 /// Commands over TCP, when `enable-rcon` is on.
@@ -473,6 +491,26 @@ impl Config {
             enforce_secure_profile: boolean(
                 "enforce-secure-profile",
                 &file.take("enforce-secure-profile", "true"),
+            )?,
+            accepts_transfers: boolean(
+                "accepts-transfers",
+                &file.take("accepts-transfers", "false"),
+            )?
+            .into(),
+            resource_pack: PackSettings {
+                url: file.take("resource-pack", ""),
+                id: file.take("resource-pack-id", ""),
+                sha1: file.take("resource-pack-sha1", ""),
+                prompt: file.take("resource-pack-prompt", ""),
+                required: boolean(
+                    "require-resource-pack",
+                    &file.take("require-resource-pack", "false"),
+                )?,
+            },
+            bug_report_link: file.take("bug-report-link", ""),
+            code_of_conduct: boolean(
+                "enable-code-of-conduct",
+                &file.take("enable-code-of-conduct", "false"),
             )?,
             certificate_keys: Vec::new(),
             chat_spam_threshold_seconds: parse(

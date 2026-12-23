@@ -173,7 +173,7 @@ fn optional<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
 
 /// The description uses the same JSON shapes as chat. Only acceptance
 /// matters here, since the startup report doesn't use the formatted text.
-fn component(value: &Value) -> bool {
+pub(crate) fn component(value: &Value) -> bool {
     let string = |key| value.get(key).is_some_and(Value::is_string);
     let components = |array: &Value| {
         array

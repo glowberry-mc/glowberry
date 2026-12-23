@@ -3,8 +3,10 @@
 //! player reaches the play phase the connection task reads packets for the
 //! game thread and concurrently writes the packets it sends back.
 
+mod offers;
 mod queue;
 
+pub(crate) use offers::{CONDUCT_DIR, Offers};
 pub(crate) use queue::{InboundPermit, Outbound, is_valid_name, offline_uuid};
 #[cfg(any(test, feature = "embedded"))]
 pub(crate) use queue::{OutboundReceiver, play_channel};
@@ -32,6 +34,7 @@ use glowberry_protocol::{
         StreamKey,
     },
     packets::{
+        common::PackAnswer,
         config::{self, ClientInformation, KnownPack},
         handshake::{Intent, Intention},
         login::{self, ProfileProperty},
@@ -61,10 +64,19 @@ const LOGIN_TIMEOUT: Duration = Duration::from_secs(30);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const STATUS_TIMEOUT: Duration = Duration::from_secs(10);
 const CONFIG_TIMEOUT: Duration = Duration::from_secs(30);
+const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(15);
+/// How many times to check on a client while someone reads a question or a
+/// pack downloads, which makes ten minutes. Vanilla has no limit.
+const MAX_KEEP_ALIVES: i64 = 40;
 const WRITE_TIMEOUT: Duration = Duration::from_secs(15);
 pub(crate) const DISCONNECT_TIMEOUT: Duration = Duration::from_secs(1);
 const MAX_PENDING_CONNECTIONS: usize = 64;
 const MAX_PENDING_PER_IP: usize = 4;
+/// Clients with a question in front of them. They give up their pending slot,
+/// so people reading or downloading don't keep others from logging in.
+const MAX_ASKED: usize = 256;
+/// The biggest frame from such a client: a click's 64 KiB and its header.
+const ASKED_FRAME: usize = 66 * 1024;
 const MAX_TRACKED_IPS: usize = 4096;
 const IP_REFILL: Duration = Duration::from_secs(2);
 const PACKET_COST: Duration = Duration::from_micros(6_250);
@@ -101,6 +113,25 @@ enum ConnError {
     TimedOut,
     #[error("{0}")]
     Refused(String),
+    /// Something vanilla has a message for, by its translation key.
+    #[error("{0}")]
+    Kicked(&'static str),
+}
+
+const TIMED_OUT: &str = "disconnect.timeout";
+const PACKET_ERROR: &str = "disconnect.packetError";
+const PACK_DECLINED: &str = "multiplayer.requiredTexturePrompt.disconnect";
+const UNEXPECTED_COOKIE: &str = "multiplayer.disconnect.unexpected_query_response";
+
+impl ConnError {
+    /// What to tell the client, unless it has already gone.
+    fn reason(&self) -> Option<Text> {
+        match self {
+            Self::Closed | Self::Io(_) => None,
+            Self::Kicked(key) => Some(Text::translate(*key, [])),
+            error => Some(Text::plain(error.to_string())),
+        }
+    }
 }
 
 /// Stores the time at which the burst allowance will have fully refilled.
@@ -183,7 +214,10 @@ struct Logins {
     custom_transformers: bool,
     guest_payloads: bool,
     lookups: Arc<Semaphore>,
+    asked: Arc<Semaphore>,
+    offers: Option<Arc<Offers>>,
     timeout: Duration,
+    keep_alive: Duration,
 }
 
 #[cfg(test)]
@@ -195,7 +229,10 @@ impl Default for Logins {
             custom_transformers: false,
             guest_payloads: false,
             lookups: Arc::new(Semaphore::new(MAX_SESSION_LOOKUPS)),
+            asked: Arc::new(Semaphore::new(MAX_ASKED)),
+            offers: None,
             timeout: LOGIN_TIMEOUT,
+            keep_alive: KEEP_ALIVE_INTERVAL,
         }
     }
 }
@@ -203,6 +240,7 @@ impl Default for Logins {
 pub async fn serve(
     shared: Arc<Shared>,
     events: Sender<Event>,
+    offers: Option<Arc<Offers>>,
     guest_payloads: bool,
     improved_carts: bool,
     custom_transformers: bool,
@@ -217,7 +255,10 @@ pub async fn serve(
         custom_transformers,
         guest_payloads,
         lookups: Arc::new(Semaphore::new(MAX_SESSION_LOOKUPS)),
+        asked: Arc::new(Semaphore::new(MAX_ASKED)),
+        offers,
         timeout: LOGIN_TIMEOUT,
+        keep_alive: KEEP_ALIVE_INTERVAL,
     };
     let pending = Arc::new(Semaphore::new(MAX_PENDING_CONNECTIONS));
     let mut addresses = PendingAddresses::default();
@@ -246,14 +287,15 @@ pub async fn serve(
         if !throttle.allow(ip, Instant::now()) {
             continue;
         }
-        let conn = next_conn.fetch_add(1, Ordering::Relaxed);
+        let id = next_conn.fetch_add(1, Ordering::Relaxed);
         let pending = PendingConnection {
             _global: global,
             _address: address,
         };
         let (shared, logins, events) = (shared.clone(), logins.clone(), events.clone());
         tokio::spawn(async move {
-            match handle(stream, ip, conn, shared, logins, events, pending).await {
+            let conn = Conn::new(stream, Some(pending));
+            match handle(conn, ip, id, shared, logins, events).await {
                 Ok(()) | Err(ConnError::Closed) => debug!(%peer, "disconnected"),
                 Err(error) => debug!(%peer, "disconnected: {error}"),
             }
@@ -269,10 +311,12 @@ struct Conn {
     decoder: FrameDecoder,
     encoder: FrameEncoder,
     max_frame: usize,
+    /// Held until the player has loaded.
+    pending: Option<PendingConnection>,
 }
 
 impl Conn {
-    fn new(stream: TcpStream) -> Self {
+    fn new(stream: TcpStream, pending: Option<PendingConnection>) -> Self {
         Self {
             stream,
             read_buf: BytesMut::new(),
@@ -280,6 +324,7 @@ impl Conn {
             decoder: FrameDecoder::default(),
             encoder: FrameEncoder::default(),
             max_frame: MAX_FRAME_LEN,
+            pending,
         }
     }
 
@@ -307,7 +352,11 @@ impl Conn {
     }
 
     fn queue<P: Clientbound>(&mut self, packet: &P) {
-        self.encoder.encode(&encode(packet), &mut self.write_buf);
+        self.queue_encoded(&encode(packet));
+    }
+
+    fn queue_encoded(&mut self, packet: &Bytes) {
+        self.encoder.encode(packet, &mut self.write_buf);
     }
 
     async fn flush(&mut self) -> io::Result<()> {
@@ -348,18 +397,16 @@ async fn read_frame(
 }
 
 async fn handle(
-    stream: TcpStream,
+    mut conn: Conn,
     peer_ip: IpAddr,
     id: ConnId,
     shared: Arc<Shared>,
     logins: Logins,
     events: Sender<Event>,
-    pending: PendingConnection,
 ) -> Result<(), ConnError> {
-    stream.set_nodelay(true)?;
-    let mut conn = Conn::new(stream);
+    conn.stream.set_nodelay(true)?;
     match before_play(&mut conn, peer_ip, &shared, &logins).await? {
-        Some(profile) => play(conn, peer_ip, id, profile, events, Some(pending), logins).await,
+        Some(profile) => play(conn, peer_ip, id, profile, events, logins).await,
         None => Ok(()),
     }
 }
@@ -396,7 +443,13 @@ async fn before_play(
                 .map_err(|_| ConnError::TimedOut)?
                 .map(|()| None)
         }
-        Intent::Login => {
+        Intent::Transfer if !shared.config.accepts_transfers.get() => {
+            let reason = translated("multiplayer.disconnect.transfers_disabled");
+            let _ = tokio::time::timeout(DISCONNECT_TIMEOUT, refuse_login(conn, &reason)).await;
+            Err(ConnError::Refused("transfer".into()))
+        }
+        // A player sent here by another server logs in like any other.
+        Intent::Login | Intent::Transfer => {
             let protocol = intention.protocol_version;
             if protocol != PROTOCOL_VERSION {
                 // Vanilla's cut-off for clients too old to understand "incompatible".
@@ -433,14 +486,10 @@ async fn before_play(
                 }
             };
             conn.max_frame = MAX_FRAME_LEN;
-            let configured = tokio::time::timeout(CONFIG_TIMEOUT, configure(conn, logins))
-                .await
-                .unwrap_or(Err(ConnError::TimedOut));
-            profile.client = match configured {
+            profile.client = match configure(conn, logins, &profile.name).await {
                 Ok(settings) => settings,
                 Err(error) => {
-                    if !matches!(error, ConnError::Closed | ConnError::Io(_)) {
-                        let reason = Text::plain(error.to_string());
+                    if let Some(reason) = error.reason() {
                         let _ = tokio::time::timeout(
                             DISCONNECT_TIMEOUT,
                             conn.send(&config::Disconnect(&reason)),
@@ -451,11 +500,6 @@ async fn before_play(
                 }
             };
             Ok(Some(profile))
-        }
-        Intent::Transfer => {
-            let reason = translated("multiplayer.disconnect.transfers_disabled");
-            let _ = tokio::time::timeout(DISCONNECT_TIMEOUT, refuse_login(conn, &reason)).await;
-            Err(ConnError::Refused("transfer".into()))
         }
     }
 }
@@ -718,53 +762,187 @@ async fn unexpected(conn: &mut Conn, packet: login::Serverbound) -> ConnError {
 }
 
 /// Offers vanilla's data pack, sends registries (in full if the client lacks
-/// the pack) and tags, and returns the client's settings.
-async fn configure(conn: &mut Conn, logins: &Logins) -> Result<ClientInformation, ConnError> {
-    let core = KnownPack::vanilla_core();
-    conn.queue(&config::Brand("glowberry"));
-    conn.queue(&config::UpdateEnabledFeatures(if logins.improved_carts {
-        &["minecraft:vanilla", "minecraft:minecart_improvements"]
-    } else {
-        &["minecraft:vanilla"]
-    }));
-    conn.queue(&config::SelectKnownPacks(std::slice::from_ref(&core)));
-    conn.flush().await?;
-
-    let mut client = ClientInformation::default();
-    let mut sent_registries = false;
-    let mut bytes_left = MAX_UNCOMPRESSED_LEN;
-    for _ in 0..MAX_CONFIG_PACKETS {
-        let frame = conn.read_frame().await?;
-        bytes_left = bytes_left
-            .checked_sub(frame.body_len())
-            .ok_or(ConnError::RateLimited)?;
-        match config::Serverbound::decode(&frame.decode()?)? {
-            config::Serverbound::ClientInformation(info) => client = info,
-            config::Serverbound::SelectKnownPacks(packs) if !sent_registries => {
-                sent_registries = true;
-                let with_contents = !packs.contains(&core);
-                for registry in SYNCED_REGISTRIES {
-                    conn.queue(&config::RegistryData {
-                        registry,
-                        with_contents: with_contents
-                            || (logins.custom_transformers
-                                && registry.name == glowberry_data::transform::KEY),
-                    });
-                }
-                conn.queue(&config::UpdateTags);
-                conn.queue(&config::FinishConfiguration);
-                conn.flush().await?;
+/// the pack) and tags, asks what the operator wants asked and returns the
+/// client's settings.
+async fn configure(
+    conn: &mut Conn,
+    logins: &Logins,
+    name: &str,
+) -> Result<ClientInformation, ConnError> {
+    let offers = logins.offers.as_deref();
+    let mut client = Configuring::new(conn, offers);
+    within(CONFIG_TIMEOUT, client.sync_registries(logins)).await?;
+    if let Some(offers) = offers {
+        if let Some(conduct) = offers.conduct(&client.language) {
+            client.ask(conduct, Step::CodeOfConduct, logins).await?;
+        }
+        if let Some(pack) = &offers.pack {
+            let answered = client.ask(&pack.packet, Step::ResourcePack, logins).await;
+            if let Err(ConnError::Kicked(PACK_DECLINED)) = answered {
+                info!("{name} declined the required resource pack");
             }
-            config::Serverbound::FinishConfiguration if sent_registries => return Ok(client),
-            config::Serverbound::SelectKnownPacks(_) | config::Serverbound::FinishConfiguration => {
-                return Err(
-                    DecodeError::Invalid("unexpected configuration acknowledgement").into(),
-                );
-            }
-            _ => {}
+            answered?;
         }
     }
-    Err(ConnError::RateLimited)
+    within(CONFIG_TIMEOUT, async {
+        client.conn.send(&config::FinishConfiguration).await?;
+        client.wait(Step::Finish).await
+    })
+    .await?;
+    Ok(client.settings)
+}
+
+async fn within<T>(
+    limit: Duration,
+    work: impl Future<Output = Result<T, ConnError>>,
+) -> Result<T, ConnError> {
+    let result = tokio::time::timeout(limit, work).await;
+    result.unwrap_or(Err(ConnError::TimedOut))
+}
+
+/// What the server is waiting for the client to acknowledge or answer.
+#[derive(Clone, Copy)]
+enum Step {
+    KnownPacks,
+    CodeOfConduct,
+    ResourcePack,
+    Finish,
+}
+
+/// A client on its way from login to play, with what is left of its budget.
+struct Configuring<'a> {
+    conn: &'a mut Conn,
+    offers: Option<&'a Offers>,
+    settings: ClientInformation,
+    language: Box<str>,
+    packets_left: usize,
+    bytes_left: usize,
+    keep_alive: Option<i64>,
+}
+
+impl<'a> Configuring<'a> {
+    fn new(conn: &'a mut Conn, offers: Option<&'a Offers>) -> Self {
+        Self {
+            conn,
+            offers,
+            settings: ClientInformation::default(),
+            language: "".into(),
+            packets_left: MAX_CONFIG_PACKETS,
+            bytes_left: MAX_UNCOMPRESSED_LEN,
+            keep_alive: None,
+        }
+    }
+
+    /// Leaves the registries queued for whatever comes next to flush.
+    async fn sync_registries(&mut self, logins: &Logins) -> Result<(), ConnError> {
+        let core = KnownPack::vanilla_core();
+        self.conn.queue(&config::Brand("glowberry"));
+        if let Some(links) = self.offers.and_then(|offers| offers.links.as_ref()) {
+            self.conn.queue_encoded(links);
+        }
+        self.conn
+            .queue(&config::UpdateEnabledFeatures(if logins.improved_carts {
+                &["minecraft:vanilla", "minecraft:minecart_improvements"]
+            } else {
+                &["minecraft:vanilla"]
+            }));
+        self.conn
+            .queue(&config::SelectKnownPacks(std::slice::from_ref(&core)));
+        self.conn.flush().await?;
+
+        let config::Serverbound::SelectKnownPacks(packs) = self.wait(Step::KnownPacks).await?
+        else {
+            unreachable!("the only answer to this step")
+        };
+        let with_contents = !packs.contains(&core);
+        for registry in SYNCED_REGISTRIES {
+            self.conn.queue(&config::RegistryData {
+                registry,
+                with_contents: with_contents
+                    || (logins.custom_transformers
+                        && registry.name == glowberry_data::transform::KEY),
+            });
+        }
+        self.conn.queue(&config::UpdateTags);
+        Ok(())
+    }
+
+    /// Puts a question to whoever is at the other end and waits for the answer.
+    /// The client has to stay in touch meanwhile, as in play.
+    async fn ask(
+        &mut self,
+        question: &Bytes,
+        step: Step,
+        logins: &Logins,
+    ) -> Result<(), ConnError> {
+        if let Ok(slot) = logins.asked.clone().try_acquire_owned() {
+            self.conn.pending = Some(PendingConnection {
+                _global: slot,
+                _address: None,
+            });
+        }
+        self.conn.max_frame = ASKED_FRAME;
+        self.conn.queue_encoded(question);
+        within(CONFIG_TIMEOUT, async { Ok(self.conn.flush().await?) }).await?;
+        // The registries went through here. Don't hold on to that much.
+        self.conn.write_buf = BytesMut::new();
+
+        for id in 0..=MAX_KEEP_ALIVES {
+            match tokio::time::timeout(logins.keep_alive, self.wait(step)).await {
+                Ok(answer) => return answer.map(drop),
+                Err(_) if self.keep_alive.is_some() => break,
+                Err(_) => {
+                    self.keep_alive = Some(id);
+                    let check = config::KeepAlive(id);
+                    let sent = async { Ok(self.conn.send(&check).await?) };
+                    within(WRITE_TIMEOUT, sent).await?;
+                }
+            }
+        }
+        Err(ConnError::Kicked(TIMED_OUT))
+    }
+
+    /// Reads until the client completes `step`. Completing any other is an
+    /// error, as is declining a required pack at any time. Cancel safe.
+    async fn wait(&mut self, step: Step) -> Result<config::Serverbound, ConnError> {
+        use config::Serverbound as Packet;
+        loop {
+            let frame = self.conn.read_frame().await?;
+            self.packets_left = (self.packets_left.checked_sub(1)).ok_or(ConnError::RateLimited)?;
+            self.bytes_left =
+                (self.bytes_left.checked_sub(frame.body_len())).ok_or(ConnError::RateLimited)?;
+            let packet = Packet::decode(&frame.decode()?)?;
+            match (step, &packet) {
+                (_, Packet::ResourcePack(PackAnswer::Declined))
+                    if self.offers.is_some_and(Offers::pack_required) =>
+                {
+                    return Err(ConnError::Kicked(PACK_DECLINED));
+                }
+                (Step::KnownPacks, Packet::SelectKnownPacks(_))
+                | (Step::CodeOfConduct, Packet::AcceptCodeOfConduct)
+                | (
+                    Step::ResourcePack,
+                    Packet::ResourcePack(PackAnswer::Settled | PackAnswer::Declined),
+                )
+                | (Step::Finish, Packet::FinishConfiguration) => return Ok(packet),
+                (
+                    _,
+                    Packet::ResourcePack(PackAnswer::Working) | Packet::ModList | Packet::Other(_),
+                ) => {}
+                (_, Packet::CookieResponse) => return Err(ConnError::Kicked(UNEXPECTED_COOKIE)),
+                (_, Packet::KeepAlive(id)) => {
+                    if self.keep_alive.take_if(|sent| sent == id).is_none() {
+                        return Err(ConnError::Kicked(TIMED_OUT));
+                    }
+                    self.packets_left += 1;
+                }
+                (_, Packet::ClientInformation(settings, language)) => {
+                    (self.settings, self.language) = (*settings, language.clone());
+                }
+                _ => return Err(ConnError::Kicked(PACKET_ERROR)),
+            }
+        }
+    }
 }
 
 /// Hands the player to the game thread and pumps packets both ways until
@@ -775,7 +953,6 @@ async fn play(
     id: ConnId,
     profile: Profile,
     events: Sender<Event>,
-    pending: Option<PendingConnection>,
     mut logins: Logins,
 ) -> Result<(), ConnError> {
     let Conn {
@@ -784,6 +961,7 @@ async fn play(
         mut write_buf,
         mut decoder,
         mut encoder,
+        pending,
         ..
     } = conn;
     let (mut reader, mut writer) = stream.split();
@@ -804,28 +982,26 @@ async fn play(
         return Ok(());
     }
 
+    let handling = PlayHandling {
+        guest_payloads: logins.guest_payloads,
+        pack_required: logins.offers.as_ref().is_some_and(|o| o.pack_required()),
+    };
     let result = tokio::select! {
         Ok(()) = logins.failure.changed() => Ok(()),
-        result = read_play(&mut reader, &mut read_buf, &mut decoder, id, &events, &queue, logins.guest_payloads) => result,
+        result = read_play(&mut reader, &mut read_buf, &mut decoder, id, &events, &queue, handling) => result,
         result = write_play(&mut writer, &mut write_buf, &mut encoder, &queue) => result,
     };
     drop(queue);
     let _ = events.send(Event::Leave { conn: id });
     let reason = if *logins.failure.borrow() {
-        Some("Internal server error".to_owned())
+        Some(Text::plain("Internal server error"))
     } else {
-        match &result {
-            Ok(()) | Err(ConnError::Closed | ConnError::Io(_)) => None,
-            Err(error) => Some(error.to_string()),
-        }
+        result.as_ref().err().and_then(ConnError::reason)
     };
     if let Some(reason) = reason {
         // A cancelled write may have put a prefix on the wire. Finish it
         // before sending the reason, or close if the socket stays blocked.
-        encoder.encode(
-            &encode(&play::Disconnect(&Text::plain(reason))),
-            &mut write_buf,
-        );
+        encoder.encode(&encode(&play::Disconnect(&reason)), &mut write_buf);
         let _ =
             tokio::time::timeout(DISCONNECT_TIMEOUT, writer.write_all_buf(&mut write_buf)).await;
     }
@@ -874,6 +1050,13 @@ async fn write_play(
     Ok(())
 }
 
+/// What the connection task does with packets the game may not need.
+#[derive(Clone, Copy)]
+struct PlayHandling {
+    guest_payloads: bool,
+    pack_required: bool,
+}
+
 async fn read_play(
     reader: &mut (impl AsyncReadExt + Unpin),
     buf: &mut BytesMut,
@@ -881,7 +1064,7 @@ async fn read_play(
     id: ConnId,
     events: &Sender<Event>,
     queue: &queue::OutboundReceiver,
-    guest_payloads: bool,
+    handling: PlayHandling,
 ) -> Result<(), ConnError> {
     let mut packets = Instant::now();
     let mut bytes = packets;
@@ -915,12 +1098,20 @@ async fn read_play(
         bytes = bytes.max(now) + byte_cost;
 
         let permit = queue.admit_packet(body_len).await;
-        let packet = play::Serverbound::decode_play(&frame.decode()?, guest_payloads)?;
-        if matches!(
-            packet,
-            play::Serverbound::Other(_) | play::Serverbound::ModList
-        ) {
-            continue;
+        let packet = play::Serverbound::decode_play(&frame.decode()?, handling.guest_payloads)?;
+        match packet {
+            // Only a guest offers packs during play, and it isn't told of the
+            // answers. A client that no longer wants the server's own must go.
+            play::Serverbound::ResourcePack(PackAnswer::Declined) if handling.pack_required => {
+                return Err(ConnError::Kicked(PACK_DECLINED));
+            }
+            play::Serverbound::CookieResponse => {
+                return Err(ConnError::Kicked(UNEXPECTED_COOKIE));
+            }
+            play::Serverbound::ResourcePack(_)
+            | play::Serverbound::Other(_)
+            | play::Serverbound::ModList => continue,
+            _ => {}
         }
         let allowed = match &packet {
             play::Serverbound::CommandSuggestion { .. } => {
@@ -947,6 +1138,7 @@ async fn read_play(
 
 #[cfg(test)]
 mod tests {
+    mod configuration;
     mod panic;
     use std::{
         io::{BufRead, BufReader, Write},
@@ -1127,11 +1319,11 @@ mod tests {
             .unwrap();
         let (server, peer) = listener.accept().await.unwrap();
         let server = tokio::spawn(async move {
-            let mut conn = Conn::new(server);
+            let mut conn = Conn::new(server, None);
             before_play(&mut conn, peer.ip(), &shared, &logins).await
         });
         let client = Client {
-            conn: Conn::new(client),
+            conn: Conn::new(client, None),
         };
         (client, server)
     }
@@ -1495,7 +1687,10 @@ mod tests {
         assert_eq!(client.recv().await.0, ids::UPDATE_TAGS);
         assert_eq!(client.recv().await.0, ids::FINISH_CONFIGURATION);
         assert_eq!(client.recv().await.0, ids::DISCONNECT);
-        assert!(matches!(server.await.unwrap(), Err(ConnError::Decode(_))));
+        assert!(matches!(
+            server.await.unwrap(),
+            Err(ConnError::Kicked(PACKET_ERROR))
+        ));
     }
 
     #[tokio::test]
@@ -1509,7 +1704,7 @@ mod tests {
         let (server, peer) = listener.accept().await.unwrap();
         let (send, events) = std::sync::mpsc::channel();
         let server = tokio::spawn(play(
-            Conn::new(server),
+            Conn::new(server, None),
             peer.ip(),
             1,
             Profile {
@@ -1519,12 +1714,11 @@ mod tests {
                 client: ClientInformation::default(),
             },
             send,
-            None,
             Logins::default(),
         ));
 
         let mut client = Client {
-            conn: Conn::new(stream),
+            conn: Conn::new(stream, None),
         };
         // Valid but unused packets also count against the connection's rate.
         for _ in 0..PACKET_BURST * 5 {
@@ -1571,7 +1765,10 @@ mod tests {
                 1,
                 &send,
                 &queue,
-                false,
+                PlayHandling {
+                    guest_payloads: false,
+                    pack_required: false,
+                },
             )
             .await
         });

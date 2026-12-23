@@ -1,12 +1,18 @@
-use bytes::BytesMut;
+use bytes::{BufMut, BytesMut};
 use glowberry_data::{
     SyncedRegistry, TagKey,
     packets::configuration::{clientbound, serverbound},
 };
+use glowberry_nbt::Tag;
+use uuid::Uuid;
 
 use crate::{
     Clientbound, DecodeError, Reader, WriteExt,
-    packets::{commands::DeclareCommands, common::read_mod_list, split_id},
+    packets::{
+        commands::DeclareCommands,
+        common::{PackAnswer, read_click, read_cookie, read_mod_list},
+        split_id,
+    },
 };
 
 /// A data pack both sides may already have. When the client knows the pack,
@@ -39,8 +45,13 @@ impl KnownPack {
 
 #[derive(Debug)]
 pub enum Serverbound {
-    ClientInformation(ClientInformation),
+    /// The settings, and the language the client is set to.
+    ClientInformation(ClientInformation, Box<str>),
     SelectKnownPacks(Vec<KnownPack>),
+    AcceptCodeOfConduct,
+    ResourcePack(PackAnswer),
+    /// Nobody asks for cookies yet, so only its shape is checked.
+    CookieResponse,
     FinishConfiguration,
     KeepAlive(i64),
     ModList,
@@ -52,7 +63,8 @@ impl Serverbound {
         let (id, mut r) = split_id(body)?;
         let packet = match id {
             serverbound::CLIENT_INFORMATION => {
-                Self::ClientInformation(ClientInformation::read(&mut r)?)
+                let (client, language) = ClientInformation::read_with_language(&mut r)?;
+                Self::ClientInformation(client, language.into())
             }
             serverbound::SELECT_KNOWN_PACKS => {
                 let count = r.varint()?;
@@ -74,13 +86,17 @@ impl Serverbound {
                     Self::Other(id)
                 }
             }
-            serverbound::ACCEPT_CODE_OF_CONDUCT
-            | serverbound::COOKIE_RESPONSE
-            | serverbound::CUSTOM_CLICK_ACTION
-            | serverbound::PONG
-            | serverbound::RESOURCE_PACK => {
-                return Ok(Self::Other(id));
+            serverbound::ACCEPT_CODE_OF_CONDUCT => Self::AcceptCodeOfConduct,
+            serverbound::RESOURCE_PACK => Self::ResourcePack(PackAnswer::read(&mut r)?),
+            serverbound::COOKIE_RESPONSE => {
+                read_cookie(&mut r)?;
+                Self::CookieResponse
             }
+            serverbound::CUSTOM_CLICK_ACTION => {
+                read_click(&mut r)?;
+                Self::Other(id)
+            }
+            serverbound::PONG => return Ok(Self::Other(id)),
             _ => return Err(DecodeError::Invalid("unknown configuration packet")),
         };
         r.finish()?;
@@ -128,7 +144,11 @@ impl Default for ClientInformation {
 
 impl ClientInformation {
     pub(crate) fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
-        let _language = r.string(16)?;
+        Ok(Self::read_with_language(r)?.0)
+    }
+
+    fn read_with_language<'a>(r: &mut Reader<'a>) -> Result<(Self, &'a str), DecodeError> {
+        let language = r.string(16)?;
         let view_distance = (r.u8()? as i8).max(0) as u8;
         let visibility = match r.varint()? {
             1 => Visibility::Commands,
@@ -144,13 +164,14 @@ impl ClientInformation {
         let text_filtering = r.bool()?;
         let _allows_listing = r.bool()?;
         let _particles = r.varint()?;
-        Ok(Self {
+        let client = Self {
             visibility,
             view_distance,
             model_customisation,
             main_hand,
             text_filtering,
-        })
+        };
+        Ok((client, language))
     }
 }
 
@@ -244,6 +265,64 @@ impl Clientbound for Disconnect<'_> {
     const ID: i32 = clientbound::DISCONNECT;
     fn write(&self, out: &mut BytesMut) {
         self.0.to_nbt().write_network(out);
+    }
+}
+
+pub struct KeepAlive(pub i64);
+
+impl Clientbound for KeepAlive {
+    const ID: i32 = clientbound::KEEP_ALIVE;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_i64(self.0);
+    }
+}
+
+/// The link the client offers on its bug report button and after a disconnect.
+pub struct BugReportLink<'a>(pub &'a str);
+
+impl Clientbound for BugReportLink<'_> {
+    const ID: i32 = clientbound::SERVER_LINKS;
+    fn write(&self, out: &mut BytesMut) {
+        // One link, of a kind the client knows: the first is for bug reports.
+        out.put_varint(1);
+        out.put_bool(true);
+        out.put_varint(0);
+        out.put_string(self.0);
+    }
+}
+
+pub struct CodeOfConduct<'a>(pub &'a str);
+
+impl Clientbound for CodeOfConduct<'_> {
+    const ID: i32 = clientbound::CODE_OF_CONDUCT;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_string(self.0);
+    }
+}
+
+/// Offers a resource pack. The client answers with a [`PackAnswer`].
+pub struct ResourcePackPush<'a> {
+    pub id: Uuid,
+    pub url: &'a str,
+    /// Up to [`MAX_PACK_HASH`] characters. Empty when the operator gave none.
+    pub hash: &'a str,
+    pub required: bool,
+    pub prompt: Option<&'a Tag>,
+}
+
+pub const MAX_PACK_HASH: usize = 40;
+
+impl Clientbound for ResourcePackPush<'_> {
+    const ID: i32 = clientbound::RESOURCE_PACK_PUSH;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_uuid(self.id);
+        out.put_string(self.url);
+        out.put_string(self.hash);
+        out.put_bool(self.required);
+        out.put_bool(self.prompt.is_some());
+        if let Some(prompt) = self.prompt {
+            prompt.write_network(out);
+        }
     }
 }
 

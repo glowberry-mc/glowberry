@@ -16,6 +16,8 @@ unimplemented are discarded after framing and rate checks.
 | Handshake and status | 10 seconds each. One status response per connection |
 | Login | 30 seconds, including the session lookup and login acknowledgement. At most 16 session lookups at a time |
 | Configuration | 30 seconds, 64 packets and 8 MiB of decoded bodies. The registry response is sent once |
+| Code of conduct and resource pack | Up to 10 minutes to answer each, in frames of up to 66 KiB, within the packet and byte limits above. The server checks on the client every 15 seconds and closes the connection if the last check went unanswered |
+| Waiting on an answer | 256 connections. They give up their pending slot. Past 256 they keep it |
 | Pending connections | 64 total, four per source IP, across handshake, status, login, configuration and player load. The per-IP cap exempts loopback and is disabled when `connection-burst=0` |
 | Connection rate per source IP | Eight initially, then one slot refills every two seconds. Set `connection-burst` in `server.properties` or override it with `GLOWBERRY_CONNECTION_BURST`. Zero disables both per-IP limits. Loopback is exempt. The table stores up to 4,096 active addresses |
 | Play packet rate | 160 packets per second with a burst allowance of 256, and about 2 MiB per second of packet bodies with an 8 MiB burst allowance |
@@ -24,6 +26,18 @@ unimplemented are discarded after framing and rate checks.
 | Play queue to the socket | Chunk batches and packets for newly visible entities wait at 1,024 packets or 1 MiB of packet bodies. Above 2,048 packets or 16 MiB, five seconds without writing bytes to the socket exhausts the queue's grace period. The absolute limits are 8,192 packets and 32 MiB. A blocked play write times out after 15 seconds without progress |
 | Play keepalive | The server sends a challenge every 15 seconds and gives the client 15 seconds to reply with its id |
 | Creative inventory drops | A burst of 74 dropped stacks, then one per 20 ticks |
+
+Declining a required resource pack disconnects at any time, even in play. Any
+other answer the server isn't waiting for does the same during configuration
+and is ignored in play. Glowberry asks for no cookies, so any cookie response
+disconnects, and one over 5,120 bytes is malformed. Clicks on custom buttons
+are checked against vanilla's limits (64 KiB, with 32 KiB of accounted NBT 16
+levels deep) and dropped.
+
+Vanilla sends a pack hash, address or code of conduct that is too long for its
+packet, and then nobody can join. Glowberry leaves out the hash or the pack
+with a warning and won't start with such a code of conduct. Vanilla also waits
+for an answer for as long as the client replies to its checks.
 
 String lengths are checked in bytes before decoding UTF-8 and in UTF-16
 code units afterwards. Lists and arrays check their field limit or byte
