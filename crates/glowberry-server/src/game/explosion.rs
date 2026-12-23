@@ -1116,10 +1116,11 @@ mod tests {
                     assert_eq!(dropped, count);
                 } else {
                     let mut dropped = 0;
-                    game.world.set_block_with_drops(pos, block::AIR, |stack| {
-                        assert_eq!(stack.item(), item);
-                        dropped += stack.count();
-                    });
+                    game.world
+                        .set_block_with_drops(pos, block::AIR, false, |stack| {
+                            assert_eq!(stack.item(), item);
+                            dropped += stack.count();
+                        });
                     assert_eq!(dropped, count);
                 }
                 assert!(game.world.block_entity(pos).is_none());

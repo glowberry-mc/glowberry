@@ -1,5 +1,6 @@
-//! Searches behind `/locate biome` and `/locate structure`. A worldgen
-//! worker does the looking and the game thread polls for the answer.
+//! Searches behind `/locate biome` and `/locate structure`, and the layouts
+//! behind `/place`. A worldgen worker does the looking and the game thread
+//! polls for the answer.
 
 use std::{
     sync::mpsc::{Receiver, Sender, TryRecvError, channel},
@@ -8,6 +9,7 @@ use std::{
 
 use glowberry_data::villagers::MapTarget;
 use glowberry_protocol::packets::block::BlockPos;
+use glowberry_structures::{Piece, command::Plan};
 
 use super::{Request, World, generation::Staged, maps};
 
@@ -117,7 +119,33 @@ fn heights(y: i32, min: i32, max: i32) -> Vec<i32> {
     unreachable!("a world has a top and a bottom")
 }
 
+/// A structure to work out for `/place`, and who asked for it.
+pub(super) struct Layout {
+    plan: Plan,
+    seed: i64,
+    reply: Sender<Option<Vec<Piece>>>,
+}
+
+impl Layout {
+    pub fn run(self, lay_out: impl FnOnce(&Plan, i64) -> Option<Vec<Piece>>) {
+        // The game may have stopped asking.
+        let _ = self.reply.send(lay_out(&self.plan, self.seed));
+    }
+}
+
 impl World {
+    /// Lays out a structure on the ground this world would generate.
+    pub(crate) fn lay_out(&self, plan: Plan) -> Receiver<Option<Vec<Piece>>> {
+        let (reply, result) = channel();
+        let seed = self.seed();
+        self.io.send(Request::MapWork(maps::Work::Structure(Layout {
+            plan,
+            seed,
+            reply,
+        })));
+        result
+    }
+
     /// Looks for the nearest of `wanted`, by registry id.
     pub(crate) fn search_biome(&self, from: [i32; 3], wanted: Vec<u16>) -> Receiver<Option<Found>> {
         let (reply, result) = channel();

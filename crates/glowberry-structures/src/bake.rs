@@ -35,7 +35,9 @@ pub const IMAGE: Spec = Spec {
     bake,
 };
 
-const FOLDERS: [(&str, bool); 13] = [
+/// Every template folder, and whether structures leave its air out. Nothing
+/// generates from the last four here: `/place template` names them.
+const FOLDERS: [(&str, bool); 17] = [
     ("abandoned_camp", true),
     ("ancient_city", false),
     ("bastion", false),
@@ -49,6 +51,10 @@ const FOLDERS: [(&str, bool); 13] = [
     ("underwater_ruin", true),
     ("village", true),
     ("woodland_mansion", false),
+    ("desert_well", false),
+    ("end_city", false),
+    ("fossil", false),
+    ("spring", false),
 ];
 
 static CONTENT: Content<Root> = Content::new(IMAGE);
@@ -180,6 +186,13 @@ pub(crate) fn pool(name: &str) -> Option<Pool> {
     Some(pools::decode_pool(root.image().view(&pools[index])))
 }
 
+pub(crate) fn pool_names() -> impl Iterator<Item = &'static str> {
+    let root = jigsaw();
+    root.slice(root.pools)
+        .iter()
+        .map(move |entry| root.str(entry.id))
+}
+
 pub(crate) fn element(index: u16) -> Element {
     let root = jigsaw();
     pools::decode_element(root, &root.slice(root.elements)[usize::from(index)])
@@ -242,6 +255,17 @@ pub(crate) struct Payload {
     pub blocks: Span<TemplateBlock>,
     pub data: Span<BlockEntity>,
     pub entities: Span<Entity>,
+    /// The air that structures leave out, read only by `/place template`.
+    pub air: Section<Span<Air>>,
+}
+
+/// A block of air, and how many of the template's blocks come before it.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub(crate) struct Air {
+    pub before: u32,
+    pub position: [u8; 3],
+    padding: u8,
 }
 
 #[repr(C)]
@@ -311,6 +335,10 @@ pub(crate) fn find(id: &str) -> Option<usize> {
         .ok()
 }
 
+pub(crate) fn templates_len() -> usize {
+    templates().len()
+}
+
 pub(crate) fn name(index: usize) -> &'static str {
     let entry = entry(index);
     entry.str(entry.name)
@@ -324,6 +352,16 @@ pub(crate) fn payload(index: usize) -> View<Payload> {
     *loaded(index)
         .blocks
         .get_or_init(|| CONTENT.get().image().section(entry(index).blocks))
+}
+
+/// The air structures leave out of a template, in the file's order.
+pub(crate) fn air(index: usize) -> Vec<Air> {
+    let payload = payload(index);
+    if payload.air.is_empty() {
+        return Vec::new();
+    }
+    let data = CONTENT.get().image().section_data(payload.air);
+    data.slice(*data.root()).to_vec()
 }
 
 pub(crate) fn connectors(index: usize) -> &'static [Connector] {
@@ -363,11 +401,32 @@ const DIRECTIONS: [Direction; 6] = [
 #[cold]
 fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
     let mut entries = Vec::new();
-    for (resource, omit_air) in template_source::resources(source, FOLDERS)? {
+    let mut resources = template_source::resources(source, FOLDERS)?;
+    let loose = source.resources_with_suffix("structure", ".nbt")?;
+    resources.extend(
+        loose
+            .into_iter()
+            .filter(|resource| !resource.id.contains('/'))
+            .map(|resource| (resource, false)),
+    );
+    resources.sort_unstable_by(|(a, _), (b, _)| a.id.cmp(&b.id));
+    for (resource, omit_air) in resources {
         let root = template_source::read(source, &resource)?;
         let palettes = palettes(&root);
-        let connectors = socket_section(out, &root, &palettes[0]);
-        let blocks = out.section(|out| bake_payload(out, &root, &palettes, omit_air));
+        let connectors = palettes.first().map_or_else(Section::zeroed, |palette| {
+            socket_section(out, &root, palette)
+        });
+        let air = if omit_air {
+            left_out(&root, &palettes)
+        } else {
+            Vec::new()
+        };
+        let air = if air.is_empty() {
+            Section::zeroed()
+        } else {
+            out.section(|out| out.slice(&air))
+        };
+        let blocks = out.section(|out| bake_payload(out, &root, &palettes, omit_air, air));
         entries.push((
             resource.id,
             template_source::position(&root, "size"),
@@ -427,21 +486,44 @@ fn palettes(root: &Compound) -> Vec<Vec<BlockState>> {
     }
 }
 
+fn is_air(palettes: &[Vec<BlockState>], state: usize) -> bool {
+    palettes.iter().all(|palette| palette[state] == block::AIR)
+}
+
+fn state_index(record: &Compound) -> u16 {
+    u16::try_from(record.int("state").expect("a palette index")).unwrap()
+}
+
+fn left_out(root: &Compound, palettes: &[Vec<BlockState>]) -> Vec<Air> {
+    let mut before = 0;
+    root.compound_list("blocks")
+        .expect("a block list")
+        .filter_map(|record| {
+            if !is_air(palettes, usize::from(state_index(record))) {
+                before += 1;
+                return None;
+            }
+            Some(Air {
+                before,
+                position: template_source::position(record, "pos"),
+                padding: 0,
+            })
+        })
+        .collect()
+}
+
 fn bake_payload(
     out: &mut Writer,
     root: &Compound,
     palettes: &[Vec<BlockState>],
     omit_air: bool,
+    air: Section<Span<Air>>,
 ) -> Payload {
     let mut blocks = Vec::new();
     let mut data = Vec::new();
     for record in root.compound_list("blocks").expect("a block list") {
-        let state = u16::try_from(record.int("state").expect("a palette index")).unwrap();
-        if omit_air
-            && palettes
-                .iter()
-                .all(|palette| palette[usize::from(state)] == block::AIR)
-        {
+        let state = state_index(record);
+        if omit_air && is_air(palettes, usize::from(state)) {
             continue;
         }
         if let Some(nbt) = record.compound("nbt") {
@@ -477,6 +559,7 @@ fn bake_payload(
         blocks: out.slice(&blocks),
         data: out.slice(&data),
         entities: out.slice(&entities),
+        air,
     }
 }
 

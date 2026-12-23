@@ -370,6 +370,9 @@ pub fn survives(state: BlockState, level: &impl FeatureWorld, [x, y, z]: [i32; 3
     if state.block() == glowberry_data::block::SMALL_DRIPLEAF.block() {
         return crate::cave::small_dripleaf_survives(state, level, [x, y, z]);
     }
+    if state.block() == glowberry_data::block::SNOW.block() {
+        return crate::surface::supports_snow(level.block(x, y - 1, z));
+    }
     let Some(rule) = support(state) else {
         return true;
     };

@@ -33,8 +33,8 @@ pub(crate) fn island(
 }
 
 pub(crate) fn platform(level: &mut impl FeatureWorld, [x, y, z]: [i32; 3]) -> bool {
-    for i in x - 2..=x + 2 {
-        for j in z - 2..=z + 2 {
+    for j in z - 2..=z + 2 {
+        for i in x - 2..=x + 2 {
             level.set_block(i, y - 1, j, block::OBSIDIAN);
             for k in y..=y + 2 {
                 level.set_block(i, k, j, block::AIR);
@@ -47,38 +47,32 @@ pub(crate) fn platform(level: &mut impl FeatureWorld, [x, y, z]: [i32; 3]) -> bo
 /// The exit fountain is a separate feature from the biome's arrival platform.
 /// Emit the finished blocks so live placement can use normal block updates.
 pub fn podium([x, y, z]: [i32; 3], active: bool, mut place: impl FnMut([i32; 3], BlockState)) {
-    for dx in -3i32..=3 {
-        for dz in -3i32..=3 {
-            let r2 = dx * dx + dz * dz;
-            if r2 > 12 {
-                continue;
-            }
-            let (i, j) = (x + dx, z + dz);
-            place(
-                [i, y - 1, j],
-                if r2 <= 6 {
-                    block::BEDROCK
-                } else {
-                    block::END_STONE
-                },
-            );
-            for h in 0..=3 {
-                if r2 + h * h > 12 {
-                    break;
+    for dz in -3i32..=3 {
+        for h in -1i32..=3 {
+            for dx in -3i32..=3 {
+                let r2 = dx * dx + dz * dz;
+                if r2 + h.max(0).pow(2) > 12 {
+                    continue;
                 }
-                let state = if r2 == 0 || (h == 0 && r2 > 6) {
+                let state = if h < 0 {
+                    if r2 <= 6 {
+                        block::BEDROCK
+                    } else {
+                        block::END_STONE
+                    }
+                } else if h == 0 && r2 > 6 {
                     block::BEDROCK
                 } else if h == 0 && active {
                     block::END_PORTAL
-                } else if h == 2 && r2 == 1 {
-                    // Attach torches once the supporting pillar is in place.
-                    continue;
                 } else {
                     block::AIR
                 };
-                place([i, y + h, j], state);
+                place([x + dx, y + h, z + dz], state);
             }
         }
+    }
+    for h in 0..=3 {
+        place([x, y + h, z], block::BEDROCK);
     }
     for dir in Direction::HORIZONTAL {
         let [dx, _, dz] = dir.offset();

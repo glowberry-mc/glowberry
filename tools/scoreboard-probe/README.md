@@ -202,3 +202,7 @@ game time, the overworld clock, sky darkening and the rain and thunder levels,
 and between ticks the `SetTime` packets. The replay compares the clocks in
 those packets but not their game time, which vanilla takes from before the
 tick advances it. Keep the recording and world outside version control.
+
+The `edits` mode records the command trees for `/setblock`,
+`/fill`, `/clone`, `/fillbiome` and `/place`. The [admin
+probe](../admin-probe/README.md#world-edits) replays them.

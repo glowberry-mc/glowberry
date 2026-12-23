@@ -836,6 +836,26 @@ pub trait LightData {
     fn write_light(&self, out: &mut BytesMut);
 }
 
+/// The biomes of whole chunks that clients already have, as `x` and `z` and
+/// every section's container from the bottom up.
+pub struct ChunksBiomes<'a> {
+    pub chunks: &'a [((i32, i32), &'a [u8])],
+}
+
+impl Clientbound for ChunksBiomes<'_> {
+    const ID: i32 = clientbound::CHUNKS_BIOMES;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.chunks.len() as i32);
+        for ((x, z), biomes) in self.chunks {
+            out.put_i32(*z);
+            out.put_i32(*x);
+            out.put_varint(biomes.len() as i32);
+            out.put_slice(biomes);
+        }
+    }
+}
+
 /// Light for some sections of one chunk, sent where the client can't work
 /// it out itself.
 pub struct LightUpdate<'a, L: LightData> {

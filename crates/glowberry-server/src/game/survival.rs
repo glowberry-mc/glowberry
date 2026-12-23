@@ -1,7 +1,7 @@
 //! Survival on the game thread: game modes, digging blocks over time,
 //! drops and tool wear, damage, hunger, death and respawning.
 
-use glowberry_block_updates::scheduled::TickStorage;
+use glowberry_block_updates::{block::Policy as _, scheduled::TickStorage};
 use glowberry_data::{
     BlockState, DeathMessage, EntityTypeId, MiningModifiers, destroy_progress_with_attributes,
     property::Direction, tags,
@@ -522,6 +522,41 @@ impl Game {
         let tool = (!tool.is_empty()).then(|| tool.item());
         destroy_progress_with_attributes(state.block(), tool, modifiers, efficiency, submerged)
             * speed
+    }
+
+    /// Breaks the block at `pos` as if it had lost its support, with whatever
+    /// it held. Returns whether there was one.
+    pub(crate) fn demolish(&mut self, pos: BlockPos) -> bool {
+        let state = self.world.block(pos);
+        if state.data().is_air() {
+            return false;
+        }
+        // A shulker box takes its contents along, as when a piston breaks it.
+        let boxed = match self.world.piston_drop(pos, state) {
+            Some(block::Effect::Drops { .. }) => None,
+            packed => Some(packed),
+        };
+        let contents = self.world.remove_block_entity(pos);
+        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        level.break_unsupported(pos);
+        let mut effects = level.effects;
+        if let Some(packed) = boxed {
+            effects.retain(
+                |effect| !matches!(effect, block::Effect::Drops { pos: at, .. } if *at == pos),
+            );
+            effects.extend(packed);
+        } else if let Some(contents) = contents {
+            self.drop_removed_block_entity(pos, state, contents);
+        }
+        self.apply_effects(effects);
+        let drops = self.world.game_rules();
+        if drops.get_bool("minecraft:block_drops", true)
+            && let Some([least, most]) = self.rules.experience(state.block())
+        {
+            let points = self.rng.between(least.into(), most.into());
+            self.spawn_experience(block_centre(pos), points as i32);
+        }
+        true
     }
 
     pub(super) fn drop_removed_block_entity(

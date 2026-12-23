@@ -457,6 +457,33 @@ pub struct Start {
     pub pieces: Vec<Piece>,
 }
 
+/// As [`Start::place`], for the pieces alone.
+pub fn place_pieces(
+    pieces: &mut [Piece],
+    world: &mut impl World,
+    random: &mut FeatureRandom,
+    clip: &Bounds,
+) {
+    let base = pieces[0].bounds.min[1];
+    for piece in &mut *pieces {
+        if piece.bounds.touches(clip) {
+            pieces::place(piece, world, random, clip, base);
+        }
+    }
+    if matches!(pieces[0].kind, PieceKind::Mansion { .. }) {
+        pieces::mansion_foundation(world, clip, bounds(pieces), pieces);
+    }
+}
+
+/// The box around every piece. There is always one.
+pub fn bounds(pieces: &[Piece]) -> Bounds {
+    pieces
+        .iter()
+        .map(|piece| piece.bounds)
+        .reduce(Bounds::joined)
+        .expect("a start has pieces")
+}
+
 impl Start {
     pub fn id(&self) -> &'static str {
         bake::structure(usize::from(self.structure)).id()
@@ -505,12 +532,7 @@ impl Start {
 
     /// The box around every piece. A start always has a piece.
     pub fn bounds(&self) -> Bounds {
-        let bounds = self
-            .pieces
-            .iter()
-            .map(|piece| piece.bounds)
-            .reduce(Bounds::joined)
-            .expect("a start has pieces");
+        let bounds = bounds(&self.pieces);
         if bake::structure(usize::from(self.structure))
             .kind()
             .adjusts_terrain()
@@ -557,18 +579,7 @@ impl Start {
     /// Places every piece that reaches into `clip`, the chunk being
     /// decorated, in order and from one random, as vanilla does.
     pub fn place(&mut self, world: &mut impl World, random: &mut FeatureRandom, clip: &Bounds) {
-        let base = self.pieces[0].bounds.min[1];
-        for piece in &mut self.pieces {
-            if piece.bounds.touches(clip) {
-                pieces::place(piece, world, random, clip, base);
-            }
-        }
-        if matches!(
-            bake::structure(usize::from(self.structure)).kind(),
-            Kind::Mansion
-        ) {
-            pieces::mansion_foundation(world, clip, self.bounds(), &self.pieces);
-        }
+        place_pieces(&mut self.pieces, world, random, clip);
     }
 
     /// The start as vanilla saves it under its structure's id.

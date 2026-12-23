@@ -62,6 +62,9 @@ pub(super) fn register(commands: &mut Dispatcher, has_feature: &dyn Fn(&str) -> 
     scoreboard::register(commands);
     admin::register(commands);
     datapacks::register(commands);
+    edit::register(commands);
+    biomes::register(commands);
+    place::register(commands);
     world::register(commands, has_feature);
     border::register(commands);
     tick::register(commands);

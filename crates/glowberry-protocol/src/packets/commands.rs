@@ -82,6 +82,10 @@ pub enum CommandArgument {
     ColumnPos,
     Dimension,
     Dialog,
+    /// A configured feature's id, or one written out.
+    Feature,
+    TemplateRotation,
+    TemplateMirror,
 }
 
 impl CommandArgument {
@@ -139,6 +143,9 @@ impl CommandArgument {
             Self::ColumnPos => "minecraft:column_pos",
             Self::Dimension => "minecraft:dimension",
             Self::Dialog => "minecraft:dialog",
+            Self::Feature => "minecraft:feature",
+            Self::TemplateRotation => "minecraft:template_rotation",
+            Self::TemplateMirror => "minecraft:template_mirror",
         };
         let id = StaticRegistry::get("minecraft:command_argument_type")
             .and_then(|registry| registry.id_of(name))

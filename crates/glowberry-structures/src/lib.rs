@@ -2,6 +2,7 @@
 //! `tools/structure-probe` and vanilla worlds.
 
 mod bake;
+pub mod command;
 pub mod definition;
 pub mod pieces;
 pub mod placement;
@@ -12,7 +13,8 @@ pub mod start;
 pub mod template;
 pub mod transform;
 
-use glowberry_features::decoration::FeatureWorld;
+use glowberry_data::BlockState;
+use glowberry_features::{block::Direction, decoration::FeatureWorld};
 use glowberry_nbt::Compound;
 use glowberry_terrain::random::{Xoroshiro, XoroshiroSeeder};
 
@@ -33,6 +35,23 @@ pub trait World: FeatureWorld {
     /// Whether the world is on peaceful difficulty, where a structure's
     /// hostile mobs never appear.
     fn peaceful(&self) -> bool;
+    /// Clears the way for a block that holds data, so it arrives as new.
+    /// Only a running world has neighbours to notice.
+    fn set_aside(&mut self, _pos: [i32; 3]) {}
+    /// What the block at `pos` makes of `neighbour` on its `side`, asking for
+    /// any tick that takes. A running world has its own rules for this.
+    fn reshape(
+        &mut self,
+        pos: [i32; 3],
+        state: BlockState,
+        side: Direction,
+        neighbour: BlockState,
+    ) -> BlockState
+    where
+        Self: Sized,
+    {
+        shape::updated(self, pos, state, side, neighbour)
+    }
     /// Whether a corridor already placed its cave spider spawner in one of these spots.
     fn has_cave_spider_spawner(&self, _spots: impl Iterator<Item = [i32; 3]>) -> bool {
         false

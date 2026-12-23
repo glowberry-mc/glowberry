@@ -86,8 +86,7 @@ fn bundled_jars(archive: &mut zip::ZipArchive<fs::File>, work_dir: &Path) -> Res
     Ok(jars)
 }
 
-/// The structure templates features and structures place, by folder: fossils
-/// and springs for `glowberry-features`, the rest for `glowberry-structures`. The data
+/// Every structure template, by folder, and the empty one beside them. The data
 /// generator doesn't export templates, so they come straight from the
 /// server's jar, laid out as in a data pack.
 const TEMPLATES: &str = "data/minecraft/structure/";
@@ -95,6 +94,9 @@ const TEMPLATE_FOLDERS: &[&str] = &[
     "abandoned_camp",
     "ancient_city",
     "bastion",
+    "desert_well",
+    "empty.nbt",
+    "end_city",
     "fossil",
     "igloo",
     "nether_fossils",

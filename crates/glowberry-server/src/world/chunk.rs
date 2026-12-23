@@ -913,6 +913,15 @@ impl Chunk {
             .get(section_index(x, local_y & 15, z))
     }
 
+    /// Every section's biomes, as clients read them.
+    pub fn encode_biomes(&self) -> bytes::Bytes {
+        let mut out = BytesMut::new();
+        for section in &self.sections {
+            section.biomes.write(&mut out);
+        }
+        out.freeze()
+    }
+
     /// Checks every section palette once for any of `blocks`, returning whether
     /// each block appears anywhere in the chunk.
     pub(super) fn has_any_blocks<const N: usize>(

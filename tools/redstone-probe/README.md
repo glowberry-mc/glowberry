@@ -614,3 +614,16 @@ export GLOWBERRY_REDSTONE_LAYOUTS="$PWD/tools/redstone-probe/commands.txt"
 tools/redstone-probe/run.sh "$ref" "$GLOWBERRY_REDSTONE_LAYOUTS"
 GLOWBERRY_REDSTONE_TRACE="$ref/vanilla.txt" cargo test -p glowberry-server --lib matches_vanilla_redstone_traces
 ```
+
+## World edits
+
+`edits.txt` runs `/setblock`, `/fill`, `/clone` and `/place` beside wire,
+lamps, observers and comparators: the order rows fill in, `strict`, `destroy`,
+clones that overlap, move or carry pending ticks, a feature and a template.
+Its rows are the command block ones above.
+
+```sh
+export GLOWBERRY_REDSTONE_LAYOUTS="$PWD/tools/redstone-probe/edits.txt"
+tools/redstone-probe/run.sh "$ref" "$GLOWBERRY_REDSTONE_LAYOUTS"
+GLOWBERRY_REDSTONE_TRACE="$ref/vanilla.txt" cargo test -p glowberry-server --lib matches_vanilla_redstone_traces
+```

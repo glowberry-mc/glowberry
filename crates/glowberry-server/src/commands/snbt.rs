@@ -72,6 +72,9 @@ fn compound(reader: &mut Cursor<'_>, depth: usize) -> Parsed<Compound> {
     expect(reader, '{')?;
     let mut compound = Compound::new();
     sequence(reader, '}', |reader| {
+        if reader.peek().is_none() {
+            return expect(reader, '"');
+        }
         let key = reader.snbt_string()?;
         if key.is_empty() {
             return Err(reader.error("snbt.parser.empty_key"));

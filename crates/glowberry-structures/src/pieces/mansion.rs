@@ -61,6 +61,8 @@ pub(super) fn place(
         pivot: [0; 2],
         clip,
         known_shape: false,
+        whole: false,
+        palette: None,
         keep_water: true,
     };
     placed.template.get().place(

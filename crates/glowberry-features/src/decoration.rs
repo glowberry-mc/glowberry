@@ -76,6 +76,9 @@ pub trait FeatureWorld {
     fn set_block(&mut self, x: i32, y: i32, z: i32, state: BlockState);
     /// Attaches save data to a block already placed at this position.
     fn set_block_entity(&mut self, pos: [i32; 3], id: &str, data: Compound);
+    /// Says how the blocks a feature is about to set reach a running world.
+    /// Decoration tells nobody.
+    fn stir(&mut self, _: Stir) {}
     /// Decoration can leave entities in a partially generated chunk.
     /// Live growth and other worlds without entity storage ignore them.
     fn spawn_crystal(&mut self, _at: [f64; 3], _yaw: f32) {}
@@ -167,6 +170,24 @@ pub trait FeatureWorld {
             self.block(x + dx, y + dy, z + dz).data().is_air()
         })
     }
+}
+
+/// Who hears of a feature's blocks in a world that is running, as
+/// `/place feature` beside lamps and observers showed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stir {
+    /// Nobody. Ore is swapped in unseen.
+    Nothing,
+    /// Nobody, but each block settles in: a jigsaw piece knows its shape.
+    Pieces,
+    /// The blocks around each one, which take their shape from it.
+    Shapes,
+    /// Those blocks are also told that a neighbour changed.
+    Neighbours,
+    /// As `Neighbours`, but shapes wait for [`FeatureWorld::tree_edges`].
+    Tree,
+    /// As `Shapes`, with whatever stood there broken first.
+    Breaks,
 }
 
 struct Seeded<'a, L>(&'a mut L, i64);

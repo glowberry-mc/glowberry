@@ -199,6 +199,8 @@ pub fn place(
         pivot: PIVOT,
         clip,
         known_shape: false,
+        whole: false,
+        palette: None,
         keep_water: true,
     };
     let decay = if warm {
@@ -247,7 +249,8 @@ pub fn place(
             "drowned" => {
                 if let Some(drowned) = spawn::drowned(world, [x, y, z]) {
                     world.add_entity(drowned);
-                    world.set_block(x, y, z, block::WATER);
+                    let dry = y > world.sea_level();
+                    world.set_block(x, y, z, if dry { block::AIR } else { block::WATER });
                 }
             }
             _ => {}

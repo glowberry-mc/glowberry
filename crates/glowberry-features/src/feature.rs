@@ -8,7 +8,7 @@ use crate::{
     Worldgen,
     cave::Cave,
     crevasse::Crevasse,
-    decoration::FeatureWorld,
+    decoration::{FeatureWorld, Stir},
     fossil::Fossil,
     iceberg::Iceberg,
     mushroom::HugeMushroom,
@@ -99,6 +99,11 @@ impl Worldgen {
     /// A configured feature without the placement filters used by decoration.
     pub fn configured_feature(&self, id: &str) -> Feature {
         Feature::parse(&Value::String(id.to_owned()), &self.registries())
+    }
+
+    /// Every configured feature's id, sorted. Needs nothing parsed.
+    pub fn feature_ids() -> impl Iterator<Item = &'static str> {
+        crate::bake::feature_ids()
     }
 
     /// Loads named placed features used by structure pools.
@@ -368,6 +373,9 @@ impl Feature {
         pos: [i32; 3],
         in_biome: InBiome<'_, L>,
     ) -> bool {
+        if let Some(stir) = self.stir() {
+            level.stir(stir);
+        }
         match self {
             Self::NoOp => true,
             Self::EndIsland => crate::end::island(level, random, pos),
@@ -375,7 +383,15 @@ impl Feature {
             Self::EndSpike => crate::end::spikes(level, random, pos),
             Self::EndGateway { exit, exact } => crate::end::gateway(level, pos, *exit, *exact),
             Self::EndPodium { active } => {
+                use glowberry_data::block::{AIR, END_PORTAL, END_STONE};
                 crate::end::podium(pos, *active, |[x, y, z], state| {
+                    if *active {
+                        // The fountain a dragon opens clears its site.
+                        level.stir(match state {
+                            AIR | END_PORTAL | END_STONE => Stir::Breaks,
+                            _ => Stir::Shapes,
+                        });
+                    }
                     level.set_block(x, y, z, state);
                     if state == glowberry_data::block::END_PORTAL {
                         level.set_block_entity(
@@ -456,6 +472,53 @@ impl Feature {
             Self::PatchySquare(square) => square.place(level, random, pos),
             Self::Unsupported(_) => false,
         }
+    }
+}
+
+impl Feature {
+    /// Whether this crate knows how to place it, whichever part comes up.
+    pub fn is_built(&self) -> bool {
+        let all = |parts: &[Placed]| parts.iter().all(|part| part.feature.is_built());
+        match self {
+            Self::Unsupported(_) => false,
+            Self::RandomSelector(parts, last) => {
+                last.feature.is_built() && parts.iter().all(|(_, part)| part.feature.is_built())
+            }
+            Self::WeightedSelector(parts, _) => {
+                parts.iter().all(|(part, _)| part.feature.is_built())
+            }
+            Self::BooleanSelector(parts) => all(&parts[..]),
+            Self::SimpleRandomSelector(parts) | Self::Sequence(parts) | Self::Overlay(parts) => {
+                all(parts)
+            }
+            _ => true,
+        }
+    }
+
+    /// Who hears of the blocks it sets, or `None` if it only picks others.
+    fn stir(&self) -> Option<Stir> {
+        Some(match self {
+            Self::RandomSelector(..)
+            | Self::SimpleRandomSelector(_)
+            | Self::WeightedSelector(..)
+            | Self::BooleanSelector(_)
+            | Self::Sequence(_)
+            | Self::Overlay(_) => return None,
+            Self::Ore(_) => Stir::Nothing,
+            Self::Tree(_) => Stir::Tree,
+            Self::Surface(surface) if matches!(**surface, Surface::Rock { .. }) => Stir::Neighbours,
+            Self::Fallen(_)
+            | Self::Mushroom(_)
+            | Self::HugeFungus(_)
+            | Self::EndGateway { .. }
+            | Self::SculkVein(_)
+            | Self::Cave(Cave::Multiface(_))
+            | Self::Template(_)
+            | Self::Spike(_)
+            | Self::ReplaceBlob(_)
+            | Self::Columns(_) => Stir::Neighbours,
+            _ => Stir::Shapes,
+        })
     }
 }
 

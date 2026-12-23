@@ -558,6 +558,11 @@ impl BlockEntityData {
         }
     }
 
+    /// Whether vanilla writes `Items` even when there are none.
+    pub fn lists_items(&self) -> bool {
+        matches!(self, Self::Storage(storage) if storage.kind != StorageKind::ShulkerBox)
+    }
+
     /// Only the fields sent in chunk and block entity update packets.
     pub fn power_update(&self) -> Option<(&'static str, Tag)> {
         let (id, tag) = match self {
@@ -613,6 +618,13 @@ impl BlockEntityData {
                     }
                 }
                 ("minecraft:skull", update)
+            }
+            Self::Unmodelled(nbt) if let Some(id) = sent_whole(nbt) => {
+                let mut update = (**nbt).clone();
+                for key in ["id", "x", "y", "z", "keepPacked", "components"] {
+                    update.remove(key);
+                }
+                (id, update)
             }
             Self::Beacon(beacon) => (
                 "minecraft:beacon",
@@ -1086,6 +1098,18 @@ pub fn write_chunk_block_entities(block_entities: &[BlockEntity], out: &mut Byte
             out.put_u8(0);
         }
     }
+}
+
+/// Block entities a client gets all of: the ones it opens an editor on, and
+/// gateways for their beam.
+fn sent_whole(nbt: &Compound) -> Option<&'static str> {
+    [
+        "minecraft:jigsaw",
+        "minecraft:structure_block",
+        "minecraft:end_gateway",
+    ]
+    .into_iter()
+    .find(|id| nbt.str("id") == Some(id))
 }
 
 /// Blocks whose saved NBT is their whole state and which act on every tick.

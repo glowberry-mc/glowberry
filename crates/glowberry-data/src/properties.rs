@@ -94,6 +94,19 @@ impl BlockId {
             .max()
     }
 
+    /// Every property the block has, with the values it takes there.
+    pub fn property_values(
+        self,
+    ) -> impl Iterator<Item = (&'static str, impl Iterator<Item = &'static str>)> {
+        self.properties().iter().map(|entry| {
+            let values = entry.codes().iter();
+            (
+                entry.name(),
+                values.map(|&code| entry.values()[usize::from(code)]),
+            )
+        })
+    }
+
     fn properties(self) -> &'static [StateProperty] {
         let index = usize::from(self.0);
         &STATE_PROPERTIES

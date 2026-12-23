@@ -1585,6 +1585,12 @@ public final class ScoreboardProbe {
             server.getPlayerList().remove(alice);
             return;
         }
+        if (mode.equals("edits")) {
+            trees(source.withPosition(alice.position()), dispatcher, inspector, List.of("setblock", "fill", "clone", "fillbiome", "place"));
+            server.getPlayerList().remove(bob);
+            server.getPlayerList().remove(alice);
+            return;
+        }
         if (mode.equals("ticks")) {
             trees(source.withPosition(alice.position()), dispatcher, inspector, List.of("tick", "stopwatch", "random", "time", "version"));
             server.getPlayerList().remove(bob);

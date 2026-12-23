@@ -75,9 +75,10 @@ fn build_default_data(kind: BlockId, blocks: &[BlockId; 7]) -> (&'static str, Co
 
 /// Adds the metadata common to newly placed block entities.
 pub fn with_metadata([x, y, z]: [i32; 3], id: &str, data: Compound) -> Compound {
-    data.with("id", id)
-        .with("x", x)
-        .with("y", y)
-        .with("z", z)
-        .with("components", Compound::new())
+    let mut data = data.with("id", id).with("x", x).with("y", y).with("z", z);
+    // A template's banner brings the name it drops with.
+    if !data.contains("components") {
+        data.insert("components", Compound::new());
+    }
+    data
 }

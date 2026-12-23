@@ -125,6 +125,8 @@ def offline(name):
 
 
 class Probe:
+    watcher = Viewer
+
     def __init__(self, work, out, binary, functions=None, **properties):
         world = work / "server/world/datapacks/probe"
         if functions:
@@ -146,7 +148,7 @@ class Probe:
         return self.names.get(found, "?")
 
     def join(self, name="Alice", at="0.5 -60 0.5"):
-        viewer = Viewer(self, name)
+        viewer = self.watcher(self, name)
         if name == "Alice":
             client = self.server.join()
         else:

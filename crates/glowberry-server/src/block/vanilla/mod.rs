@@ -109,6 +109,7 @@ fn mined_experience(name: &str) -> Option<[u8; 2]> {
         "diamond_ore" | "emerald_ore" => [3, 7],
         "redstone_ore" => [1, 5],
         "sculk" => [1, 1],
+        "spawner" => [15, 43],
         "sculk_catalyst" | "sculk_sensor" | "calibrated_sculk_sensor" | "sculk_shrieker" => [5, 5],
         _ => return None,
     })

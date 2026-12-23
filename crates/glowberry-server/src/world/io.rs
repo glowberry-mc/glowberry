@@ -1078,6 +1078,9 @@ impl Worker {
             Request::MapWork(work) => match (&self.generation, work) {
                 (Generation::Staged(pipeline), work) => pipeline.map_work(work),
                 (Generation::Flat(flat), maps::Work::Biome(search)) => search.uniform(flat.biome),
+                (Generation::Flat(flat), maps::Work::Structure(layout)) => {
+                    layout.run(|plan, seed| plan.lay_out(flat, seed));
+                }
                 _ => {}
             },
             Request::InspectMap(mut search, pos) => {

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use glowberry_data::{BlockId, BlockState, EntityTypeId, ItemId, StaticRegistry, TagKey};
 use glowberry_nbt::{Compound, Tag};
@@ -10,10 +10,14 @@ use glowberry_protocol::{
 use smallvec::SmallVec;
 use uuid::Uuid;
 
-use super::{CommandError, ConnId, Dimension, Game, Player, Sender, snbt};
+use super::{
+    CommandError, ConnId, Dimension, Game, Player, Sender, Suggestion, edit, locate, snbt,
+    suggestion,
+};
 use crate::{
     entity::{Entities, Slot},
-    game::effects::Living,
+    game::{effects::Living, storage::lock::subset},
+    world::World,
 };
 
 pub(super) struct Cursor<'a> {
@@ -1156,7 +1160,7 @@ pub(super) fn parse_function(reader: &mut Cursor<'_>) -> Result<String, CommandE
     Ok(format!("{mark}{}", normalise_id(id)))
 }
 
-fn read_id<'a>(reader: &mut Cursor<'a>) -> Result<&'a str, CommandError> {
+pub(super) fn read_id<'a>(reader: &mut Cursor<'a>) -> Result<&'a str, CommandError> {
     let start = reader.pos;
     while reader.peek().is_some_and(|ch| {
         ch.is_ascii_lowercase() || ch.is_ascii_digit() || matches!(ch, '_' | '-' | '.' | ':' | '/')
@@ -1178,78 +1182,159 @@ pub(super) fn normalise_id(raw: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
-fn parse_block_properties(reader: &mut Cursor<'_>) -> Result<Vec<(String, String)>, CommandError> {
-    if !reader.eat('[') {
-        return Ok(Vec::new());
+/// What could finish the block in `text`, and how far in that starts. With
+/// `tags` it may be a tag.
+pub(super) fn suggest_block(text: &str, tags: bool, out: &mut Vec<Suggestion>) -> usize {
+    let end = text.find(['[', '{']).unwrap_or(text.len());
+    let (name, rest) = text.split_at(end);
+    let tag = name.strip_prefix('#').filter(|_| tags);
+    let blocks: Vec<BlockId> = match tag {
+        Some(tag) => TagKey::lookup("minecraft:block", &normalise_id(tag))
+            .map_or(&[][..], TagKey::ids)
+            .iter()
+            .map(|&id| BlockId(id))
+            .collect(),
+        None => BlockId::from_name(&normalise_id(name))
+            .into_iter()
+            .collect(),
+    };
+    if blocks.is_empty() {
+        if rest.is_empty() && tags {
+            locate::suggest("minecraft:block", name, out);
+        } else if rest.is_empty() {
+            locate::suggest_ids("minecraft:block", name, out);
+        }
+        return 0;
     }
-    let mut props = Vec::new();
+    let mut add = |text: &str| out.push(suggestion(text));
+    let holds_data = |block: &BlockId| block.data().block_entity_type().is_some();
+    let mut properties: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for (key, values) in blocks.iter().flat_map(|block| block.property_values()) {
+        properties.entry(key).or_default().extend(values);
+    }
+    let Some(list) = rest.strip_prefix('[') else {
+        if rest.is_empty() {
+            if !properties.is_empty() {
+                add("[");
+            }
+            if blocks.iter().any(holds_data) {
+                add("{");
+            }
+        }
+        return text.len();
+    };
+    if let Some((_, after)) = list.split_once(']') {
+        if after.is_empty() && blocks.iter().any(holds_data) {
+            add("{");
+        }
+        return text.len();
+    }
+    let (given, last) = list.rsplit_once(',').unwrap_or(("", list));
+    for set in given.split(',') {
+        properties.remove(set.split('=').next().unwrap_or(set).trim());
+    }
+    let Some((key, value)) = last.split_once('=') else {
+        let key = last.trim_start();
+        if properties.contains_key(key) {
+            add("=");
+            return text.len();
+        }
+        if list.is_empty() {
+            add("]");
+        }
+        for name in properties.keys().filter(|name| name.starts_with(key)) {
+            add(&format!("{name}="));
+        }
+        return text.len() - key.len();
+    };
+    let value = value.trim_start();
+    let values = properties.remove(key.trim()).unwrap_or_default();
+    let done = values.contains(value);
+    // A tag takes any value, so even none could be the end of one.
+    if done || (tag.is_some() && value.is_empty()) {
+        add("]");
+        if !properties.is_empty() {
+            add(",");
+        }
+    }
+    if done {
+        return text.len();
+    }
+    values.iter().for_each(|value| add(value));
+    text.len() - value.len()
+}
+
+/// Reads `[name=value,...]`. With a `block` the names and values have to be
+/// ones it has.
+fn parse_block_properties(
+    reader: &mut Cursor<'_>,
+    block: Option<BlockId>,
+) -> Result<Vec<(String, String)>, CommandError> {
+    let mut props: Vec<(String, String)> = Vec::new();
+    if !reader.eat('[') {
+        return Ok(props);
+    }
     reader.skip_whitespace();
     if reader.eat(']') {
         return Ok(props);
     }
+    let unclosed = |at| CommandError::at("argument.block.property.unclosed", at);
     loop {
         reader.skip_whitespace();
-        let key_start = reader.pos;
+        let start = reader.pos;
         let key = reader.string()?;
         if key.is_empty() {
-            return Err(CommandError::at(
-                "argument.block.property.unclosed",
-                key_start,
-            ));
+            return Err(unclosed(start));
+        }
+        if let Some(block) = block {
+            let name = block.name().to_owned();
+            if block.default_state().get_str(&key).is_none() {
+                return Err(CommandError::with_args(
+                    "argument.block.property.unknown",
+                    [name.into(), key.into()],
+                    Some(start),
+                ));
+            }
+            if props.iter().any(|(seen, _)| *seen == key) {
+                return Err(CommandError::with_args(
+                    "argument.block.property.duplicate",
+                    [key.into(), name.into()],
+                    Some(start),
+                ));
+            }
         }
         reader.skip_whitespace();
         if !reader.eat('=') {
-            return Err(CommandError::at(
-                "argument.block.property.unclosed",
-                reader.pos,
-            ));
+            return Err(unclosed(reader.pos));
         }
         reader.skip_whitespace();
-        let val = reader.string()?;
-        props.push((key, val));
+        let start = reader.pos;
+        let value = reader.string()?;
+        if let Some(block) = block
+            && block.default_state().with_str(&key, &value).is_none()
+        {
+            return Err(CommandError::with_args(
+                "argument.block.property.invalid",
+                [block.name().to_owned().into(), value.into(), key.into()],
+                Some(start),
+            ));
+        }
+        props.push((key, value));
         reader.skip_whitespace();
         if reader.eat(']') {
             return Ok(props);
         }
         if !reader.eat(',') {
-            return Err(CommandError::at(
-                "argument.block.property.unclosed",
-                reader.pos,
-            ));
+            return Err(unclosed(reader.pos));
         }
     }
 }
 
-/// Skips an optional `{...}` SNBT block entity suffix without interpreting it.
-fn skip_optional_nbt(reader: &mut Cursor<'_>) -> Result<(), CommandError> {
+fn parse_block_data(reader: &mut Cursor<'_>) -> Result<Option<Box<Compound>>, CommandError> {
     if reader.peek() != Some('{') {
-        return Ok(());
+        return Ok(None);
     }
-    let start = reader.pos;
-    let mut depth = 0usize;
-    let mut in_quote: Option<char> = None;
-    while let Some(ch) = reader.read() {
-        if let Some(q) = in_quote {
-            if ch == '\\' {
-                reader.read();
-            } else if ch == q {
-                in_quote = None;
-            }
-            continue;
-        }
-        match ch {
-            '"' | '\'' => in_quote = Some(ch),
-            '{' => depth += 1,
-            '}' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Ok(());
-                }
-            }
-            _ => {}
-        }
-    }
-    Err(CommandError::at("parsing.expected.end_of_compound", start))
+    Ok(Some(Box::new(snbt::parse_compound(reader)?)))
 }
 
 /// A block id with its properties, and the `{...}` block entity data after it if given.
@@ -1269,50 +1354,25 @@ pub(super) fn parse_block_state(
             Some(start),
         )
     })?;
-    let props = parse_block_properties(reader)?;
-    let nbt = if reader.peek() == Some('{') {
-        Some(Box::new(snbt::parse_compound(reader)?))
-    } else {
-        None
-    };
-    let mut state = block.default_state();
-    let mut seen: Vec<&str> = Vec::new();
-    for (key, val) in &props {
-        if seen.contains(&key.as_str()) {
-            return Err(CommandError::with_args(
-                "argument.block.property.duplicate",
-                [key.clone().into(), block.name().to_owned().into()],
-                Some(start),
-            ));
-        }
-        if state.get_str(key).is_none() {
-            return Err(CommandError::with_args(
-                "argument.block.property.unknown",
-                [block.name().to_owned().into(), key.clone().into()],
-                Some(start),
-            ));
-        }
-        state = state.with_str(key, val).ok_or_else(|| {
-            CommandError::with_args(
-                "argument.block.property.invalid",
-                [
-                    block.name().to_owned().into(),
-                    val.clone().into(),
-                    key.clone().into(),
-                ],
-                Some(start),
-            )
-        })?;
-        seen.push(key.as_str());
-    }
+    let props = parse_block_properties(reader, Some(block))?;
+    let nbt = parse_block_data(reader)?;
+    let state = props
+        .iter()
+        .fold(block.default_state(), |state, (key, value)| {
+            state.with_str(key, value).unwrap_or(state)
+        });
     Ok((state, nbt))
 }
 
+#[derive(Clone)]
 pub(super) struct BlockPredicate {
     target: BlockPredicateTarget,
     properties: Vec<(String, String)>,
+    /// What the block's data has to include.
+    data: Option<Box<Compound>>,
 }
 
+#[derive(Clone, Copy)]
 enum BlockPredicateTarget {
     Block(BlockId),
     Tag(TagKey),
@@ -1344,12 +1404,28 @@ impl BlockPredicate {
             })?;
             BlockPredicateTarget::Block(block)
         };
-        let properties = parse_block_properties(reader)?;
-        skip_optional_nbt(reader)?;
-        Ok(Self { target, properties })
+        let block = match target {
+            BlockPredicateTarget::Block(block) => Some(block),
+            BlockPredicateTarget::Tag(_) => None,
+        };
+        Ok(Self {
+            target,
+            properties: parse_block_properties(reader, block)?,
+            data: parse_block_data(reader)?,
+        })
     }
 
-    pub fn matches(&self, state: BlockState) -> bool {
+    pub fn matches(&self, world: &World, pos: BlockPos) -> bool {
+        self.fits(world.block(pos))
+            && self.data.as_ref().is_none_or(|data| {
+                edit::contents(world, pos).is_some_and(|held| {
+                    data.iter()
+                        .all(|(key, value)| held.get(key).is_some_and(|held| subset(value, held)))
+                })
+            })
+    }
+
+    fn fits(&self, state: BlockState) -> bool {
         let block_ok = match self.target {
             BlockPredicateTarget::Block(id) => state.block() == id,
             BlockPredicateTarget::Tag(tag) => tag.contains(state.block().0),
@@ -1857,8 +1933,8 @@ mod tests {
         let (oak_planks, _) = parse_block_state(&mut Cursor::new("oak_planks", 0))
             .ok()
             .unwrap();
-        assert!(pred.matches(oak_planks));
-        assert!(!pred.matches(stone));
+        assert!(pred.fits(oak_planks));
+        assert!(!pred.fits(stone));
 
         let comp = parse_component(&mut Cursor::new(r#"{"text":"hello","color":"gold"}"#, 0))
             .ok()

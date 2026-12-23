@@ -9,7 +9,7 @@ use super::{
 };
 use crate::world::{MapSearch, locate, poi};
 
-const STRUCTURES: &str = "minecraft:worldgen/structure";
+pub(super) const STRUCTURES: &str = "minecraft:worldgen/structure";
 const BIOMES: &str = "minecraft:worldgen/biome";
 
 pub(super) fn register(commands: &mut Dispatcher) {
@@ -40,6 +40,9 @@ pub(super) fn known(registry: &str, key: &str) -> bool {
     if registry == STRUCTURES {
         return glowberry_structures::named(key).is_some();
     }
+    if registry == place::POOLS {
+        return glowberry_structures::command::pools().any(|pool| pool == key);
+    }
     match key.strip_prefix('#') {
         Some(tag) => TagKey::lookup(registry, tag).is_some(),
         None => entries(registry).contains(&key),
@@ -47,7 +50,7 @@ pub(super) fn known(registry: &str, key: &str) -> bool {
 }
 
 /// The registry ids that a key [`known`] to exist stands for.
-fn members(registry: &str, key: &str) -> Vec<u16> {
+pub(super) fn members(registry: &str, key: &str) -> Vec<u16> {
     match key.strip_prefix('#') {
         Some(tag) => TagKey::lookup(registry, tag).map_or_else(Vec::new, |tag| tag.ids().to_vec()),
         None => entries(registry)
@@ -59,7 +62,34 @@ fn members(registry: &str, key: &str) -> Vec<u16> {
     }
 }
 
-/// The names an argument of this registry could finish as.
+/// Whether a name could be what somebody started to type.
+pub(super) fn fits(name: &str, path: &str) -> bool {
+    if path.contains(':') {
+        return name.starts_with(path);
+    }
+    // Any word of the path will do.
+    let (_, own) = name.split_once(':').unwrap_or(("", name));
+    name.starts_with(path)
+        || own.starts_with(path)
+        || own
+            .match_indices(['_', '/', '.'])
+            .any(|(at, _)| own[at + 1..].starts_with(path))
+}
+
+/// The entries of a registry an argument could finish as.
+pub(super) fn suggest_ids(registry: &str, prefix: &str, out: &mut Vec<Suggestion>) {
+    let mut add = |ids: &mut dyn Iterator<Item = &'static str>| {
+        out.extend(ids.filter(|id| fits(id, prefix)).map(suggestion));
+    };
+    match registry {
+        place::FEATURES => add(&mut glowberry_features::Worldgen::feature_ids()),
+        place::POOLS => add(&mut glowberry_structures::command::pools()),
+        STRUCTURES => add(&mut glowberry_structures::all_names().0),
+        _ => add(&mut entries(registry).iter().copied()),
+    }
+}
+
+/// The names an argument that also takes tags could finish as.
 pub(super) fn suggest(registry: &str, prefix: &str, out: &mut Vec<Suggestion>) {
     let (path, only_tags) = match prefix.strip_prefix('#') {
         Some(rest) => (rest, true),
@@ -67,35 +97,21 @@ pub(super) fn suggest(registry: &str, prefix: &str, out: &mut Vec<Suggestion>) {
     };
     // A tag needs its `#` typed, but an empty argument lists everything.
     let with_tags = only_tags || prefix.is_empty();
-    let fits = |name: &&str| {
-        if path.contains(':') {
-            return name.starts_with(path);
+    if with_tags {
+        let mut add = |tags: &mut dyn Iterator<Item = &'static str>| {
+            let tags = tags.filter(|tag| fits(tag, path));
+            out.extend(tags.map(|tag| suggestion(&format!("#{tag}"))));
+        };
+        if registry == STRUCTURES {
+            add(&mut glowberry_structures::all_names().1);
+        } else {
+            add(&mut TagKey::registries()
+                .filter(|(name, _)| *name == registry)
+                .flat_map(|(_, tags)| tags.map(|(name, _)| name)));
         }
-        // Any word of the path will do.
-        let (_, own) = name.split_once(':').unwrap_or(("", name));
-        name.starts_with(path)
-            || own.starts_with(path)
-            || own
-                .match_indices(['_', '/', '.'])
-                .any(|(at, _)| own[at + 1..].starts_with(path))
-    };
-    let mut add = |ids: &mut dyn Iterator<Item = &'static str>,
-                   tags: &mut dyn Iterator<Item = &'static str>| {
-        if with_tags {
-            out.extend(tags.filter(fits).map(|tag| suggestion(&format!("#{tag}"))));
-        }
-        if !only_tags {
-            out.extend(ids.filter(fits).map(suggestion));
-        }
-    };
-    if registry == STRUCTURES {
-        let (mut ids, mut tags) = glowberry_structures::all_names();
-        add(&mut ids, &mut tags);
-    } else {
-        let mut tags = TagKey::registries()
-            .filter(|(name, _)| *name == registry)
-            .flat_map(|(_, tags)| tags.map(|(name, _)| name));
-        add(&mut entries(registry).iter().copied(), &mut tags);
+    }
+    if !only_tags {
+        suggest_ids(registry, path, out);
     }
 }
 

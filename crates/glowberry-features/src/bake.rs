@@ -25,6 +25,8 @@ pub mod templates;
 pub struct FeaturesRoot {
     pub worldgen: Str,
     templates: Span<TemplateRecord>,
+    /// Every configured feature's id, sorted, for commands to name.
+    features: Span<Str>,
 }
 
 #[repr(C)]
@@ -137,6 +139,14 @@ pub(crate) fn worldgen_json() -> &'static str {
     content.str(content.worldgen)
 }
 
+pub(crate) fn feature_ids() -> impl Iterator<Item = &'static str> {
+    let content = CONTENT.get();
+    content
+        .slice(content.features)
+        .iter()
+        .map(move |&id| content.str(id))
+}
+
 fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
     let mut root = Map::new();
     for registry in [
@@ -183,10 +193,18 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
         root.insert(format!("{dimension}_biomes"), Value::Array(order));
     }
     let templates = bake_templates(source, out)?;
+    let ids: Vec<Str> = root["feature"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(|id| out.str(id))
+        .collect();
+    let features = out.slice(&ids);
     let worldgen = out.str(&Value::Object(root).to_string());
     out.root(&FeaturesRoot {
         worldgen,
         templates,
+        features,
     });
     Ok(())
 }

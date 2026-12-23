@@ -409,25 +409,6 @@ impl Replay {
         (replies, outcome)
     }
 
-    /// Fills a box without telling the blocks around it, which `/fill` can't
-    /// do here yet.
-    fn fill_strict(&mut self, command: &str) {
-        let words: Vec<_> = command.split(' ').collect();
-        let at = |word: usize| words[word].parse::<i32>().unwrap();
-        let state = arguments::parse_block_state(&mut Cursor::new(words[7], 0));
-        let Ok((state, _)) = state else {
-            panic!("{command}");
-        };
-        for x in at(1)..=at(4) {
-            for y in at(2)..=at(5) {
-                for z in at(3)..=at(6) {
-                    let pos = glowberry_protocol::packets::block::BlockPos { x, y, z };
-                    self.game.world.set_block(pos, state);
-                }
-            }
-        }
-    }
-
     /// Whether a condition holds, asked as the console would.
     pub(super) fn test(&mut self, condition: &str) -> bool {
         let command = format!("execute {condition}");
@@ -449,6 +430,7 @@ impl Replay {
 pub(super) fn json(tag: &Tag) -> serde_json::Value {
     match tag {
         Tag::Byte(n) => (*n).into(),
+        Tag::Short(n) => (*n).into(),
         Tag::Int(n) => (*n).into(),
         Tag::Float(n) => (*n).into(),
         Tag::Double(n) => (*n).into(),
@@ -623,9 +605,6 @@ fn replay(trace: &str) {
                 }
             }
             "wait" => replay.wait(rest.parse().unwrap()),
-            "do" if rest.starts_with("fill ") && rest.ends_with(" strict") => {
-                replay.fill_strict(rest);
-            }
             "do" => {
                 if rest.starts_with("summon ") {
                     landed.clear();
@@ -843,26 +822,27 @@ fn structures_match_vanilla() {
     replay(&rows.collect::<Vec<_>>().join("\n"));
 }
 
-/// The trees sent at each permission level.
-#[test]
-fn trees_match_vanilla() {
-    let Some(dir) = std::env::var_os("GLOWBERRY_LOCATE_TRACE") else {
-        return;
-    };
-    let trace = std::path::Path::new(&dir).join("tree/vanilla.tsv");
-    let trace = std::fs::read_to_string(trace).unwrap();
+/// Compares the trees sent at each permission level for the commands
+/// `register` knows, and says how many it compared.
+pub(super) fn trees(
+    dir: &std::path::Path,
+    register: impl Fn(&str) -> Option<fn(&mut Dispatcher)>,
+) -> usize {
+    let trace = std::fs::read_to_string(dir.join("tree/vanilla.tsv")).unwrap();
     let mut compared = 0;
     for row in trace.lines().filter_map(|row| row.strip_prefix("tree\t")) {
         let [level, name, expected] = row.split('\t').collect::<Vec<_>>()[..] else {
             panic!("{row}");
         };
+        let Some(register) = register(name) else {
+            continue;
+        };
         let mut commands = Dispatcher::new();
-        match name {
-            "forceload" => forceload::register(&mut commands),
-            "locate" => locate::register(&mut commands),
-            "spreadplayers" => spread::register(&mut commands),
-            _ => continue,
-        }
+        register(&mut commands);
+        let Dispatcher { nodes } = &mut commands;
+        let mut roots = std::mem::take(&mut nodes[0].children);
+        roots.retain(|&id| matches!(&nodes[id].kind, NodeKind::Literal(own) if own == name));
+        nodes[0].children = roots;
         let nodes = commands.visible_nodes(level.parse().unwrap());
         let tree = encode(&DeclareCommands {
             nodes: &nodes,
@@ -871,14 +851,34 @@ fn trees_match_vanilla() {
         assert_eq!(tree[1..], hex(expected), "{name} at {level}");
         compared += 1;
     }
-    assert_eq!(compared, 15);
+    compared
+}
+
+#[test]
+fn trees_match_vanilla() {
+    let Some(dir) = std::env::var_os("GLOWBERRY_LOCATE_TRACE") else {
+        return;
+    };
+    let register = |name: &str| -> Option<fn(&mut Dispatcher)> {
+        Some(match name {
+            "forceload" => forceload::register,
+            "locate" => locate::register,
+            "spreadplayers" => spread::register,
+            _ => return None,
+        })
+    };
+    assert_eq!(trees(std::path::Path::new(&dir), register), 15);
 }
 
 #[test]
 fn completions_match_vanilla() {
-    let Some(trace) = trace("complete") else {
-        return;
-    };
+    if let Some(trace) = trace("complete") {
+        completions(&trace);
+    }
+}
+
+/// Compares what Alice is offered for every line a recording asked about.
+pub(super) fn completions(trace: &str) {
     let mut replay = Replay::open(tempfile::tempdir().unwrap(), "minecraft:flat");
     replay.join("Alice");
     let uuid = replay.game.players[0].uuid;
@@ -889,6 +889,10 @@ fn completions_match_vanilla() {
         .filter_map(|row| row.strip_prefix("complete\t"));
     for (n, line) in lines.enumerate() {
         let (input, expected) = line.split_once('\t').unwrap();
+        let end = b"minecraft:the_end";
+        if !Dimension::End.is_available() && hex(expected).windows(end.len()).any(|w| w == end) {
+            continue;
+        }
         while replay.players[0].1.try_recv().is_ok() {}
         complete(&mut replay.game, 0, n as i32 + 1, &format!("/{input}"));
         let packet = replay.players[0].1.try_recv().unwrap();
