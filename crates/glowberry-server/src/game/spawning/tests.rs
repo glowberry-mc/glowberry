@@ -1404,7 +1404,7 @@ fn illager_patrols_match_vanilla() {
             assert!(
                 crate::loot::mob_equipment_drops(mob, 0., &mut game.rng)
                     .iter()
-                    .any(|item| item.item().name() == "minecraft:white_banner")
+                    .any(|(_, item)| item.item().name() == "minecraft:white_banner")
             );
             assert!(data.contains("patrol_target"));
         }

@@ -43,14 +43,15 @@ impl Game {
         {
             return;
         }
-        let Some(breeding) = &mob.ty.breeding else {
+        let breeding = mob.ty.breeding.as_ref();
+        if breeding.is_none() && mob.ty.hooks.swimmer.is_some() {
             self.feed_larva(player, slot, off_hand, item);
             return;
-        };
+        }
         if !mob.ty.is_food(item) || nether::hoglin_pacified(mob) {
             return;
         }
-        let in_love = mob.age == 0 && mob.goals.in_love() <= 0;
+        let in_love = breeding.is_some() && mob.age == 0 && mob.goals.in_love() <= 0;
         if in_love
             && mob.ty.hooks.clutch.is_some_and(|clutch| match clutch.eggs {
                 Eggs::Carried { laden, .. } => laden(mob),
@@ -69,7 +70,7 @@ impl Game {
         }
         let (id, pos, hooks) = (mob.id, mob.pos, &mob.ty.hooks);
         let sound = breeding
-            .eating_sound
+            .and_then(|breeding| breeding.eating_sound)
             .filter(|_| !mob.flags.silent())
             .map(|play| play(mob));
         self.players[player].statistics.used(item);

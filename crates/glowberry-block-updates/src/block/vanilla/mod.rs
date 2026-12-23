@@ -9,6 +9,7 @@ mod connecting;
 mod copper;
 mod coral;
 mod dragon_egg;
+mod dried_ghast;
 mod end_portal;
 mod family;
 pub use family::{Family, family};

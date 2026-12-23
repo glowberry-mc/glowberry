@@ -151,7 +151,8 @@ impl Game {
     }
 }
 
-fn rain(world: &World, pos: BlockPos) -> bool {
+/// Whether rain rather than snow falls there, in a biome that gets any.
+pub(super) fn rain(world: &World, pos: BlockPos) -> bool {
     world.rains_at(pos) && world.precipitation_at(pos) == Some(crate::block::Precipitation::Rain)
 }
 

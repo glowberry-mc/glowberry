@@ -8,9 +8,9 @@ use crate::{
         riding::{Steering, put_on_saddle},
     },
     game::{Game, GameMode},
-    inventory::{armour_slot, equipment},
+    inventory::{armour_slot, equipment, equipment_slot},
 };
-use glowberry_data::{Aabb, SoundEventId};
+use glowberry_data::{Aabb, EquipmentSlot, SoundEventId};
 use glowberry_protocol::{
     encode,
     item::{Component, ItemStack},
@@ -73,10 +73,11 @@ impl Game {
                 }
                 continue;
             }
+            let leashed = self.entities.links.leashed(self.entities.mob(slot).id);
             let mob = self.entities.mob_mut(slot);
             let (pos, id, silent) = (mob.pos, mob.id, mob.flags.silent() || mob.ticks == 0);
             if matches!(target, Target::Shear) {
-                if mob.flags.leashed() {
+                if leashed {
                     self.release_leads(id);
                     self.dispenser_sound(
                         pos.map(|c| c.floor() + 0.5),
@@ -113,35 +114,45 @@ impl Game {
             if !matches!(target, Target::Equip) {
                 continue;
             }
-            let (network, sound) = if let Some(rules) = &mob.ty.riding.saddle {
-                if matches!(rules.steering, Steering::Jump | Steering::Swim)
-                    && !crate::entity::mob::vanilla::mounts::tame(mob)
-                {
-                    continue;
-                }
-                if put_on_saddle(mob, stack).is_none() {
-                    continue;
-                }
-                (7, SoundEventId::from_name(rules.sound))
-            } else if let Some(slot) = armour {
-                let Some(gear) = equipment::wearable(stack, mob.type_id) else {
+            let (network, sound) =
+                if equipment_slot(stack) == Some(EquipmentSlot::Body) && mob.ty.riding.soars() {
+                    let Some(gear) = equipment::wearable(stack, mob.type_id) else {
+                        continue;
+                    };
+                    if mob.age < 0 || !mob.equipment("body").is_empty() {
+                        continue;
+                    }
+                    mob.equip_loot("body", &stack.with_count(1));
+                    (6, gear.sound)
+                } else if let Some(rules) = &mob.ty.riding.saddle {
+                    if matches!(rules.steering, Steering::Jump | Steering::Swim)
+                        && !crate::entity::mob::vanilla::mounts::tame(mob)
+                    {
+                        continue;
+                    }
+                    if put_on_saddle(mob, stack).is_none() {
+                        continue;
+                    }
+                    (7, SoundEventId::from_name(rules.sound))
+                } else if let Some(slot) = armour {
+                    let Some(gear) = equipment::wearable(stack, mob.type_id) else {
+                        continue;
+                    };
+                    let name = match slot {
+                        5 => "head",
+                        6 => "chest",
+                        7 => "legs",
+                        _ => "feet",
+                    };
+                    let accepts = mob.picks_up_loot();
+                    if !accepts || mob.ty.hostile.is_none() || !mob.equipment(name).is_empty() {
+                        continue;
+                    }
+                    mob.equip_loot(name, &stack.with_count(1));
+                    ((10 - slot) as u8, gear.sound)
+                } else {
                     continue;
                 };
-                let name = match slot {
-                    5 => "head",
-                    6 => "chest",
-                    7 => "legs",
-                    _ => "feet",
-                };
-                let accepts = mob.picks_up_loot();
-                if !accepts || mob.ty.hostile.is_none() || !mob.equipment(name).is_empty() {
-                    continue;
-                }
-                mob.equip_loot(name, &stack.with_count(1));
-                ((10 - slot) as u8, gear.sound)
-            } else {
-                continue;
-            };
             self.world.game_event(
                 &self.rules,
                 glowberry_data::game_event::EQUIP,

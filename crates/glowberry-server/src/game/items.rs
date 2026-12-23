@@ -332,9 +332,17 @@ impl Game {
                 continue;
             }
             let mob = self.entities.mob(slot);
-            if mob.health <= 0.0
-                && mob.death_ticks >= 20
-                && let Some(split) = &mob.ty.hooks.split
+            if mob.health > 0.0 || mob.death_ticks < 20 {
+                continue;
+            }
+            // Riders stay on a body until it goes.
+            if let Some(ridden) = mob.ty.hooks.ridden
+                && self.entities.links.riders(mob.id).next().is_some()
+            {
+                ridden(self, slot, false);
+            }
+            let mob = self.entities.mob(slot);
+            if let Some(split) = &mob.ty.hooks.split
                 && let Some(ty) = self.world.mob_registry().get(mob.type_id)
             {
                 for index in 0..(split.count)(mob, &mut self.rng) {

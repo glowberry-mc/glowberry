@@ -1,0 +1,88 @@
+each 1 2 3 4 5 6 7 8
+case young_idle% 1200
+0 fresh
+0 seed loose
+0 tie
+0 cmd summon happy_ghast 8.5 162 8.5 {Age:-24000}
+
+each 1 2 3 4
+case adult_idle% 1200
+0 fresh
+0 seed loose
+0 tie
+0 at 1 60 160 60
+0 cmd summon happy_ghast 8.5 162 8.5
+
+each 1 2
+case adult_idle_worn% 1200
+0 fresh
+0 seed loose
+0 tie
+0 at 1 60 160 60
+0 cmd summon happy_ghast 8.5 162 8.5 {equipment:{body:{id:"minecraft:white_harness"}}}
+
+each 1 2 3 4 5 6 7 8 9 10 11 12
+case strolls_% 700
+0 fresh
+0 seed loose
+0 watch walk_target look_target
+0 cmd summon happy_ghast 8.5 161 8.5 {Age:-24000}
+
+each 1 2 3
+case edge_adult% 600
+0 fresh
+0 seed loose
+0 tie
+0 cmd summon happy_ghast 8.5 162 8.5 {home_pos:[I;48,162,8],home_radius:32,equipment:{body:{id:"minecraft:white_harness"}}}
+100 save
+
+each 1 2 3 4 5 6 7 8
+case edge_baby% 400
+0 fresh
+0 seed loose
+0 watch walk_target
+0 cmd summon happy_ghast 8.5 161 8.5 {Age:-24000,home_pos:[I;48,161,8],home_radius:32}
+100 save
+
+each 1 2 3 4 5 6 7 8 9 10 11 12
+case edge_near% 600
+0 fresh
+0 seed loose
+0 watch walk_target
+0 cmd summon happy_ghast 8.5 161 8.5 {Age:-24000,home_pos:[I;34,161,8],home_radius:32}
+
+each 1 2 3
+case far_high% 500
+0 fresh
+0 seed loose
+0 cmd summon happy_ghast 8.5 230 8.5
+
+each 1 2 3
+case far_home% 500
+0 fresh
+0 seed loose
+0 cmd summon happy_ghast 8.5 162 8.5 {home_pos:[I;108,162,8],home_radius:32,equipment:{body:{id:"minecraft:white_harness"}}}
+
+each 1 2 3
+case far_babyhome% 400
+0 fresh
+0 seed loose
+0 watch walk_target
+0 cmd summon happy_ghast 8.5 161 8.5 {Age:-24000,home_pos:[I;108,161,8],home_radius:32}
+
+each 1 2 3
+case far_mid% 400
+0 fresh
+0 seed loose
+0 cmd summon happy_ghast 8.5 184 8.5
+
+each 1 2
+case far_from_home% 400
+0 fresh
+0 seed loose
+0 cmd summon happy_ghast 8.5 162 8.5
+2 save
+3 cmd tp @e[type=happy_ghast] 8.5 162 90
+4 save
+100 save
+400 save

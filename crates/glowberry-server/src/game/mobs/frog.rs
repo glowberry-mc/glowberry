@@ -486,7 +486,13 @@ impl Game {
 
     /// Frogspawn scatters its tadpoles through the upper half of its block.
     /// Eggs say where their babies go.
-    pub(in crate::game) fn hatch(&mut self, at: BlockPos, young: &str, count: u8) {
+    pub(in crate::game) fn hatch(
+        &mut self,
+        at: BlockPos,
+        young: &str,
+        count: u8,
+        facing: Option<f32>,
+    ) {
         let Some(ty) =
             EntityTypeId::from_name(young).and_then(|id| self.world.mob_registry().get(id))
         else {
@@ -496,10 +502,14 @@ impl Game {
         for nth in 0..count {
             if let Some(hatching) = ty.hatching() {
                 let ([dx, dy, dz], yaw) = (hatching.place)(nth, &mut self.rng);
+                let yaw = facing.unwrap_or(yaw);
                 let slot = self.spawn_from_id(ty, [x + dx, y + dy, z + dz], yaw);
                 let mob = self.entities.mob_mut(slot);
                 mob.age = mob.ty.hooks.baby_age;
                 (hatching.settle)(mob, at);
+                if let Some(sound) = hatching.cry {
+                    self.attached_sound(slot, sound, play::SoundSource::Blocks as i32, 1., None);
+                }
                 continue;
             }
             let mut across = || self.rng.next_f64().clamp(0.2, 0.8);

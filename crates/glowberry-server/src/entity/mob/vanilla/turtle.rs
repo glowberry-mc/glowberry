@@ -233,6 +233,7 @@ pub(super) static TURTLE: MobType = MobType {
         hatching: Some(&Hatching {
             place: |nth, _| ([0.3 + f64::from(nth) * 0.2, 0., 0.3], 0.),
             settle: set_home,
+            cry: None,
         }),
         // Its fright runs on to the end of its last, slow route.
         panic_ticks: 160,

@@ -498,7 +498,7 @@ fn courting_frogs_leave_spawn_when_vanilla_does() {
 #[test]
 fn frogspawn_scatters_tadpoles_inside_its_block() {
     let (_dir, mut game) = arena();
-    game.hatch(BlockPos::new(8, 80, 8), "minecraft:tadpole", 5);
+    game.hatch(BlockPos::new(8, 80, 8), "minecraft:tadpole", 5, None);
     let slots: Vec<_> = game.entities.mob_slots().collect();
     assert_eq!(slots.len(), 5);
     for slot in slots {

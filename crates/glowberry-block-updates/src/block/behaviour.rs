@@ -55,6 +55,8 @@ pub struct Behaviour<W: Host> {
     /// Runs once a player has placed the block, for the other half of doors,
     /// beds and tall plants.
     pub after_place: fn(&mut BlockWorld<'_, W>, BlockPos, BlockState),
+    /// Runs once somebody has poured water into the block.
+    pub waterlogged: fn(&mut BlockWorld<'_, W>, BlockPos),
     /// A player right clicked the block. Returns whether the block used the
     /// click, as doors do by opening; if not, the held item gets it.
     pub interact: fn(&mut BlockWorld<'_, W>, BlockPos, BlockState, &Actor<'_>) -> bool,
@@ -185,6 +187,7 @@ impl<W: Host> Behaviour<W> {
         reshape: |_, update| update.state,
         generation: None,
         after_place: |_, _, _| {},
+        waterlogged: |_, _| {},
         interact: |_, _, _, _| false,
         interact_item: |_, _, _, _, _, _| false,
         use_item: |_, _, _, _| None,

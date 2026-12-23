@@ -27,6 +27,7 @@ mod frog;
 mod frostbite;
 mod ghast;
 mod guardian;
+pub(crate) mod happy_ghast;
 pub(super) mod illager;
 mod mounts;
 mod nautilus;
@@ -436,7 +437,11 @@ impl Game {
             if let Some(child) = self.entities.by_id(rider) {
                 self.tick_tree(child, shade, Some((vehicle, id)));
             } else if let Some(index) = self.players.iter().position(|p| p.entity_id == rider) {
-                self.position_player(index, vehicle);
+                if self.player_goes_under(index, slot) {
+                    self.dismount(index);
+                } else {
+                    self.position_player(index, vehicle);
+                }
             }
         }
     }
@@ -650,6 +655,7 @@ impl Game {
             Some(FlightGoal::Swoop) => self.fly_phantom(slot),
             Some(FlightGoal::Perch) if self.fly_parrot(slot, target) => return,
             Some(FlightGoal::Fetch) => self.fly_allay(slot),
+            Some(FlightGoal::Balloon) => self.fly_happy_ghast(slot),
             Some(FlightGoal::Pollinate) if self.fly_bee(slot, target) => return,
             _ => {}
         }
@@ -1338,6 +1344,15 @@ impl Game {
                     let (stack, age) = drop(mob);
                     self.mob_drop_aged(pos, stack, age);
                 }
+                if !equipped.is_empty() {
+                    let bare = equipped.iter().map(|&(slot, _)| (slot, ItemStack::EMPTY));
+                    let body = encode(&play::SetEquipment {
+                        entity_id: id,
+                        slots: &bare.collect::<SmallVec<[_; 8]>>(),
+                    });
+                    self.broadcast_entity(id, body);
+                }
+                let equipped = equipped.into_iter().map(|(_, stack)| stack);
                 for stack in drops.into_iter().chain(carried).chain(equipped) {
                     self.mob_drop(pos, stack);
                 }
@@ -1446,7 +1461,7 @@ impl Game {
     pub(super) fn interact_mob(&mut self, index: usize, id: i32, hand: Hand) {
         if let Some(slot) = self.reachable_vehicle(index, id) {
             if slot.pool() == crate::entity::BOATS {
-                self.interact_boat(index, slot);
+                self.interact_boat(index, slot, hand);
             } else {
                 self.interact_cart(index, slot, hand);
             }
@@ -1608,7 +1623,7 @@ impl Game {
 
     fn mob_sound(&mut self, slot: Slot, action: MobSound, volume: f32) {
         let mob = self.entities.mob(slot);
-        let range = earshot(volume * mob.ty.hooks.voice_volume);
+        let range = earshot(volume * voice(mob).0);
         if mob.flags.silent()
             || !self
                 .players
@@ -1639,16 +1654,16 @@ impl Game {
             return None;
         }
         let source = if mob.ty.hostile.is_some() { 5 } else { 6 };
+        let (loudness, base) = voice(mob);
         if matches!(action, MobSound::Step) {
             return Some((sound, volume, 1., source));
         }
         let volume = if matches!(mob.ty.hooks.attack, Some(AttackGoal::Hop(_))) {
             0.4 * cubes::size(mob) as f32
         } else {
-            volume * mob.ty.hooks.voice_volume
+            volume * loudness
         };
-        let pitch =
-            (self.rng.next_f32() - self.rng.next_f32()) * 0.2 + if mob.age < 0 { 1.5 } else { 1.0 };
+        let pitch = (self.rng.next_f32() - self.rng.next_f32()) * 0.2 + base;
         Some((sound, volume, pitch, source))
     }
 
@@ -1897,6 +1912,16 @@ pub(super) fn custom_name(mob: &Mob) -> Option<Text> {
     Some(Text::from_nbt(
         mob.extra.as_ref()?.get("CustomName")?.clone(),
     ))
+}
+
+/// How loud it is and the pitch its voice varies around.
+fn voice(mob: &Mob) -> (f32, f32) {
+    let hooks = &mob.ty.hooks;
+    if mob.age < 0 {
+        hooks.young_voice.unwrap_or((hooks.voice_volume, 1.5))
+    } else {
+        (hooks.voice_volume, 1.)
+    }
 }
 
 fn metadata(mob: &Mob, full: bool) -> Bytes {

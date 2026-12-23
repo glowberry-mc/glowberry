@@ -63,7 +63,7 @@ impl Entities {
         let mut before = self.snapshot_data(slot)?;
         before.remove("Passengers");
         before.insert("id", self.saved_fields(slot).0);
-        let tied = slot.is_mob() && self.mob(slot).ty.riding.leash.is_some();
+        let tied = self.leash(slot).is_some();
         let lead =
             (tied && before.get("leash") != edited.get("leash")).then(|| LeadTarget::read(&edited));
         for key in ["id", "UUID", "leash"] {

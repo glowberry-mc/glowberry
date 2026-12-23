@@ -5,7 +5,7 @@ use hostile::{Despawn, Hostile, PlayerTargeting};
 
 pub const NAME: &str = "minecraft:ghast";
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 pub struct Flight {
     pub destination: [f64; 3],
     pub next_push: u8,

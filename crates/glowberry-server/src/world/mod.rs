@@ -515,6 +515,14 @@ pub(crate) struct Heart {
     pub pulse: u8,
 }
 
+/// The body of an entity that everybody else can stand on and walks into. It
+/// is filed again after each of its moves.
+pub(crate) struct SolidBody {
+    pub id: i32,
+    filed: i64,
+    pub bounds: glowberry_data::Aabb,
+}
+
 /// One dimension of a world: its chunks, light, pending ticks and IO.
 pub struct World {
     dimension: Dimension,
@@ -543,6 +551,8 @@ pub struct World {
     pub(crate) running_commands: Vec<(BlockPos, u32)>,
     pub(crate) open_inventories: OpenInventories,
     pub(crate) shulker_lids: Vec<(BlockPos, u8)>,
+    /// Bodies that other entities stand on.
+    pub(crate) solid_bodies: Vec<SolidBody>,
     /// Deactivation sounds for block changes, including plain replacements.
     pub(crate) removed_beacons: Vec<BlockPos>,
     /// Containers whose contents changed, for the comparators reading them.
@@ -1009,6 +1019,7 @@ impl World {
             handling_tick: false,
             open_inventories: OpenInventories::default(),
             shulker_lids: Vec::new(),
+            solid_bodies: Vec::new(),
             sign_editors: HashMap::new(),
             running_commands: Vec::new(),
             removed_beacons: Vec::new(),
@@ -1281,6 +1292,11 @@ impl World {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn refresh_recipes(&mut self) {
         self.chunks.refresh_recipes();
+    }
+
+    #[cfg(test)]
+    pub fn set_rain_level(&mut self, level: f32) {
+        self.state_mut().rain_level = level;
     }
 
     pub fn rain_level(&self) -> f32 {
@@ -2811,6 +2827,28 @@ impl World {
             .retain(|&pos, _| self.chunks.contains_key(&ChunkPos::of_block(pos)));
         self.shulker_lids
             .retain(|(pos, _)| self.chunks.contains_key(&ChunkPos::of_block(*pos)));
+    }
+
+    /// Makes an entity's body solid until its next turn, or lets it go.
+    pub(crate) fn set_solid(&mut self, id: i32, bounds: Option<glowberry_data::Aabb>) {
+        if bounds.is_some() || !self.solid_bodies.is_empty() {
+            self.solid_bodies.retain(|body| body.id != id);
+        }
+        let filed = self.game_time();
+        let body = bounds.map(|bounds| SolidBody { id, filed, bounds });
+        self.solid_bodies.extend(body);
+    }
+
+    /// Forgets the bodies of entities that have gone.
+    pub(crate) fn sweep_solid_bodies(&mut self) {
+        if self.solid_bodies.is_empty() {
+            return;
+        }
+        let now = self.game_time();
+        self.solid_bodies.retain(|body| body.filed == now);
+        if self.solid_bodies.is_empty() {
+            self.solid_bodies = Vec::new();
+        }
     }
 
     /// Begins a save of this dimension as it stands, as vanilla's autosave

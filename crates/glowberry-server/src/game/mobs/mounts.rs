@@ -164,12 +164,7 @@ impl Game {
             {
                 return true;
             }
-            self.board_player(index, id);
-            self.send_seats(id);
-            let player = &mut self.players[index];
-            player.last_tick_position = player.position;
-            player.known_movement = [0.; 3];
-            player.vitals.fall_distance = 0.;
+            self.climb_aboard(index, id);
             return true;
         }
         if !creative {

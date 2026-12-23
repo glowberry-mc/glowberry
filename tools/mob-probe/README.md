@@ -1213,6 +1213,32 @@ stairs. Counts have to agree within 15 percent and a small margin.
 Set `GLOWBERRY_SNIFFER_CASE` to the start of a name to replay part of any
 of these.
 
+## Happy ghasts
+
+```sh
+tools/mob-probe/run.sh "$ref/ghasts" happy-ghasts
+GLOWBERRY_HAPPY_GHAST_TRACE="$ref/ghasts/happy-ghasts.txt" cargo test -p glowberry-server --lib matches_vanilla_happy_ghast_trace -- --nocapture
+tools/mob-probe/run.sh "$ref/idle" happy-ghasts happy-ghast-idle
+GLOWBERRY_HAPPY_GHAST_IDLE="$ref/idle/happy-ghast-idle.txt" cargo test -p glowberry-server --lib idle_happy_ghasts_drift_like_vanilla -- --nocapture
+```
+
+`happy-ghasts.txt` feeds, tempts, harnesses, rides, stands on, leads and hurts
+ghastlings and grown ghasts, and puts them in water, lava, rain and cloud. The
+replay compares what two viewers see and hear, health, saves, seats, landings
+and who is on which lead. Where a loose one flies is up to chance, so each
+takes the recorded place after its turn. Turns that don't depend on chance also
+have to end there by themselves: standing still, in a rider's hands, a
+ghastling on its way to somebody and a boat on a lead.
+
+The `pilot` plots move the mount from a player's keys on the server, which only
+a client does in play. Vanilla first turns the ghast the way it was going. The
+replay does the same, since Glowberry has no use for it.
+
+`happy-ghast-idle.txt` leaves some to the world's own random, near home and far
+from it. The replay compares how fast they fly, how far they get and how high.
+Set `GLOWBERRY_HAPPY_GHAST_CASE` to the start of a name to replay part of
+either.
+
 ## Horses, llamas and camels
 
 Choose a fresh directory outside the checkout for each recording. Use the

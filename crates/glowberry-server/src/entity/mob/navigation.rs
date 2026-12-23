@@ -1190,10 +1190,11 @@ impl Path {
             evaluator.passed(mob, node, point)
         };
         // A wandering or attacking bee can aim ahead along a leg. A turn back
-        // or across an opening needs the current waypoint first. An allay
-        // always looks ahead.
+        // or across an opening needs the current waypoint first. Allays
+        // and ghastlings always look ahead.
         let ahead = mob.ty.hooks.flight.is_some_and(|flight| {
-            flight == FlightGoal::Fetch || matches!(self.goal, Intent::Stroll | Intent::Melee)
+            matches!(flight, FlightGoal::Fetch | FlightGoal::Balloon)
+                || matches!(self.goal, Intent::Stroll | Intent::Melee)
         }) && distance_squared(mob.pos, point) < 4.0
             && self
                 .nodes

@@ -1,7 +1,7 @@
 //! Allays fetch more of whatever they are handed. One with nothing to
 //! remember keeps to the mob's inline state and takes no memory of its own.
 
-use super::{bee::flight, *};
+use super::{bee::flight, happy_ghast::Drifter, *};
 use crate::{
     entity::{
         mob::navigation::{Destinations, Edges, Navigation, View},
@@ -175,7 +175,7 @@ pub(super) static ALLAY: MobType = MobType {
     height: 0.6_f32 as f64,
     eye_height: 0.36_f32 as f64,
     speed: 0.1_f32 as f64,
-    navigation: &Air,
+    navigation: &Air { home: |_| None },
     panic_speed: 2.5,
     tempt_speed: 1.,
     breeding: None,
@@ -387,7 +387,10 @@ fn write_memories(mob: &Mob, nbt: &mut Compound) {
 
 /// The same air as a bee's, but it doesn't mind skimming the ground. Its
 /// strolls and flights from danger are its own.
-struct Air;
+pub(super) struct Air {
+    /// The home it stays near, which also draws its strolls a little nearer.
+    pub home: fn(&Mob) -> Option<&Drifter>,
+}
 
 impl Navigation for Air {
     fn can_plan(&self, terrain: &dyn Terrain, mob: &Mob) -> bool {
@@ -418,9 +421,10 @@ impl Navigation for Air {
         flight::Air.waypoint(terrain, mob, node)
     }
 
-    fn sample(&self, view: &mut View<'_>, mob: &Mob, rng: &mut Rng, panic: bool) -> Destinations {
+    fn sample(&self, _: &mut View<'_>, mob: &Mob, rng: &mut Rng, panic: bool) -> Destinations {
         let start = block_at(mob.pos);
         let (sin, cos) = f64::from(mob.yaw).to_radians().sin_cos();
+        let home = (self.home)(mob);
         let (reach, down, up) = if panic { (5, -4, 4) } else { (10, -9, 5) };
         for _ in 0..10 {
             let [dx, dz] = [0; 2].map(|_| rng.between(-reach, reach) as i32);
@@ -429,8 +433,22 @@ impl Navigation for Air {
                 continue;
             }
             let dy = rng.between(down, up) as i32;
-            let at = BlockPos::new(start.x + dx, start.y + dy, start.z + dz);
-            if at != start && flight::open(view, at) {
+            let mut at = BlockPos::new(start.x + dx, start.y + dy, start.z + dz);
+            if let Some(Drifter { home, .. }) = home {
+                for (to, from, home) in [
+                    (&mut at.x, mob.pos[0], home.x),
+                    (&mut at.z, mob.pos[2], home.z),
+                ] {
+                    let nudge = rng.below(reach as u32 / 2) as i32;
+                    *to += if from > f64::from(home) {
+                        -nudge
+                    } else {
+                        nudge
+                    };
+                }
+            }
+            // One under the ground will do. It goes as near as it can.
+            if at != start && home.is_none_or(|drifter| drifter.allows(at)) {
                 return smallvec![at];
             }
         }

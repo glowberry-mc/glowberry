@@ -131,7 +131,7 @@ async fn try_buckets(bot: &Client) -> eyre::Result<()> {
     nether_fluids(bot).await
 }
 
-fn use_at(bot: &Client, target: Vec3, seq: u32) -> eyre::Result<()> {
+pub(super) fn use_at(bot: &Client, target: Vec3, seq: u32) -> eyre::Result<()> {
     // Flowing water can move the bot between clicks.
     let eye = bot.position()? + Vec3::new(0.0, f64::from(1.62f32), 0.0);
     let delta = target - eye;

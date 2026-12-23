@@ -73,7 +73,10 @@ impl Game {
         self.entities.add_boat(boat);
     }
 
-    pub(super) fn interact_boat(&mut self, index: usize, slot: Slot) {
+    pub(super) fn interact_boat(&mut self, index: usize, slot: Slot, hand: Hand) {
+        if self.lead_interaction(index, slot, hand) {
+            return;
+        }
         let boat = self.entities.boat(slot);
         let id = boat.id;
         let player = &self.players[index];
@@ -83,15 +86,7 @@ impl Game {
                 self.open_vehicle(index, slot);
             }
         } else if player.controls.vehicle != id && player.sleep.bed.is_none() {
-            if player.controls.vehicle != 0 {
-                self.unseat(player.entity_id);
-            }
-            self.board_player(index, id);
-            self.send_seats(id);
-            let player = &mut self.players[index];
-            player.last_tick_position = player.position;
-            player.known_movement = [0.; 3];
-            player.vitals.fall_distance = 0.;
+            self.climb_aboard(index, id);
         }
     }
 
@@ -213,6 +208,9 @@ impl Game {
     }
 
     pub(super) fn tick_boat(&mut self, slot: Slot) {
+        if !self.entities.links.leads.is_empty() {
+            self.tick_lead(slot);
+        }
         let boat = self.entities.boat(slot);
         let (id, before) = (boat.id, boat.pos);
         if boat.removed

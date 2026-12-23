@@ -157,7 +157,7 @@ mod tests {
         assert!(
             crate::loot::mob_equipment_drops(&warm, 0.0, &mut rng)
                 .iter()
-                .any(|stack| stack.item().name() == "minecraft:saddle")
+                .any(|(_, stack)| stack.item().name() == "minecraft:saddle")
         );
     }
 }

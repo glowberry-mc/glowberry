@@ -291,6 +291,8 @@ pub enum Effect<D> {
         pos: BlockPos,
         young: &'static str,
         count: u8,
+        /// The way they face, unless they decide for themselves.
+        yaw: Option<f32>,
     },
     /// Check the pumpkin or statue again before replacing it with a mob.
     CopperGolem {
