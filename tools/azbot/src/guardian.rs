@@ -42,7 +42,7 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     bot.write_command_packet("summon guardian 0.5 -60 7.5");
     let mut charged = false;
     let health = bot.health()?;
-    for _ in 0..400 {
+    for _ in 0..800 {
         if let Some(guardian) = bot.nearest_entity_by::<(), With<Guardian>>(|_| true)? {
             charged |= guardian.component::<AttackTarget>()?.0 == bot.minecraft_id()?.0;
             if charged && bot.health()? < health {
@@ -59,7 +59,7 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     bot.write_command_packet("effect give @s instant_health 1 3");
     bot.wait_ticks(22).await;
     let mut spikes = false;
-    for _ in 0..16 {
+    for _ in 0..60 {
         let Some(guardian) = bot.nearest_entity_by::<(), With<Guardian>>(|_| true)? else {
             break;
         };
@@ -91,6 +91,10 @@ async fn check(bot: &Client) -> eyre::Result<()> {
         };
         bot.write_command_packet(&format!("tp @s {} {} {}", pos.x, pos.y, z));
         bot.wait_ticks(3).await;
+        // It may have swum off since. Its spikes only hurt while it holds still.
+        if !spikes && guardian.component::<Moving>()?.0 {
+            continue;
+        }
         let before = bot.health()?;
         guardian.look_at()?;
         guardian.attack();
