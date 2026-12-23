@@ -29,6 +29,7 @@ pub enum TranslationArg {
     Number(i32),
     Long(i64),
     Float(f32),
+    Double(f64),
 }
 
 impl From<Text> for TranslationArg {
@@ -64,6 +65,12 @@ impl From<i64> for TranslationArg {
 impl From<f32> for TranslationArg {
     fn from(number: f32) -> Self {
         Self::Float(number)
+    }
+}
+
+impl From<f64> for TranslationArg {
+    fn from(number: f64) -> Self {
+        Self::Double(number)
     }
 }
 
@@ -196,6 +203,7 @@ impl Text {
                         TranslationArg::Number(number) => Tag::Int(*number),
                         TranslationArg::Long(number) => Tag::Long(*number),
                         TranslationArg::Float(number) => Tag::Float(*number),
+                        TranslationArg::Double(number) => Tag::Double(*number),
                     })
                     .collect();
                 fields.insert("with", with);

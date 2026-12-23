@@ -19,6 +19,35 @@ pub(super) fn load(data: Result<Option<Compound>, impl std::fmt::Display>) -> (C
     }
 }
 
+/// What a sequence starts from.
+#[derive(Clone, Copy)]
+pub(crate) struct Start {
+    pub salt: i32,
+    pub world_seed: bool,
+    pub sequence_id: bool,
+}
+
+impl Default for Start {
+    fn default() -> Self {
+        Self {
+            salt: 0,
+            world_seed: true,
+            sequence_id: true,
+        }
+    }
+}
+
+impl Start {
+    /// What the file has new sequences start from.
+    fn of(data: &Compound) -> Self {
+        Self {
+            salt: data.int("salt").unwrap_or_default(),
+            world_seed: data.bool("include_world_seed") != Some(false),
+            sequence_id: data.bool("include_sequence_id") != Some(false),
+        }
+    }
+}
+
 impl World {
     pub(crate) fn sequence(&self, id: &str) -> Xoroshiro {
         let data = &self.state().sequences;
@@ -29,14 +58,51 @@ impl World {
         {
             return Xoroshiro::from_state(lo, hi);
         }
-        let salt = i64::from(data.int("salt").unwrap_or_default());
-        let seed = if data.bool("include_world_seed") == Some(false) {
-            0
-        } else {
-            self.seed()
-        };
-        let name = (data.bool("include_sequence_id") != Some(false)).then_some(id);
-        Xoroshiro::named(seed ^ salt, name)
+        self.starting(id, Start::of(data))
+    }
+
+    /// Sequences start alike for the same world seed, unless `start` says to
+    /// leave it out.
+    fn starting(&self, id: &str, start: Start) -> Xoroshiro {
+        let seed = if start.world_seed { self.seed() } else { 0 };
+        let name = start.sequence_id.then_some(id);
+        Xoroshiro::named(seed ^ i64::from(start.salt), name)
+    }
+
+    /// In no useful order.
+    pub(crate) fn sequences(&self) -> impl Iterator<Item = &str> {
+        let sequences = self.state().sequences.compound("sequences");
+        sequences
+            .into_iter()
+            .flat_map(|entries| entries.iter())
+            .map(|(id, _)| id)
+    }
+
+    /// Starts one sequence over, as new ones start unless told otherwise.
+    pub(crate) fn reset_sequence(&mut self, id: &str, start: Option<Start>) {
+        let start = start.unwrap_or_else(|| Start::of(&self.state().sequences));
+        self.store_sequence(id, self.starting(id, start));
+    }
+
+    /// Forgets every sequence, and starts them and new ones as told from now
+    /// on. Says how many there were.
+    pub(crate) fn reset_sequences(&mut self, start: Start) -> usize {
+        let count = self.sequences().count();
+        let state = self.state_mut();
+        let data = &mut state.sequences;
+        data.insert("salt", start.salt);
+        for (key, include) in [
+            ("include_world_seed", start.world_seed),
+            ("include_sequence_id", start.sequence_id),
+        ] {
+            data.remove(key);
+            if !include {
+                data.insert(key, false);
+            }
+        }
+        data.insert("sequences", Compound::new());
+        state.sequences_changed = true;
+        count
     }
 
     #[cfg(test)]

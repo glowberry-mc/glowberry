@@ -77,7 +77,7 @@ pub(crate) fn register(commands: &mut Dispatcher) {
             .then(
                 lit("stopwatch").then(
                     arg("id", A::ResourceId)
-                        .suggests(|_, _, _| Vec::new())
+                        .suggests(stopwatch::suggest)
                         .then(test(arg("range", A::FloatRange))),
                 ),
             )
@@ -132,7 +132,7 @@ pub(crate) fn register(commands: &mut Dispatcher) {
     let anchor = || resume(arg("anchor", A::EntityAnchor));
     let mut summon =
         arg("entity", A::Resource("minecraft:entity_type")).suggests(summon::suggest_types);
-    summon.node.summonable = true;
+    summon.node.hints = Hints::Summonable;
     commands.register(
         lit("execute")
             .requires(2)

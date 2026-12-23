@@ -62,8 +62,21 @@ pub(super) fn plain(tag: &Tag) -> String {
 
 fn function_level(properties: &str) -> u8 {
     let properties: serde_json::Value = serde_json::from_str(properties).unwrap_or_default();
-    let level = properties["function-permission-level"].as_str();
-    level.map_or(2, |level| level.parse::<i32>().unwrap().clamp(0, 4) as u8)
+    let level = &properties["function-permission-level"];
+    let level = level.as_i64().or_else(|| level.as_str()?.parse().ok());
+    level.map_or(2, |level| level.clamp(0, 4) as u8)
+}
+
+/// Peaceful unless a recording needs more, so no slime joins in.
+fn difficulty(properties: &str) -> glowberry_anvil::Difficulty {
+    use glowberry_anvil::Difficulty;
+    let properties: serde_json::Value = serde_json::from_str(properties).unwrap_or_default();
+    match properties["difficulty"].as_str() {
+        Some("easy") => Difficulty::Easy,
+        Some("normal") => Difficulty::Normal,
+        Some("hard") => Difficulty::Hard,
+        _ => Difficulty::Peaceful,
+    }
 }
 
 /// A command's success and result, as `execute store` leaves them.
@@ -94,8 +107,7 @@ impl Replay {
             generate_structures: !properties.contains(r#""generate-structures": "false""#),
             seed: Some(42),
             online_mode: false,
-            // As recorded, so no slime joins in.
-            difficulty: glowberry_anvil::Difficulty::Peaceful,
+            difficulty: difficulty(properties),
             function_permission_level: function_level(properties),
             ..Config::default()
         };
@@ -142,7 +154,7 @@ impl Replay {
 
     /// Reads every packet, so a long command can't fill a queue and
     /// disconnect someone.
-    fn receive(&mut self) {
+    pub(super) fn receive(&mut self) {
         for (name, packets) in &mut self.players {
             while let Ok(packet) = packets.try_recv() {
                 let mut r = Reader::new(&packet);
@@ -245,6 +257,56 @@ impl Replay {
         }
     }
 
+    pub(super) fn leave(&mut self, name: &str) {
+        let index = self.players.iter().position(|(n, _)| n == name).unwrap();
+        self.players.remove(index);
+        self.game.leave(index as u64 + 1, None);
+    }
+
+    /// Runs a command between ticks, as the player with this index.
+    pub(super) fn say(&mut self, player: u64, command: &str, level: u8) {
+        let index = self.game.locate(player + 1).unwrap();
+        dispatch(&mut self.game, Sender::Player(index), command, level);
+        self.game.enter(Dimension::Overworld);
+    }
+
+    /// Seats Alice on the entity with this tag, or takes her off, as `/ride`
+    /// would.
+    pub(super) fn ride(&mut self, tag: Option<&str>) {
+        let index = self.game.locate(1).unwrap();
+        let Some(tag) = tag else {
+            return self.game.dismount(index);
+        };
+        let selector = format!("@e[tag={tag},limit=1]");
+        let selector = Selector::parse(&mut Cursor::new(&selector, 0), true, false, false);
+        let Ok(selector) = selector else {
+            panic!("{tag}");
+        };
+        let origin = Sender::Console.origin(&self.game);
+        let arguments::Target::Entity(_, slot) = selector.select_entities(&self.game, origin)[0]
+        else {
+            panic!("{tag} is a player");
+        };
+        let mount = self.game.entities.identity(slot).0;
+        self.game.board_player(index, mount);
+    }
+
+    /// Has Alice's client accept where it was last put.
+    pub(super) fn settle(&mut self) {
+        let index = self.game.locate(1).unwrap();
+        let id = self.game.players[index].last_teleport_id;
+        self.game
+            .apply_packet(index, play::Serverbound::AcceptTeleportation(id));
+        self.game.enter(Dimension::Overworld);
+    }
+
+    /// Has Alice's client send a packet between ticks.
+    pub(super) fn act(&mut self, packet: play::Serverbound) {
+        self.settle();
+        let index = self.game.locate(1).unwrap();
+        self.game.apply_packet(index, packet);
+    }
+
     pub(super) fn run(&mut self, command: &str) -> Vec<Tag> {
         self.chat();
         // A spread can take Alice to another dimension.
@@ -336,6 +398,7 @@ pub(super) fn json(tag: &Tag) -> serde_json::Value {
         Tag::Double(n) => (*n).into(),
         Tag::Long(n) => (*n).into(),
         Tag::IntArray(numbers) => numbers.to_vec().into(),
+        Tag::LongArray(numbers) => numbers.to_vec().into(),
         Tag::String(text) => (&**text).into(),
         Tag::List(tags) => tags.iter().map(json).collect(),
         Tag::Compound(fields) => {

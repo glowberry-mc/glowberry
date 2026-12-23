@@ -110,6 +110,7 @@ pub(crate) use mobs::Guide;
 mod movement;
 mod ominous;
 mod orbs;
+mod pace;
 mod pearls;
 #[cfg(feature = "plugins")]
 mod plugins;
@@ -173,7 +174,6 @@ pub struct Joining {
     pub out: Outbound,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 const TICK: Duration = Duration::from_millis(50);
 const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(15);
 const MAX_EVENTS_BEFORE_TICK: usize = 4096;
@@ -183,8 +183,9 @@ const CREATIVE_DROP_SPAM_LIMIT: u16 = 74 * SPAM_COST;
 
 /// Vanilla stops sending chunks while this many batches are unacknowledged.
 const MAX_BATCHES_IN_FLIGHT: u32 = 10;
-/// Vanilla saves the world every five minutes.
-const AUTOSAVE_TICKS: u64 = 6000;
+/// Vanilla saves the world every five minutes, counted in ticks.
+const AUTOSAVE_SECONDS: f64 = 300.0;
+const STATUS_INTERVAL: Duration = Duration::from_secs(60);
 
 /// What the network tasks send the game thread.
 #[cfg(not(target_arch = "wasm32"))]
@@ -281,10 +282,18 @@ fn run_loop(game: &mut Game, inbox: Inbox, console: Receiver<String>) {
             let began_tick = Instant::now();
             game.tick();
             game.record_tick(now.elapsed() + std::mem::take(&mut handling));
-            next_tick += TICK;
+            let interval = game.pace.interval();
+            next_tick += interval;
             // After a stall, carry on from now rather than racing to catch up.
             if next_tick < began_tick {
-                next_tick = began_tick + TICK;
+                next_tick = began_tick + interval;
+            }
+            while game.waits_for_clients(began_tick.elapsed()) {
+                match events.recv_timeout(Duration::from_millis(1)) {
+                    Ok(event) => game.handle(event),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+                }
             }
             continue;
         }
@@ -332,6 +341,11 @@ pub(crate) struct Game {
     tab_stats: Option<stats::TabStats>,
     /// The last minute of tick times, for the status line.
     tick_times: stats::TickTimes,
+    pace: pace::Pace,
+    status_at: Instant,
+    /// When management clients were last sent the server's state.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) heartbeat_at: Instant,
     started: Instant,
     spawn: [f64; 3],
     player_entity_type: i32,
@@ -366,6 +380,8 @@ pub(crate) struct Game {
     changes: Changes,
     /// Toggled by `/save-on` and `/save-off`.
     autosave: bool,
+    /// The tick the next one is due.
+    next_autosave: u64,
     /// Everything in the world that isn't a player or a block.
     entities: Entities,
     bolts: Vec<lightning::Bolt>,
@@ -810,6 +826,10 @@ impl Game {
             ticks: 0,
             tab_stats: None,
             tick_times: stats::TickTimes::new(),
+            pace: pace::Pace::default(),
+            status_at: Instant::now(),
+            #[cfg(not(target_arch = "wasm32"))]
+            heartbeat_at: Instant::now(),
             started: Instant::now(),
             spawn,
             player_entity_type,
@@ -826,6 +846,7 @@ impl Game {
             rules,
             changes: Changes::default(),
             autosave: true,
+            next_autosave: (AUTOSAVE_SECONDS * f64::from(pace::NORMAL)) as u64,
             entities,
             bolts: Vec::new(),
             pathfinder: Default::default(),
@@ -1259,6 +1280,7 @@ impl Game {
             kind: play::GameEventKind::LevelChunksLoadStart,
             param: 0.0,
         });
+        self.pace.send(&player);
         player.send(&play::SetChunkCacheCenter {
             x: center.x,
             z: center.z,
@@ -2767,10 +2789,16 @@ impl Game {
         if !self.shared.config.tab_stats {
             return;
         }
+        // Jitter can't show more than the server aims for.
+        let most = if self.pace.sprinting() {
+            f64::INFINITY
+        } else {
+            f64::from(self.pace.rate())
+        };
         let stats = self
             .tab_stats
             .get_or_insert_with(|| stats::TabStats::new(&self.world));
-        if let Some(footer) = stats.record(took, &self.world) {
+        if let Some(footer) = stats.record(took, &self.world, most) {
             self.broadcast(&play::TabList {
                 header: &Text::plain(""),
                 footer: &footer,
@@ -2791,17 +2819,29 @@ impl Game {
         }
         // Vanilla ticks its levels in this order, the overworld first.
         self.enter(Dimension::Overworld);
-        commands::functions::tick(self);
-        self.world.tick();
+        self.advance_pace();
+        let still = self.pace.is_still();
+        if still {
+            self.world.stand_still();
+        } else {
+            commands::functions::tick(self);
+            self.world.tick();
+        }
         let time = self.world.game_time();
         for dimension in Dimension::ALL {
             if dimension != Dimension::Overworld {
                 if !self.is_open(dimension) {
-                    self.world.tick_border(dimension, time);
+                    if !still {
+                        self.world.tick_border(dimension, time);
+                    }
                     continue;
                 }
                 self.enter(dimension);
-                self.world.tick_at(time);
+                if still {
+                    self.world.stand_still();
+                } else {
+                    self.world.tick_at(time);
+                }
                 if self.world.needs_end_exit() && !self.players.is_empty() {
                     self.prepare_end_exit();
                 }
@@ -2822,14 +2862,18 @@ impl Game {
         if self.guest.is_some() {
             self.guest_tick_end();
         }
-        if self.autosave && self.ticks.is_multiple_of(AUTOSAVE_TICKS) {
-            self.save();
+        if self.ticks >= self.next_autosave {
+            self.next_autosave = self.ticks + self.autosave_ticks();
+            if self.autosave {
+                self.save();
+            }
         }
         self.enter(Dimension::Overworld);
         self.close_idle_dimensions();
-        if self.ticks.is_multiple_of(20 * 60) {
+        if self.status_at.elapsed() >= STATUS_INTERVAL {
+            self.status_at = Instant::now();
             let (chunks, entities) = self.totals();
-            // The minute before this tick.
+            // The minute before this tick, at the normal rate.
             let times = self.tick_times.summary();
             info!(
                 players = self.online(),
@@ -2847,6 +2891,7 @@ impl Game {
     /// One tick of the dimension the game thread is in, after its chunks
     /// have been installed.
     fn tick_dimension(&mut self) {
+        let still = self.pace.is_still();
         self.install_entities();
         self.finish_map_trades();
         for (pos, storage) in self.world.finish_map_chests() {
@@ -2865,26 +2910,44 @@ impl Game {
         }
         if self.dimension() == Dimension::Overworld {
             // Vanilla skips the night after the clocks and weather advance.
-            let step = self.world.step_time_and_weather();
+            // A frozen world still does, and still tells clients the time.
+            let step = if still {
+                crate::world::TimeWeatherStep {
+                    sync_time: self.ticks.is_multiple_of(20),
+                    ..Default::default()
+                }
+            } else {
+                self.world.step_time_and_weather()
+            };
             self.skip_night();
             self.apply_time_weather(step);
             self.finish_joins();
             self.enter(Dimension::Overworld);
-            commands::functions::run_scheduled(self);
+            if !still {
+                commands::functions::run_scheduled(self);
+            }
         }
         self.send_light_updates();
-        self.run_scheduled_ticks();
-        self.tick_raids();
-        self.spawn_natural_mobs();
-        self.run_random_ticks();
-        self.run_block_events();
+        // What players did to containers since the last tick.
+        self.notify_container_changes();
+        if !still {
+            self.run_scheduled_ticks();
+            self.tick_raids();
+            self.spawn_natural_mobs();
+            self.run_random_ticks();
+            self.run_block_events();
+        }
         let prev_cramming = self.cramming_limit.replace(
             self.world
                 .game_rules()
                 .get_int("minecraft:max_entity_cramming", 24),
         );
-        self.tick_entities();
-        self.tick_lightning();
+        if still {
+            self.tick_player_mounts();
+        } else {
+            self.tick_entities();
+            self.tick_lightning();
+        }
         for player in &mut self.players {
             player.warnings.tick();
         }
@@ -2919,7 +2982,9 @@ impl Game {
         self.sync_entities();
         self.sweep_entities();
         self.sync_orb_movement();
-        self.tick_block_entities();
+        if !still {
+            self.tick_block_entities();
+        }
 
         // Others see movement once per tick, however many packets arrived.
         for i in 0..self.players.len() {

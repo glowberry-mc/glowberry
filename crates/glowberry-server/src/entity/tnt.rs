@@ -66,7 +66,7 @@ impl PrimedTnt {
             }
         }
         self.on_ground = moved.landed(wanted[1]);
-        self.velocity = self.velocity.map(|v| v * 0.98);
+        self.velocity = self.velocity.map(|v| v * f64::from(0.98_f32));
         if self.on_ground {
             let [x, y, z] = self.velocity;
             self.velocity = [x * 0.7, y * -0.5, z * 0.7];

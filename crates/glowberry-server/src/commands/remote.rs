@@ -53,9 +53,9 @@ pub(in crate::game) fn poll(game: &mut Game, requests: &mut crate::remote::Reque
 /// Sends management clients the notices that no single change sets off.
 #[cfg(not(target_arch = "wasm32"))]
 fn report(game: &mut Game) {
-    const TICKS_PER_SECOND: u64 = 20;
     let interval = u64::from(game.shared.config.status_heartbeat_interval.get());
-    if interval > 0 && game.ticks.is_multiple_of(interval * TICKS_PER_SECOND) {
+    if interval > 0 && game.heartbeat_at.elapsed().as_secs() >= interval {
+        game.heartbeat_at = crate::host::Instant::now();
         game.notices
             .send_with("server/status", || super::management::status(game));
     }

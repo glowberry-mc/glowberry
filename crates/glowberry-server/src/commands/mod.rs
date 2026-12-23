@@ -19,6 +19,7 @@ mod loot;
 pub(crate) mod management;
 mod names;
 pub(super) mod profiles;
+mod random;
 mod recipe;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(super) mod remote;
@@ -27,10 +28,13 @@ mod replay;
 mod run;
 mod scoreboard;
 mod spread;
+mod stopwatch;
 mod summon;
 mod tags;
 mod teleport;
+pub(super) mod tick;
 mod vanilla;
+mod version;
 pub(super) mod voice;
 mod world;
 mod writing;
@@ -640,6 +644,11 @@ pub(super) fn complete(game: &mut Game, source: usize, id: i32, input: &str) {
             continue;
         }
         let child = &dispatcher.nodes[child];
+        if let Hints::Fixed(words) = child.hints {
+            let words = words.iter().filter(|word| word.starts_with(&lowercase));
+            suggestions.extend(words.map(|word| suggestion(word)));
+            continue;
+        }
         match &child.kind {
             NodeKind::Literal(name) if name.starts_with(&lowercase) => {
                 suggestions.push(suggestion(name));
@@ -820,13 +829,24 @@ fn suggest_entities(game: &Game, source: usize, prefix: &str) -> Vec<Suggestion>
     suggestions
 }
 
+/// Where a client gets an argument's completions.
+#[derive(Clone, Copy)]
+enum Hints {
+    /// From the server, if the node has any.
+    Ask,
+    Summonable,
+    /// These, which it is sent with the command tree. The reference to a
+    /// reference keeps a node small.
+    Fixed(&'static &'static [&'static str]),
+}
+
 struct Node {
     kind: NodeKind<Cow<'static, str>>,
     execute: Option<Execute>,
     level: u8,
     suggest: Option<Suggest>,
     guest_suggest: bool,
-    summonable: bool,
+    hints: Hints,
     redirect: Option<NodeId>,
     children: Vec<NodeId>,
 }
@@ -839,7 +859,7 @@ impl Node {
             level: 0,
             suggest: None,
             guest_suggest: false,
-            summonable: false,
+            hints: Hints::Ask,
             redirect: None,
             children: Vec::new(),
         }
@@ -894,6 +914,11 @@ impl Builder {
 
     fn suggests(mut self, suggest: Suggest) -> Self {
         self.node.suggest = Some(suggest);
+        self
+    }
+
+    fn hints(mut self, words: &'static &'static [&'static str]) -> Self {
+        self.node.hints = Hints::Fixed(words);
         self
     }
 
@@ -974,12 +999,13 @@ impl Dispatcher {
                 redirect,
                 executable: node.execute.is_some(),
                 restricted: node.level > 0,
-                suggestions: if node.summonable {
-                    Some(SuggestionProvider::SummonableEntities)
-                } else if node.suggest.is_some() || node.guest_suggest {
-                    Some(SuggestionProvider::AskServer)
-                } else {
-                    None
+                suggestions: match node.hints {
+                    Hints::Summonable => Some(SuggestionProvider::SummonableEntities),
+                    Hints::Fixed(words) => Some(SuggestionProvider::Literal(words)),
+                    Hints::Ask if node.suggest.is_some() || node.guest_suggest => {
+                        Some(SuggestionProvider::AskServer)
+                    }
+                    Hints::Ask => None,
                 },
             });
         }
@@ -1250,6 +1276,7 @@ enum Argument<'a> {
     Bool(bool),
     Int(i32),
     Range(std::ops::RangeInclusive<i32>),
+    DoubleRange(Option<f64>, Option<f64>),
     Float(f32),
     Double(f64),
     String(Cow<'a, str>),
@@ -1365,6 +1392,10 @@ fn parse_arg<'a>(
             )
         }
         CommandArgument::IntRange => Argument::Range(arguments::int_range(reader.word(), reader)?),
+        CommandArgument::FloatRange => {
+            let (min, max) = arguments::double_range(reader)?;
+            Argument::DoubleRange(min, max)
+        }
         CommandArgument::Swizzle => {
             let start = reader.pos;
             let axes = reader.word();
@@ -1423,7 +1454,6 @@ fn parse_arg<'a>(
         }
         CommandArgument::Function => Argument::String(arguments::parse_function(reader)?.into()),
         CommandArgument::Heightmap
-        | CommandArgument::FloatRange
         | CommandArgument::SlotSource
         | CommandArgument::ItemPredicate => {
             let text = reader.rest().split(' ').next().unwrap_or_default();

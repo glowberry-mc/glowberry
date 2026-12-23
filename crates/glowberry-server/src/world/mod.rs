@@ -62,7 +62,8 @@ mod save_test;
 pub(crate) mod schedule;
 pub(crate) mod scheduled;
 pub(crate) mod scoreboard;
-mod sequences;
+pub(crate) mod sequences;
+mod stopwatches;
 pub(crate) use glowberry_block_updates::sky;
 pub(crate) mod border;
 #[cfg(test)]
@@ -256,6 +257,7 @@ struct LevelState {
     sequences: glowberry_nbt::Compound,
     sequences_changed: bool,
     save_sequences: bool,
+    stopwatches: stopwatches::Stopwatches,
     /// The overworld's IO thread, which also keeps `level.dat` and the
     /// player files, so a save and the read after it stay in order.
     files: Sender<Request>,
@@ -783,6 +785,10 @@ impl World {
             sequences,
             save_sequences,
             sequences_changed: false,
+            stopwatches: stopwatches::Stopwatches::load(
+                glowberry_anvil::world_state::read_saved_data(&dir.join(stopwatches::FILE))
+                    .map(|saved| saved.map(|(data, _)| data)),
+            ),
             maps: Maps::new(last_map, io.requests()),
             files: io.requests(),
             _lock: Some(lock),
@@ -861,6 +867,7 @@ impl World {
             sequences: Default::default(),
             save_sequences: true,
             sequences_changed: false,
+            stopwatches: Default::default(),
             maps: Maps::new(-1, io.requests()),
             files: io.requests(),
             _lock: None,
@@ -1380,8 +1387,18 @@ impl World {
         self.tick_with(time, io::Io::next_loaded);
     }
 
-    fn tick_with(&mut self, time: i64, mut next: impl FnMut(&io::Io) -> Option<io::Loaded>) {
+    fn tick_with(&mut self, time: i64, next: impl FnMut(&io::Io) -> Option<io::Loaded>) {
         self.begin_tick(time);
+        self.install_chunks(next);
+    }
+
+    /// The part of a tick a frozen world still needs: the chunks that have
+    /// arrived, and light.
+    pub fn stand_still(&mut self) {
+        self.install_chunks(io::Io::next_loaded);
+    }
+
+    fn install_chunks(&mut self, mut next: impl FnMut(&io::Io) -> Option<io::Loaded>) {
         #[cfg(feature = "embedded")]
         self.io.drive();
         let start = Instant::now();
@@ -1410,9 +1427,8 @@ impl World {
                             {
                                 storage
                                     .last_transfer_tick
-                                    .set((self.time as u16).wrapping_sub(2));
-                                running_clock |=
-                                    storage.activate_cooldown(self.time.saturating_sub(1));
+                                    .set((self.inventory_clock() as u16).wrapping_sub(1));
+                                running_clock |= storage.activate_cooldown(self.inventory_clock());
                             } else if let BlockEntityData::Display(d) = &mut entry.data {
                                 d.contents.activate(self.inventory_clock());
                                 running_clock |= d.contents.playing();
@@ -1421,8 +1437,7 @@ impl World {
                                 running_clock |= !hive.occupants().is_empty();
                             }
                         }
-                        chunk.saved_block_clocks_at =
-                            running_clock.then(|| self.time.saturating_sub(1));
+                        chunk.saved_block_clocks_at = running_clock.then(|| self.inventory_clock());
                         let [
                             has_hopper,
                             has_daylight,
@@ -1450,8 +1465,8 @@ impl World {
                                 let mut hopper = StorageBlockEntity::new(StorageKind::Hopper);
                                 hopper
                                     .last_transfer_tick
-                                    .set((self.time as u16).wrapping_sub(2));
-                                hopper.activate_cooldown(self.time.saturating_sub(1));
+                                    .set((self.inventory_clock() as u16).wrapping_sub(1));
+                                hopper.activate_cooldown(self.inventory_clock());
                                 chunk.set_block_entity(local, BlockEntityData::Storage(hopper));
                             }
                         }
@@ -2789,6 +2804,9 @@ impl World {
         }
         if let Some(data) = self.state_mut().schedule.unsaved() {
             self.save_file(LevelFile::SavedData(schedule::FILE, data));
+        }
+        if let Some(data) = self.state_mut().stopwatches.unsaved() {
+            self.save_file(LevelFile::SavedData(stopwatches::FILE, data));
         }
         let state = self.state();
         self.save_file(LevelFile::GameRules(Box::new(state.game_rules.clone())));

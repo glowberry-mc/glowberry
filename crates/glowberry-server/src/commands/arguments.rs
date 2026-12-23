@@ -1027,7 +1027,13 @@ pub(super) fn parse_float(
     // A number too long for a float reads as infinity, which no argument takes.
     let (min, max) = (min.unwrap_or(f32::MIN), max.unwrap_or(f32::MAX));
     let start = reader.pos;
-    let value = reader.number()? as f32;
+    let value = reader.number().map_err(|mut error| {
+        error.key = match error.key {
+            "parsing.double.expected" => "parsing.float.expected",
+            _ => "parsing.float.invalid",
+        };
+        error
+    })? as f32;
     if value < min {
         return Err(CommandError::with_args(
             "argument.float.low",
@@ -1767,16 +1773,56 @@ pub(super) fn int_range(
         if lo.is_empty() && hi.is_empty() {
             return Err(reader.error("argument.range.empty"));
         }
-        (if lo.is_empty() { i32::MIN } else { number(lo)? })..=(if hi.is_empty() {
-            i32::MAX
-        } else {
-            number(hi)?
-        })
+        let lo = if lo.is_empty() { i32::MIN } else { number(lo)? };
+        let hi = if hi.is_empty() { i32::MAX } else { number(hi)? };
+        if lo > hi {
+            let start = reader.pos - raw.len();
+            return Err(CommandError::at("argument.range.swapped", start));
+        }
+        lo..=hi
     } else {
         let n = number(raw)?;
         n..=n
     };
     Ok(range)
+}
+
+/// `0.5..`, `..2` or `1..2.5`.
+pub(super) fn double_range(
+    reader: &mut Cursor<'_>,
+) -> Result<(Option<f64>, Option<f64>), CommandError> {
+    let start = reader.pos;
+    while reader
+        .peek()
+        .is_some_and(|ch| ch.is_ascii_digit() || matches!(ch, '-' | '.'))
+    {
+        reader.read();
+    }
+    let raw = &reader.input[start..reader.pos];
+    let bound = |text: &str| {
+        if text.is_empty() {
+            return Ok(None);
+        }
+        let invalid = |_| {
+            CommandError::with_args(
+                "parsing.double.invalid",
+                [text.to_owned().into()],
+                Some(start),
+            )
+        };
+        text.parse::<f64>().map(Some).map_err(invalid)
+    };
+    let (min, max) = match raw.split_once("..") {
+        Some((min, max)) => (bound(min)?, bound(max)?),
+        None => (bound(raw)?, bound(raw)?),
+    };
+    if min.is_none() && max.is_none() {
+        return Err(CommandError::at("argument.range.empty", start));
+    }
+    if min.zip(max).is_some_and(|(min, max)| min > max) {
+        return Err(CommandError::at("argument.range.swapped", start));
+    }
+    Ok((min, max))
 }
 
 #[cfg(test)]

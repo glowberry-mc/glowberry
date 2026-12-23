@@ -81,7 +81,7 @@ Record the command trees with `tools/run-java.sh tools/scoreboard-probe/Scoreboa
 GLOWBERRY_LOCATE_TRACE="$ref" cargo test --release -p glowberry-server --lib -- commands::replay world::locate world::poi
 ```
 
-`/spreadplayers` is random, so the replay compares its reply without the distance. It then checks both recordings for range, spacing, shared team spots, the height landed on and that the distance adds up. Add a server binary after the mode to drive that instead of vanilla.
+`/spreadplayers` is random, so the replay compares its reply without the distance. It then checks both recordings for range, spacing, shared team spots, the height landed on and that the distance adds up. Give `pace`, `floating` or an autosave mode a server binary after its name to drive that instead of vanilla.
 
 Run `tools/azbot/run-e2e.sh locations <server> <bot>` as an operator in survival. The bot forces a chunk 4,000 blocks away and watches a hopper there before and after a restart, finds a village and a desert, and spreads itself near spawn.
 
@@ -105,3 +105,31 @@ GLOWBERRY_TELEPORT_TRACE="$ref" cargo test -p glowberry-server --lib teleport::r
 ```
 
 The replay skips the kinds Glowberry can't summon or select yet. [recorded.rs](../../crates/glowberry-server/src/commands/teleport/recorded.rs) lists those and every other known difference with its reason. A villager summoned into a bed that is already marked occupied never falls asleep of its own accord, so vanilla lets it walk away asleep. Glowberry gets it up beside the bed, as vanilla does with one that went to bed itself.
+
+## Tick control, stopwatches and random numbers
+
+Run `python3 tools/admin-probe/tick.py "$ref/<mode>" <mode>` in the repository root for each mode below, with a fresh `$ref` outside the checkout. This accepts the Minecraft EULA for temporary offline servers on loopback. Most modes take a few minutes.
+
+| Mode | What it records |
+| --- | --- |
+| `replies` | Every form of `/tick`, its results, the packets two players get and what a restart keeps |
+| `frozen` | Entities, mounts, blocks, clocks, borders, functions, deaths and portals in a frozen world, then one step, four more and forty |
+| `living` | Sleeping, throwing pearls, eating, loading chunks and spawning while frozen |
+| `more`, `edges` | Who hears each command, how steps count down, how rates round, freezing around a sprint and 5,000 stopwatches and sequences |
+| `travel` | Where the two tick packets go on a change of dimension |
+| `floating` | How long a survival player can hover at each rate, frozen and in a sprint |
+| `stopwatch` | `/stopwatch` replies, `execute if stopwatch`, freezes, rates and the saved file |
+| `random` | `/random` ranges, sequences, seeds and flags, who sees them and the saved file |
+| `diagnostics` | `/debug`, `/perf`, `/jfr`, `/version` and the debug subscriptions |
+| `pace` | Ticks, time packets and keep-alives at different rates and in a sprint. Run it alone |
+| `autosave_<rate>`, `autosave_sprint`, `autosave_frozen` | When the world saves itself. These take ten minutes |
+
+Record the command trees with `tools/run-java.sh tools/scoreboard-probe/ScoreboardProbe.java "$ref/trees" ticks`. Then replay the lot:
+
+```sh
+GLOWBERRY_TICK_TRACE="$ref" cargo test -p glowberry-server --lib commands::tick
+```
+
+Every sample in `frozen` and `living` says how many ticks the player has had since the scene began, so the replay asks at the same moment without a clock. Measured times are left out of the comparison. Give `pace`, `floating` or an autosave mode a server binary after its name to drive that instead of vanilla.
+
+Run `tools/azbot/run-e2e.sh tick <server> <bot>` as an operator in survival. The bot hangs a diamond in a frozen world, steps until it lands, sprints through ten minutes and draws twice from the same seed.

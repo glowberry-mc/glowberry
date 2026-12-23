@@ -526,6 +526,7 @@ impl Game {
             kind: play::GameEventKind::LevelChunksLoadStart,
             param: 0.0,
         });
+        self.pace.send(player);
     }
 
     /// Shows an arriving player and the players already in the dimension

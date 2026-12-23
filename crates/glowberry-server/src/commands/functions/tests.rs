@@ -14,7 +14,7 @@ fn traces() -> Option<PathBuf> {
     std::env::var_os("GLOWBERRY_FUNCTION_TRACE").map(PathBuf::from)
 }
 
-fn copy(from: &Path, to: &Path) {
+pub(in super::super) fn copy(from: &Path, to: &Path) {
     if from.is_file() {
         std::fs::copy(from, to).unwrap();
         return;

@@ -223,6 +223,27 @@ fn const_name(id: &str) -> String {
     }
 }
 
+/// `2026-12-08T09:53:28+00:00` as Java prints a date.
+fn java_date(iso: &str) -> String {
+    let (date, time) = iso.split_once('T').expect("an ISO date");
+    let time = time.strip_suffix("+00:00").expect("a UTC time");
+    let [year, month, day] = date
+        .split('-')
+        .map(|part| part.parse::<usize>().unwrap())
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap();
+    // Sakamoto's day of the week.
+    let from = year - usize::from(month < 3);
+    let shift = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4][month - 1];
+    let weekday = (from + from / 4 - from / 100 + from / 400 + shift + day) % 7;
+    let weekday = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][weekday];
+    let month = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ][month - 1];
+    format!("{weekday} {month} {day:02} {time} GMT {year}")
+}
+
 fn gen_version(out: &mut String, version: &Value) {
     let pack = &version["pack_version"];
     writeln!(
@@ -231,12 +252,23 @@ fn gen_version(out: &mut String, version: &Value) {
          pub const VERSION_NAME: &str = {:?};\n\
          pub const PROTOCOL_VERSION: i32 = {};\n\
          pub const WORLD_VERSION: i32 = {};\n\
-         pub const DATA_PACK_VERSION: (u32, u32) = ({}, {});\n",
+         pub const DATA_PACK_VERSION: (u32, u32) = ({}, {});\n\
+         pub const RESOURCE_PACK_VERSION: (u32, u32) = ({}, {});\n\
+         pub const VERSION_ID: &str = {:?};\n\
+         pub const SERIES: &str = {:?};\n\
+         pub const BUILD_TIME: &str = {:?};\n\
+         pub const STABLE: bool = {};\n",
         version["name"].as_str().unwrap(),
         version["protocol_version"],
         version["world_version"],
         pack["data_major"],
         pack["data_minor"],
+        pack["resource_major"],
+        pack["resource_minor"],
+        version["id"].as_str().unwrap(),
+        version["series_id"].as_str().unwrap(),
+        java_date(version["build_time"].as_str().unwrap()),
+        version["stable"],
     )
     .unwrap();
 }

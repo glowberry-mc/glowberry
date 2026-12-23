@@ -8,6 +8,7 @@ pub(super) mod tests;
 
 use glowberry_data::{Aabb, property::Direction};
 use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
+use smallvec::SmallVec;
 
 use super::{GameMode, Player, projectiles::Shot};
 use crate::{
@@ -15,7 +16,7 @@ use crate::{
         BlockWorld, DirectionExt, Dispense, EntityView, dispense_slot, dispenser::Launch,
         entered_tripwire, hit_target, is_plate, is_target, is_tripwire, stepped_on,
     },
-    entity::{Entities, arrow::Pickup, intersects, projectile},
+    entity::{Entities, Slot, arrow::Pickup, intersects, projectile},
     world::vibrations::Cause,
 };
 
@@ -102,6 +103,8 @@ impl super::Game {
     /// Presses the idle pressure plates that players and entities stand in,
     /// and the slack tripwire they touch.
     pub(super) fn step_on_plates(&mut self) {
+        // In a frozen world only the players and what they are on.
+        let still = self.pace.is_still().then(|| self.player_mounts());
         let view = Present {
             entities: &self.entities,
             players: &self.players,
@@ -116,7 +119,8 @@ impl super::Game {
             .map(|player| (player.hitbox(), player.on_ground, player.cause()));
         let entities = (0..view.entities.len()).filter_map(|index| {
             let slot = view.entities.at(index);
-            if view.entities.intangible(slot) {
+            let waits = |mounts: &SmallVec<[Slot; 2]>| !mounts.contains(&view.entities.root(slot));
+            if view.entities.intangible(slot) || still.as_ref().is_some_and(waits) {
                 return None;
             }
             let cause = if listening {

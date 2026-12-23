@@ -699,6 +699,32 @@ impl Clientbound for SetTime<'_> {
     }
 }
 
+/// How fast the client should run what it animates, and whether that stands
+/// still.
+pub struct TickingState {
+    /// Ticks per second.
+    pub rate: f32,
+    pub frozen: bool,
+}
+
+impl Clientbound for TickingState {
+    const ID: i32 = clientbound::TICKING_STATE;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_f32(self.rate);
+        out.put_bool(self.frozen);
+    }
+}
+
+/// How many ticks a frozen client should run.
+pub struct TickingStep(pub i32);
+
+impl Clientbound for TickingStep {
+    const ID: i32 = clientbound::TICKING_STEP;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.0);
+    }
+}
+
 /// Vanilla's `set_default_spawn_position`: `GlobalPos` + yaw and pitch.
 pub struct SetDefaultSpawnPosition<'a> {
     pub dimension: &'a str,

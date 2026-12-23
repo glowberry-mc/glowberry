@@ -504,6 +504,12 @@ impl World {
             sequences,
             save_sequences,
             sequences_changed: false,
+            stopwatches: super::stopwatches::Stopwatches::load(
+                self.io
+                    .files()
+                    .expect("inline IO")
+                    .data(super::stopwatches::FILE),
+            ),
             maps: Maps::new(
                 self.io
                     .files()

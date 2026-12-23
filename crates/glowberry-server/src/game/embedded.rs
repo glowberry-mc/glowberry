@@ -315,6 +315,12 @@ impl Embedded {
             .expect("owns receiver");
     }
 
+    /// How long to leave between the starts of two ticks, which `/tick`
+    /// changes. Zero during a sprint.
+    pub fn tick_interval(&self) -> Duration {
+        self.game.pace.interval()
+    }
+
     /// Process queued events and run one complete tick. False means a stop
     /// command has requested shutdown. Call [Self::finish] to retain the save.
     pub fn tick(&mut self) -> bool {

@@ -50,7 +50,8 @@ including on restore. It uses the same range and default as
 
 The first seed controls terrain. Supply a fresh `u64` entropy seed on each
 start for gameplay randomness and UUIDs. The clock is a non-decreasing
-`Fn() -> Duration` since the Unix epoch. Call `tick()` 20 times a second.
+`Fn() -> Duration` since the Unix epoch. Call `tick()` 20 times a second, or
+every `tick_interval()` to follow `/tick rate` and `/tick sprint`.
 Each call handles queued events and runs one full tick across the open
 dimensions. A return value of `false` means `/stop` requested shutdown.
 By default, generation and lighting run inline and can take longer than a tick.

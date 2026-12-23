@@ -265,13 +265,39 @@ impl Game {
         }
     }
 
-    pub(super) fn tick_entities(&mut self) {
+    /// The entities the players are on, which carry on in a frozen world with
+    /// whatever else is aboard.
+    pub(super) fn player_mounts(&self) -> SmallVec<[Slot; 2]> {
+        let mut roots = SmallVec::new();
+        for player in &self.players {
+            let vehicle = self.entities.links.vehicle(player.entity_id);
+            if let Some(slot) = vehicle.and_then(|id| self.entities.by_id(id)) {
+                let root = self.entities.root(slot);
+                if !roots.contains(&root) {
+                    roots.push(root);
+                }
+            }
+        }
+        roots
+    }
+
+    /// [`Self::tick_entities`] while the world stands still.
+    pub(super) fn tick_player_mounts(&mut self) {
         self.tick_shoulders();
         for player in &mut self.players {
             player.update_attack_item(self.ticks);
         }
+        let shade = self.mob_shade();
+        for root in self.player_mounts() {
+            self.tick_tree(root, shade, None);
+        }
+        self.world.blame(Cause::default());
+    }
+
+    /// The light the sky has lost, as mobs see it.
+    fn mob_shade(&self) -> u8 {
         let rain = self.world.rain_level();
-        let shade = if self.dimension().has_fixed_time() {
+        if self.dimension().has_fixed_time() {
             self.world.sky_darken()
         } else {
             super::spawning::sky_darken(
@@ -279,7 +305,15 @@ impl Game {
                 rain,
                 self.world.thunder_level() * rain,
             )
-        };
+        }
+    }
+
+    pub(super) fn tick_entities(&mut self) {
+        self.tick_shoulders();
+        for player in &mut self.players {
+            player.update_attack_item(self.ticks);
+        }
+        let shade = self.mob_shade();
         let prev_cramming = self.cramming_limit;
         if prev_cramming.is_none() {
             self.cramming_limit = Some(

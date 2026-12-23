@@ -511,12 +511,7 @@ pub(super) fn condition(
                 .is_some_and(|i| i as u16 == biome)
         })
     } else if ctx.has_literal("stopwatch") {
-        let id = arguments::normalise_id(ctx.word("id"));
-        return Err(CommandError::with_args(
-            "commands.stopwatch.does_not_exist",
-            [id.into_owned().into()],
-            None,
-        ));
+        i32::from(stopwatch::within(game, ctx)?)
     } else if ctx.has_literal("predicate") {
         match ctx.get("predicate") {
             Some(Argument::NbtCompound(n)) => i32::from(predicate(game, n)?),
