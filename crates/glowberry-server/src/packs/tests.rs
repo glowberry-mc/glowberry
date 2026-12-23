@@ -784,9 +784,9 @@ fn potions_match_vanilla_pack() {
         ],
     );
     let loaded = open(&server.folders(), None).unwrap().loaded;
-    glowberry_data::reload::prepare(&loaded.layers, loaded.below)
-        .unwrap()
-        .install();
+    let (tables, ()) =
+        glowberry_data::reload::prepare(loaded.layers, loaded.below, || Ok(())).unwrap();
+    tables.install();
 
     let id = |name| ItemId::from_name(name).unwrap();
     let potions = StaticRegistry::get("minecraft:potion").unwrap();

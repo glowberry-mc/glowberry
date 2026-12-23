@@ -4,6 +4,7 @@
 use std::{
     fs,
     io::{self, Write as _},
+    marker::PhantomData,
     panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     sync::{
@@ -147,24 +148,41 @@ pub fn open_memory(specs: &[Spec], source: &dyn Source) -> Result<(), Error> {
     )
 }
 
-/// Bakes records that go in no image file and keeps them for the life of the
-/// process. `None` if they would take more than `room` bytes.
-pub fn bake_kept<T: Pod>(
+/// Records baked into memory, for no image file, and dropped again unless
+/// something keeps them.
+pub struct Loose<T> {
+    image: Checked,
+    root: PhantomData<T>,
+}
+
+impl<T: Pod> Loose<T> {
+    /// What they take in memory.
+    pub fn size(&self) -> usize {
+        self.image.size()
+    }
+
+    /// Keeps them for the life of the process.
+    pub fn keep(self) -> View<T> {
+        self.image.keep().root()
+    }
+}
+
+/// Bakes records that go in no image file.
+pub fn bake_loose<T: Pod>(
     name: &str,
-    room: usize,
     bake: impl FnOnce(&mut Writer) -> Result<T, Error>,
-) -> Result<Option<View<T>>, Error> {
+) -> Result<Loose<T>, Error> {
     let mut writer = Writer::new();
     let root = catch_unwind(AssertUnwindSafe(|| bake(&mut writer)))
         .map_err(|_| Error::new(format!("baking {name} panicked")))??;
     writer.root(&root);
     let bytes = writer.finish([0; 16], [0; 20], &[], [0; 16])?;
-    if bytes.len() > room {
-        return Ok(None);
-    }
     let image = Checked::from_bytes(bytes, &[0; 16])
         .map_err(|e| Error::new(format!("opening {name}: {e}")))?;
-    Ok(Some(image.keep().root()))
+    Ok(Loose {
+        image,
+        root: PhantomData,
+    })
 }
 
 fn check_all(

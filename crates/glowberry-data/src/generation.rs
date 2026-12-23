@@ -4,47 +4,40 @@
 //! `'static` and a reader on another thread sees either the old tables or the
 //! new ones, whole.
 
-use std::{
-    cell::Cell,
-    sync::atomic::{AtomicPtr, AtomicU32, Ordering},
-};
+use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 
 use crate::bake::{AdvancementViews, RecipeViews};
 
-/// Everything a reload replaces.
-pub(crate) struct Generation {
-    pub tags: [RegistryTags; crate::TAGS.len()],
+/// Everything a reload replaces. One in use is `'static`. One still being
+/// prepared borrows its tags.
+pub(crate) struct Generation<'a> {
+    pub tags: [RegistryTags<'a>; crate::TAGS.len()],
     /// `None` while the stock image's own sections serve.
     pub recipes: Option<&'static RecipeViews>,
     pub advancements: Option<&'static AdvancementViews>,
 }
 
-pub(crate) static BAKED: Generation = Generation {
+pub(crate) static BAKED: Generation<'static> = Generation {
     tags: crate::TAGS,
     recipes: None,
     advancements: None,
 };
 
-static CURRENT: AtomicPtr<Generation> = AtomicPtr::new((&raw const BAKED).cast_mut());
+static CURRENT: AtomicPtr<Generation<'static>> = AtomicPtr::new((&raw const BAKED).cast_mut());
 
 /// How many times the tables have been swapped.
 static SWAPS: AtomicU32 = AtomicU32::new(0);
 
-thread_local! {
-    /// Tables this thread reads names from before they are swapped in.
-    static PREVIEW: Cell<Option<&'static Generation>> = const { Cell::new(None) };
-}
-
 #[inline]
 #[allow(unsafe_code)]
-pub(crate) fn current() -> &'static Generation {
+pub(crate) fn current() -> &'static Generation<'static> {
     // SAFETY: the pointer only ever comes from a `&'static Generation`, in
     // its initialiser or in `install`, and nothing writes through it.
     unsafe { &*CURRENT.load(Ordering::Acquire) }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn install(next: &'static Generation) {
+pub(crate) fn install(next: &'static Generation<'static>) {
     CURRENT.store(std::ptr::from_ref(next).cast_mut(), Ordering::Release);
     // Afterwards, so a count read before the tables never names newer ones.
     SWAPS.fetch_add(1, Ordering::Release);
@@ -56,37 +49,19 @@ pub fn swaps() -> u32 {
     SWAPS.load(Ordering::Acquire)
 }
 
-/// Runs `check` with names looked up in tables that aren't in use yet.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn preview<T>(next: &'static Generation, check: impl FnOnce() -> T) -> T {
-    struct Reset;
-    impl Drop for Reset {
-        fn drop(&mut self) {
-            PREVIEW.set(None);
-        }
-    }
-    PREVIEW.set(Some(next));
-    let _reset = Reset;
-    check()
-}
-
-fn named() -> &'static Generation {
-    PREVIEW.get().unwrap_or_else(current)
-}
-
 /// Every tag of one registry, flattened to entry ids. The baked tags come
 /// first, sorted by name. A pack's own follow in the order they were first
 /// seen and keep their index from then on, so a key outlives a reload.
 #[derive(Clone, Copy)]
-pub(crate) struct RegistryTags {
+pub(crate) struct RegistryTags<'a> {
     pub registry: &'static str,
-    pub tags: &'static [Tag],
+    pub tags: &'a [Tag],
     /// The members of every tag, back to back.
-    pub members: &'static [u16],
+    pub members: &'a [u16],
     /// The names of the tags after the baked ones.
-    pub names: &'static str,
+    pub names: &'a str,
     /// The indices of those tags, sorted by name.
-    pub by_name: &'static [u16],
+    pub by_name: &'a [u16],
 }
 
 /// Where a tag's name and members sit in its registry's tables. Offsets, not
@@ -113,9 +88,9 @@ impl Tag {
     }
 }
 
-impl RegistryTags {
+impl<'a> RegistryTags<'a> {
     #[inline]
-    pub fn members(&self, tag: &Tag, start: u32) -> &'static [u16] {
+    pub fn members(&self, tag: &Tag, start: u32) -> &'a [u16] {
         let start = start as usize;
         &self.members[start..start + usize::from(tag.len)]
     }
@@ -124,7 +99,7 @@ impl RegistryTags {
         self.tags.len() - self.by_name.len()
     }
 
-    pub fn name(&self, index: usize) -> &'static str {
+    pub fn name(&self, index: usize) -> &'a str {
         let tag = &self.tags[index];
         let names = if index < self.baked() {
             crate::TAG_NAMES
@@ -162,7 +137,7 @@ impl RegistryTags {
     }
 }
 
-impl Generation {
+impl<'a> Generation<'a> {
     pub fn lookup(&self, registry: &str, name: &str) -> Option<TagKey> {
         let (index, tags) = self
             .tags
@@ -172,11 +147,12 @@ impl Generation {
         tags.key(index, name)
     }
 
-    /// A tag's members in vanilla's order.
-    pub fn ids(&self, key: TagKey) -> &'static [u16] {
+    /// A tag's members in vanilla's order. None for a tag these tables have
+    /// no place for, which only newer ones know.
+    pub fn ids(&self, key: TagKey) -> &'a [u16] {
         let tags = &self.tags[usize::from(key.registry)];
-        let tag = &tags.tags[usize::from(key.index)];
-        tags.members(tag, tag.ordered)
+        let tag = tags.tags.get(usize::from(key.index));
+        tag.map_or(&[], |tag| tags.members(tag, tag.ordered))
     }
 }
 
@@ -184,7 +160,8 @@ impl Generation {
 /// key leads to is looked up on each read, so nothing is left holding a list
 /// that a data pack could replace. Vanilla's tags have consts in
 /// [`tags`](crate::tags); [`TagKey::lookup`] is for names that arrive in data
-/// or commands. A tag a pack has dropped reads as empty.
+/// or commands. A tag a pack has dropped reads as empty, as does one that only
+/// tables not yet in use have.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TagKey {
     pub(crate) registry: u8,
@@ -198,7 +175,11 @@ impl TagKey {
 
     /// Finds a tag by its registry and its name, without the `#`.
     pub fn lookup(registry: &str, name: &str) -> Option<Self> {
-        named().lookup(registry, name)
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(found) = crate::reload::previewed(registry, name) {
+            return found;
+        }
+        current().lookup(registry, name)
     }
 
     /// The key a name in baked data stands for, even while a pack has the
@@ -231,8 +212,15 @@ impl TagKey {
             })
     }
 
+    /// Empty for a tag that only tables not yet in use have.
     pub fn name(self) -> &'static str {
-        named().tags[usize::from(self.registry)].name(usize::from(self.index))
+        let tags = &current().tags[usize::from(self.registry)];
+        let index = usize::from(self.index);
+        if index < tags.tags.len() {
+            tags.name(index)
+        } else {
+            ""
+        }
     }
 
     /// The indices used by a compiled mod within this build.
@@ -259,7 +247,9 @@ impl TagKey {
             return false;
         };
         let tags = &current().tags[usize::from(self.registry)];
-        let tag = &tags.tags[usize::from(self.index)];
+        let Some(tag) = tags.tags.get(usize::from(self.index)) else {
+            return false;
+        };
         // Ore targets often match the first member or miss the entire
         // range. Only search the interior when the endpoints leave a gap.
         match tags.members(tag, tag.sorted) {

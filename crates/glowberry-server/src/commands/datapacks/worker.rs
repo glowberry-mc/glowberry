@@ -133,10 +133,10 @@ impl Work {
             functions,
             ..
         } = loaded;
-        let tables = reload::prepare(&layers, below).map_err(|error| error.to_string())?;
-        drop(layers);
         // Commands can name tags the packs add.
-        let functions = tables.preview(|| Library::load(&functions, &self.dispatcher, self.level));
+        let functions = || Ok(Library::load(&functions, &self.dispatcher, self.level));
+        let (tables, functions) =
+            reload::prepare(layers, below, functions).map_err(|error| error.to_string())?;
         Ok(Fresh {
             tables,
             functions,

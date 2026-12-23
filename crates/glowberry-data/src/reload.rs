@@ -1,25 +1,27 @@
 //! Puts data packs over the baked tags, recipes and advancements: at startup
 //! when a world has packs that change them, and on every `/reload`.
 //!
-//! [`prepare`] does the work and can run on any thread. It changes nothing
-//! until [`Prepared::install`], so a pack that doesn't load leaves the last
-//! one in place. What it builds is kept for the life of the process, because
+//! [`prepare`] does the work and can run on any thread. The game sees none of
+//! it until [`Prepared::install`], so a pack that doesn't load leaves the last
+//! one in place. What loads is kept for the life of the process, because
 //! readers borrow it as `'static`, and is found again by its contents: going
 //! back to an earlier set of packs, or reloading the same one, keeps nothing
-//! new.
+//! new. Until nothing more can go wrong it is only [`Staged`], which owns all
+//! it has built, so a set that fails takes no memory and no tag indices.
 
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, HashMap},
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
-use glowberry_bake::{Error, MemorySource, Pod, View, Writer, Zeroable, bake_kept};
+use glowberry_bake::{Error, Loose, MemorySource, Pod, View, Zeroable, bake_loose};
 use serde_json::Value;
 use tracing::{error, warn};
 use xxhash_rust::xxh3::Xxh3;
 
 use crate::{
-    StaticRegistry, SyncedRegistry,
+    StaticRegistry, SyncedRegistry, TagKey,
     bake::{
         self, AdvancementSections, AdvancementViews, RecipeFiles, RecipeSections, RecipeViews,
         recipes::CookingRoot,
@@ -48,9 +50,9 @@ pub struct Layer {
 
 pub type Hides = Box<dyn Fn(&str, &str) -> bool + Send + Sync>;
 
-/// Tables built and ready to swap in.
+/// Tables kept and ready to swap in.
 #[must_use]
-pub struct Prepared(&'static Generation);
+pub struct Prepared(&'static Generation<'static>);
 
 impl Prepared {
     /// Whether these are the tables in use already.
@@ -63,29 +65,23 @@ impl Prepared {
     pub fn install(self) {
         generation::install(self.0);
     }
-
-    /// Runs `check` with tag names looked up in these tables, for commands
-    /// that have to parse before they are swapped in.
-    pub fn preview<T>(&self, check: impl FnOnce() -> T) -> T {
-        generation::preview(self.0, check)
-    }
 }
 
 /// Everything ever swapped in, so none of it is built twice.
 struct Kept {
     /// The tags packs have added, by registry. A tag keeps its place here, so
     /// a key made before a reload still names the same tag after it.
-    names: Vec<Vec<String>>,
-    tags: Vec<(usize, RegistryTags)>,
+    names: [Vec<String>; crate::TAGS.len()],
+    tags: Vec<(usize, RegistryTags<'static>)>,
     recipes: Vec<(u128, &'static RecipeViews)>,
     advancements: Vec<(u128, &'static AdvancementViews)>,
-    generations: Vec<&'static Generation>,
+    generations: Vec<&'static Generation<'static>>,
     bytes: usize,
 }
 
 fn kept() -> MutexGuard<'static, Kept> {
     static KEPT: Mutex<Kept> = Mutex::new(Kept {
-        names: Vec::new(),
+        names: [const { Vec::new() }; crate::TAGS.len()],
         tags: Vec::new(),
         recipes: Vec::new(),
         advancements: Vec::new(),
@@ -112,17 +108,250 @@ pub(crate) fn replaced_cooking(
     cooking.iter().copied().find(wanted)
 }
 
+/// One registry's tags: a table kept already, or a new one.
+enum Table {
+    Known(RegistryTags<'static>),
+    New {
+        registry: &'static str,
+        tags: Vec<Tag>,
+        members: Vec<u16>,
+        names: String,
+        by_name: Vec<u16>,
+        /// The tags no pack has had before.
+        added: Vec<String>,
+    },
+}
+
+impl Table {
+    fn view(&self) -> RegistryTags<'_> {
+        match self {
+            Self::Known(tags) => *tags,
+            Self::New {
+                registry,
+                tags,
+                members,
+                names,
+                by_name,
+                ..
+            } => RegistryTags {
+                registry,
+                tags,
+                members,
+                names,
+                by_name,
+            },
+        }
+    }
+
+    fn keep(self, at: usize, kept: &mut Kept) -> RegistryTags<'static> {
+        match self {
+            Self::Known(tags) => tags,
+            Self::New {
+                registry,
+                tags,
+                members,
+                names,
+                by_name,
+                added,
+            } => {
+                let tags = RegistryTags {
+                    registry,
+                    tags: tags.leak(),
+                    members: members.leak(),
+                    names: names.leak(),
+                    by_name: by_name.leak(),
+                };
+                kept.names[at].extend(added);
+                kept.tags.push((at, tags));
+                tags
+            }
+        }
+    }
+}
+
+/// The recipes or the advancements: a set kept already, or a new one under
+/// the hash of what it was baked from.
+enum Records<R, V: 'static> {
+    Known(&'static V),
+    New(u128, Loose<R>),
+}
+
+impl<R: Pod, V> Records<R, V> {
+    fn known(&self) -> Option<&'static V> {
+        match self {
+            Self::Known(views) => Some(views),
+            Self::New(..) => None,
+        }
+    }
+
+    fn keep(
+        self,
+        kept: &mut Vec<(u128, &'static V)>,
+        open: impl FnOnce(View<R>) -> V,
+    ) -> &'static V {
+        match self {
+            Self::Known(views) => views,
+            Self::New(key, records) => {
+                let views: &'static V = Box::leak(Box::new(open(records.keep())));
+                kept.push((key, views));
+                views
+            }
+        }
+    }
+}
+
+/// Everything one set of packs needs, built but not kept.
+struct Staged {
+    /// In the order of the registries.
+    tags: Vec<Table>,
+    /// Also there when only the advancements changed.
+    recipes: Option<Records<RecipeRoot, RecipeViews>>,
+    recipes_changed: bool,
+    advancements: Option<Records<AdvancementRoot, AdvancementViews>>,
+    /// The same tables from an earlier reload.
+    known: Option<&'static Generation<'static>>,
+    /// What [`Kept::bytes`] comes to with all of this.
+    bytes: usize,
+}
+
+impl Staged {
+    fn lookup(&self, registry: &str, name: &str) -> Option<TagKey> {
+        let mut tables = self.tags.iter().map(Table::view).enumerate();
+        let (at, tags) = tables.find(|(_, tags)| tags.registry == registry)?;
+        tags.key(at, name)
+    }
+
+    /// Finds the tables among those kept, if every part of them is.
+    fn find(&self, kept: &Kept) -> Option<&'static Generation<'static>> {
+        let baked: &'static Generation<'static> = &BAKED;
+        let recipes = self.recipes.as_ref().filter(|_| self.recipes_changed);
+        std::iter::once(baked)
+            .chain(kept.generations.iter().copied())
+            .find(|known| {
+                same(known.recipes, recipes)
+                    && same(known.advancements, self.advancements.as_ref())
+                    && known.tags.iter().zip(&self.tags).all(|(known, new)| {
+                        matches!(new, Table::Known(new) if std::ptr::eq(known.tags, new.tags))
+                    })
+            })
+    }
+
+    /// Keeps it all for good. Nothing here can fail.
+    fn keep(self, kept: &mut Kept) -> &'static Generation<'static> {
+        kept.bytes = self.bytes;
+        let mut tags = BAKED.tags;
+        for (at, table) in self.tags.into_iter().enumerate() {
+            tags[at] = table.keep(at, kept);
+        }
+        let recipes = self.recipes.map(|records| {
+            records.keep(&mut kept.recipes, |root| {
+                let RecipeRoot(sections) = *root;
+                let image = root.image();
+                let views = RecipeViews {
+                    book: image.section(sections.book),
+                    crafting: image.section(sections.crafting),
+                    brewing: image.section(sections.brewing),
+                    cooking: image.section(sections.cooking),
+                };
+                COOKING
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(views.cooking);
+                views
+            })
+        });
+        let advancements = self.advancements.map(|records| {
+            records.keep(&mut kept.advancements, |root| {
+                let AdvancementRoot(sections) = *root;
+                AdvancementViews {
+                    index: root.image().section(sections.index),
+                    details: root.image().section(sections.details),
+                }
+            })
+        });
+        if let Some(known) = self.known {
+            return known;
+        }
+        let next: &'static Generation<'static> = Box::leak(Box::new(Generation {
+            tags,
+            recipes: recipes.filter(|_| self.recipes_changed),
+            advancements,
+        }));
+        kept.generations.push(next);
+        next
+    }
+}
+
+/// Whether a generation has these very records.
+fn same<R: Pod, V>(known: Option<&'static V>, new: Option<&Records<R, V>>) -> bool {
+    match (known, new) {
+        (None, None) => true,
+        (Some(known), Some(new)) => new.known().is_some_and(|new| std::ptr::eq(known, new)),
+        _ => false,
+    }
+}
+
+thread_local! {
+    /// The tables [`preview`] is showing this thread. Boxed, as every thread
+    /// has room for one.
+    static PREVIEW: RefCell<Option<Box<Staged>>> = const { RefCell::new(None) };
+}
+
+/// Runs `check` with tag names looked up in tables that aren't in use yet.
+/// Only the names: a tag's members still come from the tables in use, so one
+/// that only the new tables have reads as empty.
+fn preview<T>(staged: Box<Staged>, check: impl FnOnce() -> T) -> (Box<Staged>, T) {
+    /// Ends the preview even if `check` panics.
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            PREVIEW.take();
+        }
+    }
+    PREVIEW.set(Some(staged));
+    let _reset = Reset;
+    let checked = check();
+    let staged = PREVIEW.take().expect("only this takes it back");
+    (staged, checked)
+}
+
+/// What a preview on this thread makes of a tag's name. `None` without one.
+pub(crate) fn previewed(registry: &str, name: &str) -> Option<Option<TagKey>> {
+    PREVIEW.with_borrow(|staged| Some(staged.as_ref()?.lookup(registry, name)))
+}
+
 /// Builds the tables for these packs, lowest first. `stock` says how many of
 /// them sit below vanilla's own data.
-pub fn prepare(layers: &[Layer], stock: usize) -> Result<Prepared, Error> {
+///
+/// `check` has the last word, and can parse commands that name the new tags.
+/// If it or anything before it fails, nothing is kept.
+pub fn prepare<T>(
+    layers: Vec<Layer>,
+    stock: usize,
+    check: impl FnOnce() -> Result<T, Error>,
+) -> Result<(Prepared, T), Error> {
     let mut kept = kept();
-    let kept = &mut *kept;
-    if kept.names.is_empty()
+    let staged = Box::new(stage(&layers, stock, &kept)?);
+    drop(layers);
+    let (staged, checked) = preview(staged, check);
+    let checked = checked?;
+    Ok((Prepared(staged.keep(&mut kept)), checked))
+}
+
+fn stage(layers: &[Layer], stock: usize, kept: &Kept) -> Result<Staged, Error> {
+    if kept.names.iter().all(Vec::is_empty)
         && layers
             .iter()
             .all(|layer| layer.files.is_empty() && layer.hides.is_none())
     {
-        return Ok(Prepared(&BAKED));
+        return Ok(Staged {
+            tags: BAKED.tags.map(Table::Known).into(),
+            recipes: None,
+            recipes_changed: false,
+            advancements: None,
+            known: Some(&BAKED),
+            bytes: kept.bytes,
+        });
     }
     let sources = bake::section_data(|root| root.sources);
     let stock_files = MemorySource::unpack(sources.slice(*sources.root()))
@@ -131,9 +360,10 @@ pub fn prepare(layers: &[Layer], stock: usize) -> Result<Prepared, Error> {
     drop(sources);
     let (below, above) = layers.split_at(stock);
 
-    let tags = tables(&stock_files, below, above, kept)?;
-    let mut next = Generation {
-        tags,
+    let mut bytes = kept.bytes;
+    let tables = tables(&stock_files, below, above, kept, &mut bytes)?;
+    let next = Generation {
+        tags: std::array::from_fn(|at| tables[at].view()),
         recipes: None,
         advancements: None,
     };
@@ -199,7 +429,8 @@ pub fn prepare(layers: &[Layer], stock: usize) -> Result<Prepared, Error> {
     let recipes_changed =
         flattened.iter().any(|(_, same)| !same) || !of("recipe").eq(stock_of("recipe"));
     let advancements_changed = recipes_changed || !of("advancement").eq(stock_of("advancement"));
-    let mut views = (None, None);
+    let mut recipes = None;
+    let mut advancements = None;
     if recipes_changed || advancements_changed {
         let source = MemorySource::new(
             files
@@ -234,10 +465,10 @@ pub fn prepare(layers: &[Layer], stock: usize) -> Result<Prepared, Error> {
         }
         let key = hash.digest128();
         let known = kept.recipes.iter().find(|(known, _)| *known == key);
-        // Bake them even if they are known when the advancements need the
-        // list of what a player can learn. That one is thrown away.
+        // Even if only the advancements changed, they need the list of what
+        // a player can learn.
         let mut learnable = Vec::new();
-        let recipes = match known {
+        recipes = Some(match known {
             Some(&(_, views)) => {
                 learnable.extend(
                     views
@@ -246,34 +477,19 @@ pub fn prepare(layers: &[Layer], stock: usize) -> Result<Prepared, Error> {
                         .iter()
                         .map(|recipe| views.book.str(recipe.id)),
                 );
-                views
+                Records::Known(views)
             }
             None => {
-                let root = keep("recipes", kept, |out| {
+                let records = bake_loose("recipes", |out| {
                     let (sections, ids) = bake::bake_recipes(&source, docs, out)?;
                     learnable = ids;
                     Ok(RecipeRoot(sections))
                 })
                 .map_err(blame)?;
-                let RecipeRoot(sections) = *root;
-                let image = root.image();
-                let views: &'static RecipeViews = Box::leak(Box::new(RecipeViews {
-                    book: image.section(sections.book),
-                    crafting: image.section(sections.crafting),
-                    brewing: image.section(sections.brewing),
-                    cooking: image.section(sections.cooking),
-                }));
-                kept.recipes.push((key, views));
-                COOKING
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .push(views.cooking);
-                views
+                room(&mut bytes, records.size())?;
+                Records::New(key, records)
             }
-        };
-        if recipes_changed {
-            views.0 = Some(recipes);
-        }
+        });
 
         // Advancements refer to recipes by their place in the book.
         let mut hash = Xxh3::new();
@@ -286,49 +502,32 @@ pub fn prepare(layers: &[Layer], stock: usize) -> Result<Prepared, Error> {
         }
         let key = hash.digest128();
         let known = kept.advancements.iter().find(|(known, _)| *known == key);
-        views.1 = Some(match known {
-            Some(&(_, views)) => views,
+        advancements = Some(match known {
+            Some(&(_, views)) => Records::Known(views),
             None => {
-                let root = keep("advancements", kept, |out| {
+                let records = bake_loose("advancements", |out| {
                     bake::bake_advancements(&source, &learnable, out).map(AdvancementRoot)
                 })
                 .map_err(blame)?;
-                let AdvancementRoot(sections) = *root;
-                let views: &'static AdvancementViews = Box::leak(Box::new(AdvancementViews {
-                    index: root.image().section(sections.index),
-                    details: root.image().section(sections.details),
-                }));
-                kept.advancements.push((key, views));
-                views
+                room(&mut bytes, records.size())?;
+                Records::New(key, records)
             }
         });
     }
 
-    (next.recipes, next.advancements) = views;
-
-    let same = |known: &&&'static Generation| {
-        let same_views = known.recipes.map(std::ptr::from_ref)
-            == next.recipes.map(std::ptr::from_ref)
-            && known.advancements.map(std::ptr::from_ref)
-                == next.advancements.map(std::ptr::from_ref);
-        same_views
-            && known
-                .tags
-                .iter()
-                .zip(&next.tags)
-                .all(|(a, b)| std::ptr::eq(a.tags, b.tags))
+    let mut staged = Staged {
+        tags: tables,
+        recipes,
+        recipes_changed,
+        advancements,
+        known: None,
+        bytes,
     };
-    let baked: &'static Generation = &BAKED;
-    if let Some(known) = std::iter::once(&baked)
-        .chain(kept.generations.iter())
-        .find(same)
-    {
-        return Ok(Prepared(known));
+    staged.known = staged.find(kept);
+    if staged.known.is_none() {
+        room(&mut staged.bytes, size_of::<Generation<'_>>())?;
     }
-    room(kept, size_of::<Generation>())?;
-    let next: &'static Generation = Box::leak(Box::new(next));
-    kept.generations.push(next);
-    Ok(Prepared(next))
+    Ok(staged)
 }
 
 #[repr(transparent)]
@@ -339,21 +538,12 @@ struct RecipeRoot(RecipeSections);
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct AdvancementRoot(AdvancementSections);
 
-fn keep<T: Pod>(
-    what: &str,
-    kept: &mut Kept,
-    bake: impl FnOnce(&mut Writer) -> Result<T, Error>,
-) -> Result<View<T>, Error> {
-    let view = bake_kept(what, ROOM.saturating_sub(kept.bytes), bake)?.ok_or_else(full)?;
-    kept.bytes += view.image().size();
-    Ok(view)
-}
-
-fn room(kept: &mut Kept, bytes: usize) -> Result<(), Error> {
-    if kept.bytes + bytes > ROOM {
+/// Adds to what would be kept, if there is room.
+fn room(bytes: &mut usize, more: usize) -> Result<(), Error> {
+    if *bytes + more > ROOM {
         return Err(full());
     }
-    kept.bytes += bytes;
+    *bytes += more;
     Ok(())
 }
 
@@ -499,8 +689,9 @@ fn tables(
     stock: &BTreeMap<String, Vec<u8>>,
     below: &[Layer],
     above: &[Layer],
-    kept: &mut Kept,
-) -> Result<[RegistryTags; crate::TAGS.len()], Error> {
+    kept: &Kept,
+    bytes: &mut usize,
+) -> Result<Vec<Table>, Error> {
     let dirs: Vec<String> = BAKED
         .tags
         .iter()
@@ -569,16 +760,16 @@ fn tables(
         }
     }
 
-    // Resolve everything before keeping any of it.
     let mut size = 0;
-    let mut resolved = Vec::new();
+    let mut next = Vec::with_capacity(stacks.len());
     for (at, stack) in stacks.iter().enumerate() {
         let baked = &BAKED.tags[at];
         // Once packs have added a tag here, its place is kept even without
         // them, since something may still hold its key.
-        let extended = kept.names.get(at).is_some_and(|names| !names.is_empty());
+        let extended = !kept.names[at].is_empty();
         if !changed[at] && !extended {
             size += baked.members.len().min(1 << 16);
+            next.push(Table::Known(*baked));
             continue;
         }
         let tags = resolve(baked.registry, stack)?;
@@ -592,11 +783,7 @@ fn tables(
                 baked.registry
             )));
         }
-        resolved.push((at, tags));
-    }
-    let mut next = BAKED.tags;
-    for (at, tags) in resolved {
-        next[at] = table(at, tags, kept)?;
+        next.push(table(at, tags, kept, bytes)?);
     }
     Ok(next)
 }
@@ -709,21 +896,23 @@ fn resolve(
 
 /// Whether two tables say the same, whatever places they keep for tags that
 /// aren't there.
-fn same_tags(a: &RegistryTags, b: &RegistryTags) -> bool {
-    let members = |tags: &RegistryTags, index: usize| {
+fn same_tags<'a>(a: &RegistryTags<'a>, b: &RegistryTags<'a>) -> bool {
+    let members = |tags: &RegistryTags<'a>, index: usize| {
         let tag = tags.tags.get(index).filter(|tag| tag.present())?;
         Some(tags.members(tag, tag.ordered))
     };
     (0..a.tags.len().max(b.tags.len())).all(|index| members(a, index) == members(b, index))
 }
 
-/// Lays one registry's tags out and keeps them, unless the same table is
-/// already baked in or kept.
-fn table(at: usize, tags: Vec<(String, Members)>, kept: &mut Kept) -> Result<RegistryTags, Error> {
+/// Lays one registry's tags out, unless the same table is already baked in or
+/// kept.
+fn table(
+    at: usize,
+    tags: Vec<(String, Members)>,
+    kept: &Kept,
+    bytes: &mut usize,
+) -> Result<Table, Error> {
     let baked = &BAKED.tags[at];
-    if kept.names.is_empty() {
-        kept.names = vec![Vec::new(); BAKED.tags.len()];
-    }
     let mut members = BTreeMap::new();
     let mut new = Vec::new();
     {
@@ -795,7 +984,7 @@ fn table(at: usize, tags: Vec<(String, Members)>, kept: &mut Kept) -> Result<Reg
             sorted,
         });
     }
-    let candidate = |tags: &RegistryTags| {
+    let candidate = |tags: &RegistryTags<'_>| {
         tags.tags.len() == table.len()
             && tags.names == names
             && tags.tags.iter().zip(&table).all(|(known, new)| {
@@ -805,20 +994,20 @@ fn table(at: usize, tags: Vec<(String, Members)>, kept: &mut Kept) -> Result<Reg
             })
     };
     if candidate(baked) {
-        return Ok(*baked);
+        return Ok(Table::Known(*baked));
     }
     if let Some((_, known)) = kept
         .tags
         .iter()
         .find(|(registry, known)| *registry == at && candidate(known))
     {
-        return Ok(*known);
+        return Ok(Table::Known(*known));
     }
     let mut by_name: Vec<u16> = (0..added.len())
         .map(|index| (baked.tags.len() + index) as u16)
         .collect();
     by_name.sort_unstable_by_key(|&index| added[usize::from(index) - baked.tags.len()]);
-    let bytes = size_of_val(&table[..])
+    let size = size_of_val(&table[..])
         + size_of_val(&ids[..])
         + size_of_val(&by_name[..])
         + names.len()
@@ -826,15 +1015,141 @@ fn table(at: usize, tags: Vec<(String, Members)>, kept: &mut Kept) -> Result<Reg
             .iter()
             .map(|name| name.len() + size_of::<String>())
             .sum::<usize>();
-    room(kept, bytes)?;
-    kept.names[at].extend(new);
-    let table = RegistryTags {
+    room(bytes, size)?;
+    Ok(Table::New {
         registry: baked.registry,
-        tags: table.leak(),
-        members: ids.leak(),
-        names: names.leak(),
-        by_name: by_name.leak(),
-    };
-    kept.tags.push((at, table));
-    Ok(table)
+        tags: table,
+        members: ids,
+        names,
+        by_name,
+        added: new,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    use super::*;
+    use crate::ItemId;
+
+    const ITEM: &str = "minecraft:item";
+    const RECIPE: &str = "data/t/recipe/made.json";
+    const ADVANCEMENT: &str = "data/t/advancement/kept.json";
+
+    /// A pack with a new tag, a recipe and an advancement, and one file more
+    /// or in place of its own.
+    fn pack(path: &str, body: &str) -> Vec<Layer> {
+        let recipe = r##"{"type": "minecraft:crafting_shapeless",
+            "ingredients": ["#t:new"], "result": {"id": "minecraft:diamond"}}"##;
+        let advancement = r#"{"criteria": {"a": {"trigger": "minecraft:impossible"}}}"#;
+        let files = [
+            ("data/t/tags/item/new.json", r#"{"values": ["apple"]}"#),
+            (RECIPE, recipe),
+            (ADVANCEMENT, advancement),
+            (path, body),
+        ];
+        vec![Layer {
+            pack: "p".into(),
+            files: files
+                .map(|(path, body)| (path.to_owned(), body.into()))
+                .into(),
+            hides: None,
+        }]
+    }
+
+    fn good() -> Vec<Layer> {
+        pack("data/t/tags/item/new.json", r#"{"values": ["apple"]}"#)
+    }
+
+    /// How much is kept, and how many of each thing.
+    fn holding() -> (usize, Vec<usize>, [usize; 5]) {
+        let kept = kept();
+        let names = kept.names.iter().map(Vec::len).collect();
+        let cooking = COOKING.lock().unwrap().len();
+        let counts = [
+            kept.tags.len(),
+            kept.recipes.len(),
+            kept.advancements.len(),
+            kept.generations.len(),
+            cooking,
+        ];
+        (kept.bytes, names, counts)
+    }
+
+    /// Nothing else in this crate's tests keeps any tables, and this one
+    /// swaps none in.
+    #[test]
+    fn a_reload_that_fails_at_any_step_keeps_nothing() {
+        let before = holding();
+        let refuse = |layers, why: &str| {
+            let error = prepare(layers, 0, || Ok(())).err().expect(why).to_string();
+            assert!(error.contains(why), "{error}");
+            assert_eq!(holding(), before, "{why}");
+        };
+        // In the last registry, after the new item tag has been laid out.
+        let last = bake::tag_dir(BAKED.tags.last().unwrap().registry);
+        let long = format!("data/t/{last}/{}.json", "a".repeat(1 << 15));
+        refuse(pack(&long, r#"{"values": []}"#), "too long a name");
+        let recipe = r#"{"type": "minecraft:crafting_shapeless",
+            "ingredients": ["apple"], "result": {"id": "minecraft:nothing"}}"#;
+        refuse(pack(RECIPE, recipe), "t:made");
+        let advancement = r#"{"parent": "t:gone",
+            "criteria": {"a": {"trigger": "minecraft:impossible"}}}"#;
+        refuse(pack(ADVANCEMENT, advancement), "t:kept");
+        let refused = prepare(good(), 0, || Err::<(), _>(Error::new("no")));
+        assert_eq!(refused.err().unwrap().to_string(), "no");
+        assert_eq!(holding(), before);
+        let panicked = catch_unwind(AssertUnwindSafe(|| {
+            prepare(good(), 0, || -> Result<(), Error> {
+                panic!("a check that panics")
+            })
+        }));
+        assert!(panicked.is_err() && previewed(ITEM, "t:new").is_none());
+        assert_eq!(holding(), before);
+
+        // Room for each part in turn but not for the next.
+        let staged = stage(&good(), 0, &kept()).unwrap();
+        let Some(Records::New(_, recipes)) = &staged.recipes else {
+            panic!("the recipes are new")
+        };
+        let Some(Records::New(_, advancements)) = &staged.advancements else {
+            panic!("the advancements are new")
+        };
+        let whole = staged.bytes - before.0;
+        let generation = size_of::<Generation<'_>>();
+        let tags = whole - recipes.size() - advancements.size() - generation;
+        for room in [
+            0,
+            tags,
+            tags + recipes.size(),
+            whole - generation,
+            whole - 1,
+        ] {
+            kept().bytes = ROOM - room;
+            let full = holding();
+            let error = prepare(good(), 0, || Ok(())).err().expect("no room");
+            assert!(error.to_string().contains("Restart it"), "{error}");
+            assert_eq!(holding(), full, "with {room} bytes left of {whole}");
+        }
+
+        // Exactly enough, and the tag gets the index it would have had.
+        kept().bytes = ROOM - whole;
+        let apple = ItemId::from_name("apple").unwrap().0;
+        let (prepared, key) = prepare(good(), 0, || {
+            let key = TagKey::lookup(ITEM, "t:new").expect("the preview has the name");
+            assert!(key.ids().is_empty() && !key.contains(apple) && key.name().is_empty());
+            Ok(key)
+        })
+        .unwrap();
+        let at = usize::from(key.registry);
+        assert_eq!(usize::from(key.index), BAKED.tags[at].tags.len());
+        assert_eq!(prepared.0.ids(key), [apple]);
+        assert_eq!(prepared.0.tags[at].name(key.index.into()), "t:new");
+        assert_eq!(kept_bytes(), ROOM);
+        assert!(TagKey::lookup(ITEM, "t:new").is_none(), "not in use yet");
+        // The same again fits, as it is all there.
+        let (again, ()) = prepare(good(), 0, || Ok(())).unwrap();
+        assert!(std::ptr::eq(again.0, prepared.0));
+    }
 }

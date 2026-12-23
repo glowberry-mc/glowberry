@@ -13,7 +13,10 @@ use super::super::{
     replay::{Outcome, Replay, plain},
     *,
 };
-use crate::packs::tests::{Server, alone};
+use crate::{
+    entity::{Slot, mob::vanilla::sulfur},
+    packs::tests::{Server, alone},
+};
 
 mod recorded;
 
@@ -144,6 +147,7 @@ fn has(tag: &str, item: &str) -> bool {
 fn state() -> impl PartialEq + std::fmt::Debug {
     (
         glowberry_data::swaps(),
+        kept_bytes(),
         has("t:fuel", "dirt"),
         has("t:only_1", "stick"),
         crafts("dirt"),
@@ -263,6 +267,9 @@ fn a_broken_pack_changes_nothing_and_says_why() {
         assert_eq!(sent(&mut replay), [] as [&str; 0], "{path}");
         assert!(run(&mut replay, "function t:text").contains(&"text 1".to_owned()));
     }
+    // Nor did any of them use up a tag's index.
+    let index = |tag: &str| TagKey::lookup("minecraft:item", tag).unwrap().indices().1;
+    let last = index("t:fuel").max(index("t:only_1"));
     // Vanilla puts up with a function or a tag it can't read.
     let mut files = version(2);
     files.push(("data/t/function/bad.mcfunction".into(), "nonsense".into()));
@@ -270,6 +277,64 @@ fn a_broken_pack_changes_nothing_and_says_why() {
     put(&world, "p", &files);
     assert_eq!(run(&mut replay, "reload")[..1], ["Reloading!"]);
     assert!(has("t:only_2", "stick"));
+    assert_eq!([index("t:bad"), index("t:only_2")], [last + 1, last + 2]);
+    replay.game.shutdown();
+}
+
+/// Which archetype has an item is looked up in the tags each time, so a
+/// cube goes by the ones in use when it settles into a new block.
+#[test]
+fn sulphur_cubes_go_by_the_tags_in_use() {
+    use glowberry_data::archetypes::{Archetype, archetype};
+    if !alone() {
+        return;
+    }
+    let mut replay = open();
+    let world = world(&replay);
+    let of = |item: &str| archetype(ItemId::from_name(item).unwrap());
+    let cube = |replay: &mut Replay, block: &str| -> Slot {
+        let summon = "summon sulfur_cube ~ ~ ~ {NoAI:1b,equipment:{body:{id:";
+        run(replay, &format!("{summon}\"{block}\",count:1}}}}}}"));
+        replay.wait(0.2);
+        replay.game.entities.mob_slots().last().unwrap()
+    };
+    let holds = |replay: &Replay, slot| {
+        let mob = replay.game.entities.mob(slot);
+        assert!(sulfur::laden(mob) && !sulfur::cargo(mob).unsettled);
+        sulfur::cargo(mob).archetype
+    };
+    let same = |a: Option<&'static Archetype>, b: Option<&'static Archetype>| {
+        a.map(std::ptr::from_ref) == b.map(std::ptr::from_ref)
+    };
+    let hot = of("magma_block");
+    assert!(hot.is_some() && of("stick").is_none());
+    let old = cube(&mut replay, "magma_block");
+    assert!(same(holds(&replay, old), hot));
+
+    // The stick takes the place of the hot blocks.
+    let hot_tag = "data/minecraft/tags/item/sulfur_cube_archetype/hot.json";
+    let stick = r#"{"replace": true, "values": ["stick"]}"#;
+    put(&world, "p", &[(hot_tag.into(), stick.into())]);
+    run(&mut replay, "reload");
+    assert!(same(of("stick"), hot) && of("magma_block").is_none());
+    assert!(has("minecraft:sulfur_cube_swallowable", "stick"));
+    assert!(!has("minecraft:sulfur_cube_swallowable", "magma_block"));
+    // A cube keeps what it has settled into. New ones find the new tags, and
+    // a block without an archetype leaves them as they were.
+    assert!(same(holds(&replay, old), hot));
+    let new = cube(&mut replay, "stick");
+    assert!(same(holds(&replay, new), hot));
+    let plain = cube(&mut replay, "magma_block");
+    assert!(holds(&replay, plain).is_none());
+
+    // A tag that is gone altogether has no blocks.
+    let broken = r##"{"values": ["#t:gone"]}"##;
+    put(&world, "p", &[(hot_tag.into(), broken.into())]);
+    run(&mut replay, "reload");
+    assert!(of("magma_block").is_none() && of("stick").is_none());
+    put(&world, "p", &[]);
+    run(&mut replay, "reload");
+    assert!(same(of("magma_block"), hot));
     replay.game.shutdown();
 }
 

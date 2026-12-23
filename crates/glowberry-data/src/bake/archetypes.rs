@@ -84,8 +84,8 @@ fn archetypes() -> &'static [Archetype] {
     })
 }
 
-/// The archetype whose tag has this item. If two had it the first would win,
-/// but no two share an item in the stock data and packs can't change it.
+/// The archetype whose tag has this item. No two share one in the stock data.
+/// If a pack's tags make them, the first wins.
 pub fn archetype(item: ItemId) -> Option<&'static Archetype> {
     archetypes().iter().find(|a| a.items.contains(item.0))
 }

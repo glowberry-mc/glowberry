@@ -674,11 +674,11 @@ impl World {
         let transformers = loaded.transformers_id();
         open(loaded.transformers)?;
         let functions = loaded.functions;
-        let tables = glowberry_data::reload::prepare(&loaded.layers, loaded.below)
+        // The commands these can name tags in aren't there to check yet.
+        let (tables, ()) = glowberry_data::reload::prepare(loaded.layers, loaded.below, || Ok(()))
             .map_err(|e| format!("can't load the data packs: {e}"))?;
         if !tables.is_current() {
             tables.install();
-            drop(loaded.layers);
             crate::memory::trim();
         }
         let (mut level, terrain, seed) = match saved {

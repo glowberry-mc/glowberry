@@ -483,6 +483,11 @@ impl Checked {
         Some(text.split_terminator('\0'))
     }
 
+    /// What the image takes in memory.
+    pub fn size(&self) -> usize {
+        self.bytes.len
+    }
+
     /// Keeps the image for the life of the process, without its input
     /// list: the writer puts that last, and it only matters at startup.
     pub fn keep(self) -> &'static Image {
@@ -555,11 +560,6 @@ impl Image {
         Checked::from_bytes(copy, &key)
             .unwrap_or_else(|e| panic!("an image: {e}"))
             .keep()
-    }
-
-    /// What the image takes in memory.
-    pub fn size(&self) -> usize {
-        self.bytes.len()
     }
 
     /// Pairs a record with the image containing the spans it names.
