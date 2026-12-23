@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 use glowberry_bake::{Error, Pod, Section, Source, Span, Str, View, Writer, Zeroable};
 use serde_json::{Value, json};
 
-use crate::{ItemId, SoundEventId, TagKey};
+use crate::{DamageKind, ItemId, SoundEventId, TagKey};
 
 pub(super) type Root = Section<Span<Record>>;
 
@@ -14,7 +14,7 @@ pub(super) type Root = Section<Span<Record>>;
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(super) struct Record {
     modifiers: Span<Modifier>,
-    contact_kind: Str,
+    contact_kind: u32,
     contact: f32,
     /// Sideways and upwards shares of a blow.
     power: [f32; 2],
@@ -69,22 +69,25 @@ pub struct Archetype {
     pub push_sound_threshold: f64,
     pub buoyant: bool,
     /// Damage type and amount for whatever living thing touches it.
-    pub contact: Option<(&'static str, f32)>,
+    pub contact: Option<(DamageKind, f32)>,
     pub blast: Option<Blast>,
     /// How far around it water freezes while it rests on the ground.
     pub frost: f32,
 }
 
-/// The first archetype whose tag has this item.
-pub fn archetype(item: ItemId) -> Option<&'static Archetype> {
+/// In the order of their ids.
+fn archetypes() -> &'static [Archetype] {
     static ARCHETYPES: OnceLock<Vec<Archetype>> = OnceLock::new();
-    ARCHETYPES
-        .get_or_init(|| {
-            let view: View<Span<Record>> = super::section(|root| root.archetypes);
-            view.slice(*view).iter().map(|r| r.read(view)).collect()
-        })
-        .iter()
-        .find(|archetype| archetype.items.contains(item.0))
+    ARCHETYPES.get_or_init(|| {
+        let view: View<Span<Record>> = super::section(|root| root.archetypes);
+        view.slice(*view).iter().map(|r| r.read(view)).collect()
+    })
+}
+
+/// The archetype whose tag has this item. If two had it the first would win,
+/// but no two share an item in the stock data and packs can't change it.
+pub fn archetype(item: ItemId) -> Option<&'static Archetype> {
+    archetypes().iter().find(|a| a.items.contains(item.0))
 }
 
 impl Record {
@@ -110,7 +113,10 @@ impl Record {
             push_sound_ticks: (self.push_cooldown * 20.0) as u8,
             push_sound_threshold: f64::from(self.push_threshold),
             buoyant: self.buoyant != 0,
-            contact: (self.contact > 0.0).then(|| (view.str(self.contact_kind), self.contact)),
+            contact: (self.contact > 0.0).then(|| {
+                let kind = DamageKind::from_index(self.contact_kind as u16);
+                (kind, self.contact)
+            }),
             blast: (self.fuse >= 0).then_some(Blast {
                 power: self.blast,
                 fire: self.blast_fires != 0,
@@ -187,7 +193,7 @@ fn record(value: &Value, out: &mut Writer) -> Result<Record, &'static str> {
     };
     let mut record = Record {
         modifiers: out.slice(&modifiers),
-        contact_kind: out.str(""),
+        contact_kind: 0,
         contact: 0.0,
         power: [
             number(&knock["horizontal_power"]).ok_or("knockback_modifiers")?,
@@ -209,7 +215,8 @@ fn record(value: &Value, out: &mut Writer) -> Result<Record, &'static str> {
             return Err("contact_damage");
         }
         record.contact = number(&contact["amount"]).ok_or("contact_damage")?;
-        record.contact_kind = out.str(contact["damage_type"].as_str().ok_or("contact_damage")?);
+        let kind = contact["damage_type"].as_str().and_then(DamageKind::named);
+        record.contact_kind = kind.ok_or("contact_damage.damage_type")?.index().into();
     }
     if let Some(blast) = value.get("explosion") {
         record.blast = number(&blast["power"]).ok_or("explosion")?;
@@ -257,24 +264,26 @@ fn archetypes_keep_what_the_jar_says() {
         "minecraft:entity.sulfur_cube.fast_sliding.push"
     );
     let magma = of("minecraft:magma_block");
-    assert_eq!(magma.contact, Some(("minecraft:sulfur_cube_hot", 1.0)));
+    assert_eq!(magma.contact, Some((DamageKind::SulfurCubeHot, 1.0)));
     let tnt = of("minecraft:tnt").blast.unwrap();
     assert_eq!((tnt.power, tnt.fire, tnt.fuse), (3.0, false, 120));
     let wool = of("minecraft:white_wool");
     assert_eq!((wool.push_sound_ticks, wool.modifiers.len()), (14, 5));
-    // Every block a cube swallows has one.
-    let swallowable = crate::tags::item::SULFUR_CUBE_SWALLOWABLE;
-    assert!(
-        swallowable
-            .ids()
-            .iter()
-            .all(|&id| archetype(ItemId(id)).is_some())
-    );
     assert!(archetype(ItemId::from_name("minecraft:stick").unwrap()).is_none());
 }
 
 #[test]
-fn an_unknown_effect_names_its_field() {
+fn every_block_a_cube_swallows_has_one_archetype() {
+    let swallowable = crate::tags::item::SULFUR_CUBE_SWALLOWABLE;
+    let mut claimed: Vec<_> = archetypes().iter().flat_map(|a| a.items.ids()).collect();
+    claimed.sort_unstable();
+    let mut wanted: Vec<_> = swallowable.ids().iter().collect();
+    wanted.sort_unstable();
+    assert_eq!(claimed, wanted);
+}
+
+#[test]
+fn what_it_cannot_bake_names_its_field() {
     let read = |value| record(&value, &mut Writer::default()).err();
     let mut value = json!({
         "items": "#minecraft:sulfur_cube_archetype/cold",
@@ -285,6 +294,12 @@ fn an_unknown_effect_names_its_field() {
             "push_sound_cooldown": 1.0, "push_sound_impulse_threshold": 1.0},
     });
     assert_eq!(read(value.clone()), None);
+    let burn = |kind: &str| json!({"amount": 1.0, "damage_type": kind});
+    value["contact_damage"] = burn("minecraft:sulfur_cube_hot");
+    assert_eq!(read(value.clone()), None);
+    value["contact_damage"] = burn("minecraft:sulfur_cube_hto");
+    assert_eq!(read(value.clone()), Some("contact_damage.damage_type"));
+    value["contact_damage"] = burn("minecraft:sulfur_cube_hot");
     value["location_based_effects"] = json!([{"effect": {"type": "minecraft:ignite"}}]);
     assert_eq!(read(value.clone()), Some("location_based_effects"));
     value["sparkles"] = json!(true);

@@ -87,7 +87,9 @@ async fn check(bot: &Client) -> Result<()> {
     let before = cube.position()?;
     bot.write_packet(ServerboundAttack { entity_id: id });
     wait_for(bot, "a punch did not send it sliding", || {
-        Ok(cube.position()?.z - before.z > 0.5)
+        // It may have hopped off to one side before it was full.
+        let moved = cube.position()? - before;
+        Ok(moved.x.hypot(moved.z) > 0.5)
     })
     .await?;
     println!("A punch sent it sliding over the ground");

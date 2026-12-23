@@ -367,6 +367,7 @@ pub(crate) enum ItemUse {
 }
 
 type DeathDropHook = fn(&Mob) -> (ItemStack, i16);
+type EditedHook = fn(&mut Mob, Option<Box<dyn MobData>>);
 type BelongingsHook = fn(&mut Mob) -> SmallVec<[ItemStack; 2]>;
 type GoalHook = fn(&mut crate::game::Game, super::Slot, Option<Target>) -> Option<Target>;
 type EntityHook = fn(&mut crate::game::Game, super::Slot);
@@ -636,6 +637,11 @@ pub struct MobHooks {
     pub disliked_weapons: Option<TagKey>,
     pub picks_up_loot: bool,
     pub equipment_pickup: EquipmentPickup,
+    /// Runs once its saved equipment has been read or changed.
+    pub dressed: Option<fn(&mut Mob)>,
+    /// Runs once a command has replaced its `data`, with what was there, to
+    /// keep whatever isn't saved.
+    pub edited: Option<EditedHook>,
     /// What it carries inside, if that changes how it moves.
     pub ballast: Option<fn(&Mob) -> Option<Ballast>>,
     /// Damage that lands without harming it. It still sees who dealt it.
@@ -923,6 +929,8 @@ impl MobHooks {
         disliked_weapons: None,
         picks_up_loot: false,
         equipment_pickup: EquipmentPickup::Standard,
+        dressed: None,
+        edited: None,
         ballast: None,
         shrugs_off: None,
         launch: None,
@@ -1752,6 +1760,13 @@ impl Mob {
         self.age = age;
         if grew && let Some(grown) = self.ty.hooks.grown {
             grown(self);
+        }
+    }
+
+    /// To call after changing `equipment` in the saved fields.
+    pub fn dressed(&mut self) {
+        if let Some(dressed) = self.ty.hooks.dressed {
+            dressed(self);
         }
     }
 

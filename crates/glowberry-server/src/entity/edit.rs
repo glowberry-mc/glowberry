@@ -394,7 +394,10 @@ fn adopt_mob(live: &mut Mob, mut old: Mob, mut new: Mob, attributes: bool, now: 
             edited.last_restock_day = live.last_restock_day;
             edited.brain = std::mem::take(&mut live.brain);
         }
-        live.data = data;
+        let was = std::mem::replace(&mut live.data, data);
+        if let Some(edited) = live.ty.hooks.edited {
+            edited(live, was);
+        }
     }
     if old.pos != new.pos {
         live.reset_navigation();
@@ -418,6 +421,7 @@ fn adopt_mob(live: &mut Mob, mut old: Mob, mut new: Mob, attributes: bool, now: 
     }
     let cooldown = [old.portal_cooldown(), new.portal_cooldown()];
     merge(&mut live.extra, &old.extra, &new.extra);
+    live.dressed();
     if cooldown[0] != cooldown[1] {
         live.set_portal_cooldown(cooldown[1]);
     }

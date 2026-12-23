@@ -12,7 +12,7 @@ use crate::{
     world::Traced,
 };
 use glowberry_data::packets::play::clientbound;
-use glowberry_data::{DamageKind, StaticRegistry};
+use glowberry_data::{DamageKind, StaticRegistry, game_event};
 use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::{
     Reader,
@@ -467,19 +467,14 @@ impl Replay {
                     "air" => ItemStack::EMPTY,
                     text => probe_stack(text),
                 };
-                for slot in self.cubes() {
-                    let mob = self.game.entities.mob_mut(slot);
-                    if stack.is_empty() {
-                        sulfur::empty(mob);
-                    } else {
-                        mob.set_equipment("body", &stack, None);
-                    }
+                let mut worn = Compound::new();
+                if let Some(block) = stack.to_nbt(|_| {}) {
+                    worn.insert("body", block);
                 }
-            }
-            ["data", "merge", "entity", _, ..] => {
-                let change = probe_tag(line.splitn(5, ' ').nth(4).unwrap());
                 for slot in self.cubes() {
-                    self.edit(slot, change.clone());
+                    self.edit(slot, Compound::new().with("equipment", worn.clone()));
+                    let pos = self.game.entities.mob(slot).pos;
+                    self.game.mob_event(slot, game_event::UNEQUIP, pos);
                 }
             }
             ["damage", target, ..] if target.starts_with('@') => {
@@ -534,36 +529,13 @@ impl Replay {
         }
     }
 
-    /// Sends a cube through its saved form.
+    /// Changes what a cube saves, as a command does.
     fn edit(&mut self, slot: Slot, change: Compound) {
-        let before = self.game.entities.mob(slot).clone();
-        let mut nbt = StoredEntity::Mob(before.clone()).into_nbt().unwrap();
+        let mut nbt = self.game.entities.snapshot_data(slot).unwrap();
         for (key, value) in change.iter() {
             nbt.insert(key, value.clone());
         }
-        let read = StoredEntity::read_counting(
-            nbt,
-            self.game.world.mob_registry(),
-            &mut Default::default(),
-        );
-        let Some(StoredEntity::Mob(after)) = read.ok() else {
-            panic!("the cube did not survive");
-        };
-        let mob = self.game.entities.mob_mut(slot);
-        mob.pos = after.pos;
-        mob.vel = after.vel;
-        mob.yaw = after.yaw;
-        mob.no_ai = after.no_ai;
-        mob.extra = after.extra;
-        mob.data = after.data;
-        mob.state = after.state;
-        mob.health = after.health;
-        mob.age = after.age;
-        mob.flags = after.flags;
-        if mob.ticks > 0 {
-            sulfur::settle(mob);
-        }
-        self.game.entities.refile(slot, before.pos);
+        assert!(self.game.edit_entity(slot, nbt));
     }
 
     /// Compares a step's outcome with what vanilla's was.
@@ -652,13 +624,6 @@ impl Replay {
                         "ticks_since_last_hurt_by_mob",
                     ] {
                         theirs.remove(key);
-                    }
-                    // The first tick settles what a command put in.
-                    if tick == 0 && at.contains("] cmd ") {
-                        for key in ["CanPickUpLoot", "equipment"] {
-                            theirs.remove(key);
-                            ours.remove(key);
-                        }
                     }
                     if *strayed {
                         for key in [
