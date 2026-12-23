@@ -1,5 +1,6 @@
 use bytes::BytesMut;
 use glowberry_data::packets::{configuration, play};
+use glowberry_nbt::Limits;
 
 use crate::{Clientbound, DecodeError, Reader, WriteExt};
 
@@ -32,6 +33,54 @@ impl Clientbound for ConfigurationTransfer<'_> {
     fn write(&self, out: &mut BytesMut) {
         self.0.write(out);
     }
+}
+
+/// What a client did with a resource pack it was offered. Its id isn't kept:
+/// vanilla takes an answer about any pack as one about its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PackAnswer {
+    /// Accepted or downloaded, with more to come.
+    Working,
+    Declined,
+    /// Loaded, dropped or failed one way or another. Vanilla lets them all in.
+    Settled,
+}
+
+impl PackAnswer {
+    pub(super) fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        r.uuid()?;
+        Ok(match r.varint()? {
+            1 => Self::Declined,
+            3 | 4 => Self::Working,
+            // Loaded, download failed, invalid address, reload failed, discarded.
+            0 | 2 | 5..=7 => Self::Settled,
+            _ => return Err(DecodeError::Invalid("resource pack answer")),
+        })
+    }
+}
+
+/// Checks a cookie and drops it.
+pub(super) fn read_cookie(r: &mut Reader<'_>) -> Result<(), DecodeError> {
+    r.identifier()?;
+    if r.bool()? {
+        let len = crate::item::read_len(r, 5120)?;
+        r.bytes(len)?;
+    }
+    Ok(())
+}
+
+/// Vanilla's allowance for the tag in a click, far below other packets'.
+const CLICK_LIMITS: Limits = Limits::new(32_768, 16);
+
+/// Checks what a dialog button or clicked text sends and drops it, as nothing
+/// listens yet. The length covers one tag. Vanilla ignores what follows it.
+pub(super) fn read_click(r: &mut Reader<'_>) -> Result<(), DecodeError> {
+    r.identifier()?;
+    let len = crate::item::read_len(r, 65_536)?;
+    let mut payload = r.bytes(len)?;
+    glowberry_nbt::read_network_optional_slice(&mut payload, CLICK_LIMITS)
+        .map_err(|_| DecodeError::Invalid("click payload"))?;
+    Ok(())
 }
 
 /// Validates the mod list. Glowberry needs no client mod state.

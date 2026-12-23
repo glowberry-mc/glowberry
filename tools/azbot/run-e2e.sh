@@ -21,7 +21,7 @@ level=flat
 structures=true
 args=("--$mode")
 case "$mode" in
-    scoreboard|chat|sleep|damage|glide|throw|projectiles|enchant-effects|fish|combat|ride|minecart|boat) ;;
+    client-config|scoreboard|chat|sleep|damage|glide|throw|projectiles|enchant-effects|fish|combat|ride|minecart|boat) ;;
     border|execute|functions|data|tick|command-blocks|admin|storm|mounts|village-mobs|far-mobs) structures=false ;;
     walk-flat|remote) args=() ;;
     walk-seed-42) level=normal; args=() ;;
@@ -150,6 +150,17 @@ JSON
             printf '%s\n' '[{"uuid":"40f5db53-a47a-33ee-b1f6-db0e20deded4","name":"alice"}]' > whitelist.json
             ;;
         chat) echo "chat-spam-threshold-seconds=4" > server.properties ;;
+        client-config)
+            cat > server.properties <<'PROPERTIES'
+resource-pack=http\://127.0.0.1\:9/pack.zip
+require-resource-pack=true
+bug-report-link=https\://example.com/bugs
+enable-code-of-conduct=true
+accepts-transfers=true
+PROPERTIES
+            mkdir codeofconduct
+            printf 'Be kind\r\nto others\n' > codeofconduct/en_us.txt
+            ;;
         remote)
             cat > server.properties <<PROPERTIES
 enable-query=true

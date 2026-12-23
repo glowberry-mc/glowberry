@@ -210,6 +210,13 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
     if let Some(services) = &services {
         admin.notices = services.notices.clone();
     }
+    let offers = match net::Offers::load(&config, std::path::Path::new(net::CONDUCT_DIR)) {
+        Ok(offers) => offers,
+        Err(message) => {
+            error!("{message}");
+            return ExitCode::FAILURE;
+        }
+    };
     let shared = Arc::new(Shared {
         config,
         online: AtomicUsize::new(0),
@@ -300,7 +307,7 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
             services.start(&shared).await;
         }
         let result = tokio::select! {
-            result = net::serve(shared, events, guest_payloads, improved_carts, custom_transformers, failure.subscribe()) => result,
+            result = net::serve(shared, events, offers, guest_payloads, improved_carts, custom_transformers, failure.subscribe()) => result,
             _ = failed.changed() => {
                 drop(failed);
                 // The listener is gone. Give the remaining connections one

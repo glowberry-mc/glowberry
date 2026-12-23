@@ -1,4 +1,4 @@
-"""Record RCON, Query and the management server on a stock server, then replay on Glowberry."""
+"""Record remote administration and joining on a stock server, then replay on Glowberry."""
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import io
@@ -16,6 +16,7 @@ import time
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "admin-probe"))
+import joining
 import modes
 from clients import LOGIN, PASSWORD, SECRET, Management, Query, Rcon, notice, packet
 
@@ -29,9 +30,12 @@ MANAGEMENT = {
 class Server:
     """One server on loopback, driven through its console and remote ports."""
 
-    def __init__(self, work, binary, **properties):
+    def __init__(self, work, binary, files=None, **properties):
         self.work = work
         work.mkdir()
+        for name, content in (files or {}).items():
+            (work / name).parent.mkdir(parents=True, exist_ok=True)
+            (work / name).write_bytes(content)
         ports = []
         holds = [socket.socket() for _ in range(3)]
         for hold in holds:
@@ -667,7 +671,10 @@ def management(work, binary):
     return together(main, players, refused)
 
 
-PARTS = {"rcon": rcon, "query": query, "management": management}
+PARTS = {
+    "rcon": rcon, "query": query, "management": management,
+    "joining": lambda work, binary: joining.record(Server, together, work, binary),
+}
 
 
 def main():

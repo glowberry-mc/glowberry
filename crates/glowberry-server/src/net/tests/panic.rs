@@ -86,7 +86,7 @@ fn check_shutdown(trigger: &str, cause: &str) {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             };
             let mut client = Client {
-                conn: Conn::new(TcpStream::connect(address).await.unwrap()),
+                conn: Conn::new(TcpStream::connect(address).await.unwrap(), None),
             };
             client.begin(PROTOCOL_VERSION, 2, "alice").await;
             let threshold = client.compression_threshold().await;

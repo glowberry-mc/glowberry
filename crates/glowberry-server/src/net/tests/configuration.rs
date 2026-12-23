@@ -1,0 +1,279 @@
+//! What clients are offered and asked between login and play, and every way
+//! they can answer. The expected replies are vanilla's, from the client
+//! configuration recordings in `tools/remote-probe`.
+use glowberry_data::packets::configuration::clientbound as ids;
+
+use super::*;
+use crate::config::PackSettings;
+
+const LOADED: i32 = 0;
+const DECLINED: i32 = 1;
+const FAILED: i32 = 2;
+const ACCEPTED: i32 = 3;
+
+/// A server that asks for a pack, and for the code of conduct if `conduct`.
+fn asking(required: bool, conduct: bool) -> Logins {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("en_us.txt"), "Be kind").unwrap();
+    let config = Config {
+        resource_pack: PackSettings {
+            url: "http://127.0.0.1:9/pack.zip".into(),
+            required,
+            ..Config::default().resource_pack
+        },
+        bug_report_link: "https://example.com/bugs".into(),
+        code_of_conduct: conduct,
+        ..Config::default()
+    };
+    Logins {
+        offers: Offers::load(&config, dir.path()).unwrap(),
+        ..Logins::default()
+    }
+}
+
+impl Client {
+    /// Logs in offline and acknowledges it.
+    async fn log_in(&mut self, intent: i32) {
+        self.begin(PROTOCOL_VERSION, intent, "alice").await;
+        let threshold = self.compression_threshold().await;
+        assert_eq!(self.recv().await.0, clientbound::LOGIN_FINISHED);
+        self.acknowledge_login(threshold);
+    }
+
+    /// Reads up to the next packet that isn't a registry.
+    async fn next(&mut self) -> (i32, Bytes) {
+        loop {
+            let (id, payload) = self.recv().await;
+            if ![ids::REGISTRY_DATA, ids::UPDATE_TAGS].contains(&id) {
+                return (id, payload);
+            }
+        }
+    }
+
+    /// Logs in and answers up to the first question.
+    async fn question(&mut self) -> i32 {
+        self.log_in(2).await;
+        self.select_core_pack();
+        self.flush().await;
+        for expected in [
+            ids::CUSTOM_PAYLOAD,
+            ids::SERVER_LINKS,
+            ids::UPDATE_ENABLED_FEATURES,
+            ids::SELECT_KNOWN_PACKS,
+        ] {
+            assert_eq!(self.next().await.0, expected);
+        }
+        self.next().await.0
+    }
+
+    /// Answers about some other pack, which vanilla counts all the same.
+    fn answer_pack(&mut self, answer: i32) {
+        self.send(config_ids::RESOURCE_PACK, |out| {
+            out.put_uuid(Uuid::nil());
+            out.put_varint(answer);
+        });
+    }
+
+    async fn kicked(&mut self) -> String {
+        let (id, payload) = self.next().await;
+        assert_eq!(id, ids::DISCONNECT);
+        let mut payload = &payload[..];
+        let reason = glowberry_nbt::read_network_optional_slice(
+            &mut payload,
+            glowberry_nbt::Limits::network(),
+        );
+        let reason = reason.unwrap().unwrap();
+        reason
+            .as_compound()
+            .and_then(|text| text.str("translate"))
+            .unwrap()
+            .to_owned()
+    }
+}
+
+#[tokio::test]
+async fn questions_come_one_at_a_time_before_the_join() {
+    let (mut client, server) = start(offline(), asking(true, true)).await;
+    assert_eq!(client.question().await, ids::CODE_OF_CONDUCT);
+    client.send(config_ids::ACCEPT_CODE_OF_CONDUCT, |_| {});
+    // Accepting a pack early is only a progress report.
+    client.answer_pack(ACCEPTED);
+    client.flush().await;
+    assert_eq!(client.next().await.0, ids::RESOURCE_PACK_PUSH);
+    client.answer_pack(ACCEPTED);
+    client.answer_pack(LOADED);
+    client.flush().await;
+    assert_eq!(client.next().await.0, ids::FINISH_CONFIGURATION);
+    client.send(config_ids::FINISH_CONFIGURATION, |_| {});
+    client.flush().await;
+    assert!(server.await.unwrap().unwrap().is_some());
+}
+
+#[tokio::test]
+async fn only_declining_a_required_pack_keeps_a_player_out() {
+    for (required, answer, joins) in [
+        (true, DECLINED, false),
+        (true, FAILED, true),
+        (false, DECLINED, true),
+    ] {
+        let (mut client, server) = start(offline(), asking(required, false)).await;
+        assert_eq!(client.question().await, ids::RESOURCE_PACK_PUSH);
+        client.answer_pack(answer);
+        client.flush().await;
+        if joins {
+            assert_eq!(client.next().await.0, ids::FINISH_CONFIGURATION);
+        } else {
+            assert_eq!(client.kicked().await, PACK_DECLINED);
+            assert!(server.await.unwrap().is_err());
+        }
+    }
+}
+
+#[tokio::test]
+async fn answers_out_of_turn_and_oversized_ones_disconnect() {
+    type Answer = fn(&mut Client);
+    let cases: [(Answer, &str); 4] = [
+        (
+            |c| {
+                c.answer_pack(LOADED);
+                c.answer_pack(LOADED);
+            },
+            PACKET_ERROR,
+        ),
+        (
+            |c| c.send(config_ids::ACCEPT_CODE_OF_CONDUCT, |_| {}),
+            PACKET_ERROR,
+        ),
+        (
+            |c| c.send(config_ids::FINISH_CONFIGURATION, |_| {}),
+            PACKET_ERROR,
+        ),
+        (
+            |c| {
+                c.send(config_ids::COOKIE_RESPONSE, |out| {
+                    out.put_string("a:b");
+                    out.put_bool(false);
+                });
+            },
+            UNEXPECTED_COOKIE,
+        ),
+    ];
+    for (answer, reason) in cases {
+        let (mut client, server) = start(offline(), asking(false, false)).await;
+        client.question().await;
+        answer(&mut client);
+        client.flush().await;
+        let (id, _) = client.next().await;
+        if id == ids::FINISH_CONFIGURATION {
+            assert_eq!(client.kicked().await, reason);
+        } else {
+            assert_eq!(id, ids::DISCONNECT);
+        }
+        let error = server.await.unwrap().err().unwrap();
+        assert!(matches!(error, ConnError::Kicked(key) if key == reason));
+    }
+
+    let oversized: [Answer; 3] = [
+        |c| {
+            c.send(config_ids::COOKIE_RESPONSE, |out| {
+                out.put_string("a:b");
+                out.put_bool(true);
+                out.put_varint(5121);
+                out.put_slice(&[0; 5121]);
+            });
+        },
+        |c| {
+            c.send(config_ids::CUSTOM_CLICK_ACTION, |out| {
+                out.put_string("a:b");
+                out.put_varint(65_537);
+                out.put_slice(&[0; 65_537]);
+            });
+        },
+        |c| c.answer_pack(8),
+    ];
+    for answer in oversized {
+        let (mut client, server) = start(offline(), asking(false, false)).await;
+        client.question().await;
+        answer(&mut client);
+        client.flush().await;
+        assert_eq!(client.next().await.0, ids::DISCONNECT);
+        assert!(matches!(server.await.unwrap(), Err(ConnError::Decode(_))));
+    }
+}
+
+#[tokio::test]
+async fn a_question_waits_only_for_clients_that_stay_in_touch() {
+    let mut logins = asking(false, false);
+    logins.keep_alive = Duration::from_millis(20);
+    for replies in [false, true] {
+        let (mut client, server) = start(offline(), logins.clone()).await;
+        client.question().await;
+        let mut checks = 0;
+        let reason = loop {
+            let (id, payload) = client.next().await;
+            if id != ids::KEEP_ALIVE {
+                break id;
+            }
+            checks += 1;
+            if replies {
+                client.send(config_ids::KEEP_ALIVE, |out| out.put_slice(&payload));
+                client.flush().await;
+            }
+        };
+        assert_eq!(reason, ids::DISCONNECT);
+        assert!(matches!(
+            server.await.unwrap(),
+            Err(ConnError::Kicked(TIMED_OUT))
+        ));
+        if replies {
+            assert!(checks > 1);
+        } else {
+            assert_eq!(checks, 1);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_question_frees_the_pending_slot() {
+    let logins = asking(false, false);
+    let pending = Arc::new(Semaphore::new(1));
+    let slot = PendingConnection {
+        _global: pending.clone().try_acquire_owned().unwrap(),
+        _address: None,
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let stream = TcpStream::connect(listener.local_addr().unwrap());
+    let mut client = Client {
+        conn: Conn::new(stream.await.unwrap(), None),
+    };
+    let (server, peer) = listener.accept().await.unwrap();
+    let asked = logins.asked.clone();
+    let server = tokio::spawn(async move {
+        let mut conn = Conn::new(server, Some(slot));
+        before_play(&mut conn, peer.ip(), &offline(), &logins).await
+    });
+    client.question().await;
+    assert_eq!(pending.available_permits(), 1);
+    assert_eq!(asked.available_permits(), MAX_ASKED - 1);
+    drop(client);
+    assert!(server.await.unwrap().is_err());
+    assert_eq!(asked.available_permits(), MAX_ASKED);
+}
+
+#[tokio::test]
+async fn transferred_players_log_in_when_the_server_takes_them() {
+    let shared = Shared {
+        config: Config {
+            online_mode: false,
+            accepts_transfers: true.into(),
+            ..Config::default()
+        },
+        ..shared(NOWHERE)
+    };
+    let (mut client, server) = start(shared, Logins::default()).await;
+    client.log_in(3).await;
+    client.select_core_pack();
+    client.send(config_ids::FINISH_CONFIGURATION, |_| {});
+    client.flush().await;
+    assert!(server.await.unwrap().unwrap().is_some());
+}

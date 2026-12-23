@@ -69,6 +69,7 @@ pub(super) fn register(commands: &mut Dispatcher, has_feature: &dyn Fn(&str) -> 
     version::register(commands);
     forceload::register(commands);
     locate::register(commands);
+    client::register(commands);
     spread::register(commands);
     data::register(commands);
     summon::register(commands);

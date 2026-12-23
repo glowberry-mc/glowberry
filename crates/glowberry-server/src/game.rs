@@ -2346,7 +2346,10 @@ impl Game {
                 let conn = player.conn;
                 self.guest_payload(conn, &channel, &data);
             }
-            play::Serverbound::ModList => {}
+            // The connection task answers for these.
+            play::Serverbound::ModList
+            | play::Serverbound::ResourcePack(_)
+            | play::Serverbound::CookieResponse => {}
             play::Serverbound::Other(id) => debug!(id, "unhandled play packet"),
         }
     }
