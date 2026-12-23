@@ -257,6 +257,9 @@ struct LevelState {
     sequences: glowberry_nbt::Compound,
     sequences_changed: bool,
     save_sequences: bool,
+    /// Sequences a trade still drawing has a copy of, until something else
+    /// writes them.
+    held_sequences: smallvec::SmallVec<[&'static str; 1]>,
     stopwatches: stopwatches::Stopwatches,
     /// The overworld's IO thread, which also keeps `level.dat` and the
     /// player files, so a save and the read after it stay in order.
@@ -785,6 +788,7 @@ impl World {
             sequences,
             save_sequences,
             sequences_changed: false,
+            held_sequences: Default::default(),
             stopwatches: stopwatches::Stopwatches::load(
                 glowberry_anvil::world_state::read_saved_data(&dir.join(stopwatches::FILE))
                     .map(|saved| saved.map(|(data, _)| data)),
@@ -867,6 +871,7 @@ impl World {
             sequences: Default::default(),
             save_sequences: true,
             sequences_changed: false,
+            held_sequences: Default::default(),
             stopwatches: Default::default(),
             maps: Maps::new(-1, io.requests()),
             files: io.requests(),

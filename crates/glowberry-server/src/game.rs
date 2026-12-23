@@ -289,26 +289,38 @@ fn run_loop(game: &mut Game, inbox: Inbox, console: Receiver<String>) {
                 next_tick = began_tick + interval;
             }
             while game.waits_for_clients(began_tick.elapsed()) {
-                match events.recv_timeout(Duration::from_millis(1)) {
-                    Ok(event) => game.handle(event),
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+                if !handle_next(game, &events, Duration::from_millis(1), &mut handling) {
+                    return;
                 }
             }
             continue;
         }
-        match events.recv_timeout(next_tick - now) {
-            Ok(event) => {
-                let began = Instant::now();
-                game.handle(event);
-                handling += began.elapsed();
-            }
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-            // The network side has stopped: save and stop too.
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                return;
-            }
+        if !handle_next(game, &events, next_tick - now, &mut handling) {
+            return;
         }
+    }
+}
+
+/// Handles an event if one arrives within `wait`. Only the work counts
+/// towards `handling`. False once the network side has stopped, when the
+/// game saves and stops too.
+#[cfg(not(target_arch = "wasm32"))]
+fn handle_next(
+    game: &mut Game,
+    events: &Receiver<Event>,
+    wait: Duration,
+    handling: &mut Duration,
+) -> bool {
+    use std::sync::mpsc::RecvTimeoutError;
+    match events.recv_timeout(wait) {
+        Ok(event) => {
+            let began = std::time::Instant::now();
+            game.handle(event);
+            *handling += began.elapsed();
+            true
+        }
+        Err(RecvTimeoutError::Timeout) => true,
+        Err(RecvTimeoutError::Disconnected) => false,
     }
 }
 

@@ -31,6 +31,8 @@ async fn run(bot: &Client) -> eyre::Result<()> {
     wait_for_spawn(bot).await?;
     for command in [
         "gamerule spawn_mobs false",
+        // A slime may have spawned already, with a long sprint to hunt in.
+        "difficulty peaceful",
         "scoreboard objectives add probe dummy",
         // A diamond over the bot's head stays there while the world is frozen.
         "tick freeze",
