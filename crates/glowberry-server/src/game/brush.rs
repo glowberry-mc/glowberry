@@ -80,12 +80,7 @@ impl Game {
             .str("LootTable")
             .map(|id| (id.to_owned(), brush.data.long("LootTableSeed").unwrap_or(0)));
         let rolled = pending.map(|(id, seed)| {
-            loot::single_stack(
-                &mut self.world,
-                &id,
-                seed,
-                self.players[index].effects.luck(),
-            )
+            loot::single_stack(&mut self.world, &id, seed, self.players[index].luck())
         });
         let BlockEntityData::Brush(brush) = &mut self.world.block_entity_mut(pos).unwrap().data
         else {

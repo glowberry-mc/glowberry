@@ -348,6 +348,7 @@ fn placement_matches_vanilla() {
             main_hand: &item,
             off_hand: &empty,
             creative: true,
+            reach: 5.0,
             hungry: false,
             may_build: true,
             can_edit: true,
@@ -437,6 +438,7 @@ impl Player {
             main_hand: item,
             off_hand: empty,
             creative: true,
+            reach: 5.0,
             hungry: false,
             may_build: true,
             can_edit: true,
@@ -697,6 +699,7 @@ fn breaking_the_upper_half_in_survival_can_drop_the_lower_half() {
     let hand = ItemStack::EMPTY;
     let actor = Actor {
         creative: false,
+        reach: 5.0,
         ..LOOKING_SOUTH.actor(&hand, &hand)
     };
     let base = at(0, 0, 0);
@@ -728,6 +731,7 @@ fn breaking_a_bed_foot_in_survival_drops_the_bed() {
     let hand = ItemStack::EMPTY;
     let actor = Actor {
         creative: false,
+        reach: 5.0,
         ..LOOKING_SOUTH.actor(&hand, &hand)
     };
     let dropped = |level: &BlockWorld<'_>, at_pos| {
@@ -784,6 +788,7 @@ fn tall_breaks_match_vanilla() {
         };
         let actor = Actor {
             creative: mode == "creative",
+            reach: 5.0,
             ..LOOKING_SOUTH.actor(&hand, &hand)
         };
         let fixture = || {

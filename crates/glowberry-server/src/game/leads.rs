@@ -319,10 +319,7 @@ impl Game {
         // Punching removes the knot now. Its animals lose their leads on
         // the next leash tick, with a single sound for the whole group.
         if attack && !creative {
-            self.entities.links.remove_knot(id);
-            self.untrack_entities(&[id]);
-            self.entity_sound("minecraft:item.lead.untied", knot_position(pos), 1., 1.);
-            return true;
+            return self.break_knot(id);
         }
         let mut changed = false;
         for i in (0..self.entities.links.leads.len()).rev() {
@@ -348,6 +345,17 @@ impl Game {
                 self.damage_held_item(index, false, 1);
             }
         }
+        true
+    }
+
+    /// Takes a knot off its fence. Returns whether there was one.
+    pub(super) fn break_knot(&mut self, id: i32) -> bool {
+        let Some(pos) = self.entities.links.knot(id).map(|k| k.pos) else {
+            return false;
+        };
+        self.entities.links.remove_knot(id);
+        self.untrack_entities(&[id]);
+        self.entity_sound("minecraft:item.lead.untied", knot_position(pos), 1., 1.);
         true
     }
 

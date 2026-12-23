@@ -227,7 +227,7 @@ impl Game {
     fn reward(&mut self, index: usize, i: u16) {
         let entry = tree::get(i);
         for table in entry.loot() {
-            let luck = self.players[index].effects.luck();
+            let luck = self.players[index].luck();
             for stack in crate::loot::command_roll(
                 &mut self.world,
                 table,

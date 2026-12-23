@@ -272,7 +272,7 @@ impl Player {
         let fits = |stance: Stance| {
             !physics::is_stuck(
                 terrain,
-                &block::bounding_box(self.position, stance.height()),
+                &super::body(self.position, stance.height(), self.scale()),
             )
         };
         if self.game_mode == GameMode::Spectator || self.controls.vehicle != 0 || fits(desired) {
@@ -289,14 +289,15 @@ impl Player {
     }
 
     pub(super) fn eye_height(&self) -> f32 {
-        match self.pose() {
-            EntityPose::Sleeping => 0.2,
+        let height = match self.pose() {
+            EntityPose::Sleeping => return 0.2,
             EntityPose::Swimming | EntityPose::FallFlying | EntityPose::SpinAttack => {
                 Stance::Crawling.eye_height()
             }
             EntityPose::Crouching => Stance::Crouching.eye_height(),
             _ => Stance::Standing.eye_height(),
-        }
+        };
+        height * self.scale()
     }
 
     /// Inventory slot and break event. Try the usual chest slot first.

@@ -300,7 +300,7 @@ pub(super) static WARDEN: MobType = MobType {
         knockback_resistance: 1.,
         voice_volume: 4.,
         footfall: 10.,
-        immune: Some(|mob, _: DamageKind| mind(mob).buried()),
+        immune: Some(|mob, _: DamageKind, _| mind(mob).buried()),
         sound: Some(|mob, action| match (action, mind(mob).mood()) {
             (MobSound::Ambient, _) if mind(mob).buried() || mind(mob).act == Act::Roaring => "",
             (MobSound::Ambient, ANGRY..) => "minecraft:entity.warden.angry",

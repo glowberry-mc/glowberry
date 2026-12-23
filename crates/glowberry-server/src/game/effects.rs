@@ -8,7 +8,7 @@ use smallvec::SmallVec;
 use super::{Game, Player};
 use crate::{
     effects::{Action, Change, Effect, EffectId, Effects, FULLY_FROZEN, freezing_slowdown},
-    entity::{Slot, physics},
+    entity::{Slot, attributes, physics},
     vitals::DamageKind,
     world::World,
 };
@@ -113,6 +113,7 @@ pub(super) enum AttributeUpdate {
 
 impl Player {
     pub(super) fn send_effects_on_join(&self) {
+        self.changed_attributes(|body| self.send_bytes(body));
         if self.frozen_ticks > 0 || self.effects.iter().next().is_some() {
             self.send_effect_attributes(AttributeUpdate::Join);
             for effect in self.effects.iter() {
@@ -126,16 +127,24 @@ impl Player {
             &self.effects,
             self.entity_id,
             changed,
-            |name, modifiers| match name {
-                "minecraft:movement_speed" => {
-                    modifiers.extend(self.location_modifiers("minecraft:movement_speed"));
-                    Some(f64::from(self.walk_speed))
+            |name, modifiers| {
+                let entry = attributes::entry(self.attributes.as_deref(), name);
+                modifiers.extend(attributes::modifiers(entry));
+                if name == "minecraft:movement_speed" {
+                    for modifier in self.location_modifiers("minecraft:movement_speed") {
+                        modifiers.push(modifier);
+                    }
                 }
-                "minecraft:max_health" => Some(f64::from(crate::vitals::MAX_HEALTH)),
-                "minecraft:max_absorption" | "minecraft:luck" => Some(0.),
-                "minecraft:attack_speed" => Some(4.),
-                "minecraft:safe_fall_distance" => Some(3.),
-                _ => None,
+                matches!(
+                    name,
+                    "minecraft:movement_speed"
+                        | "minecraft:max_health"
+                        | "minecraft:max_absorption"
+                        | "minecraft:luck"
+                        | "minecraft:attack_speed"
+                        | "minecraft:safe_fall_distance"
+                )
+                .then(|| self.attribute_base(name))?
             },
             self.frozen_ticks,
             self.sprinting,
@@ -333,8 +342,7 @@ impl Game {
     fn effect_metadata_changed(&mut self, target: Living, source_id: Option<i32>) {
         match target {
             Living::Player(index) => {
-                let player = &mut self.players[index];
-                player.vitals.health = player.vitals.health.min(player.effects.player_max_health());
+                self.fit_health(target);
                 self.sync_player_effect_data(index);
                 self.trigger(
                     index,
@@ -346,15 +354,37 @@ impl Game {
                 );
             }
             Living::Mob(slot) => {
+                self.fit_health(target);
+                self.entities.mob_mut(slot).sync.mark_effects_changed();
+            }
+            Living::Stand(_) => self.fit_health(target),
+        }
+    }
+
+    /// Nothing keeps more health than its maximum when that falls.
+    pub(super) fn fit_health(&mut self, target: Living) {
+        match target {
+            Living::Player(index) => {
+                let player = &mut self.players[index];
+                player.vitals.health = player.vitals.health.min(player.max_health());
+            }
+            Living::Mob(slot) => {
                 let mob = self.entities.mob_mut(slot);
                 mob.health = mob.health.min(mob.max_health());
-                mob.sync.mark_effects_changed();
+                mob.sync.dirty = true;
             }
             Living::Stand(slot) => {
                 let stand = self.entities.stand_mut(slot);
                 stand.health = stand.health.min(stand.max_health());
                 stand.set(crate::entity::stand::Flags::DIRTY, true);
             }
+        }
+    }
+
+    /// Follows up on a maximum changed since the entity's last turn.
+    pub(super) fn refit_health(&mut self, target: Living, id: i32) {
+        if !self.entities.refitted.is_empty() && self.entities.refitted.remove(&id) {
+            self.fit_health(target);
         }
     }
 
@@ -462,9 +492,8 @@ impl Game {
         match (target, action) {
             (Living::Player(index), Action::Heal(amount)) => {
                 let player = &mut self.players[index];
-                player
-                    .vitals
-                    .heal(amount, player.effects.player_max_health())
+                let most = player.max_health();
+                player.vitals.heal(amount, most);
             }
             (Living::Mob(slot), Action::Heal(amount)) => {
                 let mob = self.entities.mob_mut(slot);
@@ -517,11 +546,13 @@ impl Game {
     }
 
     pub(super) fn tick_mob_effects(&mut self, slot: Slot) {
-        let mob = self.entities.mob(slot);
+        self.refit_health(Living::Mob(slot), self.entities.mob(slot).id);
+        let mob = self.entities.mob_mut(slot);
+        let (alive, ticks) = (mob.death_ticks < 19, u64::from(mob.ticks));
+        let undead = tags::entity_type::INVERTED_HEALING_AND_HARM.contains(mob.type_id.0);
         // Removal on tick 20 precedes the final countdown.
-        if mob.death_ticks < 19 && mob.effects.iter().next().is_some() {
-            let undead = tags::entity_type::INVERTED_HEALING_AND_HARM.contains(mob.type_id.0);
-            self.tick_effects(Living::Mob(slot), u64::from(mob.ticks), undead);
+        if alive && mob.effects.iter().next().is_some() {
+            self.tick_effects(Living::Mob(slot), ticks, undead);
         }
     }
 
@@ -537,6 +568,7 @@ impl Game {
             return;
         }
         let target = Living::Player(index);
+        self.refit_health(target, self.players[index].entity_id);
         if self.players[index].effects.iter().next().is_some() && !self.tick_omens(index) {
             self.tick_effects(target, self.ticks, false);
         }

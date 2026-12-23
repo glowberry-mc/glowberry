@@ -702,14 +702,7 @@ impl Game {
         let delta = [x - pos[0], y + 1.0 - pos[1], z - pos[2]];
         let norm = delta.iter().map(|d| d * d).sum::<f64>().sqrt().max(1.0e-5);
         let velocity = delta.map(|d| d * 0.3 / norm);
-        self.broadcast_entity(
-            id,
-            encode(&play::HandSwing {
-                stab_ticks: None,
-                entity_id: id,
-                hand: Hand::Off,
-            }),
-        );
+        self.broadcast_entity(id, encode(&play::HandSwing::whack(id, Hand::Off)));
         for reward in loot::entity_roll(
             &mut self.world,
             "minecraft:gameplay/piglin_bartering",

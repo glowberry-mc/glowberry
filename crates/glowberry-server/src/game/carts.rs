@@ -35,6 +35,9 @@ mod tests;
 mod tracking;
 pub(super) use tracking::{orders, pairing};
 
+/// The entity event that lights a TNT cart's fuse on the client.
+const PRIMED: u8 = 70;
+
 impl Cart {
     pub(in crate::game) fn from_item(
         held: &ItemStack,
@@ -162,31 +165,38 @@ impl Game {
         }
     }
 
-    pub(super) fn hurt_cart(&mut self, slot: Slot, damage: f32, creative: bool, explosion: bool) {
+    /// Fire and blasts light a TNT cart, as a fast one's end does. Returns
+    /// whether the hit did anything.
+    pub(super) fn hurt_cart(
+        &mut self,
+        slot: Slot,
+        damage: f32,
+        creative: bool,
+        lights: bool,
+    ) -> bool {
         let cart = self.entities.cart_mut(slot);
         if cart.removed
             || !creative && cart.data().and_then(|n| n.bool("Invulnerable")) == Some(true)
         {
-            return;
+            return false;
         }
         cart.hurt += damage * 10.;
         cart.hurt_ticks = 10;
         cart.hurt_reversed ^= true;
         cart.sync.dirty = true;
-        if !creative && cart.hurt <= 40. {
-            return;
+        let tnt = !creative && cart.kind == Kind::Tnt;
+        if !creative && cart.hurt <= 40. && !(tnt && lights) {
+            return true;
         }
-        if !creative
-            && cart.kind == Kind::Tnt
-            && (explosion || cart.velocity[0].hypot(cart.velocity[2]) >= 0.1)
-        {
+        if tnt && (lights || cart.velocity[0].hypot(cart.velocity[2]) >= 0.1) {
             if cart.fuse < 0 {
                 let fuse = (self.rng.below(20) + self.rng.below(20)) as i32;
                 self.prime_cart(slot, fuse);
             }
-            return;
+            return true;
         }
         self.destroy_vehicle(slot, !creative);
+        true
     }
 
     fn prime_cart(&mut self, slot: Slot, fuse: i32) {
@@ -204,7 +214,7 @@ impl Game {
             id,
             encode(&play::EntityEvent {
                 entity_id: id,
-                event: 10,
+                event: PRIMED,
             }),
         );
         self.apply_effects([Effect::Sound {

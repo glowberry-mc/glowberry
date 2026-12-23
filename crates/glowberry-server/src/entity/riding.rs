@@ -445,6 +445,14 @@ impl Entities {
         (id != 0).then_some(id)
     }
 
+    /// Whether anything can sit on it.
+    pub fn carries(&self, slot: Slot) -> bool {
+        match Vehicle::of(slot) {
+            Some(Vehicle::Prop(slot)) => !self.prop(slot).is_marker(),
+            vehicle => vehicle.is_some(),
+        }
+    }
+
     pub fn set_parent(&mut self, slot: Slot, id: i32) {
         match Vehicle::of(slot).expect("supported passenger") {
             Vehicle::Boat(slot) => self.boat_mut(slot).vehicle = id,
@@ -477,6 +485,19 @@ impl Entities {
     pub fn position_rider(&mut self, vehicle: Vehicle, rider: Slot, initial: bool) {
         let (id, _, before) = self.identity(rider);
         let pos = vehicle.seat(self, id);
+        // A mob faces the way its boat does. Animals that fill one sit
+        // sideways.
+        let facing = match vehicle {
+            Vehicle::Boat(boat) => {
+                let boat = self.boat(boat);
+                let seats = if boat.kind.chest() { 1 } else { 2 };
+                let full = self.links.riders(boat.id).count() == seats;
+                let sideways = full && rider.is_mob() && self.mob(rider).ty.riding.boat_offset > 0.;
+                let across = if id % 2 == 0 { 90. } else { 270. };
+                Some(boat.rotation[0] + if sideways { across } else { 0. })
+            }
+            _ => None,
+        };
         match Vehicle::of(rider).expect("supported passenger") {
             Vehicle::Boat(slot) => {
                 let boat = self.boat_mut(slot);
@@ -509,6 +530,7 @@ impl Entities {
                 }
                 mob.vel = [0.; 3];
                 mob.fall = 0.;
+                mob.yaw = facing.unwrap_or(mob.yaw);
             }
         }
         self.refile(rider, before);
@@ -571,6 +593,9 @@ impl Entities {
     pub(crate) fn snapshot_data(&mut self, slot: Slot) -> Option<glowberry_nbt::Compound> {
         let mut nbt = self.snapshot_tree_with(slot, true)?.into_nbt().ok()?;
         nbt.remove("id");
+        if let Some(mount) = self.parent(slot).and_then(|id| self.by_id(id)) {
+            show_aboard(&mut nbt, self.identity(mount).2);
+        }
         Some(nbt)
     }
 
@@ -759,6 +784,13 @@ pub fn seat(mount: &Mob, offset: f64) -> [f64; 3] {
     let up = (rules.height)(mount);
     let (sin, cos) = f64::from(mount.yaw).to_radians().sin_cos();
     [x + rules.back * sin, y + up - offset, z - rules.back * cos]
+}
+
+/// Data shows a rider over the middle of its mount, whichever seat it is in.
+pub fn show_aboard(nbt: &mut Compound, [x, _, z]: [f64; 3]) {
+    if let Some(&[_, Tag::Double(y), _]) = nbt.list("Pos") {
+        nbt.insert("Pos", [x, y, z].map(Tag::Double).to_vec());
+    }
 }
 
 pub enum Drive {

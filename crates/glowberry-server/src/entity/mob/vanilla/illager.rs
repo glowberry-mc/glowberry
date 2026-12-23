@@ -119,6 +119,10 @@ const VINDICATOR: MobType = MobType {
     eye_height: 1.6575_f32 as f64,
     speed: 0.35_f32 as f64,
     follow_range: 12.,
+    riding: &Riding {
+        rider_offset: |_| 0.6,
+        ..Riding::DEFAULT
+    },
     natural_spawn: None,
     hostile: Some(Hostile {
         melee: Some(melee(5., 1.)),
@@ -214,7 +218,7 @@ const RAVAGER: MobType = MobType {
     speed: 0.3,
     tracking_range: 160.,
     riding: &Riding {
-        height: |_| 2.3625,
+        height: |_| 2.2625,
         ..Riding::DEFAULT
     },
     hostile: Some(Hostile {
@@ -324,7 +328,7 @@ const SPIRIT: MobType = MobType {
     width: 0.4_f32 as f64,
     height: 0.8_f32 as f64,
     eye_height: 0.51875_f32 as f64,
-    riding: &Riding::DEFAULT,
+    riding: &SPRITE_RIDER,
     fall_damage: false,
     hostile: Some(Hostile {
         melee: Some(melee(4., 1.)),

@@ -425,7 +425,7 @@ fn players(game: &mut Game, i: Sender, mut r: Cursor<'_>, ctx: &Context<'_>) -> 
         let s = b.score(&names[0], id).ok_or_else(|| {
             CommandError::with_args(
                 "commands.scoreboard.players.get.null",
-                [label.clone(), who.clone()],
+                [key.to_owned().into(), who.clone()],
                 None,
             )
         })?;

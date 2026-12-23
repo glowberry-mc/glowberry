@@ -8,7 +8,7 @@ pub use glowberry_anvil::Difficulty;
 pub const MAX_HEALTH: f32 = 20.0;
 pub const MAX_FOOD: i32 = 20;
 /// Falls up to this far are harmless.
-const SAFE_FALL_DISTANCE: f64 = 3.0;
+pub const SAFE_FALL_DISTANCE: f64 = 3.0;
 /// Exhaustion over this costs saturation, then food.
 const EXHAUSTION_PER_POINT: f32 = 4.0;
 const SATURATED_HEAL_TICKS: i32 = 10;
@@ -229,13 +229,13 @@ pub struct Landing {
 }
 
 impl Landing {
-    pub fn damage(self, jump_boost: u16, crouching: bool) -> (DamageKind, f32) {
-        let bonus = f64::from(jump_boost);
+    /// `[safe, hurt]` is how far the body falls unharmed and what each block
+    /// after that costs.
+    pub fn damage(self, [safe, hurt]: [f64; 2], crouching: bool) -> (DamageKind, f32) {
+        let cost =
+            |distance: f64, softened: f32| fall_damage(distance - safe, f64::from(softened) * hurt);
         if self.rule == LandingRule::Stalagmite {
-            return (
-                DamageKind::Stalagmite,
-                fall_damage(self.distance + 2.5 - bonus, 2.0),
-            );
+            return (DamageKind::Stalagmite, cost(self.distance + 2.5, 2.0));
         }
         // A bed halves the distance before the safe allowance. Hay and
         // honey reduce the damage after that allowance.
@@ -245,13 +245,12 @@ impl Landing {
             LandingRule::Bed => (self.distance * 0.5, 1.0),
             _ => (self.distance, 1.0),
         };
-        (DamageKind::Fall, fall_damage(distance - bonus, multiplier))
+        (DamageKind::Fall, cost(distance, multiplier))
     }
 }
 
-fn fall_damage(distance: f64, multiplier: f32) -> f32 {
-    let power = distance + 1.0e-6 - SAFE_FALL_DISTANCE;
-    (power * f64::from(multiplier)).floor().max(0.0) as f32
+fn fall_damage(harmful: f64, multiplier: f64) -> f32 {
+    ((harmful + 1.0e-6) * multiplier).floor().max(0.0) as f32
 }
 
 #[cfg(test)]
@@ -260,6 +259,7 @@ mod tests {
 
     #[test]
     fn fall_damage_matches_vanilla() {
+        let fall_damage = |distance, multiplier| fall_damage(distance - 3.0, multiplier);
         // A jump is about 1.25 blocks; 4 blocks costs 1 health, 23 kills.
         assert_eq!(fall_damage(1.25, 1.0), 0.0);
         assert_eq!(fall_damage(3.0, 1.0), 0.0);

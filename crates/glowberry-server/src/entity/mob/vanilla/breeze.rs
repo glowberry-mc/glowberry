@@ -125,7 +125,7 @@ pub(crate) fn pose(phase: Phase) -> EntityPose {
 }
 
 pub(super) static BREEZE: MobType = MobType {
-    attributes: &[],
+    attributes: &[(Attribute::AttackDamage, 3.)],
     riding: &Riding::DEFAULT,
     translation: "entity.minecraft.breeze",
     max_health: 30.0,

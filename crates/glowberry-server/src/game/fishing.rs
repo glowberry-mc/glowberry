@@ -129,7 +129,7 @@ impl Game {
             let stacks = loot::catch(
                 &mut self.world,
                 player.inventory.slot(hand_slot),
-                hook.luck + player.effects.luck(),
+                hook.luck + player.luck(),
                 hook.open,
                 biome,
             );

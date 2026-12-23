@@ -253,6 +253,14 @@ fn stick_wear(mob: &Mob) -> u16 {
     *wear
 }
 
+fn player(yaw: f32) -> Leaver<'static> {
+    Leaver {
+        width: 0.6,
+        stances: &[1.8, 1.5, 0.6],
+        yaw,
+    }
+}
+
 #[test]
 fn riding_matches_vanilla() {
     let Some(path) = std::env::var_os("GLOWBERRY_RIDING_TRACE") else {
@@ -303,7 +311,7 @@ fn riding_matches_vanilla() {
                         grid.0.insert((x, y, z), block::STONE);
                     }
                 }
-                close(dismount_position(&grid, &mob, mob.yaw), at);
+                close(dismount_position(&grid, &mob, &player(mob.yaw)), at);
                 let pos = block_at(vector(at));
                 blocked.push((pos.x, pos.z));
                 if kind == "pig" && yaw == "0" {
@@ -314,7 +322,7 @@ fn riding_matches_vanilla() {
                 let mut grid = floor();
                 grid.0
                     .insert((7, 100 + h.parse::<i32>().unwrap(), 8), block::STONE);
-                close(dismount_position(&grid, &mob, 0.), at);
+                close(dismount_position(&grid, &mob, &player(0.)), at);
             }
             ["start", _, speed] => {
                 assert!(

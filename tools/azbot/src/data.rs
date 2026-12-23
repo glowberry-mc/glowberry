@@ -1,6 +1,7 @@
 //! Edits a pig, an open chest and a storage with `/data`, sets slots with
-//! `/item` and empties them with `/clear`. The storage is read again after a
-//! restart.
+//! `/item` and empties them with `/clear`. Then it tunes, turns, seats, hurts
+//! and enchants with the entity commands. The storage and an attribute are
+//! read again after a restart.
 use super::{
     buckets::{wait_for, wait_for_spawn},
     storage::open,
@@ -12,7 +13,7 @@ use azalea::{
     protocol::packets::game::{
         ClientboundGamePacket as Packet, c_entity_position_sync::PositionPath,
     },
-    registry::builtin::{EntityKind, ItemKind},
+    registry::builtin::{Attribute, EntityKind, ItemKind},
 };
 use eyre::Result;
 use std::sync::Mutex;
@@ -25,6 +26,12 @@ struct Pig {
 }
 
 static PIG: Mutex<Option<Pig>> = Mutex::new(None);
+/// What the entity commands sent: a changed base, who sits on the pig, a turn
+/// and a swing.
+static BASE: Mutex<Option<f64>> = Mutex::new(None);
+static ABOARD: Mutex<usize> = Mutex::new(0);
+static TURN: Mutex<Option<[f32; 2]>> = Mutex::new(None);
+static SWUNG: Mutex<bool> = Mutex::new(false);
 const CHEST: BlockPos = BlockPos { x: 2, y: -60, z: 0 };
 
 pub(super) async fn handle(bot: Client, event: Event, restart: bool) -> Result<()> {
@@ -72,6 +79,21 @@ fn note(packet: &Packet) {
                     _ => {}
                 }
             }
+        }
+        Packet::UpdateAttributes(update) => {
+            let health = update.values.iter().find(|v| v.attribute == Attribute::MaxHealth);
+            if let Some(health) = health {
+                *BASE.lock().unwrap() = Some(health.base);
+            }
+        }
+        Packet::SetPassengers(seats) if pig.as_ref().is_some_and(|p| p.id == seats.vehicle.0) => {
+            *ABOARD.lock().unwrap() = seats.passengers.len();
+        }
+        Packet::PlayerRotation(turn) => {
+            *TURN.lock().unwrap() = Some([turn.y_rot, turn.x_rot]);
+        }
+        Packet::SwingAnimation(swing) if pig.as_ref().is_some_and(|p| p.id == swing.entity_id.0) => {
+            *SWUNG.lock().unwrap() = true;
         }
         Packet::EntityPositionSync(sync) => {
             if let Some(pig) = pig.as_mut().filter(|pig| pig.id == sync.id.0)
@@ -180,6 +202,59 @@ async fn edit(bot: &Client) -> Result<()> {
     })
     .await?;
     println!("Storage written and slots cleared");
+    command_entities(bot).await
+}
+
+async fn command_entities(bot: &Client) -> Result<()> {
+    run(
+        bot,
+        &[
+            "attribute @s max_health base set 30",
+            "attribute @s max_health modifier add bot:more 4 add_value",
+            "effect give @s instant_health 1 5 true",
+        ],
+    );
+    wait_for(bot, "health never rose to 34", || {
+        Ok(*BASE.lock().unwrap() == Some(30.) && bot.health()? == 34.)
+    })
+    .await?;
+    run(bot, &["damage @s 4 magic"]);
+    wait_for(bot, "damage never landed", || Ok(bot.health()? == 30.)).await?;
+    // Too much health for the new maximum is lost.
+    run(
+        bot,
+        &[
+            "attribute @s max_health modifier remove bot:more",
+            "attribute @s max_health base set 24",
+        ],
+    );
+    wait_for(bot, "health stayed above its maximum", || Ok(bot.health()? == 24.)).await?;
+
+    run(bot, &["rotate @s 90 20"]);
+    wait_for(bot, "never turned", || {
+        Ok(*TURN.lock().unwrap() == Some([90., 20.]))
+    })
+    .await?;
+    run(bot, &["swing @n[tag=p]", "ride @s mount @n[tag=p]"]);
+    wait_for(bot, "never sat on the pig", || {
+        Ok(*ABOARD.lock().unwrap() == 1 && *SWUNG.lock().unwrap())
+    })
+    .await?;
+    run(bot, &["ride @s dismount"]);
+    wait_for(bot, "never got off the pig", || Ok(*ABOARD.lock().unwrap() == 0)).await?;
+
+    run(
+        bot,
+        &[
+            "item replace entity @s weapon with diamond_sword",
+            "enchant @s sharpness 3",
+            "execute if data entity @s SelectedItem.components.\"minecraft:enchantments\"{\"minecraft:sharpness\":3} run give @s emerald",
+            "execute store result storage bot:kit computed int 1 run compute default integer {type:\"add\",inputs:[20,22]}",
+            "execute if data storage bot:kit {computed:42} run give @s emerald",
+        ],
+    );
+    holds(bot, ItemKind::Emerald, 2).await?;
+    println!("Attributes, damage, turns, seats, enchanting and sums checked");
     Ok(())
 }
 
@@ -187,9 +262,9 @@ async fn check(bot: &Client) -> Result<()> {
     wait_for_spawn(bot).await?;
     run(
         bot,
-        &["execute if data storage bot:kit {name:\"Kit\",sum:5} if data entity @n[tag=p] {Glowing:1b} run give @s nether_star"],
+        &["execute if data storage bot:kit {name:\"Kit\",sum:5} if data entity @n[tag=p] {Glowing:1b} if data entity @s attributes[{id:\"minecraft:max_health\",base:24d}] run give @s nether_star"],
     );
     holds(bot, ItemKind::NetherStar, 1).await?;
-    println!("Storage and the edited pig survived restart");
+    println!("Storage, the edited pig and an attribute survived restart");
     Ok(())
 }

@@ -175,6 +175,11 @@ pub(super) static ALLAY: MobType = MobType {
     height: 0.6_f32 as f64,
     eye_height: 0.36_f32 as f64,
     speed: 0.1_f32 as f64,
+    riding: &Riding {
+        rider_offset: SPRITE_RIDER.rider_offset,
+        boat_offset: 0.,
+        ..Riding::ANIMAL
+    },
     navigation: &Air {
         home: |_| None,
         lofty: false,

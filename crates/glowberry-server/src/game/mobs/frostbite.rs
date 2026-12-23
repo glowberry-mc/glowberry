@@ -88,11 +88,10 @@ impl Game {
                     weapon,
                 },
             );
-            let swing = encode(&play::HandSwing {
-                stab_ticks: None,
-                entity_id: owner.0,
-                hand: glowberry_protocol::packets::block::Hand::Main,
-            });
+            let swing = encode(&play::HandSwing::whack(
+                owner.0,
+                glowberry_protocol::packets::block::Hand::Main,
+            ));
             self.broadcast_entity(owner.0, swing);
             if !silent {
                 let pitch = 0.4 / (self.rng.next_f32() * 0.4 + 0.8);

@@ -58,7 +58,7 @@ impl Ray {
         Self {
             origin: actor.eye_position(),
             direction: [-yaw_sin * pitch_cos, -pitch_sin, yaw_cos * pitch_cos],
-            reach: if actor.creative { 5.0 } else { 4.5 },
+            reach: actor.reach,
         }
     }
 
@@ -303,7 +303,8 @@ impl Ray {
             }
             exit = exit.min(a.max(b));
         }
-        if exit <= 0.0 || entry > exit {
+        // Only just touching something at its very end isn't a hit.
+        if exit <= 0.0 || entry > exit || entry >= self.reach {
             return None;
         }
         if entry < 0.0 {

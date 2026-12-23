@@ -352,7 +352,8 @@ case "$mode" in
         grep -Fq "Pig named, lit and moved" bot.txt
         grep -Fq "Slots set and an open chest filled and emptied" bot.txt
         grep -Fq "Storage written and slots cleared" bot.txt
-        grep -Fq "Storage and the edited pig survived restart" bot.txt
+        grep -Fq "Attributes, damage, turns, seats, enchanting and sums checked" bot.txt
+        grep -Fq "Storage, the edited pig and an attribute survived restart" bot.txt
         ;;
     execute) grep -Fq "Execute forks, tags, scores and Nether verified" bot.txt ;;
     admin) grep -Fq "Permission changes and whitelist disconnect verified" bot.txt ;;

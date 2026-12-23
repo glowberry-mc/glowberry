@@ -1,4 +1,4 @@
-use super::{Game, GameMode, ItemStack, bows::hand_slot, mobs::distance_to_box};
+use super::{Game, GameMode, ItemStack, bows::hand_slot};
 use crate::{
     block::relative,
     entity::{FRAMES, Slot, frame::Frame},
@@ -132,7 +132,7 @@ impl Game {
             || frame.fixed
             || frame.removed
             || player.game_mode == GameMode::Spectator
-            || distance_to_box(player.actor().eye_position(), frame.bounds()) > 36.
+            || !player.reaches(frame.bounds())
         {
             return true;
         }
@@ -164,16 +164,18 @@ impl Game {
         true
     }
 
-    pub(super) fn hit_wall_entity(&mut self, slot: Slot, creative: bool, break_all: bool) {
+    /// Returns whether the hit did anything.
+    pub(super) fn hit_wall_entity(&mut self, slot: Slot, creative: bool, break_all: bool) -> bool {
         if slot.pool() == crate::entity::PAINTINGS {
-            if creative || !self.entities.painting(slot).saved.invulnerable() {
+            let breaks = creative || !self.entities.painting(slot).saved.invulnerable();
+            if breaks {
                 self.break_painting(slot, creative);
             }
-            return;
+            return breaks;
         }
         let frame = self.entities.frame_mut(slot);
         if frame.removed || (!creative && frame.protected()) {
-            return;
+            return false;
         }
         let pos = frame.position();
         let id = frame.id;
@@ -206,6 +208,7 @@ impl Game {
                 self.mob_drop(pos, item);
             }
         }
+        true
     }
 
     pub(super) fn tick_frame(&mut self, slot: Slot) {

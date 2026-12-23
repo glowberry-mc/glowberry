@@ -124,7 +124,7 @@ impl Game {
                 },
             );
         }
-        self.unpack_vehicle(slot, self.players[index].effects.luck());
+        self.unpack_vehicle(slot, self.players[index].luck());
         self.close_open_container(index, false);
         let (id, _, pos) = self.entities.identity(slot);
         let cargo = self.entities.cargo(slot);

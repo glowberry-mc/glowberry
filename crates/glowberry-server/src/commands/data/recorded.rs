@@ -13,7 +13,7 @@ use glowberry_protocol::{
 };
 
 use super::super::{
-    replay::{Replay, hex, plain},
+    replay::{Replay, changed_alike, hex, plain, shown},
     snbt, *,
 };
 
@@ -308,6 +308,42 @@ fn known(mode: &str, kind: &str, line: &str) -> bool {
                     .iter()
                     .any(|test| line.contains(test))
         }
+        // Nothing reads the ones that packs and the jar give a name.
+        "compute_command" => {
+            // Nor can these conditions be read, here or in `/execute`.
+            let conditions = [
+                "damage_source_properties",
+                "entity_properties",
+                "entity_scores",
+                "killed_by_player",
+                "location_check",
+                "survives_explosion",
+                "weather_check",
+            ];
+            line.contains("environment_attribute")
+                || conditions.iter().any(|condition| line.contains(condition))
+                || line.split(' ').any(|word| {
+                    let named = ["p:", "minecraft:brewing/", "minecraft:c"];
+                    named.iter().any(|start| word.starts_with(start)) || word.contains("[\"p:")
+                })
+        }
+        // What gear and effects do for an attribute is worked out when it is
+        // read, so a command can't take it away. Players heal and get hurt as
+        // time passes for them.
+        "attributes" => {
+            let worked_out = ["armor.chestplate", "effect.speed", "base_attack_damage"];
+            worked_out.iter().any(|id| line.contains(id))
+                || line.ends_with("Alice armor get")
+                || line.ends_with("Alice attack_damage get")
+                || line == "data get entity Alice attributes"
+                || line == "data get entity Alice Health"
+        }
+        // Slimes come in any size. The lists of the others differ over a base
+        // that `/attribute` gives alike.
+        _ if mode.starts_with("attribute_bases") => {
+            ["magma_cube", "slime"].contains(&kind)
+                || ["rabbit", "wither_skeleton"].contains(&kind) && line.starts_with("data get ")
+        }
         "air" => line.contains("minecraft:nope"),
         // An item that is emptied goes at once and not on its next tick.
         "slots0" => kind == "item",
@@ -337,6 +373,16 @@ fn known(mode: &str, kind: &str, line: &str) -> bool {
     }
 }
 
+/// Compares what `data get ... attributes` answered: the list, or that there
+/// is none.
+fn lists_alike(ours: &str, theirs: &str) -> bool {
+    let [ours, theirs] = [ours, theirs].map(|said| {
+        let list = &said[said.find('[')?..said.rfind(']')? + 1];
+        shown(list)
+    });
+    changed_alike(ours.as_ref(), theirs.as_ref())
+}
+
 fn replay(mode: &'static str) {
     let Some(dir) = std::env::var_os("GLOWBERRY_DATA_TRACE").map(PathBuf::from) else {
         return;
@@ -346,7 +392,8 @@ fn replay(mode: &'static str) {
         .lines()
         .map(|row| row.split('\t').collect::<Vec<_>>())
         .peekable();
-    let start = rows.next().unwrap();
+    // One with packs says where it kept them first.
+    let start = rows.find(|row| row[0] == "start").unwrap();
     let mut trace = Trace {
         replay: Replay::open(tempfile::tempdir().unwrap(), start[1]),
         mode,
@@ -417,7 +464,10 @@ fn replay(mode: &'static str) {
                 replay.arrive();
                 replay.chat();
             }
-            "frozen" => replay.frozen = true,
+            "frozen" => {
+                replay.frozen = true;
+                replay.run("tick freeze");
+            }
             "step" => {
                 let ticks: usize = row[1].parse().unwrap();
                 replay.run(&format!("tick step {ticks}"));
@@ -429,8 +479,9 @@ fn replay(mode: &'static str) {
                 replay.game.world.store_command_data(row[1], data);
             }
             // Kinds that aren't simulated can't be summoned.
-            "do" if ABSENT.iter().any(|kind| {
-                row[1].starts_with(&format!("summon {kind} "))
+            "do" if (row[1].strip_prefix("summon ")).is_some_and(|rest| {
+                let kind = rest.split(' ').next().unwrap();
+                (mode.starts_with("attribute_bases") || ABSENT.contains(&kind))
                     && replay.game.summonable_name(kind).is_none()
             }) =>
             {
@@ -466,10 +517,16 @@ fn replay(mode: &'static str) {
                 let said = ours(replay.run(row[1]));
                 // Whether bare hands and heads are saved at all varies.
                 let bare = |said: &str| said.contains("(equipment)") || said.ends_with(", {})");
+                // A stack that was summoned without a count keeps none.
+                let theirs = match mode {
+                    "enchant" => theirs.replace("{offhand:{count:1,", "{offhand:{"),
+                    _ => theirs,
+                };
                 if row[1].ends_with(" equipment") && bare(&said) && bare(&theirs) {
                     continue;
                 }
-                if !known(mode, kind, about) {
+                let listed = row[1].ends_with(" attributes") && lists_alike(&said, &theirs);
+                if !listed && !known(mode, kind, about) {
                     trace.check(row[1], said, theirs);
                 }
             }
@@ -479,12 +536,24 @@ fn replay(mode: &'static str) {
                 rows.next_if(|row| row[0] == "outcome");
             }
             "value" => {
+                if mode == "attributes" {
+                    // Players have their turns in a frozen world too.
+                    replay.tick();
+                }
                 replay.seen = Some(Vec::new());
                 let (said, outcome) = replay.value(row[1]);
                 let sent = sent(&replay.seen.take().unwrap());
                 let expected = rows.next_if(|row| row[0] == "outcome").unwrap();
                 if known(mode, kind, about) {
                     follow = mode.starts_with("compute");
+                    continue;
+                }
+                if row[1].starts_with("data get ") && row[1].ends_with(" attributes") {
+                    let said = ours(said);
+                    if !lists_alike(&said, &theirs) {
+                        trace.check(row[1], said, theirs);
+                    }
+                    trace.checked += 1;
                     continue;
                 }
                 let refused = expected[1] == "-1";
@@ -597,6 +666,14 @@ modes! {
     second_comparators_match_vanilla: "comparators1",
     third_comparators_match_vanilla: "comparators2",
     fourth_comparators_match_vanilla: "comparators3",
+    attributes_match_vanilla: "attributes",
+    attribute_ranges_match_vanilla: "attribute_ranges",
+    first_attribute_bases_match_vanilla: "attribute_bases0",
+    second_attribute_bases_match_vanilla: "attribute_bases1",
+    third_attribute_bases_match_vanilla: "attribute_bases2",
+    enchanting_matches_vanilla: "enchant",
+    computing_matches_vanilla: "compute_command",
+    invalid_numbers_match_vanilla: "compute_invalid",
 }
 
 /// The trees sent at each permission level.

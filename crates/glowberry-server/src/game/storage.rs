@@ -248,7 +248,7 @@ impl Game {
                         );
                     }
                     self.world
-                        .roll_container_loot(at, self.players[index].effects.luck());
+                        .roll_container_loot(at, self.players[index].luck());
                     if self.world.waiting_for_map(at) {
                         self.players[index].waiting_chest = Some(pos);
                         return;

@@ -51,6 +51,15 @@ pub(super) enum Provider {
     If(Compound, Box<Provider>, Option<Box<Provider>>),
 }
 
+/// A number, or why there isn't one.
+type Outcome<T> = Result<Result<T, Cow<'static, str>>, CommandError>;
+
+const OVERFLOW: &str = "integer overflow";
+
+fn unfit(number: &impl std::fmt::Display) -> Cow<'static, str> {
+    format!("Value {number} can't be safely converted to int").into()
+}
+
 impl Kind {
     fn registry(self) -> &'static str {
         match self {
@@ -269,16 +278,17 @@ impl Provider {
         })
     }
 
-    fn int(&self, game: &mut Game, whose: Option<&str>) -> Result<Option<i32>, CommandError> {
+    fn int(&self, game: &mut Game, whose: Option<&str>) -> Outcome<i32> {
         // Everything is worked out in full first and has to fit at the end.
         let wide = match self {
-            Self::Int(n) => return Ok(Some(*n)),
+            Self::Int(n) => return Ok(Ok(*n)),
             Self::Float(n) => i128::from(*n as i64),
             Self::Truncate(input) => {
-                let Some(n) = input.float(game, whose)? else {
-                    return Ok(None);
+                let n = match input.float(game, whose)? {
+                    Ok(n) => n,
+                    Err(n) => return Ok(Err(unfit(&n))),
                 };
-                n as i128
+                i128::from(n as i64)
             }
             Self::Many(how, inputs) => {
                 let mut total: i128 = match how {
@@ -288,8 +298,9 @@ impl Provider {
                     Many::Min => i32::MAX.into(),
                 };
                 for input in inputs {
-                    let Some(n) = input.int(game, whose)?.map(i128::from) else {
-                        return Ok(None);
+                    let n = match input.int(game, whose)? {
+                        Ok(n) => i128::from(n),
+                        Err(why) => return Ok(Err(why)),
                     };
                     total = match how {
                         Many::Add | Many::Avg => total + n,
@@ -304,25 +315,31 @@ impl Provider {
                 total
             }
             Self::Pair(how, pair) => {
-                let (Some(a), Some(b)) = (pair[0].int(game, whose)?, pair[1].int(game, whose)?)
-                else {
-                    return Ok(None);
+                let (a, b) = match (pair[0].int(game, whose)?, pair[1].int(game, whose)?) {
+                    (Ok(a), Ok(b)) => (a, b),
+                    (Err(why), _) | (_, Err(why)) => return Ok(Err(why)),
                 };
                 let result = match how {
+                    Pair::Div | Pair::Mod | Pair::FloorDiv | Pair::FloorMod if b == 0 => {
+                        return Ok(Err("/ by zero".into()));
+                    }
                     Pair::Sub => a.checked_sub(b),
                     Pair::Div => a.checked_div(b),
-                    Pair::Mod => a.checked_rem(b),
+                    Pair::Mod => Some(a.wrapping_rem(b)),
                     Pair::FloorDiv => a
                         .checked_div(b)
                         .map(|n| n - i32::from(a % b != 0 && (a < 0) != (b < 0))),
-                    Pair::FloorMod => a.checked_rem(b).map(|n| {
+                    Pair::FloorMod => Some(a.wrapping_rem(b)).map(|n| {
                         if n != 0 && (n < 0) != (b < 0) {
                             n + b
                         } else {
                             n
                         }
                     }),
-                    Pair::Pow if a == 0 && b == 0 => None,
+                    Pair::Pow if a == 0 && b == 0 => {
+                        return Ok(Err("Result of 0 to the power of 0 is undefined".into()));
+                    }
+                    Pair::Pow if b < 0 => return Ok(Err("negative exponent".into())),
                     Pair::Pow => u32::try_from(b).ok().and_then(|b| a.checked_pow(b)),
                     Pair::Uniform if a >= b => Some(a),
                     Pair::Uniform => {
@@ -336,19 +353,24 @@ impl Provider {
                         Some(a.wrapping_add_unsigned(step))
                     }
                 };
-                return Ok(result);
+                return Ok(result.ok_or(OVERFLOW.into()));
             }
             Self::Abs(input) => {
-                return Ok(input.int(game, whose)?.and_then(i32::checked_abs));
+                return Ok(input.int(game, whose)?.and_then(|n| {
+                    let why = "Overflow to represent absolute value of Integer.MIN_VALUE";
+                    n.checked_abs().ok_or(why.into())
+                }));
             }
             Self::Negate(input) => {
-                return Ok(input.int(game, whose)?.and_then(i32::checked_neg));
+                return Ok(input
+                    .int(game, whose)?
+                    .and_then(|n| n.checked_neg().ok_or(OVERFLOW.into())));
             }
             Self::Binomial(pair) => {
-                let (Some(tries), Some(chance)) =
-                    (pair[0].int(game, whose)?, pair[1].float(game, whose)?)
-                else {
-                    return Ok(None);
+                let (tries, chance) = match (pair[0].int(game, whose)?, pair[1].float(game, whose)?)
+                {
+                    (Ok(tries), Ok(chance)) => (tries, chance),
+                    (Err(why), _) | (_, Err(why)) => return Ok(Err(why)),
                 };
                 // Nothing here is worth holding a tick up for.
                 let tries = tries.clamp(0, 1 << 20);
@@ -359,16 +381,14 @@ impl Provider {
             Self::Score(name, objective) => {
                 game.flush_scores();
                 let board = game.world.board();
-                return Ok(Some(
-                    scoreboard::scores::objective(board, objective)
-                        .ok()
-                        .zip(name.as_deref().or(whose))
-                        .and_then(|(id, name)| board.score(name, id))
-                        .map_or(0, |score| score.value),
-                ));
+                return Ok(Ok(scoreboard::scores::objective(board, objective)
+                    .ok()
+                    .zip(name.as_deref().or(whose))
+                    .and_then(|(id, name)| board.score(name, id))
+                    .map_or(0, |score| score.value)));
             }
             Self::Stored(id, path) => {
-                return Ok(Some(match stored(game, id, path.as_deref()) {
+                return Ok(Ok(match stored(game, id, path.as_deref()) {
                     Some(Tag::Long(n)) => n as i32,
                     Some(tag) => tag.as_double().unwrap_or(0.0) as i32,
                     None => 0,
@@ -377,14 +397,14 @@ impl Provider {
             Self::Weighted(_) | Self::If(..) => {
                 return match self.chosen(game)? {
                     Some(input) => input.int(game, whose),
-                    None => Ok(Some(0)),
+                    None => Ok(Ok(0)),
                 };
             }
         };
-        Ok(i32::try_from(wide).ok())
+        Ok(i32::try_from(wide).map_err(|_| unfit(&wide)))
     }
 
-    fn float(&self, game: &mut Game, whose: Option<&str>) -> Result<Option<f32>, CommandError> {
+    fn float(&self, game: &mut Game, whose: Option<&str>) -> Outcome<f32> {
         let number = match self {
             Self::Float(n) => *n,
             Self::Many(how, inputs) => {
@@ -395,8 +415,9 @@ impl Provider {
                     Many::Min => f32::MAX,
                 };
                 for input in inputs {
-                    let Some(n) = input.float(game, whose)? else {
-                        return Ok(None);
+                    let n = match input.float(game, whose)? {
+                        Ok(n) => n,
+                        Err(why) => return Ok(Err(why)),
                     };
                     total = match how {
                         Many::Add | Many::Avg => total + n,
@@ -406,25 +427,25 @@ impl Provider {
                     };
                 }
                 if *how == Many::Avg {
-                    total /= inputs.len().max(1) as f32;
+                    total /= inputs.len() as f32;
                 }
                 total
             }
             Self::Pair(how, pair) => {
-                let (Some(a), Some(b)) = (pair[0].float(game, whose)?, pair[1].float(game, whose)?)
-                else {
-                    return Ok(None);
+                let (a, b) = match (pair[0].float(game, whose)?, pair[1].float(game, whose)?) {
+                    (Ok(a), Ok(b)) => (a, b),
+                    (Err(why), _) | (_, Err(why)) => return Ok(Err(why)),
                 };
                 match how {
                     Pair::Sub => a - b,
                     Pair::Div => a / b,
                     Pair::Mod => a % b,
-                    Pair::Pow if a == 0.0 && b == 0.0 => return Ok(None),
+                    Pair::Pow if a == 0.0 && b == 0.0 => f32::NAN,
                     Pair::Pow => f64::from(a).powf(f64::from(b)) as f32,
                     Pair::Uniform if a >= b => a,
                     Pair::Uniform => a + game.world.rng.next_f32() * (b - a),
                     // Only integers have these.
-                    Pair::FloorDiv | Pair::FloorMod => return Ok(None),
+                    Pair::FloorDiv | Pair::FloorMod => f32::NAN,
                 }
             }
             Self::Abs(input) => return Ok(input.float(game, whose)?.map(f32::abs)),
@@ -441,7 +462,18 @@ impl Provider {
             }
         };
         // Never a minus zero.
-        Ok(number.is_finite().then_some(number + 0.0))
+        Ok(if number.is_finite() {
+            Ok(number + 0.0)
+        } else if number.is_nan() {
+            Err("NaN".into())
+        } else {
+            Err(if number > 0.0 {
+                "Infinity"
+            } else {
+                "-Infinity"
+            }
+            .into())
+        })
     }
 
     /// Which of several this comes down to.
@@ -475,15 +507,30 @@ fn stored(game: &Game, id: &str, path: Option<&Path>) -> Option<Tag> {
     path?.only(whole).ok().map(Cow::into_owned)
 }
 
-/// `compute` and what it can be worked out for.
-pub(super) fn sources(run: NativeExecute) -> Builder {
+/// `/compute`. Built to the datapack probe's `compute` and
+/// `compute_invalid` recordings.
+pub(super) fn register(commands: &mut Dispatcher) {
+    commands.register(sources(compute, true).requires(2));
+}
+
+/// `compute` and what it can be worked out for. Only the command of its own
+/// scales a float.
+pub(super) fn sources(run: NativeExecute, scaled: bool) -> Builder {
     let literal = Builder::literal;
     let kinds = |node: Builder, context: &'static str| {
         let provider = |float| {
             Builder::argument("provider", CommandArgument::Provider { float, context })
                 .executes(run)
         };
-        node.then(literal("float").then(provider(true)))
+        let mut float = provider(true);
+        if scaled {
+            let scale = CommandArgument::Float {
+                min: None,
+                max: None,
+            };
+            float = float.then(Builder::argument("scale", scale).executes(run));
+        }
+        node.then(literal("float").then(float))
             .then(literal("integer").then(provider(false)))
     };
     let entity = CommandArgument::Entity {
@@ -505,7 +552,7 @@ pub(super) fn sources(run: NativeExecute) -> Builder {
         )))
 }
 
-/// Works out the number a command asks for, if it does.
+/// Works out the number `/data` asks for, if it does.
 pub(super) fn value(
     game: &mut Game,
     sender: Sender,
@@ -514,30 +561,77 @@ pub(super) fn value(
     let Some(Argument::Provider(provider, float)) = context.get("provider") else {
         return Ok(None);
     };
-    if context.get("computePos").is_some() {
-        let pos = world::resolve_block_pos(game, sender, context, "computePos").expect("required");
-        if game
-            .world
-            .loaded(crate::world::chunk::ChunkPos::of_block(pos))
-            .is_none()
-        {
-            return Err(CommandError::new("argument.pos.unloaded"));
-        }
-    }
-    let target = if context.get("computeTarget").is_some() {
-        Some(
-            *context
-                .selection("computeTarget", game, sender)
-                .first()
-                .ok_or_else(|| CommandError::new("argument.entity.notfound.entity"))?,
-        )
-    } else {
-        let mut own = Cursor::new("@s", 0);
-        Selector::parse(&mut own, true, false, false)?
-            .select_entities(game, sender.origin(game))
-            .into_iter()
-            .next()
-    };
-    let whose = target.and_then(|target| scoreboard::holder(game, target));
+    let whose = subject(game, sender, context)?.or_else(|| own_name(game, sender));
     provider.tag(game, whose.as_deref(), *float).map(Some)
+}
+
+/// Checks what the numbers are for, and names it if it is an entity.
+fn subject(
+    game: &Game,
+    sender: Sender,
+    context: &Context<'_>,
+) -> Result<Option<String>, CommandError> {
+    if let Some(pos) = world::resolve_block_pos(game, sender, context, "computePos") {
+        world::check_pos_loaded(game, pos)?;
+    }
+    if context.get("computeTarget").is_none() {
+        return Ok(None);
+    }
+    let targets = context.selection("computeTarget", game, sender);
+    match targets.first() {
+        Some(&target) => Ok(scoreboard::holder(game, target)),
+        None => Err(CommandError::new("argument.entity.notfound.entity")),
+    }
+}
+
+/// Whoever runs the command, as the scoreboard knows them.
+fn own_name(game: &Game, sender: Sender) -> Option<String> {
+    let own = Selector::parse(&mut Cursor::new("@s", 0), true, false, false).ok()?;
+    let own = own.select_entities(game, sender.origin(game));
+    scoreboard::holder(game, *own.first()?)
+}
+
+fn compute(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+    let Some(Argument::Provider(provider, float)) = context.get("provider") else {
+        unreachable!()
+    };
+    // Scores are always the sender's own here, even with an entity named.
+    subject(game, sender, context)?;
+    let whose = own_name(game, sender);
+    let (result, key, args): (_, _, Vec<TranslationArg>) = if *float {
+        let scale = match context.get("scale") {
+            Some(&Argument::Float(scale)) => scale,
+            _ => 1.0,
+        };
+        match provider.float(game, whose.as_deref())? {
+            Err(why) => return Err(invalid(why)),
+            Ok(n) => {
+                let rounded = (n * scale).floor() as i32;
+                if rounded as f32 == n && rounded != i32::MAX {
+                    (rounded, "exact", vec![rounded.into()])
+                } else {
+                    (rounded, "rounded", vec![n.into(), rounded.into()])
+                }
+            }
+        }
+    } else {
+        match provider.int(game, whose.as_deref())? {
+            Err(why) => return Err(invalid(why)),
+            Ok(n) => (n, "exact", vec![n.into()]),
+        }
+    };
+    context.result.set(Some(result));
+    // Vanilla's language file has these under `command`, so a client shows
+    // the key. That is what it is sent.
+    let key = format!("commands.compute.result.unnamed.{key}");
+    feedback(game, sender, Text::translate(key, args));
+    Ok(())
+}
+
+fn invalid(why: Cow<'static, str>) -> CommandError {
+    CommandError::with_args(
+        "commands.compute.result.unnamed.invalid",
+        [why.into_owned().into()],
+        None,
+    )
 }

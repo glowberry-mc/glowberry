@@ -349,6 +349,19 @@ pub(crate) enum Scaling {
     WhenCausedByLivingNonPlayer,
 }
 
+/// What a hurt player sounds like, in the order of [`HURT_SOUNDS`].
+pub(crate) const HURT_EFFECTS: [&str; 6] = [
+    "hurt", "thorns", "drowning", "burning", "poking", "freezing",
+];
+pub(crate) const HURT_SOUNDS: [&str; 6] = [
+    "minecraft:entity.player.hurt",
+    "minecraft:entity.player.hurt",
+    "minecraft:entity.player.hurt_drown",
+    "minecraft:entity.player.hurt_on_fire",
+    "minecraft:entity.player.hurt_sweet_berry_bush",
+    "minecraft:entity.player.hurt_freeze",
+];
+
 /// Damage type properties in registry order. The image stores enum discriminants.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -357,7 +370,9 @@ pub struct Damage {
     pub message: Str,
     pub variant: u8,
     pub scaling: u8,
-    padding: [u8; 2],
+    /// Index in [`HURT_SOUNDS`].
+    pub effect: u8,
+    padding: u8,
 }
 
 /// Timeline metadata in `minecraft:timeline` registry order.
@@ -471,7 +486,12 @@ fn registry_nbt(
                         }
                         _ => return Err(invalid()),
                     } as u8,
-                    padding: [0; 2],
+                    effect: {
+                        let effect = json["effects"].as_str().unwrap_or(HURT_EFFECTS[0]);
+                        let index = HURT_EFFECTS.iter().position(|&name| name == effect);
+                        index.ok_or_else(invalid)? as u8
+                    },
+                    padding: 0,
                 });
             }
             nbt.clear();
