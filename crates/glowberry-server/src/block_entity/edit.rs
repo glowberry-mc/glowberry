@@ -50,10 +50,6 @@ pub fn tidy(nbt: &mut Compound, before: &Compound) {
         tag.as_compound()
             .is_some_and(|item| ItemStack::from_nbt(item).is_ok())
     };
-    let known = |tag: &Tag| {
-        let id = tag.as_str().unwrap_or_default();
-        item(&Tag::compound(Compound::new().with("id", id)))
-    };
     let mut spoilt: Vec<&str> = vec!["keepPacked"];
     if nbt.str("LootTable").is_none() {
         nbt.remove("LootTableSeed");
@@ -70,13 +66,6 @@ pub fn tidy(nbt: &mut Compound, before: &Compound) {
             nbt.remove("SpawnData");
         }
         _ => {}
-    }
-    // A pot has four sides and none of them can be a guess.
-    if nbt
-        .list("sherds")
-        .is_none_or(|sides| sides.len() != 4 || !sides.iter().all(known))
-    {
-        spoilt.push("sherds");
     }
     // One layer that isn't a pattern spoils them all.
     if !nbt.list("patterns").is_some_and(readable_patterns) {
@@ -117,6 +106,27 @@ pub fn tidy(nbt: &mut Compound, before: &Compound) {
             .filter(|tag| is_bee(tag).is_some())
             .cloned()
             .collect();
+    }
+    // A pot loses only the sides that aren't items. One can be just its name.
+    if nbt.get("sherds") != before.get("sherds")
+        && let Some(sherds) = nbt.remove("sherds")
+    {
+        let mut kept = Compound::new();
+        for side in ["back", "left", "right", "front"] {
+            let Some(tag) = sherds.as_compound().and_then(|sides| sides.get(side)) else {
+                continue;
+            };
+            let sherd = match tag.as_str() {
+                Some(id) => Tag::compound(Compound::new().with("id", id)),
+                None => tag.clone(),
+            };
+            if item(&sherd) {
+                kept.insert(side, sherd);
+            }
+        }
+        if !kept.is_empty() {
+            nbt.insert("sherds", kept);
+        }
     }
     if nbt.get("item") != before.get("item")
         && let Some(stack) = nbt.compound("item").map(ItemStack::from_nbt)
