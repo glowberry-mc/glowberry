@@ -33,9 +33,6 @@ use crate::{
     world::chunk::ChunkPos,
 };
 
-/// How far past its box a fireball still counts as touching something.
-const SMALL_HIT_MARGIN: f64 = 0.3;
-const LARGE_HIT_MARGIN: f64 = 0.15;
 /// Tracked 64 blocks out, and refreshed every ten ticks: the client flies
 /// it on its own in between.
 const TRACKING_RANGE: f64 = 64.0;
@@ -358,6 +355,11 @@ impl Game {
         if !spit {
             fireball.accelerate(wet);
         }
+        if fireball.thrown.is_none_or(Thrown::is_wind) {
+            // Whatever flies under its own power slowly turns its back.
+            let back = fireball.velocity.map(|axis| -axis);
+            projectile::turn_towards(&mut fireball.rotation, back);
+        }
         let end: [f64; 3] = std::array::from_fn(|axis| before[axis] + fireball.velocity[axis]);
 
         let ray = Ray::between(before, end);
@@ -382,13 +384,9 @@ impl Game {
         let large = fireball.blast.is_some();
         let thrown = fireball.thrown;
         let is_thrown = thrown.is_some();
-        let margin = if is_thrown || matches!(fireball.blast, Some(Blast::Skull { .. })) {
-            f64::from((f32::from(fireball.flight_ticks.saturating_sub(2)) / 20.0).min(0.3))
-        } else if large {
-            LARGE_HIT_MARGIN
-        } else {
-            SMALL_HIT_MARGIN
-        };
+        // The longer it has flown, the further past a box it still hits.
+        let margin =
+            f64::from((f32::from(fireball.flight_ticks.saturating_sub(2)) / 20.0).min(0.3));
         let turned_back = |victim| thrown.is_none_or(Thrown::bounces) && self.deflects(victim);
         let mut hit: Option<(Living, f64, f64)> = None;
         let mut consider = |victim, uuid: u128, position: [f64; 3], bounds: Aabb| {
@@ -534,9 +532,9 @@ impl Game {
             fireball.pos = end;
         }
         let fireball = self.entities.fireball_mut(slot);
-        if rocket {
+        if rocket || spit {
             projectile::turn_towards(&mut fireball.rotation, fireball.velocity);
-        } else {
+        } else if thrown.is_some_and(|kind| !kind.is_wind()) {
             fireball.rotation = projectile::angles(fireball.velocity);
         }
         fireball.removed |= fireball.pos[1] < f64::from(self.world.min_y() - 64);

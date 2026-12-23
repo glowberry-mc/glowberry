@@ -1,0 +1,101 @@
+# What a hand can do to a cube, and what size it comes in.
+plot bare
+cmd summon sulfur_cube 8.5 80 8.5 {}
+tick 2
+plot rolled
+cmd summon sulfur_cube 8.5 80 8.5
+tick 1
+cmd summon sulfur_cube 10.5 80 8.5
+cmd summon sulfur_cube 6.5 80 8.5
+cmd summon sulfur_cube 4.5 80 8.5
+cmd summon sulfur_cube 12.5 80 8.5
+tick 1
+plot sizes
+cmd summon sulfur_cube 3.5 80 8.5 {Size:0,NoAI:1b}
+cmd summon sulfur_cube 6.5 80 8.5 {Size:1,NoAI:1b}
+cmd summon sulfur_cube 9.5 80 8.5 {Size:2,NoAI:1b}
+cmd summon sulfur_cube 12.5 80 8.5 {Size:5,NoAI:1b}
+cmd summon sulfur_cube 12.5 80 3.5 {Age:-24000,NoAI:1b}
+tick 2
+plot feed
+cmd summon sulfur_cube 8.5 80 8.5 {NoAI:1b}
+cmd item replace entity Alice weapon.mainhand with slime_ball 8
+Alice tap e1 0 0.5 0
+tick 3
+Alice tap e1 0 0.5 0
+tick 3
+plot feedsmall
+cmd summon sulfur_cube 8.5 80 8.5 {Size:0,NoAI:1b}
+cmd item replace entity Alice weapon.mainhand with slime_ball 8
+Alice tap e1 0 0.5 0
+tick 3
+Alice tap e1 0 0.5 0
+tick 3
+plot block
+cmd summon sulfur_cube 8.5 80 8.5 {}
+cmd item replace entity Alice weapon.mainhand with dirt 8
+Alice tap e1 0 0.5 0
+trace 30
+Alice tap e1 0 0.5 0
+tick 3
+cmd item replace entity Alice weapon.mainhand with shears
+Alice tap e1 0 0.5 0
+trace 30
+plot blocksmall
+cmd summon sulfur_cube 8.5 80 8.5 {Size:0}
+cmd item replace entity Alice weapon.mainhand with dirt 8
+Alice tap e1 0 0.5 0
+trace 5
+plot bucket
+cmd summon sulfur_cube 8.5 80 8.5 {}
+cmd item replace entity Alice weapon.mainhand with bucket 3
+Alice tap e1 0 0.5 0
+tick 3
+plot young
+cmd summon sulfur_cube 8.5 80 8.5 {Age:-24000}
+cmd item replace entity Alice weapon.mainhand with slime_ball 8
+Alice tap e1 0 0.5 0
+tick 3
+cmd item replace entity Alice weapon.mainhand with dirt 8
+Alice tap e1 0 0.5 0
+tick 1
+plot grown
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1}
+cmd item replace entity Alice weapon.mainhand with slime_ball 8
+Alice tap e1 0 0.5 0
+tick 3
+cmd item replace entity Alice weapon.mainhand with dirt 8
+Alice tap e1 0 0.5 0
+tick 3
+cmd item replace entity Alice weapon.mainhand with stone 8
+Alice tap e1 0 0.5 0
+tick 3
+cmd item replace entity Alice weapon.mainhand with slime_ball 8
+Alice tap e1 0 0.5 0
+tick 3
+cmd item replace entity Alice weapon.mainhand with bucket 3
+Alice tap e1 0 0.5 0
+tick 3
+plot hungry
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,Health:3f}
+cmd item replace entity Alice weapon.mainhand with slime_ball 8
+Alice tap e1 0 0.5 0
+tick 3
+plot grow
+cmd summon sulfur_cube 8.5 80 8.5 {Size:0,Age:-3,Health:3f,NoAI:1b}
+trace 6
+plot boxb1
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,Age:-1000}
+trace 1
+plot again
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1}
+cmd item replace entity Alice weapon.mainhand with dirt 8
+Alice tap e1 0 0.5 0
+tick 1
+plot egg
+Alice at 8.5 80 6.5
+cmd summon sulfur_cube 8.5 80 8.5 {Size:2,NoAI:1b}
+cmd item replace entity Alice weapon.mainhand with sulfur_cube_spawn_egg 2
+tick 2
+Alice tap e1 0 0.5 0
+tick 1

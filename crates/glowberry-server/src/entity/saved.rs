@@ -1947,8 +1947,9 @@ fn write_mob(mob: Mob) -> Compound {
         nbt.insert("Age", mob.age);
         nbt.insert("AgeLocked", mob.flags.age_locked());
         nbt.insert("ForcedAge", 0_i32);
-        if mob.villager().is_none() && (mob.ty.hooks.swimmer.is_none() || mob.ty.breeding.is_some())
-        {
+        let hooks = &mob.ty.hooks;
+        let unloving = hooks.swimmer.is_some() || hooks.scoop.is_some();
+        if mob.villager().is_none() && (!unloving || mob.ty.breeding.is_some()) {
             nbt.insert("InLove", mob.goals.in_love());
         }
     }

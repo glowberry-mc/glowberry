@@ -1,9 +1,9 @@
-//! The goal of a hopping cube: wander on a random heading, or face a
-//! target, jump every so often and push forward while in the air. It
+//! The goal of a hopping cube: wander on a random heading, or face
+//! whatever it is after, jump every so often and push forward while in the air. It
 //! can hurt any player it touches, even if it has another target.
 
 use super::{
-    Game, Pursuit, Slot, Target, distance_squared,
+    Game, Mob, Pursuit, Slot, Target, distance_squared,
     hostile::{attackable, melee_reach},
 };
 use crate::{
@@ -12,20 +12,29 @@ use crate::{
     vitals::DamageKind,
 };
 
+fn category(mob: &Mob) -> i32 {
+    if mob.ty.hostile.is_some() { 5 } else { 6 }
+}
+
 /// Reach inside which a touch counts, past the body's own box.
 const BITE_REACH: f64 = 0.828_285_648_512_600_4;
 /// A hop in the water or in lava pushes harder.
 const WET_PACE: f64 = 1.2;
 
+/// Somewhere a cube hops to.
+pub(super) struct Aim {
+    pub pos: [f64; 3],
+    /// Whether it turns that way this tick.
+    pub turns: bool,
+    /// Waits a third as long between hops.
+    pub eager: bool,
+    /// Close enough to stop pushing, though it goes on hopping.
+    pub arrived: bool,
+}
+
 impl Game {
-    /// One tick of the goal for the cube in `slot`, facing `target` (an
-    /// index into the players) if it has one.
-    pub(super) fn hop_goal(
-        &mut self,
-        slot: Slot,
-        target: Option<usize>,
-        hop: &Hop,
-    ) -> Option<Target> {
+    /// One tick of the goal for the cube in `slot`.
+    pub(super) fn hop_goal(&mut self, slot: Slot, aim: Option<Aim>, hop: &Hop) -> Option<Target> {
         let mob = self.entities.mob_mut(slot);
         let size = cube::size(mob);
         let bite = hop.bite(mob);
@@ -37,15 +46,13 @@ impl Game {
         // heading is picked every 40 to 99 ticks, but only while it stands
         // on something or swims. The move control then turns towards the
         // heading at up to 90 degrees a tick.
-        if let Some(index) = target {
-            let player = &self.players[index];
-            let [dx, dz] = [
-                player.position[0] - mob.pos[0],
-                player.position[2] - mob.pos[2],
-            ];
-            mob.yaw = approach_angle(mob.yaw, heading(dx, dz), 10.0);
-            cube::set_heading_degrees(mob, mob.yaw.rem_euclid(360.0).round() as u16 % 360);
-        } else if grounded || wet {
+        if let Some(aim) = &aim {
+            if aim.turns {
+                let [dx, dz] = [0, 2].map(|axis| aim.pos[axis] - mob.pos[axis]);
+                mob.yaw = approach_angle(mob.yaw, heading(dx, dz), 10.0);
+                cube::set_heading_degrees(mob, mob.yaw.rem_euclid(360.0).round() as u16 % 360);
+            }
+        } else if grounded || wet || mob.ticks == 0 {
             let timer = cube::wander_timer(mob);
             if timer <= 1 {
                 cube::set_wander_timer(mob, 40 + self.rng.below(60) as u8);
@@ -81,7 +88,8 @@ impl Game {
             cube::set_jump_delay(mob, left);
             0.0
         } else {
-            let fresh = hop.next_jump_delay(&mut self.rng, target.is_some() && bite.is_some());
+            let eager = aim.as_ref().is_some_and(|aim| aim.eager);
+            let fresh = hop.next_jump_delay(&mut self.rng, eager);
             cube::set_jump_delay(mob, fresh);
             let boost = f64::from(mob.effects.level("minecraft:jump_boost"));
             mob.vel[1] = 0.42 + 0.1 * boost + f64::from(size) * hop.jump_per_size;
@@ -89,6 +97,12 @@ impl Game {
             jumped = true;
             mob.speed()
         };
+        let speed = if aim.is_some_and(|aim| aim.arrived) {
+            0.0
+        } else {
+            speed
+        };
+        let source = category(mob);
         let pos = mob.pos;
         let yaw = mob.yaw;
         if jumped && !mob.flags.silent() {
@@ -98,7 +112,7 @@ impl Game {
                 pos,
                 0.4 * size as f32,
                 pitch,
-                5,
+                source,
             );
         }
         if let Some(damage) = bite {
@@ -126,14 +140,14 @@ impl Game {
         if !mob.flags.silent() {
             let size = cube::size(mob);
             let pos = mob.pos;
+            let source = category(mob);
+            let sound = if size > 1 && mob.ballast().is_some() {
+                hop.laden_land
+            } else {
+                hop.land[usize::from(size > 1)]
+            };
             let pitch = ((self.rng.next_f32() - self.rng.next_f32()) * 0.2 + 1.0) / 0.8;
-            self.entity_sound_from(
-                hop.land[usize::from(size > 1)],
-                pos,
-                0.4 * size as f32,
-                pitch,
-                5,
-            );
+            self.entity_sound_from(sound, pos, 0.4 * size as f32, pitch, source);
         }
     }
 

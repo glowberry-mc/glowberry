@@ -46,44 +46,7 @@ impl Seen {
     }
 
     fn data(&mut self, bytes: &[u8]) {
-        let mut reader = Reader::new(bytes);
-        loop {
-            let slot = reader.u8().unwrap();
-            if slot == 255 {
-                break;
-            }
-            let rest = &bytes[bytes.len() - reader.remaining()..];
-            match reader.varint().unwrap() {
-                0 | 8 => drop(reader.u8().unwrap()),
-                1 | 20 => drop(reader.varint().unwrap()),
-                3 => drop(reader.f32().unwrap()),
-                6 => {
-                    if reader.bool().unwrap() {
-                        let mut left = &bytes[bytes.len() - reader.remaining()..];
-                        let before = left.len();
-                        glowberry_nbt::read_network_slice(
-                            &mut left,
-                            glowberry_nbt::Limits::unlimited(),
-                        )
-                        .unwrap();
-                        reader.bytes(before - left.len()).unwrap();
-                    }
-                }
-                9 => drop(reader.bytes(12).unwrap()),
-                11 => {
-                    if reader.bool().unwrap() {
-                        reader.bytes(8).unwrap();
-                    }
-                }
-                17 => {
-                    for _ in 0..reader.varint().unwrap() {
-                        reader.varint().unwrap();
-                        reader.bytes(4).unwrap();
-                    }
-                }
-                other => panic!("metadata serializer {other} in {}", hex(bytes)),
-            }
-            let value = &rest[..rest.len() - reader.remaining()];
+        for (slot, value) in metadata(bytes) {
             // A stand never sleeps, though vanilla passes the place on.
             if ![6, 14].contains(&slot) {
                 self.data.insert(slot, hex(value));
@@ -108,6 +71,52 @@ impl Seen {
             }
         }
     }
+}
+
+/// The slots of a metadata packet, each with its serializer and value.
+pub(super) fn metadata(bytes: &[u8]) -> Vec<(u8, &[u8])> {
+    let mut fields = Vec::new();
+    let mut reader = Reader::new(bytes);
+    loop {
+        let slot = reader.u8().unwrap();
+        if slot == 255 {
+            break;
+        }
+        let rest = &bytes[bytes.len() - reader.remaining()..];
+        match reader.varint().unwrap() {
+            0 | 8 => drop(reader.u8().unwrap()),
+            1 | 20 => drop(reader.varint().unwrap()),
+            3 => drop(reader.f32().unwrap()),
+            6 => {
+                if reader.bool().unwrap() {
+                    let mut left = &bytes[bytes.len() - reader.remaining()..];
+                    let before = left.len();
+                    glowberry_nbt::read_network_slice(
+                        &mut left,
+                        glowberry_nbt::Limits::unlimited(),
+                    )
+                    .unwrap();
+                    reader.bytes(before - left.len()).unwrap();
+                }
+            }
+            9 => drop(reader.bytes(12).unwrap()),
+            11 => {
+                if reader.bool().unwrap() {
+                    reader.bytes(8).unwrap();
+                }
+            }
+            17 => {
+                for _ in 0..reader.varint().unwrap() {
+                    reader.varint().unwrap();
+                    reader.bytes(4).unwrap();
+                }
+            }
+            other => panic!("metadata serializer {other} in {}", hex(bytes)),
+        }
+        let value = &rest[..rest.len() - reader.remaining()];
+        fields.push((slot, value));
+    }
+    fields
 }
 
 pub(super) fn hex(bytes: &[u8]) -> String {

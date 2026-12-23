@@ -73,6 +73,10 @@ pub enum Target {
     Equip,
     Shear,
     Spawn,
+    /// A mob that takes in whole blocks.
+    Swallow,
+    /// A mob with a fuse, before the block itself is lit.
+    Ignite,
 }
 
 /// A registered handler receives one item and returns its replacement.
@@ -307,12 +311,38 @@ impl Pulse {
         success: bool,
     ) {
         if !success {
-            self.run(level, stack, next);
+            if !matches!(target, Target::Ignite) || !self.ignite(level, stack) {
+                self.run(level, stack, next);
+            }
+        } else if matches!(target, Target::Ignite) {
+            self.wear(level, stack, 1, Feedback::Ignite);
         } else if matches!(target, Target::Shear) {
             self.wear(level, stack, 1, Feedback::Click);
         } else {
             self.consume(level, Feedback::Click);
         }
+    }
+
+    /// Lights the block in front. Returns whether there was anything to light.
+    fn ignite(self, level: &mut BlockWorld<'_>, stack: &ItemStack) -> bool {
+        let front = relative(self.pos, self.facing);
+        let state = level.block(front);
+        if state.block() == block::TNT.block() {
+            if !prime(level, front, None) {
+                return false;
+            }
+            level.set_block(front, block::AIR, flags::DEFAULT);
+        } else if lightable(state) {
+            level.set_block(front, state.with(LIT, true).unwrap(), flags::DEFAULT);
+        } else if state.data().is_air()
+            && let Some(fire) = super::super::portal::ignition_state(level, front)
+        {
+            level.set_block(front, fire, flags::DEFAULT);
+        } else {
+            return false;
+        }
+        self.wear(level, stack, 1, Feedback::Ignite);
+        true
     }
 
     fn run(self, level: &mut BlockWorld<'_>, stack: &ItemStack, start: usize) {
@@ -562,23 +592,8 @@ impl Pulse {
                         );
                     }
                 }
-                Action::Ignite => {
-                    if state.block() == block::TNT.block() {
-                        if !prime(level, front, None) {
-                            continue;
-                        }
-                        level.set_block(front, block::AIR, flags::DEFAULT);
-                    } else if lightable(state) {
-                        level.set_block(front, state.with(LIT, true).unwrap(), flags::DEFAULT);
-                    } else if state.data().is_air()
-                        && let Some(fire) = super::super::portal::ignition_state(level, front)
-                    {
-                        level.set_block(front, fire, flags::DEFAULT);
-                    } else {
-                        continue;
-                    }
-                    return self.wear(level, stack, 1, Feedback::Ignite);
-                }
+                Action::Ignite => return target(level, Target::Ignite),
+                Action::Swallow => return target(level, Target::Swallow),
                 Action::Transform(id) => {
                     let hit = BlockHit {
                         pos: front,

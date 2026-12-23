@@ -46,10 +46,14 @@ pub(super) fn pull(mob: &mut Mob, mut delta: [f64; 3], holder_height: f64) {
         return;
     };
     if distance > leash.elastic {
-        let tension = (distance - leash.elastic) * 0.24 / distance;
+        let mut tension = (distance - leash.elastic) * 0.24 / distance;
         delta[1] *= 0.25;
+        // It pulls harder on whatever is getting away.
+        if (0..3).map(|i| mob.vel[i] * delta[i]).sum::<f64>() < 0. {
+            tension /= 0.3;
+        }
         for (velocity, axis) in mob.vel.iter_mut().zip(delta) {
-            *velocity += axis * tension;
+            *velocity += axis * tension - *velocity * 0.11;
         }
         mob.fall = 0.;
     }
@@ -143,6 +147,8 @@ impl Game {
             if self.entities.links.leads[i].holder == id || shears {
                 self.detach(i, !creative);
                 self.entity_sound("minecraft:item.lead.untied", pos, 1., 1.);
+                let event = glowberry_data::game_event::ENTITY_INTERACT;
+                self.world.game_event(&self.rules, event, pos, false, None);
                 if shears {
                     self.damage_held_item(index, hand == Hand::Off, 1);
                 }
@@ -152,6 +158,7 @@ impl Game {
         }
         if held.item().name() != "minecraft:lead"
             || mob.ty.riding.leash.is_none()
+            || mob.ty.riding.leash_when.is_some_and(|when| !when(mob))
             || mob.vehicle != 0
         {
             return false;

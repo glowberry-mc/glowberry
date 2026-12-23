@@ -12,6 +12,8 @@ pub enum LandingRule {
     Normal,
     /// Reduce damage to a fifth after the safe fall allowance.
     Cushioned,
+    /// The same, and nothing springs back off it.
+    Sticky,
     /// Cancel damage and rebound at full speed unless sneaking.
     Slime,
     /// Halve the fall distance and rebound at three quarters speed unless sneaking.
@@ -32,14 +34,20 @@ impl LandingRule {
     /// Speed before the usual end-of-tick gravity and drag. Contact can
     /// happen part way through the requested downward move.
     pub fn rebound(self, down: f64, dy: f64, gravity: f64) -> f64 {
+        self.spring(down, dy, gravity, 0., f64::from(0.98_f32))
+    }
+
+    /// The same for a body with a `bounce` of its own, which counts where it
+    /// beats the block's. Each tick it `keeps` this share of its speed.
+    pub fn spring(self, down: f64, dy: f64, gravity: f64, bounce: f64, keeps: f64) -> f64 {
         // The resting fall speed (-0.0784) must not start another bounce.
-        if down > -gravity {
+        if down > -gravity || self == Self::Sticky {
             return 0.;
         }
         let fraction = dy / down;
-        self.bounce_scale()
+        self.bounce_scale().max(bounce)
             * (gravity * fraction - down)
-            * (1. - (1. - f64::from(0.98_f32)) * fraction)
+            * (1. - (1. - keeps) * fraction)
     }
 }
 

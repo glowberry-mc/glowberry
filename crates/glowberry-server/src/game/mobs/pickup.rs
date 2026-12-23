@@ -115,6 +115,23 @@ impl Game {
         let mob = self.entities.mob_mut(slot);
         mob.equip_loot(name, &stack);
         let id = mob.id;
+        self.take_from_ground(slot, item_slot, &stack);
+        self.broadcast_entity(
+            id,
+            encode(&play::SetEquipment {
+                entity_id: id,
+                slots: &[(network_slot, stack)],
+            }),
+        );
+        if drop_old {
+            self.mob_drop(at, held);
+        }
+    }
+
+    /// Moves `stack` out of an item on the ground into the mob in `slot`,
+    /// which has already put it away.
+    pub(super) fn take_from_ground(&mut self, slot: Slot, item_slot: Slot, stack: &ItemStack) {
+        let id = self.entities.mob(slot).id;
         let item = self.entities.item_mut(item_slot);
         let thrower = item.thrower;
         let remaining = item.stack.count() - stack.count();
@@ -133,13 +150,6 @@ impl Game {
                 amount: stack.count(),
             }),
         );
-        self.broadcast_entity(
-            id,
-            encode(&play::SetEquipment {
-                entity_id: id,
-                slots: &[(network_slot, stack.clone())],
-            }),
-        );
         if let Some(index) = self
             .players
             .iter()
@@ -150,13 +160,10 @@ impl Game {
                 "minecraft:thrown_item_picked_up_by_entity",
                 crate::game::advancements::Event {
                     mob: Some(slot),
-                    item: Some(&stack),
+                    item: Some(stack),
                     ..Default::default()
                 },
             );
-        }
-        if drop_old {
-            self.mob_drop(at, held);
         }
     }
 }

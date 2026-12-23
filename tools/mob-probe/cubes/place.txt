@@ -1,0 +1,24 @@
+# Where one can appear.
+plot floor
+rules sulfur_cube NATURAL 8 80 8
+rules sulfur_cube SPAWNER 8 80 8
+cmd difficulty peaceful
+rules sulfur_cube NATURAL 8 80 8
+rules sulfur_cube SPAWNER 8 80 8
+cmd difficulty normal
+each sulfur potent_sulfur cinnabar grass_block oak_leaves glass magma_block ice oak_slab[type=top] oak_slab | cmd setblock 8 79 8 $ ; rules sulfur_cube NATURAL 8 80 8 ; rules sulfur_cube SPAWNER 8 80 8
+cmd setblock 8 79 8 stone
+each water powder_snow short_grass stone | cmd setblock 8 80 8 $ ; rules sulfur_cube NATURAL 8 80 8 ; rules sulfur_cube SPAWNER 8 80 8
+cmd setblock 8 80 8 air
+cmd setblock 8 81 8 stone
+rules sulfur_cube NATURAL 8 80 8
+rules sulfur_cube SPAWNER 8 80 8
+plot dark
+cmd fill 0 85 0 15 85 15 stone
+cmd fill 0 80 0 15 84 0 stone
+cmd fill 0 80 15 15 84 15 stone
+cmd fill 0 80 0 0 84 15 stone
+cmd fill 15 80 0 15 84 15 stone
+tick 5
+rules sulfur_cube NATURAL 8 80 8
+rules sulfur_cube SPAWNER 8 80 8

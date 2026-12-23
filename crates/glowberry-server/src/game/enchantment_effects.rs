@@ -455,7 +455,7 @@ impl Game {
         self.frost_walk(self.players[index].position, radius);
     }
 
-    fn frost_walk(&mut self, position: [f64; 3], radius: f32) {
+    pub(super) fn frost_walk(&mut self, position: [f64; 3], radius: f32) {
         if radius <= 0.0 {
             return;
         }

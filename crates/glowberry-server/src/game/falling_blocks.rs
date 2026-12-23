@@ -706,12 +706,8 @@ mod tests {
         edit(&mut game, brittle, block::BRITTLE_ICE);
         let at = [11.5, f64::from(brittle.y + 1), 11.5];
         for (mob, age) in [("stray", 0), ("frostbite", 0), ("pig", 1)] {
-            game.summon(
-                &format!("minecraft:{mob}"),
-                at,
-                Compound::new().with("NoAI", true),
-            )
-            .unwrap();
+            game.summon(&format!("minecraft:{mob}"), at, rooted())
+                .unwrap();
             step(&mut game, 0);
             step(&mut game, 0);
             assert_eq!(game.world.block(brittle).get(AGE), Some(age));
@@ -721,6 +717,14 @@ mod tests {
         }
         assert_eq!(game.world.block(brittle), block::AIR);
         game.world.shutdown();
+    }
+
+    /// A mob that falls and lands but never walks. `NoAI` would hang it in the air.
+    fn rooted() -> Compound {
+        let still = Compound::new()
+            .with("id", "minecraft:movement_speed")
+            .with("base", 0.0);
+        Compound::new().with("attributes", vec![Tag::compound(still)])
     }
 
     #[test]
@@ -734,12 +738,8 @@ mod tests {
         for pos in [under_pig, under_player] {
             edit(&mut game, pos, block::BRITTLE_ICE);
         }
-        game.summon(
-            "minecraft:pig",
-            [10.5, 81.0, 10.5],
-            Compound::new().with("NoAI", true),
-        )
-        .unwrap();
+        game.summon("minecraft:pig", [10.5, 81.0, 10.5], rooted())
+            .unwrap();
         step(&mut game, 0);
         super::super::entity_chunks::tests::join_probe(&mut game, [12.5, 81.0, 10.5]);
         game.players[0].game_mode = GameMode::Survival;
@@ -784,8 +784,7 @@ mod tests {
         game.moved(0, start, false);
         assert_eq!(game.players[0].vitals.health, 19.0);
 
-        game.summon("minecraft:pig", start, Compound::new().with("NoAI", true))
-            .unwrap();
+        game.summon("minecraft:pig", start, rooted()).unwrap();
         let pig = game.entities.mob_slots().next().unwrap();
         for _ in 0..20 {
             game.tick_entities();

@@ -143,7 +143,7 @@ impl MobRegistry {
         let dense = self.types.len();
         let pool = u8::try_from(dense + FIRST_MOB).expect("entity slot has eight pool bits");
         *index = Some(dense as u8);
-        if let Some(bucket) = definition.hooks.swimmer.and_then(|s| s.bucket) {
+        if let Some(bucket) = definition.hooks.bucket() {
             let item =
                 ItemId::from_name(bucket.item).expect("registered bucket needs a baked item");
             let at = self
@@ -173,7 +173,7 @@ impl MobRegistry {
             .binary_search_by_key(&item, |&(id, _)| id)
             .ok()?;
         let ty = self.types[usize::from(self.buckets[at].1)];
-        Some((ty, ty.definition.hooks.swimmer?.bucket.as_ref()?))
+        Some((ty, ty.definition.hooks.bucket()?))
     }
 
     pub fn len(&self) -> usize {
@@ -636,6 +636,24 @@ pub struct MobHooks {
     pub disliked_weapons: Option<TagKey>,
     pub picks_up_loot: bool,
     pub equipment_pickup: EquipmentPickup,
+    /// What it carries inside, if that changes how it moves.
+    pub ballast: Option<fn(&Mob) -> Option<Ballast>>,
+    /// Damage that lands without harming it. It still sees who dealt it.
+    pub shrugs_off: Option<fn(&Mob, DamageKind) -> bool>,
+    /// Takes a blow's push over from the ordinary knockback. Returns whether it did.
+    pub(crate) launch: Option<LaunchHook>,
+    /// A bucket that picks it up, for a mob that isn't a swimmer.
+    pub scoop: Option<&'static Scoop>,
+    /// Runs as a baby is born to a parent.
+    pub born: Option<fn(&mut Mob)>,
+    /// Runs as a baby grows up.
+    pub grown: Option<fn(&mut Mob)>,
+    /// Whether it can stay under water for as long as it likes.
+    pub holds_breath: Option<fn(&Mob) -> bool>,
+    /// Damage that sets it off in place of harming it. Returns whether it did.
+    pub(crate) kindled: Option<fn(&mut crate::game::Game, super::Slot, DamageKind) -> bool>,
+    /// Its own use for something a dispenser offers it.
+    pub(crate) dispensed: Option<DispensedHook>,
     /// Whether this mob type supports `CanBreakDoors` and breaking doors on Hard.
     pub breaks_doors: bool,
     /// When its paths go through closed wooden doors, which it opens.
@@ -735,6 +753,38 @@ pub struct Split {
     pub child: fn(&Mob, &mut Mob, u8, &mut Rng),
 }
 
+/// A load that changes its carrier's attributes and leaves it to roll about.
+#[derive(Clone, Copy)]
+pub struct Ballast {
+    pub modifiers: &'static [glowberry_data::archetypes::AttributeModifier],
+    /// Rides up to the surface of water and lava.
+    pub buoyant: bool,
+}
+
+/// How a mob that lives on land goes into a bucket and back out.
+pub struct Scoop {
+    pub bucket: vanilla::aquatic::Bucket,
+    pub ready: fn(&Mob) -> bool,
+    pub pack: fn(&Mob, &mut Compound, &mut vanilla::aquatic::Contents),
+    pub unpack: fn(&mut Mob, &glowberry_protocol::item::ItemStack, &Compound),
+}
+
+/// A blow on its way to a mob that answers with its own push.
+pub(crate) struct Blow {
+    pub source: crate::game::HitSource,
+    pub damage: f32,
+    /// The second push of a sprinting hit or Knockback, or zero.
+    pub extra: f64,
+}
+
+pub(crate) type DispensedHook = fn(
+    &mut crate::game::Game,
+    super::Slot,
+    crate::block::dispenser::Target,
+    &glowberry_protocol::item::ItemStack,
+) -> bool;
+pub(crate) type LaunchHook = fn(&mut crate::game::Game, super::Slot, &Blow) -> bool;
+
 /// Flight goals supply their own steering before the shared movement tick.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum FlightGoal {
@@ -788,9 +838,19 @@ pub struct Hop {
     pub damage_bonus: f32,
     pub jump: [&'static str; 2],
     pub land: [&'static str; 2],
+    /// What landing sounds like with a load inside, unless it is tiny.
+    pub laden_land: &'static str,
+    /// Rolls its size on a summon that doesn't give one.
+    pub random_size: bool,
 }
 
 impl MobHooks {
+    /// The bucket that holds this type, whichever way it moves.
+    pub fn bucket(&self) -> Option<&'static vanilla::aquatic::Bucket> {
+        let swimmer = self.swimmer.and_then(|kind| kind.bucket.as_ref());
+        swimmer.or(self.scoop.map(|scoop| &scoop.bucket))
+    }
+
     pub fn companion(&self) -> Option<vanilla::companions::Companion> {
         match self.item_use {
             Some(ItemUse::Companion(kind)) => Some(kind),
@@ -863,6 +923,15 @@ impl MobHooks {
         disliked_weapons: None,
         picks_up_loot: false,
         equipment_pickup: EquipmentPickup::Standard,
+        ballast: None,
+        shrugs_off: None,
+        launch: None,
+        kindled: None,
+        dispensed: None,
+        scoop: None,
+        born: None,
+        grown: None,
+        holds_breath: None,
         breaks_doors: false,
         opens_doors: None,
         fire_immune: false,
@@ -1148,6 +1217,10 @@ impl MobFlags {
         }
     }
 
+    pub fn set_invulnerable(&mut self) {
+        self.0 |= Self::INVULNERABLE;
+    }
+
     pub fn set_no_gravity(&mut self) {
         self.0 |= Self::NO_GRAVITY;
     }
@@ -1350,6 +1423,14 @@ pub(crate) enum TravelFluid {
     Lava { shallow: bool },
 }
 
+/// Shares of its speed a mob keeps, from its attributes.
+struct Handling {
+    grip: f64,
+    sideways: f64,
+    upwards: f64,
+    bounce: f64,
+}
+
 #[derive(Default)]
 pub struct MobTick {
     pub horizontal_collision: bool,
@@ -1358,6 +1439,7 @@ pub struct MobTick {
     pub ambient: bool,
     pub step: bool,
     pub flop: bool,
+    pub bounced: bool,
     pub landing: Option<crate::vitals::Landing>,
     pub growth_particle: bool,
     pub bubble_surfaces: BubbleSurfaces,
@@ -1612,7 +1694,9 @@ impl Mob {
         let adjustment = crate::effects::freezing_slowdown(self.frozen_ticks)
             + f64::from(self.effects.location_speed());
         let Some(hostile) = &self.ty.hostile else {
-            let base = if self.ty.hooks.mount.is_some() {
+            let varies =
+                self.ty.hooks.mount.is_some() || !self.ty.hooks.scaled_attributes.is_empty();
+            let base = if varies {
                 self.attribute("minecraft:movement_speed", self.ty.speed)
             } else {
                 self.ty.speed
@@ -1664,7 +1748,38 @@ impl Mob {
 
     pub fn set_age(&mut self, age: i32) {
         self.sync.dirty |= (self.age < 0) != (age < 0);
+        let grew = self.age < 0 && age >= 0;
         self.age = age;
+        if grew && let Some(grown) = self.ty.hooks.grown {
+            grown(self);
+        }
+    }
+
+    pub fn ballast(&self) -> Option<Ballast> {
+        self.ty.hooks.ballast?(self)
+    }
+
+    /// How the ground, the air and a wall treat it, or `None` where nothing
+    /// strays from the defaults.
+    fn handling(&self, ballast: bool) -> Option<Handling> {
+        let saved = |nbt: &Arc<Compound>| nbt.contains("attributes");
+        if !ballast && !self.extra.as_ref().is_some_and(saved) {
+            return None;
+        }
+        let of = |name| self.registered_attribute(name).unwrap_or(0.);
+        let drag = of("minecraft:air_drag_modifier");
+        let sideways = 1. - f64::from(1. - 0.91_f32) * drag;
+        Some(Handling {
+            grip: of("minecraft:friction_modifier"),
+            sideways,
+            // A load is dragged alike every way. Others fall more freely.
+            upwards: if ballast {
+                sideways
+            } else {
+                1. - f64::from(1. - 0.98_f32) * drag
+            },
+            bounce: of("minecraft:bounciness"),
+        })
     }
 
     pub fn can_grow(&self) -> bool {
@@ -1756,7 +1871,7 @@ impl Mob {
         1. - self
             .registered_attribute("minecraft:knockback_resistance")
             .unwrap_or_default()
-            .clamp(0., 1.)
+            .min(1.)
     }
 
     /// `away` points away from the source of the blow.
@@ -1970,6 +2085,7 @@ impl Mob {
                 .hostile
                 .as_ref()
                 .is_some_and(|hostile| hostile.water_breathing)
+            && !self.ty.hooks.holds_breath.is_some_and(|holds| holds(self))
             && physics::eyes_in_water(terrain, eye)
             && crate::block::bubble::drag(terrain.block(block_at(eye))).is_none()
         {
@@ -1985,13 +2101,15 @@ impl Mob {
         }
         self.sync.dirty |= self.air != before_air;
 
-        // A mounted bat still steers before returning to its seat. With AI
-        // disabled it keeps its velocity but skips travel and gravity.
-        let skip_travel = if self.ty.hooks.flight == Some(FlightGoal::Roost) {
-            self.no_ai
-        } else {
-            self.vehicle != 0
-        };
+        // Without AI a mob keeps its velocity but skips travel and gravity,
+        // unless somebody drives it. A mounted bat still steers before
+        // returning to its seat.
+        let idle = self.no_ai && drive.is_none();
+        let skip_travel =
+            idle || self.vehicle != 0 && self.ty.hooks.flight != Some(FlightGoal::Roost);
+        if idle && self.vehicle == 0 {
+            self.clear_small_motion();
+        }
         if skip_travel || matches!(drive, Some(super::riding::Drive::Reported)) {
             // Riders still age and take environmental damage. A mob rider is
             // seated after its own tick (so it pushes from its previous
@@ -2008,6 +2126,8 @@ impl Mob {
         if !self.no_ai && !self.ty.hooks.holds_station {
             around.carry(&mut self.vel);
         }
+        let ballast = self.ballast();
+        let handling = self.handling(ballast.is_some());
         let on_ground = self.on_ground;
         // An allay skims the ground as freely as the air.
         let grips = self.ty.hooks.flight != Some(FlightGoal::Fetch);
@@ -2042,7 +2162,11 @@ impl Mob {
                 ground_friction.map_or(speed * 0.1, |f| speed * (0.216_000_02 / (f * f * f)));
             self.vel[0] += f64::from(scale) * (sideways * cos - forward * sin);
             self.vel[2] += f64::from(scale) * (sideways * sin + forward * cos);
-        } else if self.ty.hooks.flight.is_none() && !self.no_ai && self.health > 0.0 {
+        } else if self.ty.hooks.flight.is_none()
+            && !self.no_ai
+            && self.health > 0.0
+            && ballast.is_none()
+        {
             stroke = if swimmer.is_some_and(|s| s.amphibious) && !wet {
                 self.steer(target, step, eye_height, None, ground_friction, rng)
             } else if let Some(kind) = swimmer {
@@ -2149,7 +2273,12 @@ impl Mob {
         }
         for axis in 0..3 {
             if caught || web || moved.collided[axis] {
-                self.vel[axis] = 0.0;
+                let bounce = match &handling {
+                    Some(handling) if axis != 1 && !caught && !web => handling.bounce,
+                    _ => 0.,
+                };
+                result.bounced |= bounce > 0. && self.vel[axis] != 0.;
+                self.vel[axis] *= -bounce;
             }
         }
         let in_lava =
@@ -2183,7 +2312,12 @@ impl Mob {
                 let rule = result
                     .landing
                     .map_or_else(|| self.landing_rule(terrain), |landing| landing.rule);
-                self.vel[1] = self.vel[1].max(rule.rebound(down, moved.delta[1], gravity));
+                let [bounce, keeps] = handling
+                    .as_ref()
+                    .map_or([0., f64::from(0.98_f32)], |h| [h.bounce, h.upwards]);
+                let rise = rule.spring(down, moved.delta[1], gravity, bounce, keeps);
+                self.vel[1] = self.vel[1].max(rise);
+                result.bounced |= rise > 0.;
             }
             let stride = if self.ty.hooks.block_steps {
                 1. / 0.6
@@ -2245,6 +2379,10 @@ impl Mob {
                 f64::from(self.ty.hooks.water_drag)
             } else if result.flop {
                 0.91
+            } else if let Some(handling) = &handling {
+                let grip = ground_friction.map_or(1., |f| 1. - f64::from(1. - f) * handling.grip);
+                // In single precision, as for a mob with the defaults.
+                f64::from(grip as f32 * handling.sideways as f32)
             } else {
                 f64::from(ground_friction.unwrap_or(1.0) * 0.91_f32)
             };
@@ -2258,13 +2396,21 @@ impl Mob {
             } else if airborne {
                 friction
             } else {
-                f64::from(0.98_f32)
+                handling.map_or(f64::from(0.98_f32), |h| h.upwards)
             };
             if wet && levitation == 0 {
                 self.vel[1] = sink(self.vel[1], weight, falling);
             }
             friction
         };
+        if ballast.is_some_and(|load| load.buoyant)
+            && let Some(depth) = around.water().or(around.lava())
+        {
+            // It settles with a fifth of itself under and bobs there.
+            let sway = (f64::from(self.ticks) * 0.4).sin();
+            let lift = depth + 0.2 * (sway - self.dimensions()[1]);
+            self.vel[1] += (0.04 * lift).clamp(0., 0.04);
+        }
         let landed = self.on_ground.then_some(moved.delta);
         let factor = physics::grip(terrain, self.pos, || {
             physics::footing(terrain, &self.bbox(), landed, physics::REACH)
@@ -2603,7 +2749,6 @@ mod tests {
         let mut rng = Rng::seeded(2);
         for (kind, expected) in [(test_type("pig"), 3.0), (test_type("chicken"), 0.0)] {
             let mut mob = Mob::new(kind, 1, [0.5, 70.0, 0.5]);
-            mob.no_ai = true;
             let mut damage = 0.0;
             for _ in 0..100 {
                 if let Some((Hazard::Fall, amount)) = mob.tick(&floor, None, None, &mut rng).damage

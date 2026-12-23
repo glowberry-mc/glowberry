@@ -471,6 +471,23 @@ pub(crate) fn pour_at(
     except: Option<i32>,
 ) -> Option<BlockPos> {
     const NEUTRAL: i32 = 6;
+    if let Bucket::Animal(kind) = bucket
+        && !kind.wet
+    {
+        if level.block(pos) == block::VOID_AIR {
+            return None;
+        }
+        level.emit_game_event(
+            pos,
+            glowberry_data::game_event::ENTITY_PLACE,
+            level.block(pos),
+        );
+        if let Some(sound) = SoundEventId::from_name(kind.empty) {
+            let centre = [pos.x, pos.y, pos.z].map(|v| f64::from(v) + 0.5);
+            level.play_sound_at(except, centre, sound, NEUTRAL, 1., 1.);
+        }
+        return Some(pos);
+    }
     let (source, empty) = match bucket {
         Bucket::Water => (block::WATER, "minecraft:item.bucket.empty"),
         Bucket::Lava => (block::LAVA, "minecraft:item.bucket.empty_lava"),

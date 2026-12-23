@@ -1,0 +1,92 @@
+# Whatever flies into it.
+each arrow spectral_arrow trident snowball egg wind_charge breeze_wind_charge llama_spit wither_skull | plot n_$ ; cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:dirt",count:1}}} ; tick 2 ; cmd summon $ 8.7 80.5 6.5 {Motion:[0.0d,0.0d,1.0d]} ; trace 2
+each arrow spectral_arrow trident snowball egg small_fireball fireball wind_charge breeze_wind_charge llama_spit | plot o_$ ; cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:dirt",count:1}}} ; tick 2 ; cmd summon $ 8.7 80.5 6.5 {Motion:[0.0d,0.0d,1.0d],Owner:[I;0,0,0,1]} ; trace 2
+plot o_wither_skull
+cmd summon sulfur_cube 8.5 80 8.5 {Size:2,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 2
+cmd summon wither_skull 8.7 80.5 6.5 {Motion:[0.0d,0.0d,1.0d],Owner:[I;0,0,0,1]}
+trace 2
+plot golem
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 2
+cmd summon iron_golem 8.5 80 6.0
+trace 40
+plot golem_empty
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1}
+tick 2
+cmd summon iron_golem 8.5 80 6.0
+trace 40
+plot wolf_empty
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1}
+tick 2
+cmd summon wolf 8.5 80 6.0
+trace 20
+plot boom1
+Alice at 8.5 80 1.5
+cmd effect give Alice resistance infinite 255 true
+cmd effect give Bob resistance infinite 255 true
+Bob at 9.5 80 1.5
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 2
+cmd summon tnt 8.5 80 7.5 {fuse:1}
+trace 3
+plot boomice1
+Alice at 8.5 80 1.5
+cmd effect give Alice resistance infinite 255 true
+cmd effect give Bob resistance infinite 255 true
+Bob at 9.5 80 1.5
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:iron_block",count:1}}}
+tick 2
+cmd summon tnt 8.5 80 7.5 {fuse:1}
+trace 3
+plot boom2
+Alice at 8.5 80 1.5
+cmd effect give Alice resistance infinite 255 true
+cmd effect give Bob resistance infinite 255 true
+Bob at 9.5 80 1.5
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 2
+cmd summon tnt 8.5 80 6.5 {fuse:1}
+trace 3
+plot boomice2
+Alice at 8.5 80 1.5
+cmd effect give Alice resistance infinite 255 true
+cmd effect give Bob resistance infinite 255 true
+Bob at 9.5 80 1.5
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:iron_block",count:1}}}
+tick 2
+cmd summon tnt 8.5 80 6.5 {fuse:1}
+trace 3
+plot boom3
+Alice at 8.5 80 1.5
+cmd effect give Alice resistance infinite 255 true
+cmd effect give Bob resistance infinite 255 true
+Bob at 9.5 80 1.5
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 2
+cmd summon tnt 8.5 80 5.5 {fuse:1}
+trace 3
+plot boomice3
+Alice at 8.5 80 1.5
+cmd effect give Alice resistance infinite 255 true
+cmd effect give Bob resistance infinite 255 true
+Bob at 9.5 80 1.5
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:iron_block",count:1}}}
+tick 2
+cmd summon tnt 8.5 80 5.5 {fuse:1}
+trace 3
+plot boomempty
+Alice at 8.5 80 1.5
+cmd effect give Alice resistance infinite 255 true
+cmd effect give Bob resistance infinite 255 true
+Bob at 9.5 80 1.5
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b,NoGravity:1b}
+tick 2
+cmd summon tnt 8.5 80 5.5 {fuse:1}
+trace 3
+plot name
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 2
+cmd item replace entity Alice weapon.mainhand with name_tag[custom_name="Bob"]
+Alice tap e1 0 0.5 0
+trace 2

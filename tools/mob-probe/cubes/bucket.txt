@@ -1,0 +1,160 @@
+# In and out of a bucket.
+plot plain
+Alice at 8.5 80 6.5 0 50
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1}
+tick 2
+cmd item replace entity Alice weapon.mainhand with bucket
+Alice tap e1 0 0.5 0
+tick 1
+cmd summon item 8.5 82 5.5 {NoGravity:1b,PickupDelay:32767s,Item:{id:"minecraft:stick",count:1}}
+cmd item replace entity @e[type=item,limit=1] contents from entity Alice weapon.mainhand
+trace 1
+Alice air
+trace 3
+plot dirt
+Alice at 8.5 80 6.5 0 50
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 2
+cmd item replace entity Alice weapon.mainhand with bucket
+Alice tap e1 0 0.5 0
+tick 1
+cmd summon item 8.5 82 5.5 {NoGravity:1b,PickupDelay:32767s,Item:{id:"minecraft:stick",count:1}}
+cmd item replace entity @e[type=item,limit=1] contents from entity Alice weapon.mainhand
+trace 1
+Alice air
+trace 12
+plot named
+Alice at 8.5 80 6.5 0 50
+cmd summon sulfur_cube 8.5 80 8.5 {Size:2,Health:5.0f,CustomName:"Bob",equipment:{body:{id:"minecraft:tnt",count:1}},drop_chances:{body:0.3f}}
+tick 2
+cmd item replace entity Alice weapon.mainhand with bucket
+Alice tap e1 0 0.5 0
+tick 1
+cmd summon item 8.5 82 5.5 {NoGravity:1b,PickupDelay:32767s,Item:{id:"minecraft:stick",count:1}}
+cmd item replace entity @e[type=item,limit=1] contents from entity Alice weapon.mainhand
+trace 1
+Alice air
+trace 3
+plot odd
+Alice at 8.5 80 6.5 0 50
+cmd summon sulfur_cube 8.5 80 8.5 {Size:4,Glowing:1b,Silent:1b,NoAI:1b,NoGravity:1b,Invulnerable:1b,PersistenceRequired:1b,pickup_timer:40,Fire:40s,active_effects:[{id:"minecraft:speed",duration:200}]}
+tick 2
+cmd item replace entity Alice weapon.mainhand with bucket
+Alice tap e1 0 0.5 0
+tick 1
+cmd summon item 8.5 82 5.5 {NoGravity:1b,PickupDelay:32767s,Item:{id:"minecraft:stick",count:1}}
+cmd item replace entity @e[type=item,limit=1] contents from entity Alice weapon.mainhand
+trace 1
+Alice air
+trace 3
+plot size0adult
+Alice at 8.5 80 6.5 0 50
+cmd summon sulfur_cube 8.5 80 8.5 {Size:0}
+tick 2
+cmd item replace entity Alice weapon.mainhand with bucket
+Alice tap e1 0 0.5 0
+tick 1
+cmd summon item 8.5 82 5.5 {NoGravity:1b,PickupDelay:32767s,Item:{id:"minecraft:stick",count:1}}
+cmd item replace entity @e[type=item,limit=1] contents from entity Alice weapon.mainhand
+trace 1
+Alice air
+trace 3
+plot tagged
+Alice at 8.5 80 6.5 0 50
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1}
+tick 2
+cmd item replace entity Alice weapon.mainhand with bucket[custom_name="Pail"]
+Alice tap e1 0 0.5 0
+tick 1
+cmd summon item 8.5 82 5.5 {NoGravity:1b,PickupDelay:32767s,Item:{id:"minecraft:stick",count:1}}
+cmd item replace entity @e[type=item,limit=1] contents from entity Alice weapon.mainhand
+trace 1
+Alice air
+trace 3
+plot mid
+Alice at 8.5 80 6.5 0 50
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:stone",count:1}}}
+tick 2
+cmd item replace entity Alice weapon.mainhand with shears
+Alice tap e1 0 0.5 0
+tick 5
+cmd item replace entity Alice weapon.mainhand with bucket
+Alice tap e1 0 0.5 0
+tick 1
+cmd summon item 8.5 82 5.5 {NoGravity:1b,PickupDelay:32767s,Item:{id:"minecraft:stick",count:1}}
+cmd item replace entity @e[type=item,limit=1] contents from entity Alice weapon.mainhand
+trace 1
+Alice air
+trace 3
+plot hot
+Alice at 8.5 80 6.5 0 50
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:magma_block",count:1,components:{"minecraft:custom_name":"Hot"}}}}
+tick 2
+cmd item replace entity Alice weapon.mainhand with bucket
+Alice tap e1 0 0.5 0
+tick 1
+cmd summon item 8.5 82 5.5 {NoGravity:1b,PickupDelay:32767s,Item:{id:"minecraft:stick",count:1}}
+cmd item replace entity @e[type=item,limit=1] contents from entity Alice weapon.mainhand
+trace 1
+Alice air
+trace 2
+cmd item replace entity Alice weapon.mainhand with bucket
+Alice tap last 0 0.5 0
+trace 2
+plot c_creative
+Alice at 8.5 80 6.5 0 50
+cmd gamemode creative Alice
+cmd item replace entity Alice weapon.mainhand with sulfur_cube_bucket[bucket_entity_data={Size:2,Health:30.0f,equipment:{body:{id:"minecraft:dirt",count:1}}}]
+Alice air
+trace 3
+cmd gamemode survival Alice
+plot c_water
+Alice at 8.5 80 6.5 0 50
+cmd setblock 8 80 7 water
+cmd setblock 8 80 8 water
+cmd item replace entity Alice weapon.mainhand with sulfur_cube_bucket[bucket_entity_data={Size:2,Health:30.0f,equipment:{body:{id:"minecraft:dirt",count:1}}}]
+Alice air
+trace 3
+cmd gamemode survival Alice
+plot c_wall
+Alice at 8.5 80 6.5 0 50
+cmd setblock 8 80 7 stone
+cmd item replace entity Alice weapon.mainhand with sulfur_cube_bucket[bucket_entity_data={Size:2,Health:30.0f,equipment:{body:{id:"minecraft:dirt",count:1}}}]
+Alice air
+trace 3
+cmd gamemode survival Alice
+plot c_plainitem
+Alice at 8.5 80 6.5 0 50
+cmd item replace entity Alice weapon.mainhand with sulfur_cube_bucket
+Alice air
+trace 3
+cmd gamemode survival Alice
+plot c_adventure
+Alice at 8.5 80 6.5 0 50
+cmd gamemode adventure Alice
+cmd item replace entity Alice weapon.mainhand with sulfur_cube_bucket[bucket_entity_data={Size:2,Health:30.0f,equipment:{body:{id:"minecraft:dirt",count:1}}}]
+Alice air
+trace 3
+cmd gamemode survival Alice
+plot c_disp
+cmd setblock 8 80 9 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:sulfur_cube_bucket",count:1,components:{"minecraft:bucket_entity_data":{Size:2,Health:3.0f,equipment:{body:{id:"minecraft:dirt",count:1}}},"minecraft:custom_name":"Bob"}}]}
+cmd setblock 8 81 9 redstone_block
+trace 3
+plot c_cauldron
+cmd setblock 8 80 7 cauldron
+Alice at 8.5 80 6.0 0 40
+cmd item replace entity Alice weapon.mainhand with sulfur_cube_bucket[bucket_entity_data={Size:2,Health:30.0f,equipment:{body:{id:"minecraft:dirt",count:1}}}]
+Alice air
+trace 2
+plot baby
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 8.5 {Size:0,Age:-5000,AgeLocked:1b}
+tick 2
+cmd item replace entity Alice weapon.mainhand with bucket 2
+Alice tap e1 0 0.5 0
+cmd data get entity Alice Inventory
+tick 1
+cmd clear Alice bucket
+cmd item replace entity Alice weapon.mainhand from entity Alice hotbar.1
+Alice use 8 79 8 up 0.5 1 0.5
+trace 3

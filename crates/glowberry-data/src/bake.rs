@@ -6,6 +6,7 @@
 //! together.
 
 pub mod advancements;
+pub mod archetypes;
 mod book;
 pub mod brewing;
 pub(crate) mod gameplay;
@@ -53,6 +54,7 @@ pub struct DataRoot {
     villager_schedule: Section<gameplay::villagers::ScheduleRoot>,
     spawning: gameplay::spawning::Sections,
     trial_spawners: Section<Span<TrialSpawner>>,
+    archetypes: archetypes::Root,
     names: Section<Span<[Str; 2]>>,
 }
 
@@ -107,6 +109,7 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
         out.try_section(|out| gameplay::villagers::bake_schedule(source, out))?;
     let spawning = gameplay::spawning::Sections::bake(source, out)?;
     let trial_spawners = out.try_section(|out| bake_trial_spawners(source, out))?;
+    let archetypes = out.try_section(|out| archetypes::bake(source, out))?;
     let names = out.try_section(|out| bake_names(source, out))?;
     out.begin_index();
     let mut damage = Vec::new();
@@ -139,6 +142,7 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
         villager_schedule,
         spawning,
         trial_spawners,
+        archetypes,
         names,
     });
     Ok(())

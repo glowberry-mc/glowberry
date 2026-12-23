@@ -20,6 +20,8 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.SpawnPlacements;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.gameevent.BlockPositionSource;
@@ -27,6 +29,7 @@ import net.minecraft.world.level.gameevent.GameEvent;
 import net.minecraft.world.level.gameevent.GameEventListener;
 import net.minecraft.world.level.gameevent.PositionSource;
 import net.minecraft.world.level.gamerules.GameRules;
+import net.minecraft.world.level.levelgen.LegacyRandomSource;
 import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
@@ -96,6 +99,7 @@ final class StandProbe {
             new java.util.UUID(0, clients.size()), name));
         names.put(client.player.getId(), name);
         client.player.setPos(8.5, 80, 5.5);
+        client.player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
         accept(client.player);
         world.getChunkSource().move(client.player);
         for (int i = 0; i < 40; i++) {
@@ -156,6 +160,10 @@ final class StandProbe {
         @Override public boolean shouldInformAdmins() { return false; }
     };
 
+    static net.minecraft.world.entity.EntityType<?> kind(String name) {
+        return BuiltInRegistries.ENTITY_TYPE.getValue(net.minecraft.resources.Identifier.withDefaultNamespace(name));
+    }
+
     static void command(String line) {
         var server = world.getServer();
         server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSource(COMPLAINTS)
@@ -168,6 +176,16 @@ final class StandProbe {
         switch (words[0]) {
             case "plot" -> reset();
             case "cmd" -> command(line.substring(4));
+            // rules sulfur_cube NATURAL 8 80 8: which of 64 seeds let one spawn there
+            case "rules" -> {
+                var type = kind(words[1]);
+                var reason = EntitySpawnReason.valueOf(words[2]);
+                var pos = new BlockPos((int) number(words, 3), (int) number(words, 4), (int) number(words, 5));
+                long passed = 0;
+                for (int i = 0; i < 64; i++)
+                    if (SpawnPlacements.checkSpawnRules(type, world, reason, pos, new LegacyRandomSource(i * 7919L))) passed |= 1L << i;
+                out.println("P " + SpawnPlacements.isSpawnPositionOk(type, world, pos) + " " + Long.toHexString(passed));
+            }
             case "tick" -> {
                 for (int i = 0; i < Integer.parseInt(words[1]); i++) tick();
             }
@@ -226,6 +244,15 @@ final class StandProbe {
                 world.getChunkSource().move(player);
                 accept(player);
             }
+            // move 8.5 80 6: a step the client reports, with the end of its tick
+            case "move" -> {
+                accept(player);
+                player.connection.handleMovePlayer(new ServerboundMovePlayerPacket.Pos(
+                    number(words, 2), number(words, 3), number(words, 4), true, false));
+                player.connection.handleClientTickEnd(ServerboundClientTickEndPacket.INSTANCE);
+                clients.get(words[0]).moved = true;
+            }
+            case "sprint" -> player.setSprinting(Boolean.parseBoolean(words[2]));
             case "sneak" -> player.setShiftKeyDown(Boolean.parseBoolean(words[2]));
             case "input" -> player.connection.handlePlayerInput(new ServerboundPlayerInputPacket(
                 new net.minecraft.world.entity.player.Input(false, false, false, false, false, words[2].equals("sneak"), false)));
@@ -285,6 +312,11 @@ final class StandProbe {
     static void tick() throws Exception {
         now++;
         MinecraftClock.advance(world);
+        for (var client : clients.values()) {
+            // A client that stands still says so, or its last step counts again.
+            if (!client.moved) client.player.connection.handleClientTickEnd(ServerboundClientTickEndPacket.INSTANCE);
+            client.moved = false;
+        }
         world.tick(() -> true);
         for (var client : List.copyOf(clients.values())) {
             client.player.connection.tick();
@@ -357,9 +389,11 @@ final class StandProbe {
         for (var client : clients.values()) {
             client.player.stopRiding();
             client.player.setShiftKeyDown(false);
+            client.player.setSprinting(false);
             client.player.getInventory().clearContent();
             client.player.removeAllEffects();
             client.player.setHealth(20);
+            client.player.clearFire();
             client.player.setPos(8.5, 80, 5.5);
             client.player.setYRot(0);
             client.player.setXRot(0);
@@ -367,7 +401,8 @@ final class StandProbe {
             client.held = null;
             accept(client.player);
         }
-        for (var entity : entities()) entity.discard();
+        // A dying cube splits as it goes.
+        for (int i = 0; i < 2; i++) for (var entity : entities()) entity.discard();
         command("fill 0 78 0 15 90 15 air");
         command("fill 0 79 0 15 79 15 stone");
         for (int i = 0; i < 2; i++) tick();
@@ -414,6 +449,8 @@ final class StandProbe {
         final List<String> lines = new ArrayList<>();
         ServerPlayer player;
         String held;
+        /** Its last step came with the end of its tick. */
+        boolean moved;
 
         @Override public void send(Packet<?> packet, io.netty.channel.ChannelFutureListener listener, boolean flush) {
             switch (packet) {
