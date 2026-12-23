@@ -47,7 +47,10 @@ mod rng;
 mod vitals;
 mod world;
 
-use std::sync::{RwLock, atomic::AtomicUsize};
+use std::{
+    net::IpAddr,
+    sync::{RwLock, atomic::AtomicUsize},
+};
 #[cfg(not(target_arch = "wasm32"))]
 use std::{process::ExitCode, sync::Arc};
 
@@ -59,7 +62,6 @@ use tokio::sync::Notify;
 use tracing::{error, info, warn};
 #[cfg(not(target_arch = "wasm32"))]
 use tracing_subscriber::EnvFilter;
-#[cfg(not(target_arch = "wasm32"))]
 use uuid::Uuid;
 
 /// State the network tasks and the game thread both read.
@@ -74,6 +76,22 @@ pub(crate) struct Shared {
     pub admin: RwLock<admin::AdminLists>,
     /// Notified by `/stop` to bring down the network listener and save.
     pub shutdown: Notify,
+}
+
+impl Shared {
+    /// Whether a player may join: bans, the whitelist, IP bans, then room for
+    /// one more beside `online`. The login asks before configuration and the
+    /// game asks again before the player joins. A refusal is a JSON text
+    /// component.
+    pub fn admit(&self, uuid: Uuid, ip: IpAddr, online: usize) -> Result<(), String> {
+        let mut admin = self.admin.write().expect("admin lock poisoned");
+        admin.check_login(uuid, ip)?;
+        if online >= self.config.max_players.get() && !admin.bypasses_player_limit(uuid) {
+            let reason = serde_json::json!({ "translate": "multiplayer.disconnect.server_full" });
+            return Err(reason.to_string());
+        }
+        Ok(())
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]

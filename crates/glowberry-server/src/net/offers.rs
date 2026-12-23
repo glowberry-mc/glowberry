@@ -53,6 +53,11 @@ impl Offers {
         Ok((!empty).then(|| Arc::new(offers)))
     }
 
+    /// Whether anyone has to answer something before they join.
+    pub fn asks(&self) -> bool {
+        self.pack.is_some() || !self.conduct.is_empty()
+    }
+
     pub fn pack_required(&self) -> bool {
         self.pack.as_ref().is_some_and(|pack| pack.required)
     }

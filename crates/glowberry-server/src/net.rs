@@ -16,7 +16,7 @@ use std::{
     io,
     net::IpAddr,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicU64, Ordering},
         mpsc::Sender,
     },
@@ -63,11 +63,12 @@ use crate::{
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(30);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const STATUS_TIMEOUT: Duration = Duration::from_secs(10);
+/// All of configuration but the time spent on questions.
 const CONFIG_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long someone has to answer a question or download a pack. Vanilla has
+/// no limit.
+const QUESTION_TIMEOUT: Duration = Duration::from_secs(600);
 const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(15);
-/// How many times to check on a client while someone reads a question or a
-/// pack downloads, which makes ten minutes. Vanilla has no limit.
-const MAX_KEEP_ALIVES: i64 = 40;
 const WRITE_TIMEOUT: Duration = Duration::from_secs(15);
 pub(crate) const DISCONNECT_TIMEOUT: Duration = Duration::from_secs(1);
 const MAX_PENDING_CONNECTIONS: usize = 64;
@@ -75,6 +76,7 @@ const MAX_PENDING_PER_IP: usize = 4;
 /// Clients with a question in front of them. They give up their pending slot,
 /// so people reading or downloading don't keep others from logging in.
 const MAX_ASKED: usize = 256;
+const MAX_ASKED_PER_IP: usize = 16;
 /// The biggest frame from such a client: a click's 64 KiB and its header.
 const ASKED_FRAME: usize = 66 * 1024;
 const MAX_TRACKED_IPS: usize = 4096;
@@ -181,10 +183,14 @@ pub(super) struct PendingConnection {
     _address: Option<OwnedSemaphorePermit>,
 }
 
+/// Counts up to `EACH` connections per address. `ALL` is the most there can be
+/// at once from every address together.
 #[derive(Default)]
-struct PendingAddresses(HashMap<IpAddr, Arc<Semaphore>>);
+struct Addresses<const EACH: usize, const ALL: usize>(HashMap<IpAddr, Arc<Semaphore>>);
 
-impl PendingAddresses {
+type PendingAddresses = Addresses<MAX_PENDING_PER_IP, MAX_PENDING_CONNECTIONS>;
+
+impl<const EACH: usize, const ALL: usize> Addresses<EACH, ALL> {
     fn acquire(
         &mut self,
         ip: IpAddr,
@@ -193,20 +199,51 @@ impl PendingAddresses {
         let Some(ip) = limited_address(ip, connection_burst) else {
             return Ok(None);
         };
-        if self.0.len() >= MAX_PENDING_CONNECTIONS && !self.0.contains_key(&ip) {
-            self.0
-                .retain(|_, slots| slots.available_permits() < MAX_PENDING_PER_IP);
+        if self.0.len() >= ALL && !self.0.contains_key(&ip) {
+            self.0.retain(|_, slots| slots.available_permits() < EACH);
         }
         self.0
             .entry(ip)
-            .or_insert_with(|| Arc::new(Semaphore::new(MAX_PENDING_PER_IP)))
+            .or_insert_with(|| Arc::new(Semaphore::new(EACH)))
             .clone()
             .try_acquire_owned()
             .map(Some)
     }
 }
 
-/// Session lookup slots, timeout and play packet settings shared by all connections.
+/// Slots for clients with a question in front of them.
+struct Asked {
+    slots: Arc<Semaphore>,
+    addresses: Mutex<Addresses<MAX_ASKED_PER_IP, MAX_ASKED>>,
+    connection_burst: u32,
+}
+
+impl Asked {
+    /// `None` if there is nothing to ask.
+    fn new(offers: Option<&Offers>, connection_burst: u32) -> Option<Arc<Self>> {
+        offers?.asks().then(|| {
+            Arc::new(Self {
+                slots: Arc::new(Semaphore::new(MAX_ASKED)),
+                addresses: Mutex::default(),
+                connection_burst,
+            })
+        })
+    }
+
+    /// A slot to hold instead of a pending one, unless the address or everyone
+    /// together has too many.
+    fn slot(&self, ip: IpAddr) -> Option<PendingConnection> {
+        let global = self.slots.clone().try_acquire_owned().ok()?;
+        let mut addresses = self.addresses.lock().expect("asked addresses poisoned");
+        let address = addresses.acquire(ip, self.connection_burst).ok()?;
+        Some(PendingConnection {
+            _global: global,
+            _address: address,
+        })
+    }
+}
+
+/// Session lookup slots, timeouts and play packet settings shared by all connections.
 #[derive(Clone)]
 struct Logins {
     failure: tokio::sync::watch::Receiver<bool>,
@@ -214,9 +251,11 @@ struct Logins {
     custom_transformers: bool,
     guest_payloads: bool,
     lookups: Arc<Semaphore>,
-    asked: Arc<Semaphore>,
+    asked: Option<Arc<Asked>>,
     offers: Option<Arc<Offers>>,
     timeout: Duration,
+    configuration: Duration,
+    question: Duration,
     keep_alive: Duration,
 }
 
@@ -229,9 +268,11 @@ impl Default for Logins {
             custom_transformers: false,
             guest_payloads: false,
             lookups: Arc::new(Semaphore::new(MAX_SESSION_LOOKUPS)),
-            asked: Arc::new(Semaphore::new(MAX_ASKED)),
+            asked: None,
             offers: None,
             timeout: LOGIN_TIMEOUT,
+            configuration: CONFIG_TIMEOUT,
+            question: QUESTION_TIMEOUT,
             keep_alive: KEEP_ALIVE_INTERVAL,
         }
     }
@@ -255,9 +296,11 @@ pub async fn serve(
         custom_transformers,
         guest_payloads,
         lookups: Arc::new(Semaphore::new(MAX_SESSION_LOOKUPS)),
-        asked: Arc::new(Semaphore::new(MAX_ASKED)),
+        asked: Asked::new(offers.as_deref(), shared.config.connection_burst),
         offers,
         timeout: LOGIN_TIMEOUT,
+        configuration: CONFIG_TIMEOUT,
+        question: QUESTION_TIMEOUT,
         keep_alive: KEEP_ALIVE_INTERVAL,
     };
     let pending = Arc::new(Semaphore::new(MAX_PENDING_CONNECTIONS));
@@ -486,7 +529,7 @@ async fn before_play(
                 }
             };
             conn.max_frame = MAX_FRAME_LEN;
-            profile.client = match configure(conn, logins, &profile.name).await {
+            profile.client = match configure(conn, peer_ip, logins, &profile.name).await {
                 Ok(settings) => settings,
                 Err(error) => {
                     if let Some(reason) = error.reason() {
@@ -568,21 +611,11 @@ async fn login(
         (offline_uuid(&name), Vec::new())
     };
 
-    let (access, bypasses_limit) = {
-        let mut admin = shared.admin.write().expect("admin lock poisoned");
-        (
-            admin.check_login(uuid, peer_ip),
-            admin.bypasses_player_limit(uuid),
-        )
-    };
-    if let Err(reason_json) = access {
+    // The game asks again when the player joins, which can be minutes later.
+    let online = shared.online.load(Ordering::Relaxed);
+    if let Err(reason_json) = shared.admit(uuid, peer_ip, online) {
         refuse_login(conn, &reason_json).await?;
-        return Err(ConnError::Refused("banned or not whitelisted".into()));
-    }
-
-    if !bypasses_limit && shared.online.load(Ordering::Relaxed) >= shared.config.max_players.get() {
-        refuse_login(conn, &translated("multiplayer.disconnect.server_full")).await?;
-        return Err(ConnError::Refused("server full".into()));
+        return Err(ConnError::Refused("not admitted".into()));
     }
 
     let threshold = shared.config.compression_threshold;
@@ -766,14 +799,15 @@ async fn unexpected(conn: &mut Conn, packet: login::Serverbound) -> ConnError {
 /// client's settings.
 async fn configure(
     conn: &mut Conn,
+    ip: IpAddr,
     logins: &Logins,
     name: &str,
 ) -> Result<ClientInformation, ConnError> {
     let offers = logins.offers.as_deref();
-    let mut client = Configuring::new(conn, offers);
-    within(CONFIG_TIMEOUT, client.sync_registries(logins)).await?;
+    let mut client = Configuring::new(conn, ip, logins);
+    within(client.deadline, client.sync_registries(logins)).await?;
     if let Some(offers) = offers {
-        if let Some(conduct) = offers.conduct(&client.language) {
+        if let Some(conduct) = client.conduct {
             client.ask(conduct, Step::CodeOfConduct, logins).await?;
         }
         if let Some(pack) = &offers.pack {
@@ -784,7 +818,7 @@ async fn configure(
             answered?;
         }
     }
-    within(CONFIG_TIMEOUT, async {
+    within(client.deadline, async {
         client.conn.send(&config::FinishConfiguration).await?;
         client.wait(Step::Finish).await
     })
@@ -793,10 +827,10 @@ async fn configure(
 }
 
 async fn within<T>(
-    limit: Duration,
+    deadline: Instant,
     work: impl Future<Output = Result<T, ConnError>>,
 ) -> Result<T, ConnError> {
-    let result = tokio::time::timeout(limit, work).await;
+    let result = tokio::time::timeout_at(deadline, work).await;
     result.unwrap_or(Err(ConnError::TimedOut))
 }
 
@@ -812,21 +846,33 @@ enum Step {
 /// A client on its way from login to play, with what is left of its budget.
 struct Configuring<'a> {
     conn: &'a mut Conn,
+    ip: IpAddr,
     offers: Option<&'a Offers>,
     settings: ClientInformation,
-    language: Box<str>,
+    /// The code of conduct in the client's language, if there is one to accept.
+    conduct: Option<&'a Bytes>,
+    knows_core_pack: bool,
+    /// When the time for everything but questions runs out.
+    deadline: Instant,
+    /// Whether it holds one of the slots for clients with a question.
+    asked: bool,
     packets_left: usize,
     bytes_left: usize,
     keep_alive: Option<i64>,
 }
 
 impl<'a> Configuring<'a> {
-    fn new(conn: &'a mut Conn, offers: Option<&'a Offers>) -> Self {
+    fn new(conn: &'a mut Conn, ip: IpAddr, logins: &'a Logins) -> Self {
+        let offers = logins.offers.as_deref();
         Self {
             conn,
+            ip,
             offers,
             settings: ClientInformation::default(),
-            language: "".into(),
+            conduct: offers.and_then(|offers| offers.conduct("")),
+            knows_core_pack: false,
+            deadline: Instant::now() + logins.configuration,
+            asked: false,
             packets_left: MAX_CONFIG_PACKETS,
             bytes_left: MAX_UNCOMPRESSED_LEN,
             keep_alive: None,
@@ -850,15 +896,11 @@ impl<'a> Configuring<'a> {
             .queue(&config::SelectKnownPacks(std::slice::from_ref(&core)));
         self.conn.flush().await?;
 
-        let config::Serverbound::SelectKnownPacks(packs) = self.wait(Step::KnownPacks).await?
-        else {
-            unreachable!("the only answer to this step")
-        };
-        let with_contents = !packs.contains(&core);
+        self.wait(Step::KnownPacks).await?;
         for registry in SYNCED_REGISTRIES {
             self.conn.queue(&config::RegistryData {
                 registry,
-                with_contents: with_contents
+                with_contents: !self.knows_core_pack
                     || (logins.custom_transformers
                         && registry.name == glowberry_data::transform::KEY),
             });
@@ -875,69 +917,78 @@ impl<'a> Configuring<'a> {
         step: Step,
         logins: &Logins,
     ) -> Result<(), ConnError> {
-        if let Ok(slot) = logins.asked.clone().try_acquire_owned() {
-            self.conn.pending = Some(PendingConnection {
-                _global: slot,
-                _address: None,
-            });
+        if !self.asked
+            && let Some(slot) = logins.asked.as_ref().and_then(|asked| asked.slot(self.ip))
+        {
+            self.conn.pending = Some(slot);
+            self.asked = true;
         }
         self.conn.max_frame = ASKED_FRAME;
         self.conn.queue_encoded(question);
-        within(CONFIG_TIMEOUT, async { Ok(self.conn.flush().await?) }).await?;
+        within(self.deadline, async { Ok(self.conn.flush().await?) }).await?;
         // The registries went through here. Don't hold on to that much.
         self.conn.write_buf = BytesMut::new();
 
-        for id in 0..=MAX_KEEP_ALIVES {
-            match tokio::time::timeout(logins.keep_alive, self.wait(step)).await {
-                Ok(answer) => return answer.map(drop),
-                Err(_) if self.keep_alive.is_some() => break,
-                Err(_) => {
-                    self.keep_alive = Some(id);
-                    let check = config::KeepAlive(id);
-                    let sent = async { Ok(self.conn.send(&check).await?) };
-                    within(WRITE_TIMEOUT, sent).await?;
-                }
+        let asked = Instant::now();
+        let give_up = asked + logins.question;
+        for id in 0.. {
+            let next_check = give_up.min(Instant::now() + logins.keep_alive);
+            if let Ok(answer) = tokio::time::timeout_at(next_check, self.wait(step)).await {
+                answer?;
+                break;
             }
+            if self.keep_alive.is_some() || next_check == give_up {
+                return Err(ConnError::Kicked(TIMED_OUT));
+            }
+            self.keep_alive = Some(id);
+            let check = config::KeepAlive(id);
+            let sent = async { Ok(self.conn.send(&check).await?) };
+            within(give_up.min(Instant::now() + WRITE_TIMEOUT), sent).await?;
         }
-        Err(ConnError::Kicked(TIMED_OUT))
+        self.deadline += asked.elapsed();
+        Ok(())
     }
 
     /// Reads until the client completes `step`. Completing any other is an
     /// error, as is declining a required pack at any time. Cancel safe.
-    async fn wait(&mut self, step: Step) -> Result<config::Serverbound, ConnError> {
+    async fn wait(&mut self, step: Step) -> Result<(), ConnError> {
         use config::Serverbound as Packet;
         loop {
             let frame = self.conn.read_frame().await?;
             self.packets_left = (self.packets_left.checked_sub(1)).ok_or(ConnError::RateLimited)?;
             self.bytes_left =
                 (self.bytes_left.checked_sub(frame.body_len())).ok_or(ConnError::RateLimited)?;
-            let packet = Packet::decode(&frame.decode()?)?;
-            match (step, &packet) {
+            let body = frame.decode()?;
+            match (step, Packet::decode(&body)?) {
                 (_, Packet::ResourcePack(PackAnswer::Declined))
                     if self.offers.is_some_and(Offers::pack_required) =>
                 {
                     return Err(ConnError::Kicked(PACK_DECLINED));
                 }
-                (Step::KnownPacks, Packet::SelectKnownPacks(_))
-                | (Step::CodeOfConduct, Packet::AcceptCodeOfConduct)
+                (Step::KnownPacks, Packet::SelectKnownPacks(packs)) => {
+                    self.knows_core_pack = packs.contains(&KnownPack::vanilla_core());
+                    return Ok(());
+                }
+                (Step::CodeOfConduct, Packet::AcceptCodeOfConduct)
                 | (
                     Step::ResourcePack,
                     Packet::ResourcePack(PackAnswer::Settled | PackAnswer::Declined),
                 )
-                | (Step::Finish, Packet::FinishConfiguration) => return Ok(packet),
+                | (Step::Finish, Packet::FinishConfiguration) => return Ok(()),
                 (
                     _,
                     Packet::ResourcePack(PackAnswer::Working) | Packet::ModList | Packet::Other(_),
                 ) => {}
                 (_, Packet::CookieResponse) => return Err(ConnError::Kicked(UNEXPECTED_COOKIE)),
                 (_, Packet::KeepAlive(id)) => {
-                    if self.keep_alive.take_if(|sent| sent == id).is_none() {
+                    if self.keep_alive.take_if(|sent| *sent == id).is_none() {
                         return Err(ConnError::Kicked(TIMED_OUT));
                     }
                     self.packets_left += 1;
                 }
                 (_, Packet::ClientInformation(settings, language)) => {
-                    (self.settings, self.language) = (*settings, language.clone());
+                    self.settings = settings;
+                    self.conduct = self.offers.and_then(|offers| offers.conduct(language));
                 }
                 _ => return Err(ConnError::Kicked(PACKET_ERROR)),
             }

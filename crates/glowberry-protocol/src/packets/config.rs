@@ -44,9 +44,9 @@ impl KnownPack {
 }
 
 #[derive(Debug)]
-pub enum Serverbound {
+pub enum Serverbound<'a> {
     /// The settings, and the language the client is set to.
-    ClientInformation(ClientInformation, Box<str>),
+    ClientInformation(ClientInformation, &'a str),
     SelectKnownPacks(Vec<KnownPack>),
     AcceptCodeOfConduct,
     ResourcePack(PackAnswer),
@@ -58,13 +58,13 @@ pub enum Serverbound {
     Other(i32),
 }
 
-impl Serverbound {
-    pub fn decode(body: &[u8]) -> Result<Self, DecodeError> {
+impl<'a> Serverbound<'a> {
+    pub fn decode(body: &'a [u8]) -> Result<Self, DecodeError> {
         let (id, mut r) = split_id(body)?;
         let packet = match id {
             serverbound::CLIENT_INFORMATION => {
                 let (client, language) = ClientInformation::read_with_language(&mut r)?;
-                Self::ClientInformation(client, language.into())
+                Self::ClientInformation(client, language)
             }
             serverbound::SELECT_KNOWN_PACKS => {
                 let count = r.varint()?;

@@ -973,8 +973,25 @@ impl Game {
         View { center, radius }
     }
 
+    /// Checks again that a player may join, since the lists can change while
+    /// they are configured. Tells them why not. Their older session, which
+    /// they would replace, doesn't count towards the limit.
+    fn admits(&self, joining: &Joining) -> bool {
+        let others = self.all_players().filter(|p| p.uuid != joining.uuid);
+        let access = self.shared.admit(joining.uuid, joining.ip, others.count());
+        if let Err(json) = &access {
+            let reason = serde_json::from_str(json).expect("a text component");
+            let reason = Text::from_nbt(json_to_nbt(&reason));
+            joining.out.send(encode(&play::Disconnect(&reason)));
+        }
+        access.is_ok()
+    }
+
     /// Starts a join by asking for the player's file.
     fn begin_join(&mut self, joining: Joining) {
+        if !self.admits(&joining) {
+            return;
+        }
         // Vanilla kicks the older session when someone logs in twice. Its
         // save is queued before the read, so the read sees it.
         let old = self
@@ -1051,19 +1068,8 @@ impl Game {
         statistics: player_data::Statistics,
         advancements: crate::advancements::Saved,
     ) {
-        // Several logins may have passed the early check before any finished.
-        if self.online() >= self.shared.config.max_players.get()
-            && !self
-                .shared
-                .admin
-                .read()
-                .expect("admin lock poisoned")
-                .bypasses_player_limit(joining.uuid)
-        {
-            joining.out.send(encode(&play::Disconnect(&Text::translate(
-                "multiplayer.disconnect.server_full",
-                [],
-            ))));
+        // Several players may have been let in before any had loaded.
+        if !self.admits(&joining) {
             return;
         }
 
@@ -3435,7 +3441,7 @@ fn is_placement_attempt(item: &ItemStack, mobs: &crate::entity::mob::MobRegistry
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     mod admin;
     mod archaeology;
     mod border;
@@ -3457,6 +3463,46 @@ mod tests {
     use super::*;
     use crate::net::{OutboundReceiver, play_channel};
     use entity_chunks::tests::{TestWorld, open_game};
+
+    /// A game for the network's tests to join over a socket.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) struct Joinable {
+        game: Game,
+        _dir: tempfile::TempDir,
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    impl Joinable {
+        pub(crate) fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            Self {
+                game: open_game(dir.path()),
+                _dir: dir,
+            }
+        }
+
+        pub(crate) fn shared(&self) -> Arc<Shared> {
+            self.game.shared.clone()
+        }
+
+        /// The connections of the players in the world.
+        pub(crate) fn conns(&self) -> Vec<ConnId> {
+            self.game.all_players().map(|p| p.conn).collect()
+        }
+
+        /// Handles joins and packets for as long as it is polled.
+        pub(crate) async fn run(&mut self, events: &Receiver<Event>) {
+            while self.game.handle_queued(events) {
+                self.game.world.tick();
+                self.game.finish_joins();
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        }
+
+        pub(crate) fn shutdown(self) {
+            self.game.shutdown();
+        }
+    }
 
     fn join_reader(game: &mut Game, conn: ConnId, name: &str) -> OutboundReceiver {
         let (out, reader) = play_channel();
