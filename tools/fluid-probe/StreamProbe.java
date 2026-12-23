@@ -96,6 +96,7 @@ public final class StreamProbe {
                 }
                 if (part.equals("control")) control();
                 if (all || part.equals("floors")) floors();
+                if (all || part.equals("dives")) dives();
                 if (all || part.equals("stands")) {
                     stands = true;
                     contacts();
@@ -655,6 +656,44 @@ public final class StreamProbe {
         scene("bed", () -> channel(x -> set(x, Y, 8, x == 14 ? "red_bed[facing=east,part=foot,occupied=true]"
             : x == 15 ? "red_bed[facing=east,part=head,occupied=true]" : run("water", Math.abs(x - 11)))));
         ride("villager", 15.5, Y + 0.6875, MID, "{" + SAFE + ",sleeping_pos:[I;15," + Y + ",8]}", 20);
+    }
+
+    /** Throws bodies past, through and into scattered water, to see what breaks a fall. */
+    static void dives() {
+        // Past the water, down through it and through its side.
+        scene("dive_ends", () -> set(15, Y + 4, 8, "water"));
+        for (String kind : List.of("pig", "armor_stand")) {
+            ride(kind, 12.5, Y + 4, MID, "{Motion:[3.0d,-3.0d,0.0d]}", 1);
+            ride(kind, 15.5, Y + 5.5, MID, "{Motion:[0.0d,-4.0d,0.0d]}", 1);
+            ride(kind, 13.5, Y + 5, MID, "{Motion:[4.0d,-1.0d,0.0d]}", 1);
+        }
+        var random = new Random(308);
+        var cells = List.of("water", "water", "water[level=3]", "water[level=7]", "water[level=8]", "oak_slab[type=bottom,waterlogged=true]",
+            "oak_slab[type=top,waterlogged=true]", "kelp", "seagrass", "lava", "oak_slab[type=bottom]", "stone", "stone");
+        for (int i = 0; i < 80; i++) {
+            // One block of water in the open, then a scatter with things to bump into.
+            boolean alone = i < 40;
+            scene("dive" + i, () -> {
+                if (alone) { set(16, Y + 3, 8, cells.get(random.nextInt(9))); return; }
+                for (int x = 10; x <= 22; x++) for (int z = 4; z <= 12; z++) for (int y = Y; y <= Y + 4; y++)
+                    if (random.nextInt(12) == 0) set(x, y, z, cells.get(random.nextInt(cells.size())));
+            });
+            for (int j = 0; j < 40; j++) {
+                String kind = List.of("pig", "armor_stand", "minecart", "silverfish", "ravager").get(j % 5);
+                double speed = List.of(0.3, 0.9, 1.6, 3.0).get(j / 5 % 4);
+                double[] v = new double[3];
+                for (int axis = 0; axis < 3; axis++) v[axis] = (random.nextDouble() * 2 - 1) * speed;
+                // Mostly downwards.
+                if (random.nextInt(5) != 0) v[1] = -Math.abs(v[1]);
+                // Half a move, more or less, from the water, so many pass close by.
+                double[] at = {16.5, Y + 3.3, 8.5};
+                for (int axis = 0; axis < 3; axis++) at[axis] += (random.nextDouble() - 0.5) * 1.4 - v[axis] * random.nextDouble();
+                at[1] = Math.max(at[1], Y);
+                String more = "Motion:[" + v[0] + "d," + v[1] + "d," + v[2] + "d]" + (j % 2 == 0 ? ",fall_distance:4.0d" : "");
+                // A cart spawns dry, so its first tick says little.
+                ride(kind, at[0], at[1], at[2], nbt(kind, more), kind.equals("minecart") ? 2 : 1);
+            }
+        }
     }
 
     static String moving(String kind, double x, double y) {

@@ -1,6 +1,6 @@
 use super::{
     Behaviour, Host, Interact, ItemAction, ItemPlacement, Support, SupportShape, shape,
-    vanilla::{Family, family, forced_solid, item_placement, streams, support},
+    vanilla::{Family, bears_up, family, forced_solid, item_placement, streams, support},
 };
 use glowberry_data::{BlockId, BlockState, ItemId, StaticRegistry, property::Direction, tags};
 /// Vanilla data the families read, looked up once.
@@ -61,6 +61,8 @@ struct BlockRules<W: Host> {
     solid: Option<bool>,
     bubble_drag: Option<bool>,
     streams: Streams,
+    /// Feet in it don't feel what is underneath.
+    bears_up: bool,
     /// Replaces the family's reaction to a right click.
     interact: Option<Interact<W>>,
 }
@@ -84,6 +86,7 @@ impl<W: Host> Table<W> {
                     solid: None,
                     bubble_drag: None,
                     streams: Streams::default(),
+                    bears_up: false,
                     interact: None,
                 })
                 .collect(),
@@ -105,6 +108,7 @@ impl<W: Host> Table<W> {
                 rules.set_solid(block, solid);
             }
             rules.set_streams(block, streams(name));
+            rules.set_bears_up(block, bears_up(name));
         }
         for (tag, drag) in [
             (tags::block::ENABLES_BUBBLE_COLUMN_DRAG_DOWN, true),
@@ -163,6 +167,15 @@ impl<W: Host> Table<W> {
     pub fn guides_streams(&self, state: BlockState, face: Direction) -> bool {
         self.blocks[usize::from(state.block().0)].streams != Streams::Sheds
             && self.face_supports(state, face, Support::Full)
+    }
+
+    /// Keeps the floor under this block from slowing whatever stands in it.
+    pub fn set_bears_up(&mut self, block: BlockId, bears_up: bool) {
+        self.blocks[usize::from(block.0)].bears_up = bears_up;
+    }
+
+    pub fn bears_up(&self, state: BlockState) -> bool {
+        self.blocks[usize::from(state.block().0)].bears_up
     }
 
     /// Gives one block its own reaction to right clicks, whatever its family does.

@@ -584,6 +584,12 @@ pub fn streams(name: &str) -> Streams {
     }
 }
 
+/// Soul sand and honey don't slow feet in one of these. A waterlogged block
+/// is no help.
+pub fn bears_up(name: &str) -> bool {
+    matches!(name, "water" | "bubble_column")
+}
+
 /// Blocks that count as solid, or not, whatever their shape says. Signs and
 /// banners care: they stand on anything solid.
 pub fn forced_solid(name: &str) -> Option<bool> {

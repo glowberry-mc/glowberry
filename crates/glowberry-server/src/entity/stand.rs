@@ -482,7 +482,8 @@ impl Stand {
         } as f32;
         let holding = climbing(self.pos);
         // Water breaks a fall as soon as the stand reaches it.
-        let splashed = dy < 0.0 && Immersion::splashes(world, bounds, self.bounds());
+        let splashed = (dy < 0.0 || self.fall > 0.0)
+            && Immersion::splashes(world, bounds, moved.delta, wanted);
         let descent = if splashed { 0.0 } else { dy };
         if wet
             || splashed
