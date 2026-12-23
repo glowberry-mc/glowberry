@@ -84,6 +84,12 @@ pub fn interrupt(level: &mut BlockWorld<'_>, pos: BlockPos, old: BlockState) {
 
 /// Commit the visible state and comparator changes after a player or machine transfer.
 pub fn changed(level: &mut BlockWorld<'_>, pos: BlockPos) {
+    commit(level, pos, true);
+}
+
+/// Commit what a command put in the slots at `pos`. Unless the block's rules
+/// have it `tell` the blocks around it, they only find out later.
+pub fn commit(level: &mut BlockWorld<'_>, pos: BlockPos, tell: bool) {
     let state = level.block(pos);
     match level.world().and_then(|w| read(w, pos)) {
         Some(Contents::Books { items, .. }) => {
@@ -114,7 +120,9 @@ pub fn changed(level: &mut BlockWorld<'_>, pos: BlockPos) {
                 } else if stopping {
                     level.level_event(None, 1011, pos, 0);
                 }
-                level.notify_neighbours(pos, state.block());
+                if tell {
+                    level.notify_neighbours(pos, state.block());
+                }
             }
         }
         None => {
@@ -123,7 +131,9 @@ pub fn changed(level: &mut BlockWorld<'_>, pos: BlockPos) {
             }
         }
     }
-    redstone::notify_comparators(level, pos);
+    if tell {
+        redstone::notify_comparators(level, pos);
+    }
 }
 
 fn click(

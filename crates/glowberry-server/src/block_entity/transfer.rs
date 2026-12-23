@@ -80,6 +80,9 @@ pub struct ContainerRules {
     pub set: fn(&mut World, BlockPos, usize, ItemStack) -> bool,
     pub unpack: Option<fn(&mut World, BlockPos)>,
     pub pair: bool,
+    /// Whether comparators find out when a command puts this in a slot. For
+    /// some blocks they don't until something else has them look.
+    pub command_tells: fn(&ItemStack) -> bool,
 }
 
 impl ContainerRules {
@@ -96,6 +99,7 @@ impl ContainerRules {
         set: |_, _, _, _| false,
         unpack: None,
         pair: false,
+        command_tells: |_| true,
     };
 }
 
@@ -126,6 +130,7 @@ static CRAFTER: ContainerRules = ContainerRules {
 };
 static HOPPER: ContainerRules = ContainerRules {
     slot_count: 5,
+    command_tells: |_| false,
     ..STORAGE
 };
 static STAND: ContainerRules = ContainerRules {
@@ -189,6 +194,7 @@ const DISPLAY: ContainerRules = ContainerRules {
 static POT: ContainerRules = ContainerRules {
     unpack: Some(crate::block::display::unpack_pot),
     slot_count: 1,
+    command_tells: |_| false,
     ..DISPLAY
 };
 static SHELF: ContainerRules = ContainerRules {
@@ -214,6 +220,7 @@ static JUKEBOX: ContainerRules = ContainerRules {
     slot_count: 1,
     limit: |_| 1,
     accepts: |_, _, current, item| current.is_empty() && super::display::song(item).is_some(),
+    command_tells: |stack| !stack.is_empty(),
     ..DISPLAY
 };
 

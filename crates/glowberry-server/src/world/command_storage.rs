@@ -11,6 +11,22 @@ struct Entry {
     writable: bool,
 }
 
+impl Default for Entry {
+    fn default() -> Self {
+        Self {
+            data: Compound::new().with("contents", Compound::new()),
+            dirty: false,
+            writable: true,
+        }
+    }
+}
+
+impl Entry {
+    fn contents(&mut self) -> Option<&mut Compound> {
+        self.data.compound_mut("contents")
+    }
+}
+
 fn valid(namespace: &str) -> bool {
     !matches!(namespace, "" | "." | "..")
         && namespace
@@ -95,46 +111,55 @@ impl World {
             .get(key)
     }
 
+    /// Puts exactly this in a storage, even nothing, which no command can.
     #[cfg(test)]
     pub(crate) fn store_command_data(&mut self, id: &str, data: Compound) {
-        // Tests read back what a storage that was only just made holds.
-        self.edit_command_storage(id, |kept| {
-            *kept = Tag::compound(Compound::new().with("fresh", true));
-        });
-        self.edit_command_storage(id, |kept| *kept = Tag::compound(data));
+        let (namespace, key) = id.split_once(':').unwrap();
+        let storages = &mut self.state_mut().storage.0;
+        let entry = storages.entry(namespace.to_owned()).or_default();
+        entry.contents().unwrap().insert(key, data);
+        entry.dirty = true;
     }
 
-    /// Changes a storage in place, and starts one the first time something
-    /// goes in it.
+    /// Whether the next save writes a namespace's file.
+    #[cfg(test)]
+    pub(crate) fn command_storage_unsaved(&self, namespace: &str) -> bool {
+        let entry = self.state().storage.0.get(namespace);
+        entry.is_some_and(|entry| entry.dirty)
+    }
+
+    /// Changes a storage in place. One starts when something first goes in
+    /// it and is gone once nothing is left. `change` also says through its
+    /// second argument whether it changed anything, which has it saved.
     pub(crate) fn edit_command_storage<R>(
         &mut self,
         id: &str,
-        change: impl FnOnce(&mut Tag) -> R,
+        change: impl FnOnce(&mut Tag, &mut bool) -> R,
     ) -> R {
         let mut fresh = Tag::compound(Compound::new());
+        let mut changed = false;
         let Some((namespace, key)) = id.split_once(':').filter(|(name, _)| valid(name)) else {
-            return change(&mut fresh);
+            return change(&mut fresh, &mut changed);
         };
+        let is_empty = |tag: &Tag| tag.as_compound().is_some_and(Compound::is_empty);
         let storages = &mut self.state_mut().storage.0;
         if let Some(entry) = storages.get_mut(namespace)
-            && let Some(old) = entry
-                .data
-                .compound_mut("contents")
-                .and_then(|contents| contents.get_mut(key))
+            && let Some(contents) = entry.contents()
+            && let Some(old) = contents.get_mut(key)
         {
-            entry.dirty = true;
-            return change(old);
+            let result = change(old, &mut changed);
+            if changed {
+                if is_empty(old) {
+                    contents.remove(key);
+                }
+                entry.dirty = true;
+            }
+            return result;
         }
-        let result = change(&mut fresh);
-        if fresh.as_compound().is_some_and(|data| !data.is_empty()) {
-            let entry = storages
-                .entry(namespace.to_owned())
-                .or_insert_with(|| Entry {
-                    data: Compound::new().with("contents", Compound::new()),
-                    dirty: false,
-                    writable: true,
-                });
-            if let Some(contents) = entry.data.compound_mut("contents") {
+        let result = change(&mut fresh, &mut changed);
+        if !is_empty(&fresh) {
+            let entry = storages.entry(namespace.to_owned()).or_default();
+            if let Some(contents) = entry.contents() {
                 contents.insert(key, fresh);
                 entry.dirty = true;
             }

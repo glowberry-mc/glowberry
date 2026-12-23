@@ -951,26 +951,137 @@ def completions(p):
         p.complete(line)
 
 
+# What a comparator reads: a full and an emptier way to say what is inside, a
+# path to change one value of it, and an item that fits in the first slot.
+def _boxed(slots, item="stone", count=64):
+    return "{Items:[" + ",".join(f'{{Slot:{slot}b,id:"minecraft:{item}",count:{count}}}' for slot in slots) + "]}"
+
+
+BOX = (_boxed([0, 1, 2]), _boxed([0], count=1), "Items[0].count set value 1", "Items", "stone 64")
+READABLE = {
+    **{kind: BOX for kind in ("chest", "trapped_chest", "barrel", "shulker_box", "furnace", "hopper", "dispenser", "dropper", "crafter", "double")},
+    "brewing_stand": (*BOX[:4], "potion"),
+    "jukebox": ('{RecordItem:{id:"minecraft:music_disc_cat"}}', '{RecordItem:{id:"minecraft:music_disc_13"}}', 'RecordItem.id set value "minecraft:music_disc_wait"', "RecordItem", "music_disc_cat"),
+    "oak_shelf[facing=west]": (_boxed([0, 2], "book", 1), _boxed([1], "book", 1), "Items[0].Slot set value 1b", "Items", "book"),
+    "chiseled_bookshelf": ('{Items:[{Slot:1b,id:"minecraft:book"}],last_interacted_slot:4}', "{last_interacted_slot:1}", "last_interacted_slot set value 2", "last_interacted_slot", "book"),
+    "lectern[has_book=true]": ('{Book:{id:"minecraft:written_book",components:{"minecraft:written_book_content":{title:{raw:"t"},author:"a",pages:[{raw:"x"},{raw:"y"},{raw:"z"}]}}},Page:2}', "{Page:0}", "Page set value 1", "Book", "written_book"),
+    "decorated_pot": ('{item:{id:"minecraft:dirt",count:64}}', '{item:{id:"minecraft:dirt",count:1}}', "item.count set value 32", "item", "dirt 40"),
+    "beehive[honey_level=3]": ('{bees:[{entity_data:{id:"minecraft:bee"},min_ticks_in_hive:9000,ticks_in_hive:5}]}', "{bees:[]}", "bees[0].ticks_in_hive set value 9", "bees", "honeycomb"),
+    "command_block": ("{SuccessCount:9}", "{SuccessCount:2}", "SuccessCount set value 5", "SuccessCount", "stone"),
+    "sculk_sensor[sculk_sensor_phase=active,power=5]": ("{last_vibration_frequency:9}", "{last_vibration_frequency:2}", "last_vibration_frequency set value 5", "last_vibration_frequency", "stone"),
+    "item_frame": ('{Item:{id:"minecraft:stone"},ItemRotation:4b}', '{ItemRotation:1b}', "ItemRotation set value 6b", "Item", "stone"),
+}
+
+
+def comparators_mode(which):
+    @session()
+    def record(p):
+        read_through(p, list(READABLE.items())[which::4])
+    record.__doc__ = "What comparators make of each write to a block."
+    return record
+
+
+def read_through(p, kinds):
+    """Reads comparators beside a block, or behind one, on the three ticks
+    after a write, then again once an update beside them makes them look."""
+    for line in ("tick freeze", "tick rate 100", "gamerule random_tick_speed 0", "gamerule spawn_mobs false"):
+        p.do(line)
+    # Two read the block itself, or a chest's other half, and one through stone.
+    readers = {"5 -60 4": "5 -60 3", "5 -60 5": "5 -60 6", "2 -60 4": "2 -60 3"}
+
+    def now():
+        return flatten(text(p.run("time query gametime")[0])["with"][0])
+
+    def step(ticks):
+        end = int(now()) + ticks
+        p.row("step", ticks)
+        p.run(f"tick step {ticks}")
+        while int(now()) < end:
+            time.sleep(0.005)
+
+    def read():
+        for at in readers:
+            p.command(f"data get block {at} OutputSignal")
+
+    def nudge():
+        for beside in readers.values():
+            p.do(f"setblock {beside} minecraft:glass")
+            p.do(f"setblock {beside} minecraft:air")
+        step(3)
+
+    for kind, (full, less, change, path, item) in kinds:
+        frame = kind == "item_frame"
+        held = "entity @e[type=item_frame,limit=1]" if frame else "block 4 -60 4"
+        both = [held, "block 4 -60 5"] if kind == "double" else [held]
+        # Dirt, or for a bookshelf something it takes.
+        loot = "loot minecraft:gameplay/hero_of_the_village/librarian_gift" if kind == "chiseled_bookshelf" else "mine 0 -61 0 stick"
+        # A lectern in this state has a book.
+        for base in (full,) if kind.startswith("lectern") else ("{}", full):
+            for target in both:
+                for line in (f"data merge {target} {full}", f"data merge {target} {less}", f"data modify {target} {change}", f"data remove {target} {path}",
+                             f"item replace {target} container.0 with {item}", f"item replace {target} container.0 with air", f"item fill {target} container.* with {item}",
+                             f"loot replace {target} container.0 {loot}", *([] if frame else [f"loot insert {target[6:]} {loot}"])):
+                    p.do("kill @e[type=item_frame]")
+                    for at in ("4 -60 4", "4 -60 5", "3 -60 4", *readers):
+                        p.do(f"setblock {at} minecraft:air")
+                    if frame:
+                        p.do("setblock 4 -60 4 minecraft:stone")
+                        p.do(f"summon minecraft:item_frame 3 -60 4 {{Facing:4b,{base[1:]}")
+                    elif kind == "double":
+                        p.do(f"setblock 4 -60 4 minecraft:chest[facing=west,type=right]{base}")
+                        p.do("setblock 4 -60 5 minecraft:chest[facing=west,type=left]")
+                    else:
+                        p.do(f"setblock 4 -60 4 minecraft:{kind}{base}")
+                    if not frame:
+                        p.do("setblock 3 -60 4 minecraft:stone")
+                        p.do("setblock 2 -60 4 minecraft:comparator[facing=east]")
+                    p.do("setblock 5 -60 4 minecraft:comparator[facing=west]")
+                    p.do("setblock 5 -60 5 minecraft:comparator[facing=west]")
+                    step(3)
+                    nudge()
+                    read()
+                    p.value(line)
+                    for _ in range(3):
+                        step(1)
+                        read()
+                    if kind == "jukebox":
+                        p.value("execute if block 4 -60 4 minecraft:jukebox[has_record=true]")
+                    nudge()
+                    read()
+
+
 @session()
 def restart(p):
-    """What the storage files hold, and that they come back."""
+    """What the storage files hold, and what is left once a storage empties."""
     p.reset("p:s")
     p.do("data merge storage p:a/b {deep:{x:[1,2,3]}}")
     p.do("data merge storage q:s {n:1}")
     p.do("data merge storage q:empty {}")
     p.do("data merge storage q:gone {n:1}")
+    p.complete("data get storage q:")
     p.do("data remove storage q:gone n")
-    p.do("save-all flush")
-    p.idle(1)
-    for file in sorted((p.work / "world/data").rglob("command_storage.dat")):
-        p.row("file", file.relative_to(p.work / "world"), json.dumps(saved(file)["data"], sort_keys=True))
+    p.complete("data get storage q:")
+    p.do("data merge storage r:only {n:1}")
+
+    def files():
+        p.do("save-all flush")
+        p.idle(1)
+        for file in sorted((p.work / "world/data").rglob("command_storage.dat")):
+            p.row("file", file.relative_to(p.work / "world"), json.dumps(saved(file)["data"], sort_keys=True))
+    files()
+    # Whether taking the last field reaches a file that is already there.
+    for line in ("data remove storage r:only n", "data remove storage q:s n"):
+        p.do(line)
+    p.complete("data get storage q:")
+    p.complete("data get storage r:")
+    files()
 
 
 MODES = {"paths": paths, "edits": edits, "sources": sources, "literals": literals,
          "deep_values": deep_values, "deep_joins": deep_joins, "deep_paths": deep_paths, "sizes": sizes,
          "blocks": blocks, **{f"entities{n}": entity_mode(n) for n in range(4)}, "targets": targets, "clients": clients,
          "compute": compute, "compute_edges": compute_edges, "clear": clear, **{f"slots{n}": slots_mode(n) for n in range(3)}, "block_slots": block_slots,
-         "items": items, "dressed": dressed, "saddled": saddled, "carried": carried, "air": air, "heard": heard, "completions": completions, "restart": restart}
+         "items": items, "dressed": dressed, "saddled": saddled, "carried": carried, "air": air, "heard": heard, "completions": completions, **{f"comparators{n}": comparators_mode(n) for n in range(4)}, "restart": restart}
 
 if __name__ == "__main__":
     work = Path(sys.argv[1]).resolve()

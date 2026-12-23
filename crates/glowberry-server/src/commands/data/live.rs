@@ -11,6 +11,7 @@ use super::super::{
     *,
 };
 use crate::{entity::Slot, game::tests::storage::click};
+use path::Draft;
 
 const FLAT: &str = r#"{"level-type": "minecraft:flat", "generate-structures": "false"}"#;
 
@@ -452,14 +453,19 @@ fn storage_comes_back_and_costs_nothing_unused() {
     replay.run("data remove storage a:b c");
     assert!(!replay.game.world.command_storage_ids().next().is_some());
     replay.run("data merge storage a:b/c {n:1,list:[1b,2s,\"x\"],deep:{x:[L;1,2]}}");
+    // One that is emptied goes, from a file that already has it too.
     replay.run("data merge storage other:x {n:1}");
+    replay.run("save-all flush");
     replay.run("data remove storage other:x n");
+    let ids = |replay: &Replay| replay.game.world.command_storage_ids().collect::<Vec<_>>();
+    assert_eq!(ids(&replay), ["a:b/c"]);
     let kept = said(&mut replay, "data get storage a:b/c");
     replay.game.shutdown();
     let mut replay = Replay::open(replay.dir, FLAT);
     replay.join("Alice");
     replay.arrive();
     assert_eq!(said(&mut replay, "data get storage a:b/c"), kept);
+    assert_eq!(ids(&replay), ["a:b/c"]);
 }
 
 /// Numbers that come in no order anyone would pick, the same every time.
@@ -560,7 +566,11 @@ fn paths_find_what_they_set() {
                 .with("b", 2)
                 .with("n", dice.0 as i64),
         );
-        let Ok(changed) = path.set(&mut data, &value) else {
+        let draft = &mut Draft {
+            tag: &mut data,
+            changed: &mut false,
+        };
+        let Ok(changed) = path.set(draft, &value) else {
             continue;
         };
         if changed == 0 {
@@ -570,9 +580,106 @@ fn paths_find_what_they_set() {
         let found = path.find(&data).ok().unwrap_or_else(|| panic!("{text}"));
         assert!(found.iter().all(|tag| **tag == value), "{text}: {data:?}");
         drop(found);
-        assert!(path.remove(&mut data) > 0, "{text}");
+        let draft = &mut Draft {
+            tag: &mut data,
+            changed: &mut false,
+        };
+        assert!(path.remove(draft) > 0, "{text}");
+        assert!(*draft.changed, "{text}");
     }
     assert!(set > 500, "{set}");
+}
+
+/// Everything a write would make counts, however small each part is.
+#[test]
+fn a_write_that_is_too_large_is_refused_before_it_starts() {
+    const PLACES: usize = 1 << 15;
+    let list = |tag: Tag| Tag::list(vec![tag; PLACES]);
+    let mut data = Tag::compound(
+        Compound::new()
+            .with("bare", list(Compound::new().into()))
+            .with("full", list(1.into())),
+    );
+    let before = data.clone();
+    let text = |len: usize| Tag::string("x".repeat(len));
+    let long = "k".repeat(4096);
+    let deep = ".a".repeat(100);
+    let many = vec![Tag::from(1); 200];
+    let empty = Tag::list(Vec::<Tag>::new());
+    let mut attempt = |path: &str, append: bool, values: &[Tag]| {
+        let path = path::Path::parse(&mut arguments::Cursor::new(path, 0));
+        let path = path.ok().unwrap();
+        let mut changed = false;
+        let draft = &mut Draft {
+            tag: &mut data,
+            changed: &mut changed,
+        };
+        let result = match append {
+            false => path.set(draft, &values[0]),
+            true => path.edit(draft, &empty, values, |tag| {
+                Ok(path::splice(tag, 0..0, values) > 0)
+            }),
+        };
+        let untouched = !changed && data == before;
+        data = before.clone();
+        (result.ok(), untouched)
+    };
+    for (path, append, values) in [
+        // A key that isn't there yet.
+        ("bare[].x", false, &[text(5000)][..]),
+        ("bare[].x", false, &[text(4096)]),
+        // What is there already.
+        ("full[]", false, &[text(4096)]),
+        // Names, filters and the objects on the way.
+        (&format!("bare[].{long}"), false, &[1.into()]),
+        (&format!("bare[].x{{a:{long}}}.b"), false, &[1.into()]),
+        (&format!("bare[].x[{{a:{long}}}].b"), false, &[1.into()]),
+        (&format!("bare[]{deep}"), false, &[1.into()]),
+        // Lists, one small number at a time.
+        ("bare[].x", true, &many),
+    ] {
+        let name = &path[..path.len().min(20)];
+        assert_eq!(attempt(path, append, values), (None, true), "{name}");
+    }
+    let few = [Tag::from(2)];
+    for (path, append) in [("bare[].x", false), ("full[]", false), ("bare[].x", true)] {
+        assert_eq!(attempt(path, append, &few), (Some(PLACES), false), "{path}");
+    }
+}
+
+/// Every save writes a namespace whole, so nothing asks for one in vain.
+#[test]
+fn a_storage_is_only_unsaved_once_something_changed() {
+    let mut replay = flat();
+    replay.run("data merge storage a:b {n:1,l:[1,2],ia:[I;1,2],c:{x:1}}");
+    for (line, changes) in [
+        ("data merge storage a:b {n:1,c:{x:1}}", false),
+        ("data modify storage a:b n set value 1", false),
+        ("data modify storage a:b n append value 1", false),
+        ("data modify storage a:b n.x set value 1", false),
+        ("data modify storage a:b c merge value {x:1}", false),
+        ("data remove storage a:b nope", false),
+        ("data get storage a:b n", false),
+        (
+            "execute store success storage a:b n int 1 run time query day",
+            false,
+        ),
+        ("data modify storage a:b n set value 2", true),
+        ("data modify storage a:b c merge value {x:2}", true),
+        ("data modify storage a:b l append value 3", true),
+        ("data remove storage a:b l[0]", true),
+        // These fail, but not without a trace.
+        ("data modify storage a:b new.x[0] set value 1", true),
+        ("data modify storage a:b new.x[0] set value 1", false),
+        ("data modify storage a:b ia[] set value \"x\"", true),
+        ("data remove storage a:b {}", false),
+    ] {
+        replay.run("save-all flush");
+        assert!(!replay.game.world.command_storage_unsaved("a"));
+        replay.run(line);
+        let unsaved = replay.game.world.command_storage_unsaved("a");
+        assert_eq!(unsaved, changes, "{line}");
+    }
 }
 
 /// The deepest value a command can write, on a stack the size of the game's.

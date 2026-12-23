@@ -8,6 +8,17 @@ use std::{borrow::Cow, rc::Rc};
 
 type Found<T> = Result<T, CommandError>;
 
+/// The most one write may add, about.
+const MOST: usize = 128 << 20;
+
+/// Something being written to, and whether any of it is different by now.
+/// A write that fails, or says nothing changed, can still have left what it
+/// made on the way.
+pub(in crate::game) struct Draft<'a> {
+    pub tag: &'a mut Tag,
+    pub changed: &'a mut bool,
+}
+
 /// Read once, before a selector can fork the command.
 #[derive(PartialEq)]
 pub(in crate::game) struct Path {
@@ -109,48 +120,86 @@ impl Path {
         Ok(())
     }
 
-    /// Refuses a write that would take more than its share of memory.
-    pub(super) fn check_growth(&self, root: &Tag, values: &[Tag]) -> Found<()> {
-        const MOST: usize = 128 << 20;
-        let size: usize = values.iter().map(size).sum();
-        // Places are only worth counting for something that isn't small.
-        if size > 4096 && size.saturating_mul(self.count(root).max(1)) > MOST {
-            return Err(CommandError::new("arguments.nbtpath.too_large"));
-        }
-        Ok(())
+    /// Refuses a write that would take more than its share of memory, before
+    /// anything is made for it. `last` goes wherever `steps` end at nothing,
+    /// and `cost` is what the write then makes in each place.
+    fn check_growth(
+        steps: &[(Step, usize)],
+        root: &Tag,
+        last: &Tag,
+        cost: &dyn Fn(&Tag) -> usize,
+    ) -> Found<()> {
+        Self::spend(steps, root, last, cost, &mut { MOST })
     }
 
-    /// Goes through `steps`, making what is missing, and hands `end` each
-    /// tag they lead to. Returns how many steps found something.
+    fn spend(
+        steps: &[(Step, usize)],
+        tag: &Tag,
+        last: &Tag,
+        cost: &dyn Fn(&Tag) -> usize,
+        left: &mut usize,
+    ) -> Found<()> {
+        let mut pay = |cost: usize| {
+            *left = left
+                .checked_sub(cost)
+                .ok_or_else(|| CommandError::new("arguments.nbtpath.too_large"))?;
+            Ok(())
+        };
+        let Some(((step, _), rest)) = steps.split_first() else {
+            return pay(cost(tag));
+        };
+        if step.lacks(tag) {
+            let made = step.make(rest.first().map(|(next, _)| next), last);
+            pay(step.name_size() + size(&made))?;
+            return Self::spend(rest, &made, last, cost, left);
+        }
+        let mut found = Vec::new();
+        step.find(tag, &mut found);
+        found
+            .iter()
+            .try_for_each(|tag| Self::spend(rest, tag, last, cost, left))
+    }
+
+    /// Goes through `steps` and hands `end` each tag they lead to. With
+    /// something to put at their end it makes what is missing on the way.
+    /// Returns how many steps found something.
     fn walk(
         steps: &[(Step, usize)],
-        tag: &mut Tag,
+        draft: &mut Draft<'_>,
         last: Option<&Tag>,
-        end: &mut dyn FnMut(&mut Tag) -> Found<()>,
+        end: &mut dyn FnMut(&mut Draft<'_>) -> Found<()>,
     ) -> Found<usize> {
         let Some(((step, _), rest)) = steps.split_first() else {
-            end(tag)?;
+            end(draft)?;
             return Ok(0);
         };
-        let missing = match (rest.first(), last) {
-            (_, None) => None,
-            (None, Some(last)) => Some(last.clone()),
-            (Some((next, _)), _) => Some(next.holder()),
-        };
+        if let Some(last) = last
+            && step.lacks(draft.tag)
+        {
+            let made = step.make(rest.first().map(|(next, _)| next), last);
+            *draft.changed |= step.place(draft.tag, made);
+        }
         let mut reached = 0;
-        step.visit(tag, missing, &mut |tag| {
-            reached = reached.max(1 + Self::walk(rest, tag, last, end)?);
+        let changed = &mut *draft.changed;
+        step.visit(draft.tag, &mut |tag| {
+            let draft = &mut Draft { tag, changed };
+            reached = reached.max(1 + Self::walk(rest, draft, last, end)?);
             Ok(())
         })?;
         Ok(reached)
     }
 
     /// Sets everything the path leads to and counts what changed.
-    pub(super) fn set(&self, root: &mut Tag, value: &Tag) -> Found<usize> {
+    pub(super) fn set(&self, draft: &mut Draft<'_>, value: &Tag) -> Found<usize> {
         let ((last, _), parents) = self.steps.split_last().expect("a path has a step");
+        let holder = last.holder();
+        let each = size_of::<Tag>() + last.name_size() + size(value);
+        Self::check_growth(parents, draft.tag, &holder, &|tag| {
+            last.places(tag).saturating_mul(each)
+        })?;
         let mut changed = 0;
-        let reached = Self::walk(parents, root, Some(&last.holder()), &mut |tag| {
-            changed += last.set(tag, value);
+        let reached = Self::walk(parents, draft, Some(&holder), &mut |draft| {
+            changed += last.set(draft, value);
             Ok(())
         })?;
         if reached < parents.len() {
@@ -159,36 +208,42 @@ impl Path {
         Ok(changed)
     }
 
-    /// Hands `edit` everything the path leads to and counts what it changed.
-    /// What is missing is made from `missing` first, in every place, so it
-    /// stays even if an edit then fails.
+    /// Hands `edit` everything the path leads to, for it to add `values`, and
+    /// counts what it changed. What is missing is made from `missing` first,
+    /// in every place, so it stays even if an edit then fails.
     pub(super) fn edit(
         &self,
-        root: &mut Tag,
+        draft: &mut Draft<'_>,
         missing: &Tag,
+        values: &[Tag],
         mut edit: impl FnMut(&mut Tag) -> Found<bool>,
     ) -> Found<usize> {
-        let reached = Self::walk(&self.steps, root, Some(missing), &mut |_| Ok(()))?;
+        let each = values.iter().map(size).sum();
+        Self::check_growth(&self.steps, draft.tag, missing, &|_| each)?;
+        let reached = Self::walk(&self.steps, draft, Some(missing), &mut |_| Ok(()))?;
         if reached + 1 < self.steps.len() {
             return Err(self.missing(reached));
         }
         let mut changed = 0;
-        Self::walk(&self.steps, root, None, &mut |tag| {
-            changed += usize::from(edit(tag)?);
+        Self::walk(&self.steps, draft, None, &mut |draft| {
+            let edited = edit(draft.tag)?;
+            *draft.changed |= edited;
+            changed += usize::from(edited);
             Ok(())
         })?;
         Ok(changed)
     }
 
     /// Takes out everything the path finds, and counts it.
-    pub(super) fn remove(&self, root: &mut Tag) -> usize {
+    pub(super) fn remove(&self, draft: &mut Draft<'_>) -> usize {
         let ((last, _), parents) = self.steps.split_last().expect("a path has a step");
         let mut removed = 0;
-        let walked = Self::walk(parents, root, None, &mut |tag| {
-            removed += last.remove(tag);
+        let walked = Self::walk(parents, draft, None, &mut |draft| {
+            removed += last.remove(draft.tag);
             Ok(())
         });
         debug_assert!(walked.is_ok());
+        *draft.changed |= removed > 0;
         removed
     }
 }
@@ -204,16 +259,22 @@ fn depth(tag: &Tag) -> usize {
     .unwrap_or(0)
 }
 
+/// A field's place in an object, and the least its name takes.
+const ENTRY: usize = size_of::<(Box<str>, Tag)>() - size_of::<Tag>() + 16;
+
 /// About how much memory `tag` takes.
 fn size(tag: &Tag) -> usize {
     size_of::<Tag>()
         + match tag {
             Tag::String(text) => text.len(),
             Tag::List(list) => list.iter().map(size).sum(),
-            Tag::Compound(fields) => fields
-                .iter()
-                .map(|(key, tag)| 32 + key.len() + size(tag))
-                .sum(),
+            Tag::Compound(fields) => {
+                let fields = fields.iter();
+                size_of::<Compound>()
+                    + fields
+                        .map(|(key, tag)| ENTRY + key.len() + size(tag))
+                        .sum::<usize>()
+            }
             Tag::ByteArray(list) => list.len(),
             Tag::IntArray(list) => list.len() * 4,
             Tag::LongArray(list) => list.len() * 8,
@@ -374,14 +435,64 @@ impl Step {
         }
     }
 
-    /// Hands `next` each child this step leads to. With something to put
-    /// there it makes one where none is, if a write could have.
-    fn visit(
-        &self,
-        tag: &mut Tag,
-        missing: Option<Tag>,
-        next: &mut dyn FnMut(&mut Tag) -> Found<()>,
-    ) -> Found<()> {
+    /// Whether this step leads nowhere inside `tag` until a write makes
+    /// something there.
+    fn lacks(&self, tag: &Tag) -> bool {
+        match self {
+            Self::Root(_) | Self::One(_) => false,
+            Self::Key(key) | Self::Matching(key, _) => {
+                tag.as_compound().is_some_and(|data| !data.contains(key))
+            }
+            Self::All => items(tag) == Some(0),
+            Self::Filter(filter) => tag
+                .as_list()
+                .is_some_and(|list| !list.iter().any(|tag| matches(filter, tag))),
+        }
+    }
+
+    /// What a write makes where this step lacks something: a tag for the
+    /// `next` step to look into, or `last` at the end of the path.
+    fn make(&self, next: Option<&Self>, last: &Tag) -> Tag {
+        match self {
+            Self::Matching(_, filter) | Self::Filter(filter) => filter.clone().into(),
+            _ => next.map_or_else(|| last.clone(), Self::holder),
+        }
+    }
+
+    /// Puts what `make` made where it was missing, unless a typed array has
+    /// no place for it.
+    fn place(&self, tag: &mut Tag, made: Tag) -> bool {
+        if let Self::Key(key) | Self::Matching(key, _) = self {
+            let data = tag.as_compound_mut();
+            return data.is_some_and(|data| data.insert(key.as_ref(), made).is_none());
+        }
+        items(tag).is_some_and(|len| splice(tag, len..len, &[made]) > 0)
+    }
+
+    /// What the name of something this step makes adds to it.
+    fn name_size(&self) -> usize {
+        match self {
+            Self::Key(key) | Self::Matching(key, _) => ENTRY + key.len(),
+            _ => 0,
+        }
+    }
+
+    /// How many copies of a value `set` can make inside `tag`.
+    fn places(&self, tag: &Tag) -> usize {
+        match self {
+            Self::Key(_) => 1,
+            Self::All => items(tag).map_or(0, |len| len.max(1)),
+            Self::Filter(_) if items(tag) == Some(0) => 1,
+            _ => {
+                let mut found = Vec::new();
+                self.find(tag, &mut found);
+                found.len()
+            }
+        }
+    }
+
+    /// Hands `next` each child this step leads to.
+    fn visit(&self, tag: &mut Tag, next: &mut dyn FnMut(&mut Tag) -> Found<()>) -> Found<()> {
         match self {
             Self::Root(filter) => {
                 if matches(filter, tag) {
@@ -389,41 +500,25 @@ impl Step {
                 }
             }
             Self::Key(key) => {
-                let Some(data) = tag.as_compound_mut() else {
-                    return Ok(());
-                };
-                if let Some(missing) = missing
-                    && !data.contains(key)
-                {
-                    data.insert(key.as_ref(), missing);
-                }
-                if let Some(child) = data.get_mut(key) {
+                let data = tag.as_compound_mut();
+                if let Some(child) = data.and_then(|data| data.get_mut(key)) {
                     next(child)?;
                 }
             }
             Self::Matching(key, filter) => {
-                let Some(data) = tag.as_compound_mut() else {
-                    return Ok(());
-                };
-                if missing.is_some() && !data.contains(key) {
-                    data.insert(key.as_ref(), filter.clone());
-                }
-                if let Some(child) = data.get_mut(key).filter(|tag| matches(filter, tag)) {
+                let data = tag.as_compound_mut();
+                let child = data.and_then(|data| data.get_mut(key));
+                if let Some(child) = child.filter(|tag| matches(filter, tag)) {
                     next(child)?;
                 }
             }
             Self::One(_) | Self::All => {
-                let Some(mut len) = items(tag) else {
+                let Some(len) = items(tag) else {
                     return Ok(());
                 };
                 let range = if let Self::One(index) = self {
                     position(*index, len).map_or(0..0, |at| at..at + 1)
                 } else {
-                    if len == 0
-                        && let Some(missing) = missing
-                    {
-                        len = splice(tag, 0..0, &[missing]);
-                    }
                     0..len
                 };
                 for at in range {
@@ -439,11 +534,6 @@ impl Step {
                 let Tag::List(list) = tag else {
                     return Ok(());
                 };
-                if missing.is_some() && !list.iter().any(|tag| matches(filter, tag)) {
-                    let mut all = std::mem::take(list).into_vec();
-                    all.push(filter.clone().into());
-                    *list = all.into();
-                }
                 for child in list.iter_mut().filter(|tag| matches(filter, tag)) {
                     next(child)?;
                 }
@@ -452,9 +542,10 @@ impl Step {
         Ok(())
     }
 
-    /// Sets what this step leads to inside `tag` and counts what changed.
-    fn set(&self, tag: &mut Tag, value: &Tag) -> usize {
-        match self {
+    /// Sets what this step leads to and counts what changed.
+    fn set(&self, draft: &mut Draft<'_>, value: &Tag) -> usize {
+        let tag = &mut *draft.tag;
+        let changed = match self {
             Self::Root(_) => 0,
             Self::Key(key) => {
                 let Some(data) = tag.as_compound_mut() else {
@@ -495,6 +586,7 @@ impl Step {
                 }
                 let changed = (0..len).filter(|&at| *item(tag, at) != *value).count();
                 // A typed array loses everything to a value it can't hold.
+                *draft.changed |= changed > 0;
                 if changed > 0 && splice(tag, 0..len, &vec![value.clone(); len]) == 0 {
                     return 0;
                 }
@@ -513,7 +605,9 @@ impl Step {
                     .map(|old| replace(Some(old), value))
                     .sum()
             }
-        }
+        };
+        *draft.changed |= changed > 0;
+        changed
     }
 
     fn remove(&self, tag: &mut Tag) -> usize {
