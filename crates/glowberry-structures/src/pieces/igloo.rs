@@ -69,6 +69,8 @@ pub fn place(
         pivot,
         clip,
         known_shape: false,
+        whole: false,
+        palette: None,
         keep_water: true,
     };
     template.place(

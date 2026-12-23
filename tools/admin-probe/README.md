@@ -106,6 +106,29 @@ GLOWBERRY_TELEPORT_TRACE="$ref" cargo test -p glowberry-server --lib teleport::r
 
 The replay skips the kinds Glowberry can't summon or select yet. [recorded.rs](../../crates/glowberry-server/src/commands/teleport/recorded.rs) lists those and every other known difference with its reason. A villager summoned into a bed that is already marked occupied never falls asleep of its own accord, so vanilla lets it walk away asleep. Glowberry gets it up beside the bed, as vanilla does with one that went to bed itself.
 
+## World edits
+
+Run `python3 tools/admin-probe/world_edit.py "$ref/<mode>" <mode>` in the repository root for each mode below, with a fresh `$ref` outside the checkout. This accepts the Minecraft EULA for temporary offline servers on loopback. Modes can run side by side and take a few minutes at most. The world is frozen and two clients watch.
+
+| Mode | What it records |
+| --- | --- |
+| `setblock`, `fill`, `clone` | Every mode and filter with its reply, result, limits and refusals, and the blocks, block entities, events and drops each client was sent |
+| `dimensions` | Clones into and out of the Nether, open and closed |
+| `biomes` | `/fillbiome` with and without a filter, its limits and the packets |
+| `gaps` | Edits whose corners are loaded and whose middle isn't |
+| `template`, `jigsaw` | `/place template` under every turn, mirror, integrity and seed, and `/place jigsaw` at several depths |
+| `features-0`, `features-1` | `/place feature` for one of each kind, twice on the ground and once in the air |
+| `structures-0` to `structures-3` | `/place structure` for all of them |
+| `complete` | Tab completions |
+
+Record the command trees with `tools/run-java.sh tools/scoreboard-probe/ScoreboardProbe.java "$ref/tree" edits`. Then replay the lot:
+
+```sh
+GLOWBERRY_WORLD_EDIT_TRACE="$ref" cargo test --release -p glowberry-server --lib edit::recorded
+```
+
+[recorded.rs](../../crates/glowberry-server/src/commands/edit/recorded.rs) says which features and structures come from the level's own random. For most of those the replay only compares the reply and whether anything changed. A few can fail or change nothing on a second try at the same spot, so it only runs them. It skips what Glowberry refuses to place. Vanilla also sends clients one more ring of chunks than Glowberry, so blocks out there aren't compared. The [redstone probe](../redstone-probe/README.md#world-edits) checks the order of updates.
+
 ## Tick control, stopwatches and random numbers
 
 Run `python3 tools/admin-probe/tick.py "$ref/<mode>" <mode>` in the repository root for each mode below, with a fresh `$ref` outside the checkout. This accepts the Minecraft EULA for temporary offline servers on loopback. Most modes take a few minutes.

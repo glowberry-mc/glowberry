@@ -105,6 +105,7 @@ pub(super) enum Work {
     Locate(Box<Locate>),
     Outline(Box<Header>, Sender<MapFile>),
     Biome(super::locate::BiomeSearch),
+    Structure(super::locate::Layout),
 }
 
 impl Work {
@@ -120,6 +121,10 @@ impl Work {
             Self::Biome(search) => search
                 .run(generator)
                 .map(|rest| Request::MapWork(Self::Biome(rest))),
+            Self::Structure(layout) => {
+                layout.run(|plan, seed| generator.lay_out(plan, seed));
+                None
+            }
         }
     }
 }

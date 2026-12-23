@@ -134,6 +134,10 @@ struct AliasRecord {
 pub struct Aliases(&'static Image, &'static [Span<AliasRecord>]);
 
 impl Aliases {
+    pub(crate) fn none() -> Self {
+        Self(super::CONTENT.get().image(), &[])
+    }
+
     pub(crate) fn groups(self) -> impl ExactSizeIterator<Item = AliasGroup> {
         self.1
             .iter()

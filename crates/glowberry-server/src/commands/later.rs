@@ -28,6 +28,8 @@ pub(super) enum Job {
     Spread(spread::Spread),
     /// A request to the data packs, by its number.
     Packs(u32),
+    Edit(edit::Edit),
+    Place(place::Place),
 }
 
 impl Job {
@@ -42,6 +44,8 @@ impl Job {
             Self::Locate(search) => search.poll(game, source, reads),
             Self::Spread(spread) => spread.poll(game, source, reads),
             Self::Packs(id) => datapacks::poll(game, source, *id),
+            Self::Edit(edit) => edit.poll(game, source, reads),
+            Self::Place(place) => place.poll(game, source, reads),
         }
     }
 
@@ -51,6 +55,16 @@ impl Job {
             Self::Load(_) | Self::Packs(_) => 0,
             Self::Locate(search) => search.reading(),
             Self::Spread(spread) => spread.reading(),
+            Self::Edit(_) | Self::Place(_) => self.edit().map_or(0, edit::Edit::reading),
+        }
+    }
+
+    /// The chunks it needs beyond those round one place.
+    fn edit(&self) -> Option<&edit::Edit> {
+        match self {
+            Self::Edit(edit) => Some(edit),
+            Self::Place(place) => place.edit(),
+            _ => None,
         }
     }
 }
@@ -88,12 +102,17 @@ impl Later {
             Job::Packs(_) => (None, None),
             Job::Locate(search) => (search.load_view(), None),
             Job::Spread(spread) => (None, Some(spread.views())),
+            Job::Edit(_) | Job::Place(_) => (None, None),
         };
-        one.into_iter().chain(many.into_iter().flatten())
+        // An edit can reach into other dimensions.
+        let edit = self.held.job.edit().map(|edit| edit.views(dimension));
+        one.into_iter()
+            .chain(many.into_iter().flatten())
+            .chain(edit.into_iter().flatten())
     }
 
     pub(in crate::game) fn is_in(&self, dimension: Dimension) -> bool {
-        self.held.source.dimension() == dimension
+        self.held.source.dimension() == dimension || self.views(dimension).next().is_some()
     }
 }
 
@@ -188,6 +207,9 @@ impl Game {
                 // As a waiting profile lookup, it goes without a word.
                 self.enter(dimension);
                 self.views_changed |= !command.kept.is_empty();
+                if let Some(edit) = command.held.job.edit() {
+                    edit.views_changed(self);
+                }
                 continue;
             }
             let source = command.held.source.enter(self);

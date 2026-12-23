@@ -22,7 +22,7 @@ structures=true
 args=("--$mode")
 case "$mode" in
     client-config|scoreboard|chat|sleep|damage|glide|throw|projectiles|enchant-effects|fish|combat|ride|minecart|boat) ;;
-    border|execute|functions|data|datapacks|tick|command-blocks|admin|storm|mounts|village-mobs|far-mobs) structures=false ;;
+    border|execute|world-edit|functions|data|datapacks|tick|command-blocks|admin|storm|mounts|village-mobs|far-mobs) structures=false ;;
     walk-flat|remote) args=() ;;
     walk-seed-42) level=normal; args=() ;;
     nether|portal-entities) level=normal; structures=false ;;
@@ -343,6 +343,7 @@ case "$mode" in
         grep -Fq "Freeze, step, sprint, stopwatch and random verified" bot.txt
         grep -Fq "Sprint completed with" bot.txt
         ;;
+    world-edit) grep -Fq "Strict fill, biomes, template and a clone into the Nether verified" bot.txt ;;
     datapacks) grep -Fq "Pack tag and recipe followed an edit, a reload and a disable" bot.txt ;;
     functions)
         grep -Fq "Macro, return, recursion limit and tick tag verified" bot.txt

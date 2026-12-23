@@ -148,6 +148,14 @@ Current redstone limits:
 - **`/version`.** Shows the Minecraft release the server speaks.
 - **Not there yet.** `/posteffect`, `/debug`, `/perf` and the client's debug charts. `/jfr` records the Java runtime, which Glowberry doesn't have.
 
+## World editing commands
+
+- **`/setblock`, `/fill` and `/clone`.** Every mode and filter, including `strict`, tags with properties and NBT, block entity data, pending ticks and clones to, from and within other dimensions. Neighbours update in vanilla's order. The `max_block_modifications` rule sets the limit.
+- **`/fillbiome`.** Paints biomes block by block with an optional filter. Players see the new colours at once.
+- **`/place`.** Puts down a feature, a jigsaw pool, a structure or a template from the game, turned, mirrored, worn by an integrity and seed, or `strict`.
+- **Unloaded chunks.** An edit whose corners are loaded waits for the chunks between them while the game carries on, up to 512 chunks. Vanilla stops its tick for them.
+- **Current limits.** `/place` says so and changes nothing for desert wells, bonus chests, the void start platform, end cities, any structure in the End, and features written out in the command. Templates from data packs can't be placed yet. The camp cushions in abandoned camps are left out. The editors for structure, jigsaw and test blocks, saving structures and `/test` are missing.
+
 ## Data and item commands
 
 - **`/data`.** Read, merge, edit and remove the saved data of any block, entity or command storage, with vanilla's paths, scales, limits and error messages. `modify` takes `from`, `string`, `value` and `compute` sources. Players nearby see an entity or block change at once. Bad values are dropped without losing what is beside them, and nobody can edit a player.

@@ -1,19 +1,11 @@
-//! World editing and environment commands: `setblock`, `fill`, `clone`,
-//! `setworldspawn`, `spawnpoint`, `time`, `weather` and `gamerule`.
+//! Environment commands: `setworldspawn`, `spawnpoint`, `time`, `weather`
+//! and `gamerule`.
 
 use glowberry_anvil::{RespawnPoint, RuleKind, RuleValue, VANILLA_RULES, gamerules, level::Spawn};
-use glowberry_data::BlockState;
 use glowberry_protocol::packets::block::BlockPos;
 
-use glowberry_block_updates::scheduled::TickStorage;
-
 use super::*;
-use crate::{
-    block::{self, BlockWorld},
-    block_entity::BlockEntityData,
-    player_data::OVERWORLD,
-    world::{chunk::ChunkPos, scheduled::Kind},
-};
+use crate::{block_entity::BlockEntityData, player_data::OVERWORLD, world::chunk::ChunkPos};
 
 const PLAYERS: CommandArgument = CommandArgument::Entity {
     single: false,
@@ -23,63 +15,6 @@ const PLAYERS: CommandArgument = CommandArgument::Entity {
 pub(super) fn register(commands: &mut Dispatcher, has_feature: &dyn Fn(&str) -> bool) {
     let literal = Builder::literal;
     let argument = Builder::argument;
-
-    commands.register(
-        literal("setblock").requires(2).then(
-            argument("pos", CommandArgument::BlockPos).then(
-                argument("block", CommandArgument::BlockState)
-                    .executes_world(setblock)
-                    .then(literal("replace").executes_world(setblock))
-                    .then(literal("destroy").executes_world(setblock))
-                    .then(literal("keep").executes_world(setblock)),
-            ),
-        ),
-    );
-
-    commands.register(
-        literal("fill").requires(2).then(
-            argument("from", CommandArgument::BlockPos).then(
-                argument("to", CommandArgument::BlockPos).then(
-                    argument("block", CommandArgument::BlockState)
-                        .executes_world(fill)
-                        .then(
-                            literal("replace").executes_world(fill).then(
-                                argument("filter", CommandArgument::BlockPredicate)
-                                    .executes_world(fill),
-                            ),
-                        )
-                        .then(literal("keep").executes_world(fill))
-                        .then(literal("hollow").executes_world(fill))
-                        .then(literal("outline").executes_world(fill))
-                        .then(literal("destroy").executes_world(fill)),
-                ),
-            ),
-        ),
-    );
-
-    let clone_modes = |branch: Builder| {
-        branch
-            .executes_world(clone_blocks)
-            .then(literal("normal").executes_world(clone_blocks))
-            .then(literal("force").executes_world(clone_blocks))
-            .then(literal("move").executes_world(clone_blocks))
-    };
-    commands.register(
-        literal("clone").requires(2).then(
-            argument("begin", CommandArgument::BlockPos).then(
-                argument("end", CommandArgument::BlockPos).then(
-                    argument("destination", CommandArgument::BlockPos)
-                        .executes_world(clone_blocks)
-                        .then(clone_modes(literal("replace")))
-                        .then(clone_modes(literal("masked")))
-                        .then(literal("filtered").then(clone_modes(argument(
-                            "filter",
-                            CommandArgument::BlockPredicate,
-                        )))),
-                ),
-            ),
-        ),
-    );
 
     commands.register(
         literal("setworldspawn")
@@ -195,7 +130,7 @@ fn register_time(commands: &mut Dispatcher) {
     commands.register(time_root.then(literal("of").then(of_clock)));
 }
 
-fn sender_block_pos(game: &Game, source: Sender) -> BlockPos {
+pub(super) fn sender_block_pos(game: &Game, source: Sender) -> BlockPos {
     let p = source.origin(game).position();
     BlockPos::new(
         p[0].floor() as i32,
@@ -223,11 +158,11 @@ pub(super) fn resolve_block_pos(
 }
 
 pub(super) fn check_pos_loaded(game: &Game, pos: BlockPos) -> Result<(), CommandError> {
-    if !(game.world.min_y()..=game.world.max_y()).contains(&pos.y) {
-        return Err(CommandError::new("argument.pos.outofworld"));
-    }
     if game.world.loaded(ChunkPos::of_block(pos)).is_none() {
         return Err(CommandError::new("argument.pos.unloaded"));
+    }
+    if !(game.world.min_y()..=game.world.max_y()).contains(&pos.y) {
+        return Err(CommandError::new("argument.pos.outofworld"));
     }
     Ok(())
 }
@@ -268,15 +203,8 @@ pub(super) fn box_volume(min: BlockPos, max: BlockPos) -> i64 {
     dx.saturating_mul(dy).saturating_mul(dz)
 }
 
-/// Gives a block that was just put down its block entity data, if its kind
-/// has any.
-fn furnish(game: &mut Game, pos: BlockPos, data: Box<glowberry_nbt::Compound>) -> bool {
-    game.world.running_commands.retain(|(at, _)| *at != pos);
-    store_data(game, pos, data, &glowberry_nbt::Compound::new())
-}
-
-/// Rewrites the block entity data of the block at `pos`, if its kind has any.
-/// Gives a block what a command says it holds, which was `before`.
+/// Gives the block at `pos` the data a command says it holds, which was
+/// `before`. Returns whether that changed what it would save.
 pub(super) fn store_data(
     game: &mut Game,
     pos: BlockPos,
@@ -299,305 +227,14 @@ pub(super) fn store_data(
     data.insert("z", pos.z);
     let mut entity = BlockEntityData::from_nbt(data);
     writing::resolve_block(game, pos, &mut entity);
+    let after = edit::written(&game.world, pos, &entity);
+    if edit::contents(&game.world, pos) == Some(after) {
+        return false;
+    }
     let was_auto = game.is_always_active(pos);
     game.world.rewrite_block_entity(pos, entity);
     game.command_block_rewritten(pos, was_auto);
     true
-}
-
-fn setblock(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
-    let pos = resolve_block_pos(game, source, context, "pos").expect("pos argument");
-    let Some(&Argument::BlockState(state, ref nbt)) = context.get("block") else {
-        unreachable!()
-    };
-    check_pos_loaded(game, pos)?;
-    if context.has_literal("keep") && !game.world.block(pos).data().is_air() {
-        return Err(CommandError::new("commands.setblock.failed"));
-    }
-    let changed = {
-        let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
-        let destroyed = context.has_literal("destroy") && !level.block(pos).data().is_air();
-        if destroyed {
-            level.break_unsupported(pos);
-        }
-        let changed = level.set_block(pos, state, block::flags::DEFAULT);
-        let effects = level.effects;
-        game.apply_effects(effects);
-        changed || destroyed
-    };
-    let stored = nbt
-        .as_ref()
-        .is_some_and(|data| furnish(game, pos, data.clone()));
-    if stored && !changed {
-        // The block is still the same one, so nothing else says what it holds.
-        game.edit_blocks(|level| block::redstone::notify_comparators(level, pos));
-        game.send_block_entity(pos);
-    }
-    if !changed && !stored {
-        return Err(CommandError::new("commands.setblock.failed"));
-    }
-    feedback(
-        game,
-        source,
-        Text::translate(
-            "commands.setblock.success",
-            [pos.x.into(), pos.y.into(), pos.z.into()],
-        ),
-    );
-    Ok(())
-}
-
-fn fill(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
-    let from = resolve_block_pos(game, source, context, "from").expect("from argument");
-    let to = resolve_block_pos(game, source, context, "to").expect("to argument");
-    let Some(&Argument::BlockState(block_state, ref nbt)) = context.get("block") else {
-        unreachable!()
-    };
-    let (min, max) = bounding_box(from, to);
-    let volume = box_volume(min, max);
-    let limit = game.world.game_rules().max_block_modifications();
-    if volume > i64::from(limit) {
-        return Err(CommandError::with_args(
-            "commands.fill.toobig",
-            [
-                limit.into(),
-                (volume.min(i64::from(i32::MAX)) as i32).into(),
-            ],
-            None,
-        ));
-    }
-    check_region_loaded(game, min, max)?;
-
-    let filter = match context.get("filter") {
-        Some(Argument::BlockPredicate(predicate)) => Some(predicate),
-        _ => None,
-    };
-    let keep = context.has_literal("keep");
-    let hollow = context.has_literal("hollow");
-    let outline = context.has_literal("outline");
-    let destroy = context.has_literal("destroy");
-    let mut furnished = Vec::new();
-
-    let mut changed = 0i32;
-    {
-        let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
-        for y in min.y..=max.y {
-            let on_y_edge = y == min.y || y == max.y;
-            for z in min.z..=max.z {
-                let on_z_edge = z == min.z || z == max.z;
-                for x in min.x..=max.x {
-                    let pos = BlockPos::new(x, y, z);
-                    let on_shell = on_y_edge || on_z_edge || x == min.x || x == max.x;
-                    let target = if hollow {
-                        if on_shell {
-                            block_state
-                        } else {
-                            BlockState::AIR
-                        }
-                    } else if outline {
-                        if !on_shell {
-                            continue;
-                        }
-                        block_state
-                    } else if keep {
-                        if !level.block(pos).data().is_air() {
-                            continue;
-                        }
-                        block_state
-                    } else if let Some(filter) = filter {
-                        if !filter.matches(level.block(pos)) {
-                            continue;
-                        }
-                        block_state
-                    } else {
-                        block_state
-                    };
-                    let destroyed = destroy && !level.block(pos).data().is_air();
-                    if destroyed {
-                        level.break_unsupported(pos);
-                    }
-                    if level.set_block(
-                        pos,
-                        target,
-                        block::flags::DEFAULT | block::flags::NO_RESHAPE,
-                    ) || destroyed
-                    {
-                        changed += 1;
-                    }
-                    if target == block_state && nbt.is_some() {
-                        furnished.push(pos);
-                    }
-                }
-            }
-        }
-        let effects = level.effects;
-        game.apply_effects(effects);
-    }
-    if let Some(nbt) = nbt {
-        for pos in furnished {
-            furnish(game, pos, nbt.clone());
-        }
-    }
-    if changed == 0 {
-        return Err(CommandError::new("commands.fill.failed"));
-    }
-    context.result.set(Some(changed));
-    feedback(
-        game,
-        source,
-        Text::translate("commands.fill.success", [changed.into()]),
-    );
-    Ok(())
-}
-
-/// The block and fluid ticks waiting inside a box, which a clone takes
-/// along, in the order they were asked for.
-fn pending_ticks(game: &Game, min: BlockPos, max: BlockPos) -> Vec<(Kind, BlockPos, u16, u32, i8)> {
-    let now = game.world.game_time();
-    let mut found = Vec::new();
-    for x in min.x >> 4..=max.x >> 4 {
-        for z in min.z >> 4..=max.z >> 4 {
-            let at = ChunkPos { x, z };
-            let Some(ticks) = game.world.ticks(at) else {
-                continue;
-            };
-            for kind in [Kind::Block, Kind::Fluid] {
-                ticks.for_each_pending(kind, at, now, |id, pos, delay, priority| {
-                    if (min.x..=max.x).contains(&pos.x)
-                        && (min.y..=max.y).contains(&pos.y)
-                        && (min.z..=max.z).contains(&pos.z)
-                    {
-                        found.push((kind, pos, id, delay.max(0) as u32, priority));
-                    }
-                });
-            }
-        }
-    }
-    found
-}
-
-fn clone_blocks(
-    game: &mut Game,
-    source: Sender,
-    context: &Context<'_>,
-) -> Result<(), CommandError> {
-    let begin = resolve_block_pos(game, source, context, "begin").expect("begin argument");
-    let end = resolve_block_pos(game, source, context, "end").expect("end argument");
-    let dest =
-        resolve_block_pos(game, source, context, "destination").expect("destination argument");
-
-    let (src_min, src_max) = bounding_box(begin, end);
-    let size = BlockPos::new(
-        src_max.x - src_min.x,
-        src_max.y - src_min.y,
-        src_max.z - src_min.z,
-    );
-    let dst_min = dest;
-    let dst_max = BlockPos::new(dest.x + size.x, dest.y + size.y, dest.z + size.z);
-
-    let force = context.has_literal("force");
-    let move_mode = context.has_literal("move");
-    let overlaps = src_min.x <= dst_max.x
-        && src_max.x >= dst_min.x
-        && src_min.y <= dst_max.y
-        && src_max.y >= dst_min.y
-        && src_min.z <= dst_max.z
-        && src_max.z >= dst_min.z;
-    if overlaps && !force && !move_mode {
-        return Err(CommandError::new("commands.clone.overlap"));
-    }
-
-    let volume = box_volume(src_min, src_max);
-    let limit = game.world.game_rules().max_block_modifications();
-    if volume > i64::from(limit) {
-        return Err(CommandError::with_args(
-            "commands.clone.toobig",
-            [
-                limit.into(),
-                (volume.min(i64::from(i32::MAX)) as i32).into(),
-            ],
-            None,
-        ));
-    }
-    check_region_loaded(game, src_min, src_max)?;
-    check_region_loaded(game, dst_min, dst_max)?;
-
-    let masked = context.has_literal("masked");
-    let filter = match context.get("filter") {
-        Some(Argument::BlockPredicate(predicate)) => Some(predicate),
-        _ => None,
-    };
-
-    let mut copies = Vec::new();
-    let offset = [
-        dst_min.x - src_min.x,
-        dst_min.y - src_min.y,
-        dst_min.z - src_min.z,
-    ];
-    for y in src_min.y..=src_max.y {
-        for z in src_min.z..=src_max.z {
-            for x in src_min.x..=src_max.x {
-                let from = BlockPos::new(x, y, z);
-                let state = game.world.block(from);
-                if masked && state.data().is_air() {
-                    continue;
-                }
-                if let Some(filter) = filter
-                    && !filter.matches(state)
-                {
-                    continue;
-                }
-                let to = BlockPos::new(x + offset[0], y + offset[1], z + offset[2]);
-                let data = game
-                    .world
-                    .block_entity(from)
-                    .map(|entity| Box::new(entity.data.save_nbt(from, game.world.game_time())));
-                copies.push((from, to, state, data));
-            }
-        }
-    }
-    let ticks = pending_ticks(game, src_min, src_max);
-
-    let mut changed = 0i32;
-    {
-        let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
-        if move_mode {
-            for &(from, ..) in &copies {
-                level.set_block(
-                    from,
-                    BlockState::AIR,
-                    block::flags::DEFAULT | block::flags::NO_RESHAPE,
-                );
-            }
-        }
-        for &(_, to, state, _) in &copies {
-            if level.set_block(to, state, block::flags::DEFAULT | block::flags::NO_RESHAPE) {
-                changed += 1;
-            }
-        }
-        let effects = level.effects;
-        game.apply_effects(effects);
-    }
-    for (_, to, _, data) in copies {
-        if let Some(data) = data {
-            furnish(game, to, data);
-            game.send_block_entity(to);
-        }
-    }
-    for (kind, pos, id, delay, priority) in ticks {
-        let to = BlockPos::new(pos.x + offset[0], pos.y + offset[1], pos.z + offset[2]);
-        game.world.schedule_tick(kind, to, id, delay, priority);
-    }
-    if changed == 0 {
-        return Err(CommandError::new("commands.clone.failed"));
-    }
-    context.result.set(Some(changed));
-    feedback(
-        game,
-        source,
-        Text::translate("commands.clone.success", [changed.into()]),
-    );
-    Ok(())
 }
 
 fn setworldspawn(

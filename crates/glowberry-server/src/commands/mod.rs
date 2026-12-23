@@ -5,6 +5,7 @@ mod admin;
 mod advancement;
 mod arguments;
 mod attribute;
+mod biomes;
 mod border;
 mod chain;
 mod client;
@@ -12,6 +13,7 @@ mod compute;
 mod damage;
 mod data;
 pub(super) mod datapacks;
+mod edit;
 mod effects;
 mod enchant;
 #[cfg(test)]
@@ -31,6 +33,7 @@ mod loot;
 pub(crate) mod management;
 mod names;
 pub(super) mod path;
+mod place;
 pub(super) mod profiles;
 mod random;
 mod recipe;
@@ -752,6 +755,38 @@ pub(super) fn complete(game: &mut Game, source: usize, id: i32, input: &str) {
             NodeKind::Argument(_, CommandArgument::ResourceOrTag(registry)) => {
                 locate::suggest(registry, &lowercase, &mut suggestions);
             }
+            NodeKind::Argument(
+                _,
+                CommandArgument::Resource(
+                    registry @ (biomes::REGISTRY | place::POOLS | locate::STRUCTURES),
+                ),
+            ) => locate::suggest_ids(registry, &lowercase, &mut suggestions),
+            NodeKind::Argument(_, CommandArgument::Feature) => {
+                locate::suggest_ids(place::FEATURES, &lowercase, &mut suggestions);
+            }
+            NodeKind::Argument(_, CommandArgument::TemplateRotation) => {
+                let names = place::ROTATIONS.iter().map(|&(name, _)| name);
+                suggestions.extend(names.filter(|n| n.starts_with(&lowercase)).map(suggestion));
+            }
+            NodeKind::Argument(_, CommandArgument::TemplateMirror) => {
+                let names = place::MIRRORS.iter().map(|&(name, _)| name);
+                suggestions.extend(names.filter(|n| n.starts_with(&lowercase)).map(suggestion));
+            }
+            // The words still to come, after those already there.
+            NodeKind::Argument(_, CommandArgument::BlockPos)
+                if prefix.is_empty() || prefix.ends_with(' ') =>
+            {
+                let typed = prefix.split_whitespace().count();
+                let left = (1..=3 - typed.min(3)).map(|n| vec!["~"; n].join(" "));
+                suggestions.extend(left.map(|rest| suggestion(&format!("{prefix}{rest}"))));
+            }
+            NodeKind::Argument(
+                _,
+                kind @ (CommandArgument::BlockState | CommandArgument::BlockPredicate),
+            ) => {
+                let tags = matches!(kind, CommandArgument::BlockPredicate);
+                start += arguments::suggest_block(&lowercase, tags, &mut suggestions);
+            }
             NodeKind::Argument(_, CommandArgument::ColumnPos) if prefix.is_empty() => {
                 suggestions.extend(["~", "~ ~"].map(suggestion));
             }
@@ -1369,6 +1404,18 @@ impl<'a> Context<'a> {
             .find_map(|(key, value)| (*key == name).then_some(value))
     }
 
+    fn dimension(&self, name: &str) -> Result<Option<Dimension>, CommandError> {
+        match self.get(name) {
+            Some(Argument::Dimension(Ok(dimension))) => Ok(Some(*dimension)),
+            Some(Argument::Dimension(Err(unknown))) => Err(CommandError::with_args(
+                "argument.dimension.invalid",
+                [unknown.clone().into()],
+                None,
+            )),
+            _ => Ok(None),
+        }
+    }
+
     fn has_literal(&self, name: &str) -> bool {
         self.literals.contains(&name)
     }
@@ -1406,7 +1453,10 @@ enum Argument<'a> {
     NbtPath(std::rc::Rc<path::Path>),
     NbtCompound(glowberry_nbt::Compound),
     NbtTag(glowberry_nbt::Tag),
-    Dimension(Dimension),
+    /// One the server doesn't have is only refused once the command runs.
+    Dimension(Result<Dimension, String>),
+    Turn(glowberry_structures::transform::Rotation),
+    Flip(glowberry_structures::transform::Mirror),
 }
 
 enum GameProfileTarget {
@@ -1741,6 +1791,26 @@ fn parse_arg<'a>(
             }
             Argument::String(id)
         }
+        CommandArgument::Resource(
+            registry @ (biomes::REGISTRY | place::POOLS | locate::STRUCTURES),
+        ) => {
+            let id = arguments::normalise_id(arguments::read_id(reader)?);
+            if !locate::known(registry, &id) {
+                return Err(CommandError::with_args(
+                    "argument.resource.not_found",
+                    [id.into_owned().into(), registry.into()],
+                    Some(reader.pos),
+                ));
+            }
+            Argument::String(id)
+        }
+        CommandArgument::Feature => place::parse_feature(reader)?,
+        CommandArgument::TemplateRotation => {
+            Argument::Turn(place::parse_named(reader, &place::ROTATIONS)?)
+        }
+        CommandArgument::TemplateMirror => {
+            Argument::Flip(place::parse_named(reader, &place::MIRRORS)?)
+        }
         // Vanilla reads an empty id and then trips over what follows it.
         CommandArgument::ResourceId if reader.peek().is_some_and(|ch| !ch.is_ascii_lowercase()) => {
             let start = reader.pos;
@@ -1792,23 +1862,8 @@ fn parse_arg<'a>(
         }
         CommandArgument::ItemStack => Argument::ItemStack(arguments::parse_item_stack(reader)?),
         CommandArgument::Dimension => {
-            let start = reader.pos;
-            let id = arguments::parse_resource_location(reader)?;
-            let full = if id.contains(':') {
-                id.to_owned()
-            } else {
-                format!("minecraft:{id}")
-            };
-            match Dimension::from_id(&full) {
-                Some(dimension) => Argument::Dimension(dimension),
-                None => {
-                    return Err(CommandError::with_args(
-                        "argument.dimension.invalid",
-                        [full.into()],
-                        Some(start),
-                    ));
-                }
-            }
+            let id = arguments::normalise_id(arguments::read_id(reader)?);
+            Argument::Dimension(Dimension::from_id(&id).ok_or_else(|| id.into_owned()))
         }
         CommandArgument::EntityAnchor => {
             let start = reader.pos;

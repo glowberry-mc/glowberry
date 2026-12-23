@@ -1,0 +1,478 @@
+# World edits made by commands. The names start with `command_` so the trace
+# also has the scheduled ticks each edit asks for. See the README.
+
+# A sampler of reactive blocks, edited by /setblock in each mode.
+case command_setblock_replace 8 14 -1 4
+0 0 -1 0 15 -1 15 stone
+0 2 0 2 15 0 2 stone
+0 3 1 2 oak_fence
+0 1 0 2 observer[facing=east]
+0 2 1 2 redstone_wire
+0 6 0 2 redstone_wire
+0 6 1 2 stone
+0 6 2 2 sand
+0 7 1 2 wall_torch[facing=east]
+0 9 0 1 11 1 3 stone
+0 10 0 2 water
+0 10 1 2 air
+0 11 1 2 lava
+2 run setblock ~2 ~ ~2 redstone_block
+3 run setblock ~4 ~1 ~2 oak_fence
+4 run setblock ~6 ~1 ~2 air
+5 run setblock ~10 ~1 ~2 water
+6 run setblock ~2 ~ ~2 redstone_block
+6 run setblock ~2 ~ ~2 stone
+7 run setblock ~8 ~ ~6 sand
+7 run setblock ~8 ~2 ~6 sand
+8 run setblock ~4 ~1 ~8 torch
+8 run setblock ~5 ~1 ~8 oak_door[half=lower]
+9 run setblock ~3 ~ ~12 redstone_wire
+9 run setblock ~4 ~ ~12 redstone_block
+9 run setblock ~5 ~ ~12 redstone_wire
+10 run setblock ~6 ~ ~12 repeater[facing=west]
+11 run setblock ~7 ~ ~12 redstone_lamp
+
+case command_setblock_strict 28 14 -1 4
+0 0 -1 0 15 -1 15 stone
+0 2 0 2 15 0 2 stone
+0 3 1 2 oak_fence
+0 1 0 2 observer[facing=east]
+0 2 1 2 redstone_wire
+0 6 0 2 redstone_wire
+0 6 1 2 stone
+0 6 2 2 sand
+0 7 1 2 wall_torch[facing=east]
+0 9 0 1 11 1 3 stone
+0 10 0 2 water
+0 10 1 2 air
+0 11 1 2 lava
+2 run setblock ~2 ~ ~2 redstone_block strict
+3 run setblock ~4 ~1 ~2 oak_fence strict
+4 run setblock ~6 ~1 ~2 air strict
+5 run setblock ~10 ~1 ~2 water strict
+6 run setblock ~2 ~ ~2 redstone_block strict
+6 run setblock ~2 ~ ~2 stone strict
+7 run setblock ~8 ~ ~6 sand strict
+7 run setblock ~8 ~2 ~6 sand strict
+8 run setblock ~4 ~1 ~8 torch strict
+8 run setblock ~5 ~1 ~8 oak_door[half=lower] strict
+9 run setblock ~3 ~ ~12 redstone_wire strict
+9 run setblock ~4 ~ ~12 redstone_block strict
+9 run setblock ~5 ~ ~12 redstone_wire strict
+10 run setblock ~6 ~ ~12 repeater[facing=west] strict
+11 run setblock ~7 ~ ~12 redstone_lamp strict
+
+case command_setblock_destroy 48 14 -1 4
+0 0 -1 0 15 -1 15 stone
+0 2 0 2 15 0 2 stone
+0 1 0 2 observer[facing=east]
+0 6 1 2 stone
+0 6 2 2 sand
+0 7 1 2 wall_torch[facing=east]
+0 10 1 2 oak_stairs[waterlogged=true]
+0 run setblock ~4 ~ ~6 chest{Items:[{Slot:0b,id:"minecraft:diamond",count:3}]}
+0 run setblock ~6 ~ ~6 chest{Items:[{Slot:0b,id:"minecraft:diamond",count:3}]}
+0 run setblock ~8 ~ ~6 chest{Items:[{Slot:0b,id:"minecraft:diamond",count:3}]}
+0 5 0 6 comparator[facing=west]
+0 4 0 10 oak_door[half=lower]
+0 4 1 10 oak_door[half=upper]
+2 run setblock ~2 ~ ~2 dirt destroy
+3 run setblock ~6 ~1 ~2 air destroy
+4 run setblock ~10 ~1 ~2 stone destroy
+5 run setblock ~4 ~ ~6 stone destroy
+6 run setblock ~6 ~ ~6 stone
+7 run setblock ~8 ~ ~6 stone strict
+8 run setblock ~4 ~ ~10 stone destroy
+9 run setblock ~12 ~ ~10 dirt destroy
+10 run setblock ~12 ~ ~10 dirt destroy
+11 run setblock ~12 ~ ~10 air destroy
+12 run setblock ~12 ~ ~10 stone keep
+12 run setblock ~12 ~ ~10 dirt keep
+
+# A row of reactive blocks along each side of a box, filled in every mode.
+case command_fill_replace 68 16 -1 5 0 0 31 15
+0 0 -1 0 31 -1 15 stone
+0 19 0 3 23 1 7 stone
+0 2 0 2 5 2 5 stone
+0 1 0 3 observer[facing=east]
+0 1 1 3 wall_torch[facing=west]
+0 6 1 3 observer[facing=west]
+0 3 3 3 redstone_wire
+0 4 3 4 sand
+0 3 0 6 redstone_wire
+0 4 1 1 wall_torch[facing=north]
+2 run fill ~2 ~ ~2 ~5 ~2 ~5 redstone_block
+5 run fill ~2 ~ ~2 ~5 ~2 ~5 oak_fence
+8 run fill ~2 ~ ~2 ~5 ~2 ~5 sand
+11 run fill ~2 ~ ~2 ~5 ~2 ~5 air
+12 run fill ~20 ~ ~4 ~22 ~1 ~6 water
+14 run fill ~20 ~ ~4 ~22 ~1 ~6 lava
+
+case command_fill_strict 88 16 -1 5 0 0 31 15
+0 0 -1 0 31 -1 15 stone
+0 19 0 3 23 1 7 stone
+0 2 0 2 5 2 5 stone
+0 1 0 3 observer[facing=east]
+0 1 1 3 wall_torch[facing=west]
+0 6 1 3 observer[facing=west]
+0 3 3 3 redstone_wire
+0 4 3 4 sand
+0 3 0 6 redstone_wire
+0 4 1 1 wall_torch[facing=north]
+2 run fill ~2 ~ ~2 ~5 ~2 ~5 redstone_block strict
+5 run fill ~2 ~ ~2 ~5 ~2 ~5 oak_fence strict
+8 run fill ~2 ~ ~2 ~5 ~2 ~5 sand strict
+11 run fill ~2 ~ ~2 ~5 ~2 ~5 air strict
+12 run fill ~20 ~ ~4 ~22 ~1 ~6 water strict
+14 run fill ~20 ~ ~4 ~22 ~1 ~6 lava strict
+
+case command_fill_destroy 108 16 -1 5
+0 0 -1 0 15 -1 15 stone
+0 2 0 2 5 2 5 stone
+0 3 1 3 water
+0 1 0 3 observer[facing=east]
+0 1 1 3 wall_torch[facing=west]
+0 3 3 3 redstone_wire
+0 4 3 4 sand
+0 run setblock ~4 ~1 ~4 barrel{Items:[{Slot:0b,id:"minecraft:diamond",count:3}]}
+2 run fill ~2 ~ ~2 ~5 ~2 ~5 oak_planks destroy
+5 run fill ~2 ~ ~2 ~5 ~2 ~5 oak_planks destroy
+8 run fill ~2 ~ ~2 ~5 ~2 ~5 air destroy
+
+case command_fill_shells 128 16 -1 6
+0 0 -1 0 15 -1 15 stone
+0 2 0 2 6 4 6 dirt
+0 4 2 4 redstone_block
+0 1 0 3 observer[facing=east]
+0 9 0 9 13 4 13 dirt
+0 8 0 11 observer[facing=east]
+0 10 1 10 torch
+2 run fill ~2 ~ ~2 ~6 ~4 ~6 oak_fence hollow
+5 run fill ~9 ~ ~9 ~13 ~4 ~13 glass_pane outline
+8 run fill ~2 ~ ~2 ~6 ~4 ~6 stone keep
+10 run fill ~9 ~ ~9 ~13 ~1 ~13 cobblestone_wall replace dirt
+12 run fill ~9 ~ ~9 ~13 ~4 ~13 iron_bars replace dirt outline
+13 run fill ~9 ~ ~9 ~13 ~4 ~13 sand replace dirt hollow
+14 run fill ~2 ~ ~2 ~6 ~1 ~6 granite replace stone destroy
+15 run fill ~2 ~ ~2 ~6 ~2 ~6 oak_fence replace #minecraft:base_stone_overworld strict
+
+# What a fill does with blocks that change themselves on arrival.
+case command_fill_reactive 148 24 -1 5
+0 0 -1 0 15 -1 15 stone
+0 1 0 1 redstone_block
+2 run fill ~2 ~ ~1 ~8 ~ ~3 redstone_wire
+8 run fill ~2 ~ ~1 ~8 ~ ~3 redstone_lamp
+12 run fill ~2 ~ ~1 ~8 ~ ~3 redstone_torch
+15 run fill ~2 ~ ~1 ~8 ~ ~3 repeater[facing=west]
+18 run fill ~2 ~ ~1 ~8 ~1 ~3 oak_door[half=lower]
+20 run fill ~2 ~ ~1 ~8 ~1 ~3 oak_stairs
+22 run fill ~2 ~ ~8 ~4 ~2 ~10 piston[facing=up]
+
+# Containers replaced, filled again and given the same data.
+case command_fill_containers 168 14 -1 4
+0 0 -1 0 15 -1 15 stone
+0 run fill ~2 ~ ~2 ~4 ~ ~4 chest{Items:[{Slot:0b,id:"minecraft:diamond",count:3}]}
+0 5 0 3 comparator[facing=west]
+0 6 0 3 redstone_wire
+2 run fill ~2 ~ ~2 ~4 ~ ~4 chest{Items:[{Slot:0b,id:"minecraft:dirt",count:64},{Slot:1b,id:"minecraft:dirt",count:64}]}
+5 run fill ~2 ~ ~2 ~4 ~ ~4 barrel
+7 run fill ~2 ~ ~2 ~4 ~ ~4 barrel{Items:[{Slot:0b,id:"minecraft:dirt",count:64},{Slot:1b,id:"minecraft:dirt",count:64}]} strict
+9 run fill ~2 ~ ~2 ~4 ~ ~4 stone strict
+11 run setblock ~4 ~ ~3 barrel{Items:[{Slot:0b,id:"minecraft:dirt",count:64},{Slot:1b,id:"minecraft:dirt",count:64}]}
+12 run setblock ~4 ~ ~3 barrel{Items:[{Slot:0b,id:"minecraft:dirt",count:1}]}
+13 run setblock ~4 ~ ~3 barrel{Items:[]} strict
+
+# The same small machine cloned in every mode.
+case command_clone_replace 188 20 -1 6 0 0 47 15
+0 0 -1 0 47 -1 15 stone
+0 2 0 2 5 0 5 stone
+0 2 1 2 redstone_wire
+0 3 1 2 redstone_block
+0 4 1 2 repeater[facing=west]
+0 5 1 2 redstone_lamp
+0 2 1 3 torch
+0 3 1 3 oak_fence
+0 4 1 3 chest
+0 5 1 3 comparator[facing=west]
+0 2 1 4 oak_door[half=lower]
+0 2 2 4 oak_door[half=upper]
+0 3 1 4 glass_pane
+0 4 1 4 stone
+0 4 2 4 lantern
+0 5 1 4 sand
+0 5 2 4 sand
+0 3 1 5 rail
+0 4 2 5 wall_torch[facing=south]
+0 13 0 3 observer[facing=east]
+0 18 1 4 observer[facing=west]
+0 14 3 2 17 3 5 redstone_wire
+2 run clone ~2 ~ ~2 ~5 ~2 ~5 ~14 ~ ~2
+8 run clone ~2 ~ ~2 ~5 ~2 ~5 ~22 ~ ~2 masked
+12 run clone ~2 ~ ~2 ~5 ~2 ~5 ~30 ~ ~2 filtered stone
+16 run clone ~2 ~ ~2 ~5 ~2 ~5 ~38 ~ ~2 replace move
+
+case command_clone_strict 208 20 -1 6 0 0 47 15
+0 0 -1 0 47 -1 15 stone
+0 2 0 2 5 0 5 stone
+0 2 1 2 redstone_wire
+0 3 1 2 redstone_block
+0 4 1 2 repeater[facing=west]
+0 5 1 2 redstone_lamp
+0 2 1 3 torch
+0 3 1 3 oak_fence
+0 4 1 3 chest
+0 5 1 3 comparator[facing=west]
+0 2 1 4 oak_door[half=lower]
+0 2 2 4 oak_door[half=upper]
+0 3 1 4 glass_pane
+0 4 1 4 stone
+0 4 2 4 lantern
+0 5 1 4 sand
+0 5 2 4 sand
+0 3 1 5 rail
+0 4 2 5 wall_torch[facing=south]
+0 13 0 3 observer[facing=east]
+0 18 1 4 observer[facing=west]
+0 14 3 2 17 3 5 redstone_wire
+2 run clone ~2 ~ ~2 ~5 ~2 ~5 ~14 ~ ~2 strict
+8 run clone ~2 ~ ~2 ~5 ~2 ~5 ~22 ~ ~2 strict masked
+12 run clone ~2 ~ ~2 ~5 ~2 ~5 ~30 ~ ~2 strict filtered stone
+16 run clone ~2 ~ ~2 ~5 ~2 ~5 ~38 ~ ~2 strict replace move
+
+# Boxes that overlap where they go.
+case command_clone_overlap 228 20 -1 8 0 0 31 15
+0 0 -1 0 31 -1 15 stone
+0 2 0 2 2 0 5 redstone_block
+0 3 0 2 3 0 5 dirt
+0 4 0 2 4 0 5 oak_planks
+0 4 1 2 4 1 5 redstone_wire
+0 3 1 3 torch
+0 2 1 4 stone
+0 18 0 2 stone
+0 18 1 2 torch
+0 19 0 2 gold_block
+0 19 1 2 redstone_wire
+2 run clone ~2 ~ ~2 ~4 ~1 ~5 ~3 ~ ~3 replace force
+5 run clone ~2 ~ ~2 ~4 ~1 ~5 ~1 ~1 ~2 replace move
+8 run clone ~1 ~ ~1 ~6 ~3 ~7 ~2 ~ ~1 masked move
+11 run clone ~18 ~ ~2 ~19 ~1 ~2 ~18 ~ ~2 replace force
+12 run clone ~18 ~ ~2 ~19 ~1 ~2 ~18 ~ ~2 replace move
+14 run clone ~18 ~ ~2 ~19 ~1 ~2 ~19 ~ ~2 filtered stone move
+16 run clone ~18 ~ ~2 ~19 ~1 ~2 ~20 ~2 ~2 strict masked move
+
+# Work in progress goes along: a repeater, a button, sand and water.
+case command_clone_ticks 248 30 -1 6 0 0 31 15
+0 0 -1 0 31 -1 15 stone
+0 2 0 2 5 0 7 stone
+0 2 1 2 redstone_wire
+0 3 1 2 repeater[facing=west,delay=4]
+0 4 1 2 repeater[facing=west,delay=4]
+0 5 1 2 redstone_lamp
+0 2 1 4 stone_button[face=floor]
+0 3 1 4 redstone_wire
+0 4 1 4 redstone_lamp
+0 5 3 6 glass
+0 2 1 7 stone
+2 2 1 1 redstone_block
+4 2 1 1 air
+4 use 2 1 4
+4 3 2 6 water
+5 5 4 6 gravel
+5 5 3 6 air
+6 run clone ~2 ~ ~2 ~5 ~4 ~7 ~14 ~ ~2
+
+case command_clone_ticks_strict 118 30 -1 6 0 0 31 15
+0 0 -1 0 31 -1 15 stone
+0 2 0 2 5 0 7 stone
+0 2 1 2 redstone_wire
+0 3 1 2 repeater[facing=west,delay=4]
+0 4 1 2 repeater[facing=west,delay=4]
+0 5 1 2 redstone_lamp
+0 2 1 4 stone_button[face=floor]
+0 3 1 4 redstone_wire
+0 4 1 4 redstone_lamp
+0 5 3 6 glass
+0 2 1 7 stone
+2 2 1 1 redstone_block
+4 2 1 1 air
+4 use 2 1 4
+4 3 2 6 water
+5 5 4 6 gravel
+5 5 3 6 air
+8 run clone ~2 ~ ~2 ~5 ~4 ~7 ~14 ~ ~2 strict
+
+case command_clone_ticks_moved 138 30 -1 6 0 0 31 15
+0 0 -1 0 31 -1 15 stone
+0 2 0 2 5 0 7 stone
+0 2 1 2 redstone_wire
+0 3 1 2 repeater[facing=west,delay=4]
+0 4 1 2 repeater[facing=west,delay=4]
+0 5 1 2 redstone_lamp
+0 2 1 4 stone_button[face=floor]
+0 3 1 4 redstone_wire
+0 4 1 4 redstone_lamp
+0 5 3 6 glass
+0 2 1 7 stone
+2 2 1 1 redstone_block
+4 2 1 1 air
+4 use 2 1 4
+4 3 2 6 water
+5 5 4 6 gravel
+5 5 3 6 air
+8 run clone ~2 ~ ~2 ~5 ~4 ~7 ~14 ~ ~2 replace move
+
+# Containers keep what they hold, and what was there is lost.
+case command_clone_containers 268 16 -1 4 0 0 31 15
+0 0 -1 0 31 -1 15 stone
+0 run setblock ~2 ~ ~2 barrel{Items:[{Slot:0b,id:"minecraft:dirt",count:64},{Slot:1b,id:"minecraft:dirt",count:64}]}
+0 3 0 2 comparator[facing=west]
+0 4 0 2 redstone_wire
+0 run setblock ~14 ~ ~2 barrel{Items:[{Slot:0b,id:"minecraft:diamond",count:3}]}
+0 run setblock ~2 ~ ~6 command_block{Command:"say hi",auto:1b}
+0 run setblock ~3 ~ ~6 chain_command_block[facing=east]{Command:"say chain",auto:1b}
+2 run clone ~2 ~ ~2 ~4 ~ ~2 ~14 ~ ~2
+5 run clone ~2 ~ ~2 ~4 ~ ~2 ~14 ~ ~4 strict
+7 run clone ~2 ~ ~2 ~4 ~ ~2 ~14 ~ ~6 replace move
+10 run clone ~2 ~ ~6 ~3 ~ ~6 ~14 ~ ~8
+12 run clone ~2 ~ ~6 ~3 ~ ~6 ~14 ~ ~10 strict
+
+# Templates placed by command settle into what is around them.
+case command_template 288 20 -1 14 0 0 47 31
+0 0 -1 0 47 -1 31 stone
+0 1 0 4 observer[facing=east]
+0 0 0 1 water
+2 run place template igloo/top ~2 ~ ~2
+5 run place template igloo/top ~14 ~ ~2 clockwise_90
+8 run place template igloo/top ~30 ~ ~2 none front_back
+11 run place template igloo/top ~14 ~ ~16 none none 0.5 1234
+14 run place template igloo/top ~30 ~ ~16 180 left_right 1.0 0 strict
+16 run place template village/plains/houses/plains_small_house_1 ~2 ~ ~16
+
+case command_edit_source 18 14 -1 3 0 0 31 15
+0 0 -1 0 31 -1 15 stone
+0 4 0 4 rail[shape=south_east]
+0 3 0 4 rail[shape=east_west]
+0 5 0 4 rail[shape=east_west]
+0 4 0 5 rail[shape=north_south]
+0 4 0 3 stone
+0 10 0 4 oak_trapdoor[facing=north]
+0 10 0 3 redstone_block
+0 14 0 4 rail[shape=south_east]
+0 13 0 4 rail[shape=east_west]
+0 15 0 4 rail[shape=east_west]
+0 14 0 5 rail[shape=north_south]
+0 14 0 3 stone
+0 20 0 4 oak_trapdoor[facing=north]
+0 20 0 3 redstone_block
+0 25 0 9 redstone_block
+0 26 0 9 oak_trapdoor[facing=north]
+2 run fill ~4 ~ ~3 ~4 ~ ~3 redstone_block
+4 run fill ~10 ~ ~3 ~10 ~ ~3 oak_trapdoor
+6 run clone ~25 ~ ~9 ~25 ~ ~9 ~14 ~ ~3
+8 run clone ~26 ~ ~9 ~26 ~ ~9 ~20 ~ ~3
+0 29 0 9 redstone_block
+0 30 0 9 redstone_lamp
+0 29 0 11 redstone_block
+0 30 0 11 redstone_lamp
+0 18 0 9 stone
+0 18 1 9 rail
+0 18 0 11 stone
+0 18 1 11 rail
+10 run clone ~29 ~ ~9 ~29 ~ ~9 ~21 ~ ~12 replace move
+11 run clone ~29 ~ ~11 ~29 ~ ~11 ~22 ~ ~12 strict replace move
+12 run clone ~18 ~ ~9 ~18 ~ ~9 ~23 ~ ~12 replace move
+12 run clone ~18 ~ ~11 ~18 ~ ~11 ~24 ~ ~12 strict replace move
+
+# Which blocks go in first: full ones, then those with data, then the rest.
+case command_clone_order 38 6 -1 3 0 0 63 15
+0 0 -1 0 63 -1 15 stone
+0 run setblock ~2 ~ ~2 torch strict
+0 run setblock ~3 ~ ~2 glass strict
+0 run setblock ~4 ~ ~2 oak_leaves strict
+0 run setblock ~5 ~ ~2 soul_sand strict
+0 run setblock ~6 ~ ~2 honey_block strict
+0 run setblock ~7 ~ ~2 slime_block strict
+0 run setblock ~8 ~ ~2 ice strict
+0 run setblock ~9 ~ ~2 farmland strict
+0 run setblock ~10 ~ ~2 dirt_path strict
+0 run setblock ~11 ~ ~2 spawner strict
+0 run setblock ~12 ~ ~2 stone strict
+0 run setblock ~13 ~ ~2 powder_snow strict
+0 run setblock ~14 ~ ~2 scaffolding strict
+0 run setblock ~15 ~ ~2 shulker_box strict
+0 run setblock ~16 ~ ~2 observer strict
+0 run setblock ~17 ~ ~2 piston strict
+0 run setblock ~18 ~ ~2 barrier strict
+0 run setblock ~19 ~ ~2 azalea strict
+0 run setblock ~20 ~ ~2 mud strict
+0 run setblock ~21 ~ ~2 water strict
+0 run setblock ~22 ~ ~2 lava strict
+0 run setblock ~23 ~ ~2 end_portal_frame strict
+0 run setblock ~24 ~ ~2 hopper strict
+0 run setblock ~25 ~ ~2 cauldron strict
+0 run setblock ~26 ~ ~2 composter strict
+0 run setblock ~27 ~ ~2 chorus_plant strict
+0 run setblock ~28 ~ ~2 snow[layers=8] strict
+0 run setblock ~29 ~ ~2 snow_block strict
+0 run setblock ~30 ~ ~2 tinted_glass strict
+0 run setblock ~31 ~ ~2 oak_slab[type=double] strict
+0 run setblock ~32 ~ ~2 oak_stairs strict
+0 run setblock ~33 ~ ~2 beacon strict
+0 run setblock ~34 ~ ~2 enchanting_table strict
+0 run setblock ~35 ~ ~2 copper_grate strict
+0 run setblock ~36 ~ ~2 moss_carpet strict
+0 run setblock ~37 ~ ~2 redstone_block strict
+0 run setblock ~38 ~ ~2 tnt strict
+0 run setblock ~39 ~ ~2 mangrove_roots strict
+0 run setblock ~40 ~ ~2 sticky_piston[extended=true] strict
+0 run setblock ~41 ~ ~2 sculk_sensor strict
+0 run setblock ~42 ~ ~2 beehive strict
+0 run setblock ~43 ~ ~2 piston_head strict
+0 run setblock ~44 ~ ~2 light strict
+0 run setblock ~45 ~ ~2 structure_void strict
+0 run setblock ~46 ~ ~2 bedrock strict
+0 run setblock ~47 ~ ~2 redstone_lamp strict
+2 run clone ~2 ~ ~2 ~47 ~ ~2 ~2 ~ ~8 strict
+
+case command_clone_moves 58 8 -1 3 0 0 31 15
+0 0 -1 0 31 -1 15 stone
+0 2 0 2 4 0 2 stone
+0 2 1 2 4 1 2 rail
+0 8 0 2 10 0 2 redstone_block
+0 8 0 3 10 0 3 redstone_lamp[lit=true]
+0 8 0 1 10 0 1 observer[facing=south]
+2 run clone ~2 ~ ~2 ~4 ~ ~2 ~14 ~ ~2 replace move
+4 run clone ~8 ~ ~2 ~10 ~ ~2 ~18 ~ ~2 replace move
+
+# Stale lamps light up when a neighbour of theirs tells them to look, and
+# observers fire on a change of shape.
+case command_feature 78 6 -2 3 0 0 63 31
+0 0 -2 0 63 -1 31 stone
+0 6 -1 10 dirt
+0 run setblock ~13 ~ ~3 redstone_block strict
+0 run setblock ~13 ~ ~4 redstone_lamp strict
+0 12 0 4 stone
+0 12 0 6 stone
+0 13 0 6 observer[facing=west]
+0 7 1 9 redstone_block
+0 run setblock ~7 ~ ~9 redstone_lamp strict
+0 7 0 11 observer[facing=north]
+0 40 -1 20 water
+2 run place feature end_platform ~10 ~ ~4
+6 run place feature end_podium_active ~40 ~ ~8
+8 run place feature void_start_platform ~50 ~ ~20
+
+# As above, around templates.
+case command_template_updates 98 8 -1 3 0 0 47 15
+0 0 -1 0 47 -1 15 stone
+0 10 1 5 redstone_block
+0 run setblock ~10 ~ ~5 redstone_lamp strict
+0 10 0 6 observer[facing=west]
+0 26 1 5 redstone_block
+0 run setblock ~26 ~ ~5 redstone_lamp strict
+0 26 0 6 observer[facing=west]
+0 34 0 4 redstone_wire
+0 36 0 4 sand
+2 run place template village/plains/houses/plains_small_house_1 ~4 ~ ~2
+4 run place template village/plains/houses/plains_small_house_1 ~20 ~ ~2 none none 1 0 strict
+6 run place template village/plains/houses/plains_small_house_1 ~32 ~ ~2

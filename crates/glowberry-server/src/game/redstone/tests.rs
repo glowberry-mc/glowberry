@@ -638,10 +638,15 @@ fn command_trace(out: &mut String, prefix: &str, layout: &Layout<'_>, game: &Gam
                 if let Some(block) = game.world.command_block(pos) {
                     let switch = [block.auto, block.powered, block.met].map(i8::from);
                     row(&at, switch, &block.orders);
-                } else if let Some(BlockEntityData::Comparator(signal)) =
-                    game.world.block_entity(pos).map(|e| &e.data)
+                } else if game.world.block(pos).block() == glowberry_data::block::COMPARATOR.block()
                 {
-                    signals.push((at, *signal));
+                    // Vanilla's always has a block entity. Ours needs one
+                    // only while it puts something out.
+                    let signal = match game.world.block_entity(pos).map(|e| &e.data) {
+                        Some(&BlockEntityData::Comparator(signal)) => signal,
+                        _ => 0,
+                    };
+                    signals.push((at, signal));
                 }
             }
         }
@@ -1345,7 +1350,10 @@ fn entity_summary(case: &str, line: &str) -> String {
         return fields[4..].join(" ");
     }
     if fields[0] == "item" && case != "shulker_viewers" {
-        if case.starts_with("interact_") || case.starts_with("cart_") {
+        if ["interact_", "cart_", "command_"]
+            .iter()
+            .any(|kind| case.starts_with(kind))
+        {
             return format!("item {}", fields[4]);
         }
         let name = fields[4]
@@ -1567,7 +1575,7 @@ fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
             || name.starts_with("dispense_")
         {
             items.sort_unstable();
-        } else if name.starts_with("cart_") {
+        } else if name.starts_with("cart_") || name.starts_with("command_") {
             // Container drops split randomly. Compare the total of each item
             // each tick without changing the order of any other entities.
             let mut drops = BTreeMap::new();

@@ -49,6 +49,7 @@
 //! With `--end` it fills an End portal, travels and tests the credits and exit.
 //! Use `run-end.sh` to start a local Glowberry server with the End enabled.
 //! With `--piglin` it barters in the Nether and checks zombified piglin anger.
+//! With `--world-edit` it fills, clones, repaints biomes and places a template.
 //! With `--stay` it never leaves by itself, for measuring a server with a
 //! player in place: `--cmd` can put it there first.
 //! With `--recipe` it unlocks, places and crafts recipes from the recipe
@@ -173,6 +174,7 @@ mod warden;
 mod wildlife;
 mod wither;
 mod workstations;
+mod world_edit;
 mod zombie;
 mod zombie_variants;
 
@@ -282,6 +284,7 @@ async fn main() -> AppExit {
             "--locations" => state.locations = Some(false),
             "--locations-restart" => state.locations = Some(true),
             "--execute" => state.execute = true,
+            "--world-edit" => state.world_edit = true,
             "--admin" => state.admin = Some(false),
             "--admin-watch" => state.admin = Some(true),
             "--chat" => state.chat = Some(false),
@@ -431,6 +434,7 @@ pub struct State {
     border: Option<bool>,
     locations: Option<bool>,
     execute: bool,
+    world_edit: bool,
     admin: Option<bool>,
     chat: Option<bool>,
     combat: Option<combat::Role>,
@@ -584,6 +588,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if let Some(restart) = state.locations {
         return locations::handle(bot, event, restart).await;
+    }
+    if state.world_edit {
+        return world_edit::handle(bot, event).await;
     }
     if state.execute {
         return execute::handle(bot, event).await;

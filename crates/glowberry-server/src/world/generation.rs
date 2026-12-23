@@ -59,7 +59,7 @@ use glowberry_features::{
 use glowberry_light::Height;
 use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::packets::block::BlockPos;
-use glowberry_structures::{Bounds, LevelRandoms, Start, Structures};
+use glowberry_structures::{Bounds, LevelRandoms, Piece, Start, Structures, command::Plan};
 use glowberry_terrain::{Carving, Estimate, Generator, Scratch};
 
 use crate::{
@@ -587,6 +587,12 @@ pub trait Staged: Send + Sync {
         None
     }
 
+    /// The pieces of a structure on this dimension's ground. The End has no
+    /// estimate of its ground to work from.
+    fn lay_out(&self, _: &Plan, _seed: i64) -> Option<Vec<Piece>> {
+        None
+    }
+
     /// Every biome the generator can place, by registry id.
     fn biomes(&self) -> &[u16];
 
@@ -631,6 +637,10 @@ impl Staged for Overworld {
 
     fn locate(&self, query: maps::Query) -> Option<maps::Candidate> {
         query.locate(self.structures.as_ref()?, &Estimated::new(&self.generator))
+    }
+
+    fn lay_out(&self, plan: &Plan, seed: i64) -> Option<Vec<Piece>> {
+        plan.lay_out(&Estimated::new(&self.generator), seed)
     }
 
     fn biomes(&self) -> &[u16] {
@@ -715,6 +725,10 @@ impl Nether {
 impl Staged for Nether {
     fn locate(&self, query: maps::Query) -> Option<maps::Candidate> {
         query.locate(self.structures.as_ref()?, &EstimatedNether(&self.generator))
+    }
+
+    fn lay_out(&self, plan: &Plan, seed: i64) -> Option<Vec<Piece>> {
+        plan.lay_out(&EstimatedNether(&self.generator), seed)
     }
 
     fn biomes(&self) -> &[u16] {
@@ -828,6 +842,10 @@ impl Ground for FlatGenerator {
 impl Staged for Villages {
     fn locate(&self, query: maps::Query) -> Option<maps::Candidate> {
         query.locate(&self.structures, &self.flat)
+    }
+
+    fn lay_out(&self, plan: &Plan, seed: i64) -> Option<Vec<Piece>> {
+        plan.lay_out(&self.flat, seed)
     }
 
     fn biomes(&self) -> &[u16] {

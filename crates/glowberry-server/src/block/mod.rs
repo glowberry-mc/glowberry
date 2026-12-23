@@ -6,6 +6,7 @@
 //! A mod's blocks register into the same table the same way.
 
 mod behaviour;
+pub(crate) mod canvas;
 pub(crate) use engine::bubble;
 pub(crate) use engine::vanilla::{command, gravity, spring};
 mod host;

@@ -37,6 +37,8 @@ pub mod flags {
     /// The new block's own reaction to being written doesn't run.
     pub const NO_ON_WRITE: u32 = 512;
     pub const DEFAULT: u32 = NOTIFY | SEND;
+    /// The block goes in as it is and nothing reacts, as a strict command asks.
+    pub const STRICT: u32 = SEND | NO_RESHAPE | NO_ON_WRITE;
 }
 
 /// How far one write may ripple through shape updates before it stops, as in vanilla.
@@ -384,11 +386,13 @@ pub trait Blocks<W: Host> {
     }
     /// Sets a block and returns the old one, or `None` where blocks can't be set.
     fn set_block(&mut self, pos: BlockPos, state: BlockState) -> Option<BlockState>;
-    /// Live replacements may also release items held by the old block.
+    /// Live replacements may also release items held by the old block. A
+    /// `quiet` one leaves fluids asleep, its own included.
     fn replace_block(
         &mut self,
         pos: BlockPos,
         state: BlockState,
+        _quiet: bool,
         _effects: &mut Vec<Effect<W::Dispense>>,
     ) -> Option<BlockState> {
         self.set_block(pos, state)
@@ -626,9 +630,10 @@ impl<'a, W: Host> BlockWorld<'a, W> {
     /// Writes a block as [`Self::set_block`] does, with a limit on how far
     /// the shape updates may ripple.
     pub fn write(&mut self, pos: BlockPos, state: BlockState, flags: u32, budget: u32) -> bool {
+        let quiet = flags & flags::NO_ON_WRITE != 0;
         let Some(old) = match &mut self.world {
-            Access::Live(w) => w.replace_block(pos, state, &mut self.effects),
-            Access::Scratch(p) => p.replace_block(pos, state, &mut self.effects),
+            Access::Live(w) => w.replace_block(pos, state, quiet, &mut self.effects),
+            Access::Scratch(p) => p.replace_block(pos, state, quiet, &mut self.effects),
         }
         .filter(|&old| old != state) else {
             return false;
@@ -639,10 +644,11 @@ impl<'a, W: Host> BlockWorld<'a, W> {
             self.touch();
         }
         self.changes.record(pos, flags & flags::SEND != 0);
-        if self.quench_lava(pos, state, budget) {
+        let reacts = !quiet;
+        if reacts && self.quench_lava(pos, state, budget) {
             return true;
         }
-        if budget > 0 && !state.data().fluid.is_empty() && flags & flags::NOTIFY == 0 {
+        if reacts && budget > 0 && !state.data().fluid.is_empty() && flags & flags::NOTIFY == 0 {
             for direction in fluid::NOTIFY_ORDER {
                 let at = relative(pos, direction);
                 self.quench_lava(at, self.block(at), budget - 1);
@@ -652,7 +658,7 @@ impl<'a, W: Host> BlockWorld<'a, W> {
         if old.block() != state.block() && (flags & flags::NOTIFY != 0 || moved) {
             (self.behaviour(old).after_replacement)(self, pos, old, moved);
         }
-        if flags & flags::NO_ON_WRITE == 0 {
+        if reacts {
             (self.behaviour(state).on_write)(self, pos, state, old);
         }
         // A block that changed itself again has told its neighbours already.
@@ -686,6 +692,13 @@ impl<'a, W: Host> BlockWorld<'a, W> {
             }
         }
         true
+    }
+
+    /// Puts a barrier where a block is about to go, so nothing around reacts
+    /// to a half finished edit. What was there is lost, contents and all,
+    /// and nobody is told.
+    pub fn set_aside(&mut self, pos: BlockPos) {
+        self.set_block(pos, block::BARRIER, flags::STRICT & !flags::SEND);
     }
 
     /// Tells the six neighbours of `pos` that it changed, in vanilla's
@@ -779,6 +792,14 @@ impl<'a, W: Host> BlockWorld<'a, W> {
             state = (self.behaviour(state).reshape)(self, change);
         }
         state
+    }
+
+    /// What a block becomes on hearing of one neighbour, with any tick it
+    /// asks for. The caller decides whether to write it.
+    pub fn reshaped(&mut self, change: NeighbourChange) -> BlockState {
+        let behaviour = self.behaviour(change.state);
+        (behaviour.schedule_neighbour_ticks)(self, change);
+        (behaviour.reshape)(self, change)
     }
 
     fn queue(&mut self, update: Update) {
@@ -909,12 +930,11 @@ impl<'a, W: Host> BlockWorld<'a, W> {
             direction,
             neighbour,
         };
-        let behaviour = self.behaviour(before);
-        (behaviour.schedule_neighbour_ticks)(self, change);
         if flags & flags::NO_RESHAPE != 0 {
+            (self.behaviour(before).schedule_neighbour_ticks)(self, change);
             return;
         }
-        let after = (behaviour.reshape)(self, change);
+        let after = self.reshaped(change);
         if after == before {
             return;
         }

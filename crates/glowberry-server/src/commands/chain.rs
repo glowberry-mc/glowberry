@@ -311,11 +311,11 @@ impl Branch {
                 out.push(fork);
             }
             return Ok(());
-        } else if let Some(Argument::Dimension(dim)) = ctx.get("dimension") {
+        } else if let Some(dim) = ctx.dimension("dimension")? {
             let scale = s.dim.coordinate_scale() / dim.coordinate_scale();
             s.pos[0] *= scale;
             s.pos[2] *= scale;
-            s.dim = *dim;
+            s.dim = dim;
         } else if let Some(Argument::Rotation(rot)) = ctx.get("rot") {
             s.rot = rot.rotation(s.rot);
         } else if let Some(Argument::Position(pos)) = ctx.get("pos") {
@@ -477,8 +477,8 @@ pub(super) fn condition(
     let value = if let Some(Argument::Entity(selector, _)) = ctx.get("entities") {
         counted = true;
         selector.count_entities(game, sender.origin(game)) as i32
-    } else if let Some(Argument::Dimension(d)) = ctx.get("dimension") {
-        i32::from(game.dimension() == *d)
+    } else if let Some(dimension) = ctx.dimension("dimension")? {
+        i32::from(game.dimension() == dimension)
     } else if ctx.has_literal("items") || ctx.has_literal("slots") {
         counted = true;
         slots::count(game, sender, ctx)?
@@ -505,7 +505,7 @@ pub(super) fn condition(
     } else if let Some(Argument::BlockPredicate(predicate)) = ctx.get("block") {
         let p = pos("pos");
         world::check_pos_loaded(game, p)?;
-        i32::from(predicate.matches(game.world.block(p)))
+        i32::from(predicate.matches(&game.world, p))
     } else if ctx.has_literal("biome") {
         let p = pos("pos");
         world::check_pos_loaded(game, p)?;

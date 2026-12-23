@@ -260,15 +260,7 @@ impl Game {
                     if old == state {
                         continue;
                     }
-                    let container = self.world.remove_block_entity(at);
-                    let mut level =
-                        BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
-                    level.break_unsupported(at);
-                    let effects = level.effects;
-                    self.apply_effects(effects);
-                    if let Some(container) = container {
-                        self.drop_removed_block_entity(at, old, container);
-                    }
+                    self.demolish(at);
                     let mut level =
                         BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
                     level.set_block(at, state, flags::DEFAULT);

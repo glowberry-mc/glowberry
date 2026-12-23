@@ -63,16 +63,17 @@ impl Blocks<World> for World {
     }
 
     fn set_block(&mut self, pos: BlockPos, state: BlockState) -> Option<BlockState> {
-        self.replace_block(pos, state, &mut Vec::new())
+        self.replace_block(pos, state, false, &mut Vec::new())
     }
 
     fn replace_block(
         &mut self,
         pos: BlockPos,
         state: BlockState,
+        quiet: bool,
         effects: &mut Vec<Effect>,
     ) -> Option<BlockState> {
-        let old = self.set_block_with_drops(pos, state, |stack| {
+        let old = self.set_block_with_drops(pos, state, quiet, |stack| {
             effects.push(Effect::DropItem { pos, stack })
         })?;
         if old.block() != state.block()

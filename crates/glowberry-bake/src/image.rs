@@ -589,7 +589,8 @@ impl Image {
         self.section_data(section).keep()
     }
 
-    pub(crate) fn section_data<T: Pod>(&self, section: Section<T>) -> SectionData<T> {
+    /// As [`Self::section`], for a reader that needs the records only once.
+    pub fn section_data<T: Pod>(&self, section: Section<T>) -> SectionData<T> {
         let data = if let Some(file) = &self.deferred {
             let file = file.lock().unwrap_or_else(PoisonError::into_inner);
             Self::read_section(section, self.base, &file)

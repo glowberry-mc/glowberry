@@ -30,7 +30,7 @@ fn varint(buf: &mut &[u8]) -> u32 {
 }
 
 /// One paletted container: its bytes, and the 4,096 ids it holds.
-fn container<'a>(buf: &mut &'a [u8]) -> (&'a [u8], Vec<u32>) {
+pub(crate) fn container<'a>(buf: &mut &'a [u8]) -> (&'a [u8], Vec<u32>) {
     let start = *buf;
     let bits = buf[0];
     *buf = &buf[1..];

@@ -14,7 +14,7 @@ use std::{
 use glowberry_data::{BlockState, TagKey, block};
 use glowberry_features::{
     block::Direction,
-    decoration::Heightmap,
+    decoration::{Heightmap, Stir},
     feature::Placed,
     random::{CarverRandom, FeatureRandom},
     value::OVERWORLD,
@@ -604,8 +604,12 @@ fn place_element(
         pivot: [0; 2],
         clip,
         known_shape: true,
+        whole: false,
+        palette: None,
         keep_water: piece.keep_water,
     };
+    // Whatever a feature between the pieces left it at.
+    world.stir(Stir::Pieces);
     let processors = bake::processors(element.processors);
     let capped = capped_blocks(&template, &laying, world, &processors, base);
     template.place_processed(
@@ -1072,6 +1076,41 @@ pub(super) fn begin(
         })
         .collect();
     Some(Begun { reference, pieces })
+}
+
+/// Lays out what `/place jigsaw` asks for: a pool's pieces from the start
+/// whose connector named `target` goes at `pos`. `None` if the piece drawn
+/// has no such connector.
+pub(crate) fn from_pool(
+    terrain: &impl Terrain,
+    random: &mut CarverRandom,
+    pos: [i32; 3],
+    seed: i64,
+    pool: &'static str,
+    target: &str,
+    depth: u8,
+) -> Option<Begun> {
+    // The name has to be one a template already holds.
+    let target = Pool::find(pool)?.entries.iter().find_map(|&[index, _]| {
+        let mut connectors = Vec::new();
+        bake::element(index).append_connectors(&mut connectors);
+        let mut names = connectors.iter().map(|connector| connector.name);
+        names.find(|&name| name == target)
+    })?;
+    let settings = Settings {
+        pool,
+        depth,
+        distance: 128,
+        heights: [pos[1]; 2],
+        reserve: false,
+        project: false,
+        anchor: Some(target),
+        padding: 0,
+        keep_water: true,
+        aliases: bake::Aliases::none(),
+        adjustment: None,
+    };
+    begin(terrain, random, pos, seed, settings, None, |_| true)
 }
 
 /// Map searches only need to know if the first piece fits its biome.

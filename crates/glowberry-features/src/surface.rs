@@ -252,7 +252,7 @@ fn freeze(level: &mut impl FeatureWorld, x: i32, z: i32) -> bool {
     true
 }
 
-fn supports_snow(state: BlockState) -> bool {
+pub(crate) fn supports_snow(state: BlockState) -> bool {
     static ALLOWED: OnceLock<Blocks> = OnceLock::new();
     static FORBIDDEN: OnceLock<Blocks> = OnceLock::new();
     static LEAVES: OnceLock<Blocks> = OnceLock::new();

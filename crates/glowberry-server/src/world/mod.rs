@@ -48,7 +48,7 @@ mod command_storage;
 pub(crate) mod locate;
 mod lodestones;
 #[cfg(test)]
-mod packet_test;
+pub(crate) mod packet_test;
 pub mod palette;
 #[cfg(test)]
 mod parity_test;
@@ -2022,6 +2022,14 @@ impl World {
         self.precipitation_in(pos, self.biome([pos.x, pos.y, pos.z]))
     }
 
+    /// Whether a biome is cold enough for snow at a height.
+    pub(crate) fn is_cold(&self, biome: u16, at: [i32; 3]) -> bool {
+        match &self.overworld {
+            Some(overworld) => overworld.generator.is_cold(biome, at),
+            None => flat_is_cold(biome, at),
+        }
+    }
+
     fn precipitation_in(&self, pos: BlockPos, biome: u16) -> Option<crate::block::Precipitation> {
         use crate::block::Precipitation;
         let at = [pos.x, pos.y, pos.z];
@@ -2029,12 +2037,7 @@ impl World {
         if !climate.precipitation {
             return None;
         }
-        let cold = if let Some(overworld) = &self.overworld {
-            overworld.generator.is_cold(biome, at)
-        } else {
-            flat_is_cold(biome, at)
-        };
-        Some(if cold {
+        Some(if self.is_cold(biome, at) {
             Precipitation::Snow
         } else {
             Precipitation::Rain
@@ -2124,7 +2127,52 @@ impl World {
     /// Raw fixture edits discard any drops.
     #[cfg(test)]
     pub fn set_block(&mut self, pos: BlockPos, state: BlockState) -> Option<BlockState> {
-        self.set_block_with_drops(pos, state, |_| {})
+        self.set_block_with_drops(pos, state, false, |_| {})
+    }
+
+    /// Changes the biome of every block of the chunk `at` between two corners
+    /// that has one `takes` accepts. Returns how many changed. A section where
+    /// none do isn't touched.
+    pub(crate) fn fill_biomes(
+        &mut self,
+        at: ChunkPos,
+        min: BlockPos,
+        max: BlockPos,
+        biome: u16,
+        takes: impl Fn(u16) -> bool,
+    ) -> usize {
+        let bottom = self.min_y();
+        let within = |low: i32, high: i32, start: i32| {
+            (low - start).clamp(0, 16) as usize..(high + 1 - start).clamp(0, 16) as usize
+        };
+        let mut count = 0;
+        for section in 0..self.loaded(at).map_or(0, |chunk| chunk.sections.len()) {
+            let cells = || {
+                let zs = within(min.z, max.z, at.z * 16);
+                let xs = within(min.x, max.x, at.x * 16);
+                within(min.y, max.y, bottom + section as i32 * 16).flat_map(move |y| {
+                    let xs = xs.clone();
+                    zs.clone()
+                        .flat_map(move |z| xs.clone().map(move |x| palette::section_index(x, y, z)))
+                })
+            };
+            let changes = |old: u16| old != biome && takes(old);
+            let biomes = &self.chunks.get(&at).expect("a loaded chunk").sections[section].biomes;
+            let changed = cells().filter(|&cell| changes(biomes.get(cell))).count();
+            if changed == 0 {
+                continue;
+            }
+            count += changed;
+            let mut entries = std::array::from_fn(|cell| biomes.get(cell));
+            for cell in cells() {
+                if changes(entries[cell]) {
+                    entries[cell] = biome;
+                }
+            }
+            let chunk = self.chunks.get_mut(&at).expect("a loaded chunk");
+            chunk.sections[section].biomes = palette::Biomes::from_entries(&entries);
+        }
+        count
     }
 
     /// Sets a block and queues its light, which settles on the next tick.
@@ -2139,6 +2187,7 @@ impl World {
         &mut self,
         pos: BlockPos,
         state: BlockState,
+        quiet: bool,
         mut drop_item: impl FnMut(glowberry_protocol::item::ItemStack),
     ) -> Option<BlockState> {
         if !(self.height.min_y..self.height.max_y()).contains(&pos.y) {
@@ -2326,7 +2375,9 @@ impl World {
         }
         if old != state {
             self.claims.block_changed(pos, old, state);
-            self.fluid_block_changed(pos, old, state);
+            if !quiet {
+                self.fluid_block_changed(pos, old, state);
+            }
         }
         Some(old)
     }

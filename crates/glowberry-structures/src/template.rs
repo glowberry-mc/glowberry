@@ -54,7 +54,7 @@ use glowberry_terrain::random::{Legacy, Rng, hash};
 use crate::{
     World,
     bake::{self, Payload, TemplateBlock},
-    shape::{AROUND, dry_wall, updated},
+    shape::{AROUND, dry_wall},
     spawn,
     start::Bounds,
     transform::{Mirror, Rotation},
@@ -82,6 +82,10 @@ pub fn known(id: &str) -> TemplateId {
 }
 
 impl TemplateId {
+    pub fn all() -> impl Iterator<Item = Self> {
+        (0..bake::templates_len() as u16).map(Self)
+    }
+
     /// The template's namespaced id.
     pub fn name(self) -> &'static str {
         bake::name(usize::from(self.0))
@@ -154,6 +158,11 @@ pub struct Laying<'a> {
     pub clip: &'a Bounds,
     pub known_shape: bool,
     pub keep_water: bool,
+    /// Whether the template goes down as its file has it, with the air and
+    /// the jigsaw and structure blocks a structure does without.
+    pub whole: bool,
+    /// Which of its palettes to use, or `None` to go by where it is laid.
+    pub palette: Option<usize>,
 }
 
 impl Laying<'_> {
@@ -281,11 +290,11 @@ fn soak(world: &mut impl World, placed: &[[i32; 3]], authored_water: &[[i32; 3]]
 fn meet(world: &mut impl World, inside: [i32; 3], side: Direction) {
     let outside: [i32; 3] = std::array::from_fn(|axis| inside[axis] + side.offset()[axis]);
     let [was_in, was_out] = [inside, outside].map(|[x, y, z]| world.block(x, y, z));
-    let now_in = updated(world, inside, was_in, side, was_out);
+    let now_in = world.reshape(inside, was_in, side, was_out);
     if now_in != was_in {
         world.set_block(inside[0], inside[1], inside[2], now_in);
     }
-    let now_out = updated(world, outside, was_out, side.opposite(), now_in);
+    let now_out = world.reshape(outside, was_out, side.opposite(), now_in);
     if now_out != was_out {
         world.set_block(outside[0], outside[1], outside[2], now_out);
     }
@@ -346,7 +355,7 @@ fn settle(world: &mut impl World, placed: &[[i32; 3]]) {
         for side in AROUND {
             let [dx, dy, dz] = side.offset();
             let neighbour = world.block(x + dx, y + dy, z + dz);
-            now = updated(world, pos, now, side, neighbour);
+            now = world.reshape(pos, now, side, neighbour);
         }
         if now != was {
             world.set_block(x, y, z, now);
@@ -375,6 +384,12 @@ pub(crate) fn palette(
 impl Template {
     pub(crate) fn payload(self) -> glowberry_bake::View<Payload> {
         bake::payload(usize::from(self.id.0))
+    }
+
+    /// How many palettes it has to choose from.
+    pub fn palettes(self) -> usize {
+        let payload = self.payload();
+        payload.slice(payload.palettes).len()
     }
 
     /// What becomes of each block of the template as it decays, in the
@@ -479,7 +494,10 @@ impl Template {
         mut marker: impl FnMut(&mut W, &mut FeatureRandom, &str, [i32; 3]),
     ) {
         let payload = self.payload();
-        let palette = palette(payload, laying.origin);
+        let palette = match laying.palette {
+            Some(index) => payload.slice(payload.slice(payload.palettes)[index]),
+            None => palette(payload, laying.origin),
+        };
         let blocks = payload.slice(payload.blocks);
         let water = block::WATER.data().fluid;
         let fates = decay.map(|decay| Self::fates(blocks, palette, world.seed(), laying, decay));
@@ -488,24 +506,32 @@ impl Template {
         let mut placed = Vec::new();
         let mut joints = Vec::new();
         let mut authored_water = Vec::new();
-        for (
-            index,
-            &TemplateBlock {
-                position: pos,
-                state,
-                ..
-            },
-        ) in blocks.iter().enumerate()
-        {
+        let air = match laying.whole {
+            true => bake::air(usize::from(self.id.0)),
+            false => Vec::new(),
+        };
+        let mut air = air.iter().peekable();
+        let mut kept = blocks.iter().enumerate();
+        // Air goes back in where the file had it.
+        let records = std::iter::from_fn(|| {
+            let next = blocks.len() - kept.len();
+            match air.next_if(|air| air.before as usize == next) {
+                Some(air) => Some((None, air.position, block::AIR)),
+                None => kept.next().map(|(index, block)| {
+                    let state = palette[usize::from(block.state)];
+                    (Some(index), block.position, state)
+                }),
+            }
+        });
+        for (index, pos, state) in records {
             let nbt = data
-                .next_if(|entry| entry.index as usize == index)
+                .next_if(|entry| Some(entry.index as usize) == index)
                 .map(|entry| payload.slice(entry.nbt));
             let pos = laying.block(pos.map(i32::from));
             if !laying.clip.contains(pos) {
                 continue;
             }
-            let state = palette[usize::from(state)];
-            if state.block() == block::STRUCTURE_BLOCK.block() {
+            if state.block() == block::STRUCTURE_BLOCK.block() && !laying.whole {
                 if let Some(nbt) = nbt {
                     let nbt = decode(nbt);
                     if nbt.str("mode") == Some("DATA") {
@@ -514,7 +540,10 @@ impl Template {
                 }
                 continue;
             }
-            let fate = fates.as_ref().map_or(Fate::Kept, |fates| fates[index]);
+            let fate = match (&fates, index) {
+                (Some(fates), Some(index)) => fates[index],
+                _ => Fate::Kept,
+            };
             let state = match (fate, decay) {
                 (Fate::Gone, _) => continue,
                 (Fate::Suspicious, Some(decay)) => decay.suspicious,
@@ -537,8 +566,11 @@ impl Template {
             } else {
                 flooded(state).filter(|_| world.block(x, y, z).data().fluid == water)
             };
+            if nbt.is_some() {
+                world.set_aside(pos);
+            }
             world.set_block(x, y, z, wet.unwrap_or(state));
-            if state.block() == block::JIGSAW.block() {
+            if state.block() == block::JIGSAW.block() && !laying.whole {
                 // A jigsaw block stands until the template has settled,
                 // then turns into what its save data names.
                 let last = nbt.and_then(connector_state);
@@ -596,7 +628,12 @@ impl Template {
             } else if facing < -180.0 {
                 facing += 360.0;
             }
-            let turned = facing + 90.0 * laying.rotation as u8 as f32 + (facing - yaw);
+            let flipped = match laying.mirror {
+                Mirror::None => facing,
+                Mirror::LeftRight => 180.0 - facing,
+                Mirror::FrontBack => -facing,
+            };
+            let turned = facing + 90.0 * laying.rotation as u8 as f32 + (flipped - yaw);
             nbt.insert(
                 "Rotation",
                 Tag::list(vec![Tag::Float(turned), Tag::Float(pitch)]),
