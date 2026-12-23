@@ -426,11 +426,17 @@ pub fn summoned(
         }
     }
     nbt.insert("id", kind);
-    fill_summon(nbt, pos, uuid, 0)?;
+    fill_summon(nbt, pos, uuid, mobs, 0)?;
     StoredEntity::read_live(nbt, mobs)
 }
 
-fn fill_summon(nbt: &mut Compound, pos: [f64; 3], uuid: u128, depth: usize) -> Option<()> {
+fn fill_summon(
+    nbt: &mut Compound,
+    pos: [f64; 3],
+    uuid: u128,
+    mobs: &MobRegistry,
+    depth: usize,
+) -> Option<()> {
     if depth >= TALLEST {
         return None;
     }
@@ -439,7 +445,7 @@ fn fill_summon(nbt: &mut Compound, pos: [f64; 3], uuid: u128, depth: usize) -> O
             let child = child.as_compound_mut()?;
             let name = EntityTypeId::from_name(child.str("id")?)?.name();
             child.insert("id", name);
-            fill_summon(child, pos, crate::host::uuid().as_u128(), depth + 1)?;
+            fill_summon(child, pos, crate::host::uuid().as_u128(), mobs, depth + 1)?;
         }
     }
     let uuid = read_uuid(nbt, "UUID").unwrap_or(uuid);
@@ -453,6 +459,10 @@ fn fill_summon(nbt: &mut Compound, pos: [f64; 3], uuid: u128, depth: usize) -> O
     }
     if let Some(name) = nbt.str("id").map(str::to_owned) {
         prop::forget(&name, nbt, None);
+        let ty = EntityTypeId::from_name(&name).and_then(|id| mobs.get(id));
+        if let Some(tidy) = ty.and_then(|ty| ty.hooks().tidy) {
+            tidy(nbt, None);
+        }
     }
     Some(())
 }
@@ -504,7 +514,7 @@ impl Base {
             uuid: read_uuid(nbt, "UUID")?,
             pos,
             velocity,
-            rotation: [yaw, pitch],
+            rotation: [yaw % 360.0, (pitch % 360.0).clamp(-90.0, 90.0)],
             on_ground: nbt.bool("OnGround").unwrap_or(false),
         })
     }
@@ -512,7 +522,6 @@ impl Base {
     fn write(self, kind: &str, saved: SavedFields) -> Compound {
         let mut nbt = Compound::new()
             .with("id", kind)
-            .with("UUID", uuid_words(self.uuid))
             .with("Pos", self.pos.map(Tag::Double).to_vec())
             .with("Motion", self.velocity.map(Tag::Double).to_vec())
             .with("Rotation", self.rotation.map(Tag::Float).to_vec())
@@ -522,6 +531,7 @@ impl Base {
             .with("OnGround", self.on_ground)
             .with("Invulnerable", false)
             .with("PortalCooldown", i32::from(saved.portal_cooldown))
+            .with("UUID", uuid_words(self.uuid))
             .with("Health", saved.health);
         if saved.no_gravity {
             nbt.insert("NoGravity", true);
@@ -1792,14 +1802,16 @@ pub(crate) fn read_age(mob: &mut Mob, age: i32) {
 }
 
 fn saves_age(mob: &Mob) -> bool {
-    !matches!(
-        mob.type_id.name(),
-        "minecraft:iron_golem" | super::mob::vanilla::copper::NAME
-    ) && !mob
-        .ty
-        .hooks
-        .flight
-        .is_some_and(super::mob::FlightGoal::ageless)
+    !mob.ty.hooks.lifeless
+        && !matches!(
+            mob.type_id.name(),
+            "minecraft:iron_golem" | super::mob::vanilla::copper::NAME
+        )
+        && !mob
+            .ty
+            .hooks
+            .flight
+            .is_some_and(super::mob::FlightGoal::ageless)
         && (mob.ty.hostile.is_none() || mob.ty.breeding.is_some())
         && !mob
             .ty
@@ -1807,6 +1819,19 @@ fn saves_age(mob: &Mob) -> bool {
             .swimmer
             .is_some_and(|s| s.growth == super::mob::vanilla::aquatic::Growth::Fixed)
 }
+
+/// Saved for a mob but not for anything else that lives.
+const MOB_ONLY: [&str; 9] = [
+    "Age",
+    "AgeLocked",
+    "CanBreakDoors",
+    "CanPickUpLoot",
+    "ForcedAge",
+    "InLove",
+    "LeftHanded",
+    "NoAI",
+    "PersistenceRequired",
+];
 
 fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
     let mut mob = Mob::new(ty, base.uuid, base.pos);
@@ -1831,7 +1856,8 @@ fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
         .filter(|n| n.is_finite())
         .unwrap_or(0.0);
     mob.fire = nbt.short("Fire").unwrap_or(0);
-    mob.no_ai = nbt.bool("NoAI").unwrap_or(false);
+    let lifeless = mob.ty.hooks.lifeless;
+    mob.no_ai = !lifeless && nbt.bool("NoAI").unwrap_or(false);
     mob.flags = super::mob::MobFlags::new(
         nbt.bool("Invulnerable").unwrap_or(false),
         nbt.bool("Silent").unwrap_or(false),
@@ -1845,6 +1871,8 @@ fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
     let mut extra = Compound::new();
     for (key, value) in nbt.iter() {
         let handled = match key {
+            // It has no use for these, but they came with the save.
+            _ if lifeless && MOB_ONLY.contains(&key) => false,
             "id" | "UUID" | "Pos" | "Motion" | "Rotation" | "OnGround" | "Health" | "HurtTime"
             | "DeathTime" | "Air" | "fall_distance" | "Fire" | "TicksFrozen" | "Invulnerable"
             | "NoGravity" | "AbsorptionAmount" | "active_effects" | "NoAI" | "Silent" | "Age"
@@ -1939,13 +1967,18 @@ fn write_mob(mob: Mob) -> Compound {
         on_ground: mob.on_ground,
     }
     .write(mob.type_id.name(), SavedFields::default());
+    let lifeless = mob.ty.hooks.lifeless;
     for (key, value) in mob_defaults().iter() {
-        nbt.insert(key, value.clone());
+        if !(lifeless && MOB_ONLY.contains(&key)) {
+            nbt.insert(key, value.clone());
+        }
     }
     nbt.insert("PortalCooldown", i32::from(mob.portal_cooldown()));
     nbt.insert("fall_distance", mob.fall);
     nbt.insert("Fire", mob.fire);
-    nbt.insert("CanPickUpLoot", mob.picks_up_loot());
+    if !lifeless {
+        nbt.insert("CanPickUpLoot", mob.picks_up_loot());
+    }
     nbt.insert("Air", mob.air);
     if mob.frozen_ticks > 0 {
         nbt.insert("TicksFrozen", i32::from(mob.frozen_ticks));
@@ -1966,7 +1999,7 @@ fn write_mob(mob: Mob) -> Compound {
         }
     }
     for (key, value) in [
-        ("NoAI", mob.no_ai),
+        ("NoAI", mob.no_ai && !lifeless),
         ("NoGravity", mob.flags.no_gravity()),
         ("Silent", mob.flags.silent()),
     ] {

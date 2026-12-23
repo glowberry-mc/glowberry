@@ -63,7 +63,7 @@ impl Game {
             Some(ItemAction::NameTag) => {
                 let Some(text) = name(held) else { return false };
                 let mob = self.entities.mob_mut(slot);
-                rename(mob, text, true);
+                rename(mob, text, !mob.ty.hooks.lifeless);
                 let id = mob.id;
                 let name = custom_name(mob);
                 if mob.ty.hooks.boss_bar.is_some() {

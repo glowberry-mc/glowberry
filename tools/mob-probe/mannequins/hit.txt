@@ -1,0 +1,146 @@
+# Hits, the wait between them, and what a dead mannequin leaves.
+plot punches
+cmd summon mannequin 8.5 80 8.5
+tick 2
+Alice hit e1
+trace 12
+Alice hit e1
+trace 12
+Bob hit e1
+tick 1
+Alice hit e1
+trace 24
+plot death
+cmd summon mannequin 8.5 80 8.5 {Health:1f,CustomName:"Bert",equipment:{head:{id:"minecraft:iron_helmet",count:1},chest:{id:"minecraft:iron_chestplate",count:1},mainhand:{id:"minecraft:stick",count:7},offhand:{id:"minecraft:bone",count:1},body:{id:"minecraft:stone",count:2},saddle:{id:"minecraft:saddle",count:1}}}
+tick 2
+Alice hit e1
+trace 25
+plot death by command
+each {equipment:{head:{id:"minecraft:iron_helmet",count:1}}} {equipment:{head:{id:"minecraft:iron_helmet",count:1}},drop_chances:{head:2.0f}} {equipment:{head:{id:"minecraft:iron_helmet",count:1,components:{"minecraft:enchantments":{"minecraft:vanishing_curse":1}}}}} {pose:"crouching"} {pose:"sleeping"} {DeathLootTable:"minecraft:chests/simple_dungeon",DeathLootTableSeed:5L} {active_effects:[{id:"minecraft:oozing",duration:200},{id:"minecraft:weaving",duration:200},{id:"minecraft:wind_charged",duration:200}]} | cmd kill @e[type=!player] ; tick 21 ; cmd kill @e[type=!player] ; cmd summon mannequin 8.5 80 8.5 $ ; tick 2 ; cmd kill @e[type=mannequin] ; trace 22
+plot rules
+cmd gamerule mob_drops false
+cmd summon mannequin 8.5 80 8.5 {Health:1f,equipment:{head:{id:"minecraft:iron_helmet",count:1}}}
+tick 2
+Alice hit last
+tick 22
+cmd gamerule mob_drops true
+cmd gamerule entity_drops false
+cmd summon mannequin 8.5 80 8.5 {Health:1f,equipment:{head:{id:"minecraft:iron_helmet",count:1}}}
+tick 2
+Alice hit last
+tick 22
+cmd gamerule entity_drops true
+plot who hits
+each creative adventure spectator survival | cmd kill @e[type=!player] ; tick 21 ; cmd kill @e[type=!player] ; cmd gamemode $ Alice ; cmd summon mannequin 8.5 80 8.5 ; tick 2 ; Alice hit last ; tick 1 ; cmd kill @e[type=!player] ; tick 21 ; cmd summon mannequin 8.5 80 8.5 {Invulnerable:1b} ; tick 2 ; Alice hit last ; tick 1
+cmd gamemode survival Alice
+plot immovable
+cmd summon mannequin 8.5 80 8.5 {immovable:1b}
+tick 2
+Alice hit e1
+trace 4
+cmd damage @e[type=mannequin,limit=1] 1 minecraft:mob_attack by Bob
+trace 12
+cmd damage @e[type=mannequin,limit=1] 1 minecraft:out_of_world
+cmd kill @e[type=mannequin]
+trace 22
+plot weapons
+each diamond_sword iron_axe mace trident netherite_spear diamond_sword[enchantments={"minecraft:fire_aspect":2,"minecraft:knockback":2}] stick[enchantments={"minecraft:knockback":2}] | cmd kill @e[type=!player] ; tick 21 ; cmd kill @e[type=!player] ; cmd item replace entity Alice weapon.mainhand with $ ; cmd summon mannequin 8.5 80 8.5 {attributes:[{id:"minecraft:max_health",base:100.0}],Health:100f} ; tick 30 ; Alice hit last ; trace 6
+plot armour
+cmd summon mannequin 8.5 80 8.5 {equipment:{head:{id:"minecraft:diamond_helmet",count:1},chest:{id:"minecraft:diamond_chestplate",count:1},legs:{id:"minecraft:diamond_leggings",count:1},feet:{id:"minecraft:diamond_boots",count:1}}}
+tick 3
+cmd damage @e[type=mannequin,limit=1] 8 minecraft:mob_attack by Bob
+trace 12
+cmd damage @e[type=mannequin,limit=1] 8 minecraft:magic
+trace 12
+Alice hit e1
+trace 3
+plot protection
+cmd summon mannequin 8.5 80 8.5 {attributes:[{id:"minecraft:knockback_resistance",base:1.0}],equipment:{chest:{id:"minecraft:iron_chestplate",count:1,components:{"minecraft:enchantments":{"minecraft:protection":4,"minecraft:thorns":7}}}}}
+tick 3
+cmd damage @e[type=mannequin,limit=1] 8 minecraft:mob_attack
+trace 12
+Alice hit e1
+tick 12
+cmd damage @e[type=mannequin,limit=1] 8 minecraft:on_fire
+tick 2
+plot netherite
+cmd summon mannequin 8.5 80 8.5 {equipment:{chest:{id:"minecraft:netherite_chestplate",count:1},legs:{id:"minecraft:netherite_leggings",count:1}}}
+tick 3
+Alice hit e1
+trace 6
+plot resistance
+cmd summon mannequin 8.5 80 8.5 {attributes:[{id:"minecraft:knockback_resistance",base:1.0}]}
+cmd effect give @e[type=mannequin] resistance 30 1
+cmd effect give @e[type=mannequin] absorption 30 0
+tick 3
+cmd damage @e[type=mannequin,limit=1] 5 minecraft:mob_attack
+trace 12
+cmd damage @e[type=mannequin,limit=1] 5 minecraft:mob_attack
+trace 3
+plot stronger second hit
+cmd summon mannequin 8.5 80 8.5 {attributes:[{id:"minecraft:knockback_resistance",base:1.0}]}
+tick 2
+cmd damage @e[type=mannequin,limit=1] 2 minecraft:mob_attack
+tick 3
+cmd damage @e[type=mannequin,limit=1] 1 minecraft:mob_attack
+tick 1
+cmd damage @e[type=mannequin,limit=1] 5 minecraft:mob_attack
+tick 1
+cmd damage @e[type=mannequin,limit=1] 5 minecraft:out_of_world
+tick 3
+plot totem
+cmd summon mannequin 8.5 80 8.5 {attributes:[{id:"minecraft:knockback_resistance",base:1.0}],Health:1f,equipment:{offhand:{id:"minecraft:totem_of_undying",count:1}}}
+tick 2
+cmd damage @e[type=mannequin,limit=1] 5 minecraft:mob_attack
+trace 4
+plot shield
+cmd summon mannequin 8.5 80 8.5 {equipment:{offhand:{id:"minecraft:shield",count:1}}}
+tick 2
+Alice hit e1
+trace 4
+plot sweep
+cmd summon mannequin 9.3 80 8.5
+cmd summon pig 8.5 80 8.5 {NoAI:1b}
+cmd item replace entity Alice weapon.mainhand with iron_sword
+tick 20
+Alice hit last
+trace 4
+plot sprint hit
+cmd summon mannequin 8.5 80 8.5
+cmd item replace entity Alice weapon.mainhand with iron_sword
+tick 20
+Alice sprint true
+Alice hit last
+trace 8
+plot statistics
+cmd scoreboard objectives add dealt minecraft.custom:minecraft.damage_dealt
+cmd scoreboard objectives add killed totalKillCount
+cmd scoreboard objectives add slain minecraft.killed:minecraft.mannequin
+cmd scoreboard objectives add players playerKillCount
+cmd scoreboard objectives add mobs minecraft.custom:minecraft.mob_kills
+cmd scoreboard objectives add people minecraft.custom:minecraft.player_kills
+cmd summon mannequin 8.5 80 8.5 {Health:1f}
+tick 2
+Alice hit last
+tick 2
+cmd scoreboard players get Alice dealt
+cmd scoreboard players get Alice killed
+cmd scoreboard players get Alice slain
+cmd scoreboard players get Alice players
+cmd scoreboard players get Alice mobs
+cmd scoreboard players get Alice people
+tick 22
+plot friendly fire
+cmd team add red
+cmd team modify red friendlyFire false
+cmd summon mannequin 8.5 80 8.5
+cmd team join red @e[type=mannequin]
+cmd team join red Alice
+tick 2
+Alice hit last
+tick 1
+cmd team remove red
+cmd gamerule pvp false
+Alice hit last
+tick 1
+cmd gamerule pvp true

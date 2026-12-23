@@ -1,0 +1,82 @@
+# Changing a mannequin that clients already see.
+plot fields
+cmd summon mannequin 8.5 80 8.5 {Tags:["a"]}
+tick 2
+each {} {profile:"Bert"} {profile:{name:"Bert",id:[I;1,2,3,4]}} {profile:{texture:"a:b"}} {profile:{}} {profile:5} {profile:{model:"slim"}} {pose:"crouching"} {pose:"swimming"} {pose:"bogus"} {pose:"sleeping"} {pose:"standing"} {main_hand:"left"} {main_hand:"bogus"} {main_hand:"right"} {hidden_layers:["cape","hat"]} {hidden_layers:["bogus"]} {hidden_layers:["jacket"]} {hidden_layers:[]} {immovable:1b} {immovable:0b} {description:"Seller"} {description:5} {description:{text:"Buyer"}} {hide_description:1b} {hide_description:0b} {description:"Again"} {hide_description:1b} {CustomName:"Bert"} {CustomNameVisible:1b} {equipment:{head:{id:"minecraft:iron_helmet",count:1}}} {equipment:{head:{id:"minecraft:iron_helmet",count:2}}} {equipment:{chest:{id:"minecraft:elytra",count:1}}} {Health:3f} {Health:20f} {AbsorptionAmount:3f} {Rotation:[90f,0f]} {Rotation:[90f,45f]} {Invulnerable:1b} {NoGravity:1b} {Motion:[0.0,0.5,0.0]} {NoGravity:0b} {Glowing:1b} {Silent:1b} {foo:1b} | cmd data merge entity @e[tag=a,limit=1] $ ; tick 3
+plot removals
+cmd summon mannequin 8.5 80 8.5 {Tags:["a"],profile:{name:"Bert"},pose:"crouching",main_hand:"left",hidden_layers:["cape"],immovable:1b,description:"Seller",hide_description:1b,CustomName:"Bert",equipment:{head:{id:"minecraft:iron_helmet",count:1}}}
+tick 2
+each profile pose main_hand hidden_layers immovable hide_description description CustomName equipment | cmd data remove entity @e[type=mannequin,limit=1] $ ; tick 3
+plot parts
+cmd summon mannequin 8.5 80 8.5 {Tags:["a"],profile:{name:"Bert",id:[I;1,2,3,4],properties:[{name:"textures",value:"e30="}]},hidden_layers:["cape","hat"]}
+tick 2
+cmd data remove entity @e[tag=a,limit=1] profile.properties
+tick 2
+cmd data remove entity @e[tag=a,limit=1] profile.id
+tick 2
+cmd data modify entity @e[tag=a,limit=1] hidden_layers append value "jacket"
+tick 2
+cmd data remove entity @e[tag=a,limit=1] hidden_layers[0]
+tick 2
+cmd data modify entity @e[tag=a,limit=1] profile set value "Fred"
+tick 2
+cmd data get entity @e[tag=a,limit=1] profile
+cmd data get entity @e[tag=a,limit=1] pose
+cmd data get entity @e[tag=a,limit=1] hidden_layers
+plot commands
+cmd summon mannequin 8.5 80 8.5 {Tags:["a"]}
+tick 2
+cmd item replace entity @e[tag=a,limit=1] armor.head with diamond_helmet
+tick 2
+cmd item replace entity @e[tag=a,limit=1] weapon.mainhand with stick 5
+tick 2
+cmd item replace entity @e[tag=a,limit=1] weapon.offhand with bone
+cmd item replace entity @e[tag=a,limit=1] armor.body with stone
+cmd item replace entity @e[tag=a,limit=1] saddle with saddle
+cmd item replace entity @e[tag=a,limit=1] hotbar.0 with stone
+cmd item replace entity @e[tag=a,limit=1] inventory.0 with stone
+cmd item replace entity @e[tag=a,limit=1] mob.inventory.0 with stone
+cmd item replace entity @e[tag=a,limit=1] enderchest.0 with stone
+cmd execute if items entity @e[tag=a] armor.* *
+cmd execute if items entity @e[tag=a] weapon.* *
+cmd execute if items entity @e[tag=a] container.* *
+cmd enchant @e[tag=a] unbreaking 1
+tick 2
+cmd attribute @e[tag=a,limit=1] max_health get
+cmd attribute @e[tag=a,limit=1] armor get
+cmd attribute @e[tag=a,limit=1] movement_speed get
+cmd attribute @e[tag=a,limit=1] attack_damage get
+cmd attribute @e[tag=a,limit=1] follow_range get
+cmd attribute @e[tag=a,limit=1] block_interaction_range get
+cmd attribute @e[tag=a,limit=1] scale base set 2
+tick 2
+cmd attribute @e[tag=a,limit=1] scale base set 1
+tick 2
+cmd rotate @e[tag=a,limit=1] 90 0
+tick 3
+cmd tp @e[tag=a,limit=1] 9.5 80 8.5 45 10
+tick 3
+cmd tp @e[tag=a,limit=1] 9.5 80 13.5 45 10
+tick 3
+cmd team add red
+cmd team join red @e[tag=a]
+cmd tag @e[tag=a] add b
+cmd clear @e[tag=a]
+cmd effect give @e[tag=a] speed 5 1
+tick 2
+cmd effect give @e[tag=a] instant_health 1
+cmd effect give @e[tag=a] invisibility 5
+tick 2
+cmd effect clear @e[tag=a]
+tick 2
+cmd kill @e[tag=a]
+tick 2
+trace 22
+cmd team remove red
+plot attributes
+cmd summon mannequin 8.5 80 8.5
+each air_drag_modifier armor armor_toughness attack_damage attack_knockback attack_speed below_name_distance block_break_speed block_interaction_range bounciness burning_time camera_distance entity_interaction_range explosion_knockback_resistance fall_damage_multiplier flying_speed follow_range friction_modifier gravity jump_strength knockback_resistance luck max_absorption max_health mining_efficiency movement_efficiency movement_speed name_tag_distance oxygen_bonus safe_fall_distance scale sneaking_speed spawn_reinforcements step_height submerged_mining_speed sweeping_damage_ratio tempt_range water_movement_efficiency waypoint_receive_range waypoint_transmit_range | cmd attribute @e[type=mannequin,limit=1] $ base get 1000
+cmd attribute @e[type=mannequin,limit=1] gravity base set -0.01
+trace 4
+cmd attribute @e[type=mannequin,limit=1] scale base set 0.5
+tick 1

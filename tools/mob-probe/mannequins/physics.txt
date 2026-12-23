@@ -1,0 +1,201 @@
+# How a mannequin moves and what moves it.
+plot fall
+cmd summon mannequin 8.5 82 8.5
+trace 16
+plot still
+cmd summon mannequin 10.5 83 8.5 {NoGravity:1b}
+cmd summon mannequin 4.5 83 8.5 {NoGravity:1b,Motion:[0.2,0.2,0.0]}
+cmd summon mannequin 6.5 83 8.5 {immovable:1b,Motion:[0.2,0.2,0.0]}
+cmd summon mannequin 4.5 83 4.5 {pose:"crouching"}
+trace 14
+plot let go
+cmd summon mannequin 8.5 83 8.5 {immovable:1b}
+trace 5
+cmd data merge entity @e[type=mannequin,limit=1] {immovable:0b}
+trace 5
+cmd data merge entity @e[type=mannequin,limit=1] {immovable:1b}
+trace 5
+cmd data merge entity @e[type=mannequin,limit=1] {Motion:[0.4,0.2,0.1]}
+trace 5
+plot shove
+cmd summon mannequin 8.5 80 8.5
+tick 2
+cmd data merge entity @e[type=mannequin,limit=1] {Motion:[0.4,0.2,0.1]}
+trace 20
+plot shove still
+cmd summon mannequin 8.5 80 8.5 {NoGravity:1b}
+tick 2
+cmd data merge entity @e[type=mannequin,limit=1] {Motion:[0.4,0.0,0.1]}
+trace 12
+plot water
+cmd fill 6 80 6 10 82 10 glass
+cmd fill 7 80 7 9 82 9 water
+cmd summon mannequin 8.5 82 8.5
+trace 30
+cmd fill 6 80 6 10 82 10 air
+plot stream
+cmd setblock 6 80 8 water
+cmd summon mannequin 7.5 80 8.5
+trace 25
+plot immovable stream
+cmd setblock 6 80 11 water
+cmd summon mannequin 7.5 80 11.5 {immovable:1b}
+trace 25
+plot lava pool
+cmd setblock 8 80 8 lava
+cmd summon mannequin 8.5 80 8.5 {Invulnerable:1b}
+trace 12
+plot surfaces
+each slime_block soul_sand ice cobweb powder_snow ladder[facing=south] bubble_column[drag=false] sweet_berry_bush[age=3] | cmd kill @e[type=!player] ; tick 21 ; cmd setblock 8 80 8 $ strict ; cmd summon mannequin 8.5 82 8.5 ; trace 14
+plot steps
+cmd setblock 9 80 8 oak_slab
+cmd setblock 10 80 8 stone
+cmd summon mannequin 8.3 80 8.5
+tick 2
+cmd data merge entity @e[type=mannequin,limit=1] {Motion:[0.8,0.0,0.0]}
+trace 12
+plot ice slide
+cmd fill 4 79 8 14 79 8 ice
+cmd summon mannequin 5.5 80 8.5
+tick 2
+cmd data merge entity @e[type=mannequin,limit=1] {Motion:[0.4,0.0,0.0]}
+trace 12
+plot floor removed
+cmd summon mannequin 8.5 80 8.5
+tick 5
+cmd setblock 8 79 8 air
+trace 6
+plot piston
+cmd setblock 6 80 8 piston[facing=east]
+cmd summon mannequin 7.5 80 8.5
+tick 5
+cmd setblock 6 81 8 redstone_block
+trace 6
+plot immovable piston
+cmd setblock 6 80 8 piston[facing=east]
+cmd summon mannequin 7.5 80 8.5 {immovable:1b}
+tick 5
+cmd setblock 6 81 8 redstone_block
+trace 6
+plot piston slime
+cmd setblock 5 80 8 piston[facing=east]
+cmd setblock 6 80 8 slime_block
+cmd summon mannequin 7.5 80 8.5
+tick 5
+cmd setblock 5 81 8 redstone_block
+trace 10
+plot piston up
+cmd setblock 8 79 8 piston[facing=up]
+cmd summon mannequin 8.5 80 8.5
+tick 5
+cmd setblock 8 79 9 redstone_block
+trace 5
+cmd setblock 8 79 9 stone
+trace 6
+plot cart picks up
+cmd fill 4 80 8 12 80 8 rail[shape=east_west]
+cmd summon mannequin 9.5 80 8.5
+tick 2
+cmd summon minecart 5.5 80 8.5 {Motion:[0.4,0.0,0.0]}
+trace 14
+plot cart beside
+cmd setblock 8 80 8 rail[shape=east_west]
+cmd summon minecart 8.5 80.0625 8.5
+cmd summon mannequin 9.3 80 8.5
+trace 8
+plot chest cart
+cmd fill 4 80 8 12 80 8 rail[shape=east_west]
+cmd summon mannequin 9.5 80 8.5
+tick 2
+cmd summon chest_minecart 5.5 80 8.5 {Motion:[0.4,0.0,0.0]}
+trace 14
+plot boat picks up
+cmd summon oak_boat 8.5 80 8.5
+cmd summon mannequin 9.4 80 8.5
+trace 8
+plot pig pushes
+cmd summon mannequin 8.5 80 8.5
+cmd summon pig 8.8 80 8.5 {NoAI:1b}
+trace 10
+plot together
+cmd summon mannequin 8.5 80 8.5
+cmd summon mannequin 8.7 80 8.5
+trace 20
+plot immovable together
+cmd summon mannequin 8.5 80 8.5 {immovable:1b}
+cmd summon mannequin 8.7 80 8.5
+cmd summon pig 8.3 80 8.5 {NoAI:1b}
+trace 10
+plot stand beside
+cmd summon mannequin 8.5 80 8.5
+cmd summon armor_stand 8.7 80 8.5
+trace 10
+plot player pushes
+cmd summon mannequin 8.5 80 8.5
+tick 2
+Alice at 8.3 80 8.5
+trace 10
+plot player pushes immovable
+cmd summon mannequin 8.5 80 8.5 {immovable:1b}
+tick 2
+Alice at 8.3 80 8.5
+trace 6
+plot player and sleeper
+cmd summon mannequin 8.5 80 8.5 {pose:"sleeping"}
+tick 2
+Alice at 8.3 80 8.5
+trace 6
+plot team rules
+cmd team add red
+cmd team modify red collisionRule never
+cmd summon mannequin 8.5 80 8.5
+cmd summon mannequin 8.7 80 8.5
+cmd team join red @e[type=mannequin]
+trace 6
+cmd team remove red
+plot cramming
+cmd gamerule max_entity_cramming 3
+each 1 2 3 4 5 | cmd summon mannequin 8.5 80 8.5 {immovable:1b,NoGravity:1b}
+trace 30
+cmd gamerule max_entity_cramming 24
+plot seated
+cmd summon minecart 8.5 80 8.5 {Passengers:[{id:"minecraft:mannequin"}]}
+trace 3
+cmd kill @e[type=!player]
+tick 21
+cmd summon mannequin 8.5 80 8.5 {Passengers:[{id:"minecraft:pig",NoAI:1b}]}
+trace 4
+cmd kill @e[type=!player]
+tick 21
+cmd summon mannequin 8.5 80 8.5 {pose:"crouching",Passengers:[{id:"minecraft:mannequin"}]}
+trace 4
+cmd kill @e[type=!player]
+tick 21
+cmd summon pig 8.5 80 8.5 {NoAI:1b,Passengers:[{id:"minecraft:mannequin",immovable:1b}]}
+trace 4
+cmd kill @e[type=!player]
+tick 21
+cmd summon oak_boat 8.5 80 8.5 {Passengers:[{id:"minecraft:mannequin",Rotation:[90f,0f]}]}
+trace 4
+plot effects on motion
+cmd summon mannequin 8.5 80 8.5
+tick 2
+cmd effect give @e[type=mannequin] levitation 1
+trace 24
+cmd kill @e[type=!player]
+tick 21
+cmd summon mannequin 8.5 84 8.5
+cmd effect give @e[type=mannequin] slow_falling 5
+trace 24
+plot glider
+cmd summon mannequin 8.5 88 8.5 {pose:"fall_flying",FallFlying:1b,equipment:{chest:{id:"minecraft:elytra",count:1}}}
+trace 12
+plot turning
+cmd summon mannequin 8.5 80 8.5 {Rotation:[90f,10f]}
+trace 30
+cmd rotate @e[type=mannequin,limit=1] -90 0
+trace 30
+plot portal
+cmd setblock 8 80 8 nether_portal strict
+cmd summon mannequin 8.5 80 8.5
+trace 6

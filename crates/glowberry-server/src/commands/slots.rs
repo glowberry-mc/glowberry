@@ -6,12 +6,16 @@ use crate::{
     entity::{
         ARROWS, BOATS, CARTS, FIREBALLS, FRAMES, ITEMS, LARGE_FIREBALLS, PROPS, STANDS, Slot,
         mob::{Mob, vanilla::mounts},
+        prop::Kind,
         stand::{self, Stand},
     },
     inventory,
 };
 use arguments::Target;
-use glowberry_data::{EquipmentSlot, ItemId};
+use glowberry_data::{
+    EquipmentSlot, ItemId,
+    game_event::{EQUIP, UNEQUIP},
+};
 use glowberry_nbt::{Compound, Tag};
 
 type ResultOf<T> = Result<T, CommandError>;
@@ -255,13 +259,23 @@ impl Holder {
                 }
             }
         }
-        if stacks.is_empty() {
+        let Some((_, last)) = stacks.last() else {
+            return;
+        };
+        // A new stack doesn't set a display interpolating, as other edits do.
+        if slot.pool() == PROPS
+            && let prop = game.entities.prop_mut(slot)
+            && let Kind::Item { stack: shown, .. } = &mut prop.kind
+        {
+            *shown = last.clone();
+            prop.dirty |= 1 << play::DISPLAY_CONTENT;
             return;
         }
         let Some(mut data) = game.entities.snapshot_data(slot) else {
             return stacks.clear();
         };
         let mut sounds = Vec::new();
+        let mut events = Vec::new();
         let single = matches!(slot.pool(), FRAMES | FIREBALLS | LARGE_FIREBALLS);
         for (i, stack) in &*stacks {
             let saved = if single && !stack.is_empty() {
@@ -286,6 +300,8 @@ impl Holder {
                 };
                 if gear.get(name) != before.as_ref() {
                     sounds.extend(sound(*i, stack));
+                    let worn = !stack.is_empty() && inventory::equipment_slot(stack).is_some();
+                    events.push(if worn { EQUIP } else { UNEQUIP });
                 }
             } else if *i == CURSOR {
                 data.insert("ChestedHorse", !stack.is_empty());
@@ -313,6 +329,12 @@ impl Holder {
         game.edit_entity(slot, data);
         for sound in sounds {
             game.entity_sound_from(sound.name(), pos, 1., 1., 6);
+        }
+        // One dressed before its first tick is quiet.
+        if slot.is_mob() && game.entities.mob(slot).ticks > 0 {
+            for event in events {
+                game.mob_event(slot, event, pos);
+            }
         }
     }
 }

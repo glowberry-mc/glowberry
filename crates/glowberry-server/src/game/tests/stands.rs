@@ -100,6 +100,37 @@ pub(super) fn metadata(bytes: &[u8]) -> Vec<(u8, &[u8])> {
                 }
             }
             9 => drop(reader.bytes(12).unwrap()),
+            10 => drop(reader.bytes(8).unwrap()),
+            41 => {
+                // A profile: whole or in part, then its skin.
+                if reader.bool().unwrap() {
+                    reader.bytes(16).unwrap();
+                    reader.string(16).unwrap();
+                } else {
+                    if reader.bool().unwrap() {
+                        reader.string(16).unwrap();
+                    }
+                    if reader.bool().unwrap() {
+                        reader.bytes(16).unwrap();
+                    }
+                }
+                for _ in 0..reader.varint().unwrap() {
+                    reader.string(64).unwrap();
+                    reader.string(32_767).unwrap();
+                    if reader.bool().unwrap() {
+                        reader.string(1024).unwrap();
+                    }
+                }
+                for _ in 0..3 {
+                    if reader.bool().unwrap() {
+                        reader.string(32_767).unwrap();
+                    }
+                }
+                if reader.bool().unwrap() {
+                    reader.bool().unwrap();
+                }
+            }
+            42 => drop(reader.varint().unwrap()),
             11 => {
                 if reader.bool().unwrap() {
                     reader.bytes(8).unwrap();
@@ -107,8 +138,10 @@ pub(super) fn metadata(bytes: &[u8]) -> Vec<(u8, &[u8])> {
             }
             17 => {
                 for _ in 0..reader.varint().unwrap() {
-                    reader.varint().unwrap();
-                    reader.bytes(4).unwrap();
+                    // Only the usual swirl has a colour.
+                    if reader.varint().unwrap() == glowberry_data::EFFECT_PARTICLE {
+                        reader.bytes(4).unwrap();
+                    }
                 }
             }
             other => panic!("metadata serializer {other} in {}", hex(bytes)),
@@ -136,7 +169,7 @@ pub(super) fn vector(text: &str) -> [f64; 3] {
 }
 
 /// Clients get velocities packed into fifteen bits an axis at best.
-fn rough(velocity: [f64; 3]) -> [i64; 3] {
+pub(super) fn rough(velocity: [f64; 3]) -> [i64; 3] {
     velocity.map(|v| (v * 5_000.0).round() as i64)
 }
 
@@ -1008,7 +1041,7 @@ fn stand_type() -> u16 {
         .0
 }
 
-fn merge(into: &mut Compound, from: Compound) {
+pub(super) fn merge(into: &mut Compound, from: Compound) {
     for (key, value) in from.iter() {
         if let (Some(inner), Some(outer)) = (value.as_compound(), into.compound(key)) {
             let mut outer = outer.clone();

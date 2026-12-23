@@ -308,9 +308,10 @@ pub(in crate::game) fn subset(expected: &Tag, actual: &Tag) -> bool {
             if fields.is_empty() {
                 return values.is_empty();
             }
-            fields
-                .iter()
-                .all(|field| values.iter().any(|value| subset(field, value)))
+            fields.len() <= values.len()
+                && fields
+                    .iter()
+                    .all(|field| values.iter().any(|value| subset(field, value)))
         }
         _ => expected == actual,
     }

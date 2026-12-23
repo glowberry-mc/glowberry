@@ -219,7 +219,7 @@ impl Game {
         );
     }
 
-    fn cauldron_lava_sound(&mut self, pos: [f64; 3], category: i32) {
+    pub(super) fn cauldron_lava_sound(&mut self, pos: [f64; 3], category: i32) {
         let pitch = 2.0 + self.rng.next_f32() * 0.4;
         self.entity_sound_from("minecraft:entity.generic.burn", pos, 0.4, pitch, category);
     }
@@ -265,6 +265,7 @@ impl Game {
     pub(super) fn tick_mob_contact(&mut self, slot: Slot, before: [f64; 3]) {
         let mob = self.entities.mob(slot);
         if mob.health <= 0.0 {
+            self.entity_portal(slot, None);
             return;
         }
         let (pos, silent) = (mob.pos, mob.flags.silent());

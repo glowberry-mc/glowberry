@@ -669,12 +669,12 @@ impl Entities {
         slot
     }
 
-    pub(crate) fn snapshot_single(&mut self, slot: Slot) -> Option<StoredEntity> {
+    pub(crate) fn snapshot_single(&self, slot: Slot) -> Option<StoredEntity> {
         self.snapshot_single_with(slot, false)
     }
 
     pub(super) fn snapshot_single_with(
-        &mut self,
+        &self,
         slot: Slot,
         include_dying: bool,
     ) -> Option<StoredEntity> {
@@ -843,6 +843,22 @@ impl Entities {
                 (mob.health > 0.0).then(|| mob.bbox())
             }
         }
+    }
+
+    /// The room an entity takes up, even one that nothing can touch.
+    pub fn volume(&self, slot: Slot) -> Aabb {
+        self.bounds(slot).unwrap_or_else(|| {
+            let [width, height] = match slot.pool() {
+                FANGS => [0.5, 0.8],
+                EYES | OMINOUS_ITEMS => [0.25; 2],
+                _ => [0.0; 2],
+            };
+            let [x, y, z] = self.identity(slot).2;
+            Aabb {
+                min: [x - width / 2.0, y, z - width / 2.0],
+                max: [x + width / 2.0, y + height, z + width / 2.0],
+            }
+        })
     }
 
     /// Whether blocks and builders treat an entity as if it were not there.
@@ -1515,6 +1531,26 @@ impl Entities {
                 }
             }
         });
+    }
+
+    /// Where the section around `pos` comes when vanilla looks through a box.
+    pub fn section_rank(pos: [f64; 3]) -> (i64, u64) {
+        let section = pos.map(|v| (v.floor() as i64) >> 4);
+        (section[0], section_key(section))
+    }
+
+    /// Everything filed near enough to `area` to touch it, however large it is.
+    pub fn slots_in(&self, area: &Aabb) -> Vec<Slot> {
+        let mut found = Vec::new();
+        let spans: f64 = (0..3)
+            .map(|axis| (area.max[axis] - area.min[axis]) / 16.0 + 2.0)
+            .product();
+        if spans <= self.sections.len() as f64 {
+            self.visit_sections(area, |slot| found.push(slot));
+        } else {
+            found.extend(self.all_slots());
+        }
+        found
     }
 
     pub fn visit_sections(&self, area: &Aabb, visit: impl FnMut(Slot)) {

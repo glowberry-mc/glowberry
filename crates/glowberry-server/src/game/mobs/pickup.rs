@@ -18,6 +18,12 @@ enum SlotKind {
     Armour(i32),
 }
 
+/// The name and network number of the slot a stack is worn in.
+pub(in crate::game) fn worn_as(stack: &ItemStack) -> (&'static str, u8) {
+    let (name, network, _) = slot_descriptor(crate::inventory::equipment_slot(stack));
+    (name, network)
+}
+
 fn slot_descriptor(slot: Option<EquipmentSlot>) -> (&'static str, u8, SlotKind) {
     match slot {
         None | Some(EquipmentSlot::Mainhand | EquipmentSlot::Body | EquipmentSlot::Saddle) => {

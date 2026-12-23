@@ -334,7 +334,9 @@ impl Game {
         let mut mounted: smallvec::SmallVec<[_; 4]> = self
             .players
             .iter()
-            .filter_map(|p| self.player_tree(p).map(|s| self.entities.identity(s).0))
+            .filter_map(|p| {
+                Self::player_tree(&self.entities, p).map(|s| self.entities.identity(s).0)
+            })
             .collect();
         mounted.sort_unstable();
         let world = &self.world;

@@ -15,7 +15,10 @@ use self::{
     budget::Budget,
 };
 use super::{arguments::Target, path::Path, *};
-use crate::block_entity::{BlockEntityData, Sign};
+use crate::{
+    block_entity::{BlockEntityData, Sign},
+    entity::Slot,
+};
 
 pub(super) fn resolve_block(game: &Game, pos: BlockPos, data: &mut BlockEntityData) {
     let origin = Origin::Block(pos);
@@ -77,6 +80,50 @@ pub(in crate::game) fn resolve_words(
     Some(text)
 }
 
+/// Text in the form vanilla saves it, with nothing looked up, or nothing if it
+/// isn't text.
+pub(crate) fn tidy_text(tag: &Tag) -> Option<Tag> {
+    fn tidy(tag: &mut Tag, depth: u8) -> Option<()> {
+        let fields = match tag {
+            _ if depth >= 64 => return None,
+            Tag::String(_) => return Some(()),
+            Tag::List(parts) => {
+                let mut parts = std::mem::take(parts).into_vec();
+                for part in &mut parts {
+                    tidy(part, depth + 1)?;
+                }
+                let first = (!parts.is_empty()).then(|| parts.remove(0))?;
+                *tag = append(first, parts);
+                return Some(());
+            }
+            Tag::Compound(fields) => fields.as_mut(),
+            _ => return None,
+        };
+        style::validate(fields, true).ok()?;
+        if let Some(Tag::List(extra)) = fields.get_mut("extra") {
+            for part in extra {
+                tidy(part, depth + 1)?;
+            }
+        }
+        let shows = PLAIN.iter().any(|(kind, _)| fields.str(kind).is_some())
+            || ["selector", "nbt", "score", "sprite", "player"]
+                .iter()
+                .any(|kind| fields.contains(kind));
+        if !shows {
+            return None;
+        }
+        if fields.len() == 1
+            && let Some(text) = fields.remove("text")
+        {
+            *tag = text;
+        }
+        Some(())
+    }
+    let mut text = tag.clone();
+    tidy(&mut text, 0)?;
+    Some(text)
+}
+
 /// Sends each of `targets` what `text` comes to, in the packet `encode`
 /// makes of it. Text that can't be worked out is left as it is.
 pub(super) fn tell(
@@ -118,7 +165,17 @@ enum Source {
     Block(BlockPos),
     Position(ConnId),
     SelectedItem(ConnId),
+    Player(ConnId),
+    Entity(Dimension, Slot),
     Storage(String),
+}
+
+/// What becomes of the data a component reads: more text, or the data itself
+/// written out.
+#[derive(Clone, Copy)]
+enum Shape {
+    Interpreted,
+    Written { plain: bool },
 }
 
 /// Content that needs nothing looked up, plainest first, with its fields. Each
@@ -130,7 +187,7 @@ const PLAIN: [(&str, &[&str]); 3] = [
 ];
 
 /// The fields that say what a component shows.
-const CONTENT: [&str; 17] = [
+const CONTENT: [&str; 19] = [
     "text",
     "translate",
     "fallback",
@@ -141,7 +198,9 @@ const CONTENT: [&str; 17] = [
     "block",
     "entity",
     "storage",
+    "source",
     "interpret",
+    "plain",
     "separator",
     "score",
     "object",
@@ -193,7 +252,9 @@ impl<'a> Resolver<'a> {
 
     fn resolve(&mut self, tag: &mut Tag, depth: u8) -> Resolved<()> {
         if depth >= 64 {
-            return Err(Limit);
+            // As far as it goes. Text that quotes itself ends up here, and
+            // vanilla shows nothing for what is left of it.
+            return Ok(());
         }
         let fields = match tag {
             Tag::String(_) => return Ok(()),
@@ -235,7 +296,13 @@ impl<'a> Resolver<'a> {
             }
         }
         if let Some(separator) = fields.get_mut("separator") {
-            self.resolve(separator, depth + 1)?;
+            match separator {
+                Tag::String(_) | Tag::List(_) | Tag::Compound(_) => {
+                    self.resolve(separator, depth + 1)?;
+                }
+                // Text of the wrong kind counts as none.
+                _ => drop(fields.remove("separator")),
+            }
         }
         if let Some(text) = style::hover_text(fields)? {
             self.resolve(text, depth + 1)?;
@@ -265,7 +332,15 @@ impl<'a> Resolver<'a> {
             self.names(targets, fields.remove("separator"))?
         } else if let Some(path) = fields.remove("nbt") {
             let value = self.read_data(fields, path.as_str().ok_or(Invalid)?, depth)?;
-            for key in ["block", "entity", "storage", "interpret", "separator"] {
+            for key in [
+                "source",
+                "block",
+                "entity",
+                "storage",
+                "interpret",
+                "plain",
+                "separator",
+            ] {
                 fields.remove(key);
             }
             value
@@ -367,49 +442,67 @@ impl<'a> Resolver<'a> {
     fn read_data(&mut self, fields: &Compound, path: &str, depth: u8) -> Resolved<Tag> {
         let mut input = Cursor::new(path, 0);
         let member = member(&mut Cursor::new(path, 0));
-        let path = Path::parse(&mut input).map_err(|_| Invalid)?;
+        // An empty path reads the whole of the data.
+        let path = match path {
+            "" => Path::parse(&mut Cursor::new("{}", 0)),
+            _ => Path::parse(&mut input),
+        }
+        .map_err(|_| Invalid)?;
         if !input.rest().is_empty() {
             return Err(Invalid);
         }
-        let interpret = fields.bool("interpret") == Some(true);
-        if let Some(coords) = fields.str("block") {
-            self.budget.lookup()?;
-            let (yaw, pitch) = match self.origin {
-                Origin::Player(player) => (player.yaw, player.pitch),
-                Origin::Block(_)
-                | Origin::Position(_)
-                | Origin::Branch(..)
-                | Origin::Arriving(..) => (0.0, 0.0),
-            };
-            let mut input = Cursor::new(coords, 0);
-            let coords = Coordinates::<3>::parse_block_pos(&mut input).map_err(|_| Invalid)?;
-            if !input.rest().is_empty() {
-                return Err(Invalid);
+        let shape = match (fields.bool("interpret"), fields.bool("plain")) {
+            (Some(true), Some(true)) => return Err(Invalid),
+            (Some(true), _) => Shape::Interpreted,
+            (_, plain) => Shape::Written {
+                plain: plain == Some(true),
+            },
+        };
+        // The source can be named. If it isn't, an entity comes first.
+        let named = fields.str("source");
+        let source = ["entity", "block", "storage"]
+            .into_iter()
+            .find(|kind| named.map_or(fields.str(kind).is_some(), |named| named == *kind))
+            .and_then(|kind| Some((kind, fields.str(kind)?)));
+        self.budget.lookup()?;
+        let sources = match source.ok_or(Invalid)? {
+            ("entity", pattern) => self
+                .select(pattern)?
+                .into_iter()
+                .map(|target| match (target, member.as_deref()) {
+                    (Target::Player(conn), Some("Pos")) => Source::Position(conn),
+                    (Target::Player(conn), Some("SelectedItem")) => Source::SelectedItem(conn),
+                    (Target::Player(conn), _) => Source::Player(conn),
+                    (Target::Entity(dim, slot), _) => Source::Entity(dim, slot),
+                })
+                .collect(),
+            ("block", coords) => {
+                let (yaw, pitch) = match self.origin {
+                    Origin::Player(player) => (player.yaw, player.pitch),
+                    Origin::Block(_)
+                    | Origin::Position(_)
+                    | Origin::Branch(..)
+                    | Origin::Arriving(..) => (0.0, 0.0),
+                };
+                let mut input = Cursor::new(coords, 0);
+                let coords = Coordinates::<3>::parse_block_pos(&mut input).map_err(|_| Invalid)?;
+                if !input.rest().is_empty() {
+                    return Err(Invalid);
+                }
+                vec![Source::Block(coords.block_pos(
+                    self.origin.position(),
+                    yaw,
+                    pitch,
+                ))]
             }
-            let pos = coords.block_pos(self.origin.position(), yaw, pitch);
-            let found = self.display(Source::Block(pos), &path, interpret, depth)?;
-            return self.join(found, fields.get("separator"));
-        }
-        if let Some(id) = fields.str("storage") {
-            self.budget.lookup()?;
-            let id = arguments::normalise_id(id).into_owned();
-            let found = self.display(Source::Storage(id), &path, interpret, depth)?;
-            return self.join(found, fields.get("separator"));
-        }
-        let pattern = fields.str("entity").ok_or(Invalid)?;
-        let targets = self.select(pattern)?;
-        let source = match member.as_deref() {
-            Some("Pos") => Source::Position,
-            Some("SelectedItem") => Source::SelectedItem,
-            _ => return Ok(Tag::string("")),
+            (_, id) => vec![Source::Storage(arguments::normalise_id(id).into_owned())],
         };
         let mut found = Vec::new();
-        for target in targets {
-            let Target::Player(conn) = target else {
-                continue;
-            };
-            self.budget.lookup()?;
-            found.extend(self.display(source(conn), &path, interpret, depth)?);
+        for (i, source) in sources.into_iter().enumerate() {
+            if i > 0 {
+                self.budget.lookup()?;
+            }
+            found.extend(self.display(source, &path, shape, depth)?);
         }
         self.join(found, fields.get("separator"))
     }
@@ -419,7 +512,7 @@ impl<'a> Resolver<'a> {
         &mut self,
         source: Source,
         path: &Path,
-        interpret: bool,
+        shape: Shape,
         depth: u8,
     ) -> Resolved<Vec<Tag>> {
         let root = match self.sources.entry(source) {
@@ -431,13 +524,12 @@ impl<'a> Resolver<'a> {
         };
         let mut found = Vec::new();
         for value in path.find(root).unwrap_or_default() {
-            found.push(if interpret {
-                self.budget.copy(&value)?
-            } else {
-                nbt::styled(&value, &mut self.budget)?
+            found.push(match shape {
+                Shape::Interpreted => self.budget.copy(&value)?,
+                Shape::Written { plain } => nbt::styled(&value, plain, &mut self.budget)?,
             });
         }
-        if !interpret {
+        if matches!(shape, Shape::Written { .. }) {
             return Ok(found);
         }
         // A nested reference to this source uses the same snapshot.

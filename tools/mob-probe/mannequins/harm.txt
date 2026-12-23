@@ -1,0 +1,152 @@
+# Damage from things other than a punch.
+plot damage types
+each arrow bad_respawn_point cactus campfire cramming dragon_breath drown dry_out ender_pearl explosion fall falling_anvil falling_block falling_stalactite fireball fireworks fly_into_wall freeze generic generic_kill hot_floor in_fire in_wall indirect_magic lava lightning_bolt mace_smash magic mob_attack mob_attack_no_aggro mob_projectile on_fire out_of_world outside_border player_attack player_explosion sonic_boom spear spit stalagmite starve sting sweet_berry_bush thorns thrown trident unattributed_fireball wind_charge wither wither_skull | cmd kill @e[type=!player] ; tick 21 ; cmd summon mannequin 8.5 80 8.5 {attributes:[{id:"minecraft:knockback_resistance",base:1.0}]} ; tick 2 ; cmd damage @e[type=mannequin,limit=1] 3 minecraft:$ ; tick 1
+plot damage by Alice
+each arrow explosion player_explosion fireball indirect_magic magic mob_attack player_attack thorns wind_charge | cmd kill @e[type=!player] ; tick 21 ; cmd summon mannequin 8.5 80 8.5 ; tick 2 ; cmd damage @e[type=mannequin,limit=1] 3 minecraft:$ by Alice ; tick 1
+plot invulnerable
+each player_attack out_of_world generic_kill in_fire | cmd kill @e[type=!player] ; tick 21 ; cmd summon mannequin 8.5 80 8.5 {Invulnerable:1b} ; tick 2 ; cmd damage @e[type=mannequin,limit=1] 3 minecraft:$ ; tick 1
+plot fire block
+cmd summon mannequin 8.5 80 8.5
+cmd setblock 8 79 8 netherrack
+cmd setblock 8 80 8 fire
+trace 30
+cmd setblock 8 80 8 air
+trace 60
+plot lava
+cmd summon mannequin 8.5 80 8.5
+cmd setblock 8 80 8 lava
+trace 30
+plot drowning
+cmd fill 6 80 6 10 83 10 glass
+cmd fill 7 80 7 9 83 9 water
+cmd summon mannequin 8.5 80 8.5 {Air:30s}
+trace 90
+cmd fill 6 80 6 10 83 10 air
+trace 30
+cmd kill @e[type=!player]
+tick 21
+cmd fill 6 80 6 10 83 10 glass
+cmd fill 7 80 7 9 83 9 water
+cmd summon mannequin 8.5 80 8.5 {Air:30s,equipment:{head:{id:"minecraft:turtle_helmet",count:1}}}
+trace 60
+cmd effect give @e[type=mannequin] water_breathing 5
+trace 10
+cmd fill 6 80 6 10 83 10 air
+plot frozen
+cmd setblock 8 80 8 powder_snow strict
+cmd summon mannequin 8.5 80 8.5
+trace 20
+tick 170
+cmd setblock 8 80 8 air
+trace 20
+plot cactus and friends
+cmd setblock 9 79 8 sand
+cmd setblock 9 80 8 cactus
+cmd summon mannequin 8.7 80 8.5
+trace 5
+cmd kill @e[type=!player]
+tick 21
+cmd setblock 9 80 8 air
+cmd setblock 8 79 8 magma_block
+cmd summon mannequin 8.5 80 8.5
+trace 5
+cmd kill @e[type=!player]
+tick 21
+cmd setblock 8 79 8 stone
+cmd setblock 8 80 8 campfire
+cmd summon mannequin 8.5 80.5 8.5
+trace 25
+cmd kill @e[type=!player]
+tick 21
+cmd setblock 8 80 8 sweet_berry_bush[age=3]
+cmd summon mannequin 8.5 80 8.5
+trace 5
+cmd kill @e[type=!player]
+tick 21
+cmd setblock 8 80 8
+cmd summon mannequin 8.5 80 8.5
+trace 5
+plot inside stone
+Alice at 1.5 80 14.5
+cmd summon mannequin 8.5 80 8.5
+cmd fill 8 80 8 8 82 8 stone
+trace 25
+plot projectiles
+cmd gamerule mob_griefing false
+cmd gamemode creative Alice
+cmd gamemode creative Bob
+each arrow spectral_arrow trident snowball small_fireball wind_charge ender_pearl fireball splash_potion wither_skull firework_rocket | cmd kill @e[type=!player] ; tick 21 ; cmd kill @e[type=!player] ; cmd fill 0 80 0 15 84 15 air ; cmd fill 0 79 0 15 79 15 stone ; cmd fill 5 78 5 11 79 11 stone ; cmd summon mannequin 8.5 80 8.5 ; tick 2 ; cmd summon $ 6.5 81 8.5 {Motion:[1.0,0.0,0.0]} ; tick 6
+cmd gamemode survival Alice
+cmd gamemode survival Bob
+cmd gamerule mob_griefing true
+plot blasts
+cmd gamemode creative Alice
+cmd gamemode creative Bob
+cmd summon mannequin 8.5 80 8.5 {attributes:[{id:"minecraft:max_health",base:200.0}],Health:200f,equipment:{head:{id:"minecraft:iron_helmet",count:1}}}
+tick 2
+cmd summon tnt 11.5 80 8.5 {fuse:1}
+trace 6
+plot immovable blast
+cmd summon mannequin 8.5 80 8.5 {immovable:1b,attributes:[{id:"minecraft:max_health",base:200.0}],Health:200f}
+tick 2
+cmd summon tnt 11.5 80 8.5 {fuse:1}
+trace 6
+cmd summon wind_charge 6.5 80.5 8.5 {Motion:[1.0,0.0,0.0]}
+trace 6
+cmd gamemode survival Alice
+cmd gamemode survival Bob
+plot falling
+cmd summon mannequin 8.5 90 8.5
+trace 30
+cmd kill @e[type=!player]
+tick 21
+cmd summon mannequin 8.5 90 8.5 {immovable:1b}
+trace 6
+cmd kill @e[type=!player]
+tick 21
+cmd summon mannequin 8.5 90 8.5 {equipment:{feet:{id:"minecraft:iron_boots",count:1,components:{"minecraft:enchantments":{"minecraft:feather_falling":4}}}}}
+tick 30
+plot anvil
+cmd summon mannequin 8.5 80 8.5 {attributes:[{id:"minecraft:knockback_resistance",base:1.0}],equipment:{head:{id:"minecraft:iron_helmet",count:1}}}
+tick 2
+cmd setblock 8 88 8 anvil
+trace 30
+plot lightning
+cmd summon mannequin 8.5 80 8.5
+tick 2
+cmd summon lightning_bolt 8.5 80 8.5
+trace 12
+plot void
+cmd summon mannequin 8.5 80 8.5
+tick 2
+cmd tp @e[type=mannequin] 8.5 -127 8.5
+trace 12
+plot potions
+cmd summon mannequin 8.5 80 8.5 {Health:10f}
+tick 2
+cmd effect give @e[type=mannequin] poison 5
+trace 30
+cmd effect give @e[type=mannequin] instant_damage 1
+cmd effect give @e[type=mannequin] instant_health 1
+trace 3
+cmd effect give @e[type=mannequin] regeneration 5 1
+trace 30
+cmd effect give @e[type=mannequin] health_boost 5
+cmd effect give @e[type=mannequin] glowing 5
+cmd effect give @e[type=mannequin] saturation 5
+trace 3
+cmd effect clear @e[type=mannequin]
+trace 3
+plot healing
+cmd summon mannequin 8.5 80 8.5 {Health:10f}
+tick 100
+cmd gamerule natural_health_regeneration false
+tick 100
+cmd gamerule natural_health_regeneration true
+plot thrown potions
+cmd summon mannequin 8.5 80 8.5
+tick 2
+cmd summon splash_potion 8.5 83.5 8.5 {Item:{id:"minecraft:splash_potion",count:1,components:{"minecraft:potion_contents":{potion:"minecraft:long_poison"}}}}
+tick 12
+cmd summon area_effect_cloud 8.5 80 8.5 {Radius:3f,Duration:60,WaitTime:0,potion_contents:{potion:"minecraft:swiftness"}}
+tick 25

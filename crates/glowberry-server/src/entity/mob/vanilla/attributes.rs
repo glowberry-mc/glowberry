@@ -11,6 +11,8 @@ impl Mob {
         Some(match name {
             "minecraft:max_health" => f64::from(ty.max_health),
             "minecraft:movement_speed" => ty.speed,
+            // Nothing without a will looks for anybody.
+            "minecraft:follow_range" if ty.hooks.lifeless => return None,
             "minecraft:follow_range" => ty.follow_range,
             "minecraft:knockback_resistance" => ty.hooks.knockback_resistance,
             "minecraft:armor" => ty.hostile.as_ref().map_or(0., |h| f64::from(h.armour)),

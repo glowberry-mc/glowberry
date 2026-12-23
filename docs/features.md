@@ -75,6 +75,8 @@ Operators can use `/kill @e[type=pig]` to kill loaded pigs or `/kill @e[type=ite
 
 Use `/kill @e[type=#minecraft:undead]` for a type tag or `/kill @e[type=!player,type=!item]` to spare players and dropped items. The `name` filter uses the server's English names, such as `/kill @e[name="Primed TNT"]`. A dropped item's entity name takes precedence over the stack's `item_name`. Potions and tipped arrows take their names from their contents. An anvil rename does not change this filter.
 
+Every selector argument in vanilla works. `dx`, `dy` and `dz` pick what touches a box, such as `@e[x=0,y=64,z=0,dx=9,dy=4,dz=9]`, and `nbt` compares saved data, such as `@e[nbt={Tags:["door"]}]` or `@a[nbt=!{SelectedItem:{}}]`. A box or a `distance` limit only looks at the chunks it covers, and `nbt` is read last. `predicate` finds none, as predicates in data packs aren't read yet.
+
 ### Armour stands
 
 Place a stand by hand or from a dispenser, then click it to put on, swap or take off armour and held items. A stand's height, arms, base plate, pose, name and locked slots all come from vanilla's NBT with `/summon armor_stand`, and `Marker` stands take no space. Two quick hits break one and drop it with everything it wears. Stands fall, float, ride and are pushed by pistons and water as in vanilla, and worn enchantments still work. Saves load both ways with vanilla.
@@ -85,7 +87,13 @@ Place a stand by hand or from a dispenser, then click it to put on, swap or take
 
 Change one with `/data merge entity` or `/data remove entity` and it animates on screen as in vanilla. An interaction remembers who last hit it and who last used it, for `execute on attacker` and `execute on target`. Markers stay on the server, where selectors and functions can find them.
 
-They can ride other entities, carry riders of their own and be moved by `/tp`. One at rest does no work of its own. Saves load both ways with vanilla. Mannequins are still to come.
+They can ride other entities, carry riders of their own and be moved by `/tp`. One at rest does no work of its own. Saves load both ways with vanilla. Text can read the data of an entity, a block or a storage with `nbt`, in text displays, chat, titles, names, signs and books.
+
+### Mannequins
+
+`/summon mannequin` makes a body that looks like a player and does nothing of its own accord. Give it a `profile` (a name, a UUID or whole textures), a `pose`, a `main_hand`, `hidden_layers`, a `description` under its name, and any equipment, attributes or effects. It falls, floats, burns, is pushed and dies as a player's body would, or stays put with `immovable:1b`. Change it with `/data`, `/item`, `/attribute`, `/tp` and `/rotate`. One at rest only looks for others to push. Saves load both ways with vanilla.
+
+The server never looks a profile up. Clients fetch the skin for a name or a UUID themselves, as they do with vanilla.
 
 ### Natural spawning
 

@@ -3,7 +3,7 @@
 //! drive from their look direction and input on the game thread.
 use super::{BlockPos, Game, GameMode, Hand, Player, encode, play, respawn, survival::Stance};
 use crate::entity::{
-    BOATS, CARTS, Slot, boat,
+    BOATS, CARTS, Entities, Slot, boat,
     item::BLOCK_DROP_DELAY,
     mob::{
         Hazard, Mob, Pursuit, Target, block_at,
@@ -15,6 +15,7 @@ use crate::entity::{
 };
 use crate::inventory;
 use crate::vitals::Landing;
+use crate::world::vibrations::Cause;
 use glowberry_data::{ItemId, game_event, tags};
 use glowberry_nbt::Compound;
 use glowberry_protocol::{
@@ -142,11 +143,23 @@ impl Game {
 
     pub(super) fn eject_vehicle(&mut self, id: i32) {
         let riders: SmallVec<[_; 2]> = self.entities.links.riders(id).collect();
+        let floor = self
+            .entities
+            .by_id(id)
+            .map(|slot| self.entities.identity(slot).2[1]);
         for rider in riders {
             if let Some(index) = self.players.iter().position(|p| p.entity_id == rider) {
                 self.dismount(index);
             } else {
                 self.unseat(rider);
+                // It ends up no lower than what it sat in.
+                let rider = self.entities.by_id(rider).filter(|slot| slot.is_mob());
+                if let (Some(rider), Some(floor)) = (rider, floor) {
+                    let mob = self.entities.mob_mut(rider);
+                    let before = mob.pos;
+                    mob.pos[1] = before[1].max(floor);
+                    self.entities.refile(rider, before);
+                }
             }
         }
     }
@@ -406,30 +419,21 @@ impl Game {
 
     /// Only the sole player in a tree can take it out of the entity chunk.
     /// Keep an unrecognised RootVehicle intact in the original player file.
-    pub(super) fn player_tree(&self, player: &Player) -> Option<Slot> {
+    pub(super) fn player_tree(entities: &Entities, player: &Player) -> Option<Slot> {
         if player.controls.vehicle == 0 || player.data.as_ref()?.data.contains("RootVehicle") {
             return None;
         }
-        let seat = self.entities.by_id(player.controls.vehicle)?;
-        let root = self.entities.root(seat);
-        (Vehicle::of(seat)?.alive(&self.entities) && self.entities.player_count(root) == 1)
-            .then_some(root)
+        let seat = entities.by_id(player.controls.vehicle)?;
+        let root = entities.root(seat);
+        (Vehicle::of(seat)?.alive(entities) && entities.player_count(root) == 1).then_some(root)
     }
 
-    pub(super) fn save_vehicle(&mut self, player: &Player) -> Option<(Slot, Compound)> {
-        let root = self.player_tree(player)?;
-        self.save_vehicle_from(root, player.controls.vehicle)
-    }
-
-    pub(super) fn save_vehicle_from(
-        &mut self,
-        root: Slot,
-        vehicle: i32,
-    ) -> Option<(Slot, Compound)> {
-        let seat = self.entities.by_id(vehicle)?;
-        let attach = self.entities.identity(seat).1;
-        let tree = self
-            .entities
+    /// The tree a player rides in `entities`, as their file keeps it.
+    pub(super) fn save_vehicle(entities: &Entities, player: &Player) -> Option<(Slot, Compound)> {
+        let root = Self::player_tree(entities, player)?;
+        let seat = entities.by_id(player.controls.vehicle)?;
+        let attach = entities.identity(seat).1;
+        let tree = entities
             .snapshot_tree(root)?
             .into_nbt()
             .expect("live vehicle tree");
@@ -813,6 +817,28 @@ impl Game {
         );
     }
 
+    fn dismounted(&mut self, vehicle: Slot, cause: Cause) {
+        let pos = self.entities.identity(vehicle).2;
+        self.world
+            .caused_event(&self.rules, game_event::ENTITY_DISMOUNT, pos, false, cause);
+    }
+
+    /// Everybody aboard gets off a body as it goes.
+    pub(super) fn abandon(&mut self, body: Slot) {
+        let id = self.entities.mob(body).id;
+        let riders: SmallVec<[_; 2]> = self.entities.links.riders(id).collect();
+        for rider in riders {
+            let cause = match self.entities.by_id(rider) {
+                Some(slot) => self.entity_cause(slot),
+                None => match self.players.iter().find(|p| p.entity_id == rider) {
+                    Some(player) => player.cause(),
+                    None => continue,
+                },
+            };
+            self.dismounted(body, cause);
+        }
+    }
+
     pub(super) fn unseat(&mut self, id: i32) {
         let Some(parent) = self.entities.links.leave(id) else {
             return;
@@ -826,13 +852,7 @@ impl Game {
             cause = p.cause();
         }
         if let Some(slot) = self.entities.by_id(parent) {
-            self.world.caused_event(
-                &self.rules,
-                glowberry_data::game_event::ENTITY_DISMOUNT,
-                self.entities.identity(slot).2,
-                false,
-                cause,
-            );
+            self.dismounted(slot, cause);
             self.manned(slot, false);
         }
         self.send_seats(parent);
@@ -974,8 +994,8 @@ impl Game {
             .parent(slot)
             .and_then(|id| self.entities.by_id(id))
             .and_then(Vehicle::of);
-        // A marker is left hanging where its seat was.
-        let stays = slot.pool() == crate::entity::PROPS && self.entities.prop(slot).is_marker();
+        // A display and its like are left hanging where their seat was.
+        let stays = slot.pool() == crate::entity::PROPS;
         let bounds = self.entities.bounds(slot).filter(|_| !stays);
         let at = vehicle.zip(bounds).map(|(vehicle, bounds)| {
             let rider = Leaver {

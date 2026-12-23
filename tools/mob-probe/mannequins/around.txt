@@ -1,0 +1,77 @@
+# What a resting mannequin does to the blocks around it, and what sees it.
+plot plates
+each oak_pressure_plate stone_pressure_plate light_weighted_pressure_plate tripwire | cmd kill @e[type=!player] ; tick 21 ; cmd setblock 8 80 8 $ ; cmd summon mannequin 8.5 80 8.5 ; tick 3 ; cmd execute if block 8 80 8 $[powered=true] ; cmd execute if block 8 80 8 $[power=1]
+plot building
+cmd summon mannequin 8.5 80 8.5
+tick 2
+cmd item replace entity Alice weapon.mainhand with stone 8
+Alice use 8 79 8 up 0.5 1 0.5
+cmd execute if block 8 80 8 stone
+cmd item replace entity Alice weapon.mainhand with torch 8
+Alice use 8 79 8 up 0.5 1 0.5
+cmd execute if block 8 80 8 torch
+plot farmland
+cmd setblock 8 80 8 farmland
+cmd summon mannequin 8.5 84 8.5
+tick 20
+cmd execute if block 8 80 8 farmland
+plot turtle eggs
+cmd setblock 8 80 8 turtle_egg[eggs=4]
+cmd summon mannequin 8.5 84 8.5
+tick 20
+cmd execute if block 8 80 8 turtle_egg[eggs=4]
+plot ore and dripleaf
+cmd setblock 8 80 8 redstone_ore
+cmd summon mannequin 8.5 81 8.5
+tick 4
+cmd execute if block 8 80 8 redstone_ore[lit=true]
+cmd kill @e[type=mannequin]
+tick 21
+cmd setblock 8 80 8 big_dripleaf
+cmd summon mannequin 8.5 81 8.5
+tick 14
+cmd execute if block 8 80 8 big_dripleaf[tilt=none]
+plot ladder
+cmd fill 8 80 9 8 84 9 stone
+cmd fill 8 80 8 8 84 8 ladder[facing=north]
+cmd summon mannequin 8.5 84 8.5
+trace 12
+plot frost
+cmd fill 5 79 5 11 79 11 water
+cmd setblock 8 79 8 stone
+cmd summon mannequin 8.5 80 8.5 {equipment:{feet:{id:"minecraft:iron_boots",count:1,components:{"minecraft:enchantments":{"minecraft:frost_walker":2}}}}}
+tick 3
+cmd execute if block 9 79 8 frosted_ice
+cmd fill 5 79 5 11 79 11 stone
+plot dispensed
+cmd summon mannequin 8.5 80 7.5
+tick 2
+cmd setblock 8 80 8 dispenser[facing=north]{Items:[{Slot:0b,id:"minecraft:iron_helmet",count:1}]}
+cmd setblock 8 80 9 redstone_block
+tick 6
+cmd setblock 8 80 9 air
+cmd data merge block 8 80 8 {Items:[{Slot:0b,id:"minecraft:shield",count:1}]}
+cmd setblock 8 80 9 redstone_block
+tick 6
+cmd setblock 8 80 9 air
+cmd data merge block 8 80 8 {Items:[{Slot:0b,id:"minecraft:iron_boots",count:1}]}
+cmd setblock 8 80 9 redstone_block
+tick 6
+plot hunted
+cmd setblock 8 81 8 stone
+cmd summon mannequin 10.5 80 8.5
+cmd summon zombie 6.5 80 8.5 {equipment:{head:{id:"minecraft:stone",count:1}}}
+tick 60
+cmd execute if entity @e[type=mannequin,nbt={Health:20f}]
+plot picks up
+cmd summon mannequin 8.5 80 8.5
+cmd summon item 8.5 80 8.5 {Item:{id:"minecraft:iron_helmet",count:1}}
+cmd summon experience_orb 8.5 80 8.5 {Value:3}
+tick 30
+plot range
+view 20
+cmd summon mannequin 8.5 80 8.5
+tick 2
+each 40 90 120 150 168 169 172 180 200 240 300 360 480 500 520 540 | Alice at $ 80 8.5 ; tick 3
+each 168 150 | Alice at $ 80 8.5 ; tick 3
+view 2

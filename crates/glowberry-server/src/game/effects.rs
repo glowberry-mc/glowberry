@@ -685,9 +685,7 @@ impl Game {
     }
 
     fn tick_freezing(&mut self, target: Living, powder: bool, age: u64) {
-        if target.health(self) <= 0.0 {
-            return;
-        }
+        let dead = target.health(self) <= 0.0;
         let ticks = self.frozen_ticks(target);
         let effect = target.effects(self).level("minecraft:freezing") > 0;
         if !powder && ticks == 0 {
@@ -702,7 +700,7 @@ impl Game {
             ticks
         };
         self.set_frozen_ticks(target, next);
-        if susceptible && next == FULLY_FROZEN && age.is_multiple_of(40) {
+        if !dead && susceptible && next == FULLY_FROZEN && age.is_multiple_of(40) {
             self.effect_damage(target, DamageKind::Freeze, if effect { 1.5 } else { 1.0 });
         }
     }

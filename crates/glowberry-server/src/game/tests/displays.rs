@@ -9,12 +9,10 @@ use super::{
 use crate::{
     entity::{
         ITEMS, PROPS, Slot,
-        prop::{Kind, NAMES, flag, forget},
-        riding::Vehicle,
+        prop::{Kind, NAMES, forget},
         saved::StoredEntity,
     },
-    game::commands::{console, probe_block, probe_run, probe_stack, probe_tag},
-    inventory::HOTBAR,
+    game::commands::{console, probe_block, probe_run, probe_tag},
     world::Traced,
 };
 use glowberry_data::{EntityTypeId, StaticRegistry, packets::play::clientbound};
@@ -639,8 +637,8 @@ impl Replay {
         }
     }
 
-    /// Runs a command, or does by hand what vanilla's would if Glowberry
-    /// doesn't have it.
+    /// Runs a command. A few need the storage that only the probe can fill, or
+    /// say where a server's console stands.
     fn command(&mut self, line: &str) {
         let limit = if line.starts_with("setblock ") { 5 } else { 7 };
         let words: Vec<_> = line.splitn(limit, ' ').collect();
@@ -658,58 +656,6 @@ impl Replay {
                 let line = format!("execute positioned 0.0 0.0 0.0 run {line}");
                 self.results = Some(probe_run(&mut self.game, &line));
             }
-            ["ride", rider, "mount", mount] => {
-                let mount = self.pick(mount);
-                let id = self.game.entities.identity(mount).0;
-                if rider == "Alice" {
-                    if Vehicle::of(mount).is_some() && !self.is_marker(mount) {
-                        self.game.board_player(0, id);
-                    }
-                } else if !self.is_marker(mount) {
-                    let rider = self.pick(rider);
-                    self.game.entities.link_rider(mount, rider);
-                    // It goes to its seat from there on the next tick.
-                    let at = self.game.entities.identity(mount).2;
-                    self.game.entities.put(rider, at);
-                }
-                self.game.send_seats(id);
-            }
-            ["ride", rider, "dismount"] => {
-                let id = self.game.entities.identity(self.pick(rider)).0;
-                self.game.unseat(id);
-            }
-            ["rotate", who, yaw, pitch] => {
-                let slot = self.pick(who);
-                let prop = self.game.entities.prop_mut(slot);
-                prop.rotation = [yaw, pitch].map(|angle| angle.parse().unwrap());
-                prop.set(flag::GROUNDED, true);
-            }
-            ["item", "replace", "entity", who, _, "with", stack] => {
-                let stack = match stack {
-                    "air" => ItemStack::EMPTY,
-                    text => probe_stack(text),
-                };
-                let index = match who {
-                    "Alice" => 0,
-                    _ => {
-                        let slot = self.pick(who);
-                        if words[4] != "weapon.mainhand"
-                            && let prop = self.game.entities.prop_mut(slot)
-                            && let Kind::Item { stack: shown, .. } = &mut prop.kind
-                        {
-                            *shown = stack;
-                            prop.dirty |= 1 << play::DISPLAY_CONTENT;
-                        }
-                        return;
-                    }
-                };
-                let slot = if words[4] == "weapon.mainhand" {
-                    HOTBAR.start
-                } else {
-                    45
-                };
-                self.game.players[index].inventory.set_slot(slot, stack);
-            }
             ["data", "modify", "entity", who, "{}", "merge", _] => {
                 let slot = self.pick(who);
                 let mut nbt = self.saved(slot);
@@ -719,28 +665,8 @@ impl Replay {
                 let done = self.game.edit_entity(slot, nbt);
                 self.results = Some(vec![done.then_some(1)]);
             }
-            ["data", "modify", "entity", who, "text", "set", value] => {
-                self.modify(who, value.strip_prefix("value ").unwrap());
-            }
-            _ if line.contains(" run data modify ") => {
-                let (_, rest) = line.split_once(" entity ").unwrap();
-                let (who, value) = rest.split_once(" text set value ").unwrap();
-                self.modify(who, value);
-            }
             _ => self.results = Some(probe_run(&mut self.game, line)),
         }
-    }
-
-    fn is_marker(&self, slot: Slot) -> bool {
-        slot.pool() == PROPS && self.game.entities.prop(slot).is_marker()
-    }
-
-    fn modify(&mut self, who: &str, text: &str) {
-        let slot = self.pick(who);
-        let mut nbt = self.saved(slot);
-        let mut change = probe_tag(&format!("{{text:{text}}}"));
-        nbt.insert("text", change.remove("text").unwrap());
-        self.game.edit_entity(slot, nbt);
     }
 
     /// Reads one as from a chunk, and gives what a save would hold of it.
@@ -1103,13 +1029,6 @@ fn sound(who: &str, bytes: &[u8]) -> Option<Line> {
         .then(|| Line(format!("{who} sound {}", hex(bytes)), Vec::new()))
 }
 
-/// Steps with a selector or command Glowberry doesn't have.
-fn beyond(step: &str) -> bool {
-    [",dx=", ",nbt=", "cmd effect ", "cmd damage "]
-        .iter()
-        .any(|part| step.contains(part))
-}
-
 /// `GLOWBERRY_DISPLAY_TRACE` is a directory of recordings.
 #[test]
 fn displays_match_vanilla() {
@@ -1157,9 +1076,6 @@ fn replay(path: &std::path::Path) -> (usize, Vec<String>) {
         }
         if step.starts_with("cmd summon ") || step.starts_with("cmd data ") {
             scene = step[4..].chars().take(140).collect();
-        }
-        if beyond(step) {
-            continue;
         }
         replay.step(step);
         if !step.starts_with("plot ") {

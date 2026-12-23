@@ -249,11 +249,10 @@ fn a_book_can_refer_to_itself_but_cannot_expand_forever() {
     let page = commands::probe_tag(
         r#"{raw:{nbt:'SelectedItem.components."minecraft:written_book_content".pages[0].raw',entity:'@p',interpret:true},filtered:'tail'}"#,
     );
-    let result = place(&mut game, book([Tag::compound(page)]));
-    assert_eq!(
-        result[0],
-        Tag::compound(commands::probe_tag("{raw:'',filtered:''}"))
-    );
+    let page = Tag::compound(page);
+    let result = place(&mut game, book([page.clone()]));
+    // What is left at the depth limit stays unread. Clients show nothing for it.
+    assert_eq!(result[0], page);
 }
 
 #[test]

@@ -360,7 +360,7 @@ mod tests {
         }
         expected.extend([id as u8, 17, 8, 0, 18, 8, 0, 0xff]);
         assert_eq!(output.as_ref(), expected);
-        let saved = StoredEntity::Mob(mob).into_nbt().unwrap();
+        let saved = StoredEntity::Mob(mob.clone()).into_nbt().unwrap();
         // Vanilla writes the default state by its bare name.
         assert_eq!(
             saved.get("carriedBlockState"),

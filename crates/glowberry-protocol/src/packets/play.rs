@@ -8,6 +8,7 @@ use uuid::Uuid;
 use crate::{
     Clientbound, DecodeError, Text, WriteExt,
     item::{ItemStack, StackCodec},
+    nbt::{Compound, Tag},
     packets::{
         block::{
             BlockPos, Hand, PickItemFromBlock, PickItemFromEntity, PlayerAction, PlayerInput,
@@ -1691,6 +1692,12 @@ pub const STAND_FLAGS: u8 = 15;
 /// The first of a stand's six parts: head, body, left arm, right arm, left
 /// leg and right leg.
 pub const STAND_POSE: u8 = 16;
+pub const FIGURE_MAIN_HAND: u8 = 15;
+/// The skin layers that show, one bit each.
+pub const FIGURE_LAYERS: u8 = 16;
+pub const MANNEQUIN_PROFILE: u8 = 17;
+pub const MANNEQUIN_IMMOVABLE: u8 = 18;
+pub const MANNEQUIN_DESCRIPTION: u8 = 19;
 /// Setting this has clients start interpolating over again.
 pub const DISPLAY_START: u8 = 8;
 pub const DISPLAY_INTERPOLATION: u8 = 9;
@@ -1750,6 +1757,8 @@ pub enum EntityData<'a> {
     String(&'a str),
     Text(&'a Text),
     OptionalText(Option<&'a Text>),
+    /// Text as saved.
+    SavedText(Option<&'a Tag>),
     ItemStack(&'a ItemStack),
     Bool(bool),
     /// Three angles in degrees.
@@ -1767,6 +1776,8 @@ pub enum EntityData<'a> {
     EffectParticles(&'a [(i32, Option<u32>)]),
     Pose(EntityPose),
     MainHand(MainHand),
+    /// A player profile as saved. One that can't be read goes out empty.
+    Profile(&'a Compound),
     SnifferState(u8),
     CopperGolemState(u8),
     CopperWeather(u8),
@@ -1834,6 +1845,13 @@ impl Clientbound for SetEntityData<'_> {
                     out.put_bool(text.is_some());
                     if let Some(text) = text {
                         text.to_nbt().write_network(out);
+                    }
+                }
+                EntityData::SavedText(text) => {
+                    out.put_varint(6);
+                    out.put_bool(text.is_some());
+                    if let Some(text) = text {
+                        Text::from_nbt(text.clone()).to_nbt().write_network(out);
                     }
                 }
                 EntityData::ItemStack(stack) => {
@@ -1909,6 +1927,21 @@ impl Clientbound for SetEntityData<'_> {
                 EntityData::MainHand(hand) => {
                     out.put_varint(42);
                     out.put_varint(hand as i32);
+                }
+                EntityData::Profile(saved) => {
+                    out.put_varint(41);
+                    let written = crate::item::profile(saved).is_some_and(|value| {
+                        let mut bytes = BytesMut::new();
+                        let fits = value.write(&mut bytes).is_ok();
+                        if fits {
+                            out.put_slice(&bytes);
+                        }
+                        fits
+                    });
+                    if !written {
+                        // No name, id or properties, and nothing in their place.
+                        out.put_slice(&[0; 8]);
+                    }
                 }
                 EntityData::SnifferState(id) => write_variant(out, 35, id),
                 EntityData::CopperGolemState(id) => write_variant(out, 37, id),

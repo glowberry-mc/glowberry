@@ -171,7 +171,7 @@ fn mining_wear(tool: &ItemStack, state: BlockState) -> u16 {
         .map_or(0, |data| data.damage_per_block)
 }
 
-pub(super) fn tool_damage(tool: &ItemStack) -> Option<(i32, i32)> {
+pub(crate) fn tool_damage(tool: &ItemStack) -> Option<(i32, i32)> {
     if tool.has_unit_component("minecraft:unbreakable") {
         return None;
     }

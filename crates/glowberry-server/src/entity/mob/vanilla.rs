@@ -63,6 +63,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
     registry.register(allay::NAME, &allay::ALLAY);
     registry.register(sniffer::NAME, &sniffer::SNIFFER);
     registry.register(happy_ghast::NAME, &happy_ghast::HAPPY_GHAST);
+    registry.register(mannequin::NAME, &mannequin::MANNEQUIN);
     illager::register(registry);
     aquatic::register(registry);
     guardian::register(registry);
@@ -103,6 +104,7 @@ pub(crate) mod ghast;
 pub(crate) mod guardian;
 pub(crate) mod happy_ghast;
 pub(crate) mod illager;
+pub(crate) mod mannequin;
 pub(crate) mod mounts;
 pub(crate) mod nautilus;
 pub(crate) mod nether;

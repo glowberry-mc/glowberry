@@ -336,6 +336,8 @@ impl Game {
                 continue;
             }
             // Riders stay on a body until it goes.
+            self.abandon(slot);
+            let mob = self.entities.mob(slot);
             if let Some(ridden) = mob.ty.hooks.ridden
                 && self.entities.links.riders(mob.id).next().is_some()
             {

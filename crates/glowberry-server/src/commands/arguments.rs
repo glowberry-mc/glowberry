@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use glowberry_data::{BlockId, BlockState, EntityTypeId, ItemId, StaticRegistry, TagKey};
+use glowberry_data::{Aabb, BlockId, BlockState, EntityTypeId, ItemId, StaticRegistry, TagKey};
 use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::{
     Text,
@@ -11,13 +11,14 @@ use smallvec::SmallVec;
 use uuid::Uuid;
 
 use super::{
-    CommandError, ConnId, Dimension, Game, Player, Sender, Suggestion, edit, locate, snbt,
-    suggestion,
+    CommandError, ConnId, Dimension, Game, Player, Sender, Suggestion, edit,
+    filters::{self, Filters, Found},
+    locate, snbt, suggestion,
 };
 use crate::{
     entity::{Entities, Slot},
     game::{effects::Living, storage::lock::subset},
-    world::World,
+    world::{World, chunk::ChunkPos},
 };
 
 pub(super) struct Cursor<'a> {
@@ -435,6 +436,7 @@ pub(super) struct Query {
     types: SmallVec<[TypeFilter; 1]>,
     origin: [Option<f64>; 3],
     distance: Option<(f64, f64)>,
+    filters: Option<Box<Filters>>,
 }
 
 #[derive(Clone, Copy)]
@@ -508,6 +510,31 @@ pub(super) const SELECTORS: [(&str, &str); 6] = [
     ("@n", "argument.entity.selector.nearestEntity"),
 ];
 
+/// What a selector can ask for, in the order `Query::options` numbers them.
+const OPTIONS: [&str; 21] = [
+    "name",
+    "x",
+    "y",
+    "z",
+    "distance",
+    "limit",
+    "sort",
+    "type",
+    "team",
+    "scores",
+    "tag",
+    "dx",
+    "dy",
+    "dz",
+    "level",
+    "y_rotation",
+    "x_rotation",
+    "gamemode",
+    "advancements",
+    "nbt",
+    "predicate",
+];
+
 struct Count(usize);
 
 impl FromIterator<Target> for Count {
@@ -557,7 +584,7 @@ impl Selector {
 
     pub fn select(&self, game: &Game, source: Sender) -> Vec<usize> {
         self.resolve(
-            game.world.board(),
+            game,
             source.origin(game),
             game.players.iter().enumerate(),
             std::iter::empty(),
@@ -566,7 +593,7 @@ impl Selector {
 
     pub fn select_living(&self, game: &Game, source: Sender) -> Vec<Living> {
         self.resolve(
-            game.world.board(),
+            game,
             source.origin(game),
             game.players
                 .iter()
@@ -604,7 +631,8 @@ impl Selector {
     fn collect_entities<C: FromIterator<Target>>(&self, game: &Game, source: Origin<'_>) -> C {
         // An explicit origin or distance (even 0..) limits the search to this dimension.
         let local = matches!(self, Self::Query(q) if q.distance.is_some()
-            || q.origin.iter().any(Option::is_some));
+            || q.origin.iter().any(Option::is_some)
+            || q.area(source).is_some());
         let worlds = || {
             game.entity_sets()
                 .filter(|(dim, _, _)| !local || *dim == game.dimension())
@@ -617,35 +645,56 @@ impl Selector {
                 let slot = pool.by_id(actor?)?;
                 Some((Target::Entity(dim, slot), pool, slot))
             });
-            return self.resolve(game.world.board(), source, players, entities);
+            return self.resolve(game, source, players, entities);
+        }
+        let arriving = match source {
+            Origin::Arriving(id) => Some(id),
+            _ => None,
+        };
+        let selectable = move |world: &World, entities: &Entities, slot: Slot| {
+            let (id, _, [x, _, z]) = entities.identity(slot);
+            arriving != Some(id) && world.loaded(ChunkPos::containing(x, z)).is_some()
+        };
+        if let Self::Query(query) = self
+            && !query.only_players
+            && let Some(area) = query.area(source)
+        {
+            // Everybody in a section comes out together, players among them.
+            let dim = game.dimension();
+            let mut found: Vec<_> = players
+                .map(|(target, player)| {
+                    let key = Entities::section_rank(player.position);
+                    (key, target, Found::Player(player))
+                })
+                .collect();
+            for slot in game.entities.slots_in(&area) {
+                if !game.entities.removed(slot) && selectable(&game.world, &game.entities, slot) {
+                    let key = Entities::section_rank(game.entities.identity(slot).2);
+                    let target = Target::Entity(dim, slot);
+                    found.push((key, target, Found::Entity(&game.entities, slot)));
+                }
+            }
+            found.sort_by_key(|&(key, ..)| key);
+            let found = found.into_iter().map(|(_, target, found)| (target, found));
+            return query.pick(game, source, found);
         }
         let entities = game
             .entity_worlds()
             .filter(|(world, _)| !local || world.dimension() == game.dimension())
             .flat_map(|(world, entities)| {
                 let dim = world.dimension();
-                let arriving = match source {
-                    Origin::Arriving(id) => Some(id),
-                    _ => None,
-                };
                 entities
                     .all_slots()
-                    .filter(move |&slot| {
-                        let (id, _, [x, _, z]) = entities.identity(slot);
-                        arriving != Some(id)
-                            && world
-                                .loaded(crate::world::chunk::ChunkPos::containing(x, z))
-                                .is_some()
-                    })
+                    .filter(move |&slot| selectable(world, entities, slot))
                     .map(move |slot| (Target::Entity(dim, slot), entities, slot))
             });
-        self.resolve(game.world.board(), source, players, entities)
+        self.resolve(game, source, players, entities)
     }
 
     /// Each command supplies just the kinds of target it can act on.
     fn resolve<'a, T, C: FromIterator<T>>(
         &self,
-        board: &crate::world::scoreboard::Board,
+        game: &Game,
         source: Origin<'_>,
         mut players: impl Iterator<Item = (T, &'a Player)>,
         entities: impl Iterator<Item = (T, &'a Entities, Slot)>,
@@ -667,7 +716,7 @@ impl Selector {
                 })
                 .into_iter()
                 .collect(),
-            Self::Query(query) => query.select(board, source, players, entities),
+            Self::Query(query) => query.select(game, source, players, entities),
         }
     }
 }
@@ -707,6 +756,7 @@ impl Query {
             types: SmallVec::new(),
             origin: [None; 3],
             distance: None,
+            filters: None,
         };
         if reader.eat('[') {
             query.options(reader)?;
@@ -715,7 +765,8 @@ impl Query {
     }
 
     fn options(&mut self, reader: &mut Cursor<'_>) -> Result<(), CommandError> {
-        let mut seen = 0u16;
+        let mut seen = 0u32;
+        let mut moded = false;
         loop {
             reader.skip_whitespace();
             if reader.eat(']') {
@@ -726,25 +777,12 @@ impl Query {
             }
             let start = reader.pos;
             let key = reader.string()?;
-            let option = match key.as_str() {
-                "name" => 0,
-                "x" => 1,
-                "y" => 2,
-                "z" => 3,
-                "distance" => 4,
-                "limit" => 5,
-                "sort" => 6,
-                "type" => 7,
-                "team" => 8,
-                "scores" => 9,
-                "tag" => 10,
-                _ => {
-                    return Err(CommandError::with_args(
-                        "argument.entity.options.unknown",
-                        [key.into()],
-                        Some(start),
-                    ));
-                }
+            let Some(option) = OPTIONS.iter().position(|option| *option == key) else {
+                return Err(CommandError::with_args(
+                    "argument.entity.options.unknown",
+                    [key.into()],
+                    Some(start),
+                ));
             };
             if seen & (1 << option) != 0 || (self.source_only && matches!(option, 5 | 6)) {
                 return Err(CommandError::with_args(
@@ -753,7 +791,7 @@ impl Query {
                     Some(start),
                 ));
             }
-            if !matches!(option, 7 | 10) {
+            if !matches!(option, 7 | 10 | 17 | 19 | 20) {
                 seen |= 1 << option;
             }
             reader.skip_whitespace();
@@ -821,10 +859,12 @@ impl Query {
                 }
                 10 => {
                     let inverted = reader.eat('!');
+                    reader.skip_whitespace();
                     self.tags.push((reader.word().to_owned(), inverted));
                 }
                 8 => {
                     let inverted = reader.eat('!');
+                    reader.skip_whitespace();
                     self.team = Some((reader.word().into(), inverted));
                 }
                 9 => {
@@ -862,7 +902,32 @@ impl Query {
                     }
                     self.types.push(filter);
                 }
-                _ => unreachable!(),
+                _ => {
+                    let filters = self.filters.get_or_insert_default();
+                    match option {
+                        11..=13 => filters.extend(option - 11, reader.number()?),
+                        14 => filters.level(reader)?,
+                        15 | 16 => filters.rotation(option - 15, reader)?,
+                        17 => {
+                            // Any number of modes can be ruled out, or one asked for.
+                            let first = !std::mem::replace(&mut moded, true);
+                            if filters.mode(reader)? {
+                                if !first {
+                                    return Err(CommandError::with_args(
+                                        "argument.entity.options.inapplicable",
+                                        [key.into()],
+                                        Some(start),
+                                    ));
+                                }
+                                seen |= 1 << option;
+                            }
+                        }
+                        18 => filters.advancements(reader)?,
+                        19 => filters.nbt(reader)?,
+                        _ => filters.predicate(reader)?,
+                    }
+                    self.only_players |= filters.players_only();
+                }
             }
             reader.skip_whitespace();
             if reader.eat(']') {
@@ -874,15 +939,52 @@ impl Query {
         }
     }
 
+    /// The part of the dimension it can only find anything in, if it says.
+    fn area(&self, source: Origin<'_>) -> Option<Aabb> {
+        let origin = self.corner(source);
+        if let Some(volume) = self.filters.as_ref().and_then(|f| f.volume(origin)) {
+            return Some(volume);
+        }
+        let (_, max) = self.distance.filter(|(_, max)| max.is_finite())?;
+        Some(Aabb {
+            min: origin.map(|n| n - max),
+            max: origin.map(|n| n + max),
+        })
+    }
+
+    fn corner(&self, source: Origin<'_>) -> [f64; 3] {
+        let position = source.position();
+        std::array::from_fn(|i| self.origin[i].unwrap_or(position[i]))
+    }
+
     fn select<'a, T, C: FromIterator<T>>(
         &self,
-        board: &crate::world::scoreboard::Board,
+        game: &Game,
         source: Origin<'_>,
         players: impl Iterator<Item = (T, &'a Player)>,
         entities: impl Iterator<Item = (T, &'a Entities, Slot)>,
     ) -> C {
-        let position = source.position();
-        let origin: [f64; 3] = std::array::from_fn(|i| self.origin[i].unwrap_or(position[i]));
+        let include_entities =
+            !self.only_players && (!self.source_only || source.actor().is_some());
+        let found = players
+            .map(|(target, player)| (target, Found::Player(player)))
+            .chain(
+                entities
+                    .take(if include_entities { usize::MAX } else { 0 })
+                    .map(|(target, pool, slot)| (target, Found::Entity(pool, slot))),
+            );
+        self.pick(game, source, found)
+    }
+
+    /// Keeps whatever passes every test, in the order and number asked for.
+    fn pick<'a, T, C: FromIterator<T>>(
+        &self,
+        game: &Game,
+        source: Origin<'_>,
+        found: impl Iterator<Item = (T, Found<'a>)>,
+    ) -> C {
+        let board = game.world.board();
+        let origin = self.corner(source);
         let distance = |position: [f64; 3]| {
             position
                 .into_iter()
@@ -917,57 +1019,72 @@ impl Query {
             })
         };
         let matches_type = |kind: &str| self.types.iter().all(|filter| filter.matches(kind));
-        let players = players.filter_map(|(target, player)| {
-            if self.source_only && source.actor() != Some(player.entity_id)
-                || self.alive_only && player.vitals.is_dead()
-            {
-                return None;
-            }
-            let dist = distance(player.position);
-            (in_reach(dist)
-                && matches_type("minecraft:player")
-                && matches_holder(&player.name)
-                && matches_tags(player.data.as_ref().map(|d| &d.data))
-                && self
-                    .name
-                    .as_ref()
-                    .is_none_or(|(name, inverted)| (player.name == *name) != *inverted))
-            .then_some((target, dist))
+        let volume = self.filters.as_ref().and_then(|f| f.volume(origin));
+        let candidates = found.filter_map(|(target, found)| {
+            let dist = match found {
+                Found::Player(player) => {
+                    if self.source_only && source.actor() != Some(player.entity_id)
+                        || self.alive_only && player.vitals.is_dead()
+                    {
+                        return None;
+                    }
+                    let dist = distance(player.position);
+                    let passes = in_reach(dist)
+                        && matches_type("minecraft:player")
+                        && matches_holder(&player.name)
+                        && matches_tags(player.data.as_ref().map(|d| &d.data))
+                        && self
+                            .name
+                            .as_ref()
+                            .is_none_or(|(name, inverted)| (player.name == *name) != *inverted);
+                    passes.then_some(dist)?
+                }
+                Found::Entity(pool, slot) => {
+                    if self.source_only && source.actor() != Some(pool.identity(slot).0) {
+                        return None;
+                    }
+                    if self.alive_only && slot.is_mob() && pool.mob(slot).health <= 0.0 {
+                        return None;
+                    }
+                    let dist = distance(pool.identity(slot).2);
+                    let holder = || Uuid::from_u128(pool.identity(slot).1).to_string();
+                    let passes = in_reach(dist)
+                        && (self.types.is_empty() || matches_type(pool.description(slot).0))
+                        && (self.tags.is_empty() || matches_tags(pool.saved_fields(slot).1))
+                        && ((self.team.is_none() && self.scores.is_empty())
+                            || matches_holder(&holder()))
+                        && self.name.as_ref().is_none_or(|(name, inverted)| {
+                            super::names::entity_name_matches(pool, slot, name) != *inverted
+                        });
+                    passes.then_some(dist)?
+                }
+            };
+            self.filters
+                .as_ref()
+                .is_none_or(|filters| filters.admits(found, volume.as_ref()))
+                .then_some((target, found, dist))
         });
-        let include_entities =
-            !self.only_players && (!self.source_only || source.actor().is_some());
-        let entities = entities
-            .take(if include_entities { usize::MAX } else { 0 })
-            .filter_map(|(target, pool, slot)| {
-                if self.source_only && source.actor() != Some(pool.identity(slot).0) {
-                    return None;
-                }
-                if self.alive_only && slot.is_mob() && pool.mob(slot).health <= 0.0 {
-                    return None;
-                }
-                let dist = distance(pool.identity(slot).2);
-                (in_reach(dist)
-                    && (self.types.is_empty() || matches_type(pool.description(slot).0))
-                    && (self.tags.is_empty() || matches_tags(pool.saved_fields(slot).1))
-                    && ((self.team.is_none() && self.scores.is_empty())
-                        || matches_holder(&Uuid::from_u128(pool.identity(slot).1).to_string()))
-                    && self.name.as_ref().is_none_or(|(name, inverted)| {
-                        super::names::entity_name_matches(pool, slot, name) != *inverted
-                    }))
-                .then_some((target, dist))
-            });
-        let candidates = players.chain(entities);
-        if matches!(self.order, Order::Arbitrary) {
-            return candidates
+        // Saved data costs the most to work out, so only as many as it takes
+        // to reach the limit are asked for it.
+        let first = |candidates: &mut dyn Iterator<Item = (T, Found<'a>, f64)>| {
+            candidates
+                .filter(|&(_, found, _)| {
+                    self.filters
+                        .as_ref()
+                        .is_none_or(|filters| filters.data_matches(game, found))
+                })
                 .take(self.limit)
-                .map(|(target, _)| target)
-                .collect();
+                .map(|(target, ..)| target)
+                .collect()
+        };
+        if matches!(self.order, Order::Arbitrary) {
+            return first(&mut { candidates });
         }
         let mut candidates: Vec<_> = candidates.collect();
         match self.order {
             Order::Arbitrary => unreachable!(),
-            Order::Nearest => candidates.sort_by(|a, b| a.1.total_cmp(&b.1)),
-            Order::Furthest => candidates.sort_by(|a, b| b.1.total_cmp(&a.1)),
+            Order::Nearest => candidates.sort_by(|a, b| a.2.total_cmp(&b.2)),
+            Order::Furthest => candidates.sort_by(|a, b| b.2.total_cmp(&a.2)),
             Order::Random => {
                 for i in (1..candidates.len()).rev() {
                     let Ok(random) = crate::host::entropy() else {
@@ -977,48 +1094,14 @@ impl Query {
                 }
             }
         }
-        candidates.truncate(self.limit);
-        candidates.into_iter().map(|(target, _)| target).collect()
+        first(&mut candidates.into_iter())
     }
 }
 
 fn distance_range(reader: &mut Cursor<'_>) -> Result<(f64, f64), CommandError> {
-    let start = reader.pos;
-    let bound = |reader: &mut Cursor<'_>| {
-        let start = reader.pos;
-        while reader.peek().is_some_and(|ch| {
-            ch.is_ascii_digit() || ch == '-' || (ch == '.' && !reader.rest().starts_with(".."))
-        }) {
-            reader.read();
-        }
-        let value = &reader.input[start..reader.pos];
-        if value.is_empty() {
-            return Ok(None);
-        }
-        value.parse::<f64>().map(Some).map_err(|_| {
-            CommandError::with_args(
-                "parsing.double.invalid",
-                [value.to_owned().into()],
-                Some(start),
-            )
-        })
-    };
-    let min = bound(reader)?;
-    let max = if reader.rest().starts_with("..") {
-        reader.pos += 2;
-        bound(reader)?
-    } else {
-        min
-    };
-    let key = match (min, max) {
-        (None, None) => "argument.range.empty",
-        (Some(min), Some(max)) if min > max => "argument.range.swapped",
-        (min, max) if min.or(max).is_some_and(|n| n < 0.0) => {
-            "argument.entity.options.distance.negative"
-        }
-        (min, max) => return Ok((min.unwrap_or(0.0), max.unwrap_or(f64::INFINITY))),
-    };
-    Err(CommandError::at(key, start))
+    let key = "argument.entity.options.distance.negative";
+    let (min, max) = filters::range(reader, "parsing.double.invalid", key)?;
+    Ok((min.unwrap_or(0.0), max.unwrap_or(f64::INFINITY)))
 }
 
 pub(super) fn parse_bool(reader: &mut Cursor<'_>) -> Result<bool, CommandError> {

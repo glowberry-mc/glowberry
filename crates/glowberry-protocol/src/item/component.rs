@@ -197,7 +197,7 @@ impl Component {
 }
 
 impl ComponentValue {
-    fn write(&self, out: &mut impl BufMut) -> Result<(), DecodeError> {
+    pub(crate) fn write(&self, out: &mut impl BufMut) -> Result<(), DecodeError> {
         match self {
             Self::Unit => {}
             Self::Bool(value) => out.put_bool(*value),
