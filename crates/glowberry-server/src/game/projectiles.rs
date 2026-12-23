@@ -16,6 +16,7 @@ use crate::{
     entity::{
         ARROWS, Entities, ICE_BALLS, Slot, WIND_CHARGES,
         arrow::{self, Arrow, FLIGHT, Kind, Pickup},
+        current::Immersion,
         intersects,
         mob::block_at,
         physics,
@@ -291,6 +292,9 @@ impl Game {
         let arrow = self.entities.arrow_mut(slot);
         if !crossing {
             arrow.finish_flight(wet);
+        }
+        if !arrow.in_ground {
+            Immersion::of(&self.world, arrow.hitbox()).carry(&mut arrow.velocity);
         }
         if arrow.fire > 0 {
             arrow.fire -= 1;

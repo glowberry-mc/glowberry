@@ -132,6 +132,7 @@ pub(super) const SKELETON_HORSE: MobType = MobType {
     sounds: &sounds!("skeleton_horse"),
     hooks: MobHooks {
         cluster_limit: 6,
+        water_drag: 0.96,
         mount: Some(mounts::Kind::Skeleton),
         metadata: Some(|mob, values| {
             let tame = mob

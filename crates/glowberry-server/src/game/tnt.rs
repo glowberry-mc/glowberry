@@ -96,8 +96,9 @@ impl Game {
 
     pub(super) fn sync_tnt(&self, slot: Slot, has_viewers: bool) {
         let entity = self.entities.tnt(slot);
-        // Clients run the same fall and count the fuse down themselves.
-        if has_viewers && !entity.removed && entity.fuse % 10 == 0 {
+        // Clients run the same fall and count the fuse down themselves, but a
+        // current needs telling every tick.
+        if has_viewers && !entity.removed && (entity.carried || entity.fuse % 10 == 0) {
             self.broadcast_entity(
                 entity.id,
                 position_sync(entity.id, entity.pos, entity.rotation, entity.on_ground),

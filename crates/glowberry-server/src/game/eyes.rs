@@ -89,7 +89,7 @@ impl Game {
         {
             return;
         }
-        self.entities.eye_mut(slot).tick();
+        self.entities.eye_mut(slot).tick(&self.world);
         self.entities.refile(slot, before);
         let eye = self.entities.eye(slot);
         if !eye.expired() {

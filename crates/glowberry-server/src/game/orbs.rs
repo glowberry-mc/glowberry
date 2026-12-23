@@ -16,7 +16,7 @@ use super::{
 };
 use crate::{
     enchantments::{self as enchanting, Context as EnchantContext},
-    entity::{ORBS, Slot, intersects, orb::Orb, physics},
+    entity::{ORBS, Slot, current::Immersion, intersects, orb::Orb, physics},
     inventory::OFF_HAND,
     world::{
         World,
@@ -90,6 +90,7 @@ impl Orb {
 
         let [x, y, z] = self.pos;
         let block = BlockPos::new(x.floor() as i32, y.floor() as i32, z.floor() as i32);
+        Immersion::of(world, self.hitbox()).carry(&mut self.velocity);
         if physics::eyes_in_water(world, [x, y + SIZE * 0.85, z]) {
             self.velocity[0] *= 0.99;
             self.velocity[1] = (self.velocity[1] + 0.0005).min(0.06);
@@ -117,15 +118,14 @@ impl Orb {
         }
         let moved = physics::collide(world, &self.hitbox(), self.velocity);
         self.on_ground = moved.landed(self.velocity[1]);
-        let drag = if self.on_ground {
-            let below = BlockPos::new(block.x, (y + moved.delta[1] - 1.0).floor() as i32, block.z);
-            f64::from(0.98f32 * world.block(below).block().data().friction)
-        } else {
-            f64::from(0.98f32)
-        };
         let fall_speed = self.velocity[1];
-        for (axis, pos) in self.pos.iter_mut().enumerate() {
-            *pos += moved.delta[axis];
+        moved.apply_to(&mut self.pos, self.velocity);
+        let landed = self.on_ground.then_some(moved.delta);
+        let bounds = self.hitbox();
+        let footing = || physics::footing(world, &bounds, landed, physics::LONG_REACH);
+        let floor = self.on_ground.then(footing);
+        let drag = f64::from(0.98f32 * floor.map_or(1.0, |floor| floor.block().data().friction));
+        for axis in 0..3 {
             if axis != 1 && moved.collided[axis] {
                 self.velocity[axis] = 0.0;
             }
@@ -139,6 +139,11 @@ impl Orb {
         for axis in &mut self.velocity {
             *axis *= drag;
         }
+        let grip = f64::from(physics::grip(world, self.pos, || {
+            floor.unwrap_or_else(footing)
+        }));
+        self.velocity[0] *= grip;
+        self.velocity[2] *= grip;
         if self.on_ground && fall_speed < -0.03 {
             self.velocity[1] = -fall_speed * 0.4;
         }

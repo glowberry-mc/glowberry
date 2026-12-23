@@ -123,8 +123,36 @@ A block with the same fluid above it is full. Eyes also count as under water in
 the top ninth of a source below a block with a solid underside, such as ice.
 Feet, items and vehicles there are above the surface.
 
-The replay skips rows where Glowberry differs for other reasons. A body must
-sink up to a tenth of a block below the surface before it counts as wet, water
-around the body of someone standing in lava is missed (which also spares a pig
-there from drowning), and honey blocks count as open underneath. It doesn't check
-the path of a shot that starts inside a slab.
+The replay skips honey blocks, which count as open underneath, and the path
+of a shot that starts inside a slab.
+
+## Streams
+
+`StreamProbe.java` records what moving water and lava do to everything that
+can drift. Each ride puts one entity in a scene and notes its position,
+velocity, footing and fall distance every tick, with the packets a viewer gets.
+
+```sh
+work="$(mktemp -d)"
+tools/run-java.sh tools/fluid-probe/StreamProbe.java "$work" all
+GLOWBERRY_STREAM_TRACE="$work/streams.txt" cargo test -p glowberry-server --lib streams_match_vanilla
+```
+
+Recording one part at a time is quicker. Give each its own directory, then point
+`GLOWBERRY_STREAM_TRACE` at the folder that holds them.
+
+| Part | Covers |
+| --- | --- |
+| `cells` | The flow in random cells, which blocks hold a stream in or guide it, first contact and the edge of an unloaded chunk |
+| `water`, `lava` | Every level, corners, falls, meeting streams, sources, slivers, ice, honey and soul sand |
+| `mobs` | Every entity type, walking and swimming against a stream, crossing a river, and an item stream, sorter, bubble lift and flush farm |
+| `control` | The walking and swimming scenes on their own |
+| `floors` | Sliding on soul sand, honey and ice, dry and in either fluid |
+| `stands` | An armour stand wherever the other parts put a pig |
+| `nether` | Fast lava |
+
+The replay checks where a body goes, not the packets. `skip` in
+`game/tests/streams.rs` lists what it leaves out and why: mobs without AI,
+slime blocks, and mobs that swim or fly by rules recorded elsewhere. Mobs
+crossing the river paddle at random, so those only have to end up within
+three quarters of a block of vanilla's.

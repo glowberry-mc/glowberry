@@ -1,6 +1,6 @@
-use azalea::{BlockPos, prelude::*, registry::builtin::BlockKind};
+use azalea::{BlockPos, entity::metadata::Pig, prelude::*, registry::builtin::BlockKind};
 
-use super::buckets::wait_for;
+use super::{buckets::wait_for, spider::summoned};
 
 pub(super) async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
     match event {
@@ -94,6 +94,8 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     );
     drop(menu);
 
+    carry(bot).await?;
+
     bot.look_at(output.center());
     let menu = bot
         .open_container_at(output)
@@ -112,4 +114,52 @@ async fn check(bot: &Client) -> eyre::Result<()> {
         bot.wait_ticks(5).await;
     }
     eyre::bail!("No iron ingot reached the output barrel")
+}
+
+/// Water carries eight items along a trench into the hopper at its end, and a
+/// pig along another.
+async fn carry(bot: &Client) -> eyre::Result<()> {
+    let hopper = BlockPos::new(101, -61, 44);
+    bot.write_command_packet("fill 94 -60 43 102 -60 47 stone");
+    bot.write_command_packet("fill 95 -60 44 101 -60 44 air");
+    bot.write_command_packet("fill 95 -60 46 100 -60 46 air");
+    bot.write_command_packet("setblock 101 -61 44 hopper");
+    bot.write_command_packet("setblock 95 -60 44 water");
+    bot.write_command_packet("setblock 95 -60 46 water");
+    bot.write_command_packet("tp @s 101.5 -59 45.5");
+    bot.wait_ticks(40).await;
+    for _ in 0..8 {
+        bot.write_command_packet(
+            r#"summon item 95.5 -59.5 44.5 {PickupDelay:32767s,Item:{id:"minecraft:oak_log",count:1}}"#,
+        );
+    }
+    let pig = summoned::<Pig>(
+        bot,
+        r#"summon pig 96.5 -60 46.5 {attributes:[{id:"minecraft:movement_speed",base:0.0d}]}"#,
+    )
+    .await?;
+
+    bot.look_at(hopper.center());
+    let menu = bot
+        .open_container_at(hopper)
+        .await?
+        .ok_or_else(|| eyre::eyre!("hopper at the end of the stream did not open"))?;
+    wait_for(
+        bot,
+        "The stream did not carry the logs into the hopper",
+        || {
+            Ok(menu.slots().is_some_and(|slots| {
+                slots[0].kind().to_string() == "minecraft:oak_log" && slots[0].count() == 8
+            }))
+        },
+    )
+    .await?;
+    println!("[{}] a stream carried 8 logs into a hopper", bot.username());
+    drop(menu);
+    wait_for(bot, "The stream did not carry the pig", || {
+        Ok(pig.position()?.x > 98.5)
+    })
+    .await?;
+    println!("[{}] a stream carried a pig along", bot.username());
+    Ok(())
 }

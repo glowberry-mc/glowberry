@@ -220,6 +220,7 @@ pub(super) static TURTLE: MobType = MobType {
     },
     hooks: MobHooks {
         swimmer: Some(&SHELL),
+        holds_station: true,
         beach: true,
         clutch: Some(&Clutch {
             ready: |_, _| true,

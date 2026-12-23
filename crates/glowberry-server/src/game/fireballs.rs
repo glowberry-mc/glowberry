@@ -24,6 +24,7 @@ use crate::{
     block::{BlockWorld, flags},
     entity::{
         LARGE_FIREBALLS, Slot, WIND_CHARGES,
+        current::Immersion,
         fireball::{self, Blast, Fireball},
         intersects,
         projectile::{self, RocketFlight, Thrown, length_squared},
@@ -349,6 +350,11 @@ impl Game {
         let fireball = self.entities.fireball_mut(slot);
         // Spit travels one full step before gravity and drag affect the next.
         let spit = fireball.thrown == Some(Thrown::Spit);
+        // Rockets feel the current before they climb, everything else once it has moved.
+        let rocket = matches!(fireball.thrown, Some(Thrown::Rocket { .. }));
+        if rocket {
+            Immersion::of(&self.world, fireball.hitbox()).carry(&mut fireball.velocity);
+        }
         if !spit {
             fireball.accelerate(wet);
         }
@@ -457,7 +463,7 @@ impl Game {
             });
             self.broadcast_entity(id, motion);
             self.deflect_sound(victim);
-        } else if matches!(thrown, Some(Thrown::Rocket { .. })) {
+        } else if rocket {
             let movement = crate::entity::physics::collide(&self.world, &bounds, fireball.velocity);
             fireball.pos = std::array::from_fn(|i| before[i] + movement.delta[i]);
             let hit_rocket = hit.is_some() || (block.is_some() && fireball.stars() != 0);
@@ -528,7 +534,7 @@ impl Game {
             fireball.pos = end;
         }
         let fireball = self.entities.fireball_mut(slot);
-        if matches!(thrown, Some(Thrown::Rocket { .. })) {
+        if rocket {
             projectile::turn_towards(&mut fireball.rotation, fireball.velocity);
         } else {
             fireball.rotation = projectile::angles(fireball.velocity);
@@ -539,6 +545,10 @@ impl Game {
             && fireball.pos[1] > f64::from(self.world.max_y() + 30)
         {
             self.break_throwable(slot, kind, Impact::Air, before);
+        }
+        let fireball = self.entities.fireball_mut(slot);
+        if !fireball.removed && !rocket {
+            Immersion::of(&self.world, fireball.hitbox()).carry(&mut fireball.velocity);
         }
         let fireball = self.entities.fireball(slot);
         if let Some(ticket) = ticket {

@@ -156,6 +156,7 @@ pub(super) static FROG: MobType = MobType {
     sounds: &sounds!("frog"),
     hooks: MobHooks {
         swimmer: Some(&SHORE),
+        holds_station: true,
         young_chance: 0.,
         first_waits: Some(|mob, rng| {
             rng.below(1);

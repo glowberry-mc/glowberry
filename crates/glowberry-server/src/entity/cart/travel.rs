@@ -5,6 +5,7 @@ use super::{Cart, Kind};
 use crate::{
     block::{DirectionExt, rails, relative},
     entity::{
+        current::Immersion,
         mob::block_at,
         physics::{self, Terrain},
     },
@@ -234,8 +235,41 @@ impl Cart {
         push: Option<[f64; 2]>,
         obstacles: &[Aabb],
     ) -> Passage {
+        let before = Immersion::of(world, self.bounds());
+        let water = before.water().is_some();
+        let lava = before.lava().is_some();
+        if lava {
+            self.fall *= 0.5;
+        }
+        let start = self.bounds();
+        let path = self.travel(world, limit, occupied, push, obstacles, water);
+        let grip = f64::from(physics::grip(world, self.pos, || {
+            physics::footing(world, &self.bounds(), None, physics::REACH)
+        }));
+        self.velocity[0] *= grip;
+        self.velocity[2] *= grip;
+        let around = Immersion::of(world, self.bounds());
+        around.carry(&mut self.velocity);
+        if around.lava().is_some() {
+            // A cart already in lava loses far more of its fall than a boat.
+            self.fall *= if lava { 0.125 } else { 0.5 };
+        }
+        if self.fall > 0. && Immersion::splashes(world, start, self.bounds()) {
+            self.fall = 0.;
+        }
+        path
+    }
+
+    fn travel(
+        &mut self,
+        world: &dyn Terrain,
+        limit: Option<f64>,
+        occupied: bool,
+        push: Option<[f64; 2]>,
+        obstacles: &[Aabb],
+        water: bool,
+    ) -> Passage {
         let improved = limit.is_some();
-        let water = physics::in_water(world, self.pos);
         let cap = limit.unwrap_or(0.4)
             * if self.kind == Kind::Furnace { 0.5 } else { 1. }
             * if water { 0.5 } else { 1. };

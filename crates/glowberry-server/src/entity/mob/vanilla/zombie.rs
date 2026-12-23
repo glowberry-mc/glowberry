@@ -427,6 +427,7 @@ pub(super) static NAUTILUS: MobType = MobType {
         }),
         knockback_resistance: 0.3_f32 as f64,
         aquatic_hunter: true,
+        holds_station: true,
         sunshade: "body",
         goal: Some(crate::game::Game::nautilus_goal),
         metadata: Some(|mob, values| {
