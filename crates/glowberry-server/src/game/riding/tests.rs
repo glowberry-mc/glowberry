@@ -517,6 +517,170 @@ fn player_file_owns_the_whole_tree_until_dismount() {
     game.shutdown();
 }
 
+/// Logs in from the player's own file, the way a restart does.
+fn return_to(dir: &std::path::Path, uuid: Uuid) -> (Game, crate::net::OutboundReceiver) {
+    let mut game = open_game(dir);
+    load(&mut game, WEST);
+    let data = glowberry_anvil::PlayerData::read(dir, uuid.as_u128())
+        .unwrap()
+        .unwrap();
+    let packets = login(&mut game, uuid, data);
+    (game, packets)
+}
+
+fn saddled(game: &mut Game, kind: &str, uuid: Uuid) -> i32 {
+    let gear = |id: &str| Tag::compound(Compound::new().with("id", id).with("count", 1));
+    let equipment = Compound::new()
+        .with("body", gear("minecraft:white_harness"))
+        .with("saddle", gear("minecraft:saddle"));
+    let data = Compound::new()
+        .with("Tame", true)
+        .with("Owner", uuid_words(uuid.as_u128()))
+        .with("equipment", equipment);
+    let pos = [8.5, -60., 4.5];
+    game.summon(&format!("minecraft:{kind}"), pos, data)
+        .unwrap();
+    let slot = game.entities.all_slots().next().unwrap();
+    game.entities.identity(slot).0
+}
+
+fn take_reins(game: &mut Game, index: usize, id: i32) {
+    let player = &mut game.players[index];
+    player.game_mode = GameMode::Survival;
+    for (slot, stick) in [(36, "carrot_on_a_stick"), (45, "warped_fungus_on_a_stick")] {
+        let stick = crate::loot::farm_stack(stick, 1);
+        player.inventory.set_slot(slot, stick);
+    }
+    game.climb_aboard(index, id);
+}
+
+fn motion(game: &Game, id: i32) -> ([f64; 3], [f64; 3]) {
+    match game.entities.by_id(id).and_then(Vehicle::of).unwrap() {
+        Vehicle::Boat(slot) => {
+            let boat = game.entities.boat(slot);
+            (boat.pos, boat.velocity)
+        }
+        vehicle => {
+            let mob = game.entities.mob(vehicle.slot());
+            (mob.pos, mob.vel)
+        }
+    }
+}
+
+/// Every mount in the handover plots stayed exactly where its rider's client
+/// last put it: through a shove, a logout and a change of driver.
+#[test]
+fn a_mount_rests_where_its_last_driver_left_it() {
+    for kind in [
+        "happy_ghast",
+        "horse",
+        "camel",
+        "nautilus",
+        "pig",
+        "strider",
+        "oak_boat",
+    ] {
+        let rise = if kind == "happy_ghast" { 0.8 } else { 0. };
+        let dir = world();
+        let uuid = Uuid::new_v4();
+        let mut game = open_game(&dir.0);
+        load(&mut game, WEST);
+        let data = glowberry_anvil::PlayerData::new(uuid.as_u128(), glowberry_data::WORLD_VERSION);
+        let _rx = login(&mut game, uuid, data);
+        let mut id = saddled(&mut game, kind, uuid);
+        take_reins(&mut game, 0, id);
+        let mut at = motion(&game, id).0;
+        let report = |game: &mut Game, index: usize, at: &mut [f64; 3]| {
+            at[1] += rise;
+            at[2] += 0.5;
+            let player = &mut game.players[index];
+            player.awaiting_teleport = None;
+            player.last_tick_position = player.position;
+            let report = play::VehiclePosition {
+                position: *at,
+                rotation: [0.; 2],
+            };
+            game.move_vehicle(index, report, rise == 0.);
+        };
+        let rests = |game: &mut Game, id: i32, at: [f64; 3]| {
+            for _ in 0..20 {
+                game.tick_entities();
+            }
+            let now = motion(game, id).0;
+            assert!(
+                (0..3).all(|i| (now[i] - at[i]).abs() < 0.01),
+                "{kind}: {now:?} against {at:?}"
+            );
+        };
+        for _ in 0..3 {
+            report(&mut game, 0, &mut at);
+            game.tick_entities();
+        }
+        assert_eq!(motion(&game, id), (at, [0.; 3]), "{kind}");
+        if let Some(Vehicle::Mob(slot)) = game.vehicle(0) {
+            game.entities.mob_mut(slot).vel = [0.4; 3];
+        }
+        rests(&mut game, id, at);
+        // The last report has no tick of its own before the logout.
+        report(&mut game, 0, &mut at);
+        game.leave(1, None);
+        game.shutdown();
+
+        let (mut game, _rx) = return_to(&dir.0, uuid);
+        id = game.players[0].controls.vehicle;
+        assert_ne!(id, 0, "{kind}");
+        assert_eq!(motion(&game, id), (at, [0.; 3]), "{kind}");
+        // These two walk on by themselves until their client reports.
+        let waits = !matches!(kind, "pig" | "strider");
+        if waits {
+            rests(&mut game, id, at);
+        }
+        report(&mut game, 0, &mut at);
+        game.tick_entities();
+        let rider = game.players[0].entity_id;
+        game.unseat(rider);
+        let _other = join_probe(&mut game, at);
+        take_reins(&mut game, 1, id);
+        assert_eq!(motion(&game, id), (at, [0.; 3]), "{kind}");
+        if waits {
+            rests(&mut game, id, at);
+        }
+        game.shutdown();
+    }
+}
+
+/// Vanilla files what the keys built up, and the mount carries on from it.
+#[test]
+fn momentum_from_the_keys_lasts_over_a_restart() {
+    let dir = world();
+    let uuid = Uuid::new_v4();
+    let mut game = open_game(&dir.0);
+    load(&mut game, WEST);
+    let data = glowberry_anvil::PlayerData::new(uuid.as_u128(), glowberry_data::WORLD_VERSION);
+    let _rx = login(&mut game, uuid, data);
+    let id = saddled(&mut game, "happy_ghast", uuid);
+    take_reins(&mut game, 0, id);
+    game.players[0].controls.input = glowberry_protocol::packets::block::PlayerInput(1 | 16);
+    for _ in 0..10 {
+        game.tick_entities();
+    }
+    let (before, speed) = motion(&game, id);
+    assert!(speed[1] > 0.02 && speed[2] > 0.02, "{speed:?}");
+    game.leave(1, None);
+    game.shutdown();
+
+    let (mut game, _rx) = return_to(&dir.0, uuid);
+    let id = game.players[0].controls.vehicle;
+    assert_eq!(motion(&game, id), (before, speed));
+    game.tick_entities();
+    let after = motion(&game, id).0;
+    assert!(
+        after[1] > before[1] && after[2] > before[2],
+        "{before:?} {after:?}"
+    );
+    game.shutdown();
+}
+
 #[test]
 fn failed_restore_does_not_displace_the_next_mount() {
     use glowberry_anvil::PlayerData;

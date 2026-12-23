@@ -1236,8 +1236,42 @@ replay does the same, since Glowberry has no use for it.
 
 `happy-ghast-idle.txt` leaves some to the world's own random, near home and far
 from it. The replay compares how fast they fly, how far they get and how high.
+Single paths vary a lot (a ghastling's average speed by more than a quarter),
+so each kind has 12 to 24 of them and the means may differ by 4 standard errors
+and 5%.
 Set `GLOWBERRY_HAPPY_GHAST_CASE` to the start of a name to replay part of
 either.
+
+`stroll-ends.txt` records which places a ghastling and an allay pick. A place
+inside the ground becomes the first gap above it, however far up, and one in
+water is refused. A ghastling first
+tries ten draws for a place one block over ground or water, which finds one 29%
+of the time. Its routes also keep off the ground until the end, as a bee's do.
+`strolls_in_the_air_end_where_vanillas_do` holds both to the recorded shares.
+
+```sh
+tools/mob-probe/run.sh "$ref/stroll-ends" happy-ghasts stroll-ends
+```
+
+### Handovers and dropped gear
+
+```sh
+tools/mob-probe/run.sh "$ref/handovers" happy-ghasts handovers
+tools/mob-probe/run.sh "$ref/shed" happy-ghasts shed-gear
+```
+
+`handovers.txt` rides a happy ghast, a horse, a camel, a nautilus, a pig, a
+strider and a boat, then hits them, logs the rider out and in from the saved
+file and gives them another driver. A mount whose client reports its place has
+no speed of its own: all seven save a `Motion` of zero and stay where they were
+last put. One the server moves from the keys saves its speed and carries on.
+`a_mount_rests_where_its_last_driver_left_it` and
+`momentum_from_the_keys_lasts_over_a_restart` hold ours to that.
+
+`shed-gear.txt` kills mobs in various gear. What drops leaves its slot on the
+same tick, for viewers and in the save, and its drop chance stays. Anything
+else, a vanishing item included, stays on until the body goes.
+`a_dying_mob_wears_only_what_it_kept` checks a zombie over a restart.
 
 ## Horses, llamas and camels
 

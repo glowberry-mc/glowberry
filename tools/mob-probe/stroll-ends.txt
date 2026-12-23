@@ -1,0 +1,44 @@
+# Where ghastlings and allays choose to stroll, for the happy-ghasts mode of
+# TrialProbe. Each is held in place and made to choose again every third tick.
+# The plots share their draws, so more of one plot is no larger a sample.
+each happy_ghast allay
+case thick_% 900
+0 fresh
+0 seed loose
+0 watch walk_target
+0 cmd fill -16 149 -16 32 158 32 stone
+0 cmd summon % 8.5 167 8.5 {Age:-24000}
+1-899/3 cmd tp @e[type=%] 8.5 167 8.5
+1-899/3 forget walk_target
+
+# Ten blocks up is the highest that the ground still draws a ghastling.
+each 170 171
+case height_% 900
+0 fresh
+0 seed loose
+0 watch walk_target
+0 cmd summon happy_ghast 8.5 % 8.5 {Age:-24000}
+1-899/3 cmd tp @e[type=happy_ghast] 8.5 % 8.5
+1-899/3 forget walk_target
+
+each happy_ghast allay
+case pond_% 900
+0 fresh
+0 seed loose
+0 watch walk_target
+0 cmd fill -16 160 -16 32 162 32 stone
+0 cmd fill -15 161 -15 31 162 31 water
+0 cmd summon % 8.5 166 8.5 {Age:-24000}
+1-899/3 cmd tp @e[type=%] 8.5 166 8.5
+1-899/3 forget walk_target
+
+each happy_ghast allay
+case cliff_% 900
+0 fresh
+0 seed loose
+0 watch walk_target
+0 cmd fill -16 160 -16 3 179 32 stone
+0 cmd fill -16 180 -16 3 199 32 stone
+0 cmd summon % 8.5 163 8.5 {Age:-24000}
+1-899/3 cmd tp @e[type=%] 8.5 163 8.5
+1-899/3 forget walk_target

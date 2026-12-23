@@ -1,0 +1,35 @@
+# Which slots a mob empties as it dies. The rest stay on until it is gone.
+each 0f 1f 2f
+case shed_zombie_% 30
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 11.2
+0 cmd summon zombie 8.5 160 8.5 {NoAI:1b,Health:1f,equipment:{head:{id:"minecraft:golden_helmet"},chest:{id:"minecraft:iron_chestplate"},mainhand:{id:"minecraft:stick",count:3},feet:{id:"minecraft:iron_boots",components:{"minecraft:enchantments":{"minecraft:vanishing_curse":1}}}},drop_chances:{head:%,chest:0f,mainhand:%,feet:2f}}
+3 cmd damage @e[type=zombie,limit=1] 100 player_attack by P0
+10 save
+
+case shed_unhit 30
+0 fresh
+0 at 0 8.5 160 11.2
+0 cmd summon zombie 8.5 160 8.5 {NoAI:1b,equipment:{head:{id:"minecraft:golden_helmet"},mainhand:{id:"minecraft:stick",count:3}},drop_chances:{head:1f,mainhand:2f}}
+3 kill
+10 save
+
+case shed_none 30
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 11.2
+0 cmd gamerule mob_drops false
+0 cmd summon zombie 8.5 160 8.5 {NoAI:1b,Health:1f,equipment:{head:{id:"minecraft:golden_helmet"}},drop_chances:{head:2f}}
+3 cmd damage @e[type=zombie,limit=1] 100 player_attack by P0
+10 save
+29 cmd gamerule mob_drops true
+
+each strider pig wolf cow
+case shed_%_saddle 30
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 11.2
+0 cmd summon % 8.5 160 8.5 {NoAI:1b,Health:1f,equipment:{body:{id:"minecraft:wolf_armor"},saddle:{id:"minecraft:saddle"},mainhand:{id:"minecraft:stick"}},drop_chances:{body:2f,saddle:2f,mainhand:2f}}
+3 cmd damage @e[type=%,limit=1] 100 player_attack by P0
+10 save

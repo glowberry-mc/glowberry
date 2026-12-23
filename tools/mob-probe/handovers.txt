@@ -1,0 +1,90 @@
+# What a mount keeps when its driver logs out, gets off or gives way to
+# another, and when somebody hits it. `drive` reports a place as a client does.
+# `pilot` leaves the server to move it from the keys.
+each happy_ghast horse camel nautilus pig strider oak_boat
+case handover_% 100
+0 fresh
+0 tie
+0 mode 0 survival
+0 mode 1 survival
+0 at 0 8.5 160 14.5
+0 at 1 14.5 160 8.5
+0 hold 0 carrot_on_a_stick
+0 cmd item replace entity P0 weapon.offhand with warped_fungus_on_a_stick
+0 cmd summon % 8.5 160 8.5 {Tame:1b,Owner:[I;0,0,0,1],equipment:{body:{id:"minecraft:white_harness"},saddle:{id:"minecraft:saddle"}}}
+1 cmd ride P0 mount @e[type=%,limit=1]
+5 drive 0 8.5 161 8.5 0 0
+6 drive 0 8.5 162 8.8 0 0
+7 drive 0 8.5 163 9.1 0 0
+12 save
+20 relog 0
+26 save
+40 drive 0 8.5 164 9.1 0 0
+41 drive 0 8.5 165 9.1 0 0
+42 relog 0
+60 drive 0 8.5 166 9.1 0 0
+61 drive 0 8.5 167 9.1 0 0
+62 keys 0 s
+63 hold 1 carrot_on_a_stick
+63 cmd item replace entity P1 weapon.offhand with warped_fungus_on_a_stick
+63 cmd ride P1 mount @e[type=%,limit=1]
+
+each happy_ghast horse camel nautilus pig strider oak_boat
+case coast_% 60
+0 fresh
+0 tie
+0 mode 0 survival
+0 mode 1 survival
+0 at 0 8.5 160 14.5
+0 at 1 14.5 160 8.5
+0 aim 0 0 -30
+0 pilot 0
+0 pilot 1
+0 hold 0 carrot_on_a_stick
+0 cmd item replace entity P0 weapon.offhand with warped_fungus_on_a_stick
+0 cmd summon % 8.5 160 8.5 {Tame:1b,Owner:[I;0,0,0,1],equipment:{body:{id:"minecraft:white_harness"},saddle:{id:"minecraft:saddle"}}}
+1 cmd ride P0 mount @e[type=%,limit=1]
+5 keys 0 fj
+20 keys 0
+24 relog 0
+30 keys 0 f
+36 keys 0 s
+37 hold 1 carrot_on_a_stick
+37 cmd item replace entity P1 weapon.offhand with warped_fungus_on_a_stick
+37 cmd ride P1 mount @e[type=%,limit=1]
+
+each happy_ghast camel
+case pass_% 60
+0 fresh
+0 tie
+0 mode 0 survival
+0 mode 1 survival
+0 at 0 8.5 160 14.5
+0 at 1 14.5 160 8.5
+0 cmd summon % 8.5 160 8.5 {Tame:1b,equipment:{body:{id:"minecraft:white_harness"},saddle:{id:"minecraft:saddle"}}}
+1 cmd ride P0 mount @e[type=%,limit=1]
+2 cmd ride P1 mount @e[type=%,limit=1]
+5 drive 0 8.5 161 8.5 0 0
+6 drive 0 8.5 162 8.8 0 0
+7 drive 0 8.5 163 9.1 0 0
+8 cmd ride P0 dismount
+40 drive 1 8.5 164 9.1 0 0
+41 drive 1 8.5 165 9.1 0 0
+
+each happy_ghast horse pig
+case shove_% 40
+0 fresh
+0 tie
+0 mode 0 survival
+0 mode 1 survival
+0 at 0 8.5 160 14.5
+0 at 1 11.5 160 8.5
+0 hold 0 carrot_on_a_stick
+0 aim 1 90 0
+0 cmd summon % 8.5 160 8.5 {Tame:1b,equipment:{body:{id:"minecraft:white_harness"},saddle:{id:"minecraft:saddle"}}}
+1 cmd ride P0 mount @e[type=%,limit=1]
+5 drive 0 8.5 160 8.6 0 0
+6 drive 0 8.5 160 8.7 0 0
+7 drive 0 8.5 160 8.8 0 0
+12 punch 1 %
+20 relog 0

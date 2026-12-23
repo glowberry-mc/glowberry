@@ -332,6 +332,24 @@ impl Mob {
         }
     }
 
+    /// Empties the slots with these network ids. Their drop chances stay.
+    pub(crate) fn strip(&mut self, slots: impl IntoIterator<Item = u8>) {
+        const KEY: &str = "equipment";
+        let Some(extra) = &mut self.extra else {
+            return;
+        };
+        let extra = std::sync::Arc::make_mut(extra);
+        if let Some(worn) = extra.compound_mut(KEY) {
+            for slot in slots {
+                worn.remove(EQUIPMENT[usize::from(slot)]);
+            }
+            if worn.is_empty() {
+                extra.remove(KEY);
+            }
+        }
+        self.dressed();
+    }
+
     pub fn equipment(&self, slot: &str) -> glowberry_protocol::item::ItemStack {
         self.extra
             .as_ref()
