@@ -299,6 +299,10 @@ impl Game {
             return 0;
         }
         let mob = self.entities.mob(slot);
+        let held = mob.equipment("mainhand");
+        if held.is_empty() {
+            return 0;
+        }
         let [across, up] = SIGHT;
         let reach = [across, up, across];
         let area = Aabb {
@@ -315,7 +319,7 @@ impl Game {
             if distance < nearest
                 && !item.removed
                 && intersects(&area, &item.bbox())
-                && wants(mob, &item.stack)
+                && wants(mob, &held, &item.stack)
                 && sees(
                     mob,
                     [item.pos[0], item.pos[1] + HALF_WIDTH, item.pos[2]],
@@ -400,8 +404,13 @@ impl Game {
         let friend = mind.friend;
         let throw = [home.aim[0] - x, home.aim[1] + 1. - y, home.aim[2] - z];
         let length = throw.iter().map(|v| v * v).sum::<f64>().sqrt();
-        let vel = [0, 1, 2]
-            .map(|axis| throw[axis] / length * f64::from([0.2_f32, 0.3_f32, 0.2_f32][axis]));
+        // Right on top of its target there is no way to throw, so it drops it.
+        let vel = if length < 1e-5 {
+            [0.; 3]
+        } else {
+            [0, 1, 2]
+                .map(|axis| throw[axis] / length * f64::from([0.2_f32, 0.3_f32, 0.2_f32][axis]))
+        };
         let hand = [x, eyes[1] - 0.2_f32 as f64, z];
         self.spawn_item(hand, vel, stack.clone(), 10, Some(uuid));
         if self.world.game_time() % THROW_BEAT == 0 && self.rng.next_f32() < 0.9 {
@@ -426,7 +435,6 @@ impl Game {
         }
     }
 
-    /// Where its errand takes it, how near is near enough, and how fast.
     /// Where its errand takes it, how many cells short it may stop and how
     /// fast it goes.
     fn errand_target(&self, slot: Slot) -> Option<([f64; 3], u32, f32)> {
@@ -559,11 +567,15 @@ impl Game {
         let mut found = SmallVec::<[Slot; 8]>::new();
         self.entities
             .visit_items_in(&area, |dropped| found.push(dropped));
+        if found.is_empty() {
+            return;
+        }
+        let held = mob.equipment("mainhand");
         for dropped in found {
             let item = self.entities.item(dropped);
             if item.removed
                 || item.pickup_delay != 0
-                || !wants(self.entities.mob(slot), &item.stack)
+                || !wants(self.entities.mob(slot), &held, &item.stack)
             {
                 continue;
             }

@@ -956,3 +956,27 @@ fn a_dancing_allay_is_copied_once() {
         [(0, 1), (1, 1), (2, 2), (0, 2)]
     );
 }
+
+#[test]
+fn an_allay_on_top_of_its_note_block_drops_the_item_still() {
+    let (_dir, mut watch) = Watch::open();
+    let script = "case vertical 8
+0 cmd setblock 6 160 8 note_block
+0 cmd summon allay 6.5 162.5 8.5 {attributes:[{id:\"minecraft:flying_speed\",base:0},{id:\"minecraft:movement_speed\",base:0}],equipment:{mainhand:{id:\"minecraft:quartz\",count:1}},Inventory:[{id:\"minecraft:quartz\",count:2}],Brain:{memories:{\"minecraft:liked_player\":{value:[I;0,0,0,1]},\"minecraft:liked_noteblock\":{value:{pos:[I;6,160,8],dimension:\"minecraft:overworld\"}},\"minecraft:liked_noteblock_cooldown_ticks\":{value:500}}}}
+";
+    let mut thrown = Vec::new();
+    watch.play(&plot(script), 8, |watch| {
+        let entities = &watch.replay.game.entities;
+        let area = Aabb {
+            min: [4., 158., 6.],
+            max: [9., 165., 11.],
+        };
+        entities.visit_items_in(&area, |slot| thrown.push(entities.item(slot).vel));
+    });
+    assert!(!thrown.is_empty());
+    assert!(
+        thrown
+            .iter()
+            .all(|vel| vel[0] == 0. && vel[1] <= 0. && vel[2] == 0.)
+    );
+}
