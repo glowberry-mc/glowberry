@@ -23,14 +23,26 @@ pub struct WorldGenSettings {
     pub data_version: i32,
 }
 
-/// A `noise` generator with vanilla's biome preset and noise settings of the
-/// same name, as vanilla's world presets build them.
-fn noise_generator(name: &str) -> Compound {
+/// A `noise` generator with one of vanilla's biome presets and one of its
+/// noise settings, as vanilla's world presets build them.
+pub fn noise_generator(settings: &str, biomes: &str) -> Compound {
     let biome_source = Compound::new()
-        .with("preset", name)
+        .with("preset", biomes)
         .with("type", "minecraft:multi_noise");
+    with_biome_source(settings, biome_source)
+}
+
+/// As [`noise_generator`], with `biome` everywhere.
+pub fn single_biome_generator(settings: &str, biome: &str) -> Compound {
+    let biome_source = Compound::new()
+        .with("type", "minecraft:fixed")
+        .with("biome", biome);
+    with_biome_source(settings, biome_source)
+}
+
+fn with_biome_source(settings: &str, biome_source: Compound) -> Compound {
     Compound::new()
-        .with("settings", name)
+        .with("settings", settings)
         .with("biome_source", biome_source)
         .with("type", "minecraft:noise")
 }
@@ -59,7 +71,10 @@ impl WorldGenSettings {
             )
             .with(
                 "minecraft:the_nether",
-                dimension("minecraft:the_nether", noise_generator("minecraft:nether")),
+                dimension(
+                    "minecraft:the_nether",
+                    noise_generator("minecraft:nether", "minecraft:nether"),
+                ),
             )
             .with("minecraft:the_end", dimension("minecraft:the_end", end));
         Self {
@@ -75,7 +90,7 @@ impl WorldGenSettings {
 
     /// The overworld generator of vanilla's `normal` world type.
     pub fn normal_overworld() -> Compound {
-        noise_generator("minecraft:overworld")
+        noise_generator("minecraft:overworld", "minecraft:overworld")
     }
 
     fn path(world: &Path) -> PathBuf {
@@ -135,12 +150,22 @@ impl WorldGenSettings {
         self
     }
 
+    /// A dimension's whole entry: its `type` and its `generator`.
+    pub fn dimension(&self, id: &str) -> Option<&Compound> {
+        self.data.compound("dimensions")?.compound(id)
+    }
+
+    /// Gives a dimension of vanilla's another generator.
+    pub fn set_generator(&mut self, id: &str, generator: Compound) {
+        let dimensions = self.data.compound_mut("dimensions");
+        if let Some(dimension) = dimensions.and_then(|all| all.compound_mut(id)) {
+            dimension.insert("generator", generator);
+        }
+    }
+
     /// The overworld's `generator` compound.
     pub fn overworld(&self) -> Option<&Compound> {
-        self.data
-            .compound("dimensions")?
-            .compound("minecraft:overworld")?
-            .compound("generator")
+        self.dimension("minecraft:overworld")?.compound("generator")
     }
 }
 

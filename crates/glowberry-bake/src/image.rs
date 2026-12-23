@@ -155,6 +155,13 @@ impl<T: Pod> Span<T> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
 pub struct Str(pub(crate) Span<u8>);
 
+impl Str {
+    /// For reading text out of a [`SectionData`], which hands out bytes.
+    pub fn bytes(self) -> Span<u8> {
+        self.0
+    }
+}
+
 /// A self-contained image section, read and checked only when needed.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]

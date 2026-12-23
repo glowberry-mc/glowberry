@@ -35,7 +35,6 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.WorldDimensions;
 import net.minecraft.world.level.levelgen.WorldGenSettings;
-import net.minecraft.world.level.levelgen.presets.WorldPresets;
 import net.minecraft.world.level.storage.LevelDataAndDimensions;
 import net.minecraft.world.level.storage.LevelStorageSource;
 import net.minecraft.world.level.storage.PrimaryLevelData;
@@ -141,7 +140,7 @@ public final class WorldDiffProbe {
          new WorldLoader.PackConfig(packs, WorldDataConfiguration.DEFAULT, false, true),
          Commands.CommandSelection.DEDICATED, settings.getProperties().functionPermissions);
       return WorldLoader.load(config, context -> {
-         var dimensions = WorldPresets.createNormalWorldDimensions(context.datapackWorldRegistries())
+         var dimensions = settings.getProperties().createDimensions(context.datapackWorldRegistries())
             .bake(context.datapackDimensions().lookupOrThrow(Registries.LEVEL_STEM));
          var options = settings.getProperties().worldOptions;
          var difficulty = options.generateStructures() ? Difficulty.EASY : Difficulty.PEACEFUL;

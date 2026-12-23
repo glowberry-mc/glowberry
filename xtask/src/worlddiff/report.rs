@@ -18,6 +18,8 @@ use crate::{MC_VERSION, Result};
 struct Summary<'a> {
     minecraft_version: &'static str,
     dimension: &'static str,
+    level_type: &'a str,
+    generator_settings: &'a str,
     seed: i64,
     centre: [i32; 2],
     radius: i32,
@@ -60,6 +62,8 @@ pub fn write(
     let summary = Summary {
         minecraft_version: MC_VERSION,
         dimension: square.dimension.name(),
+        level_type: &options.level_type,
+        generator_settings: &options.generator_settings,
         seed,
         centre: [square.x, square.z],
         radius: square.radius,

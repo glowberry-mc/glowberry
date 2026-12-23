@@ -1,4 +1,4 @@
-//! Compare saved chunks of a normal world from vanilla and Glowberry.
+//! Compare saved chunks of a world from vanilla and Glowberry.
 
 mod compare;
 mod generate;
@@ -21,6 +21,7 @@ const MARGIN: i32 = 2;
 const USAGE: &str = "usage: cargo xtask worlddiff [--seed 42,123 | --sweep N --sweep-seed U64] [--radius 8] \
                      [--center 0,0] [--slice -20,0,40] [--exact-order] [--twice] [--structures] \
                      [--dimension overworld|the_nether|the_end] \
+                     [--level-type amplified] [--generator-settings JSON] \
                      [--out /tmp/new-directory]";
 
 /// The dimension whose chunks are compared.
@@ -95,6 +96,9 @@ struct Options {
     twice: bool,
     /// Generate both worlds with structures and compare their records.
     structures: bool,
+    /// Both as `server.properties` takes them.
+    level_type: String,
+    generator_settings: String,
     out: PathBuf,
     sweep: Option<sweep::Samples>,
 }
@@ -113,6 +117,8 @@ impl Options {
             exact_order: false,
             twice: false,
             structures: false,
+            level_type: "normal".to_owned(),
+            generator_settings: "{}".to_owned(),
             out: temp_path("glowberry-worlddiff"),
             sweep: None,
         };
@@ -156,6 +162,8 @@ impl Options {
                             })
                             .ok_or("--dimension must be overworld, the_nether or the_end")?;
                 }
+                "--level-type" => options.level_type = value,
+                "--generator-settings" => options.generator_settings = value,
                 "--out" => options.out = value.into(),
                 _ => return Err(format!("unknown argument {arg}\n{USAGE}").into()),
             }
@@ -301,36 +309,34 @@ fn run_seed(
     server: &Path,
 ) -> Result<compare::Report> {
     let started = Instant::now();
+    let world = generate::World {
+        seed,
+        square: square.with_margin(),
+        structures: options.structures,
+        level_type: &options.level_type,
+        generator_settings: &options.generator_settings,
+    };
     let mut worlds = Vec::new();
     let mut generation_seconds = Vec::new();
     for trial in 0..=usize::from(options.twice) {
         let vanilla = work.join(format!("vanilla-{}", trial + 1));
         let glowberry = work.join(format!("glowberry-{}", trial + 1));
-        let bounds = square.with_margin();
         println!("Seed {seed}, run {}: generating vanilla", trial + 1);
         let time = Instant::now();
         let order = if options.exact_order {
-            let order = generate::vanilla_ordered(&vanilla, seed, bounds, options.structures)?;
+            let order = generate::vanilla_ordered(&vanilla, &world)?;
             if trial == 0 {
                 fs::copy(&order, out.join("decoration-order.txt"))?;
             }
             Some(order)
         } else {
-            generate::vanilla(&vanilla, jar, seed, bounds, options.structures, trial > 0)?;
+            generate::vanilla(&vanilla, jar, &world, trial > 0)?;
             None
         };
         let vanilla_seconds = time.elapsed().as_secs_f64();
         println!("Seed {seed}, run {}: generating Glowberry", trial + 1);
         let time = Instant::now();
-        generate::glowberry(
-            &glowberry,
-            server,
-            seed,
-            bounds,
-            options.structures,
-            trial > 0,
-            order.as_deref(),
-        )?;
+        generate::glowberry(&glowberry, server, &world, trial > 0, order.as_deref())?;
         generation_seconds.push([vanilla_seconds, time.elapsed().as_secs_f64()]);
         worlds.push((vanilla, glowberry));
     }

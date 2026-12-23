@@ -65,6 +65,11 @@ impl ChunkBiomes {
     }
 
     fn populate(&mut self, generator: &Generator, chunk_x: i32, chunk_z: i32, memo: &Memo) {
+        if generator.single_biome().is_some() {
+            // Every entry stands for the one biome.
+            self.entries.fill(0);
+            return;
+        }
         generator.prefill_biome_ring(self.origin[0], self.origin[1], memo);
         let biomes = generator.biomes();
         let mut last = None;

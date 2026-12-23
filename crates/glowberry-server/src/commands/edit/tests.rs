@@ -129,12 +129,12 @@ fn block_names_complete_a_part_at_a_time() {
 
 /// Any other feature that goes missing would leave `/place` half finished.
 #[test]
-fn all_but_three_features_can_be_placed() {
+fn all_but_two_features_can_be_placed() {
     let worldgen = Worldgen::load();
     let missing: Vec<_> = Worldgen::feature_ids()
         .filter(|id| !worldgen.configured_feature(id).is_built())
         .collect();
-    let known = ["bonus_chest", "desert_well", "void_start_platform"];
+    let known = ["bonus_chest", "desert_well"];
     assert_eq!(missing, known.map(|name| format!("minecraft:{name}")));
 }
 

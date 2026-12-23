@@ -21,7 +21,7 @@ The tool builds Glowberry in release mode and runs its offline pregenerator
 through the normal generation pipeline. Vanilla runs from the datagen server
 jar or `GLOWBERRY_SERVER_JAR`, on loopback using a free port from 25771 to 25779.
 Running the tool accepts Mojang's EULA for these temporary servers. Vanilla
-uses a peaceful normal world with ticks frozen while generating, and no
+uses a peaceful world with ticks frozen while generating, and no
 structures unless `--structures` is given, which also puts it on easy, as a
 new Glowberry world is. Vanilla still runs generation
 post-processing, so naturally generated bubble columns appear in the saved
@@ -45,6 +45,18 @@ for higher counts of differing block states, with brightness increasing each
 time the count doubles. Each slice compares a single block per pixel. Grey in
 a diff map marks a missing or unfinished chunk. The tool caps the combined
 image buffers at 256 MiB.
+
+## World types
+
+`--level-type` compares any of the [world types](running.md#world-types) and
+`--generator-settings` takes the JSON of a superflat world. Both servers read
+them from `server.properties`.
+
+```sh
+cargo xtask worlddiff --level-type amplified --radius 6 --exact-order
+cargo xtask worlddiff --level-type flat --radius 6 --structures --exact-order \
+  --generator-settings '{"layers":[{"block":"minecraft:stone","height":60}],"features":true,"lakes":true}'
+```
 
 ## World spawn
 

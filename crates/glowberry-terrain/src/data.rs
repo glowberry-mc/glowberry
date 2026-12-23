@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 
-use crate::noise::NoiseParams;
+use crate::{Shape, noise::NoiseParams};
 
 /// Parsed terrain definitions shared across dimensions and seeds. The
 /// generators own their compiled rules, so this can be dropped afterwards.
@@ -15,6 +15,22 @@ impl Worldgen {
             serde_json::from_str(crate::bake::worldgen_json())
                 .expect("the terrain image's worldgen data"),
         )
+    }
+
+    /// As [`Self::load`], with the overworld shaped by `shape`.
+    pub fn shaped(shape: Shape) -> Self {
+        let mut this = Self::load();
+        if let Some(Value::Object(own)) = crate::bake::shape_json(shape) {
+            for (key, value) in own {
+                match (&mut this.0[&key], value) {
+                    (Value::Object(all), Value::Object(own)) if key == "density_function" => {
+                        all.extend(own);
+                    }
+                    (slot, value) => *slot = value,
+                }
+            }
+        }
+        this
     }
 }
 

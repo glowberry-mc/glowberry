@@ -64,8 +64,7 @@ use super::{
     chunk::{Chunk, ChunkPos},
     entity_homes::Homes,
     entity_storage::{EntityRead, EntityStorage, EntityWrite},
-    flat::FlatGenerator,
-    generation::{Done, Pool, Terrain},
+    generation::{Done, Pool, Quick, Terrain},
     maps,
     pipeline::{Pipeline, Stage, Stored},
     poi,
@@ -650,7 +649,7 @@ impl Io {
 
 /// How the IO thread makes chunks the world doesn't have.
 enum Generation {
-    Flat(FlatGenerator),
+    Quick(Quick),
     Staged(Box<Pipeline>),
 }
 
@@ -660,7 +659,7 @@ impl Generation {
             (Some(staged), _) => {
                 Self::Staged(Box::new(Pipeline::new(Pool::start(staged, threads, done))))
             }
-            (None, Terrain::Flat(flat)) => Self::Flat(flat),
+            (None, Terrain::Quick(quick)) => Self::Quick(quick),
             (None, _) => unreachable!("every other terrain is staged"),
         }
     }
@@ -891,7 +890,7 @@ impl Worker {
     fn max_in_flight_writes(&self) -> usize {
         match &self.generation {
             Generation::Staged(pipeline) => (pipeline.max_threads() * 2).min(64),
-            Generation::Flat(_) => 0,
+            Generation::Quick(_) => 0,
         }
     }
 
@@ -1086,9 +1085,11 @@ impl Worker {
             }
             Request::MapWork(work) => match (&self.generation, work) {
                 (Generation::Staged(pipeline), work) => pipeline.map_work(work),
-                (Generation::Flat(flat), maps::Work::Biome(search)) => search.uniform(flat.biome),
-                (Generation::Flat(flat), maps::Work::Structure(layout)) => {
-                    layout.run(|plan, seed| plan.lay_out(flat, seed));
+                (Generation::Quick(quick), maps::Work::Biome(search)) => {
+                    search.uniform(quick.biome());
+                }
+                (Generation::Quick(quick), maps::Work::Structure(layout)) => {
+                    layout.run(|plan, seed| quick.lay_out(plan, seed));
                 }
                 _ => {}
             },
@@ -1126,7 +1127,7 @@ impl Worker {
                 let pos = ChunkPos::of_block(at);
                 let partials = match &self.generation {
                     Generation::Staged(pipeline) => Some(pipeline.as_ref()),
-                    Generation::Flat(_) => None,
+                    Generation::Quick(_) => None,
                 };
                 let found = read(
                     &mut self.storage,
@@ -1149,7 +1150,7 @@ impl Worker {
             Request::FindPoints(batch) => {
                 let partials = match &self.generation {
                     Generation::Staged(pipeline) => Some(pipeline.as_ref()),
-                    Generation::Flat(_) => None,
+                    Generation::Quick(_) => None,
                 };
                 batch.run(|pos| {
                     read(
@@ -1308,7 +1309,7 @@ impl Worker {
                 self.in_flight_prelights -= 1;
                 let chunk = match &mut self.generation {
                     Generation::Staged(pipeline) => pipeline.return_prelight(pos, *region, border),
-                    Generation::Flat(_) => unreachable!(),
+                    Generation::Quick(_) => unreachable!(),
                 };
                 self.finish_prelight(seq, pos, chunk);
             }
@@ -1511,7 +1512,7 @@ impl Worker {
                     Generation::Staged(pipeline) => {
                         pipeline.return_prelight(pos, *region, centre_border)
                     }
-                    Generation::Flat(_) => unreachable!(),
+                    Generation::Quick(_) => unreachable!(),
                 };
                 self.finish_prelight(seq, pos, chunk);
                 ran_inline = true;
@@ -1519,7 +1520,7 @@ impl Worker {
             if !ran_inline {
                 let partials = timing::COORDINATION.measure(|| match &mut self.generation {
                     Generation::Staged(pipeline) => pipeline.sweep(),
-                    Generation::Flat(_) => Vec::new(),
+                    Generation::Quick(_) => Vec::new(),
                 });
                 for (pos, chunk, stage) in partials {
                     self.queue_write(pos, chunk, 0, Some(stage), None);
@@ -1587,7 +1588,7 @@ impl Worker {
                             Generation::Staged(pipeline) => {
                                 pipeline.return_prelight(pos, *region, border)
                             }
-                            Generation::Flat(_) => unreachable!(),
+                            Generation::Quick(_) => unreachable!(),
                         };
                         self.finish_prelight(seq, pos, chunk);
                     }
@@ -1617,7 +1618,7 @@ impl Worker {
         }
         let partials = match &self.generation {
             Generation::Staged(pipeline) => Some(pipeline.as_ref()),
-            Generation::Flat(_) => None,
+            Generation::Quick(_) => None,
         };
         let mut result = read(
             &mut self.storage,
@@ -1660,10 +1661,10 @@ impl Worker {
                 Some(self.with_entities(pos, chunk))
             }
             Ok(None) => {
-                let Generation::Flat(flat) = &self.generation else {
+                let Generation::Quick(quick) = &self.generation else {
                     unreachable!("staged generation is handled above")
                 };
-                let mut chunk = flat.generate();
+                let mut chunk = quick.generate(pos);
                 chunk.dirty = true;
                 Some(self.with_entities(pos, Box::new(chunk)))
             }
@@ -2130,7 +2131,7 @@ mod tests {
     use glowberry_terrain::Scratch;
 
     use super::*;
-    use crate::world::{chunk::MIN_Y, generation::Overworld};
+    use crate::world::{chunk::MIN_Y, flat::FlatGenerator, generation::Overworld};
 
     const ORIGIN: ChunkPos = ChunkPos { x: 0, z: 0 };
 

@@ -23,6 +23,14 @@ Finished overworld worlds still have block-state differences when both servers d
 - Generated bee nests keep their bees.
 - After features and lighting, new normal chunks receive their original farm animals, including biome variants, sheep colours and occasional babies. Superflat worlds skip this step, as vanilla does.
 
+### World types
+
+New worlds can be normal, amplified, large biomes, single biome, superflat, flat in all dimensions or the debug world ([how to choose](running.md#world-types)). The spawn point, structures, `/locate` and maps follow the type.
+
+- **Superflat.** Every shipped preset works through `generator-settings`, with its layers, biome, features, lakes and structure sets. The Void has its stone platform.
+- **Debug world.** It shows every block state and one of each entity. Entities Glowberry doesn't support yet stay in the save but can't be seen.
+- **Bonus chest.** `--bonusChest` places the chest and its torches in the spawn chunk. Glowberry keeps it a block away from the chunk's edge, where vanilla doesn't.
+
 ### Overworld structures
 
 Set `GLOWBERRY_GENERATE_STRUCTURES=false` (or `generate-structures=false`) for a world without structures. Structure comparisons track remaining block-state differences.
@@ -162,7 +170,7 @@ Current redstone limits:
 - **`/fillbiome`.** Paints biomes block by block with an optional filter. Players see the new colours at once.
 - **`/place`.** Puts down a feature, a jigsaw pool, a structure or a template from the game, turned, mirrored, worn by an integrity and seed, or `strict`.
 - **Unloaded chunks.** An edit whose corners are loaded waits for the chunks between them while the game carries on, up to 512 chunks. Vanilla stops its tick for them. If a chunk under the edit can't be read from disk, the command says so and changes nothing.
-- **Current limits.** `/place` says so and changes nothing for desert wells, bonus chests, the void start platform, end cities, any structure in the End, and features written out in the command. Templates from data packs can't be placed yet. The camp cushions in abandoned camps are left out. The editors for structure, jigsaw and test blocks, saving structures and `/test` are missing.
+- **Current limits.** `/place` says so and changes nothing for desert wells, bonus chests, end cities, any structure in the End, and features written out in the command. Templates from data packs can't be placed yet. The camp cushions in abandoned camps are left out. The editors for structure, jigsaw and test blocks, saving structures and `/test` are missing.
 
 ## Data and item commands
 

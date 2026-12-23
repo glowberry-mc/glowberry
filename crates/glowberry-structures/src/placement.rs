@@ -50,6 +50,10 @@ pub trait Terrain {
     fn biome_with_previous(&self, cell: [i32; 3], _last: &mut Option<u16>) -> u16 {
         self.biome(cell)
     }
+    /// The only biome of a world with one, such as a flat world.
+    fn single_biome(&self) -> Option<u16> {
+        None
+    }
     fn sea_level(&self) -> i32;
     fn min_y(&self) -> i32 {
         glowberry_features::value::OVERWORLD.min_y
@@ -215,58 +219,83 @@ fn perimeter(ring: i32) -> impl Iterator<Item = (i32, i32)> {
     })
 }
 
+fn in_nether(tag: TagKey) -> bool {
+    let nether = tags::worldgen_biome::IS_NETHER;
+    tag.ids().iter().any(|&biome| nether.contains(biome))
+}
+
+fn in_overworld(tag: TagKey) -> bool {
+    !tag.ids().is_empty() && !in_nether(tag)
+}
+
 impl Structures {
     /// The structures this crate places block for block. A world never
     /// gets a start it can't build: vanilla would take the saved start as
     /// done and leave the structure out for good.
     pub fn overworld(seed: i64) -> Self {
-        Self::new(seed, false, false)
+        Self::new(seed, seed, false, in_overworld)
     }
 
-    /// Classic flat has a single biome and only one random spread set.
-    pub fn flat_villages(seed: i64, biome: u16) -> Self {
-        let mut structures = Self::overworld(seed);
-        structures.rings.clear();
-        structures
-            .sets
-            .retain(|s| bake::set(usize::from(s.index)).id == "minecraft:villages");
-        for tag in &mut structures.biomes {
-            if tag.is_some_and(|tag| !tag.contains(biome)) {
-                *tag = None;
-            }
+    /// The structures of a world with one biome everywhere.
+    pub fn single_biome(seed: i64, biome: u16) -> Self {
+        Self::new(seed, seed, false, |tag| tag.contains(biome))
+    }
+
+    /// The structures of a flat world: every set `biome` allows, or only
+    /// those also named in `sets`. Flat worlds place their strongholds the
+    /// same whatever the seed.
+    pub fn flat(seed: i64, biome: u16, sets: Option<&[Box<str>]>) -> Self {
+        let mut structures = Self::new(seed, 0, false, |tag| tag.contains(biome));
+        if let Some(sets) = sets {
+            let named = |set: u16| {
+                let id = bake::set(usize::from(set)).id;
+                sets.iter().any(|name| **name == *id)
+            };
+            structures.sets.retain(|set| named(set.index));
+            structures.rings.retain(|(set, _)| named(*set));
         }
         structures
     }
 
+    /// Whether nothing can ever start.
+    pub fn is_empty(&self) -> bool {
+        self.sets.is_empty() && self.rings.is_empty()
+    }
+
+    /// The ids of the sets that can start something here.
+    pub fn sets(&self) -> impl Iterator<Item = &'static str> {
+        let rings = self.rings.iter().map(|(index, _)| *index);
+        self.sets
+            .iter()
+            .map(|set| set.index)
+            .chain(rings)
+            .map(|index| bake::set(usize::from(index)).id)
+    }
+
     /// The Nether's structures, under the same rule.
     pub fn nether(seed: i64) -> Self {
-        Self::new(seed, false, true)
+        Self::new(seed, seed, false, in_nether)
     }
 
     /// Every overworld structure whose start is worked out, placed or not,
     /// for checking starts against vanilla.
     pub fn with_unbuilt(seed: i64) -> Self {
-        Self::new(seed, true, false)
+        Self::new(seed, seed, true, in_overworld)
     }
 
     /// As [`Self::with_unbuilt`], for the Nether.
     pub fn nether_with_unbuilt(seed: i64) -> Self {
-        Self::new(seed, true, true)
+        Self::new(seed, seed, true, in_nether)
     }
 
-    fn new(seed: i64, unbuilt: bool, nether: bool) -> Self {
-        let nether_biomes = tags::worldgen_biome::IS_NETHER;
-        // A structure belongs to the dimension its biomes are in. One of
-        // another dimension could never pass its biome check here, so it
-        // is left with no biomes and never worked out.
+    /// `has_any` says whether the dimension has any of a tag's biomes. A
+    /// structure without one could never pass its biome check here, so it
+    /// is left with no biomes and never worked out.
+    fn new(seed: i64, ring_seed: i64, unbuilt: bool, has_any: impl Fn(TagKey) -> bool) -> Self {
         let biomes: Box<[Option<TagKey>]> = bake::structures()
             .map(|structure| match (structure.kind(), structure.biomes()) {
                 (Kind::Unsupported, _) => None,
-                (_, Biomes::Tag(tag)) => {
-                    let biomes = tag.ids();
-                    let of_nether = biomes.iter().any(|&biome| nether_biomes.contains(biome));
-                    (!biomes.is_empty() && of_nether == nether).then_some(tag)
-                }
+                (_, Biomes::Tag(tag)) => has_any(tag).then_some(tag),
                 (_, Biomes::List(_)) => panic!("{} lists its biomes", structure.id()),
             })
             .collect();
@@ -301,7 +330,7 @@ impl Structures {
         let rings = bake::sets()
             .enumerate()
             .filter(|(_, set)| set.rings.is_some() && enabled(set))
-            .map(|(index, set)| (index as u16, Rings::new(seed, set.rings.unwrap())))
+            .map(|(index, set)| (index as u16, Rings::new(ring_seed, set.rings.unwrap())))
             .collect();
         let has_adapted = bake::sets().filter(|set| enabled(set)).any(|set| {
             set.structures.iter().any(|member| {
@@ -663,7 +692,9 @@ impl Structures {
             .rings
             .iter()
             .find(|(set, _)| self.may_start(usize::from(*set), structures))?;
-        let [x, z] = rings.nearest(from, |pos, last| terrain.biome_with_previous(pos, last))?;
+        let [x, z] = rings.nearest(from, terrain.single_biome(), |pos, last| {
+            terrain.biome_with_previous(pos, last)
+        })?;
         Some((x >> 4, z >> 4))
     }
 

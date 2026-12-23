@@ -44,15 +44,37 @@ pub fn build_server(root: &Path, out: &Path) -> Result<PathBuf> {
     Ok(target.join("release/glowberry"))
 }
 
+/// What both servers generate.
+pub struct World<'a> {
+    pub seed: i64,
+    /// Every chunk to generate, margin included.
+    pub square: Square,
+    pub structures: bool,
+    pub level_type: &'a str,
+    pub generator_settings: &'a str,
+}
+
+impl World<'_> {
+    /// The lines of vanilla's `server.properties` that decide its terrain.
+    fn properties(&self) -> String {
+        format!(
+            "level-seed={}\nlevel-type={}\ngenerator-settings={}\ngenerate-structures={}\n",
+            self.seed,
+            self.level_type,
+            self.generator_settings.replace('\\', "\\\\"),
+            self.structures,
+        )
+    }
+}
+
 pub fn glowberry(
     dir: &Path,
     server: &Path,
-    seed: i64,
-    square: Square,
-    structures: bool,
+    world: &World,
     reverse: bool,
     order: Option<&Path>,
 ) -> Result<()> {
+    let square = world.square;
     fs::create_dir(dir)?;
     let mut command = Command::new("nice");
     command
@@ -69,9 +91,13 @@ pub fn glowberry(
         .env("GLOWBERRY_DATA_DIR", generated_data_dir()?)
         .env("GLOWBERRY_EULA", "true")
         .env("GLOWBERRY_WORLD", "world")
-        .env("GLOWBERRY_LEVEL_TYPE", "normal")
-        .env("GLOWBERRY_SEED", seed.to_string())
-        .env("GLOWBERRY_GENERATE_STRUCTURES", structures.to_string())
+        .env("GLOWBERRY_LEVEL_TYPE", world.level_type)
+        .env("GLOWBERRY_GENERATOR_SETTINGS", world.generator_settings)
+        .env("GLOWBERRY_SEED", world.seed.to_string())
+        .env(
+            "GLOWBERRY_GENERATE_STRUCTURES",
+            world.structures.to_string(),
+        )
         .env("GLOWBERRY_ONLINE_MODE", "false")
         .env("GLOWBERRY_WORLDGEN_THREADS", "2");
     if square.dimension == Dimension::End {
@@ -87,17 +113,18 @@ pub fn glowberry(
         command.arg("--reverse");
     }
     ChildRun::start(command, dir.join("server.log"))?.finish()?;
-    verify_seed(dir, seed)
+    verify_seed(dir, world.seed)
 }
 
-pub fn vanilla_ordered(dir: &Path, seed: i64, square: Square, structures: bool) -> Result<PathBuf> {
+pub fn vanilla_ordered(dir: &Path, world: &World) -> Result<PathBuf> {
+    let square = world.square;
     fs::create_dir(dir)?;
     fs::write(dir.join("eula.txt"), "eula=true\n")?;
     fs::write(
         dir.join("server.properties"),
         format!(
-            "level-seed={seed}\ngenerate-structures={structures}\n\
-             view-distance=2\nsimulation-distance=2\nsync-chunk-writes=false\n"
+            "{}view-distance=2\nsimulation-distance=2\nsync-chunk-writes=false\n",
+            world.properties()
         ),
     )?;
     let tools = workspace_root().join("tools");
@@ -111,34 +138,28 @@ pub fn vanilla_ordered(dir: &Path, seed: i64, square: Square, structures: bool) 
         .env_remove("JAVA_TOOL_OPTIONS")
         .env_remove("_JAVA_OPTIONS");
     ChildRun::start(command, dir.join("server.log"))?.finish()?;
-    verify_seed(dir, seed)?;
+    verify_seed(dir, world.seed)?;
     Ok(dir.join("decoration-order.txt"))
 }
 
-pub fn vanilla(
-    dir: &Path,
-    jar: &Path,
-    seed: i64,
-    square: Square,
-    structures: bool,
-    reverse: bool,
-) -> Result<()> {
+pub fn vanilla(dir: &Path, jar: &Path, world: &World, reverse: bool) -> Result<()> {
+    let square = world.square;
     let port = (25771..=25779)
         .find(|&port| TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok())
         .ok_or("no free loopback port in 25771 to 25779")?;
 
     // A structure's hostile mobs only appear off peaceful, so a structure
     // run takes the difficulty a new Glowberry world has.
-    let difficulty = if structures { "easy" } else { "peaceful" };
+    let difficulty = if world.structures { "easy" } else { "peaceful" };
     fs::create_dir(dir)?;
     fs::write(dir.join("eula.txt"), "eula=true\n")?;
     fs::write(
         dir.join("server.properties"),
         format!(
             "server-ip=127.0.0.1\nserver-port={port}\nonline-mode=false\n\
-             level-type=minecraft:normal\nlevel-seed={seed}\nview-distance=2\n\
-             simulation-distance=2\ngenerate-structures={structures}\ndifficulty={difficulty}\n\
-             pause-when-empty-seconds=-1\nmax-tick-time=-1\nsync-chunk-writes=false\n"
+             {}view-distance=2\nsimulation-distance=2\ndifficulty={difficulty}\n\
+             pause-when-empty-seconds=-1\nmax-tick-time=-1\nsync-chunk-writes=false\n",
+            world.properties()
         ),
     )?;
     let mut command = Command::new("nice");
@@ -210,7 +231,7 @@ pub fn vanilla(
 
     run.send("stop")?;
     run.finish()?;
-    verify_seed(dir, seed)
+    verify_seed(dir, world.seed)
 }
 
 fn verify_seed(dir: &Path, seed: i64) -> Result<()> {

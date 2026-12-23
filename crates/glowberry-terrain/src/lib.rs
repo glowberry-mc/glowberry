@@ -24,7 +24,9 @@ pub use bake::IMAGE;
 pub use biome::{zoom_section, zoom_seed};
 pub use data::{Worldgen, noise_params};
 pub use end::End;
-pub use generator::{BlockBiomes, Carving, Chunk, Estimate, Generator, Scratch, Section};
+pub use generator::{
+    BlockBiomes, Carving, Chunk, Estimate, Generator, Preset, Scratch, Section, Shape,
+};
 pub use nether::Nether;
 pub use structure_density::{Adjustment, StructureDensity};
 pub use temperature::Temperature;

@@ -18,6 +18,8 @@ use std::{
 
 use glowberry_anvil::Difficulty;
 use glowberry_protocol::packets::play::GameMode;
+use serde::Deserialize;
+use serde_json::{Map, Value};
 
 const FILE: &str = "server.properties";
 
@@ -74,6 +76,12 @@ pub struct Config {
     /// The generator for a new world, vanilla's `level-type`. An existing
     /// world keeps the one it was made with.
     pub level_type: LevelType,
+    /// The layers and biome of a new flat world, vanilla's
+    /// `generator-settings`. Other types ignore it, as in vanilla.
+    pub generator_settings: Map<String, Value>,
+    /// A new world gets a chest of supplies by its spawn. Vanilla takes this
+    /// from the command line only.
+    pub bonus_chest: bool,
     /// The seed for a new world, vanilla's `level-seed`: random when `None`.
     pub seed: Option<i64>,
     /// Whether a new world gets structures, vanilla's `generate-structures`.
@@ -233,37 +241,49 @@ impl std::fmt::Debug for Secret {
     }
 }
 
-/// The world types Glowberry can generate.
+/// Vanilla's world types.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LevelType {
     Normal,
     Flat,
+    LargeBiomes,
+    Amplified,
+    SingleBiomeSurface,
+    FlatAllDimensions,
+    Debug,
 }
 
 impl LevelType {
     /// Reads `level-type` as vanilla does: case-insensitive, with or without
-    /// the `minecraft:` namespace, and `default` as the old name of `normal`.
-    /// An unknown type falls back to normal with a warning, as in vanilla;
-    /// vanilla types Glowberry can't generate yet are refused.
-    fn parse(key: &str, value: &str) -> Result<Self, String> {
+    /// the `minecraft:` namespace. An unknown type falls back to normal with
+    /// a warning. That includes the old names of a few.
+    fn parse(key: &str, value: &str) -> Self {
         let value = value.to_lowercase();
         let name = value.strip_prefix("minecraft:").unwrap_or(&value);
         match name {
-            "normal" | "default" => Ok(Self::Normal),
-            "flat" => Ok(Self::Flat),
-            "large_biomes"
-            | "largebiomes"
-            | "amplified"
-            | "single_biome_surface"
-            | "debug_all_block_states" => Err(format!(
-                "{key}: Glowberry can't generate {value} worlds yet, only normal and flat"
-            )),
+            "normal" => Self::Normal,
+            "flat" => Self::Flat,
+            "large_biomes" => Self::LargeBiomes,
+            "amplified" => Self::Amplified,
+            "single_biome_surface" => Self::SingleBiomeSurface,
+            "flat_all_dimensions" => Self::FlatAllDimensions,
+            "debug_all_block_states" => Self::Debug,
             _ => {
                 tracing::warn!("unknown {key} {value:?}, using normal");
-                Ok(Self::Normal)
+                Self::Normal
             }
         }
     }
+}
+
+/// Reads `generator-settings` as vanilla does: a JSON object, or nothing at
+/// all. Whatever follows the object is ignored.
+fn parse_generator_settings(key: &str, value: &str) -> Result<Map<String, Value>, String> {
+    if value.is_empty() {
+        return Ok(Map::new());
+    }
+    Map::deserialize(&mut serde_json::Deserializer::from_str(value))
+        .map_err(|e| format!("{key} must be a JSON object: {e}"))
 }
 
 /// Reads `gamemode` as vanilla does: a name or a numeric id, falling back
@@ -330,6 +350,12 @@ impl Config {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn load(write_defaults: bool) -> Result<Self, String> {
         Self::load_at(Path::new(FILE), write_defaults, |key| env::var_os(key))
+    }
+
+    /// The settings in a file, whatever the environment says.
+    #[cfg(test)]
+    pub(crate) fn from_file(path: &Path) -> Result<Self, String> {
+        Self::load_at(path, false, |_| None)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -415,7 +441,9 @@ impl Config {
         let (key, burst) = get("connection-burst", "8", "GLOWBERRY_CONNECTION_BURST");
         let connection_burst = parse(key, &burst)?;
         let (key, level_type) = get("level-type", "minecraft:normal", "GLOWBERRY_LEVEL_TYPE");
-        let level_type = LevelType::parse(key, &level_type)?;
+        let level_type = LevelType::parse(key, &level_type);
+        let (key, value) = get("generator-settings", "{}", "GLOWBERRY_GENERATOR_SETTINGS");
+        let generator_settings = parse_generator_settings(key, &value)?;
         let (_, seed) = get("level-seed", "", "GLOWBERRY_SEED");
         let (key, structures) = get(
             "generate-structures",
@@ -558,6 +586,8 @@ impl Config {
             session_server: "https://sessionserver.mojang.com".into(),
             world: env("GLOWBERRY_WORLD").map_or_else(|| world.into(), PathBuf::from),
             level_type,
+            generator_settings,
+            bonus_chest: false,
             seed: parse_seed(&seed),
             generate_structures,
             experimental_end: env_text("GLOWBERRY_EXPERIMENTAL_END")
@@ -1129,22 +1159,17 @@ mod tests {
 
     #[test]
     fn level_types_parse_like_vanilla() {
-        assert_eq!(
-            LevelType::parse("level-type", "normal"),
-            Ok(LevelType::Normal)
-        );
-        assert_eq!(
-            LevelType::parse("level-type", "Minecraft:Flat"),
-            Ok(LevelType::Flat)
-        );
-        assert_eq!(
-            LevelType::parse("level-type", "default"),
-            Ok(LevelType::Normal)
-        );
-        assert!(LevelType::parse("level-type", "amplified").is_err());
-        assert_eq!(
-            LevelType::parse("level-type", "nonsense"),
-            Ok(LevelType::Normal)
-        );
+        for (name, level_type) in [
+            ("normal", LevelType::Normal),
+            ("Minecraft:Flat", LevelType::Flat),
+            ("large_biomes", LevelType::LargeBiomes),
+            // Vanilla's older names for the types are gone.
+            ("largebiomes", LevelType::Normal),
+            ("default", LevelType::Normal),
+            ("other:flat", LevelType::Normal),
+            ("", LevelType::Normal),
+        ] {
+            assert_eq!(LevelType::parse("level-type", name), level_type, "{name:?}");
+        }
     }
 }

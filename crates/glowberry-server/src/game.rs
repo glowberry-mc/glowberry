@@ -861,6 +861,8 @@ impl Game {
             notices,
             saving: false,
             shared,
+            // Vanilla freezes the debug world each time it starts.
+            pace: pace::Pace::new(world.is_debug()),
             world,
             players: Vec::new(),
             views_changed: false,
@@ -880,7 +882,6 @@ impl Game {
             ticks: 0,
             tab_stats: None,
             tick_times: stats::TickTimes::new(),
-            pace: pace::Pace::default(),
             status_at: Instant::now(),
             #[cfg(not(target_arch = "wasm32"))]
             heartbeat_at: Instant::now(),

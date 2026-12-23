@@ -37,7 +37,7 @@ For `server.properties`, environment overrides, compiled mods, WASM plugins and 
 
 | Area | Status |
 | --- | --- |
-| Accounts and worlds | Online Microsoft auth or offline mode, skins, chat, vanilla 26.4 Anvil saves (normal and flat worlds) |
+| Accounts and worlds | Online Microsoft auth or offline mode, skins, chat, vanilla 26.4 Anvil saves, every vanilla world type |
 | Survival | Digging, drops, health, hunger, suffocation, crafting, recipe book, chests, barrels, furnaces, experience, status effects, enchanting, anvils, grindstones |
 | World generation | Overworld terrain, caves, biomes, structures, water, lava, cauldrons, gravity blocks, leaf decay; Nether terrain, biomes and structures (opened on demand); experimental End islands, biomes, spikes, chorus and exit portal |
 | Mobs | Farm animals (with breeding), villagers (trades, jobs, schedules, breeding), zombies, frostbite, creepers, skeletons, strays, spiders, cave spiders, slimes, endermen, blazes, wither skeletons, magma cubes, ghasts, happy ghasts, breezes, wardens, allays, striders, piglins, brutes, zombified piglins, hoglins, zoglins; natural spawning, spawners and trial spawners |

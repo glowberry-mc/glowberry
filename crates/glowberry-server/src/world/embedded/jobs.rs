@@ -102,17 +102,15 @@ impl Source {
         let mut data = settings;
         let seed = data.get_i64();
         let structures = data.get_u8() != 0;
-        let generator: Arc<dyn Staged> = match dimension {
-            Dimension::Overworld if data.get_u8() != 0 => {
-                let nbt = glowberry_nbt::read_disk_compound_slice(&mut data, Limits::unlimited())
-                    .unwrap();
-                let flat = FlatGenerator::from_settings(nbt.compound("settings").unwrap()).unwrap();
-                Terrain::flat(flat, seed, true).staged().unwrap()
-            }
-            Dimension::Overworld => Arc::new(Overworld::new(seed, structures)),
-            Dimension::Nether => Arc::new(Nether::new(seed, structures)),
-            Dimension::End => Arc::new(generation::End::new(seed)),
+        let source = if data.get_u8() != 0 {
+            let saved =
+                glowberry_nbt::read_disk_compound_slice(&mut data, Limits::unlimited()).unwrap();
+            preset::Source::read(dimension, &saved).unwrap()
+        } else {
+            preset::Source::OWN
         };
+        let terrain = source.terrain(dimension, seed, structures);
+        let generator = terrain.staged().unwrap();
         Self {
             dimension,
             settings: settings.into(),
@@ -305,14 +303,13 @@ pub(in crate::world) struct Loans {
 
 impl Loans {
     pub(in crate::world) fn new(dimension: Dimension, terrain: &Terrain, base: u64) -> Self {
-        let (seed, structures, flat) = terrain.worker_settings();
+        let (seed, structures, saved) = terrain.worker_settings();
         let mut settings = Vec::new();
         settings.put_i64(seed);
         settings.put_u8(structures as u8);
-        settings.put_u8(flat.is_some() as u8);
-        if let Some(flat) = flat {
-            glowberry_nbt::write_disk_buf(&mut settings, "", &Tag::compound(flat.settings()))
-                .unwrap();
+        settings.put_u8(saved.is_some() as u8);
+        if let Some(saved) = saved {
+            glowberry_nbt::write_disk_buf(&mut settings, "", &Tag::compound(saved)).unwrap();
         }
         Self {
             dimension,
@@ -558,6 +555,7 @@ fn stage_of(job: &Job) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::world::flat::FlatGenerator;
 
     #[test]
     fn mismatched_reply_headers_leave_the_loan_outstanding() {
