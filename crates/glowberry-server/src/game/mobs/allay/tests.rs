@@ -545,7 +545,7 @@ impl Watch {
         let saved = self.saved.take();
         if let Some(row) = rows.iter().find_map(|row| row.strip_prefix("saved ")) {
             // Its place is only put right at the end of a tick.
-            const LOOSE: [&str; 8] = [
+            const LOOSE: [&str; 9] = [
                 "Pos",
                 "Motion",
                 "Rotation",
@@ -554,6 +554,8 @@ impl Watch {
                 "fall_distance",
                 "Brain",
                 "attributes",
+                // One in twenty, by chance.
+                "LeftHanded",
             ];
             let show = |nbt: &Compound| {
                 let mut keys = nbt
@@ -998,4 +1000,86 @@ fn an_allay_on_top_of_its_note_block_drops_the_item_still() {
             .iter()
             .all(|vel| vel[0] == 0. && vel[1] <= 0. && vel[2] == 0.)
     );
+}
+
+/// Plays a plot until the player has all three diamonds. How long it took.
+fn delivery(watch: &mut Watch, plot: &Plot) -> Option<i64> {
+    let (mut done, mut tick) = (None, 0);
+    watch.play(plot, 400, |watch| {
+        if done.is_none() && pocketed(watch, 0) == 3 {
+            done = Some(tick);
+        }
+        tick += 1;
+    });
+    done
+}
+
+const DELIVERIES: &str = include_str!("../../../../../../tools/mob-probe/allay-deliveries.txt");
+
+/// A mob's goals have a turn every other tick and an allay's round is an even
+/// number of ticks, so its errands can't wait for that turn: half of them
+/// would never see it.
+#[test]
+fn a_delivery_starts_on_any_tick() {
+    let (_dir, mut watch) = Watch::open();
+    let plots = plots(DELIVERIES);
+    for id in 0..8 {
+        // An odd or even id is what picks a mob's ticks.
+        let next = &mut watch.replay.game.next_entity_id;
+        *next += (*next + id) & 1;
+        let took = delivery(&mut watch, &plots[0]);
+        assert!(took.is_some_and(|ticks| ticks < 200), "{id}: {took:?}");
+    }
+}
+
+/// Where an allay wanders is up to chance, so this compares the spread of
+/// how long deliveries take.
+#[test]
+fn deliveries_take_as_long_as_vanillas() {
+    let Some(path) = std::env::var_os("GLOWBERRY_ALLAY_DELIVERIES") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let mut theirs = Vec::new();
+    for case in trace.split("\ncase ").skip(1) {
+        let (mut tick, mut got) = (0, 0);
+        for row in case.lines() {
+            let f = row.split(' ').collect::<Vec<_>>();
+            match f[..] {
+                ["t", now, ..] => tick = now.parse().unwrap(),
+                ["see", "0", "take", _, "P0", count] => {
+                    got += count.parse::<i32>().unwrap();
+                    if got == 3 {
+                        theirs.push(tick);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let (_dir, mut watch) = Watch::open();
+    let mut ours = plots(DELIVERIES)
+        .iter()
+        .map(|plot| delivery(&mut watch, plot).unwrap_or(i64::MAX))
+        .collect::<Vec<_>>();
+    for times in [&mut ours, &mut theirs] {
+        times.sort_unstable();
+        let at = |share: usize| times[(times.len() - 1) * share / 100];
+        println!(
+            "{} runs: {:?}",
+            times.len(),
+            [0, 10, 50, 90, 95, 100].map(at)
+        );
+    }
+    // The widest gap between the two spreads. Two samples of 200 from the
+    // same one are this far apart once in a thousand times.
+    let share = |times: &[i64], tick| {
+        times.partition_point(|&time| time <= tick) as f64 / times.len() as f64
+    };
+    let gap = ours
+        .iter()
+        .chain(&theirs)
+        .map(|&tick| (share(&ours, tick) - share(&theirs, tick)).abs())
+        .fold(0., f64::max);
+    assert!(gap < 0.195, "{gap}\n{ours:?}\n{theirs:?}");
 }

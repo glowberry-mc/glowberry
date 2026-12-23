@@ -1187,6 +1187,12 @@ nothing to do. Set `GLOWBERRY_ALLAY_IDLE_TRACE` to its `allay-idle.txt` for
 `idle_allays_drift_like_vanilla`, which compares how much they move and how far
 they get.
 
+`tools/mob-probe/run.sh "$ref/deliveries" allays allay-deliveries` times 200
+deliveries of three diamonds from eight blocks away, with every random draw
+left alone. Set `GLOWBERRY_ALLAY_DELIVERIES` to its `allay-deliveries.txt` for
+`deliveries_take_as_long_as_vanillas`, which compares the spread. All of
+vanilla's arrive, 80 to 136 ticks after the player came, half of them within 110.
+
 ## Sniffers
 
 ```sh
@@ -1271,7 +1277,20 @@ last put. One the server moves from the keys saves its speed and carries on.
 `shed-gear.txt` kills mobs in various gear. What drops leaves its slot on the
 same tick, for viewers and in the save, and its drop chance stays. Anything
 else, a vanishing item included, stays on until the body goes.
-`a_dying_mob_wears_only_what_it_kept` checks a zombie over a restart.
+`a_dying_mob_wears_only_what_it_kept` checks a zombie and a pig over a restart.
+
+```sh
+tools/mob-probe/run.sh "$ref/gear" happy-ghasts gear
+GLOWBERRY_GEAR_TRACE="$ref/gear/gear.txt" cargo test -p glowberry-server --lib gear_matches_vanilla -- --nocapture
+```
+
+`gear.txt` dresses 81 of every kind of mob in all eight slots and kills them in
+groups. Every kind drops by the same rules. A drop chance above 1 always drops
+and any other needs a player's hit, where Looting helps. The young of a mob
+that grows up drop nothing, whatever the chance. Small zombies, piglins and
+others that stay small do. `mob_drops` stops all of it except what an allay
+holds and what a copper golem is sure to drop. The replay needs the same slots
+wherever chance plays no part and compares the totals where it does.
 
 ## Horses, llamas and camels
 
@@ -1288,6 +1307,17 @@ The plot then offers a chest, saddle, horse armour and carpet, checks the
 body slot and puts seven diamonds in the first available pack slot. The
 jump rows measure the initial full-charge impulse with forward input,
 before collision or drag. The client normally simulates this step.
+
+```sh
+tools/mob-probe/run.sh "$ref/jumps" happy-ghasts mount-jumps
+GLOWBERRY_MOUNT_JUMPS="$ref/jumps/mount-jumps.txt" cargo test -p glowberry-server --lib mount_jumps_match_vanilla
+```
+
+`mount-jumps.txt` lets go of the jump key as a mount settles, in the air and
+between two jumps, with the server moving it from the keys. A horse saves the
+jump for its landing. A camel only dashes from the ground and forgets the rest,
+which includes the two ticks a `NoAI` camel takes to touch down once ridden.
+The dash adds to the camel's fall speed at rest instead of replacing it.
 The breeding rows use the same two parent types and reseed immediately
 before producing a child. A direct offspring call bypasses eligibility,
 so a returned child alone does not establish whether a pair can breed.

@@ -516,6 +516,7 @@ const SNOW_GOLEM: MobType = MobType {
         step: "",
     },
     hooks: MobHooks {
+        no_young: true,
         experience: Some(|_, _| 0),
         water_sensitive: true,
         read_field: Some(|mob, key, value| {

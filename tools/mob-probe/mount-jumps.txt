@@ -1,0 +1,66 @@
+# When a mount jumps for a rider who let go of the key early, for TrialProbe.
+# The server moves the mount, as it does for a client that sends only keys.
+
+each 0 1 3
+case dash_still_% 30
+0 fresh
+0 lean
+0 tie
+0 pilot 0
+0 mode 0 survival
+0 at 0 8.5 160 6.5
+0 cmd summon camel 8.5 160 8.5 {NoAI:1b,equipment:{saddle:{id:"minecraft:saddle"}},Passengers:[{id:"minecraft:pig",NoAI:1b}]}
+10 interact 0 E0
+1% leap 0 90
+
+each 0 1 3
+case dash_fresh_% 30
+0 fresh
+0 lean
+0 tie
+0 pilot 0
+0 mode 0 survival
+0 at 0 8.5 160 6.5
+0 cmd summon camel 8.5 160 8.5 {equipment:{saddle:{id:"minecraft:saddle"}}}
+10 interact 0 E0
+1% leap 0 90
+
+each 0 1 3
+case hop_still_% 30
+0 fresh
+0 lean
+0 tie
+0 pilot 0
+0 mode 0 survival
+0 at 0 8.5 160 6.5
+0 cmd summon horse 8.5 160 8.5 {NoAI:1b,Tame:1b,equipment:{saddle:{id:"minecraft:saddle"}}}
+10 interact 0 E0
+1% leap 0 90
+
+# In the air when the key is let go
+
+each camel horse
+case air_% 50
+0 fresh
+0 lean
+0 tie
+0 pilot 0
+0 mode 0 survival
+0 at 0 8.5 166 6.5
+0 cmd summon % 8.5 166 8.5 {NoAI:1b,Tame:1b,equipment:{saddle:{id:"minecraft:saddle"}}}
+10 interact 0 E0
+13 leap 0 90
+
+each camel horse
+case twice_% 100
+0 fresh
+0 lean
+0 tie
+0 pilot 0
+0 mode 0 survival
+0 at 0 8.5 160 6.5
+0 cmd summon % 8.5 160 8.5 {Tame:1b,equipment:{saddle:{id:"minecraft:saddle"}}}
+10 interact 0 E0
+15 leap 0 90
+20 leap 0 90
+80 leap 0 40

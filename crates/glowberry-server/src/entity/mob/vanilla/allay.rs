@@ -64,6 +64,9 @@ pub struct Allay {
     pub errand: Option<Errand>,
     /// The last item it saw and wanted, by network id.
     pub spotted: i32,
+    /// Where that item was last. It heads there until its next look around,
+    /// even once the item has gone.
+    pub lay: BlockPos,
     /// Turns into a delivery, or zero.
     pub round: u8,
 }
@@ -220,8 +223,8 @@ pub(super) static ALLAY: MobType = MobType {
             let held = mob.equipment("mainhand");
             if !held.is_empty() && !crate::loot::vanishes(&held) {
                 stacks.push(held);
+                mob.hold(&ItemStack::EMPTY);
             }
-            mob.hold(&ItemStack::EMPTY);
             stacks
         }),
         sound: Some(|mob, action| match action {

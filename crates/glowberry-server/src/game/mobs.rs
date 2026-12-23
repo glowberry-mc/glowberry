@@ -25,6 +25,8 @@ mod enderman;
 mod farm;
 mod frog;
 mod frostbite;
+#[cfg(test)]
+mod gear_tests;
 mod ghast;
 mod guardian;
 pub(crate) mod happy_ghast;
@@ -1312,7 +1314,11 @@ impl Game {
                 }),
             );
             if let Some(belongings) = self.entities.mob(slot).ty.hooks.belongings {
-                for stack in belongings(self.entities.mob_mut(slot)) {
+                let mob = self.entities.mob_mut(slot);
+                shed.extend(mob.equipped().map(|(wire, ..)| wire));
+                let stacks = belongings(mob);
+                shed.retain(|&mut wire| !mob.equipped().any(|(kept, ..)| kept == wire));
+                for stack in stacks {
                     self.mob_drop(pos, stack);
                 }
             }
@@ -2473,54 +2479,91 @@ mod tests {
         use crate::world::chunk::ChunkPos;
         use glowberry_nbt::{Compound, Tag};
 
-        let dir = TestWorld(
-            std::env::temp_dir().join(format!("glowberry-shed-{}", uuid::Uuid::new_v4())),
-        );
-        let mut game = open_game(&dir.0);
-        load(&mut game, ChunkPos { x: 0, z: 0 });
-        let gear = |id: &str| Tag::compound(Compound::new().with("id", id).with("count", 1));
-        let data = Compound::new()
-            .with("NoAI", true)
-            .with(
-                "equipment",
-                Compound::new()
-                    .with("head", gear("minecraft:golden_helmet"))
-                    .with("chest", gear("minecraft:iron_chestplate")),
-            )
-            .with(
-                "drop_chances",
-                Compound::new().with("head", 2_f32).with("chest", 0_f32),
+        // One that fights and one that doesn't.
+        for kind in ["minecraft:zombie", "minecraft:pig"] {
+            let dir = TestWorld(
+                std::env::temp_dir().join(format!("glowberry-shed-{}", uuid::Uuid::new_v4())),
             );
-        let zombie = game
-            .summon("minecraft:zombie", [8.5, -60., 8.5], data)
-            .unwrap();
-        game.damage_mob(zombie, 100., "minecraft:generic", None, 0, false);
-        game.tick_entities();
+            let mut game = open_game(&dir.0);
+            load(&mut game, ChunkPos { x: 0, z: 0 });
+            let gear = |id: &str| Tag::compound(Compound::new().with("id", id).with("count", 1));
+            let data = Compound::new()
+                .with("NoAI", true)
+                .with(
+                    "equipment",
+                    Compound::new()
+                        .with("head", gear("minecraft:golden_helmet"))
+                        .with("chest", gear("minecraft:iron_chestplate")),
+                )
+                .with(
+                    "drop_chances",
+                    Compound::new().with("head", 2_f32).with("chest", 0_f32),
+                );
+            let mob = game.summon(kind, [8.5, -60., 8.5], data).unwrap();
+            game.damage_mob(mob, 100., "minecraft:generic", None, 0, false);
+            game.tick_entities();
 
-        let slot = game.entities.mob_slots().next().unwrap();
-        let mob = game.entities.mob(slot);
-        assert!(mob.health <= 0.);
-        let worn = mob.equipped().map(|(slot, ..)| slot).collect::<Vec<_>>();
-        assert_eq!(worn, [4]);
-        assert_eq!(mob.equipment_drop_chance("head"), 2.);
-        let shown = encode(&play::SetEquipment {
-            entity_id: mob.id,
-            slots: &[(4, mob.equipment("chest"))],
-        });
-        assert!(pairing(mob).contains(&shown));
+            let slot = game.entities.mob_slots().next().unwrap();
+            let mob = game.entities.mob(slot);
+            assert!(mob.health <= 0.);
+            let worn = mob.equipped().map(|(slot, ..)| slot).collect::<Vec<_>>();
+            assert_eq!(worn, [4]);
+            assert_eq!(mob.equipment_drop_chance("head"), 2.);
+            let shown = encode(&play::SetEquipment {
+                entity_id: mob.id,
+                slots: &[(4, mob.equipment("chest"))],
+            });
+            assert!(pairing(mob).contains(&shown));
 
-        // A save leaves the body out, so the helmet on the ground is the only
-        // one there is.
-        game.shutdown();
-        let mut game = open_game(&dir.0);
-        load(&mut game, ChunkPos { x: 0, z: 0 });
-        let items = game.entities.slots().map(|slot| game.entities.item(slot));
-        let items = items.map(|item| item.stack.item().name().to_owned());
-        let gear = items
-            .filter(|name| name.contains("golden_") || name.contains("iron_"))
-            .collect::<Vec<_>>();
-        assert_eq!(gear, ["minecraft:golden_helmet"]);
-        assert_eq!(game.entities.mob_slots().count(), 0);
-        game.shutdown();
+            // A save leaves the body out, so the helmet on the ground is the only
+            // one there is.
+            game.shutdown();
+            let mut game = open_game(&dir.0);
+            load(&mut game, ChunkPos { x: 0, z: 0 });
+            let items = game.entities.slots().map(|slot| game.entities.item(slot));
+            let items = items.map(|item| item.stack.item().name().to_owned());
+            let gear = items
+                .filter(|name| name.contains("golden_") || name.contains("iron_"))
+                .collect::<Vec<_>>();
+            assert_eq!(gear, ["minecraft:golden_helmet"]);
+            assert_eq!(game.entities.mob_slots().count(), 0);
+            game.shutdown();
+        }
+    }
+
+    /// The young of a mob that grows up keep even what is sure to drop.
+    #[test]
+    fn only_mobs_that_grow_up_are_too_young_to_drop_their_gear() {
+        use glowberry_nbt::{Compound, Tag};
+
+        for (kind, drops) in [
+            ("pig", false),
+            ("hoglin", false),
+            ("strider", false),
+            ("zombie", true),
+            ("piglin", true),
+        ] {
+            let mut mob = Mob::new(test_type(kind), 1, [0.; 3]);
+            let gem = Compound::new()
+                .with("id", "minecraft:diamond")
+                .with("count", 1);
+            let extra = Compound::new()
+                .with(
+                    "equipment",
+                    Compound::new().with("offhand", Tag::compound(gem)),
+                )
+                .with("drop_chances", Compound::new().with("offhand", 2_f32));
+            mob.extra = Some(std::sync::Arc::new(extra));
+            mob.set_age(-24_000);
+            let mut rng = crate::rng::Rng::seeded(1);
+            let left = loot::mob_equipment_drops(&mob, 0., &mut rng);
+            assert_eq!(!left.is_empty(), drops, "{kind}");
+            mob.set_age(0);
+            assert_eq!(
+                loot::mob_equipment_drops(&mob, 0., &mut rng).len(),
+                1,
+                "{kind}"
+            );
+        }
     }
 }

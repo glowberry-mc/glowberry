@@ -75,6 +75,7 @@ pub(super) static GOLEM: MobType = MobType {
     },
     hooks: MobHooks {
         partial_visits: true,
+        belongings: Some(Mob::shed_kept),
         data: Some(|| {
             Box::new(Golem {
                 next: -1,

@@ -28,6 +28,8 @@ struct Trace {
     tame: i32,
     vehicle: i32,
     seats: usize,
+    /// The vehicle stands on something, as far as the server has said.
+    landed: bool,
     menu: i32,
     source: i16,
     stored: bool,
@@ -39,6 +41,7 @@ static TRACE: Mutex<Trace> = Mutex::new(Trace {
     tame: 0,
     vehicle: 0,
     seats: 0,
+    landed: false,
     menu: 0,
     source: 0,
     stored: false,
@@ -60,6 +63,7 @@ pub(super) async fn handle(bot: Client, event: Event, restart: bool) -> Result<(
                 Packet::EntityEvent(p) if p.event_id == 7 => t.tame = p.entity_id.0,
                 Packet::SetPassengers(p) => {
                     if p.passengers.contains(&bot.minecraft_id()?) {
+                        t.landed &= t.vehicle == p.vehicle.0;
                         t.vehicle = p.vehicle.0;
                         t.seats = p.passengers.len();
                     } else if t.vehicle == p.vehicle.0 {
@@ -69,6 +73,7 @@ pub(super) async fn handle(bot: Client, event: Event, restart: bool) -> Result<(
                 }
                 Packet::EntityPositionSync(p) if p.id.0 == t.vehicle => {
                     let at = p.position.end_position();
+                    t.landed = p.on_ground;
                     t.jump |= at.y > -59.5 && p.id.0 == t.tame;
                     t.dash |= at.z > 24. && t.seats == 2;
                 }
@@ -238,6 +243,11 @@ async fn run(bot: &Client, restart: bool) -> Result<()> {
     bot.wait_ticks(3).await;
     interact(bot, &camel)?;
     wait_for(bot, "camel seats", || Ok(TRACE.lock().unwrap().seats == 2)).await?;
+    // It touches down once somebody drives it, and a dash before that is lost.
+    wait_for(bot, "camel did not land", || {
+        Ok(TRACE.lock().unwrap().landed)
+    })
+    .await?;
     command(bot, Action::StartRidingJump)?;
     wait_for(bot, "camel did not dash", || {
         Ok(TRACE.lock().unwrap().dash || camel.position()?.z > 24.)

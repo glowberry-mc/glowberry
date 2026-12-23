@@ -1560,10 +1560,13 @@ pub(super) fn parse_item_stack(reader: &mut Cursor<'_>) -> Result<ItemStack, Com
                         CommandError::at("arguments.item.component.malformed", val_start)
                     })?;
                 }
-                // The id of the data may come without its namespace.
+                // The ids in these may come without their namespace.
                 if matches!(
                     full_comp.as_str(),
-                    "minecraft:entity_data" | "minecraft:block_entity_data"
+                    "minecraft:entity_data"
+                        | "minecraft:block_entity_data"
+                        | "minecraft:enchantments"
+                        | "minecraft:stored_enchantments"
                 ) && let Some(full) =
                     ComponentType::from_name(&full_comp).and_then(|ty| ty.canonical_nbt(&tag))
                 {
@@ -1913,6 +1916,15 @@ mod tests {
             Some(5)
         );
         assert!(sword.has_unit_component("minecraft:unbreakable"));
+
+        let sword = |enchantment: &str| {
+            let text = format!("iron_sword[enchantments={{{enchantment}:3}}]");
+            let stack = parse_item_stack(&mut Cursor::new(&text, 0)).ok()?;
+            stack.to_nbt(|_| {})
+        };
+        assert!(sword("looting").is_some());
+        assert!(sword("looting") == sword("\"minecraft:looting\""));
+        assert!(sword("no_such_thing").is_none());
 
         let mut cursor = Cursor::new("minecraft:stone[max_stack_size=16,!minecraft:rarity]", 0);
         let stone = parse_item_stack(&mut cursor).ok().unwrap();

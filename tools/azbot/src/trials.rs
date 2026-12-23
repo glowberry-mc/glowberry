@@ -5,7 +5,7 @@ use azalea::{
     BlockPos,
     core::{direction::Direction, entity_id::MinecraftEntityId},
     ecs::query::With,
-    entity::metadata::{Breeze, Silverfish},
+    entity::metadata::{Breeze, Item, ItemItem, Silverfish},
     prelude::*,
     protocol::packets::game::{
         ClientboundGamePacket as Packet,
@@ -204,6 +204,14 @@ async fn check(bot: &Client) -> Result<()> {
         .minecraft_id()?;
     kill(bot, breeze).await?;
     wait_for(bot, "the breeze dropped no rod", || {
+        // It slides on after a last leap, away from what it dropped.
+        let rod = bot.nearest_entity_by::<&ItemItem, With<Item>>(|item: &ItemItem| {
+            item.0.kind() == ItemKind::BreezeRod
+        })?;
+        if let Some(rod) = rod {
+            let at = rod.position()?;
+            bot.write_command_packet(&format!("tp @s {:.3} -60 {:.3}", at.x, at.z));
+        }
         Ok(count(bot, ItemKind::BreezeRod)? > 0)
     })
     .await?;
