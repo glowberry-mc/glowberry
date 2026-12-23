@@ -260,9 +260,10 @@ async fn bees(bot: &Client) -> eyre::Result<()> {
     wait_for(bot, "No bee left the hive", || Ok(bee()?.is_some())).await?;
     let worker = bee()?.ok_or_else(|| eyre::eyre!("Bee left tracking range"))?;
     WORKER.store(worker.minecraft_id()?.0, Relaxed);
-    // Allow for the initial search and flight as well as the 400 ticks of hovering.
+    // A trip is usually about 500 ticks, 400 of them hovering. A few workers crawl
+    // to the flower, run out of time and start again after about 850.
     let mut visited = false;
-    for _ in 0..420 {
+    for _ in 0..1350 {
         if let Ok(pos) = worker.position() {
             visited |= (pos.x - 42.5).abs() < 0.5 && (pos.z - 43.5).abs() < 0.5;
         }
