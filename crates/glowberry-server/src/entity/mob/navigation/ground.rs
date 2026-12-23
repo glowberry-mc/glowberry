@@ -441,6 +441,7 @@ impl Ground {
         let width = (width + 1.0).floor() as i32;
         let height = (height + 1.0).floor() as i32;
         let mut worst = feet;
+        let mut footing = Surface::Air;
         for x in 0..width {
             for z in 0..width {
                 for y in 0..height {
@@ -468,10 +469,18 @@ impl Ground {
                     if surface.penalty() > worst.penalty() {
                         worst = surface;
                     }
+                    if y == 0 && surface != Surface::Air {
+                        footing = surface;
+                    }
                 }
             }
         }
-        worst
+        // Anything wide can stand on a ledge with the rest of it over the edge.
+        if worst == Surface::Air {
+            footing
+        } else {
+            worst
+        }
     }
 
     fn surface_at(&self, view: &mut View<'_>, mob: &Mob, pos: BlockPos) -> Surface {
@@ -689,6 +698,12 @@ impl Navigation for Ground {
         [f64::from(node.x) + offset, y, f64::from(node.z) + offset]
     }
 
+    /// A wide mob aims for where its middle belongs but is there as soon as it
+    /// is near the cell's own.
+    fn passed(&self, mob: &Mob, node: BlockPos, [_, y, _]: [f64; 3]) -> bool {
+        mob.at_waypoint([f64::from(node.x) + 0.5, y, f64::from(node.z) + 0.5])
+    }
+
     fn sample(&self, view: &mut View<'_>, mob: &Mob, rng: &mut Rng, panic: bool) -> Destinations {
         let mut water = Destinations::new();
         let start = block_at(mob.pos);
@@ -749,6 +764,21 @@ impl Navigation for Ground {
         water.extend(grass);
         water.extend(other);
         water
+    }
+
+    fn surfaces(&self, view: &mut View<'_>, guess: BlockPos) -> Option<BlockPos> {
+        let solid = |at| view.terrain.block(at).data().is_solid();
+        if !view.loaded(guess)
+            || !(MIN_Y..=TOP).contains(&guess.y)
+            || !solid(shift(guess, 0, -1, 0))
+        {
+            return None;
+        }
+        let up = (0..=TOP - guess.y).find(|&up| !solid(shift(guess, 0, up, 0)))?;
+        let at = shift(guess, 0, up, 0);
+        let safe =
+            view.surface(at).penalty() == 0.0 && view.terrain.block(at).data().fluid.is_empty();
+        safe.then_some(at)
     }
 
     fn step_height(&self) -> f64 {

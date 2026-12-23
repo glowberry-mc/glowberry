@@ -1,0 +1,140 @@
+# Sniffer eggs and what sniffers dig up, for TrialProbe. The plots are copied
+# from the spawn probe's site, so player 0 is 00000000-0000-0000-0000-000000000001.
+
+case moss0 4330
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 160 11.5
+0 at 1 18.5 160 8.5
+0 cmd setblock 8 159 8 moss_block
+0 put sniffer_egg[hatch=0]
+1 due
+101 resave
+102 due
+4310 due
+4310 save
+
+case moss1 4330
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 160 11.5
+0 at 1 18.5 160 8.5
+0 cmd setblock 8 159 8 moss_block
+0 put sniffer_egg[hatch=1]
+1 due
+101 resave
+102 due
+4310 due
+4310 save
+
+case moss2 4330
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 160 11.5
+0 at 1 18.5 160 8.5
+0 cmd setblock 8 159 8 moss_block
+0 put sniffer_egg[hatch=2]
+1 due
+101 resave
+102 due
+4310 due
+4310 save
+
+case stone1 8310
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 160 11.5
+0 at 1 18.5 160 8.5
+0 put sniffer_egg[hatch=1]
+1 due
+8305 due
+
+case swap 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 160 11.5
+0 at 1 18.5 160 8.5
+0 put sniffer_egg
+1 due
+10 cmd setblock 8 159 8 moss_block
+11 due
+20 cmd setblock 8 159 8 air
+21 due
+30 put sniffer_egg[hatch=1]
+31 due
+
+case use_grass 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 160 11.5
+0 at 1 18.5 160 8.5
+0 mode 0 survival
+0 hold 0 sniffer_egg 3
+0 cmd setblock 8 159 8 grass_block
+5 use 0 8 159 8 up
+6 due
+20 mine 0 8 160 8
+30 pockets 0
+
+case use_moss 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 160 11.5
+0 at 1 18.5 160 8.5
+0 cmd setblock 8 159 8 moss_block
+0 mode 0 survival
+0 hold 0 sniffer_egg 3
+5 use 0 8 159 8 up
+6 due
+20 mine 0 8 160 8
+
+case replace 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 160 11.5
+0 at 1 18.5 160 8.5
+0 cmd setblock 8 159 8 moss_block
+0 put sniffer_egg
+1 due
+10 put sniffer_egg[hatch=1]
+11 due
+
+case water 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 160 11.5
+0 at 1 18.5 160 8.5
+0 put sniffer_egg
+5 cmd setblock 9 160 8 water
+40 due
+
+case piston 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 160 11.5
+0 at 1 18.5 160 8.5
+0 put sniffer_egg
+5 cmd setblock 7 160 8 piston[facing=east]
+6 cmd setblock 6 160 8 redstone_block
+
+case tnt 40
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 160 11.5
+0 at 1 18.5 160 8.5
+0 put sniffer_egg
+5 cmd summon tnt 10.5 160 8.5 {fuse:5}
+
+case plant 40
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 160 11.5
+0 at 1 18.5 160 8.5
+0 mode 0 survival
+0 cmd fill 7 159 8 9 159 8 farmland[moisture=7]
+0 hold 0 torchflower_seeds 3
+5 use 0 8 159 8 up
+6 hold 0 pitcher_pod 3
+7 use 0 9 159 8 up
+8 use 0 8 159 7 up
+9 pockets 0

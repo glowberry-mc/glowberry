@@ -304,7 +304,10 @@ case "$mode" in
         grep -Fq "Only the shrieker that can summon gave a warning" bot.txt
         grep -Fq "A warden climbed out, followed the footsteps, roared and struck" bot.txt
         ;;
-    allay-sniffer) grep -Fq "An allay fetched diamonds for a player and a note block, danced and was copied" bot.txt ;;
+    allay-sniffer)
+        grep -Fq "An allay fetched diamonds for a player and a note block, danced and was copied" bot.txt
+        grep -Fq "Two sniffers bred, their egg hatched on moss and a seed they dug up was planted" bot.txt
+        ;;
     sculk)
         grep -Fq "Sculk sensor lit the lamp for footsteps and a goat horn" bot.txt
         grep -Fq "A death beside a catalyst spread sculk" bot.txt

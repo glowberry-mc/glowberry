@@ -18,6 +18,7 @@ mod ice;
 pub mod lectern;
 pub mod plants;
 mod simple;
+mod sniffer_egg;
 pub use simple::snow_rests_on;
 mod sponge;
 mod tall;

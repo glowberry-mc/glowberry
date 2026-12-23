@@ -1187,6 +1187,32 @@ nothing to do. Set `GLOWBERRY_ALLAY_IDLE_TRACE` to its `allay-idle.txt` for
 `idle_allays_drift_like_vanilla`, which compares how much they move and how far
 they get.
 
+## Sniffers
+
+```sh
+tools/mob-probe/run.sh "$ref/sniffers" sniffers
+GLOWBERRY_SNIFFER_TRACE="$ref/sniffers/sniffers.txt" cargo test -p glowberry-server --lib matches_vanilla_sniffer_trace
+tools/mob-probe/run.sh "$ref/habits" sniffers sniffer-habits
+GLOWBERRY_SNIFFER_HABITS="$ref/habits/sniffer-habits.txt" cargo test -p glowberry-server --lib sniffers_keep_vanilla_habits -- --nocapture
+```
+
+`sniffers.txt` sends one sniffer somewhere to dig and follows it through the
+search, the dig, getting up and being pleased. Its plots cover the ground under
+its nose, places it already remembers, and a hit, fire, food, water, a lead, a
+minecart and a save partway through each stage. Others cover feeding, breeding,
+names, deaths and what two viewers are sent. The replay takes the lengths of a
+dig and of a good mood from the recording. A plot that forces a search can start
+in the middle of a scent. Vanilla then shows the sniffer as idle when the scent
+ends and no seed comes up, and the replay allows for that. It skips the four
+plots that send a sniffer where it would never choose to go or up a step.
+
+`sniffer-habits.txt` watches 36 at once with the world's own random. The replay
+compares how often they scent, sniff and stroll, and how often a sniff finds
+somewhere to dig on open ground, on scattered grass, between walls and on
+stairs. Counts have to agree within 15 percent and a small margin.
+Set `GLOWBERRY_SNIFFER_CASE` to the start of a name to replay part of any
+of these.
+
 ## Horses, llamas and camels
 
 Choose a fresh directory outside the checkout for each recording. Use the

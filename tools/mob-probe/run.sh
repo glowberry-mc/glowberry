@@ -20,6 +20,9 @@ fi
 if [[ ${1:-} == allays ]]; then
     exec "$here/../run-java.sh" "$here/../spawn-probe/TrialProbe.java" "$work" "$here/${2:-allays}.txt"
 fi
+if [[ ${1:-} == sniffers ]]; then
+    exec "$here/../run-java.sh" "$here/../spawn-probe/TrialProbe.java" "$work" "$here/${2:-sniffers}.txt"
+fi
 if [[ ${1:-} == raids ]]; then
     shift
     # Each scene leaves its own world behind, so each gets its own directory.

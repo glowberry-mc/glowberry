@@ -327,6 +327,17 @@ impl Game {
         }
     }
 
+    /// Where a mob's lead is held, once it is.
+    pub(super) fn lead_post(&self, slot: Slot) -> Option<[f64; 3]> {
+        let mob = self.entities.mob(slot);
+        let lead = self.entities.links.lead(mob.id)?;
+        let link = self.entities.links.leads[lead];
+        match link.target {
+            LeadTarget::Fence(pos) => Some(knot_position(pos)),
+            LeadTarget::Entity(_) => Some(self.lead_holder(link.holder)?.0),
+        }
+    }
+
     pub(super) fn lead_target(&self, slot: Slot) -> Option<Target> {
         let mob = self.entities.mob(slot);
         if !mob.flags.leashed() || mob.no_ai {

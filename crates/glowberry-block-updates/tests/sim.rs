@@ -263,3 +263,33 @@ fn connecting_blocks_pulse_a_watching_observer() {
         assert_eq!(pulses, [(6, true), (8, false)], "{name}");
     }
 }
+
+#[test]
+fn sniffer_eggs_hatch_in_three_stages_and_faster_on_moss() {
+    for (floor, stage) in [("stone", 8000), ("moss_block", 4000)] {
+        let mut sim = Sim::new(Pos::new(0, 0, 0), Pos::new(2, 3, 2));
+        let egg = Pos::new(1, 1, 1);
+        sim.set(Pos::new(1, 0, 1), floor).unwrap();
+        sim.place(egg, "sniffer_egg").unwrap();
+        sim.drain_changes();
+        for _ in 0..stage * 3 + 900 {
+            sim.step();
+        }
+        let changes = sim.drain_changes();
+        let states: Vec<_> = changes.iter().map(|c| c.state.as_str()).collect();
+        assert_eq!(
+            states,
+            [
+                "minecraft:sniffer_egg[hatch=1]",
+                "minecraft:sniffer_egg[hatch=2]",
+                "minecraft:air"
+            ]
+        );
+        let mut last = 0;
+        for change in changes {
+            let took = change.tick - last;
+            assert!((stage..=stage + 300).contains(&took), "{floor} {took}");
+            last = change.tick;
+        }
+    }
+}

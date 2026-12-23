@@ -195,6 +195,7 @@ pub(super) static ALLAY: MobType = MobType {
     hooks: MobHooks {
         experience: Some(|_, _| 0),
         flight: Some(FlightGoal::Fetch),
+        flees_from: Some(tags::damage_type::PANIC_CAUSES),
         item_use: Some(ItemUse::Game(crate::game::mobs::allay::offer)),
         after_move: Some(crate::game::mobs::allay::after_move),
         partial_visits: true,

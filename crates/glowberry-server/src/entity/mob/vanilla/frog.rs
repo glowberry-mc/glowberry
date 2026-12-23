@@ -98,6 +98,11 @@ pub fn leap(mob: &Mob) -> (BlockPos, u8) {
     (target, 65 + (rest & 31))
 }
 
+/// Courtship runs up to 50 ticks past the shared minute mark.
+pub fn ready(updates: u8, rng: &mut Rng) -> bool {
+    rng.below(u32::from(55_u8.saturating_sub(updates).max(1))) == 0
+}
+
 static SHORE: aquatic::Swimmer = aquatic::Swimmer {
     air: 300,
     goal: SwimGoal::Roam,
@@ -163,15 +168,16 @@ pub(super) static FROG: MobType = MobType {
             set_rest(mob, 100 + rng.below(41) as u8);
         }),
         clutch: Some(&Clutch {
-            // Courtship runs up to 50 ticks past the shared minute mark.
-            ready: |updates, rng| rng.below(u32::from(55_u8.saturating_sub(updates).max(1))) == 0,
-            // The mother always takes a stroll before she looks for water.
-            conceive: |mob| {
-                set_eggs(mob, true);
-                mob.reset_navigation();
-                begin(mob, Act::Stroll, SEARCH);
+            ready,
+            eggs: Eggs::Carried {
+                // The mother always takes a stroll before she looks for water.
+                conceive: |mob| {
+                    set_eggs(mob, true);
+                    mob.reset_navigation();
+                    begin(mob, Act::Stroll, SEARCH);
+                },
+                laden: |_| false,
             },
-            laden: |_| false,
         }),
         no_young: true,
         eating_volume: 2.,

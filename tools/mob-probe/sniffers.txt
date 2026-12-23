@@ -1,0 +1,660 @@
+# Sniffers, for TrialProbe. The plots are copied from the spawn probe's site, so
+# player 0 is 00000000-0000-0000-0000-000000000001. A search is started by hand:
+# one for a block it isn't walking to ends at once and it digs where it stands.
+
+# What it finds, and what the ground under its nose must be
+
+case dig 300
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 remind E0 sniffer_sniffing_target 8 159 8
+5 send E0 8 160 9 1 0
+60 save
+200 save
+299 save
+
+case ground_under 20
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 stone
+0 cmd fill 8 159 8 8 159 8 grass_block
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 remind E0 sniffer_sniffing_target 8 159 8
+5 send E0 8 160 9 1 0
+
+case ground_nose 20
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 stone
+0 cmd fill 7 159 10 9 159 10 grass_block
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 remind E0 sniffer_sniffing_target 8 159 8
+5 send E0 8 160 9 1 0
+
+case ground_no_under 20
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 cmd fill 8 159 8 8 159 8 stone
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 remind E0 sniffer_sniffing_target 8 159 8
+5 send E0 8 160 9 1 0
+
+case ground_no_nose 20
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 cmd fill 8 159 10 8 159 10 stone
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 remind E0 sniffer_sniffing_target 8 159 8
+5 send E0 8 160 9 1 0
+
+case ground_mud 20
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 mud
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 remind E0 sniffer_sniffing_target 8 159 8
+5 send E0 8 160 9 1 0
+
+case ground_wall 20
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 cmd fill 7 160 10 9 160 10 stone
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 remind E0 sniffer_sniffing_target 8 159 8
+5 send E0 8 160 9 1 0
+
+case ground_lost 100
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 remind E0 sniffer_sniffing_target 8 159 8
+5 send E0 8 160 9 1 0
+60 cmd fill -16 159 -16 32 159 32 stone
+
+case baby 40
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f],Age:-48000}
+5 remind E0 sniffer_sniffing_target 8 159 8
+5 send E0 8 160 9 1 0
+
+case list20 240
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f],Brain:{memories:{"minecraft:sniffer_explored_positions":{value:[{dimension:"minecraft:overworld",pos:[I;100,159,0]},{dimension:"minecraft:overworld",pos:[I;101,159,0]},{dimension:"minecraft:overworld",pos:[I;102,159,0]},{dimension:"minecraft:overworld",pos:[I;103,159,0]},{dimension:"minecraft:overworld",pos:[I;104,159,0]},{dimension:"minecraft:overworld",pos:[I;105,159,0]},{dimension:"minecraft:overworld",pos:[I;106,159,0]},{dimension:"minecraft:overworld",pos:[I;107,159,0]},{dimension:"minecraft:overworld",pos:[I;108,159,0]},{dimension:"minecraft:overworld",pos:[I;109,159,0]},{dimension:"minecraft:overworld",pos:[I;110,159,0]},{dimension:"minecraft:overworld",pos:[I;111,159,0]},{dimension:"minecraft:overworld",pos:[I;112,159,0]},{dimension:"minecraft:overworld",pos:[I;113,159,0]},{dimension:"minecraft:overworld",pos:[I;114,159,0]},{dimension:"minecraft:overworld",pos:[I;115,159,0]},{dimension:"minecraft:overworld",pos:[I;116,159,0]},{dimension:"minecraft:overworld",pos:[I;117,159,0]},{dimension:"minecraft:overworld",pos:[I;118,159,0]},{dimension:"minecraft:overworld",pos:[I;119,159,0]}]}}}}
+5 remind E0 sniffer_sniffing_target 8 159 8
+5 send E0 8 160 9 1 0
+239 save
+
+case list30 240
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f],Brain:{memories:{"minecraft:sniffer_explored_positions":{value:[{dimension:"minecraft:overworld",pos:[I;100,159,0]},{dimension:"minecraft:overworld",pos:[I;101,159,0]},{dimension:"minecraft:overworld",pos:[I;102,159,0]},{dimension:"minecraft:overworld",pos:[I;103,159,0]},{dimension:"minecraft:overworld",pos:[I;104,159,0]},{dimension:"minecraft:overworld",pos:[I;105,159,0]},{dimension:"minecraft:overworld",pos:[I;106,159,0]},{dimension:"minecraft:overworld",pos:[I;107,159,0]},{dimension:"minecraft:overworld",pos:[I;108,159,0]},{dimension:"minecraft:overworld",pos:[I;109,159,0]},{dimension:"minecraft:overworld",pos:[I;110,159,0]},{dimension:"minecraft:overworld",pos:[I;111,159,0]},{dimension:"minecraft:overworld",pos:[I;112,159,0]},{dimension:"minecraft:overworld",pos:[I;113,159,0]},{dimension:"minecraft:overworld",pos:[I;114,159,0]},{dimension:"minecraft:overworld",pos:[I;115,159,0]},{dimension:"minecraft:overworld",pos:[I;116,159,0]},{dimension:"minecraft:overworld",pos:[I;117,159,0]},{dimension:"minecraft:overworld",pos:[I;118,159,0]},{dimension:"minecraft:overworld",pos:[I;119,159,0]},{dimension:"minecraft:overworld",pos:[I;120,159,0]},{dimension:"minecraft:overworld",pos:[I;121,159,0]},{dimension:"minecraft:overworld",pos:[I;122,159,0]},{dimension:"minecraft:overworld",pos:[I;123,159,0]},{dimension:"minecraft:overworld",pos:[I;124,159,0]},{dimension:"minecraft:overworld",pos:[I;125,159,0]},{dimension:"minecraft:overworld",pos:[I;126,159,0]},{dimension:"minecraft:overworld",pos:[I;127,159,0]},{dimension:"minecraft:overworld",pos:[I;128,159,0]},{dimension:"minecraft:overworld",pos:[I;129,159,0]}]}}}}
+5 remind E0 sniffer_sniffing_target 8 159 8
+5 send E0 8 160 9 1 0
+239 save
+
+# What stops a dig, a rise, a search and its good mood
+
+case dig_punch 130
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 remind E0 sniffer_sniffing_target 8 159 8
+5 send E0 8 160 9 1 0
+60 at 0 8.5 160 11
+60 punch 0 sniffer
+
+case dig_hurt 130
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 remind E0 sniffer_sniffing_target 8 159 8
+5 send E0 8 160 9 1 0
+60 cmd damage @e[type=sniffer,limit=1] 1 generic
+
+case dig_burn 130
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 remind E0 sniffer_sniffing_target 8 159 8
+5 send E0 8 160 9 1 0
+60 cmd damage @e[type=sniffer,limit=1] 1 on_fire
+
+case dig_tempt 130
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 remind E0 sniffer_sniffing_target 8 159 8
+5 send E0 8 160 9 1 0
+60 at 0 8.5 160 14.5
+60 hold 0 torchflower_seeds 5
+
+case dig_feed 130
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 remind E0 sniffer_sniffing_target 8 159 8
+5 send E0 8 160 9 1 0
+60 at 0 8.5 160 11
+60 hold 0 torchflower_seeds 5
+61 interact 0 E0
+61 hold 0 air
+61 at 0 8.5 160 20.5
+
+case dig_water 130
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 remind E0 sniffer_sniffing_target 8 159 8
+5 send E0 8 160 9 1 0
+60 cmd fill 6 160 6 10 160 14 water
+
+case dig_lift 130
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 remind E0 sniffer_sniffing_target 8 159 8
+5 send E0 8 160 9 1 0
+60 shove E0 8.5 164 8.5
+
+case dig_lead 130
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 remind E0 sniffer_sniffing_target 8 159 8
+5 send E0 8 160 9 1 0
+60 at 0 8.5 160 12
+60 hold 0 lead 1
+61 interact 0 E0
+
+case dig_ride 130
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 remind E0 sniffer_sniffing_target 8 159 8
+5 send E0 8 160 9 1 0
+60 cmd summon minecart 8.5 160 9
+61 cmd ride @e[type=sniffer,limit=1] mount @e[type=minecart,limit=1]
+
+case dig_restore 130
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 remind E0 sniffer_sniffing_target 8 159 8
+5 send E0 8 160 9 1 0
+60 restore
+
+case rise_punch 280
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 remind E0 sniffer_sniffing_target 8 159 8
+5 send E0 8 160 9 1 0
+192 at 0 8.5 160 11
+192 punch 0 sniffer
+
+case rise_burn 280
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 remind E0 sniffer_sniffing_target 8 159 8
+5 send E0 8 160 9 1 0
+192 cmd damage @e[type=sniffer,limit=1] 1 on_fire
+
+case rise_tempt 280
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 remind E0 sniffer_sniffing_target 8 159 8
+5 send E0 8 160 9 1 0
+192 at 0 8.5 160 14.5
+192 hold 0 torchflower_seeds 5
+
+case rise_lift 280
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 remind E0 sniffer_sniffing_target 8 159 8
+5 send E0 8 160 9 1 0
+192 shove E0 8.5 164 8.5
+
+case rise_feed 280
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 remind E0 sniffer_sniffing_target 8 159 8
+5 send E0 8 160 9 1 0
+192 at 0 8.5 160 11
+192 hold 0 torchflower_seeds 5
+193 interact 0 E0
+193 hold 0 air
+193 at 0 8.5 160 20.5
+
+case rise_water 280
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 remind E0 sniffer_sniffing_target 8 159 8
+5 send E0 8 160 9 1 0
+192 cmd fill 6 160 6 10 160 14 water
+
+case seek_punch 110
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 remind E0 sniffer_sniffing_target 8 159 20
+5 send E0 8 159 20 1.25 0
+30 at 0 8.5 160 11
+30 punch 0 sniffer
+
+case seek_hurt 110
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 remind E0 sniffer_sniffing_target 8 159 20
+5 send E0 8 159 20 1.25 0
+30 cmd damage @e[type=sniffer,limit=1] 1 generic
+
+case seek_burn 110
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 remind E0 sniffer_sniffing_target 8 159 20
+5 send E0 8 159 20 1.25 0
+30 cmd damage @e[type=sniffer,limit=1] 1 on_fire
+
+case seek_tempt 110
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 remind E0 sniffer_sniffing_target 8 159 20
+5 send E0 8 159 20 1.25 0
+30 at 0 8.5 160 14.5
+30 hold 0 torchflower_seeds 5
+
+case seek_feed 110
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 remind E0 sniffer_sniffing_target 8 159 20
+5 send E0 8 159 20 1.25 0
+30 at 0 8.5 160 11
+30 hold 0 torchflower_seeds 5
+31 interact 0 E0
+31 hold 0 air
+31 at 0 8.5 160 20.5
+
+case seek_water 110
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 remind E0 sniffer_sniffing_target 8 159 20
+5 send E0 8 159 20 1.25 0
+30 cmd fill 6 160 6 10 160 14 water
+
+case seek_lift 110
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 remind E0 sniffer_sniffing_target 8 159 20
+5 send E0 8 159 20 1.25 0
+30 shove E0 8.5 164 8.5
+
+case seek_lead 110
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 remind E0 sniffer_sniffing_target 8 159 20
+5 send E0 8 159 20 1.25 0
+30 at 0 8.5 160 12
+30 hold 0 lead 1
+31 interact 0 E0
+
+case seek_ride 110
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 remind E0 sniffer_sniffing_target 8 159 20
+5 send E0 8 159 20 1.25 0
+30 cmd summon minecart 8.5 160 9
+31 cmd ride @e[type=sniffer,limit=1] mount @e[type=minecart,limit=1]
+
+case seek_restore 110
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 remind E0 sniffer_sniffing_target 8 159 20
+5 send E0 8 159 20 1.25 0
+30 restore
+
+case happy_punch 120
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 stone
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 remind E0 sniffer_happy 1 1 1
+20 at 0 8.5 160 11
+20 punch 0 sniffer
+
+case happy_tempt 120
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 stone
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 remind E0 sniffer_happy 1 1 1
+20 at 0 8.5 160 14.5
+20 hold 0 torchflower_seeds 5
+
+# Walks: to a site, up to a wall in the way, and one it can't get out to
+
+case seek 420
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 162 28.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 remind E0 sniffer_sniffing_target 8 159 20
+5 send E0 8 159 20 1.25 0
+
+case walled 200
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 cmd fill 2 160 14 14 163 14 stone
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 162 28.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 remind E0 sniffer_sniffing_target 8 159 20
+5 send E0 8 159 20 1.25 0
+
+case uphill 200
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 cmd fill 0 160 12 16 160 24 grass_block
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 at 0 8.5 162 28.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 remind E0 sniffer_sniffing_target 8 160 18
+5 send E0 8 160 18 1.25 0
+
+case pit 30
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 cmd fill 6 160 6 6 163 10 stone
+0 cmd fill 10 160 6 10 163 10 stone
+0 cmd fill 6 160 6 10 163 6 stone
+0 cmd fill 6 160 10 10 163 10 stone
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 remind E0 sniffer_sniffing_target 8 159 20
+5 send E0 8 159 20 1.25 0
+
+# Food, breeding, spawn eggs, names, saves and death
+
+case breed 140
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 stone
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+0 cmd summon sniffer 12.5 160 8.5
+5 at 0 10.5 160 5.5
+5 hold 0 torchflower_seeds 5
+5 interact 0 E0
+6 interact 0 E0
+6 interact 0 E1
+7 hold 0 air
+8 save
+139 save
+
+case baby_feed 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 stone
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f],Age:-48000}
+3 at 0 8.5 160 10.5
+3 hold 0 torchflower_seeds 5
+5 interact 0 E0
+6 save
+
+case spawn_egg 40
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 stone
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 at 0 8.5 160 11
+5 hold 0 sniffer_spawn_egg[custom_name="Bob"] 5
+6 interact 0 E0
+6 save
+12 use 0 8 159 12 up
+12 save
+15 hold 0 name_tag[custom_name="Sue"] 2
+16 interact 0 E0
+17 save
+
+case slain 40
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd fill -16 159 -16 32 159 32 stone
+0 watch sniffer_sniffing_target sniffer_digging sniffer_happy walk_target
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 162 1.5
+0 cmd summon sniffer 8.5 160 8.5 {Rotation:[0f,0f]}
+5 at 0 8.5 160 11
+5 cmd data merge entity @e[type=sniffer,limit=1] {Health:1f}
+10 punch 0 sniffer

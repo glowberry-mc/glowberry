@@ -11,6 +11,7 @@ case "$mode" in
         cp "$here/axe.json" "$pack/data/minecraft/block_transformer/"
         ;;
     farm|growth|trees|spread|natural|copper|transform) ;;
-    *) echo "Usage: $0 <directory> [farm|growth|trees|spread|natural|copper|transform|transform-pack]" >&2; exit 2 ;;
+    sniffer-eggs) exec "$here/../run-java.sh" "$here/../spawn-probe/TrialProbe.java" "$work" "$here/sniffer-eggs.txt" ;;
+    *) echo "Usage: $0 <directory> [farm|growth|trees|spread|natural|copper|transform|transform-pack|sniffer-eggs]" >&2; exit 2 ;;
 esac
 exec "$here/../run-java.sh" "$here/FarmProbe.java" "$work" "$work/$mode.txt" "$mode"

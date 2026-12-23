@@ -35,7 +35,7 @@ use crate::{
 };
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 /// How far it looks for items, across and up or down.
 const SIGHT: [f64; 2] = [32., 16.];

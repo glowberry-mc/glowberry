@@ -115,7 +115,19 @@ pub trait Navigation: Sync {
         mob.at_waypoint(point)
     }
     fn sample(&self, view: &mut View<'_>, mob: &Mob, rng: &mut Rng, panic: bool) -> Destinations;
+    /// The open cell a guess at somewhere to walk to stands for, or nothing
+    /// if it hangs in the air or isn't safe.
+    fn surfaces(&self, _view: &mut View<'_>, _guess: BlockPos) -> Option<BlockPos> {
+        None
+    }
     fn step_height(&self) -> f64;
+}
+
+/// Why a mob set off by itself: at its usual pace, or on a `Pursuit::Visit`.
+#[derive(Clone, Copy)]
+pub enum Errand {
+    Stroll,
+    Visit,
 }
 
 pub type Edges = SmallVec<[(BlockPos, f32); 26]>;
@@ -252,6 +264,16 @@ impl OpenSet {
 }
 
 impl SearchScratch {
+    pub fn surfaces(
+        &mut self,
+        terrain: &dyn Terrain,
+        mob: &Mob,
+        guess: BlockPos,
+    ) -> Option<BlockPos> {
+        let evaluator = mob.ty.navigation;
+        evaluator.surfaces(&mut self.view(terrain), guess)
+    }
+
     /// Checks a point of interest without replacing the mob's walk target.
     pub fn can_reach_place(&mut self, terrain: &dyn Terrain, mob: &Mob, place: BlockPos) -> bool {
         let evaluator = mob.ty.navigation;
@@ -324,8 +346,6 @@ impl SearchScratch {
         target: Option<BlockPos>,
         rng: &mut Rng,
     ) -> Option<Box<Path>> {
-        #[cfg(test)]
-        let started = std::time::Instant::now();
         let evaluator = mob.ty.navigation;
         let mut view = self.view(terrain);
         let start = evaluator.start(&mut view, mob)?;
@@ -371,7 +391,25 @@ impl SearchScratch {
             // A melee target can be standing somewhere the mob cannot enter.
             pursuit.then_some(u32::from(goal != Intent::Melee))
         };
-        let (end, expanded) = self.search(terrain, mob, start, &destinations, range, reach);
+        self.route(terrain, mob, goal, target, (start, &destinations), reach)
+    }
+
+    /// Searches from the first of `ends` to the others. With no `reach` only
+    /// a whole route will do. Otherwise it may stop that many blocks short,
+    /// or as near as it gets.
+    fn route(
+        &mut self,
+        terrain: &dyn Terrain,
+        mob: &Mob,
+        goal: Intent,
+        target: Option<BlockPos>,
+        (start, destinations): (BlockPos, &[BlockPos]),
+        reach: Option<u32>,
+    ) -> Option<Box<Path>> {
+        #[cfg(test)]
+        let started = std::time::Instant::now();
+        let range = (mob.follow_range() as f32).max(mob.ty.hooks.route_range);
+        let (end, expanded) = self.search(terrain, mob, start, destinations, range, reach);
         #[cfg(test)]
         {
             self.slowest_search = self.slowest_search.max(started.elapsed());
@@ -1010,6 +1048,36 @@ impl Mob {
             }
         }
         nodes
+    }
+
+    /// Plans a walk to `to` for a mob that picks its own places. A stroll goes
+    /// as near as it can and a visit has to end beside it at least.
+    pub fn set_off(
+        &mut self,
+        terrain: &dyn Terrain,
+        finder: &mut SearchScratch,
+        to: BlockPos,
+        errand: Errand,
+    ) -> bool {
+        if !self.ty.navigation.can_plan(terrain, self) {
+            return false;
+        }
+        let (intent, reach) = match errand {
+            Errand::Stroll => (Intent::Stroll, 0),
+            Errand::Visit => (Intent::Visit, 1),
+        };
+        self.stop_navigation();
+        let start = self.ty.navigation.start(&mut finder.view(terrain), self);
+        self.path = start.and_then(|start| {
+            let ends = (start, &[to][..]);
+            finder.route(terrain, self, intent, Some(to), ends, Some(reach))
+        });
+        let near = self.path.as_ref().and_then(|path| path.nodes.last());
+        let near = near.is_some_and(|&end| manhattan(BlockPos::from_packed(end), to) <= reach);
+        if !near && matches!(errand, Errand::Visit) {
+            self.path = None;
+        }
+        self.path.is_some()
     }
 
     #[cfg(test)]

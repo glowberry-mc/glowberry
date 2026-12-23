@@ -1,0 +1,345 @@
+# How often sniffers do things, 36 at a time with the world's random left alone,
+# for TrialProbe. A crowd that forgets its target each tick only sniffs.
+
+case idle 900
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 lean
+0 seed loose
+0 watch sniffer_sniffing_target walk_target
+0 at 0 8.5 190 8.5
+0 at 1 8.5 190 8.5
+0 at 2 8.5 190 8.5
+0 at 3 8.5 190 8.5
+0 cmd fill -24 159 -24 40 159 40 stone
+0 herd 6 3 160 {}
+
+case sites 900
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 lean
+0 seed loose
+0 watch sniffer_sniffing_target walk_target
+0 at 0 8.5 190 8.5
+0 at 1 8.5 190 8.5
+0 at 2 8.5 190 8.5
+0 at 3 8.5 190 8.5
+0 cmd fill -24 159 -24 40 159 40 grass_block
+0 herd 6 3 160 {}
+1-900/1 forget sniffer_sniffing_target
+1-900/1 forget walk_target
+
+case few_sites 900
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 lean
+0 seed loose
+0 watch sniffer_sniffing_target walk_target
+0 at 0 8.5 190 8.5
+0 at 1 8.5 190 8.5
+0 at 2 8.5 190 8.5
+0 at 3 8.5 190 8.5
+0 cmd fill -24 159 -24 40 159 40 stone
+0 cmd setblock -23 159 -23 grass_block
+0 cmd setblock -23 159 -17 grass_block
+0 cmd setblock -23 159 -11 grass_block
+0 cmd setblock -23 159 -5 grass_block
+0 cmd setblock -23 159 1 grass_block
+0 cmd setblock -23 159 7 grass_block
+0 cmd setblock -23 159 13 grass_block
+0 cmd setblock -23 159 19 grass_block
+0 cmd setblock -23 159 25 grass_block
+0 cmd setblock -23 159 31 grass_block
+0 cmd setblock -23 159 37 grass_block
+0 cmd setblock -17 159 -23 grass_block
+0 cmd setblock -17 159 -17 grass_block
+0 cmd setblock -17 159 -11 grass_block
+0 cmd setblock -17 159 -5 grass_block
+0 cmd setblock -17 159 1 grass_block
+0 cmd setblock -17 159 7 grass_block
+0 cmd setblock -17 159 13 grass_block
+0 cmd setblock -17 159 19 grass_block
+0 cmd setblock -17 159 25 grass_block
+0 cmd setblock -17 159 31 grass_block
+0 cmd setblock -17 159 37 grass_block
+0 cmd setblock -11 159 -23 grass_block
+0 cmd setblock -11 159 -17 grass_block
+0 cmd setblock -11 159 -11 grass_block
+0 cmd setblock -11 159 -5 grass_block
+0 cmd setblock -11 159 1 grass_block
+0 cmd setblock -11 159 7 grass_block
+0 cmd setblock -11 159 13 grass_block
+0 cmd setblock -11 159 19 grass_block
+0 cmd setblock -11 159 25 grass_block
+0 cmd setblock -11 159 31 grass_block
+0 cmd setblock -11 159 37 grass_block
+0 cmd setblock -5 159 -23 grass_block
+0 cmd setblock -5 159 -17 grass_block
+0 cmd setblock -5 159 -11 grass_block
+0 cmd setblock -5 159 -5 grass_block
+0 cmd setblock -5 159 1 grass_block
+0 cmd setblock -5 159 7 grass_block
+0 cmd setblock -5 159 13 grass_block
+0 cmd setblock -5 159 19 grass_block
+0 cmd setblock -5 159 25 grass_block
+0 cmd setblock -5 159 31 grass_block
+0 cmd setblock -5 159 37 grass_block
+0 cmd setblock 1 159 -23 grass_block
+0 cmd setblock 1 159 -17 grass_block
+0 cmd setblock 1 159 -11 grass_block
+0 cmd setblock 1 159 -5 grass_block
+0 cmd setblock 1 159 1 grass_block
+0 cmd setblock 1 159 7 grass_block
+0 cmd setblock 1 159 13 grass_block
+0 cmd setblock 1 159 19 grass_block
+0 cmd setblock 1 159 25 grass_block
+0 cmd setblock 1 159 31 grass_block
+0 cmd setblock 1 159 37 grass_block
+0 cmd setblock 7 159 -23 grass_block
+0 cmd setblock 7 159 -17 grass_block
+0 cmd setblock 7 159 -11 grass_block
+0 cmd setblock 7 159 -5 grass_block
+0 cmd setblock 7 159 1 grass_block
+0 cmd setblock 7 159 7 grass_block
+0 cmd setblock 7 159 13 grass_block
+0 cmd setblock 7 159 19 grass_block
+0 cmd setblock 7 159 25 grass_block
+0 cmd setblock 7 159 31 grass_block
+0 cmd setblock 7 159 37 grass_block
+0 cmd setblock 13 159 -23 grass_block
+0 cmd setblock 13 159 -17 grass_block
+0 cmd setblock 13 159 -11 grass_block
+0 cmd setblock 13 159 -5 grass_block
+0 cmd setblock 13 159 1 grass_block
+0 cmd setblock 13 159 7 grass_block
+0 cmd setblock 13 159 13 grass_block
+0 cmd setblock 13 159 19 grass_block
+0 cmd setblock 13 159 25 grass_block
+0 cmd setblock 13 159 31 grass_block
+0 cmd setblock 13 159 37 grass_block
+0 cmd setblock 19 159 -23 grass_block
+0 cmd setblock 19 159 -17 grass_block
+0 cmd setblock 19 159 -11 grass_block
+0 cmd setblock 19 159 -5 grass_block
+0 cmd setblock 19 159 1 grass_block
+0 cmd setblock 19 159 7 grass_block
+0 cmd setblock 19 159 13 grass_block
+0 cmd setblock 19 159 19 grass_block
+0 cmd setblock 19 159 25 grass_block
+0 cmd setblock 19 159 31 grass_block
+0 cmd setblock 19 159 37 grass_block
+0 cmd setblock 25 159 -23 grass_block
+0 cmd setblock 25 159 -17 grass_block
+0 cmd setblock 25 159 -11 grass_block
+0 cmd setblock 25 159 -5 grass_block
+0 cmd setblock 25 159 1 grass_block
+0 cmd setblock 25 159 7 grass_block
+0 cmd setblock 25 159 13 grass_block
+0 cmd setblock 25 159 19 grass_block
+0 cmd setblock 25 159 25 grass_block
+0 cmd setblock 25 159 31 grass_block
+0 cmd setblock 25 159 37 grass_block
+0 cmd setblock 31 159 -23 grass_block
+0 cmd setblock 31 159 -17 grass_block
+0 cmd setblock 31 159 -11 grass_block
+0 cmd setblock 31 159 -5 grass_block
+0 cmd setblock 31 159 1 grass_block
+0 cmd setblock 31 159 7 grass_block
+0 cmd setblock 31 159 13 grass_block
+0 cmd setblock 31 159 19 grass_block
+0 cmd setblock 31 159 25 grass_block
+0 cmd setblock 31 159 31 grass_block
+0 cmd setblock 31 159 37 grass_block
+0 cmd setblock 37 159 -23 grass_block
+0 cmd setblock 37 159 -17 grass_block
+0 cmd setblock 37 159 -11 grass_block
+0 cmd setblock 37 159 -5 grass_block
+0 cmd setblock 37 159 1 grass_block
+0 cmd setblock 37 159 7 grass_block
+0 cmd setblock 37 159 13 grass_block
+0 cmd setblock 37 159 19 grass_block
+0 cmd setblock 37 159 25 grass_block
+0 cmd setblock 37 159 31 grass_block
+0 cmd setblock 37 159 37 grass_block
+0 herd 6 3 160 {}
+1-900/1 forget sniffer_sniffing_target
+1-900/1 forget walk_target
+
+case pens 450
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 lean
+0 seed loose
+0 watch sniffer_sniffing_target walk_target
+0 at 0 8.5 190 8.5
+0 at 1 8.5 190 8.5
+0 at 2 8.5 190 8.5
+0 at 3 8.5 190 8.5
+0 cmd fill -24 159 -24 40 159 40 grass_block
+0 cmd fill -2 160 -24 -2 162 40 stone
+0 cmd fill 2 160 -24 2 162 40 stone
+0 cmd fill 6 160 -24 6 162 40 stone
+0 cmd fill 10 160 -24 10 162 40 stone
+0 cmd fill 14 160 -24 14 162 40 stone
+0 cmd fill 18 160 -24 18 162 40 stone
+0 cmd fill 22 160 -24 22 162 40 stone
+0 cmd fill -24 160 -2 40 162 -2 stone
+0 cmd fill -24 160 2 40 162 2 stone
+0 cmd fill -24 160 6 40 162 6 stone
+0 cmd fill -24 160 10 40 162 10 stone
+0 cmd fill -24 160 14 40 162 14 stone
+0 cmd fill -24 160 18 40 162 18 stone
+0 cmd fill -24 160 22 40 162 22 stone
+0 herd 6 4 160 {}
+1-450/1 forget sniffer_sniffing_target
+1-450/1 forget walk_target
+
+case steps 900
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 lean
+0 seed loose
+0 watch sniffer_sniffing_target walk_target
+0 at 0 8.5 190 8.5
+0 at 1 8.5 190 8.5
+0 at 2 8.5 190 8.5
+0 at 3 8.5 190 8.5
+0 cmd fill -24 145 -24 -22 151 40 grass_block
+0 cmd fill -21 145 -24 -19 152 40 grass_block
+0 cmd fill -18 145 -24 -16 153 40 grass_block
+0 cmd fill -15 145 -24 -13 154 40 grass_block
+0 cmd fill -12 145 -24 -10 155 40 grass_block
+0 cmd fill -9 145 -24 -7 156 40 grass_block
+0 cmd fill -6 145 -24 -4 157 40 grass_block
+0 cmd fill -3 145 -24 -1 158 40 grass_block
+0 cmd fill 0 145 -24 2 159 40 grass_block
+0 cmd fill 3 145 -24 5 160 40 grass_block
+0 cmd fill 6 145 -24 8 161 40 grass_block
+0 cmd fill 9 145 -24 11 162 40 grass_block
+0 cmd fill 12 145 -24 14 163 40 grass_block
+0 cmd fill 15 145 -24 17 164 40 grass_block
+0 cmd fill 18 145 -24 20 165 40 grass_block
+0 cmd fill 21 145 -24 23 166 40 grass_block
+0 cmd fill 24 145 -24 26 167 40 grass_block
+0 cmd fill 27 145 -24 29 168 40 grass_block
+0 cmd fill 30 145 -24 32 169 40 grass_block
+0 cmd fill 33 145 -24 35 170 40 grass_block
+0 cmd fill 36 145 -24 38 171 40 grass_block
+0 cmd fill 39 145 -24 41 172 40 grass_block
+0 cmd summon sniffer 0.5 160 0.5
+0 cmd summon sniffer 0.5 160 3.5
+0 cmd summon sniffer 0.5 160 6.5
+0 cmd summon sniffer 0.5 160 9.5
+0 cmd summon sniffer 0.5 160 12.5
+0 cmd summon sniffer 0.5 160 15.5
+0 cmd summon sniffer 3.5 161 0.5
+0 cmd summon sniffer 3.5 161 3.5
+0 cmd summon sniffer 3.5 161 6.5
+0 cmd summon sniffer 3.5 161 9.5
+0 cmd summon sniffer 3.5 161 12.5
+0 cmd summon sniffer 3.5 161 15.5
+0 cmd summon sniffer 6.5 162 0.5
+0 cmd summon sniffer 6.5 162 3.5
+0 cmd summon sniffer 6.5 162 6.5
+0 cmd summon sniffer 6.5 162 9.5
+0 cmd summon sniffer 6.5 162 12.5
+0 cmd summon sniffer 6.5 162 15.5
+0 cmd summon sniffer 9.5 163 0.5
+0 cmd summon sniffer 9.5 163 3.5
+0 cmd summon sniffer 9.5 163 6.5
+0 cmd summon sniffer 9.5 163 9.5
+0 cmd summon sniffer 9.5 163 12.5
+0 cmd summon sniffer 9.5 163 15.5
+0 cmd summon sniffer 12.5 164 0.5
+0 cmd summon sniffer 12.5 164 3.5
+0 cmd summon sniffer 12.5 164 6.5
+0 cmd summon sniffer 12.5 164 9.5
+0 cmd summon sniffer 12.5 164 12.5
+0 cmd summon sniffer 12.5 164 15.5
+0 cmd summon sniffer 15.5 165 0.5
+0 cmd summon sniffer 15.5 165 3.5
+0 cmd summon sniffer 15.5 165 6.5
+0 cmd summon sniffer 15.5 165 9.5
+0 cmd summon sniffer 15.5 165 12.5
+0 cmd summon sniffer 15.5 165 15.5
+1-900/1 forget sniffer_sniffing_target
+1-900/1 forget walk_target
+
+case water 450
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 lean
+0 seed loose
+0 watch sniffer_sniffing_target walk_target
+0 at 0 8.5 190 8.5
+0 at 1 8.5 190 8.5
+0 at 2 8.5 190 8.5
+0 at 3 8.5 190 8.5
+0 cmd fill -24 159 -24 40 159 40 stone
+0 cmd fill -24 160 -24 40 160 40 water
+0 herd 6 3 160 {}
+
+case love 450
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 lean
+0 seed loose
+0 watch sniffer_sniffing_target walk_target
+0 at 0 8.5 190 8.5
+0 at 1 8.5 190 8.5
+0 at 2 8.5 190 8.5
+0 at 3 8.5 190 8.5
+0 cmd fill -24 159 -24 40 159 40 stone
+0 herd 6 3 160 {InLove:6000}
+
+case leash 450
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 lean
+0 seed loose
+0 watch sniffer_sniffing_target walk_target
+0 at 0 8.5 190 8.5
+0 at 1 8.5 190 8.5
+0 at 2 8.5 190 8.5
+0 at 3 8.5 190 8.5
+0 cmd fill -24 159 -24 40 159 40 stone
+0 cmd setblock 8 160 8 oak_fence
+0 herd 6 3 160 {leash:[I;8,160,8]}
+
+case cool 450
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 lean
+0 seed loose
+0 watch sniffer_sniffing_target walk_target
+0 at 0 8.5 190 8.5
+0 at 1 8.5 190 8.5
+0 at 2 8.5 190 8.5
+0 at 3 8.5 190 8.5
+0 cmd fill -24 159 -24 40 159 40 stone
+0 herd 6 3 160 {Brain:{memories:{"minecraft:sniff_cooldown":{ttl:9000L,value:{}}}}}
+
+case babies 450
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 lean
+0 seed loose
+0 watch sniffer_sniffing_target walk_target
+0 at 0 8.5 190 8.5
+0 at 1 8.5 190 8.5
+0 at 2 8.5 190 8.5
+0 at 3 8.5 190 8.5
+0 cmd fill -24 159 -24 40 159 40 stone
+0 herd 6 3 160 {Age:-48000}
+
+case air 300
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 lean
+0 seed loose
+0 watch sniffer_sniffing_target walk_target
+0 at 0 8.5 190 8.5
+0 at 1 8.5 190 8.5
+0 at 2 8.5 190 8.5
+0 at 3 8.5 190 8.5
+0 herd 6 3 170 {NoGravity:1b}

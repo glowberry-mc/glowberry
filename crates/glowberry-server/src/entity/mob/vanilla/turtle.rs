@@ -224,11 +224,16 @@ pub(super) static TURTLE: MobType = MobType {
         beach: true,
         clutch: Some(&Clutch {
             ready: |_, _| true,
-            conceive: |mob| set(mob, EGGS, true),
-            laden: |mob| has(mob, EGGS),
+            eggs: Eggs::Carried {
+                conceive: |mob| set(mob, EGGS, true),
+                laden: |mob| has(mob, EGGS),
+            },
         }),
         spares_eggs: true,
-        hatched: Some(set_home),
+        hatching: Some(&Hatching {
+            place: |nth, _| ([0.3 + f64::from(nth) * 0.2, 0., 0.3], 0.),
+            settle: set_home,
+        }),
         // Its fright runs on to the end of its last, slow route.
         panic_ticks: 160,
         partial_visits: true,
