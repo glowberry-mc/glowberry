@@ -147,9 +147,10 @@ pub fn keep_home(mob: &mut Mob) {
 }
 
 fn apart(a: BlockPos, b: BlockPos) -> f64 {
-    [a.x - b.x, a.y - b.y, a.z - b.z]
-        .map(|d| f64::from(d).powi(2))
+    // A saved home can be anywhere, so the gap may not fit an i32.
+    [(a.x, b.x), (a.y, b.y), (a.z, b.z)]
         .iter()
+        .map(|&(a, b)| (f64::from(a) - f64::from(b)).powi(2))
         .sum()
 }
 
@@ -198,6 +199,7 @@ pub(super) static HAPPY_GHAST: MobType = MobType {
     speed: 0.05,
     navigation: &allay::Air {
         home: |mob| mob.data::<Drifter>().filter(|drifter| drifter.radius > 0),
+        lofty: true,
     },
     follow_range: 16.,
     panic_speed: 2.,
@@ -283,3 +285,23 @@ pub(super) static HAPPY_GHAST: MobType = MobType {
         ..MobHooks::DEFAULT
     },
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entity::mob::test_type;
+
+    #[test]
+    fn a_home_at_the_ends_of_the_world_is_given_up() {
+        for far in [i32::MIN, i32::MAX] {
+            let mut mob = Mob::new(test_type("happy_ghast"), 1, [8.5, 160., -8.5]);
+            let read = mob.ty.hooks.read_field.unwrap();
+            read(&mut mob, "home_pos", &Tag::int_array([far; 3]));
+            read(&mut mob, "home_radius", &Tag::Int(64));
+            let at = block_at(mob.pos);
+            assert!(!drifter_mut(&mut mob).allows(at));
+            keep_home(&mut mob);
+            assert_eq!(drifter_mut(&mut mob).home, at);
+        }
+    }
+}

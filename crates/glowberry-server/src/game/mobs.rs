@@ -1259,6 +1259,7 @@ impl Game {
         {
             on_hurt(self.entities.mob_mut(slot));
         }
+        let mut shed = SmallVec::<[u8; 8]>::new();
         if hurt.killed {
             let mob = self.entities.mob_mut(slot);
             // During the death animation a hunter can still identify the helper.
@@ -1344,14 +1345,7 @@ impl Game {
                     let (stack, age) = drop(mob);
                     self.mob_drop_aged(pos, stack, age);
                 }
-                if !equipped.is_empty() {
-                    let bare = equipped.iter().map(|&(slot, _)| (slot, ItemStack::EMPTY));
-                    let body = encode(&play::SetEquipment {
-                        entity_id: id,
-                        slots: &bare.collect::<SmallVec<[_; 8]>>(),
-                    });
-                    self.broadcast_entity(id, body);
-                }
+                shed.extend(equipped.iter().map(|&(slot, _)| slot));
                 let equipped = equipped.into_iter().map(|(_, stack)| stack);
                 for stack in drops.into_iter().chain(carried).chain(equipped) {
                     self.mob_drop(pos, stack);
@@ -1414,6 +1408,16 @@ impl Game {
                 .filter(|s| s.is_mob() && *s != slot)
         {
             self.damage_mob(other, spikes, "minecraft:thorns", Some((id, pos)), 0, false);
+        }
+        // The experience and the killer's advancements count what it wore.
+        if !shed.is_empty() {
+            let bare = shed.iter().map(|&slot| (slot, ItemStack::EMPTY));
+            let body = encode(&play::SetEquipment {
+                entity_id: id,
+                slots: &bare.collect::<SmallVec<[_; 8]>>(),
+            });
+            self.broadcast_entity(id, body);
+            self.entities.mob_mut(slot).strip(shed);
         }
         true
     }
@@ -2376,5 +2380,63 @@ mod tests {
             calf.set_age(age);
             assert!(metadata(&calf, false).ends_with(&[16, 8, baby, 0xff]));
         }
+    }
+    /// As vanilla does, whatever it drops leaves its body at once and the
+    /// rest stays on until it is gone.
+    #[test]
+    fn a_dying_mob_wears_only_what_it_kept() {
+        use crate::game::entity_chunks::tests::{TestWorld, load, open_game};
+        use crate::world::chunk::ChunkPos;
+        use glowberry_nbt::{Compound, Tag};
+
+        let dir = TestWorld(
+            std::env::temp_dir().join(format!("glowberry-shed-{}", uuid::Uuid::new_v4())),
+        );
+        let mut game = open_game(&dir.0);
+        load(&mut game, ChunkPos { x: 0, z: 0 });
+        let gear = |id: &str| Tag::compound(Compound::new().with("id", id).with("count", 1));
+        let data = Compound::new()
+            .with("NoAI", true)
+            .with(
+                "equipment",
+                Compound::new()
+                    .with("head", gear("minecraft:golden_helmet"))
+                    .with("chest", gear("minecraft:iron_chestplate")),
+            )
+            .with(
+                "drop_chances",
+                Compound::new().with("head", 2_f32).with("chest", 0_f32),
+            );
+        let zombie = game
+            .summon("minecraft:zombie", [8.5, -60., 8.5], data)
+            .unwrap();
+        game.damage_mob(zombie, 100., "minecraft:generic", None, 0, false);
+        game.tick_entities();
+
+        let slot = game.entities.mob_slots().next().unwrap();
+        let mob = game.entities.mob(slot);
+        assert!(mob.health <= 0.);
+        let worn = mob.equipped().map(|(slot, ..)| slot).collect::<Vec<_>>();
+        assert_eq!(worn, [4]);
+        assert_eq!(mob.equipment_drop_chance("head"), 2.);
+        let shown = encode(&play::SetEquipment {
+            entity_id: mob.id,
+            slots: &[(4, mob.equipment("chest"))],
+        });
+        assert!(pairing(mob).contains(&shown));
+
+        // A save leaves the body out, so the helmet on the ground is the only
+        // one there is.
+        game.shutdown();
+        let mut game = open_game(&dir.0);
+        load(&mut game, ChunkPos { x: 0, z: 0 });
+        let items = game.entities.slots().map(|slot| game.entities.item(slot));
+        let items = items.map(|item| item.stack.item().name().to_owned());
+        let gear = items
+            .filter(|name| name.contains("golden_") || name.contains("iron_"))
+            .collect::<Vec<_>>();
+        assert_eq!(gear, ["minecraft:golden_helmet"]);
+        assert_eq!(game.entities.mob_slots().count(), 0);
+        game.shutdown();
     }
 }

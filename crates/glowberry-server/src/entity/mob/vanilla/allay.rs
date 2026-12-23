@@ -175,7 +175,10 @@ pub(super) static ALLAY: MobType = MobType {
     height: 0.6_f32 as f64,
     eye_height: 0.36_f32 as f64,
     speed: 0.1_f32 as f64,
-    navigation: &Air { home: |_| None },
+    navigation: &Air {
+        home: |_| None,
+        lofty: false,
+    },
     panic_speed: 2.5,
     tempt_speed: 1.,
     breeding: None,
@@ -385,11 +388,44 @@ fn write_memories(mob: &Mob, nbt: &mut Compound) {
     }
 }
 
-/// The same air as a bee's, but it doesn't mind skimming the ground. Its
-/// strolls and flights from danger are its own.
+/// The same air as a bee's, with strolls and flights from danger of its own.
 pub(super) struct Air {
     /// The home it stays near, which also draws its strolls a little nearer.
     pub home: fn(&Mob) -> Option<&Drifter>,
+    /// Minds skimming the ground, as a bee does, and likes to stop a block
+    /// above it.
+    pub lofty: bool,
+}
+
+impl Air {
+    /// Somewhere it might stroll or flee to.
+    fn draw(&self, mob: &Mob, rng: &mut Rng, panic: bool) -> Option<BlockPos> {
+        let start = block_at(mob.pos);
+        let (sin, cos) = f64::from(mob.yaw).to_radians().sin_cos();
+        let (reach, down, up) = if panic { (5, -4, 4) } else { (10, -9, 5) };
+        let [dx, dz] = [0; 2].map(|_| rng.between(-reach, reach) as i32);
+        // An idle one carries on more or less the way it faces.
+        if !panic && f64::from(dz) * cos - f64::from(dx) * sin < 0. {
+            return None;
+        }
+        let dy = rng.between(down, up) as i32;
+        let mut at = BlockPos::new(start.x + dx, start.y + dy, start.z + dz);
+        let home = (self.home)(mob);
+        if let Some(Drifter { home, .. }) = home {
+            for (to, from, home) in [
+                (&mut at.x, mob.pos[0], home.x),
+                (&mut at.z, mob.pos[2], home.z),
+            ] {
+                let nudge = rng.below(reach as u32 / 2) as i32;
+                *to += if from > f64::from(home) {
+                    -nudge
+                } else {
+                    nudge
+                };
+            }
+        }
+        (at != start && home.is_none_or(|drifter| drifter.allows(at))).then_some(at)
+    }
 }
 
 impl Navigation for Air {
@@ -411,8 +447,10 @@ impl Navigation for Air {
 
     fn edges(&self, view: &mut View<'_>, mob: &Mob, from: BlockPos) -> Edges {
         let mut edges = flight::Air.edges(view, mob, from);
-        for (_, penalty) in &mut edges {
-            *penalty = 0.;
+        if !self.lofty {
+            for (_, penalty) in &mut edges {
+                *penalty = 0.;
+            }
         }
         edges
     }
@@ -421,38 +459,30 @@ impl Navigation for Air {
         flight::Air.waypoint(terrain, mob, node)
     }
 
-    fn sample(&self, _: &mut View<'_>, mob: &Mob, rng: &mut Rng, panic: bool) -> Destinations {
-        let start = block_at(mob.pos);
-        let (sin, cos) = f64::from(mob.yaw).to_radians().sin_cos();
-        let home = (self.home)(mob);
-        let (reach, down, up) = if panic { (5, -4, 4) } else { (10, -9, 5) };
-        for _ in 0..10 {
-            let [dx, dz] = [0; 2].map(|_| rng.between(-reach, reach) as i32);
-            // An idle one carries on more or less the way it faces.
-            if !panic && f64::from(dz) * cos - f64::from(dx) * sin < 0. {
-                continue;
-            }
-            let dy = rng.between(down, up) as i32;
-            let mut at = BlockPos::new(start.x + dx, start.y + dy, start.z + dz);
-            if let Some(Drifter { home, .. }) = home {
-                for (to, from, home) in [
-                    (&mut at.x, mob.pos[0], home.x),
-                    (&mut at.z, mob.pos[2], home.z),
-                ] {
-                    let nudge = rng.below(reach as u32 / 2) as i32;
-                    *to += if from > f64::from(home) {
-                        -nudge
-                    } else {
-                        nudge
-                    };
-                }
-            }
-            // One under the ground will do. It goes as near as it can.
-            if at != start && home.is_none_or(|drifter| drifter.allows(at)) {
+    fn sample(&self, view: &mut View<'_>, mob: &Mob, rng: &mut Rng, panic: bool) -> Destinations {
+        const TRIES: usize = 10;
+        let below = |at: BlockPos, depth| BlockPos::new(at.x, at.y - depth, at.z);
+        if self.lofty && !panic {
+            let mut draws = (0..TRIES).filter_map(|_| self.draw(mob, rng, panic));
+            let over_ground = draws.find(|&at| {
+                flight::open(view, at)
+                    && flight::open(view, below(at, 1))
+                    && !flight::open(view, below(at, 2))
+            });
+            if let Some(at) = over_ground {
                 return smallvec![at];
             }
         }
-        Destinations::new()
+        let mut draws = (0..TRIES).filter_map(|_| self.draw(mob, rng, panic));
+        let place = draws.find_map(|mut at| {
+            // A place inside the ground becomes the one on top of it, however
+            // far up that is.
+            while view.loaded(at) && !view.terrain.block(at).data().collision.boxes().is_empty() {
+                at.y += 1;
+            }
+            flight::open(view, at).then_some(at)
+        });
+        place.into_iter().collect()
     }
 
     fn step_height(&self) -> f64 {

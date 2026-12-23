@@ -1021,30 +1021,26 @@ fn matches_vanilla_dried_ghast_trace() {
 /// How one left to itself gets about: blocks a tick, blocks covered in ten
 /// seconds, and how high and how far out from where it began it was on
 /// average over the second half.
-fn wandering(tracks: &[Vec<[f64; 3]>]) -> [f64; 4] {
-    let mean = |values: Vec<f64>| values.iter().sum::<f64>() / values.len() as f64;
-    let legs = |gap: usize| {
-        let legs = tracks.iter().flat_map(|track| {
-            let later = track.iter().skip(gap).zip(track);
-            later.map(|(a, b)| distance_squared(*a, *b).sqrt())
-        });
-        mean(legs.collect())
+fn wandering(track: &[[f64; 3]]) -> [f64; 4] {
+    let leg = |gap: usize| {
+        let legs = track.iter().skip(gap).zip(track);
+        mean_and_error(legs.map(|(a, b)| distance_squared(*a, *b).sqrt())).0
     };
-    let late = || {
-        tracks
-            .iter()
-            .flat_map(|track| track[track.len() / 2..].iter().map(|at| (track[0], *at)))
-    };
+    let late = || track[track.len() / 2..].iter();
+    let out = |at: &[f64; 3]| (at[0] - track[0][0]).hypot(at[2] - track[0][2]);
     [
-        legs(1),
-        legs(200),
-        mean(late().map(|(_, at)| at[1]).collect()),
-        mean(
-            late()
-                .map(|(from, at)| (at[0] - from[0]).hypot(at[2] - from[2]))
-                .collect(),
-        ),
+        leg(1),
+        leg(200),
+        mean_and_error(late().map(|at| at[1])).0,
+        mean_and_error(late().map(out)).0,
     ]
+}
+
+fn mean_and_error(values: impl Iterator<Item = f64> + Clone) -> (f64, f64) {
+    let count = values.clone().count() as f64;
+    let mean = values.clone().sum::<f64>() / count;
+    let spread = values.map(|v| (v - mean).powi(2)).sum::<f64>() / (count - 1.);
+    (mean, (spread / count).sqrt())
 }
 
 #[test]
@@ -1079,40 +1075,50 @@ fn idle_happy_ghasts_drift_like_vanilla() {
         }
         let kind = plot.name.trim_end_matches(|c: char| c.is_ascii_digit());
         let tracks = kinds.entry(kind.to_owned()).or_default();
-        for _ in 0..2 {
-            stage.begin(&plot, 1000);
-            PLACES.with_borrow_mut(HashMap::clear);
-            let mut actual = Vec::new();
-            for tick in 0..next {
-                stage.act_all(&plot, tick);
-                stage.tick(1000, tick);
-                let (_, slot) = stage.ghasts()[0];
-                actual.push(stage.watch.replay.game.entities.mob(slot).pos);
-            }
-            tracks[0].push(actual);
+        stage.begin(&plot, 1000);
+        PLACES.with_borrow_mut(HashMap::clear);
+        let mut actual = Vec::new();
+        for tick in 0..next {
+            stage.act_all(&plot, tick);
+            stage.tick(1000, tick);
+            let (_, slot) = stage.ghasts()[0];
+            actual.push(stage.watch.replay.game.entities.mob(slot).pos);
         }
+        tracks[0].push(actual);
         tracks[1].push(wanted);
     }
-    for (kind, [actual, wanted]) in &kinds {
-        let many = wanted.len() >= 8;
-        let (actual, wanted) = (wandering(actual), wandering(wanted));
-        println!("{kind}: {actual:.3?} against {wanted:.3?}");
+    let mut strays = Vec::new();
+    for (kind, tracks) in &kinds {
         // The recording teleports this one, which leaves too little to compare.
         if kind == "far_from_home" {
             continue;
         }
-        let [speed, leg, height, out] = std::array::from_fn(|i| (actual[i], wanted[i]));
-        // How far each gets is mostly luck, so that takes a few of them.
-        let slack = if many { 0.5 } else { f64::INFINITY };
-        for ((ours, vanilla), slack) in [(speed, 0.3), (leg, 0.35), (out, slack)] {
-            assert!(
-                (ours - vanilla).abs() < vanilla * slack,
-                "{kind}: {ours} against {vanilla}"
-            );
+        let [ours, vanilla]: [[_; 4]; 2] = tracks.each_ref().map(|tracks| {
+            let ways = tracks.iter().map(|track| wandering(track));
+            let ways = ways.collect::<Vec<_>>();
+            std::array::from_fn(|i| mean_and_error(ways.iter().map(|way| way[i])))
+        });
+        let count = tracks[1].len();
+        for (i, what) in ["speed", "leg", "height", "out"].into_iter().enumerate() {
+            let ((ours, a), (vanilla, b)) = (ours[i], vanilla[i]);
+            // Where each one goes is luck, so the means can differ by what
+            // that explains, and a little more. Height is from the floor.
+            let base = if what == "height" {
+                vanilla - 160.
+            } else {
+                vanilla
+            };
+            let slack = 4. * a.hypot(b) + 0.05 * base.abs();
+            let line =
+                format!("{kind} x{count} {what}: {ours:.4} against {vanilla:.4} +- {slack:.4}");
+            println!("{line}");
+            if (ours - vanilla).abs() > slack {
+                strays.push(line);
+            }
         }
-        assert!((height.0 - height.1).abs() < 6., "{kind}: {height:?}");
     }
     stage.watch.replay.game.world.shutdown();
+    assert!(strays.is_empty(), "{strays:#?}");
 }
 
 fn play(stage: &mut Stage, script: &str, ticks: i64, mut each: impl FnMut(&mut Stage, i64)) {

@@ -729,7 +729,6 @@ impl Game {
         self.players[index].controls.reported = true;
         let mob = self.entities.mob_mut(slot);
         mob.pos = report.position;
-        mob.vel = delta;
         [mob.yaw, mob.pitch] = report.rotation;
         mob.on_ground = ground;
         let result = mob.reported_fall(&self.world, delta[1]);

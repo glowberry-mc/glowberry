@@ -148,20 +148,12 @@ public final class TrialProbe {
         server.getPlayerList().setSimulationDistance(3);
         load(world);
         for (int i = 0; i < 4; i++) {
-            var recorder = new Recorder();
             var profile = new GameProfile(new UUID(0, i + 1), "P" + i);
-            int index = i;
-            var player = new ServerPlayer(server, world, profile, ClientInformation.createDefault()) {
-                @Override public boolean isClientAuthoritative() { return !pilots.contains(index); }
-            };
-            player.setPos(8.5, 300, 8.5);
-            server.getPlayerList().placeNewPlayer(recorder, player, CommonListenerCookie.createInitial(profile, false));
-            player.setGameMode(GameType.SPECTATOR);
-            player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
-            spots[i] = player.position();
-            players.add(player);
-            recorders.add(recorder);
+            recorders.add(null);
+            players.add(null);
             names.put(profile.id(), "P" + i);
+            connect(world, i, profile, Optional.empty());
+            spots[i] = players.get(i).position();
         }
         var field = Level.class.getDeclaredField("random");
         field.setAccessible(true);
@@ -172,6 +164,25 @@ public final class TrialProbe {
             var source = Path.of(arg);
             script(world, random, source, source.getFileName().toString());
         }
+    }
+
+    /** Lets a player in, as the saved file left them or up out of the way. */
+    static void connect(ServerLevel world, int index, GameProfile profile, Optional<CompoundTag> saved) {
+        var server = world.getServer();
+        var recorder = new Recorder();
+        var player = new ServerPlayer(server, world, profile, ClientInformation.createDefault()) {
+            @Override public boolean isClientAuthoritative() { return !pilots.contains(index); }
+        };
+        player.setPos(8.5, 300, 8.5);
+        saved.ifPresent(data -> player.load(net.minecraft.world.level.storage.TagValueInput.create(
+            ProblemReporter.DISCARDING, world.registryAccess(), data)));
+        server.getPlayerList().placeNewPlayer(recorder, player, CommonListenerCookie.createInitial(profile, false));
+        if (saved.isEmpty()) player.setGameMode(GameType.SPECTATOR);
+        saved.ifPresent(data -> player.loadAndSpawnParentVehicle(net.minecraft.world.level.storage.TagValueInput.create(
+            ProblemReporter.DISCARDING, world.registryAccess(), data)));
+        player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
+        players.set(index, player);
+        recorders.set(index, recorder);
     }
 
     static void script(ServerLevel world, LegacyRandomSource random, Path source, String target) throws Exception {
@@ -595,6 +606,17 @@ public final class TrialProbe {
                 connection.handleMoveVehicle(new ServerboundMoveVehiclePacket(
                     net.minecraft.core.PositionAndRotation.of(new Vec3(Double.parseDouble(f[1]), Double.parseDouble(f[2]), Double.parseDouble(f[3])),
                         Float.parseFloat(f[4]), Float.parseFloat(f[5])), false));
+            }
+            // relog <player>: logs out and straight back in from the saved file, mount and all
+            case "relog" -> {
+                int i = Integer.parseInt(f[0]);
+                var list = server.getPlayerList();
+                var player = players.get(i);
+                list.remove(player);
+                var saved = list.loadPlayerData(new net.minecraft.server.players.NameAndId(player.getGameProfile())).orElseThrow();
+                used.add("filed " + i + " " + label(String.valueOf(
+                    saved.getCompoundOrEmpty("RootVehicle").getCompoundOrEmpty("Entity").get("Motion"))));
+                connect(world, i, player.getGameProfile(), Optional.of(saved));
             }
             // Writes who finds each entity's body solid.
             case "solid" -> {

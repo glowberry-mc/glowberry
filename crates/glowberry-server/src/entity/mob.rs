@@ -2137,7 +2137,13 @@ impl Mob {
         if idle && self.vehicle == 0 {
             self.clear_small_motion();
         }
-        if skip_travel || matches!(drive, Some(super::riding::Drive::Reported)) {
+        let reported = matches!(drive, Some(super::riding::Drive::Reported));
+        if reported {
+            // The client carries the momentum. Any kept here, from a jump or a
+            // shove, would move the mount again once somebody else steers it.
+            self.vel = [0.; 3];
+        }
+        if skip_travel || reported {
             // Riders still age and take environmental damage. A mob rider is
             // seated after its own tick (so it pushes from its previous
             // position); a player rider is seated on the vehicle's turn or

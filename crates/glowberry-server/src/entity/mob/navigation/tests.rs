@@ -1744,3 +1744,36 @@ fn amphibious_mobs_plan_from_mid_air_over_land_and_water() {
             .is_none()
     );
 }
+
+/// Vanilla's ghastling stops a block over the ground or water on a third of
+/// its strolls and an allay hardly ever does. Neither picks a place in the
+/// water, and one inside the ground becomes the one on top.
+#[test]
+fn strolls_in_the_air_end_where_vanillas_do() {
+    let mut map = Layout::default();
+    for (x, z) in (-10..28).flat_map(|x| (-10..28).map(move |z| (x, z))) {
+        let top = if z < 8 { block::WATER } else { block::STONE };
+        map.set(x, Y - 1, z, top);
+        for y in Y - 9..Y - 1 {
+            map.set(x, y, z, block::STONE);
+        }
+    }
+    let mut finder = SearchScratch::default();
+    let mut rng = Rng::seeded(42);
+    // Recorded over 301 strolls of a ghastling and 171 of an allay.
+    for (kind, recorded) in [("happy_ghast", 0.34), ("allay", 0.08)] {
+        let mut mob = Mob::new(test_type(kind), 1, [8.5, f64::from(Y + 7), 8.5]);
+        mob.set_age(-24_000);
+        let mut view = finder.view(&map);
+        let picks = (0..3_000)
+            .filter_map(|_| {
+                let ends = mob.ty.navigation.sample(&mut view, &mob, &mut rng, false);
+                ends.first().copied()
+            })
+            .collect::<Vec<_>>();
+        assert!(picks.iter().all(|at| at.y >= Y), "{kind}");
+        let over = picks.iter().filter(|at| at.y == Y + 1).count();
+        let share = over as f64 / picks.len() as f64;
+        assert!((share - recorded).abs() < 0.03, "{kind}: {share}");
+    }
+}
