@@ -241,7 +241,6 @@ impl Cart {
         if lava {
             self.fall *= 0.5;
         }
-        let start = self.bounds();
         let path = self.travel(world, limit, occupied, push, obstacles, water);
         let grip = f64::from(physics::grip(world, self.pos, || {
             physics::footing(world, &self.bounds(), None, physics::REACH)
@@ -254,7 +253,8 @@ impl Cart {
             // A cart already in lava loses far more of its fall than a boat.
             self.fall *= if lava { 0.125 } else { 0.5 };
         }
-        if self.fall > 0. && Immersion::splashes(world, start, self.bounds()) {
+        // Unlike a mob, it can drop clean through water without a splash.
+        if self.fall > 0. && Immersion::touches_water(world, self.bounds()) {
             self.fall = 0.;
         }
         path

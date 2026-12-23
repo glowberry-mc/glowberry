@@ -186,6 +186,11 @@ pub trait Terrain {
         state.data().stops_movement()
     }
 
+    /// Whether feet in the block are spared the slowing of the floor below.
+    fn bears_up(&self, _state: BlockState) -> bool {
+        false
+    }
+
     /// Lava runs as quickly as water here.
     fn fast_lava(&self) -> bool {
         false
@@ -287,6 +292,10 @@ impl Terrain for crate::world::World {
 
     fn dams_streams(&self, state: BlockState) -> bool {
         self.block_rules.dams_streams(state)
+    }
+
+    fn bears_up(&self, state: BlockState) -> bool {
+        self.block_rules.bears_up(state)
     }
 
     fn fast_lava(&self) -> bool {
@@ -453,14 +462,13 @@ pub fn footing(
 }
 
 /// How much of its sideways speed a body keeps. Soul sand and honey take most
-/// of it from what sinks into them or passes over, unless its feet are in water.
+/// of it from what sinks into them or passes over, unless its feet are in a
+/// block that bears it up.
 pub fn grip(terrain: &dyn Terrain, feet: [f64; 3], footing: impl FnOnce() -> BlockState) -> f32 {
     let [x, y, z] = feet.map(cell);
-    let within = terrain.block(BlockPos::new(x, y, z)).block();
-    let washed = within == glowberry_data::block::WATER.block()
-        || within == glowberry_data::block::BUBBLE_COLUMN.block();
-    match within.data().speed_factor {
-        1. if !washed => footing().block().data().speed_factor,
+    let within = terrain.block(BlockPos::new(x, y, z));
+    match within.block().data().speed_factor {
+        1. if !terrain.bears_up(within) => footing().block().data().speed_factor,
         factor => factor,
     }
 }

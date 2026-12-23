@@ -186,7 +186,7 @@ impl DroppedItem {
         let afloat = if self.pos == old_pos {
             afloat
         } else {
-            afloat.after(terrain, old_bbox, self.bbox())
+            afloat.after(terrain, self.bbox())
         };
         afloat.carry(&mut self.vel);
         // Clients float it in still fluid by themselves.
@@ -245,19 +245,22 @@ impl DroppedItem {
             BubbleContact::apply(terrain, self.bbox(), moved.delta, &mut self.vel[1]).surfaces
         };
         let air = f64::from(0.98f32);
-        let landed = self.on_ground.then_some(moved.delta);
-        let bounds = self.bbox();
-        let footing = || physics::footing(terrain, &bounds, landed, physics::LONG_REACH);
-        let floor = self.on_ground.then(footing);
-        let ground = f64::from(0.98f32 * floor.map_or(1.0, |floor| floor.block().data().friction));
-        self.vel[0] *= ground;
         self.vel[1] *= air;
-        self.vel[2] *= ground;
-        let grip = f64::from(physics::grip(terrain, self.pos, || {
-            floor.unwrap_or_else(footing)
-        }));
-        self.vel[0] *= grip;
-        self.vel[2] *= grip;
+        // What is underneath only matters to an item sliding over it.
+        if self.vel[0] != 0.0 || self.vel[2] != 0.0 {
+            let landed = self.on_ground.then_some(moved.delta);
+            let bounds = self.bbox();
+            let footing = || physics::footing(terrain, &bounds, landed, physics::LONG_REACH);
+            let floor = self.on_ground.then(footing);
+            let friction = floor.map_or(1.0, |floor| floor.block().data().friction);
+            let ground = f64::from(0.98f32 * friction);
+            let grip = f64::from(physics::grip(terrain, self.pos, || {
+                floor.unwrap_or_else(footing)
+            }));
+            for axis in [0, 2] {
+                self.vel[axis] = self.vel[axis] * ground * grip;
+            }
+        }
         if self.on_ground && self.vel[1] < 0.0 {
             self.vel[1] *= -0.5;
         }

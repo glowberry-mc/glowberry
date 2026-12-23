@@ -35,6 +35,8 @@ pub struct Immersion {
     /// The unscaled direction each flows in, which is zero for still fluid.
     flows: [[f64; 3]; 2],
     fast_lava: bool,
+    /// The blocks it reaches into.
+    cells: Cells,
     /// Nothing here flows and no fluid lies just out of reach, so moving about
     /// within the same blocks can't start a push.
     settled: bool,
@@ -44,25 +46,26 @@ impl Immersion {
     /// Reads the fluids inside `bounds`. A body within a block of a chunk that
     /// isn't loaded counts as dry.
     pub fn of(terrain: &dyn Terrain, bounds: Aabb) -> Self {
-        Self::read(terrain, bounds, true)
+        Self::read(terrain, bounds, cells(bounds), true)
     }
 
     /// The depths alone, for whoever doesn't drift.
     pub fn still(terrain: &dyn Terrain, bounds: Aabb) -> Self {
-        Self::read(terrain, bounds, false)
+        Self::read(terrain, bounds, cells(bounds), false)
     }
 
-    fn read(terrain: &dyn Terrain, bounds: Aabb, flows: bool) -> Self {
+    fn read(terrain: &dyn Terrain, bounds: Aabb, cells: Cells, flows: bool) -> Self {
         let mut found = Self {
+            cells,
             settled: true,
             ..Self::default()
         };
         let mut blocks = Blocks::new(terrain);
-        if blocks.dry(bounds) {
+        if blocks.dry(cells) {
             return found;
         }
         let low = bounds.min[1] + INSET;
-        let [from, to] = cells(bounds);
+        let [from, to] = cells;
         for x in from[0]..to[0] {
             for y in from[1]..to[1] {
                 for z in from[2]..to[2] {
@@ -107,15 +110,42 @@ impl Immersion {
         found
     }
 
-    /// Whether a move from `before` to `after` goes through water, which breaks
-    /// a fall.
-    pub fn splashes(terrain: &dyn Terrain, before: Aabb, after: Aabb) -> bool {
-        let swept = Aabb {
-            // Here a touch is enough.
-            min: std::array::from_fn(|i| before.min[i].min(after.min[i]) - INSET),
-            max: std::array::from_fn(|i| before.max[i].max(after.max[i]) + INSET),
+    /// Whether water is within a touch of `bounds`.
+    pub fn touches_water(terrain: &dyn Terrain, bounds: Aabb) -> bool {
+        let reach = Aabb {
+            min: bounds.min.map(|v| v - INSET),
+            max: bounds.max.map(|v| v + INSET),
         };
-        Self::still(terrain, swept).water().is_some()
+        Self::still(terrain, reach).water().is_some()
+    }
+
+    /// Whether a body that left `bounds` by `moved` went through water, which
+    /// breaks a fall. It drops or rises first, then goes sideways, starting
+    /// with whichever of the two it `wanted` to go further along. That takes a
+    /// diagonal over or under some of the water inside the box around it.
+    pub fn splashes(
+        terrain: &dyn Terrain,
+        mut bounds: Aabb,
+        moved: [f64; 3],
+        wanted: [f64; 3],
+    ) -> bool {
+        // Most falls are nowhere near any.
+        if !Self::touches_water(terrain, sweep(bounds, moved)) {
+            return false;
+        }
+        let sideways = if wanted[0].abs() < wanted[2].abs() {
+            [2, 0]
+        } else {
+            [0, 2]
+        };
+        [1, sideways[0], sideways[1]].into_iter().any(|axis| {
+            let mut leg = [0.0; 3];
+            leg[axis] = moved[axis];
+            let path = sweep(bounds, leg);
+            bounds.min[axis] += moved[axis];
+            bounds.max[axis] += moved[axis];
+            Self::touches_water(terrain, path)
+        })
     }
 
     /// How deep the body stands in water, if it touches any.
@@ -132,14 +162,14 @@ impl Immersion {
         self.flows != [[0.0; 3]; 2]
     }
 
-    /// What carries it once it has moved from `before` to `after`. The depths
-    /// can be the old ones, as the blocks are only read again if they could
-    /// push it.
-    pub fn after(self, terrain: &dyn Terrain, before: Aabb, after: Aabb) -> Self {
-        if self.settled && cells(before) == cells(after) {
+    /// What carries it once it has moved to `after`. The depths can be the old
+    /// ones, as the blocks are only read again if they could push it.
+    pub fn after(self, terrain: &dyn Terrain, after: Aabb) -> Self {
+        let cells = cells(after);
+        if self.settled && self.cells == cells {
             self
         } else {
-            Self::of(terrain, after)
+            Self::read(terrain, after, cells, true)
         }
     }
 
@@ -172,8 +202,19 @@ impl Immersion {
     }
 }
 
+/// Everything `bounds` covers on its way along one axis, or the box around a
+/// longer move.
+fn sweep(bounds: Aabb, by: [f64; 3]) -> Aabb {
+    Aabb {
+        min: std::array::from_fn(|i| bounds.min[i] + by[i].min(0.0)),
+        max: std::array::from_fn(|i| bounds.max[i] + by[i].max(0.0)),
+    }
+}
+
 /// The first block a body reaches into on each axis, and the one past the last.
-fn cells(bounds: Aabb) -> [[i32; 3]; 2] {
+type Cells = [[i32; 3]; 2];
+
+fn cells(bounds: Aabb) -> Cells {
     [
         bounds.min.map(|v| cell(v + INSET)),
         bounds.max.map(|v| -cell(INSET - v)),
@@ -201,11 +242,10 @@ impl<'a> Blocks<'a> {
         self.chunk.map(|(_, chunk)| chunk)
     }
 
-    /// Whether every section `bounds` reaches is known to hold no fluid. Most
+    /// Whether every section these blocks are in is known to hold no fluid. Most
     /// don't, which spares whatever stands in them from reading its blocks.
-    fn dry(&mut self, bounds: Aabb) -> bool {
-        let [x0, y0, z0] = bounds.min.map(cell);
-        let [x1, y1, z1] = bounds.max.map(cell);
+    fn dry(&mut self, [[x0, y0, z0], past]: Cells) -> bool {
+        let [x1, y1, z1] = past.map(|v| v - 1);
         (x0 >> 4..=x1 >> 4).all(|x| {
             (z0 >> 4..=z1 >> 4).all(|z| {
                 self.chunk(ChunkPos { x, z })

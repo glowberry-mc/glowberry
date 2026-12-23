@@ -148,11 +148,13 @@ Recording one part at a time is quicker. Give each its own directory, then point
 | `mobs` | Every entity type, walking and swimming against a stream, crossing a river, and an item stream, sorter, bubble lift and flush farm |
 | `control` | The walking and swimming scenes on their own |
 | `floors` | Sliding on soul sand, honey and ice, dry and in either fluid |
+| `dives` | Bodies thrown past, through and into scattered water, for what breaks a fall |
 | `stands` | An armour stand wherever the other parts put a pig |
 | `nether` | Fast lava |
 
 The replay checks where a body goes, not the packets. `skip` in
 `game/tests/streams.rs` lists what it leaves out and why: mobs without AI,
-slime blocks, and mobs that swim or fly by rules recorded elsewhere. Mobs
-crossing the river paddle at random, so those only have to end up within
-three quarters of a block of vanilla's.
+slime blocks, and mobs that swim or fly by rules recorded elsewhere. A cart in
+the `dives` is only checked for whether its fall broke. Mobs crossing the river
+paddle at random, so those only have to end up within three quarters of a block
+of vanilla's.

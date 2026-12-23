@@ -2102,7 +2102,9 @@ impl Mob {
         moved.apply_to(&mut self.pos, self.vel);
         // Water breaks a fall as soon as the mob reaches it.
         let mut descent = moved.delta[1];
-        if descent < 0. && Immersion::splashes(terrain, b, self.bbox()) {
+        if (descent < 0. || self.fall > 0.)
+            && Immersion::splashes(terrain, b, moved.delta, self.vel)
+        {
             self.fall = 0.;
             descent = 0.;
         }

@@ -103,6 +103,52 @@ fn a_stream_carries_a_pig_but_not_a_cod() {
     game.shutdown();
 }
 
+/// What vanilla leaves of a fall after one tick, from the stream probe.
+#[test]
+fn only_water_on_the_way_breaks_a_fall() {
+    let (_dir, mut game, _packets) = stream_game(Dimension::Overworld);
+    game.world
+        .set_block(BlockPos::new(15, FLOOR + 4, 8), blocks::WATER);
+    let mut fall = |kind, start, thrown: &str| {
+        let nbt = format!("{{Motion:{thrown}}}");
+        let slot = summon(&mut game, kind, start, &nbt, 0).unwrap();
+        step(&mut game, slot, Orders::default());
+        let fall = motion(&game, slot).3.unwrap();
+        game.entities.remove_where(|_, _| true);
+        fall
+    };
+    for kind in ["pig", "armor_stand"] {
+        // It is below the water by the time it is underneath.
+        assert_eq!(fall(kind, [12.5, 104.0, 8.5], "[3d,-3d,0d]"), 3.0, "{kind}");
+        // In at the top and out at the bottom, dry at either end.
+        assert_eq!(fall(kind, [15.5, 105.5, 8.5], "[0d,-4d,0d]"), 0.0, "{kind}");
+        // Down beside it, then through it sideways.
+        assert_eq!(fall(kind, [13.5, 105.0, 8.5], "[4d,-1d,0d]"), 0.0, "{kind}");
+    }
+    game.shutdown();
+}
+
+#[test]
+fn open_water_hides_the_floor_but_a_waterlogged_block_does_not() {
+    let (_dir, mut game, _packets) = stream_game(Dimension::Overworld);
+    let feet = BlockPos::new(12, FLOOR, 8);
+    let mut grip = |state| {
+        game.world.set_block(feet, state);
+        entity::physics::grip(&game.world, [12.5, f64::from(FLOOR), 8.5], || {
+            blocks::SOUL_SAND
+        })
+    };
+    let slab = blocks::OAK_SLAB
+        .with(glowberry_data::property::WATERLOGGED, true)
+        .unwrap();
+    let slowed = grip(blocks::AIR);
+    assert!(slowed < 1.0);
+    assert_eq!(grip(slab), slowed);
+    assert_eq!(grip(blocks::WATER), 1.0);
+    assert_eq!(grip(crate::block::bubble::column(true)), 1.0);
+    game.shutdown();
+}
+
 /// The client moves a player along. The server only has to believe it.
 #[test]
 fn a_player_carried_by_a_stream_is_not_corrected() {
@@ -519,6 +565,15 @@ fn replay(trace: &str) -> (usize, Mismatches) {
                         // They bob in their own way. Currents still pass them by.
                         let moved = (actual.0[0] - expected[0]).hypot(actual.0[2] - expected[2]);
                         wrong.check(group.clone(), moved < near, || format!("{line}\n    {row}"));
+                        continue;
+                    }
+                    if scene.starts_with("dive") && kind == "minecart" {
+                        // Leaving water or lava slows ours at another moment.
+                        let broken = [actual.3.unwrap(), fields[9].parse().unwrap()]
+                            .map(|fall: f64| fall < near);
+                        wrong.check(group.clone(), broken[0] == broken[1], || {
+                            format!("{line}\n    {row}\n    {actual:?}")
+                        });
                         continue;
                     }
                     let agrees = close(actual.0, expected, near)
