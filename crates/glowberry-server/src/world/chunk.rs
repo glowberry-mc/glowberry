@@ -468,6 +468,7 @@ impl Chunk {
                     }
                     BlockEntityData::Display(d) => d.contents.playing(),
                     BlockEntityData::Hive(hive) => !hive.occupants().is_empty(),
+                    BlockEntityData::Spring(spring) => spring.running(),
                     _ => false,
                 })
                 .then_some(time);

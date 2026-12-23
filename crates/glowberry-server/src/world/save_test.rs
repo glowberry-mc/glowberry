@@ -668,38 +668,47 @@ fn occupied_hives_and_playing_jukeboxes_keep_the_paced_save_clock() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// A waiting cooldown advances with the game clock. A paced save still
-/// writes the remaining delay as it was at the start of the save.
+/// The seconds left go by without touching the chunk, but the next save still
+/// has to write them.
 #[test]
-fn a_waiting_spring_leaves_its_chunk_clean() {
-    let dir = temp_world("save-spring");
-    let mut world = World::open(&flat(&dir)).unwrap();
-    load_all(&mut world, &[ORIGIN]);
-    let pos = here(ORIGIN);
-    world.set_block(pos, block::POTENT_SULFUR);
-    while world.game_time() % 20 != 0 {
-        world.tick();
-    }
-    assert!(!world.count_down(pos, SulfurVentPhase::Dormant, Some(1)));
-    let left = |world: &World| {
-        let data = &world.block_entity(pos).unwrap().data;
-        (data.save_nbt(pos, world.game_time())).int("countdown")
-    };
-    let start = left(&world).unwrap();
-    world.begin_save();
-    finish_save(&mut world);
-    for second in 1..=3 {
-        for _ in 0..20 {
+fn a_springs_clock_is_saved_each_time() {
+    for spring in [SulfurVentPhase::Dormant, SulfurVentPhase::Erupting] {
+        let dir = temp_world("save-spring");
+        let mut world = World::open(&flat(&dir)).unwrap();
+        load_all(&mut world, &[ORIGIN]);
+        let pos = here(ORIGIN);
+        world.set_block(pos, block::POTENT_SULFUR);
+        while world.game_time() % 20 != 0 {
             world.tick();
         }
-        assert!(!world.count_down(pos, SulfurVentPhase::Dormant, Some(1)));
-        assert_eq!(left(&world), Some(start - second));
+        assert!(!world.count_down(pos, spring, Some(4)));
+        let left = |world: &World| {
+            let data = &world.block_entity(pos).unwrap().data;
+            (data.save_nbt(pos, world.game_time())).int("countdown")
+        };
+        let start = left(&world).unwrap();
+        world.begin_save();
+        finish_save(&mut world);
+        assert!(!world.chunks[&ORIGIN].is_unsaved(world.game_time()));
+        for second in 1..=2 {
+            for _ in 0..20 {
+                world.tick();
+            }
+            assert!(!world.count_down(pos, spring, Some(4)));
+            assert_eq!(left(&world), Some(start - second));
+        }
+        world.shutdown();
+
+        let mut world = World::open(&flat(&dir)).unwrap();
+        load_all(&mut world, &[ORIGIN]);
+        assert_eq!(left(&world), Some(start - 2));
+        world.shutdown();
+        let _ = fs::remove_dir_all(&dir);
     }
-    assert!(!world.chunks[&ORIGIN].is_unsaved(world.game_time()));
-    world.shutdown();
-    let _ = fs::remove_dir_all(&dir);
 }
 
+/// A waiting cooldown advances with the game clock. A paced save still
+/// writes the remaining delay as it was at the start of the save.
 #[test]
 fn idle_hoppers_leave_their_chunks_for_the_saves_turn() {
     let dir = temp_world("save-hoppers");
