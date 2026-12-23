@@ -2547,6 +2547,26 @@ mod hostile_tests {
     }
 
     #[test]
+    fn an_animal_walks_at_its_saved_speed() {
+        let registry = MobRegistry::vanilla();
+        for (kind, base) in [("minecraft:pig", 0.0), ("minecraft:cow", 0.5)] {
+            let mut speed = Compound::new().with(
+                "attributes",
+                vec![Tag::compound(
+                    Compound::new()
+                        .with("id", "minecraft:movement_speed")
+                        .with("base", base),
+                )],
+            );
+            let entity = summoned(kind, [0.5, -60.0, 0.5], 42, &mut speed, &registry);
+            let Some(StoredEntity::Mob(mob)) = entity else {
+                panic!("expected a live animal")
+            };
+            assert_eq!(mob.speed(), base, "{kind}");
+        }
+    }
+
+    #[test]
     fn baby_zombie_round_trips_vanilla_conversion_and_equipment_tags() {
         let registry = MobRegistry::vanilla();
         let mut snbt = Compound::new()
