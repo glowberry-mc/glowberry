@@ -57,8 +57,9 @@ block entity or held item, the resolver checks its live data against the
 remaining allowance. It charges the larger of the live and saved sizes
 once per source, even if the path is missing. Later lookups in the same
 book or sign reuse that snapshot. Reading a player's position does not
-copy their held item. Resolution stops at 64 component levels or 128
-levels of nested NBT.
+copy their held item. Other reads of a player or an entity take a copy of
+everything it saves. Text stays unread past 64 component levels, and clients
+show nothing for it. Resolution stops at 128 levels of nested NBT.
 
 If a limit is exceeded, Glowberry replaces the current line or page variant
 and all remaining entries with empty text. Completed entries are kept.

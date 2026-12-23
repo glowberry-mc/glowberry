@@ -2,7 +2,7 @@
 
 use crate::block::Host;
 use glowberry_data::{
-    Aabb, BlockState, TagKey, block,
+    Aabb, BlockState, TagKey, block, game_event,
     property::{
         ATTACHED, AXIS, Axis, BOTTOM, DISTANCE, Direction, PERSISTENT, THICKNESS, Thickness,
         VERTICAL_DIRECTION, VerticalDirection, WATERLOGGED,
@@ -278,6 +278,7 @@ fn earth_supported<W: Host>(level: &BlockWorld<'_, W>, pos: BlockPos, state: Blo
 
 pub fn turn_to_dirt<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos) {
     if level.set_block(pos, block::DIRT, flags::DEFAULT) {
+        level.emit_game_event(pos, game_event::BLOCK_CHANGE, block::DIRT);
         let [x, y, z] = [pos.x, pos.y, pos.z].map(f64::from);
         level.effects.push(Effect::LiftEntities {
             area: Aabb {

@@ -371,10 +371,23 @@ impl Game {
 
     pub(super) fn wear_mob_armour(&mut self, slot: Slot, index: u8, name: &str, cost: u16) -> bool {
         let mob = self.entities.mob_mut(slot);
+        let id = mob.id;
+        let damage = |mob: &crate::entity::mob::Mob| {
+            (mob.equipment(name)).integer_component("minecraft:damage", Some(0))
+        };
+        let before = damage(mob);
         if !mob.wear_armour(name, cost, &mut self.rng) {
+            if damage(mob) != before {
+                let after = mob.equipment(name);
+                let slots = &[(index, after.public().into_owned())];
+                let body = encode(&play::SetEquipment {
+                    entity_id: id,
+                    slots,
+                });
+                self.broadcast_entity(id, body);
+            }
             return false;
         }
-        let id = mob.id;
         if let Some(&event) = [47, 48, 52, 51, 50, 49].get(usize::from(index)) {
             self.broadcast_entity(
                 id,

@@ -13,12 +13,9 @@ use glowberry_protocol::{
     },
 };
 
-use super::{
-    Game, Player,
-    survival::{Stance, tool_damage},
-};
+use super::{Game, Player, survival::Stance};
 use crate::{
-    block, enchantments,
+    block,
     entity::{
         intersects,
         mob::block_at,
@@ -318,17 +315,7 @@ impl Player {
         .into_iter()
         .filter_map(|(slot, expected, event)| {
             let wings = self.inventory.slot(slot);
-            if wings.is_empty() {
-                return None;
-            }
-            let glider = match enchantments::component(wings, "minecraft:glider") {
-                Some(patch) => patch.is_some(),
-                None => wings.item().name() == "minecraft:elytra",
-            };
-            (glider
-                && inventory::equipment_slot(wings) == Some(expected)
-                && tool_damage(wings).is_none_or(|(wear, max)| wear.saturating_add(1) < max))
-            .then_some((slot, event))
+            inventory::equipment::glides(wings, expected).then_some((slot, event))
         })
     }
 

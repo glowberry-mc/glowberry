@@ -1,5 +1,6 @@
 //! A patch replaces all equippable fields, including any omitted defaults.
 use super::*;
+use crate::{enchantments, game::survival::tool_damage};
 use ComponentValue as Value;
 use glowberry_data::{EntityTypeId, SoundEventId, TagKey};
 
@@ -144,4 +145,18 @@ impl Inventory {
         }
         true
     }
+}
+
+/// Whether something worn in `slot` can carry its wearer through the air.
+pub fn glides(wings: &ItemStack, slot: EquipmentSlot) -> bool {
+    if wings.is_empty() {
+        return false;
+    }
+    let glider = match enchantments::component(wings, "minecraft:glider") {
+        Some(patch) => patch.is_some(),
+        None => wings.item().name() == "minecraft:elytra",
+    };
+    glider
+        && equipment_slot(wings) == Some(slot)
+        && tool_damage(wings).is_none_or(|(wear, max)| wear.saturating_add(1) < max)
 }

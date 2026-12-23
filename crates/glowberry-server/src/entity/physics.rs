@@ -6,7 +6,8 @@ use std::cell::Cell;
 
 use glowberry_data::{
     Aabb, BlockState, FluidState, block,
-    property::{Direction, FACING},
+    property::{Direction, FACING, OPEN},
+    tags,
 };
 use glowberry_protocol::packets::block::BlockPos;
 use smallvec::SmallVec;
@@ -159,6 +160,27 @@ impl ChangeLog {
         let first = (CHANGE_LOG_CAPACITY - start).min(len);
         TerrainChanges::Exact(&entries[start..start + first], &entries[..len - first])
     }
+}
+
+/// Whether feet at `pos` are on something to climb.
+pub fn is_climbable(world: &dyn Terrain, pos: [f64; 3]) -> bool {
+    let feet = BlockPos::new(
+        pos[0].floor() as i32,
+        pos[1].floor() as i32,
+        pos[2].floor() as i32,
+    );
+    let state = world.block(feet);
+    if state == block::AIR {
+        return false;
+    }
+    if tags::block::CLIMBABLE.contains(state.block().0) {
+        return true;
+    }
+    if state.get(OPEN) == Some(true) && tags::block::TRAPDOORS.contains(state.block().0) {
+        let below = world.block(BlockPos::new(feet.x, feet.y - 1, feet.z));
+        return below.block() == block::LADDER.block() && below.get(FACING) == state.get(FACING);
+    }
+    false
 }
 
 /// Read access to blocks, so physics runs against the world or a test grid.

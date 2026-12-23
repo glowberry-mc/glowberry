@@ -31,10 +31,11 @@ mod ghast;
 mod guardian;
 pub(crate) mod happy_ghast;
 pub(super) mod illager;
+pub(crate) mod mannequin;
 mod mounts;
 mod nautilus;
 mod phantom;
-mod pickup;
+pub(super) mod pickup;
 mod rabbit;
 mod ranged;
 mod silverfish;
@@ -465,6 +466,14 @@ impl Game {
         if mob.death_ticks >= 20 || !self.world.has_entity_chunk(ChunkPos::containing(x, z)) {
             return;
         }
+        let lifeless = mob.ty.hooks.lifeless;
+        let started = (mob.pos, mob.vel);
+        if lifeless && mob.undisturbed(&self.world) {
+            let mob = self.entities.mob_mut(slot);
+            mob.ticks = mob.ticks.wrapping_add(1);
+            self.push_mob_entities(slot);
+            return;
+        }
         if mob.type_id.name() == vanilla::creaking::NAME && self.unlink_creaking(slot) {
             return;
         }
@@ -685,6 +694,7 @@ impl Game {
         let mob = self.entities.mob_mut(slot);
         let step = if grazing
             || flight.is_some()
+            || lifeless
             || mob.vehicle != 0
             || drive.is_some()
             || vanilla::aquatic::playing_dead(mob)
@@ -731,6 +741,7 @@ impl Game {
         }
         self.entities.refile(slot, before);
         if let Some(landing) = result.landing {
+            self.mob_landing(slot, landing);
             if landing.distance > 0. {
                 let mob = self.entities.mob(slot);
                 let event = glowberry_data::game_event::HIT_GROUND;
@@ -738,7 +749,6 @@ impl Game {
                 self.world
                     .foot_event(&self.rules, event, mob.pos, before, reach, false);
             }
-            self.mob_landing(slot, landing);
         }
         if result.bounced {
             let pos = self.entities.mob(slot).pos;
@@ -764,7 +774,32 @@ impl Game {
                 Hazard::Lava => "minecraft:lava",
                 Hazard::Void => "minecraft:out_of_world",
             };
-            self.damage_mob(slot, amount, source, None, 0, matches!(kind, Hazard::Void));
+            let mob = self.entities.mob(slot);
+            let (id, pos, silent) = (mob.id, mob.pos, mob.flags.silent());
+            match kind {
+                Hazard::Drown if mob.health > 0. => {
+                    let bubbles = play::EntityEvent {
+                        entity_id: id,
+                        event: 67,
+                    };
+                    self.broadcast_entity(id, encode(&bubbles));
+                }
+                Hazard::Fall if lifeless => {
+                    let big = "minecraft:entity.generic.big_fall";
+                    let small = "minecraft:entity.generic.small_fall";
+                    if !silent {
+                        self.entity_sound(if amount > 4. { big } else { small }, pos, 1., 1.);
+                    }
+                    self.thud(pos, amount, silent);
+                }
+                _ => {}
+            }
+            let void = matches!(kind, Hazard::Void);
+            let hurt = self.damage_mob(slot, amount, source, None, 0, void);
+            if hurt && !silent && matches!(kind, Hazard::Lava) {
+                let hostile = self.entities.mob(slot).ty.hostile.is_some();
+                self.cauldron_lava_sound(pos, if hostile { 5 } else { 6 });
+            }
             self.entities
                 .mob_mut(slot)
                 .advance_life(&mut self.rng, &mut result);
@@ -783,6 +818,9 @@ impl Game {
         self.tick_mob_contact(slot, before);
         if let Some(moved) = hooks.after_move {
             moved(self, slot);
+        }
+        if lifeless {
+            self.entities.mob_mut(slot).settle(&self.world, started);
         }
         self.push_mob_entities(slot);
         self.bubble_particles(result.bubble_surfaces);
@@ -894,7 +932,7 @@ impl Game {
         hurt
     }
 
-    fn hurt_mob_from(
+    pub(super) fn hurt_mob_from(
         &mut self,
         slot: Slot,
         amount: f32,
@@ -947,6 +985,8 @@ impl Game {
             .and_then(|id| self.entities.by_id(id))
             .is_some_and(|slot| slot.pool() == crate::entity::ARROWS);
         let mob = self.entities.mob(slot);
+        let creative = attacker.is_some_and(|player| player.game_mode == GameMode::Creative);
+        let bypass = bypass || creative && mob.flags.invulnerable();
         let victim = mob.type_id.name();
         if let Some(immune) = mob.ty.hooks.immune
             && !kind.has(tags::damage_type::BYPASSES_INVULNERABILITY)
@@ -1291,6 +1331,9 @@ impl Game {
         let mut shed = SmallVec::<[u8; 8]>::new();
         if hurt.killed {
             let mob = self.entities.mob_mut(slot);
+            if let Some(died) = mob.ty.hooks.died {
+                died(mob);
+            }
             // During the death animation a hunter can still identify the helper.
             if tags::entity_type::AXOLOTL_HUNT_TARGETS.contains(mob.type_id.0)
                 || tags::entity_type::AXOLOTL_ALWAYS_HOSTILES.contains(mob.type_id.0)
@@ -1460,11 +1503,12 @@ impl Game {
 
     /// The usual push away from whoever answers for a blow.
     fn knock_mob(&mut self, slot: Slot, attack: &HitSource) {
-        let Some(at) = attack.origin() else { return };
         let mob = self.entities.mob_mut(slot);
-        let mut away = attack
-            .direction
-            .unwrap_or([mob.pos[0] - at[0], mob.pos[2] - at[2]]);
+        let mut away = match (attack.direction, attack.origin()) {
+            (Some(direction), _) => direction,
+            (None, Some(at)) => [mob.pos[0] - at[0], mob.pos[2] - at[2]],
+            (None, None) => return,
+        };
         if away[0].hypot(away[1]) < 0.001 {
             away = std::array::from_fn(|_| self.rng.between_f64(-1.0, 1.0));
         }
@@ -1756,6 +1800,7 @@ impl Game {
             mob.head_yaw,
             mob.on_ground,
         );
+        let seated = mob.vehicle != 0;
         let angles = [yaw, pitch, head_yaw].map(pack_angle);
         let mut updates = SmallVec::<[Bytes; 4]>::new();
         // Hearts spawn after entity sync. The first pairing must precede the event.
@@ -1783,7 +1828,14 @@ impl Game {
         mob.sync.clear_boost_changed();
         let sync = &mut mob.sync;
         // Tracking starts at tick zero, before the first movement tick is counted.
-        if sync.urgent() || dirty || mob.ticks.saturating_sub(1).is_multiple_of(3) || !has_viewers {
+        if sync.urgent()
+            || dirty
+            || mob
+                .ticks
+                .saturating_sub(1)
+                .is_multiple_of(mob.ty.hooks.sync_every)
+            || !has_viewers
+        {
             let moving = distance_squared(sync.base, pos) >= 7.629_394_5e-6;
             let turning = angles[..2] != sync.angles[..2];
             if has_viewers {
@@ -1838,7 +1890,8 @@ impl Game {
                         head_yaw,
                     }));
                 }
-                if sync.urgent() || distance_squared(sync.velocity, velocity) > 1.0e-7 {
+                let drifts = !seated && distance_squared(sync.velocity, velocity) > 1.0e-7;
+                if sync.urgent() || drifts {
                     updates.push(encode(&play::SetEntityMotion {
                         entity_id: id,
                         velocity,
@@ -1963,16 +2016,15 @@ fn metadata(mob: &Mob, full: bool) -> Bytes {
     let name = if full { custom_name(mob) } else { None };
     let particles = mob.effects.particles();
     let ageable = mob.ty.hostile.is_none()
+        && !mob.ty.hooks.lifeless
         && !mob.ty.hooks.flight.is_some_and(FlightGoal::ageless)
         && mob.data::<Golem>().is_none()
         && !matches!(
             mob.type_id.name(),
             "minecraft:iron_golem" | "minecraft:snow_golem"
         );
-    let glowing = mob
-        .extra
-        .as_ref()
-        .is_some_and(|v| v.bool("Glowing") == Some(true));
+    let saved = mob.extra.as_ref();
+    let extra = |key| saved.is_some_and(|extra| extra.bool(key) == Some(true));
     let mut values = Metadata::new();
     if (full || mob.sync.boost_changed())
         && let Some(duration) = super::riding::boost_duration(mob)
@@ -2036,7 +2088,7 @@ fn metadata(mob: &Mob, full: bool) -> Bytes {
             write(mob, &mut values);
         }
     }
-    if full || mob.ty.hostile.is_some() {
+    if (full || mob.ty.hostile.is_some()) && !mob.ty.hooks.lifeless {
         let left = mob.flags.left_handed();
         let flags =
             u8::from(mob.no_ai) | (u8::from(left) << 1) | (u8::from(mob.flags.aggressive()) << 2);
@@ -2046,7 +2098,9 @@ fn metadata(mob: &Mob, full: bool) -> Bytes {
         (
             play::ENTITY_SHARED_FLAGS,
             EntityData::Byte(
-                u8::from(mob.fire > 0) | mob.effects.shared_flags() | (u8::from(glowing) << 6),
+                u8::from(mob.fire > 0 || extra("HasVisualFire"))
+                    | mob.effects.shared_flags()
+                    | (u8::from(extra("Glowing")) << 6),
             ),
         ),
         (
@@ -2233,6 +2287,19 @@ pub(super) fn equipment_attribute(
     } else {
         default as f32
     }
+}
+
+/// How much of a push one piece of armour takes. `group` is its slot's number
+/// in the item component.
+pub(crate) fn armour_steadiness(stack: &ItemStack, group: i32) -> f64 {
+    f64::from(equipment_attribute(
+        stack,
+        "minecraft:knockback_resistance",
+        &[0, group, 8],
+        0.0,
+        f64::from(stack.item().knockback_resistance()),
+        1.0,
+    ))
 }
 
 pub(super) struct AttributeModifiers {

@@ -559,7 +559,8 @@ fn explosion(tag: &Tag) -> Option<ComponentValue> {
     ))
 }
 
-fn profile(data: &Compound) -> Option<ComponentValue> {
+/// A player profile as an item or a mannequin sends it. Nothing is looked up.
+pub(crate) fn profile(data: &Compound) -> Option<ComponentValue> {
     use ComponentValue as V;
     let name = optional(data, "name", string)?;
     let id = optional(data, "id", |tag| {

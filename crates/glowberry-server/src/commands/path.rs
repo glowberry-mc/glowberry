@@ -288,11 +288,14 @@ pub(super) fn holds(list: &Tag, value: &Tag) -> bool {
 }
 
 fn matches(filter: &Compound, tag: &Tag) -> bool {
-    tag.as_compound().is_some_and(|data| {
-        filter
-            .iter()
-            .all(|(key, want)| data.get(key).is_some_and(|tag| subset(want, tag)))
-    })
+    tag.as_compound().is_some_and(|data| within(filter, data))
+}
+
+/// Whether `data` has everything `filter` does.
+pub(super) fn within(filter: &Compound, data: &Compound) -> bool {
+    filter
+        .iter()
+        .all(|(key, want)| data.get(key).is_some_and(|tag| subset(want, tag)))
 }
 
 /// Where an index from either end lands in a list of `len`.

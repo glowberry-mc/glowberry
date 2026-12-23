@@ -6,6 +6,7 @@ mod hashed;
 mod persistent;
 mod public;
 mod saved;
+pub(crate) use saved::profile;
 pub use saved::readable_patterns;
 #[cfg(test)]
 mod tests;

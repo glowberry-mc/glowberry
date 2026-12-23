@@ -134,22 +134,23 @@ impl Game {
                         continue;
                     }
                     (7, SoundEventId::from_name(rules.sound))
-                } else if let Some(slot) = armour {
+                } else if armour.is_some() || mob.ty.hooks.lifeless {
                     let Some(gear) = equipment::wearable(stack, mob.type_id) else {
                         continue;
                     };
-                    let name = match slot {
-                        5 => "head",
-                        6 => "chest",
-                        7 => "legs",
-                        _ => "feet",
-                    };
+                    let (name, network) = crate::game::mobs::pickup::worn_as(stack);
                     let accepts = mob.picks_up_loot();
-                    if !accepts || mob.ty.hostile.is_none() || !mob.equipment(name).is_empty() {
+                    let takes = mob.ty.hooks.lifeless || accepts && mob.ty.hostile.is_some();
+                    if !takes || !mob.equipment(name).is_empty() {
                         continue;
                     }
-                    mob.equip_loot(name, &stack.with_count(1));
-                    ((10 - slot) as u8, gear.sound)
+                    if mob.ty.hooks.lifeless {
+                        mob.set_equipment(name, &stack.with_count(1), None);
+                        mob.wake();
+                    } else {
+                        mob.equip_loot(name, &stack.with_count(1));
+                    }
+                    (network, gear.sound)
                 } else {
                     continue;
                 };

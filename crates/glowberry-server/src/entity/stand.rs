@@ -666,26 +666,41 @@ impl Stand {
     /// Folds the blocks a stand touches or stands on into one number, unless
     /// one of them acts on the stand without changing.
     fn surroundings(&self, world: &dyn Terrain) -> Option<std::num::NonZeroU64> {
-        let bounds = self.bounds();
-        let [x0, y0, z0] = bounds.min.map(|v| v.floor() as i32);
-        let [x1, y1, z1] = bounds.max.map(|v| v.floor() as i32);
-        // A fence reaches half a block into the cell above it.
-        let floor = (bounds.min[1] - 0.500_001).floor() as i32;
-        let mut hash = 0_u64;
-        for x in x0..=x1 {
-            for z in z0..=z1 {
-                for y in floor.min(y0)..=y1 {
-                    let state = world.block(BlockPos::new(x, y, z));
-                    if y >= y0 && acts_inside(state) || acts_underfoot(state) {
-                        return None;
-                    }
-                    hash = (hash ^ u64::from(state.0)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-                    hash ^= hash >> 29;
+        fold_blocks(world, self.bounds(), |state, inside| {
+            inside && acts_inside(state) || acts_underfoot(state)
+        })
+    }
+}
+
+/// Folds the blocks a body touches or stands on into one number, unless one of
+/// them `acts` on it. That is asked with whether the body is in the block.
+pub(super) fn fold_blocks(
+    world: &dyn Terrain,
+    bounds: Aabb,
+    acts: impl Fn(glowberry_data::BlockState, bool) -> bool,
+) -> Option<std::num::NonZeroU64> {
+    let [x0, y0, z0] = bounds.min.map(|v| v.floor() as i32);
+    let [x1, y1, z1] = bounds.max.map(|v| v.floor() as i32);
+    // A fence reaches half a block into the cell above it.
+    let floor = (bounds.min[1] - 0.500_001).floor() as i32;
+    let mut hash = 0_u64;
+    for x in x0..=x1 {
+        for z in z0..=z1 {
+            for y in floor.min(y0)..=y1 {
+                let state = world.block(BlockPos::new(x, y, z));
+                if acts(state, y >= y0) {
+                    return None;
                 }
+                hash = fold(hash, u64::from(state.0));
             }
         }
-        std::num::NonZeroU64::new(hash | 1 << 63)
     }
+    std::num::NonZeroU64::new(hash | 1 << 63)
+}
+
+pub(super) fn fold(hash: u64, value: u64) -> u64 {
+    let hash = (hash ^ value).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    hash ^ hash >> 29
 }
 
 /// How much a body slows down across and up in the blocks it is stuck in.
@@ -702,7 +717,7 @@ fn snag(world: &dyn Terrain, bounds: Aabb, effects: &Effects) -> Option<[f64; 2]
     }
 }
 
-fn acts_inside(state: glowberry_data::BlockState) -> bool {
+pub(super) fn acts_inside(state: glowberry_data::BlockState) -> bool {
     if state == block::AIR {
         return false;
     }
@@ -722,7 +737,7 @@ fn acts_inside(state: glowberry_data::BlockState) -> bool {
         .any(|other| other.block() == state.block())
 }
 
-fn acts_underfoot(state: glowberry_data::BlockState) -> bool {
+pub(super) fn acts_underfoot(state: glowberry_data::BlockState) -> bool {
     let id = state.block().0;
     tags::block::SHULKER_BOXES.contains(id)
         || [block::MOVING_PISTON, block::TURTLE_EGG]

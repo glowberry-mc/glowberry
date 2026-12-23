@@ -75,9 +75,9 @@ mod command_blocks;
 mod commands;
 mod filter;
 pub(crate) mod scoreboard;
-pub(crate) use commands::json_to_nbt;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use commands::management;
+pub(crate) use commands::{json_to_nbt, tidy_text};
 mod cooldowns;
 mod crystals;
 mod death_protection;
@@ -107,7 +107,7 @@ mod paintings;
 mod guest;
 mod hoppers;
 mod items;
-mod leads;
+pub(super) mod leads;
 mod lightning;
 pub(crate) mod mobs;
 pub(crate) use mobs::Guide;
@@ -143,7 +143,7 @@ mod stands;
 mod statistics;
 mod stats;
 mod storage;
-mod survival;
+pub(crate) mod survival;
 mod teleport;
 mod tnt;
 mod trials;
@@ -1687,7 +1687,7 @@ impl Game {
             player.send(&play::Disconnect(&Text::plain(reason.to_owned())));
         }
         // From here the file is the only home of a mount that leaves too.
-        if let Some(root) = self.player_tree(&player) {
+        if let Some(root) = Self::player_tree(&self.entities, &player) {
             let tree = self.entities.all_slots();
             let tree = tree.filter(|&slot| self.entities.root(slot) == root);
             let uuids = tree.map(|slot| self.entities.identity(slot).1);
@@ -1771,44 +1771,43 @@ impl Game {
 
     /// Encodes a player's live NBT for `data get entity` and `execute if data`,
     /// using the same encoder as `save_player` plus `SelectedItem`.
-    pub(crate) fn snapshot_player(&mut self, conn: ConnId) -> Option<glowberry_nbt::Compound> {
-        let dim = self
-            .entity_sets()
-            .find_map(|(dim, players, _)| players.iter().any(|p| p.conn == conn).then_some(dim))?;
-        let home = self.dimension();
-        self.enter(dim);
-        let result = self.players.iter().position(|p| p.conn == conn).map(|idx| {
-            let mut data = self.players[idx].data.clone().unwrap_or_else(|| {
-                PlayerData::new(self.players[idx].uuid.as_u128(), WORLD_VERSION)
-            });
-            Self::encode_player_fields(dim, &self.players[idx], &mut data);
-            self.players[idx].sleep.save(&mut data);
-            if let Some(item) = self.players[idx].inventory.main_hand().to_nbt(|_| {}) {
-                data.data.insert("SelectedItem", item);
-            } else {
-                data.data.remove("SelectedItem");
+    pub(crate) fn snapshot_player(&self, conn: ConnId) -> Option<glowberry_nbt::Compound> {
+        let (dimension, player, entities) =
+            self.entity_sets()
+                .find_map(|(dimension, players, entities)| {
+                    let player = players.iter().find(|p| p.conn == conn)?;
+                    Some((dimension, player, entities))
+                })?;
+        let uuid = player.uuid.as_u128();
+        let mut data =
+            (player.data.clone()).unwrap_or_else(|| PlayerData::new(uuid, WORLD_VERSION));
+        Self::encode_player_fields(dimension, player, &mut data);
+        player.sleep.save(&mut data);
+        if let Some(item) = player.inventory.main_hand().to_nbt(|_| {}) {
+            data.data.insert("SelectedItem", item);
+            // Vanilla counts the held item as worn here, but never writes it.
+            if !data.data.contains("equipment") {
+                data.data
+                    .insert("equipment", glowberry_nbt::Compound::new());
             }
-            let owner = self.players[idx].uuid.as_u128();
-            let root = self.player_tree(&self.players[idx]);
-            let vehicle_id = self.players[idx].controls.vehicle;
-            self.save_pearls(owner, &mut data);
-            if let Some((_, tree)) = root.and_then(|r| self.save_vehicle_from(r, vehicle_id)) {
-                data.data.insert("RootVehicle", tree);
-            }
-            if let Some(mount) = self.entities.by_id(vehicle_id) {
-                let at = self.entities.identity(mount).2;
-                crate::entity::riding::show_aboard(&mut data.data, at);
-            }
-            data.data
-        });
-        self.enter(home);
-        result
+        } else {
+            data.data.remove("SelectedItem");
+        }
+        self.save_pearls(uuid, &mut data);
+        if let Some((_, tree)) = Self::save_vehicle(entities, player) {
+            data.data.insert("RootVehicle", tree);
+        }
+        if let Some(mount) = entities.by_id(player.controls.vehicle) {
+            let at = entities.identity(mount).2;
+            crate::entity::riding::show_aboard(&mut data.data, at);
+        }
+        Some(data.data)
     }
 
     /// Queues a player's file to be written, unless their file couldn't be
     /// read this session.
     fn save_player(&mut self, player: &mut Player) -> Option<crate::entity::Slot> {
-        let vehicle = self.save_vehicle(player);
+        let vehicle = Self::save_vehicle(&self.entities, player);
         let Some(mut data) = player.data.take() else {
             warn!(name = %player.name, "not saving this player: their file couldn't be read");
             return None;
@@ -3510,8 +3509,10 @@ pub(crate) mod tests {
     mod displays;
     mod fluids;
     mod gamerules;
+    mod mannequins;
     mod paintings;
     mod scoreboard;
+    mod selectors;
     #[cfg(not(target_arch = "wasm32"))]
     mod signed_chat;
     mod springs;

@@ -22,6 +22,7 @@ mod entity_replay;
 mod entity_tests;
 mod experience;
 mod feedback;
+mod filters;
 mod forceload;
 pub(super) mod functions;
 mod item_test;
@@ -62,6 +63,7 @@ mod writing;
 pub(super) use arguments::Origin;
 pub(crate) use arguments::json_to_nbt;
 pub(super) use vanilla::change_game_mode;
+pub(crate) use writing::tidy_text;
 pub(super) use writing::{resolve_book, resolve_words};
 
 use std::{borrow::Cow, sync::Arc};
@@ -142,6 +144,36 @@ pub(super) fn probe_run(game: &mut Game, line: &str) -> Vec<Option<i32>> {
         |result| results.push(result),
     );
     results
+}
+
+/// Who a selector finds from `pos` as `actor`, by name or entity id, or the key
+/// and arguments of what is wrong with it.
+#[cfg(test)]
+pub(super) fn probe_select(
+    game: &Game,
+    actor: Option<i32>,
+    pos: [f64; 3],
+    selector: &str,
+) -> Result<Vec<Result<String, i32>>, String> {
+    let mut reader = arguments::Cursor::new(selector, 0);
+    let found = arguments::Selector::parse(&mut reader, true, false, false)
+        .map_err(|error| {
+            let args = error.args.iter().map(|arg| match arg {
+                TranslationArg::String(text) => text.to_string(),
+                other => format!("{other:?}"),
+            });
+            format!("{} [{}]", error.key, args.collect::<Vec<_>>().join(", "))
+        })?
+        .select_entities(game, Origin::Branch(pos, actor));
+    assert_eq!(reader.rest(), "", "{selector}");
+    let named = found.into_iter().map(|target| match target {
+        arguments::Target::Player(conn) => {
+            let player = game.all_players().find(|player| player.conn == conn);
+            Ok(player.unwrap().name.clone())
+        }
+        arguments::Target::Entity(_, slot) => Err(game.entities.identity(slot).0),
+    });
+    Ok(named.collect())
 }
 
 /// The console has no player identity. Command blocks and carts are branches.
@@ -1606,12 +1638,7 @@ fn parse_arg<'a>(
         }
         CommandArgument::LootPredicate => {
             let id = arguments::normalise_id(arguments::parse_resource_location(reader)?);
-            if !matches!(
-                id.as_ref(),
-                "minecraft:block/fast_cooking"
-                    | "minecraft:tool/can_shear"
-                    | "minecraft:tool/can_silk_touch"
-            ) {
+            if !filters::SHIPPED_PREDICATES.contains(&id.as_ref()) {
                 return Err(CommandError::with_args(
                     "argument.resource_or_id.no_such_element",
                     [

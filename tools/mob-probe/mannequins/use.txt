@@ -1,0 +1,109 @@
+# Clicks: what they hand over, name, pick or watch.
+plot empty hand
+cmd summon mannequin 8.5 80 8.5 {equipment:{head:{id:"minecraft:iron_helmet",count:1},mainhand:{id:"minecraft:stick",count:1}}}
+each 0.2 0.8 1.2 1.7 | Alice tap last 0 $ 0
+plot giving
+each diamond_helmet shield stick diamond_sword saddle stone armor_stand lead player_head potion splash_potion milk_bucket golden_apple flint_and_steel shears bucket water_bucket spyglass bow ender_pearl snowball mannequin_spawn_egg debug_stick | cmd kill @e[type=!player] ; cmd summon mannequin 8.5 80 8.5 ; cmd item replace entity Alice weapon.mainhand with $ 1 ; Alice tap last 0 1.3 0 ; tick 1
+plot name tag
+cmd summon mannequin 8.5 80 8.5
+cmd item replace entity Alice weapon.mainhand with name_tag[custom_name="Bert"] 3
+Alice tap last 0 1.7 0
+tick 2
+cmd item replace entity Alice weapon.mainhand with name_tag 2
+Alice tap last 0 1.7 0
+Alice sneak true
+cmd item replace entity Alice weapon.mainhand with name_tag[custom_name="Fred"] 3
+Alice tap last 0 1.7 0
+Alice sneak false
+cmd item replace entity Alice weapon.offhand with name_tag[custom_name="Gail"] 3
+cmd item replace entity Alice weapon.mainhand with air
+Alice tap last 0 1.7 0 off
+tick 2
+cmd gamemode adventure Alice
+Alice tap last 0 1.7 0 off
+cmd gamemode creative Alice
+cmd item replace entity Alice weapon.offhand with name_tag[custom_name="Hugh"] 3
+Alice tap last 0 1.7 0 off
+cmd gamemode survival Alice
+tick 2
+cmd kill @e[type=mannequin]
+Alice tap e1 0 1.7 0 off
+plot equippable by hand
+cmd summon mannequin 8.5 80 8.5
+cmd item replace entity Alice weapon.mainhand with iron_helmet[equippable={slot:"head",equip_on_interact:1b}] 2
+Alice tap last 0 1.7 0
+tick 2
+Alice tap last 0 1.7 0
+tick 2
+cmd item replace entity Alice weapon.mainhand with shears
+Alice tap last 0 1.7 0
+tick 2
+cmd kill @e[type=!player]
+cmd summon mannequin 8.5 80 8.5
+cmd item replace entity Alice weapon.mainhand with stick[equippable={slot:"offhand",equip_on_interact:1b,allowed_entities:"minecraft:mannequin"}] 2
+Alice tap last 0 1.7 0
+tick 2
+cmd kill @e[type=!player]
+cmd summon mannequin 8.5 80 8.5
+cmd item replace entity Alice weapon.mainhand with stick[equippable={slot:"head",equip_on_interact:1b,allowed_entities:"minecraft:pig"}] 2
+Alice tap last 0 1.7 0
+tick 2
+plot sheared
+cmd summon mannequin 8.5 80 8.5 {equipment:{chest:{id:"minecraft:iron_chestplate",count:1,components:{"minecraft:equippable":{slot:"chest",can_be_sheared:1b}}},saddle:{id:"minecraft:saddle",count:1}}}
+cmd item replace entity Alice weapon.mainhand with shears
+Alice tap last 0 1.7 0
+tick 2
+Alice sneak true
+Alice tap last 0 1.7 0
+tick 2
+Alice sneak false
+plot leads
+cmd summon mannequin 8.5 80 8.5
+cmd summon pig 10.5 80 8.5 {NoAI:1b}
+cmd item replace entity Alice weapon.mainhand with lead 2
+Alice tap e2 0 0.5 0
+tick 2
+cmd item replace entity Alice weapon.mainhand with air
+Alice tap e1 0 1 0
+tick 2
+Alice sneak true
+Alice tap e1 0 1 0
+tick 2
+Alice sneak false
+plot pick
+cmd gamemode creative Alice
+cmd summon mannequin 8.5 80 8.5 {profile:{name:"Bert"}}
+tick 1
+Alice pick last
+Alice pickdata last
+cmd gamemode survival Alice
+plot spectate
+cmd summon mannequin 8.5 80 8.5
+cmd gamemode spectator Alice
+tick 1
+Alice hit last
+tick 2
+cmd tp @e[type=mannequin] 10.5 80 8.5
+tick 3
+Alice input sneak
+tick 2
+Alice input none
+Alice hit last
+tick 2
+cmd kill @e[type=mannequin]
+tick 2
+trace 24
+cmd summon mannequin 8.5 80 8.5
+cmd execute as Alice run spectate @e[type=mannequin,limit=1]
+tick 2
+cmd execute as Alice run spectate
+tick 2
+cmd gamemode survival Alice
+plot far
+cmd summon mannequin 8.5 80 8.5
+cmd item replace entity Alice weapon.mainhand with name_tag[custom_name="Bert"] 3
+Alice at 8.5 80 1.5
+Alice tap last 0 1.7 0
+Alice at 8.5 80 2.5
+Alice tap last 0 1.7 0
+tick 2

@@ -1,0 +1,30 @@
+# What a mannequin is given in /summon, over the wire and in NBT.
+plot common
+each {} {Glowing:1b} {Silent:1b} {NoGravity:1b} {CustomName:"Bert",CustomNameVisible:1b} {CustomName:"Bert"} {HasVisualFire:1b} {Fire:100s} {Air:10s} {Air:-10s} {TicksFrozen:50} {TicksFrozen:139} {Tags:["a","b"]} {Invulnerable:1b} {Health:5f} {Health:0f} {Health:30f} {Health:-1f} {AbsorptionAmount:4f} {HurtTime:5s,DeathTime:3s} {HurtByTimestamp:5} {FallFlying:1b} {Rotation:[45f,20f]} {Rotation:[400f,100f]} {PortalCooldown:50} {fall_distance:3.0} {foo:1b} {data:{a:1}} {Brain:{}} {Brain:{memories:{}}} {active_effects:[{id:"minecraft:speed",duration:100,amplifier:0b}]} {active_effects:[{id:"minecraft:invisibility",duration:100}]} {attributes:[{id:"minecraft:max_health",base:40.0}],Health:40f} {attributes:[{id:"minecraft:scale",base:0.5}]} {equipment:{body:{id:"minecraft:stone",count:1},saddle:{id:"minecraft:saddle",count:1}}} {equipment:{head:{id:"minecraft:stone",count:80}}} {equipment:{head:{id:"minecraft:iron_helmet",count:1},mainhand:{id:"minecraft:stick",count:3},offhand:{id:"minecraft:bone",count:1},feet:{id:"minecraft:iron_boots",count:1}}} {drop_chances:{head:1.0f}} {Team:"none"} {sleeping_pos:[I;1,2,3]} {NoAI:1b} {PersistenceRequired:1b} {Small:1b} {Invisible:1b} {last_hurt_by_player:[I;1,2,3,4]} {leash:{UUID:[I;0,0,0,1]}} {ticks_since_last_hurt_by_mob:4} {current_impulse_context_reset_grace_time:3} {locator_bar_icon:{style:"minecraft:bowtie"}} | cmd kill @e[type=!player] ; cmd summon mannequin 8.5 80 8.5 $ ; trace 2
+plot profiles
+each {profile:"Bert"} {profile:"bert_with_a_name_too_long"} {profile:"b@d"} {profile:""} {profile:{}} {profile:{name:"Bert"}} {profile:{id:[I;1,2,3,4]}} {profile:{id:"00000001-0000-0002-0000-000300000004"}} {profile:{id:[I;1,2,3]}} {profile:{name:"Bert",id:[I;1,2,3,4]}} {profile:{name:"Bert",id:[I;1,2,3,4],properties:[{name:"textures",value:"e30="}]}} {profile:{name:"Bert",properties:[{name:"textures",value:"e30=",signature:"c2ln"}]}} {profile:{properties:[{name:"textures",value:"e30="}]}} {profile:{properties:[{name:"other",value:"x"}]}} {profile:{properties:[{name:"textures",value:"not_base64"}]}} {profile:{properties:[{name:"textures"}]}} {profile:{properties:[]}} {profile:{properties:5}} {profile:{properties:{textures:["e30="]}}} {profile:{texture:"block/stone"}} {profile:{texture:"minecraft:entity/player/slim/alex",model:"slim"}} {profile:{texture:"Bad.Name!"}} {profile:{cape:"a:b",elytra:"c:d"}} {profile:{model:"wide"}} {profile:{model:"slim"}} {profile:{model:"round"}} {profile:{name:"Bert",texture:"a:b"}} {profile:{name:"Bert",foo:1}} {profile:{name:5}} {profile:5} {profile:[I;1,2,3,4]} {profile:{name:"Bert",cape:5}} {profile:{id:[I;1,2,3,4],cape:"a:b",model:"slim"}} | cmd kill @e[type=!player] ; cmd summon mannequin 8.5 80 8.5 $ ; tick 2
+plot looks
+each {pose:"standing"} {pose:"crouching"} {pose:"swimming"} {pose:"fall_flying"} {pose:"sleeping"} {pose:"sitting"} {pose:"spin_attack"} {pose:"dying"} {pose:"croaking"} {pose:"long_jumping"} {pose:"bogus"} {pose:"CROUCHING"} {pose:"minecraft:crouching"} {pose:5} {pose:0} {main_hand:"left"} {main_hand:"right"} {main_hand:"both"} {main_hand:0} {hidden_layers:[]} {hidden_layers:["cape"]} {hidden_layers:["jacket"]} {hidden_layers:["left_sleeve"]} {hidden_layers:["right_sleeve"]} {hidden_layers:["left_pants_leg"]} {hidden_layers:["right_pants_leg"]} {hidden_layers:["hat"]} {hidden_layers:["hat","cape","hat"]} {hidden_layers:["cape","jacket","left_sleeve","right_sleeve","left_pants_leg","right_pants_leg","hat"]} {hidden_layers:["cape","bogus"]} {hidden_layers:["bogus"]} {hidden_layers:"cape"} {hidden_layers:5} {immovable:1b} {immovable:0b} {immovable:5} {immovable:"x"} {description:"Seller"} {description:{text:"Seller",color:"red"}} {description:""} {description:5} {description:{bogus:1}} {description:{selector:"@p"}} {description:["a","b"]} {description:{score:{name:"@s",objective:"none"}}} {hide_description:1b} {hide_description:1b,description:"Seller"} {hide_description:0b} {hide_description:"x"} {CustomName:"Bert",description:"Seller",CustomNameVisible:1b} {pose:"sleeping",sleeping_pos:[I;8,80,8]} | cmd kill @e[type=!player] ; cmd summon mannequin 8.5 80 8.5 $ ; tick 2
+plot sizes
+each standing crouching swimming fall_flying sleeping sitting spin_attack | cmd kill @e[type=!player] ; cmd summon mannequin 8.5 80 8.5 {pose:"$",NoGravity:1b} ; tick 1 ; cmd execute if entity @e[type=mannequin,x=8,y=80.55,z=8,dx=0,dy=0,dz=0] ; cmd execute if entity @e[type=mannequin,x=8,y=80.65,z=8,dx=0,dy=0,dz=0] ; cmd execute if entity @e[type=mannequin,x=8,y=81.45,z=8,dx=0,dy=0,dz=0] ; cmd execute if entity @e[type=mannequin,x=8,y=81.55,z=8,dx=0,dy=0,dz=0] ; cmd execute if entity @e[type=mannequin,x=8,y=81.75,z=8,dx=0,dy=0,dz=0] ; cmd execute if entity @e[type=mannequin,x=8,y=81.85,z=8,dx=0,dy=0,dz=0] ; cmd execute as @e[type=mannequin] at @s anchored eyes run summon marker ^ ^ ^ ; tick 1
+plot scaled
+cmd summon mannequin 8.5 80 8.5 {attributes:[{id:"minecraft:scale",base:2.0},{id:"minecraft:max_health",base:40.0},{id:"minecraft:gravity",base:0.02}],pose:"crouching"}
+tick 2
+cmd data merge entity @e[type=mannequin,limit=1] {Health:35f}
+cmd data get entity @e[type=mannequin,limit=1] Health
+Alice hit last
+tick 2
+plot late viewer
+cmd summon mannequin 8.5 80 8.5 {profile:{name:"Bert",id:[I;1,2,3,4],model:"slim"},pose:"crouching",main_hand:"left",hidden_layers:["cape"],description:"Seller",CustomName:"Bert",Fire:200s,equipment:{head:{id:"minecraft:iron_helmet",count:1},mainhand:{id:"minecraft:stick",count:1}},Rotation:[90f,10f],AbsorptionAmount:2f}
+tick 1
+leave Bob
+join Bob
+tick 2
+cmd effect give @e[type=mannequin] speed 10
+cmd effect give @e[type=mannequin] absorption 10
+tick 2
+leave Bob
+join Bob
+tick 2
+plot named
+each {} {CustomName:"Bert"} {profile:"Bert"} {profile:{name:"Bert"},CustomName:"Fred"} {profile:{id:[I;1,2,3,4],name:"Bert"}} {description:"Seller"} | cmd kill @e[type=!player] ; cmd summon mannequin 8.5 80 8.5 $ ; cmd execute if entity @e[type=mannequin,name=Bert] ; cmd execute if entity @e[type=mannequin,name=Fred] ; cmd execute if entity @e[type=mannequin,name=Mannequin]

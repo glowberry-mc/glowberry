@@ -1,4 +1,5 @@
 use super::*;
+use crate::game::survival::tool_damage;
 use crate::{
     effects::{Effect, EffectId},
     entity::{

@@ -1769,9 +1769,8 @@ those numbers. `load` reads an entity as from a chunk and records what a save
 would hold of it. `peek` records the same for one already there. Lines
 starting with `M` hold a failed command's message.
 
-Glowberry has no `/ride`, `/rotate`, `/item` or `/data modify entity`, so the
-replay makes those changes itself. It skips steps with the `dx` and `nbt`
-selector arguments. It allows for these differences:
+Record `around` in a run of its own: scripts after it in the same run can
+come out wrong. The replay allows for these differences:
 
 * A field, block, item or text only another server knows stays in the save,
   where vanilla drops it.
@@ -1780,8 +1779,61 @@ selector arguments. It allows for these differences:
 * Lightning counts up `Fire` on an entity that can't burn. Glowberry leaves
   it alone.
 * Vanilla sends a negative zero rotation after taking a matrix apart.
-* Text that reads an entity's own NBT comes out empty unless it is a player's
-  `Pos` or `SelectedItem`.
+* A selector's box can miss an interaction with a negative size.
+* Text whose `nbt` path stops halfway, such as `Hea[`, makes vanilla refuse
+  the summon. Glowberry shows nothing instead.
+
+`entity_text` covers text that reads the data of entities and players:
+paths, `interpret`, `plain`, `separator`, several sources at once and text
+that reads itself.
+
+## Mannequins
+
+The same mode again, about four minutes if the scripts run one after another.
+Several can run at once, each in a directory of its own:
+
+```sh
+ref=$(mktemp -d)
+tools/mob-probe/run.sh "$ref" script "$PWD"/tools/mob-probe/mannequins/*.txt
+GLOWBERRY_MANNEQUIN_TRACE="$ref" cargo test -p glowberry-server --lib mannequins_match_vanilla
+```
+
+`GLOWBERRY_MANNEQUIN_TRACE` can also name one recording. Set
+`GLOWBERRY_MANNEQUIN_FAULTS` to a file for the full list of differences.
+
+| Script | Covers |
+| --- | --- |
+| `data`, `odd` | Every summoned and loaded field, whole, partial, broken and unknown |
+| `edits` | `/data`, `/item`, `/attribute` and `/rotate` on one that clients can see |
+| `physics` | Falling, surfaces, fluids, pistons, pushing, gliding, beds and `immovable` |
+| `hit`, `harm`, `death` | Hits, armour, damage types, fire, blasts, projectiles, statistics and drops |
+| `use`, `around` | Clicks, dispensers, leads, riding, effects, sleep and other surroundings |
+
+Mannequins hit by something that has no place are knocked in a random
+direction, so those in the scripts have full knockback resistance. The replay
+leaves out plots with chunks to load, cramming or a player pushing, and allows
+for these differences:
+
+* Carts don't run into mobs in Glowberry yet. The scripts leave out wither
+  roses, dragon fireballs, shulker bullets and llama spit from nobody, which
+  don't act as vanilla's on any mob.
+* Clients hear about the speed of an immovable one a tick later.
+* An effect with an unknown id is dropped, as for every mob.
+
+## Selectors
+
+`selectors/selectors.txt` runs every selector argument over plots of
+entities, about a minute in all. A step `select <who> <x> <y> <z> <selector>`
+records whom it finds, in order, or the error:
+
+```sh
+ref=$(mktemp -d)
+tools/mob-probe/run.sh "$ref" script "$PWD"/tools/mob-probe/selectors/selectors.txt
+GLOWBERRY_SELECTOR_TRACE="$ref/selectors.txt" cargo test -p glowberry-server --lib selectors_match_vanilla
+```
+
+The replay skips two `nbt` compounds that never end, where vanilla names a
+different mistake, and volumes so wide that vanilla's own search fails.
 
 ## Wither
 

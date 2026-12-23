@@ -74,6 +74,10 @@ final class StandProbe {
 
     /** Each script gets a recording of its own, under the same name. */
     static void play(Path script) throws Exception {
+        // The clients only see everything from the second plot on.
+        out = new java.io.PrintWriter(java.io.Writer.nullWriter());
+        step("plot");
+        settle();
         try (var file = new java.io.PrintWriter(Files.newBufferedWriter(Path.of(script.getFileName().toString())))) {
             out = file;
             for (var line : Files.readAllLines(script)) {
@@ -200,6 +204,31 @@ final class StandProbe {
                 net.minecraft.resources.Identifier.parse("probe:odd"), unreal(line.substring(6)));
             // peek e1: what it holds, though no loaded chunk may have it
             case "peek" -> out.println("P " + saved(met.get(words[1])));
+            // select Alice 8 80 8 @e[dx=1]: whom that picks from there, or what is wrong with it
+            case "select" -> {
+                var who = words[1].equals("console") ? world.getServer().createCommandSourceStack()
+                    : clients.get(words[1]).player.createCommandSourceStack();
+                var at = new net.minecraft.world.phys.Vec3(number(words, 2), number(words, 3), number(words, 4));
+                var found = new ArrayList<String>();
+                var listener = new net.minecraft.commands.CommandSource() {
+                    @Override public void sendSystemMessage(net.minecraft.network.chat.Component text) {
+                        var uuid = java.util.regex.Pattern.compile("\\[I; ?(-?\\d+), ?(-?\\d+), ?(-?\\d+), ?(-?\\d+)\\]").matcher(text.getString());
+                        if (!uuid.find()) {
+                            out.println("P " + text.getContents() + " " + text.getSiblings().stream().map(part -> part.getContents()).toList());
+                            return;
+                        }
+                        var words = java.util.stream.IntStream.rangeClosed(1, 4).map(i -> Integer.parseInt(uuid.group(i))).toArray();
+                        found.add(name(world.getEntity(net.minecraft.core.UUIDUtil.uuidFromIntArray(words)).getId()));
+                    }
+                    @Override public boolean acceptsSuccess() { return true; }
+                    @Override public boolean acceptsFailure() { return true; }
+                    @Override public boolean shouldInformAdmins() { return false; }
+                };
+                world.getServer().getCommands().performPrefixedCommand(who.withSource(listener).withPosition(at)
+                    .withPermission(net.minecraft.server.permissions.PermissionSet.ALL_PERMISSIONS),
+                    "execute as " + line.split(" ", 6)[5] + " run data get entity @s UUID");
+                out.println("P [" + String.join(", ", found) + "]");
+            }
             // load marker {..}: what comes of one read from a save
             case "load" -> {
                 var tag = unreal(line.split(" ", 3)[2]);
@@ -312,6 +341,8 @@ final class StandProbe {
             case "air" -> player.connection.handleUseItem(new ServerboundUseItemPacket(hand, ++sequence, player.getYRot(), player.getXRot()));
             case "tap" -> player.connection.handleInteract(new ServerboundInteractPacket(id(words[2]), hand,
                 new Vec3(number(words, 3), number(words, 4), number(words, 5)), player.isShiftKeyDown()));
+            case "pick", "pickdata" -> player.connection.handlePickItemFromEntity(
+                new ServerboundPickItemFromEntityPacket(id(words[2]), words[1].equals("pickdata")));
             case "hit" -> player.connection.handleAttack(new ServerboundAttackPacket(id(words[2])));
             default -> throw new IllegalArgumentException(String.join(" ", words));
         }
@@ -574,6 +605,10 @@ final class StandProbe {
                 case ClientboundSetPassengersPacket p -> lines.add("riders " + name(p.getVehicle()) + " "
                     + java.util.Arrays.stream(p.getPassengers()).mapToObj(StandProbe::name).toList());
                 case ClientboundEntityPositionSyncPacket p -> add("sync " + name(p.id()), ClientboundEntityPositionSyncPacket.STREAM_CODEC, p, p.id(), 0, p.position().toString());
+                case ClientboundSetCameraPacket p -> {
+                    var entity = p.getEntity(world);
+                    lines.add("camera " + (entity == null ? "-" : name(entity.getId())));
+                }
                 case ClientboundAnimatePacket p -> lines.add("animate " + name(p.getId()) + " " + p.getAction());
                 case ClientboundTeleportEntityPacket p -> add("teleport " + name(p.id()), ClientboundTeleportEntityPacket.STREAM_CODEC, p, p.id(), 0, p.change().toString());
                 case ClientboundMoveEntityPacket p -> {

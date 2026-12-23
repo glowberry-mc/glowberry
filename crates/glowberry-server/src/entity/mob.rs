@@ -2,6 +2,7 @@
 
 pub mod hostile;
 pub mod navigation;
+mod rest;
 pub(crate) mod vanilla;
 pub mod villager;
 pub use vanilla::aquatic::Swimmer;
@@ -348,7 +349,8 @@ impl MobSounds {
 }
 
 pub type Metadata<'a> = SmallVec<[(u8, EntityData<'a>); 16]>;
-type MetadataHook = fn(&Mob, &mut Metadata<'_>);
+type MetadataHook = for<'a> fn(&'a Mob, &mut Metadata<'a>);
+type TidyHook = fn(&mut Compound, Option<&Compound>);
 type SnowConversion = fn(&mut Mob, bool) -> Option<(&'static str, i32)>;
 type InteractHook =
     fn(&mut Mob, ItemId, &mut dyn crate::loot::InteractionRandom) -> Option<MobInteraction>;
@@ -537,6 +539,23 @@ impl NeutralAnger {
 }
 
 pub struct MobHooks {
+    /// Living, but with no will of its own: nothing to steer, lead, age or
+    /// despawn, and none of the data only a mob has.
+    pub lifeless: bool,
+    /// Width, height and eye height, when they depend on more than its age.
+    pub dimensions: Option<fn(&Mob) -> [f64; 3]>,
+    /// Ticks between the movement packets of one that changes nothing else.
+    pub sync_every: u32,
+    /// Something it carries that needs looking at every tick.
+    pub restless: Option<fn(&Mob) -> bool>,
+    /// Sets the velocity of a body on the wing, given its gravity. False once
+    /// it isn't.
+    pub soars: Option<fn(&mut Mob, f64) -> bool>,
+    /// Runs as a blow kills it.
+    pub died: Option<fn(&mut Mob)>,
+    /// Takes what vanilla would not keep out of data a command wrote. Fields
+    /// still as they were in the second argument came with the save and stay.
+    pub tidy: Option<TidyHook>,
     pub boss_bar: Option<&'static BossBar>,
     pub immune: Option<fn(&Mob, DamageKind, bool) -> bool>,
     /// Nothing its own type does hurts it.
@@ -880,6 +899,13 @@ impl MobHooks {
     }
 
     pub const DEFAULT: Self = Self {
+        lifeless: false,
+        dimensions: None,
+        sync_every: 3,
+        restless: None,
+        soars: None,
+        died: None,
+        tidy: None,
         scaled_attributes: &[],
         item_use: None,
         mount: None,
@@ -1594,10 +1620,9 @@ impl Mob {
     }
 
     /// Navigation only belongs to the live mob, including during autosave.
-    pub fn save_snapshot(&mut self) -> Self {
-        let path = self.path.take();
-        let snapshot = self.clone();
-        self.path = path;
+    pub fn save_snapshot(&self) -> Self {
+        let mut snapshot = self.clone();
+        snapshot.path = None;
         snapshot
     }
 
@@ -1683,7 +1708,9 @@ impl Mob {
 
     pub fn dimensions(&self) -> [f64; 3] {
         let ty = self.ty;
-        let base = if vanilla::mounts::sitting(self) {
+        let base = if let Some(dimensions) = ty.hooks.dimensions {
+            dimensions(self)
+        } else if vanilla::mounts::sitting(self) {
             let scale = if self.age < 0 { 0.5 } else { 1. };
             [
                 ty.width,
@@ -1905,10 +1932,17 @@ impl Mob {
     }
 
     pub fn knockback_scale(&self) -> f64 {
-        1. - self
-            .registered_attribute("minecraft:knockback_resistance")
-            .unwrap_or_default()
-            .min(1.)
+        let own = self.registered_attribute("minecraft:knockback_resistance");
+        let worn = self.equipped().filter_map(|(_, slot, stack)| {
+            let group = ["feet", "legs", "chest", "head"]
+                .iter()
+                .position(|name| *name == slot)?;
+            Some(crate::game::mobs::armour_steadiness(
+                &stack,
+                4 + group as i32,
+            ))
+        });
+        1. - (own.unwrap_or_default() + worn.sum::<f64>()).min(1.)
     }
 
     /// `away` points away from the source of the blow.
@@ -1946,7 +1980,10 @@ impl Mob {
     }
 
     pub fn touch_bush(&mut self) {
-        self.fall = 0.0;
+        // One with no will has had its fall broken as it moved.
+        if !self.ty.hooks.lifeless {
+            self.fall = 0.0;
+        }
         self.flags.0 |= MobFlags::IN_BUSH;
     }
 
@@ -2081,7 +2118,9 @@ impl Mob {
         let around = Immersion::of(terrain, self.bbox());
         let fluid = self.medium(&around);
         let wet = fluid == Some(TravelFluid::Water);
-        if self.ty.hostile.is_none() && self.tick_fire(wet) {
+        // A burn comes before the damage cooldown counts down for the tick.
+        let cooling = self.flags.0 / MobFlags::DAMAGE_TICK == 10;
+        if self.ty.hostile.is_none() && self.tick_fire(wet) && !cooling {
             result.damage = Some((Hazard::Fire, 1.0));
         }
         if around.lava().is_some() && self.health > 0.0 && !self.ty.hooks.fire_immune {
@@ -2136,15 +2175,26 @@ impl Mob {
         } else {
             self.air = self.air.saturating_add(4).min(300);
         }
+        if self.health <= 0. {
+            self.air = before_air;
+        }
         self.sync.dirty |= self.air != before_air;
 
         // Without AI a mob keeps its velocity but skips travel and gravity,
         // unless somebody drives it. A mounted bat still steers before
         // returning to its seat.
         let idle = self.no_ai && drive.is_none();
-        let skip_travel =
-            idle || self.vehicle != 0 && self.ty.hooks.flight != Some(FlightGoal::Roost);
+        // A lifeless rider still falls for a moment before it is seated again.
+        let dangles = self.ty.hooks.lifeless && self.vehicle != 0;
+        if dangles && !idle {
+            self.vel = [0.; 3];
+        }
+        let roosts = self.ty.hooks.flight == Some(FlightGoal::Roost);
+        let skip_travel = idle || self.vehicle != 0 && !roosts && !dangles;
         if idle && self.vehicle == 0 {
+            if self.ty.hooks.lifeless {
+                around.carry(&mut self.vel);
+            }
             self.clear_small_motion();
         }
         let reported = matches!(drive, Some(super::riding::Drive::Reported));
@@ -2153,14 +2203,14 @@ impl Mob {
             // shove, would move the mount again once somebody else steers it.
             self.vel = [0.; 3];
         }
+        if self.pos[1] < terrain.void() {
+            result.damage = Some((Hazard::Void, 4.));
+        }
         if skip_travel || reported {
             // Riders still age and take environmental damage. A mob rider is
             // seated after its own tick (so it pushes from its previous
             // position); a player rider is seated on the vehicle's turn or
             // moved by the controlling client.
-            if self.pos[1] < terrain.void() {
-                result.damage = Some((Hazard::Void, 4.));
-            }
             if result.damage.is_none() {
                 self.advance_life(rng, &mut result);
             }
@@ -2215,6 +2265,7 @@ impl Mob {
             self.vel[2] += f64::from(scale) * (sideways * sin + forward * cos);
         } else if self.ty.hooks.flight.is_none()
             && !self.no_ai
+            && !self.ty.hooks.lifeless
             && self.health > 0.0
             && ballast.is_none()
         {
@@ -2234,20 +2285,28 @@ impl Mob {
                 )
             };
         }
+        let gravity = match self.ty.hooks.lifeless {
+            true => self.attribute("minecraft:gravity", 0.08),
+            false => 0.08,
+        };
         let levitation = self.effects.level("minecraft:levitation");
         let has_slow_falling = self.effects.level("minecraft:slow_falling") > 0;
         let slow_falling = has_slow_falling && self.vel[1] <= 0.0;
-        let climbing = self.ty.hooks.climbs_walls && self.flags.climbing();
+        let clings = self.ty.hooks.climbs_walls && self.flags.climbing();
+        // Whether it hangs on a ladder there. Nothing with a will does so yet.
+        let ladder = |mob: &Self| mob.ty.hooks.lifeless && physics::is_climbable(terrain, mob.pos);
+        let climbing = clings || fluid.is_none() && ladder(self);
         if wet || slow_falling || levitation > 0 || climbing {
             self.fall = 0.0;
         }
         if climbing && !wet {
-            // Clinging to a wall caps the speed along it and the fall.
+            // Clinging to a wall or a ladder caps the speed along it and the fall.
             for axis in [0, 2] {
                 self.vel[axis] = self.vel[axis].clamp(-0.15, 0.15);
             }
             self.vel[1] = self.vel[1].max(-0.15);
         }
+        let soars = fluid.is_none() && self.ty.hooks.soars.is_some_and(|soar| soar(self, gravity));
         let b = self.bbox();
         let snow_walker =
             glowberry_data::tags::entity_type::POWDER_SNOW_WALKABLE_MOBS.contains(self.type_id.0);
@@ -2267,12 +2326,32 @@ impl Mob {
             self.vel[1] *= 0.75;
             self.vel[2] *= f64::from(0.8_f32);
         }
-        let web = !self.ty.hooks.ignores_webs
+        // Nothing holds on to a dead body, but what held it as it died still
+        // slows its next move.
+        let alive = self.health > 0. || self.death_ticks <= 1;
+        let web = alive
+            && !self.ty.hooks.ignores_webs
             && physics::touches_block(terrain, self.bbox(), block::COBWEB);
         if web {
             self.vel = self.effects.web_motion(self.vel);
             self.fall = 0.;
         }
+        // Other mobs don't sink in powder snow yet.
+        let sinks = |mob: &Self| {
+            alive
+                && mob.ty.hooks.lifeless
+                && physics::touches_block(terrain, mob.bbox(), block::POWDER_SNOW)
+        };
+        let sunk = !web && !caught && sinks(self);
+        if sunk {
+            let [across, down] = [f64::from(0.9_f32), 1.5];
+            self.vel = [
+                self.vel[0] * across,
+                self.vel[1] * down,
+                self.vel[2] * across,
+            ];
+        }
+        let stuck = caught || web || sunk;
         let mut moved = if self.ty.hooks.flight == Some(FlightGoal::Charge) {
             physics::Moved {
                 delta: self.vel,
@@ -2316,6 +2395,20 @@ impl Mob {
         moved.apply_to(&mut self.pos, self.vel);
         // Water breaks a fall as soon as the mob reaches it.
         let mut descent = moved.delta[1];
+        let webbed = |mob: &Self| {
+            alive
+                && !mob.ty.hooks.ignores_webs
+                && physics::touches_block(terrain, mob.bbox(), block::COBWEB)
+        };
+        if ladder(self)
+            || self.fall > 0. && (webbed(self) || sinks(self))
+            || self.fall > 0.
+                && self.ty.hooks.lifeless
+                && !self.on_ground
+                && terrain.in_berry_bush(self.bbox())
+        {
+            self.fall = 0.;
+        }
         if (descent < 0. || self.fall > 0.)
             && Immersion::splashes(terrain, b, moved.delta, self.vel)
         {
@@ -2323,9 +2416,9 @@ impl Mob {
             descent = 0.;
         }
         for axis in 0..3 {
-            if caught || web || moved.collided[axis] {
+            if stuck || moved.collided[axis] {
                 let bounce = match &handling {
-                    Some(handling) if axis != 1 && !caught && !web => handling.bounce,
+                    Some(handling) if axis != 1 && !stuck => handling.bounce,
                     _ => 0.,
                 };
                 result.bounced |= bounce > 0. && self.vel[axis] != 0.;
@@ -2344,7 +2437,7 @@ impl Mob {
         let pushing = moved.collided[0] || moved.collided[2];
         result.horizontal_collision = pushing;
         self.nav_state.set_horizontal_collision(pushing);
-        if climbing && pushing {
+        if clings && pushing {
             self.vel[1] = 0.2;
         }
         if self.ty.hooks.climbs_walls && self.flags.climbing() != pushing {
@@ -2357,8 +2450,8 @@ impl Mob {
         }
         if self.on_ground {
             self.land(terrain, descent, in_lava, &mut result);
-            let gravity = if has_slow_falling { 0.01 } else { 0.08 };
-            if moved.landed(down) && !caught && !web && down <= -gravity {
+            let gravity = if has_slow_falling { 0.01 } else { gravity };
+            if moved.landed(down) && !stuck && down <= -gravity {
                 // Slow Falling can rebound again without leaving the surface.
                 let rule = result
                     .landing
@@ -2376,17 +2469,15 @@ impl Mob {
                 1.65
             };
             if self.step_distance >= stride {
-                self.step_distance -= stride;
-                result.step = !wet && self.health > 0.0;
+                // One that kept counting in the air still takes a single step.
+                self.step_distance %= stride;
+                result.step = !wet && (self.health > 0.0 || self.ty.hooks.lifeless);
             }
-        } else if descent < 0.0 && !web && !slow_falling && levitation == 0 {
+        } else if descent < 0.0 {
             self.fall -= descent;
         }
         if around.lava().is_some() {
             self.fall *= 0.5;
-        }
-        if self.pos[1] < terrain.void() {
-            result.damage = Some((Hazard::Void, 4.));
         }
         let airborne = !matches!(
             self.ty.hooks.flight,
@@ -2398,11 +2489,13 @@ impl Mob {
         let weight = if self.flags.no_gravity() || airborne {
             0.
         } else if has_slow_falling && falling {
-            0.01
+            gravity.min(0.01)
         } else {
-            0.08
+            gravity
         };
-        let friction = if glides {
+        let friction = if soars {
+            1.
+        } else if glides {
             self.vel[1] -= if self.flags.no_gravity() { 0. } else { 0.08 };
             1.0
         } else if wet && reined {
@@ -2466,7 +2559,7 @@ impl Mob {
         let factor = physics::grip(terrain, self.pos, || {
             physics::footing(terrain, &self.bbox(), landed, physics::REACH)
         });
-        if factor != 1. {
+        if factor != 1. && !soars {
             let efficiency = self.effects.location_efficiency().clamp(0., 1.);
             let scale = f64::from(factor + (1. - factor) * efficiency);
             self.vel[0] *= scale;

@@ -606,7 +606,7 @@ impl Game {
         });
     }
 
-    fn send_block_particles(&self, burst: play::BlockParticles) {
+    pub(super) fn send_block_particles(&self, burst: play::BlockParticles) {
         let body = encode(&burst);
         for player in &self.players {
             if distance_squared(burst.position, player.position) < 1024.0 {
@@ -684,7 +684,7 @@ impl Game {
             .is_some();
         let was_wet = stand.is(Flags::WET);
         stand.set(Flags::WET, wet);
-        let (pos, [vx, vy, vz], silent) = (stand.pos, stand.vel, stand.is(Flags::SILENT));
+        let (pos, vel, silent) = (stand.pos, stand.vel, stand.is(Flags::SILENT));
         let doused = stand.fire > 0
             && (wet
                 || self.world.rains_at(block_at(pos))
@@ -700,19 +700,7 @@ impl Game {
             && stand.fire % 20 == 0
             && physics::fluid_over(&self.world, pos) != Some(false);
         if wet && !was_wet && !first {
-            let speed = (vx * vx * 0.2 + vy * vy + vz * vz * 0.2).sqrt() as f32;
-            if !silent {
-                let pitch = 1.0 + (self.rng.next_f32() - self.rng.next_f32()) * 0.4;
-                self.entity_sound_from(
-                    "minecraft:entity.generic.splash",
-                    pos,
-                    (speed * 0.2).min(1.0),
-                    pitch,
-                    NEUTRAL,
-                );
-            }
-            self.world
-                .game_event(&self.rules, game_event::SPLASH, pos, false, None);
+            self.splash(pos, vel, silent);
         }
         if burn {
             self.damage_stand(slot, 1.0, DamageKind::OnFire, HitSource::default());
@@ -815,7 +803,6 @@ impl Game {
             (stand.id, stand.pos, stand.bounds(), stand.is(Flags::SILENT));
         let half = stand.dimensions()[0] * 0.5;
         let (_, damage) = landing.damage(stand.fall_care(), false);
-        let floor = self.world.block(block_at([pos[0], pos[1] - 0.2, pos[2]]));
         self.world.foot_event(
             &self.rules,
             game_event::HIT_GROUND,
@@ -824,27 +811,11 @@ impl Game {
             half,
             false,
         );
-        if damage > 0.0 && floor != blocks::AIR {
-            self.send_block_particles(play::BlockParticles {
-                state: floor.0.into(),
-                position: pos,
-                delta: [0.0; 3],
-                speed: 0.15,
-                count: (150.0 * (0.2 + damage / 15.0).min(2.5)) as i32,
-            });
+        if damage > 0.0 {
             if !silent {
                 self.stand_sound("fall", pos, NEUTRAL);
-                let group = floor.block().data().sound_group();
-                if let Some(sound) = group.fall_sound {
-                    self.entity_sound_from(
-                        sound.name(),
-                        pos,
-                        group.volume * 0.5,
-                        group.pitch * 0.75,
-                        NEUTRAL,
-                    );
-                }
             }
+            self.thud(pos, damage, silent);
         }
         if landing.distance > 0.5 {
             self.land_on_block(bounds, landing.distance, false);

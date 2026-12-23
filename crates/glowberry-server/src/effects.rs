@@ -427,14 +427,21 @@ impl Effects {
         self.iter()
             .filter(|effect| effect.visible())
             .filter_map(|effect| {
-                let colour = match effect.id.name() {
+                // A few have a particle of their own in place of a coloured swirl.
+                let own = match effect.id.name() {
+                    "minecraft:oozing" => Some("minecraft:item_slime"),
+                    "minecraft:weaving" => Some("minecraft:item_cobweb"),
+                    "minecraft:wind_charged" => Some("minecraft:small_gust"),
                     name @ ("minecraft:freezing"
+                    | "minecraft:infested"
                     | "minecraft:raid_omen"
-                    | "minecraft:trial_omen") => {
-                        return Some((registry.id_of(name)? as i32, None));
-                    }
-                    _ => effect.colour()? as u32,
+                    | "minecraft:trial_omen") => Some(name),
+                    _ => None,
                 };
+                if let Some(own) = own {
+                    return Some((registry.id_of(own)? as i32, None));
+                }
+                let colour = effect.colour()? as u32;
                 let alpha = if effect.ambient() { 38 } else { 255 };
                 Some((
                     glowberry_data::EFFECT_PARTICLE,
@@ -445,9 +452,8 @@ impl Effects {
     }
 
     pub fn ambient_particles(&self) -> bool {
-        self.iter()
-            .filter(|effect| effect.visible())
-            .all(Effect::ambient)
+        let mut visible = self.iter().filter(|effect| effect.visible()).peekable();
+        visible.peek().is_some() && visible.all(Effect::ambient)
     }
 
     pub fn add(&mut self, entity_id: i32, effect: Effect) -> Option<UpdateMobEffect> {
@@ -496,7 +502,13 @@ impl Effects {
             return SmallVec::new();
         };
         let mut changes = SmallVec::new();
+        let spent = active.absorption <= 0.0;
         active.effects.retain_mut(|effect| {
+            // Absorption goes with the last of its hearts.
+            if spent && effect.id.name() == "minecraft:absorption" {
+                changes.push(Change::Removed(effect.id));
+                return false;
+            }
             effect.count_down();
             if effect.duration == 0
                 && let Some(hidden) = effect.hidden.take()

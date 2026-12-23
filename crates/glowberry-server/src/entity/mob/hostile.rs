@@ -243,6 +243,7 @@ impl Mob {
         }
         attributes::change(nbt, name, base, change);
         self.extra = (!extra.is_empty()).then_some(extra);
+        self.wake();
     }
 }
 
@@ -272,20 +273,14 @@ impl Mob {
             self.sync.flags |= super::MobSync::BOOTS_CHANGED;
         }
         let extra = std::sync::Arc::make_mut(self.extra.get_or_insert_with(Default::default));
-        for name in ["equipment", "drop_chances"] {
-            if extra.compound(name).is_none() {
-                extra.insert(name, glowberry_nbt::Compound::new());
+        let stack = stack.to_nbt(|_| {}).unwrap();
+        let chance = chance.map(|chance| ("drop_chances", glowberry_nbt::Tag::from(chance)));
+        for (map, value) in [("equipment", stack.into())].into_iter().chain(chance) {
+            if extra.compound(map).is_none() {
+                extra.insert(map, glowberry_nbt::Compound::new());
             }
-        }
-        extra
-            .compound_mut("equipment")
-            .unwrap()
-            .insert(name, stack.to_nbt(|_| {}).unwrap());
-        if let Some(chance) = chance {
-            extra
-                .compound_mut("drop_chances")
-                .unwrap()
-                .insert(name, chance);
+            let map = extra.compound_mut(map).unwrap();
+            map.insert(name, value);
         }
         self.dressed();
     }

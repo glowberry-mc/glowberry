@@ -643,10 +643,11 @@ mod tests {
                 Some((true, 0)),
                 "commands.data.entity.query",
             ),
+            // The held item leaves an empty compound, as in vanilla.
             (
                 "data get entity @s equipment",
-                Some((false, 0)),
-                "arguments.nbtpath.nothing_found",
+                Some((true, 0)),
+                "commands.data.entity.query",
             ),
             (
                 "data get entity @s Pos[1] 2",

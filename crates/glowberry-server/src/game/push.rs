@@ -5,17 +5,13 @@
 //! the level scoreboard gate both pushing and cramming counts.
 
 use super::{Game, effects::Living};
+pub(super) use crate::entity::physics::is_climbable;
 use crate::{
     entity::{BOATS, CARTS, Slot, intersects, mob::Mob},
     vitals::DamageKind,
     world::World,
 };
-use glowberry_data::{
-    block,
-    property::{FACING, OPEN},
-    tags,
-};
-use glowberry_protocol::packets::{block::BlockPos, play::GameMode};
+use glowberry_protocol::packets::play::GameMode;
 use smallvec::SmallVec;
 
 #[cfg(test)]
@@ -44,26 +40,6 @@ pub(super) fn cart_impulse(from: [f64; 3], to: [f64; 3]) -> Option<[f64; 2]> {
     }
     let scale = f64::from(0.05_f32) / (distance * distance.max(1.0));
     Some([dx * scale, dz * scale])
-}
-
-pub(super) fn is_climbable(world: &World, pos: [f64; 3]) -> bool {
-    let feet = BlockPos::new(
-        pos[0].floor() as i32,
-        pos[1].floor() as i32,
-        pos[2].floor() as i32,
-    );
-    let state = world.block(feet);
-    if state == block::AIR {
-        return false;
-    }
-    if tags::block::CLIMBABLE.contains(state.block().0) {
-        return true;
-    }
-    if state.get(OPEN) == Some(true) && tags::block::TRAPDOORS.contains(state.block().0) {
-        let below = world.block(BlockPos::new(feet.x, feet.y - 1, feet.z));
-        return below.block() == block::LADDER.block() && below.get(FACING) == state.get(FACING);
-    }
-    false
 }
 
 fn mob_on_climbable(world: &World, mob: &Mob) -> bool {
@@ -562,7 +538,7 @@ impl Game {
                     if let Some([fx, fz]) = push_delta(other_pos, pos) {
                         let o = self.entities.mob_mut(other);
                         // Kept at zero on NoAI mobs; see `push_mob_entities`.
-                        if !o.no_ai {
+                        if !o.no_ai || o.ty.hooks.lifeless {
                             o.vel[0] -= fx;
                             o.vel[2] -= fz;
                         }

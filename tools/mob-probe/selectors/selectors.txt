@@ -1,0 +1,131 @@
+# What each selector argument picks out, from where, and what it refuses.
+# select <who> <x> <y> <z> <selector>
+plot volumes
+cmd summon pig 8.5 80 8.5 {NoAI:1b,Tags:["pig"]}
+cmd summon armor_stand 10.5 80 8.5 {Tags:["stand"]}
+cmd summon marker 12.5 80 8.5
+cmd summon text_display 13.5 80 8.5
+cmd summon interaction 14.5 80 8.5 {width:2f,height:3f}
+cmd summon item 8.5 80 12.5 {Item:{id:"minecraft:stone",count:1},NoGravity:1b,PickupDelay:32767}
+cmd summon oak_boat 10.5 80 12.5 {NoGravity:1b}
+cmd summon experience_orb 12.5 80 12.5 {NoGravity:1b}
+cmd setblock 14 80 13 stone
+cmd summon item_frame 14 80 12 {Facing:2b}
+cmd summon arrow 5.5 80 12.5 {NoGravity:1b}
+cmd summon mannequin 5.5 80 8.5 {pose:"swimming"}
+cmd summon ender_pearl 5.5 80 14.5 {NoGravity:1b}
+Bob at 3.5 80 3.5
+each @e[x=8,y=80,z=8,dx=0] @e[x=8,y=80,z=8,dy=0] @e[x=8,y=80,z=8,dz=0] @e[x=8,y=80,z=8,dx=0,dy=0,dz=0] @e[x=8,y=80,z=8,dx=2] @e[x=8,y=80,z=8,dx=1] @e[x=8,y=80,z=8,dx=0.5] @e[x=8,y=80,z=8,dx=0.99] @e[x=8,y=80,z=8,dz=4] @e[x=8,y=80,z=8,dx=6,dz=4] @e[x=8,y=80,z=8,dx=-3] @e[x=8,y=80,z=8,dx=-2] @e[x=8,y=80,z=8,dx=-0.5] @e[x=11,y=80,z=8,dx=-3] @e[x=8,y=82,z=8,dy=-2] @e[x=8,y=83,z=8,dy=-2] @e[x=8,y=78,z=8,dy=1] @e[x=8,y=78,z=8,dy=2] @e[x=0,y=70,z=0,dx=15,dy=20,dz=15] @e[x=15,y=90,z=15,dx=-15,dy=-20,dz=-15] @e[x=8,y=80,z=8,dx=6,dz=4,type=!pig] @e[x=8,y=80,z=8,dx=6,dz=4,type=pig] @e[x=8,y=80,z=8,dx=6,limit=2,sort=nearest] @e[x=8,y=80,z=8,dx=6,limit=2,sort=furthest] @e[x=8,y=80,z=8,dx=6,distance=..3] @e[x=8,y=80,z=8,dx=6,distance=3..] @a[x=8,y=80,z=5,dx=0] @a[x=3,y=80,z=3,dx=5,dz=2] @a[x=3,y=80,z=3,dx=4,dz=1] @a[x=8,y=81.7,z=5,dy=0] @a[x=8,y=81.9,z=5,dy=0] @p[x=3,y=80,z=3,dx=5,dz=2] @n[x=10,y=80,z=8,dx=9] @r[x=3,y=80,z=3,dx=0] @s[dx=1] | select console 0 0 0 $
+each @e[dx=0] @e[dy=0] @e[dx=2] @e[dx=0,dy=0,dz=0] @e[dx=-1] @e[dx=0,x=8] | select console 8.5 80.5 8.5 $
+each @e[dx=0] @e[dx=1] @e[dx=-1] @e[dx=0.1] | select console 7.2 80 8.2 $
+each @e[dx=0] @e[dx=1] @e[dx=0.05] @e[dy=1] | select console 9.95 80 8.05 $
+each @s[dx=0] @s[x=0,y=0,z=0,dx=5] @a[dx=0] @e[dx=0] @p[dx=30,dy=5,dz=30] | select Alice 8.5 80 5.5 $
+each @e[dx=0] @e[dx=20,dz=20] | select console 14.05 80 8.5 $
+each @e[dx=20,dz=20] @a[dx=20] @e[distance=..50] @e[x=0,y=80,z=0,dx=15,dz=15] | cmd execute in minecraft:the_nether positioned 0 80 0 if entity $
+each dx=1e3 dx=NaN dx= dx=a dx=~1 dx=1,dx=1 dx=1,dx=2 dx=1..2 dx=!1 dx=.5 dx=5. dx=-.5 dx=--1 dx dx=1d dx=99999999999 dx=1e dX=1 dx=+1 dx=1;2 dw=1 | select console 8 80 8 @e[$]
+plot edges
+cmd summon marker 8 80 8 {Tags:["corner"]}
+cmd summon marker 9 80 8 {Tags:["east"]}
+cmd summon marker 8 81 8 {Tags:["up"]}
+cmd summon marker 7.999 80 8 {Tags:["west"]}
+cmd summon marker 8.999 80.5 8.999 {Tags:["inside"]}
+cmd summon armor_stand 7.75 80 8.5 {Tags:["flush"],NoGravity:1b}
+cmd summon armor_stand 9.25 80 8.5 {Tags:["flush"],NoGravity:1b}
+cmd summon armor_stand 8.5 81 8.5 {Tags:["above"],NoGravity:1b}
+cmd summon armor_stand 8.5 78.025 8.5 {Tags:["below"],NoGravity:1b}
+each @e[x=8,y=80,z=8,dx=0] @e[x=8,y=80,z=8,dx=-1] @e[x=9,y=81,z=9,dx=-1,dy=-1,dz=-1] @e[x=9,y=81,z=9,dx=-2,dy=-2,dz=-2] @e[x=7,y=79,z=7,dx=0] @e[x=7,y=79,z=7,dx=1,dy=1,dz=1] @e[x=8.0,y=80.0,z=8.0,dx=0] @e[x=8.5,y=80,z=8.5,dx=0] | select console 0 0 0 $
+plot riders
+cmd summon pig 8.5 80 8.5 {NoAI:1b,Passengers:[{id:"minecraft:pig",NoAI:1b,Passengers:[{id:"minecraft:marker"}]}]}
+cmd summon pig 8.5 80 11.5 {NoAI:1b,Health:0f}
+tick 1
+each @e[x=8,y=80,z=8,dx=0] @e[x=8,y=81,z=8,dx=0] @e[x=8,y=82,z=8,dx=0] @e[x=8,y=80,z=11,dx=0] @e[nbt={Passengers:[{}]}] @e[nbt={Passengers:[{Passengers:[{}]}]}] @e[nbt={Passengers:[]}] | select console 0 0 0 $
+plot nbt
+cmd summon pig 8.5 80 8.5 {NoAI:1b,Tags:["a","b"],CustomName:"Bert",Health:5f,data:{list:[1,2,3],deep:{x:1b,y:"z"},text:"hi",items:[{a:1},{a:2,b:3}],ints:[I;1,2],empty:[]}}
+cmd summon armor_stand 10.5 80 8.5 {Tags:["a"],equipment:{head:{id:"minecraft:iron_helmet",count:1}}}
+cmd summon mannequin 12.5 80 8.5 {profile:"Bert",pose:"crouching"}
+cmd summon text_display 13.5 80 8.5 {text:"hi"}
+cmd summon item 8.5 80 12.5 {Item:{id:"minecraft:stone",count:3},NoGravity:1b,PickupDelay:32767}
+cmd summon oak_boat 10.5 80 12.5 {NoGravity:1b}
+cmd item replace entity Alice weapon.mainhand with minecraft:diamond_sword[minecraft:damage=5]
+cmd item replace entity Alice inventory.3 with stone 5
+each {} {NoAI:1b} {NoAI:1} {NoAI:true} {NoAI:0b} {Health:5f} {Health:5} {Health:5d} {Health:20f} {Tags:["a"]} {Tags:["b","a"]} {Tags:["a","c"]} {Tags:[]} {Tags:["a","a"]} {CustomName:"Bert"} {CustomName:Bert} {data:{list:[1]}} {data:{list:[3,1]}} {data:{list:[4]}} {data:{list:[]}} {data:{deep:{x:1b}}} {data:{deep:{x:1}}} {data:{deep:{}}} {data:{ints:[I;1,2]}} {data:{ints:[I;1]}} {data:{ints:[1,2]}} {data:{items:[{a:2}]}} {data:{items:[{a:1,b:3}]}} {data:{items:[{b:3},{a:1}]}} {data:{empty:[]}} {data:{empty:[1]}} {data:{}} {Pos:[8.5d]} {Pos:[8.5d,80d,8.5d]} {Pos:[8.5]} {Item:{count:3}} {Item:{id:"minecraft:stone"}} {Item:{id:"stone"}} {id:"minecraft:pig"} {UUID:[I;0,0,0,0]} {equipment:{head:{id:"minecraft:iron_helmet"}}} {equipment:{}} {profile:{name:"Bert"}} {pose:"crouching"} {text:"hi"} {SelectedItem:{id:"minecraft:diamond_sword"}} {SelectedItem:{components:{"minecraft:damage":5}}} {SelectedItem:{}} {Inventory:[{id:"minecraft:stone"}]} {Inventory:[{Slot:12b}]} {Inventory:[]} {playerGameType:0} {XpLevel:0} {Dimension:"minecraft:overworld"} {foodLevel:20} {OnGround:0b} {nothing:1b} | select console 0 0 0 @e[nbt=$] ; select console 0 0 0 @e[nbt=!$]
+each nbt={NoAI:1b},nbt={Health:5f} nbt={NoAI:1b},nbt={Health:6f} nbt=!{NoAI:1b},nbt=!{pose:"crouching"} nbt={Tags:["a"]},nbt=!{NoAI:1b} nbt={Tags:["a"]},sort=nearest,limit=1 nbt={Tags:["a"]},sort=furthest,limit=1 nbt={Tags:["a"]},type=pig type=player,nbt={XpLevel:0} | select console 8.5 80 8.5 @e[$]
+each nbt nbt= nbt=5 nbt=[] nbt={ nbt={a} nbt={a:} nbt={a:1 nbt=!nbt={} nbt=!!{} nbt="{}" nbt={a:1}} nbt=!{a:1,} nbt={a:1b,b:[1,"x"]} nbt=!_{} | select console 0 0 0 @e[$]
+each @a[nbt={SelectedItem:{}}] @s[nbt={XpLevel:0}] @s[nbt=!{XpLevel:0}] @p[nbt={SelectedItemSlot:0}] @a[nbt={}] @a[nbt=!{}] | select Alice 8.5 80 5.5 $
+plot levels
+cmd experience set Alice 5 levels
+cmd experience set Bob 30 levels
+cmd summon pig 8.5 80 8.5 {NoAI:1b}
+each 5 5.. ..5 6.. 5..30 30 0 ..4 !5 31.. 5..4 -1 -1.. ..-1 a 5.5 5... .. . 5..a 99999999999 1..99999999999 +5 5,level=5 | select console 0 0 0 @e[level=$] ; select console 0 0 0 @a[level=$]
+each @s[level=5] @p[level=30] @n[level=5..] @e[level=5..,type=pig] @e[type=pig,level=5..] @e[type=!player,level=5..] | select Alice 8.5 80 5.5 $
+plot rotations
+Alice at 8.5 80 5.5 0 0
+Bob at 7.5 80 5.5 170 45
+cmd summon armor_stand 8.5 80 8.5 {Rotation:[-170f,0f],Tags:["a"]}
+cmd summon armor_stand 9.5 80 8.5 {Rotation:[90f,-30f],Tags:["b"]}
+cmd summon armor_stand 10.5 80 8.5 {Rotation:[270f,0f],Tags:["c"]}
+cmd summon armor_stand 11.5 80 8.5 {Rotation:[180f,90f],Tags:["d"]}
+cmd summon armor_stand 12.5 80 8.5 {Rotation:[-180f,10f],Tags:["e"]}
+cmd summon armor_stand 13.5 80 8.5 {Rotation:[45.5f,10f],Tags:["f"]}
+each 0 0..90 ..0 0.. 90 -90 270 -90..90 90..-90 170..-170 160..190 180 -180 190 -170 45.5 45..46 45.4..45.6 180..180 -180..180 0..360 360 ..-90 90.. 370..380 10..5 -10..-20 1e1 a !5 .. 540 -540..-530 | select console 0 0 0 @e[y_rotation=$] ; select console 0 0 0 @e[x_rotation=$]
+each y_rotation=0,y_rotation=0 x_rotation=0,x_rotation=0 y_rotation= x_rotation y_rotation=0,x_rotation=0 x_rotation=-90..90,sort=nearest,limit=2 | select console 8.5 80 5.5 @e[$]
+each @s[y_rotation=0] @s[x_rotation=1..] @a[y_rotation=160..] | select Alice 8.5 80 5.5 $
+plot modes
+cmd gamemode creative Alice
+cmd summon pig 8.5 80 8.5 {NoAI:1b}
+each creative survival !creative !survival adventure spectator !adventure bogus !bogus Creative 0 c !!creative minecraft:creative "creative" ! !creative,gamemode=!survival !creative,gamemode=survival creative,gamemode=creative creative,gamemode=!survival !creative,gamemode=!creative | select console 0 0 0 @e[gamemode=$] ; select console 0 0 0 @a[gamemode=$]
+each @e[gamemode=] @e[gamemode] @s[gamemode=creative] @s[gamemode=!creative] @e[type=pig,gamemode=!creative] @p[gamemode=survival] @n[gamemode=!creative] | select Alice 8.5 80 5.5 $
+cmd gamemode survival Alice
+plot advancements
+cmd advancement grant Alice only minecraft:story/root
+cmd advancement grant Alice only minecraft:adventure/adventuring_time minecraft:plains
+cmd summon pig 8.5 80 8.5 {NoAI:1b}
+each {} {minecraft:story/root=true} {story/root=true} {minecraft:story/root=false} {minecraft:story/root={crafting_table=true}} {minecraft:story/root={crafting_table=false}} {minecraft:story/root={}} {minecraft:story/root={bogus=true}} {minecraft:story/root={bogus=false}} {minecraft:adventure/adventuring_time=true} {minecraft:adventure/adventuring_time=false} {minecraft:adventure/adventuring_time={minecraft:plains=true}} {minecraft:adventure/adventuring_time={minecraft:plains=true,minecraft:desert=false}} {minecraft:adventure/adventuring_time={minecraft:plains=true,minecraft:desert=true}} {minecraft:bogus=true} {minecraft:bogus=false} {minecraft:bogus={a=true}} {minecraft:story/root=true,minecraft:story/stone=false} {minecraft:story/root=true,minecraft:story/root=false} {minecraft:story/root=true,} {minecraft:story/root=} {minecraft:story/root} {minecraft:story/root=yes} {minecraft:story/root=!true} {minecraft:story/root={crafting_table}} {minecraft:story/root={crafting_table=true} {minecraft:story/root=true !{} true {A=true} {,} {minecraft:story/root=true},advancements={} | select console 0 0 0 @e[advancements=$] ; select console 0 0 0 @a[advancements=$]
+each @s[advancements={story/root=true}] @s[advancements={story/root=false}] @e[type=pig,advancements={}] | select Alice 8.5 80 5.5 $
+cmd advancement revoke Alice everything
+plot predicates
+cmd summon pig 8.5 80 8.5 {NoAI:1b}
+each minecraft:bogus !minecraft:bogus bogus !bogus A {} !{} minecraft:bogus,predicate=bogus !bogus,predicate=!other {condition:"minecraft:random_chance",chance:1.0} | select console 0 0 0 @e[predicate=$] ; select console 0 0 0 @a[predicate=$]
+each @s[predicate=bogus] @s[predicate=!bogus] @e[predicate=] @e[predicate] | select Alice 8.5 80 5.5 $
+plot sorting
+cmd summon pig 8.5 80 8.5 {NoAI:1b,Tags:["a"]}
+cmd summon pig 10.5 80 8.5 {NoAI:1b,Tags:["b"]}
+cmd summon pig 12.5 80 8.5 {NoAI:1b,Tags:["c"]}
+cmd summon pig 8.5 80 12.5 {NoAI:1b,Tags:["d"]}
+each sort=nearest sort=furthest sort=nearest,limit=2 sort=furthest,limit=1 sort=nearest,dx=4 sort=furthest,dx=4,limit=2 sort=nearest,nbt={Tags:["c"]} sort=furthest,nbt=!{Tags:["d"]},limit=2 limit=0,dx=1 limit=1,sort=nearest,dx=4,nbt={Tags:["b"]} | select console 8 80 8 @e[type=pig,$]
+each @n[type=pig,dx=9] @n[type=pig,nbt={Tags:["d"]}] @p[dx=30] @e[limit=1,sort=nearest,type=pig,dy=3,dx=9] | select console 11 80 8 $
+plot whitespace
+cmd summon pig 8.5 80 8.5 {NoAI:1b,Tags:["a"]}
+select console 8 80 8 @e[ dx = 1 , nbt = { Tags : [ "a" ] } ]
+select console 8 80 8 @e[ dx =1,nbt= ! {NoAI:1b}]
+select console 8 80 8 @e[gamemode = ! creative]
+select console 8 80 8 @e[gamemode= !creative , level = 0.. ]
+select console 8 80 8 @e[advancements = { minecraft:story/root = true , minecraft:story/stone = { a = true } } ]
+select console 8 80 8 @e[level = 0 .. 5]
+select console 8 80 8 @e[y_rotation = 0 .. 5 ]
+select console 8 80 8 @e[predicate = ! bogus]
+select console 8 80 8 @e[dx=1
+select console 8 80 8 @e[dx=1 dy=1]
+select console 8 80 8 @e[dx=1,]
+select console 8 80 8 @e[,dx=1]
+select console 8 80 8 @e[tag = ! a]
+select console 8 80 8 @e[team = ! x]
+select console 8 80 8 @e[name = ! Bob]
+each y_rotation=1-2 y_rotation=1..2..3 y_rotation=5... level=1-2 level=1..2..3 distance=1-2 | select console 8 80 8 @e[$]
+# Whose order counts when nothing is sorted: sections, or the entities' own.
+plot order
+cmd summon marker 24.5 80 24.5
+cmd summon marker 8.5 -20 8.5
+cmd summon marker 8.5 100 8.5
+cmd summon marker 8.5 80 -8.5
+cmd summon marker -8.5 80 8.5
+cmd summon marker -8.5 80 -8.5
+cmd summon marker 8.5 80 8.5
+cmd summon marker 8.5 80 24.5
+cmd summon marker 24.5 80 8.5
+cmd summon marker 9.5 80 9.5
+each type=marker type=marker,x=-30,y=-40,z=-30,dx=60,dy=200,dz=60 type=marker,distance=..150 type=marker,x=0,distance=0.. type=marker,limit=3 type=marker,x=-30,y=-40,z=-30,dx=60,dy=200,dz=60,limit=3 type=marker,distance=..150,limit=3 x=-30,y=-40,z=-30,dx=60,dy=200,dz=60 distance=..150 | select console 8 80 8 @e[$]
+# Which of them a command for players takes, and which it refuses outright.
+plot players
+cmd gamemode creative Alice
+each level=0.. gamemode=creative gamemode=!creative advancements={} advancements={story/root=false} type=player nbt={XpLevel:0} dx=30 predicate=bogus x_rotation=0 limit=1,level=0.. limit=1,gamemode=creative | cmd clear @e[$]

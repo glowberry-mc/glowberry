@@ -1,0 +1,17 @@
+# A player's kill, and what it is worth.
+plot sword
+cmd scoreboard objectives add killed totalKillCount
+cmd scoreboard objectives add slain minecraft.killed:minecraft.mannequin
+cmd scoreboard objectives add mobs minecraft.custom:minecraft.mob_kills
+cmd scoreboard objectives add players playerKillCount
+cmd item replace entity Alice weapon.mainhand with diamond_sword[enchantments={"minecraft:sharpness":5}]
+cmd summon mannequin 8.5 80 8.5 {Health:1f,CustomName:"Bert",equipment:{head:{id:"minecraft:iron_helmet",count:1}},drop_chances:{head:2f}}
+tick 20
+Alice hit last
+trace 22
+cmd execute if score Alice killed matches 1
+cmd execute if score Alice slain matches 1
+cmd execute if score Alice mobs matches 1
+cmd execute if score Alice players matches 1
+cmd execute if entity @e[type=experience_orb]
+cmd execute if entity @e[type=item]

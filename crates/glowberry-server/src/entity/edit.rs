@@ -98,6 +98,11 @@ impl Entities {
         if slot.pool() == PROPS {
             let prop = self.prop(slot);
             prop::forget(prop.name(), &mut edited, prop.extra.as_deref());
+        } else if slot.is_mob() {
+            let mob = self.mob(slot);
+            if let Some(tidy) = mob.ty.hooks.tidy {
+                tidy(&mut edited, mob.extra.as_deref());
+            }
         }
         tidy(&mut edited, &before);
         if before.get("attributes") != edited.get("attributes") {
@@ -433,6 +438,7 @@ fn adopt_mob(live: &mut Mob, mut old: Mob, mut new: Mob, attributes: bool, now: 
     let cooldown = [old.portal_cooldown(), new.portal_cooldown()];
     merge(&mut live.extra, &old.extra, &new.extra);
     live.dressed();
+    live.wake();
     if cooldown[0] != cooldown[1] {
         live.set_portal_cooldown(cooldown[1]);
     }

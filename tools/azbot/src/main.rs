@@ -70,6 +70,8 @@
 //! a hit from a breeze.
 //! With `--data` it edits a pig, an open chest and a storage, sets slots and
 //! clears them.
+//! With `--mannequin` it poses, finds and hits a mannequin, and
+//! `--mannequin-restart` checks it afterwards.
 //! With `--displays` it edits, moves, mounts and clicks displays and
 //! interactions and finds them again after a restart.
 //! With `--enderman` it angers an enderman with a stare, waits for one to set
@@ -132,6 +134,7 @@ mod hopper;
 mod illagers;
 mod locations;
 mod loot;
+mod mannequins;
 mod maps;
 mod minecart;
 mod mounts;
@@ -215,6 +218,8 @@ async fn main() -> AppExit {
             "--data-restart" => state.data = Some(true),
             "--displays" => state.displays = Some(false),
             "--displays-restart" => state.displays = Some(true),
+            "--mannequin" => state.mannequin = Some(false),
+            "--mannequin-restart" => state.mannequin = Some(true),
             "--armour-stands" => state.armour_stands = Some(false),
             "--armour-stands-restart" => state.armour_stands = Some(true),
             "--decor" => state.decor = Some(false),
@@ -382,6 +387,7 @@ pub struct State {
     armour_stands: Option<bool>,
     data: Option<bool>,
     displays: Option<bool>,
+    mannequin: Option<bool>,
     decor: Option<bool>,
     decor_wire: decor::Wire,
     maps: bool,
@@ -801,6 +807,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if let Some(restart) = state.displays {
         return displays::handle(bot, event, restart).await;
+    }
+    if let Some(restart) = state.mannequin {
+        return mannequins::handle(bot, event, restart).await;
     }
     if let Some(restart) = state.armour_stands {
         return armour_stands::handle(bot, event, restart).await;

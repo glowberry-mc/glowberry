@@ -87,6 +87,11 @@ impl Progress {
         self.complete.has(i)
     }
 
+    /// Whether a criterion has been met.
+    pub fn met(&self, criterion: u16) -> bool {
+        self.saved.has(criterion)
+    }
+
     /// A completed branch exposes its ancestors and two further display
     /// levels, stopping at hidden nodes. Recipes have no display at all.
     fn visibility(&self) -> Bits {

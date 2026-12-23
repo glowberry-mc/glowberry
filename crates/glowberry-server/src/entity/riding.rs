@@ -550,9 +550,13 @@ impl Entities {
                 if initial {
                     mob.sync.base = pos;
                 }
-                mob.vel = [0.; 3];
+                if !mob.ty.hooks.lifeless {
+                    mob.vel = [0.; 3];
+                }
                 mob.fall = 0.;
-                mob.yaw = facing.unwrap_or(mob.yaw);
+                if !mob.ty.hooks.lifeless {
+                    mob.yaw = facing.unwrap_or(mob.yaw);
+                }
             }
         }
         self.refile(rider, before);
@@ -591,11 +595,11 @@ impl Entities {
             .sum()
     }
 
-    pub fn snapshot_tree(&mut self, slot: Slot) -> Option<EntityTree> {
+    pub fn snapshot_tree(&self, slot: Slot) -> Option<EntityTree> {
         self.snapshot_tree_with(slot, false)
     }
 
-    fn snapshot_tree_with(&mut self, slot: Slot, include_dying: bool) -> Option<EntityTree> {
+    fn snapshot_tree_with(&self, slot: Slot, include_dying: bool) -> Option<EntityTree> {
         let entity = self.snapshot_single_with(slot, include_dying)?;
         let id = self.identity(slot).0;
         let mut passengers = Vec::new();
@@ -612,7 +616,7 @@ impl Entities {
 
     /// Encodes a live entity (including its passenger tree and dying mobs) for
     /// `data get entity` and `execute if data`, without the root `id` key.
-    pub(crate) fn snapshot_data(&mut self, slot: Slot) -> Option<glowberry_nbt::Compound> {
+    pub(crate) fn snapshot_data(&self, slot: Slot) -> Option<glowberry_nbt::Compound> {
         let mut nbt = self.snapshot_tree_with(slot, true)?.into_nbt().ok()?;
         nbt.remove("id");
         if let Some(mount) = self.parent(slot).and_then(|id| self.by_id(id)) {
@@ -621,7 +625,7 @@ impl Entities {
         Some(nbt)
     }
 
-    pub fn snapshot(&mut self, slot: Slot) -> Option<StoredEntity> {
+    pub fn snapshot(&self, slot: Slot) -> Option<StoredEntity> {
         if self.root(slot) != slot {
             return None;
         }
@@ -637,14 +641,14 @@ impl Entities {
     }
 
     pub(super) fn snapshot_mob_with(
-        &mut self,
+        &self,
         slot: Slot,
         include_dying: bool,
     ) -> Option<StoredEntity> {
         if (!include_dying && self.mob(slot).health <= 0.) || self.removed(slot) {
             return None;
         }
-        let mut mob = self.mob_mut(slot).save_snapshot();
+        let mut mob = self.mob(slot).save_snapshot();
         if let Some(i) = self.links.lead(mob.id) {
             let lead = self.links.leads[i];
             let extra = Arc::make_mut(mob.extra.get_or_insert_with(Default::default));

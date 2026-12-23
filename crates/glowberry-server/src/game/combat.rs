@@ -88,20 +88,10 @@ impl Player {
 
     pub(super) fn knockback_scale(&self) -> f64 {
         let worn = || {
-            let mut resistance = 0.0;
-            for slot in ARMOUR {
-                let stack = &self.sent_equipment[10 - slot];
-                let group = 12 - slot as i32;
-                resistance += f64::from(super::mobs::equipment_attribute(
-                    stack,
-                    "minecraft:knockback_resistance",
-                    &[0, group, 8],
-                    0.0,
-                    f64::from(stack.item().knockback_resistance()),
-                    1.0,
-                ));
-            }
-            resistance.min(1.0)
+            let steady = |slot| {
+                super::mobs::armour_steadiness(&self.sent_equipment[10 - slot], 12 - slot as i32)
+            };
+            ARMOUR.into_iter().map(steady).sum::<f64>().min(1.0)
         };
         1.0 - self.tuned("minecraft:knockback_resistance", worn)
     }
