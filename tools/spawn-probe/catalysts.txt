@@ -1,0 +1,291 @@
+# Deaths near a sculk catalyst, what each is worth and what mining sculk pays.
+
+each pig cow chicken zombie husk blaze bat villager iron_golem snow_golem creeper evoker guardian elder_guardian silverfish endermite wandering_trader armor_stand squid cod allay bee wither_skeleton witch slime magma_cube skeleton_horse piglin_brute warden
+case dies_% 6
+0 at 0 8.5 162 12.5
+0 chart
+0 put sculk_catalyst
+2 cmd summon % 8.5 160 5.5
+4 kill
+
+each 1 2 3 4 5 6
+case charge_% 12
+0 chart
+0 put sculk_catalyst
+2 cmd summon pig 8.5 160 5.5
+4 kill
+5 cmd summon zombie 8.5 160 5.5 {IsBaby:1b,equipment:{}}
+7 kill
+9 cmd summon zombie 8.5 160 5.5 {equipment:{head:{id:"iron_helmet"},mainhand:{id:"iron_sword"}}}
+11 kill
+
+each pig cow zombie hoglin turtle villager
+case baby_% 6
+0 chart
+0 put sculk_catalyst
+2 cmd summon % 8.5 160 5.5 {Age:-24000,IsBaby:1b}
+4 kill
+
+each 0.6 1.5 7.4 8.4 15.49 16.4 16.6 16.99 17.01 17.5 -0.99 -0.01 0.01
+case far_% 6
+0 chart
+0 put sculk_catalyst
+2 cmd summon blaze 8.5 160 %
+4 kill
+
+each 14.5_160_13.5 14.5_160_14.5 14.5_161_13.5 13.5_164_13.5 13.5_165_13.5 13.5_164_14.5 8.5_167.4_8.5 8.5_167.6_8.5 8.5_168.4_8.5 8.5_168.6_8.5 8.5_169.4_8.5 8.5_152.4_8.5 8.5_151.6_8.5 8.5_151.4_8.5
+case where_% 6
+0 chart
+0 put sculk_catalyst
+2 cmd summon blaze 8.5 160 5.5
+3 move %
+4 kill
+
+each 160.2 160.49 160.5 160.6 160.99 159.8
+case height_% 6
+0 chart
+0 put sculk_catalyst
+0 cmd setblock 8 160 5 stone_slab
+2 cmd summon blaze 8.5 % 5.5
+4 kill
+
+each stone white_wool obsidian
+case behind_% 6
+0 chart
+0 cmd fill 6 160 6 10 165 6 %
+0 put sculk_catalyst
+2 cmd summon blaze 8.5 160 5.5
+4 kill
+
+case two_near_first 30
+0 at 0 8.5 162 12.5
+0 chart
+0 put sculk_catalyst
+0 cmd setblock 8 160 2 sculk_catalyst
+2 cmd summon blaze 8.5 160 5.5
+4 kill
+8 cmd summon blaze 8.5 160 3.5
+10 kill
+
+case two_other_order 30
+0 chart
+0 cmd setblock 8 160 2 sculk_catalyst
+0 put sculk_catalyst
+2 cmd summon blaze 8.5 160 5.5
+4 kill
+8 cmd summon blaze 8.5 160 3.5
+10 kill
+12 cmd summon blaze 8.5 160 6.5
+14 kill
+
+case two_chunks 30
+0 chart
+0 put sculk_catalyst
+0 cmd setblock -2 160 8 sculk_catalyst
+0 cmd setblock 17 160 8 sculk_catalyst
+2 cmd summon blaze 3.5 160 8.5
+4 kill
+6 cmd summon blaze 13.5 160 8.5
+8 kill
+10 cmd summon blaze 4.5 160 8.5
+12 kill
+
+case bloom_again 30
+0 at 0 8.5 162 12.5
+0 chart
+0 put sculk_catalyst
+2 cmd summon blaze 8.5 160 5.5
+4 kill
+6 cmd summon blaze 8.5 160 5.5
+8 kill
+15 cmd summon blaze 8.5 160 5.5
+16 kill
+
+case nothing_there 10
+0 chart
+0 put sculk_catalyst
+2 emit 8.5 160 5.5 entity_die
+
+each generic player_attack lava out_of_world
+case hit_% 10
+0 at 0 8.5 162 12.5
+0 mode 0 survival
+0 chart
+0 put sculk_catalyst
+2 cmd summon blaze 8.5 160 5.5
+4 cmd damage @e[type=blaze,limit=1] 1000 minecraft:% by P0
+
+each true false
+case hit_no_catalyst_drops_% 30
+0 at 0 8.5 162 12.5
+0 mode 0 survival
+0 cmd gamerule mob_drops %
+0 chart
+2 cmd summon blaze 8.5 160 5.5
+4 cmd damage @e[type=blaze,limit=1] 1000 minecraft:player_attack by P0
+28 cmd gamerule mob_drops true
+
+case drops_off 10
+0 at 0 8.5 162 12.5
+0 mode 0 survival
+0 cmd gamerule mob_drops false
+0 chart
+0 put sculk_catalyst
+2 cmd summon blaze 8.5 160 5.5
+4 cmd damage @e[type=blaze,limit=1] 1000 minecraft:player_attack by P0
+8 cmd gamerule mob_drops true
+
+each P0 @e[type=pig,limit=1]
+case earned_by_% 10
+0 at 0 8.5 162 12.5
+0 at 1 30.5 162 30.5
+0 mode 0 survival
+0 mode 1 survival
+0 chart
+0 put sculk_catalyst
+2 cmd summon blaze 8.5 160 5.5
+2 cmd summon pig 8.5 160 11.5
+4 cmd damage @e[type=blaze,limit=1] 1000 minecraft:mob_attack by %
+
+case earned_bat 10
+0 at 0 8.5 162 12.5
+0 mode 0 survival
+0 chart
+0 put sculk_catalyst
+2 cmd summon bat 8.5 160 5.5
+4 cmd damage @e[type=bat,limit=1] 1000 minecraft:player_attack by P0
+
+case earned_late 20
+0 at 0 8.5 162 12.5
+0 mode 0 survival
+0 chart
+0 put sculk_catalyst
+2 cmd summon zombie 8.5 160 5.5
+4 cmd damage @e[type=zombie,limit=1] 1 minecraft:player_attack by P0
+8 kill
+
+each 0 1 5 14 15 30
+case player_levels_% 6
+0 at 0 8.5 160 12.5
+0 mode 0 survival
+0 cmd experience set P0 % levels
+0 chart
+0 put sculk_catalyst
+4 cmd kill P0
+
+case player_keeps 6
+0 at 0 8.5 160 12.5
+0 mode 0 survival
+0 cmd gamerule keep_inventory true
+0 cmd experience set P0 5 levels
+0 chart
+0 put sculk_catalyst
+4 cmd kill P0
+5 cmd gamerule keep_inventory false
+
+each creative spectator
+case player_% 6
+0 at 0 8.5 160 12.5
+0 mode 0 %
+0 cmd experience set P0 5 levels
+0 chart
+0 put sculk_catalyst
+4 cmd kill P0
+
+case totem 8
+0 at 0 8.5 160 12.5
+0 mode 0 survival
+0 hold 0 totem_of_undying
+0 chart
+0 put sculk_catalyst
+4 cmd damage P0 1000 minecraft:generic
+
+each air wooden_hoe diamond_hoe wooden_hoe[enchantments={silk_touch:1}] iron_pickaxe diamond_pickaxe[enchantments={fortune:3}] shears
+case break_% 40
+0 chart
+0 mode 0 survival
+0 at 0 8.5 160 12.5
+0 hold 0 %
+0 put sculk_catalyst
+0 cmd setblock 7 160 8 sculk
+0 cmd setblock 6 160 8 sculk_sensor
+0 cmd setblock 5 160 8 sculk_shrieker
+0 cmd setblock 4 160 8 calibrated_sculk_sensor
+0 cmd setblock 3 160 8 sculk_vein[down=true]
+0 cmd setblock 2 160 8 stone
+0 cmd setblock 2 160 7 sculk_vein[down=true,south=true]
+2 mine 0 8 160 8
+4 mine 0 7 160 8
+6 mine 0 6 160 8
+8 mine 0 5 160 8
+10 mine 0 4 160 8
+12 mine 0 3 160 8
+14 mine 0 2 160 7
+
+each 5.6 5.4 5.9 5.1
+case two_tie_% 6
+0 chart
+0 cmd setblock 8 160 2 sculk_catalyst
+0 put sculk_catalyst
+2 cmd summon blaze 8.5 160 %
+4 kill
+
+each bat blaze
+case two_for_% 6
+0 chart
+0 cmd setblock 8 160 2 sculk_catalyst
+0 put sculk_catalyst
+2 cmd summon % 8.5 160 5.5 {NoAI:1b,NoGravity:1b}
+4 kill
+
+each 15 16
+case two_heights_% 6
+0 chart
+0 cmd setblock 8 171 5 sculk_catalyst
+0 cmd setblock 8 161 5 sculk_catalyst
+2 cmd summon blaze 8.5 166 5.5
+4 kill
+
+case two_blazes 20
+0 at 0 8.5 162 12.5
+0 chart
+0 put sculk_catalyst
+2 cmd summon blaze 8.5 160 5.5
+2 cmd summon blaze 8.5 160 11.5
+4 kill
+6 cmd summon blaze 8.5 160 5.5
+8 kill
+
+case heard_too 20
+0 chart
+0 put sculk_catalyst
+0 cmd setblock 5 160 5 sculk_sensor
+2 cmd summon blaze 8.5 160 5.5
+4 kill
+
+case mined_by_death 20
+0 at 0 8.5 162 12.5
+0 chart
+0 put sculk_catalyst{Sentinel:1b}
+0 clean
+3 put sculk_catalyst[bloom=true]
+
+case full 60
+0 cmd fill -4 155 -4 20 158 20 stone
+0 at 0 14.5 162 8.5
+0 chart
+0 cmd fill 0 160 0 16 160 3 sculk
+0 put sculk_catalyst
+1 crowds 32
+2 cmd summon blaze 8.5 160 6.5
+3 kill
+5 cmd summon blaze 8.5 160 6.5
+6 kill
+
+case wither 40
+0 cmd fill -4 155 -4 20 158 20 stone
+0 at 0 14.5 162 8.5
+0 chart
+0 put sculk_catalyst
+2 cmd summon wither 8.5 160 6.5 {NoAI:1b}
+3 kill

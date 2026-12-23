@@ -193,6 +193,7 @@ pub(super) static ALLAY: MobType = MobType {
         step: "",
     },
     hooks: MobHooks {
+        experience: Some(|_, _| 0),
         flight: Some(FlightGoal::Fetch),
         item_use: Some(ItemUse::Game(crate::game::mobs::allay::offer)),
         after_move: Some(crate::game::mobs::allay::after_move),

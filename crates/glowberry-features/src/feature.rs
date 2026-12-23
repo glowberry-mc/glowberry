@@ -18,11 +18,12 @@ use crate::{
     placement::{self, Modifier},
     provider::StateProvider,
     random::FeatureRandom,
+    sculk::SculkPatch,
     spike::Spike,
     surface::Surface,
     template::TemplateFeature,
     tree::{Fallen, Tree},
-    underground::{Geode, MonsterRoom, SculkPatch, SculkVein},
+    underground::{Geode, MonsterRoom, SculkVein},
 };
 
 /// Whether a position's biome lists the top placed feature being run.

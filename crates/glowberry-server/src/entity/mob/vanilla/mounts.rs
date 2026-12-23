@@ -388,6 +388,7 @@ static WANDERING_TRADER: MobType = MobType {
     translation: "entity.minecraft.wandering_trader",
     sounds: &sounds!("wandering_trader"),
     hooks: MobHooks {
+        experience: Some(|_, _| 0),
         read_field: Some(|mob, key, value| {
             if key != "Offers" {
                 return false;

@@ -595,3 +595,53 @@ A warden draws its route, its ambient calls and the moment it catches a scent
 from its own random. The replay moves Glowberry's warden along the recorded
 route and starts each sniff when the recording does. Between sniffs it only
 checks that the rest is 100 to 200 ticks long.
+
+## Sculk catalysts
+
+```sh
+tools/spawn-probe/run.sh catalysts "$ref/catalysts" &
+tools/spawn-probe/run.sh sculk-spread "$ref/spread" &
+wait
+GLOWBERRY_CATALYST_TRACE="$ref/catalysts/catalysts.txt" \
+GLOWBERRY_SCULK_TRACE="$ref/spread/sculk-spread.txt" \
+cargo test -p glowberry-server --lib -- deaths_match_vanilla spreading_matches_vanilla
+```
+
+The scripts share the format `trials.txt` explains. `chart` compares every
+block of the plot from then on, `cursor` adds a charge to the catalyst and
+`crowds` adds many. Set `GLOWBERRY_CATALYST_CASE` to the start of a plot's
+name to replay only those plots.
+
+- `catalysts.txt` covers which deaths count, what each is worth, the reach
+  through walls, two catalysts in range, the bloom, its sound and particles,
+  and who earns the advancement. Its `break_` plots mine each sculk block with
+  seven tools. An ungated test holds those results.
+- `sculk-spread.txt` covers which floors convert, veins, water, merging and
+  spent charge, growth and its limits, saves partway, odd saved values and
+  charge crossing the edge of the chunks that tick.
+
+The probe reseeds the world's random before the catalyst's turn and writes the
+next number after it. The replay checks each number, every saved charge, block,
+sound, particle and level event, tick by tick. Mobs draw what they are worth
+from their own random. For the ones that vary, the replay checks the bloom and
+that the charge is within five points.
+
+What it showed:
+
+- A death counts up to eight blocks away, whoever or whatever caused it. The
+  nearest catalyst takes all the experience, even what only a player's kill
+  would have dropped as orbs.
+- Charge acts every other tick. A block converted costs 1 and a growth costs
+  10. Nothing grows within four blocks of the catalyst or beside more than two
+  other sensors and shriekers. Shriekers grown this way can't call a warden.
+- Idle charge on a vein halves 1 turn in 10. On sculk, 1 turn in 10 tries to
+  grow something, and 1 in 5 of those with nowhere to grow fades instead.
+  World generation has those odds the other way round.
+- Charge on sculk with nowhere to go waits for good. A patch in world
+  generation drops it.
+
+Glowberry differs in two ways. Charge that comes within four blocks of an
+unloaded chunk waits for it, where vanilla loads the chunk. When several
+catalysts hold charge, they take turns in the order they were charged, where
+vanilla uses the order they were placed. The `two_chunks` plot isn't replayed
+for that reason.

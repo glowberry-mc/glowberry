@@ -177,6 +177,9 @@ impl Budget {
             BlockEntityData::Sensor(sensor) => {
                 sensor.extra().map_or(Ok(()), |extra| self.fields(extra, 0))
             }
+            BlockEntityData::Catalyst(catalyst) => catalyst
+                .extra()
+                .map_or(Ok(()), |extra| self.fields(extra, 0)),
             BlockEntityData::Comparator(_)
             | BlockEntityData::Moving(_)
             | BlockEntityData::EndPortal => Ok(()),

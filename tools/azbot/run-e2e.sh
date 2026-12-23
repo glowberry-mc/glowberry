@@ -305,7 +305,10 @@ case "$mode" in
         grep -Fq "A warden climbed out, followed the footsteps, roared and struck" bot.txt
         ;;
     allay-sniffer) grep -Fq "An allay fetched diamonds for a player and a note block, danced and was copied" bot.txt ;;
-    sculk) grep -Fq "Sculk sensor lit the lamp for footsteps and a goat horn" bot.txt ;;
+    sculk)
+        grep -Fq "Sculk sensor lit the lamp for footsteps and a goat horn" bot.txt
+        grep -Fq "A death beside a catalyst spread sculk" bot.txt
+        ;;
     wither) grep -Fq "Wither charged, exploded and took damage" bot.txt ;;
     scoreboard) grep -Fq "Sidebar, team and bossbar survived restart" bot.txt ;;
     border) grep -Fq "Moving border survived restart" bot.txt ;;

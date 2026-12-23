@@ -963,7 +963,7 @@ fn geodes_give_up_with_two_points_in_air() {
 
 #[test]
 fn sculk_cursor_can_pass_a_sensor_from_the_side() {
-    use crate::underground::step_is_clear;
+    use crate::sculk::step_is_clear;
 
     // The deep dark probe's cursor could pass a sensor's side. The sensor's
     // base stopped it from squeezing past the adjacent deepslate.
@@ -981,7 +981,7 @@ fn sculk_cursor_can_pass_a_sensor_from_the_side() {
 /// a full collision cube. Rejected starts consume no random draws.
 #[test]
 fn sculk_patch_start_predicate() {
-    use crate::underground::SculkPatch;
+    use crate::sculk::SculkPatch;
 
     let patch = SculkPatch::parse(&serde_json::json!({
         "charge_count": 1,
@@ -1029,7 +1029,7 @@ fn sculk_patch_start_predicate() {
 /// state so a face added back onto the discharging cell is dropped.
 #[test]
 fn sculk_vein_corner_wrap_and_stale_scrub() {
-    use crate::underground::SculkPatch;
+    use crate::sculk::SculkPatch;
 
     let patch = SculkPatch::parse(&serde_json::json!({
         "charge_count": 1,
@@ -1084,7 +1084,7 @@ fn sculk_vein_corner_wrap_and_stale_scrub() {
 /// `[1, 24]` and capped at half the current charge (minimum loss 1).
 #[test]
 fn sculk_growth_charge_decays_with_distance() {
-    use crate::underground::try_place_growth;
+    use crate::sculk::{GENERATED, feed_sculk};
 
     let mut level = Layered::new("deepslate*128", "minecraft:deep_dark");
     // Find a seed whose first two draws trigger both `below(5) == 0` and `below(10) == 0`.
@@ -1104,7 +1104,7 @@ fn sculk_growth_charge_decays_with_distance() {
         ([12, 16, 0], 132), // 3D distance = 20 -> floor(200 * 0.5 * (19/23)^2) = 68
     ] {
         let mut random = FeatureRandom::new(seed);
-        let remaining = try_place_growth(&mut level, &mut random, pos, [0, 0, 0], 200);
+        let remaining = feed_sculk(&mut level, &mut random, pos, [0, 0, 0], 200, &GENERATED);
         assert_eq!(remaining, expected, "pos {pos:?}");
     }
 }

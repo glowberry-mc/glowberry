@@ -20,6 +20,7 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod bench;
+pub(crate) mod catalysts;
 pub mod chunk;
 mod chunks;
 mod powers;
@@ -281,6 +282,7 @@ pub enum InventoryTick {
     Hopper(HopperTick),
     Hive,
     Sensor,
+    Sculk,
     Beacon(BeaconTick),
     Conduit(ConduitTick),
     Idle,
@@ -584,6 +586,7 @@ pub struct World {
     #[cfg(test)]
     population_surface_lit: HashMap<ChunkPos, [bool; 256]>,
     listeners: vibrations::Listeners,
+    catalysts: catalysts::Catalysts,
     /// Whose doing the events of the moment are.
     cause: vibrations::Cause,
     /// Loaded daylight detectors, which look at the sky once a second.
@@ -1013,6 +1016,7 @@ impl World {
             #[cfg(test)]
             population_surface_lit: HashMap::new(),
             listeners: vibrations::Listeners::default(),
+            catalysts: Default::default(),
             cause: vibrations::Cause::default(),
             daylight_detectors: Vec::new(),
             hearts: Vec::new(),
@@ -1490,6 +1494,7 @@ impl World {
                             });
                         }
                         self.listeners.load(&self.block_rules, pos, &chunk);
+                        self.catalysts.load(&self.block_rules, pos, &chunk);
                         if has_daylight {
                             chunk.block_positions(pos, block::DAYLIGHT_DETECTOR.block(), |at| {
                                 self.daylight_detectors.push(at);
@@ -2090,6 +2095,8 @@ impl World {
         }
         if old.block() != state.block() {
             self.listeners.changed(&self.block_rules, pos, old, state);
+            self.catalysts
+                .changed(&self.block_rules, pos, old.block(), state.block());
             if state.block() == block::CREAKING_HEART.block() {
                 self.hearts.push(Heart {
                     pos,
@@ -2114,6 +2121,8 @@ impl World {
                             local,
                             BlockEntityData::Sensor(vibrations::Sensor::new(state)),
                         ),
+                        catalysts::ID => chunk
+                            .set_block_entity(local, BlockEntityData::Catalyst(Default::default())),
                         "minecraft:decorated_pot"
                         | "minecraft:shelf"
                         | "minecraft:chiseled_bookshelf"
@@ -2477,6 +2486,7 @@ impl World {
         }
         let hopper = match &entry.data {
             BlockEntityData::Sensor(_) => return Some(InventoryTick::Sensor),
+            BlockEntityData::Catalyst(_) => return Some(InventoryTick::Sculk),
             BlockEntityData::Display(d) if d.contents.playing() => {
                 use crate::block_entity::display::Contents;
                 let Contents::Disc {
@@ -2691,6 +2701,7 @@ impl World {
         for pos in unload {
             self.ticking.remove(&pos);
             self.listeners.unload(pos);
+            self.catalysts.unload(pos);
             self.chunks.unload(pos, self.time);
             self.block_revision = self.block_revision.wrapping_add(1);
             let change = crate::entity::physics::TerrainChange::Chunk(pos);

@@ -1326,10 +1326,8 @@ pub(crate) fn command_roll(
     )
 }
 
+/// What a mob is worth, whoever killed it.
 pub fn mob_experience(mob: &Mob, rng: &mut Rng) -> i32 {
-    if mob.player_damage_ticks == 0 {
-        return 0;
-    }
     let Some(hostile) = &mob.ty.hostile else {
         if let Some(experience) = mob.ty.hooks.experience {
             return experience(mob, rng);
@@ -1448,7 +1446,6 @@ mod tests {
         mob.age = BABY_AGE;
         mob.fire = 160;
         let mut rng = Rng::seeded(42);
-        assert_eq!(mob_experience(&mob, &mut rng), 0);
         for _ in 0..100 {
             assert!(
                 mob_drops(&mob, 0, &mut rng)

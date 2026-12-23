@@ -1,0 +1,6 @@
+# Charge with nowhere to go: a lone block of sculk, a sealed cell and a lone vein.
+air / 0..0 0..0 : air*64,sculk | 1..4 | 0 0 0 | minecraft:deep_dark | {"feature":{"type":"minecraft:sculk_patch","charge_count":2,"amount_per_charge":30,"spread_attempts":20,"growth_rounds":1,"spread_rounds":1},"placement":[]}
+air / 0..0 0..0 : air*64,sculk | 1..4 | 0 0 0 | minecraft:deep_dark | {"feature":{"type":"minecraft:sculk_patch","charge_count":4,"amount_per_charge":300,"spread_attempts":40,"growth_rounds":0,"spread_rounds":2},"placement":[]}
+obsidian*100 / 0..0 0..0 : obsidian*64,air,obsidian*30 | 1..4 | 0 0 0 | minecraft:deep_dark | {"feature":{"type":"minecraft:sculk_patch","charge_count":2,"amount_per_charge":30,"spread_attempts":20,"growth_rounds":1,"spread_rounds":1},"placement":[]}
+air*63,oak_leaves,air*30 | 1..4 | 0 0 0 | minecraft:deep_dark | {"feature":{"type":"minecraft:sculk_patch","charge_count":2,"amount_per_charge":30,"spread_attempts":20,"growth_rounds":1,"spread_rounds":1},"placement":[]}
+stone*63,air*2 | 1..3 | 0 -1 0 | minecraft:deep_dark | {"feature":{"type":"minecraft:sculk_patch","charge_count":25,"amount_per_charge":60,"spread_attempts":60,"growth_rounds":1,"spread_rounds":3},"placement":[]}

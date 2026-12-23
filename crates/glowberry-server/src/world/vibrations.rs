@@ -371,7 +371,7 @@ impl GameEvent {
     }
 }
 
-fn within(a: BlockPos, b: BlockPos, radius: u8) -> bool {
+pub(super) fn within(a: BlockPos, b: BlockPos, radius: u8) -> bool {
     let delta = [a.x.abs_diff(b.x), a.y.abs_diff(b.y), a.z.abs_diff(b.z)];
     let radius = u32::from(radius);
     delta.iter().all(|&d| d <= radius)

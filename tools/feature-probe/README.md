@@ -58,6 +58,10 @@ next value after each placement. The fake level creates vanilla block entities
 for new blocks and dumps their save NBT. Replay compares the binary tags,
 while the adjacent SNBT lines show their contents in the trace.
 
+The `sculk` files hold patches that spread on open ground, over old veins and
+from spots with nowhere to go. Sculk catalysts share the same walk, so replay
+these after changing `glowberry-features/src/sculk.rs`.
+
 The fake level defaults to raw brightness 0, as used by the existing
 placement replays. Set `PROBE_BRIGHTNESS` to test survival at a specific
 brightness.
