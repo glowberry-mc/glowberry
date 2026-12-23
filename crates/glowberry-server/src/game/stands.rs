@@ -617,6 +617,7 @@ impl Game {
         self.release_effects(Living::Stand(slot));
         self.world
             .game_event(&self.rules, game_event::ENTITY_DIE, pos, false, None);
+        self.feed_catalyst(pos, |_| 0);
         true
     }
 

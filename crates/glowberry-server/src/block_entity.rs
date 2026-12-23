@@ -7,6 +7,7 @@
 //! `LootTable`) in an optional boxed `Compound` so loading and saving a vanilla
 //! world is lossless. Furnaces box their three slots, timers and recipe tally.
 
+use crate::world::catalysts::{self, Catalyst};
 use std::ops::{Deref, DerefMut};
 
 use bytes::{BufMut, BytesMut};
@@ -524,6 +525,7 @@ pub enum BlockEntityData {
     /// A comparator's output level, which vanilla keeps beside the block.
     Comparator(u8),
     Sensor(crate::world::vibrations::Sensor),
+    Catalyst(Catalyst),
     Moving(MovingBlock),
     EndPortal,
     Sign(Box<Sign>),
@@ -542,6 +544,7 @@ impl BlockEntityData {
             BlockEntityData::Furnace(furnace) => Some(&furnace.extra),
             BlockEntityData::Hive(hive) => Some(&hive.data),
             Self::Sensor(sensor) => sensor.extra(),
+            Self::Catalyst(catalyst) => catalyst.extra(),
             Self::Beacon(beacon) => beacon.extra.as_deref(),
             Self::Conduit(nbt, _) | Self::Unmodelled(nbt) => Some(nbt),
             _ => None,
@@ -615,6 +618,7 @@ impl BlockEntityData {
                 })
         ) || matches!(self, Self::Display(d) if matches!(&d.contents, display::Contents::Disc { item, .. } if !item.is_empty()))
             || matches!(self, Self::Hive(hive) if !hive.occupants().is_empty())
+            || matches!(self, Self::Catalyst(catalyst) if !catalyst.charges().is_empty())
     }
 
     pub fn from_nbt(mut nbt: Box<Compound>) -> Self {
@@ -657,6 +661,8 @@ impl BlockEntityData {
                 | "minecraft:sculk_shrieker"
         ) {
             crate::world::vibrations::Sensor::load(*nbt)
+        } else if id == catalysts::ID {
+            Self::Catalyst(Catalyst::load(*nbt))
         } else if id == COMPARATOR_ID {
             Self::Comparator(nbt.int("OutputSignal").unwrap_or(0).clamp(0, 15) as u8)
         } else if id == MOVING_ID
@@ -910,6 +916,7 @@ impl BlockEntityData {
                 nbt
             }
             Self::Sensor(sensor) => sensor.save(base(sensor.id())),
+            Self::Catalyst(catalyst) => catalyst.save(base(catalysts::ID)),
             Self::Comparator(output) => {
                 base(COMPARATOR_ID).with("OutputSignal", i32::from(*output))
             }
@@ -981,6 +988,9 @@ pub fn write_chunk_block_entities(block_entities: &[BlockEntity], out: &mut Byte
                 .map(|id| id as i32),
             BlockEntityData::Sensor(sensor) => StaticRegistry::get("minecraft:block_entity_type")
                 .and_then(|r| r.id_of(sensor.id()))
+                .map(|id| id as i32),
+            BlockEntityData::Catalyst(_) => StaticRegistry::get("minecraft:block_entity_type")
+                .and_then(|r| r.id_of(catalysts::ID))
                 .map(|id| id as i32),
             BlockEntityData::Comparator(_) => StaticRegistry::get("minecraft:block_entity_type")
                 .and_then(|r| r.id_of(COMPARATOR_ID))

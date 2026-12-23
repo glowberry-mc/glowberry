@@ -57,6 +57,11 @@ public final class TrialProbe {
     /** The block under test, at 8 160 8 unless the case names another place. */
     static BlockPos SITE = new BlockPos(8, 160, 8);
     static final int REACH = 3;
+    /** What `chart` watches, and every block in it at the end of the last tick. */
+    static final BoundingBox CHART = new BoundingBox(-16, 144, -16, 32, 172, 32);
+    /** Moves the chart east, for plots at the edge of the ticking chunks. */
+    static int chartX;
+    static final int[] chart = new int[CHART.getXSpan() * CHART.getYSpan() * CHART.getZSpan()];
     static final List<ServerPlayer> players = new ArrayList<>();
     static final List<Recorder> recorders = new ArrayList<>();
     static final Map<UUID, String> names = new HashMap<>();
@@ -66,7 +71,7 @@ public final class TrialProbe {
     static final Map<UUID, String> owners = new HashMap<>();
     static int mobs;
     static int drawn;
-    static boolean noted, tracking, minding, seeded;
+    static boolean noted, tracking, minding, seeded, charting;
     static LegacyRandomSource random;
     static int beat;
     /** What was last written for each mob and player, so only changes are. */
@@ -261,6 +266,24 @@ public final class TrialProbe {
         return text.replace(" ", "\\s");
     }
 
+    /** Clears what a charted plot left in any loaded chunk, water included. */
+    static void sweep(ServerLevel world) {
+        var reach = new BoundingBox(-96, -48, -96, 111, 303, 111);
+        world.getBlockTicks().clearArea(reach);
+        world.getFluidTicks().clearArea(reach);
+        for (int x = -6; x < 7; x++) for (int z = -6; z < 7; z++) {
+            var chunk = world.getChunkSource().getChunkNow(x, z);
+            if (chunk == null) continue;
+            for (int y = -48; y < 304; y += 16) {
+                if (chunk.getSection(chunk.getSectionIndex(y)).hasOnlyAir()) continue;
+                for (var pos : BlockPos.betweenClosed(x * 16, y, z * 16, x * 16 + 15, y + 15, z * 16 + 15)) {
+                    if (!world.getBlockState(pos).isAir())
+                        world.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_SKIP_ALL_SIDEEFFECTS | Block.UPDATE_CLIENTS);
+                }
+            }
+        }
+    }
+
     static void play(ServerLevel world, LegacyRandomSource random, String[] head, List<String[]> actions) throws Exception {
         var server = world.getServer();
         out.flush();
@@ -269,9 +292,10 @@ public final class TrialProbe {
         SITE = head.length < 6 ? new BlockPos(8, 160, 8)
             : new BlockPos(Integer.parseInt(head[3]), Integer.parseInt(head[4]), Integer.parseInt(head[5]));
         for (var entity : entities(world)) entity.discard();
+        if (charting) sweep(world);
         for (var pos : BlockPos.betweenClosed(-16, 159, -16, 32, 172, 32)) {
-            var state = pos.getY() < 160 ? Blocks.STONE : Blocks.AIR;
-            if (!world.getBlockState(pos).is(state))
+            var state = pos.getY() == 159 ? Blocks.STONE : Blocks.AIR;
+            if (world.isLoaded(pos) && !world.getBlockState(pos).is(state))
                 world.setBlock(pos, state.defaultBlockState(), Block.UPDATE_SKIP_ALL_SIDEEFFECTS | Block.UPDATE_CLIENTS);
         }
         for (int i = 0; i < players.size(); i++) {
@@ -295,7 +319,7 @@ public final class TrialProbe {
             for (var entity : entities(world)) entity.discard();
         } while (world.getGameTime() % 20 != 0);
         for (var recorder : recorders) recorder.packets.clear();
-        tracking = minding = seeded = false;
+        tracking = minding = seeded = charting = false;
         told.clear();
         watched = null;
         int[] now = {0};
@@ -380,6 +404,7 @@ public final class TrialProbe {
             if (!saved.equals(last)) lines.add("nbt " + saved);
             last = saved;
             if (watched != null && watched.tryMarkSaved()) lines.add("unsaved");
+            if (charting) survey(world, lines);
             var shown = Integer.toString(Block.getId(world.getBlockState(SITE)));
             if (!shown.equals(state)) lines.add("state " + shown);
             state = shown;
@@ -426,6 +451,23 @@ public final class TrialProbe {
             // From here on the world's random is reseeded before the whole tick,
             // or with "off" only before the block takes its turn.
             case "seed" -> seeded = !rest.equals("off");
+            // chart [x]: from here on every block that changes is written out, with
+            // what any other sculk catalyst holds.
+            case "chart" -> {
+                charting = true;
+                chartX = rest.isEmpty() ? 0 : Integer.parseInt(rest);
+                survey(world, new ArrayList<>());
+                for (var player : players) player.getAdvancements().revoke(advancement(world, CATALYSED), CATALYSED.substring(10));
+            }
+            // cursor <x> <y> <z> <charge> [more of its saved form]
+            case "cursor" -> addCursors(world, List.of("{pos:[I;" + f[0] + "," + f[1] + "," + f[2] + "],charge:" + f[3]
+                + (f.length > 4 && f[4].length() > 2 ? "," + f[4].substring(1) : "}")));
+            // crowds <number of cursors>, each in its own place
+            case "crowds" -> {
+                var more = new ArrayList<String>();
+                for (int i = 0; i < Integer.parseInt(f[0]); i++) more.add("{pos:[I;" + i % 17 + ",160," + i / 17 + "],charge:" + (i + 1) + "}");
+                addCursors(world, more);
+            }
             // From here on what mobs remember and players are warned of is written out as it changes.
             case "mind" -> minding = true;
             // walk <player> <x> <y> <z> [air], as the player's own client reports it
@@ -563,6 +605,7 @@ public final class TrialProbe {
             }
             case "die" -> players.get(Integer.parseInt(f[0])).setHealth(0);
             case "move" -> {
+                f = rest.split("[ _]");
                 for (var entity : entities(world)) if (entity instanceof Mob) entity.setPos(
                     Double.parseDouble(f[0]), Double.parseDouble(f[1]), Double.parseDouble(f[2]));
             }
@@ -605,6 +648,31 @@ public final class TrialProbe {
                 used.add("used " + f[0] + " " + result.consumesAction() + " " + BuiltInRegistries.ITEM.getKey(held.getItem()) + " " + held.getCount());
             }
             default -> throw new IllegalArgumentException(verb);
+        }
+    }
+
+    static void addCursors(ServerLevel world, List<String> more) {
+        var all = new ArrayList<String>();
+        for (var tag : world.getBlockEntity(SITE).saveWithoutMetadata(world.registryAccess()).getListOrEmpty("cursors")) all.add(tag.toString());
+        all.addAll(more);
+        command(world.getServer(), "data merge block " + SITE.getX() + " " + SITE.getY() + " " + SITE.getZ() + " {cursors:[" + String.join(",", all) + "]}");
+    }
+
+    static void survey(ServerLevel world, List<String> lines) {
+        int i = 0;
+        var pos = new BlockPos.MutableBlockPos();
+        for (int x = CHART.minX() + chartX; x <= CHART.maxX() + chartX; x++) for (int z = CHART.minZ(); z <= CHART.maxZ(); z++) {
+            // Asking a chunk that has gone for a block would bring it back.
+            var chunk = world.getChunkSource().getChunkNow(x >> 4, z >> 4);
+            for (int y = CHART.minY(); y <= CHART.maxY(); y++, i++) {
+                if (chunk == null) continue;
+                var state = chunk.getBlockState(pos.set(x, y, z));
+                int id = Block.getId(state);
+                if (chart[i] != id) lines.add("set " + x + " " + y + " " + z + " " + id);
+                chart[i] = id;
+                if (state.is(Blocks.SCULK_CATALYST) && !pos.equals(SITE)) tell(lines, "also " + x + " " + y + " " + z,
+                    label(world.getBlockEntity(pos).saveWithoutMetadata(world.registryAccess()).toString()));
+            }
         }
     }
 
@@ -684,6 +752,8 @@ public final class TrialProbe {
     }
 
     static final List<String> DELIVERIES = List.of("allay_deliver_item_to_player", "allay_deliver_cake_to_note_block");
+
+    static final String CATALYSED = "adventure/kill_mob_near_sculk_catalyst";
 
     static net.minecraft.advancements.AdvancementHolder avoided(ServerLevel world) {
         return advancement(world, "adventure/avoid_vibration");
@@ -775,9 +845,13 @@ public final class TrialProbe {
         if (packet instanceof ClientboundSoundPacket p)
             return p.getSound().getRegisteredName().startsWith("minecraft:entity.") ? null : "sound " + p.getSound().getRegisteredName() + " " + p.getSource().getName() + " " + p.getX() + " " + p.getY() + " " + p.getZ()
                 + " " + p.getVolume() + " " + p.getPitch();
+        if (charting && packet instanceof ClientboundUpdateAdvancementsPacket p) {
+            return p.progress().entrySet().stream().anyMatch(entry -> entry.getKey().getPath().equals(CATALYSED) && entry.getValue().isDone())
+                ? "earned " + CATALYSED : null;
+        }
         if (packet instanceof ClientboundLevelParticlesPacket p)
             return "particles " + BuiltInRegistries.PARTICLE_TYPE.getKey(p.particle().getType()) + " " + p.x() + " " + p.y() + " " + p.z()
-                + " " + p.count() + (minding ? " " + p.xDist() + " " + p.yDist() + " " + p.zDist() + " " + p.xMaxSpeed() + " " + (p.particle() instanceof net.minecraft.core.particles.VibrationParticleOption v
+                + " " + p.count() + (minding || charting ? " " + p.xDist() + " " + p.yDist() + " " + p.zDist() + " " + p.xMaxSpeed() + " " + (p.particle() instanceof net.minecraft.core.particles.VibrationParticleOption v
                     ? v.getArrivalInTicks() + " " + v.getDestination().getPosition(world).orElse(null) : "-") : "");
         if (packet instanceof ClientboundAddEntityPacket p) {
             shown.put(p.getId(), EntityType.getKey(p.getType()).toString());

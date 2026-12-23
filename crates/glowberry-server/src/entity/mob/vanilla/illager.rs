@@ -258,6 +258,7 @@ const IRON_GOLEM: MobType = MobType {
         step: "minecraft:entity.iron_golem.step",
     },
     hooks: MobHooks {
+        experience: Some(|_, _| 0),
         neutral: Some(NeutralAnger {
             can_anger: Some(|mob| mob.state[0] == 0),
             peaceful_passive: false,
@@ -502,6 +503,7 @@ const SNOW_GOLEM: MobType = MobType {
         step: "",
     },
     hooks: MobHooks {
+        experience: Some(|_, _| 0),
         water_sensitive: true,
         read_field: Some(|mob, key, value| {
             if key != "Pumpkin" {

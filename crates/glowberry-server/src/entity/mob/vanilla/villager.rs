@@ -38,6 +38,7 @@ pub(super) const VILLAGER: MobType = MobType {
         step: "",
     },
     hooks: MobHooks {
+        experience: Some(|_, _| 0),
         data: Some(|| Box::new(Villager::new())),
         picks_up_loot: true,
         equipment_pickup: EquipmentPickup::None,

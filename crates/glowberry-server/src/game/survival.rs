@@ -716,9 +716,9 @@ impl Game {
                 .world
                 .game_rules()
                 .get_bool("minecraft:block_drops", true)
-                && let Some((min, max)) = ore_experience(state)
+                && let Some([least, most]) = self.rules.experience(state.block())
             {
-                let points = self.rng.between(min, max) as f32;
+                let points = self.rng.between(least.into(), most.into()) as f32;
                 let points = enchanting::modify(
                     &tool,
                     enchanting::MAIN,
@@ -1764,6 +1764,23 @@ impl Game {
         self.hurt(index, DamageKind::GenericKill, f32::MAX);
     }
 
+    /// A spectator has nothing to drop, whatever the game rule says.
+    fn keeps_inventory(&self, index: usize) -> bool {
+        self.players[index].game_mode == GameMode::Spectator
+            || self
+                .world
+                .game_rules()
+                .get_bool("minecraft:keep_inventory", false)
+    }
+
+    fn dropped_experience(&self, index: usize) -> i32 {
+        if self.keeps_inventory(index) {
+            return 0;
+        }
+        let level = self.players[index].experience.level;
+        level.saturating_mul(7).min(100)
+    }
+
     /// Send the death screen and the announcement before dropping the inventory.
     fn die(&mut self, index: usize, attacker: Option<i32>, weapon: Option<&ItemStack>) {
         self.world.caused_event(
@@ -1773,6 +1790,9 @@ impl Game {
             false,
             self.players[index].cause(),
         );
+        let fed = self.feed_catalyst(self.players[index].position, |game| {
+            game.dropped_experience(index)
+        });
         self.dismount(index);
         let stats = &mut self.players[index].statistics;
         stats.custom(glowberry_data::custom_stat::DEATHS);
@@ -1896,19 +1916,13 @@ impl Game {
             }
         }
         let position = player.position;
-        let keep_inventory = player.game_mode == GameMode::Spectator
-            || self
-                .world
-                .game_rules()
-                .get_bool("minecraft:keep_inventory", false);
-        let experience = if keep_inventory {
-            0
-        } else {
-            let level = player.experience.level;
+        let keep_inventory = self.keeps_inventory(index);
+        if fed.is_none() {
+            self.spawn_experience(position, self.dropped_experience(index));
+        }
+        if !keep_inventory {
             self.players[index].experience = Default::default();
-            level.saturating_mul(7).min(100)
-        };
-        self.spawn_experience(position, experience);
+        }
         self.cancel_bow(index);
         let player = &mut self.players[index];
         player.projectile_fire = 0;
@@ -2111,22 +2125,6 @@ impl Game {
 
 fn block_centre(pos: BlockPos) -> [f64; 3] {
     [pos.x, pos.y, pos.z].map(|v| f64::from(v) + 0.5)
-}
-
-fn ore_experience(state: BlockState) -> Option<(i64, i64)> {
-    match state.block().name() {
-        "minecraft:coal_ore" | "minecraft:deepslate_coal_ore" => Some((0, 2)),
-        "minecraft:nether_gold_ore" => Some((0, 1)),
-        "minecraft:lapis_ore" | "minecraft:deepslate_lapis_ore" | "minecraft:nether_quartz_ore" => {
-            Some((2, 5))
-        }
-        "minecraft:diamond_ore"
-        | "minecraft:deepslate_diamond_ore"
-        | "minecraft:emerald_ore"
-        | "minecraft:deepslate_emerald_ore" => Some((3, 7)),
-        "minecraft:redstone_ore" | "minecraft:deepslate_redstone_ore" => Some((1, 5)),
-        _ => None,
-    }
 }
 
 impl Player {

@@ -1,0 +1,250 @@
+# How charge walks and spreads from a sculk catalyst.
+
+each 1 5 20 60 150 400
+case stone_% 400
+0 at 0 8.5 162 12.5
+0 cmd fill -16 150 -16 32 158 32 stone
+0 chart
+0 put sculk_catalyst{cursors:[{pos:[I;8,160,6],charge:%,decay_delay:1,update_delay:0}]}
+
+each 1000
+case stone_% 1500
+0 at 0 8.5 162 12.5
+0 cmd fill -16 150 -16 32 158 32 stone
+0 chart
+0 put sculk_catalyst{cursors:[{pos:[I;8,160,6],charge:%,decay_delay:1,update_delay:0}]}
+
+case crowd 1200
+0 cmd fill -16 150 -16 32 158 32 stone
+0 chart
+0 put sculk_catalyst{cursors:[{pos:[I;8,160,6],charge:300},{pos:[I;20,160,6],charge:300},{pos:[I;8,160,20],charge:300},{pos:[I;-4,160,8],charge:300}]}
+
+each sculk deepslate sand gravel soul_sand glass obsidian oak_planks grass_block farmland podzol netherrack crimson_nylium end_stone clay dripstone_block sandstone smooth_sandstone terracotta red_terracotta coal_ore cobblestone mud moss_block oak_leaves deepslate_bricks sulfur cinnabar ice barrier smooth_stone_slab
+case floor_% 120
+0 cmd fill -4 155 -4 20 158 20 stone
+0 cmd fill -4 159 -4 20 159 20 %
+0 chart
+0 put sculk_catalyst{cursors:[{pos:[I;8,160,6],charge:40}]}
+
+each 1 2 3
+case cave_% 700
+0 cmd fill -16 150 -16 32 172 32 stone
+0 cmd fill 0 158 0 16 163 12 air
+0 cmd fill 4 156 2 6 157 9 water
+0 cmd fill 9 160 1 11 162 2 deepslate
+0 cmd fill 13 158 4 14 159 8 obsidian
+0 cmd fill 0 163 5 9 163 6 cobbled_deepslate
+0 cmd fill 1 158 9 3 160 11 sandstone_stairs
+0 cmd setblock 10 158 10 lava
+0 cmd setblock 15 158 1 torch
+0 cmd setblock 12 158 11 short_grass
+0 cmd fill 7 158 10 8 158 11 water
+0 chart
+0 put sculk_catalyst
+% cursor 6 159 6 600 {}
+
+case fixtures 500
+0 at 0 8.5 162 12.5
+0 cmd fill -16 150 -16 32 158 32 stone
+0 cmd setblock 7 160 5 redstone_wire
+0 cmd setblock 9 160 4 torch
+0 cmd setblock 7 159 7 observer[facing=up]
+0 cmd setblock 10 159 6 observer[facing=west]
+0 cmd setblock 10 160 6 sand
+0 cmd setblock 12 160 6 gravel
+0 cmd setblock 6 160 3 poppy
+0 cmd setblock 5 160 6 wheat
+0 cmd setblock 5 159 6 farmland
+0 cmd setblock 11 160 3 lever[face=floor]
+0 cmd setblock 4 160 8 water
+0 cmd setblock 12 160 10 oak_sapling
+6 chart
+6 put sculk_catalyst{cursors:[{pos:[I;8,160,6],charge:300}]}
+
+case sensors_hear 700
+0 cmd fill -16 150 -16 32 159 32 sculk
+0 cmd fill 4 160 2 12 160 5 sculk
+0 cmd setblock 6 160 8 sculk_sensor
+0 chart
+0 put sculk_catalyst{cursors:[{pos:[I;8,160,6],charge:900}]}
+
+each 1 2 3
+case field_of_sculk_% 900
+0 cmd fill -16 150 -16 32 159 32 sculk
+0 chart
+0 put sculk_catalyst
+% cursor 8 159 6 1000 {}
+
+case underwater 700
+0 cmd fill -16 150 -16 32 159 32 sculk
+0 cmd fill -10 159 -10 26 159 26 stone
+0 cmd fill -10 160 -10 26 161 26 water
+0 chart
+0 put sculk_catalyst{cursors:[{pos:[I;8,160,6],charge:900}]}
+
+case stops 40
+0 cmd fill -4 155 -4 20 158 20 stone
+0 chart
+0 put sculk_catalyst{cursors:[{pos:[I;8,160,6],charge:50}]}
+10 cmd setblock 8 160 8 air
+20 put sculk_catalyst
+25 cursor 8 160 6 50 {}
+30 reload
+33 cmd setblock 8 160 8 sculk_catalyst[bloom=true]
+
+each air sculk sculk_vein[down=true] water water[level=3] lava fire short_grass snow snow[layers=8] cobweb torch oak_slab oak_fence stone sculk_sensor sculk_shrieker moss_carpet light vine glow_lichen[down=true]
+case start_% 60
+0 cmd fill -4 155 -4 20 158 20 stone
+0 chart
+0 cmd setblock 8 160 6 %
+0 put sculk_catalyst{cursors:[{pos:[I;8,160,6],charge:20}]}
+
+each {} {decay_delay:0} {decay_delay:1} {decay_delay:5} {update_delay:3} {update_delay:3,decay_delay:3} {facings:[]} {facings:["down"]} {facings:["up"]} {facings:["north","down"]}
+case field_% 40
+0 cmd fill -4 155 -4 20 158 20 stone
+0 chart
+0 put sculk_catalyst
+1 cursor 8 162 6 30 %
+20 cursor 8 160 6 30 %
+
+each -5 0 1 999 1000 1001 2500
+case charge_% 20
+0 cmd fill -4 155 -4 20 158 20 stone
+0 chart
+0 put sculk_catalyst{cursors:[{pos:[I;8,160,6],charge:%}]}
+
+case together 120
+0 cmd fill -4 155 -4 20 158 20 stone
+0 chart
+0 put sculk_catalyst{cursors:[{pos:[I;8,160,6],charge:10},{pos:[I;8,160,6],charge:20},{pos:[I;8,160,5],charge:7},{pos:[I;8,160,6],charge:995}]}
+
+case far_cursor 40
+0 cmd fill -4 155 -4 20 158 20 stone
+0 chart
+0 put sculk_catalyst{cursors:[{pos:[I;8,160,28],charge:10},{pos:[I;28,160,8],charge:20},{pos:[I;8,170,8],charge:7},{pos:[I;32,160,8],charge:7},{pos:[I;8,160,32],charge:7}]}
+
+case many 60
+0 cmd fill -4 155 -4 20 158 20 stone
+0 chart
+0 cmd fill 0 160 0 16 160 3 sculk
+0 put sculk_catalyst
+1 crowds 40
+
+case edge 400 60 160 8
+0 cmd fill 45 150 -16 63 158 32 stone
+0 cmd fill 45 159 -16 63 159 32 stone
+0 chart 40
+0 put sculk_catalyst{cursors:[{pos:[I;60,160,6],charge:200}]}
+
+case unforced 300 28 160 8
+0 cmd fill 20 150 -5 50 159 32 stone
+0 chart 20
+0 put sculk_catalyst{cursors:[{pos:[I;31,160,6],charge:200}]}
+20 cmd forceload remove 32 0 63 31
+200 cmd forceload add 32 0 63 31
+
+case leash 30
+0 cmd fill 8 155 -56 8 158 56 stone
+0 cmd fill -52 155 8 56 158 8 stone
+0 cmd fill -52 159 8 56 159 8 stone
+0 cmd fill 8 159 -56 8 159 56 stone
+0 put sculk_catalyst{cursors:[{pos:[I;8,160,28],charge:100},{pos:[I;8,160,36],charge:101},{pos:[I;8,160,39],charge:102},{pos:[I;8,160,40],charge:103},{pos:[I;8,160,41],charge:104},{pos:[I;8,160,44],charge:105},{pos:[I;8,160,52],charge:106},{pos:[I;44,160,8],charge:107},{pos:[I;50,160,8],charge:108}]}
+
+case leash_up 30
+0 cmd fill 8 161 8 8 230 8 stone
+0 put sculk_catalyst{cursors:[{pos:[I;9,175,8],charge:100},{pos:[I;9,190,8],charge:101},{pos:[I;9,193,8],charge:102},{pos:[I;9,197,8],charge:103},{pos:[I;9,210,8],charge:104}]}
+
+each 1 2 3 4
+case growth_% 500
+0 at 0 14.5 162 8.5
+0 cmd fill -16 150 -16 32 159 32 sculk
+0 chart
+0 put sculk_catalyst
+% cursor 8 159 6 1000 {}
+
+case growth_heard 400
+0 at 0 14.5 162 8.5
+0 cmd fill -16 150 -16 32 159 32 sculk
+0 cmd setblock 8 160 0 sculk_sensor
+0 chart
+0 put sculk_catalyst
+1 cursor 8 159 4 1000 {}
+
+case growth_wet 400
+0 at 0 14.5 164 8.5
+0 cmd fill -16 150 -16 32 159 32 sculk
+0 cmd fill -10 159 -10 26 159 26 stone
+0 cmd fill -10 160 -10 26 161 26 water
+0 cmd fill 0 159 0 16 159 16 sculk
+0 chart
+0 put sculk_catalyst{cursors:[{pos:[I;8,159,3],charge:900}]}
+
+each {} {facings:[]} {facings:["down"]} {facings:["up"]} {facings:["north","down"]}
+case faces_% 30
+0 cmd fill -4 155 -4 20 158 20 stone
+0 chart
+0 cmd setblock 8 160 5 stone
+0 put sculk_catalyst
+1 cursor 8 160 6 30 %
+
+each sculk sculk_vein[down=true] sculk_vein[north=true] stone
+case alone_% 30
+0 cmd fill -4 159 -4 20 159 20 air
+0 chart
+0 cmd setblock 8 162 5 %
+0 put sculk_catalyst
+1 cursor 8 162 5 30 {}
+
+each 1 2 3 4 5 6
+case charges_% 30
+0 cmd fill -4 155 -4 20 158 20 stone
+0 at 0 14.5 162 8.5
+0 chart
+0 cmd fill 0 160 0 16 160 3 sculk
+0 put sculk_catalyst{cursors:[{pos:[I;2,160,6],charge:%},{pos:[I;2,160,6],charge:%},{pos:[I;12,160,1],charge:%},{pos:[I;12,160,1],charge:%},{pos:[I;12,160,1],charge:%}]}
+
+case cap 40
+0 cmd fill -16 150 -16 32 159 32 air
+0 at 0 14.5 162 8.5
+0 chart
+0 cmd setblock -12 159 -12 sculk
+0 cmd setblock -8 159 -12 sculk
+0 cmd setblock -4 159 -12 sculk
+0 cmd setblock 0 159 -12 sculk
+0 cmd setblock 4 159 -12 sculk
+0 cmd setblock 8 159 -12 sculk
+0 cmd setblock 12 159 -12 sculk
+0 cmd setblock 16 159 -12 sculk
+0 cmd setblock -12 159 -8 sculk
+0 cmd setblock -8 159 -8 sculk
+0 cmd setblock -4 159 -8 sculk
+0 cmd setblock 0 159 -8 sculk
+0 cmd setblock 4 159 -8 sculk
+0 cmd setblock 8 159 -8 sculk
+0 cmd setblock 12 159 -8 sculk
+0 cmd setblock 16 159 -8 sculk
+0 cmd setblock -12 159 -4 sculk
+0 cmd setblock -8 159 -4 sculk
+0 cmd setblock -4 159 -4 sculk
+0 cmd setblock 0 159 -4 sculk
+0 cmd setblock 4 159 -4 sculk
+0 cmd setblock 8 159 -4 sculk
+0 cmd setblock 12 159 -4 sculk
+0 cmd setblock 16 159 -4 sculk
+0 cmd setblock -12 159 0 sculk
+0 cmd setblock -8 159 0 sculk
+0 cmd setblock -4 159 0 sculk
+0 cmd setblock 0 159 0 sculk
+0 cmd setblock 4 159 0 sculk
+0 cmd setblock 8 159 0 sculk
+0 cmd setblock 12 159 0 sculk
+0 cmd setblock 16 159 0 sculk
+0 cmd setblock 24 159 24 sculk
+0 put sculk_catalyst{cursors:[{pos:[I;-12,159,-12],charge:500},{pos:[I;-8,159,-12],charge:500},{pos:[I;-4,159,-12],charge:500},{pos:[I;0,159,-12],charge:500},{pos:[I;4,159,-12],charge:500},{pos:[I;8,159,-12],charge:500},{pos:[I;12,159,-12],charge:500},{pos:[I;16,159,-12],charge:500},{pos:[I;-12,159,-8],charge:500},{pos:[I;-8,159,-8],charge:500},{pos:[I;-4,159,-8],charge:500},{pos:[I;0,159,-8],charge:500},{pos:[I;4,159,-8],charge:500},{pos:[I;8,159,-8],charge:500},{pos:[I;12,159,-8],charge:500},{pos:[I;16,159,-8],charge:500},{pos:[I;-12,159,-4],charge:500},{pos:[I;-8,159,-4],charge:500},{pos:[I;-4,159,-4],charge:500},{pos:[I;0,159,-4],charge:500},{pos:[I;4,159,-4],charge:500},{pos:[I;8,159,-4],charge:500},{pos:[I;12,159,-4],charge:500},{pos:[I;16,159,-4],charge:500},{pos:[I;-12,159,0],charge:500},{pos:[I;-8,159,0],charge:500},{pos:[I;-4,159,0],charge:500},{pos:[I;0,159,0],charge:500},{pos:[I;4,159,0],charge:500},{pos:[I;8,159,0],charge:500},{pos:[I;12,159,0],charge:500}]}
+2 cmd setblock 8 159 5 stone
+4 cmd summon blaze 8.5 160 5.5 {NoGravity:1b,NoAI:1b}
+5 kill
+8 cmd summon blaze 8.5 160 5.5 {NoGravity:1b,NoAI:1b}
+9 kill
+12 cmd summon blaze 8.5 160 5.5 {NoGravity:1b,NoAI:1b}
+13 kill

@@ -2,6 +2,7 @@
 //! `tools/redstone-probe` records from vanilla, not from its code.
 
 mod analog;
+mod catalyst;
 mod daylight;
 mod diode;
 pub mod doors;

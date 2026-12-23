@@ -12,6 +12,7 @@ pub(super) async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
                 println!(
                     "Sculk sensor lit the lamp for footsteps and a goat horn, and stayed quiet while sneaking"
                 );
+                println!("A death beside a catalyst spread sculk");
                 std::process::exit(0)
             }
             Err(error) => {
@@ -89,5 +90,43 @@ async fn check(bot: &Client) -> eyre::Result<()> {
             && property(43, "lit") == Some("true"))
     })
     .await?;
-    Ok(())
+    spread_sculk(bot).await
+}
+
+/// A cow dies on grass two blocks from a catalyst. Its charge sinks into the
+/// ground it died on.
+async fn spread_sculk(bot: &Client) -> eyre::Result<()> {
+    let world = bot.world()?;
+    let named = |pos: BlockPos, name: &str| {
+        let state = world.read().get_block_state(pos);
+        state.is_some_and(|state| state.to_trait().id() == name)
+    };
+    let catalyst = BlockPos::new(94, -60, 30);
+    let bloom = || {
+        let state = world.read().get_block_state(catalyst);
+        state.and_then(|state| state.to_trait().get_property("bloom"))
+    };
+    bot.write_command_packet("setblock 94 -60 30 sculk_catalyst");
+    wait_for(
+        bot,
+        "catalyst did not load",
+        || Ok(bloom() == Some("false")),
+    )
+    .await?;
+    bot.write_command_packet("summon cow 94.5 -60 32.5 {NoAI:1b}");
+    bot.wait_ticks(4).await;
+    bot.write_command_packet("kill @e[type=cow]");
+    wait_for(bot, "the catalyst did not bloom", || {
+        Ok(bloom() == Some("true"))
+    })
+    .await?;
+    wait_for(bot, "no sculk spread", || {
+        let mut ground = (91..=97).flat_map(|x| (29..=35).map(move |z| BlockPos::new(x, -61, z)));
+        Ok(ground.any(|pos| named(pos, "sculk")))
+    })
+    .await?;
+    wait_for(bot, "the bloom did not fade", || {
+        Ok(bloom() == Some("false"))
+    })
+    .await
 }

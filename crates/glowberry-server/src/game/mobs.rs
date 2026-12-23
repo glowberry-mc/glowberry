@@ -1173,6 +1173,7 @@ impl Game {
         if hurt.killed {
             self.mob_event(slot, glowberry_data::game_event::ENTITY_DIE, pos);
         }
+        let fed = hurt.killed && self.feed_with_mob(slot, pos);
         if hurt.killed
             && victim == "minecraft:villager"
             && let Some((id, _)) = attack.cause
@@ -1294,8 +1295,9 @@ impl Game {
                     }
                 }
                 self.drop_piglin_inventory(slot, false);
-                let points = loot::mob_experience(self.entities.mob(slot), &mut self.rng);
-                if points > 0 {
+                let mob = self.entities.mob(slot);
+                if !fed && mob.player_damage_ticks > 0 {
+                    let points = loot::mob_experience(mob, &mut self.rng);
                     self.spawn_experience(pos, points);
                 }
             }

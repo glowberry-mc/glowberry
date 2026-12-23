@@ -46,6 +46,10 @@ impl LandingRule {
 pub struct Rules {
     pub(crate) listeners: Vec<(BlockId, Vec<crate::world::vibrations::Listener>)>,
     pub(crate) frequencies: Box<[u8]>,
+    /// Blocks that take in the experience of a death nearby.
+    pub(crate) catalysts: Vec<BlockId>,
+    /// The experience in a block mined by hand, from least to most.
+    experience: Vec<(BlockId, [u8; 2])>,
     landings: Vec<(BlockId, LandingRule)>,
     table: Table<World>,
     pub(super) dispensers: Vec<(ItemId, super::dispenser::Handler)>,
@@ -75,6 +79,8 @@ impl Rules {
                     .len()
             ]
             .into_boxed_slice(),
+            catalysts: Vec::new(),
+            experience: Vec::new(),
             landings: Vec::new(),
             table: Table::vanilla(vanilla::extend),
             dispensers: Vec::new(),
@@ -82,6 +88,32 @@ impl Rules {
             containers: Vec::new(),
         }
     }
+    /// Has the block bloom for a death nearby and spread sculk with its
+    /// experience. Its block entity has to be a sculk catalyst's.
+    pub fn register_catalyst(&mut self, block: BlockId) {
+        if !self.catalysts.contains(&block) {
+            self.catalysts.push(block);
+        }
+    }
+
+    pub fn register_experience(&mut self, block: BlockId, range: [u8; 2]) {
+        match self
+            .experience
+            .binary_search_by_key(&block.0, |(id, _)| id.0)
+        {
+            Ok(i) => self.experience[i].1 = range,
+            Err(i) => self.experience.insert(i, (block, range)),
+        }
+    }
+
+    pub fn experience(&self, block: BlockId) -> Option<[u8; 2]> {
+        let index = self
+            .experience
+            .binary_search_by_key(&block.0, |(id, _)| id.0)
+            .ok()?;
+        Some(self.experience[index].1)
+    }
+
     pub fn register_landing(&mut self, block: BlockId, rule: LandingRule) {
         match self.landings.binary_search_by_key(&block.0, |(id, _)| id.0) {
             Ok(i) => self.landings[i].1 = rule,

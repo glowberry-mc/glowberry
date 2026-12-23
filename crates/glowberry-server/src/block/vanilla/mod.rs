@@ -83,6 +83,9 @@ impl Rules {
                 }
                 _ => {}
             }
+            if let Some(range) = mined_experience(name) {
+                rules.register_experience(block, range);
+            }
             usable::register(&mut rules, block, name);
             crate::block_entity::transfer::register_vanilla(&mut rules, block);
         }
@@ -91,10 +94,24 @@ impl Rules {
             redstone::dispenser::powder_snow,
         );
         rules.register_container(id("composter"), &composter::CONTAINER);
+        rules.register_catalyst(id("sculk_catalyst"));
         cauldron::register_exchanges(&mut rules);
         hive::register(&mut rules);
         rules
     }
+}
+
+fn mined_experience(name: &str) -> Option<[u8; 2]> {
+    Some(match name.strip_prefix("deepslate_").unwrap_or(name) {
+        "coal_ore" => [0, 2],
+        "nether_gold_ore" => [0, 1],
+        "lapis_ore" | "nether_quartz_ore" => [2, 5],
+        "diamond_ore" | "emerald_ore" => [3, 7],
+        "redstone_ore" => [1, 5],
+        "sculk" => [1, 1],
+        "sculk_catalyst" | "sculk_sensor" | "calibrated_sculk_sensor" | "sculk_shrieker" => [5, 5],
+        _ => return None,
+    })
 }
 
 pub(super) fn use_tool(

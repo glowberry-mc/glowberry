@@ -64,6 +64,7 @@ mod brush;
 mod bubbles;
 mod buckets;
 mod carts;
+mod catalysts;
 mod cauldrons;
 mod chat;
 mod combat;
