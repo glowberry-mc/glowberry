@@ -9,6 +9,7 @@ The modes that only read replies write the rows of data_commands.py. Those
 that watch what two players are sent write the rows of the admin probe's
 teleport.py, with `saw` for every packet in SHOWN.
 """
+from functools import partial
 import json
 from pathlib import Path
 import struct
@@ -1027,9 +1028,155 @@ def saves(p):
         p.row("file", file.relative_to(folder), json.dumps(saved(file).get("attributes"), sort_keys=True))
 
 
+# Towers built link by link, pairs of towers that meet, riders summoned
+# aboard, and how many carry a player.
+STACKS = (((31, 32, 33, 34, 64), ((16, 16), (16, 17), (1, 32), (32, 1), (31, 1)), (32, 33, 64), 40),
+          ((254, 255), ((100, 100),), (100,), 0), ((256, 300), (), (), 0))
+
+
+def stacks(which, work, binary, out):
+    """How tall a stack of riders may be, and what is left of it after a
+    restart. Each stack stands in a chunk of its own."""
+    towers, meetings, summons, ridden = STACKS[which]
+    from data_commands import Data
+    built = {}
+
+    def link(p, name, number):
+        return f"@e[tag={name}.{number},limit=1]"
+
+    def people(p, name, numbers, at, kind="minecraft:block_display", nbt=""):
+        for n in numbers:
+            p.do(f"summon {kind} {at} {{Tags:[stack,{name},{name}.{n}]{nbt}}}")
+
+    def climb(p, name, numbers):
+        for lower, upper in zip(numbers, numbers[1:]):
+            p.command(f"ride {link(p, name, upper)} mount {link(p, name, lower)}")
+
+    def census(p):
+        for name in built:
+            p.do(f"scoreboard players set {name} aboard 0")
+            p.do(f"execute as @e[tag={name}] on vehicle run scoreboard players add {name} aboard 1")
+            p.command(f"execute if entity @e[tag={name}]")
+            p.command(f"scoreboard players get {name} aboard")
+        p.command(f"execute as Alice on vehicle if entity @s[tag=ridden.{ridden}]")
+
+    settings = {"view-distance": 8, "simulation-distance": 8}
+    p = Data(work / "server", out, binary, **settings)
+    try:
+        p.freeze()
+        p.do("gamerule max_entity_cramming 0")
+        p.do("scoreboard objectives add aboard dummy")
+        p.do("forceload add -80 -64 95 79")
+        spots = ((f"{16 * x + 8}.5 -60 {16 * z + 8}.5") for x in range(-5, 6) for z in (-4, -2, 2, 4))
+        for size in towers:
+            name = f"tower{size}"
+            built[name] = size
+            people(p, name, range(1, size + 1), next(spots))
+            climb(p, name, range(1, size + 1))
+        for size in (32, 33) if ridden else ():
+            name = f"stands{size}"
+            built[name] = size
+            people(p, name, range(1, size + 1), next(spots), "minecraft:armor_stand", ",NoGravity:1b")
+            climb(p, name, range(1, size + 1))
+        # Two stacks that meet.
+        for low, high in meetings:
+            name = f"joined{low}and{high}"
+            built[name] = low + high
+            people(p, name, range(1, low + high + 1), next(spots))
+            climb(p, name, range(1, low + 1))
+            climb(p, name, range(low + 1, low + high + 1))
+            p.command(f"ride {link(p, name, low + 1)} mount {link(p, name, low)}")
+        # Riders that are summoned aboard.
+        for size in summons:
+            name = f"summoned{size}"
+            built[name] = size
+            nbt = ""
+            for n in range(size, 0, -1):
+                nbt = f'{{id:"minecraft:block_display",Tags:[stack,{name},{name}.{n}]{f",Passengers:[{nbt}]" if nbt else ""}}}'
+            p.command(f"summon minecraft:block_display {next(spots)} {nbt}")
+        # A player on top of one.
+        if ridden:
+            built["ridden"] = ridden
+            people(p, "ridden", range(1, ridden + 1), "0.5 -60 0.5")
+            climb(p, "ridden", range(1, ridden + 1))
+            p.command(f"ride Alice mount {link(p, 'ridden', ridden)}")
+        census(p)
+        p.do("save-all flush")
+        p.idle(3)
+        census(p)
+    finally:
+        p.stop()
+    p = Data(work / "server", out, binary, **settings)
+    try:
+        p.idle(3)
+        census(p)
+    finally:
+        p.stop()
+
+
+# What happens in one tick to someone with 40 health and a maximum of 10.
+# `#` is whoever it happens to.
+LOWERED = {
+    "waits": (),
+    "hurt": ("damage # 2.75 magic",),
+    "hurt below it": ("damage # 32 magic",),
+    "nought": ("damage # 0 magic",),
+    "burnt": ("damage # 2.75 on_fire",),
+    "within a cooldown": ("damage # 5 magic", "attribute # max_health base set 8", "damage # 2 magic", "-", "damage # 6 magic"),
+    "healed": ("effect give # instant_health 1 0 true",),
+    "harmed by healing": ("effect give # instant_damage 1 0 true",),
+    "resisted": ("effect give # resistance 100 4 true", "damage # 2.75 generic"),
+    "absorbed": ("effect give # absorption 100 4 true", "damage # 2.75 magic"),
+    "absorbed in part": ("effect give # absorption 100 0 true", "damage # 6 magic"),
+    "less absorption": ("effect give # absorption 100 4 true", "-", "attribute # max_absorption modifier remove effect.absorption", "-", "damage # 2.75 magic"),
+    "a base for absorption": ("attribute # max_absorption base set 9", "effect give # absorption 100 4 true", "effect clear # absorption", "-", "damage # 2.75 magic"),
+}
+
+
+def lowered_pack():
+    files = {}
+    for case, lines in LOWERED.items():
+        body, looks = ["attribute # max_health base set 10"], 0
+        for line in (*lines, "-"):
+            if line == "-":
+                looks += 1
+                body += [f"data modify storage p:o {key}{looks} set from entity # {name}" for key, name in (("health", "Health"), ("absorption", "AbsorptionAmount"))]
+            else:
+                body.append(line)
+        for who in ("Bob", "it"):
+            at = who if who == "Bob" else "@e[tag=it,limit=1]"
+            files[f"p/function/{who.lower()}_{case.replace(' ', '_')}.mcfunction"] = "\n".join(body).replace("#", at)
+    return files
+
+
+def lowered(*kinds):
+    @watched(functions=lowered_pack())
+    def record(p):
+        """Health and absorption over a maximum that has just come down."""
+        # The sun would hurt a zombie first.
+        p.do("time set midnight")
+        for kind in kinds:
+            for case in LOWERED:
+                p.layout(f"{kind or 'player'} {case}")
+                who = "Bob"
+                if kind:
+                    p.add("it", kind)
+                    who = p.at("it")
+                p.do(f"attribute {who} max_health base set 40")
+                p.do(f"attribute {who} max_absorption base reset")
+                p.do(f"data merge entity {who} {{Health:40f}}" if kind else "effect give Bob instant_health 1 5 true")
+                p.do("data merge storage p:o {health1:0f,absorption1:0f,health2:0f,absorption2:0f,health3:0f,absorption3:0f}")
+                p.see()
+                p.tp(f"function p:{'it' if kind else 'bob'}_{case.replace(' ', '_')}")
+                p.tp("data get storage p:o")
+                p.step(1)
+                p.state("it" if kind else "Bob", keys=("Health", "AbsorptionAmount"))
+    return record
+
+
 MODES = {**{f"attribute_bases{n}": attribute_bases(n) for n in range(3)}, "attributes": attributes, "attribute_ranges": attribute_ranges, "attribute_sent": attribute_sent, "attribute_clients": attribute_clients, "attribute_lives": attribute_lives,
          "damage": damage, **{f"damage_kinds{n}": damage_kinds(n) for n in range(3)}, **{f"damage_types{n}": damage_types(n) for n in range(3)}, "damage_players": damage_players, "deaths": deaths, "damage_rules": damage_rules, "deadly": deadly, "ride": ride, **{f"ride_kinds{n}": ride_kinds(n) for n in range(2)}, "ride_turns": ride_turns, "ride_facing": ride_facing, "rotate": rotate, "enchant": enchant, "compute_invalid": compute_invalid, "swing_turns": swing_turns, "swing": swing,
-         "compute_command": compute, "same_block": same_block, "completions": completions, "saves": saves}
+         "compute_command": compute, "same_block": same_block, "completions": completions, "saves": saves, **{f"lowered{n}": lowered(*kinds) for n, kinds in enumerate(((None, "pig"), ("zombie", "camel"), ("armor_stand",)))}, **{f"stacks{n}": partial(stacks, n) for n in range(3)}}
 
 if __name__ == "__main__":
     work = Path(sys.argv[1]).resolve()

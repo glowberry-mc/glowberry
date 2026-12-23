@@ -248,7 +248,7 @@ fn effects_match_vanilla() {
                 let effects = &mut game.entities.mob_mut(pig).effects;
                 let amount = row[3].parse::<f32>().unwrap();
                 assert_eq!(effects.absorption(), amount);
-                effects.absorb(amount - 1.);
+                effects.absorb(amount - 1., amount);
                 game.tick_mob_effects(pig);
             }
             "travel" => {

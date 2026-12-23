@@ -175,6 +175,7 @@ impl Vitals {
         &mut self,
         kind: DamageKind,
         amount: f32,
+        max_health: f32,
         mitigate: impl FnOnce(f32) -> f32,
     ) -> Option<f32> {
         if self.is_dead() || amount < 0.0 || (amount == 0.0 && kind != DamageKind::Thrown) {
@@ -194,7 +195,7 @@ impl Vitals {
             self.invulnerable_ticks = 20;
             amount
         };
-        self.health = (self.health - mitigate(dealt)).max(0.0);
+        self.health = after_hit(self.health, mitigate(dealt), max_health);
         self.last_damage = Some(kind);
         Some(dealt)
     }
@@ -205,6 +206,15 @@ impl Vitals {
             self.invulnerable_ticks -= 1;
         }
     }
+}
+
+/// The health a hit leaves. Only one that costs some brings it down to a
+/// maximum that has just been lowered. Otherwise that waits for the next turn.
+pub fn after_hit(health: f32, lost: f32, most: f32) -> f32 {
+    if lost == 0.0 {
+        return health;
+    }
+    (health - lost).max(0.0).min(most)
 }
 
 /// Armour points are less effective against harder blows.
@@ -359,7 +369,7 @@ mod tests {
                     .unwrap();
                 vitals.tick();
                 if let Some(damage) = vitals.tick_food(Difficulty::Peaceful, enabled, MAX_HEALTH) {
-                    vitals.hurt(DamageKind::Starve, damage, |hit| hit);
+                    vitals.hurt(DamageKind::Starve, damage, MAX_HEALTH, |hit| hit);
                 }
                 let mut actual = format!(
                     "{tick} {enabled} {} {:?} {:?}",
@@ -443,27 +453,27 @@ mod tests {
     fn protection_after_a_hit_absorbs_smaller_ones() {
         let mut vitals = Vitals::default();
         assert_eq!(
-            vitals.hurt(DamageKind::OutOfWorld, 4.0, |damage| damage),
+            vitals.hurt(DamageKind::OutOfWorld, 4.0, MAX_HEALTH, |damage| damage),
             Some(4.0)
         );
         // The void hits every tick but only lands every ten.
         for _ in 0..9 {
             vitals.tick();
             assert_eq!(
-                vitals.hurt(DamageKind::OutOfWorld, 4.0, |damage| damage),
+                vitals.hurt(DamageKind::OutOfWorld, 4.0, MAX_HEALTH, |damage| damage),
                 None
             );
         }
         vitals.tick();
         assert_eq!(
-            vitals.hurt(DamageKind::OutOfWorld, 4.0, |damage| damage),
+            vitals.hurt(DamageKind::OutOfWorld, 4.0, MAX_HEALTH, |damage| damage),
             Some(4.0)
         );
         assert_eq!(vitals.health, 12.0);
         // A bigger hit during protection deals the difference.
         vitals.tick();
         assert_eq!(
-            vitals.hurt(DamageKind::Fall, 6.0, |damage| damage),
+            vitals.hurt(DamageKind::Fall, 6.0, MAX_HEALTH, |damage| damage),
             Some(2.0)
         );
         assert_eq!(vitals.health, 10.0);

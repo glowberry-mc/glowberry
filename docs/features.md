@@ -160,7 +160,7 @@ Current redstone limits:
 
 - **`/attribute`.** Read any attribute, set or reset its base and add, remove or read modifiers, on players, mobs and armour stands. Changes last through a restart, a death (bases only, as in vanilla) and a trip to another dimension.
 - **`/damage`.** Any damage type, at a position or from an attacker and what it used. Armour, enchantments, shields, totems, immunities, thorns and death messages all count.
-- **`/ride`.** Puts players, mobs, boats, minecarts, armour stands and displays on one another and takes them off, with vanilla's seats and landing places.
+- **`/ride`.** Puts players, mobs, boats, minecarts, armour stands and displays on one another and takes them off, with vanilla's seats and landing places. Up to 200 entities can sit on one another, players aside.
 - **`/rotate`.** Turns anything by angles, towards a place or towards another entity.
 - **`/enchant` and `/swing`.** Vanilla's checks and messages, and any swing animation.
 - **`/compute`.** Works out a number provider and returns it, with the player, entity, block, damage or fishing context it is given.

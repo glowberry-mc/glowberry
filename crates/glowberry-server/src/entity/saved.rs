@@ -18,8 +18,9 @@ use super::{
     fireball::{self, Fireball},
     item::{DroppedItem, SyncState},
     mob::{
-        Mob, MobRegistry, RegisteredMob,
+        AttackGoal, Mob, MobRegistry, RegisteredMob,
         vanilla::{
+            cube,
             mounts::Bases,
             zombie::{self, SpawnBonuses},
         },
@@ -93,6 +94,12 @@ impl SavedFields {
     }
 }
 
+/// How many entities can sit on one another. Vanilla has no limit, but saves
+/// NBT 512 levels deep and each rider takes two of them. It loses a stack that
+/// goes over, 255 bare ones or fewer with nested data of their own. This leaves
+/// a good hundred levels for that, and bounds every walk down a stack.
+pub const TALLEST: usize = 200;
+
 /// Only a snapshot or an incoming tree owns its children. The live pools
 /// store ids so riding does not displace a mob's species-specific state.
 pub struct EntityTree {
@@ -107,7 +114,7 @@ impl EntityTree {
 
     pub fn read(nbt: &Compound, mobs: &MobRegistry, depth: usize) -> Option<Self> {
         // Keep excessively deep or partially unsupported trees intact on disk.
-        if depth >= 32 {
+        if depth >= TALLEST {
             return None;
         }
         let entity = StoredEntity::read_single(nbt, mobs)?;
@@ -424,7 +431,7 @@ pub fn summoned(
 }
 
 fn fill_summon(nbt: &mut Compound, pos: [f64; 3], uuid: u128, depth: usize) -> Option<()> {
-    if depth >= 32 {
+    if depth >= TALLEST {
         return None;
     }
     if let Some(Tag::List(children)) = nbt.get_mut("Passengers") {
@@ -1803,6 +1810,10 @@ fn saves_age(mob: &Mob) -> bool {
 
 fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
     let mut mob = Mob::new(ty, base.uuid, base.pos);
+    // One saved without its size is small, whatever size a new one starts at.
+    if matches!(mob.ty.hooks.attack, Some(AttackGoal::Hop(_))) {
+        cube::set_size(&mut mob, 1);
+    }
     mob.vel = base.velocity;
     [mob.yaw, mob.pitch] = base.rotation;
     mob.head_yaw = mob.yaw;
@@ -2346,6 +2357,24 @@ mod tests {
                     assert_eq!(written.get(key), Some(value), "{name} {key}");
                 }
             }
+        }
+    }
+
+    /// A new sulphur cube is of size 2, but not one saved without its size.
+    #[test]
+    fn a_cube_without_a_size_is_small() {
+        let registry = MobRegistry::vanilla();
+        for (name, health) in [
+            ("minecraft:slime", 1.),
+            ("minecraft:magma_cube", 1.),
+            ("minecraft:sulfur_cube", 4.),
+        ] {
+            let mut data = Compound::new();
+            let Some(StoredEntity::Mob(mob)) = summoned(name, [0.; 3], 1, &mut data, &registry)
+            else {
+                panic!("{name}")
+            };
+            assert_eq!((cube::size(&mob), mob.health), (1, health), "{name}");
         }
     }
 

@@ -184,6 +184,12 @@ impl Player {
         }) as f32
     }
 
+    pub(super) fn max_absorption(&self) -> f32 {
+        self.tuned("minecraft:max_absorption", || {
+            f64::from(self.effects.absorption_cap(0.))
+        }) as f32
+    }
+
     pub(super) fn luck(&self) -> f32 {
         self.tuned("minecraft:luck", || f64::from(self.effects.luck())) as f32
     }

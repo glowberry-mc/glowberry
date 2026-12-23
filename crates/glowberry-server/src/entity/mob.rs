@@ -1716,6 +1716,11 @@ impl Mob {
             .clamp(1., 1024.) as f32
     }
 
+    pub fn max_absorption(&self) -> f32 {
+        let base = self.attribute("minecraft:max_absorption", 0.);
+        self.effects.absorption_cap(base)
+    }
+
     pub fn speed(&self) -> f64 {
         let adjustment = crate::effects::freezing_slowdown(self.frozen_ticks)
             + f64::from(self.effects.location_speed());
@@ -1880,7 +1885,9 @@ impl Mob {
         if self.ty.breeding.is_some() {
             self.goals.set_in_love(0);
         }
-        self.health = (self.health - self.effects.absorb(mitigate(taken))).max(0.0);
+        let most = self.max_absorption();
+        let lost = self.effects.absorb(mitigate(taken), most);
+        self.health = crate::vitals::after_hit(self.health, lost, self.max_health());
         self.sync.dirty = true;
         Some(Hurt {
             animate,

@@ -909,7 +909,9 @@ fn firework_damage_at_distance_matches_vanilla() {
                 Compound::new(),
             )
             .unwrap();
-        game.entities.mob_mut(target).health = 100.;
+        let cow = game.entities.mob_mut(target);
+        cow.set_attribute("minecraft:max_health", 100.);
+        cow.health = 100.;
         game.tick_fireball(rocket);
         assert!(game.entities.removed(rocket));
         close(f64::from(100. - game.entities.mob(target).health), f[3]);

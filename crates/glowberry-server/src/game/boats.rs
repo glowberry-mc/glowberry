@@ -302,6 +302,7 @@ impl Game {
                 && self.entities.mob(other).dimensions()[0] < WIDTH
                 && !tags::entity_type::CANNOT_BE_PUSHED_ONTO_BOATS
                     .contains(self.entities.mob(other).type_id.0)
+                && self.entities.stacks(slot, other)
             {
                 self.mob_event(other, glowberry_data::game_event::ENTITY_MOUNT, pos);
                 self.entities.mount(slot, other);

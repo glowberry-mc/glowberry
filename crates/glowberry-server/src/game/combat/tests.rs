@@ -1,5 +1,6 @@
 use super::*;
 use crate::{
+    entity::attributes,
     game::entity_chunks::tests::{TestWorld, join_probe, load, open_game},
     net::OutboundReceiver,
     world::chunk::ChunkPos,
@@ -397,6 +398,11 @@ fn replay_vanilla_combat() {
         let b = &mut game.players[1];
         b.position[2] = z.parse().unwrap();
         b.yaw = yaw.parse().unwrap();
+        // The probe gives the defender room for the harder hits.
+        let mut list = Default::default();
+        let most = attributes::Change::Base(100.);
+        attributes::change(&mut list, "minecraft:max_health", 20., most);
+        b.attributes = Some(Box::new(list));
         b.vitals.health = hp.parse().unwrap();
         b.on_ground = ground == "true";
         let slot = if main == "true" { 36 } else { 45 };

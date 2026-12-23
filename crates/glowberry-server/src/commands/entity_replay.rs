@@ -233,6 +233,16 @@ impl Trace {
     }
 }
 
+/// Whether two replies agree, whatever order the fields of any data are in.
+fn same_words(ours: &[String], theirs: &[String]) -> bool {
+    let data = |line: &str| shown(line.split_once(": ")?.1);
+    ours.len() == theirs.len()
+        && ours.iter().zip(theirs).all(|(ours, theirs)| {
+            ours == theirs
+                || matches!((data(ours), data(theirs)), (Some(a), Some(b)) if alike(&a, &b))
+        })
+}
+
 /// A recorded packet as [`Trace::seen`] writes it.
 fn recorded(fields: &[&str]) -> Vec<String> {
     let [viewer, kind, rest @ ..] = fields else {
@@ -453,7 +463,7 @@ fn replay(mode: &str) {
                 let refused = rows
                     .peek()
                     .is_some_and(|row| row[0] == "outcome" && row[1] == "-1");
-                if said != replies && !refused {
+                if !same_words(&said, &replies) && !refused {
                     fail(
                         &layout,
                         &command,
@@ -642,6 +652,13 @@ fn known(mode: &str, layout: &str, command: &str, what: &str) -> bool {
                 || command == "rotate @e 0 0"
                 || packet.starts_with("player_look_at 0 0.06")
         }
+        // Only the player hears of their absorption here, and what an effect
+        // brings can't be taken away by a command.
+        "lowered0" | "lowered1" | "lowered2" => {
+            packet.starts_with("update_attributes ") && packet.split(' ').nth(2) == Some("22")
+                || layout.ends_with(" less absorption")
+                    && (command.starts_with("data get storage ") || field("AbsorptionAmount"))
+        }
         // Vanilla's trip back takes longer to be seen.
         "attribute_lives" => {
             ["back", "reset"].contains(&layout) && any(&["player_position ", "set_health "])
@@ -699,5 +716,6 @@ replays! {
     attribute_sent attribute_clients attribute_lives
     damage damage_kinds0 damage_kinds1 damage_kinds2 damage_types0 damage_types1 damage_types2
     damage_players damage_rules deaths deadly
+    lowered0 lowered1 lowered2
     ride ride_facing ride_kinds0 ride_kinds1 ride_turns rotate swing swing_turns
 }
