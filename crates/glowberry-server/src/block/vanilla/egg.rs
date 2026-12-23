@@ -33,6 +33,7 @@ pub(in crate::block::vanilla) static EGG: Behaviour = Behaviour {
             pos,
             young: "minecraft:turtle",
             count: state.get(EGGS).unwrap_or(1),
+            yaw: None,
         });
     },
     ..Behaviour::TURTLE_EGG

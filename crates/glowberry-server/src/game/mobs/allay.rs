@@ -157,16 +157,9 @@ fn cells(from: [f64; 3], to: [f64; 3]) -> u32 {
 
 /// Turns towards `to` and pushes off. The way up or down gets as much of a
 /// push as the way ahead.
-fn fly(mob: &mut Mob, to: [f64; 3], pace: f64) {
+pub(super) fn fly(mob: &mut Mob, to: [f64; 3], push: f64) {
     let [dx, dy, dz] = [0, 1, 2].map(|axis| to[axis] - mob.pos[axis]);
     mob.yaw = approach_angle(mob.yaw, heading(dx, dz), 90.);
-    let speed = if mob.on_ground {
-        mob.speed()
-    } else {
-        mob.registered_attribute("minecraft:flying_speed")
-            .unwrap_or_default()
-    };
-    let push = (speed * pace).powi(2);
     let (sin, cos) = f64::from(mob.yaw).to_radians().sin_cos();
     mob.vel[0] -= sin * push;
     mob.vel[1] += if dy > 0. { push } else { -push };
@@ -481,32 +474,12 @@ impl Game {
             && !panicking
         {
             stroll(mob, false);
-            let there = cells(mob.pos, feet) <= close;
-            let step = if there && !on_course {
-                None
-            } else {
-                let target = Target {
-                    feet,
-                    eyes: None,
-                    pursuit: Some(Pursuit::Visit {
-                        speed: pace,
-                        close: 0.,
-                    }),
-                };
-                mob.navigate(
-                    &self.world,
-                    &mut self.pathfinder,
-                    Some(&target),
-                    &mut self.rng,
-                )
-            };
-            if there {
-                mob.reset_navigation();
-            }
+            let step = self.call_on(slot, feet, close, pace);
+            let mob = self.entities.mob_mut(slot);
             if mob.path_target().is_none() {
                 mind_mut(mob).errand = None;
             }
-            step.map(|step| (step.point, pace.into()))
+            step.map(|point| (point, pace.into()))
         } else if panicking || !idle || wants_stroll(mob) {
             let pace = if panicking { mob.ty.panic_speed } else { 1. };
             mob.navigate(&self.world, &mut self.pathfinder, None, &mut self.rng)
@@ -514,14 +487,56 @@ impl Game {
         } else {
             None
         };
+        let mob = self.entities.mob_mut(slot);
         mob.calm();
         // It plans on one tick and sets off on the next.
         if let Some((point, pace)) = step
             && on_course
             && mob.vehicle == 0
         {
-            fly(mob, point, pace);
+            let speed = if mob.on_ground {
+                mob.speed()
+            } else {
+                mob.registered_attribute("minecraft:flying_speed")
+                    .unwrap_or_default()
+            };
+            fly(mob, point, (speed * pace).powi(2));
         }
+    }
+
+    /// Heads for `feet` until it is `close` cells off, and says where to push
+    /// off to next.
+    pub(super) fn call_on(
+        &mut self,
+        slot: Slot,
+        feet: [f64; 3],
+        close: u32,
+        pace: f32,
+    ) -> Option<[f64; 3]> {
+        let mob = self.entities.mob_mut(slot);
+        let there = cells(mob.pos, feet) <= close;
+        let step = if there && mob.path_target().is_none() {
+            None
+        } else {
+            let target = Target {
+                feet,
+                eyes: None,
+                pursuit: Some(Pursuit::Visit {
+                    speed: pace,
+                    close: 0.,
+                }),
+            };
+            mob.navigate(
+                &self.world,
+                &mut self.pathfinder,
+                Some(&target),
+                &mut self.rng,
+            )
+        };
+        if there {
+            mob.reset_navigation();
+        }
+        step.map(|step| step.point)
     }
 
     /// Finds something to do: drift off, see who that is, or stay put.

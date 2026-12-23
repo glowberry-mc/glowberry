@@ -294,6 +294,11 @@ impl Watch {
         }
     }
 
+    /// What each click since the last call left in the hand that made it.
+    pub fn clicks(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.used)
+    }
+
     pub fn find(&self, name: &str) -> Slot {
         let entities = &self.replay.game.entities;
         let mut slots = entities.all_slots();

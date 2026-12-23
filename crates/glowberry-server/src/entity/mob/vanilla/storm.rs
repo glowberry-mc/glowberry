@@ -116,6 +116,7 @@ pub(super) const SKELETON_HORSE: MobType = MobType {
             steering: Steering::Jump,
             exit: Exit::Side,
         }),
+        leash: Some(crate::entity::riding::Leash::BY_FOUR),
         ..Riding::ANIMAL
     },
     translation: "entity.minecraft.skeleton_horse",

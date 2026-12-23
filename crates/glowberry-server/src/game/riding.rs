@@ -10,7 +10,7 @@ use crate::entity::{
     item::BLOCK_DROP_DELAY,
     mob::{
         Hazard, Mob, Pursuit, Target, block_at,
-        vanilla::{mounts, nautilus::Reins},
+        vanilla::{happy_ghast, mounts, nautilus::Reins},
     },
     physics,
     riding::{Drive, Exit, Steering, Vehicle, put_on_saddle},
@@ -18,7 +18,7 @@ use crate::entity::{
 };
 use crate::inventory;
 use crate::vitals::Landing;
-use glowberry_data::ItemId;
+use glowberry_data::{ItemId, game_event, tags};
 use glowberry_nbt::Compound;
 use glowberry_protocol::{
     item::{Component, ComponentType, ItemStack},
@@ -41,10 +41,12 @@ fn steering(mob: &Mob) -> Option<&'static Steering> {
 }
 
 pub(super) fn controls(player: &Player, mob: &Mob) -> bool {
-    if mob.health <= 0. || mob.vehicle != 0 || mob.equipment("saddle").is_empty() {
+    if mob.health <= 0. || mob.vehicle != 0 {
         return false;
     }
     match steering(mob) {
+        Some(Steering::Soar) => happy_ghast::harnessed(mob) && !happy_ghast::still(mob),
+        _ if mob.equipment("saddle").is_empty() => false,
         Some(Steering::Jump | Steering::Swim) => mounts::tame(mob) && !mounts::sitting(mob),
         Some(Steering::Stick { item, .. }) => {
             [player.inventory.main_hand(), player.inventory.off_hand()]
@@ -83,6 +85,27 @@ fn steering_speed(mob: &mut Mob) -> f32 {
     // steps and includes one tick just beyond the half turn.
     let step = (f64::from(elapsed) * 32768. / f64::from(total)).round();
     base * (1. + 1.15 * (step * std::f64::consts::PI / 32768.).sin() as f32)
+}
+
+/// It flies where the rider looks. Backing up is half as fast and the jump key
+/// lifts it.
+fn soar(mob: &mut Mob, player: &Player) {
+    let key = |mask| f64::from(u8::from(player.controls.input.0 & mask != 0));
+    let mut ahead = key(1) - key(2);
+    if ahead < 0. {
+        ahead *= 0.5;
+    }
+    let aside = key(4) - key(8);
+    let (climb, level) = f64::from(player.pitch).to_radians().sin_cos();
+    let (sin, cos) = f64::from(mob.yaw).to_radians().sin_cos();
+    let ahead_level = ahead * level;
+    let speed = 0.325
+        * mob
+            .registered_attribute("minecraft:flying_speed")
+            .unwrap_or_default();
+    mob.vel[0] += speed * (aside * cos - ahead_level * sin);
+    mob.vel[1] += speed * (key(16) * 0.5 - ahead * climb);
+    mob.vel[2] += speed * (aside * sin + ahead_level * cos);
 }
 
 fn jump_power(charge: u8) -> f64 {
@@ -144,6 +167,7 @@ impl Game {
             self.entities.cart_mut(slot).removed = true;
         }
         self.eject_vehicle(id);
+        self.release_leads(id);
         if !self
             .world
             .game_rules()
@@ -206,7 +230,79 @@ impl Game {
         }
     }
 
+    /// Cuts the armour, harness or saddle off a mob nobody is riding.
+    pub(super) fn shear_gear(&mut self, index: usize, slot: Slot, hand: Hand) -> bool {
+        let player = &self.players[index];
+        let mob = self.entities.mob(slot);
+        let tool = match hand {
+            Hand::Main => player.inventory.main_hand(),
+            Hand::Off => player.inventory.off_hand(),
+        };
+        let (id, pos, silent) = (mob.id, mob.pos, mob.flags.silent());
+        if tool.item().name() != "minecraft:shears"
+            || self.entities.links.riders(id).next().is_some()
+        {
+            return false;
+        }
+        for (slot_name, wire) in [("body", 6), ("saddle", 7)] {
+            let stack = mob.equipment(slot_name);
+            let Some(sound) = crate::inventory::equipment::wearable(&stack, mob.type_id)
+                .and_then(|gear| gear.shear)
+            else {
+                continue;
+            };
+            let cause = player.cause();
+            let mob = self.entities.mob_mut(slot);
+            let data = Arc::make_mut(mob.extra.as_mut().unwrap());
+            for field in ["equipment", "drop_chances"] {
+                if let Some(slots) = data.compound_mut(field) {
+                    slots.remove(slot_name);
+                }
+            }
+            self.damage_held_item(index, hand == Hand::Off, 1);
+            self.mob_drop(pos, stack);
+            self.mob_event(slot, game_event::UNEQUIP, pos);
+            self.world
+                .caused_event(&self.rules, game_event::SHEAR, pos, false, cause);
+            self.broadcast_entity(
+                id,
+                encode(&play::SetEquipment {
+                    entity_id: id,
+                    slots: &[(wire, ItemStack::EMPTY)],
+                }),
+            );
+            if !silent {
+                self.entity_sound(sound.name(), pos, 1., 1.);
+            }
+            return true;
+        }
+        false
+    }
+
+    /// Takes a seat, leaving any other first.
+    pub(super) fn climb_aboard(&mut self, index: usize, id: i32) {
+        let player = &self.players[index];
+        if player.controls.vehicle != 0 {
+            self.unseat(player.entity_id);
+        }
+        self.board_player(index, id);
+        self.send_seats(id);
+        let player = &mut self.players[index];
+        player.last_tick_position = player.position;
+        player.known_movement = [0.; 3];
+        player.vitals.fall_distance = 0.;
+    }
+
     pub(super) fn riding_interaction(&mut self, index: usize, slot: Slot, hand: Hand) -> bool {
+        let ty = self.entities.mob(slot).ty;
+        if ty.riding.soars() {
+            return false;
+        }
+        if (ty.riding.saddle.is_some() || ty.hooks.mount.is_some())
+            && self.shear_gear(index, slot, hand)
+        {
+            return true;
+        }
         let player = &self.players[index];
         let mob = self.entities.mob(slot);
         let tool = match hand {
@@ -215,39 +311,6 @@ impl Game {
         };
         let (id, pos, silent) = (mob.id, mob.pos, mob.flags.silent());
         let occupied = self.entities.links.riders(id).next().is_some();
-        if !occupied
-            && (mob.ty.riding.saddle.is_some() || mob.ty.hooks.mount.is_some())
-            && tool.item().name() == "minecraft:shears"
-        {
-            for (slot_name, wire) in [("body", 6), ("saddle", 7)] {
-                let stack = mob.equipment(slot_name);
-                let Some(sound) = crate::inventory::equipment::wearable(&stack, mob.type_id)
-                    .and_then(|gear| gear.shear)
-                else {
-                    continue;
-                };
-                let mob = self.entities.mob_mut(slot);
-                let data = Arc::make_mut(mob.extra.as_mut().unwrap());
-                for field in ["equipment", "drop_chances"] {
-                    if let Some(slots) = data.compound_mut(field) {
-                        slots.remove(slot_name);
-                    }
-                }
-                self.damage_held_item(index, hand == Hand::Off, 1);
-                self.mob_drop(pos, stack);
-                self.broadcast_entity(
-                    id,
-                    encode(&play::SetEquipment {
-                        entity_id: id,
-                        slots: &[(wire, ItemStack::EMPTY)],
-                    }),
-                );
-                if !silent {
-                    self.entity_sound(sound.name(), pos, 1., 1.);
-                }
-                return true;
-            }
-        }
         let Some(rules) = &mob.ty.riding.saddle else {
             return false;
         };
@@ -283,12 +346,7 @@ impl Game {
             {
                 return false;
             }
-            self.board_player(index, id);
-            self.send_seats(id);
-            let player = &mut self.players[index];
-            player.last_tick_position = player.position;
-            player.known_movement = [0.; 3];
-            player.vitals.fall_distance = 0.;
+            self.climb_aboard(index, id);
             return true;
         };
         self.broadcast_entity(
@@ -327,7 +385,19 @@ impl Game {
             self.players[index].cause(),
         );
         self.position_player(index, vehicle);
+        self.manned(vehicle.slot(), true);
         self.trigger(index, "minecraft:started_riding", Default::default());
+    }
+
+    /// Tells a mount that its first rider got on or its last one off.
+    fn manned(&mut self, slot: Slot, aboard: bool) {
+        if slot.is_mob()
+            && let mob = self.entities.mob(slot)
+            && let Some(ridden) = mob.ty.hooks.ridden
+            && self.entities.links.riders(mob.id).count() == usize::from(aboard)
+        {
+            ridden(self, slot, aboard);
+        }
     }
 
     fn vehicle(&self, index: usize) -> Option<Vehicle> {
@@ -542,6 +612,22 @@ impl Game {
                 speed: if wet { 0. } else { mob.speed() as f32 * 0.02 },
             });
         }
+        if matches!(steering(mob), Some(Steering::Soar)) {
+            let mob = self.entities.mob_mut(slot);
+            let turn = (player.yaw - mob.yaw + 180.).rem_euclid(360.) - 180.;
+            mob.yaw += turn * 0.08;
+            mob.head_yaw = mob.yaw;
+            mob.pitch = player.pitch * 0.5;
+            if player.controls.reported {
+                return Some(Drive::Reported);
+            }
+            soar(mob, player);
+            return Some(Drive::Input {
+                forward: 0.,
+                sideways: 0.,
+                speed: 0.,
+            });
+        }
         let mob = self.entities.mob_mut(slot);
         mob.yaw = player.yaw;
         mob.head_yaw = player.yaw;
@@ -700,6 +786,13 @@ impl Game {
         }
     }
 
+    /// Some mounts lose a player whose eyes are under water.
+    pub(super) fn player_goes_under(&self, index: usize, mount: Slot) -> bool {
+        mount.is_mob()
+            && tags::entity_type::DISMOUNTS_UNDERWATER.contains(self.entities.mob(mount).type_id.0)
+            && physics::eyes_in_water(&self.world, self.players[index].actor().eye_position())
+    }
+
     pub(super) fn position_player(&mut self, index: usize, vehicle: Vehicle) {
         let player = &mut self.players[index];
         if player.game_mode == GameMode::Spectator {
@@ -744,6 +837,7 @@ impl Game {
                 false,
                 cause,
             );
+            self.manned(slot, false);
         }
         self.send_seats(parent);
     }
@@ -777,6 +871,12 @@ impl Game {
             }
         };
         let angles = [p.yaw, p.pitch];
+        // It would otherwise drift out from under them before its next turn.
+        if let Vehicle::Mob(slot) = vehicle
+            && let Some(stepped_on) = self.entities.mob(slot).ty.hooks.stepped_on
+        {
+            stepped_on(self.entities.mob_mut(slot));
+        }
         self.teleport_player(index, at, angles, [false; 5]);
     }
 }
@@ -818,6 +918,9 @@ fn dismount_position(world: &dyn physics::Terrain, mob: &Mob, yaw: f32) -> [f64;
         .map_or(Exit::Around, |s| s.exit);
     let top = y + mob.dimensions()[1];
     let fallback = [x, top, z];
+    if exit == Exit::Top {
+        return fallback;
+    }
     if exit == Exit::Side {
         let (sin, cos) = f64::from(yaw).to_radians().sin_cos();
         let radius = (mob.dimensions()[0] + 0.6) * 0.5 + 1e-5;

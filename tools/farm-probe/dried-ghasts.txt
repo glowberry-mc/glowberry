@@ -1,0 +1,220 @@
+case place_dry 40
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 11.5
+0 at 1 18.5 160 8.5
+0 aim 0 90 0
+0 hold 0 dried_ghast 3
+2 use 0 8 159 8 up
+3 due
+5 mine 0 8 160 8
+20 pockets 0
+
+each north south west east
+case facing_% 12
+0 fresh
+0 at 0 8.5 160 11.5
+0 at 1 18.5 160 8.5
+0 put dried_ghast[facing=%]
+2 due
+
+case place_wet 60
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 11.5
+0 at 1 18.5 160 8.5
+0 aim 0 0 0
+0 hold 0 dried_ghast 3
+1 put water
+2 use 0 8 159 8 up
+3 due
+10 hold 0 bucket
+12 use 0 8 160 8 up
+13 due
+20 use 0 8 160 8 up
+21 due
+30 mine 0 8 160 8
+50 pockets 0
+
+case place_flowing 30
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 11.5
+0 at 1 18.5 160 8.5
+0 hold 0 dried_ghast 3
+1 put water[level=2]
+2 use 0 8 159 8 up
+3 due
+
+case still0 60
+0 fresh
+0 at 0 8.5 160 11.5
+0 at 1 18.5 160 8.5
+0 put dried_ghast
+0-50/1 nudge
+1 due
+10 put water
+11 due
+12 put dried_ghast[hydration=2]
+13 due
+
+case drained 200
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 11.5
+0 at 1 18.5 160 8.5
+0 put dried_ghast[hydration=2,waterlogged=true]
+1 hold 0 bucket
+2 use 0 8 160 8 up
+3 due
+4 throw 0
+5 aim 0 180 20
+6 throw 0
+7 due
+8 nudge
+9 due
+10 throw 0
+11 due
+12 throw 0
+13 due
+
+case ripe_dry 20
+0 fresh
+0 at 0 8.5 160 11.5
+0 at 1 18.5 160 8.5
+0 put dried_ghast[hydration=3]
+1 ripen
+2 ripen
+3 ripen
+4 ripen
+5 due
+
+case ripe_wet 20
+0 fresh
+0 at 0 8.5 160 11.5
+0 at 1 18.5 160 8.5
+0 put dried_ghast[waterlogged=true]
+1 ripen
+2 ripen
+3 ripen
+4 ripen
+5 due
+
+case hatch_edge 20 15 160 15
+0 fresh
+0 at 0 8.5 160 11.5
+0 at 1 18.5 160 8.5
+0 put dried_ghast[hydration=3,waterlogged=true]
+1 ripen
+5 save
+
+case hatch_boxed 20
+0 fresh
+0 at 0 8.5 160 11.5
+0 at 1 18.5 160 8.5
+0 cmd fill 7 160 7 9 162 9 stone
+0 put dried_ghast[hydration=3,waterlogged=true]
+1 ripen
+5 save
+
+case hatch_peaceful 20
+0 fresh
+0 cmd difficulty peaceful
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 160 11.5
+0 at 1 18.5 160 8.5
+0 put dried_ghast[hydration=3,waterlogged=true]
+1 ripen
+5 save
+6 cmd gamerule spawn_mobs true
+
+each north south west east
+case hatch_% 8
+0 fresh
+0 at 0 8.5 160 11.5
+0 at 1 18.5 160 8.5
+0 put dried_ghast[hydration=3,waterlogged=true,facing=%]
+1 ripen
+5 save
+
+case wet0 5030
+0 fresh
+0 at 0 8.5 160 11.5
+0 at 1 18.5 160 8.5
+0 put dried_ghast[waterlogged=true]
+1 due
+2 nudge
+2 due
+50 nudge
+51 due
+101 resave
+102 due
+5001-5004/1 due
+5010-5030/10 nudge
+5011 due
+5012 due
+
+case dry3 5030
+0 fresh
+0 at 0 8.5 160 11.5
+0 at 1 18.5 160 8.5
+0 put dried_ghast[hydration=3]
+0-5030/10 nudge
+1 due
+5005 due
+
+case swap 5700
+0 fresh
+0 at 0 8.5 160 11.5
+0 at 1 18.5 160 8.5
+0 put dried_ghast[hydration=1,waterlogged=true]
+0-5700/10 nudge
+1 due
+100 put dried_ghast[hydration=1]
+101 due
+200 put dried_ghast[hydration=1,waterlogged=true]
+201 due
+4000 put dried_ghast[hydration=1]
+4001 due
+5005 due
+5500 put dried_ghast[hydration=0,waterlogged=true]
+5501 due
+
+case block_events 90
+0 fresh
+0 tie
+0 hear
+0 mode 0 survival
+0 at 0 8.5 160 11.5
+0 aim 0 0 0
+0 hold 0 dried_ghast 3
+0 cmd setblock 8 160 8 air
+2 use 0 8 159 8 up
+4 hold 0 water_bucket
+5 use 0 8 160 8 up
+10 nudge
+12 ripen
+14 ripen
+16 ripen
+18 ripen
+
+case dry_dimension 4
+0 fresh
+1 evaporates 0
+2 evaporates 1
+3 evaporates 3
+
+case sound_block 60
+0 fresh
+0 hear
+0 mode 0 survival
+0 at 0 8.5 160 11.5
+0 put dried_ghast[waterlogged=true,hydration=1]
+2 nudge
+4 ripen
+6 ripen
+8 ripen
+12 put dried_ghast[hydration=1]
+13 ripen
+14 put dried_ghast[waterlogged=true]
+15 mine 0 8 160 8

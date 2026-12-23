@@ -304,6 +304,8 @@ pub struct Hatching {
     pub place: fn(u8, &mut Rng) -> ([f64; 3], f32),
     /// Runs on each with the egg's block.
     pub settle: fn(&mut Mob, BlockPos),
+    /// Its first sound, heard as the block's.
+    pub cry: Option<&'static str>,
 }
 
 pub struct Variant {
@@ -371,6 +373,7 @@ type EditedHook = fn(&mut Mob, Option<Box<dyn MobData>>);
 type BelongingsHook = fn(&mut Mob) -> SmallVec<[ItemStack; 2]>;
 type GoalHook = fn(&mut crate::game::Game, super::Slot, Option<Target>) -> Option<Target>;
 type EntityHook = fn(&mut crate::game::Game, super::Slot);
+type RiddenHook = fn(&mut crate::game::Game, super::Slot, bool);
 type TouchHook = fn(&mut crate::game::Game, super::Slot, crate::game::effects::Living);
 type StepHook =
     fn(&mut crate::game::Game, super::Slot, Option<navigation::Step>) -> Option<navigation::Step>;
@@ -602,6 +605,12 @@ pub struct MobHooks {
     pub(crate) prepare_step: Option<StepHook>,
     /// Runs once it has moved.
     pub(crate) after_move: Option<EntityHook>,
+    /// Runs when it gets its first rider and when it loses its last.
+    pub(crate) ridden: Option<RiddenHook>,
+    /// Runs when a rider steps off onto it.
+    pub(crate) stepped_on: Option<fn(&mut Mob)>,
+    /// Pulls big things along by four ropes instead of one. Runs at each pull.
+    pub tows_by_four: Option<fn(&mut Mob)>,
     /// Something it pushes, or that pushes it.
     pub(crate) touched: Option<TouchHook>,
     /// Runs after damage from the entity with this id, dealt in person or not.
@@ -630,6 +639,8 @@ pub struct MobHooks {
     /// Count airborne distance towards a stride of 1 / 0.6 blocks and use the floor sound.
     pub block_steps: bool,
     pub voice_volume: f32,
+    /// The volume and base pitch of its young, when they aren't just higher.
+    pub young_voice: Option<(f32, f32)>,
     pub sound: Option<fn(&Mob, MobSound) -> &'static str>,
     pub knockback_resistance: f64,
     pub speed_bonus: Option<fn(&Mob) -> f64>,
@@ -802,6 +813,9 @@ pub enum FlightGoal {
     Pollinate,
     Perch,
     Fetch,
+    /// Its young find their way as an allay does, and it drifts as a ghast
+    /// does.
+    Balloon,
 }
 
 impl FlightGoal {
@@ -915,7 +929,11 @@ impl MobHooks {
         airborne_waypoint: None,
         block_steps: false,
         voice_volume: 1.0,
+        young_voice: None,
         after_move: None,
+        ridden: None,
+        stepped_on: None,
+        tows_by_four: None,
         touched: None,
         struck: None,
         hushed: false,
@@ -2138,8 +2156,11 @@ impl Mob {
         let ballast = self.ballast();
         let handling = self.handling(ballast.is_some());
         let on_ground = self.on_ground;
-        // An allay skims the ground as freely as the air.
-        let grips = self.ty.hooks.flight != Some(FlightGoal::Fetch);
+        // Allays and ghastlings skim the ground as freely as the air.
+        let grips = !matches!(
+            self.ty.hooks.flight,
+            Some(FlightGoal::Fetch | FlightGoal::Balloon)
+        );
         // Far enough back to reach whatever it slid off in the last tick.
         let slide = self.vel.map(|v| v * 2.);
         let ground_friction = (grips && fluid.is_none() && on_ground).then(|| {
@@ -2153,7 +2174,12 @@ impl Mob {
         if !taking_off
             && !matches!(
                 self.ty.hooks.flight,
-                Some(FlightGoal::Fetch | FlightGoal::Pollinate | FlightGoal::Roost)
+                Some(
+                    FlightGoal::Fetch
+                        | FlightGoal::Pollinate
+                        | FlightGoal::Roost
+                        | FlightGoal::Balloon
+                )
             )
         {
             self.clear_small_motion();

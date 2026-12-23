@@ -71,7 +71,7 @@ public final class TrialProbe {
     static final Map<UUID, String> owners = new HashMap<>();
     static int mobs;
     static int drawn;
-    static boolean noted, tracking, minding, seeded, charting, loose, lean;
+    static boolean noted, tracking, minding, seeded, charting, loose, lean, tied, hearing, listening;
     static LegacyRandomSource random;
     static int beat;
     /** What was last written for each mob and player, so only changes are. */
@@ -81,6 +81,9 @@ public final class TrialProbe {
     static final List<String> used = new ArrayList<>();
     /** Players fall while they tick, so they return to their spots before each world tick. */
     static final Vec3[] spots = new Vec3[4];
+    /** Players whose mounts move on the server, from the keys they hold. */
+    static final Set<Integer> pilots = new HashSet<>();
+    static final boolean[] seated = new boolean[4];
 
     /** Runs a task at a chosen place in the block entity phase. */
     record Beat(BlockPos pos, Runnable task) implements net.minecraft.world.level.block.entity.TickingBlockEntity {
@@ -147,7 +150,10 @@ public final class TrialProbe {
         for (int i = 0; i < 4; i++) {
             var recorder = new Recorder();
             var profile = new GameProfile(new UUID(0, i + 1), "P" + i);
-            var player = new ServerPlayer(server, world, profile, ClientInformation.createDefault());
+            int index = i;
+            var player = new ServerPlayer(server, world, profile, ClientInformation.createDefault()) {
+                @Override public boolean isClientAuthoritative() { return !pilots.contains(index); }
+            };
             player.setPos(8.5, 300, 8.5);
             server.getPlayerList().placeNewPlayer(recorder, player, CommonListenerCookie.createInitial(profile, false));
             player.setGameMode(GameType.SPECTATOR);
@@ -230,6 +236,11 @@ public final class TrialProbe {
     static void step(ServerLevel world) throws Exception {
         pump(world);
         for (int i = 0; i < players.size(); i++) {
+            // A passenger goes where its mount does and stays where it gets off.
+            boolean rides = players.get(i).isPassenger();
+            if (seated[i] && !rides) spots[i] = players.get(i).position();
+            seated[i] = rides;
+            if (rides) continue;
             players.get(i).setPos(spots[i]);
             players.get(i).setDeltaMovement(Vec3.ZERO);
             players.get(i).resetFallDistance();
@@ -320,7 +331,8 @@ public final class TrialProbe {
             for (var entity : entities(world)) entity.discard();
         } while (world.getGameTime() % 20 != 0);
         for (var recorder : recorders) recorder.packets.clear();
-        tracking = minding = seeded = charting = loose = lean = false;
+        tracking = minding = seeded = charting = loose = lean = tied = hearing = false;
+        pilots.clear();
         told.clear();
         thoughts = List.of();
         watched = null;
@@ -390,9 +402,16 @@ public final class TrialProbe {
                     lines.add("entity " + EntityType.getKey(entity.getType()) + " " + label(data.toString()));
                 }
             }
+            if (tied) for (int i = 0; i < players.size(); i++) {
+                var player = players.get(i);
+                tell(lines, "seat " + i, who(player.getVehicle()) + (player.isPassenger() ? " " + player.getX() + " " + player.getY()
+                    + " " + player.getZ() + " " + player.getEyeY() : ""));
+                if (seated[i] && !player.isPassenger()) lines.add("landed " + i + " " + player.getX() + " " + player.getY() + " " + player.getZ());
+            }
             for (int i = 0; i < 2; i++) {
                 for (var packet : recorders.get(i).packets) {
-                    var text = tracking ? watch(world, packet) : null;
+                    var text = tied ? tie(world, packet) : null;
+                    if (text == null && tracking) text = watch(world, packet);
                     if (text == null) text = describe(world, packet);
                     if (text != null && !text.isEmpty()) lines.add("see " + i + " " + text);
                 }
@@ -548,6 +567,82 @@ public final class TrialProbe {
                     text.append(" ").append(i).append("=").append(label(pack.getItem(i).toString()));
                 used.add(text.toString());
             }
+            // From here on seats, leads, attributes and vehicle packets are written out.
+            case "tie" -> tied = true;
+            // The player's mount moves on the server from here on, as it would in the player's own client.
+            case "pilot" -> pilots.add(Integer.parseInt(f[0]));
+            // keys <player> [w a s d jump sneak sprint, as fblrjsp]
+            case "keys" -> {
+                var keys = f.length > 1 ? f[1] : "";
+                var input = new net.minecraft.world.entity.player.Input(keys.contains("f"), keys.contains("b"), keys.contains("l"),
+                    keys.contains("r"), keys.contains("j"), keys.contains("s"), keys.contains("p"));
+                var player = players.get(Integer.parseInt(f[0]));
+                player.connection.handlePlayerInput(new ServerboundPlayerInputPacket(input));
+                // What a client's own body does with its keys.
+                player.zza = (input.forward() ? 1 : 0) - (input.backward() ? 1 : 0);
+                player.xxa = (input.left() ? 1 : 0) - (input.right() ? 1 : 0);
+                player.setJumping(input.jump());
+            }
+            // drive <player> <x> <y> <z> <yaw> <pitch>, as the client reports its mount
+            case "drive" -> {
+                var connection = players.get(Integer.parseInt(f[0])).connection;
+                // A client answers the teleport into its seat before it steers.
+                var teleport = net.minecraft.server.network.ServerGamePacketListenerImpl.class.getDeclaredField("awaitingPositionFromClient");
+                teleport.setAccessible(true);
+                teleport.set(connection, null);
+                // The connection's own tick notes which mount it is on.
+                connection.tick();
+                connection.handleMoveVehicle(new ServerboundMoveVehiclePacket(
+                    net.minecraft.core.PositionAndRotation.of(new Vec3(Double.parseDouble(f[1]), Double.parseDouble(f[2]), Double.parseDouble(f[3])),
+                        Float.parseFloat(f[4]), Float.parseFloat(f[5])), false));
+            }
+            // Writes who finds each entity's body solid.
+            case "solid" -> {
+                for (var entity : entities(world)) {
+                    var text = new StringBuilder("solid " + names.get(entity.getUUID()));
+                    for (var player : players) if (entity.canBeCollidedWith(player)) text.append(" ").append(who(player));
+                    for (var other : entities(world)) if (other != entity && entity.canBeCollidedWith(other)) text.append(" ").append(who(other));
+                    used.add(text.toString());
+                }
+            }
+            // rain <level>, for the plots whose weather stands still
+            case "rain" -> world.setRainLevel(Float.parseFloat(f[0]));
+            // wet <x> <y> <z>, whether rain falls there
+            case "wet" -> used.add("wet " + rest + " " + world.isRainingAt(new BlockPos(Integer.parseInt(f[0]), Integer.parseInt(f[1]), Integer.parseInt(f[2]))));
+            // evaporates <hydration>: a soaked block's pending tick, in the dimension with no water
+            case "evaporates" -> {
+                var nether = world.getServer().getLevel(Level.NETHER);
+                var at = new BlockPos(8, 100, 8);
+                nether.getChunk(at);
+                command(world.getServer(), "execute in minecraft:the_nether run setblock 8 100 8 dried_ghast[waterlogged=true,hydration=" + f[0] + "]");
+                nether.getBlockState(at).randomTick(nether, at, random);
+                used.add("evaporates " + f[0] + " " + Block.getId(nether.getBlockState(at)) + " " + nether.getBlockTicks().hasScheduledTick(at, nether.getBlockState(at).getBlock()));
+                nether.getBlockState(at).tick(nether, at, random);
+                used.add("evaporates " + f[0] + " " + Block.getId(nether.getBlockState(at)));
+            }
+            // stat <player> <name>
+            case "stat" -> used.add("stat " + rest + " " + players.get(Integer.parseInt(f[0])).getStats().getValue(net.minecraft.stats.Stats.CUSTOM.get(
+                BuiltInRegistries.CUSTOM_STAT.getValue(net.minecraft.resources.Identifier.withDefaultNamespace(f[1])))));
+            // From here on every game event near the block under test is written out.
+            case "hear" -> {
+                hearing = true;
+                if (!listening) world.getChunkAt(SITE).getListenerRegistry(SITE.getY() >> 4).register(new net.minecraft.world.level.gameevent.GameEventListener() {
+                    @Override public net.minecraft.world.level.gameevent.PositionSource getListenerSource() {
+                        return new net.minecraft.world.level.gameevent.BlockPositionSource(SITE);
+                    }
+                    @Override public int getListenerRadius() { return 32; }
+                    @Override public boolean handleGameEvent(ServerLevel level, net.minecraft.core.Holder<net.minecraft.world.level.gameevent.GameEvent> event,
+                        net.minecraft.world.level.gameevent.GameEvent.Context context, Vec3 at) {
+                        if (hearing) used.add("heard " + event.getRegisteredName() + " " + who(context.sourceEntity()) + " " + at.x + " " + at.y + " " + at.z);
+                        return false;
+                    }
+                });
+                listening = true;
+            }
+            // One random tick on the block under test.
+            case "nudge" -> world.getBlockState(SITE).randomTick(world, SITE, random);
+            // Runs the block's pending ticks now, however long they had left.
+            case "ripen" -> world.getBlockState(SITE).tick(world, SITE, random);
             case "sneak" -> players.get(Integer.parseInt(f[0])).setShiftKeyDown(Boolean.parseBoolean(f[1]));
             // emit <x> <y> <z> <event> [player or mob]
             case "emit" -> {
@@ -846,6 +941,28 @@ public final class TrialProbe {
             var owner = names.getOrDefault(shot.getOwner().getUUID(), "-");
             if (!owner.equals(owners.put(entity.getUUID(), owner))) lines.add("owner " + name + " " + owner);
         }
+    }
+
+    /** Seats, leads and attributes, and what a driver is told of its mount. */
+    static String tie(ServerLevel world, Packet<?> packet) {
+        if (packet instanceof ClientboundSetPassengersPacket p) {
+            var text = new StringBuilder("aboard " + who(world.getEntity(p.getVehicle())));
+            for (int id : p.getPassengers()) text.append(" ").append(who(world.getEntity(id)));
+            return text.toString();
+        }
+        if (packet instanceof ClientboundSetEntityLinkPacket p) return "lead " + who(world.getEntity(p.getSourceId())) + " " + who(world.getEntity(p.getDestId()));
+        if (packet instanceof ClientboundUpdateAttributesPacket p) {
+            var text = new StringBuilder("attributes " + who(world.getEntity(p.getEntityId())));
+            for (var value : p.getValues()) text.append(" ").append(value.attribute().getRegisteredName()).append("=").append(value.base())
+                .append(value.modifiers().isEmpty() ? "" : label(value.modifiers().toString()));
+            return text.toString();
+        }
+        if (packet instanceof ClientboundMoveVehiclePacket p) return "corrected " + label(p.toString());
+        if (packet instanceof ClientboundPlayerPositionPacket p) return "moved " + label(p.change().toString());
+        if (packet instanceof ClientboundSetCameraPacket) return "camera";
+        if (packet instanceof ClientboundSetActionBarTextPacket p) return "bar " + label(p.toString());
+        if (packet instanceof ClientboundSystemChatPacket p && p.overlay()) return "bar " + label(p.content().toString());
+        return null;
     }
 
     static String watch(ServerLevel world, Packet<?> packet) {

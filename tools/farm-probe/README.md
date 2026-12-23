@@ -316,3 +316,18 @@ compares every block change, sound, level event and drop and where the young
 one appears. Stage lengths are rolled, so it only checks them against
 vanilla's range. The `plant` plot records that torchflower seeds and pitcher
 pods can be planted.
+
+## Dried ghasts
+
+```sh
+work="$(mktemp -d)"
+tools/farm-probe/run.sh "$work" dried-ghasts
+GLOWBERRY_DRIED_GHAST_TRACE="$work/dried-ghasts.txt" cargo test -p glowberry-server --lib matches_vanilla_dried_ghast_trace
+```
+
+`dried-ghasts.txt` holds the plots, which run on the spawn probe's plot runner.
+Blocks are placed dry, in still and in flowing water, filled and drained with a
+bucket, mined, soaked, dried out and hatched, boxed in, on Peaceful and at the
+edge of a chunk. The replay compares each block change, sound and pending tick
+and where the ghastling appears. `dry_dimension` records that one already
+waterlogged still soaks in the Nether.

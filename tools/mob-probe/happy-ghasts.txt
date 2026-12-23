@@ -1,0 +1,1506 @@
+case ride 80
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 8.5 160 11.5
+0 at 1 8.5 160 3.5
+0 hold 0 white_harness
+0 cmd summon happy_ghast 8.5 160 8.5
+3 interact 0 E0
+4 save
+5 hold 0 air
+6 interact 0 E0
+7 traits
+10 keys 0 f
+30 keys 0 fj
+50 keys 0 s
+60 save
+
+case young_feed 60
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 8.5 160 11.5
+0 at 1 8.5 160 3.5
+0 hold 0 snowball 16
+0 cmd summon happy_ghast 8.5 160 8.5 {Age:-24000,NoAI:1b}
+1 traits
+2 interact 0 E0
+3 save
+4 interact 0 E0
+5 interact 0 E0
+6 save
+10 mode 0 creative
+11 interact 0 E0
+12 save
+13 pockets 0
+20 mode 0 survival
+21 cmd data merge entity @e[type=happy_ghast,limit=1] {Health:5f}
+22 interact 0 E0
+23 save
+48 hold 0 happy_ghast_spawn_egg 2
+49 interact 0 E0
+50 save
+52 hold 0 white_harness
+53 interact 0 E0
+54 hold 0 air
+55 interact 0 E0
+
+case young_feed_out 60
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 8.5 160 11.5
+0 at 1 8.5 160 3.5
+0 hold 0 snowball 16
+0 cmd summon happy_ghast 8.5 160 8.5 {Age:-2000,NoAI:1b}
+1-40/1 interact 0 E0
+41 save
+41 traits
+
+case young_grow 80
+0 fresh
+0 tie
+0 at 1 8.5 160 3.5
+0 cmd summon happy_ghast 8.5 160 8.5 {Age:-20}
+10 save
+19 save
+20 save
+21 save
+22 traits
+70 save
+
+case young_grow_noai 40
+0 fresh
+0 tie
+0 at 1 8.5 160 3.5
+0 cmd summon happy_ghast 8.5 160 8.5 {Age:-20,NoAI:1b}
+19 save
+22 save
+
+case young_follow_player 400
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 20.5 160 8.5
+0 at 1 8.5 160 3.5
+0 cmd summon happy_ghast 8.5 162 8.5 {Age:-24000}
+200 at 0 4.5 160 20.5
+
+case young_follow_creative 300
+0 fresh
+0 tie
+0 mode 0 creative
+0 at 0 20.5 160 8.5
+0 cmd summon happy_ghast 8.5 162 8.5 {Age:-24000}
+
+each cow happy_ghast villager zombie iron_golem ghast bee
+case young_follow_% 300
+0 fresh
+0 tie
+0 cmd summon happy_ghast 8.5 162 8.5 {Age:-24000}
+0 cmd summon % 20.5 160 8.5 {NoAI:1b}
+
+case young_follow_both 400
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 20.5 160 8.5
+0 cmd summon happy_ghast 8.5 162 8.5 {Age:-24000}
+0 cmd summon happy_ghast -4.5 162 8.5 {NoAI:1b}
+
+case young_tempt 400
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 20.5 160 8.5
+0 hold 0 snowball
+0 cmd summon happy_ghast 8.5 162 8.5 {Age:-24000}
+200 at 0 -4.5 160 8.5
+300 hold 0 air
+
+case young_tempt_harness 200
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 20.5 160 8.5
+0 hold 0 red_harness
+0 cmd summon happy_ghast 8.5 162 8.5 {Age:-24000}
+
+case young_hit 200
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+0 at 1 8.5 160 3.5
+0 cmd summon happy_ghast 8.5 160 8.5 {Age:-24000}
+5 punch 0 happy_ghast
+
+case young_burn 200
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+0 cmd summon happy_ghast 8.5 162 8.5 {Age:-24000}
+5 cmd damage @e[type=happy_ghast,limit=1] 1 in_fire
+
+case young_kill_baby 40
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+0 cmd summon happy_ghast 8.5 162 8.5 {Age:-24000,NoAI:1b}
+5 kill
+
+case young_egg 40
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 12.5
+0 hold 0 happy_ghast_spawn_egg 4
+1 use 0 8 159 8 up
+5 save
+
+each 10.5 13.5 18.5 23.5 25.5 28.5
+case near_player_% 200
+0 fresh
+0 watch walk_target look_target nearest_visible_adult nearest_visible_player path cant_reach_walk_target_since
+0 mode 0 survival
+0 at 0 % 160 8.5
+0 cmd summon happy_ghast 8.5 161 8.5 {Age:-24000}
+
+each 10.5 13.5 18.5 23.5 25.5 28.5
+case near_cow_% 160
+0 fresh
+0 watch walk_target look_target nearest_visible_adult nearest_visible_player
+0 cmd summon happy_ghast 8.5 161 8.5 {Age:-24000}
+0 cmd summon cow % 160 8.5 {NoAI:1b}
+
+case near_adult 160
+0 fresh
+0 watch walk_target look_target nearest_visible_adult nearest_visible_player
+0 cmd summon happy_ghast 8.5 161 8.5 {Age:-24000}
+0 cmd summon happy_ghast 20.5 161 8.5 {NoAI:1b}
+
+case near_babycow 160
+0 fresh
+0 watch walk_target look_target nearest_visible_adult nearest_visible_player
+0 cmd summon happy_ghast 8.5 161 8.5 {Age:-24000}
+0 cmd summon cow 18.5 160 8.5 {NoAI:1b,Age:-24000}
+
+case near_two 200
+0 fresh
+0 watch walk_target look_target nearest_visible_adult nearest_visible_player
+0 mode 0 survival
+0 at 0 14.5 160 8.5
+0 cmd summon happy_ghast 8.5 161 8.5 {Age:-24000}
+0 cmd summon cow 0.5 160 8.5 {NoAI:1b}
+
+each 11.5 16.5 22.5 25.5
+case lure_% 200
+0 fresh
+0 watch walk_target look_target tempting_player temptation_cooldown_ticks
+0 mode 0 survival
+0 at 0 % 160 8.5
+0 hold 0 snowball 4
+0 cmd summon happy_ghast 8.5 161 8.5 {Age:-24000}
+60 sneak 0 true
+100 hold 0 air
+
+each water lava
+case pool_% 120
+0 fresh
+0 watch walk_target look_target
+0 cmd fill 5 160 5 12 163 12 %
+0 cmd summon happy_ghast 8.5 160 8.5 {Age:-24000}
+
+each snowball white_harness red_harness black_harness wheat
+case adult_tempt_% 200
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 21.5 160 8.5
+0 hold 0 %
+0 cmd summon happy_ghast 8.5 164 8.5
+
+each snowball white_harness
+case adult_tempt_worn_% 200
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 21.5 160 8.5
+0 hold 0 %
+0 cmd summon happy_ghast 8.5 164 8.5 {equipment:{body:{id:"minecraft:white_harness"}}}
+
+case adult_feed 120
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 8.5 160 11.5
+0 at 1 8.5 160 3.5
+0 hold 0 snowball 16
+0 cmd summon happy_ghast 8.5 160 8.5 {Health:5f,NoAI:1b}
+2 interact 0 E0
+3 save
+4 interact 0 E0
+5 interact 0 E0
+6 save
+8-40/1 interact 0 E0
+41 pockets 0
+42 save
+
+each 185 186 187 188 189 190 191 192 193 194 195 196 197 198
+case adult_cloud% 100
+0 fresh
+0 at 0 8.5 % 20.5
+0 at 1 8.5 % 3.5
+0 cmd summon happy_ghast 8.5 %.5 8.5 {Health:5f,NoAI:1b}
+
+case adult_heal 1300
+0 fresh
+0 at 0 8.5 160 20.5
+0 cmd summon happy_ghast 8.5 160 8.5 {Health:5f,NoAI:1b}
+0 cmd summon happy_ghast 20.5 160 8.5 {Health:5f,NoAI:1b,Age:-24000}
+
+case adult_water 100
+0 fresh
+0 at 0 8.5 160 20.5
+0 cmd fill 6 160 6 11 163 11 water
+0 cmd summon happy_ghast 8.5 160 8.5 {Health:5f}
+0 cmd summon happy_ghast 20.5 160 8.5 {Health:5f,NoAI:1b}
+
+case adult_hit 200
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 8.5 160 11.2
+0 at 1 8.5 160 3.5
+0 cmd summon happy_ghast 8.5 160 8.5
+5 punch 0 happy_ghast
+
+case adult_killed 60
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 11.2
+0 at 1 8.5 160 3.5
+0 cmd summon happy_ghast 8.5 160 8.5 {equipment:{body:{id:"minecraft:white_harness"}},drop_chances:{body:2f},Health:1f}
+5 punch 0 happy_ghast
+
+each on_fire lava in_fire freeze drown cactus magic hot_floor
+case adult_hurt_% 40
+0 fresh
+0 at 0 8.5 160 11.2
+0 cmd summon happy_ghast 8.5 160 8.5 {NoAI:1b}
+2 cmd damage @e[type=happy_ghast,limit=1] 3 %
+
+case adult_tagged 40
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 11.2
+0 hold 0 name_tag[custom_name="Bob"] 5
+0 cmd summon happy_ghast 8.5 160 8.5 {NoAI:1b}
+2 interact 0 E0
+3 save
+4 hold 0 happy_ghast_spawn_egg
+5 interact 0 E0
+6 save
+
+each 187.9 188.2 188.3 188.4 196.2 196.3 196.4
+case cloud_% 60
+0 fresh
+0 at 0 8.5 180 20.5
+0 cmd summon happy_ghast 8.5 % 8.5 {Health:5f,NoAI:1b}
+
+each 191.2 191.3 191.4 191.5 191.6
+case babycloud_% 60
+0 fresh
+0 at 0 8.5 180 20.5
+0 cmd summon happy_ghast 8.5 % 8.5 {Health:5f,NoAI:1b,Age:-24000}
+
+case steered 100
+0 fresh
+0 tie
+0 mode 0 survival
+0 mode 1 survival
+0 at 0 8.5 160 14.5
+0 at 1 14.5 160 8.5
+0 cmd summon happy_ghast 8.5 162 8.5 {equipment:{body:{id:"minecraft:white_harness"}}}
+1 cmd ride P0 mount @e[type=happy_ghast,limit=1]
+1 stat 0 happy_ghast_one_cm
+5 drive 0 8.5 162.2 9 10 5
+6 drive 0 8.5 162.6 9.8 20 5
+7 drive 0 8.5 163 10.8 30 5
+8 drive 0 8.5 160 10.8 30 5
+9 drive 0 8.5 158 10.8 30 5
+10 stat 0 happy_ghast_one_cm
+20-60/1 drive 0 8.5 163 11 30 5
+22 save
+64 drive 0 8.5 163 40 30 5
+70 keys 0 s
+72 save
+
+case carried 200
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 8.5 160 14.5
+0 aim 0 -90 0
+0 pilot 0
+0 cmd summon happy_ghast 8.5 162 8.5 {equipment:{body:{id:"minecraft:white_harness"}}}
+1 cmd ride P0 mount @e[type=happy_ghast,limit=1]
+5 keys 0 f
+150 keys 0 s
+150 save
+151 at 0 8.5 160 14.5
+180 save
+200 save
+
+case taken_off 60
+0 fresh
+0 mode 0 survival
+0 at 0 8.5 160 12.5
+0 hold 0 shears
+0 cmd summon happy_ghast 8.5 160 8.5 {equipment:{body:{id:"minecraft:white_harness"}}}
+30 save
+31 interact 0 E0
+31 save
+32 save
+33 save
+
+case rain_out 90
+0 fresh
+0 at 0 8.5 160 20.5
+0-90/1 rain 1
+0 cmd fillbiome 0 156 0 31 180 31 minecraft:plains
+0 cmd weather rain
+0 cmd summon happy_ghast 8.5 160 8.5 {Health:5f,NoAI:1b}
+0 cmd summon happy_ghast 20.5 160 8.5 {Health:5f,NoAI:1b,Age:-24000}
+10 wet 8 164 8
+10 wet 8 160 8
+90 rain 0
+
+case rain_under 90
+0 fresh
+0 at 0 8.5 160 20.5
+0-90/1 rain 1
+0 cmd fillbiome 0 156 0 31 180 31 minecraft:plains
+0 cmd weather rain
+0 cmd fill 5 166 5 11 166 11 stone
+0 cmd summon happy_ghast 8.5 160 8.5 {Health:5f,NoAI:1b}
+10 wet 8 164 8
+90 rain 0
+90 cmd weather clear
+
+case rain_edge 90
+0 fresh
+0 at 0 8.5 160 20.5
+0-90/1 rain 1
+0 cmd fillbiome 0 156 0 31 180 31 minecraft:plains
+0 cmd weather rain
+0 cmd fill 5 166 5 9 166 11 stone
+0 cmd summon happy_ghast 8.5 160 8.5 {Health:5f,NoAI:1b}
+10 wet 8 164 8
+90 rain 0
+90 cmd weather clear
+
+case rain_centre 90
+0 fresh
+0 at 0 8.5 160 20.5
+0-90/1 rain 1
+0 cmd fillbiome 0 156 0 31 180 31 minecraft:plains
+0 cmd weather rain
+0 cmd setblock 8 166 8 stone
+0 cmd summon happy_ghast 8.5 160 8.5 {Health:5f,NoAI:1b}
+10 wet 8 164 8
+90 rain 0
+90 cmd weather clear
+
+each white black lime
+case gear_dress_% 40
+0 fresh
+0 tie
+0 hear
+0 mode 0 survival
+0 mode 1 survival
+0 at 0 8.5 160 11.5
+0 at 1 11.5 160 8.5
+0 hold 0 %_harness
+0 cmd summon happy_ghast 8.5 160 8.5 {NoAI:1b}
+2 interact 0 E0
+4 interact 0 E0
+4 stat 0 happy_ghast_one_cm
+6 interact 1 E0
+8 solid
+10 keys 0 s
+14 keys 1 s
+18 solid
+20 save
+
+case gear_bare 30
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 8.5 160 11.5
+0 cmd summon happy_ghast 8.5 160 8.5 {NoAI:1b}
+2 interact 0 E0
+4 hold 0 saddle
+5 interact 0 E0
+6 hold 0 white_carpet
+7 interact 0 E0
+8 hold 0 shears
+9 interact 0 E0
+
+case gear_swap 60
+0 fresh
+0 tie
+0 hear
+0 mode 0 survival
+0 mode 1 survival
+0 at 0 8.5 160 11.5
+0 at 1 11.5 160 8.5
+0 hold 0 red_harness
+0 hold 1 shears
+0 cmd summon happy_ghast 8.5 160 8.5 {NoAI:1b,equipment:{body:{id:"minecraft:white_harness"}},drop_chances:{body:2f}}
+2 interact 0 E0
+4 interact 1 E0
+6 keys 0 s
+10 sneak 0 true
+11 interact 0 E0
+12 sneak 0 false
+14 interact 1 E0
+20 interact 1 E0
+22 hold 1 air
+23 interact 1 E0
+30 pockets 1
+
+case gear_sheared 40
+0 fresh
+0 tie
+0 hear
+0 mode 0 survival
+0 mode 1 survival
+0 at 0 8.5 160 11.5
+0 at 1 11.5 160 8.5
+0 hold 1 shears
+0 cmd summon happy_ghast 8.5 160 8.5 {NoAI:1b,equipment:{body:{id:"minecraft:white_harness"}}}
+2 sneak 1 true
+3 interact 1 E0
+4 sneak 1 false
+5 interact 1 E0
+10 save
+12 pockets 1
+
+case gear_creative 40
+0 fresh
+0 tie
+0 mode 0 creative
+0 at 0 8.5 160 11.5
+0 hold 0 red_harness
+0 cmd summon happy_ghast 8.5 160 8.5 {NoAI:1b}
+2 interact 0 E0
+4 hold 0 shears
+5 interact 0 E0
+8 pockets 0
+
+case gear_sneaky 40
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 8.5 160 11.5
+0 cmd summon happy_ghast 8.5 160 8.5 {NoAI:1b,equipment:{body:{id:"minecraft:white_harness"}}}
+2 sneak 0 true
+3 interact 0 E0
+6 sneak 0 false
+7 hold 0 snowball 4
+8 interact 0 E0
+12 keys 0 s
+16 cmd item replace entity P0 weapon.offhand with blue_harness
+18 interact 0 E0 off
+
+each adult baby
+case gear_dispense_% 60
+0 fresh
+0 tie
+0 hear
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 cmd setblock 8 160 5 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:white_harness"},{Slot:1b,id:"minecraft:red_harness"}]}
+0 cmd summon happy_ghast 8.5 160 8.5 {NoAI:1b,Tags:["%"]}
+1 cmd data merge entity @e[tag=baby,limit=1] {Age:-24000}
+2 cmd setblock 8 161 5 redstone_block
+10 cmd setblock 8 161 5 air
+14 cmd setblock 8 161 5 redstone_block
+22 cmd setblock 8 161 5 air
+26 cmd setblock 8 160 5 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:shears"}]}
+27 cmd setblock 8 161 5 redstone_block
+40 save
+
+case stand0 100
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 8.5 164 8.5
+0 cmd summon happy_ghast 8.5 160 8.5
+2 solid
+2 save
+40 at 0 20.5 160 20.5
+40 save
+41 solid
+45 save
+50 solid
+51 save
+60 save
+
+case stand1 100
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 8.5 165 8.5
+0 cmd summon happy_ghast 8.5 160 8.5
+2 solid
+2 save
+40 at 0 20.5 160 20.5
+40 save
+41 solid
+45 save
+50 solid
+51 save
+60 save
+
+case stand2 100
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 8.5 165.5 8.5
+0 cmd summon happy_ghast 8.5 160 8.5
+2 solid
+2 save
+40 at 0 20.5 160 20.5
+40 save
+41 solid
+45 save
+50 solid
+51 save
+60 save
+
+case stand3 100
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 8.5 166 8.5
+0 cmd summon happy_ghast 8.5 160 8.5
+2 solid
+2 save
+40 at 0 20.5 160 20.5
+40 save
+41 solid
+45 save
+50 solid
+51 save
+60 save
+
+case stand4 100
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 10.4 164 8.5
+0 cmd summon happy_ghast 8.5 160 8.5
+2 solid
+2 save
+40 at 0 20.5 160 20.5
+40 save
+41 solid
+45 save
+50 solid
+51 save
+60 save
+
+case stand5 100
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 10.7 164 8.5
+0 cmd summon happy_ghast 8.5 160 8.5
+2 solid
+2 save
+40 at 0 20.5 160 20.5
+40 save
+41 solid
+45 save
+50 solid
+51 save
+60 save
+
+case stand6 100
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 10.9 164 8.5
+0 cmd summon happy_ghast 8.5 160 8.5
+2 solid
+2 save
+40 at 0 20.5 160 20.5
+40 save
+41 solid
+45 save
+50 solid
+51 save
+60 save
+
+case stand7 100
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 11.5 164 8.5
+0 cmd summon happy_ghast 8.5 160 8.5
+2 solid
+2 save
+40 at 0 20.5 160 20.5
+40 save
+41 solid
+45 save
+50 solid
+51 save
+60 save
+
+case stand8 100
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 8.5 160 11.5
+0 cmd summon happy_ghast 8.5 160 8.5
+2 solid
+2 save
+40 at 0 20.5 160 20.5
+40 save
+41 solid
+45 save
+50 solid
+51 save
+60 save
+
+case stand9 100
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 8.5 162 10.6
+0 cmd summon happy_ghast 8.5 160 8.5
+2 solid
+2 save
+40 at 0 20.5 160 20.5
+40 save
+41 solid
+45 save
+50 solid
+51 save
+60 save
+
+each creative spectator
+case stand_% 60
+0 fresh
+0 tie
+0 mode 0 %
+0 at 0 8.5 164 8.5
+0 cmd summon happy_ghast 8.5 160 8.5
+2 solid
+2 save
+
+each cow boat item
+case stood_by_% 60
+0 fresh
+0 tie
+0 cmd summon happy_ghast 8.5 160 8.5
+0 cmd summon % 8.5 164.5 8.5
+2 solid
+30 solid
+30 save
+
+case stand_noai 40
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 8.5 164 8.5
+0 cmd summon happy_ghast 8.5 160 8.5 {NoAI:1b}
+0 cmd summon cow 8.5 165 9.5
+2 solid
+2 save
+
+case stand_baby 40
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 8.5 161 8.5
+0 cmd summon happy_ghast 8.5 160 8.5 {Age:-24000}
+0 cmd summon cow 8.5 165 9.5
+2 solid
+2 save
+
+case stand_ridden 60
+0 fresh
+0 tie
+0 mode 0 survival
+0 mode 1 survival
+0 at 0 8.5 160 14.5
+0 at 1 8.5 164 8.5
+0 aim 0 0 0
+0 pilot 0
+0 cmd summon happy_ghast 8.5 160 8.5 {equipment:{body:{id:"minecraft:white_harness"}}}
+0 cmd summon cow 8.5 164.1 7.2
+1 cmd ride P0 mount @e[type=happy_ghast,limit=1]
+5 keys 0 f
+6 solid
+20 solid
+30 save
+40 at 1 20.5 160 20.5
+45 solid
+50 save
+
+case timeout 200
+0 fresh
+0 tie
+0 cmd summon happy_ghast 8.5 160 8.5 {still_timeout:100}
+1 save
+50 solid
+50 save
+99 save
+101 save
+
+case reloaded 100
+0 fresh
+0 tie
+0 cmd summon happy_ghast 8.5 165 8.5
+10 restore
+10 save
+11 save
+12 solid
+30 save
+69 save
+70 save
+71 save
+72 save
+
+each donkey mule zombie_horse skeleton_horse llama trader_llama camel_husk nautilus zombie_nautilus happy_ghast cow strider polar_bear hoglin sheep axolotl bamboo_raft pale_oak_chest_boat wolf copper_golem
+case holds_% 4
+0 fresh
+0 tie
+0 lean
+0 cmd summon happy_ghast 8.5 160 8.5 {NoAI:1b,UUID:[I;1,2,3,4]}
+0 cmd summon % 14.5 160 8.5 {leash:{UUID:[I;1,2,3,4]}}
+
+each camel horse cow
+case held_by_% 4
+0 fresh
+0 tie
+0 lean
+0 cmd summon % 8.5 160 8.5 {NoAI:1b,UUID:[I;1,2,3,4]}
+0 cmd summon horse 14.5 160 8.5 {leash:{UUID:[I;1,2,3,4]}}
+
+case edge_11.45_164 6
+0 fresh
+0 tie
+0 lean
+0 mode 0 survival
+0 at 0 11.45 164 8.5
+0 cmd summon happy_ghast 8.5 160 8.5 {NoAI:1b}
+3 solid
+
+case edge_11.55_164 6
+0 fresh
+0 tie
+0 lean
+0 mode 0 survival
+0 at 0 11.55 164 8.5
+0 cmd summon happy_ghast 8.5 160 8.5 {NoAI:1b}
+3 solid
+
+case edge_10.6_165.9 6
+0 fresh
+0 tie
+0 lean
+0 mode 0 survival
+0 at 0 10.6 165.9 8.5
+0 cmd summon happy_ghast 8.5 160 8.5 {NoAI:1b}
+3 solid
+
+case edge_7_165.99 6
+0 fresh
+0 tie
+0 lean
+0 mode 0 survival
+0 at 0 7 165.99 8.5
+0 cmd summon happy_ghast 8.5 160 8.5 {NoAI:1b}
+3 solid
+
+case edge_8.5_163.95 6
+0 fresh
+0 tie
+0 lean
+0 mode 0 survival
+0 at 0 8.5 163.95 8.5
+0 cmd summon happy_ghast 8.5 160 8.5 {NoAI:1b}
+3 solid
+
+case edge_8.5_164.02 6
+0 fresh
+0 tie
+0 lean
+0 mode 0 survival
+0 at 0 8.5 164.02 8.5
+0 cmd summon happy_ghast 8.5 160 8.5 {NoAI:1b}
+3 solid
+
+case edge_moving 40
+0 fresh
+0 tie
+0 mode 0 survival
+0 mode 1 survival
+0 at 0 8.5 160 14.5
+0 at 1 20 160 20
+0 aim 0 0 0
+0 pilot 0
+0 cmd summon happy_ghast 8.5 160 8.5 {equipment:{body:{id:"minecraft:white_harness"}}}
+1 cmd ride P0 mount @e[type=happy_ghast,limit=1]
+5 keys 0 f
+15 at 1 9.5 165.5 9.5
+16 solid
+30 at 1 20 160 20
+
+case sat_home 100
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 8.5 160 14.5
+0 cmd summon happy_ghast 8.5 162 8.5 {equipment:{body:{id:"minecraft:white_harness"}}}
+2 save
+10 cmd ride P0 mount @e[type=happy_ghast,limit=1]
+12 drive 0 8.5 163 9 0 0
+13 drive 0 8.5 164 10 0 0
+14 drive 0 8.5 165 11 0 0
+20 save
+30 keys 0 s
+32 save
+60 save
+
+each 0 90 37
+case ride_seats_% 90
+0 fresh
+0 tie
+0 mode 0 survival
+0 mode 1 survival
+0 mode 2 survival
+0 mode 3 survival
+0 at 0 8.5 160 14.5
+0 at 1 8.5 160 3.5
+0 at 2 3.5 160 8.5
+0 at 3 14.5 160 8.5
+0 aim 0 % 0
+0 cmd summon happy_ghast 8.5 160 8.5 {NoAI:1b,Rotation:[%f,0f],equipment:{body:{id:"minecraft:white_harness"}}}
+2 interact 0 E0
+4 interact 1 E0
+6 interact 2 E0
+8 interact 3 E0
+9 cmd summon pig 8.5 160 18.5 {NoAI:1b}
+10 cmd ride @e[type=pig,limit=1] mount @e[type=happy_ghast,limit=1]
+12 traits
+14 save
+20 keys 0 s
+30 keys 1 s
+40 keys 2 s
+50 keys 3 s
+60 save
+
+each f b l r j s p fl fj fp -
+case ride_pilot_% 90
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 8.5 160 14.5
+0 aim 0 0 0
+0 pilot 0
+0 cmd summon happy_ghast 8.5 162 8.5 {equipment:{body:{id:"minecraft:white_harness"}}}
+1 cmd ride P0 mount @e[type=happy_ghast,limit=1]
+5 keys 0 %
+60 keys 0
+
+each -90 -45 -10 10 45 90
+case ride_pitch_% 60
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 8.5 160 14.5
+0 aim 0 90 %
+0 pilot 0
+0 cmd summon happy_ghast 8.5 165 8.5 {Rotation:[0f,0f],equipment:{body:{id:"minecraft:white_harness"}}}
+1 cmd ride P0 mount @e[type=happy_ghast,limit=1]
+5 keys 0 f
+
+each -90 -45 45 90
+case ride_pitchback_% 40
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 8.5 160 14.5
+0 aim 0 0 %
+0 pilot 0
+0 cmd summon happy_ghast 8.5 165 8.5 {Rotation:[0f,0f],equipment:{body:{id:"minecraft:white_harness"}}}
+1 cmd ride P0 mount @e[type=happy_ghast,limit=1]
+5 keys 0 b
+
+case ride_strafepitch 40
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 8.5 160 14.5
+0 aim 0 0 45
+0 pilot 0
+0 cmd summon happy_ghast 8.5 165 8.5 {Rotation:[0f,0f],equipment:{body:{id:"minecraft:white_harness"}}}
+1 cmd ride P0 mount @e[type=happy_ghast,limit=1]
+5 keys 0 lj
+
+case ride_leave_high 80
+0 fresh
+0 tie
+0 mode 0 survival
+0 mode 1 survival
+0 at 0 8.5 160 14.5
+0 at 1 14.5 160 8.5
+0 aim 0 0 0
+0 pilot 0
+0 cmd summon happy_ghast 8.5 168 8.5 {equipment:{body:{id:"minecraft:white_harness"}}}
+1 cmd ride P0 mount @e[type=happy_ghast,limit=1]
+1 cmd ride P1 mount @e[type=happy_ghast,limit=1]
+10 keys 1 s
+12 keys 1
+20 keys 0 s
+22 keys 0
+24 save
+
+case ride_second_steers 80
+0 fresh
+0 tie
+0 mode 0 survival
+0 mode 1 survival
+0 at 0 8.5 160 14.5
+0 at 1 14.5 160 8.5
+0 aim 0 0 0
+0 aim 1 90 0
+0 pilot 0
+0 pilot 1
+0 cmd summon happy_ghast 8.5 162 8.5 {equipment:{body:{id:"minecraft:white_harness"}}}
+1 cmd ride P0 mount @e[type=happy_ghast,limit=1]
+2 cmd ride P1 mount @e[type=happy_ghast,limit=1]
+5 keys 0 f
+5 keys 1 f
+30 keys 0 s
+40 save
+
+case ride_mob_first 80
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 8.5 160 14.5
+0 aim 0 90 0
+0 pilot 0
+0 cmd summon happy_ghast 8.5 162 8.5 {equipment:{body:{id:"minecraft:white_harness"}},Passengers:[{id:"minecraft:pig"}]}
+5 interact 0 E0
+10 keys 0 f
+
+case ride_unharnessed 60
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 8.5 160 14.5
+0 aim 0 90 0
+0 pilot 0
+0 cmd summon happy_ghast 8.5 162 8.5
+5 cmd ride P0 mount @e[type=happy_ghast,limit=1]
+10 keys 0 f
+
+each water lava
+case ride_pool_% 80
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 8.5 160 14.5
+0 aim 0 0 0
+0 pilot 0
+0 cmd fill 5 160 5 12 168 14 %
+0 cmd summon happy_ghast 8.5 163 8.5 {equipment:{body:{id:"minecraft:white_harness"}}}
+1 cmd ride P0 mount @e[type=happy_ghast,limit=1]
+5 keys 0 f
+
+case ride_killed_ridden 60
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 8.5 160 14.5
+0 cmd summon happy_ghast 8.5 166 8.5 {equipment:{body:{id:"minecraft:white_harness"}}}
+1 cmd ride P0 mount @e[type=happy_ghast,limit=1]
+5 kill
+
+each cow horse camel sniffer oak_boat oak_chest_boat happy_ghast iron_golem llama pig allay copper_golem
+case lead_tie_% 90
+0 fresh
+0 tie
+0 hear
+0 mode 0 survival
+0 at 0 8.5 160 14.5
+0 hold 0 lead 3
+0 cmd summon % 14.5 160 14.5
+0 cmd summon happy_ghast 8.5 160 8.5 {NoAI:1b,equipment:{body:{id:"minecraft:white_harness"}}}
+2 interact 0 E0
+4 interact 0 E1
+6 pockets 0
+10 save
+20 sneak 0 true
+21 interact 0 E1
+22 sneak 0 false
+30 hold 0 shears
+31 interact 0 E1
+40 pockets 0
+
+case lead_many 80
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 8.5 160 14.5
+0 hold 0 lead 5
+0 cmd summon cow 14.5 160 14.5 {NoAI:1b}
+0 cmd summon oak_boat 10.5 160 16.5
+0 cmd summon pig 6.5 160 16.5 {NoAI:1b}
+0 cmd summon happy_ghast 8.5 160 8.5 {NoAI:1b}
+2 interact 0 E0
+3 interact 0 E1
+4 interact 0 E2
+6 sneak 0 true
+7 interact 0 E3
+9 pockets 0
+12 interact 0 E3
+20 hold 0 shears
+21 interact 0 E3
+30 save
+
+case lead_led 200
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 8.5 160 20.5
+0 hold 0 lead 5
+0 cmd summon happy_ghast 8.5 160 8.5
+2 interact 0 E0
+3 save
+60 at 0 8.5 160 30.5
+80 at 0 30.5 160 30.5
+100 save
+120 sneak 0 true
+121 interact 0 E0
+125 save
+
+case lead_led_ridden 60
+0 fresh
+0 tie
+0 mode 0 survival
+0 mode 1 survival
+0 at 0 8.5 160 20.5
+0 at 1 8.5 160 3.5
+0 hold 0 lead 5
+0 cmd summon happy_ghast 8.5 160 8.5 {NoAI:1b,equipment:{body:{id:"minecraft:white_harness"}}}
+2 interact 0 E0
+4 interact 1 E0
+6 save
+
+case lead_led_baby 60
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 8.5 160 14.5
+0 hold 0 lead 5
+0 cmd summon happy_ghast 8.5 160 8.5 {Age:-24000}
+2 interact 0 E0
+4 save
+
+case lead_holds_baby 60
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 8.5 160 14.5
+0 hold 0 lead 5
+0 cmd summon cow 8.5 160 8.5
+0 cmd summon happy_ghast 12.5 160 8.5 {Age:-24000}
+2 interact 0 E0
+4 interact 0 E1
+6 save
+
+each cow horse camel sniffer oak_boat happy_ghast iron_golem llama
+case lead_snap_% 260
+0 fresh
+0 tie
+0 cmd summon happy_ghast 8.5 200 8.5 {NoAI:1b,UUID:[I;1,2,3,4]}
+0 cmd summon % 8.5 192 8.5 {leash:{UUID:[I;1,2,3,4]}}
+2 shove E0 8.5 204 8.5
+40 shove E0 8.5 204 19
+60 shove E0 8.5 204 30
+80 shove E0 8.5 204 44
+
+case pull0_0_-8_0_0_0 30
+0 fresh
+0 tie
+0 lean
+0 cmd summon happy_ghast 8.5 170 8.5 {NoAI:1b,UUID:[I;1,2,3,4],Rotation:[0f,0f]}
+0 cmd summon oak_boat 8.5 162 8.5 {NoGravity:1b,Rotation:[0f,0f],leash:{UUID:[I;1,2,3,4]}}
+
+case pull3_8_-2_0_0_0 30
+0 fresh
+0 tie
+0 lean
+0 cmd summon happy_ghast 8.5 170 8.5 {NoAI:1b,UUID:[I;1,2,3,4],Rotation:[0f,0f]}
+0 cmd summon oak_boat 16.5 168 8.5 {NoGravity:1b,Rotation:[0f,0f],leash:{UUID:[I;1,2,3,4]}}
+
+case pull7_6_-3_7_0_0 30
+0 fresh
+0 tie
+0 lean
+0 cmd summon happy_ghast 8.5 170 8.5 {NoAI:1b,UUID:[I;1,2,3,4],Rotation:[0f,0f]}
+0 cmd summon oak_boat 14.5 167 15.5 {NoGravity:1b,Rotation:[0f,0f],leash:{UUID:[I;1,2,3,4]}}
+
+case pull8_-5_-6_3_0_0 30
+0 fresh
+0 tie
+0 lean
+0 cmd summon happy_ghast 8.5 170 8.5 {NoAI:1b,UUID:[I;1,2,3,4],Rotation:[0f,0f]}
+0 cmd summon oak_boat 3.5 164 11.5 {NoGravity:1b,Rotation:[0f,0f],leash:{UUID:[I;1,2,3,4]}}
+
+case pull12_0_-2_9_45_0 30
+0 fresh
+0 tie
+0 lean
+0 cmd summon happy_ghast 8.5 170 8.5 {NoAI:1b,UUID:[I;1,2,3,4],Rotation:[0f,0f]}
+0 cmd summon oak_boat 8.5 168 17.5 {NoGravity:1b,Rotation:[45f,0f],leash:{UUID:[I;1,2,3,4]}}
+
+case pull17_0_-9_0_30_0 30
+0 fresh
+0 tie
+0 lean
+0 cmd summon happy_ghast 8.5 170 8.5 {NoAI:1b,UUID:[I;1,2,3,4],Rotation:[0f,0f]}
+0 cmd summon oak_boat 8.5 161 8.5 {NoGravity:1b,Rotation:[30f,0f],leash:{UUID:[I;1,2,3,4]}}
+
+case pull20_0_-2_9_0_30 30
+0 fresh
+0 tie
+0 lean
+0 cmd summon happy_ghast 8.5 170 8.5 {NoAI:1b,UUID:[I;1,2,3,4],Rotation:[30f,0f]}
+0 cmd summon oak_boat 8.5 168 17.5 {NoGravity:1b,Rotation:[0f,0f],leash:{UUID:[I;1,2,3,4]}}
+
+case mob0_horse 20
+0 fresh
+0 tie
+0 lean
+0 cmd summon happy_ghast 8.5 170 8.5 {NoAI:1b,UUID:[I;1,2,3,4]}
+0 cmd summon horse 8.5 162 8.5 {NoGravity:1b,Rotation:[0f,0f],leash:{UUID:[I;1,2,3,4]}}
+
+case mob1_horse 20
+0 fresh
+0 tie
+0 lean
+0 cmd summon happy_ghast 8.5 170 8.5 {NoAI:1b,UUID:[I;1,2,3,4]}
+0 cmd summon horse 8.5 168 18.5 {NoGravity:1b,Rotation:[0f,0f],leash:{UUID:[I;1,2,3,4]}}
+
+case mob2_horse 20
+0 fresh
+0 tie
+0 lean
+0 cmd summon happy_ghast 8.5 170 8.5 {NoAI:1b,UUID:[I;1,2,3,4]}
+0 cmd summon horse 8.5 168 18.5 {NoGravity:1b,Rotation:[60f,0f],leash:{UUID:[I;1,2,3,4]}}
+
+case mob0_camel 20
+0 fresh
+0 tie
+0 lean
+0 cmd summon happy_ghast 8.5 170 8.5 {NoAI:1b,UUID:[I;1,2,3,4]}
+0 cmd summon camel 8.5 162 8.5 {NoGravity:1b,Rotation:[0f,0f],leash:{UUID:[I;1,2,3,4]}}
+
+case mob1_camel 20
+0 fresh
+0 tie
+0 lean
+0 cmd summon happy_ghast 8.5 170 8.5 {NoAI:1b,UUID:[I;1,2,3,4]}
+0 cmd summon camel 8.5 168 18.5 {NoGravity:1b,Rotation:[0f,0f],leash:{UUID:[I;1,2,3,4]}}
+
+case mob2_camel 20
+0 fresh
+0 tie
+0 lean
+0 cmd summon happy_ghast 8.5 170 8.5 {NoAI:1b,UUID:[I;1,2,3,4]}
+0 cmd summon camel 8.5 168 18.5 {NoGravity:1b,Rotation:[60f,0f],leash:{UUID:[I;1,2,3,4]}}
+
+case mob0_sniffer 20
+0 fresh
+0 tie
+0 lean
+0 cmd summon happy_ghast 8.5 170 8.5 {NoAI:1b,UUID:[I;1,2,3,4]}
+0 cmd summon sniffer 8.5 162 8.5 {NoGravity:1b,Rotation:[0f,0f],leash:{UUID:[I;1,2,3,4]}}
+
+case mob1_sniffer 20
+0 fresh
+0 tie
+0 lean
+0 cmd summon happy_ghast 8.5 170 8.5 {NoAI:1b,UUID:[I;1,2,3,4]}
+0 cmd summon sniffer 8.5 168 18.5 {NoGravity:1b,Rotation:[0f,0f],leash:{UUID:[I;1,2,3,4]}}
+
+case mob2_sniffer 20
+0 fresh
+0 tie
+0 lean
+0 cmd summon happy_ghast 8.5 170 8.5 {NoAI:1b,UUID:[I;1,2,3,4]}
+0 cmd summon sniffer 8.5 168 18.5 {NoGravity:1b,Rotation:[60f,0f],leash:{UUID:[I;1,2,3,4]}}
+
+case mob0_cow 20
+0 fresh
+0 tie
+0 lean
+0 cmd summon happy_ghast 8.5 170 8.5 {NoAI:1b,UUID:[I;1,2,3,4]}
+0 cmd summon cow 8.5 162 8.5 {NoGravity:1b,Rotation:[0f,0f],leash:{UUID:[I;1,2,3,4]}}
+
+case mob1_cow 20
+0 fresh
+0 tie
+0 lean
+0 cmd summon happy_ghast 8.5 170 8.5 {NoAI:1b,UUID:[I;1,2,3,4]}
+0 cmd summon cow 8.5 168 18.5 {NoGravity:1b,Rotation:[0f,0f],leash:{UUID:[I;1,2,3,4]}}
+
+case mob2_cow 20
+0 fresh
+0 tie
+0 lean
+0 cmd summon happy_ghast 8.5 170 8.5 {NoAI:1b,UUID:[I;1,2,3,4]}
+0 cmd summon cow 8.5 168 18.5 {NoGravity:1b,Rotation:[60f,0f],leash:{UUID:[I;1,2,3,4]}}
+
+case one0_0_-8_0_0_oak_boat 20
+0 fresh
+0 tie
+0 lean
+0 cmd summon cow 8.5 170 8.5 {NoAI:1b,UUID:[I;1,2,3,4]}
+0 cmd summon oak_boat 8.5 162 8.5 {NoGravity:1b,Rotation:[0f,0f],leash:{UUID:[I;1,2,3,4]}}
+
+case one2_0_-2_10_60_oak_boat 20
+0 fresh
+0 tie
+0 lean
+0 cmd summon cow 8.5 170 8.5 {NoAI:1b,UUID:[I;1,2,3,4]}
+0 cmd summon oak_boat 8.5 168 18.5 {NoGravity:1b,Rotation:[60f,0f],leash:{UUID:[I;1,2,3,4]}}
+
+case one3_8_-3_3_30_oak_boat 20
+0 fresh
+0 tie
+0 lean
+0 cmd summon cow 8.5 170 8.5 {NoAI:1b,UUID:[I;1,2,3,4]}
+0 cmd summon oak_boat 16.5 167 11.5 {NoGravity:1b,Rotation:[30f,0f],leash:{UUID:[I;1,2,3,4]}}
+
+case one7_0_-2_10_60_horse 20
+0 fresh
+0 tie
+0 lean
+0 cmd summon cow 8.5 170 8.5 {NoAI:1b,UUID:[I;1,2,3,4]}
+0 cmd summon horse 8.5 168 18.5 {NoGravity:1b,Rotation:[60f,0f],leash:{UUID:[I;1,2,3,4]}}
+
+case one13_8_-3_3_30_pig 20
+0 fresh
+0 tie
+0 lean
+0 cmd summon cow 8.5 170 8.5 {NoAI:1b,UUID:[I;1,2,3,4]}
+0 cmd summon pig 16.5 167 11.5 {NoGravity:1b,Rotation:[30f,0f],leash:{UUID:[I;1,2,3,4]}}
+
+each oak_boat happy_ghast horse cow
+case slack_% 200
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 8.5 160 8.5
+0 hold 0 lead 1
+0 cmd summon % 12.5 160 8.5
+2 interact 0 E0
+40 at 0 8.5 160 -1.5
+80 at 0 20.5 160 -1.5
+120 at 0 20.5 166 -8.5
+
+each 46 52 56 60 72 104
+case away_worn% 30
+0 fresh
+0 cmd summon happy_ghast 8.5 162 8.5 {home_pos:[I;%,162,8],home_radius:32,equipment:{body:{id:"minecraft:white_harness"}}}
+1 save
+6 save
+25 save
+
+each 46 52 56 60 72 104
+case away_young% 30
+0 fresh
+0 cmd summon happy_ghast 8.5 162 8.5 {Age:-24000,home_pos:[I;%,162,8],home_radius:32}
+1 save
+6 save
+25 save
+
+each 80 86 92 100 140
+case away_bare% 30
+0 fresh
+0 cmd summon happy_ghast 8.5 162 8.5 {home_pos:[I;%,162,8],home_radius:64}
+1 save
+6 save
+25 save
+
+case away_wild 30
+0 fresh
+0 cmd summon happy_ghast 8.5 162 8.5 {home_pos:[I;60,162,8],home_radius:20}
+1 save
+6 save
+
+case long_happy_ghast_z9.5 12
+0 fresh
+0 tie
+0 lean
+0 cmd summon happy_ghast 8.5 180 8.5 {NoAI:1b,NoGravity:1b,UUID:[I;1,2,3,4],Rotation:[0f,0f]}
+0 cmd summon happy_ghast 8.5 180 -1.0 {attributes:[{id:"minecraft:flying_speed",base:0d}],Rotation:[0f,0f],leash:{UUID:[I;1,2,3,4]}}
+
+case long_happy_ghast_z10.5 12
+0 fresh
+0 tie
+0 lean
+0 cmd summon happy_ghast 8.5 180 8.5 {NoAI:1b,NoGravity:1b,UUID:[I;1,2,3,4],Rotation:[0f,0f]}
+0 cmd summon happy_ghast 8.5 180 -2.0 {attributes:[{id:"minecraft:flying_speed",base:0d}],Rotation:[0f,0f],leash:{UUID:[I;1,2,3,4]}}
+
+case long_happy_ghast_z12.5 12
+0 fresh
+0 tie
+0 lean
+0 cmd summon happy_ghast 8.5 180 8.5 {NoAI:1b,NoGravity:1b,UUID:[I;1,2,3,4],Rotation:[0f,0f]}
+0 cmd summon happy_ghast 8.5 180 -4.0 {attributes:[{id:"minecraft:flying_speed",base:0d}],Rotation:[0f,0f],leash:{UUID:[I;1,2,3,4]}}
+
+case long_happy_ghast_z15.5 12
+0 fresh
+0 tie
+0 lean
+0 cmd summon happy_ghast 8.5 180 8.5 {NoAI:1b,NoGravity:1b,UUID:[I;1,2,3,4],Rotation:[0f,0f]}
+0 cmd summon happy_ghast 8.5 180 -7.0 {attributes:[{id:"minecraft:flying_speed",base:0d}],Rotation:[0f,0f],leash:{UUID:[I;1,2,3,4]}}
+
+case long_happy_ghast_z16.5 12
+0 fresh
+0 tie
+0 lean
+0 cmd summon happy_ghast 8.5 180 8.5 {NoAI:1b,NoGravity:1b,UUID:[I;1,2,3,4],Rotation:[0f,0f]}
+0 cmd summon happy_ghast 8.5 180 -8.0 {attributes:[{id:"minecraft:flying_speed",base:0d}],Rotation:[0f,0f],leash:{UUID:[I;1,2,3,4]}}
+
+case long_happy_ghast_up 12
+0 fresh
+0 tie
+0 lean
+0 cmd summon happy_ghast 8.5 180 8.5 {NoAI:1b,NoGravity:1b,UUID:[I;1,2,3,4],Rotation:[0f,0f]}
+0 cmd summon happy_ghast 8.5 193 8.5 {attributes:[{id:"minecraft:flying_speed",base:0d}],Rotation:[0f,0f],leash:{UUID:[I;1,2,3,4]}}
+
+case long_happy_ghast_down 12
+0 fresh
+0 tie
+0 lean
+0 cmd summon happy_ghast 8.5 180 8.5 {NoAI:1b,NoGravity:1b,UUID:[I;1,2,3,4],Rotation:[0f,0f]}
+0 cmd summon happy_ghast 8.5 167 8.5 {attributes:[{id:"minecraft:flying_speed",base:0d}],Rotation:[0f,0f],leash:{UUID:[I;1,2,3,4]}}
+
+case long_happy_ghast_diag 20
+0 fresh
+0 tie
+0 lean
+0 cmd summon happy_ghast 8.5 180 8.5 {NoAI:1b,NoGravity:1b,UUID:[I;1,2,3,4],Rotation:[40f,0f]}
+0 cmd summon happy_ghast 15.5 174 16.5 {attributes:[{id:"minecraft:flying_speed",base:0d}],Rotation:[0f,0f],leash:{UUID:[I;1,2,3,4]}}
+
+case long_happy_ghast_baby7 12
+0 fresh
+0 tie
+0 lean
+0 cmd summon happy_ghast 8.5 180 8.5 {NoAI:1b,NoGravity:1b,UUID:[I;1,2,3,4],Rotation:[0f,0f]}
+0 cmd summon happy_ghast 8.5 180 1.5 {attributes:[{id:"minecraft:flying_speed",base:0d}],Rotation:[0f,0f],leash:{UUID:[I;1,2,3,4]},Age:-24000}
+
+case long_happy_ghast_baby11 12
+0 fresh
+0 tie
+0 lean
+0 cmd summon happy_ghast 8.5 180 8.5 {NoAI:1b,NoGravity:1b,UUID:[I;1,2,3,4],Rotation:[0f,0f]}
+0 cmd summon happy_ghast 8.5 180 -2.5 {attributes:[{id:"minecraft:flying_speed",base:0d}],Rotation:[0f,0f],leash:{UUID:[I;1,2,3,4]},Age:-24000}
+
+case long_happy_ghast_baby15 12
+0 fresh
+0 tie
+0 lean
+0 cmd summon happy_ghast 8.5 180 8.5 {NoAI:1b,NoGravity:1b,UUID:[I;1,2,3,4],Rotation:[0f,0f]}
+0 cmd summon happy_ghast 8.5 180 -6.5 {attributes:[{id:"minecraft:flying_speed",base:0d}],Rotation:[0f,0f],leash:{UUID:[I;1,2,3,4]},Age:-24000}
+
+case long_cow_z9.5 12
+0 fresh
+0 tie
+0 lean
+0 cmd summon cow 8.5 180 8.5 {NoAI:1b,NoGravity:1b,UUID:[I;1,2,3,4],Rotation:[0f,0f]}
+0 cmd summon happy_ghast 8.5 180 -1.0 {attributes:[{id:"minecraft:flying_speed",base:0d}],Rotation:[0f,0f],leash:{UUID:[I;1,2,3,4]}}
+
+case long_cow_z10.5 12
+0 fresh
+0 tie
+0 lean
+0 cmd summon cow 8.5 180 8.5 {NoAI:1b,NoGravity:1b,UUID:[I;1,2,3,4],Rotation:[0f,0f]}
+0 cmd summon happy_ghast 8.5 180 -2.0 {attributes:[{id:"minecraft:flying_speed",base:0d}],Rotation:[0f,0f],leash:{UUID:[I;1,2,3,4]}}
+
+case long_cow_z12.5 12
+0 fresh
+0 tie
+0 lean
+0 cmd summon cow 8.5 180 8.5 {NoAI:1b,NoGravity:1b,UUID:[I;1,2,3,4],Rotation:[0f,0f]}
+0 cmd summon happy_ghast 8.5 180 -4.0 {attributes:[{id:"minecraft:flying_speed",base:0d}],Rotation:[0f,0f],leash:{UUID:[I;1,2,3,4]}}
+
+case long_cow_z15.5 12
+0 fresh
+0 tie
+0 lean
+0 cmd summon cow 8.5 180 8.5 {NoAI:1b,NoGravity:1b,UUID:[I;1,2,3,4],Rotation:[0f,0f]}
+0 cmd summon happy_ghast 8.5 180 -7.0 {attributes:[{id:"minecraft:flying_speed",base:0d}],Rotation:[0f,0f],leash:{UUID:[I;1,2,3,4]}}
+
+case long_cow_z16.5 12
+0 fresh
+0 tie
+0 lean
+0 cmd summon cow 8.5 180 8.5 {NoAI:1b,NoGravity:1b,UUID:[I;1,2,3,4],Rotation:[0f,0f]}
+0 cmd summon happy_ghast 8.5 180 -8.0 {attributes:[{id:"minecraft:flying_speed",base:0d}],Rotation:[0f,0f],leash:{UUID:[I;1,2,3,4]}}
+
+case long_cow_up 12
+0 fresh
+0 tie
+0 lean
+0 cmd summon cow 8.5 180 8.5 {NoAI:1b,NoGravity:1b,UUID:[I;1,2,3,4],Rotation:[0f,0f]}
+0 cmd summon happy_ghast 8.5 193 8.5 {attributes:[{id:"minecraft:flying_speed",base:0d}],Rotation:[0f,0f],leash:{UUID:[I;1,2,3,4]}}
+
+case long_cow_down 12
+0 fresh
+0 tie
+0 lean
+0 cmd summon cow 8.5 180 8.5 {NoAI:1b,NoGravity:1b,UUID:[I;1,2,3,4],Rotation:[0f,0f]}
+0 cmd summon happy_ghast 8.5 167 8.5 {attributes:[{id:"minecraft:flying_speed",base:0d}],Rotation:[0f,0f],leash:{UUID:[I;1,2,3,4]}}
+
+case long_cow_diag 20
+0 fresh
+0 tie
+0 lean
+0 cmd summon cow 8.5 180 8.5 {NoAI:1b,NoGravity:1b,UUID:[I;1,2,3,4],Rotation:[40f,0f]}
+0 cmd summon happy_ghast 15.5 174 16.5 {attributes:[{id:"minecraft:flying_speed",base:0d}],Rotation:[0f,0f],leash:{UUID:[I;1,2,3,4]}}
+
+case long_cow_baby7 12
+0 fresh
+0 tie
+0 lean
+0 cmd summon cow 8.5 180 8.5 {NoAI:1b,NoGravity:1b,UUID:[I;1,2,3,4],Rotation:[0f,0f]}
+0 cmd summon happy_ghast 8.5 180 1.5 {attributes:[{id:"minecraft:flying_speed",base:0d}],Rotation:[0f,0f],leash:{UUID:[I;1,2,3,4]},Age:-24000}
+
+case long_cow_baby11 12
+0 fresh
+0 tie
+0 lean
+0 cmd summon cow 8.5 180 8.5 {NoAI:1b,NoGravity:1b,UUID:[I;1,2,3,4],Rotation:[0f,0f]}
+0 cmd summon happy_ghast 8.5 180 -2.5 {attributes:[{id:"minecraft:flying_speed",base:0d}],Rotation:[0f,0f],leash:{UUID:[I;1,2,3,4]},Age:-24000}
+
+case long_cow_baby15 12
+0 fresh
+0 tie
+0 lean
+0 cmd summon cow 8.5 180 8.5 {NoAI:1b,NoGravity:1b,UUID:[I;1,2,3,4],Rotation:[0f,0f]}
+0 cmd summon happy_ghast 8.5 180 -6.5 {attributes:[{id:"minecraft:flying_speed",base:0d}],Rotation:[0f,0f],leash:{UUID:[I;1,2,3,4]},Age:-24000}

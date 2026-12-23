@@ -79,6 +79,8 @@ pub struct Lead {
     pub holder: i32,
     pub unresolved_ticks: u8,
     pub target: LeadTarget,
+    /// How fast it is turning whatever it pulls, in degrees a tick.
+    pub spin: f64,
 }
 
 /// A network id is local to a session. Keep the durable address with the
@@ -102,18 +104,18 @@ impl LeadTarget {
         Some(Self::Entity(uuid::Uuid::from_u128(uuid)))
     }
 
-    pub(super) fn take(mob: &mut Mob) -> Option<Self> {
-        let data = mob.extra.as_mut()?;
+    pub(super) fn take(extra: &mut Option<Arc<Compound>>) -> Option<Self> {
+        let data = extra.as_mut()?;
         let target = Self::read(data)?;
         let data = Arc::make_mut(data);
         data.remove("leash");
         if data.is_empty() {
-            mob.extra = None;
+            *extra = None;
         }
         Some(target)
     }
 
-    fn saved(self) -> Tag {
+    pub(super) fn saved(self) -> Tag {
         match self {
             Self::Fence(pos) => Tag::int_array([pos.x, pos.y, pos.z]),
             Self::Entity(id) => {
@@ -144,6 +146,13 @@ impl Links {
 
     pub fn lead(&self, mob: i32) -> Option<usize> {
         self.leads.binary_search_by_key(&mob, |link| link.mob).ok()
+    }
+
+    /// Whether it is at either end of a lead.
+    pub fn leashed(&self, id: i32) -> bool {
+        self.leads
+            .iter()
+            .any(|link| link.mob == id || link.holder == id)
     }
 
     pub fn knots(&self) -> &[Knot] {
@@ -244,6 +253,37 @@ impl Links {
     }
 }
 
+/// The body at one end of a lead.
+#[derive(Clone, Copy)]
+pub struct Post {
+    pub pos: [f64; 3],
+    pub yaw: f32,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl Post {
+    /// A point to tie to has no body.
+    pub fn at(pos: [f64; 3], height: f64) -> Self {
+        Self {
+            pos,
+            yaw: 0.,
+            width: 0.,
+            height,
+        }
+    }
+
+    pub fn of(mob: &Mob) -> Self {
+        let [width, height, _] = mob.dimensions();
+        Self {
+            pos: mob.pos,
+            yaw: mob.yaw,
+            width,
+            height,
+        }
+    }
+}
+
 /// Only pools that implement the seat and movement rules can be vehicles.
 /// Keep the kind with the slot so callers cannot index the wrong pool.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -324,6 +364,14 @@ impl Vehicle {
             Self::Mob(slot) => {
                 let mount = entities.mob(slot);
                 let mut point = seat(mount, offset);
+                if let Some(radius) = mount.ty.riding.ring
+                    && let Some(place) = entities.links.riders(mount.id).position(|r| r == id)
+                {
+                    let turn = f64::from(mount.yaw) + 90. * place as f64;
+                    let (sin, cos) = turn.to_radians().sin_cos();
+                    point[0] -= radius * sin;
+                    point[2] += radius * cos;
+                }
                 if let Some(distance) = mount.ty.riding.rear_seat
                     && entities.links.riders(mount.id).next() != Some(id)
                 {
@@ -346,6 +394,30 @@ impl Vehicle {
 }
 
 impl Entities {
+    /// Where a lead is tied to it, if it can be at the end of one.
+    pub fn post(&self, slot: Slot) -> Option<Post> {
+        if slot.pool() == super::BOATS {
+            let boat = self.boat(slot);
+            return Some(Post {
+                pos: boat.pos,
+                yaw: boat.rotation[0],
+                width: super::boat::WIDTH,
+                height: super::boat::HEIGHT,
+            });
+        }
+        slot.is_mob().then(|| Post::of(self.mob(slot)))
+    }
+
+    /// How far it can be led, if at all.
+    pub fn leash(&self, slot: Slot) -> Option<Leash> {
+        if slot.pool() == super::BOATS {
+            return Some(Leash::BY_FOUR);
+        }
+        slot.is_mob()
+            .then(|| self.mob(slot).ty.riding.leash)
+            .flatten()
+    }
+
     pub fn cargo(&self, slot: Slot) -> &Cargo {
         match slot.pool() {
             super::CARTS => &self.cart(slot).cargo,
@@ -568,6 +640,9 @@ pub struct Riding {
     pub height: fn(&Mob) -> f64,
     pub back: f64,
     pub rear_seat: Option<f64>,
+    /// Seats up to four around it, this far from the middle: in front, to its
+    /// right, behind and to its left.
+    pub ring: Option<f64>,
     pub rider_offset: fn(&Mob) -> f64,
     pub boat_offset: f64,
     pub leash: Option<Leash>,
@@ -584,10 +659,15 @@ impl Riding {
         matches!(&self.saddle, Some(saddle) if matches!(saddle.steering, Steering::Swim))
     }
 
+    pub fn soars(&self) -> bool {
+        matches!(&self.saddle, Some(saddle) if matches!(saddle.steering, Steering::Soar))
+    }
+
     pub const DEFAULT: Self = Self {
         height: |mob| mob.dimensions()[1],
         back: 0.,
         rear_seat: None,
+        ring: None,
         rider_offset: |_| 0.,
         boat_offset: 0.,
         leash: None,
@@ -599,10 +679,7 @@ impl Riding {
     };
     pub const ANIMAL: Self = Self {
         boat_offset: 0.2,
-        leash: Some(Leash {
-            elastic: 6.,
-            snap: 12.,
-        }),
+        leash: Some(Leash::ANIMAL),
         ..Self::DEFAULT
     };
 }
@@ -611,6 +688,20 @@ impl Riding {
 pub struct Leash {
     pub elastic: f64,
     pub snap: f64,
+    /// Whether a ghast can carry it by its four corners.
+    pub by_four: bool,
+}
+
+impl Leash {
+    pub const ANIMAL: Self = Self {
+        elastic: 6.,
+        snap: 12.,
+        by_four: false,
+    };
+    pub const BY_FOUR: Self = Self {
+        by_four: true,
+        ..Self::ANIMAL
+    };
 }
 
 pub struct Saddle {
@@ -625,6 +716,8 @@ pub enum Steering {
     /// Goes where its rider looks and dashes on the jump key. A tame one
     /// can be ridden bareback, as with `Jump`.
     Swim,
+    /// Flies where its first rider looks, once harnessed.
+    Soar,
     Stick {
         item: &'static str,
         wear: u16,
@@ -637,6 +730,8 @@ pub enum Exit {
     Around,
     Side,
     Ahead,
+    /// Onto its back.
+    Top,
 }
 
 #[derive(Clone, Copy)]

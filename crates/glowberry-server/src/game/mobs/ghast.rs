@@ -2,7 +2,7 @@
 
 use glowberry_protocol::packets::block::LevelEvent;
 
-use super::{Game, Slot, distance_squared};
+use super::{Game, Mob, Slot, distance_squared};
 use crate::{
     block::Effect,
     entity::{
@@ -10,7 +10,8 @@ use crate::{
         physics,
     },
     game::ray::Ray,
-    world::chunk::ChunkPos,
+    rng::Rng,
+    world::{World, chunk::ChunkPos},
 };
 
 impl Game {
@@ -79,61 +80,78 @@ impl Game {
             mob.head_yaw = mob.yaw;
         }
         let pos = mob.pos;
-        let refresh = mob.data::<ghast::Flight>().is_none_or(|flight| {
-            let distance = distance_squared(pos, flight.destination);
-            !(1.0..=3600.0).contains(&distance)
-        });
-        if refresh {
-            let mut destination = pos.map(|v| v + f64::from((self.rng.next_f32() - 0.5) * 32.0));
-            let at = block_at(destination);
-            if self
-                .world
-                .loaded(ChunkPos::of_block(at))
-                .is_some_and(|chunk| {
-                    let top = chunk.height(2, (at.x & 15) as usize, (at.z & 15) as usize);
-                    top < at.y && top > chunk.min_y()
-                })
-            {
-                destination[1] = pos[1] - (destination[1] - pos[1]).abs();
+        let mut flight = match mob.data::<ghast::Flight>() {
+            Some(&flight) if on_course(&flight, pos) => flight,
+            flight => {
+                let next_push = flight.map_or(0, |flight| flight.next_push);
+                let to = somewhere(pos, &mut self.rng);
+                ghast::Flight {
+                    destination: sink(&self.world, pos, to),
+                    next_push,
+                }
             }
-            if let Some(flight) = mob.data_mut::<ghast::Flight>() {
-                flight.destination = destination;
-            } else {
-                mob.data = Some(Box::new(ghast::Flight {
-                    destination,
-                    next_push: 0,
-                }));
-            }
+        };
+        push_off(&self.world, &mut self.rng, mob, &mut flight);
+        match mob.data_mut::<ghast::Flight>() {
+            Some(old) => *old = flight,
+            None => mob.data = Some(Box::new(flight)),
         }
-        let flight = mob.data_mut::<ghast::Flight>().unwrap();
-        if flight.next_push > 0 {
-            flight.next_push -= 1;
+    }
+}
+
+/// Whether it still has somewhere to go that isn't out of the question.
+pub(super) fn on_course(flight: &ghast::Flight, pos: [f64; 3]) -> bool {
+    (1.0..=3600.0).contains(&distance_squared(pos, flight.destination))
+}
+
+/// A random place up to 16 blocks away along each axis.
+pub(super) fn somewhere(pos: [f64; 3], rng: &mut Rng) -> [f64; 3] {
+    pos.map(|v| v + f64::from((rng.next_f32() - 0.5) * 32.0))
+}
+
+/// Over the ground the way to somewhere at random is always down.
+pub(super) fn sink(world: &World, pos: [f64; 3], mut to: [f64; 3]) -> [f64; 3] {
+    let at = block_at(to);
+    if world.loaded(ChunkPos::of_block(at)).is_some_and(|chunk| {
+        let top = chunk.height(2, (at.x & 15) as usize, (at.z & 15) as usize);
+        top < at.y && top > chunk.min_y()
+    }) {
+        to[1] = pos[1] - (to[1] - pos[1]).abs();
+    }
+    to
+}
+
+/// Drifting is a push towards the destination every few ticks. It gives up on
+/// a place it can't reach in a straight line.
+pub(super) fn push_off(world: &World, rng: &mut Rng, mob: &mut Mob, flight: &mut ghast::Flight) {
+    if flight.next_push > 0 {
+        flight.next_push -= 1;
+        return;
+    }
+    let pos = mob.pos;
+    let delta: [f64; 3] = std::array::from_fn(|axis| flight.destination[axis] - pos[axis]);
+    let length = distance_squared(pos, flight.destination).sqrt();
+    flight.next_push = rng.below(5) as u8 + 1;
+    let bounds = mob.bbox();
+    // Check the whole route using the ghast's body, not its line of sight.
+    for step in 1..=length.ceil() as u32 {
+        let fraction = (f64::from(step) / length).min(1.0);
+        let area = glowberry_data::Aabb {
+            min: std::array::from_fn(|i| bounds.min[i] + delta[i] * fraction),
+            max: std::array::from_fn(|i| bounds.max[i] + delta[i] * fraction),
+        };
+        if physics::is_stuck(world, &area) {
+            flight.destination = pos;
             return;
         }
-        let delta: [f64; 3] = std::array::from_fn(|axis| flight.destination[axis] - pos[axis]);
-        let length = distance_squared(pos, flight.destination).sqrt();
-        flight.next_push = self.rng.below(5) as u8 + 1;
-        let bounds = mob.bbox();
-        // Check the whole route using the ghast's body, not its line of sight.
-        for step in 1..=length.ceil() as u32 {
-            let fraction = (f64::from(step) / length).min(1.0);
-            let area = glowberry_data::Aabb {
-                min: std::array::from_fn(|i| bounds.min[i] + delta[i] * fraction),
-                max: std::array::from_fn(|i| bounds.max[i] + delta[i] * fraction),
-            };
-            if physics::is_stuck(&self.world, &area) {
-                mob.data_mut::<ghast::Flight>().unwrap().destination = pos;
-                return;
-            }
-        }
-        if length > 0.0 {
-            let push = mob
-                .registered_attribute("minecraft:flying_speed")
-                .unwrap_or_default()
-                * (5.0 / 3.0);
-            for (speed, distance) in mob.vel.iter_mut().zip(delta) {
-                *speed += distance / length * push;
-            }
+    }
+    if length > 0.0 {
+        let push = mob
+            .registered_attribute("minecraft:flying_speed")
+            .unwrap_or_default()
+            * (5.0 / 3.0);
+        for (speed, distance) in mob.vel.iter_mut().zip(delta) {
+            *speed += distance / length * push;
         }
     }
 }

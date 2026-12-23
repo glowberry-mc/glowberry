@@ -476,6 +476,7 @@ impl<W: Host> Behaviour<W> {
                 pos,
                 young: "minecraft:tadpole",
                 count,
+                yaw: None,
             });
         },
         ..Behaviour::LIVE

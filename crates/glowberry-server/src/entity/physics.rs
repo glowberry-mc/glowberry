@@ -228,6 +228,10 @@ pub trait Terrain {
         &[]
     }
 
+    fn solid_bodies(&self) -> &[crate::world::SolidBody] {
+        &[]
+    }
+
     fn in_berry_bush(&self, _bounds: Aabb) -> bool {
         false
     }
@@ -319,6 +323,10 @@ impl Terrain for crate::world::World {
 
     fn shulker_lids(&self) -> &[(BlockPos, u8)] {
         &self.shulker_lids
+    }
+
+    fn solid_bodies(&self) -> &[crate::world::SolidBody] {
+        &self.solid_bodies
     }
 
     fn piston_world(&self) -> Option<&crate::world::World> {
@@ -710,6 +718,7 @@ pub(crate) fn block_collisions<'a>(
                     (step > 0 && nearby).then(|| lid_space(pos, terrain.block(pos), 0, step))
                 }),
         )
+        .chain(terrain.solid_bodies().iter().map(|body| body.bounds))
         // The carrier lives at the destination, up to one cell outside
         // the sweep. Reject distant carriers before looking up their shapes.
         .chain(terrain.piston_world().into_iter().flat_map(move |world| {

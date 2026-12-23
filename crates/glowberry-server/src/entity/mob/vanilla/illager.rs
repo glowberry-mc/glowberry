@@ -250,6 +250,10 @@ const IRON_GOLEM: MobType = MobType {
     speed: 0.25,
     follow_range: 16.,
     tracking_range: 160.,
+    riding: &Riding {
+        leash: Riding::ANIMAL.leash,
+        ..Riding::DEFAULT
+    },
     fall_damage: false,
     hostile: None,
     sounds: &MobSounds {
@@ -496,6 +500,10 @@ const SNOW_GOLEM: MobType = MobType {
     eye_height: 1.7_f32 as f64,
     speed: 0.2_f32 as f64,
     follow_range: 16.,
+    riding: &Riding {
+        leash: Riding::ANIMAL.leash,
+        ..Riding::DEFAULT
+    },
     initial_state: [16, 0, 0, 0, 0],
     sounds: &MobSounds {
         ambient: "minecraft:entity.snow_golem.ambient",

@@ -12,6 +12,7 @@ case "$mode" in
         ;;
     farm|growth|trees|spread|natural|copper|transform) ;;
     sniffer-eggs) exec "$here/../run-java.sh" "$here/../spawn-probe/TrialProbe.java" "$work" "$here/sniffer-eggs.txt" ;;
-    *) echo "Usage: $0 <directory> [farm|growth|trees|spread|natural|copper|transform|transform-pack|sniffer-eggs]" >&2; exit 2 ;;
+    dried-ghasts) exec "$here/../run-java.sh" "$here/../spawn-probe/TrialProbe.java" "$work" "$here/dried-ghasts.txt" ;;
+    *) echo "Usage: $0 <directory> [farm|growth|trees|spread|natural|copper|transform|transform-pack|sniffer-eggs|dried-ghasts]" >&2; exit 2 ;;
 esac
 exec "$here/../run-java.sh" "$here/FarmProbe.java" "$work" "$work/$mode.txt" "$mode"

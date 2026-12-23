@@ -3,7 +3,7 @@ use crate::{
     entity::{
         mob::{MobRegistry, test_type, vanilla::storm},
         physics::tests::Grid,
-        riding::seat,
+        riding::{Post, seat},
         saved::{StoredEntity, uuid_words},
     },
     game::{
@@ -351,7 +351,8 @@ fn riding_matches_vanilla() {
                 );
                 assert_eq!(intact, attached == "true", "{line}");
                 if intact {
-                    leads::pull(&mut cow, delta, 1.8);
+                    let player = Post::at(delta, 1.8);
+                    cow.vel = leads::pull(&Post::of(&cow), cow.vel, &player, 6., false).force;
                 }
                 close(cow.vel, velocity);
             }

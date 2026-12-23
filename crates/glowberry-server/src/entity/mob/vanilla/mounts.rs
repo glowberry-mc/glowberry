@@ -326,6 +326,7 @@ const fn riding(height: fn(&Mob) -> f64) -> Riding {
             steering: Steering::Jump,
             exit: Exit::Side,
         }),
+        leash: Some(crate::entity::riding::Leash::BY_FOUR),
         ..Riding::ANIMAL
     }
 }

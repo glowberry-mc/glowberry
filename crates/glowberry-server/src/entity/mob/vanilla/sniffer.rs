@@ -170,6 +170,7 @@ pub(super) static SNIFFER: MobType = MobType {
     tracking_range: 160.,
     riding: &Riding {
         height: |mob| if mob.age < 0 { 1.046875 } else { 2.09375 },
+        leash: Some(crate::entity::riding::Leash::BY_FOUR),
         ..Riding::ANIMAL
     },
     fall_damage: true,
@@ -197,6 +198,7 @@ pub(super) static SNIFFER: MobType = MobType {
         hatching: Some(&Hatching {
             place: |_, rng| ([0.5; 3], rng.between_f64(-180., 180.) as f32),
             settle: |_, _| {},
+            cry: None,
         }),
         goal: Some(crate::game::Game::sniffer_goal),
         metadata: Some(|mob, values| {

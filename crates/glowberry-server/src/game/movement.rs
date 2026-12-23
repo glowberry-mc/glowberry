@@ -60,6 +60,16 @@ impl<'a> Nearby<'a> {
     }
 
     fn unsupported(&self, bounds: Aabb) -> bool {
+        let mut below = bounds;
+        below.min[1] -= 0.6125;
+        if self
+            .world
+            .solid_bodies
+            .iter()
+            .any(|body| intersects(&body.bounds, &below))
+        {
+            return false;
+        }
         let mut lo = bounds.min.map(|v| (v - 0.0625).floor() as i32);
         lo[1] = (bounds.min[1] - 0.6125).floor() as i32;
         let hi = bounds.max.map(|v| (v + 0.0625).floor() as i32);
@@ -166,6 +176,10 @@ impl Terrain for Nearby<'_> {
 
     fn shulker_lids(&self) -> &[(BlockPos, u8)] {
         self.world.shulker_lids()
+    }
+
+    fn solid_bodies(&self) -> &[crate::world::SolidBody] {
+        &self.world.solid_bodies
     }
 }
 

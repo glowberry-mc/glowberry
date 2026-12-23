@@ -1365,15 +1365,17 @@ pub(crate) fn vanishes(stack: &ItemStack) -> bool {
     )
 }
 
-pub fn mob_equipment_drops(mob: &Mob, bonus: f32, rng: &mut Rng) -> SmallVec<[ItemStack; 8]> {
+/// What it drops of what it wore, and from which slot.
+pub fn mob_equipment_drops(mob: &Mob, bonus: f32, rng: &mut Rng) -> SmallVec<[(u8, ItemStack); 8]> {
     let mut drops = SmallVec::new();
     let hostile = mob.ty.hostile.is_some();
     let strider = mob.type_id.name() == crate::entity::mob::vanilla::strider::NAME;
     let copper = mob.type_id.name() == crate::entity::mob::vanilla::copper::NAME;
-    if !hostile && !strider && !copper && mob.ty.hooks.mount.is_none() {
+    let harness = mob.ty.riding.soars();
+    if !hostile && !strider && !copper && !harness && mob.ty.hooks.mount.is_none() {
         return drops;
     }
-    for (_, slot, mut stack) in mob.equipped() {
+    for (wire, slot, mut stack) in mob.equipped() {
         if strider && slot != "saddle" {
             continue;
         }
@@ -1397,7 +1399,7 @@ pub fn mob_equipment_drops(mob: &Mob, bonus: f32, rng: &mut Rng) -> SmallVec<[It
             let key = ComponentType::from_name("minecraft:damage").unwrap();
             stack = stack.with_component(key, Some(Component::Integer(damage)));
         }
-        drops.push(stack);
+        drops.push((wire, stack));
     }
     drops
 }

@@ -31,9 +31,10 @@ pub mod saved;
 pub mod stand;
 pub mod tnt;
 
-use std::{collections::HashMap, hash::BuildHasherDefault};
+use std::{collections::HashMap, hash::BuildHasherDefault, sync::Arc};
 
 use glowberry_data::Aabb;
+use glowberry_nbt::Compound;
 use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
 
 use crate::{
@@ -312,8 +313,21 @@ impl Entities {
         self.boats.get_mut(slot)
     }
 
-    pub fn add_boat(&mut self, entity: Boat) -> Slot {
+    fn restore_lead(&mut self, id: i32, extra: &mut Option<Arc<Compound>>) {
+        if let Some(target) = riding::LeadTarget::take(extra) {
+            self.links.set_lead(riding::Lead {
+                mob: id,
+                holder: 0,
+                unresolved_ticks: 0,
+                target,
+                spin: 0.,
+            });
+        }
+    }
+
+    pub fn add_boat(&mut self, mut entity: Boat) -> Slot {
         let (id, pos) = (entity.id, entity.pos);
+        self.restore_lead(id, &mut entity.cargo.saved.extra);
         let slot = self.boats.add(BOATS, entity);
         self.insert(slot, id, pos)
     }
@@ -434,6 +448,13 @@ impl Entities {
             .iter()
             .copied()
             .find(|&slot| Self::is_mob(slot) && self.mob(slot).uuid.as_u128() == uuid)
+    }
+
+    /// Finds a mob or a boat, either of which can hold a lead.
+    pub fn find_led(&self, uuid: u128) -> Option<Slot> {
+        self.order.iter().copied().find(|&slot| {
+            (Self::is_mob(slot) || slot.pool() == BOATS) && self.identity(slot).1 == uuid
+        })
     }
 
     pub fn is_mob(slot: Slot) -> bool {
@@ -630,17 +651,9 @@ impl Entities {
             self.waypoints
                 .push((id, entity.uuid.as_u128(), Default::default()));
         }
-        let target = riding::LeadTarget::take(&mut entity);
+        self.restore_lead(id, &mut entity.extra);
         // A saved endpoint is only attached once its holder resolves.
         entity.flags.set_leashed(false);
-        if let Some(target) = target {
-            self.links.set_lead(riding::Lead {
-                mob: id,
-                holder: 0,
-                unresolved_ticks: 0,
-                target,
-            });
-        }
         let slot = self.mobs[pool - FIRST_MOB].add(pool, entity);
         self.insert(slot, id, pos)
     }
@@ -693,7 +706,14 @@ impl Entities {
             }
             BOATS => {
                 let boat = self.boat(slot);
-                (!boat.removed).then(|| StoredEntity::Boat(boat.clone()))
+                (!boat.removed).then(|| {
+                    let mut boat = boat.clone();
+                    if let Some(i) = self.links.lead(boat.id) {
+                        let target = self.links.leads[i].target.saved();
+                        boat.cargo.data_mut().insert("leash", target);
+                    }
+                    StoredEntity::Boat(boat)
+                })
             }
             CLOUDS => {
                 let entity = self.cloud(slot);

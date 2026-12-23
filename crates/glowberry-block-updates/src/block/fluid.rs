@@ -423,5 +423,6 @@ pub fn waterlog<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, wet: Bloc
     } else if !has(tags::block::CANDLES, wet) || !snuff(level, pos, wet) {
         level.set_block(pos, wet, flags::DEFAULT);
     }
+    (level.rules.behaviour(wet).waterlogged)(level, pos);
     level.schedule_fluid(pos, glowberry_data::FluidId::WATER, 5);
 }

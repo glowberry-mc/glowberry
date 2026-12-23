@@ -51,6 +51,7 @@ impl<W: Host> Behaviour<W> {
                 pos,
                 young: "minecraft:sniffer",
                 count: 1,
+                yaw: None,
             });
         },
         ..Behaviour::LIVE
