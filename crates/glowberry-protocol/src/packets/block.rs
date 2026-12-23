@@ -376,6 +376,8 @@ impl LevelEvent {
     pub const END_PORTAL_OPEN: i32 = 1038;
     pub const END_PORTAL_FRAME_FILL: i32 = 1503;
     pub const ENDER_EYE_SHATTER: i32 = 2003;
+    /// The green sparkle over a sniffer egg on moss.
+    pub const EGG_WARMED: i32 = 3009;
 }
 
 /// A registry sound attached to a moving entity.

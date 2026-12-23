@@ -35,6 +35,7 @@ mod pickup;
 mod rabbit;
 mod ranged;
 mod silverfish;
+mod sniffer;
 #[cfg(test)]
 mod special_tests;
 mod spider;
@@ -1107,10 +1108,9 @@ impl Game {
         if kind != DamageKind::Spit
             && !mob.ty.hooks.mount.is_some_and(vanilla::mounts::Kind::llama)
             && mob.ty.hostile.is_none()
-            && match mob.ty.hooks.flight {
-                None => true,
-                Some(FlightGoal::Fetch) => kind.has(tags::damage_type::PANIC_CAUSES),
-                Some(_) => false,
+            && match mob.ty.hooks.flees_from {
+                Some(causes) => kind.has(causes),
+                None => mob.ty.hooks.flight.is_none(),
             }
         {
             mob.flee();

@@ -210,28 +210,30 @@ impl State {
     }
 }
 
-fn parsed(text: &str) -> Tag {
+pub(in crate::game::mobs) fn parsed(text: &str) -> Tag {
     let text = text.replace("\\s", " ");
     let nbt = probe_tag(&format!("{{v:{text}}}"));
     nbt.get("v").unwrap().clone()
 }
 
-struct Watch {
-    replay: Replay,
-    ids: HashMap<i32, String>,
-    names: HashMap<u128, String>,
+/// Plays a plot and knows its mobs by the recording's names. The sniffers'
+/// replay uses it too.
+pub(in crate::game::mobs) struct Watch {
+    pub replay: Replay,
+    pub ids: HashMap<i32, String>,
+    pub names: HashMap<u128, String>,
     count: usize,
-    spots: [[f64; 3]; 4],
+    pub spots: [[f64; 3]; 4],
     /// What each click left in the hand that made it.
     used: Vec<String>,
     /// The feats player 0 had done by the end of the last tick.
     done: Vec<String>,
-    /// How the last save wrote an allay.
-    saved: Option<Compound>,
+    /// How the last save wrote the first mob.
+    pub saved: Option<Compound>,
 }
 
 impl Watch {
-    fn open() -> (TestWorld, Self) {
+    pub fn open() -> (TestWorld, Self) {
         let (dir, mut replay) = open_replay();
         console(&mut replay.game, "gamerule random_tick_speed 0");
         let watch = Self {
@@ -247,7 +249,7 @@ impl Watch {
         (dir, watch)
     }
 
-    fn begin(&mut self, plot: &Plot, start: i64) {
+    pub fn begin(&mut self, plot: &Plot, start: i64) {
         clear_plot(&mut self.replay, plot.site);
         let game = &mut self.replay.game;
         for player in &mut game.players {
@@ -268,7 +270,7 @@ impl Watch {
         self.replay.game.world.tick_at(start);
     }
 
-    fn act_all(&mut self, plot: &Plot, tick: i64) {
+    pub fn act_all(&mut self, plot: &Plot, tick: i64) {
         for packets in &mut self.replay.packets {
             while packets.try_recv().is_ok() {}
         }
@@ -281,7 +283,7 @@ impl Watch {
     }
 
     /// Plays a plot by itself up to `ticks`, with `each` looking on.
-    fn play(&mut self, plot: &Plot, ticks: i64, mut each: impl FnMut(&mut Self)) {
+    pub fn play(&mut self, plot: &Plot, ticks: i64, mut each: impl FnMut(&mut Self)) {
         const START: i64 = 1000;
         self.begin(plot, START);
         for tick in 0..ticks {
@@ -292,7 +294,7 @@ impl Watch {
         }
     }
 
-    fn find(&self, name: &str) -> Slot {
+    pub fn find(&self, name: &str) -> Slot {
         let entities = &self.replay.game.entities;
         let mut slots = entities.all_slots();
         slots
@@ -303,15 +305,15 @@ impl Watch {
             .unwrap_or_else(|| panic!("no {name}"))
     }
 
-    fn act(&mut self, plot: &Plot, verb: &str, rest: &str) {
+    pub fn act(&mut self, plot: &Plot, verb: &str, rest: &str) {
         let f = rest.split(' ').collect::<Vec<_>>();
         let n = |i: usize| f[i].parse::<f64>().unwrap();
         let index = || f[0].parse::<usize>().unwrap();
         let game = &mut self.replay.game;
         match verb {
-            "seed" | "pockets" | "track" | "note" => {}
+            "seed" | "pockets" | "track" | "note" | "watch" | "lean" => {}
             "save" => {
-                let slot = self.allays()[0].1;
+                let slot = self.find("E0");
                 self.saved = self.replay.game.entities.snapshot_data(slot);
             }
             "fresh" => {
@@ -362,6 +364,11 @@ impl Watch {
                     self.replay.game.allay_hand(slot, &stack);
                 }
             }
+            // Nor `/ride`.
+            "cmd" if rest.starts_with("ride ") => {
+                let [rider, mount] = ["E0", "E1"].map(|name| self.find(name));
+                self.replay.game.entities.mount(mount, rider);
+            }
             "cmd" if rest.starts_with("damage ") => {
                 let kind = crate::vitals::DamageKind::named(&format!("minecraft:{}", f[3]));
                 let cause = (f.get(5) == Some(&"P0"))
@@ -379,7 +386,10 @@ impl Watch {
             "use" => {
                 let pos = BlockPos::new(n(1) as i32, n(2) as i32, n(3) as i32);
                 let spot = game.players[index()].position;
-                game.players[index()].position = [n(1) + 0.5, n(2) + 1., n(3) + 0.5];
+                let above = [n(1) + 0.5, n(2) + 1., n(3) + 0.5];
+                if distance_squared(spot, above) > 16. {
+                    game.players[index()].position = above;
+                }
                 game.use_item_on(
                     index(),
                     UseItemOn {
@@ -421,6 +431,10 @@ impl Watch {
                 }
             }
             "respawn" => game.respawn(index()),
+            "mine" => {
+                let pos = BlockPos::new(n(1) as i32, n(2) as i32, n(3) as i32);
+                game.destroy_block(index(), pos);
+            }
             "restore" => {
                 for slot in game.entities.mob_slots().collect::<Vec<_>>() {
                     let mob = game.entities.mob(slot).clone();
@@ -443,7 +457,7 @@ impl Watch {
     }
 
     /// Names newcomers in the order they came.
-    fn name(&mut self) {
+    pub fn name(&mut self) {
         let entities = &self.replay.game.entities;
         for slot in entities.all_slots().collect::<Vec<_>>() {
             let (id, uuid, _) = entities.identity(slot);
@@ -471,7 +485,7 @@ impl Watch {
             .collect()
     }
 
-    fn tick(&mut self, start: i64, tick: i64) {
+    pub fn tick(&mut self, start: i64, tick: i64) {
         let spots = self.spots;
         let game = &mut self.replay.game;
         for player in &mut game.players {

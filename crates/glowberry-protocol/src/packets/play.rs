@@ -1709,6 +1709,7 @@ pub enum EntityData<'a> {
     EffectParticles(&'a [(i32, Option<u32>)]),
     Pose(EntityPose),
     MainHand(MainHand),
+    SnifferState(u8),
     CopperGolemState(u8),
     CopperWeather(u8),
     Owner(Option<Uuid>),
@@ -1851,6 +1852,7 @@ impl Clientbound for SetEntityData<'_> {
                     out.put_varint(42);
                     out.put_varint(hand as i32);
                 }
+                EntityData::SnifferState(id) => write_variant(out, 35, id),
                 EntityData::CopperGolemState(id) => write_variant(out, 37, id),
                 EntityData::CopperWeather(id) => write_variant(out, 38, id),
                 EntityData::Owner(owner) => {

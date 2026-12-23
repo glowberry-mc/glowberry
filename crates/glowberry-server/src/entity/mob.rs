@@ -71,8 +71,8 @@ impl RegisteredMob {
         self.definition.natural_spawn
     }
 
-    pub fn hatched(self) -> Option<fn(&mut Mob, BlockPos)> {
-        self.definition.hooks.hatched
+    pub fn hatching(self) -> Option<&'static Hatching> {
+        self.definition.hooks.hatching
     }
 
     /// The box a spawn has to fit in.
@@ -280,9 +280,30 @@ pub struct Breeding {
 pub struct Clutch {
     /// Asked once per goal update after the shared minimum courtship.
     pub ready: fn(u8, &mut Rng) -> bool,
-    pub conceive: fn(&mut Mob),
-    /// Turns down its food until it has laid.
-    pub laden: fn(&Mob) -> bool,
+    pub eggs: Eggs,
+}
+
+/// What comes of a courtship without a child.
+pub enum Eggs {
+    /// One of the pair carries them until it finds somewhere to lay.
+    Carried {
+        conceive: fn(&mut Mob),
+        /// Turns down its food until it has laid.
+        laden: fn(&Mob) -> bool,
+    },
+    /// An item, there and then.
+    Dropped {
+        item: &'static str,
+        sound: &'static str,
+    },
+}
+
+/// How young come out of an egg block.
+pub struct Hatching {
+    /// Where each of them goes from the block's corner, and its yaw.
+    pub place: fn(u8, &mut Rng) -> ([f64; 3], f32),
+    /// Runs on each with the egg's block.
+    pub settle: fn(&mut Mob, BlockPos),
 }
 
 pub struct Variant {
@@ -639,8 +660,15 @@ pub struct MobHooks {
     pub lava_walker: bool,
     /// How long a hit keeps it running.
     pub panic_ticks: u8,
-    /// Runs on a baby fresh out of the egg, with the egg's block.
-    pub hatched: Option<fn(&mut Mob, BlockPos)>,
+    /// The only damage it runs from. Otherwise walkers run from any and
+    /// fliers from none.
+    pub flees_from: Option<TagKey>,
+    /// Its young come out of an egg block.
+    pub hatching: Option<&'static Hatching>,
+    /// The age its young start from.
+    pub baby_age: i32,
+    /// It takes two bites of its food, heard from the mob itself.
+    pub double_bite: bool,
     /// Never breaks turtle eggs underfoot.
     pub spares_eggs: bool,
     /// Seeks out turtle eggs to stamp on, so a chance landing spares them.
@@ -846,7 +874,10 @@ impl MobHooks {
         snow_conversion: None,
         lava_walker: false,
         panic_ticks: 100,
-        hatched: None,
+        flees_from: None,
+        hatching: None,
+        baby_age: BABY_AGE,
+        double_bite: false,
         spares_eggs: false,
         raids_eggs: false,
         beach: false,
@@ -1480,7 +1511,7 @@ impl Mob {
         }
         let young = self.ty.hooks.young_chance;
         if group_index > 0 && random.next_f32() <= young && young > 0. {
-            self.set_age(BABY_AGE);
+            self.set_age(self.ty.hooks.baby_age);
         }
         self.follow_bonus = random.next_gaussian() * 0.05;
         if let Some(initialise) = self.ty.hooks.generated {

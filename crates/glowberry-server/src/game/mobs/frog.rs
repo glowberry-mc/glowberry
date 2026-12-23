@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     block::{BlockWorld, flags},
-    entity::mob::{BABY_AGE, block_at, heading, navigation::Step},
+    entity::mob::{block_at, heading, navigation::Step},
     game::effects::Living,
     world::World,
 };
@@ -485,7 +485,7 @@ impl Game {
     }
 
     /// Frogspawn scatters its tadpoles through the upper half of its block.
-    /// Eggs leave their babies in a row.
+    /// Eggs say where their babies go.
     pub(in crate::game) fn hatch(&mut self, at: BlockPos, young: &str, count: u8) {
         let Some(ty) =
             EntityTypeId::from_name(young).and_then(|id| self.world.mob_registry().get(id))
@@ -494,12 +494,12 @@ impl Game {
         };
         let [x, y, z] = [at.x, at.y, at.z].map(f64::from);
         for nth in 0..count {
-            if let Some(hatched) = ty.hatched() {
-                let pos = [x + 0.3 + f64::from(nth) * 0.2, y, z + 0.3];
-                let slot = self.spawn_from_id(ty, pos, 0.);
+            if let Some(hatching) = ty.hatching() {
+                let ([dx, dy, dz], yaw) = (hatching.place)(nth, &mut self.rng);
+                let slot = self.spawn_from_id(ty, [x + dx, y + dy, z + dz], yaw);
                 let mob = self.entities.mob_mut(slot);
-                mob.age = BABY_AGE;
-                hatched(mob, at);
+                mob.age = mob.ty.hooks.baby_age;
+                (hatching.settle)(mob, at);
                 continue;
             }
             let mut across = || self.rng.next_f64().clamp(0.2, 0.8);

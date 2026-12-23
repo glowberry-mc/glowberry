@@ -223,7 +223,7 @@ impl Group {
             _ => mob.ty.hooks.young_chance,
         };
         if index > 0 && rng.next_f32() <= chance && chance > 0. {
-            mob.set_age(BABY_AGE);
+            mob.set_age(mob.ty.hooks.baby_age);
         }
     }
 

@@ -5,7 +5,7 @@ use glowberry_data::{Aabb, ItemId};
 use super::*;
 use crate::entity::{
     intersects,
-    mob::{BABY_AGE, BREEDING_COOLDOWN},
+    mob::{BREEDING_COOLDOWN, Eggs},
 };
 use vanilla::companions::{Companion, sitting};
 
@@ -52,11 +52,10 @@ impl Game {
         }
         let in_love = mob.age == 0 && mob.goals.in_love() <= 0;
         if in_love
-            && mob
-                .ty
-                .hooks
-                .clutch
-                .is_some_and(|clutch| (clutch.laden)(mob))
+            && mob.ty.hooks.clutch.is_some_and(|clutch| match clutch.eggs {
+                Eggs::Carried { laden, .. } => laden(mob),
+                Eggs::Dropped { .. } => false,
+            })
         {
             return;
         }
@@ -68,7 +67,7 @@ impl Game {
         } else {
             return;
         }
-        let (id, pos, volume) = (mob.id, mob.pos, mob.ty.hooks.eating_volume);
+        let (id, pos, hooks) = (mob.id, mob.pos, &mob.ty.hooks);
         let sound = breeding
             .eating_sound
             .filter(|_| !mob.flags.silent())
@@ -89,9 +88,17 @@ impl Game {
             self.mob_hearts(id);
         }
         if let Some(sound) = sound {
-            let pitch =
-                (self.rng.next_f32() - self.rng.next_f32()) * 0.2 + if in_love { 1.0 } else { 1.5 };
-            self.entity_sound(sound, pos, volume, pitch);
+            let voice = if in_love { 1.0 } else { 1.5 };
+            let pitch = |rng: &mut crate::rng::Rng| (rng.next_f32() - rng.next_f32()) * 0.2 + voice;
+            if hooks.double_bite {
+                for _ in 0..2 {
+                    let pitch = pitch(&mut self.rng);
+                    self.attached_sound(slot, sound, 6, pitch, None);
+                }
+            } else {
+                let pitch = pitch(&mut self.rng);
+                self.entity_sound(sound, pos, hooks.eating_volume, pitch);
+            }
         }
     }
 
@@ -213,9 +220,10 @@ impl Game {
         if courting && update {
             mob.goals
                 .set_courtship_ticks(mob.goals.courtship_ticks() + 1);
-            // The pair settles once, so only one of the two asks.
+            // Only one of a pair that carries its eggs asks. Either can drop one.
             let ready = mob.ty.hooks.clutch.is_none_or(|clutch| {
-                mob.id < other_id && (clutch.ready)(mob.goals.courtship_ticks(), &mut self.rng)
+                (mob.id < other_id || matches!(clutch.eggs, Eggs::Dropped { .. }))
+                    && (clutch.ready)(mob.goals.courtship_ticks(), &mut self.rng)
             });
             if mob.goals.courtship_ticks() >= COURTSHIP_UPDATES && distance < 9.0 && ready {
                 self.breed_animals(slot, other);
@@ -329,16 +337,27 @@ impl Game {
             self.add_bred_mob(child);
             return;
         };
-        let carrier = if self.rng.below(2) == 0 {
-            first
-        } else {
-            second
-        };
-        (clutch.conceive)(self.entities.mob_mut(carrier));
+        match clutch.eggs {
+            Eggs::Carried { conceive, .. } => {
+                let carrier = if self.rng.below(2) == 0 {
+                    first
+                } else {
+                    second
+                };
+                conceive(self.entities.mob_mut(carrier));
+            }
+            Eggs::Dropped { item, sound } => {
+                if let Some(item) = ItemId::from_name(item) {
+                    self.mob_drop(pos, ItemStack::new(item, 1, None));
+                }
+                let pitch = (self.rng.next_f32() - self.rng.next_f32()) * 0.2 + 0.5;
+                self.entity_sound(sound, pos, 1., pitch);
+            }
+        }
     }
 
     pub(in crate::game) fn add_bred_mob(&mut self, mut child: Mob) {
-        child.set_age(BABY_AGE);
+        child.set_age(child.ty.hooks.baby_age);
         child.id = self.next_entity_id;
         self.next_entity_id += 1;
         self.entities.add_mob(child, self.world.mob_registry());

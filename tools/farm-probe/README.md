@@ -299,3 +299,20 @@ work="$(mktemp -d)"
 tools/farm-probe/run.sh "$work" copper
 GLOWBERRY_COPPER_TRACE="$work/copper.txt" cargo test -p glowberry-server --lib matches_vanilla_copper_trace
 ```
+
+## Sniffer eggs
+
+```sh
+work="$(mktemp -d)"
+tools/farm-probe/run.sh "$work" sniffer-eggs
+GLOWBERRY_SNIFFER_EGG_TRACE="$work/sniffer-eggs.txt" cargo test -p glowberry-server --lib matches_vanilla_sniffer_egg_trace
+```
+
+`sniffer-eggs.txt` holds the plots. They run on the spawn probe's plot runner.
+Eggs stand on moss, grass and stone at each stage, lose their moss, have their
+state replaced and send their pending tick through its saved form. Others are
+placed by hand, mined, flooded, pushed by a piston and blown up. The replay
+compares every block change, sound, level event and drop and where the young
+one appears. Stage lengths are rolled, so it only checks them against
+vanilla's range. The `plant` plot records that torchflower seeds and pitcher
+pods can be planted.

@@ -1,9 +1,9 @@
 use azalea::{
-    BlockPos,
+    BlockPos, EntityRef,
     ecs::query::With,
-    entity::metadata::{Allay, Dancing, Item, ItemItem},
+    entity::metadata::{AbstractAgeableBaby, Allay, Dancing, Item, ItemItem, Sniffer},
     prelude::*,
-    registry::builtin::ItemKind,
+    registry::builtin::{BlockKind, ItemKind},
 };
 
 use super::{
@@ -14,12 +14,18 @@ use super::{
 
 const NOTE_BLOCK: BlockPos = BlockPos::new(99, -60, 40);
 const JUKEBOX: BlockPos = BlockPos::new(96, -60, 43);
+const MOSS: BlockPos = BlockPos::new(98, -60, 38);
+const PLOT: BlockPos = BlockPos::new(95, -61, 39);
 
 pub(super) async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
     match event {
         Event::Init => {
             if let Err(error) = check(&bot).await {
                 eprintln!("Allays failed: {error:#}");
+                std::process::exit(1);
+            }
+            if let Err(error) = sniffers(&bot).await {
+                eprintln!("Sniffers failed: {error:#}");
                 std::process::exit(1);
             }
             std::process::exit(0);
@@ -126,5 +132,115 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     })
     .await?;
     println!("An allay fetched diamonds for a player and a note block, danced and was copied");
+    Ok(())
+}
+
+fn block(bot: &Client, at: BlockPos) -> eyre::Result<Option<BlockKind>> {
+    let world = bot.world()?;
+    let state = world.read().get_block_state(at);
+    Ok(state.map(BlockKind::from))
+}
+
+/// A pair lays an egg, the egg hatches and an adult digs up a seed to plant.
+async fn sniffers(bot: &Client) -> eyre::Result<()> {
+    bot.write_command_packet("kill @e[type=!player]");
+    bot.write_command_packet("clear @s");
+    visit_plot(bot, 96, 40).await?;
+    bot.write_command_packet("give @s torchflower_seeds 2");
+    let first = summoned::<Sniffer>(bot, "summon sniffer 94.5 -60 43.5").await?;
+    interact_with(bot, &first).await?;
+    bot.write_command_packet("tp @e[type=sniffer] 98.5 -60 43.5");
+    bot.write_command_packet("summon sniffer 94.5 -60 43.5");
+    let mut second = None;
+    wait_for(bot, "No second sniffer", || {
+        let all = bot.nearest_entities_by::<(), With<Sniffer>>(|_| true)?;
+        let known = first.minecraft_id()?;
+        for sniffer in all {
+            if sniffer.minecraft_id()? != known {
+                second = Some(sniffer);
+            }
+        }
+        Ok(second.is_some())
+    })
+    .await?;
+    interact_with(bot, &second.expect("a second sniffer")).await?;
+    wait_for(bot, "They ate nothing", || {
+        Ok(carried(bot, ItemKind::TorchflowerSeeds)? == 0)
+    })
+    .await?;
+    errand(bot, "They laid no egg", || {
+        bot.write_command_packet("tp @e[type=item] 96.5 -60 40.5");
+        Ok(carried(bot, ItemKind::SnifferEgg)? == 1)
+    })
+    .await?;
+
+    // Nothing can be placed where one of them stands.
+    let aside = "tp @e[type=sniffer] 96.5 -60 47.5";
+    bot.write_command_packet(aside);
+    bot.write_command_packet("setblock 98 -60 38 moss_block");
+    wait_for(bot, "No moss", || {
+        Ok(block(bot, MOSS)? == Some(BlockKind::MossBlock))
+    })
+    .await?;
+    select(bot, "minecraft:sniffer_egg").await?;
+    bot.block_interact(MOSS);
+    // The click can land on any side of the moss.
+    wait_for(bot, "The egg wasn't placed", || {
+        Ok(carried(bot, ItemKind::SnifferEgg)? == 0)
+    })
+    .await?;
+    bot.write_command_packet("setblock 98 -59 38 sniffer_egg[hatch=2]");
+    bot.write_command_packet("tick sprint 4400");
+    errand(bot, "The egg never hatched", || {
+        let babies = bot.nearest_entities_by::<&AbstractAgeableBaby, With<Sniffer>>(
+            |baby: &AbstractAgeableBaby| baby.0,
+        )?;
+        Ok(!babies.is_empty())
+    })
+    .await?;
+
+    let mut seed = None;
+    for _ in 0..6 {
+        bot.write_command_packet("tp @e[type=item] 96.5 -60 40.5");
+        let dug = wait_for(bot, "No seed", || {
+            for kind in [ItemKind::TorchflowerSeeds, ItemKind::PitcherPod] {
+                if carried(bot, kind)? > 0 {
+                    seed = Some(kind);
+                }
+            }
+            Ok(seed.is_some())
+        });
+        if dug.await.is_ok() {
+            break;
+        }
+        bot.write_command_packet("tick sprint 1000");
+    }
+    let seed = seed.ok_or_else(|| eyre::eyre!("Nothing was dug up"))?;
+    bot.write_command_packet(aside);
+    bot.write_command_packet("setblock 95 -61 39 farmland[moisture=7]");
+    wait_for(bot, "No farmland", || {
+        Ok(block(bot, PLOT)? == Some(BlockKind::Farmland))
+    })
+    .await?;
+    select(bot, &seed.to_string()).await?;
+    bot.look_at(PLOT.up(1).center().down(0.5));
+    bot.wait_ticks(5).await;
+    bot.block_interact(PLOT);
+    wait_for(bot, "The seed wouldn't grow", || {
+        let planted = block(bot, PLOT.up(1))?;
+        Ok(matches!(
+            planted,
+            Some(BlockKind::TorchflowerCrop | BlockKind::PitcherCrop)
+        ))
+    })
+    .await?;
+    println!("Two sniffers bred, their egg hatched on moss and a seed they dug up was planted");
+    Ok(())
+}
+
+async fn interact_with(bot: &Client, sniffer: &EntityRef) -> eyre::Result<()> {
+    select(bot, "minecraft:torchflower_seeds").await?;
+    interact(bot, sniffer)?;
+    bot.wait_ticks(5).await;
     Ok(())
 }

@@ -60,6 +60,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
     registry.register(copper::NAME, &copper::GOLEM);
     registry.register(bee::NAME, &bee::BEE);
     registry.register(allay::NAME, &allay::ALLAY);
+    registry.register(sniffer::NAME, &sniffer::SNIFFER);
     illager::register(registry);
     aquatic::register(registry);
     guardian::register(registry);
@@ -105,6 +106,7 @@ pub(crate) mod nether;
 pub(crate) mod phantom;
 pub(crate) mod rabbit;
 mod skeleton;
+pub(crate) mod sniffer;
 pub(crate) mod spider;
 pub(crate) mod storm;
 pub(crate) mod strider;

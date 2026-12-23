@@ -71,11 +71,12 @@ public final class TrialProbe {
     static final Map<UUID, String> owners = new HashMap<>();
     static int mobs;
     static int drawn;
-    static boolean noted, tracking, minding, seeded, charting;
+    static boolean noted, tracking, minding, seeded, charting, loose, lean;
     static LegacyRandomSource random;
     static int beat;
     /** What was last written for each mob and player, so only changes are. */
     static final Map<String, String> told = new HashMap<>();
+    static List<String> thoughts = List.of();
     static net.minecraft.world.level.chunk.LevelChunk watched;
     static final List<String> used = new ArrayList<>();
     /** Players fall while they tick, so they return to their spots before each world tick. */
@@ -319,8 +320,9 @@ public final class TrialProbe {
             for (var entity : entities(world)) entity.discard();
         } while (world.getGameTime() % 20 != 0);
         for (var recorder : recorders) recorder.packets.clear();
-        tracking = minding = seeded = charting = false;
+        tracking = minding = seeded = charting = loose = lean = false;
         told.clear();
+        thoughts = List.of();
         watched = null;
         int[] now = {0};
         // Reseed just before the block under test takes its turn and draw
@@ -330,7 +332,7 @@ public final class TrialProbe {
         var dead = new ArrayList<String>();
         Beat.add(world, () -> {
             lost(world, dead::add);
-            if (!seeded) random.setSeed(now[0] * 104729L + 31);
+            if (!seeded && !loose) random.setSeed(now[0] * 104729L + 31);
         });
         Beat sampler = null;
         names.keySet().removeIf(id -> id.getMostSignificantBits() != 0);
@@ -449,8 +451,51 @@ public final class TrialProbe {
             // From here on every entity moves freely and is written out each tick.
             case "track" -> tracking = true;
             // From here on the world's random is reseeded before the whole tick,
-            // or with "off" only before the block takes its turn.
-            case "seed" -> seeded = !rest.equals("off");
+            // or with "off" only before the block takes its turn. With "loose" it
+            // is left alone, for counting how often things happen.
+            case "seed" -> {
+                seeded = !rest.equals("off") && !rest.equals("loose");
+                loose = rest.equals("loose");
+            }
+            // Leaves out everything mobs save, which takes most of a crowded tick.
+            case "lean" -> lean = true;
+            // Every mob forgets this at once.
+            case "forget" -> {
+                for (var entity : entities(world)) if (entity instanceof Mob mob) mob.getBrain().eraseMemory(thought(rest));
+            }
+            // From here on the named passing thoughts, which are never saved, are written out too.
+            case "watch" -> thoughts = List.of(f);
+            // remind <mob> <memory> <x> <y> <z>, as if it had just picked that block
+            case "remind" -> ((LivingEntity) entity(world, f[0])).getBrain().setMemory(thought(f[1]), (Object)
+                new BlockPos(Integer.parseInt(f[2]), Integer.parseInt(f[3]), Integer.parseInt(f[4])));
+            // herd <count> <gap> <y> <nbt>, a square of sniffers that many to a side
+            case "herd" -> {
+                int count = Integer.parseInt(f[0]), gap = Integer.parseInt(f[1]);
+                for (int x = 0; x < count; x++) for (int z = 0; z < count; z++)
+                    command(server, "summon sniffer " + (x * gap + 0.5) + " " + f[2] + " " + (z * gap + 0.5) + " " + rest.split(" ", 4)[3]);
+            }
+            // send <mob> <x> <y> <z> <pace> <margin>, a walk it now means to take
+            case "send" -> ((LivingEntity) entity(world, f[0])).getBrain().setMemory(thought("walk_target"), (Object)
+                new net.minecraft.world.entity.ai.memory.WalkTarget(new BlockPos(Integer.parseInt(f[1]), Integer.parseInt(f[2]),
+                    Integer.parseInt(f[3])), Float.parseFloat(f[4]), Integer.parseInt(f[5])));
+            // Writes how long each block tick due at the block under test has left.
+            case "due" -> {
+                var ticks = (net.minecraft.world.ticks.LevelChunkTicks<?>) world.getChunkAt(SITE).getBlockTicks();
+                ticks.getAll().filter(tick -> tick.pos().equals(SITE)).forEach(tick -> used.add("due " + (tick.triggerTick() - world.getGameTime())));
+            }
+            // Sends the chunk's pending block ticks through their saved form.
+            case "resave" -> {
+                var chunk = world.getChunkAt(SITE);
+                var ticks = (net.minecraft.world.ticks.LevelChunkTicks<Block>) chunk.getBlockTicks();
+                var saved = ticks.pack(world.getGameTime());
+                world.getBlockTicks().removeContainer(chunk.getPos());
+                var loaded = new net.minecraft.world.ticks.LevelChunkTicks<>(saved);
+                loaded.unpack(world.getGameTime());
+                var slot = net.minecraft.world.level.chunk.LevelChunk.class.getDeclaredField("blockTicks");
+                slot.setAccessible(true);
+                slot.set(chunk, loaded);
+                world.getBlockTicks().addContainer(chunk.getPos(), loaded);
+            }
             // chart [x]: from here on every block that changes is written out, with
             // what any other sculk catalyst holds.
             case "chart" -> {
@@ -676,6 +721,23 @@ public final class TrialProbe {
         }
     }
 
+    @SuppressWarnings("unchecked")
+    static net.minecraft.world.entity.ai.memory.MemoryModuleType<Object> thought(String key) {
+        return (net.minecraft.world.entity.ai.memory.MemoryModuleType<Object>) BuiltInRegistries.MEMORY_MODULE_TYPE
+            .get(net.minecraft.resources.Identifier.withDefaultNamespace(key)).orElseThrow().value();
+    }
+
+    /** A place as its numbers, with the pace and margin of a walk there, and anything else as true. */
+    static String think(LivingEntity mob, String key) {
+        if (!mob.getBrain().hasMemoryValue(thought(key))) return "-";
+        var value = mob.getBrain().getMemory(thought(key)).orElseThrow();
+        if (value instanceof net.minecraft.world.entity.ai.memory.WalkTarget walk) {
+            var at = walk.getTarget().currentBlockPosition();
+            return at.getX() + "," + at.getY() + "," + at.getZ() + "," + walk.getSpeedModifier() + "," + walk.getCloseEnoughDist();
+        }
+        return value instanceof BlockPos at ? at.getX() + "," + at.getY() + "," + at.getZ() : "true";
+    }
+
     static String who(Entity entity) {
         return entity == null ? "-" : names.getOrDefault(entity.getUUID(), "E?");
     }
@@ -719,9 +781,11 @@ public final class TrialProbe {
                 tell(lines, "stack " + names.getOrDefault(entity.getUUID(), "-"), label(data.get("Item").toString()) + " "
                     + (delay > 0 && delay < 32767 ? "until " + (delay + beat) : "" + delay) + " " + label(String.valueOf(data.get("Thrower"))));
             }
-            if (!(entity instanceof Mob)) continue;
-            var data = save(entity);
+            if (!(entity instanceof Mob mob)) continue;
             var name = names.getOrDefault(entity.getUUID(), "-");
+            for (var key : thoughts) tell(lines, "thinks " + name + " " + key, think(mob, key));
+            if (lean) continue;
+            var data = save(entity);
             var memories = data.getCompoundOrEmpty("Brain").getCompoundOrEmpty("memories");
             for (var key : memories.keySet()) {
                 var memory = memories.getCompoundOrEmpty(key);
