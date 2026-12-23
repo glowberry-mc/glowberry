@@ -12,7 +12,7 @@ use crate::{ItemId, generation::Generation};
 
 /// Ids from the static registries the encoding refers to.
 pub(crate) struct Ids<'a> {
-    pub tags: &'a Generation,
+    pub tags: &'a Generation<'a>,
     pub items: HashMap<&'a str, u32>,
     pub slot_display: HashMap<&'a str, u32>,
     pub recipe_display: HashMap<&'a str, u32>,

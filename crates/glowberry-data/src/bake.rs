@@ -32,7 +32,7 @@ use glowberry_bake::{
 #[derive(Clone, Copy)]
 pub(crate) struct RecipeFiles<'a> {
     pub docs: &'a [(String, Value)],
-    pub tags: &'a Generation,
+    pub tags: &'a Generation<'a>,
 }
 
 /// The sections a pack's recipes replace together.
