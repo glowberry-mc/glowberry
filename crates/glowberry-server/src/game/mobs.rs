@@ -39,6 +39,7 @@ mod sniffer;
 #[cfg(test)]
 mod special_tests;
 mod spider;
+pub(crate) mod sulfur;
 mod turtle;
 #[cfg(test)]
 mod variants;
@@ -72,8 +73,8 @@ use crate::{
         LARGE_FIREBALLS, ORBS, Slot, TNT, WIND_CHARGES, falling_block,
         item::BLOCK_DROP_DELAY,
         mob::{
-            AttackGoal, FlightGoal, Hazard, ItemUse, Metadata, Mob, MobAction, MobSound, Pursuit,
-            Swimmer, Target,
+            AttackGoal, Blow, FlightGoal, Hazard, ItemUse, Metadata, Mob, MobAction, MobSound,
+            Pursuit, Swimmer, Target,
             vanilla::{self, copper::Golem, cube as cubes, storm, strider},
         },
         physics, projectile,
@@ -150,7 +151,7 @@ impl Game {
         pos: [f64; 3],
         nbt: Compound,
     ) -> Result<Slot, SummonError> {
-        self.summon_command(kind, pos, Some(nbt))
+        self.summon_as(kind, pos, Some(nbt), false)
     }
 
     pub(crate) fn summon_command(
@@ -159,8 +160,19 @@ impl Game {
         pos: [f64; 3],
         tag: Option<Compound>,
     ) -> Result<Slot, SummonError> {
+        self.summon_as(kind, pos, tag, true)
+    }
+
+    fn summon_as(
+        &mut self,
+        kind: &str,
+        pos: [f64; 3],
+        tag: Option<Compound>,
+        command: bool,
+    ) -> Result<Slot, SummonError> {
         // An explicit empty compound also skips vanilla spawn finalisation.
         let roll = tag.is_none();
+        let literal = command && !roll;
         let mut nbt = tag.unwrap_or_default();
         let entry = saved::summoned(
             kind,
@@ -180,7 +192,7 @@ impl Game {
         let id = self.next_entity_id;
         self.next_entity_id += 1;
         if let StoredEntity::Tree(mut tree) = entry {
-            self.prepare_summon_tree(&mut tree, &nbt);
+            self.prepare_summon_tree(&mut tree, &nbt, literal);
             // Commands in this tick see the summon position. The vehicle
             // moves its passengers to their seats on its first tick.
             let root = self.install_entity(tree.entity, id);
@@ -191,7 +203,7 @@ impl Game {
         let mut entry = entry;
         match &mut entry {
             StoredEntity::Mob(mob) => {
-                self.prepare_summon(mob, &nbt);
+                self.prepare_summon(mob, &nbt, literal);
                 if roll && let Some(variant) = mob.ty.hooks.summon_variant {
                     let biome = self.world.biome(pos.map(|v| v.floor() as i32));
                     mob.variant = variant(biome, &mut self.rng);
@@ -235,9 +247,9 @@ impl Game {
         true
     }
 
-    fn prepare_summon_tree(&mut self, tree: &mut saved::EntityTree, nbt: &Compound) {
+    fn prepare_summon_tree(&mut self, tree: &mut saved::EntityTree, nbt: &Compound, literal: bool) {
         if let StoredEntity::Mob(mob) = &mut tree.entity {
-            self.prepare_summon(mob, nbt);
+            self.prepare_summon(mob, nbt, literal);
         }
         // The decoder has checked every child and kept the original order.
         for (child, tag) in tree
@@ -245,19 +257,29 @@ impl Game {
             .iter_mut()
             .zip(nbt.list("Passengers").unwrap_or_default())
         {
-            self.prepare_summon_tree(child, tag.as_compound().unwrap());
+            self.prepare_summon_tree(child, tag.as_compound().unwrap(), literal);
         }
     }
 
-    fn prepare_summon(&mut self, mob: &mut Mob, nbt: &Compound) {
+    /// A `literal` summon has a command's data, taken as it stands.
+    fn prepare_summon(&mut self, mob: &mut Mob, nbt: &Compound, literal: bool) {
         let pos = mob.pos;
-        if matches!(mob.ty.hooks.attack, Some(AttackGoal::Hop(_))) && !nbt.contains("Size") {
-            let difficulty = self
-                .world
-                .spawn_equipment_factor(ChunkPos::containing(pos[0], pos[2]));
-            let mut random =
-                glowberry_features::random::FeatureRandom::new(mob.uuid.as_u128() as i64);
-            cubes::roll_size(mob, difficulty, &mut random);
+        if let Some(AttackGoal::Hop(hop)) = mob.ty.hooks.attack
+            && !nbt.contains("Size")
+        {
+            if literal {
+                cubes::set_size(mob, 1);
+                if let Some(health) = nbt.float("Health") {
+                    mob.health = health.clamp(0., mob.max_health());
+                }
+            } else if hop.random_size {
+                let difficulty = self
+                    .world
+                    .spawn_equipment_factor(ChunkPos::containing(pos[0], pos[2]));
+                let mut random =
+                    glowberry_features::random::FeatureRandom::new(mob.uuid.as_u128() as i64);
+                cubes::roll_size(mob, difficulty, &mut random);
+            }
         }
         if let Some(summoned) = mob.ty.hooks.summoned {
             summoned(mob, nbt, &mut self.rng);
@@ -608,6 +630,10 @@ impl Game {
         };
         let hooks = &self.entities.mob(slot).ty.hooks;
         let target = hooks.goal.map_or(target, |goal| goal(self, slot, target));
+        // The goal can be the end of it.
+        if hooks.goal.is_some() && self.entities.removed(slot) {
+            return;
+        }
         let target = self.companion_goal(slot, target);
         let target = self.mount_goal(slot, target);
         let swimmer = self.entities.mob(slot).ty.hooks.swimmer;
@@ -689,7 +715,18 @@ impl Game {
         }
         self.entities.refile(slot, before);
         if let Some(landing) = result.landing {
+            if landing.distance > 0. {
+                let mob = self.entities.mob(slot);
+                let event = glowberry_data::game_event::HIT_GROUND;
+                let reach = mob.dimensions()[0] * 0.5;
+                self.world
+                    .foot_event(&self.rules, event, mob.pos, before, reach, false);
+            }
             self.mob_landing(slot, landing);
+        }
+        if result.bounced {
+            let pos = self.entities.mob(slot).pos;
+            self.mob_event(slot, glowberry_data::game_event::BOUNCE, pos);
         }
         let mob = self.entities.mob(slot);
         let powder = super::effects::in_powder_snow(&self.world, mob.bbox());
@@ -857,6 +894,28 @@ impl Game {
         let potion = source == "minecraft:indirect_magic";
         if amount == 0.0 && source != "minecraft:thrown" && !potion {
             return false;
+        }
+        let blow = Blow {
+            source: attack,
+            damage: amount,
+            extra: 0.,
+        };
+        if let Some(kindled) = self.entities.mob(slot).ty.hooks.kindled
+            && self.entities.mob(slot).health > 0.
+            && kindled(self, slot, kind)
+        {
+            return false;
+        }
+        let mob = self.entities.mob(slot);
+        if let Some(shrugs_off) = mob.ty.hooks.shrugs_off
+            && mob.health > 0.
+            && !mob.flags.invulnerable()
+            && shrugs_off(mob, kind)
+        {
+            if !kind.has(tags::damage_type::NO_KNOCKBACK) && !self.launch_mob(slot, &blow) {
+                self.knock_mob(slot, &attack);
+            }
+            return attack.cause.is_some();
         }
         let arrow = matches!(source, "minecraft:arrow" | "minecraft:trident");
         let melee = enchanting::damage_tag(source, tags::damage_type::IS_PLAYER_ATTACK);
@@ -1122,22 +1181,12 @@ impl Game {
         // A blast pushes with its own impulse, so only direct hits knock back here.
         if hurt.animate
             && !kind.has(tags::damage_type::NO_KNOCKBACK)
-            && let Some((_, at)) = attack.cause
+            && !self.launch_mob(slot, &blow)
         {
-            let mut away = attack.direction.unwrap_or([pos[0] - at[0], pos[2] - at[2]]);
-            if away[0].hypot(away[1]) < 0.001 {
-                away = [
-                    self.rng.between_f64(-1.0, 1.0),
-                    self.rng.between_f64(-1.0, 1.0),
-                ];
-            }
-            let scale = mob.knockback_scale();
-            if scale > 0.0 {
-                mob.knockback(away, f64::from(0.4_f32) * scale, &mut self.rng);
-            }
+            self.knock_mob(slot, &attack);
         }
         if let Some((attacker, _)) = attack.cause {
-            let tick = mob.ticks;
+            let tick = self.entities.mob(slot).ticks;
             self.entities.attackers.insert(id, (attacker, tick));
             if let Some(struck) = self.entities.mob(slot).ty.hooks.struck {
                 struck(self, slot, attacker, attack.direct == Some(attacker));
@@ -1354,6 +1403,28 @@ impl Game {
         true
     }
 
+    /// Lets the mob's type answer a blow with its own push.
+    pub(super) fn launch_mob(&mut self, slot: Slot, blow: &Blow) -> bool {
+        let launch = self.entities.mob(slot).ty.hooks.launch;
+        launch.is_some_and(|launch| launch(self, slot, blow))
+    }
+
+    /// The usual push away from whoever answers for a blow.
+    fn knock_mob(&mut self, slot: Slot, attack: &HitSource) {
+        let Some((_, at)) = attack.cause else { return };
+        let mob = self.entities.mob_mut(slot);
+        let mut away = attack
+            .direction
+            .unwrap_or([mob.pos[0] - at[0], mob.pos[2] - at[2]]);
+        if away[0].hypot(away[1]) < 0.001 {
+            away = std::array::from_fn(|_| self.rng.between_f64(-1.0, 1.0));
+        }
+        let scale = mob.knockback_scale();
+        if scale > 0.0 {
+            mob.knockback(away, f64::from(0.4_f32) * scale, &mut self.rng);
+        }
+    }
+
     fn use_mob_item(&mut self, index: usize, slot: Slot, hand: Hand) -> bool {
         let mob = self.entities.mob_mut(slot);
         match mob.ty.hooks.item_use {
@@ -1405,8 +1476,14 @@ impl Game {
                 },
             );
         };
-        if self.use_utility_on_mob(index, slot, hand, &held)
-            || self.lead_interaction(index, slot, hand)
+        let pos = self.entities.mob(slot).pos;
+        if self.use_utility_on_mob(index, slot, hand, &held) {
+            let event = glowberry_data::game_event::ENTITY_INTERACT;
+            self.world.game_event(&self.rules, event, pos, false, None);
+            interacted(self);
+            return;
+        }
+        if self.lead_interaction(index, slot, hand)
             || self.use_mount(index, slot, hand, &held)
             || self.riding_interaction(index, slot, hand)
             || self.use_mob_item(index, slot, hand)
@@ -1423,20 +1500,29 @@ impl Game {
             Hand::Main => player.inventory.main_hand(),
             Hand::Off => player.inventory.off_hand(),
         };
-        if tool.item().name() == "minecraft:water_bucket"
+        if let Some(bucket) = self.entities.mob(slot).ty.hooks.bucket()
+            && tool.item().name() == bucket.empty_item()
             && let Some(stack) = vanilla::aquatic::catch(self.entities.mob(slot))
         {
             let mob = self.entities.mob(slot);
-            let bucket = mob.ty.hooks.swimmer.unwrap().bucket.unwrap();
-            let (id, leashed) = (mob.id, mob.flags.leashed());
-            self.entity_sound(bucket.fill, mob.pos, 1.0, 1.0);
+            let (id, pos, leashed) = (mob.id, mob.pos, mob.flags.leashed());
+            if !mob.flags.silent() {
+                self.entity_sound(bucket.fill, pos, 1.0, 1.0);
+            }
+            self.world.game_event(
+                &self.rules,
+                glowberry_data::game_event::ENTITY_INTERACT,
+                pos,
+                false,
+                None,
+            );
             if leashed {
                 self.release_leads(id);
             }
             interacted(self);
             let gone = self.entities.remove_where(|_, other| other == slot);
             self.untrack_entities(&gone);
-            self.finish_bucket(index, hand, stack);
+            self.exchange_bucket(index, hand, stack);
             return;
         }
         let mob = self.entities.mob_mut(slot);

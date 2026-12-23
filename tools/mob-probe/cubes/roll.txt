@@ -1,0 +1,16 @@
+# How each kind of block rolls, falls, floats and bounces.
+each oak_planks blue_ice tnt tube_coral_block packed_ice soul_sand magma_block white_wool dirt stone iron_block shroomlight honeycomb_block | plot roll_$ ; cmd summon sulfur_cube 3.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:$",count:1}}} ; tick 2 ; cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[0.5d,0.0d,0.0d]} ; trace 30
+each oak_planks blue_ice tnt tube_coral_block packed_ice soul_sand magma_block white_wool dirt stone iron_block shroomlight honeycomb_block | plot drop_$ ; cmd summon sulfur_cube 6.5 86 8.5 {Size:1,equipment:{body:{id:"minecraft:$",count:1}}} ; tick 1 ; cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[0.1d,0.0d,0.2d]} ; trace 60
+each oak_planks blue_ice tnt tube_coral_block packed_ice soul_sand magma_block white_wool dirt stone iron_block shroomlight honeycomb_block | plot water_$ ; cmd fill 0 80 0 15 85 15 water ; cmd summon sulfur_cube 6.5 82 8.5 {Size:1,equipment:{body:{id:"minecraft:$",count:1}}} ; tick 1 ; cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[0.1d,0.0d,0.2d]} ; trace 60
+each oak_planks blue_ice tnt tube_coral_block packed_ice soul_sand magma_block white_wool dirt stone iron_block shroomlight honeycomb_block | plot wall_$ ; cmd fill 9 80 0 9 85 15 stone ; cmd summon sulfur_cube 7.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:$",count:1}}} ; tick 2 ; cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[0.8d,0.3d,0.1d]} ; trace 12
+each ice slime_block honey_block soul_sand white_bed hay_block | plot floor_$ ; cmd fill 0 79 0 15 79 15 $ ; cmd summon sulfur_cube 6.5 84 8.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}} ; tick 1 ; cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[0.2d,0.0d,0.1d]} ; trace 60
+plot lava
+cmd fill 0 80 0 15 82 15 lava
+cmd summon sulfur_cube 6.5 81 8.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+trace 28
+plot drown
+cmd fill 0 80 0 15 86 15 water
+cmd summon sulfur_cube 6.5 81 8.5 {Size:2,NoAI:1b}
+cmd summon sulfur_cube 9.5 81 8.5 {Size:1,Age:-2000,NoAI:1b}
+cmd summon sulfur_cube 12.5 81 8.5 {Size:2,NoAI:1b,Air:100s,equipment:{body:{id:"minecraft:dirt",count:1}}}
+trace 5

@@ -571,6 +571,8 @@ pub struct Riding {
     pub rider_offset: fn(&Mob) -> f64,
     pub boat_offset: f64,
     pub leash: Option<Leash>,
+    /// Takes a new lead only while this holds.
+    pub leash_when: Option<fn(&Mob) -> bool>,
     pub saddle: Option<Saddle>,
     pub jockey: Option<Jockey>,
     pub follows_rider: bool,
@@ -589,6 +591,7 @@ impl Riding {
         rider_offset: |_| 0.,
         boat_offset: 0.,
         leash: None,
+        leash_when: None,
         saddle: None,
         jockey: None,
         follows_rider: false,

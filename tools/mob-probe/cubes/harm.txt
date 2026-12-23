@@ -1,0 +1,96 @@
+# Damage, death, and what is left of it.
+plot kills
+cmd attribute Alice attack_speed base set 1000
+cmd summon sulfur_cube 8.5 80 8.5 {Size:0}
+tick 1
+Alice hit last
+tick 2
+cmd damage @e[type=sulfur_cube,limit=1] 100 player_attack by Alice
+tick 25
+cmd kill @e[type=!player]
+tick 25
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1}
+tick 1
+Alice hit last
+tick 2
+cmd damage @e[type=sulfur_cube,limit=1] 100 player_attack by Alice
+tick 25
+cmd kill @e[type=!player]
+tick 25
+cmd summon sulfur_cube 8.5 80 8.5 {Size:2}
+tick 1
+Alice hit last
+tick 2
+cmd damage @e[type=sulfur_cube,limit=1] 100 player_attack by Alice
+tick 25
+cmd kill @e[type=!player]
+tick 25
+cmd summon sulfur_cube 8.5 80 8.5 {Size:3}
+tick 1
+Alice hit last
+tick 2
+cmd damage @e[type=sulfur_cube,limit=1] 100 player_attack by Alice
+tick 25
+cmd kill @e[type=!player]
+tick 25
+plot full
+cmd summon sulfur_cube 8.5 80 8.5 {Size:0,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 1
+cmd damage @e[type=sulfur_cube,limit=1] 1 player_attack by Alice
+tick 2
+cmd damage @e[type=sulfur_cube,limit=1] 100 magic
+tick 25
+cmd kill @e[type=!player]
+tick 25
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 1
+cmd damage @e[type=sulfur_cube,limit=1] 1 player_attack by Alice
+tick 2
+cmd damage @e[type=sulfur_cube,limit=1] 100 magic
+tick 25
+cmd kill @e[type=!player]
+tick 25
+cmd summon sulfur_cube 8.5 80 8.5 {Size:2,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 1
+cmd damage @e[type=sulfur_cube,limit=1] 1 player_attack by Alice
+tick 2
+cmd damage @e[type=sulfur_cube,limit=1] 100 magic
+tick 25
+cmd kill @e[type=!player]
+tick 25
+cmd gamerule mob_drops false
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 1
+tick 2
+cmd damage @e[type=sulfur_cube,limit=1] 100 magic
+tick 25
+cmd kill @e[type=!player]
+tick 25
+cmd gamerule mob_drops true
+plot lava
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 1
+cmd setblock 8 80 8 lava
+tick 26
+plot fall_e
+cmd summon sulfur_cube 8.5 95 9.5 {Size:1}
+trace 26
+plot fall_b
+cmd summon sulfur_cube 8.5 95 9.5 {Size:1,equipment:{body:{id:"minecraft:oak_planks",count:1}}}
+trace 26
+plot anvil
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 2
+cmd summon falling_block 8.5 83 8.5 {BlockState:"minecraft:anvil",Time:1,HurtEntities:1b,FallHurtAmount:2f,FallHurtMax:40}
+trace 14
+plot hazards
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 2
+cmd damage @e[type=sulfur_cube,limit=1] 2 cactus
+trace 1
+cmd damage @e[type=sulfur_cube,limit=1] 2 magic
+trace 1
+cmd damage @e[type=sulfur_cube,limit=1] 3 magic by Alice
+trace 1
+cmd damage @e[type=sulfur_cube,limit=1] 5 lava by Alice
+trace 1

@@ -262,7 +262,7 @@ jobs:
         shard:
           - village-mobs raid villager-breed end portal-entities gravity piston-entities craft stats advancements loot special-crafting maps decor timber slime fire storm warden
           - fortress skeleton hostiles end-eye villager village breed path throw projectiles fish aquatic guardian utility brew combat damage glide execute functions
-          - spawning piglin hopper crafter storage copper wither zombie zombie-variants creeper mob bucket sleep bees effects enchant-effects chat scoreboard admin remote tick
+          - spawning piglin hopper crafter storage copper wither zombie zombie-variants creeper mob bucket sulphur-cube sleep bees effects enchant-effects chat scoreboard admin remote tick
           - enderman nether survival walk-seed-42 plants strider ride companions wildlife minecart boat recipe workstations beacon signs interact consume border trials locations far-mobs
           - special-mobs brush shelves smelt bundles mounts spider redstone sculk walk-flat sea-life ghast illagers cauldron farm farm-animals allay-sniffer transform adventure growth trees spread natural armour-stands command-blocks displays data
     steps:

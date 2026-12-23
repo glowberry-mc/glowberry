@@ -405,7 +405,13 @@ impl Game {
             }
             Some(AttackGoal::Hop(hop)) => {
                 mob.goals.set_hostile(state);
-                return self.hop_goal(slot, target, hop);
+                let aim = target.map(|index| super::cube::Aim {
+                    pos: self.players[index].position,
+                    turns: true,
+                    eager: hop.bite(mob).is_some(),
+                    arrived: false,
+                });
+                return self.hop_goal(slot, aim, hop);
             }
             _ => {}
         }

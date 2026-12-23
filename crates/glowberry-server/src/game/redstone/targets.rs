@@ -87,6 +87,15 @@ impl Game {
                     );
                     return true;
                 }
+                if mob
+                    .ty
+                    .hooks
+                    .dispensed
+                    .is_some_and(|take| take(self, slot, target, stack))
+                {
+                    return true;
+                }
+                let mob = self.entities.mob_mut(slot);
                 let Some(result) =
                     crate::loot::interact(&mut self.world, mob, stack.item(), &mut self.rng)
                 else {
@@ -94,6 +103,15 @@ impl Game {
                 };
                 self.finish_mob_interaction(slot, result, Sound::BLOCKS);
                 return true;
+            }
+            if let Some(take) = mob.ty.hooks.dispensed {
+                if take(self, slot, target, stack) {
+                    return true;
+                }
+                continue;
+            }
+            if !matches!(target, Target::Equip) {
+                continue;
             }
             let (network, sound) = if let Some(rules) = &mob.ty.riding.saddle {
                 if matches!(rules.steering, Steering::Jump | Steering::Swim)

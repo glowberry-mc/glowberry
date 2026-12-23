@@ -311,13 +311,8 @@ impl Game {
         let mob = self.entities.mob(slot);
         let has_riders = self.has_passengers(id);
         let in_tree = mob.vehicle != 0 || has_riders;
-        // Vanilla keeps accumulating push velocity (`Motion`) on NoAI mobs
-        // without moving them, so clearing NoAI launches them. Glowberry still
-        // runs motion on NoAI mobs, so we keep their push velocity at zero:
-        // visible positions match vanilla, while `Motion` and post-NoAI launch
-        // diverge.
-        let self_can_move =
-            mob.health > 0.0 && !mob.no_ai && !has_riders && !mob_on_climbable(&self.world, mob);
+        // One without AI stays put but gathers speed for when it gets some.
+        let self_can_move = mob.health > 0.0 && !has_riders && !mob_on_climbable(&self.world, mob);
         let root_id = if in_tree {
             self.entity_root_id(slot)
         } else {
@@ -364,11 +359,8 @@ impl Game {
                     let other_pos = self.entities.mob(other).pos;
                     if let Some([fx, fz]) = push_delta(other_pos, pos) {
                         let o = self.entities.mob_mut(other);
-                        // Kept at zero on NoAI mobs; see the NoAI comment above.
-                        if !o.no_ai {
-                            o.vel[0] -= fx;
-                            o.vel[2] -= fz;
-                        }
+                        o.vel[0] -= fx;
+                        o.vel[2] -= fz;
                         if self_can_move {
                             let m = self.entities.mob_mut(slot);
                             m.vel[0] += fx;

@@ -164,11 +164,13 @@ impl Game {
                 player.entity_id,
             )
             .map(|pos| {
-                level.emit_game_event(
-                    pos,
-                    glowberry_data::game_event::FLUID_PLACE,
-                    level.block(pos),
-                );
+                if !matches!(bucket, Bucket::Animal(kind) if !kind.wet) {
+                    level.emit_game_event(
+                        pos,
+                        glowberry_data::game_event::FLUID_PLACE,
+                        level.block(pos),
+                    );
+                }
                 if let Bucket::Animal(_) = bucket {
                     let held = player.inventory.slot(super::bows::hand_slot(player, hand));
                     release = Some((pos, held.clone()));
@@ -190,6 +192,11 @@ impl Game {
     pub(super) fn release_bucket(&mut self, pos: BlockPos, stack: &ItemStack) {
         let registry = self.world.mob_registry();
         if let Some(mut mob) = aquatic::release(stack, pos, registry, &mut self.rng) {
+            // A land animal let out into a wall goes on top of it.
+            if mob.ty.hooks.scoop.is_some() && self.rules.counts_as_solid(self.world.block(pos)) {
+                mob.pos[1] += 1.;
+                mob.sync.base = mob.pos;
+            }
             mob.id = self.next_entity_id;
             self.next_entity_id += 1;
             self.entities.add_mob(mob, registry);
@@ -197,6 +204,14 @@ impl Game {
     }
 
     pub(super) fn finish_bucket(&mut self, index: usize, hand: Hand, result: ItemStack) {
+        let player = &mut self.players[index];
+        let slot = super::bows::hand_slot(player, hand);
+        player.statistics.used(player.inventory.slot(slot).item());
+        self.exchange_bucket(index, hand, result);
+    }
+
+    /// Catching an animal doesn't count as using the bucket.
+    pub(super) fn exchange_bucket(&mut self, index: usize, hand: Hand, result: ItemStack) {
         if !result.is_empty() && result.item().name().ends_with("_bucket") {
             self.trigger(
                 index,
@@ -207,13 +222,6 @@ impl Game {
                 },
             );
         }
-        let player = &mut self.players[index];
-        player.statistics.used(
-            player
-                .inventory
-                .slot(super::bows::hand_slot(player, hand))
-                .item(),
-        );
         exchange(&mut self.players[index].inventory, hand, result);
         self.finish_item_exchange(index, hand);
     }

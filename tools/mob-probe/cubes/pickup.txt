@@ -1,0 +1,131 @@
+# Blocks on the ground.
+plot noai
+cmd summon sulfur_cube 8.5 80 9.5 {Size:1,NoAI:1b}
+tick 2
+cmd summon item 8.5 80 9.5 {Item:{id:"minecraft:dirt",count:5},Motion:[0.0d,0.0d,0.0d]}
+trace 30
+plot delay
+cmd summon sulfur_cube 8.5 80 9.5 {Size:1}
+tick 2
+cmd summon item 8.5 80 9.5 {Item:{id:"minecraft:dirt",count:5},Motion:[0.0d,0.0d,0.0d],PickupDelay:30s}
+trace 60
+cmd gamerule mob_griefing false
+plot nogrief
+cmd summon sulfur_cube 8.5 80 9.5 {Size:1}
+tick 2
+cmd summon item 8.5 80 9.5 {Item:{id:"minecraft:dirt",count:5},Motion:[0.0d,0.0d,0.0d]}
+trace 60
+cmd gamerule mob_griefing true
+plot slimeball
+cmd summon sulfur_cube 8.5 80 9.5 {Size:0,Age:-24000}
+tick 2
+cmd summon item 8.5 80 9.5 {Item:{id:"minecraft:slime_ball",count:5},Motion:[0.0d,0.0d,0.0d]}
+trace 60
+plot babydirt
+cmd summon sulfur_cube 8.5 80 9.5 {Size:0,Age:-24000}
+tick 2
+cmd summon item 8.5 80 9.5 {Item:{id:"minecraft:dirt",count:5},Motion:[0.0d,0.0d,0.0d]}
+trace 40
+plot stick
+cmd summon sulfur_cube 8.5 80 9.5 {Size:1}
+tick 2
+cmd summon item 8.5 80 9.5 {Item:{id:"minecraft:stick",count:5},Motion:[0.0d,0.0d,0.0d]}
+trace 40
+plot helmet
+cmd summon sulfur_cube 8.5 80 9.5 {Size:1}
+tick 2
+cmd summon item 8.5 80 9.5 {Item:{id:"minecraft:iron_helmet",count:1},Motion:[0.0d,0.0d,0.0d]}
+trace 40
+plot full
+cmd summon sulfur_cube 8.5 80 9.5 {Size:1,equipment:{body:{id:"minecraft:stone",count:1}}}
+tick 2
+cmd summon item 8.5 80 9.5 {Item:{id:"minecraft:dirt",count:5},Motion:[0.0d,0.0d,0.0d]}
+trace 30
+plot timer
+cmd summon sulfur_cube 8.5 80 9.5 {Size:1,pickup_timer:20}
+tick 2
+cmd summon item 8.5 80 9.5 {Item:{id:"minecraft:dirt",count:5},Motion:[0.0d,0.0d,0.0d]}
+trace 60
+plot tntthrown
+cmd summon sulfur_cube 8.5 80 9.5 {Size:1}
+tick 2
+cmd summon item 8.5 80 9.5 {Item:{id:"minecraft:tnt",count:5},Motion:[0.0d,0.0d,0.0d],Thrower:[I;0,0,0,1]}
+trace 30
+plot box
+cmd summon sulfur_cube 8.5 80 9.5 {Size:1}
+tick 2
+cmd summon item 8.5 80 9.5 {Item:{id:"minecraft:dirt",count:3,components:{"minecraft:custom_name":"Mud"}},Motion:[0.0d,0.0d,0.0d]}
+trace 30
+plot reach0.3
+cmd summon sulfur_cube 8.5 80 9.5 {Size:1,NoGravity:1b}
+cmd effect give @e[type=sulfur_cube] slowness infinite 255 true
+cmd attribute @e[type=sulfur_cube,limit=1] movement_speed base set 0
+tick 1
+cmd summon item 8.8 80 9.5 {Item:{id:"minecraft:dirt",count:1},Motion:[0.0d,0.0d,0.0d],NoGravity:1b}
+trace 30
+plot reach0.5
+cmd summon sulfur_cube 8.5 80 9.5 {Size:1,NoGravity:1b}
+cmd effect give @e[type=sulfur_cube] slowness infinite 255 true
+cmd attribute @e[type=sulfur_cube,limit=1] movement_speed base set 0
+tick 1
+cmd summon item 9.0 80 9.5 {Item:{id:"minecraft:dirt",count:1},Motion:[0.0d,0.0d,0.0d],NoGravity:1b}
+trace 30
+plot reach0.7
+cmd summon sulfur_cube 8.5 80 9.5 {Size:1,NoGravity:1b}
+cmd effect give @e[type=sulfur_cube] slowness infinite 255 true
+cmd attribute @e[type=sulfur_cube,limit=1] movement_speed base set 0
+tick 1
+cmd summon item 9.2 80 9.5 {Item:{id:"minecraft:dirt",count:1},Motion:[0.0d,0.0d,0.0d],NoGravity:1b}
+trace 30
+plot reach0.9
+cmd summon sulfur_cube 8.5 80 9.5 {Size:1,NoGravity:1b}
+cmd effect give @e[type=sulfur_cube] slowness infinite 255 true
+cmd attribute @e[type=sulfur_cube,limit=1] movement_speed base set 0
+tick 1
+cmd summon item 9.4 80 9.5 {Item:{id:"minecraft:dirt",count:1},Motion:[0.0d,0.0d,0.0d],NoGravity:1b}
+trace 30
+plot reach1.1
+cmd summon sulfur_cube 8.5 80 9.5 {Size:1,NoGravity:1b}
+cmd effect give @e[type=sulfur_cube] slowness infinite 255 true
+cmd attribute @e[type=sulfur_cube,limit=1] movement_speed base set 0
+tick 1
+cmd summon item 9.6 80 9.5 {Item:{id:"minecraft:dirt",count:1},Motion:[0.0d,0.0d,0.0d],NoGravity:1b}
+trace 30
+plot reach1.3
+cmd summon sulfur_cube 8.5 80 9.5 {Size:1,NoGravity:1b}
+cmd effect give @e[type=sulfur_cube] slowness infinite 255 true
+cmd attribute @e[type=sulfur_cube,limit=1] movement_speed base set 0
+tick 1
+cmd summon item 9.8 80 9.5 {Item:{id:"minecraft:dirt",count:1},Motion:[0.0d,0.0d,0.0d],NoGravity:1b}
+trace 30
+plot reach1.5
+cmd summon sulfur_cube 8.5 80 9.5 {Size:1,NoGravity:1b}
+cmd effect give @e[type=sulfur_cube] slowness infinite 255 true
+cmd attribute @e[type=sulfur_cube,limit=1] movement_speed base set 0
+tick 1
+cmd summon item 10.0 80 9.5 {Item:{id:"minecraft:dirt",count:1},Motion:[0.0d,0.0d,0.0d],NoGravity:1b}
+trace 30
+plot reach1.8
+cmd summon sulfur_cube 8.5 80 9.5 {Size:1,NoGravity:1b}
+cmd effect give @e[type=sulfur_cube] slowness infinite 255 true
+cmd attribute @e[type=sulfur_cube,limit=1] movement_speed base set 0
+tick 1
+cmd summon item 10.3 80 9.5 {Item:{id:"minecraft:dirt",count:1},Motion:[0.0d,0.0d,0.0d],NoGravity:1b}
+trace 30
+plot peace
+cmd difficulty peaceful
+cmd summon sulfur_cube 8.5 80 9.5 {Size:1}
+trace 10
+cmd difficulty normal
+plot shears_ground
+cmd summon sulfur_cube 8.5 80 9.5 {Size:1,NoGravity:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+cmd effect give @e[type=sulfur_cube] slowness infinite 255 true
+cmd attribute @e[type=sulfur_cube,limit=1] movement_speed base set 0
+tick 3
+cmd item replace entity Alice weapon.mainhand with shears
+Alice at 8.5 80 7.5
+Alice tap e1 0 0.5 0
+tick 1
+Alice at 8.5 80 2.5
+tick 60
+trace 50

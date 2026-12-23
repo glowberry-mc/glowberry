@@ -181,11 +181,7 @@ fn falling_player_and_pig_trample_planted_soil() {
     edit(&mut game, P, block::FARMLAND);
     edit(&mut game, TOP, block::CARROTS);
     let pig = game
-        .summon(
-            "minecraft:pig",
-            [8.5, 83.0, 8.5],
-            Compound::new().with("NoAI", true),
-        )
+        .summon("minecraft:pig", [8.5, 83.0, 8.5], Compound::new())
         .unwrap();
     for _ in 0..20 {
         game.tick_entities();

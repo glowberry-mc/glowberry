@@ -41,7 +41,7 @@ pub(super) struct Shot {
 }
 
 #[derive(Clone, Copy, Default)]
-pub(super) struct HitSource {
+pub(crate) struct HitSource {
     pub cause: Option<(i32, [f64; 3])>,
     pub direct: Option<i32>,
     pub direction: Option<[f64; 2]>,

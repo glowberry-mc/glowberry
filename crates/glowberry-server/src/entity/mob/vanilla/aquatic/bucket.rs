@@ -6,9 +6,15 @@ use glowberry_protocol::item::{
     Component, ComponentPatch, ComponentType, ComponentValue, CompoundData,
 };
 
+/// What a bucket's item says about the animal inside.
+pub type Contents = SmallVec<[(ComponentType, Option<Component>); 5]>;
+
 pub fn catch(mob: &Mob) -> Option<ItemStack> {
-    let kind = mob.ty.hooks.swimmer?;
-    let item = kind.bucket?.item;
+    let hooks = &mob.ty.hooks;
+    let item = hooks.bucket()?.item;
+    if hooks.scoop.is_some_and(|scoop| !(scoop.ready)(mob)) {
+        return None;
+    }
     let mut data = Compound::new().with("Health", mob.health);
     for (name, enabled) in [
         ("NoAI", mob.no_ai),
@@ -24,14 +30,19 @@ pub fn catch(mob: &Mob) -> Option<ItemStack> {
             data.insert(name, true);
         }
     }
-    if kind.growth != Growth::Fixed {
-        data.insert("Age", mob.age);
-        data.insert("AgeLocked", mob.flags.age_locked());
+    let mut changes = Contents::new();
+    if let Some(scoop) = hooks.scoop {
+        (scoop.pack)(mob, &mut data, &mut changes);
     }
-    if kind.goal == SwimGoal::Hunt && hunting_delay(mob) != 0 {
-        data.insert("HuntingCooldown", i64::from(hunting_delay(mob)));
+    if let Some(kind) = hooks.swimmer {
+        if kind.growth != Growth::Fixed {
+            data.insert("Age", mob.age);
+            data.insert("AgeLocked", mob.flags.age_locked());
+        }
+        if kind.goal == SwimGoal::Hunt && hunting_delay(mob) != 0 {
+            data.insert("HuntingCooldown", i64::from(hunting_delay(mob)));
+        }
     }
-    let mut changes = SmallVec::<[_; 5]>::new();
     let mut add =
         |name, component| changes.push((ComponentType::from_name(name).unwrap(), Some(component)));
     if let Some(name) = mob.extra.as_ref().and_then(|v| v.get("CustomName")) {
@@ -42,7 +53,7 @@ pub fn catch(mob: &Mob) -> Option<ItemStack> {
         Component::CustomData(CompoundData::new(data)),
     );
     let mut field = |name, value| add(name, Component::Other(ComponentValue::VarInt(value)));
-    match kind.appearance {
+    match hooks.swimmer.map_or(Plain, |kind| kind.appearance) {
         Pattern => {
             let packed = pattern(mob);
             field("minecraft:tropical_fish/pattern", packed & 0xffff);
@@ -68,17 +79,19 @@ pub fn release(stack: &ItemStack, at: BlockPos, mobs: &MobRegistry, rng: &mut Rn
         f64::from(at.z) + 0.5,
     ];
     let mut mob = Mob::new(ty, crate::host::uuid().as_u128(), pos);
-    let kind = mob.ty.hooks.swimmer?;
-    initialise(&mut mob, rng);
-    mob.state[0] = 1;
-    mob.yaw = rng.next_f32() * 360.0;
+    let kind = mob.ty.hooks.swimmer;
+    if kind.is_some() {
+        initialise(&mut mob, rng);
+        mob.state[0] = 1;
+    }
+    mob.yaw = rng.next_f32() * 360.0 - 180.0;
     mob.head_yaw = mob.yaw;
     let component = |name| stack.patch()?.get(ComponentType::from_name(name)?)?;
     let field = |name, default| match component(name) {
         Some(Component::Other(ComponentValue::VarInt(value))) => *value,
         _ => default,
     };
-    match kind.appearance {
+    match kind.map_or(Plain, |kind| kind.appearance) {
         Size => mob.state[1] = field("minecraft:salmon/size", 1).clamp(0, 2) as u8,
         Pattern => {
             let default = pattern(&mob);
@@ -113,10 +126,10 @@ pub fn release(stack: &ItemStack, at: BlockPos, mobs: &MobRegistry, rng: &mut Rn
         if let Some(health) = data.float("Health").filter(|v| v.is_finite()) {
             mob.health = health.clamp(0.0, mob.max_health());
         }
-        if kind.growth != Growth::Fixed {
+        if kind.is_some_and(|kind| kind.growth != Growth::Fixed) {
             mob.age = data.int("Age").unwrap_or_default();
         }
-        if kind.goal == SwimGoal::Hunt {
+        if kind.is_some_and(|kind| kind.goal == SwimGoal::Hunt) {
             set_hunting_delay(
                 &mut mob,
                 data.long("HuntingCooldown")
@@ -127,6 +140,13 @@ pub fn release(stack: &ItemStack, at: BlockPos, mobs: &MobRegistry, rng: &mut Rn
     }
     if !extra.is_empty() {
         mob.extra = Some(Arc::new(extra));
+    }
+    if let Some(scoop) = mob.ty.hooks.scoop {
+        let data = match component("minecraft:bucket_entity_data") {
+            Some(Component::CustomData(data)) => data.as_compound(),
+            _ => &Compound::new(),
+        };
+        (scoop.unpack)(&mut mob, stack, data);
     }
     Some(mob)
 }

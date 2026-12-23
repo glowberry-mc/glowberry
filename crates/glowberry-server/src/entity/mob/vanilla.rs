@@ -48,6 +48,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
     registry.register(strider::NAME, &strider::STRIDER);
     registry.register("minecraft:magma_cube", &cube::MAGMA_CUBE);
     registry.register("minecraft:slime", &cube::SLIME);
+    registry.register(sulfur::NAME, &sulfur::CUBE);
     registry.register("minecraft:silverfish", &endermite::SILVERFISH);
     registry.register(
         "minecraft:wither_skeleton",
@@ -110,6 +111,7 @@ pub(crate) mod sniffer;
 pub(crate) mod spider;
 pub(crate) mod storm;
 pub(crate) mod strider;
+pub(crate) mod sulfur;
 pub(crate) mod turtle;
 mod villager;
 pub(crate) mod warden;

@@ -2,7 +2,7 @@
 //! state fits in the existing mob bytes and is saved only where vanilla does.
 
 mod bucket;
-pub use bucket::{catch, release};
+pub use bucket::{Contents, catch, release};
 mod movement;
 pub(super) const WATER: movement::Water = movement::Water::FISH;
 pub(super) const AMPHIBIOUS: movement::Water = movement::Water::AXOLOTL;
@@ -26,10 +26,23 @@ pub struct WaterColumn<'a> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Bucket {
     pub item: &'static str,
+    /// Whether the animal shares it with water, or goes in an empty one.
+    pub wet: bool,
     pub fill: &'static str,
     pub empty: &'static str,
     pub release: &'static str,
     pub dry_release: &'static str,
+}
+
+impl Bucket {
+    /// What it was before the animal went in.
+    pub fn empty_item(&self) -> &'static str {
+        if self.wet {
+            "minecraft:water_bucket"
+        } else {
+            "minecraft:bucket"
+        }
+    }
 }
 
 /// The optional synchronised appearance occupies the same four inline bytes.
@@ -155,6 +168,7 @@ const JET: Swimmer = Swimmer {
 const fn fish_bucket(item: &'static str, release: &'static str) -> Option<Bucket> {
     Some(Bucket {
         item,
+        wet: true,
         fill: "minecraft:item.bucket.fill_fish",
         empty: "minecraft:item.bucket.empty_fish",
         release,
@@ -272,6 +286,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
             spawn: Some(|c| tags::block::AXOLOTLS_SPAWNABLE_ON.contains(c.blocks[0].block().0)),
             bucket: Some(Bucket {
                 item: "minecraft:axolotl_bucket",
+                wet: true,
                 fill: "minecraft:item.bucket.fill_axolotl",
                 empty: "minecraft:item.bucket.empty_axolotl",
                 release: "minecraft:entity.axolotl.idle_water",
@@ -299,6 +314,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
             flop: Some("minecraft:entity.tadpole.flop"),
             bucket: Some(Bucket {
                 item: "minecraft:tadpole_bucket",
+                wet: true,
                 fill: "minecraft:item.bucket.fill_tadpole",
                 empty: "minecraft:item.bucket.empty_tadpole",
                 release: "",

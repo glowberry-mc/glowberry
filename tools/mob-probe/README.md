@@ -257,7 +257,7 @@ Regional equipment rolls, chicken jockeys and collisions with dormant
 mobs remain outside this cycle.
 
 - Unsupported monsters include bogged, drowned, husk, parched,
-  sulphur cube, witch and zombie villager.
+  witch and zombie villager.
 - Unsupported creatures include armadillo, fox, frog, goat,
   mooshroom, ocelot, panda, parrot, polar bear, rabbit, turtle
   and wolf.
@@ -1575,6 +1575,43 @@ The replay leaves out what Glowberry lacks for every entity: sliding down
 honey blocks, the wither rose's effect and the `projectile_shoot` event of
 a summoned projectile. It makes the script's `/data` and `/item` edits itself.
 
+## Sulphur cubes
+
+The scripts in `cubes` run the same way:
+
+```sh
+ref=$(mktemp -d)
+tools/mob-probe/run.sh "$ref" script "$PWD"/tools/mob-probe/cubes/*.txt
+GLOWBERRY_CUBE_TRACE="$ref" cargo test -p glowberry-server --lib cubes_match_vanilla
+```
+
+Set `GLOWBERRY_CUBE_FAULTS` to a file for the full list of differences.
+`rules` tries 64 seeds to see whether one may spawn in a block. `move` is a
+step the client reports.
+
+| Script | Covers |
+| --- | --- |
+| `items` | Sizes, feeding, putting blocks in, shears and spawn eggs |
+| `roll` | How each kind of block rolls, falls, floats and bounces |
+| `hits`, `shove` | Hits from every angle, and being walked into |
+| `shots`, `harm` | Projectiles, blasts, other mobs, damage, death and splitting |
+| `contact` | Hot and cold blocks, sticking, leads and seats |
+| `pickup` | Blocks and slimeballs on the ground |
+| `tnt` | Fuses, power, fire and the blast |
+| `bucket`, `dispense` | Buckets by hand and what a dispenser can do |
+| `place` | Where one can spawn |
+
+An empty cube hops at random, so the replay then checks everything but where
+it is. Known differences:
+
+* Vanilla's server moves a player who walks into a cube as well. Glowberry
+  leaves that to their client.
+* A fireball that nobody shot throws a cube the right way but up to 40 per
+  cent too far.
+* A zoglin only hunts players here, so it leaves cubes alone. Mobs pass
+  through boats instead of standing on them.
+* A meal leaves nothing in `ForcedAge`, as with every baby animal.
+
 ## Displays, interactions and markers
 
 The same `script` mode runs these plots, about two minutes in all:
@@ -1783,11 +1820,6 @@ vehicles.
 
 Known differences:
 
-* `NoAI` mobs: vanilla keeps accumulating push velocity (`Motion`) on a
-  `NoAI` mob without moving it (so clearing `NoAI` launches it), whereas
-  Glowberry still runs motion on `NoAI` mobs and keeps their push velocity
-  at zero so visible positions match while `Motion` and post-`NoAI` launch
-  diverge.
 * Horse seat offset (tracked in #259): vanilla's horizontal horse seat
   offset clips a 1x1 pit wall and suffocates a mob rider, whereas
   Glowberry's seat sits clear of the wall. The replay leaves the two horse

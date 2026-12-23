@@ -219,7 +219,16 @@ impl Mob {
                     },
                 })
             });
-        (base, modifiers)
+        let loaded = self.ballast().map_or(&[][..], |load| load.modifiers);
+        let loaded = loaded
+            .iter()
+            .filter(move |modifier| modifier.attribute == name)
+            .map(|modifier| AttributeModifier {
+                id: modifier.id,
+                amount: modifier.amount,
+                operation: modifier.operation.into(),
+            });
+        (base, modifiers.chain(loaded))
     }
 }
 

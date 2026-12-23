@@ -1,0 +1,485 @@
+# Being walked into, and rolling into others.
+each oak_planks blue_ice tube_coral_block white_wool dirt stone iron_block soul_sand honeycomb_block | plot walk_$ ; Alice at 8.5 80 6.5 0 0 ; tick 1 ; cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:$",count:1}}} ; tick 4 ; Alice move 8.5 80 6.7 ; trace 1 ; Alice move 8.5 80 6.9 ; trace 1 ; Alice move 8.5 80 7.1 ; trace 1 ; Alice move 8.5 80 7.3 ; trace 1 ; Alice move 8.5 80 7.5 ; trace 1 ; Alice move 8.5 80 7.7 ; trace 1 ; Alice move 8.5 80 7.9 ; trace 1 ; Alice move 8.5 80 8.1 ; trace 1 ; Alice move 8.5 80 8.3 ; trace 1 ; Alice move 8.5 80 8.5 ; trace 1 ; Alice move 8.5 80 8.7 ; trace 1 ; Alice move 8.5 80 8.9 ; trace 1 ; trace 6
+plot walk_empty
+Alice at 8.5 80 6.5 0 0
+tick 1
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1}
+tick 4
+Alice move 8.5 80 6.7
+trace 1
+Alice move 8.5 80 6.9
+trace 1
+Alice move 8.5 80 7.1
+trace 1
+Alice move 8.5 80 7.3
+trace 1
+Alice move 8.5 80 7.5
+trace 1
+Alice move 8.5 80 7.7
+trace 1
+Alice move 8.5 80 7.9
+trace 1
+Alice move 8.5 80 8.1
+trace 1
+Alice move 8.5 80 8.3
+trace 1
+Alice move 8.5 80 8.5
+trace 1
+Alice move 8.5 80 8.7
+trace 1
+Alice move 8.5 80 8.9
+trace 1
+trace 6
+plot walk_fast
+Alice at 8.5 80 6.5 0 0
+tick 1
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 4
+Alice move 8.5 80 7.0
+trace 1
+Alice move 8.5 80 7.5
+trace 1
+Alice move 8.5 80 8.0
+trace 1
+Alice move 8.5 80 8.5
+trace 1
+Alice move 8.5 80 9.0
+trace 1
+Alice move 8.5 80 9.5
+trace 1
+trace 6
+plot walk_slow
+Alice at 8.5 80 7.5 0 0
+tick 1
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 4
+Alice move 8.5 80 7.55
+trace 1
+Alice move 8.5 80 7.6
+trace 1
+Alice move 8.5 80 7.65
+trace 1
+Alice move 8.5 80 7.7
+trace 1
+Alice move 8.5 80 7.75
+trace 1
+Alice move 8.5 80 7.8
+trace 1
+Alice move 8.5 80 7.85
+trace 1
+Alice move 8.5 80 7.9
+trace 1
+Alice move 8.5 80 7.95
+trace 1
+Alice move 8.5 80 8.0
+trace 1
+Alice move 8.5 80 8.05
+trace 1
+Alice move 8.5 80 8.1
+trace 1
+Alice move 8.5 80 8.15
+trace 1
+Alice move 8.5 80 8.2
+trace 1
+Alice move 8.5 80 8.25
+trace 1
+Alice move 8.5 80 8.3
+trace 1
+Alice move 8.5 80 8.35
+trace 1
+Alice move 8.5 80 8.4
+trace 1
+Alice move 8.5 80 8.45
+trace 1
+Alice move 8.5 80 8.5
+trace 1
+Alice move 8.5 80 8.55
+trace 1
+Alice move 8.5 80 8.6
+trace 1
+Alice move 8.5 80 8.65
+trace 1
+Alice move 8.5 80 8.7
+trace 1
+Alice move 8.5 80 8.75
+trace 1
+Alice move 8.5 80 8.8
+trace 1
+Alice move 8.5 80 8.85
+trace 1
+Alice move 8.5 80 8.9
+trace 1
+Alice move 8.5 80 8.95
+trace 1
+Alice move 8.5 80 9.0
+trace 1
+trace 6
+plot walk_side
+Alice at 8.5 80 6.5 0 0
+tick 1
+cmd summon sulfur_cube 8.8 80 8.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 4
+Alice move 8.5 80 6.7
+trace 1
+Alice move 8.5 80 6.9
+trace 1
+Alice move 8.5 80 7.1
+trace 1
+Alice move 8.5 80 7.3
+trace 1
+Alice move 8.5 80 7.5
+trace 1
+Alice move 8.5 80 7.7
+trace 1
+Alice move 8.5 80 7.9
+trace 1
+Alice move 8.5 80 8.1
+trace 1
+Alice move 8.5 80 8.3
+trace 1
+Alice move 8.5 80 8.5
+trace 1
+Alice move 8.5 80 8.7
+trace 1
+Alice move 8.5 80 8.9
+trace 1
+trace 6
+plot walk_s0
+Alice at 8.5 80 6.5 0 0
+tick 1
+cmd summon sulfur_cube 8.5 80 8.5 {Size:0,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 4
+Alice move 8.5 80 6.7
+trace 1
+Alice move 8.5 80 6.9
+trace 1
+Alice move 8.5 80 7.1
+trace 1
+Alice move 8.5 80 7.3
+trace 1
+Alice move 8.5 80 7.5
+trace 1
+Alice move 8.5 80 7.7
+trace 1
+Alice move 8.5 80 7.9
+trace 1
+Alice move 8.5 80 8.1
+trace 1
+Alice move 8.5 80 8.3
+trace 1
+Alice move 8.5 80 8.5
+trace 1
+Alice move 8.5 80 8.7
+trace 1
+Alice move 8.5 80 8.9
+trace 1
+trace 6
+plot walk_s3
+Alice at 8.5 80 5.5 0 0
+tick 1
+cmd summon sulfur_cube 8.5 80 8.5 {Size:3,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 4
+Alice move 8.5 80 5.7
+trace 1
+Alice move 8.5 80 5.9
+trace 1
+Alice move 8.5 80 6.1
+trace 1
+Alice move 8.5 80 6.3
+trace 1
+Alice move 8.5 80 6.5
+trace 1
+Alice move 8.5 80 6.7
+trace 1
+Alice move 8.5 80 6.9
+trace 1
+Alice move 8.5 80 7.1
+trace 1
+Alice move 8.5 80 7.3
+trace 1
+Alice move 8.5 80 7.5
+trace 1
+Alice move 8.5 80 7.7
+trace 1
+Alice move 8.5 80 7.9
+trace 1
+trace 6
+Alice sprint true
+plot walk_sprint
+Alice at 8.5 80 6.5 0 0
+tick 1
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 4
+Alice move 8.5 80 6.78
+trace 1
+Alice move 8.5 80 7.06
+trace 1
+Alice move 8.5 80 7.34
+trace 1
+Alice move 8.5 80 7.62
+trace 1
+Alice move 8.5 80 7.9
+trace 1
+Alice move 8.5 80 8.18
+trace 1
+Alice move 8.5 80 8.46
+trace 1
+Alice move 8.5 80 8.74
+trace 1
+Alice move 8.5 80 9.02
+trace 1
+Alice move 8.5 80 9.3
+trace 1
+trace 6
+Alice sprint false
+Alice sneak true
+plot walk_sneak
+Alice at 8.5 80 7.3 0 0
+tick 1
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 4
+Alice move 8.5 80 7.36
+trace 1
+Alice move 8.5 80 7.42
+trace 1
+Alice move 8.5 80 7.48
+trace 1
+Alice move 8.5 80 7.54
+trace 1
+Alice move 8.5 80 7.6
+trace 1
+Alice move 8.5 80 7.66
+trace 1
+Alice move 8.5 80 7.72
+trace 1
+Alice move 8.5 80 7.78
+trace 1
+Alice move 8.5 80 7.84
+trace 1
+Alice move 8.5 80 7.9
+trace 1
+Alice move 8.5 80 7.96
+trace 1
+Alice move 8.5 80 8.02
+trace 1
+Alice move 8.5 80 8.08
+trace 1
+Alice move 8.5 80 8.14
+trace 1
+Alice move 8.5 80 8.2
+trace 1
+Alice move 8.5 80 8.26
+trace 1
+Alice move 8.5 80 8.32
+trace 1
+Alice move 8.5 80 8.38
+trace 1
+Alice move 8.5 80 8.44
+trace 1
+Alice move 8.5 80 8.5
+trace 1
+Alice move 8.5 80 8.56
+trace 1
+Alice move 8.5 80 8.62
+trace 1
+Alice move 8.5 80 8.68
+trace 1
+Alice move 8.5 80 8.74
+trace 1
+Alice move 8.5 80 8.8
+trace 1
+trace 6
+Alice sneak false
+plot cube_cube
+Alice at 8.5 80 5.5 0 0
+tick 1
+cmd summon sulfur_cube 8.5 80 9.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 4
+cmd summon sulfur_cube 8.6 80 9.2 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+trace 8
+plot pig
+Alice at 8.5 80 5.5 0 0
+tick 1
+cmd summon sulfur_cube 8.5 80 9.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 4
+cmd summon pig 8.6 80 9.0 {NoAI:1b}
+trace 8
+plot cow_ai
+Alice at 8.5 80 5.5 0 0
+tick 1
+cmd summon sulfur_cube 8.5 80 9.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 4
+cmd summon cow 8.6 80 9.0 {}
+trace 8
+plot golem
+Alice at 8.5 80 5.5 0 0
+tick 1
+cmd summon sulfur_cube 8.5 80 9.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 4
+cmd summon iron_golem 8.6 80 9.0 {NoAI:1b}
+trace 8
+plot boat
+Alice at 8.5 80 5.5 0 0
+tick 1
+cmd summon sulfur_cube 8.5 80 9.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 4
+cmd summon oak_boat 8.6 80 9.0 {}
+trace 8
+plot cart
+Alice at 8.5 80 5.5 0 0
+tick 1
+cmd summon sulfur_cube 8.5 80 9.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 4
+cmd summon minecart 8.6 80 9.0 {}
+trace 8
+plot cube_empty
+Alice at 8.5 80 5.5 0 0
+tick 1
+cmd summon sulfur_cube 8.5 80 9.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 4
+cmd summon sulfur_cube 8.6 80 9.2 {Size:1,NoAI:1b}
+trace 8
+plot villager
+Alice at 8.5 80 5.5 0 0
+tick 1
+cmd summon sulfur_cube 8.5 80 9.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 4
+cmd summon villager 8.6 80 9.2 {NoAI:1b}
+trace 8
+plot hitcube
+cmd summon sulfur_cube 8.5 80 9.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+cmd summon sulfur_cube 8.5 80 6.5 {Motion:[0d,0d,0.6d],Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 4
+trace 12
+plot hitpig
+cmd summon pig 8.5 80 8.5 {NoAI:1b}
+cmd summon sulfur_cube 8.5 80 6.5 {Size:1,equipment:{body:{id:"minecraft:iron_block",count:1}}}
+tick 4
+cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[0.0d,0.0d,0.6d]}
+trace 8
+plot p0
+Alice at 8.5 80 7.85 0 0
+tick 1
+cmd summon sulfur_cube 8.5 80 9.0 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 2
+Alice move 8.5 80 7.9
+trace 1
+plot p4
+Alice at 8.5 80 7.67 0 0
+tick 1
+cmd summon sulfur_cube 8.5 80 9.0 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 2
+Alice move 8.5 80 7.72
+trace 1
+plot p8
+Alice at 8.5 80 7.55 0 0
+tick 1
+cmd summon sulfur_cube 8.5 80 9.0 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 2
+Alice move 8.5 80 7.6
+trace 1
+plot p12
+Alice at 8.5 80 7.46 0 0
+tick 1
+cmd summon sulfur_cube 8.5 80 9.0 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 2
+Alice move 8.5 80 7.76
+trace 1
+plot p16
+Alice at 8.5 80 7.38 0 0
+tick 1
+cmd summon sulfur_cube 8.5 80 9.0 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 2
+Alice move 8.5 80 7.68
+trace 1
+plot p20
+Alice at 8.5 80 8.3 0 0
+tick 1
+cmd summon sulfur_cube 8.5 80 9.0 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 2
+Alice move 8.5 80 8.1
+trace 1
+plot p24
+Alice at 8.3 80 7.9 0 0
+tick 1
+cmd summon sulfur_cube 8.5 80 9.0 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 2
+Alice move 8.5 80 7.9
+trace 1
+plot p28
+Alice at 8.1 80 7.6 0 0
+tick 1
+cmd summon sulfur_cube 8.5 80 9.0 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 2
+Alice move 8.3 80 7.8
+trace 1
+plot p36
+Alice at 8.5 81 7.8 0 0
+tick 1
+cmd summon sulfur_cube 8.5 81.6 9.0 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 2
+Alice move 8.5 81 8.0
+trace 1
+plot p40
+Alice at 8.5 81 7.8 0 0
+tick 1
+cmd summon sulfur_cube 8.5 82.2 9.0 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 2
+Alice move 8.5 81 8.0
+trace 1
+plot p44
+Alice at 8.5 81 7.8 0 0
+tick 1
+cmd summon sulfur_cube 8.5 82.9 9.0 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 2
+Alice move 8.5 81 8.0
+trace 1
+plot p48
+Alice at 8.5 80 7.8 0 0
+tick 1
+cmd summon sulfur_cube 8.5 80 9.0 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:oak_planks",count:1}}}
+tick 2
+Alice move 8.5 80 8.0
+trace 1
+plot p52
+Alice at 8.5 80 7.8 0 0
+tick 1
+cmd summon sulfur_cube 8.5 80 9.0 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 2
+Alice move 8.5 80 8.0
+trace 1
+plot p56
+Alice at 8.5 80 7.8 0 0
+tick 1
+cmd summon sulfur_cube 8.5 80 9.0 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:blue_ice",count:1}}}
+tick 2
+Alice move 8.5 80 8.0
+trace 1
+plot p60
+Alice at 8.5 80 7.8 0 0
+tick 1
+cmd summon sulfur_cube 8.5 80 9.0 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:soul_sand",count:1}}}
+tick 2
+Alice move 8.5 80 8.0
+trace 1
+plot p64
+Alice at 8.5 80 7.86 0 0
+tick 1
+cmd summon sulfur_cube 8.5 80 9.0 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:stone",count:1}}}
+tick 2
+Alice move 8.5 80 8.0
+trace 1
+plot p68
+Alice at 8.5 80 7.97 0 0
+tick 1
+cmd summon sulfur_cube 8.5 80 9.0 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:honeycomb_block",count:1}}}
+tick 2
+Alice move 8.5 80 8.0
+trace 1
+plot p72
+Alice at 8.5 80 7.8 0 0
+tick 1
+cmd summon sulfur_cube 8.5 80 9.0 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 2
+Alice move 8.5 80.5 8.0
+trace 1

@@ -120,6 +120,7 @@ mod plugins;
 mod portals;
 mod potions;
 mod projectiles;
+pub(crate) use projectiles::HitSource;
 mod props;
 mod push;
 mod raids;
@@ -3436,6 +3437,7 @@ mod tests {
     mod archaeology;
     mod border;
     mod command_blocks;
+    mod cubes;
     mod displays;
     mod fluids;
     mod gamerules;

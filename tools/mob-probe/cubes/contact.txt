@@ -1,0 +1,108 @@
+# Hot and cold blocks, leads and seats.
+plot hot_player
+Alice at 8.5 80 7.2
+tick 1
+cmd summon sulfur_cube 8.5 80 9.5 {Size:1,equipment:{body:{id:"minecraft:magma_block",count:1}}}
+tick 3
+Alice move 8.6 80 8.0
+tick 1
+Alice move 8.6 80 9.2
+trace 45
+plot hot_near
+cmd summon sulfur_cube 8.5 80 9.5 {Size:1,equipment:{body:{id:"minecraft:magma_block",count:1}}}
+tick 3
+cmd summon pig 8.5 80 10.42 {NoAI:1b}
+trace 25
+plot hot_pig
+cmd summon sulfur_cube 8.5 80 9.5 {Size:1,equipment:{body:{id:"minecraft:magma_block",count:1}}}
+tick 3
+cmd summon pig 8.6 80 9.4 {NoAI:1b}
+cmd summon blaze 8.5 80 9.4 {NoAI:1b}
+cmd summon armor_stand 8.5 80 9.4
+cmd summon item 8.5 80 9.4 {Item:{id:"minecraft:stick",count:1}}
+cmd summon sulfur_cube 8.5 80 9.4 {Size:1,NoAI:1b}
+trace 25
+plot hot_noai
+cmd summon sulfur_cube 8.5 80 9.5 {Size:1,NoAI:1b,equipment:{body:{id:"minecraft:magma_block",count:1}}}
+cmd summon pig 8.6 80 9.4 {NoAI:1b}
+trace 15
+plot cold
+cmd fill 0 79 0 15 79 15 water
+cmd setblock 8 79 9 ice
+cmd summon sulfur_cube 8.5 80 9.5 {Size:1,equipment:{body:{id:"minecraft:blue_ice",count:1}}}
+tick 3
+cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[0.3d,0.0d,0.0d]}
+trace 25
+cmd fill 0 79 0 15 79 15 stone
+plot cold_still
+cmd fill 0 79 0 15 79 15 water
+cmd setblock 8 79 9 stone
+cmd summon sulfur_cube 8.5 80 9.5 {Size:1,equipment:{body:{id:"minecraft:blue_ice",count:1}}}
+trace 5
+cmd fill 0 79 0 15 79 15 water replace frosted_ice
+trace 10
+cmd fill 0 79 0 15 79 15 stone
+plot stuck_honeycomb_block
+Alice at 8.5 80 7.2
+tick 1
+cmd summon sulfur_cube 8.5 80 9.5 {Size:1,equipment:{body:{id:"minecraft:honeycomb_block",count:1}}}
+tick 3
+Alice move 8.6 80 8.0
+tick 1
+Alice move 8.6 80 9.2
+trace 4
+cmd summon pig 8.5 81.2 9.5 {}
+trace 20
+plot top_honeycomb_block
+cmd summon sulfur_cube 8.5 80 9.5 {Size:1,equipment:{body:{id:"minecraft:honeycomb_block",count:1}}}
+tick 3
+cmd summon pig 8.5 83 9.5 {}
+trace 25
+plot stuck_dirt
+Alice at 8.5 80 7.2
+tick 1
+cmd summon sulfur_cube 8.5 80 9.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 3
+Alice move 8.6 80 8.0
+tick 1
+Alice move 8.6 80 9.2
+trace 4
+cmd summon pig 8.5 81.2 9.5 {}
+trace 20
+plot lead_empty
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1}
+tick 2
+cmd item replace entity Alice weapon.mainhand with lead 3
+Alice tap e1 0 0.5 0
+trace 2
+plot lead_block
+cmd summon sulfur_cube 8.5 80 9.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 2
+cmd item replace entity Alice weapon.mainhand with lead 3
+Alice at 8.5 80 7.5
+Alice tap e1 0 0.5 0
+trace 2
+Alice at 8.5 80 1.5
+trace 15
+Alice at 8.5 80 5.0
+Alice tap e1 0 0.5 0
+trace 2
+plot boat
+cmd summon sulfur_cube 8.5 80 9.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+cmd summon oak_boat 8.5 80 9.5
+trace 5
+plot leadshear
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 2
+cmd item replace entity Alice weapon.mainhand with lead
+Alice tap e1 0 0.5 0
+cmd item replace entity Alice weapon.mainhand with air
+tick 2
+cmd item replace entity Alice weapon.mainhand with oak_planks
+Alice tap e1 0 0.5 0
+tick 1
+cmd item replace entity Alice weapon.mainhand with shears
+Alice tap e1 0 0.5 0
+trace 2
+Alice tap e1 0 0.5 0
+trace 2

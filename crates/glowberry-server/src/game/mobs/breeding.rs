@@ -357,6 +357,9 @@ impl Game {
     }
 
     pub(in crate::game) fn add_bred_mob(&mut self, mut child: Mob) {
+        if let Some(born) = child.ty.hooks.born {
+            born(&mut child);
+        }
         child.set_age(child.ty.hooks.baby_age);
         child.id = self.next_entity_id;
         self.next_entity_id += 1;

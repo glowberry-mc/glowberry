@@ -151,6 +151,13 @@ impl Game {
 
     /// An event that a mob answers for whoever's turn it is.
     pub(super) fn mob_event(&mut self, slot: Slot, event: u16, at: [f64; 3]) {
+        // With nobody listening, a replay still wants to know.
+        #[cfg(test)]
+        if !self.world.listening()
+            && let Some(trace) = &mut self.world.trace
+        {
+            trace.push(crate::world::Traced::Heard(event, at));
+        }
         if self.world.listening() {
             let cause = self.entity_cause(slot);
             self.world

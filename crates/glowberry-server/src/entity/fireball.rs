@@ -182,9 +182,7 @@ impl Fireball {
 
     /// This tick's velocity, including acceleration and drag.
     pub fn accelerate(&mut self, wet: bool) {
-        if self.thrown.is_some() || matches!(self.blast, Some(Blast::Skull { .. })) {
-            self.flight_ticks = self.flight_ticks.saturating_add(1);
-        }
+        self.flight_ticks = self.flight_ticks.saturating_add(1);
         if let Some(kind) = self.thrown {
             if kind == Thrown::Spit {
                 self.removed |= wet;

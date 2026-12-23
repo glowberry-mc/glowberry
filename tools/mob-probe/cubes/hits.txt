@@ -1,0 +1,677 @@
+# Blows from every side.
+plot arch_oak_planks
+cmd attribute Alice attack_speed base set 1000
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:oak_planks",count:1}}}
+tick 3
+Alice hit e1
+trace 2
+plot arch_blue_ice
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:blue_ice",count:1}}}
+tick 3
+Alice hit e1
+trace 2
+plot arch_tnt
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:tnt",count:1}}}
+tick 3
+Alice hit e1
+trace 2
+plot arch_tube_coral_block
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:tube_coral_block",count:1}}}
+tick 3
+Alice hit e1
+trace 2
+plot arch_packed_ice
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:packed_ice",count:1}}}
+tick 3
+Alice hit e1
+trace 2
+plot arch_soul_sand
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:soul_sand",count:1}}}
+tick 3
+Alice hit e1
+trace 2
+plot arch_magma_block
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:magma_block",count:1}}}
+tick 3
+Alice hit e1
+trace 2
+plot arch_white_wool
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:white_wool",count:1}}}
+tick 3
+Alice hit e1
+trace 2
+plot arch_dirt
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 3
+Alice hit e1
+trace 2
+plot arch_stone
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:stone",count:1}}}
+tick 3
+Alice hit e1
+trace 2
+plot arch_iron_block
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:iron_block",count:1}}}
+tick 3
+Alice hit e1
+trace 2
+plot arch_shroomlight
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:shroomlight",count:1}}}
+tick 3
+Alice hit e1
+trace 2
+plot arch_honeycomb_block
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:honeycomb_block",count:1}}}
+tick 3
+Alice hit e1
+trace 2
+plot dmg_0.2
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 3
+cmd attribute Alice attack_damage base set 0.2
+Alice hit e1
+trace 2
+plot dmg_0.5
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 3
+cmd attribute Alice attack_damage base set 0.5
+Alice hit e1
+trace 2
+plot dmg_1
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 3
+cmd attribute Alice attack_damage base set 1
+Alice hit e1
+trace 2
+plot dmg_2
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 3
+cmd attribute Alice attack_damage base set 2
+Alice hit e1
+trace 2
+plot dmg_4
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 3
+cmd attribute Alice attack_damage base set 4
+Alice hit e1
+trace 2
+plot dmg_9
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 3
+cmd attribute Alice attack_damage base set 9
+Alice hit e1
+trace 2
+plot dmg_16
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 3
+cmd attribute Alice attack_damage base set 16
+Alice hit e1
+trace 2
+plot dmg_25
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 3
+cmd attribute Alice attack_damage base set 25
+Alice hit e1
+trace 2
+plot dmg_50
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 3
+cmd attribute Alice attack_damage base set 50
+Alice hit e1
+trace 2
+plot dmg_100
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 3
+cmd attribute Alice attack_damage base set 100
+Alice hit e1
+trace 2
+plot dmg_200
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 3
+cmd attribute Alice attack_damage base set 200
+Alice hit e1
+trace 2
+plot dmg_400
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 3
+cmd attribute Alice attack_damage base set 400
+Alice hit e1
+trace 2
+cmd attribute Alice attack_damage base set 1
+plot size_0
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 9.0 {Size:0,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 3
+Alice hit e1
+trace 2
+plot size_1
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 9.0 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 3
+Alice hit e1
+trace 2
+plot size_3
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 9.0 {Size:3,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 3
+Alice hit e1
+trace 2
+plot size_5
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 9.0 {Size:5,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 3
+Alice hit e1
+trace 2
+plot sprint
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 3
+Alice sprint true
+Alice hit e1
+trace 2
+Alice sprint false
+plot kb_1
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 3
+cmd attribute Alice attack_knockback base set 1
+Alice hit e1
+trace 2
+plot kb_2
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 3
+cmd attribute Alice attack_knockback base set 2
+Alice hit e1
+trace 2
+cmd attribute Alice attack_knockback base set 0
+plot side
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 9.5 80 8.0 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 3
+Alice hit e1
+trace 2
+plot side2
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 7.7 80 8.2 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 3
+Alice hit e1
+trace 2
+plot yaw90
+Alice at 8.5 80 6.5 90 0
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 3
+Alice hit e1
+trace 2
+plot yaw30p40
+Alice at 8.5 80 6.5 30 40
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 3
+Alice hit e1
+trace 2
+plot up
+Alice at 8.5 82 7.0 0 60
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 3
+Alice hit e1
+trace 2
+plot high
+Alice at 8.5 79 7.0 0 -30
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 3
+Alice hit e1
+trace 2
+plot twice
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 3
+Alice hit e1
+trace 1
+Alice hit e1
+trace 1
+Alice hit e1
+trace 1
+plot twice_same
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 3
+Alice hit e1
+Alice hit e1
+trace 1
+plot moving
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 3
+cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[0.5d,0.2d,-0.3d]}
+Alice hit e1
+trace 2
+Alice at 8.5 80 5.5 0 0
+plot air
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 82 8.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}},NoGravity:1b}
+tick 3
+Alice hit e1
+trace 2
+plot kbres
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 3
+cmd attribute @e[type=sulfur_cube,limit=1] knockback_resistance base set 0.5
+Alice hit e1
+trace 2
+plot empty
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1}
+tick 3
+Alice hit e1
+trace 2
+plot empty_sprint
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1}
+tick 3
+Alice sprint true
+Alice hit e1
+trace 2
+Alice sprint false
+plot baby
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 8.5 {Size:0,Age:-1000}
+tick 3
+Alice hit e1
+trace 2
+plot noai
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,equipment:{body:{id:"minecraft:dirt",count:1}},NoAI:1b}
+tick 3
+Alice hit e1
+trace 2
+plot aim_a0
+Alice at 8.5 80 5.5 0 90
+cmd summon sulfur_cube 8.5 78.0 7.5 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 1
+Alice hit e1
+plot aim_a7
+Alice at 8.5 80 5.5 0 90
+cmd summon sulfur_cube 8.5 79.75 7.5 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 1
+Alice hit e1
+plot aim_a14
+Alice at 8.5 80 5.5 0 90
+cmd summon sulfur_cube 8.5 81.5 7.5 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 1
+Alice hit e1
+plot aim_a21
+Alice at 8.5 80 5.5 0 90
+cmd summon sulfur_cube 8.5 81 6.5 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 1
+Alice hit e1
+plot aim_a28
+Alice at 8.5 80 5.5 0 -90
+cmd summon sulfur_cube 8.5 79.0 7.5 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 1
+Alice hit e1
+plot aim_a35
+Alice at 8.5 80 5.5 0 -90
+cmd summon sulfur_cube 8.5 80.75 7.5 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 1
+Alice hit e1
+plot aim_a42
+Alice at 8.5 80 5.5 0 -90
+cmd summon sulfur_cube 8.5 81 7.5 {Size:2,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 1
+Alice hit e1
+plot aim_a49
+Alice at 8.5 80 5.5 0 -40
+cmd summon sulfur_cube 8.5 81.13 7.5 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 1
+Alice hit e1
+plot aim_a56
+Alice at 8.5 80 5.5 0 -5
+cmd summon sulfur_cube 8.5 81.13 7.5 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 1
+Alice hit e1
+plot aim_a63
+Alice at 8.5 80 5.5 0 30
+cmd summon sulfur_cube 8.5 81.13 7.5 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 1
+Alice hit e1
+plot aim_a70
+Alice at 8.5 80 5.5 0 -30
+cmd summon sulfur_cube 8.5 81 8.0 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 1
+Alice hit e1
+plot aim_a77
+Alice at 8.5 80 5.5 0 5
+cmd summon sulfur_cube 8.5 81 8.0 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 1
+Alice hit e1
+plot aim_a84
+Alice at 8.5 80 5.5 0 40
+cmd summon sulfur_cube 8.5 81 8.0 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 1
+Alice hit e1
+plot any_a0
+Alice at 8.5 80 5.5 153 27
+Alice sneak false
+cmd attribute Alice attack_damage base set 1
+cmd attribute Alice attack_knockback base set 2
+cmd summon sulfur_cube 9.47 81.67 6.68 {Size:2,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:iron_block",count:1}},attributes:[{id:"minecraft:knockback_resistance",base:0d}]}
+tick 1
+cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[0d,0d,0d]}
+Alice sprint false
+Alice hit e1
+plot any_a3
+Alice at 8.5 80 5.5 167 40
+Alice sneak false
+cmd attribute Alice attack_damage base set 1
+cmd attribute Alice attack_knockback base set 0
+cmd summon sulfur_cube 7.66 80.74 7.35 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:tnt",count:1}},attributes:[{id:"minecraft:knockback_resistance",base:0d}]}
+tick 1
+cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[0d,0d,0d]}
+Alice sprint false
+Alice hit e1
+plot any_a6
+Alice at 8.5 80 5.5 7 8
+Alice sneak false
+cmd attribute Alice attack_damage base set 7
+cmd attribute Alice attack_knockback base set 0
+cmd summon sulfur_cube 9.88 81.31 3.57 {Size:2,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:honeycomb_block",count:1}},attributes:[{id:"minecraft:knockback_resistance",base:0.3d}]}
+tick 1
+cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[0d,0d,0d]}
+Alice sprint false
+Alice hit e1
+plot any_a9
+Alice at 8.5 80 5.5 -140 40
+Alice sneak true
+cmd attribute Alice attack_damage base set 1
+cmd attribute Alice attack_knockback base set 1
+cmd summon sulfur_cube 7.75 79.91 4.77 {Size:0,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:stone",count:1}},attributes:[{id:"minecraft:knockback_resistance",base:0d}]}
+tick 1
+cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[0d,0d,0d]}
+Alice sprint false
+Alice hit e1
+plot any_a12
+Alice at 8.5 80 5.5 -94 26
+Alice sneak false
+cmd attribute Alice attack_damage base set 4
+cmd attribute Alice attack_knockback base set 2
+cmd summon sulfur_cube 7.68 81.8 5.31 {Size:3,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:oak_planks",count:1}},attributes:[{id:"minecraft:knockback_resistance",base:0d}]}
+tick 1
+cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[0d,0d,0d]}
+Alice sprint false
+Alice hit e1
+plot any_a15
+Alice at 8.5 80 5.5 -6 43
+Alice sneak false
+cmd attribute Alice attack_damage base set 1
+cmd attribute Alice attack_knockback base set 0
+cmd summon sulfur_cube 9.58 80.18 6.26 {Size:2,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:dirt",count:1}},attributes:[{id:"minecraft:knockback_resistance",base:0d}]}
+tick 1
+cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[0d,0d,0d]}
+Alice sprint false
+Alice hit e1
+plot any_a18
+Alice at 8.5 80 5.5 160 13
+Alice sneak true
+cmd attribute Alice attack_damage base set 2
+cmd attribute Alice attack_knockback base set 1
+cmd summon sulfur_cube 7.19 80.84 6.62 {Size:3,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:blue_ice",count:1}},attributes:[{id:"minecraft:knockback_resistance",base:0d}]}
+tick 1
+cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[0d,0d,0d]}
+Alice sprint false
+Alice hit e1
+plot any_a21
+Alice at 8.5 80 5.5 27 -5
+Alice sneak false
+cmd attribute Alice attack_damage base set 4
+cmd attribute Alice attack_knockback base set 0
+cmd summon sulfur_cube 7.45 79.5 7.11 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:iron_block",count:1}},attributes:[{id:"minecraft:knockback_resistance",base:0d}]}
+tick 1
+cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[0d,0d,0d]}
+Alice sprint false
+Alice hit e1
+plot any_a24
+Alice at 8.5 80 5.5 -14 40
+Alice sneak false
+cmd attribute Alice attack_damage base set 7
+cmd attribute Alice attack_knockback base set 2
+cmd summon sulfur_cube 7.8 80.74 7.17 {Size:0,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:white_wool",count:1}},attributes:[{id:"minecraft:knockback_resistance",base:0d}]}
+tick 1
+cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[0d,0d,0d]}
+Alice sprint false
+Alice hit e1
+plot any_a27
+Alice at 8.5 80 5.5 65 28
+Alice sneak false
+cmd attribute Alice attack_damage base set 7
+cmd attribute Alice attack_knockback base set 1
+cmd summon sulfur_cube 6.66 80.4 4.05 {Size:2,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:tube_coral_block",count:1}},attributes:[{id:"minecraft:knockback_resistance",base:0d}]}
+tick 1
+cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[0d,0d,0d]}
+Alice sprint false
+Alice hit e1
+plot any_a30
+Alice at 8.5 80 5.5 -125 47
+Alice sneak false
+cmd attribute Alice attack_damage base set 7
+cmd attribute Alice attack_knockback base set 0
+cmd summon sulfur_cube 6.65 80.55 4.51 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:iron_block",count:1}},attributes:[{id:"minecraft:knockback_resistance",base:0d}]}
+tick 1
+cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[0d,0d,0d]}
+Alice sprint false
+Alice hit e1
+plot any_a33
+Alice at 8.5 80 5.5 -63 -6
+Alice sneak true
+cmd attribute Alice attack_damage base set 1
+cmd attribute Alice attack_knockback base set 0
+cmd summon sulfur_cube 8.2 79.61 5.67 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:stone",count:1}},attributes:[{id:"minecraft:knockback_resistance",base:0.3d}]}
+tick 1
+cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[0d,0d,0d]}
+Alice sprint false
+Alice hit e1
+plot any_a36
+Alice at 8.5 80 5.5 24 39
+Alice sneak false
+cmd attribute Alice attack_damage base set 1
+cmd attribute Alice attack_knockback base set 0
+cmd summon sulfur_cube 7.62 79.77 5.78 {Size:0,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:honeycomb_block",count:1}},attributes:[{id:"minecraft:knockback_resistance",base:0.3d}]}
+tick 1
+cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[0d,0d,0d]}
+Alice sprint false
+Alice hit e1
+plot any_a39
+Alice at 8.5 80 5.5 161 -36
+Alice sneak false
+cmd attribute Alice attack_damage base set 1
+cmd attribute Alice attack_knockback base set 0
+cmd summon sulfur_cube 9.35 79.7 6.12 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:tnt",count:1}},attributes:[{id:"minecraft:knockback_resistance",base:0d}]}
+tick 1
+cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[0d,0d,0d]}
+Alice sprint false
+Alice hit e1
+plot any_a42
+Alice at 8.5 80 5.5 3 42
+Alice sneak false
+cmd attribute Alice attack_damage base set 2
+cmd attribute Alice attack_knockback base set 2
+cmd summon sulfur_cube 9.68 81.16 5.01 {Size:2,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:iron_block",count:1}},attributes:[{id:"minecraft:knockback_resistance",base:0d}]}
+tick 1
+cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[0d,0d,0d]}
+Alice sprint false
+Alice hit e1
+plot any_a45
+Alice at 8.5 80 5.5 -103 30
+Alice sneak true
+cmd attribute Alice attack_damage base set 2
+cmd attribute Alice attack_knockback base set 0
+cmd summon sulfur_cube 8.0 81.52 5.04 {Size:0,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:tnt",count:1}},attributes:[{id:"minecraft:knockback_resistance",base:0d}]}
+tick 1
+cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[0d,0d,0d]}
+Alice sprint true
+Alice hit e1
+plot any_a48
+Alice at 8.5 80 5.5 -146 53
+Alice sneak false
+cmd attribute Alice attack_damage base set 30
+cmd attribute Alice attack_knockback base set 2
+cmd summon sulfur_cube 9.22 80.33 4.24 {Size:2,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:white_wool",count:1}},attributes:[{id:"minecraft:knockback_resistance",base:0.3d}]}
+tick 1
+cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[0d,0d,0d]}
+Alice sprint true
+Alice hit e1
+plot any_a51
+Alice at 8.5 80 5.5 147 -34
+Alice sneak false
+cmd attribute Alice attack_damage base set 1
+cmd attribute Alice attack_knockback base set 0
+cmd summon sulfur_cube 6.69 80.53 6.83 {Size:0,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:white_wool",count:1}},attributes:[{id:"minecraft:knockback_resistance",base:0d}]}
+tick 1
+cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[0d,0d,0d]}
+Alice sprint true
+Alice hit e1
+plot any_a54
+Alice at 8.5 80 5.5 -46 11
+Alice sneak true
+cmd attribute Alice attack_damage base set 2
+cmd attribute Alice attack_knockback base set 0
+cmd summon sulfur_cube 7.05 81.29 5.43 {Size:0,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:tube_coral_block",count:1}},attributes:[{id:"minecraft:knockback_resistance",base:0d}]}
+tick 1
+cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[0d,0d,0d]}
+Alice sprint true
+Alice hit e1
+plot any_a57
+Alice at 8.5 80 5.5 15 31
+Alice sneak true
+cmd attribute Alice attack_damage base set 1
+cmd attribute Alice attack_knockback base set 1
+cmd summon sulfur_cube 9.41 80.12 6.3 {Size:0,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:shroomlight",count:1}},attributes:[{id:"minecraft:knockback_resistance",base:0d}]}
+tick 1
+cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[0d,0d,0d]}
+Alice sprint true
+Alice hit e1
+plot any_a60
+Alice at 8.5 80 5.5 -93 40
+Alice sneak false
+cmd attribute Alice attack_damage base set 30
+cmd attribute Alice attack_knockback base set 0
+cmd summon sulfur_cube 9.41 80.72 3.88 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:iron_block",count:1}},attributes:[{id:"minecraft:knockback_resistance",base:0d}]}
+tick 1
+cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[0d,0d,0d]}
+Alice sprint false
+Alice hit e1
+plot any_a63
+Alice at 8.5 80 5.5 -149 39
+Alice sneak true
+cmd attribute Alice attack_damage base set 4
+cmd attribute Alice attack_knockback base set 2
+cmd summon sulfur_cube 7.91 81.76 4.49 {Size:2,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:tube_coral_block",count:1}},attributes:[{id:"minecraft:knockback_resistance",base:0d}]}
+tick 1
+cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[-0.26d,-0.12d,-0.41d]}
+Alice sprint false
+Alice hit e1
+plot any_a66
+Alice at 8.5 80 5.5 123 -38
+Alice sneak true
+cmd attribute Alice attack_damage base set 30
+cmd attribute Alice attack_knockback base set 0
+cmd summon sulfur_cube 8.65 80.33 6.69 {Size:0,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:honeycomb_block",count:1}},attributes:[{id:"minecraft:knockback_resistance",base:0.3d}]}
+tick 1
+cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[-0.41d,-0.14d,0.08d]}
+Alice sprint true
+Alice hit e1
+plot any_a69
+Alice at 8.5 80 5.5 103 48
+Alice sneak true
+cmd attribute Alice attack_damage base set 30
+cmd attribute Alice attack_knockback base set 1
+cmd summon sulfur_cube 8.05 81.08 3.94 {Size:2,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:shroomlight",count:1}},attributes:[{id:"minecraft:knockback_resistance",base:0d}]}
+tick 1
+cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[-0.21d,0.3d,0.3d]}
+Alice sprint true
+Alice hit e1
+plot any_a72
+Alice at 8.5 80 5.5 -84 19
+Alice sneak false
+cmd attribute Alice attack_damage base set 30
+cmd attribute Alice attack_knockback base set 2
+cmd summon sulfur_cube 7.05 79.67 5.58 {Size:3,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:oak_planks",count:1}},attributes:[{id:"minecraft:knockback_resistance",base:0d}]}
+tick 1
+cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[0.2d,0.34d,-0.02d]}
+Alice sprint false
+Alice hit e1
+plot any_a75
+Alice at 8.5 80 5.5 170 -40
+Alice sneak false
+cmd attribute Alice attack_damage base set 4
+cmd attribute Alice attack_knockback base set 2
+cmd summon sulfur_cube 6.97 80.36 5.89 {Size:0,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:white_wool",count:1}},attributes:[{id:"minecraft:knockback_resistance",base:0d}]}
+tick 1
+cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[-0.43d,0.26d,0.22d]}
+Alice sprint false
+Alice hit e1
+plot any_a78
+Alice at 8.5 80 5.5 -114 -30
+Alice sneak true
+cmd attribute Alice attack_damage base set 1
+cmd attribute Alice attack_knockback base set 0
+cmd summon sulfur_cube 9.92 80.54 4.48 {Size:3,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:stone",count:1}},attributes:[{id:"minecraft:knockback_resistance",base:0.3d}]}
+tick 1
+cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[-0.25d,-0.04d,-0.12d]}
+Alice sprint false
+Alice hit e1
+plot any_a81
+Alice at 8.5 80 5.5 -105 -2
+Alice sneak true
+cmd attribute Alice attack_damage base set 1
+cmd attribute Alice attack_knockback base set 2
+cmd summon sulfur_cube 10.5 81.55 6.52 {Size:0,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:white_wool",count:1}},attributes:[{id:"minecraft:knockback_resistance",base:0d}]}
+tick 1
+cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[-0.13d,-0.11d,-0.31d]}
+Alice sprint false
+Alice hit e1
+plot any_a84
+Alice at 8.5 80 5.5 105 -29
+Alice sneak false
+cmd attribute Alice attack_damage base set 2
+cmd attribute Alice attack_knockback base set 0
+cmd summon sulfur_cube 7.68 81.55 7.09 {Size:1,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:tube_coral_block",count:1}},attributes:[{id:"minecraft:knockback_resistance",base:0d}]}
+tick 1
+cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[-0.2d,0.41d,0.05d]}
+Alice sprint true
+Alice hit e1
+plot any_a87
+Alice at 8.5 80 5.5 169 -31
+Alice sneak false
+cmd attribute Alice attack_damage base set 30
+cmd attribute Alice attack_knockback base set 2
+cmd summon sulfur_cube 10.45 79.88 4.71 {Size:3,NoAI:1b,NoGravity:1b,equipment:{body:{id:"minecraft:iron_block",count:1}},attributes:[{id:"minecraft:knockback_resistance",base:0.3d}]}
+tick 1
+cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[0.12d,-0.4d,0.01d]}
+Alice sprint true
+Alice hit e1

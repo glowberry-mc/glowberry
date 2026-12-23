@@ -1926,6 +1926,26 @@ fn replay_world(game: &mut Game) -> (&mut Cycle, SpawnWorld<'_>) {
     )
 }
 
+/// Whether one of a type may appear there, for a mob without a light roll.
+pub(in crate::game) fn one_allowed(
+    game: &mut Game,
+    name: &str,
+    reason: &str,
+    pos: BlockPos,
+) -> bool {
+    game.world.settle_test_light();
+    let kind = glowberry_data::EntityTypeId::from_name(&format!("minecraft:{name}")).unwrap();
+    let ty = game.world.mob_registry().get(kind).unwrap();
+    let shade = current_shade(&game.world);
+    if reason == "SPAWNER" {
+        let at = [pos.x, pos.y, pos.z].map(f64::from);
+        return game.spawner_allows(ty, [at[0] + 0.5, at[1], at[2] + 0.5], None);
+    }
+    let (cycle, world) = replay_world(game);
+    let rule = ty.natural_spawn().unwrap();
+    world.ground_allows(pos, ty, rule, shade, &mut cycle.random)
+}
+
 #[test]
 fn live_passes_match_vanilla() {
     let Some(path) = std::env::var_os("GLOWBERRY_PASS_TRACE") else {

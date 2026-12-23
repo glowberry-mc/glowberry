@@ -32,6 +32,8 @@ const SLIME_HOP: Hop = Hop {
         "minecraft:entity.slime.squish_small",
         "minecraft:entity.slime.squish",
     ],
+    laden_land: "",
+    random_size: true,
 };
 
 const MAGMA_HOP: Hop = Hop {
@@ -45,6 +47,8 @@ const MAGMA_HOP: Hop = Hop {
         "minecraft:entity.magma_cube.squish_small",
         "minecraft:entity.magma_cube.squish",
     ],
+    laden_land: "",
+    random_size: true,
 };
 
 pub(super) const SLIME: MobType = MobType {
@@ -94,22 +98,8 @@ pub(super) const SLIME: MobType = MobType {
     hooks: MobHooks {
         scaled_attributes: &STATS,
         metadata: Some(|mob, values| values.push((18, EntityData::VarInt(size(mob))))),
-        read_field: Some(|mob, key, value| match key {
-            "Size" => {
-                let saved = value.as_int().unwrap_or(0);
-                set_size_byte(mob, saved.saturating_add(1));
-                true
-            }
-            "wasOnGround" => {
-                set_was_on_ground(mob, value.as_byte().unwrap_or(0) != 0);
-                true
-            }
-            _ => false,
-        }),
-        write_fields: Some(|mob, nbt| {
-            nbt.insert("Size", size(mob) - 1);
-            nbt.insert("wasOnGround", was_on_ground(mob));
-        }),
+        read_field: Some(read),
+        write_fields: Some(write),
         sound: Some(|mob, action| match action {
             MobSound::Hurt if size(mob) == 1 => "minecraft:entity.slime.hurt_small",
             MobSound::Death if size(mob) == 1 => "minecraft:entity.slime.death_small",
@@ -163,6 +153,20 @@ pub(super) const MAGMA_CUBE: MobType = MobType {
     },
     ..SLIME
 };
+
+pub(super) fn read(mob: &mut Mob, key: &str, value: &Tag) -> bool {
+    match key {
+        "Size" => set_size_byte(mob, value.as_int().unwrap_or(0).saturating_add(1)),
+        "wasOnGround" => set_was_on_ground(mob, value.as_byte().unwrap_or(0) != 0),
+        _ => return false,
+    }
+    true
+}
+
+pub(super) fn write(mob: &Mob, nbt: &mut Compound) {
+    nbt.insert("Size", size(mob) - 1);
+    nbt.insert("wasOnGround", was_on_ground(mob));
+}
 
 pub fn size(mob: &Mob) -> i32 {
     i32::from(mob.state[0])
@@ -251,7 +255,7 @@ pub fn set_was_on_ground(mob: &mut Mob, grounded: bool) {
 }
 
 /// The pieces sit around the dead cube's middle and start at full health.
-fn split_child(parent: &Mob, child: &mut Mob, index: u8, rng: &mut Rng) {
+pub(super) fn split_child(parent: &Mob, child: &mut Mob, index: u8, rng: &mut Rng) {
     let width = parent.dimensions()[0] as f32;
     let [x, z] = SPLIT_CORNERS[usize::from(index)].map(|fraction| f64::from(fraction * width));
     child.pos = [parent.pos[0] + x, parent.pos[1] + 0.5, parent.pos[2] + z];

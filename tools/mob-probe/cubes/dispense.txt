@@ -1,0 +1,267 @@
+# What a dispenser does to one in front of it.
+plot e_dirt
+cmd setblock 8 80 9 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:dirt",count:3}]}
+cmd summon sulfur_cube 8.5 80 10.5 {Size:1,NoAI:1b}
+tick 2
+cmd setblock 8 81 9 redstone_block
+trace 8
+cmd data get block 8 80 9 Items
+plot f_dirt
+cmd setblock 8 80 9 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:dirt",count:3}]}
+cmd summon sulfur_cube 8.5 80 10.5 {Size:1,NoAI:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 2
+cmd setblock 8 81 9 redstone_block
+trace 8
+cmd data get block 8 80 9 Items
+plot e_tnt
+cmd setblock 8 80 9 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:tnt",count:3}]}
+cmd summon sulfur_cube 8.5 80 10.5 {Size:1,NoAI:1b}
+tick 2
+cmd setblock 8 81 9 redstone_block
+trace 8
+cmd data get block 8 80 9 Items
+plot f_tnt
+cmd setblock 8 80 9 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:tnt",count:3}]}
+cmd summon sulfur_cube 8.5 80 10.5 {Size:1,NoAI:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 2
+cmd setblock 8 81 9 redstone_block
+trace 8
+cmd data get block 8 80 9 Items
+plot e_glowstone
+cmd setblock 8 80 9 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:glowstone",count:3}]}
+cmd summon sulfur_cube 8.5 80 10.5 {Size:1,NoAI:1b}
+tick 2
+cmd setblock 8 81 9 redstone_block
+trace 8
+cmd data get block 8 80 9 Items
+plot f_glowstone
+cmd setblock 8 80 9 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:glowstone",count:3}]}
+cmd summon sulfur_cube 8.5 80 10.5 {Size:1,NoAI:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 2
+cmd setblock 8 81 9 redstone_block
+trace 8
+cmd data get block 8 80 9 Items
+plot e_carved_pumpkin
+cmd setblock 8 80 9 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:carved_pumpkin",count:3}]}
+cmd summon sulfur_cube 8.5 80 10.5 {Size:1,NoAI:1b}
+tick 2
+cmd setblock 8 81 9 redstone_block
+trace 8
+cmd data get block 8 80 9 Items
+plot f_carved_pumpkin
+cmd setblock 8 80 9 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:carved_pumpkin",count:3}]}
+cmd summon sulfur_cube 8.5 80 10.5 {Size:1,NoAI:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 2
+cmd setblock 8 81 9 redstone_block
+trace 8
+cmd data get block 8 80 9 Items
+plot e_stone
+cmd setblock 8 80 9 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:stone",count:3}]}
+cmd summon sulfur_cube 8.5 80 10.5 {Size:1,NoAI:1b}
+tick 2
+cmd setblock 8 81 9 redstone_block
+trace 8
+cmd data get block 8 80 9 Items
+plot f_stone
+cmd setblock 8 80 9 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:stone",count:3}]}
+cmd summon sulfur_cube 8.5 80 10.5 {Size:1,NoAI:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 2
+cmd setblock 8 81 9 redstone_block
+trace 8
+cmd data get block 8 80 9 Items
+plot e_shears
+cmd setblock 8 80 9 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:shears",count:3}]}
+cmd summon sulfur_cube 8.5 80 10.5 {Size:1,NoAI:1b}
+tick 2
+cmd setblock 8 81 9 redstone_block
+trace 8
+cmd data get block 8 80 9 Items
+plot f_shears
+cmd setblock 8 80 9 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:shears",count:3}]}
+cmd summon sulfur_cube 8.5 80 10.5 {Size:1,NoAI:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 2
+cmd setblock 8 81 9 redstone_block
+trace 8
+cmd data get block 8 80 9 Items
+plot e_slime_ball
+cmd setblock 8 80 9 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:slime_ball",count:3}]}
+cmd summon sulfur_cube 8.5 80 10.5 {Size:1,NoAI:1b}
+tick 2
+cmd setblock 8 81 9 redstone_block
+trace 8
+cmd data get block 8 80 9 Items
+plot f_slime_ball
+cmd setblock 8 80 9 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:slime_ball",count:3}]}
+cmd summon sulfur_cube 8.5 80 10.5 {Size:1,NoAI:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 2
+cmd setblock 8 81 9 redstone_block
+trace 8
+cmd data get block 8 80 9 Items
+plot e_flint_and_steel
+cmd setblock 8 80 9 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:flint_and_steel",count:3}]}
+cmd summon sulfur_cube 8.5 80 10.5 {Size:1,NoAI:1b}
+tick 2
+cmd setblock 8 81 9 redstone_block
+trace 8
+cmd data get block 8 80 9 Items
+plot f_flint_and_steel
+cmd setblock 8 80 9 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:flint_and_steel",count:3}]}
+cmd summon sulfur_cube 8.5 80 10.5 {Size:1,NoAI:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 2
+cmd setblock 8 81 9 redstone_block
+trace 8
+cmd data get block 8 80 9 Items
+plot e_stick
+cmd setblock 8 80 9 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:stick",count:3}]}
+cmd summon sulfur_cube 8.5 80 10.5 {Size:1,NoAI:1b}
+tick 2
+cmd setblock 8 81 9 redstone_block
+trace 8
+cmd data get block 8 80 9 Items
+plot f_stick
+cmd setblock 8 80 9 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:stick",count:3}]}
+cmd summon sulfur_cube 8.5 80 10.5 {Size:1,NoAI:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 2
+cmd setblock 8 81 9 redstone_block
+trace 8
+cmd data get block 8 80 9 Items
+plot e_bucket
+cmd setblock 8 80 9 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:bucket",count:3}]}
+cmd summon sulfur_cube 8.5 80 10.5 {Size:1,NoAI:1b}
+tick 2
+cmd setblock 8 81 9 redstone_block
+trace 8
+cmd data get block 8 80 9 Items
+plot f_bucket
+cmd setblock 8 80 9 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:bucket",count:3}]}
+cmd summon sulfur_cube 8.5 80 10.5 {Size:1,NoAI:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 2
+cmd setblock 8 81 9 redstone_block
+trace 8
+cmd data get block 8 80 9 Items
+plot e_honeycomb_block
+cmd setblock 8 80 9 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:honeycomb_block",count:3}]}
+cmd summon sulfur_cube 8.5 80 10.5 {Size:1,NoAI:1b}
+tick 2
+cmd setblock 8 81 9 redstone_block
+trace 8
+cmd data get block 8 80 9 Items
+plot f_honeycomb_block
+cmd setblock 8 80 9 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:honeycomb_block",count:3}]}
+cmd summon sulfur_cube 8.5 80 10.5 {Size:1,NoAI:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 2
+cmd setblock 8 81 9 redstone_block
+trace 8
+cmd data get block 8 80 9 Items
+plot e_magma_block
+cmd setblock 8 80 9 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:magma_block",count:3}]}
+cmd summon sulfur_cube 8.5 80 10.5 {Size:1,NoAI:1b}
+tick 2
+cmd setblock 8 81 9 redstone_block
+trace 8
+cmd data get block 8 80 9 Items
+plot f_magma_block
+cmd setblock 8 80 9 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:magma_block",count:3}]}
+cmd summon sulfur_cube 8.5 80 10.5 {Size:1,NoAI:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 2
+cmd setblock 8 81 9 redstone_block
+trace 8
+cmd data get block 8 80 9 Items
+plot e_jack_o_lantern
+cmd setblock 8 80 9 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:jack_o_lantern",count:3}]}
+cmd summon sulfur_cube 8.5 80 10.5 {Size:1,NoAI:1b}
+tick 2
+cmd setblock 8 81 9 redstone_block
+trace 8
+cmd data get block 8 80 9 Items
+plot f_jack_o_lantern
+cmd setblock 8 80 9 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:jack_o_lantern",count:3}]}
+cmd summon sulfur_cube 8.5 80 10.5 {Size:1,NoAI:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 2
+cmd setblock 8 81 9 redstone_block
+trace 8
+cmd data get block 8 80 9 Items
+plot e_wither_skeleton_skull
+cmd setblock 8 80 9 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:wither_skeleton_skull",count:3}]}
+cmd summon sulfur_cube 8.5 80 10.5 {Size:1,NoAI:1b}
+tick 2
+cmd setblock 8 81 9 redstone_block
+trace 8
+cmd data get block 8 80 9 Items
+plot f_wither_skeleton_skull
+cmd setblock 8 80 9 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:wither_skeleton_skull",count:3}]}
+cmd summon sulfur_cube 8.5 80 10.5 {Size:1,NoAI:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 2
+cmd setblock 8 81 9 redstone_block
+trace 8
+cmd data get block 8 80 9 Items
+plot e_shulker_box
+cmd setblock 8 80 9 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:shulker_box",count:3}]}
+cmd summon sulfur_cube 8.5 80 10.5 {Size:1,NoAI:1b}
+tick 2
+cmd setblock 8 81 9 redstone_block
+trace 8
+cmd data get block 8 80 9 Items
+plot f_shulker_box
+cmd setblock 8 80 9 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:shulker_box",count:3}]}
+cmd summon sulfur_cube 8.5 80 10.5 {Size:1,NoAI:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 2
+cmd setblock 8 81 9 redstone_block
+trace 8
+cmd data get block 8 80 9 Items
+plot e_bone_meal
+cmd setblock 8 80 9 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:bone_meal",count:3}]}
+cmd summon sulfur_cube 8.5 80 10.5 {Size:1,NoAI:1b}
+tick 2
+cmd setblock 8 81 9 redstone_block
+trace 8
+cmd data get block 8 80 9 Items
+plot f_bone_meal
+cmd setblock 8 80 9 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:bone_meal",count:3}]}
+cmd summon sulfur_cube 8.5 80 10.5 {Size:1,NoAI:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 2
+cmd setblock 8 81 9 redstone_block
+trace 8
+cmd data get block 8 80 9 Items
+plot e_arrow
+cmd setblock 8 80 9 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:arrow",count:3}]}
+cmd summon sulfur_cube 8.5 80 10.5 {Size:1,NoAI:1b}
+tick 2
+cmd setblock 8 81 9 redstone_block
+trace 8
+cmd data get block 8 80 9 Items
+plot f_arrow
+cmd setblock 8 80 9 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:arrow",count:3}]}
+cmd summon sulfur_cube 8.5 80 10.5 {Size:1,NoAI:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 2
+cmd setblock 8 81 9 redstone_block
+trace 8
+cmd data get block 8 80 9 Items
+plot baby_dirt
+cmd setblock 8 80 9 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:dirt",count:3}]}
+cmd summon sulfur_cube 8.5 80 10.5 {Size:0,NoAI:1b,Age:-24000}
+tick 2
+cmd setblock 8 81 9 redstone_block
+trace 8
+cmd data get block 8 80 9 Items
+plot baby_slime
+cmd setblock 8 80 9 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:slime_ball",count:3}]}
+cmd summon sulfur_cube 8.5 80 10.5 {Size:0,NoAI:1b,Age:-24000}
+tick 2
+cmd setblock 8 81 9 redstone_block
+trace 8
+cmd data get block 8 80 9 Items
+plot tnt_flint
+cmd setblock 8 80 9 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:flint_and_steel",count:3}]}
+cmd summon sulfur_cube 8.5 80 10.5 {Size:1,NoAI:1b,equipment:{body:{id:"minecraft:tnt",count:1}}}
+tick 2
+cmd setblock 8 81 9 redstone_block
+trace 8
+cmd data get block 8 80 9 Items
+plot timer
+cmd setblock 8 80 9 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:dirt",count:3}]}
+cmd summon sulfur_cube 8.5 80 10.5 {Size:1,NoAI:1b,pickup_timer:50}
+tick 2
+cmd setblock 8 81 9 redstone_block
+trace 8
+cmd data get block 8 80 9 Items

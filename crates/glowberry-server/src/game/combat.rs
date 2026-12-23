@@ -31,7 +31,7 @@ use super::{
 };
 use crate::{
     enchantments::{self, Context, MAIN},
-    entity::{intersects, physics},
+    entity::{intersects, mob::Blow, physics},
     inventory::ARMOUR,
     loot,
     vitals::DamageKind,
@@ -572,8 +572,13 @@ impl Game {
                 if !self.damage_mob(slot, damage, kind.registry_name(), attacker, looting, false) {
                     return false;
                 }
+                let blow = Blow {
+                    source: HitSource::melee(attacker),
+                    damage,
+                    extra: knockback,
+                };
                 let strength = knockback * target.resistance_scale(self);
-                if strength > 0.0 {
+                if strength > 0.0 && !self.launch_mob(slot, &blow) {
                     self.entities
                         .mob_mut(slot)
                         .knockback(facing, strength, &mut self.rng);

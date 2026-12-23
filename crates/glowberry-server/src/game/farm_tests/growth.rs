@@ -191,7 +191,7 @@ fn landing(
         }
         "pig" => {
             let slot = game
-                .summon("minecraft:pig", start, Compound::new().with("NoAI", true))
+                .summon("minecraft:pig", start, Compound::new())
                 .unwrap();
             let mob = game.entities.mob_mut(slot);
             game.players[0].tracking.insert(mob.id);
