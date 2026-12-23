@@ -4,7 +4,7 @@
 use glowberry_data::packets::configuration::clientbound as ids;
 
 use super::*;
-use crate::config::PackSettings;
+use crate::{config::PackSettings, game::tests::Joinable};
 
 const LOADED: i32 = 0;
 const DECLINED: i32 = 1;
@@ -25,10 +25,21 @@ fn asking(required: bool, conduct: bool) -> Logins {
         code_of_conduct: conduct,
         ..Config::default()
     };
+    let offers = Offers::load(&config, dir.path()).unwrap();
     Logins {
-        offers: Offers::load(&config, dir.path()).unwrap(),
+        asked: Asked::new(offers.as_deref(), 8),
+        offers,
         ..Logins::default()
     }
+}
+
+/// The translation key of a disconnect reason.
+fn translation(mut payload: &[u8]) -> String {
+    let limits = glowberry_nbt::Limits::network();
+    let reason = glowberry_nbt::read_network_optional_slice(&mut payload, limits);
+    let reason = reason.unwrap().unwrap();
+    let key = reason.as_compound().and_then(|text| text.str("translate"));
+    key.unwrap().to_owned()
 }
 
 impl Client {
@@ -77,17 +88,7 @@ impl Client {
     async fn kicked(&mut self) -> String {
         let (id, payload) = self.next().await;
         assert_eq!(id, ids::DISCONNECT);
-        let mut payload = &payload[..];
-        let reason = glowberry_nbt::read_network_optional_slice(
-            &mut payload,
-            glowberry_nbt::Limits::network(),
-        );
-        let reason = reason.unwrap().unwrap();
-        reason
-            .as_compound()
-            .and_then(|text| text.str("translate"))
-            .unwrap()
-            .to_owned()
+        translation(&payload)
     }
 }
 
@@ -204,7 +205,8 @@ async fn answers_out_of_turn_and_oversized_ones_disconnect() {
 #[tokio::test]
 async fn a_question_waits_only_for_clients_that_stay_in_touch() {
     let mut logins = asking(false, false);
-    logins.keep_alive = Duration::from_millis(20);
+    logins.keep_alive = Duration::from_millis(50);
+    logins.question = logins.keep_alive * 6;
     for replies in [false, true] {
         let (mut client, server) = start(offline(), logins.clone()).await;
         client.question().await;
@@ -226,7 +228,8 @@ async fn a_question_waits_only_for_clients_that_stay_in_touch() {
             Err(ConnError::Kicked(TIMED_OUT))
         ));
         if replies {
-            assert!(checks > 1);
+            // The sixth would go out as the time runs out.
+            assert!((2..=5).contains(&checks), "{checks}");
         } else {
             assert_eq!(checks, 1);
         }
@@ -234,30 +237,251 @@ async fn a_question_waits_only_for_clients_that_stay_in_touch() {
 }
 
 #[tokio::test]
-async fn a_question_frees_the_pending_slot() {
-    let logins = asking(false, false);
-    let pending = Arc::new(Semaphore::new(1));
+async fn ordinary_steps_share_a_budget_that_stops_for_questions() {
+    let mut logins = asking(false, false);
+    logins.configuration = Duration::from_secs(2);
+    let (mut client, server) = start(offline(), logins.clone()).await;
+    client.log_in(2).await;
+    client.flush().await;
+    tokio::time::sleep(logins.configuration / 2).await;
+    client.select_core_pack();
+    client.flush().await;
+    while client.next().await.0 != ids::RESOURCE_PACK_PUSH {}
+    // Longer than the whole budget.
+    tokio::time::sleep(logins.configuration * 5 / 4).await;
+    client.answer_pack(LOADED);
+    client.flush().await;
+    assert_eq!(client.next().await.0, ids::FINISH_CONFIGURATION);
+    // Half of it went before the question.
+    let finishing = Instant::now();
+    assert_eq!(client.next().await.0, ids::DISCONNECT);
+    assert!(finishing.elapsed() < logins.configuration * 3 / 4);
+    assert!(matches!(server.await.unwrap(), Err(ConnError::TimedOut)));
+}
+
+/// Connects from `ip` with a pending slot out of `pending`.
+async fn start_pending(ip: IpAddr, pending: &Arc<Semaphore>, logins: &Logins) -> (Client, Server) {
     let slot = PendingConnection {
         _global: pending.clone().try_acquire_owned().unwrap(),
         _address: None,
     };
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let stream = TcpStream::connect(listener.local_addr().unwrap());
+    let client = Client {
+        conn: Conn::new(stream.await.unwrap(), None),
+    };
+    let (server, _) = listener.accept().await.unwrap();
+    let logins = logins.clone();
+    let server = tokio::spawn(async move {
+        let mut conn = Conn::new(server, Some(slot));
+        before_play(&mut conn, ip, &offline(), &logins).await
+    });
+    (client, server)
+}
+
+impl Asked {
+    /// Slots taken from the pool and by one address.
+    fn taken(&self, ip: IpAddr) -> (usize, usize) {
+        let addresses = self.addresses.lock().unwrap();
+        let address = addresses.0.get(&ip);
+        (
+            MAX_ASKED - self.slots.available_permits(),
+            address.map_or(0, |a| MAX_ASKED_PER_IP - a.available_permits()),
+        )
+    }
+}
+
+#[tokio::test]
+async fn a_question_frees_the_pending_slot_until_the_client_goes() {
+    type Way = fn(&mut Client);
+    let ways: [(&str, Way); 4] = [
+        ("answers", |c| {
+            c.answer_pack(LOADED);
+            c.send(config_ids::FINISH_CONFIGURATION, |_| {});
+        }),
+        ("declines", |c| c.answer_pack(DECLINED)),
+        ("breaks the rules", |c| c.answer_pack(8)),
+        ("says nothing", |_| {}),
+    ];
+    let ip = "192.0.2.1".parse().unwrap();
+    let mut logins = asking(true, false);
+    logins.question = Duration::from_secs(1);
+    let asked = logins.asked.clone().unwrap();
+    let pending = Arc::new(Semaphore::new(1));
+    for (name, way) in ways {
+        let (mut client, server) = start_pending(ip, &pending, &logins).await;
+        client.question().await;
+        assert_eq!(pending.available_permits(), 1, "{name}");
+        assert_eq!(asked.taken(ip), (1, 1), "{name}");
+        way(&mut client);
+        client.flush().await;
+        assert_eq!(server.await.unwrap().is_ok(), name == "answers");
+        assert_eq!(asked.taken(ip), (0, 0), "{name}");
+    }
+    let (mut client, server) = start_pending(ip, &pending, &logins).await;
+    client.question().await;
+    drop(client);
+    assert!(server.await.unwrap().is_err());
+    assert_eq!(asked.taken(ip), (0, 0));
+}
+
+#[tokio::test]
+async fn one_address_cannot_take_every_question_slot() {
+    let [crowded, other] = ["192.0.2.1", "192.0.2.2"].map(|ip| ip.parse().unwrap());
+    let logins = asking(false, true);
+    let asked = logins.asked.clone().unwrap();
+    let mut slots: Vec<_> = std::iter::from_fn(|| asked.slot(crowded)).collect();
+    assert_eq!(asked.taken(crowded), (MAX_ASKED_PER_IP, MAX_ASKED_PER_IP));
+
+    // One more from there waits in its pending slot. Others still give theirs up.
+    let pending = Arc::new(Semaphore::new(2));
+    let (mut client, _server) = start_pending(crowded, &pending, &logins).await;
+    client.question().await;
+    assert_eq!(pending.available_permits(), 1);
+    let (mut elsewhere, _server) = start_pending(other, &pending, &logins).await;
+    elsewhere.question().await;
+    assert_eq!(pending.available_permits(), 1);
+    assert_eq!(asked.taken(other), (MAX_ASKED_PER_IP + 1, 1));
+
+    // Both questions together take one slot, once there is one.
+    slots.truncate(MAX_ASKED_PER_IP - 2);
+    client.send(config_ids::ACCEPT_CODE_OF_CONDUCT, |_| {});
+    client.flush().await;
+    assert_eq!(client.next().await.0, ids::RESOURCE_PACK_PUSH);
+    assert_eq!(pending.available_permits(), 2);
+    assert_eq!(asked.taken(crowded).1, MAX_ASKED_PER_IP - 1);
+    elsewhere.send(config_ids::ACCEPT_CODE_OF_CONDUCT, |_| {});
+    elsewhere.flush().await;
+    assert_eq!(elsewhere.next().await.0, ids::RESOURCE_PACK_PUSH);
+    assert_eq!(asked.taken(other).1, 1);
+
+    // The exemptions are the pending limit's.
+    let local: Vec<_> = (0..=MAX_ASKED_PER_IP)
+        .map_while(|_| asked.slot(std::net::Ipv4Addr::LOCALHOST.into()))
+        .collect();
+    assert_eq!(local.len(), MAX_ASKED_PER_IP + 1);
+    let unlimited = Asked::new(logins.offers.as_deref(), 0).unwrap();
+    let all: Vec<_> = std::iter::from_fn(|| unlimited.slot(crowded)).collect();
+    assert_eq!(all.len(), MAX_ASKED);
+}
+
+#[test]
+fn only_a_question_needs_a_pool() {
+    assert!(Asked::new(None, 8).is_none());
+    let config = Config {
+        bug_report_link: "https://example.com/bugs".into(),
+        ..Config::default()
+    };
+    let offers = Offers::load(&config, std::path::Path::new("/nonexistent")).unwrap();
+    assert!(offers.is_some());
+    assert!(Asked::new(offers.as_deref(), 8).is_none());
+}
+
+/// Connects to `game` through the network, up to the question.
+async fn ask_to_join(
+    id: ConnId,
+    intent: i32,
+    game: &Joinable,
+    events: &Sender<Event>,
+    logins: &Logins,
+) -> Client {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let stream = TcpStream::connect(listener.local_addr().unwrap());
     let mut client = Client {
         conn: Conn::new(stream.await.unwrap(), None),
     };
     let (server, peer) = listener.accept().await.unwrap();
-    let asked = logins.asked.clone();
-    let server = tokio::spawn(async move {
-        let mut conn = Conn::new(server, Some(slot));
-        before_play(&mut conn, peer.ip(), &offline(), &logins).await
-    });
-    client.question().await;
-    assert_eq!(pending.available_permits(), 1);
-    assert_eq!(asked.available_permits(), MAX_ASKED - 1);
-    drop(client);
-    assert!(server.await.unwrap().is_err());
-    assert_eq!(asked.available_permits(), MAX_ASKED);
+    let conn = Conn::new(server, None);
+    let (shared, events) = (game.shared(), events.clone());
+    tokio::spawn(handle(conn, peer.ip(), id, shared, logins.clone(), events));
+    client.log_in(intent).await;
+    client.select_core_pack();
+    client.flush().await;
+    while client.next().await.0 != ids::RESOURCE_PACK_PUSH {}
+    client
+}
+
+/// Answers the question and returns the first packet of play.
+async fn answer_and_join(
+    client: &mut Client,
+    game: &mut Joinable,
+    inbox: &std::sync::mpsc::Receiver<Event>,
+) -> (i32, Bytes) {
+    client.answer_pack(LOADED);
+    client.send(config_ids::FINISH_CONFIGURATION, |_| {});
+    client.flush().await;
+    assert_eq!(client.next().await.0, ids::FINISH_CONFIGURATION);
+    let answered = async {
+        tokio::select! {
+            packet = client.recv() => packet,
+            () = game.run(inbox) => unreachable!("the network has gone"),
+        }
+    };
+    let answered = tokio::time::timeout(Duration::from_secs(30), answered).await;
+    answered.expect("the game never answered")
+}
+
+#[tokio::test]
+async fn admission_is_checked_again_after_the_questions() {
+    use glowberry_data::packets::play::clientbound as play_ids;
+
+    let mut game = Joinable::new();
+    let shared = game.shared();
+    shared.config.accepts_transfers.set(true);
+    let alice = offline_uuid("alice");
+    let lists = || shared.admin.write().unwrap();
+    lists().whitelist_add(alice, "alice".into());
+    lists().set_whitelist_enabled(true);
+    let logins = asking(true, false);
+    let (events, inbox) = std::sync::mpsc::channel();
+
+    let mut first = ask_to_join(1, 2, &game, &events, &logins).await;
+    let (id, _) = answer_and_join(&mut first, &mut game, &inbox).await;
+    assert_eq!(id, play_ids::LOGIN);
+
+    // Each change lands on the lists alone, so only the join can notice it.
+    type Change = fn(&mut crate::admin::AdminLists, Uuid);
+    let cases: [(i32, Change, Change, &str); 3] = [
+        (
+            2,
+            |lists, id| {
+                lists.ban_player(id, "alice".into(), "Server".into(), None);
+            },
+            |lists, id| assert!(lists.pardon_player(id)),
+            "multiplayer.disconnect.banned.reason",
+        ),
+        (
+            3,
+            |lists, _| {
+                lists.ban_ip("127.0.0.1".into(), "Server".into(), None);
+            },
+            |lists, _| assert!(lists.pardon_ip("127.0.0.1")),
+            "multiplayer.disconnect.banned_ip.reason",
+        ),
+        (
+            2,
+            |lists, id| assert!(lists.whitelist_remove(id)),
+            |lists, id| assert!(lists.whitelist_add(id, "alice".into())),
+            "multiplayer.disconnect.not_whitelisted",
+        ),
+    ];
+    for (conn, (intent, change, undo, reason)) in (2..).zip(cases) {
+        let mut client = ask_to_join(conn, intent, &game, &events, &logins).await;
+        change(&mut lists(), alice);
+        let (id, payload) = answer_and_join(&mut client, &mut game, &inbox).await;
+        assert_eq!(id, play_ids::DISCONNECT, "{reason}");
+        assert_eq!(translation(&payload), reason);
+        assert_eq!(game.conns(), [1], "{reason}");
+        undo(&mut lists(), alice);
+    }
+
+    let mut last = ask_to_join(9, 3, &game, &events, &logins).await;
+    let (id, _) = answer_and_join(&mut last, &mut game, &inbox).await;
+    assert_eq!(id, play_ids::LOGIN);
+    assert_eq!(game.conns(), [9]);
+    let asked = logins.asked.unwrap();
+    assert_eq!(asked.slots.available_permits(), MAX_ASKED);
+    game.shutdown();
 }
 
 #[tokio::test]

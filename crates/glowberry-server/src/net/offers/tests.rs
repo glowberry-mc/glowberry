@@ -102,6 +102,10 @@ fn codes_of_conduct_follow_the_clients_language() {
         ..Config::default()
     };
     let offers = Offers::load(&config, dir.path()).unwrap().unwrap();
+    // The folder's order is up to the file system. Put the Welsh first, so
+    // only the fallback can find the English.
+    let mut offers = Arc::into_inner(offers).unwrap();
+    offers.conduct.sort_by_key(|c| &*c.language == "en_us");
     let text = |language| {
         let mut r = Reader::new(offers.conduct(language).unwrap());
         r.varint().unwrap();

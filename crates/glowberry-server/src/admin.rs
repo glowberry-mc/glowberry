@@ -432,7 +432,6 @@ impl AdminLists {
 
     /// Checks player bans, whitelist and IP bans in vanilla's login order.
     /// Returns a JSON text component for `login_disconnect` if refused.
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn check_login(&mut self, uuid: Uuid, ip: IpAddr) -> Result<(), String> {
         self.check_login_as(uuid, ip, self.is_operator(uuid))
     }
