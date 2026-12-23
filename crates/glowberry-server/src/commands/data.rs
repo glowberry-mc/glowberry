@@ -94,7 +94,9 @@ fn edit_entity(game: &mut Game, slot: Slot, context: &Context<'_>) -> Result<i32
     if result == 0 {
         return Err(CommandError::new("commands.data.merge.failed"));
     }
-    game.edit_prop(slot, after);
+    if !game.edit_prop(slot, after) {
+        return Err(CommandError::new("command.failed"));
+    }
     Ok(result)
 }
 

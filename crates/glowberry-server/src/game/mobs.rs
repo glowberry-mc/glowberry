@@ -180,6 +180,7 @@ impl Game {
             // moves its passengers to their seats on its first tick.
             let root = self.install_entity(tree.entity, id);
             self.install_passengers(root, tree.passengers, false);
+            self.forget_nonsense(id);
             return Ok(root);
         }
         let mut entry = entry;
@@ -201,7 +202,9 @@ impl Game {
             }
             _ => {}
         }
-        Ok(self.install_entity(entry, id))
+        let slot = self.install_entity(entry, id);
+        self.forget_nonsense(id);
+        Ok(slot)
     }
 
     pub(super) fn uuid_available(&self, uuid: u128) -> bool {

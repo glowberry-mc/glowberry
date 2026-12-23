@@ -22,7 +22,7 @@ use super::{
 };
 use crate::entity::{
     PROPS, Slot,
-    prop::{Click, Kind, Prop, flag},
+    prop::{self, Click, Kind, Prop, flag},
     saved,
 };
 
@@ -94,35 +94,42 @@ impl Game {
         slot
     }
 
-    /// Makes an entity what a command has turned its saved data into.
-    pub(super) fn edit_prop(&mut self, slot: Slot, mut data: Compound) {
+    /// Text that makes no sense is only kept from a save. A command's own is
+    /// gone, for all it has just summoned from `first` on.
+    pub(super) fn forget_nonsense(&mut self, first: i32) {
+        for id in first..self.next_entity_id {
+            if let Some(slot) = self.entities.by_id(id)
+                && slot.pool() == PROPS
+                && self.entities.prop(slot).kept("text").is_some()
+            {
+                self.entities.prop_mut(slot).lose("text");
+            }
+        }
+    }
+
+    /// Makes an entity what a command has turned its saved data into. Returns
+    /// false if that fails, which as in vanilla can leave it half done.
+    pub(super) fn edit_prop(&mut self, slot: Slot, mut data: Compound) -> bool {
         let prop = self.entities.prop(slot);
         let (id, before) = (prop.id, prop.pos);
-        // Without these it is no entity, so they stay or go back to nothing.
+        prop::forget(prop.name(), &mut data, prop.extra.as_deref());
+        // It stays who it is, and without a place it goes to the origin.
         data.insert("id", prop.name());
         data.insert("UUID", saved::uuid_words(prop.uuid));
-        let numbers = |key: &str, count| {
-            data.list(key).is_some_and(|list| {
-                list.len() == count && list.iter().all(|n| n.as_double().is_some())
-            })
-        };
-        let (placed, moving, facing) = (
-            numbers("Pos", 3),
-            numbers("Motion", 3),
-            numbers("Rotation", 2),
-        );
+        let placed = data
+            .list("Pos")
+            .is_some_and(|pos| pos.len() == 3 && pos.iter().all(|n| n.as_double().is_some()));
         if !placed {
-            data.insert("Pos", before.map(Tag::Double).to_vec());
+            data.insert("Pos", vec![Tag::Double(0.0); 3]);
         }
-        if !moving {
-            data.insert("Motion", vec![Tag::Double(0.0); 3]);
-        }
-        if !facing {
-            data.insert("Rotation", vec![Tag::Float(0.0); 2]);
-        }
-        let Some(mut edited) = saved::reread_prop(&data) else {
-            return;
+        let Some(mut edited) = saved::read_prop(&data, prop.velocity(), prop.rotation) else {
+            return false;
         };
+        if edited.is_lost() {
+            self.entities.prop_mut(slot).become_lost(edited);
+            self.entities.refile(slot, before);
+            return false;
+        }
         // Text it can't make out leaves what was there.
         let text = data
             .remove("text")
@@ -143,6 +150,7 @@ impl Game {
         {
             self.entities.prop_mut(slot).say(said);
         }
+        true
     }
 
     /// Takes one out of the world on command.
@@ -266,9 +274,10 @@ impl Game {
             // A client seats a rider by itself, so only which way it faces
             // is news.
             let from = if riding { prop.pos } else { prop.sent_pos() };
+            let to = if prop.is_lost() { from } else { prop.pos };
             updates.extend(step_packet(
                 prop.id,
-                [from, prop.pos],
+                [from, to],
                 [prop.rotation[0], prop.rotation[1], 0.0],
                 turned,
                 ground,

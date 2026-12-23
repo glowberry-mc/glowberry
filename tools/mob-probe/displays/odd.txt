@@ -1,0 +1,47 @@
+# Places no world reaches, numbers no command can write, saves with something
+# amiss and text whose content is of the wrong type.
+plot far
+each {Pos:[1.0E40d,80d,8d],line_width:71} {Pos:[-1.0E40d,80d,8d],line_width:71} {Pos:[8d,1.0E40d,8d],line_width:71} {Pos:[8d,-1.0E40d,8d],line_width:71} {Pos:[8d,80d,1.0E40d],line_width:71} {Pos:[8d,80d,-1.0E40d],line_width:71} {Pos:[30000511d,20000001d,30000513d]} {Pos:[-30000511d,-19999999d,-30000513d]} {Pos:[30000513d,19999999d,30000511d]} {Pos:[9d,81d,9d],Motion:[1.0E40d,0d,0d]} {Motion:[10d,-10d,10.5d],line_width:71} {Rotation:[1.0E40d,0d],line_width:71} {Rotation:[0d,-1.0E40d],line_width:71} | cmd kill @e[type=!player] ; cmd summon text_display 8.5 80 8.5 {Tags:["a"]} ; tick 2 ; cmd data merge entity @e[tag=a,limit=1] $ ; tick 2
+plot limits
+cmd summon marker 8.5 80 8.5 {Tags:["a"]}
+cmd data merge entity @e[tag=a,limit=1] {Pos:[1.0E40d,1.0E40d,1.0E40d]}
+peek e1
+cmd summon interaction 8.5 80 8.5 {Tags:["b"]}
+cmd data merge entity @e[tag=b,limit=1] {Pos:[-1.0E40d,-1.0E40d,-1.0E40d]}
+peek e2
+cmd summon marker 8.5 80 8.5 {Tags:["c"]}
+cmd data merge entity @e[tag=c,limit=1] {Pos:[30000511d,20000001d,30000513d]}
+peek e3
+tick 2
+plot unreal
+each {Pos:["NaN",81d,9d],line_width:71} {Pos:[9d,"NaN",9d],line_width:71} {Pos:[9d,81d,"NaN"],line_width:71} {Pos:[9d,"Infinity",9d],line_width:71} {Pos:[9d,"-Infinity",9d],line_width:71} {Motion:["NaN",0.1d,0.1d],line_width:71} {Motion:["Infinity",0.1d,0.1d],line_width:71} {Motion:[0.1d,"-Infinity",0.1d],line_width:71} {Rotation:["NaN",20f],line_width:71} {Rotation:[20f,"NaN"],line_width:71} {Rotation:["Infinity",20f],line_width:71} {Rotation:[20f,"-Infinity"],line_width:71} {Pos:[9d,"NaN",9d],Motion:[0.1d,0d,0d],Rotation:[10f,20f],Air:5s,Fire:6s,fall_distance:2d,OnGround:1b,PortalCooldown:7,Glowing:1b,Silent:1b,NoGravity:1b,Invulnerable:1b,TicksFrozen:4,HasVisualFire:1b,CustomName:"Bert",CustomNameVisible:1b,Tags:["a","b"],data:{a:1},line_width:71} {Pos:[9d,81d,9d],Motion:[0.1d,0d,0d],Rotation:[10f,"NaN"],Air:5s,Fire:6s,fall_distance:2d,OnGround:1b,PortalCooldown:7,Glowing:1b,Silent:1b,NoGravity:1b,Invulnerable:1b,TicksFrozen:4,HasVisualFire:1b,CustomName:"Bert",CustomNameVisible:1b,Tags:["a","b"],data:{a:1},line_width:71} | cmd kill @e[type=!player] ; cmd summon text_display 8.5 80 8.5 {Tags:["a"]} ; tick 2 ; store $ ; cmd data modify entity @e[tag=a,limit=1] {} merge from storage probe:odd ; tick 2
+plot turned
+each {Motion:["NaN",0.1d,0.1d]} {Motion:["Infinity",0.1d,0.1d]} {Motion:"x"} {Motion:[0.1d]} {Rotation:["NaN",10f]} {Rotation:[10f,"Infinity"]} {Rotation:"x"} {Rotation:[10f]} {Pos:"x"} {Pos:[9d]} | cmd kill @e[type=!player] ; cmd summon item_display 8.5 80 8.5 {Tags:["a"],Motion:[0.4d,0.5d,0.6d],Rotation:[45f,20f]} ; tick 2 ; store $ ; cmd data modify entity @e[tag=a,limit=1] {} merge from storage probe:odd ; tick 2
+plot after
+cmd summon text_display 8.5 80 8.5 {Tags:["a"]}
+tick 2
+store {Pos:[9d,"NaN",9d]}
+cmd data modify entity @e[tag=a,limit=1] {} merge from storage probe:odd
+tick 2
+cmd data merge entity @e[tag=a,limit=1] {line_width:71}
+tick 2
+cmd tp @e[tag=a] 9.5 81 8.5
+tick 2
+plot summons
+cmd summon block_display 1.0E40 80 8
+cmd summon block_display 8 1.0E40 8
+cmd summon block_display 8 80 -1.0E40
+cmd summon block_display 8 20000001 8
+cmd summon block_display 8.5 80 8.5 {Pos:[1.0E40d,1.0E40d,1.0E40d]}
+cmd summon block_display 8.5 80 8.5 {Passengers:[{id:"marker",Pos:[1.0E40d,1.0E40d,1.0E40d]}]}
+cmd summon block_display 8.5 80 8.5 {Rotation:[1.0E40d,0d]}
+cmd summon block_display 8.5 80 8.5 {Passengers:[{id:"marker",Rotation:[0d,1.0E40d]}]}
+tick 2
+plot saves
+each {} {Pos:[1.0E40d,1.0E40d,1.0E40d]} {Pos:[-1.0E40d,-1.0E40d,-1.0E40d]} {Pos:["Infinity","Infinity","Infinity"]} {Pos:["NaN",80d,8d]} {Pos:[8d,"NaN",8d]} {Motion:["NaN",0.1d,0d]} {Motion:["Infinity",0.1d,0d]} {Motion:"x"} {Rotation:["NaN",10f]} {Rotation:[10f,"Infinity"]} {Rotation:"x"} {CustomName:5} {CustomNameVisible:"x"} {Tags:5} {Tags:[1,"a"]} {data:5} {Air:"x"} {Fire:"x"} {fall_distance:"x"} {OnGround:"x"} {PortalCooldown:"x"} {Glowing:"x"} {TicksFrozen:"x"} {vendor:42} | load marker $ ; load text_display $
+each {block_state:5} {block_state:{}} {block_state:{Name:"stone"}} {block_state:{id:5}} {block_state:{id:"oak_log",properties:5}} {block_state:{id:"oak_log",properties:{axis:"x",future:"on"}}} {block_state:{id:"oak_log",properties:{axis:"q"}}} {block_state:{id:"oak_log",properties:{axis:1}}} {block_state:{id:"oak_log",vendor:1}} {width:"x"} {height:"x"} {view_range:"x"} {shadow_radius:"x"} {shadow_strength:"x"} {glow_color_override:"x"} {interpolation_duration:"x"} {teleport_duration:"x"} {billboard:5} {brightness:"x"} {transformation:"x"} | load block_display $
+each {text:123} {text:{bogus:1}} {line_width:"x"} {background:"x"} {text_opacity:"x"} {shadow:"x"} {see_through:"x"} {default_background:"x"} {alignment:5} | load text_display $
+each {item:5} {item:{}} {item_display:5} | load item_display $
+each {width:"x"} {height:"x"} {response:"x"} {attack:5} {interaction:{}} {attack:{player:5,timestamp:1L}} | load interaction $
+plot content
+each {translate:42} {keybind:42} {translate:42,text:"b"} {text:42,translate:"a"} {translate:42,selector:"@p"} {keybind:42,selector:"@p"} {translate:42,keybind:"key.jump"} {keybind:42,translate:"a"} {translate:"a",keybind:42} {text:42,selector:"@p"} {text:"a",translate:42} {translate:"a",with:42} {translate:"a",with:[{translate:42}]} {translate:"a",with:[{keybind:42}]} | cmd kill @e[type=!player] ; cmd summon text_display 8.5 80 8.5 {Tags:["a"],text:$} ; tick 2 ; cmd data merge entity @e[tag=a,limit=1] {text:"old"} ; cmd data merge entity @e[tag=a,limit=1] {text:$,line_width:71} ; tick 2

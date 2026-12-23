@@ -1573,13 +1573,22 @@ differences.
 | `marker`, `boxes` | Selectors, sizes, eyes and item slots |
 | `around` | Riding, blasts, pistons, fluids, projectiles and other surroundings |
 | `portal`, `range` | Portals and how far off each kind is shown |
+| `odd` | Places past the edge of the world, numbers that aren't real, and saved fields of the wrong type or that nobody knows |
+
+`odd` needs numbers and saves that no command can write. `store` puts NBT in
+the storage `probe:odd`, with `"NaN"` and `"Infinity"` in a list turned into
+those numbers. `load` reads an entity as from a chunk and records what a save
+would hold of it. `peek` records the same for one already there. Lines
+starting with `M` hold a failed command's message.
 
 Glowberry has no `/ride`, `/rotate`, `/item` or `/data modify entity`, so the
 replay makes those changes itself. It skips steps with the `dx` and `nbt`
 selector arguments. It allows for these differences:
 
-* A block, item or text only another server knows stays in the save, where
-  vanilla drops it.
+* A field, block, item or text only another server knows stays in the save,
+  where vanilla drops it.
+* Vanilla tells clients about a place that is no number. In Glowberry they
+  keep the last real one, or lose the entity if x or z is the bad axis.
 * Lightning counts up `Fire` on an entity that can't burn. Glowberry leaves
   it alone.
 * Vanilla sends a negative zero rotation after taking a matrix apart.

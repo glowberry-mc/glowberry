@@ -256,6 +256,10 @@ impl StoredEntity {
 
     fn read_single(nbt: &Compound, mobs: &MobRegistry) -> Option<Self> {
         let name = nbt.str("id")?;
+        if prop::NAMES.contains(&name) {
+            let prop = read_prop(nbt, [0.0; 3], [0.0; 2]);
+            return prop.filter(|prop| !prop.is_lost()).map(Self::Prop);
+        }
         let base = Base::read(nbt)?;
         match name {
             ITEM => read_item(nbt, base).map(Self::Item),
@@ -276,7 +280,6 @@ impl StoredEntity {
                 read_frame(nbt, base).map(Self::Frame)
             }
             stand::NAME => read_stand(nbt, base).map(Self::Stand),
-            name if prop::NAMES.contains(&name) => read_prop(name, nbt, base).map(Self::Prop),
             painting::NAME => read_painting(nbt, base).map(Self::Painting),
             crystal::NAME => read_crystal(nbt, base).map(Self::Crystal),
             "minecraft:evoker_fangs" if base.velocity == [0.; 3] => {
@@ -393,8 +396,8 @@ pub fn summoned(
             item.insert("count", 1);
         }
     }
-    fill_summon(nbt, pos, uuid, 0)?;
     nbt.insert("id", kind);
+    fill_summon(nbt, pos, uuid, 0)?;
     StoredEntity::read_live(nbt, mobs)
 }
 
@@ -418,6 +421,9 @@ fn fill_summon(nbt: &mut Compound, pos: [f64; 3], uuid: u128, depth: usize) -> O
     }
     if !nbt.contains("Rotation") {
         nbt.insert("Rotation", vec![Tag::Float(0.0); 2]);
+    }
+    if let Some(name) = nbt.str("id").map(str::to_owned) {
+        prop::forget(&name, nbt, None);
     }
     Some(())
 }
@@ -1059,19 +1065,37 @@ fn write_painting(p: Painting) -> Compound {
     nbt
 }
 
-fn read_prop(name: &str, nbt: &Compound, base: Base) -> Option<Prop> {
-    let mut prop = Prop::read(name, nbt, base.uuid, base.pos)?;
-    let [yaw, pitch] = base.rotation;
+/// How far from the middle of the world an entity can be put, on each axis.
+const FARTHEST: [f64; 3] = [30_000_512.0, 20_000_000.0, 30_000_512.0];
+
+/// Reads a display, an interaction or a marker. `velocity` and `rotation` are
+/// what it had, which a number that isn't real leaves as it was. The caller
+/// has to deal with one that is lost.
+pub fn read_prop(nbt: &Compound, velocity: [f64; 3], rotation: [f32; 2]) -> Option<Prop> {
+    let mut pos = doubles(nbt, "Pos")?;
+    for (n, limit) in pos.iter_mut().zip(FARTHEST) {
+        *n = n.clamp(-limit, limit);
+    }
+    let mut prop = Prop::read(nbt.str("id")?, nbt, read_uuid(nbt, "UUID")?, pos)?;
+    let [yaw, pitch] = match nbt.list("Rotation") {
+        Some([yaw, pitch]) => {
+            let angle = |tag: &Tag, old| match tag.as_float() {
+                Some(angle) if !angle.is_finite() => old,
+                angle => angle.unwrap_or(0.0),
+            };
+            [angle(yaw, rotation[0]), angle(pitch, rotation[1])]
+        }
+        _ => [0.0; 2],
+    };
     prop.rotation = [yaw % 360.0, (pitch % 360.0).clamp(-90.0, 90.0)];
-    prop.set(prop::flag::GROUNDED, base.on_ground);
-    prop.set_velocity(base.velocity);
+    prop.set(prop::flag::GROUNDED, nbt.bool("OnGround").unwrap_or(false));
+    prop.set_velocity(match doubles(nbt, "Motion") {
+        Some(motion) if motion.iter().any(|n| n.is_nan()) => velocity,
+        Some(motion) => motion.map(|n| if n.abs() <= 10.0 { n } else { 0.0 }),
+        None => [0.0; 3],
+    });
     prop.set(prop::flag::PUSHED, false);
     Some(prop)
-}
-
-/// Reads one back once a command has changed its saved data.
-pub fn reread_prop(nbt: &Compound) -> Option<Prop> {
-    read_prop(nbt.str("id")?, nbt, Base::read(nbt)?)
 }
 
 fn write_prop(prop: Prop) -> Compound {

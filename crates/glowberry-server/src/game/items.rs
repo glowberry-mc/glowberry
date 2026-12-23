@@ -16,7 +16,7 @@ use crate::{
     entity::{
         ARROWS, BOBBERS, CLOUDS, CRYSTALS, EYES, Entities, FALLING_BLOCKS, FIREBALLS, ICE_BALLS,
         ITEMS, LARGE_FIREBALLS, ORBS, PROPS, Slot, TNT, WIND_CHARGES,
-        item::{DroppedItem, SyncState, THROWN_DELAY},
+        item::{DroppedItem, THROWN_DELAY},
         mob::Mob,
     },
     rng::Rng,
@@ -560,7 +560,7 @@ fn changes(item: &mut DroppedItem) -> Vec<Bytes> {
                 item.on_ground,
             ))
         } else if send_position {
-            Some(match relative_move(sync, item.pos) {
+            Some(match relative_move(sync.base, item.pos) {
                 Some(delta) => encode(&play::MoveEntityPos {
                     entity_id: item.id,
                     delta: play::PositionDelta::Linear(delta),
@@ -598,11 +598,12 @@ pub(super) fn velocity_changed(sent: [f64; 3], velocity: [f64; 3]) -> bool {
 }
 
 /// The move from what viewers have, in vanilla's 1/4096 block steps, if it fits.
-fn relative_move(sync: &SyncState, pos: [f64; 3]) -> Option<[i16; 3]> {
+fn relative_move(sent: [f64; 3], pos: [f64; 3]) -> Option<[i16; 3]> {
     let step = |v: f64| (v * 4096.0).round() as i64;
     let mut delta = [0i16; 3];
     for i in 0..3 {
-        delta[i] = i16::try_from(step(pos[i]) - step(sync.base[i])).ok()?;
+        let steps = step(pos[i]).checked_sub(step(sent[i]))?;
+        delta[i] = i16::try_from(steps).ok()?;
     }
     Some(delta)
 }
@@ -617,9 +618,7 @@ pub(super) fn step_packet(
     on_ground: bool,
     jump: bool,
 ) -> Option<Bytes> {
-    let steps = |v: f64| (v * 4096.0).round() as i64;
-    let delta = std::array::from_fn(|i| i16::try_from(steps(pos[i]) - steps(sent[i])));
-    let ([Ok(x), Ok(y), Ok(z)], false) = (delta, jump) else {
+    let (Some(delta), false) = (relative_move(sent, pos), jump) else {
         return Some(encode(&play::EntityPositionSync {
             entity_id,
             path: play::PositionPath::Linear(pos),
@@ -629,7 +628,7 @@ pub(super) fn step_packet(
             on_ground,
         }));
     };
-    let delta = play::PositionDelta::Linear([x, y, z]);
+    let delta = play::PositionDelta::Linear(delta);
     Some(match (moved(sent, pos), turned) {
         (true, true) => encode(&play::MoveEntityPosRot {
             entity_id,
@@ -682,6 +681,21 @@ mod tests {
 
     use super::*;
     use crate::rng::Rng;
+
+    #[test]
+    fn a_step_too_far_to_measure_is_sent_as_a_place() {
+        let far = [8.0, -1.0e40, 8.0];
+        assert_eq!(relative_move([8.0, 80.0, 8.0], far), None);
+        assert_eq!(relative_move(far, [8.0, 80.0, 8.0]), None);
+        assert_eq!(
+            relative_move([8.0; 3], [8.0, 9.0, 7.5]),
+            Some([0, 4096, -2048])
+        );
+        let packet = step_packet(1, [[8.0, 80.0, 8.0], far], [0.0; 3], false, false, false);
+        let mut id = BytesMut::new();
+        id.put_varint(play::EntityPositionSync::ID);
+        assert!(packet.unwrap().starts_with(&id));
+    }
 
     #[test]
     fn item_pairing_omits_default_flags_and_stack_updates_contain_only_the_stack() {
