@@ -85,6 +85,10 @@ fn replay(mode: &str) {
     let Some(dir) = traces() else {
         return;
     };
+    // The packs' tables belong to the process.
+    if !crate::packs::tests::alone() {
+        return;
+    }
     let dir = dir.join(mode);
     let trace = std::fs::read_to_string(dir.join(format!("{mode}.tsv"))).unwrap();
     let mut rows = trace.lines().map(cells).peekable();
@@ -230,8 +234,15 @@ fn replay(mode: &str) {
                 std::fs::remove_file(last.dir.path().join(gone)).unwrap();
                 world = Some(last.dir);
             }
-            // There is no `/reload` yet.
-            "reload" => break,
+            // What the recorder did to the pack first isn't in the recording.
+            "reload" => {
+                let folder = replay.dir.path().join("datapacks/a/data/l/function");
+                let say = |line: &str| format!("tellraw @a \"{line}\"");
+                std::fs::write(folder.join("new.mcfunction"), say("new")).unwrap();
+                std::fs::write(folder.join("good.mcfunction"), say("changed")).unwrap();
+                std::fs::remove_file(folder.join("overridden.mcfunction")).unwrap();
+                replay.run("reload");
+            }
             _ => panic!("{row:?}"),
         }
     }
@@ -575,7 +586,7 @@ fn rewards_run_before_what_earned_them() {
     }
     let name = Builder::argument("name", CommandArgument::ResourceId).executes(earn);
     let command = Builder::literal("earn").requires(2).then(name);
-    game.commands.dispatcher.register(command);
+    Arc::make_mut(&mut game.commands.dispatcher).register(command);
     let files = files(&[
         ("t:grants", "earn t:outer\ntellraw @s \"after the grant\""),
         ("t:inner", "tellraw @s \"inner\""),

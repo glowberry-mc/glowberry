@@ -12,6 +12,7 @@ glowberry-bake.workspace = true
 glowberry-nbt.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
+xxhash-rust = { workspace = true, features = ["xxh3"] }
 
 [dev-dependencies]
 glowberry-bake = { workspace = true, features = ["dev-data"] }

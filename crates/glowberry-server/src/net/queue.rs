@@ -94,6 +94,9 @@ pub(crate) struct Outbound {
     queue: Arc<Queue>,
     /// A join occupies a pending slot until the game accepts it.
     pub(super) pending: Option<PendingConnection>,
+    /// The count of [`glowberry_data::swaps`] when the client was sent its
+    /// tags. A reload since then has left them out of date.
+    pub(crate) tables: u32,
 }
 
 pub(crate) struct OutboundReceiver(Arc<Queue>);
@@ -104,6 +107,7 @@ pub(crate) fn play_channel() -> (Outbound, OutboundReceiver) {
         Outbound {
             queue: queue.clone(),
             pending: None,
+            tables: glowberry_data::swaps(),
         },
         OutboundReceiver(queue),
     )

@@ -168,7 +168,7 @@ pub(crate) fn enchant_with_levels(
     rng: &mut impl EnchantRandom,
     stack: &ItemStack,
     cost: i32,
-    options: &[u32],
+    options: &[u16],
 ) -> ItemStack {
     let chosen = selection(rng, stack, cost, options);
     let book = stack.item().name() == "minecraft:book";
@@ -193,7 +193,7 @@ fn selection(
     rng: &mut impl EnchantRandom,
     stack: &ItemStack,
     cost: i32,
-    options: &[u32],
+    options: &[u16],
 ) -> SmallVec<[Enchantment; 4]> {
     let mut chosen = SmallVec::new();
     let enchantability = enchantments::enchantability(stack);

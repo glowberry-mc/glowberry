@@ -71,11 +71,11 @@ pub(super) enum Refusal {
 #[derive(Default)]
 pub(in crate::game) struct Functions {
     library: Option<Rc<Library>>,
-    /// Whether `#minecraft:load` has run.
+    /// Whether `#minecraft:load` has run since the last reload.
     loaded: bool,
     /// Advancement rewards waiting for the command, packet or dimension that
     /// earned them to finish.
-    rewards: Vec<(Source, u32)>,
+    rewards: Vec<(Rc<Library>, Source, u32)>,
 }
 
 pub(super) fn register(commands: &mut Dispatcher) {
@@ -154,12 +154,31 @@ pub(super) fn register(commands: &mut Dispatcher) {
 pub(in crate::game) fn load(game: &mut Game) {
     let files = game.world.take_functions();
     let level = game.shared.config.function_permission_level;
-    game.functions.library = Library::load(&files, &game.commands.dispatcher, level).map(Rc::new);
-    if game.functions.library.is_some() {
+    let library = Library::load(&files, &game.commands.dispatcher, level);
+    if library.is_some() {
         drop(files);
         // Reading and checking them took several times what is kept.
         #[cfg(not(target_arch = "wasm32"))]
         crate::memory::trim();
+    }
+    replace(game, library);
+}
+
+/// Takes on the functions of a reload. A function under way keeps its own
+/// lines, and calls the new ones by name.
+pub(super) fn replace(game: &mut Game, library: Option<Library>) {
+    game.functions.library = library.map(Rc::new);
+    game.functions.loaded = false;
+}
+
+/// Has `#minecraft:load` run again, after a reload with nothing to read.
+pub(super) fn rerun_load(game: &mut Game) {
+    game.functions.loaded = false;
+}
+
+impl Functions {
+    pub(super) fn has_loaded(&self) -> bool {
+        self.loaded
     }
 }
 
@@ -169,7 +188,8 @@ pub(super) fn library(game: &Game) -> Option<Rc<Library>> {
 
 /// Runs what `#minecraft:load` and `#minecraft:tick` ask for.
 pub(in crate::game) fn tick(game: &mut Game) {
-    if game.functions.library.is_none() {
+    let held = game.reloads.as_ref().is_some_and(|r| r.holds_load());
+    if game.functions.library.is_none() || (held && !game.functions.loaded) {
         return;
     }
     if !std::mem::replace(&mut game.functions.loaded, true) {
@@ -197,26 +217,23 @@ fn call(game: &mut Game, name: &str, event: Option<&Arc<Event>>) {
         let source = Source::new(game, Sender::Console).silenced();
         run::Run::new(game)
             .scheduled_by(event)
-            .function(game, source, function);
+            .function(game, &library, source, function);
     }
     game.enter(Dimension::Overworld);
 }
 
 /// Takes note of the function an advancement rewards a player with.
 pub(in crate::game) fn reward(game: &mut Game, player: usize, name: &str) {
-    if let Some(function) = game
-        .functions
-        .library
-        .as_ref()
-        .and_then(|library| library.function(name))
+    if let Some(library) = library(game)
+        && let Some(function) = library.function(name)
     {
         // The pack rewards the player, who needs no permission for it.
         let source = Source::new(game, player.into()).silenced().trusted();
-        game.functions.rewards.push((source, function));
+        game.functions.rewards.push((library, source, function));
     }
 }
 
-pub(super) fn next_reward(game: &mut Game) -> Option<(Source, u32)> {
+pub(super) fn next_reward(game: &mut Game) -> Option<(Rc<Library>, Source, u32)> {
     let rewards = &mut game.functions.rewards;
     (!rewards.is_empty()).then(|| rewards.remove(0))
 }
@@ -228,8 +245,8 @@ pub(in crate::game) fn run_rewards(game: &mut Game) {
         return;
     }
     let home = game.dimension();
-    while let Some((source, function)) = next_reward(game) {
-        run::Run::new(game).function(game, source, function);
+    while let Some((library, source, function)) = next_reward(game) {
+        run::Run::new(game).function(game, &library, source, function);
     }
     game.enter(home);
 }
@@ -326,11 +343,11 @@ fn type_name(tag: &Tag) -> &'static str {
 /// `room`, the bytes left for them.
 pub(super) fn fill(
     game: &Game,
+    library: &Library,
     function: u32,
     arguments: Option<&Compound>,
     room: &mut usize,
 ) -> Result<Option<Filled>, Refusal> {
-    let library = game.functions.library.as_ref().expect("it was found there");
     if !library.is_macro(function) {
         return Ok(None);
     }
@@ -396,16 +413,14 @@ pub(super) fn announce(game: &Game, sender: Sender, called: Called) {
 }
 
 /// Says what a function returned.
-pub(super) fn report(game: &mut Game, source: Source, function: u32, value: Option<i32>) {
+pub(super) fn report(game: &mut Game, source: Source, function: &str, value: Option<i32>) {
     if source.silent {
         return;
     }
     let sender = source.enter(game);
-    let library = game.functions.library.as_ref().expect("it was found there");
-    let name = library.name(function).to_owned();
     let text = Text::translate(
         "commands.function.result",
-        [name.into(), value.unwrap_or(0).into()],
+        [function.to_owned().into(), value.unwrap_or(0).into()],
     );
     feedback(game, sender, text);
 }

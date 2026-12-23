@@ -220,14 +220,14 @@ impl Clientbound for UpdateTags {
     const ID: i32 = clientbound::UPDATE_TAGS;
     fn write(&self, out: &mut BytesMut) {
         let registries = TagKey::registries();
-        out.put_varint(registries.len() as i32);
+        out.put_varint(registries.clone().count() as i32);
         for (registry, tags) in registries {
             out.put_string(registry);
-            out.put_varint(tags.len() as i32);
-            for tag in tags {
-                out.put_string(tag.name());
-                out.put_varint(tag.ids().len() as i32);
-                for &id in tag.ids() {
+            out.put_varint(tags.clone().count() as i32);
+            for (name, ids) in tags {
+                out.put_string(name);
+                out.put_varint(ids.len() as i32);
+                for &id in ids {
                     out.put_varint(i32::from(id));
                 }
             }

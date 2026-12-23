@@ -1,11 +1,13 @@
-//! What Glowberry does about pack content it can't apply. The whole policy
+//! What Glowberry does about pack content. The whole policy
 //! lives in this file, so changing it is one edit.
 
 use super::{meta::Filter, report::Kind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
-    /// The world doesn't open.
+    /// Read and applied.
+    Apply,
+    /// The world doesn't open and a reload fails.
     Refuse,
     /// A warning naming the file.
     Warn,
@@ -19,29 +21,26 @@ pub enum Verdict {
 /// `Verdict::Refuse` here turns every such pack into a startup error.
 pub const UNAPPLIED_OVERRIDE: Verdict = Verdict::Warn;
 
-/// The verdict on one file Glowberry doesn't load. `baked` says whether
+/// The verdict on one file. `baked` says whether
 /// a built-in pack has a file of the same name.
 pub fn verdict(kind: Kind<'_>, namespace: &str, baked: bool) -> Verdict {
     match kind {
+        Kind::Tags(kind)
+            if !changes_world_generation(kind, namespace)
+                && !(baked && matches!(kind, "block" | "fluid")) =>
+        {
+            Verdict::Apply
+        }
+        Kind::Tags(_) => Verdict::Refuse,
         // Generating vanilla terrain into a world made with other terrain
         // leaves seams that never go away, so this is never just a warning.
         Kind::Element(kind) if changes_world_generation(kind, namespace) => Verdict::Refuse,
-        Kind::Tags(kind)
-            if changes_world_generation(kind, namespace)
-                || (baked && matches!(kind, "block" | "fluid")) =>
-        {
-            Verdict::Refuse
-        }
-        Kind::Element(_) | Kind::Tags(_) if baked => UNAPPLIED_OVERRIDE,
+        Kind::Element("recipe" | "advancement") => Verdict::Apply,
+        Kind::Element(_) if baked => UNAPPLIED_OVERRIDE,
         // Inert without the system that reads it: a predicate nobody tests.
-        Kind::Element(_) | Kind::Tags(_) => Verdict::Count,
+        Kind::Element(_) => Verdict::Count,
         Kind::Legacy(_) | Kind::Other => Verdict::Count,
     }
-}
-
-/// Warn about a skipped brewing recipe even when it adds a new id.
-pub fn unsupported_recipe(doc: &serde_json::Value) -> bool {
-    doc["type"] == "minecraft:brewing" && !glowberry_data::brewing::supported(doc)
 }
 
 /// Vanilla searches for substrings and checks namespaces and paths
@@ -80,9 +79,32 @@ fn outside_generation(pattern: &str) -> bool {
             && rest
                 .bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_./-".contains(&b))
-            && directory != "tags"
             && !changes_world_generation(directory, "minecraft")
             && directory != "worldgen"
+            && (directory != "tags" || leaves_generation_tags(rest))
+    })
+}
+
+/// Whether a path below `tags/` names one registry that generation doesn't
+/// read the tags of.
+fn leaves_generation_tags(path: &str) -> bool {
+    path.split_once('/').is_some_and(|(registry, _)| {
+        !matches!(registry, "block" | "fluid" | "worldgen")
+            && !registry.contains('.')
+            && !changes_world_generation(registry, "minecraft")
+    })
+}
+
+/// Whether a filter keeps to the directories Glowberry applies it to.
+pub fn applied(filter: &Filter) -> bool {
+    filter.path.as_deref().is_some_and(|path| {
+        ["recipe", "advancement", "function", "tags"]
+            .iter()
+            .any(|kind| {
+                path.strip_prefix('^')
+                    .and_then(|path| path.strip_prefix(kind))
+                    .is_some_and(|rest| rest.starts_with('/'))
+            })
     })
 }
 

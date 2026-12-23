@@ -1,0 +1,490 @@
+//! `/reload` and `/datapack` against packs written here. The tables they swap
+//! belong to the process, so each test that loads any runs in its own.
+
+use std::path::Path;
+
+use glowberry_data::{
+    ItemId, TagKey, advancements as tree, packets::play::clientbound as id, reload::kept_bytes,
+};
+use glowberry_nbt::Tag;
+use glowberry_protocol::Reader;
+
+use super::super::{
+    replay::{Outcome, Replay, plain},
+    *,
+};
+use crate::packs::tests::{Server, alone};
+
+mod recorded;
+
+const CONFIG: &str = r#"{"level-type": "minecraft:flat", "generate-structures": "false"}"#;
+
+fn recipe(count: i32) -> String {
+    format!(
+        r##"{{"type": "minecraft:crafting_shapeless", "ingredients": ["#t:fuel"],
+            "result": {{"id": "minecraft:diamond", "count": {count}}}}}"##
+    )
+}
+
+fn advancement(criterion: &str) -> String {
+    format!(r#"{{"criteria": {{"{criterion}": {{"trigger": "minecraft:impossible"}}}}}}"#)
+}
+
+/// A pack in two versions that differ in every kind of file.
+fn version(n: i32) -> Vec<(String, String)> {
+    let other = if n == 1 { "dirt" } else { "sand" };
+    vec![
+        (
+            "data/t/tags/item/fuel.json".into(),
+            format!(r#"{{"values": ["{other}"]}}"#),
+        ),
+        (
+            format!("data/t/tags/item/only_{n}.json"),
+            r#"{"values": ["stick"]}"#.into(),
+        ),
+        ("data/t/recipe/made.json".into(), recipe(n)),
+        (format!("data/t/recipe/only_{n}.json"), recipe(n)),
+        (
+            "data/t/advancement/kept.json".into(),
+            advancement(&format!("extra_{n}")),
+        ),
+        (
+            format!("data/t/advancement/only_{n}.json"),
+            advancement("one"),
+        ),
+        (
+            "data/t/function/text.mcfunction".into(),
+            format!("tellraw @a \"text {n}\""),
+        ),
+        (
+            "data/t/function/load.mcfunction".into(),
+            format!("tellraw @a \"load {n}\""),
+        ),
+        (
+            "data/minecraft/tags/function/load.json".into(),
+            r#"{"values": ["t:load"]}"#.into(),
+        ),
+    ]
+}
+
+/// Puts these files, and no others, in the pack `name` of a world.
+fn put(world: &Path, name: &str, files: &[(String, String)]) {
+    let folder = world.join("datapacks").join(name);
+    let _ = std::fs::remove_dir_all(&folder);
+    let files: Vec<_> = files
+        .iter()
+        .map(|(p, b)| (p.as_str(), b.as_str()))
+        .collect();
+    Server::write(&folder, &files);
+}
+
+/// A world with the pack `p` in its first version, and Alice in it.
+fn open() -> Replay {
+    let dir = tempfile::tempdir().unwrap();
+    put(dir.path(), "p", &version(1));
+    let mut replay = Replay::open(dir, CONFIG);
+    replay.seen = Some(Vec::new());
+    replay.join("Alice");
+    replay.arrive();
+    replay.tick();
+    replay.chat();
+    replay
+}
+
+fn world(replay: &Replay) -> std::path::PathBuf {
+    replay.dir.path().to_owned()
+}
+
+fn lines(tags: &[Tag]) -> Vec<String> {
+    tags.iter().map(plain).collect()
+}
+
+fn run(replay: &mut Replay, command: &str) -> Vec<String> {
+    lines(&replay.run(command))
+}
+
+/// The names of the packets Alice has been sent that a reload can touch.
+fn sent(replay: &mut Replay) -> Vec<&'static str> {
+    replay.receive();
+    let packets = std::mem::take(replay.seen.as_mut().unwrap());
+    packets
+        .iter()
+        .filter(|(name, _)| name == "Alice")
+        .filter_map(|(_, packet)| {
+            Some(match Reader::new(packet).varint().unwrap() {
+                id::UPDATE_TAGS => "tags",
+                id::UPDATE_RECIPES => "recipes",
+                id::RECIPE_BOOK_SETTINGS => "settings",
+                id::RECIPE_BOOK_ADD => "book",
+                id::UPDATE_ADVANCEMENTS => "advancements",
+                id::COMMANDS => "commands",
+                id::CONTAINER_SET_CONTENT => "container",
+                _ => return None,
+            })
+        })
+        .collect()
+}
+
+const RESENT: [&str; 5] = ["tags", "recipes", "settings", "book", "advancements"];
+
+/// What the grid makes of one item.
+fn crafts(item: &str) -> (String, i32) {
+    let item = ItemStack::new(ItemId::from_name(item).unwrap(), 1, None);
+    let grid = [item, ItemStack::EMPTY, ItemStack::EMPTY, ItemStack::EMPTY];
+    let result = crate::crafting::evaluate_grid(2, 2, &grid, &Default::default());
+    (result.item().name().to_owned(), result.count())
+}
+
+fn has(tag: &str, item: &str) -> bool {
+    TagKey::lookup("minecraft:item", tag)
+        .is_some_and(|tag| tag.contains(ItemId::from_name(item).unwrap().0))
+}
+
+/// Everything a reload can change, to see that a failed one changes nothing.
+fn state() -> impl PartialEq + std::fmt::Debug {
+    (
+        glowberry_data::swaps(),
+        has("t:fuel", "dirt"),
+        has("t:only_1", "stick"),
+        crafts("dirt"),
+        tree::find("t:only_1").is_some(),
+    )
+}
+
+#[test]
+fn a_reload_replaces_everything_a_pack_supplies() {
+    if !alone() {
+        return;
+    }
+    let mut replay = open();
+    let world = world(&replay);
+    assert!(has("t:fuel", "dirt") && !has("t:fuel", "sand"));
+    assert_eq!(crafts("dirt"), ("minecraft:diamond".into(), 1));
+    run(&mut replay, "recipe give @s t:made");
+    run(&mut replay, "recipe give @s t:only_1");
+    run(&mut replay, "advancement grant @s only t:only_1");
+    run(
+        &mut replay,
+        "advancement grant @s only minecraft:story/root",
+    );
+    sent(&mut replay);
+
+    put(&world, "p", &version(2));
+    assert_eq!(run(&mut replay, "reload")[..1], ["Reloading!"]);
+    replay.wait(0.2);
+    assert_eq!(sent(&mut replay), RESENT);
+    assert!(lines(&replay.chat()).iter().any(|line| line == "load 2"));
+    assert!(!has("t:fuel", "dirt") && has("t:fuel", "sand") && has("t:only_2", "stick"));
+    assert!(TagKey::lookup("minecraft:item", "t:only_1").is_none());
+    assert_eq!(crafts("sand"), ("minecraft:diamond".into(), 2));
+    assert_ne!(crafts("dirt").0, "minecraft:diamond");
+    assert!(run(&mut replay, "function t:text").contains(&"text 2".to_owned()));
+
+    // What the player had stays theirs under its new number, and what has
+    // gone comes back with the pack.
+    let index = replay.game.locate(1).unwrap();
+    let player = &replay.game.players[index];
+    let saved = player.inventory.recipe_book().save().recipes;
+    assert!(saved.iter().any(|id| id == "t:made") && saved.iter().any(|id| id == "t:only_1"));
+    assert!(
+        player
+            .progress
+            .done(tree::find("minecraft:story/root").unwrap())
+    );
+    assert!(!player.progress.done(tree::find("t:only_2").unwrap()));
+    put(&world, "p", &version(1));
+    run(&mut replay, "reload");
+    let player = &replay.game.players[index];
+    let book = player.inventory.recipe_book();
+    assert!(book.knows(glowberry_data::recipe_book::book_recipe("t:only_1").unwrap()));
+    assert!(player.progress.done(tree::find("t:only_1").unwrap()));
+
+    // One that changes nothing still sends everything, as vanilla does.
+    let swaps = glowberry_data::swaps();
+    sent(&mut replay);
+    run(&mut replay, "reload");
+    replay.wait(0.1);
+    assert_eq!(sent(&mut replay), RESENT);
+    assert_eq!(glowberry_data::swaps(), swaps);
+    replay.game.shutdown();
+}
+
+#[test]
+fn a_broken_pack_changes_nothing_and_says_why() {
+    if !alone() {
+        return;
+    }
+    let mut replay = open();
+    let world = world(&replay);
+    let before = state();
+    for (path, body, why) in [
+        ("data/t/recipe/made.json", "{", "invalid JSON"),
+        (
+            "data/t/recipe/made.json",
+            r#"{"type": "t:none"}"#,
+            "an unknown recipe type",
+        ),
+        (
+            "data/t/recipe/made.json",
+            &recipe(1).replace("t:fuel", "t:gone"),
+            "t:made",
+        ),
+        (
+            "data/t/recipe/made.json",
+            &recipe(1).replace("diamond", "nothing"),
+            "t:made",
+        ),
+        ("data/t/advancement/kept.json", "{}", "no criteria"),
+        (
+            "data/t/advancement/kept.json",
+            r#"{"parent": "t:gone", "criteria": {"a": {"trigger": "minecraft:impossible"}}}"#,
+            "t:kept",
+        ),
+        ("data/t/worldgen/biome/alps.json", "{}", "1 worldgen/biome"),
+        (
+            "data/minecraft/tags/block/logs.json",
+            r#"{"values": ["stone"]}"#,
+            "tags/block",
+        ),
+    ] {
+        let mut files = version(2);
+        files.retain(|(name, _)| name != path);
+        files.push((path.into(), body.into()));
+        put(&world, "p", &files);
+        sent(&mut replay);
+        let said = run(&mut replay, "reload");
+        assert_eq!(said[0], "Reloading!");
+        assert_eq!(said[1], "Reload failed; keeping old data");
+        assert!(
+            said[2].contains(why) && said[2].contains("file/p"),
+            "{path}: {said:?}"
+        );
+        assert_eq!(state(), before, "{path}");
+        assert_eq!(sent(&mut replay), [] as [&str; 0], "{path}");
+        assert!(run(&mut replay, "function t:text").contains(&"text 1".to_owned()));
+    }
+    // Vanilla puts up with a function or a tag it can't read.
+    let mut files = version(2);
+    files.push(("data/t/function/bad.mcfunction".into(), "nonsense".into()));
+    files.push(("data/t/tags/item/bad.json".into(), "{".into()));
+    put(&world, "p", &files);
+    assert_eq!(run(&mut replay, "reload")[..1], ["Reloading!"]);
+    assert!(has("t:only_2", "stick"));
+    replay.game.shutdown();
+}
+
+#[test]
+fn packs_are_turned_on_and_off_in_place() {
+    if !alone() {
+        return;
+    }
+    let mut replay = open();
+    let world = world(&replay);
+    let text = |n: i32| vec![("data/t/function/text.mcfunction".into(), format!("say {n}"))];
+    put(&world, "q", &text(3));
+    let unseen = "datapack enable \"file/q\"";
+    assert_eq!(run(&mut replay, unseen), ["Unknown data pack 'file/q'"]);
+    run(&mut replay, "datapack list");
+    let outcome = |ok: &str, n: &str| -> Outcome { [ok.into(), n.into()] };
+    let value = |replay: &mut Replay, command: &str| {
+        let (said, outcome) = replay.value(command);
+        (lines(&said).join(" | "), outcome)
+    };
+    // Only a listing or a reload sees new packs, and only a reload turns
+    // them on.
+    let (said, result) = value(&mut replay, "datapack disable \"file/p\"");
+    assert_eq!(said, "Disabling data pack [file/p (world)]");
+    assert_eq!(result, outcome("1", "1"));
+    assert!(TagKey::lookup("minecraft:item", "t:fuel").is_none());
+    run(&mut replay, "save-all flush");
+    let lists = |world: &Path| {
+        let level = glowberry_anvil::LevelData::read(world).unwrap().unwrap();
+        let (on, off) = level.data_packs().unwrap();
+        let own = |ids: Vec<&str>| {
+            let ids = ids
+                .into_iter()
+                .filter(|id| id.contains('/') || *id == "vanilla");
+            ids.map(str::to_owned).collect::<Vec<_>>()
+        };
+        (own(on), own(off))
+    };
+    let owned = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+    assert_eq!(
+        lists(&world),
+        (owned(&["vanilla"]), owned(&["file/p", "file/q"]))
+    );
+
+    let first = "datapack enable \"file/q\" first";
+    assert_eq!(value(&mut replay, first).1, outcome("1", "2"));
+    let before = "datapack enable \"file/p\" before vanilla";
+    assert_eq!(value(&mut replay, before).1, outcome("1", "3"));
+    let ids = |replay: &Replay| {
+        let packs = replay.game.world.packs().enabled();
+        packs.map(|pack| pack.id.to_string()).collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&replay), ["file/q", "file/p", "vanilla"]);
+    run(&mut replay, "save-all flush");
+    assert_eq!(lists(&world).0, ["file/q", "file/p", "vanilla"]);
+
+    for (command, said) in [
+        ("enable \"file/p\"", "Pack 'file/p' is already enabled!"),
+        ("enable \"file/x\"", "Unknown data pack 'file/x'"),
+        ("disable \"file/x\"", "Unknown data pack 'file/x'"),
+        ("enable vanilla", "Pack 'vanilla' is already enabled!"),
+        (
+            "disable trade_rebalance",
+            "Pack 'trade_rebalance' is not enabled!",
+        ),
+        (
+            "disable vanilla",
+            "Glowberry can't run without vanilla's own data pack",
+        ),
+    ] {
+        let found = value(&mut replay, &format!("datapack {command}"));
+        assert_eq!(found, (said.into(), outcome("0", "0")), "{command}");
+    }
+
+    // A pack taken off the disk goes with the next reload.
+    std::fs::remove_dir_all(world.join("datapacks/q")).unwrap();
+    run(&mut replay, "reload");
+    assert_eq!(ids(&replay), ["file/p", "vanilla"]);
+
+    let made = "datapack create made {text:\"about it\",bold:true}";
+    assert_eq!(value(&mut replay, made).1, outcome("1", "1"));
+    let meta = std::fs::read_to_string(world.join("datapacks/made/pack.mcmeta")).unwrap();
+    let meta: serde_json::Value = serde_json::from_str(&meta).unwrap();
+    assert_eq!(meta["pack"]["description"]["bold"], true);
+    let said = run(&mut replay, "datapack list available");
+    assert_eq!(
+        said,
+        ["There are 1 data pack(s) available: [file/made (world)]"]
+    );
+    let (said, result) = value(&mut replay, "datapack create ../made x");
+    assert_eq!(result, outcome("-1", "-1"), "{said}");
+    replay.game.shutdown();
+}
+
+/// Tables are kept for good, so going over the same ones must keep nothing.
+#[test]
+fn repeated_reloads_keep_nothing_new() {
+    if !alone() {
+        return;
+    }
+    let mut replay = open();
+    let world = world(&replay);
+    let mut reload = |files: Vec<(String, String)>| {
+        put(&world, "p", &files);
+        assert_eq!(run(&mut replay, "reload")[..1], ["Reloading!"]);
+        kept_bytes()
+    };
+    let one = reload(version(1));
+    for _ in 0..50 {
+        assert_eq!(reload(version(1)), one);
+    }
+    // The first version gets a table again, with a place for the tag that
+    // only the second has.
+    reload(version(2));
+    let both = reload(version(1));
+    assert!(both > one && both < one + (4 << 20), "{one} then {both}");
+    for n in 0..50 {
+        assert_eq!(reload(version(1 + n % 2)), both);
+    }
+    println!("one version keeps {one} bytes, two keep {both}");
+    replay.game.shutdown();
+}
+
+#[test]
+fn a_reload_gets_along_with_everything_else_going_on() {
+    if !alone() {
+        return;
+    }
+    let mut replay = open();
+    let world = world(&replay);
+    // Two at once, with chunks on their way in, a save under way and a
+    // second player joining before either is done.
+    put(&world, "p", &version(2));
+    replay.say(0, "tp Alice 4000 -60 4000", 4);
+    replay.say(0, "save-all", 4);
+    replay.say(0, "reload", 4);
+    replay.say(0, "reload", 4);
+    sent(&mut replay);
+    replay.join("Bob");
+    replay.chat();
+    replay.wait(0.1);
+    replay.arrive();
+    while replay.game.reloads.is_some() {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        replay.tick();
+    }
+    replay.wait(0.2);
+    let loads = lines(&replay.chat());
+    assert_eq!(
+        loads.iter().filter(|line| *line == "load 2").count(),
+        1,
+        "{loads:?}"
+    );
+    assert_eq!(
+        sent(&mut replay)
+            .iter()
+            .filter(|name| **name == "tags")
+            .count(),
+        2
+    );
+
+    // A stand part of the way through finishes what it was brewing.
+    run(
+        &mut replay,
+        r#"setblock 4001 -60 4001 brewing_stand{BrewTime:20,Fuel:5,Items:[{Slot:0b,id:"minecraft:potion",count:1,components:{"minecraft:potion_contents":{potion:"minecraft:water"}}},{Slot:3b,id:"minecraft:nether_wart",count:1}]}"#,
+    );
+    run(&mut replay, "reload");
+    replay.wait(1.5);
+    let stand = glowberry_protocol::packets::block::BlockPos::new(4001, -60, 4001);
+    let brewed = replay.game.world.block_entity(stand).unwrap();
+    let brewed = brewed.data.save_nbt(stand, replay.game.world.game_time());
+    let brewed = format!("{brewed:?}");
+    assert!(brewed.contains("minecraft:awkward"), "{brewed}");
+
+    // In the Nether, with the world standing still: the packets go out and
+    // `load` waits for a step.
+    put(&world, "p", &version(1));
+    run(&mut replay, "tick freeze");
+    run(&mut replay, "execute in the_nether run tp Alice 0 100 0");
+    sent(&mut replay);
+    run(&mut replay, "reload");
+    replay.tick();
+    assert_eq!(sent(&mut replay)[..4], RESENT[..4]);
+    assert!(!lines(&replay.chat()).contains(&"load 1".to_owned()));
+    run(&mut replay, "tick step 2");
+    replay.wait(0.1);
+    run(&mut replay, "tick unfreeze");
+
+    // Whoever asked can leave. The reload carries on without them.
+    put(&world, "p", &version(2));
+    replay.say(0, "reload", 4);
+    replay.leave("Alice");
+    while replay.game.reloads.is_some() {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        replay.tick();
+    }
+    assert!(has("t:only_2", "stick"));
+    replay.game.shutdown();
+}
+
+/// Vanilla hands out what the menu was showing and takes the ingredients,
+/// even if the recipe has gone.
+#[test]
+fn a_result_on_show_is_paid_for_after_a_reload() {
+    use crate::crafting::consume_grid;
+    if !alone() {
+        return;
+    }
+    let mut replay = open();
+    let dirt = ItemStack::new(ItemId::from_name("dirt").unwrap(), 5, None);
+    let mut grid = [dirt, ItemStack::EMPTY, ItemStack::EMPTY, ItemStack::EMPTY];
+    put(&world(&replay), "p", &[]);
+    run(&mut replay, "reload");
+    assert_ne!(crafts("dirt").0, "minecraft:diamond");
+    consume_grid(&mut grid, &mut Default::default(), &mut |_| {});
+    assert_eq!(grid[0].count(), 4);
+    replay.game.shutdown();
+}

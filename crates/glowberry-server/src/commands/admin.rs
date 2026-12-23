@@ -96,14 +96,6 @@ pub(super) fn register(commands: &mut Dispatcher) {
 
     commands.register(literal("seed").requires(2).executes(seed));
     commands.register(
-        literal("datapack").requires(2).then(
-            literal("list")
-                .executes(datapack_list)
-                .then(literal("available").executes(datapack_list_available))
-                .then(literal("enabled").executes(datapack_list_enabled)),
-        ),
-    );
-    commands.register(
         literal("difficulty")
             .requires(2)
             .executes(difficulty_query)
@@ -742,94 +734,6 @@ fn seed(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<(), CommandE
     Ok(())
 }
 
-fn datapack_list(
-    game: &mut Game,
-    source: Sender,
-    context: &Context<'_>,
-) -> Result<(), CommandError> {
-    datapack_list_enabled(game, source, context)?;
-    datapack_list_available(game, source, context)
-}
-
-fn datapack_list_enabled(
-    game: &mut Game,
-    source: Sender,
-    _: &Context<'_>,
-) -> Result<(), CommandError> {
-    // Vanilla's own pack is baked in and always on, at the bottom.
-    let vanilla = pack_link("vanilla", Text::translate("pack.source.builtin", []), true);
-    let packs: Vec<Text> = std::iter::once(vanilla)
-        .chain(game.world.packs().enabled().map(listed_pack))
-        .collect();
-    source.reply(
-        game,
-        Text::translate(
-            "commands.datapack.list.enabled.success",
-            [(packs.len() as i32).into(), comma_list(packs).into()],
-        ),
-    );
-    Ok(())
-}
-
-fn datapack_list_available(
-    game: &mut Game,
-    source: Sender,
-    _: &Context<'_>,
-) -> Result<(), CommandError> {
-    let packs: Vec<Text> = game.world.packs().available().map(listed_pack).collect();
-    let message = if packs.is_empty() {
-        Text::translate("commands.datapack.list.available.none", [])
-    } else {
-        Text::translate(
-            "commands.datapack.list.available.success",
-            [(packs.len() as i32).into(), comma_list(packs).into()],
-        )
-    };
-    source.reply(game, message);
-    Ok(())
-}
-
-fn listed_pack(pack: &crate::packs::Listed) -> Text {
-    let source = match pack.origin {
-        crate::packs::Origin::World => Text::translate("pack.source.world", []),
-        // Vanilla has no packs for every world, and so no name for them.
-        crate::packs::Origin::Mods => Text::plain("mods"),
-    };
-    pack_link(&pack.id, source, pack.enabled)
-}
-
-/// A pack as vanilla lists one: `[id (source)]`, green when on, and shift
-/// click inserts the id as a command argument. Vanilla's hover shows the
-/// pack's description, which Glowberry doesn't keep.
-fn pack_link(id: &str, source: Text, enabled: bool) -> Text {
-    let name = Text::translate(
-        "pack.nameAndSource",
-        [Text::plain(id.to_owned()).into(), source.into()],
-    )
-    .color("gray");
-    // An id with a slash only parses as an argument in quotes.
-    let bare = |c: char| c.is_ascii_alphanumeric() || "_-.+".contains(c);
-    let argument = if id.chars().all(bare) {
-        id.to_owned()
-    } else {
-        format!("\"{}\"", id.replace('\\', "\\\\").replace('"', "\\\""))
-    };
-    Text::translate("chat.square_brackets", [name.into()])
-        .color(if enabled { "green" } else { "red" })
-        .insertion(argument)
-}
-
-fn comma_list(items: Vec<Text>) -> Text {
-    let mut list = Text::default();
-    for (index, item) in items.into_iter().enumerate() {
-        if index > 0 {
-            list = list.append(Text::plain(", ").color("gray"));
-        }
-        list = list.append(item);
-    }
-    list
-}
-
 fn difficulty_query(
     game: &mut Game,
     source: Sender,
@@ -949,6 +853,13 @@ mod tests {
         while packets.try_recv().is_ok() {}
 
         execute(&mut game, 0, "datapack list");
+        // A worker reads the folder, so the answer comes a few ticks later.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while !game.later.is_empty() {
+            assert!(std::time::Instant::now() < deadline, "the list hangs");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            game.tick();
+        }
         let mut chat = Vec::new();
         while let Ok(packet) = packets.try_recv() {
             let mut reader = Reader::new(&packet);

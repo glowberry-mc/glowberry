@@ -26,6 +26,8 @@ pub(super) enum Job {
     Load(ChunkPos),
     Locate(locate::Search),
     Spread(spread::Spread),
+    /// A request to the data packs, by its number.
+    Packs(u32),
 }
 
 impl Job {
@@ -39,13 +41,14 @@ impl Job {
             }
             Self::Locate(search) => search.poll(game, source, reads),
             Self::Spread(spread) => spread.poll(game, source, reads),
+            Self::Packs(id) => datapacks::poll(game, source, *id),
         }
     }
 
     /// The chunks this has asked for and not yet looked at.
     fn reading(&self) -> usize {
         match self {
-            Self::Load(_) => 0,
+            Self::Load(_) | Self::Packs(_) => 0,
             Self::Locate(search) => search.reading(),
             Self::Spread(spread) => spread.reading(),
         }
@@ -82,6 +85,7 @@ impl Later {
         let (one, many) = match &self.held.job {
             _ if self.held.source.dimension() != dimension => (None, None),
             &Job::Load(center) => (Some(View { center, radius: 1 }), None),
+            Job::Packs(_) => (None, None),
             Job::Locate(search) => (search.load_view(), None),
             Job::Spread(spread) => (None, Some(spread.views())),
         };
@@ -160,6 +164,20 @@ pub(super) fn hold(game: &mut Game, held: Held) {
 impl Game {
     /// Moves every waiting command on, in the order they were given.
     pub(in crate::game) fn run_later(&mut self) {
+        if self.reloads.is_some() {
+            datapacks::advance(self);
+        }
+        self.run_waiting();
+        if self.reloads.is_some() {
+            datapacks::settle(self, |game, id| {
+                let jobs = game.later.iter().map(|command| &command.held.job);
+                jobs.into_iter()
+                    .any(|job| matches!(job, Job::Packs(asked) if *asked == id))
+            });
+        }
+    }
+
+    fn run_waiting(&mut self) {
         if self.later.is_empty() {
             return;
         }

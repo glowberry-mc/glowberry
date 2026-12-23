@@ -5,12 +5,15 @@
 
 mod bake;
 mod block_data;
+mod generation;
 pub mod loot;
 mod mining;
 pub mod packs;
 mod properties;
 pub mod recipe_book;
 pub mod recipes;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod reload;
 mod resource_hash;
 pub mod spawns;
 #[cfg(test)]
@@ -27,6 +30,8 @@ pub use block_data::{
     MeleeData, PistonResponse, ShapeId, SoundEventId, SoundGroup, SoundGroupId, Spear, ToolBlocks,
     ToolData, ToolRule,
 };
+use generation::{RegistryTags, Tag};
+pub use generation::{TagKey, swaps};
 pub use mining::{
     MiningModifiers, destroy_progress_per_tick, destroy_progress_with_attributes, mining_time_ticks,
 };
@@ -285,12 +290,6 @@ impl DamageKind {
     }
 }
 
-/// Every tag of one registry, flattened to entry ids and sorted by name.
-struct RegistryTags {
-    registry: &'static str,
-    tags: &'static [Tag],
-}
-
 #[derive(Clone, Copy, Debug)]
 pub struct BiomeClimate {
     pub temperature: f32,
@@ -307,118 +306,6 @@ impl BiomeClimate {
             .climates
             .get(usize::from(biome))
             .copied()
-    }
-}
-
-/// Where a tag's name and members sit in the shared tables. Offsets, not
-/// slices: three slices a tag would be as many relocations, which the loader
-/// writes at startup whether or not the tag is ever read.
-struct Tag {
-    name: u32,
-    name_len: u16,
-    len: u16,
-    /// The members in vanilla's order.
-    ordered: u32,
-    /// The same members ascending. The same offset when the orders agree.
-    sorted: u32,
-}
-
-impl Tag {
-    fn name(&self) -> &'static str {
-        let start = self.name as usize;
-        &TAG_NAMES[start..start + usize::from(self.name_len)]
-    }
-
-    #[inline]
-    fn members(&self, start: u32) -> &'static [u16] {
-        let start = start as usize;
-        &TAG_MEMBERS[start..start + usize::from(self.len)]
-    }
-}
-
-/// A tag of one registry. Readers hold the key, never the members: what the
-/// key leads to is looked up on each read, so nothing is left holding a list
-/// that a data pack could replace. Vanilla's tags have consts in [`tags`];
-/// [`TagKey::lookup`] is for names that arrive in data or commands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct TagKey {
-    registry: u8,
-    index: u16,
-}
-
-impl TagKey {
-    const fn new(registry: u8, index: u16) -> Self {
-        Self { registry, index }
-    }
-
-    /// Finds a tag by its registry and its name, without the `#`.
-    pub fn lookup(registry: &str, name: &str) -> Option<Self> {
-        let (registry_index, tags) = TAGS
-            .iter()
-            .enumerate()
-            .find(|(_, tags)| tags.registry == registry)?;
-        let index = tags
-            .tags
-            .binary_search_by(|tag| tag.name().cmp(name))
-            .ok()?;
-        Some(Self::new(registry_index as u8, index as u16))
-    }
-
-    /// Every tag of every registry the client is told about, by registry.
-    pub fn registries()
-    -> impl ExactSizeIterator<Item = (&'static str, impl ExactSizeIterator<Item = Self>)> {
-        TAGS.iter().enumerate().map(|(registry, tags)| {
-            let keys =
-                (0..tags.tags.len()).map(move |index| Self::new(registry as u8, index as u16));
-            (tags.registry, keys)
-        })
-    }
-
-    #[inline]
-    fn tag(self) -> &'static Tag {
-        &TAGS[usize::from(self.registry)].tags[usize::from(self.index)]
-    }
-
-    pub fn name(self) -> &'static str {
-        self.tag().name()
-    }
-
-    /// The indices used by a compiled mod within this build.
-    pub fn indices(self) -> (u8, u16) {
-        (self.registry, self.index)
-    }
-
-    pub fn from_indices(registry: u8, index: u16, expected: &str) -> Option<Self> {
-        let tags = TAGS.get(usize::from(registry))?;
-        (tags.registry == expected && usize::from(index) < tags.tags.len())
-            .then_some(Self::new(registry, index))
-    }
-
-    /// The members in vanilla's order: what the client is sent, and what a
-    /// pick by index counts through.
-    pub fn ids(self) -> &'static [u16] {
-        let tag = self.tag();
-        tag.members(tag.ordered)
-    }
-
-    /// Whether the entry with this id is in the tag.
-    #[inline]
-    pub fn contains(self, id: impl Into<u32>) -> bool {
-        let Ok(id) = u16::try_from(id.into()) else {
-            return false;
-        };
-        let tag = self.tag();
-        // Ore targets often match the first member or miss the entire
-        // range. Only search the interior when the endpoints leave a gap.
-        match tag.members(tag.sorted) {
-            [] => false,
-            [only] => id == *only,
-            [first, rest @ .., last] => {
-                id == *first
-                    || id == *last
-                    || (*first < id && id < *last && rest.binary_search(&id).is_ok())
-            }
-        }
     }
 }
 
@@ -473,13 +360,14 @@ mod registry_tests {
     #[test]
     fn block_tag_membership_matches_the_ordered_entries() {
         let blocks = StaticRegistry::get("minecraft:block").unwrap();
-        let (_, keys) = TagKey::registries()
+        let (_, tags) = TagKey::registries()
             .find(|(name, _)| *name == "minecraft:block")
             .unwrap();
         let mut expected = vec![false; blocks.entries.len()];
-        for key in keys {
+        for (name, ids) in tags {
+            let key = TagKey::lookup("minecraft:block", name).unwrap();
             expected.fill(false);
-            for &id in key.ids() {
+            for &id in ids {
                 expected[usize::from(id)] = true;
             }
             for (id, &member) in expected.iter().enumerate() {

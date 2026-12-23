@@ -10,6 +10,7 @@ use crate::{
         content,
         recipes::{CookingRoot, CraftingRoot, IngredientRecord},
     },
+    generation::current,
 };
 
 pub use crate::bake::recipes::{
@@ -17,19 +18,40 @@ pub use crate::bake::recipes::{
 };
 
 pub(crate) fn crafting() -> View<CraftingRoot> {
+    if let Some(views) = current().recipes {
+        return views.crafting;
+    }
     static CRAFTING: OnceLock<View<CraftingRoot>> = OnceLock::new();
     *CRAFTING.get_or_init(|| {
         let root = content();
-        root.image().section(root.crafting)
+        root.image().section(root.recipes.crafting)
     })
 }
 
 pub(crate) fn cooking() -> View<CookingRoot> {
+    if let Some(views) = current().recipes {
+        return views.cooking;
+    }
+    stock_cooking()
+}
+
+fn stock_cooking() -> View<CookingRoot> {
     static COOKING: OnceLock<View<CookingRoot>> = OnceLock::new();
     *COOKING.get_or_init(|| {
         let root = content();
-        root.image().section(root.cooking)
+        root.image().section(root.recipes.cooking)
     })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn replaced_cooking(wanted: impl Fn(&View<CookingRoot>) -> bool) -> View<CookingRoot> {
+    crate::reload::replaced_cooking(wanted).unwrap_or_else(stock_cooking)
+}
+
+/// Nothing is replaced without packs.
+#[cfg(target_arch = "wasm32")]
+fn replaced_cooking(_: impl Fn(&View<CookingRoot>) -> bool) -> View<CookingRoot> {
+    stock_cooking()
 }
 
 /// One slot of a crafting recipe.
@@ -211,8 +233,18 @@ fn match_shapeless(
 }
 
 impl CookingRecipe {
+    /// A furnace keeps its recipe over a reload, so this looks in the image
+    /// the record came from and not in the current one.
     pub fn id(&self) -> &'static str {
-        cooking().str(self.id)
+        let holds = |root: &View<CookingRoot>| {
+            let all = root.slice(root.recipes);
+            all.as_ptr_range().contains(&std::ptr::from_ref(self))
+        };
+        let mut root = cooking();
+        if !holds(&root) {
+            root = replaced_cooking(holds);
+        }
+        root.str(self.id)
     }
 }
 
@@ -294,12 +326,34 @@ fn smithing() -> impl Iterator<Item = ([Ingredient; 3], u16, SmithingResult)> {
         })
 }
 
-pub fn smithing_accepts(slot: usize, item: ItemId) -> bool {
-    smithing().any(|(inputs, _, _)| {
+/// The items each input of a smithing table takes. An open table keeps the ones
+/// it opened with over a reload.
+#[derive(Default)]
+pub struct SmithingInputs([Vec<u16>; 3]);
+
+impl SmithingInputs {
+    pub fn current() -> Self {
+        let mut inputs = Self::default();
+        for (ingredients, _, _) in smithing() {
+            for (items, ingredient) in inputs.0.iter_mut().zip(ingredients) {
+                match ingredient {
+                    Ingredient::Empty => {}
+                    Ingredient::Item(item) => items.push(item.0),
+                    Ingredient::Items(more) => items.extend(more.iter().map(|item| item.0)),
+                    Ingredient::Tag(tag) => items.extend(tag.ids()),
+                }
+            }
+        }
+        for items in &mut inputs.0 {
+            items.sort_unstable();
+            items.dedup();
+        }
         inputs
-            .get(slot)
-            .is_some_and(|input| input.matches(Some(item)))
-    })
+    }
+
+    pub fn accept(&self, slot: usize, item: ItemId) -> bool {
+        self.0[slot].binary_search(&item.0).is_ok()
+    }
 }
 
 pub fn find_smithing_recipe(items: [Option<ItemId>; 3]) -> Option<(u16, SmithingResult)> {

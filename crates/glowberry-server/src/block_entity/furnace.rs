@@ -159,6 +159,12 @@ impl Furnace {
         furnace
     }
 
+    /// Looks the recipe up again after a reload. An item under way takes as
+    /// long as it was going to.
+    pub fn refresh_recipe(&mut self) {
+        self.recipe = self.kind.recipe(self.items[INPUT].item());
+    }
+
     pub fn write_nbt(&self, nbt: &mut Compound) {
         for (key, tag) in self.extra.iter() {
             nbt.insert(key, tag.clone());

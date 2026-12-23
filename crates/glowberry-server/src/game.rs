@@ -128,6 +128,7 @@ mod random_ticks;
 pub(crate) mod ray;
 mod recipes;
 mod redstone;
+mod reload;
 pub(crate) use redstone::Present;
 mod respawn;
 mod riding;
@@ -351,6 +352,10 @@ pub(crate) struct Game {
     /// Commands waiting for a worker or a chunk.
     later: Vec<commands::later::Later>,
     functions: commands::functions::Functions,
+    /// Requests to the data packs, while there are any.
+    reloads: Option<Box<commands::datapacks::Reloads>>,
+    /// The advancements checked every tick, looked up again after a reload.
+    tick_listeners: Option<&'static [glowberry_data::advancements::Listener]>,
     /// Connections waiting for their player file from the IO thread.
     joining: Vec<Joining>,
     next_entity_id: i32,
@@ -846,6 +851,8 @@ impl Game {
             crossings: Vec::new(),
             trade_draws: Default::default(),
             later: Vec::new(),
+            reloads: None,
+            tick_listeners: None,
             functions: Default::default(),
             joining: Vec::new(),
             next_entity_id: 1,
@@ -1265,6 +1272,10 @@ impl Game {
         player.send(&player.abilities());
         player.send_effects_on_join();
         self.commands.send_tree(&self.shared, &player);
+        if player.out.tables != glowberry_data::swaps() {
+            // A reload since the client was sent its tags.
+            player.send(&play::UpdateTags);
+        }
         player.send(&UpdateRecipes);
         player
             .inventory

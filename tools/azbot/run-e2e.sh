@@ -22,7 +22,7 @@ structures=true
 args=("--$mode")
 case "$mode" in
     client-config|scoreboard|chat|sleep|damage|glide|throw|projectiles|enchant-effects|fish|combat|ride|minecart|boat) ;;
-    border|execute|functions|data|tick|command-blocks|admin|storm|mounts|village-mobs|far-mobs) structures=false ;;
+    border|execute|functions|data|datapacks|tick|command-blocks|admin|storm|mounts|village-mobs|far-mobs) structures=false ;;
     walk-flat|remote) args=() ;;
     walk-seed-42) level=normal; args=() ;;
     nether|portal-entities) level=normal; structures=false ;;
@@ -189,6 +189,14 @@ PROPERTIES
         printf '%s\n' 'scoreboard players add runaway probe 1' 'function bot:runaway' > runaway.mcfunction
         cd "$work"
     fi
+    if [[ $mode == datapacks ]]; then
+        pack=world/datapacks/bot
+        mkdir -p "$pack/data/bot/recipe" "$pack/data/bot/tags/item"
+        echo '{"pack":{"description":"","min_format":129,"max_format":129}}' > "$pack/pack.mcmeta"
+        echo '{"values":["dirt"]}' > "$pack/data/bot/tags/item/fuel.json"
+        echo '{"type":"minecraft:crafting_shapeless","ingredients":["#bot:fuel"],"result":{"id":"minecraft:emerald"}}' \
+            > "$pack/data/bot/recipe/made.json"
+    fi
     if [[ $mode == special-mobs ]]; then
         mkdir -p world/players/stats
         echo '{"stats":{"minecraft:custom":{"minecraft:time_since_rest":1000000000}}}' > world/players/stats/40f5db53-a47a-33ee-b1f6-db0e20deded4.json
@@ -331,6 +339,7 @@ case "$mode" in
         grep -Fq "Freeze, step, sprint, stopwatch and random verified" bot.txt
         grep -Fq "Sprint completed with" bot.txt
         ;;
+    datapacks) grep -Fq "Pack tag and recipe followed an edit, a reload and a disable" bot.txt ;;
     functions)
         grep -Fq "Macro, return, recursion limit and tick tag verified" bot.txt
         grep -Fq "Scheduled function survived restart" bot.txt

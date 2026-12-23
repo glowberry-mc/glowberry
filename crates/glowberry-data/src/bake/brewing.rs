@@ -10,11 +10,14 @@ use super::{
     book::{ingredient_items, ns},
     recipes::BREWING_FUELS,
 };
-use crate::{ItemId, StaticRegistry};
+use crate::{
+    ItemId, StaticRegistry,
+    generation::{Generation, current},
+};
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-pub(super) struct Root {
+pub(crate) struct Root {
     recipes: Span<Recipe>,
     fuels: Span<Fuel>,
     stacks: Span<Span<u8>>,
@@ -55,11 +58,11 @@ fn potion(value: &Value) -> Option<u16> {
         .ok()
 }
 
-fn potions(value: &Value) -> Option<Vec<u16>> {
+fn potions(tags: &Generation, value: &Value) -> Option<Vec<u16>> {
     match value {
         Value::String(name) if name.starts_with('#') => {
-            let tag = crate::TagKey::lookup("minecraft:potion", &ns(&name[1..]))?;
-            Some(tag.ids().to_vec())
+            let tag = tags.lookup("minecraft:potion", &ns(&name[1..]))?;
+            Some(tags.ids(tag).to_vec())
         }
         Value::Array(values) => values.iter().map(potion).collect(),
         value => Some(vec![potion(value)?]),
@@ -68,15 +71,15 @@ fn potions(value: &Value) -> Option<Vec<u16>> {
 
 // Vanilla ignores keys it doesn't read, so packs may carry comments and
 // other extras; only a missing or unknown id rejects the recipe.
-fn inputs(doc: &Value) -> Option<Inputs> {
+fn inputs(tags: &Generation, doc: &Value) -> Option<Inputs> {
     let input = &doc["input"];
     let potions = match input.get("potion_contents") {
         None => vec![ANY_POTION],
-        Some(contents) => potions(contents.get("potions")?)?,
+        Some(contents) => potions(tags, contents.get("potions")?)?,
     };
     Some(Inputs {
-        reagents: ingredient_items(&doc["reagent"]["item"])?,
-        bottles: ingredient_items(&input["item"])?,
+        reagents: ingredient_items(tags, &doc["reagent"]["item"])?,
+        bottles: ingredient_items(tags, &input["item"])?,
         potions,
     })
 }
@@ -147,24 +150,25 @@ fn result(output: &Value) -> Option<(ItemId, u16, Vec<u8>)> {
     Some((item, 0, bytes))
 }
 
-/// Pack discovery skips unsupported predicates before they reach the image.
-pub fn supported(doc: &Value) -> bool {
-    inputs(doc).is_some() && result(&doc["output"]).is_some()
+/// A reload leaves out a pack's recipe with predicates the baker can't use.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn supported(tags: &Generation, doc: &Value) -> bool {
+    inputs(tags, doc).is_some() && result(&doc["output"]).is_some()
 }
 
 pub(super) fn bake(
     source: &dyn Source,
-    files: &RecipeFiles,
+    files: RecipeFiles<'_>,
     out: &mut Writer,
 ) -> Result<Root, Error> {
     let mut recipes = Vec::new();
     let mut stacks = Vec::new();
-    for (name, doc) in files {
+    for (name, doc) in files.docs {
         if doc["type"] != "minecraft:brewing" {
             continue;
         }
         let invalid = || Error::new(format!("invalid brewing recipe {name}"));
-        let inputs = inputs(doc).ok_or_else(invalid)?;
+        let inputs = inputs(files.tags, doc).ok_or_else(invalid)?;
         let (result, contents, bytes) = result(&doc["output"]).ok_or_else(invalid)?;
         let stack = if bytes.is_empty() {
             0
@@ -210,8 +214,11 @@ pub(super) fn bake(
 }
 
 fn data() -> View<Root> {
+    if let Some(views) = current().recipes {
+        return views.brewing;
+    }
     static SECTION: OnceLock<View<Root>> = OnceLock::new();
-    *SECTION.get_or_init(|| super::section(|root| root.brewing))
+    *SECTION.get_or_init(|| super::section(|root| root.recipes.brewing))
 }
 
 fn candidates(reagent: ItemId) -> &'static [Recipe] {

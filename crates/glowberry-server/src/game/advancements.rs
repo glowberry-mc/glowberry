@@ -25,6 +25,8 @@ pub(super) struct Progress {
     complete: Bits,
     visible: Bits,
     changed: Vec<u16>,
+    /// A reload means the client needs all of it again.
+    pub resend: bool,
     tab: Option<u16>,
     slots: [(ItemId, u8); 41],
     age: u32,
@@ -34,15 +36,10 @@ pub(super) struct Progress {
 }
 
 impl Progress {
-    pub fn new(saved: Saved) -> Self {
-        let mut complete = Bits::new(tree::count());
-        if !saved.is_empty() {
-            for i in 0..tree::count() as u16 {
-                if saved.done(i) {
-                    complete.set(i, true);
-                }
-            }
-        }
+    /// Progress may have been read before the reload that is now in use.
+    pub fn new(mut saved: Saved) -> Self {
+        saved.renumber();
+        let complete = Self::completed(&saved);
         Self {
             #[cfg(test)]
             filled_bucket: false,
@@ -50,6 +47,7 @@ impl Progress {
             complete,
             visible: Bits::new(tree::count()),
             changed: Vec::new(),
+            resend: false,
             tab: None,
             slots: [(ItemId(0), 0); 41],
             age: 0,
@@ -58,6 +56,33 @@ impl Progress {
             levitating: None,
         }
     }
+    fn completed(saved: &Saved) -> Bits {
+        let mut complete = Bits::new(tree::count());
+        if !saved.is_empty() {
+            for i in 0..tree::count() as u16 {
+                if saved.done(i) {
+                    complete.set(i, true);
+                }
+            }
+        }
+        complete
+    }
+
+    /// Moves over to the advancements a reload has put in use.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn renumber(&mut self) {
+        let old = self.saved.tree();
+        if old == tree::Tree::current() {
+            return;
+        }
+        self.tab = self.tab.and_then(|tab| tree::find(old.get(tab).id()));
+        self.saved.renumber();
+        self.complete = Self::completed(&self.saved);
+        self.visible = Bits::new(tree::count());
+        self.changed.clear();
+        self.resend = true;
+    }
+
     pub fn done(&self, i: u16) -> bool {
         self.complete.has(i)
     }
@@ -358,15 +383,19 @@ impl Game {
     }
 
     pub(super) fn tick_advancements(&mut self, index: usize, reset: bool) {
-        static TICK: std::sync::OnceLock<&[tree::Listener]> = std::sync::OnceLock::new();
-        let tick = *TICK.get_or_init(|| tree::listeners("minecraft:tick"));
+        let tick = *self
+            .tick_listeners
+            .get_or_insert_with(|| tree::listeners("minecraft:tick"));
         if !tick.is_empty() {
             self.dispatch(index, tick, Event::default());
         }
         self.inventory_criteria(index);
         self.tick_locations(index);
         self.flush_book(index);
-        self.flush_advancements(index, reset, true);
+        // Vanilla carries out several reloads in a row before it gets here.
+        let more = self.reloads.as_ref().is_some_and(|r| r.holds_load());
+        let resend = !more && std::mem::take(&mut self.players[index].progress.resend);
+        self.flush_advancements(index, reset || resend, true);
     }
 }
 

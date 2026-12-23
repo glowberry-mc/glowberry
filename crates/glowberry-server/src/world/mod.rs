@@ -226,8 +226,13 @@ pub struct TimeWeatherStep {
 struct LevelState {
     improved_carts: bool,
     level: LevelData,
-    /// The data packs found for this world, beyond the baked one.
     packs: crate::packs::Packs,
+    /// Where packs for every world are looked for.
+    #[cfg(not(target_arch = "wasm32"))]
+    mods: std::borrow::Cow<'static, Path>,
+    /// Names the block transformers the packs supplied when the world opened.
+    #[cfg(not(target_arch = "wasm32"))]
+    transformers: Option<[u8; 20]>,
     functions: crate::packs::FunctionFiles,
     /// Functions waiting for their game time.
     schedule: schedule::Schedule,
@@ -657,13 +662,25 @@ impl World {
         }
         // Before a new world is created or any chunk is made: a pack that
         // changes world generation has to stop this here.
+        let folders = crate::packs::Folders {
+            mods: mods.to_owned(),
+            world: dir.clone(),
+        };
         let crate::packs::Opened {
             packs,
             lists: pack_lists,
-            recipes,
-            functions,
-        } = crate::packs::open(mods, dir, saved.as_ref())?;
-        open(recipes)?;
+            loaded,
+        } = crate::packs::open(&folders, saved.as_ref())?;
+        let transformers = loaded.transformers_id();
+        open(loaded.transformers)?;
+        let functions = loaded.functions;
+        let tables = glowberry_data::reload::prepare(&loaded.layers, loaded.below)
+            .map_err(|e| format!("can't load the data packs: {e}"))?;
+        if !tables.is_current() {
+            tables.install();
+            drop(loaded.layers);
+            crate::memory::trim();
+        }
         let (mut level, terrain, seed) = match saved {
             Some(mut level) => {
                 level.set_game_type(config.game_mode as i32);
@@ -801,6 +818,12 @@ impl World {
             _lock: Some(lock),
             level,
             packs,
+            mods: if mods == Path::new(crate::packs::MODS_DIR) {
+                Path::new(crate::packs::MODS_DIR).into()
+            } else {
+                mods.to_owned().into()
+            },
+            transformers,
             functions,
             schedule: schedule::Schedule::load(
                 glowberry_anvil::world_state::read_saved_data(&dir.join(schedule::FILE))
@@ -881,6 +904,8 @@ impl World {
             _lock: None,
             level,
             packs: Default::default(),
+            mods: Path::new(crate::packs::MODS_DIR).into(),
+            transformers: None,
             functions: Default::default(),
             schedule: Default::default(),
         };
@@ -1219,6 +1244,45 @@ impl World {
         &self.state().packs
     }
 
+    /// Where to look for data packs. `None` for a world held in memory.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn pack_folders(&self) -> Option<crate::packs::Folders> {
+        (!self.dir.as_os_str().is_empty()).then(|| crate::packs::Folders {
+            mods: self.state().mods.clone().into_owned(),
+            world: self.dir.clone(),
+        })
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn saved_packs(&self) -> crate::packs::Saved {
+        crate::packs::saved(&self.state().level)
+    }
+
+    /// Takes note of what a look through the folders found.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_packs(&mut self, packs: crate::packs::Packs) {
+        self.state_mut().packs = packs;
+    }
+
+    /// Which packs are on, for the next save of `level.dat`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_pack_lists(&mut self, lists: &crate::packs::Lists) {
+        let level = &mut self.state_mut().level;
+        level.set_data_packs(&lists.enabled, &lists.disabled);
+    }
+
+    /// Names the block transformers in use, which a reload can't replace.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn transformers_id(&self) -> Option<[u8; 20]> {
+        self.state().transformers
+    }
+
+    /// Has the furnaces look their recipes up again after a reload.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn refresh_recipes(&mut self) {
+        self.chunks.refresh_recipes();
+    }
+
     pub fn rain_level(&self) -> f32 {
         if self.has_weather() {
             self.state().rain_level
@@ -1512,6 +1576,10 @@ impl World {
                             self.portals.chunk_loaded(pos, &chunk);
                         } else {
                             self.portals.chunk_loaded_without_portals(pos);
+                        }
+                        if glowberry_data::swaps() != 0 {
+                            // It may have been read before the last reload.
+                            chunk.refresh_recipes();
                         }
                         self.chunks.insert(pos, chunk);
                         pos

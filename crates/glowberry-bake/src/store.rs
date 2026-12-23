@@ -147,6 +147,26 @@ pub fn open_memory(specs: &[Spec], source: &dyn Source) -> Result<(), Error> {
     )
 }
 
+/// Bakes records that go in no image file and keeps them for the life of the
+/// process. `None` if they would take more than `room` bytes.
+pub fn bake_kept<T: Pod>(
+    name: &str,
+    room: usize,
+    bake: impl FnOnce(&mut Writer) -> Result<T, Error>,
+) -> Result<Option<View<T>>, Error> {
+    let mut writer = Writer::new();
+    let root = catch_unwind(AssertUnwindSafe(|| bake(&mut writer)))
+        .map_err(|_| Error::new(format!("baking {name} panicked")))??;
+    writer.root(&root);
+    let bytes = writer.finish([0; 16], [0; 20], &[], [0; 16])?;
+    if bytes.len() > room {
+        return Ok(None);
+    }
+    let image = Checked::from_bytes(bytes, &[0; 16])
+        .map_err(|e| Error::new(format!("opening {name}: {e}")))?;
+    Ok(Some(image.keep().root()))
+}
+
 fn check_all(
     dir: &Path,
     specs: &[Spec],

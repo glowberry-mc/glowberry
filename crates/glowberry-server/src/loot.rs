@@ -927,11 +927,9 @@ fn modify<R: LootRandom>(
                 }
             }
             LootFunctionKind::EnchantWithLevels { levels, options } => {
-                let ids: SmallVec<[u32; 64]> =
-                    options.ids().iter().copied().map(u32::from).collect();
                 let stack = ItemStack::new(drop.item, 1, None);
                 let cost = int(levels, rng) as i32;
-                let enchanted = enchant_with_levels(rng, &stack, cost, &ids);
+                let enchanted = enchant_with_levels(rng, &stack, cost, options.ids());
                 if enchanted.item() != drop.item {
                     drop.item = enchanted.item();
                     drop.count = i64::from(enchanted.count());
@@ -947,21 +945,21 @@ fn modify<R: LootRandom>(
                 only_compatible,
             } => {
                 let book = drop.item.name() == "minecraft:book";
-                let options: Vec<_> = options
+                let options: SmallVec<[_; 64]> = options
+                    .ids()
                     .iter()
-                    .filter(|option| {
-                        book || !only_compatible || matches_item(&option.supported, drop.item)
+                    .filter_map(|&id| {
+                        Some((id, glowberry_data::enchantments::definition(i32::from(id))?))
+                    })
+                    .filter(|(_, entry)| {
+                        book || !only_compatible || entry.supported.contains_item(drop.item)
                     })
                     .collect();
                 if !options.is_empty() {
-                    let selected = &options[rng.below(options.len() as u32) as usize];
-                    let id = SyncedRegistry::get("minecraft:enchantment")
-                        .unwrap()
-                        .id_of(selected.name)
-                        .unwrap();
+                    let (id, selected) = options[rng.below(options.len() as u32) as usize];
                     let level = rng.between(1, i64::from(selected.max_level)) as u8;
                     drop.enchantments = Some(Box::new([Enchantment {
-                        id: id as i32,
+                        id: i32::from(id),
                         level,
                     }]));
                     if book {

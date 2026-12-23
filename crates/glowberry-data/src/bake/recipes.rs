@@ -4,7 +4,7 @@
 use glowberry_bake::{Error, Image, Pod, Source, Span, Str, Writer, Zeroable, resource_path};
 use serde_json::Value;
 
-use crate::{ItemId, TagKey, recipes::Ingredient};
+use crate::{ItemId, TagKey, generation::Generation, recipes::Ingredient};
 
 use super::{
     RecipeFiles,
@@ -101,14 +101,18 @@ impl IngredientRecord {
     const ITEMS: u8 = 2;
     const TAG: u8 = 3;
 
-    pub fn encode(out: &mut Writer, value: Option<&Value>) -> Option<Self> {
+    /// `None` for something that isn't an ingredient. Vanilla counts a tag
+    /// that is missing or has nothing in it among those.
+    pub fn encode(tags: &Generation, out: &mut Writer, value: Option<&Value>) -> Option<Self> {
         let item = |name: &str| ItemId::from_name(name).filter(|id| id.0 != 0);
         let mut raw = Self::zeroed();
         raw.kind = match value {
             None => Self::EMPTY,
             Some(Value::String(name)) => {
                 if let Some(name) = name.strip_prefix('#') {
-                    let tag = TagKey::lookup("minecraft:item", &ns(name))?;
+                    let tag = tags
+                        .lookup("minecraft:item", &ns(name))
+                        .filter(|&tag| !tags.ids(tag).is_empty())?;
                     raw.id = tag.index;
                     raw.registry = tag.registry;
                     Self::TAG
@@ -175,12 +179,12 @@ pub(super) fn materials(doc: &Value) -> Option<(u8, u8)> {
 }
 
 #[cold]
-pub(super) fn crafting(files: &RecipeFiles, out: &mut Writer) -> Result<CraftingRoot, Error> {
+pub(super) fn crafting(files: RecipeFiles<'_>, out: &mut Writer) -> Result<CraftingRoot, Error> {
     use CraftingKind::*;
     let mut recipes = Vec::new();
     let mut patches = Vec::new();
     let mut by_slots: [Vec<u16>; 9] = std::array::from_fn(|_| Vec::new());
-    for (id, doc) in files {
+    for (id, doc) in files.docs {
         let Some(kind) = doc["type"].as_str().and_then(CraftingKind::lookup) else {
             continue;
         };
@@ -190,7 +194,9 @@ pub(super) fn crafting(files: &RecipeFiles, out: &mut Writer) -> Result<Crafting
         let mut height = 0;
         let mut field = |key: &str| -> Result<(), Error> {
             let ingredient = doc.get(key).ok_or_else(invalid)?;
-            pattern.push(IngredientRecord::encode(out, Some(ingredient)).ok_or_else(invalid)?);
+            pattern.push(
+                IngredientRecord::encode(files.tags, out, Some(ingredient)).ok_or_else(invalid)?,
+            );
             Ok(())
         };
         let (min, max) = match kind {
@@ -200,7 +206,7 @@ pub(super) fn crafting(files: &RecipeFiles, out: &mut Writer) -> Result<Crafting
                 height = u8::try_from(h).map_err(|_| invalid())?;
                 pattern = cells
                     .iter()
-                    .map(|v| IngredientRecord::encode(out, v.as_ref()))
+                    .map(|v| IngredientRecord::encode(files.tags, out, v.as_ref()))
                     .collect::<Option<_>>()
                     .ok_or_else(invalid)?;
                 let slots = pattern.iter().filter(|cell| !cell.is_empty()).count();
@@ -211,7 +217,7 @@ pub(super) fn crafting(files: &RecipeFiles, out: &mut Writer) -> Result<Crafting
                     .as_array()
                     .ok_or_else(invalid)?
                     .iter()
-                    .map(|ing| IngredientRecord::encode(out, Some(ing)))
+                    .map(|ing| IngredientRecord::encode(files.tags, out, Some(ing)))
                     .collect::<Option<_>>()
                     .ok_or_else(invalid)?;
                 (pattern.len(), pattern.len())
@@ -259,7 +265,7 @@ pub(super) fn crafting(files: &RecipeFiles, out: &mut Writer) -> Result<Crafting
                 }
                 for key in ["small_ball", "large_ball", "star", "creeper", "burst"] {
                     pattern.push(
-                        IngredientRecord::encode(out, doc["shapes"].get(key))
+                        IngredientRecord::encode(files.tags, out, doc["shapes"].get(key))
                             .ok_or_else(invalid)?,
                     );
                 }
@@ -370,11 +376,11 @@ pub(crate) struct FuelProvider {
 #[cold]
 pub(super) fn cooking(
     source: &dyn Source,
-    files: &RecipeFiles,
+    files: RecipeFiles<'_>,
     out: &mut Writer,
 ) -> Result<CookingRoot, Error> {
     let mut recipes = Vec::new();
-    for (id, doc) in files {
+    for (id, doc) in files.docs {
         let kind = match doc["type"].as_str() {
             Some("minecraft:smelting") => CookingKind::Smelting,
             Some("minecraft:blasting") => CookingKind::Blasting,
@@ -382,11 +388,12 @@ pub(super) fn cooking(
             Some("minecraft:campfire_cooking") => CookingKind::Campfire,
             _ => continue,
         };
-        let (result, count) = result_item_and_count(doc).unwrap();
+        let (result, count) = result_item_and_count(doc)
+            .ok_or_else(|| Error::new(format!("invalid cooking result in {id}")))?;
         recipes.push(CookingRecipe {
             id: out.str(id),
             kind: kind as u8,
-            ingredient: IngredientRecord::encode(out, Some(&doc["ingredient"]))
+            ingredient: IngredientRecord::encode(files.tags, out, Some(&doc["ingredient"]))
                 .ok_or_else(|| Error::new(format!("invalid cooking ingredient in {id}")))?,
             result,
             count,
@@ -503,7 +510,12 @@ pub fn compost_chance(item: ItemId, provider: Option<&str>) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::generation::BAKED;
     use serde_json::json;
+
+    fn crafting(docs: &[(String, Value)], out: &mut Writer) -> Result<CraftingRoot, Error> {
+        super::crafting(RecipeFiles { docs, tags: &BAKED }, out)
+    }
 
     #[test]
     fn invalid_result_components_name_the_recipe_at_bake_time() {

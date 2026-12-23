@@ -2,7 +2,7 @@
 //! profession or a level.
 
 use glowberry_data::{
-    ItemId,
+    ItemId, StaticRegistry,
     enchantments::definition,
     tags,
     villagers::{Cost, MapTarget, Modifier, Trade, TradeSet, trade_sets},
@@ -274,7 +274,7 @@ fn modify(
             extra_cost,
         } => {
             let levels = min + rng.below((max - min + 1).max(1) as u32) as i32;
-            let result = enchant_with_levels(rng, &stack, levels, options);
+            let result = enchant_with_levels(rng, &stack, levels, options.ids());
             if enchantments::list(&result, stores_enchantments(&result)).is_empty() {
                 return None;
             }
@@ -287,6 +287,7 @@ fn modify(
         } => {
             let book = stack.item().name() == "minecraft:book";
             let candidates: Vec<_> = options
+                .ids()
                 .iter()
                 .filter_map(|&id| Some((id, definition(id as i32)?)))
                 .filter(|(_, entry)| {
@@ -365,7 +366,12 @@ fn modify(
             0,
         ),
         Modifier::RandomPotion(options) => {
-            let potion = options[rng.below(options.len() as u32) as usize];
+            let options = options.ids();
+            if options.is_empty() {
+                return None;
+            }
+            let id = options[rng.below(options.len() as u32) as usize];
+            let potion = StaticRegistry::get("minecraft:potion")?.entries[usize::from(id)];
             let contents = Tag::compound(Compound::new().with("potion", potion));
             (
                 with_component(&stack, "minecraft:potion_contents", contents)?,

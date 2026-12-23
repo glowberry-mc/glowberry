@@ -7,13 +7,13 @@ use glowberry_bake::{Error, Pod, Source, Span, Str, View, Writer, Zeroable};
 use glowberry_nbt::{Compound, Limits, read_network};
 
 use super::book::ns;
-use crate::{ItemId, StaticRegistry, TagKey};
+use crate::{ItemId, StaticRegistry, TagKey, generation::current};
 
 const NONE: u16 = u16::MAX;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-pub(super) struct Root {
+pub(crate) struct Root {
     entries: Span<Entry>,
     branches: Span<Span<u16>>,
     names: Span<u16>,
@@ -45,7 +45,7 @@ struct Entry {
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-pub(super) struct Details {
+pub(crate) struct Details {
     other_recipes: Span<u16>,
     loot: Span<Str>,
     function: Str,
@@ -428,34 +428,71 @@ fn layout(entries: &[Entry], children: &[Vec<u16>], details: &mut [Details]) -> 
 }
 
 fn root() -> View<Root> {
+    if let Some(views) = current().advancements {
+        return views.index;
+    }
     static ROOT: OnceLock<View<Root>> = OnceLock::new();
-    *ROOT.get_or_init(|| super::section(|r| r.advancements))
+    *ROOT.get_or_init(|| super::section(|r| r.advancements.index))
+}
+
+/// The forest that a player's progress is numbered by. Progress keeps it, so
+/// it can still be read and saved after a reload has renumbered everything.
+#[derive(Clone, Copy)]
+pub struct Tree(View<Root>);
+
+impl PartialEq for Tree {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(&*self.0, &*other.0)
+    }
+}
+
+impl Tree {
+    pub fn current() -> Self {
+        Self(root())
+    }
+    pub fn count(self) -> usize {
+        self.0.entries.len()
+    }
+    pub fn criterion_count(self) -> usize {
+        self.0.names.len()
+    }
+    pub fn criterion_name(self, i: u16) -> &'static str {
+        let r = self.0;
+        r.str(r.slice(r.strings)[r.slice(r.names)[i as usize] as usize])
+    }
+    pub fn find(self, id: &str) -> Option<u16> {
+        let r = self.0;
+        r.slice(r.entries)
+            .binary_search_by_key(&id, |e| r.str(e.id))
+            .ok()
+            .map(|i| i as u16)
+    }
+    /// The rewards and display of an advancement are only there while its
+    /// forest is the current one.
+    pub fn get(self, i: u16) -> Advancement {
+        Advancement(
+            self.0
+                .image()
+                .view(&self.0.slice(self.0.entries)[i as usize]),
+        )
+    }
 }
 
 pub fn count() -> usize {
-    root().entries.len()
-}
-pub fn criterion_count() -> usize {
-    root().names.len()
+    Tree::current().count()
 }
 pub fn criterion_name(i: u16) -> &'static str {
-    let r = root();
-    r.str(r.slice(r.strings)[r.slice(r.names)[i as usize] as usize])
+    Tree::current().criterion_name(i)
 }
 pub fn find(id: &str) -> Option<u16> {
-    let r = root();
-    r.slice(r.entries)
-        .binary_search_by_key(&id, |e| r.str(e.id))
-        .ok()
-        .map(|i| i as u16)
+    Tree::current().find(id)
 }
 
 #[derive(Clone, Copy)]
 pub struct Advancement(View<Entry>);
 
 pub fn get(i: u16) -> Advancement {
-    let r = root();
-    Advancement(r.image().view(&r.slice(r.entries)[i as usize]))
+    Tree::current().get(i)
 }
 
 impl Advancement {
@@ -464,7 +501,10 @@ impl Advancement {
             return None;
         }
         static DETAILS: OnceLock<View<Span<Details>>> = OnceLock::new();
-        let d = *DETAILS.get_or_init(|| super::section(|r| r.advancement_details));
+        let views = current().advancements;
+        let d = views
+            .map(|views| views.details)
+            .unwrap_or_else(|| *DETAILS.get_or_init(|| super::section(|r| r.advancements.details)));
         Some(d.image().view(&d.slice(*d)[self.0.details as usize]))
     }
     pub fn id(self) -> &'static str {

@@ -4,7 +4,6 @@
 use glowberry_data::{ItemId, enchantments::mob_equipment};
 use glowberry_nbt::Compound;
 use glowberry_protocol::{item::ItemStack, packets::play::GameMode};
-use smallvec::SmallVec;
 use std::sync::Arc;
 
 use super::{ChunkPos, Difficulty, Game, Slot, storm};
@@ -135,12 +134,5 @@ pub(in crate::game) fn enchant_gear(
     let provider = mob_equipment();
     let span = (f32::from(provider.max_cost_span) * factor) as u32;
     let cost = i32::from(provider.min_cost) + rng.below(span + 1) as i32;
-    let options: SmallVec<[u32; 64]> = provider
-        .options
-        .ids()
-        .iter()
-        .copied()
-        .map(u32::from)
-        .collect();
-    enchant_with_levels(rng, stack, cost, &options)
+    enchant_with_levels(rng, stack, cost, provider.options.ids())
 }

@@ -9,6 +9,7 @@ mod chain;
 mod client;
 mod compute;
 mod data;
+pub(super) mod datapacks;
 mod effects;
 mod experience;
 mod feedback;
@@ -50,7 +51,7 @@ pub(crate) use arguments::json_to_nbt;
 pub(super) use vanilla::change_game_mode;
 pub(super) use writing::{resolve_book, resolve_words};
 
-use std::borrow::Cow;
+use std::{borrow::Cow, sync::Arc};
 
 use glowberry_data::BlockState;
 use glowberry_protocol::{
@@ -345,7 +346,8 @@ fn tail(text: &str) -> usize {
 }
 
 pub(super) struct Commands {
-    dispatcher: Dispatcher,
+    /// Shared with the thread that checks a reload's functions.
+    dispatcher: Arc<Dispatcher>,
     #[cfg(feature = "plugins")]
     native_nodes: usize,
     guest_roots: Vec<NodeId>,
@@ -372,7 +374,7 @@ impl Commands {
         Self {
             #[cfg(feature = "plugins")]
             native_nodes: dispatcher.nodes.len(),
-            dispatcher,
+            dispatcher: Arc::new(dispatcher),
             guest_roots: Vec::new(),
         }
     }
@@ -469,7 +471,8 @@ impl Commands {
             }) {
                 return Err(format!("command /{name} is already registered"));
             }
-            self.guest_roots.push(self.dispatcher.register(builder));
+            let dispatcher = Arc::make_mut(&mut self.dispatcher);
+            self.guest_roots.push(dispatcher.register(builder));
         }
         // Reloading a plugin replaces just the commands registered after these.
         #[cfg(feature = "plugins")]
@@ -493,7 +496,7 @@ impl Commands {
         &mut self,
         commands: impl Iterator<Item = (usize, String, u8, i32)>,
     ) {
-        let dispatcher = &mut self.dispatcher;
+        let dispatcher = Arc::make_mut(&mut self.dispatcher);
         dispatcher.nodes.truncate(self.native_nodes);
         dispatcher.nodes[0]
             .children
@@ -872,6 +875,7 @@ enum Hints {
     Fixed(&'static &'static [&'static str]),
 }
 
+#[derive(Clone)]
 struct Node {
     kind: NodeKind<Cow<'static, str>>,
     execute: Option<Execute>,
@@ -961,6 +965,7 @@ impl Builder {
     }
 }
 
+#[derive(Clone)]
 struct Dispatcher {
     nodes: Vec<Node>,
 }
@@ -1633,6 +1638,21 @@ fn parse_arg<'a>(
                 ));
             }
             Argument::String(full)
+        }
+        CommandArgument::Resource(registry @ ("minecraft:recipe" | "minecraft:advancement")) => {
+            let id = arguments::normalise_id(arguments::parse_resource_location(reader)?);
+            let known = match registry {
+                "minecraft:recipe" => glowberry_data::recipe_book::recipe_exists(&id),
+                _ => glowberry_data::advancements::find(&id).is_some(),
+            };
+            if !known {
+                return Err(CommandError::with_args(
+                    "argument.resource.not_found",
+                    [id.into_owned().into(), registry.into()],
+                    Some(reader.pos),
+                ));
+            }
+            Argument::String(id)
         }
         // Vanilla reads an empty id and then trips over what follows it.
         CommandArgument::ResourceId if reader.peek().is_some_and(|ch| !ch.is_ascii_lowercase()) => {

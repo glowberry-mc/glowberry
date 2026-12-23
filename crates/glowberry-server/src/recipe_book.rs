@@ -53,6 +53,16 @@ pub struct RecipeBook {
     pub crafted: Vec<(&'static str, Box<[ItemStack]>)>,
     /// The `limited_crafting` game rule: crafting only what the book has.
     pub limited: bool,
+    /// Known recipes that a reload took away, and whether each is highlighted.
+    /// They are saved, and known again if a later reload brings them back.
+    gone: Vec<(&'static str, bool)>,
+}
+
+/// A book's recipes by id, to carry them over a reload.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct Loose {
+    known: Vec<(&'static str, bool)>,
+    added: Vec<&'static str>,
 }
 
 impl Default for RecipeBook {
@@ -63,6 +73,7 @@ impl Default for RecipeBook {
             added: Vec::new(),
             crafted: Vec::new(),
             limited: false,
+            gone: Vec::new(),
         }
     }
 }
@@ -106,15 +117,47 @@ impl RecipeBook {
         book
     }
 
+    /// The recipes by id, before a reload gives them new numbers.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn loosen(&self) -> Loose {
+        let id = |recipe| book_recipe_at(recipe).id();
+        Loose {
+            known: ones(self.known_bits())
+                .map(|recipe| (id(recipe), bit(self.highlight_bits(), recipe)))
+                .chain(self.gone.iter().copied())
+                .collect(),
+            added: self.added.iter().copied().map(id).collect(),
+        }
+    }
+
+    /// Takes the recipes back under the numbers in use now.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn renumber(&mut self, loose: Loose) {
+        let words = words();
+        self.bits = vec![0; words * 2].into_boxed_slice();
+        self.gone = Vec::new();
+        for (id, highlighted) in loose.known {
+            let Some(recipe) = book_recipe(id) else {
+                self.gone.push((id, highlighted));
+                continue;
+            };
+            set_bit(&mut self.bits[..words], recipe, true);
+            set_bit(&mut self.bits[words..], recipe, highlighted);
+        }
+        self.added = loose.added.into_iter().filter_map(book_recipe).collect();
+    }
+
     pub fn save(&self) -> SavedRecipeBook {
-        let ids = |bits| {
+        let ids = |bits, gone: fn(&(&str, bool)) -> bool| {
             ones(bits)
-                .map(|i| book_recipe_at(i).id().to_owned())
+                .map(|i| book_recipe_at(i).id())
+                .chain(self.gone.iter().filter(|r| gone(r)).map(|(id, _)| *id))
+                .map(str::to_owned)
                 .collect()
         };
         SavedRecipeBook {
-            recipes: ids(self.known_bits()),
-            highlighted: ids(self.highlight_bits()),
+            recipes: ids(self.known_bits(), |_| true),
+            highlighted: ids(self.highlight_bits(), |(_, highlighted)| *highlighted),
             settings: RecipeBookKind::ALL
                 .map(|book| [self.settings.open(book), self.settings.filtering(book)]),
         }

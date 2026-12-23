@@ -61,7 +61,7 @@ pub struct BookDisplay {
 
 #[cold]
 pub(super) fn bake<'a>(
-    files: &'a RecipeFiles,
+    files: RecipeFiles<'a>,
     out: &mut Writer,
     recipe_ids: &mut Vec<&'a str>,
 ) -> Result<BookRoot, Error> {
@@ -82,6 +82,7 @@ pub(super) fn bake<'a>(
         .zip(0..)
         .collect();
     let ids = Ids {
+        tags: files.tags,
         items: registry("minecraft:item"),
         slot_display: registry("minecraft:slot_display"),
         recipe_display: registry("minecraft:recipe_display"),
@@ -95,7 +96,7 @@ pub(super) fn bake<'a>(
     let mut other = Vec::new();
     let mut records = Vec::new();
     let mut first_display = 0u16;
-    for (id, doc) in files {
+    for (id, doc) in files.docs {
         stations.add(&ids, learned.len(), id, doc)?;
         let Some(recipe) = book::learnable(&ids, id, doc)? else {
             other.push(out.str(id));
@@ -111,7 +112,7 @@ pub(super) fn bake<'a>(
         let pattern: Vec<_> = recipe
             .pattern
             .iter()
-            .map(|cell| IngredientRecord::encode(out, cell.as_ref()))
+            .map(|cell| IngredientRecord::encode(files.tags, out, cell.as_ref()))
             .collect::<Option<_>>()
             .ok_or_else(|| Error::new(format!("invalid ingredients in recipe {id}")))?;
         let (width, height) = recipe.shape.unwrap_or((0, 0));
@@ -168,7 +169,10 @@ mod tests {
             "result": {"id": "minecraft:stone", "components": {"minecraft:lore": ["Test"]}}
         });
         let error = bake(
-            &[("test:bad_display".to_owned(), recipe)],
+            RecipeFiles {
+                docs: &[("test:bad_display".to_owned(), recipe)],
+                tags: &crate::generation::BAKED,
+            },
             &mut Writer::new(),
             &mut Vec::new(),
         )

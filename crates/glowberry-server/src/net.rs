@@ -461,6 +461,8 @@ struct Profile {
     /// The skin, in online mode.
     properties: Vec<ProfileProperty>,
     client: ClientInformation,
+    /// The reload the client's tags came from.
+    tables: u32,
 }
 
 /// Runs the phases before play. `None` means the connection was only a
@@ -530,7 +532,10 @@ async fn before_play(
             };
             conn.max_frame = MAX_FRAME_LEN;
             profile.client = match configure(conn, peer_ip, logins, &profile.name).await {
-                Ok(settings) => settings,
+                Ok((settings, tables)) => {
+                    profile.tables = tables;
+                    settings
+                }
                 Err(error) => {
                     if let Some(reason) = error.reason() {
                         let _ = tokio::time::timeout(
@@ -653,7 +658,9 @@ async fn login(
                 uuid,
                 name,
                 properties,
-                client: ClientInformation::default(), // configuration fills this in
+                // Configuration fills these in.
+                client: ClientInformation::default(),
+                tables: 0,
             })
         }
         other => Err(unexpected(conn, other).await),
@@ -795,14 +802,14 @@ async fn unexpected(conn: &mut Conn, packet: login::Serverbound) -> ConnError {
 }
 
 /// Offers vanilla's data pack, sends registries (in full if the client lacks
-/// the pack) and tags, asks what the operator wants asked and returns the
-/// client's settings.
+/// the pack) and tags, and asks what the operator wants asked. Returns the
+/// client's settings and which reload the tags came from.
 async fn configure(
     conn: &mut Conn,
     ip: IpAddr,
     logins: &Logins,
     name: &str,
-) -> Result<ClientInformation, ConnError> {
+) -> Result<(ClientInformation, u32), ConnError> {
     let offers = logins.offers.as_deref();
     let mut client = Configuring::new(conn, ip, logins);
     within(client.deadline, client.sync_registries(logins)).await?;
@@ -823,7 +830,7 @@ async fn configure(
         client.wait(Step::Finish).await
     })
     .await?;
-    Ok(client.settings)
+    Ok((client.settings, client.tables))
 }
 
 async fn within<T>(
@@ -852,6 +859,8 @@ struct Configuring<'a> {
     /// The code of conduct in the client's language, if there is one to accept.
     conduct: Option<&'a Bytes>,
     knows_core_pack: bool,
+    /// The reload the client's tags came from.
+    tables: u32,
     /// When the time for everything but questions runs out.
     deadline: Instant,
     /// Whether it holds one of the slots for clients with a question.
@@ -871,6 +880,7 @@ impl<'a> Configuring<'a> {
             settings: ClientInformation::default(),
             conduct: offers.and_then(|offers| offers.conduct("")),
             knows_core_pack: false,
+            tables: 0,
             deadline: Instant::now() + logins.configuration,
             asked: false,
             packets_left: MAX_CONFIG_PACKETS,
@@ -905,6 +915,8 @@ impl<'a> Configuring<'a> {
                         && registry.name == glowberry_data::transform::KEY),
             });
         }
+        // Counted first, so a reload in between is noticed.
+        self.tables = glowberry_data::swaps();
         self.conn.queue(&config::UpdateTags);
         Ok(())
     }
@@ -1018,6 +1030,7 @@ async fn play(
     let (mut reader, mut writer) = stream.split();
     let (mut out, queue) = queue::play_channel();
     out.pending = pending;
+    out.tables = profile.tables;
 
     info!(name = %profile.name, uuid = %profile.uuid, "joined");
     let joining = Joining {
@@ -1763,6 +1776,7 @@ mod tests {
                 name: "alice".into(),
                 properties: Vec::new(),
                 client: ClientInformation::default(),
+                tables: glowberry_data::swaps(),
             },
             send,
             Logins::default(),
