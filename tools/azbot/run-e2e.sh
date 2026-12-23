@@ -22,7 +22,7 @@ structures=true
 args=("--$mode")
 case "$mode" in
     scoreboard|chat|sleep|damage|glide|throw|projectiles|enchant-effects|fish|combat|ride|minecart|boat) ;;
-    border|execute|functions|command-blocks|admin|storm|mounts|village-mobs|far-mobs) structures=false ;;
+    border|execute|functions|tick|command-blocks|admin|storm|mounts|village-mobs|far-mobs) structures=false ;;
     walk-flat|remote) args=() ;;
     walk-seed-42) level=normal; args=() ;;
     nether|portal-entities) level=normal; structures=false ;;
@@ -305,6 +305,10 @@ case "$mode" in
     scoreboard) grep -Fq "Sidebar, team and bossbar survived restart" bot.txt ;;
     border) grep -Fq "Moving border survived restart" bot.txt ;;
     locations) grep -Fq "A forced chunk kept its hopper running before and after the restart" bot.txt ;;
+    tick)
+        grep -Fq "Freeze, step, sprint, stopwatch and random verified" bot.txt
+        grep -Fq "Sprint completed with" bot.txt
+        ;;
     functions)
         grep -Fq "Macro, return, recursion limit and tick tag verified" bot.txt
         grep -Fq "Scheduled function survived restart" bot.txt

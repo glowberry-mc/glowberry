@@ -87,6 +87,8 @@ The operator checks that each pig has exactly one tagged cow a block above it,
 that a terminal count reaches the scoreboard and that a tagged chicken summoned in
 the Nether from the overworld is nearby after the dimension change.
 
+The `ticks` mode records the trees of `/tick`, `/stopwatch`, `/random`, `/time` and
+`/version` for the [admin probe](../admin-probe/README.md#tick-control-stopwatches-and-random-numbers).
 The `functions` mode records the trees of `/function`, `/return` and `/schedule`
 at each permission level for the
 [data pack probe](../datapack-probe/README.md#functions).

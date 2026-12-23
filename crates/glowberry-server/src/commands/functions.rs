@@ -481,7 +481,7 @@ pub(super) fn suggest(game: &Game, _: usize, prefix: &str) -> Vec<Suggestion> {
 
 /// The ids with `prefix` at the start of a word in their namespace or path,
 /// or in the whole id once it has a colon.
-fn complete<'a>(ids: impl Iterator<Item = &'a str>, prefix: &str) -> Vec<Suggestion> {
+pub(super) fn complete<'a>(ids: impl Iterator<Item = &'a str>, prefix: &str) -> Vec<Suggestion> {
     let starts = |text: &str| {
         text.starts_with(prefix)
             || text
@@ -497,4 +497,4 @@ fn complete<'a>(ids: impl Iterator<Item = &'a str>, prefix: &str) -> Vec<Suggest
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

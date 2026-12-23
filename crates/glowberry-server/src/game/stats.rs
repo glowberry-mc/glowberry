@@ -29,7 +29,7 @@ impl TabStats {
     }
 
     /// Records one tick's work. Once a second, returns the footer to show.
-    pub(super) fn record(&mut self, took: Duration, world: &World) -> Option<Text> {
+    pub(super) fn record(&mut self, took: Duration, world: &World, most: f64) -> Option<Text> {
         self.ticks += 1;
         self.busy += took;
         self.worst = self.worst.max(took);
@@ -38,7 +38,7 @@ impl TabStats {
             return None;
         }
         let seconds = elapsed.as_secs_f64();
-        let tps = (f64::from(self.ticks) / seconds).min(20.0);
+        let tps = (f64::from(self.ticks) / seconds).min(most);
         let mspt = self.busy.as_secs_f64() * 1000.0 / f64::from(self.ticks);
         let worst = self.worst.as_secs_f64() * 1000.0;
         let arrived = world.arrived_chunks();
@@ -78,6 +78,16 @@ pub(super) struct TickSummary {
     pub worst: f64,
 }
 
+/// The last [`SAMPLE`] ticks for `/tick query`, in milliseconds.
+#[derive(Default)]
+pub(super) struct RecentTicks {
+    pub mean: f64,
+    /// The 50th, 95th and 99th.
+    pub percentiles: [f64; 3],
+}
+
+pub(super) const SAMPLE: usize = 100;
+
 impl TickTimes {
     pub(super) fn new() -> Self {
         Self {
@@ -89,6 +99,23 @@ impl TickTimes {
     pub(super) fn record(&mut self, took: Duration) {
         self.micros[self.recorded % WINDOW] = took.as_micros().try_into().unwrap_or(u32::MAX);
         self.recorded += 1;
+    }
+
+    pub(super) fn recent(&self) -> RecentTicks {
+        let mut sorted: Vec<_> = (0..self.recorded.min(SAMPLE))
+            .map(|back| self.micros[(self.recorded - 1 - back) % WINDOW])
+            .collect();
+        sorted.sort_unstable();
+        if sorted.is_empty() {
+            return RecentTicks::default();
+        }
+        let ms = |micros: u32| f64::from(micros) / 1000.0;
+        let total: f64 = sorted.iter().map(|&micros| ms(micros)).sum();
+        RecentTicks {
+            mean: total / sorted.len() as f64,
+            percentiles: [50, 95, 99]
+                .map(|percent| ms(sorted[(sorted.len() * percent).div_ceil(100) - 1])),
+        }
     }
 
     pub(super) fn summary(&self) -> TickSummary {

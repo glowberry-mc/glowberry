@@ -43,7 +43,7 @@ pub(in crate::game) struct Crossing {
     to: Dimension,
     gate: Option<portal::Gate>,
     held: [ChunkPos; 2],
-    delay: bool,
+    delay: u8,
 }
 
 impl entity::Entities {
@@ -219,7 +219,7 @@ impl Game {
         };
         let (id, _, [x, _, z]) = self.entities.identity(slot);
         let source = ChunkPos::containing(x, z);
-        let delay = duration(&self.entities, slot) != 2 && slot.pool() != entity::FALLING_BLOCKS;
+        let at_once = duration(&self.entities, slot) == 2 || slot.pool() == entity::FALLING_BLOCKS;
         self.crossings.push(Crossing {
             id,
             from,
@@ -227,7 +227,8 @@ impl Game {
             to,
             gate,
             held: [source; 2],
-            delay,
+            // Counted at the end of each tick, this one included.
+            delay: if at_once { 1 } else { 2 },
         });
         true
     }
@@ -241,8 +242,16 @@ impl Game {
     /// Retry only while waiting for the delay or for chunks. If the root
     /// was removed or mounted in the meantime its original trip is over.
     fn waiting_for_exit(&mut self, trip: &mut Crossing) -> bool {
-        if std::mem::take(&mut trip.delay) {
-            return true;
+        // A trip starts on a tick the entity would have had. What it then
+        // waits for is only the disk and the workers.
+        if trip.delay > 0 {
+            if self.pace.is_still() {
+                return true;
+            }
+            trip.delay -= 1;
+            if trip.delay > 0 {
+                return true;
+            }
         }
         self.enter(trip.from);
         let Some(root) = self.entities.by_id(trip.id) else {

@@ -63,6 +63,10 @@ pub(super) fn register(commands: &mut Dispatcher, has_feature: &dyn Fn(&str) -> 
     admin::register(commands);
     world::register(commands, has_feature);
     border::register(commands);
+    tick::register(commands);
+    stopwatch::register(commands);
+    random::register(commands);
+    version::register(commands);
     forceload::register(commands);
     locate::register(commands);
     spread::register(commands);
@@ -420,12 +424,13 @@ fn help(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Co
     Ok(())
 }
 
-fn list(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<(), CommandError> {
+fn list(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
     list_players(game, source, |p| display_name(game.world.board(), p));
+    ctx.result.set(Some(game.online() as i32));
     Ok(())
 }
 
-fn list_uuids(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<(), CommandError> {
+fn list_uuids(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
     list_players(game, source, |player| {
         Text::translate(
             "commands.list.nameAndId",
@@ -435,6 +440,7 @@ fn list_uuids(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<(), Co
             ],
         )
     });
+    ctx.result.set(Some(game.online() as i32));
     Ok(())
 }
 

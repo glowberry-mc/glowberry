@@ -151,6 +151,7 @@ mod storm;
 mod strider;
 mod suffocate;
 mod throw;
+mod tick;
 mod timber;
 mod trials;
 mod utility;
@@ -210,6 +211,7 @@ async fn main() -> AppExit {
             "--command-blocks" => state.command_blocks = true,
             "--functions" => state.functions = Some(false),
             "--functions-restart" => state.functions = Some(true),
+            "--tick" => state.tick = true,
             "--bundles" => state.bundles = Some(false),
             "--bundles-restart" => state.bundles = Some(true),
             "--loot" => state.loot = Some(false),
@@ -369,6 +371,7 @@ pub struct State {
     bundles: Option<bool>,
     command_blocks: bool,
     functions: Option<bool>,
+    tick: bool,
     loot: Option<bool>,
     advancements: Option<bool>,
     aquatic: bool,
@@ -714,6 +717,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.command_blocks {
         return command_blocks::handle(bot, event).await;
+    }
+    if state.tick {
+        return tick::handle(bot, event).await;
     }
     if let Some(restart) = state.functions {
         return functions::handle(bot, event, restart).await;
