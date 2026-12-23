@@ -141,18 +141,18 @@ pub(crate) fn holding(mob: &Mob) -> bool {
         .is_some_and(|equipment| equipment.contains("mainhand"))
 }
 
-/// Whether `stack` is more of what it holds and fits in its pocket. Names,
+/// Whether `stack` is more of what it holds and fits in its pocket. The
+/// caller reads `held` from its hand once for all the items it looks at. Names,
 /// wear and enchantments don't matter to it, but what is in a bottle does.
-pub(crate) fn wants(mob: &Mob, stack: &ItemStack) -> bool {
+pub(crate) fn wants(mob: &Mob, held: &ItemStack, stack: &ItemStack) -> bool {
     let bottled = |stack: &ItemStack| {
         let kind = ComponentType::from_name("minecraft:potion_contents")?;
         let contents = stack.patch()?.get(kind)??.clone();
         Some(ItemStack::new(stack.item(), 1, None).with_component(kind, Some(contents)))
     };
-    let held = mob.equipment("mainhand");
     !held.is_empty()
         && held.item() == stack.item()
-        && match (bottled(&held), bottled(stack)) {
+        && match (bottled(held), bottled(stack)) {
             (None, None) => true,
             (Some(a), Some(b)) => inventory::same_kind(&a, &b),
             _ => false,
