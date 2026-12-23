@@ -144,7 +144,7 @@ pub(super) fn use_at(bot: &Client, target: Vec3, seq: u32) -> eyre::Result<()> {
     Ok(())
 }
 
-fn ground_under(pos: BlockPos) -> Vec3 {
+pub(super) fn ground_under(pos: BlockPos) -> Vec3 {
     pos.center() - Vec3::new(0.0, 0.51, 0.0)
 }
 

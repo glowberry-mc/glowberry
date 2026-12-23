@@ -15,7 +15,7 @@ use glowberry_anvil::{
     ChunkData, Compression, GameRules, RegionStorage, RuleValue, WeatherData, WorldClocks,
     gamerules::find_rule,
 };
-use glowberry_data::{ItemId, block};
+use glowberry_data::{ItemId, block, property::SulfurVentPhase};
 use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
 
 use super::{
@@ -670,6 +670,36 @@ fn occupied_hives_and_playing_jukeboxes_keep_the_paced_save_clock() {
 
 /// A waiting cooldown advances with the game clock. A paced save still
 /// writes the remaining delay as it was at the start of the save.
+#[test]
+fn a_waiting_spring_leaves_its_chunk_clean() {
+    let dir = temp_world("save-spring");
+    let mut world = World::open(&flat(&dir)).unwrap();
+    load_all(&mut world, &[ORIGIN]);
+    let pos = here(ORIGIN);
+    world.set_block(pos, block::POTENT_SULFUR);
+    while world.game_time() % 20 != 0 {
+        world.tick();
+    }
+    assert!(!world.count_down(pos, SulfurVentPhase::Dormant, Some(1)));
+    let left = |world: &World| {
+        let data = &world.block_entity(pos).unwrap().data;
+        (data.save_nbt(pos, world.game_time())).int("countdown")
+    };
+    let start = left(&world).unwrap();
+    world.begin_save();
+    finish_save(&mut world);
+    for second in 1..=3 {
+        for _ in 0..20 {
+            world.tick();
+        }
+        assert!(!world.count_down(pos, SulfurVentPhase::Dormant, Some(1)));
+        assert_eq!(left(&world), Some(start - second));
+    }
+    assert!(!world.chunks[&ORIGIN].is_unsaved(world.game_time()));
+    world.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn idle_hoppers_leave_their_chunks_for_the_saves_turn() {
     let dir = temp_world("save-hoppers");

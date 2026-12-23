@@ -161,6 +161,7 @@ mod storm;
 mod strider;
 mod suffocate;
 mod sulphur_cube;
+mod sulphur_spring;
 mod throw;
 mod tick;
 mod timber;
@@ -239,6 +240,7 @@ async fn main() -> AppExit {
             "--shelves" => state.shelves = true,
             "--aquatic" => state.aquatic = true,
             "--sulphur-cube" => state.sulphur_cube = true,
+            "--sulphur-spring" => state.sulphur_spring = true,
             "--guardian" => state.guardian = true,
             "--sea-life" => state.sea_life = true,
             "--bucket" => state.bucket = true,
@@ -400,6 +402,7 @@ pub struct State {
     advancements: Option<bool>,
     aquatic: bool,
     sulphur_cube: bool,
+    sulphur_spring: bool,
     guardian: bool,
     sea_life: bool,
     bucket: bool,
@@ -740,6 +743,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.sulphur_cube {
         return sulphur_cube::handle(bot, event).await;
+    }
+    if state.sulphur_spring {
+        return sulphur_spring::handle(bot, event).await;
     }
     if state.bucket {
         return buckets::handle(bot, event).await;

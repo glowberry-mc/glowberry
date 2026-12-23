@@ -1169,12 +1169,27 @@ impl Entities {
     }
 
     pub(crate) fn set_velocity(&mut self, slot: Slot, axis: usize, speed: f64) {
-        let velocity = match slot.pool() {
-            ITEMS => {
-                let item = self.item_mut(slot);
-                item.sync.urgent = true;
-                &mut item.vel
+        match slot.pool() {
+            ITEMS => self.item_mut(slot).sync.urgent = true,
+            STANDS => self.stand_mut(slot).set(stand::Flags::URGENT, true),
+            PROPS => {
+                let prop = self.prop_mut(slot);
+                let mut velocity = prop.velocity();
+                velocity[axis] = speed;
+                prop.set_velocity(velocity);
             }
+            _ => {}
+        }
+        if let Some(velocity) = self.velocity_mut(slot) {
+            velocity[axis] = speed;
+        }
+    }
+
+    /// The speed of anything that has one and can be sped up. A display keeps
+    /// its own elsewhere.
+    fn velocity_mut(&mut self, slot: Slot) -> Option<&mut [f64; 3]> {
+        Some(match slot.pool() {
+            ITEMS => &mut self.item_mut(slot).vel,
             ORBS => &mut self.orb_mut(slot).velocity,
             ARROWS => &mut self.arrow_mut(slot).velocity,
             FALLING_BLOCKS => &mut self.falling_block_mut(slot).velocity,
@@ -1185,22 +1200,40 @@ impl Entities {
             CARTS => &mut self.cart_mut(slot).velocity,
             BOATS => &mut self.boat_mut(slot).velocity,
             BOBBERS => &mut self.bobber_mut(slot).velocity,
-            STANDS => {
-                let stand = self.stand_mut(slot);
-                stand.set(stand::Flags::URGENT, true);
-                &mut stand.vel
+            STANDS => &mut self.stand_mut(slot).vel,
+            EYES | CRYSTALS | FANGS | FRAMES | PAINTINGS | OMINOUS_ITEMS | CLOUDS | PROPS => {
+                return None;
             }
-            PROPS => {
-                let prop = self.prop_mut(slot);
-                let mut velocity = prop.velocity();
-                velocity[axis] = speed;
-                prop.set_velocity(velocity);
-                return;
-            }
-            EYES | CRYSTALS | FANGS | FRAMES | PAINTINGS | OMINOUS_ITEMS | CLOUDS => return,
             _ => &mut self.mob_mut(slot).vel,
+        })
+    }
+
+    /// Runs an entity's upward speed and the distance it has fallen through
+    /// `rule`, for a force that acts on all of them alike.
+    pub(crate) fn lift(&mut self, slot: Slot, rule: impl FnOnce(&mut f64, &mut f64)) {
+        let before = match slot.pool() {
+            PROPS => self.prop(slot).velocity()[1],
+            _ => match self.velocity_mut(slot) {
+                Some(velocity) => velocity[1],
+                None => return,
+            },
         };
-        velocity[axis] = speed;
+        let mut up = before;
+        let mut unkept = 0.;
+        rule(
+            &mut up,
+            match slot.pool() {
+                FALLING_BLOCKS => &mut self.falling_block_mut(slot).fall_distance,
+                CARTS => &mut self.cart_mut(slot).fall,
+                BOATS => &mut self.boat_mut(slot).fall,
+                STANDS => &mut self.stand_mut(slot).fall,
+                _ if slot.is_mob() => &mut self.mob_mut(slot).fall,
+                _ => &mut unkept,
+            },
+        );
+        if up != before {
+            self.set_velocity(slot, 1, up);
+        }
     }
 
     /// Where an entity is, unless it is one that stays put.

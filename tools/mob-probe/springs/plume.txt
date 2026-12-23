@@ -1,0 +1,43 @@
+# How far up an eruption reaches, by the depth of the water.
+each 0 1 2 3 4 5 | plot reach_$ ; watch 8 77 8 8 90 8 ; cmd fill 7 78 7 9 90 9 stone ; cmd fill 8 80 8 8 90 8 air ; cmd setblock 8 79 8 potent_sulfur ; cmd fill 8 80 8 8 8$ 8 water ; cmd setblock 8 78 8 lava ; cmd fill 7 79 7 9 115 9 air replace stone ; grid 8.5 8.5 1 80.0 112.1 0.5 8.5 8.5 1 item {NoGravity:1b,PickupDelay:32767s,Item:{id:"minecraft:stick",count:1}}
+plot sides
+watch 8 77 8 8 90 8
+cmd fill 7 78 7 9 90 9 stone
+cmd fill 8 80 8 8 90 8 air
+cmd setblock 8 79 8 potent_sulfur
+cmd setblock 8 78 8 lava
+cmd setblock 8 80 8 water
+cmd fill 7 81 7 9 90 9 air
+grid 7.0 10.1 0.125 81.5 81.6 1 7.0 10.1 0.125 item {NoGravity:1b,PickupDelay:32767s,Item:{id:"minecraft:stick",count:1}}
+# A lid stops it, whatever the height.
+each 81 82 83 84 85 86 | plot lid_$ ; watch 8 77 8 8 90 8 ; cmd fill 7 78 7 9 90 9 stone ; cmd fill 8 80 8 8 90 8 air ; cmd setblock 8 79 8 potent_sulfur ; cmd setblock 8 78 8 lava ; cmd setblock 8 80 8 water ; cmd fill 7 81 7 9 90 9 air ; cmd setblock 8 $ 8 glass ; grid 8.5 8.5 1 80.5 87.1 0.5 8.5 8.5 1 item {NoGravity:1b,PickupDelay:32767s,Item:{id:"minecraft:stick",count:1}}
+# What counts as a lid, over the water and higher up.
+each air stone_slab ladder ladder[facing=east] iron_bars white_carpet scaffolding sulfur_spike[vertical_direction=down] pointed_dripstone[vertical_direction=down] snow[layers=1] snow[layers=2] powder_snow azalea chain lightning_rod lantern[hanging=true] big_dripleaf small_dripleaf sweet_berry_bush bamboo_sapling cocoa skeleton_skull amethyst_cluster oak_door[open=true] oak_trapdoor[open=true] oak_trapdoor[half=top] oak_fence_gate[open=true] oak_pressure_plate stone_button glow_lichen sculk_vein hanging_roots pale_hanging_moss heavy_core candle turtle_egg frogspawn sea_pickle[waterlogged=false] cake flower_pot end_rod repeater daylight_detector honey_block slime_block nether_portal end_portal cherry_leaves mangrove_roots copper_grate copper_bars barrier spawner beacon dirt_path farmland soul_sand mud chest hopper cauldron composter bell anvil tripwire tripwire_hook oak_wall_sign oak_hanging_sign white_banner cave_vines big_dripleaf_stem conduit dragon_egg | plot top_$ ; watch 8 77 8 8 90 8 ; cmd fill 7 78 7 9 90 9 stone ; cmd fill 8 80 8 8 90 8 air ; cmd setblock 8 79 8 potent_sulfur ; cmd setblock 8 78 8 lava ; cmd setblock 8 80 8 water ; cmd setblock 7 81 8 stone ; cmd setblock 8 82 8 stone ; cmd setblock 8 81 8 $ ; grid 8.5 8.5 1 80.1 80.2 1 8.5 8.5 1 item {NoGravity:1b,PickupDelay:32767s,Item:{id:"minecraft:stick",count:1}}
+each oak_slab oak_slab[type=top] water water[level=3] lava cobweb powder_snow ladder iron_bars oak_trapdoor[open=true] white_carpet oak_leaves oak_fence snow[layers=1] kelp bubble_column | plot mid_$ ; watch 8 77 8 8 90 8 ; cmd fill 7 78 7 9 90 9 stone ; cmd fill 8 80 8 8 90 8 air ; cmd setblock 8 79 8 potent_sulfur ; cmd setblock 8 78 8 lava ; cmd setblock 8 80 8 water ; cmd setblock 8 82 8 stone ; cmd setblock 8 83 8 $ ; cmd setblock 8 82 8 air ; grid 8.5 8.5 1 84.5 84.6 1 8.5 8.5 1 item {NoGravity:1b,PickupDelay:32767s,Item:{id:"minecraft:stick",count:1}}
+# Who it lifts.
+each item pig armor_stand zombie oak_boat oak_chest_boat minecart tnt_minecart experience_orb falling_block tnt arrow trident snowball fireball small_fireball wither_skull wind_charge ender_pearl fishing_bobber item_display marker interaction firework_rocket llama_spit chicken cod iron_golem giant experience_bottle egg breeze_wind_charge | plot lift_$ ; watch 8 77 8 8 90 8 ; cmd fill 7 78 7 9 90 9 stone ; cmd fill 8 80 8 8 90 8 air ; cmd setblock 8 79 8 potent_sulfur ; cmd setblock 8 78 8 lava ; cmd setblock 8 80 8 water ; cmd fill 7 81 7 9 90 9 air ; cmd summon $ 8.5 82.5 8.5 ; trace 1
+each bat vex wither blaze parrot phantom allay ghast warden | plot still_$ ; watch 8 77 8 8 90 8 ; cmd fill 7 78 7 9 90 9 stone ; cmd fill 8 80 8 8 90 8 air ; cmd setblock 8 79 8 potent_sulfur ; cmd setblock 8 78 8 lava ; cmd setblock 8 80 8 water ; cmd fill 7 81 7 9 90 9 air ; cmd summon $ 8.5 82.5 8.5 {NoAI:1b} ; trace 1
+# It adds a fifth of a block a tick, up to a point, and softens a fall.
+each -3 -0.8 -0.51 -0.49 0 0.39 0.3999 0.4 0.41 0.9 | plot speed_$ ; watch 8 77 8 8 90 8 ; cmd fill 7 78 7 9 90 9 stone ; cmd fill 8 80 8 8 90 8 air ; cmd setblock 8 79 8 potent_sulfur ; cmd setblock 8 78 8 lava ; cmd setblock 8 80 8 water ; cmd summon armor_stand 8.5 82.5 8.5 {Marker:1b,NoGravity:1b,Motion:[0.0d,$d,0.0d],fall_distance:9d} ; trace 3
+each 0.5 1 1.5 9 | plot fall_$ ; watch 8 77 8 8 90 8 ; cmd fill 7 78 7 9 90 9 stone ; cmd fill 8 80 8 8 90 8 air ; cmd setblock 8 79 8 potent_sulfur ; cmd setblock 8 78 8 lava ; cmd setblock 8 80 8 water ; cmd summon armor_stand 8.5 82.5 8.5 {Marker:1b,NoGravity:1b,fall_distance:$d} ; trace 1
+plot rider
+watch 8 77 8 8 90 8
+cmd fill 7 78 7 9 90 9 stone
+cmd fill 8 80 8 8 90 8 air
+cmd setblock 8 79 8 potent_sulfur
+cmd setblock 8 78 8 lava
+cmd setblock 8 80 8 water
+cmd fill 7 81 7 9 90 9 air
+cmd summon marker 8.5 82.5 8.5 {Passengers:[{id:"minecraft:marker"}]}
+trace 2
+# The push begins the tick after the water does.
+plot flip
+watch 8 77 8 8 90 8
+cmd fill 7 78 7 9 90 9 stone
+cmd fill 8 80 8 8 90 8 air
+cmd setblock 8 79 8 potent_sulfur
+cmd setblock 8 78 8 magma_block
+cmd setblock 8 80 8 water
+cmd data merge block 8 79 8 {countdown:1}
+cmd summon marker 8.5 82.5 8.5
+trace 62

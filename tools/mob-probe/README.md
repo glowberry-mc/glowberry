@@ -1673,6 +1673,41 @@ it is. Known differences:
   through boats instead of standing on them.
 * A meal leaves nothing in `ForcedAge`, as with every baby animal.
 
+## Sulphur springs
+
+The scripts in `springs` run the same way, in about two minutes:
+
+```sh
+ref=$(mktemp -d)
+tools/mob-probe/run.sh "$ref" script "$PWD"/tools/mob-probe/springs/*.txt
+GLOWBERRY_SPRING_TRACE="$ref" cargo test -p glowberry-server --lib springs_match_vanilla
+```
+
+`watch` follows the blocks, block entities and movement in a box and prints
+the game time, because springs count in whole seconds of it. `grid` fills a
+box with still entities and draws which ones a tick sets moving. `dizzy` draws
+which have an effect after ten. Set `GLOWBERRY_SPRING_FAULTS` to a file for
+the full list of differences.
+
+| Script | Covers |
+| --- | --- |
+| `states` | What the blocks above and below make of a spring, and changes to them |
+| `rhythm` | How long springs wait and erupt, by depth and position, and what pauses them |
+| `plume` | How far an eruption reaches, what stops it and what it lifts |
+| `gas` | Where the gas gets to, through what, and to whom |
+
+Each spring has a rhythm of its own, which only depends on where it is.
+Known differences:
+
+* `/setblock`, `/fill` and `/clone` put a block down as written and leave its
+  neighbours to shape it, here as for every block. The scripts place a spring
+  before what surrounds it.
+* Eyes of ender, evoker fangs, end crystals, effect clouds, ominous item
+  spawners and dying mobs aren't pushed. Vanilla gives them a speed too, which
+  only shows on the eyes and the dying.
+* Orbs, thrown items, TNT, displays and markers don't keep how far they have
+  fallen, so the replay skips that.
+
 ## Displays, interactions and markers
 
 The same `script` mode runs these plots, about two minutes in all:

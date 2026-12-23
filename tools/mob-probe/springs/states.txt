@@ -1,0 +1,29 @@
+# What is over and under a spring decides its state.
+each stone magma_block lava lava[level=1] lava[level=8] fire soul_fire campfire water air torch lava_cauldron | plot below_$ ; watch 8 77 8 8 90 8 ; cmd fill 7 78 7 9 90 9 stone ; cmd fill 8 80 8 8 90 8 air ; cmd setblock 8 77 8 netherrack ; cmd setblock 8 79 8 potent_sulfur ; cmd setblock 8 78 8 $ ; cmd setblock 8 80 8 water ; trace 21
+each air water water[level=1] water[level=8] kelp seagrass tall_seagrass bubble_column stone oak_slab[waterlogged=true] ladder[waterlogged=true] lava ice | plot above_$ ; watch 8 77 8 8 90 8 ; cmd fill 7 78 7 9 90 9 stone ; cmd fill 8 80 8 8 90 8 air ; cmd setblock 8 79 8 potent_sulfur ; cmd setblock 8 78 8 magma_block ; cmd setblock 8 80 8 $ ; trace 1
+# Swapping the block below it, at rest and erupting.
+each stone magma_block lava lava[level=1] air | plot swap_$ ; watch 8 77 8 8 90 8 ; cmd fill 7 78 7 9 90 9 stone ; cmd fill 8 80 8 8 90 8 air ; cmd setblock 8 79 8 potent_sulfur ; cmd setblock 8 78 8 magma_block ; cmd setblock 8 80 8 water ; tick 21 ; cmd setblock 8 78 8 $ ; trace 21
+each stone lava air | plot erupting_$ ; watch 8 77 8 8 90 8 ; cmd fill 7 78 7 9 90 9 stone ; cmd fill 8 80 8 8 90 8 air ; cmd setblock 8 79 8 potent_sulfur ; cmd setblock 8 78 8 magma_block ; cmd setblock 8 80 8 water ; cmd data merge block 8 79 8 {countdown:1} ; tick 21 ; cmd setblock 8 78 8 $ ; trace 21
+each air stone kelp | plot capped_$ ; watch 8 77 8 8 90 8 ; cmd fill 7 78 7 9 90 9 stone ; cmd fill 8 80 8 8 90 8 air ; cmd setblock 8 79 8 potent_sulfur ; cmd setblock 8 78 8 magma_block ; cmd setblock 8 80 8 water ; cmd data merge block 8 79 8 {countdown:1} ; tick 21 ; cmd setblock 8 80 8 $ ; trace 21
+# The wait starts afresh only for a spring that wasn't taking turns.
+each stone lava magma_block | plot count_$ ; watch 8 77 8 8 90 8 ; cmd fill 7 78 7 9 90 9 stone ; cmd fill 8 80 8 8 90 8 air ; cmd setblock 8 79 8 potent_sulfur ; cmd setblock 8 78 8 magma_block ; cmd setblock 8 80 8 water ; cmd data merge block 8 79 8 {countdown:10} ; tick 21 ; cmd setblock 8 78 8 $ ; cmd setblock 8 78 8 magma_block ; trace 21
+plot beside
+watch 8 77 8 8 90 8
+cmd fill 7 78 7 9 90 9 stone
+cmd fill 8 80 8 8 90 8 air
+cmd setblock 8 79 8 potent_sulfur
+cmd setblock 8 78 8 magma_block
+cmd setblock 8 80 8 water
+cmd data merge block 8 79 8 {countdown:10}
+cmd setblock 7 79 8 dirt
+trace 21
+# It goes with the first blow and isn't pushed.
+plot broken
+watch 8 77 8 8 90 8
+cmd fill 7 78 7 9 90 9 stone
+cmd fill 8 80 8 8 90 8 air
+cmd setblock 8 79 8 potent_sulfur
+cmd setblock 8 78 8 magma_block
+cmd setblock 8 80 8 water
+cmd setblock 8 79 8 air destroy
+trace 2

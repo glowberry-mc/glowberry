@@ -24,6 +24,7 @@ pub(crate) mod catalysts;
 pub mod chunk;
 mod chunks;
 mod powers;
+pub(crate) mod springs;
 pub(crate) mod vibrations;
 pub use powers::{BeaconTick, ConduitTick};
 mod claims;
@@ -602,6 +603,7 @@ pub struct World {
     population_surface_lit: HashMap<ChunkPos, [bool; 256]>,
     listeners: vibrations::Listeners,
     catalysts: catalysts::Catalysts,
+    springs: springs::Springs,
     /// Whose doing the events of the moment are.
     cause: vibrations::Cause,
     /// Loaded daylight detectors, which look at the sky once a second.
@@ -1053,6 +1055,7 @@ impl World {
             population_surface_lit: HashMap::new(),
             listeners: vibrations::Listeners::default(),
             catalysts: Default::default(),
+            springs: Default::default(),
             cause: vibrations::Cause::default(),
             daylight_detectors: Vec::new(),
             hearts: Vec::new(),
@@ -1575,6 +1578,7 @@ impl World {
                         }
                         self.listeners.load(&self.block_rules, pos, &chunk);
                         self.catalysts.load(&self.block_rules, pos, &chunk);
+                        self.springs.load(&self.block_rules, pos, &chunk);
                         if has_daylight {
                             chunk.block_positions(pos, block::DAYLIGHT_DETECTOR.block(), |at| {
                                 self.daylight_detectors.push(at);
@@ -2164,6 +2168,9 @@ impl World {
             if !glowberry_light::lights_alike(old, state) {
                 self.light.block_changed(pos.x, pos.y, pos.z);
             }
+            if self.springs.changed(&self.block_rules, pos, old, state) {
+                springs::hold(chunk, pos, self.time);
+            }
             self.block_revision = self.block_revision.wrapping_add(1);
             // Vanilla only notifies navigating mobs when the collision shape changes.
             if self.path_changes.is_watching() && old.data().collision != state.data().collision {
@@ -2207,6 +2214,8 @@ impl World {
                         ),
                         catalysts::ID => chunk
                             .set_block_entity(local, BlockEntityData::Catalyst(Default::default())),
+                        springs::ID => chunk
+                            .set_block_entity(local, BlockEntityData::Spring(Default::default())),
                         "minecraft:decorated_pot"
                         | "minecraft:shelf"
                         | "minecraft:chiseled_bookshelf"
@@ -2813,6 +2822,7 @@ impl World {
         }
         self.inventory_tickers
             .retain(|t| self.chunks.contains_key(&ChunkPos::of_block(t.pos())));
+        self.springs.unload(|at| self.chunks.contains_key(&at));
         // A chunk back before the next tick lists its own again.
         self.nbt_tickers
             .retain(|&(pos, _)| self.chunks.contains_key(&ChunkPos::of_block(pos)));

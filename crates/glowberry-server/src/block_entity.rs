@@ -7,7 +7,10 @@
 //! `LootTable`) in an optional boxed `Compound` so loading and saving a vanilla
 //! world is lossless. Furnaces box their three slots, timers and recipe tally.
 
-use crate::world::catalysts::{self, Catalyst};
+use crate::world::{
+    catalysts::{self, Catalyst},
+    springs::{self, Spring},
+};
 use std::ops::{Deref, DerefMut};
 
 use bytes::{BufMut, BytesMut};
@@ -528,6 +531,7 @@ pub enum BlockEntityData {
     Comparator(u8),
     Sensor(crate::world::vibrations::Sensor),
     Catalyst(Catalyst),
+    Spring(Spring),
     Moving(MovingBlock),
     EndPortal,
     Sign(Box<Sign>),
@@ -547,6 +551,7 @@ impl BlockEntityData {
             BlockEntityData::Hive(hive) => Some(&hive.data),
             Self::Sensor(sensor) => sensor.extra(),
             Self::Catalyst(catalyst) => catalyst.extra(),
+            Self::Spring(spring) => spring.extra(),
             Self::Beacon(beacon) => beacon.extra.as_deref(),
             Self::Conduit(nbt, _) | Self::Unmodelled(nbt) => Some(nbt),
             _ => None,
@@ -684,6 +689,8 @@ impl BlockEntityData {
             crate::world::vibrations::Sensor::load(*nbt)
         } else if id == catalysts::ID {
             Self::Catalyst(Catalyst::load(*nbt))
+        } else if id == springs::ID {
+            Self::Spring(Spring::load(*nbt))
         } else if id == COMPARATOR_ID {
             Self::Comparator(nbt.int("OutputSignal").unwrap_or(0).clamp(0, 15) as u8)
         } else if id == MOVING_ID
@@ -937,6 +944,7 @@ impl BlockEntityData {
             }
             Self::Sensor(sensor) => sensor.save(base(sensor.id())),
             Self::Catalyst(catalyst) => catalyst.save(base(catalysts::ID)),
+            Self::Spring(spring) => spring.save(base(springs::ID), time),
             Self::Comparator(output) => {
                 base(COMPARATOR_ID).with("OutputSignal", i32::from(*output))
             }
@@ -1011,6 +1019,9 @@ pub fn write_chunk_block_entities(block_entities: &[BlockEntity], out: &mut Byte
                 .map(|id| id as i32),
             BlockEntityData::Catalyst(_) => StaticRegistry::get("minecraft:block_entity_type")
                 .and_then(|r| r.id_of(catalysts::ID))
+                .map(|id| id as i32),
+            BlockEntityData::Spring(_) => StaticRegistry::get("minecraft:block_entity_type")
+                .and_then(|r| r.id_of(springs::ID))
                 .map(|id| id as i32),
             BlockEntityData::Comparator(_) => StaticRegistry::get("minecraft:block_entity_type")
                 .and_then(|r| r.id_of(COMPARATOR_ID))

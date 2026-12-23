@@ -1,0 +1,78 @@
+# Where a villager standing in the pool gets queasy.
+each stone magma_block lava | plot base_$ ; watch 8 79 8 8 79 8 ; cmd fill 0 78 0 15 81 15 stone ; cmd fill 1 81 1 15 81 15 air ; cmd setblock 8 79 8 potent_sulfur ; cmd fill 1 80 1 15 80 15 water ; cmd setblock 8 80 8 air ; cmd setblock 8 80 8 water ; cmd setblock 8 78 8 $ ; dizzy 4.47 12.5 1 80 80.1 1 4.52 12.6 1 villager {NoAI:1b,NoGravity:1b,Invulnerable:1b} ; dizzy 4.5 12.5 1 79 82.1 0.5 8.5 8.5 1 villager {NoAI:1b,NoGravity:1b,Invulnerable:1b}
+each 0 1 2 3 4 | plot depth_$ ; watch 8 79 8 8 79 8 ; cmd fill 0 78 0 15 81 15 stone ; cmd fill 1 81 1 15 81 15 air ; cmd setblock 8 79 8 potent_sulfur ; cmd fill 1 80 1 15 80 15 water ; cmd setblock 8 80 8 air ; cmd setblock 8 80 8 water ; cmd fill 1 80 1 15 85 15 air ; cmd fill 0 80 0 15 85 0 stone ; cmd fill 0 80 15 15 85 15 stone ; cmd fill 0 80 0 0 85 15 stone ; cmd fill 15 80 0 15 85 15 stone ; cmd fill 1 80 1 14 8$ 14 water ; cmd setblock 8 78 8 magma_block ; dizzy 5.5 11.5 1 80 86.1 0.5 8.5 8.5 1 villager {NoAI:1b,NoGravity:1b,Invulnerable:1b}
+plot edge
+watch 8 79 8 8 79 8
+cmd fill 0 78 0 15 81 15 stone
+cmd fill 1 81 1 15 81 15 air
+cmd setblock 8 79 8 potent_sulfur
+cmd fill 1 80 1 15 80 15 water
+cmd setblock 8 80 8 air
+cmd setblock 8 80 8 water
+dizzy 5.45 5.7 0.015625 80 80.1 1 8.5 8.5 1 villager {NoAI:1b,NoGravity:1b,Invulnerable:1b}
+dizzy 5.45 5.7 0.015625 81 81.3 0.1 8.5 8.5 1 allay {NoAI:1b,NoGravity:1b,Invulnerable:1b}
+# Walls at and over the water, and gaps in it.
+plot walls
+watch 8 79 8 8 79 8
+cmd fill 0 78 0 15 81 15 stone
+cmd fill 1 81 1 15 81 15 air
+cmd setblock 8 79 8 potent_sulfur
+cmd fill 1 80 1 15 80 15 water
+cmd setblock 8 80 8 air
+cmd setblock 8 80 8 water
+cmd setblock 9 81 8 stone
+cmd setblock 7 81 8 glass
+cmd setblock 8 81 9 oak_slab
+cmd setblock 8 81 7 oak_slab[type=top]
+cmd setblock 9 81 9 oak_leaves
+cmd setblock 7 81 7 oak_trapdoor[half=top]
+cmd setblock 7 81 10 stone
+cmd setblock 7 81 9 ladder
+dizzy 4.47 12.5 1 80 80.1 1 4.52 12.6 1 villager {NoAI:1b,NoGravity:1b,Invulnerable:1b}
+dizzy 4.47 12.5 1 79.5 79.6 1 4.52 12.6 1 villager {NoAI:1b,NoGravity:1b,Invulnerable:1b}
+plot islands
+watch 8 79 8 8 79 8
+cmd fill 0 78 0 15 81 15 stone
+cmd fill 1 81 1 15 81 15 air
+cmd setblock 8 79 8 potent_sulfur
+cmd fill 1 80 1 15 80 15 water
+cmd setblock 8 80 8 air
+cmd setblock 8 80 8 water
+cmd setblock 7 80 8 stone
+cmd setblock 9 80 10 stone
+dizzy 4.47 12.5 1 80 80.1 1 4.52 12.6 1 villager {NoAI:1b,NoGravity:1b,Invulnerable:1b}
+plot wet
+watch 8 79 8 8 79 8
+cmd fill 0 78 0 15 81 15 stone
+cmd fill 1 81 1 15 81 15 air
+cmd setblock 8 79 8 potent_sulfur
+cmd fill 1 80 1 15 80 15 water
+cmd setblock 8 80 8 air
+cmd setblock 8 80 8 water
+cmd setblock 9 80 8 oak_trapdoor[half=top,waterlogged=true]
+cmd setblock 7 80 8 big_dripleaf[waterlogged=true]
+cmd setblock 8 80 9 oak_slab[type=top,waterlogged=true]
+cmd setblock 9 80 9 seagrass
+cmd setblock 8 80 7 kelp
+dizzy 4.47 12.5 1 80 80.1 1 4.52 12.6 1 villager {NoAI:1b,NoGravity:1b,Invulnerable:1b}
+# How tall somebody is counts.
+each pig cow zombie chicken iron_golem spider slime ghast armor_stand villager allay | plot tall_$ ; watch 8 79 8 8 79 8 ; cmd fill 0 78 0 15 81 15 stone ; cmd fill 1 81 1 15 81 15 air ; cmd setblock 8 79 8 potent_sulfur ; cmd fill 1 80 1 15 80 15 water ; cmd setblock 8 80 8 air ; cmd setblock 8 80 8 water ; dizzy 8.5 8.5 1 78 82.1 0.1 8.5 8.5 1 $ {NoAI:1b,NoGravity:1b,Invulnerable:1b}
+# A player and what might spare them.
+plot player
+watch 8 79 8 8 79 8
+cmd fill 0 78 0 15 81 15 stone
+cmd fill 1 81 1 15 81 15 air
+cmd setblock 8 79 8 potent_sulfur
+cmd fill 1 80 1 15 80 15 water
+cmd setblock 8 80 8 air
+cmd setblock 8 80 8 water
+Alice at 8.5 80 8.5
+Bob at 5.0 80 8.5
+trace 41
+Alice at 1.5 80 1.5
+trace 90
+each creative adventure | plot mode_$ ; watch 8 79 8 8 79 8 ; cmd fill 0 78 0 15 81 15 stone ; cmd fill 1 81 1 15 81 15 air ; cmd setblock 8 79 8 potent_sulfur ; cmd fill 1 80 1 15 80 15 water ; cmd setblock 8 80 8 air ; cmd setblock 8 80 8 water ; cmd gamemode $ Alice ; Alice at 8.5 80 8.5 ; trace 21
+each turtle_helmet iron_helmet carved_pumpkin | plot worn_$ ; watch 8 79 8 8 79 8 ; cmd fill 0 78 0 15 81 15 stone ; cmd fill 1 81 1 15 81 15 air ; cmd setblock 8 79 8 potent_sulfur ; cmd fill 1 80 1 15 80 15 water ; cmd setblock 8 80 8 air ; cmd setblock 8 80 8 water ; cmd item replace entity Alice armor.head with $ ; Alice at 8.5 80 8.5 ; trace 21
+each water_breathing nausea conduit_power | plot effect_$ ; watch 8 79 8 8 79 8 ; cmd fill 0 78 0 15 81 15 stone ; cmd fill 1 81 1 15 81 15 air ; cmd setblock 8 79 8 potent_sulfur ; cmd fill 1 80 1 15 80 15 water ; cmd setblock 8 80 8 air ; cmd setblock 8 80 8 water ; cmd effect give Alice $ 30 ; Alice at 8.5 80 8.5 ; trace 21
+# Last, as the recorder lets go of a spectator.
+each spectator | plot mode_$ ; watch 8 79 8 8 79 8 ; cmd fill 0 78 0 15 81 15 stone ; cmd fill 1 81 1 15 81 15 air ; cmd setblock 8 79 8 potent_sulfur ; cmd fill 1 80 1 15 80 15 water ; cmd setblock 8 80 8 air ; cmd setblock 8 80 8 water ; cmd gamemode $ Alice ; Alice at 8.5 80 8.5 ; trace 21

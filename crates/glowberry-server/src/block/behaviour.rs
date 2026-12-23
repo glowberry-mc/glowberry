@@ -56,6 +56,8 @@ pub struct Rules {
     pub(crate) frequencies: Box<[u8]>,
     /// Blocks that take in the experience of a death nearby.
     pub(crate) catalysts: Vec<BlockId>,
+    /// Blocks that erupt and give off gas under water.
+    pub(crate) springs: Vec<BlockId>,
     /// The experience in a block mined by hand, from least to most.
     experience: Vec<(BlockId, [u8; 2])>,
     landings: Vec<(BlockId, LandingRule)>,
@@ -88,6 +90,7 @@ impl Rules {
             ]
             .into_boxed_slice(),
             catalysts: Vec::new(),
+            springs: Vec::new(),
             experience: Vec::new(),
             landings: Vec::new(),
             table: Table::vanilla(vanilla::extend),
@@ -101,6 +104,15 @@ impl Rules {
     pub fn register_catalyst(&mut self, block: BlockId) {
         if !self.catalysts.contains(&block) {
             self.catalysts.push(block);
+        }
+    }
+
+    /// Has the block sicken and lift whoever is over it, as its
+    /// `potent_sulfur_state` says. Its block entity has to be potent
+    /// sulphur's.
+    pub fn register_spring(&mut self, block: BlockId) {
+        if !self.springs.contains(&block) {
+            self.springs.push(block);
         }
     }
 

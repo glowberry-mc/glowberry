@@ -137,6 +137,7 @@ mod sleep;
 mod spawners;
 pub(crate) use spawners::spawner_defaults;
 mod spawning;
+mod springs;
 mod stands;
 mod statistics;
 mod stats;
@@ -3465,6 +3466,7 @@ pub(crate) mod tests {
     mod scoreboard;
     #[cfg(not(target_arch = "wasm32"))]
     mod signed_chat;
+    mod springs;
     mod stands;
     pub(super) mod storage;
     mod streams;

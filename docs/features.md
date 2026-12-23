@@ -41,6 +41,7 @@ Set `GLOWBERRY_GENERATE_STRUCTURES=false` (or `generate-structures=false`) for a
 - **Plant and fixture support.** Crops and attached faces update at once when their support goes. Sugar cane, cactus, bamboo stalks and kelp collapse one segment per tick. Blocks use their normal loot tables, and water remains where a waterlogged plant or kelp segment breaks.
 - **Gravity and leaf decay.** Sand, gravel, anvils and other gravity blocks fall after a support check. Concrete powder hardens in water, unsupported hanging spikes detach, and anvils can injure mobs and players and chip on impact. Natural leaves recalculate their distance from logs and decay with normal drops on random ticks; player-placed leaves are persistent.
 - **Ice blocks.** In the overworld and End, mining ice without Silk Touch leaves a water source if the block below stops movement or is water, lava or a bubble column. Brittle ice cracks underfoot, while strays and frostbite cross it safely. Icicles can grow from packed ice and drop when their support breaks or their tips warm up. Ice crystals break when their support goes and leave any water they held.
+- **Sulphur springs.** Potent sulphur under one to four blocks of water gives off a gas that turns the stomach of anyone with their head just above the surface. With magma beneath, it erupts every 14 to 60 seconds, depending on the depth and the place, and throws players, mobs, items and boats up to 24 blocks high. Over lava it never stops. A block in the way cuts the water short.
 
 ## Dimensions
 

@@ -34,6 +34,9 @@ pub trait BlockEntities {
     }
     /// Store it through the save barrier. Do not notify comparators here.
     fn set_command_switch(&mut self, _pos: BlockPos, _switch: CommandSwitch) {}
+    /// The spring at `pos` has settled over heat: its wait starts afresh. Nothing
+    /// to do in a host whose springs keep no time.
+    fn restart_spring(&mut self, _pos: BlockPos) {}
     /// Read a piston carrier without taking a mutable chunk or advancing it.
     fn moving_block(&self, pos: BlockPos) -> Option<MovingBlock>;
     /// Store the new carrier and append it once to the ordered piston list.
