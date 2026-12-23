@@ -2,10 +2,10 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use glowberry_bake::{Error, Image, Pod, Source, Span, Str, Writer, Zeroable, resource_path};
+use glowberry_bake::{Error, Image, Pod, Source, Span, Str, Writer, Zeroable};
 use serde_json::Value;
 
-use crate::{BlockId, ItemId, StaticRegistry, TagKey, loot::*};
+use crate::{BlockId, ItemId, StaticRegistry, SyncedRegistry, TagKey, loot::*};
 
 use super::book::ns;
 
@@ -125,7 +125,7 @@ impl LootRecord for EntryRecord {
         let conditions = || LootList::new(image, self.conditions);
         match self.kind {
             Self::TAG => LootEntry::Tag {
-                tag: TagKey::lookup("minecraft:item", image.str(self.table))
+                tag: TagKey::baked("minecraft:item", image.str(self.table))
                     .expect("validated item tag"),
                 conditions: conditions(),
                 modifiers: LootList::new(image, self.modifiers),
@@ -330,7 +330,7 @@ pub struct FunctionRecord {
     high: i64,
     count: NumberRecord,
     conditions: Span<ConditionRecord>,
-    options: Span<EnchantmentRecord>,
+    options: Span<u16>,
     name: Str,
     properties: Span<Str>,
     values: Span<NamedNumber>,
@@ -392,7 +392,7 @@ impl LootRecord for FunctionRecord {
             Self::LOOTING => LootFunctionKind::LootingIncrease(self.count.decode(), self.high),
             Self::TRIM => LootFunctionKind::Trim(image.str(self.name)),
             Self::INSTRUMENT => LootFunctionKind::Instrument(
-                TagKey::lookup("minecraft:instrument", image.str(self.name))
+                TagKey::baked("minecraft:instrument", image.str(self.name))
                     .expect("validated instrument tag"),
             ),
             Self::AMPLIFIER => LootFunctionKind::Amplifier(self.count.decode()),
@@ -432,11 +432,17 @@ impl LootRecord for FunctionRecord {
             },
             Self::ENCHANT_WITH_LEVELS => LootFunctionKind::EnchantWithLevels {
                 levels: self.count.decode(),
-                options: TagKey::lookup("minecraft:enchantment", image.str(self.name))
+                options: TagKey::baked("minecraft:enchantment", image.str(self.name))
                     .expect("validated enchantment tag"),
             },
             Self::ENCHANT_RANDOMLY => LootFunctionKind::EnchantRandomly {
-                options: LootList::new(image, self.options),
+                options: match image.str(self.name) {
+                    "" => LootEnchantments::Listed(image.slice(self.options)),
+                    tag => LootEnchantments::Tag(
+                        TagKey::baked("minecraft:enchantment", tag)
+                            .expect("validated enchantment tag"),
+                    ),
+                },
                 only_compatible: self.flags != 0,
             },
             Self::SET_POTION => LootFunctionKind::SetPotion(image.str(self.name)),
@@ -473,27 +479,6 @@ impl LootRecord for FunctionRecord {
     }
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-pub struct EnchantmentRecord {
-    name: Str,
-    supported: ItemSetRecord,
-    max_level: u8,
-    _padding: [u8; 3],
-}
-
-impl LootRecord for EnchantmentRecord {
-    type Value = LootEnchantment;
-
-    fn decode(&self, image: &'static Image) -> LootEnchantment {
-        LootEnchantment {
-            name: image.str(self.name),
-            max_level: self.max_level,
-            supported: self.supported.decode(image),
-        }
-    }
-}
-
 impl LootRecord for Str {
     type Value = &'static str;
 
@@ -518,7 +503,6 @@ pub(super) fn bake(source: &dyn Source, out: &mut Writer) -> Result<LootRoot, Er
         tags: Default::default(),
         destinations: Vec::new(),
         strings: HashMap::new(),
-        enchantment_options: HashMap::new(),
         unsupported: BTreeSet::new(),
         inline: Vec::new(),
     };
@@ -599,7 +583,6 @@ struct Baker<'a> {
     out: &'a mut Writer,
     predicates: HashMap<String, Value>,
     strings: HashMap<String, Str>,
-    enchantment_options: HashMap<Value, Span<EnchantmentRecord>>,
     unsupported: BTreeSet<String>,
     inline: Vec<TableRecord>,
 }
@@ -1016,45 +999,30 @@ impl Baker<'_> {
         raw
     }
 
-    fn enchantment_names(&self, options: &Value, out: &mut Vec<String>) -> Result<(), Error> {
-        if options.is_null() {
-            out.extend(
-                self.source
-                    .resources("enchantment")?
-                    .into_iter()
-                    .map(|file| file.id),
-            );
+    /// A tag by name, or the ids of a list. No options means every one.
+    fn enchantment_options(&mut self, options: &Value) -> Result<(Str, Span<u16>), Error> {
+        if options.as_str().is_some_and(|name| name.starts_with('#')) {
+            let tag = loot_tag("minecraft:enchantment", options)?;
+            return Ok((self.text(tag.name()), self.out.slice_shared(&[])));
         }
-        for entry in many(Some(options)).iter().filter_map(Value::as_str) {
-            if let Some(tag) = entry.strip_prefix('#') {
-                let tag = self.source.json(&resource_path("tags/enchantment", tag))?;
-                self.enchantment_names(&tag["values"], out)?;
-            } else if !out.iter().any(|name| name == entry) {
-                out.push(entry.to_owned());
-            }
-        }
-        Ok(())
-    }
-
-    fn enchantment_options(&mut self, options: &Value) -> Result<Span<EnchantmentRecord>, Error> {
-        if let Some(&span) = self.enchantment_options.get(options) {
-            return Ok(span);
-        }
-        let mut names = Vec::new();
-        self.enchantment_names(options, &mut names)?;
-        let mut records = Vec::with_capacity(names.len());
-        for name in names {
-            let definition = self.source.json(&resource_path("enchantment", &name))?;
-            records.push(EnchantmentRecord {
-                name: self.text(&name),
-                supported: self.item_set(&definition["supported_items"]),
-                max_level: u8::try_from(definition["max_level"].as_u64().unwrap()).unwrap(),
-                _padding: [0; 3],
-            });
-        }
-        let span = self.out.slice_shared(&records);
-        self.enchantment_options.insert(options.clone(), span);
-        Ok(span)
+        let registry = SyncedRegistry::get("minecraft:enchantment").expect("enchantments");
+        let names = match options {
+            Value::Null => registry.entries.to_vec(),
+            _ => many(Some(options))
+                .iter()
+                .filter_map(Value::as_str)
+                .collect(),
+        };
+        let ids = names
+            .into_iter()
+            .map(|name| {
+                registry
+                    .id_of(&ns(name))
+                    .map(|id| id as u16)
+                    .ok_or_else(|| Error::new(format!("unknown enchantment {name} in loot")))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok((self.text(""), self.out.slice_shared(&ids)))
     }
 
     #[cold]
@@ -1101,7 +1069,7 @@ impl Baker<'_> {
                 FunctionRecord::ENCHANT_WITH_LEVELS
             }
             "minecraft:enchant_randomly" => {
-                raw.options = self.enchantment_options(&modifier["options"])?;
+                (raw.name, raw.options) = self.enchantment_options(&modifier["options"])?;
                 raw.flags = u8::from(modifier["only_compatible"].as_bool().unwrap_or(true));
                 FunctionRecord::ENCHANT_RANDOMLY
             }

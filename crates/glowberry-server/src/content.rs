@@ -69,7 +69,7 @@ pub fn open(
     eula: AcceptedEula,
     explicit_jar: Option<OsString>,
     linked: Option<&crate::LinkedBuild>,
-    recipes: Option<MemorySource>,
+    packs: Option<MemorySource>,
 ) -> Result<(), String> {
     let cache = cache_dir();
     jar::remove_stale_downloads(&cache);
@@ -81,7 +81,7 @@ pub fn open(
     if explicit_jar.is_none()
         && let Some(data) = env::var_os("GLOWBERRY_DATA_DIR")
     {
-        return open_generated(&images, Path::new(&data), linked, recipes);
+        return open_generated(&images, Path::new(&data), linked, packs);
     }
 
     let requested = explicit_jar.or_else(|| env::var_os("GLOWBERRY_SERVER_JAR"));
@@ -92,7 +92,7 @@ pub fn open(
             ModZip::identity(linked.content_digest),
         )
     });
-    let id = recipes.as_ref().map_or(id, |pack| {
+    let id = packs.as_ref().map_or(id, |pack| {
         LayeredSource::<JarSource<fs::File>, MemorySource>::identity(id, pack.id())
     });
     glowberry_bake::check_pinned(&images, IMAGES, id, || {
@@ -101,7 +101,7 @@ pub fn open(
             &cache,
             requested.as_deref().map(Path::new),
             linked,
-            recipes,
+            packs,
         )
     })
     .map_err(|e| e.to_string())
@@ -115,36 +115,33 @@ fn open_jar(
     cache: &Path,
     requested: Option<&Path>,
     linked: Option<&crate::LinkedBuild>,
-    recipes: Option<MemorySource>,
+    packs: Option<MemorySource>,
 ) -> Result<Box<dyn Source>, glowberry_bake::Error> {
     let (file, path) = jar::get(eula, cache, requested).map_err(glowberry_bake::Error::new)?;
     let base = jar::source(cache, file, &path).map_err(glowberry_bake::Error::new)?;
-    layered(base, linked, recipes).map_err(|e| glowberry_bake::Error::new(e.to_string()))
+    layered(base, linked, packs).map_err(|e| glowberry_bake::Error::new(e.to_string()))
 }
 
 fn layered<B: Source + 'static>(
     base: B,
     linked: Option<&crate::LinkedBuild>,
-    recipes: Option<MemorySource>,
+    packs: Option<MemorySource>,
 ) -> io::Result<Box<dyn Source>> {
-    fn with_recipes<S: Source + 'static>(
-        base: S,
-        recipes: Option<MemorySource>,
-    ) -> Box<dyn Source> {
-        match recipes {
+    fn with_packs<S: Source + 'static>(base: S, packs: Option<MemorySource>) -> Box<dyn Source> {
+        match packs {
             Some(overlay) => Box::new(LayeredSource { base, overlay }),
             None => Box::new(base),
         }
     }
     Ok(match linked {
-        Some(linked) => with_recipes(
+        Some(linked) => with_packs(
             LayeredSource {
                 base,
                 overlay: mod_zip(linked)?,
             },
-            recipes,
+            packs,
         ),
-        None => with_recipes(base, recipes),
+        None => with_packs(base, packs),
     })
 }
 
@@ -153,7 +150,7 @@ fn open_generated(
     images: &Path,
     data: &Path,
     linked: Option<&crate::LinkedBuild>,
-    recipes: Option<MemorySource>,
+    packs: Option<MemorySource>,
 ) -> Result<(), String> {
     let source = DirSource::new(data).map_err(|e| e.to_string())?;
     let version = source.json("version.json").map_err(|e| e.to_string())?;
@@ -164,7 +161,7 @@ fn open_generated(
             data.display(),
         ));
     }
-    let source = layered(source, linked, recipes).map_err(|e| e.to_string())?;
+    let source = layered(source, linked, packs).map_err(|e| e.to_string())?;
     glowberry_bake::check(images, IMAGES, source.as_ref()).map_err(|e| e.to_string())
 }
 

@@ -89,10 +89,12 @@ pub(super) struct Replay {
     heard: Vec<Tag>,
     /// How far everyone who joins asks to see.
     pub(super) view: u8,
-    /// Everything else everyone was sent, if anything wants it.
+    /// Everything everyone was sent but Alice's chat, if anything wants it.
     pub(super) seen: Option<Vec<(String, bytes::Bytes)>>,
     /// Entities stay as they are between commands, as after `/tick freeze`.
     pub(super) frozen: bool,
+    /// Puts Alice's chat among the packets too, in the order she got them.
+    pub(super) chat_seen: bool,
     pub(super) dir: tempfile::TempDir,
 }
 
@@ -120,6 +122,7 @@ impl Replay {
             view: 2,
             seen: None,
             frozen: false,
+            chat_seen: false,
             dir,
         }
     }
@@ -164,6 +167,11 @@ impl Replay {
                 if r.varint().unwrap() == id::SYSTEM_CHAT && name == "Alice" {
                     let body = r.bytes(r.remaining()).unwrap();
                     self.heard.extend(component(body));
+                    if self.chat_seen
+                        && let Some(seen) = &mut self.seen
+                    {
+                        seen.push((name.clone(), packet));
+                    }
                 } else if let Some(seen) = &mut self.seen {
                     seen.push((name.clone(), packet));
                 }

@@ -103,3 +103,28 @@ modifiers and loot conditions beyond the random ones are missing. Comparators do
 read shelves or item frames yet, or a lectern that only claims to hold a book. Loot
 goes in slots that should refuse it, but not in a decorated pot, and emptying an
 empty slot of a chiselled bookshelf changes what its comparator reads.
+
+## Reloads
+
+`reload.py` records tags from packs, `/reload` and `/datapack`: every packet a
+reload could touch, the replies, the completions and the lists in `level.dat`.
+
+```sh
+for mode in tags reload broken packs menus joins found scan; do
+  python3 tools/datapack-probe/reload.py "$ref/$mode" "$mode"
+done
+GLOWBERRY_RELOAD_TRACE="$ref" cargo test -p glowberry-server --lib datapacks::tests
+```
+
+| Mode | What it records |
+| --- | --- |
+| `tags` | Nested, optional, missing, circular, replaced, filtered and broken tags, in the packet and in commands |
+| `reload` | Edits, `#minecraft:load`, functions that reload, schedules, `/tick` and packs that disappear |
+| `broken` | One mistake of each kind, and what is left afterwards |
+| `packs` | `/datapack` in full, with orders, errors, completions and `create` |
+| `menus` | Crafting, stonecutting, smithing and smelting that began before a reload |
+| `joins` | A login and a change of dimension around a reload |
+| `found`, `scan` | When a new pack is noticed and turned on |
+
+Each takes one to two minutes and they can run side by side. The replay names
+the steps it leaves out and why.

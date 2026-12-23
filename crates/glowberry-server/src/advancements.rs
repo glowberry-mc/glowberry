@@ -1,7 +1,7 @@
 //! The persisted part of a player's progress. Only earned criteria have
 //! dates. The rank of a bit selects an index into the player's date palette.
 
-use glowberry_data::{WORLD_VERSION, advancements as tree};
+use glowberry_data::{WORLD_VERSION, advancements::Tree};
 use serde_json::{Value, json};
 use std::io;
 use time::{OffsetDateTime, UtcOffset, macros::format_description};
@@ -166,6 +166,8 @@ impl Dates {
 
 #[derive(Clone)]
 pub struct Saved {
+    /// What the criteria are numbered by.
+    tree: Tree,
     earned: Bits,
     dates: Dates,
     extra: Option<Box<Value>>,
@@ -174,8 +176,10 @@ pub struct Saved {
 
 impl Default for Saved {
     fn default() -> Self {
+        let tree = Tree::current();
         Self {
-            earned: Bits::new(tree::criterion_count()),
+            tree,
+            earned: Bits::new(tree.criterion_count()),
             dates: Dates {
                 palette: Vec::new(),
                 keys: Keys::Narrow(Vec::new()),
@@ -187,6 +191,22 @@ impl Default for Saved {
 }
 
 impl Saved {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn tree(&self) -> Tree {
+        self.tree
+    }
+
+    /// Moves over to the advancements in use, after a reload. Progress in
+    /// those that are gone stays in the file, for when they come back.
+    pub fn renumber(&mut self) {
+        if self.tree == Tree::current() {
+            return;
+        }
+        let unreadable = self.unreadable;
+        *self = Self::decode(Ok(Some(&self.document())));
+        self.unreadable |= unreadable;
+    }
+
     pub fn date(&self, i: u16) -> Option<Date> {
         self.has(i).then(|| self.dates.get(self.earned.rank(i)))
     }
@@ -197,7 +217,8 @@ impl Saved {
         self.earned.has(i)
     }
     pub fn done(&self, i: u16) -> bool {
-        tree::get(i)
+        self.tree
+            .get(i)
             .requirements()
             .all(|group| group.iter().any(|&c| self.has(c)))
     }
@@ -242,8 +263,9 @@ impl Saved {
             return Err(io::Error::other("newer advancement data version"));
         }
         let mut saved = Self::default();
+        let tree = saved.tree;
         for (id, value) in entries.iter_mut() {
-            let Some(i) = tree::find(id) else { continue };
+            let Some(i) = tree.find(id) else { continue };
             if value
                 .as_object()
                 .is_some_and(|obj| !obj.contains_key("criteria"))
@@ -255,8 +277,8 @@ impl Saved {
                 .get_mut("criteria")
                 .and_then(Value::as_object_mut)
                 .ok_or_else(invalid)?;
-            for c in tree::get(i).criteria() {
-                if let Some(date) = criteria.remove(tree::criterion_name(c)) {
+            for c in tree.get(i).criteria() {
+                if let Some(date) = criteria.remove(tree.criterion_name(c)) {
                     saved.set(c, Some(Date::parse(date.as_str().ok_or_else(invalid)?)?));
                 }
             }
@@ -272,17 +294,19 @@ impl Saved {
     }
 
     pub fn encode(&self) -> Option<Vec<u8>> {
-        if self.unreadable {
-            return None;
-        }
+        (!self.unreadable).then(|| self.document())
+    }
+
+    fn document(&self) -> Vec<u8> {
+        let tree = self.tree;
         let mut doc = self.extra.as_deref().cloned().unwrap_or_else(|| json!({}));
         doc["DataVersion"] = WORLD_VERSION.into();
         let mut at = 0;
-        for i in 0..tree::count() as u16 {
-            let entry = tree::get(i);
+        for i in 0..tree.count() as u16 {
+            let entry = tree.get(i);
             let mut any = false;
             for c in entry.criteria().filter(|&c| self.has(c)) {
-                doc[entry.id()]["criteria"][tree::criterion_name(c)] =
+                doc[entry.id()]["criteria"][tree.criterion_name(c)] =
                     self.dates.get(at).format().into();
                 at += 1;
                 any = true;
@@ -291,7 +315,7 @@ impl Saved {
                 doc[entry.id()]["done"] = self.done(i).into();
             }
         }
-        Some(serde_json::to_vec_pretty(&doc).unwrap())
+        serde_json::to_vec_pretty(&doc).unwrap()
     }
 
     #[cfg(not(target_arch = "wasm32"))]

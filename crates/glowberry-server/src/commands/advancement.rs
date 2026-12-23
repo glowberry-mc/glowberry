@@ -52,17 +52,10 @@ fn suggest(_: &Game, _: usize, prefix: &str) -> Vec<Suggestion> {
 }
 
 fn scope(context: &Context<'_>) -> Result<(Vec<u16>, Option<u16>), CommandError> {
-    let Some(Argument::String(raw)) = context.get("advancement") else {
+    let Some(Argument::String(id)) = context.get("advancement") else {
         return Ok(((0..tree::count() as u16).collect(), None));
     };
-    let id = if raw.contains(':') {
-        raw.to_string()
-    } else {
-        format!("minecraft:{raw}")
-    };
-    let i = tree::find(&id).ok_or_else(|| {
-        CommandError::with_args("advancement.advancementNotFound", [id.into()], None)
-    })?;
+    let i = tree::find(id).expect("the parser checks the id");
     if let Some(Argument::String(name)) = context.get("criterion") {
         let c = tree::get(i)
             .criteria()

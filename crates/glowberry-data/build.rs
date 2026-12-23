@@ -597,6 +597,8 @@ fn gen_tags(out: &mut String, data_root: &Path, ids: &IdMaps) -> TagMap {
         .map(|entry| entry.file_name().into_string().unwrap())
         .collect();
     for registry in ids.keys() {
+        // Every registry has a table, since a pack can give it its first tag.
+        raw.insert(registry.clone(), BTreeMap::new());
         let kind = format!("tags/{}", registry.strip_prefix("minecraft:").unwrap());
         for namespace in &namespaces {
             let dir = data_root.join(namespace).join(&kind);
@@ -605,7 +607,7 @@ fn gen_tags(out: &mut String, data_root: &Path, ids: &IdMaps) -> TagMap {
             }
             let mut names = Vec::new();
             collect_json_ids(&dir, &dir, namespace, &mut names);
-            let tags = raw.entry(registry.clone()).or_default();
+            let tags = raw.get_mut(registry).unwrap();
             for name in names {
                 let file = dir.join(format!("{}.json", name.split_once(':').unwrap().1));
                 tags.insert(name, read_json(&file));
@@ -617,14 +619,24 @@ fn gen_tags(out: &mut String, data_root: &Path, ids: &IdMaps) -> TagMap {
     let mut members: Vec<u16> = Vec::new();
     let mut names = String::new();
     let mut keys = String::from("/// A key for each vanilla tag, by registry.\npub mod tags {\n");
-    out.push_str("/// Tags with nested tags resolved, by registry and then by name.\nstatic TAGS: &[crate::RegistryTags] = &[\n");
+    assert!(u8::try_from(raw.len()).is_ok(), "too many registries");
+    writeln!(
+        out,
+        "/// Tags with nested tags resolved, by registry and then by name.\nconst TAGS: [crate::RegistryTags; {}] = [",
+        raw.len()
+    )
+    .unwrap();
     for (registry_index, (registry, tags)) in raw.iter().enumerate() {
         let registry_ids = &ids[registry];
         writeln!(
             out,
-            "crate::RegistryTags {{ registry: {registry:?}, tags: &["
+            "crate::RegistryTags {{ registry: {registry:?}, names: \"\", by_name: &[], members: &TAG_MEMBERS, tags: &["
         )
         .unwrap();
+        if tags.is_empty() {
+            out.push_str("] },\n");
+            continue;
+        }
         writeln!(
             keys,
             "pub mod {} {{\nuse crate::TagKey;",

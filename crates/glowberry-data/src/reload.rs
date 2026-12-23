@@ -1,0 +1,840 @@
+//! Puts data packs over the baked tags, recipes and advancements: at startup
+//! when a world has packs that change them, and on every `/reload`.
+//!
+//! [`prepare`] does the work and can run on any thread. It changes nothing
+//! until [`Prepared::install`], so a pack that doesn't load leaves the last
+//! one in place. What it builds is kept for the life of the process, because
+//! readers borrow it as `'static`, and is found again by its contents: going
+//! back to an earlier set of packs, or reloading the same one, keeps nothing
+//! new.
+
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::{Mutex, MutexGuard, PoisonError},
+};
+
+use glowberry_bake::{Error, MemorySource, Pod, View, Writer, Zeroable, bake_kept};
+use serde_json::Value;
+use tracing::{error, warn};
+use xxhash_rust::xxh3::Xxh3;
+
+use crate::{
+    StaticRegistry, SyncedRegistry,
+    bake::{
+        self, AdvancementSections, AdvancementViews, RecipeFiles, RecipeSections, RecipeViews,
+        recipes::CookingRoot,
+    },
+    generation::{self, BAKED, Generation, RegistryTags, Tag},
+};
+
+/// What the replaced tables may hold in memory before the server has to be
+/// restarted to load more. A full set of recipes and advancements takes
+/// about a megabyte, and only a set nobody has loaded before counts.
+const ROOM: usize = 128 << 20;
+
+/// The most the tags may take in the packet every client is sent. The client
+/// refuses one past 8 MiB.
+const TAG_BYTES: usize = 6 << 20;
+
+/// One pack's files that a reload can apply, by jar path, such as
+/// `data/minecraft/tags/item/logs.json`.
+pub struct Layer {
+    pub pack: String,
+    pub files: BTreeMap<String, Vec<u8>>,
+    /// The filter: whether the pack hides a file of the packs below it, given
+    /// its namespace and the path below that.
+    pub hides: Option<Hides>,
+}
+
+pub type Hides = Box<dyn Fn(&str, &str) -> bool + Send + Sync>;
+
+/// Tables built and ready to swap in.
+#[must_use]
+pub struct Prepared(&'static Generation);
+
+impl Prepared {
+    /// Whether these are the tables in use already.
+    pub fn is_current(&self) -> bool {
+        std::ptr::eq(self.0, generation::current())
+    }
+
+    /// Swaps the tables in. Recipe and advancement indices and display ids
+    /// from before mean nothing afterwards.
+    pub fn install(self) {
+        generation::install(self.0);
+    }
+
+    /// Runs `check` with tag names looked up in these tables, for commands
+    /// that have to parse before they are swapped in.
+    pub fn preview<T>(&self, check: impl FnOnce() -> T) -> T {
+        generation::preview(self.0, check)
+    }
+}
+
+/// Everything ever swapped in, so none of it is built twice.
+struct Kept {
+    /// The tags packs have added, by registry. A tag keeps its place here, so
+    /// a key made before a reload still names the same tag after it.
+    names: Vec<Vec<String>>,
+    tags: Vec<(usize, RegistryTags)>,
+    recipes: Vec<(u128, &'static RecipeViews)>,
+    advancements: Vec<(u128, &'static AdvancementViews)>,
+    generations: Vec<&'static Generation>,
+    bytes: usize,
+}
+
+fn kept() -> MutexGuard<'static, Kept> {
+    static KEPT: Mutex<Kept> = Mutex::new(Kept {
+        names: Vec::new(),
+        tags: Vec::new(),
+        recipes: Vec::new(),
+        advancements: Vec::new(),
+        generations: Vec::new(),
+        bytes: 0,
+    });
+    KEPT.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The cooking tables of every reload. Apart from the rest, so the game can
+/// name a recipe while another reload is being prepared.
+static COOKING: Mutex<Vec<View<CookingRoot>>> = Mutex::new(Vec::new());
+
+/// What the tables swapped in since the server started hold in memory.
+pub fn kept_bytes() -> usize {
+    kept().bytes
+}
+
+/// The cooking recipes of the reload a record came from.
+pub(crate) fn replaced_cooking(
+    wanted: impl Fn(&View<CookingRoot>) -> bool,
+) -> Option<View<CookingRoot>> {
+    let cooking = COOKING.lock().unwrap_or_else(PoisonError::into_inner);
+    cooking.iter().copied().find(wanted)
+}
+
+/// Builds the tables for these packs, lowest first. `stock` says how many of
+/// them sit below vanilla's own data.
+pub fn prepare(layers: &[Layer], stock: usize) -> Result<Prepared, Error> {
+    let mut kept = kept();
+    let kept = &mut *kept;
+    if kept.names.is_empty()
+        && layers
+            .iter()
+            .all(|layer| layer.files.is_empty() && layer.hides.is_none())
+    {
+        return Ok(Prepared(&BAKED));
+    }
+    let sources = bake::section_data(|root| root.sources);
+    let stock_files = MemorySource::unpack(sources.slice(*sources.root()))
+        .map_err(|e| Error::new(format!("reading vanilla's files: {e}")))?
+        .into_files();
+    drop(sources);
+    let (below, above) = layers.split_at(stock);
+
+    let tags = tables(&stock_files, below, above, kept)?;
+    let mut next = Generation {
+        tags,
+        recipes: None,
+        advancements: None,
+    };
+
+    // A filter can hide any file, so work out what is left of each kind.
+    let files = stack(&stock_files, below, above, |path, bytes, pack| {
+        let Some(pack) = pack else { return true };
+        let kind = path.split('/').nth(2);
+        if kind != Some("recipe") {
+            return true;
+        }
+        let brewing = serde_json::from_slice::<Value>(bytes).is_ok_and(|doc| {
+            doc["type"] == "minecraft:brewing" && !crate::brewing::supported(&next, &doc)
+        });
+        if brewing {
+            warn!("data pack {pack} has an unsupported brewing recipe at {path}");
+        }
+        !brewing
+    });
+    for (path, (bytes, pack)) in &files {
+        if let Some(pack) = pack {
+            check(path, bytes)
+                .map_err(|why| Error::new(format!("data pack {pack} has {why} in {path}")))?;
+        }
+    }
+    // The bakers name the file they stopped at, but not whose it is.
+    let blame = |error: Error| {
+        let message = error.to_string();
+        let own = files.iter().find_map(|(path, (_, pack))| {
+            let (namespace, rest) = split(path)?;
+            let name = rest.split_once('/')?.1.strip_suffix(".json")?;
+            message
+                .split(' ')
+                .any(|word| {
+                    let word = word.trim_matches(|c: char| c.is_ascii_punctuation() && c != '/');
+                    word == *path || word.split_once(':') == Some((namespace, name))
+                })
+                .then_some((*pack)?)
+        });
+        own.map_or(error, |pack| {
+            Error::new(format!("data pack {pack} doesn't load: {message}"))
+        })
+    };
+    let of = |kind: &'static str| {
+        files
+            .iter()
+            .filter(move |(path, _)| path.split('/').nth(2) == Some(kind))
+            .map(|(path, (bytes, _))| (*path, *bytes))
+    };
+    let stock_of = |kind: &'static str| {
+        stock_files
+            .iter()
+            .filter(move |(path, _)| path.split('/').nth(2) == Some(kind))
+            .map(|(path, bytes)| (path.as_str(), bytes.as_slice()))
+    };
+
+    // Smithing, stonecutting and brewing hold their tags' members.
+    let flattened = ["minecraft:item", "minecraft:potion"].map(|name| {
+        let at = BAKED.tags.iter().position(|tags| tags.registry == name);
+        let at = at.expect("a baked registry");
+        (at, same_tags(&next.tags[at], &BAKED.tags[at]))
+    });
+    let recipes_changed =
+        flattened.iter().any(|(_, same)| !same) || !of("recipe").eq(stock_of("recipe"));
+    let advancements_changed = recipes_changed || !of("advancement").eq(stock_of("advancement"));
+    let mut views = (None, None);
+    if recipes_changed || advancements_changed {
+        let source = MemorySource::new(
+            files
+                .iter()
+                .filter(|(path, _)| path.split('/').nth(2) != Some("tags"))
+                .map(|(path, (bytes, _))| ((*path).to_owned(), bytes.to_vec())),
+        );
+        let docs = bake::recipe_docs(&source).map_err(blame)?;
+        let docs = RecipeFiles {
+            docs: &docs,
+            tags: &next,
+        };
+        let mut hash = Xxh3::new();
+        for (path, bytes) in of("recipe") {
+            feed(&mut hash, path.as_bytes());
+            feed(&mut hash, bytes);
+        }
+        for (at, _) in flattened {
+            let tags = &next.tags[at];
+            for (index, tag) in tags
+                .tags
+                .iter()
+                .enumerate()
+                .filter(|(_, tag)| tag.present())
+            {
+                feed(&mut hash, tags.name(index).as_bytes());
+                feed(
+                    &mut hash,
+                    bytemuck::cast_slice(tags.members(tag, tag.ordered)),
+                );
+            }
+        }
+        let key = hash.digest128();
+        let known = kept.recipes.iter().find(|(known, _)| *known == key);
+        // Bake them even if they are known when the advancements need the
+        // list of what a player can learn. That one is thrown away.
+        let mut learnable = Vec::new();
+        let recipes = match known {
+            Some(&(_, views)) => {
+                learnable.extend(
+                    views
+                        .book
+                        .slice(views.book.recipes)
+                        .iter()
+                        .map(|recipe| views.book.str(recipe.id)),
+                );
+                views
+            }
+            None => {
+                let root = keep("recipes", kept, |out| {
+                    let (sections, ids) = bake::bake_recipes(&source, docs, out)?;
+                    learnable = ids;
+                    Ok(RecipeRoot(sections))
+                })
+                .map_err(blame)?;
+                let RecipeRoot(sections) = *root;
+                let image = root.image();
+                let views: &'static RecipeViews = Box::leak(Box::new(RecipeViews {
+                    book: image.section(sections.book),
+                    crafting: image.section(sections.crafting),
+                    brewing: image.section(sections.brewing),
+                    cooking: image.section(sections.cooking),
+                }));
+                kept.recipes.push((key, views));
+                COOKING
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(views.cooking);
+                views
+            }
+        };
+        if recipes_changed {
+            views.0 = Some(recipes);
+        }
+
+        // Advancements refer to recipes by their place in the book.
+        let mut hash = Xxh3::new();
+        for (path, bytes) in of("advancement") {
+            feed(&mut hash, path.as_bytes());
+            feed(&mut hash, bytes);
+        }
+        for id in &learnable {
+            feed(&mut hash, id.as_bytes());
+        }
+        let key = hash.digest128();
+        let known = kept.advancements.iter().find(|(known, _)| *known == key);
+        views.1 = Some(match known {
+            Some(&(_, views)) => views,
+            None => {
+                let root = keep("advancements", kept, |out| {
+                    bake::bake_advancements(&source, &learnable, out).map(AdvancementRoot)
+                })
+                .map_err(blame)?;
+                let AdvancementRoot(sections) = *root;
+                let views: &'static AdvancementViews = Box::leak(Box::new(AdvancementViews {
+                    index: root.image().section(sections.index),
+                    details: root.image().section(sections.details),
+                }));
+                kept.advancements.push((key, views));
+                views
+            }
+        });
+    }
+
+    (next.recipes, next.advancements) = views;
+
+    let same = |known: &&&'static Generation| {
+        let same_views = known.recipes.map(std::ptr::from_ref)
+            == next.recipes.map(std::ptr::from_ref)
+            && known.advancements.map(std::ptr::from_ref)
+                == next.advancements.map(std::ptr::from_ref);
+        same_views
+            && known
+                .tags
+                .iter()
+                .zip(&next.tags)
+                .all(|(a, b)| std::ptr::eq(a.tags, b.tags))
+    };
+    let baked: &'static Generation = &BAKED;
+    if let Some(known) = std::iter::once(&baked)
+        .chain(kept.generations.iter())
+        .find(same)
+    {
+        return Ok(Prepared(known));
+    }
+    room(kept, size_of::<Generation>())?;
+    let next: &'static Generation = Box::leak(Box::new(next));
+    kept.generations.push(next);
+    Ok(Prepared(next))
+}
+
+#[repr(transparent)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct RecipeRoot(RecipeSections);
+
+#[repr(transparent)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct AdvancementRoot(AdvancementSections);
+
+fn keep<T: Pod>(
+    what: &str,
+    kept: &mut Kept,
+    bake: impl FnOnce(&mut Writer) -> Result<T, Error>,
+) -> Result<View<T>, Error> {
+    let view = bake_kept(what, ROOM.saturating_sub(kept.bytes), bake)?.ok_or_else(full)?;
+    kept.bytes += view.image().size();
+    Ok(view)
+}
+
+fn room(kept: &mut Kept, bytes: usize) -> Result<(), Error> {
+    if kept.bytes + bytes > ROOM {
+        return Err(full());
+    }
+    kept.bytes += bytes;
+    Ok(())
+}
+
+fn full() -> Error {
+    Error::new(
+        "too many different versions of the data packs have been loaded since the server \
+         started. Restart it to load more",
+    )
+}
+
+/// Lengths keep one field from running into the next.
+fn feed(hash: &mut Xxh3, bytes: &[u8]) {
+    hash.update(&(bytes.len() as u64).to_le_bytes());
+    hash.update(bytes);
+}
+
+fn split(path: &str) -> Option<(&str, &str)> {
+    path.strip_prefix("data/")?.split_once('/')
+}
+
+/// The files left once every pack is applied. A later file of the same path
+/// wins and a filter hides those of the packs below. `keep` can turn a pack's
+/// file down, which leaves the one below it.
+fn stack<'a>(
+    stock: &'a BTreeMap<String, Vec<u8>>,
+    below: &'a [Layer],
+    above: &'a [Layer],
+    keep: impl Fn(&str, &[u8], Option<&str>) -> bool,
+) -> BTreeMap<&'a str, (&'a [u8], Option<&'a str>)> {
+    let mut files: BTreeMap<&str, (&[u8], Option<&str>)> = BTreeMap::new();
+    let mut add = |layer: &'a BTreeMap<String, Vec<u8>>, pack: Option<&'a Layer>| {
+        if let Some(hides) = pack.and_then(|pack| pack.hides.as_ref()) {
+            files.retain(|path, _| {
+                split(path).is_none_or(|(namespace, rest)| !hides(namespace, rest))
+            });
+        }
+        for (path, bytes) in layer {
+            let pack = pack.map(|pack| pack.pack.as_str());
+            if keep(path, bytes, pack) {
+                files.insert(path, (bytes, pack));
+            }
+        }
+    };
+    for layer in below {
+        add(&layer.files, Some(layer));
+    }
+    add(stock, None);
+    for layer in above {
+        add(&layer.files, Some(layer));
+    }
+    files
+}
+
+/// Checks what the bakers take for granted in vanilla's own files. Vanilla
+/// refuses these too.
+fn check(path: &str, bytes: &[u8]) -> Result<(), String> {
+    let kind = path.split('/').nth(2);
+    if !matches!(kind, Some("recipe" | "advancement")) {
+        return Ok(());
+    }
+    let doc: Value =
+        serde_json::from_slice(bytes).map_err(|error| format!("invalid JSON ({error})"))?;
+    let known = |registry: &str, name: Option<&str>| {
+        name.and_then(resource_id).is_some_and(|name| {
+            StaticRegistry::get(registry).is_some_and(|r| r.id_of(&name).is_some())
+        })
+    };
+    if kind == Some("recipe") {
+        return match doc["type"].as_str() {
+            kind if known("minecraft:recipe_serializer", kind) => Ok(()),
+            Some(kind) => Err(format!("an unknown recipe type, {kind},")),
+            None => Err("no recipe type".into()),
+        };
+    }
+    let criteria = doc["criteria"]
+        .as_object()
+        .filter(|criteria| !criteria.is_empty());
+    let criteria = criteria.ok_or("no criteria")?;
+    match criteria
+        .iter()
+        .find(|(_, criterion)| !known("minecraft:trigger_type", criterion["trigger"].as_str()))
+    {
+        Some((name, _)) => Err(format!("a criterion, {name}, with an unknown trigger")),
+        None => Ok(()),
+    }
+}
+
+/// One entry of a tag file, and which pack it came from.
+struct Entry<'a> {
+    id: String,
+    tag: bool,
+    required: bool,
+    pack: &'a str,
+}
+
+/// Reads a tag file: whether it clears the packs below, and its entries.
+fn read_tag<'a>(doc: &Value, pack: &'a str) -> Option<(bool, Vec<Entry<'a>>)> {
+    let replace = match doc.get("replace") {
+        None => false,
+        Some(value) => value.as_bool()?,
+    };
+    let entries = doc.get("values")?.as_array()?.iter().map(|value| {
+        let (id, required) = match value {
+            Value::String(id) => (id.as_str(), true),
+            _ => (
+                value.get("id")?.as_str()?,
+                value.get("required").map_or(Some(true), Value::as_bool)?,
+            ),
+        };
+        let (name, tag) = match id.strip_prefix('#') {
+            Some(name) => (name, true),
+            None => (id, false),
+        };
+        Some(Entry {
+            id: resource_id(name)?,
+            tag,
+            required,
+            pack,
+        })
+    });
+    Some((replace, entries.collect::<Option<_>>()?))
+}
+
+/// Fills in the namespace a name leaves out. `None` if it isn't one.
+fn resource_id(name: &str) -> Option<String> {
+    let (namespace, path) = name.split_once(':').unwrap_or(("", name));
+    let allowed = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.-".contains(&b);
+    let namespace = if namespace.is_empty() {
+        "minecraft"
+    } else {
+        namespace
+    };
+    (namespace.bytes().all(allowed) && path.bytes().all(|b| allowed(b) || b == b'/'))
+        .then(|| format!("{namespace}:{path}"))
+}
+
+/// A tag's members, or `None` if it was dropped.
+type Members = Option<Vec<u16>>;
+
+/// Every registry's tags with the packs applied. A registry no pack touches
+/// keeps its baked table.
+fn tables(
+    stock: &BTreeMap<String, Vec<u8>>,
+    below: &[Layer],
+    above: &[Layer],
+    kept: &mut Kept,
+) -> Result<[RegistryTags; crate::TAGS.len()], Error> {
+    let dirs: Vec<String> = BAKED
+        .tags
+        .iter()
+        .map(|tags| bake::tag_dir(tags.registry) + "/")
+        .collect();
+    // Registry folders nest, so the longest match is the right one.
+    let place = |path: &str| {
+        let (namespace, rest) = split(path)?;
+        let (registry, name) = dirs
+            .iter()
+            .enumerate()
+            .filter_map(|(at, dir)| Some((at, rest.strip_prefix(dir.as_str())?)))
+            .min_by_key(|(_, name)| name.len())?;
+        Some((
+            registry,
+            format!("{namespace}:{}", name.strip_suffix(".json")?),
+        ))
+    };
+
+    let mut changed = vec![false; dirs.len()];
+    let mut stacks: Vec<BTreeMap<String, Vec<Entry<'_>>>> =
+        dirs.iter().map(|_| BTreeMap::new()).collect();
+    let layers = (below.iter().map(Some))
+        .chain([None])
+        .chain(above.iter().map(Some));
+    for layer in layers {
+        let (files, pack) = match layer {
+            Some(layer) => (&layer.files, layer.pack.as_str()),
+            None => (stock, "vanilla"),
+        };
+        if let Some(hides) = layer.and_then(|layer| layer.hides.as_ref()) {
+            for (at, tags) in stacks.iter_mut().enumerate() {
+                let before = tags.len();
+                tags.retain(|name, _| {
+                    let (namespace, name) = name.split_once(':').expect("a full name");
+                    !hides(namespace, &format!("{}{name}.json", dirs[at]))
+                });
+                changed[at] |= tags.len() != before;
+            }
+        }
+        for (path, bytes) in files {
+            let Some((at, name)) = place(path) else {
+                continue;
+            };
+            changed[at] |= layer.is_some();
+            let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+            let doc = serde_json::from_slice::<Value>(bytes);
+            let unreadable =
+                || error!("data pack {pack} has a tag file that can't be read: {path}");
+            // Vanilla has no tag at all for a file that isn't JSON. One that
+            // stops short or makes no sense leaves its tag there, empty.
+            if doc.as_ref().is_err_and(serde_json::Error::is_syntax) {
+                unreadable();
+                continue;
+            }
+            let entries = stacks[at].entry(name).or_default();
+            match doc.ok().and_then(|doc| read_tag(&doc, pack)) {
+                Some((replace, new)) => {
+                    if replace {
+                        entries.clear();
+                    }
+                    entries.extend(new);
+                }
+                None => unreadable(),
+            }
+        }
+    }
+
+    // Resolve everything before keeping any of it.
+    let mut size = 0;
+    let mut resolved = Vec::new();
+    for (at, stack) in stacks.iter().enumerate() {
+        let baked = &BAKED.tags[at];
+        // Once packs have added a tag here, its place is kept even without
+        // them, since something may still hold its key.
+        let extended = kept.names.get(at).is_some_and(|names| !names.is_empty());
+        if !changed[at] && !extended {
+            size += baked.members.len().min(1 << 16);
+            continue;
+        }
+        let tags = resolve(baked.registry, stack)?;
+        size += tags
+            .iter()
+            .map(|(name, ids)| name.len() + 8 + ids.as_ref().map_or(0, |ids| ids.len() * 3))
+            .sum::<usize>();
+        if size > TAG_BYTES {
+            return Err(Error::new(format!(
+                "the tags for {} hold more than a client can be sent",
+                baked.registry
+            )));
+        }
+        resolved.push((at, tags));
+    }
+    let mut next = BAKED.tags;
+    for (at, tags) in resolved {
+        next[at] = table(at, tags, kept)?;
+    }
+    Ok(next)
+}
+
+/// Works out each tag's members, dropping a tag that requires something that
+/// isn't there. Tags are taken by name and the ones they refer to come first.
+/// In a loop of references, the one that closes it finds nothing yet.
+fn resolve(
+    registry: &str,
+    stack: &BTreeMap<String, Vec<Entry<'_>>>,
+) -> Result<Vec<(String, Members)>, Error> {
+    let static_registry = StaticRegistry::get(registry);
+    let synced = SyncedRegistry::get(registry);
+    let id_of = |name: &str| {
+        static_registry
+            .and_then(|r| r.id_of(name))
+            .or_else(|| synced.and_then(|r| r.id_of(name)))
+            .and_then(|id| u16::try_from(id).ok())
+    };
+    let index: HashMap<&str, usize> = stack.keys().map(String::as_str).zip(0..).collect();
+    let entries: Vec<_> = stack.values().collect();
+    let names: Vec<_> = stack.keys().collect();
+    let mut done: Vec<Members> = (0..names.len()).map(|_| None).collect();
+    let mut seen = vec![false; names.len()];
+    // Which tag last took each entry, to keep only the first of a repeat.
+    let mut taken: Vec<u32> = Vec::new();
+    let mut total = 0;
+    let mut path = Vec::new();
+    for root in 0..names.len() {
+        if seen[root] {
+            continue;
+        }
+        seen[root] = true;
+        path.push((root, 0));
+        while let Some((tag, at)) = path.last_mut() {
+            let tag = *tag;
+            if let Some(entry) = entries[tag].get(*at) {
+                *at += 1;
+                if entry.tag
+                    && let Some(&next) = index.get(entry.id.as_str())
+                    && !seen[next]
+                {
+                    seen[next] = true;
+                    path.push((next, 0));
+                }
+                continue;
+            }
+            path.pop();
+            let mut members = Vec::new();
+            let mut missing = Vec::new();
+            let mut add = |id: u16, members: &mut Vec<u16>| {
+                let slot = usize::from(id);
+                if slot >= taken.len() {
+                    taken.resize(slot + 1, 0);
+                }
+                if taken[slot] != tag as u32 + 1 {
+                    taken[slot] = tag as u32 + 1;
+                    members.push(id);
+                }
+            };
+            for entry in entries[tag] {
+                if entry.tag {
+                    match index
+                        .get(entry.id.as_str())
+                        .and_then(|&at| done[at].as_ref())
+                    {
+                        Some(ids) => {
+                            for &id in ids {
+                                add(id, &mut members);
+                            }
+                        }
+                        None if entry.required => missing.push(entry),
+                        None => {}
+                    }
+                } else {
+                    match id_of(&entry.id) {
+                        Some(id) => add(id, &mut members),
+                        None if entry.required => missing.push(entry),
+                        None => {}
+                    }
+                }
+            }
+            if missing.is_empty() {
+                total += members.len();
+                if total * 3 > TAG_BYTES {
+                    return Err(Error::new(format!(
+                        "the tags for {registry} hold more than a client can be sent"
+                    )));
+                }
+                done[tag] = Some(members);
+            } else {
+                let list: Vec<_> = missing
+                    .iter()
+                    .take(8)
+                    .map(|entry| {
+                        let mark = if entry.tag { "#" } else { "" };
+                        format!("{mark}{} (from {})", entry.id, entry.pack)
+                    })
+                    .collect();
+                error!(
+                    "leaving out the {registry} tag {}, which needs {}",
+                    names[tag],
+                    list.join(", ")
+                );
+            }
+        }
+    }
+    Ok(stack.keys().cloned().zip(done).collect())
+}
+
+/// Whether two tables say the same, whatever places they keep for tags that
+/// aren't there.
+fn same_tags(a: &RegistryTags, b: &RegistryTags) -> bool {
+    let members = |tags: &RegistryTags, index: usize| {
+        let tag = tags.tags.get(index).filter(|tag| tag.present())?;
+        Some(tags.members(tag, tag.ordered))
+    };
+    (0..a.tags.len().max(b.tags.len())).all(|index| members(a, index) == members(b, index))
+}
+
+/// Lays one registry's tags out and keeps them, unless the same table is
+/// already baked in or kept.
+fn table(at: usize, tags: Vec<(String, Members)>, kept: &mut Kept) -> Result<RegistryTags, Error> {
+    let baked = &BAKED.tags[at];
+    if kept.names.is_empty() {
+        kept.names = vec![Vec::new(); BAKED.tags.len()];
+    }
+    let mut members = BTreeMap::new();
+    let mut new = Vec::new();
+    {
+        let known: HashMap<&str, usize> = kept.names[at]
+            .iter()
+            .map(String::as_str)
+            .zip(baked.tags.len()..)
+            .collect();
+        for (name, ids) in tags {
+            let index = match baked
+                .find(&name)
+                .or_else(|| known.get(name.as_str()).copied())
+            {
+                Some(index) => index,
+                None if ids.is_none() => continue,
+                None => {
+                    new.push(name);
+                    baked.tags.len() + known.len() + new.len() - 1
+                }
+            };
+            members.insert(index, ids);
+        }
+    }
+    let count = baked.tags.len() + kept.names[at].len() + new.len();
+    if count > usize::from(u16::MAX) || new.iter().any(|name| name.len() >= 1 << 15) {
+        return Err(Error::new(format!(
+            "too many tags, or too long a name, for {}",
+            baked.registry
+        )));
+    }
+    let added: Vec<&str> = kept.names[at]
+        .iter()
+        .chain(&new)
+        .map(String::as_str)
+        .collect();
+    let mut table = Vec::with_capacity(count);
+    let mut ids = Vec::new();
+    let mut names = String::new();
+    for index in 0..count {
+        let (name, name_len) = match index.checked_sub(baked.tags.len()) {
+            None => {
+                let tag = &baked.tags[index];
+                (tag.name, tag.name_len)
+            }
+            Some(at) => {
+                let start = names.len() as u32;
+                names.push_str(added[at]);
+                (start, added[at].len() as u16)
+            }
+        };
+        let own = members.remove(&index).flatten();
+        let absent = if own.is_some() { 0 } else { Tag::ABSENT };
+        let own = own.unwrap_or_default();
+        let ordered = ids.len() as u32;
+        ids.extend_from_slice(&own);
+        let sorted = if own.is_sorted() {
+            ordered
+        } else {
+            let start = ids.len();
+            ids.extend_from_slice(&own);
+            ids[start..].sort_unstable();
+            start as u32
+        };
+        table.push(Tag {
+            name,
+            name_len: name_len | absent,
+            len: own.len() as u16,
+            ordered,
+            sorted,
+        });
+    }
+    let candidate = |tags: &RegistryTags| {
+        tags.tags.len() == table.len()
+            && tags.names == names
+            && tags.tags.iter().zip(&table).all(|(known, new)| {
+                known.present() == new.present()
+                    && tags.members(known, known.ordered)
+                        == &ids[new.ordered as usize..][..usize::from(new.len)]
+            })
+    };
+    if candidate(baked) {
+        return Ok(*baked);
+    }
+    if let Some((_, known)) = kept
+        .tags
+        .iter()
+        .find(|(registry, known)| *registry == at && candidate(known))
+    {
+        return Ok(*known);
+    }
+    let mut by_name: Vec<u16> = (0..added.len())
+        .map(|index| (baked.tags.len() + index) as u16)
+        .collect();
+    by_name.sort_unstable_by_key(|&index| added[usize::from(index) - baked.tags.len()]);
+    let bytes = size_of_val(&table[..])
+        + size_of_val(&ids[..])
+        + size_of_val(&by_name[..])
+        + names.len()
+        + new
+            .iter()
+            .map(|name| name.len() + size_of::<String>())
+            .sum::<usize>();
+    room(kept, bytes)?;
+    kept.names[at].extend(new);
+    let table = RegistryTags {
+        registry: baked.registry,
+        tags: table.leak(),
+        members: ids.leak(),
+        names: names.leak(),
+        by_name: by_name.leak(),
+    };
+    kept.tags.push((at, table));
+    Ok(table)
+}

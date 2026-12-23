@@ -42,7 +42,7 @@ For `server.properties`, environment overrides, compiled mods, WASM plugins and 
 | World generation | Overworld terrain, caves, biomes, structures, water, lava, cauldrons, gravity blocks, leaf decay; Nether terrain, biomes and structures (opened on demand); experimental End islands, biomes, spikes, chorus and exit portal |
 | Mobs | Farm animals (with breeding), villagers (trades, jobs, schedules, breeding), zombies, frostbite, creepers, skeletons, strays, spiders, cave spiders, slimes, endermen, blazes, wither skeletons, magma cubes, ghasts, breezes, wardens, allays, striders, piglins, brutes, zombified piglins, hoglins, zoglins; natural spawning, spawners and trial spawners |
 | Redstone | Vanilla tick order: wire, torches, repeaters, comparators, pistons with slime, honey and quasi-connectivity, observers, rails, dispensers, droppers, hoppers, doors, TNT |
-| Extensibility | Unmodified Fabric server mods through the [Fabric host](docs/fabric-host.md), sandboxed ABI v1 WASM plugins with hot reload, compiled Rust mods in `mods/`, startup data pack inspection |
+| Extensibility | Unmodified Fabric server mods through the [Fabric host](docs/fabric-host.md), sandboxed ABI v1 WASM plugins with hot reload, compiled Rust mods in `mods/`, data packs with `/reload` |
 
 Full details, `/summon` examples and known limits: [What works](docs/features.md).
 

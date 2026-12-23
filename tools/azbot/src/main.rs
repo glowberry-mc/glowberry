@@ -106,6 +106,7 @@ mod crafter;
 mod creeper;
 mod damage;
 mod data;
+mod datapacks;
 mod decor;
 mod displays;
 mod effects;
@@ -221,6 +222,7 @@ async fn main() -> AppExit {
             "--advancements" => state.advancements = Some(false),
             "--advancements-restart" => state.advancements = Some(true),
             "--command-blocks" => state.command_blocks = true,
+            "--datapacks" => state.datapacks = true,
             "--functions" => state.functions = Some(false),
             "--functions-restart" => state.functions = Some(true),
             "--tick" => state.tick = true,
@@ -386,6 +388,7 @@ pub struct State {
     storage: Option<storage::Visit>,
     bundles: Option<bool>,
     command_blocks: bool,
+    datapacks: bool,
     functions: Option<bool>,
     tick: bool,
     loot: Option<bool>,
@@ -740,6 +743,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.tick {
         return tick::handle(bot, event).await;
+    }
+    if state.datapacks {
+        return datapacks::handle(bot, event, state.book).await;
     }
     if let Some(restart) = state.functions {
         return functions::handle(bot, event, restart).await;

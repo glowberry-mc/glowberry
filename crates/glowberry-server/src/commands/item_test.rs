@@ -36,7 +36,8 @@ impl ItemTest {
         } else if reader.eat('#') {
             let id = arguments::normalise_id(arguments::parse_resource_location(reader)?);
             Base::Tag(TagKey::lookup("minecraft:item", &id).ok_or_else(|| {
-                unknown("arguments.item.tag.unknown", id.clone().into_owned(), start)
+                let end = reader.pos;
+                unknown("arguments.item.tag.unknown", id.clone().into_owned(), end)
             })?)
         } else {
             let id = arguments::normalise_id(arguments::parse_resource_location(reader)?);

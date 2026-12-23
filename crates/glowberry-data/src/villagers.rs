@@ -2,7 +2,7 @@
 //! generator's `trade_set`, `villager_trade` and `timeline` folders.
 
 use crate::{
-    ItemId,
+    ItemId, TagKey,
     bake::gameplay::villagers::{schedule_data, trade_data},
 };
 
@@ -42,16 +42,16 @@ pub struct Cost {
 pub enum Modifier {
     None,
     /// Enchants as a table would at a level drawn from `min..=max`, from
-    /// these enchantment ids in their tag's order.
+    /// the enchantments of a tag, in its order.
     EnchantWithLevels {
         min: i32,
         max: i32,
-        options: &'static [u32],
+        options: TagKey,
         extra_cost: bool,
     },
     /// One enchantment from the list at a random level.
     EnchantRandomly {
-        options: &'static [u32],
+        options: TagKey,
         only_compatible: bool,
         extra_cost: bool,
     },
@@ -64,7 +64,7 @@ pub enum Modifier {
     /// One of these effects, with its duration in seconds.
     StewEffect(&'static [(&'static str, i32)]),
     Potion(&'static str),
-    RandomPotion(&'static [&'static str]),
+    RandomPotion(TagKey),
     /// A map to the nearest structure of a kind.
     ExplorationMap(MapTarget),
 }

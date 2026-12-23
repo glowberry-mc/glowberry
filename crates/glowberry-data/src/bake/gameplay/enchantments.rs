@@ -3,7 +3,7 @@ use std::{collections::HashMap, sync::OnceLock};
 use glowberry_bake::{Error, Pod, RawSpan, SectionData, Source, Span, Str, View, Writer, Zeroable};
 use serde_json::Value;
 
-use super::{Decoded, File, OrderedTags, Tag};
+use super::{Decoded, File, Tag};
 use crate::{
     SyncedRegistry, TagKey,
     enchantments::{
@@ -145,7 +145,6 @@ impl EffectRecord {
 
 pub(crate) struct Definitions {
     pub entries: Box<[Enchantment]>,
-    pub table_order: &'static [u32],
     pub mob_equipment: MobEquipment,
 }
 
@@ -153,7 +152,7 @@ pub(crate) fn definitions() -> &'static Definitions {
     static DATA: OnceLock<Definitions> = OnceLock::new();
     DATA.get_or_init(|| {
         let data = crate::bake::section_data(|root| root.enchantments);
-        let values = crate::bake::section(|root| root.enchanting_table);
+        let values = crate::bake::section(|root| root.enchantment_values);
         let registry = SyncedRegistry::get(ENCHANTMENT).expect("enchantment registry");
         let mut decoder = Decoder {
             data: &data,
@@ -186,7 +185,6 @@ pub(crate) fn definitions() -> &'static Definitions {
             .collect();
         Definitions {
             entries,
-            table_order: values.slice(*values),
             mob_equipment: MobEquipment {
                 options: data.root().equipment_tag.key(),
                 min_cost: data.root().min_cost,
@@ -198,7 +196,7 @@ pub(crate) fn definitions() -> &'static Definitions {
 
 struct Decoder<'a> {
     data: &'a SectionData<Root>,
-    values: View<Span<u32>>,
+    values: View<u8>,
     names: Decoded<&'static str>,
     damage: Decoded<(TagKey, bool)>,
     amounts: HashMap<RawSpan, &'static [Amount]>,
@@ -449,7 +447,7 @@ pub(in crate::bake) fn bake(
     source: &dyn Source,
     out: &mut Writer,
     values: &mut Writer,
-) -> Result<(Root, Span<u32>), Error> {
+) -> Result<(Root, u8), Error> {
     let registry = SyncedRegistry::get(ENCHANTMENT).expect("enchantment registry");
     let mut location_groups = 0;
     let mut definitions = Vec::with_capacity(registry.entries.len());
@@ -466,18 +464,6 @@ pub(in crate::bake) fn bake(
             .definition(&json)?,
         );
     }
-    let tag = "minecraft:in_enchanting_table";
-    let file = File::resource("tags/enchantment", tag);
-    let mut tags = OrderedTags::default();
-    let table_order = tags
-        .entries(source, "enchantment", tag)?
-        .iter()
-        .map(|name| {
-            registry
-                .id_of(name)
-                .ok_or_else(|| file.invalid(format!("unknown enchantment {name}")))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
     let file = File::resource("enchantment_provider", "minecraft:mob_spawn_equipment");
     let provider = file.read(source)?;
     if provider["type"] != "minecraft:by_cost_with_difficulty" {
@@ -491,7 +477,7 @@ pub(in crate::bake) fn bake(
             min_cost: file.integer(&provider["min_cost"], "min_cost")?,
             max_cost_span: file.integer(&provider["max_cost_span"], "max_cost_span")?,
         },
-        values.slice(&table_order),
+        0,
     ))
 }
 

@@ -811,6 +811,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tracing",
+ "xxhash-rust",
 ]
 
 [[package]]
@@ -905,6 +906,7 @@ dependencies = [
  "glowberry-structures",
  "glowberry-terrain",
  "md-5",
+ "regex-automata",
  "regex-syntax",
  "ring",
  "rustix",

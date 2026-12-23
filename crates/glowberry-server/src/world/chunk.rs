@@ -1033,6 +1033,16 @@ impl Chunk {
         Some(change)
     }
 
+    /// Points the furnaces at the recipes in use now. None of that is saved,
+    /// so the chunk isn't marked changed.
+    pub(super) fn refresh_recipes(&mut self) {
+        for entity in &mut self.block_entities {
+            if let BlockEntityData::Furnace(furnace) = &mut entity.data {
+                furnace.refresh_recipe();
+            }
+        }
+    }
+
     pub fn set_block_entity(&mut self, pos: LocalPos, data: BlockEntityData) {
         block_entity::insert_sorted(&mut self.block_entities, BlockEntity { pos, data });
         self.dirty = true;

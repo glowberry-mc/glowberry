@@ -7,7 +7,7 @@ use glowberry_bake::{Error, Pod, Span, Writer, Zeroable};
 use serde_json::Value;
 
 use super::book::{Ids, ns, string, varint};
-use crate::{ItemId, TagKey};
+use crate::{ItemId, generation::Generation};
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -34,11 +34,11 @@ pub(super) struct Builder {
     displays: Vec<u8>,
 }
 
-fn items(value: &Value) -> Option<Vec<ItemId>> {
+fn items(tags: &Generation, value: &Value) -> Option<Vec<ItemId>> {
     let items = match value {
         Value::String(s) if s.starts_with('#') => {
-            let tag = TagKey::lookup("minecraft:item", &ns(&s[1..]))?;
-            Some(tag.ids().iter().copied().map(ItemId).collect())
+            let tag = tags.lookup("minecraft:item", &ns(&s[1..]))?;
+            Some(tags.ids(tag).iter().copied().map(ItemId).collect())
         }
         Value::String(s) => Some(vec![ItemId::from_name(s)?]),
         Value::Array(values) => values
@@ -98,7 +98,7 @@ impl Builder {
         let output = Output { recipe, id, count };
         if stone {
             let input = &doc["ingredient"];
-            items(input).ok_or_else(invalid)?;
+            items(ids.tags, input).ok_or_else(invalid)?;
             ids.write_ingredient_selection(&mut self.displays, input);
             ids.result_display(&mut self.displays, result)
                 .ok_or_else(invalid)?;
@@ -110,7 +110,7 @@ impl Builder {
                 if optional && doc[key].is_null() {
                     continue;
                 }
-                self.sets[slot].extend(items(&doc[key]).ok_or_else(invalid)?);
+                self.sets[slot].extend(items(ids.tags, &doc[key]).ok_or_else(invalid)?);
             }
             self.smithing.push(output);
         }

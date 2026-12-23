@@ -138,7 +138,8 @@ fn filters(section: &Value) -> Option<Vec<Filter>> {
                 Some(value) => {
                     let value = value.as_str()?;
                     // Java also accepts constructs such as lookaround and quoted
-                    // literals. Keep those for the conservative startup policy.
+                    // literals. Keep those, so that the pack is refused rather
+                    // than loaded without them.
                     if let Err(error) = Parser::new().parse(value)
                         && !value.contains('\\')
                         && !value.contains("(?")

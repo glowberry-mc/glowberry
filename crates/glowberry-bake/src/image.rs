@@ -557,6 +557,11 @@ impl Image {
             .keep()
     }
 
+    /// What the image takes in memory.
+    pub fn size(&self) -> usize {
+        self.bytes.len()
+    }
+
     /// Pairs a record with the image containing the spans it names.
     pub fn view<T>(&'static self, raw: &'static T) -> View<T> {
         View { image: self, raw }

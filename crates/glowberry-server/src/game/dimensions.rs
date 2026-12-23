@@ -36,7 +36,7 @@ const CLOSE_AFTER_TICKS: u64 = 600;
 
 /// A dimension the game thread isn't working in at the moment.
 pub(super) struct Parked {
-    world: World,
+    pub(super) world: World,
     players: Vec<Player>,
     entities: Entities,
     entity_chunks: HashMap<ChunkPos, EntityChunkState>,

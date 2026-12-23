@@ -3,11 +3,12 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fs, io,
-    io::{Read, Seek},
+    io::{Read, Seek, Write as _},
     path::{Path, PathBuf},
     sync::Mutex,
 };
 
+use flate2::{Compression, read::DeflateDecoder, write::DeflateEncoder};
 use serde_json::Value;
 use xxhash_rust::xxh3::{Xxh3, xxh3_128};
 
@@ -111,10 +112,95 @@ impl MemorySource {
         Self { files, id }
     }
 
+    /// The files as one deflated block, for [`MemorySource::unpack`].
+    pub fn pack(&self) -> Vec<u8> {
+        let mut out = DeflateEncoder::new(Vec::new(), Compression::best());
+        for (path, bytes) in &self.files {
+            for len in [path.len(), bytes.len()] {
+                let len = u32::try_from(len).expect("a resource is under 4 GiB");
+                out.write_all(&len.to_le_bytes()).expect("writing to a Vec");
+            }
+            out.write_all(path.as_bytes()).expect("writing to a Vec");
+            out.write_all(bytes).expect("writing to a Vec");
+        }
+        out.finish().expect("writing to a Vec")
+    }
+
+    pub fn unpack(packed: &[u8]) -> io::Result<Self> {
+        let mut bytes = Vec::new();
+        DeflateDecoder::new(packed).read_to_end(&mut bytes)?;
+        let mut rest = &bytes[..];
+        let mut take = |len: usize| {
+            let (taken, after) = rest
+                .split_at_checked(len)
+                .ok_or(io::ErrorKind::UnexpectedEof)?;
+            rest = after;
+            Ok::<_, io::Error>(taken)
+        };
+        let mut files = Vec::new();
+        while let Ok(path_len) = take(4) {
+            let path_len = u32::from_le_bytes(path_len.try_into().unwrap()) as usize;
+            let len = u32::from_le_bytes(take(4)?.try_into().unwrap()) as usize;
+            let path = String::from_utf8(take(path_len)?.to_vec())
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+            files.push((path, take(len)?.to_vec()));
+        }
+        Ok(Self::new(files))
+    }
+
+    pub fn into_files(self) -> BTreeMap<String, Vec<u8>> {
+        self.files
+    }
+
     fn under<'a>(&'a self, prefix: &'a str) -> impl Iterator<Item = &'a str> {
         self.files
             .range(prefix.to_owned()..)
             .map_while(move |(path, _)| path.strip_prefix(prefix))
+    }
+}
+
+/// Passes reads through and keeps a copy of each file read, so what a baker
+/// was given can be stored beside what it made of it.
+pub struct Capture<'a> {
+    source: &'a dyn Source,
+    files: Mutex<BTreeMap<String, Vec<u8>>>,
+}
+
+impl<'a> Capture<'a> {
+    pub fn new(source: &'a dyn Source) -> Self {
+        Self {
+            source,
+            files: Mutex::default(),
+        }
+    }
+
+    pub fn finish(self) -> MemorySource {
+        MemorySource::new(self.files.into_inner().unwrap())
+    }
+}
+
+impl Source for Capture<'_> {
+    fn id(&self) -> [u8; 20] {
+        self.source.id()
+    }
+
+    fn describe(&self) -> String {
+        self.source.describe()
+    }
+
+    fn read(&self, path: &str) -> io::Result<Vec<u8>> {
+        let bytes = self.source.read(path)?;
+        let mut files = self.files.lock().unwrap();
+        files.insert(path.to_owned(), bytes.clone());
+        Ok(bytes)
+    }
+
+    fn list(&self, dir: &str) -> io::Result<Vec<String>> {
+        self.source.list(dir)
+    }
+
+    fn namespaces(&self) -> io::Result<Vec<String>> {
+        self.source.namespaces()
     }
 }
 
@@ -591,6 +677,22 @@ mod tests {
             io::ErrorKind::NotFound
         );
         assert_eq!(source.id(), MemorySource::new([file]).id());
+    }
+
+    #[test]
+    fn captured_files_survive_packing() {
+        let files = [("data/a/b.json", "{}"), ("data/c/empty.json", "")]
+            .map(|(path, text)| (path.to_owned(), text.as_bytes().to_vec()));
+        let source = MemorySource::new(files.clone());
+        let capture = Capture::new(&source);
+        for (path, bytes) in &files {
+            assert_eq!(&capture.read(path).unwrap(), bytes);
+        }
+        assert!(capture.read("data/a/missing.json").is_err());
+        let packed = capture.finish().pack();
+        let unpacked = MemorySource::unpack(&packed).unwrap();
+        assert_eq!(unpacked.into_files(), BTreeMap::from(files));
+        assert!(MemorySource::unpack(&packed[..packed.len() / 2]).is_err());
     }
 
     #[test]

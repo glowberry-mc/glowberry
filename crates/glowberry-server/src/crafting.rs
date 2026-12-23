@@ -373,8 +373,9 @@ pub fn crafting_remainder(item: ItemId) -> Option<ItemId> {
     ItemId::from_name(name)
 }
 
-/// Consumes one item from every non-empty slot in `grid` after a craft,
-/// placing crafting remainders back into the slot when possible or passing
+/// Consumes one item from every non-empty slot in `grid` after a craft, even
+/// if a reload has taken the recipe away since the result was shown, placing
+/// crafting remainders back into the slot when possible or passing
 /// them to `add_or_throw` (into the player's inventory, or dropped).
 pub fn consume_grid(
     grid: &mut [ItemStack],
@@ -382,15 +383,16 @@ pub fn consume_grid(
     add_or_throw: &mut impl FnMut(ItemStack),
 ) {
     let side = if grid.len() == 4 { 2 } else { 3 };
-    let Some(craft) = find(side, side, grid) else {
-        return;
-    };
-    book.crafted(craft.recipe.id(), grid);
-    if let Some(index) = glowberry_data::recipe_book::book_recipe(craft.recipe.id()) {
-        book.award(index);
+    let mut keep = None;
+    if let Some(craft) = find(side, side, grid) {
+        keep = craft.keep;
+        book.crafted(craft.recipe.id(), grid);
+        if let Some(index) = glowberry_data::recipe_book::book_recipe(craft.recipe.id()) {
+            book.award(index);
+        }
     }
     for (i, slot) in grid.iter_mut().enumerate() {
-        if slot.is_empty() || craft.keep == Some(i) {
+        if slot.is_empty() || keep == Some(i) {
             continue;
         }
         let remainder = crafting_remainder(slot.item()).map(|id| ItemStack::new(id, 1, None));

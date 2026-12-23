@@ -81,7 +81,6 @@ impl PartialEq for Charge {
 }
 
 pub(super) struct Run {
-    library: Option<Rc<Library>>,
     /// What is left to do, the next last.
     tasks: Vec<Task>,
     /// What `tasks` adds up to.
@@ -116,7 +115,11 @@ struct Load {
 #[derive(Clone)]
 enum Line {
     Typed(Rc<str>),
-    Stored { function: u32, line: u32 },
+    Stored {
+        library: Rc<Library>,
+        function: u32,
+        line: u32,
+    },
     Filled(Filled, u32),
 }
 
@@ -141,6 +144,8 @@ struct Rest {
 
 /// The functions one command calls, and how far they have got.
 struct Calls {
+    /// Where the functions are. A reload replaces the game's own.
+    library: Rc<Library>,
     /// Those of the call below when they are the same, as when a function
     /// calls itself.
     branches: Rc<[Branch]>,
@@ -206,6 +211,46 @@ struct Wait {
     returning: bool,
 }
 
+/// Fills in the functions a branch calls, up to one that can't be, and
+/// says why that can't.
+fn plan(
+    game: &Game,
+    library: &Library,
+    called: Called,
+    arguments: Option<&glowberry_nbt::Compound>,
+    room: &mut usize,
+) -> Result<(Plan, Option<CommandError>), Full> {
+    let functions = called.functions(library);
+    let mut count = functions.len();
+    // Every plan of a tag with a macro in it has a slot for each member.
+    let macros = functions.iter().any(|&function| library.is_macro(function));
+    let slots = if macros { count } else { 0 };
+    *room = room
+        .checked_sub(size_of::<Plan>() + slots * size_of::<Option<Filled>>())
+        .ok_or(Full)?;
+    let mut filled = Vec::with_capacity(slots);
+    let mut refusal = None;
+    if macros {
+        for &function in functions {
+            match functions::fill(game, library, function, arguments, room) {
+                Ok(lines) => filled.push(lines),
+                Err(Refusal::Full) => return Err(Full),
+                Err(Refusal::Error(error)) => {
+                    count = filled.len();
+                    refusal = Some(error);
+                    break;
+                }
+            }
+        }
+    }
+    let plan = Plan {
+        end: 1,
+        count: count as u32,
+        filled: filled.into(),
+    };
+    Ok((plan, refusal))
+}
+
 impl Run {
     pub(super) fn new(game: &Game) -> Self {
         let rules = game.world.game_rules();
@@ -213,7 +258,6 @@ impl Run {
             .get_int("minecraft:max_command_sequence_length", 65536)
             .max(1);
         Self {
-            library: functions::library(game),
             tasks: Vec::new(),
             load: Load::default(),
             held: Held::default(),
@@ -270,22 +314,30 @@ impl Run {
 
     /// Calls a function no command asked for. One that needs arguments does
     /// nothing.
-    pub(super) fn function(mut self, game: &mut Game, source: Source, function: u32) {
-        if self.start(game, source, function) {
+    pub(super) fn function(
+        mut self,
+        game: &mut Game,
+        library: &Rc<Library>,
+        source: Source,
+        function: u32,
+    ) {
+        if self.start(game, library, source, function) {
             self.go_on(game, None, &mut |_| {});
         }
     }
 
-    fn start(&mut self, game: &Game, source: Source, function: u32) -> bool {
+    fn start(&mut self, game: &Game, library: &Rc<Library>, source: Source, function: u32) -> bool {
         let called = Called::One(function);
-        let Ok((plan, None)) = self.plan(game, called, None, &mut self.room()) else {
+        let Ok((plan, None)) = plan(game, library, called, None, &mut self.room()) else {
             return false;
         };
         let branch = Branch {
             source,
             stores: None,
         };
-        self.queue(smallvec![branch], called, smallvec![plan], Kind::Function);
+        let library = Rc::clone(library);
+        let plans = smallvec![plan];
+        self.queue(library, smallvec![branch], called, plans, Kind::Function);
         true
     }
 
@@ -298,50 +350,10 @@ impl Run {
         MAX_HELD.saturating_sub(self.bytes())
     }
 
-    /// Fills in the functions a branch calls, up to one that can't be, and
-    /// says why that can't.
-    fn plan(
-        &self,
-        game: &Game,
-        called: Called,
-        arguments: Option<&glowberry_nbt::Compound>,
-        room: &mut usize,
-    ) -> Result<(Plan, Option<CommandError>), Full> {
-        let library = self.library.as_ref().expect("the functions were found");
-        let functions = called.functions(library);
-        let mut count = functions.len();
-        // Every plan of a tag with a macro in it has a slot for each member.
-        let macros = functions.iter().any(|&function| library.is_macro(function));
-        let slots = if macros { count } else { 0 };
-        *room = room
-            .checked_sub(size_of::<Plan>() + slots * size_of::<Option<Filled>>())
-            .ok_or(Full)?;
-        let mut filled = Vec::with_capacity(slots);
-        let mut refusal = None;
-        if macros {
-            for &function in functions {
-                match functions::fill(game, function, arguments, room) {
-                    Ok(lines) => filled.push(lines),
-                    Err(Refusal::Full) => return Err(Full),
-                    Err(Refusal::Error(error)) => {
-                        count = filled.len();
-                        refusal = Some(error);
-                        break;
-                    }
-                }
-            }
-        }
-        let plan = Plan {
-            end: 1,
-            count: count as u32,
-            filled: filled.into(),
-        };
-        Ok((plan, refusal))
-    }
-
     /// Lines up calls, to run before anything already waiting.
     fn queue(
         &mut self,
+        library: Rc<Library>,
         branches: Branches,
         called: Called,
         plans: SmallVec<[Plan; 1]>,
@@ -366,6 +378,7 @@ impl Run {
             }
         }
         self.push(Task::Calls(Box::new(Calls {
+            library,
             branches,
             called,
             plans,
@@ -417,8 +430,7 @@ impl Run {
             }
             Task::Calls(calls) => calls,
         };
-        let library = self.library.as_ref().expect("its functions were found");
-        let several = calls.called.functions(library).len() > 1;
+        let several = calls.called.functions(&calls.library).len() > 1;
         let waiting = calls.branches.len() - calls.branch as usize;
         let (branch, under_way, bytes) = match &calls.kind {
             Kind::Condition(condition) => (
@@ -451,8 +463,8 @@ impl Run {
     /// They run before the rest of the function that earned them.
     fn reward(&mut self, game: &mut Game) {
         let from = self.tasks.len();
-        while let Some((source, function)) = functions::next_reward(game) {
-            self.start(game, source, function);
+        while let Some((library, source, function)) = functions::next_reward(game) {
+            self.start(game, &library, source, function);
         }
         self.tasks[from..].reverse();
     }
@@ -540,7 +552,7 @@ impl Run {
         let Some(Task::Calls(calls)) = self.tasks.last_mut() else {
             unreachable!("a function is running")
         };
-        let library = self.library.as_ref().expect("a function is running");
+        let library = &calls.library;
         let function = calls.called.functions(library)[calls.function as usize - 1];
         let line = if library.line(function, calls.line).starts_with('$') {
             let filled = &calls.plans[calls.plan as usize].filled;
@@ -552,6 +564,7 @@ impl Run {
             )
         } else {
             Line::Stored {
+                library: Rc::clone(library),
                 function,
                 line: calls.line,
             }
@@ -581,13 +594,13 @@ impl Run {
         at: At,
         observe: Observe<'_>,
     ) -> Option<Wait> {
-        let library = self.library.clone();
         let text = match &line {
             Line::Typed(text) => text,
-            Line::Stored { function, line } => library
-                .as_ref()
-                .expect("a function is running")
-                .line(*function, *line),
+            Line::Stored {
+                library,
+                function,
+                line,
+            } => library.line(*function, *line),
             Line::Filled(lines, index) => &lines[*index as usize],
         };
         let parsed = game.commands.dispatcher.parse(text, 0, at.level);
@@ -801,6 +814,7 @@ impl Run {
         let mut kept = Branches::new();
         let mut plans: SmallVec<[Plan; 1]> = SmallVec::new();
         let mut room = self.room();
+        let library = functions::library(game);
         let named = functions::named(game, context);
         // What the last plan was made with, and why it stops short.
         let mut last = None;
@@ -828,7 +842,8 @@ impl Run {
             };
             functions::announce(game, sender, called);
             if last.as_ref().is_none_or(|(with, _)| *with != arguments) {
-                let plan = self.plan(game, called, arguments.as_deref(), &mut room);
+                let library = library.as_ref().expect("the functions were found");
+                let plan = plan(game, library, called, arguments.as_deref(), &mut room);
                 let Ok((plan, refusal)) = plan else {
                     self.full = true;
                     return;
@@ -842,7 +857,7 @@ impl Run {
             kept.push(branch);
             plans.last_mut().expect("made above").end = kept.len() as u32;
         }
-        let (Ok(called), false) = (named, kept.is_empty()) else {
+        let (Some(library), Ok(called), false) = (library, named, kept.is_empty()) else {
             if at.returning {
                 self.abandon();
             }
@@ -853,7 +868,7 @@ impl Run {
         } else {
             Kind::Function
         };
-        self.queue(kept, called, plans, kind);
+        self.queue(library, kept, called, plans, kind);
     }
 
     /// Lines up the functions an `execute if|unless function` asks. A branch
@@ -866,13 +881,15 @@ impl Run {
         branches: Branches,
         at: At,
     ) {
-        let (Ok(called), false) = (functions::named(game, step), branches.is_empty()) else {
+        let library = functions::library(game);
+        let named = functions::named(game, step);
+        let (Some(library), Ok(called), false) = (library, named, branches.is_empty()) else {
             if at.returning {
                 self.abandon();
             }
             return;
         };
-        let Ok((mut plan, _)) = self.plan(game, called, None, &mut self.room()) else {
+        let Ok((mut plan, _)) = plan(game, &library, called, None, &mut self.room()) else {
             self.full = true;
             return;
         };
@@ -884,12 +901,12 @@ impl Run {
             passed: Vec::new(),
         };
         let kind = Kind::Condition(Box::new(condition));
-        self.queue(branches, called, smallvec![plan], kind);
+        self.queue(library, branches, called, smallvec![plan], kind);
     }
 
     /// Takes what the last function returned and starts the next.
     fn calls(&mut self, game: &mut Game, mut calls: Box<Calls>, observe: Observe<'_>) {
-        let library = self.library.clone().expect("its functions were found");
+        let library = Rc::clone(&calls.library);
         let functions = calls.called.functions(&library);
         if std::mem::take(&mut calls.under_way)
             && let Some((value, times)) = calls.returned.take()
@@ -913,7 +930,7 @@ impl Run {
                 let source = calls.branches[calls.branch as usize].source;
                 let function = functions[calls.function as usize - 1];
                 for _ in 0..times {
-                    functions::report(game, source, function, value);
+                    functions::report(game, source, library.name(function), value);
                 }
             }
             if !matches!(calls.kind, Kind::Function) {

@@ -93,7 +93,7 @@ pub(super) async fn send_raw(bot: &Client, id: u8, body: &[u8]) -> eyre::Result<
     Ok(())
 }
 
-async fn place_recipe(bot: &Client, display: u32, shift: bool) -> eyre::Result<()> {
+pub(super) async fn place_recipe(bot: &Client, display: u32, shift: bool) -> eyre::Result<()> {
     // This Azalea sends a recipe identifier, but the packet takes a display id.
     let mut body = vec![0]; // the player's own inventory
     varint(&mut body, display);

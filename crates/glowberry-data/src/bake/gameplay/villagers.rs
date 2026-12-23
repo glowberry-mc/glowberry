@@ -6,9 +6,9 @@ use std::{
 use glowberry_bake::{Error, Pod, Source, Span, Str, Writer, Zeroable};
 use serde_json::Value;
 
-use super::{Decoded, File, OrderedTags};
+use super::{Decoded, File, OrderedTags, Tag};
 use crate::{
-    ItemId, SyncedRegistry,
+    ItemId,
     villagers::{Activity, Cost, MapTarget, Modifier, Trade, TradeSet},
 };
 
@@ -55,7 +55,7 @@ struct TradeRecord {
 struct ModifierRecord {
     names: Span<Str>,
     effects: Span<StewEffect>,
-    enchantments: Span<u32>,
+    tag: Tag,
     bounds: [i32; 2],
     probability: f32,
     kind: u8,
@@ -129,11 +129,11 @@ pub(crate) fn trade_data() -> &'static TradeSets {
                         1 => Modifier::EnchantWithLevels {
                             min,
                             max,
-                            options: values.slice(m.enchantments),
+                            options: m.tag.key(),
                             extra_cost,
                         },
                         2 => Modifier::EnchantRandomly {
-                            options: values.slice(m.enchantments),
+                            options: m.tag.key(),
                             only_compatible: m.only_compatible != 0,
                             extra_cost,
                         },
@@ -148,11 +148,7 @@ pub(crate) fn trade_data() -> &'static TradeSets {
                             |effect| (values.str(effect.name), effect.duration),
                         )),
                         7 => Modifier::Potion(values.str(data.slice(m.names)[0])),
-                        5 => Modifier::RandomPotion(names.get(
-                            m.names,
-                            data.slice(m.names),
-                            |name| values.str(*name),
-                        )),
+                        5 => Modifier::RandomPotion(m.tag.key()),
                         6 => {
                             let (decoration, structures) = names
                                 .get(m.names, data.slice(m.names), |name| values.str(*name))
@@ -386,19 +382,7 @@ fn modifier(
     raw.kind = match kind {
         "minecraft:enchant_with_levels" | "minecraft:enchant_randomly" => {
             let tag = tag_name(file, &entry["options"], "enchantment options")?;
-            let registry =
-                SyncedRegistry::get("minecraft:enchantment").expect("enchantment registry");
-            let options = tags
-                .entries(source, "enchantment", tag)?
-                .iter()
-                .map(|name| {
-                    registry.id_of(name).ok_or_else(|| {
-                        File::resource("tags/enchantment", tag)
-                            .invalid(format!("unknown enchantment {name}"))
-                    })
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            raw.enchantments = values.slice_shared(&options);
+            raw.tag = Tag::resolve(file, "minecraft:enchantment", tag)?;
             raw.extra_cost = u8::from(
                 entry["include_additional_cost_component"]
                     .as_bool()
@@ -454,12 +438,7 @@ fn modifier(
         }
         "minecraft:set_random_potion" => {
             let tag = tag_name(file, &entry["options"], "potion options")?;
-            let names: Vec<_> = tags
-                .entries(source, "potion", tag)?
-                .iter()
-                .map(|name| values.str_shared(name))
-                .collect();
-            raw.names = out.slice_shared(&names);
+            raw.tag = Tag::resolve(file, "minecraft:potion", tag)?;
             5
         }
         "minecraft:exploration_map" => {

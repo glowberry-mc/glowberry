@@ -94,7 +94,7 @@ pub(super) fn suggest(registry: &str, prefix: &str, out: &mut Vec<Suggestion>) {
     } else {
         let mut tags = TagKey::registries()
             .filter(|(name, _)| *name == registry)
-            .flat_map(|(_, tags)| tags.map(TagKey::name));
+            .flat_map(|(_, tags)| tags.map(|(name, _)| name));
         add(&mut entries(registry).iter().copied(), &mut tags);
     }
 }

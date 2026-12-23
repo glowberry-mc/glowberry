@@ -142,6 +142,7 @@ Current redstone limits:
 - **`/random`.** Rolls and named sequences give vanilla's numbers for the same world seed, before and after a restart. Trades and loot share the sequences.
 - **`/transfer`.** Sends players to another server. `accepts-transfers` lets them in at the other end.
 - **`/dialog`.** Shows a registered dialog, such as `server_links`, or clears one. Dialogs written out in the command are refused for now, and custom button clicks do nothing.
+- **`/reload` and `/datapack`.** Edit a pack's tags, recipes, advancements or functions and load them without a restart. Players see new recipes and tags at once, and the world keeps running meanwhile. `/datapack` turns packs on and off, orders them, lists them and starts a new one. A broken pack leaves everything as it was and the message says what is wrong. Loot tables, predicates and world generation from packs aren't supported yet. The [design notes](extensibility.md#data-packs) list the differences from vanilla.
 - **`/version`.** Shows the Minecraft release the server speaks.
 - **Not there yet.** `/posteffect`, `/debug`, `/perf` and the client's debug charts. `/jfr` records the Java runtime, which Glowberry doesn't have.
 

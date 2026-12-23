@@ -200,8 +200,9 @@ pub fn definition(id: i32) -> Option<&'static Enchantment> {
     definitions().entries.get(id as usize)
 }
 
-pub fn table_order() -> &'static [u32] {
-    definitions().table_order
+/// What an enchanting table picks from, in order.
+pub fn table_order() -> &'static [u16] {
+    crate::tags::enchantment::IN_ENCHANTING_TABLE.ids()
 }
 
 /// Enchantments available to newly equipped mobs, by regional difficulty.

@@ -20,6 +20,9 @@ use super::{
 const MAX_RESOURCE: u64 = 1 << 20;
 /// Generated functions run to megabytes.
 const MAX_FUNCTION: u64 = 64 << 20;
+/// What the files of every pack that is on may come to between them, with
+/// recipes and advancements counted at the size they take once parsed.
+pub const ROOM: usize = 256 << 20;
 
 /// Directory names vanilla read before 1.21 and no longer does. A pack that
 /// still uses them does nothing in vanilla either, which is worth saying.
@@ -92,9 +95,10 @@ pub struct Report {
     /// Function files by id.
     pub functions: BTreeMap<String, Vec<u8>>,
     pub function_tags: BTreeMap<String, Vec<u8>>,
-    /// Advancements, block transformers and supported recipes
-    /// in the same layout as the server jar.
-    pub recipes: BTreeMap<String, Vec<u8>>,
+    /// Tags, recipes and advancements in the same layout as the server jar.
+    pub files: BTreeMap<String, Vec<u8>>,
+    /// Changes to vanilla's block transformers.
+    pub transformers: BTreeMap<String, Vec<u8>>,
     /// Files that stop the world opening, counted by kind.
     pub refused: BTreeMap<String, usize>,
     /// Files that replace or edit a vanilla resource Glowberry can't apply.
@@ -103,15 +107,34 @@ pub struct Report {
     pub ignored: BTreeMap<String, usize>,
     /// Directory names from before 1.21 the pack still uses.
     pub legacy: BTreeSet<String>,
-    /// Unsupported filters limited to paths outside world generation.
+    /// Filters that may hide files Glowberry doesn't apply them to.
     pub filters: usize,
 }
 
 impl Report {
-    /// Read just enough of each recipe to decide whether the baker can use it.
-    pub fn scan(pack: &Found) -> io::Result<Self> {
+    /// Reads the files Glowberry applies and sorts the rest. What is read
+    /// comes out of `room`.
+    pub fn scan(pack: &Found, room: &mut usize) -> io::Result<Self> {
         let mut report = Self::default();
         let mut archive = None;
+        let mut read = |path: &str, limit: u64, parsed: bool| {
+            let mut bytes = resource(pack, path, &mut archive, limit)?;
+            if parsed && bytes.starts_with(b"\xef\xbb\xbf") {
+                bytes.drain(..3);
+            }
+            let cost = if parsed {
+                parsed_size(&bytes)
+            } else {
+                bytes.len()
+            };
+            *room = room.checked_sub(cost).ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "the data packs together hold more than Glowberry can load",
+                )
+            })?;
+            Ok::<_, io::Error>(bytes)
+        };
         for path in files(pack)? {
             let Some((namespace, rest)) = path.split_once('/') else {
                 continue;
@@ -123,7 +146,7 @@ impl Report {
                         .strip_prefix("function/")
                         .and_then(|name| name.strip_suffix(".mcfunction"))
                         .expect("classified by both");
-                    let bytes = resource(pack, &path, &mut archive, MAX_FUNCTION)?;
+                    let bytes = read(&path, MAX_FUNCTION, false)?;
                     report
                         .functions
                         .insert(format!("{namespace}:{name}"), bytes);
@@ -134,56 +157,21 @@ impl Report {
                         .strip_prefix("tags/function/")
                         .and_then(|name| name.strip_suffix(".json"))
                         .expect("classified by both");
-                    let bytes = resource(pack, &path, &mut archive, MAX_RESOURCE)?;
+                    let bytes = read(&path, MAX_RESOURCE, false)?;
                     let id = format!("{namespace}:{name}");
                     report.function_tags.insert(id, bytes);
                     continue;
                 }
                 Kind::Element("block_transformer") if is_baked_resource(&path) => {
-                    let bytes = resource(pack, &path, &mut archive, MAX_RESOURCE)?;
+                    let bytes = read(&path, MAX_RESOURCE, true)?;
                     glowberry_data::transform::validate(&bytes).map_err(|field| {
                         io::Error::new(
                             io::ErrorKind::InvalidData,
                             format!("{path}: unsupported {field}"),
                         )
                     })?;
-                    report.recipes.insert(format!("data/{path}"), bytes);
+                    report.transformers.insert(format!("data/{path}"), bytes);
                     continue;
-                }
-                Kind::Element("advancement") => {
-                    let bytes = resource(pack, &path, &mut archive, MAX_RESOURCE)?;
-                    if let Ok(doc) = serde_json::from_slice::<serde_json::Value>(&bytes)
-                        && doc["criteria"].is_object()
-                    {
-                        report.recipes.insert(format!("data/{path}"), bytes);
-                        continue;
-                    }
-                    "advancement".to_owned()
-                }
-                Kind::Element("recipe") => {
-                    let bytes = resource(pack, &path, &mut archive, MAX_RESOURCE)?;
-                    if let Ok(doc) = serde_json::from_slice::<serde_json::Value>(&bytes)
-                        && let Some(kind) = doc["type"].as_str()
-                        && (glowberry_data::recipes::CraftingKind::lookup(kind).is_some()
-                            || matches!(
-                                kind,
-                                "minecraft:brewing"
-                                    | "minecraft:stonecutting"
-                                    | "minecraft:smithing_transform"
-                                    | "minecraft:smithing_trim"
-                            ))
-                    {
-                        if policy::unsupported_recipe(&doc) {
-                            warn!(
-                                "data pack {} has an unsupported brewing recipe at data/{path}",
-                                pack.id
-                            );
-                            continue;
-                        }
-                        report.recipes.insert(format!("data/{path}"), bytes);
-                        continue;
-                    }
-                    "recipe".to_owned()
                 }
                 Kind::Element(kind) => kind.to_owned(),
                 Kind::Tags(kind) => format!("tags/{kind}"),
@@ -195,16 +183,22 @@ impl Report {
             };
             let baked = is_baked_resource(&path);
             match policy::verdict(kind, namespace, baked) {
+                Verdict::Apply => {
+                    let parsed = !matches!(kind, Kind::Tags(_));
+                    let bytes = read(&path, MAX_RESOURCE, parsed)?;
+                    report.files.insert(format!("data/{path}"), bytes);
+                }
                 Verdict::Refuse => *report.refused.entry(label).or_default() += 1,
                 Verdict::Warn => report.overrides.push(format!("data/{path}")),
                 Verdict::Count => *report.ignored.entry(label).or_default() += 1,
             }
         }
-        let refused = policy::refused_filters(&pack.meta.filters);
+        let filters = &pack.meta.filters;
+        let refused = policy::refused_filters(filters);
         if refused > 0 {
             report.refused.insert("filter".into(), refused);
         }
-        report.filters = pack.meta.filters.len() - refused;
+        report.filters = filters.iter().filter(|f| !policy::applied(f)).count();
         Ok(report)
     }
 
@@ -214,7 +208,7 @@ impl Report {
         let id = &pack.id;
         if !self.refused.is_empty() {
             return Err(format!(
-                "can't open the world with data pack {id}: Glowberry can't apply {}",
+                "data pack {id} can't be used: Glowberry can't apply {}",
                 counts(&self.refused)
             ));
         }
@@ -230,7 +224,10 @@ impl Report {
             warn!("data pack {id} changes vanilla's {path}, which Glowberry can't apply yet");
         }
         if self.filters > 0 {
-            warn!("data pack {id} has a filter section, which Glowberry doesn't apply yet");
+            warn!(
+                "data pack {id} has a filter that isn't limited to tags, recipes, advancements \
+                 or functions, which is all Glowberry applies it to"
+            );
         }
         if !self.legacy.is_empty() {
             let names: Vec<_> = self.legacy.iter().map(String::as_str).collect();
@@ -250,6 +247,17 @@ impl Report {
         }
         Ok(())
     }
+}
+
+/// Roughly what a JSON file takes in memory once parsed, on the high side. An
+/// object costs several hundred bytes however little it holds.
+fn parsed_size(json: &[u8]) -> usize {
+    let extra = |byte: &u8| match byte {
+        b'{' => 640,
+        b',' | b'[' => 64,
+        _ => 0,
+    };
+    json.len() + json.iter().map(extra).sum::<usize>()
 }
 
 /// Later active overlays take precedence over the pack root.

@@ -12,10 +12,10 @@ use crate::{
 };
 
 /// A server folder with a world in it, removed when dropped.
-pub(super) struct Server(pub(super) PathBuf);
+pub(crate) struct Server(pub(crate) PathBuf);
 
 impl Server {
-    pub(super) fn new(name: &str) -> Self {
+    pub(crate) fn new(name: &str) -> Self {
         let dir =
             std::env::temp_dir().join(format!("glowberry-packs-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -24,8 +24,11 @@ impl Server {
     }
 
     /// Writes a directory pack for this version holding `files`.
-    fn pack(&self, folder: &str, files: &[(&str, &str)]) {
-        let root = self.0.join(folder);
+    pub(crate) fn pack(&self, folder: &str, files: &[(&str, &str)]) {
+        Self::write(&self.0.join(folder), files);
+    }
+
+    pub(crate) fn write(root: &Path, files: &[(&str, &str)]) {
         for (path, contents) in files.iter().chain(&[("pack.mcmeta", meta("").as_str())]) {
             let file = root.join(path);
             fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -35,12 +38,18 @@ impl Server {
         }
     }
 
-    fn open(&self, level: Option<&LevelData>) -> Result<(Packs, Option<Lists>), String> {
-        open(&self.0.join("mods"), &self.0.join("world"), level)
-            .map(|opened| (opened.packs, opened.lists))
+    fn folders(&self) -> Folders {
+        Folders {
+            mods: self.0.join("mods"),
+            world: self.0.join("world"),
+        }
     }
 
-    fn config(&self) -> Config {
+    fn open(&self, level: Option<&LevelData>) -> Result<(Packs, Option<Lists>), String> {
+        open(&self.folders(), level).map(|opened| (opened.packs, opened.lists))
+    }
+
+    pub(crate) fn config(&self) -> Config {
         Config {
             world: self.0.join("world"),
             level_type: LevelType::Flat,
@@ -83,6 +92,28 @@ fn level(enabled: &[&str], disabled: &[&str]) -> LevelData {
     let owned = |ids: &[&str]| -> Vec<String> { ids.iter().map(|id| (*id).to_owned()).collect() };
     level.set_data_packs(&owned(enabled), &owned(disabled));
     level
+}
+
+/// Runs the calling test in a process of its own, for one that changes the
+/// tables every test in this one reads. Returns whether this is that process.
+pub(crate) fn alone() -> bool {
+    const CHILD: &str = "GLOWBERRY_TEST_ALONE";
+    if std::env::var_os(CHILD).is_some() {
+        return true;
+    }
+    let result = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "--nocapture"])
+        .arg(std::thread::current().name().unwrap())
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    let output = String::from_utf8_lossy(&result.stdout);
+    assert!(
+        result.status.success() && output.contains("1 passed"),
+        "{output}\n{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    false
 }
 
 fn ids<'a>(packs: impl Iterator<Item = &'a Listed>) -> Vec<&'a str> {
@@ -150,7 +181,7 @@ fn classify(rest: &str) -> Kind<'_> {
 fn scan(server: &Server, folder: &str, id: &str) -> Report {
     let found = discover(&server.0.join(folder), id, true, &[]).unwrap();
     assert_eq!(found.len(), 1, "one pack in {folder}");
-    Report::scan(&found[0]).unwrap()
+    Report::scan(&found[0], &mut report::ROOM.clone()).unwrap()
 }
 
 #[test]
@@ -159,14 +190,14 @@ fn a_pack_is_reported_by_what_it_would_change() {
     server.pack(
         "world/datapacks/tweaks",
         &[
-            // Vanilla has these two, so the pack changes vanilla's behaviour.
-            ("data/minecraft/recipe/tnt.json", "{}"),
-            ("data/minecraft/tags/item/logs.json", "{}"),
+            ("data/minecraft/tags/item/logs.json", r#"{"values": []}"#),
+            // Vanilla has this one, so not applying it changes the game.
+            ("data/minecraft/loot_table/blocks/dirt.json", "{}"),
             // New things, inert without the systems that read them.
             ("data/minecraft/tags/function/tick.json", "{}"),
             ("data/tweaks/function/tick.mcfunction", ""),
             ("data/tweaks/function/load.mcfunction", ""),
-            ("data/tweaks/advancement/root.json", "{}"),
+            ("data/tweaks/predicate/root.json", "{}"),
             ("data/tweaks/structure/hut.nbt", ""),
             ("data/tweaks/recipes/old.json", "{}"),
             ("data/Tweaks/recipe/bad_namespace.json", "{}"),
@@ -175,16 +206,19 @@ fn a_pack_is_reported_by_what_it_would_change() {
         ],
     );
     let report = scan(&server, "world/datapacks", "file");
+    assert!(
+        report
+            .files
+            .keys()
+            .eq(["data/minecraft/tags/item/logs.json"])
+    );
     assert_eq!(
         report.overrides,
-        [
-            "data/minecraft/recipe/tnt.json",
-            "data/minecraft/tags/item/logs.json"
-        ]
+        ["data/minecraft/loot_table/blocks/dirt.json"]
     );
     assert_eq!(
         report.ignored,
-        BTreeMap::from([("advancement".to_owned(), 1), ("structure".to_owned(), 1),])
+        BTreeMap::from([("predicate".to_owned(), 1), ("structure".to_owned(), 1)])
     );
     assert!(report.functions.keys().eq(["tweaks:load", "tweaks:tick"]));
     assert!(report.function_tags.keys().eq(["minecraft:tick"]));
@@ -192,7 +226,7 @@ fn a_pack_is_reported_by_what_it_would_change() {
     assert!(report.refused.is_empty());
 
     let (packs, lists) = server.open(None).unwrap();
-    assert_eq!(ids(packs.enabled()), ["file/tweaks"]);
+    assert_eq!(ids(packs.enabled()), ["vanilla", "file/tweaks"]);
     let lists = lists.unwrap();
     assert_eq!(lists.enabled, ["vanilla", "file/tweaks"]);
     // Vanilla's experiments are listed as off, as vanilla writes them.
@@ -264,7 +298,7 @@ fn selection_follows_level_dat() {
     // Packs for every world sit below the world's own; `d` is new.
     assert_eq!(
         ids(packs.enabled()),
-        ["mods/global", "file/c", "file/a", "file/d"]
+        ["vanilla", "mods/global", "file/c", "file/a", "file/d"]
     );
     assert_eq!(ids(packs.available()), ["file/b"]);
     let lists = lists.unwrap();
@@ -280,17 +314,20 @@ fn selection_follows_level_dat() {
         ]
     );
 
-    // Vanilla's pack moved or dropped, or an experiment on: refused.
-    for enabled in [
-        &["file/a", "vanilla"][..],
-        &["file/a"],
-        &["vanilla", "trade_rebalance"],
-    ] {
-        assert!(
-            server.open(Some(&level(enabled, &[]))).is_err(),
+    // Vanilla's own can sit above others. It goes on top if nothing says.
+    let off = ["file/b", "file/c", "file/d"];
+    for enabled in [&["file/a", "vanilla"][..], &["file/a"]] {
+        let (packs, lists) = server.open(Some(&level(enabled, &off))).unwrap();
+        assert_eq!(
+            ids(packs.enabled()),
+            ["file/a", "vanilla", "mods/global"],
             "{enabled:?}"
         );
+        assert_eq!(lists.unwrap().enabled, ["file/a", "vanilla"]);
     }
+    // An experiment Glowberry doesn't have is refused.
+    let saved = level(&["vanilla", "trade_rebalance"], &[]);
+    assert!(server.open(Some(&saved)).is_err());
 }
 
 #[test]
@@ -303,7 +340,10 @@ fn explicitly_disabled_vanilla_survives_startup_and_save() {
     let error = World::open(&config)
         .err()
         .expect("refuse the non-vanilla selection");
-    assert!(error.contains("vanilla at the bottom"), "{error}");
+    assert!(
+        error.contains("turns vanilla's own data pack off"),
+        "{error}"
+    );
     assert_eq!(fs::read(&saved).unwrap(), before);
 
     // Vanilla falls back when there are no packs selected. Keep the saved
@@ -325,12 +365,12 @@ fn leading_missing_pack_is_pruned_when_vanilla_is_effectively_first() {
     let config = server.save_selection(&["file/missing", "vanilla", "file/fixture"], &[]);
     server.pack("world/datapacks/fixture", &[]);
     let world = World::open(&config).unwrap();
-    assert_eq!(ids(world.packs().enabled()), ["file/fixture"]);
+    assert_eq!(ids(world.packs().enabled()), ["vanilla", "file/fixture"]);
     world.shutdown();
     let saved = LevelData::read(&config.world).unwrap().unwrap();
     assert_eq!(saved.data_packs().unwrap().0, ["vanilla", "file/fixture"]);
     let world = World::open(&config).unwrap();
-    assert_eq!(ids(world.packs().enabled()), ["file/fixture"]);
+    assert_eq!(ids(world.packs().enabled()), ["vanilla", "file/fixture"]);
     world.shutdown();
 }
 
@@ -379,7 +419,7 @@ fn generation_tags_and_filters_refuse_an_existing_world() {
     )
     .unwrap();
     let world = World::open(&config).unwrap();
-    assert_eq!(ids(world.packs().enabled()), ["file/fixture"]);
+    assert_eq!(ids(world.packs().enabled()), ["vanilla", "file/fixture"]);
     world.shutdown();
 }
 
@@ -433,7 +473,7 @@ fn features_are_normalised_before_selection() {
     let (packs, lists) = server.open(Some(&saved)).unwrap();
     assert_eq!(
         ids(packs.enabled()),
-        ["file/vanilla-full", "file/vanilla-short"]
+        ["vanilla", "file/vanilla-full", "file/vanilla-short"]
     );
     assert!(packs.available().next().is_none());
     let lists = lists.unwrap();
@@ -466,7 +506,13 @@ fn local_pack_names_sort_by_utf16() {
     let (packs, _) = server.open(None).unwrap();
     assert_eq!(
         ids(packs.enabled()),
-        ["mods/\u{e000}", "mods/😀", "file/😀", "file/\u{e000}"]
+        [
+            "vanilla",
+            "mods/\u{e000}",
+            "mods/😀",
+            "file/😀",
+            "file/\u{e000}"
+        ]
     );
     let saved = level(&["vanilla"], &["file/\u{e000}", "file/😀"]);
     let (packs, lists) = server.open(Some(&saved)).unwrap();
@@ -508,7 +554,7 @@ fn directory_discovery_rejects_linked_pack_roots() {
     server.pack("world/datapacks/plain", &[]);
 
     let (packs, lists) = server.open(None).unwrap();
-    assert_eq!(ids(packs.enabled()), ["file/plain"]);
+    assert_eq!(ids(packs.enabled()), ["vanilla", "file/plain"]);
     assert_eq!(lists.unwrap().enabled, ["vanilla", "file/plain"]);
 }
 
@@ -539,7 +585,7 @@ fn zip_formats_survive_a_world_save_and_reopen() {
     }
     for _ in 0..2 {
         let world = World::open(&config).unwrap();
-        assert_eq!(ids(world.packs().enabled()), expected[1..]);
+        assert_eq!(ids(world.packs().enabled()), expected);
         world.shutdown();
         let saved = LevelData::read(&config.world).unwrap().unwrap();
         assert_eq!(saved.data_packs().unwrap().0, expected);
@@ -621,14 +667,14 @@ fn zips_overlays_and_broken_packs() {
 
     // The overlay for this version adds `b` and replaces `a`; the one for the
     // next version, with its biome, doesn't apply.
-    let report = Report::scan(&found[1]).unwrap();
+    let report = Report::scan(&found[1], &mut report::ROOM.clone()).unwrap();
     assert!(report.functions.keys().eq(["z:a", "z:b"]));
     assert!(report.ignored.is_empty());
-    assert_eq!(report.filters, 1);
+    assert_eq!(report.filters, 0, "a filter on recipes is applied");
     assert!(report.refused.is_empty());
 
     let (packs, lists) = server.open(None).unwrap();
-    assert_eq!(ids(packs.enabled()), ["file/zipped.zip"]);
+    assert_eq!(ids(packs.enabled()), ["vanilla", "file/zipped.zip"]);
     // A pack that needs an experiment isn't offered, but level.dat lists it.
     assert_eq!(ids(packs.available()), [] as [&str; 0]);
     assert!(
@@ -682,49 +728,30 @@ fn crafting_and_workstation_recipes_follow_pack_and_overlay_order() {
             ),
         ],
     );
-    let selected = |level| {
-        open(&server.0.join("mods"), &server.0.join("world"), level)
-            .unwrap()
-            .recipes
-            .unwrap()
-    };
+    let selected = |level| open(&server.folders(), level).unwrap().loaded;
     let enabled = selected(None);
-    assert_eq!(enabled.read(path).unwrap(), upper.as_bytes());
-    assert_eq!(enabled.read(transformer).unwrap(), b"[]");
-    assert_eq!(
-        enabled.list("data/test/recipe").unwrap(),
-        [
-            "cut.json",
-            "dye.json",
-            "rocket.json",
-            "trim.json",
-            "upgrade.json"
-        ]
-    );
+    let [base_layer, more] = &enabled.layers[..] else {
+        panic!("one layer a pack")
+    };
+    assert_eq!(base_layer.files[path], base.as_bytes());
+    assert_eq!(more.files[path], upper.as_bytes());
+    assert_eq!(more.files.len(), 6);
+    assert_eq!(enabled.below, 0);
+    let transformers = enabled.transformers.unwrap();
+    assert_eq!(transformers.read(transformer).unwrap(), b"[]");
     let saved = level(&["vanilla"], &["file/more.zip"]);
     let disabled = selected(Some(&saved));
-    assert_eq!(disabled.read(path).unwrap(), base.as_bytes());
-    assert_ne!(enabled.id(), disabled.id());
+    assert_eq!(disabled.layers.len(), 1);
+    assert_eq!(disabled.layers[0].pack, "mods/base");
 }
 
 #[test]
 fn potions_match_vanilla_pack() {
     use crate::{block_entity::brewing::Progress, potion};
-    use glowberry_bake::{DirSource, LayeredSource};
     use glowberry_data::{ItemId, StaticRegistry};
     use glowberry_protocol::item::ItemStack;
 
-    // Each process opens one data image. Give this pack its own, leaving
-    // the other tests on the stock recipes.
-    const CHILD: &str = "GLOWBERRY_TEST_BREWING_PACK";
-    if std::env::var_os(CHILD).is_none() {
-        let result = std::process::Command::new(std::env::current_exe().unwrap())
-            .arg("--exact")
-            .arg(std::thread::current().name().unwrap())
-            .env(CHILD, "1")
-            .output()
-            .unwrap();
-        assert!(result.status.success(), "{result:?}");
+    if !alone() {
         return;
     }
 
@@ -756,16 +783,10 @@ fn potions_match_vanilla_pack() {
             ),
         ],
     );
-    let overlay = open(&server.0.join("mods"), &server.0.join("world"), None)
+    let loaded = open(&server.folders(), None).unwrap().loaded;
+    glowberry_data::reload::prepare(&loaded.layers, loaded.below)
         .unwrap()
-        .recipes
-        .unwrap();
-    let generated = std::env::var_os("GLOWBERRY_DATA_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/generated"));
-    let base = DirSource::new(&generated).unwrap();
-    glowberry_bake::open_memory(&[glowberry_data::IMAGE], &LayeredSource { base, overlay })
-        .unwrap();
+        .install();
 
     let id = |name| ItemId::from_name(name).unwrap();
     let potions = StaticRegistry::get("minecraft:potion").unwrap();

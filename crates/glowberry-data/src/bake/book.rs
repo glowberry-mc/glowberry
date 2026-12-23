@@ -8,10 +8,11 @@ use std::collections::HashMap;
 use glowberry_bake::Error;
 use serde_json::Value;
 
-use crate::{ItemId, TagKey};
+use crate::{ItemId, generation::Generation};
 
 /// Ids from the static registries the encoding refers to.
-pub struct Ids<'a> {
+pub(crate) struct Ids<'a> {
+    pub tags: &'a Generation,
     pub items: HashMap<&'a str, u32>,
     pub slot_display: HashMap<&'a str, u32>,
     pub recipe_display: HashMap<&'a str, u32>,
@@ -209,12 +210,12 @@ impl Ids<'_> {
 }
 
 /// Expand a recipe selection in display order, including nested item tags.
-pub(super) fn ingredient_items(ingredient: &Value) -> Option<Vec<ItemId>> {
+pub(super) fn ingredient_items(tags: &Generation, ingredient: &Value) -> Option<Vec<ItemId>> {
     let item = |value: &Value| ItemId::from_name(value.as_str()?);
     match ingredient {
         Value::String(name) if name.starts_with('#') => {
-            let tag = TagKey::lookup("minecraft:item", &ns(&name[1..]))?;
-            Some(tag.ids().iter().copied().map(ItemId).collect())
+            let tag = tags.lookup("minecraft:item", &ns(&name[1..]))?;
+            Some(tags.ids(tag).iter().copied().map(ItemId).collect())
         }
         Value::Array(list) => list.iter().map(item).collect(),
         value => Some(vec![item(value)?]),
@@ -249,7 +250,7 @@ pub struct Recipe {
 /// A recipe's book data, or `None` for recipes vanilla never puts in a book
 /// (the special ones).
 #[cold]
-pub fn learnable(ids: &Ids<'_>, id: &str, doc: &Value) -> Result<Option<Recipe>, Error> {
+pub(crate) fn learnable(ids: &Ids<'_>, id: &str, doc: &Value) -> Result<Option<Recipe>, Error> {
     let kind = doc["type"].as_str().unwrap_or_default();
     let invalid = || Error::new(format!("invalid display for recipe {id}"));
     let notify = doc["show_notification"].as_bool().unwrap_or(true);
@@ -341,7 +342,7 @@ pub fn learnable(ids: &Ids<'_>, id: &str, doc: &Value) -> Result<Option<Recipe>,
                         .ok_or_else(invalid)?,
                     None => {
                         // The result keeps the input's item: one stack per input item.
-                        let inputs = ingredient_items(input).ok_or_else(invalid)?;
+                        let inputs = ingredient_items(ids.tags, input).ok_or_else(invalid)?;
                         ids.slot_type(&mut out, "composite");
                         varint(&mut out, inputs.len() as u32);
                         for item in &inputs {

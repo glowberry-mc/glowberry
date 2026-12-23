@@ -21,12 +21,87 @@ use std::sync::OnceLock;
 
 use serde_json::Value;
 
+use crate::generation::{BAKED, Generation};
+
 use glowberry_bake::{
-    Content, Error, Pod, Section, SectionData, Source, Span, Spec, Str, View, Writer, Zeroable,
-    resource_path,
+    Capture, Content, Error, Pod, Section, SectionData, Source, Span, Spec, Str, View, Writer,
+    Zeroable, resource_path,
 };
 
-type RecipeFiles = [(String, Value)];
+/// The recipes to bake and the tags their ingredients name.
+#[derive(Clone, Copy)]
+pub(crate) struct RecipeFiles<'a> {
+    pub docs: &'a [(String, Value)],
+    pub tags: &'a Generation,
+}
+
+/// The sections a pack's recipes replace together.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub(crate) struct RecipeSections {
+    pub book: Section<recipe_book::BookRoot>,
+    pub crafting: Section<recipes::CraftingRoot>,
+    pub brewing: Section<brewing::Root>,
+    pub cooking: Section<recipes::CookingRoot>,
+}
+
+/// The same sections, open.
+#[derive(Clone, Copy)]
+pub(crate) struct RecipeViews {
+    pub book: View<recipe_book::BookRoot>,
+    pub crafting: View<recipes::CraftingRoot>,
+    pub brewing: View<brewing::Root>,
+    pub cooking: View<recipes::CookingRoot>,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub(crate) struct AdvancementSections {
+    pub index: Section<advancements::Root>,
+    pub details: Section<Span<advancements::Details>>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct AdvancementViews {
+    pub index: View<advancements::Root>,
+    pub details: View<Span<advancements::Details>>,
+}
+
+/// Every recipe file with its id.
+pub(crate) fn recipe_docs(source: &dyn Source) -> Result<Vec<(String, Value)>, Error> {
+    let files = source.resources("recipe")?;
+    files
+        .into_iter()
+        .map(|file| Ok((file.id, source.json(&file.path)?)))
+        .collect()
+}
+
+/// Bakes the recipes and lists the ones a player can learn, by id.
+pub(crate) fn bake_recipes<'a>(
+    source: &dyn Source,
+    files: RecipeFiles<'a>,
+    out: &mut Writer,
+) -> Result<(RecipeSections, Vec<&'a str>), Error> {
+    let mut learnable = Vec::new();
+    let sections = RecipeSections {
+        crafting: out.try_section(|out| recipes::crafting(files, out))?,
+        brewing: out.try_section(|out| brewing::bake(source, files, out))?,
+        cooking: out.try_section(|out| recipes::cooking(source, files, out))?,
+        book: out.try_section(|out| recipe_book::bake(files, out, &mut learnable))?,
+    };
+    Ok((sections, learnable))
+}
+
+/// `learnable` is what [`bake_recipes`] lists.
+pub(crate) fn bake_advancements(
+    source: &dyn Source,
+    learnable: &[&str],
+    out: &mut Writer,
+) -> Result<AdvancementSections, Error> {
+    let (index, details) = out
+        .try_section_pair(|index, details| advancements::bake(source, learnable, index, details))?;
+    Ok(AdvancementSections { index, details })
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -39,16 +114,15 @@ pub struct DataRoot {
     /// without vanilla's data pack: `SYNCED_REGISTRIES`' entries in order,
     /// one registry after another.
     pub registry_nbt: Span<Span<u8>>,
-    advancements: Section<advancements::Root>,
-    advancement_details: Section<Span<advancements::Details>>,
-    pub(crate) book: Section<recipe_book::BookRoot>,
-    pub(crate) crafting: Section<recipes::CraftingRoot>,
-    brewing: Section<brewing::Root>,
+    advancements: AdvancementSections,
+    pub(crate) recipes: RecipeSections,
+    /// The files a reload bakes the two above from again, and every tag file
+    /// of a synced registry, deflated. Only read when a pack changes some.
+    pub(crate) sources: Section<Span<u8>>,
     compost: Span<f32>,
-    pub(crate) cooking: Section<recipes::CookingRoot>,
     pub(crate) loot: Section<loot::LootRoot>,
     enchantments: Section<gameplay::enchantments::Root>,
-    enchanting_table: Section<Span<u32>>,
+    enchantment_values: Section<u8>,
     trades: Section<gameplay::villagers::TradeRoot>,
     trade_values: Section<u8>,
     villager_schedule: Section<gameplay::villagers::ScheduleRoot>,
@@ -82,23 +156,19 @@ pub(crate) fn section_data<T: Pod>(select: impl FnOnce(&DataRoot) -> Section<T>)
 #[cold]
 fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
     // Validate the enchantment definitions before loot reads them for its options.
-    let (enchantments, enchanting_table) = out.try_section_pair(|records, values| {
+    let (enchantments, enchantment_values) = out.try_section_pair(|records, values| {
         gameplay::enchantments::bake(source, records, values)
     })?;
     let loot = out.try_section(|out| loot::bake(source, out))?;
-    let files: Vec<_> = source
-        .resources("recipe")?
-        .into_iter()
-        .map(|file| Ok((file.id, source.json(&file.path)?)))
-        .collect::<Result<_, Error>>()?;
-    let crafting = out.try_section(|out| recipes::crafting(&files, out))?;
-    let brewing = out.try_section(|out| brewing::bake(source, &files, out))?;
-    let cooking = out.try_section(|out| recipes::cooking(source, &files, out))?;
-    let mut recipe_ids = Vec::new();
-    let book = out.try_section(|out| recipe_book::bake(&files, out, &mut recipe_ids))?;
-    let (advancements, advancement_details) = out.try_section_pair(|index, details| {
-        advancements::bake(source, &recipe_ids, index, details)
-    })?;
+    let capture = Capture::new(source);
+    let docs = recipe_docs(&capture)?;
+    let files = RecipeFiles {
+        docs: &docs,
+        tags: &BAKED,
+    };
+    let (recipes, learnable) = bake_recipes(&capture, files, out)?;
+    let advancements = bake_advancements(&capture, &learnable, out)?;
+    let sources = out.try_section(|out| bake_sources(capture, out))?;
     let (trades, trade_values) = out.try_section_pair(|records, values| {
         Ok((
             gameplay::villagers::bake_trades(source, records, values)?,
@@ -129,14 +199,11 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
         timelines,
         compost,
         loot,
-        crafting,
-        brewing,
-        cooking,
-        book,
+        recipes,
         advancements,
-        advancement_details,
+        sources,
         enchantments,
-        enchanting_table,
+        enchantment_values,
         trades,
         trade_values,
         villager_schedule,
@@ -146,6 +213,33 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
         names,
     });
     Ok(())
+}
+
+/// The browser build has no packs, so it doesn't carry the files.
+fn bake_sources(capture: Capture<'_>, out: &mut Writer) -> Result<Span<u8>, Error> {
+    if cfg!(target_arch = "wasm32") {
+        return Ok(out.slice(&[]));
+    }
+    let failed = |e| Error::new(format!("listing tags: {e}"));
+    for namespace in capture.namespaces().map_err(failed)? {
+        for tags in &BAKED.tags {
+            let dir = format!("data/{namespace}/{}", tag_dir(tags.registry));
+            let files = match capture.list(&dir) {
+                Ok(files) => files,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(failed(e)),
+            };
+            for file in files.iter().filter(|file| file.ends_with(".json")) {
+                capture.read(&format!("{dir}/{file}")).map_err(failed)?;
+            }
+        }
+    }
+    Ok(out.slice(&capture.finish().pack()))
+}
+
+/// Where a registry's tag files are, under each namespace.
+pub(crate) fn tag_dir(registry: &str) -> String {
+    format!("tags/{}", registry_dir(registry))
 }
 
 /// A named configuration, as network NBT so that it reads like one written

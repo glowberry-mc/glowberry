@@ -83,6 +83,7 @@ pub struct Workstation {
     pub available_levels: i32,
     pub used: Option<Used>,
     properties: [i16; 10],
+    smithing: recipes::SmithingInputs,
 }
 
 impl Workstation {
@@ -97,6 +98,10 @@ impl Workstation {
             available_levels: 0,
             used: None,
             properties: [0; 10],
+            smithing: match kind {
+                StationKind::Smithing => recipes::SmithingInputs::current(),
+                _ => Default::default(),
+            },
         }
     }
 
@@ -405,7 +410,7 @@ impl MenuSlots for View<'_> {
             }
             StationKind::Enchanting => slot != 1 || lapis(stack),
             StationKind::Anvil | StationKind::Stonecutter => true,
-            StationKind::Smithing => recipes::smithing_accepts(slot, stack.item()),
+            StationKind::Smithing => self.station.smithing.accept(slot, stack.item()),
             StationKind::Cartography => {
                 if slot == 0 {
                     crate::crafting::maps::id(stack).is_some()

@@ -5,8 +5,8 @@ use std::{fmt, sync::OnceLock};
 use glowberry_bake::{Image, Pod, Span, Str, View};
 
 pub use crate::bake::loot::{
-    ConditionRecord, EnchantmentRecord, EntryRecord, FunctionRecord, LevelRecord, NamedNumber,
-    PoolRecord, PropertyRecord,
+    ConditionRecord, EntryRecord, FunctionRecord, LevelRecord, NamedNumber, PoolRecord,
+    PropertyRecord,
 };
 use crate::{
     BlockId, ItemId, TagKey,
@@ -277,7 +277,7 @@ pub enum LootFunctionKind {
         options: TagKey,
     },
     EnchantRandomly {
-        options: LootList<EnchantmentRecord>,
+        options: LootEnchantments,
         only_compatible: bool,
     },
     SetPotion(&'static str),
@@ -303,11 +303,20 @@ pub enum LootFunctionKind {
     CopyBlockEntityComponents(LootList<Str>),
 }
 
-#[derive(Debug)]
-pub struct LootEnchantment {
-    pub name: &'static str,
-    pub max_level: u8,
-    pub supported: ItemSet,
+/// The enchantments a random one is picked from.
+#[derive(Clone, Copy, Debug)]
+pub enum LootEnchantments {
+    Tag(TagKey),
+    Listed(&'static [u16]),
+}
+
+impl LootEnchantments {
+    pub fn ids(self) -> &'static [u16] {
+        match self {
+            Self::Tag(tag) => tag.ids(),
+            Self::Listed(ids) => ids,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]

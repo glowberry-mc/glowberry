@@ -1,7 +1,7 @@
 //! `/recipe give|take <targets> <recipe|*>`: teaches or forgets recipes.
 
 use glowberry_data::recipe_book::{
-    book_recipe, book_recipe_ids, learnable_recipe_count, recipe_count, recipe_exists,
+    book_recipe, book_recipe_ids, learnable_recipe_count, recipe_count,
 };
 
 use super::*;
@@ -51,23 +51,11 @@ fn suggest_recipes(_: &Game, _: usize, prefix: &str) -> Vec<Suggestion> {
 
 /// The recipes named: one, or all of them for `*`. Recipes that exist but
 /// can't be learnt come back as `None`; they count but change nothing.
-fn named(context: &Context<'_>) -> Result<Option<Option<u16>>, CommandError> {
-    let Some(Argument::String(raw)) = context.get("recipe") else {
-        return Ok(None);
-    };
-    let id = if raw.contains(':') {
-        raw.to_string()
-    } else {
-        format!("minecraft:{raw}")
-    };
-    if !recipe_exists(&id) {
-        return Err(CommandError::with_args(
-            "recipe.notFound",
-            [id.into()],
-            None,
-        ));
+fn named(context: &Context<'_>) -> Option<Option<u16>> {
+    match context.get("recipe") {
+        Some(Argument::String(id)) => Some(book_recipe(id)),
+        _ => None,
     }
-    Ok(Some(book_recipe(&id)))
 }
 
 fn change(
@@ -83,7 +71,7 @@ fn change(
     if targets.is_empty() {
         return Err(CommandError::new("argument.entity.notfound.player"));
     }
-    let named = named(context)?;
+    let named = named(context);
     let recipes: Vec<u16> = match named {
         Some(one) => one.into_iter().collect(),
         None => (0..learnable_recipe_count()).collect(),

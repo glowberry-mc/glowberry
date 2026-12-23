@@ -67,7 +67,11 @@ pub(in crate::game::commands) struct Library {
 impl Library {
     /// Compiles the packs' files. What doesn't load is logged and left out,
     /// as in vanilla. `None` when nothing is left.
-    pub(super) fn load(files: &FunctionFiles, dispatcher: &Dispatcher, level: u8) -> Option<Self> {
+    pub(in crate::game::commands) fn load(
+        files: &FunctionFiles,
+        dispatcher: &Dispatcher,
+        level: u8,
+    ) -> Option<Self> {
         let mut writer = Writer::default();
         let mut functions = Vec::new();
         for file in &files.functions {

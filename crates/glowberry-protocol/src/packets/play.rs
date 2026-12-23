@@ -562,6 +562,16 @@ impl Clientbound for Respawn<'_> {
     }
 }
 
+/// The tags as they are now, for clients already playing.
+pub struct UpdateTags;
+
+impl Clientbound for UpdateTags {
+    const ID: i32 = clientbound::UPDATE_TAGS;
+    fn write(&self, out: &mut BytesMut) {
+        super::config::UpdateTags.write(out);
+    }
+}
+
 /// The `minecraft:brand` plugin message, play phase edition.
 pub struct ChangeDifficulty {
     pub difficulty: u8,

@@ -11,16 +11,20 @@ use crate::{
         content,
         recipe_book::{BookRecord, BookRoot},
     },
+    generation::current,
     recipes::Ingredient,
 };
 
 pub use crate::bake::recipe_book::{BookDisplay, BookMenu};
 
 pub(crate) fn book() -> View<BookRoot> {
+    if let Some(views) = current().recipes {
+        return views.book;
+    }
     static BOOK: OnceLock<View<BookRoot>> = OnceLock::new();
     *BOOK.get_or_init(|| {
         let root = content();
-        root.image().section(root.book)
+        root.image().section(root.recipes.book)
     })
 }
 

@@ -1,47 +1,60 @@
-//! Data packs: finding them, settling which are on, and saying what Glowberry
-//! does with what they hold. Advancements, block transformers and supported recipes
-//! feed the data image. Functions go to the game thread, which compiles them.
-//! Other resources are reported, and unsafe changes stop the world opening.
+//! Data packs: finding them, settling which are on, and reading what
+//! Glowberry applies. Tags, recipes and advancements go to
+//! `glowberry_data::reload`, functions to the game's commands and block
+//! transformers to the data image. Other resources are reported, and unsafe
+//! changes stop the world opening or the reload.
 //!
 //! Packs come from `mods/` beside the server, for every world, and from the
 //! world's `datapacks/`, as vanilla's do. `docs/extensibility.md` has the
 //! design.
 
+#[cfg(not(target_arch = "wasm32"))]
+mod create;
+#[cfg(not(target_arch = "wasm32"))]
+mod filter;
 pub(crate) mod meta;
 #[cfg(not(target_arch = "wasm32"))]
 mod policy;
 #[cfg(not(target_arch = "wasm32"))]
 mod report;
-#[cfg(test)]
-mod tests;
-
-use std::path::{Path, PathBuf};
 #[cfg(not(target_arch = "wasm32"))]
-use std::{fs, io, io::Read};
+mod select;
+#[cfg(test)]
+pub(crate) mod tests;
+
+use std::path::Path;
+#[cfg(not(target_arch = "wasm32"))]
+use std::{collections::BTreeMap, fs, io, io::Read, path::PathBuf};
 
 use glowberry_anvil::LevelData;
 #[cfg(not(target_arch = "wasm32"))]
-use glowberry_bake::zip::Archive;
+use glowberry_bake::{MemorySource, Source, zip::Archive};
 #[cfg(not(target_arch = "wasm32"))]
-use glowberry_data::packs::experiment_packs;
+use glowberry_data::reload::Layer;
 #[cfg(not(target_arch = "wasm32"))]
 use tracing::{info, warn};
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use create::{CreateError, create};
+#[cfg(not(target_arch = "wasm32"))]
 use meta::Meta;
 #[cfg(not(target_arch = "wasm32"))]
 use report::Report;
+#[cfg(not(target_arch = "wasm32"))]
+pub use select::{Refusal, Saved, Selection};
 
 /// Where packs for every world live, beside `plugins/`.
 pub const MODS_DIR: &str = "mods";
 /// The world's own pack folder, as in vanilla.
 const WORLD_DIR: &str = "datapacks";
 /// The id of vanilla's own pack in `level.dat`. Glowberry bakes it in.
-const VANILLA: &str = "vanilla";
+pub const VANILLA: &str = "vanilla";
 /// A `pack.mcmeta` is a few hundred bytes; this is room for a long description.
 const MAX_META: u64 = 1 << 20;
 
 /// A pack found in a folder, with its metadata read.
-struct Found {
+#[cfg(not(target_arch = "wasm32"))]
+pub struct Found {
     /// `file/<name>` for a world's pack, as vanilla names it, or `mods/<name>`.
     id: String,
     path: PathBuf,
@@ -52,24 +65,46 @@ struct Found {
 /// Where a listed pack comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Origin {
+    Builtin,
+    /// Shipped with the game for an experiment the world has.
+    Feature,
     Mods,
     World,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Listed {
-    pub id: Box<str>,
+    pub id: std::borrow::Cow<'static, str>,
     pub origin: Origin,
     pub enabled: bool,
 }
 
-/// The packs of a world beyond the baked one, for `/datapack list`: those
-/// that are on, lowest first, then the world's that are off. Empty on a
-/// stock server, where it holds no heap.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct Packs {
-    listed: Vec<Listed>,
+impl Listed {
+    pub fn new(id: &str, origin: Origin, enabled: bool) -> Self {
+        Self {
+            id: id.to_owned().into(),
+            origin,
+            enabled,
+        }
+    }
 }
+
+/// The packs of a world, for `/datapack`: those that are on, lowest first,
+/// then the world's that are off. A stock server has only vanilla's own and
+/// holds no heap.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Packs {
+    /// Empty if there is nothing beyond vanilla's.
+    listed: Vec<Listed>,
+    /// Packs found that the world can't turn on for want of a feature.
+    barred: Vec<String>,
+}
+
+static STOCK: [Listed; 1] = [Listed {
+    id: std::borrow::Cow::Borrowed(VANILLA),
+    origin: Origin::Builtin,
+    enabled: true,
+}];
 
 /// A function or function tag file, and the pack it came from.
 pub struct FunctionFile {
@@ -78,28 +113,51 @@ pub struct FunctionFile {
     pub bytes: Vec<u8>,
 }
 
-/// What the enabled packs hold for `/function`, until the game compiles it.
+/// What the enabled packs hold for `/function`, until it is compiled.
 #[derive(Default)]
 pub struct FunctionFiles {
-    /// One file per id, from the highest pack that has it.
+    /// One file per id, from the highest pack that has it, sorted by id.
     pub functions: Vec<FunctionFile>,
     /// Every file, lowest pack first: a tag adds to those below.
     pub tags: Vec<FunctionFile>,
 }
 
 impl Packs {
+    fn listed(&self) -> &[Listed] {
+        if self.listed.is_empty() {
+            &STOCK
+        } else {
+            &self.listed
+        }
+    }
+
     pub fn enabled(&self) -> impl Iterator<Item = &Listed> {
-        self.listed.iter().filter(|pack| pack.enabled)
+        self.listed().iter().filter(|pack| pack.enabled)
     }
 
     /// Packs that could be turned on.
     pub fn available(&self) -> impl Iterator<Item = &Listed> {
-        self.listed.iter().filter(|pack| !pack.enabled)
+        self.listed().iter().filter(|pack| !pack.enabled)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn knows(&self, id: &str) -> bool {
+        self.listed.iter().any(|pack| pack.id == id) || self.barred.iter().any(|known| known == id)
     }
 }
 
+/// Where a pack goes when it is turned on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub enum Place {
+    First,
+    Last,
+    Before(String),
+    After(String),
+}
+
 /// The world's pack lists, as `level.dat` keeps them.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lists {
     pub enabled: Vec<String>,
     pub disabled: Vec<String>,
@@ -135,105 +193,166 @@ pub(crate) fn check_features(world: &Path, level: &LevelData) -> Result<(), Stri
     Ok(())
 }
 
+/// What a level says about its packs.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn saved(level: &LevelData) -> Saved {
+    let owned = |ids: Vec<&str>| ids.into_iter().map(str::to_owned).collect();
+    Saved {
+        lists: level.data_packs().map(|(enabled, disabled)| Lists {
+            enabled: owned(enabled),
+            disabled: owned(disabled),
+        }),
+        carts: improved_carts(level),
+    }
+}
+
+/// The folders packs are found in.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Debug)]
+pub struct Folders {
+    pub mods: PathBuf,
+    pub world: PathBuf,
+}
+
+/// Why the folders are being looked through.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy)]
+pub enum Look<'a> {
+    /// To load the packs, with any new ones turned on.
+    Load,
+    /// To load them again after turning one on or off. As in vanilla, only
+    /// those an earlier look found count.
+    Known(&'a Packs),
+    /// To list them.
+    List,
+}
+
+/// Looks through the folders and settles which packs are on. To load them,
+/// an enabled pack that can't be inspected is an error, so that it isn't
+/// taken off the list. Just to look, it is left out.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn find(folders: &Folders, saved: Saved, look: Look<'_>) -> Result<Selection, String> {
+    let load = !matches!(look, Look::List);
+    let mut mods = discover(&folders.mods, "mods", false, &[])?;
+    mods.retain(|pack| {
+        let wanted = &pack.meta.features;
+        if !wanted.is_empty() {
+            warn!(
+                "data pack {} needs {}, which a pack for every world can't have; leaving it off",
+                pack.id,
+                wanted.join(", ")
+            );
+        }
+        wanted.is_empty()
+    });
+    let enabled = match &saved.lists {
+        Some(lists) if load => &lists.enabled[..],
+        _ => &[],
+    };
+    let world = discover(&folders.world.join(WORLD_DIR), "file", load, enabled)?;
+    Selection::new(saved, mods, world, look)
+}
+
+/// What the packs that are on hold for Glowberry to apply.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+pub struct Loaded {
+    /// Tags, recipes and advancements, lowest pack first.
+    pub layers: Vec<Layer>,
+    /// How many of the layers sit below vanilla's own data.
+    pub below: usize,
+    pub functions: FunctionFiles,
+    /// Changes to vanilla's block transformers, which only a start applies.
+    pub transformers: Option<MemorySource>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Loaded {
+    /// Reads every pack that is on and reports what each holds that Glowberry
+    /// doesn't apply. An error names every pack that can't be used.
+    pub fn read(selection: &Selection) -> Result<Self, String> {
+        let mut functions: BTreeMap<String, FunctionFile> = BTreeMap::new();
+        let mut transformers = BTreeMap::new();
+        let mut loaded = Self::default();
+        let mut refusals = Vec::new();
+        let mut room = report::ROOM;
+        for pack in selection.enabled() {
+            let Some(pack) = pack else {
+                loaded.below = loaded.layers.len();
+                continue;
+            };
+            let read = Report::scan(pack, &mut room)
+                .map_err(|e| format!("data pack {} can't be read: {e}", pack.id))
+                .and_then(|report| report.log(pack).map(|()| report))
+                .and_then(|report| Ok((report, filter::compile(pack)?)));
+            let (report, hides) = match read {
+                Ok(read) => read,
+                Err(refusal) => {
+                    refusals.push(refusal);
+                    continue;
+                }
+            };
+            if let Some(hides) = &hides {
+                let kept = |id: &str, dir: &str, extension: &str| {
+                    let (namespace, path) = id.split_once(':').expect("a full id");
+                    !hides(namespace, &format!("{dir}/{path}.{extension}"))
+                };
+                functions.retain(|id, _| kept(id, "function", "mcfunction"));
+                let tags = &mut loaded.functions.tags;
+                tags.retain(|file| kept(&file.id, "tags/function", "json"));
+            }
+            let file = |(id, bytes): (String, Vec<u8>)| FunctionFile {
+                id,
+                pack: pack.id.clone(),
+                bytes,
+            };
+            let tags = report.function_tags.into_iter().map(file);
+            loaded.functions.tags.extend(tags);
+            for file in report.functions.into_iter().map(file) {
+                functions.insert(file.id.clone(), file);
+            }
+            transformers.extend(report.transformers);
+            loaded.layers.push(Layer {
+                pack: pack.id.clone(),
+                files: report.files,
+                hides,
+            });
+        }
+        if !refusals.is_empty() {
+            return Err(refusals.join("\n"));
+        }
+        loaded.functions.functions = functions.into_values().collect();
+        loaded.transformers = (!transformers.is_empty()).then(|| MemorySource::new(transformers));
+        Ok(loaded)
+    }
+
+    /// Names the block transformers, to tell whether a reload changed them.
+    pub fn transformers_id(&self) -> Option<[u8; 20]> {
+        self.transformers.as_ref().map(MemorySource::id)
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub struct Opened {
     pub packs: Packs,
+    /// The lists to save, when the world has any packs of its own.
     pub lists: Option<Lists>,
-    pub recipes: Option<glowberry_bake::MemorySource>,
-    pub functions: FunctionFiles,
+    pub loaded: Loaded,
 }
 
-/// Finds the packs for a world, settles which are on and reports what each
-/// holds that Glowberry doesn't apply. `level` is `None` for a world about to
-/// be created. Returns the packs and, when the world has any of its own, the
-/// lists to save. An error means the world can't be opened as it is.
+/// Finds the packs for a world and reads those that are on. `level` is `None`
+/// for a world about to be created. An error means the world can't be opened
+/// as it is.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn open(mods: &Path, world: &Path, level: Option<&LevelData>) -> Result<Opened, String> {
+pub fn open(folders: &Folders, level: Option<&LevelData>) -> Result<Opened, String> {
     if let Some(level) = level {
-        check_features(world, level)?;
+        check_features(&folders.world, level)?;
     }
-    let saved = level.and_then(LevelData::data_packs);
-    let global = discover(mods, "mods", false, &[])?;
-    let explicitly_enabled = saved.as_ref().map_or(&[][..], |(on, _)| on.as_slice());
-    let local = discover(&world.join(WORLD_DIR), "file", true, explicitly_enabled)?;
-    if saved.is_none() && global.is_empty() && local.is_empty() {
-        return Ok(Opened {
-            packs: Packs::default(),
-            lists: None,
-            recipes: None,
-            functions: FunctionFiles::default(),
-        });
-    }
-
-    let wants_features = |pack: &Found| {
-        let wanted = !pack.meta.features.is_empty();
-        if wanted {
-            warn!(
-                "data pack {} needs {}, which this world doesn't have; leaving it off",
-                pack.id,
-                pack.meta.features.join(", ")
-            );
-        }
-        wanted
-    };
-    let mut enabled: Vec<Found> = global
-        .into_iter()
-        .filter(|pack| !wants_features(pack))
-        .collect();
-    let globals = enabled.len();
-    let Selection { on, off, lists } = select(saved, local, wants_features)?;
-    enabled.extend(on);
-
-    let mut functions = std::collections::BTreeMap::new();
-    let mut tags = Vec::new();
-    let mut recipes = std::collections::BTreeMap::new();
-    let mut refusals = Vec::new();
-    for pack in &enabled {
-        let outcome = Report::scan(pack)
-            .map_err(|e| format!("data pack {} can't be read: {e}", pack.id))
-            .and_then(|report| {
-                report.log(pack)?;
-                let file = |(id, bytes): (String, Vec<u8>)| FunctionFile {
-                    id,
-                    pack: pack.id.clone(),
-                    bytes,
-                };
-                tags.extend(report.function_tags.into_iter().map(file));
-                for file in report.functions.into_iter().map(file) {
-                    functions.insert(file.id.clone(), file);
-                }
-                recipes.extend(report.recipes);
-                Ok(())
-            });
-        refusals.extend(outcome.err());
-    }
-    if !refusals.is_empty() {
-        return Err(refusals.join("\n"));
-    }
-
-    let listed = |origin, enabled| {
-        move |pack: Found| Listed {
-            id: pack.id.into(),
-            origin,
-            enabled,
-        }
-    };
-    let mut enabled = enabled.into_iter();
-    let mut packs: Vec<Listed> = enabled
-        .by_ref()
-        .take(globals)
-        .map(listed(Origin::Mods, true))
-        .collect();
-    packs.extend(enabled.map(listed(Origin::World, true)));
-    packs.extend(off.into_iter().map(listed(Origin::World, false)));
+    let selection = find(folders, level.map(saved).unwrap_or_default(), Look::Load)?;
     Ok(Opened {
-        packs: Packs { listed: packs },
-        functions: FunctionFiles {
-            functions: functions.into_values().collect(),
-            tags,
-        },
-        lists,
-        recipes: (!recipes.is_empty()).then(|| glowberry_bake::MemorySource::new(recipes)),
+        packs: selection.packs(),
+        lists: selection.lists(),
+        loaded: Loaded::read(&selection)?,
     })
 }
 
@@ -245,7 +364,7 @@ fn discover(
     dir: &Path,
     prefix: &str,
     strangers: bool,
-    explicitly_enabled: &[&str],
+    explicitly_enabled: &[String],
 ) -> Result<Vec<Found>, String> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -350,8 +469,8 @@ fn discover(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn unreadable(id: &str, error: io::Error, explicitly_enabled: &[&str]) -> Result<(), String> {
-    if explicitly_enabled.contains(&id) {
+fn unreadable(id: &str, error: io::Error, explicitly_enabled: &[String]) -> Result<(), String> {
+    if explicitly_enabled.iter().any(|enabled| enabled == id) {
         return Err(format!(
             "enabled data pack {id} can't be inspected: {error}"
         ));
@@ -411,106 +530,4 @@ fn contains_links(path: &Path) -> io::Result<bool> {
         }
     }
     Ok(false)
-}
-
-/// The world's packs, settled.
-struct Selection {
-    /// Those that are on, lowest first.
-    on: Vec<Found>,
-    /// Those that are off and could be turned on.
-    off: Vec<Found>,
-    /// What `level.dat` should say, if the world has pack lists at all.
-    lists: Option<Lists>,
-}
-
-/// Settles which of the world's packs are on, as vanilla does at startup: the
-/// saved order first, then packs seen for the first time, by id.
-#[cfg(not(target_arch = "wasm32"))]
-fn select(
-    saved: Option<(Vec<&str>, Vec<&str>)>,
-    found: Vec<Found>,
-    wants_features: impl Fn(&Found) -> bool,
-) -> Result<Selection, String> {
-    let had_lists = saved.is_some();
-    let (order, disabled) = saved.unwrap_or_else(|| (vec![VANILLA], Vec::new()));
-    if let Some(experiment) = order
-        .iter()
-        .find(|id| **id != CARTS && experiment_packs().any(|pack| pack == **id))
-    {
-        return Err(format!(
-            "level.dat turns on the experimental data pack {experiment}, which Glowberry \
-             doesn't have"
-        ));
-    }
-
-    let mut slots: Vec<Option<Found>> = found.into_iter().map(Some).collect();
-    let mut on = Vec::new();
-    let mut vanilla_at = None;
-    for (index, id) in order.iter().enumerate() {
-        if *id == CARTS || order[..index].contains(id) {
-            continue;
-        }
-        if *id == VANILLA {
-            vanilla_at = Some(on.len());
-            continue;
-        }
-        match slots
-            .iter_mut()
-            .find(|slot| slot.as_ref().is_some_and(|pack| pack.id == *id))
-        {
-            Some(slot) if !wants_features(slot.as_ref().expect("checked above")) => {
-                on.extend(slot.take());
-            }
-            Some(_) => {}
-            None => warn!("data pack {id} is missing"),
-        }
-    }
-    for slot in &mut slots {
-        let Some(pack) = slot.as_ref() else {
-            continue;
-        };
-        if !disabled.contains(&pack.id.as_str()) && !wants_features(pack) {
-            info!("found new data pack {}, turning it on", pack.id);
-            on.extend(slot.take());
-        }
-    }
-    let off: Vec<Found> = slots.into_iter().flatten().collect();
-
-    // Vanilla adds its pack last if it wasn't listed or disabled. If nothing
-    // was selected it falls back to vanilla alone, even if it was disabled.
-    let vanilla_disabled = disabled.contains(&VANILLA);
-    if vanilla_at.is_none() && !vanilla_disabled {
-        vanilla_at = Some(on.len());
-    }
-    let fallback = vanilla_at.is_none() && on.is_empty();
-    if !fallback && vanilla_at != Some(0) {
-        return Err(
-            "level.dat selects data packs without vanilla at the bottom, which Glowberry can't do"
-                .into(),
-        );
-    }
-    // A stock world keeps a level.dat without the lists, as it was.
-    // The empty-selection fallback also keeps the world's explicit choice.
-    let lists = (!fallback && (had_lists || !on.is_empty() || !off.is_empty())).then(|| {
-        let carts = order.contains(&CARTS);
-        let mut disabled: Vec<String> = experiment_packs()
-            .filter(|pack| !carts || *pack != CARTS)
-            .map(str::to_owned)
-            .chain(off.iter().map(|pack| pack.id.clone()))
-            .collect();
-        disabled.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
-        Lists {
-            enabled: std::iter::once(VANILLA.to_owned())
-                .chain(carts.then(|| CARTS.to_owned()))
-                .chain(on.iter().map(|pack| pack.id.clone()))
-                .collect(),
-            disabled,
-        }
-    });
-    // A pack that wants an experiment can't be turned on, so it isn't offered.
-    let off = off
-        .into_iter()
-        .filter(|pack| pack.meta.features.is_empty())
-        .collect();
-    Ok(Selection { on, off, lists })
 }
