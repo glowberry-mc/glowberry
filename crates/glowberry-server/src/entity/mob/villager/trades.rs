@@ -159,13 +159,17 @@ impl Draw {
         let maps = world.searches_maps();
         let next = if let Some(id) = self.set.sequence {
             // Only publish a completed draw. A save, unload or job change
-            // during the search leaves the next trader at the same roll.
-            let mut rng = self.sequence.take().unwrap_or_else(|| world.sequence(id));
+            // during the search leaves the next trader at the same roll. So
+            // does a `/random` meanwhile, which the draw must not undo.
+            let mut rng = self
+                .sequence
+                .take()
+                .unwrap_or_else(|| world.hold_sequence(id));
             let next = self.roll(&mut rng, map, maps);
             if next.is_some() {
                 self.sequence = Some(rng);
             } else {
-                world.store_sequence(id, rng);
+                world.store_held_sequence(id, rng);
             }
             next
         } else {

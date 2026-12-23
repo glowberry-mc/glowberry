@@ -122,6 +122,12 @@ impl Game {
         (AUTOSAVE_SECONDS * rate) as u64
     }
 
+    /// The next save was timed at the pace of the last one. At a slower pace
+    /// it would come hours late. A faster pace still waits for it.
+    fn bring_autosave_closer(&mut self) {
+        self.next_autosave = self.next_autosave.min(self.ticks + self.autosave_ticks());
+    }
+
     /// Starts a tick, once a sprint that has run its course has been reported.
     pub(super) fn advance_pace(&mut self) {
         if self.pace.sprint_is_over() {
@@ -132,8 +138,7 @@ impl Game {
 
     pub(super) fn set_tick_rate(&mut self, rate: f32) {
         self.pace.set_rate(rate);
-        // A slower rate brings the next save closer. A faster one waits for it.
-        self.next_autosave = self.next_autosave.min(self.ticks + self.autosave_ticks());
+        self.bring_autosave_closer();
         self.broadcast(&self.pace.state());
     }
 
@@ -173,6 +178,7 @@ impl Game {
 
     pub(super) fn stop_sprinting(&mut self) -> Option<Report> {
         let sprint = self.pace.sprint.take()?;
+        self.bring_autosave_closer();
         let millis = sprint.began.elapsed().as_secs_f64() * 1000.0;
         let millis_per_tick = (millis / f64::from(sprint.ran.max(1))).max(0.001);
         Some(Report {

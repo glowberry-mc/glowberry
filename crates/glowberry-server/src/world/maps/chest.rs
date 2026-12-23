@@ -172,12 +172,14 @@ impl World {
                 continue;
             };
             let Chest {
-                block, mut roll, ..
+                block,
+                mut roll,
+                search,
             } = chests.remove(index);
             if let Some(block) = block {
                 self.open_inventories.close(block);
             }
-            roll.maps.answers.push(answer);
+            roll.maps.answers.push((search.query.target, answer));
             let pos = roll.pos;
             if let Some(storage) = self.roll_chest(roll) {
                 drops.push((pos, storage));

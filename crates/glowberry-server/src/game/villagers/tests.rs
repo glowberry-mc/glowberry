@@ -800,6 +800,93 @@ fn a_loading_destination_does_not_block_another_trade_sequence() {
     );
 }
 
+const MAP_TRADES: &str = "minecraft:trade_set/cartographer/level_2";
+
+/// A cartographer whose offers wait for a map search.
+fn searching(game: &mut Game) -> Slot {
+    let slot = summon(game, FIRST, 0);
+    let mob = game.entities.mob_mut(slot);
+    let trader = mob.id;
+    let v = mob.villager_mut().unwrap();
+    v.set_profession("minecraft:cartographer");
+    v.finalized = false;
+    v.settle_kind("minecraft:desert");
+    v.level = 2;
+    v.add_level_offers(&mut game.world, &mut game.trade_draws, trader, JOB_SITE, 2);
+    assert_eq!(game.trade_draws.len(), 1);
+    slot
+}
+
+/// Every sequence there is and where it stands.
+fn standing(game: &Game) -> Vec<(String, [i64; 2])> {
+    let mut all: Vec<_> = game
+        .world
+        .sequences()
+        .map(|id| (id.to_owned(), game.world.sequence(id).state()))
+        .collect();
+    all.sort();
+    all
+}
+
+#[test]
+fn a_finished_search_undoes_no_draw_or_reset() {
+    let (_dir, mut game) = village();
+    for (command, stands) in [
+        (
+            "random reset minecraft:trade_set/cartographer/level_2 12345",
+            true,
+        ),
+        // Back to where it already was.
+        (
+            "random reset minecraft:trade_set/cartographer/level_2",
+            true,
+        ),
+        (
+            "random value 1..100 minecraft:trade_set/cartographer/level_2",
+            true,
+        ),
+        ("random reset *", true),
+        ("random value 1..100 other:one", false),
+    ] {
+        crate::game::commands::console(&mut game, "random reset * 0");
+        let slot = searching(&mut game);
+        crate::game::commands::console(&mut game, command);
+        let before = standing(&game);
+        finish_draws(&mut game);
+        let villager = game.entities.mob(slot).villager().unwrap();
+        assert_eq!(villager.offers.as_ref().unwrap().len(), 2, "{command}");
+        let mut after = standing(&game);
+        assert_eq!(after == before, stands, "{command}");
+        after.retain(|(id, _)| id != MAP_TRADES);
+        assert!(after.iter().all(|other| before.contains(other)));
+        game.entities.remove_where(|_, current| current == slot);
+    }
+}
+
+#[test]
+fn a_reset_during_a_search_is_saved_and_the_trade_starts_over_from_it() {
+    let (dir, mut game) = village();
+    let slot = searching(&mut game);
+    let command = format!("random reset {MAP_TRADES} 12345");
+    crate::game::commands::console(&mut game, &command);
+    let reset = game.world.sequence(MAP_TRADES).state();
+    assert!(game.entities.mob(slot).villager().unwrap().offers.is_none());
+    game.save_and_flush();
+    game.shutdown_entities();
+    game.world.shutdown();
+
+    let mut game = open_game(&dir.0);
+    load(&mut game, CHUNK);
+    assert_eq!(game.world.sequence(MAP_TRADES).state(), reset);
+    let _packets = join_probe(&mut game, SECOND);
+    let slot = game.entities.mob_slots().next().unwrap();
+    assert!(game.use_villager(0, slot, true));
+    finish_draws(&mut game);
+    let villager = game.entities.mob(slot).villager().unwrap();
+    assert_eq!(villager.offers.as_ref().unwrap().len(), 2);
+    assert_ne!(game.world.sequence(MAP_TRADES).state(), reset);
+}
+
 #[test]
 fn only_a_trade_can_start_a_level_up_and_a_save_can_resume_it() {
     let (_dir, mut game) = village();

@@ -672,6 +672,118 @@ fn a_slower_rate_brings_the_next_save_closer() {
     replay.game.shutdown();
 }
 
+/// A save during a sprint is timed for the sprint's speed.
+#[test]
+fn the_end_of_a_sprint_brings_the_next_save_closer() {
+    for (sprint, end) in [
+        ("tick sprint 2", ""),
+        ("tick sprint 1d", "tick sprint stop"),
+        ("tick sprint 1d", "tick freeze"),
+    ] {
+        let mut replay = flat_world();
+        for _ in 0..crate::game::stats::SAMPLE {
+            replay
+                .game
+                .record_tick(std::time::Duration::from_micros(100));
+        }
+        replay.game.next_autosave = replay.game.ticks + 1;
+        replay.say(0, sprint, 4);
+        replay.tick();
+        assert!(replay.game.next_autosave > replay.game.ticks + 1_000_000);
+        if end.is_empty() {
+            replay.tick();
+            replay.tick();
+        } else {
+            replay.say(0, end, 4);
+        }
+        assert!(!replay.game.pace.sprinting());
+        assert_eq!(replay.game.next_autosave, replay.game.ticks + 6000, "{end}");
+        replay.game.shutdown();
+    }
+}
+
+/// What the mobs and the two music blocks would save.
+fn stored(replay: &mut Replay) -> Vec<Compound> {
+    let entities = &mut replay.game.entities;
+    let slots: Vec<_> = entities.mob_slots().collect();
+    let mut stored: Vec<_> = slots
+        .into_iter()
+        .map(|slot| entities.snapshot(slot).unwrap().into_nbt().unwrap())
+        .collect();
+    let world = &replay.game.world;
+    for pos in [JUKEBOX, NOTE_BLOCK] {
+        if let Some(block) = world.block_entity(pos) {
+            stored.push(block.data.save_nbt(pos, world.game_time()));
+        }
+    }
+    stored
+}
+
+const JUKEBOX: BlockPos = BlockPos::new(6, -60, 4);
+const NOTE_BLOCK: BlockPos = BlockPos::new(4, -60, 12);
+
+#[test]
+fn an_allay_with_a_tune_on_its_way_stands_still_in_a_freeze() {
+    let mut replay = flat_world();
+    for command in [
+        "gamerule spawn_mobs false",
+        "setblock 4 -60 12 note_block",
+        "setblock 6 -60 4 jukebox{RecordItem:{id:\"minecraft:music_disc_cat\",count:1}}",
+        "summon allay 4.5 -59 4.5 {equipment:{mainhand:{id:\"minecraft:diamond\",count:1}}}",
+        "summon item 7.5 -60 6.5 {Item:{id:\"minecraft:diamond\",count:1}}",
+    ] {
+        replay.say(0, command, 4);
+    }
+    replay.tick();
+    replay.say(0, "setblock 5 -60 12 redstone_block", 4);
+    for _ in 0..3 {
+        replay.tick();
+    }
+    replay.say(0, "tick freeze", 4);
+    replay.tick();
+    let before = stored(&mut replay);
+    let flight = before[0].compound("listener").unwrap().compound("event");
+    assert!(flight.is_some(), "{before:?}");
+    for _ in 0..80 {
+        replay.tick();
+    }
+    assert_eq!(stored(&mut replay), before);
+    replay.say(0, "tick step 20", 4);
+    for _ in 0..20 {
+        replay.tick();
+    }
+    let after = stored(&mut replay);
+    assert_ne!(after[0].list("Pos"), before[0].list("Pos"));
+    let flight = after[0]
+        .compound("listener")
+        .and_then(|l| l.compound("event"));
+    assert!(flight.is_none(), "{after:?}");
+    replay.game.shutdown();
+}
+
+#[test]
+fn only_the_work_counts_as_handling_time() {
+    use std::time::Duration;
+    let mut replay = flat_world();
+    let (send, events) = std::sync::mpsc::channel();
+    let mut handling = Duration::ZERO;
+    let mut next = |wait| crate::game::handle_next(&mut replay.game, &events, wait, &mut handling);
+    assert!(next(Duration::from_millis(5)));
+    assert_eq!(handling, Duration::ZERO);
+    send.send(crate::game::Event::Leave { conn: 9 }).unwrap();
+    let mut next = |wait| crate::game::handle_next(&mut replay.game, &events, wait, &mut handling);
+    assert!(next(Duration::from_secs(60)));
+    assert!(handling > Duration::ZERO);
+    drop(send);
+    assert!(!crate::game::handle_next(
+        &mut replay.game,
+        &events,
+        Duration::from_secs(60),
+        &mut handling
+    ));
+    replay.game.shutdown();
+}
+
 /// The draw is vanilla's, which gives every sequence the same one here.
 #[test]
 fn sequences_can_leave_out_the_seed_and_their_name() {

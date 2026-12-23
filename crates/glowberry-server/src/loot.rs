@@ -208,11 +208,13 @@ pub fn interaction_drops(
     drops
 }
 
-/// Answers from the structure worker, in loot roll order.
+/// Answers from the structure worker.
 #[derive(Default)]
 pub struct ChestMaps {
     pub biome: Option<&'static str>,
-    pub answers: Vec<Option<Compound>>,
+    /// The sequence can move on during a search, and the roll with it, so
+    /// an answer only counts for the target it was found for.
+    pub answers: Vec<(glowberry_data::villagers::MapTarget, Option<Compound>)>,
     pub waiting: Option<glowberry_data::villagers::MapTarget>,
     pub search: bool,
 }
@@ -383,10 +385,11 @@ fn fill(
     let mut rolled = Vec::new();
     let mut context = Context::block(context);
     context.biome = maps.biome;
-    let mut answers = maps.answers.iter();
+    let mut answers: Vec<_> = maps.answers.iter().collect();
     roll_table(table, &context, rng, &mut |drop| {
         if let Some(target) = drop.map {
-            match answers.next() {
+            let answer = answers.iter().position(|(sought, _)| *sought == target);
+            match answer.map(|index| &answers.remove(index).1) {
                 Some(Some(components)) => {
                     let mut components = components.clone();
                     if let Some(name) = drop.name {
@@ -1972,6 +1975,55 @@ fn replay_vanilla_loot_fill() {
         recording::check_slots(&items, fields, row);
     }
     assert_eq!(trace.lines().count(), 32);
+}
+
+/// Something can draw from the table's sequence during a map search.
+#[test]
+fn an_answer_only_fills_the_map_it_was_sought_for() {
+    let fill = |seed, maps: &mut ChestMaps| {
+        let mut items = vec![ItemStack::EMPTY; 27];
+        fill_container(
+            "minecraft:chests/abandoned_camp_common_chest",
+            seed,
+            &Breaking {
+                state: glowberry_data::block::CHEST,
+                pos: BlockPos::new(0, 140, 0),
+                tool: &ItemStack::EMPTY,
+                breaker: false,
+                metadata: None,
+                luck: 0.,
+                explosion_radius: None,
+                block_at: &|_| glowberry_data::block::AIR,
+            },
+            &mut Rng::seeded(0),
+            &mut items,
+            maps,
+        );
+        let mut names = items.iter().map(|item| item.item().name());
+        names.any(|name| name == "minecraft:abandoned_camp_map")
+    };
+    let mut maps = ChestMaps {
+        search: true,
+        ..Default::default()
+    };
+    let mut seeds = (1..).filter_map(|seed| {
+        let mut maps = ChestMaps {
+            search: true,
+            ..Default::default()
+        };
+        fill(seed, &mut maps);
+        Some((seed, maps.waiting?))
+    });
+    let (_, first) = seeds.next().unwrap();
+    let (seed, second) = seeds.find(|&(_, target)| target != first).unwrap();
+    for target in [first, second] {
+        assert!(!fill(seed, &mut maps));
+        assert_eq!(maps.waiting.take(), Some(second));
+        let map = Compound::new().with("minecraft:map_id", 0);
+        maps.answers.push((target, Some(map)));
+    }
+    assert!(fill(seed, &mut maps));
+    assert_eq!(maps.waiting, None);
 }
 
 /// Where a block entity keeps the name `copy_components` reads: skulls under

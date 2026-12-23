@@ -504,6 +504,7 @@ impl World {
             sequences,
             save_sequences,
             sequences_changed: false,
+            held_sequences: Default::default(),
             stopwatches: super::stopwatches::Stopwatches::load(
                 self.io
                     .files()

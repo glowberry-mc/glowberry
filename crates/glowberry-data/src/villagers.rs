@@ -69,7 +69,7 @@ pub enum Modifier {
     ExplorationMap(MapTarget),
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MapTarget {
     pub structures: &'static [&'static str],
     pub decoration: &'static str,
