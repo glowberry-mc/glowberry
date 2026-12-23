@@ -128,22 +128,41 @@ impl Replay {
     }
 
     pub(super) fn join(&mut self, name: &str) {
+        let (joining, packets) = self.joining(name);
+        self.game.join(joining, Ok(None));
+        self.welcome(name, packets);
+    }
+
+    /// Joins with the file an earlier visit left.
+    pub(super) fn rejoin(&mut self, name: &str) {
+        let (joining, packets) = self.joining(name);
+        let conn = joining.conn;
+        self.game.begin_join(joining);
+        while self.game.locate(conn).is_none() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            self.tick();
+        }
+        self.welcome(name, packets);
+    }
+
+    fn joining(&self, name: &str) -> (crate::game::Joining, OutboundReceiver) {
         let (out, packets) = crate::net::play_channel();
-        self.game.join(
-            crate::game::Joining {
-                conn: self.players.len() as u64 + 1,
-                ip: std::net::Ipv4Addr::LOCALHOST.into(),
-                uuid: uuid::Uuid::from_u128(self.players.len() as u128 + 1),
-                name: name.to_owned(),
-                properties: Vec::new(),
-                client: ClientInformation {
-                    view_distance: self.view,
-                    ..Default::default()
-                },
-                out,
+        let joining = crate::game::Joining {
+            conn: self.players.len() as u64 + 1,
+            ip: std::net::Ipv4Addr::LOCALHOST.into(),
+            uuid: uuid::Uuid::from_u128(self.players.len() as u128 + 1),
+            name: name.to_owned(),
+            properties: Vec::new(),
+            client: ClientInformation {
+                view_distance: self.view,
+                ..Default::default()
             },
-            Ok(None),
-        );
+            out,
+        };
+        (joining, packets)
+    }
+
+    fn welcome(&mut self, name: &str, packets: OutboundReceiver) {
         if name == "Alice" {
             let uuid = uuid::Uuid::from_u128(1);
             let admin = &self.game.shared.admin;
@@ -390,7 +409,7 @@ impl Replay {
     }
 
     /// Whether a condition holds, asked as the console would.
-    fn test(&mut self, condition: &str) -> bool {
+    pub(super) fn test(&mut self, condition: &str) -> bool {
         let command = format!("execute {condition}");
         let parsed = self.game.commands.dispatcher.parse(&command, 0, 4);
         let run = parsed.execute.filter(|_| parsed.cursor == command.len());
@@ -857,4 +876,68 @@ fn completions_match_vanilla() {
         assert_eq!(r.varint().unwrap(), id::COMMAND_SUGGESTIONS);
         assert_eq!(r.bytes(r.remaining()).unwrap(), hex(expected), "{input:?}");
     }
+}
+
+/// What `data get` shows, with nothing left of the order it came in. A stack
+/// that was summoned without a count has one.
+pub(super) fn shown(text: &str) -> Option<Tag> {
+    let mut tag = snbt::parse(&mut Cursor::new(text, 0)).ok()?;
+    count_stacks(&mut tag);
+    Some(tag)
+}
+
+fn count_stacks(tag: &mut Tag) {
+    let items = glowberry_data::StaticRegistry::get("minecraft:item").unwrap();
+    match tag {
+        Tag::Compound(fields) => {
+            let item = fields.str("id").is_some_and(|id| items.id_of(id).is_some());
+            if item && !fields.contains("count") && !fields.contains("base") {
+                fields.insert("count", 1);
+            }
+            let keys: Vec<_> = fields.iter().map(|(key, _)| key.to_owned()).collect();
+            for key in keys {
+                count_stacks(fields.get_mut(&key).unwrap());
+            }
+        }
+        Tag::List(list) => list.iter_mut().for_each(count_stacks),
+        _ => {}
+    }
+}
+
+/// Whether two values are the same, give or take a little.
+pub(super) fn alike(ours: &Tag, theirs: &Tag) -> bool {
+    match (ours, theirs) {
+        (Tag::Compound(ours), Tag::Compound(theirs)) => {
+            ours.len() == theirs.len()
+                && ours
+                    .iter()
+                    .all(|(key, tag)| theirs.get(key).is_some_and(|other| alike(tag, other)))
+        }
+        (Tag::List(ours), Tag::List(theirs)) => {
+            ours.len() == theirs.len() && ours.iter().zip(theirs.iter()).all(|(a, b)| alike(a, b))
+        }
+        _ => match (ours.as_double(), theirs.as_double()) {
+            (Some(a), Some(b)) => (a - b).abs() < 2e-3 || a == b,
+            _ => ours == theirs,
+        },
+    }
+}
+
+/// Whether a list of attributes says what vanilla's does about those that
+/// were changed. Vanilla also lists the ones something has only looked at.
+pub(super) fn changed_alike(ours: Option<&Tag>, theirs: Option<&Tag>) -> bool {
+    let entries = |list: Option<&Tag>| list.and_then(Tag::as_list).unwrap_or_default().to_vec();
+    let (ours, theirs) = (entries(ours), entries(theirs));
+    let named = |list: &[Tag], entry: &Tag| {
+        let id = entry.as_compound().and_then(|entry| entry.str("id"));
+        list.iter()
+            .find(|other| other.as_compound().and_then(|other| other.str("id")) == id)
+            .cloned()
+    };
+    ours.iter()
+        .all(|entry| named(&theirs, entry).is_some_and(|other| alike(entry, &other)))
+        && theirs.iter().all(|entry| {
+            let changed = entry.as_compound().is_some_and(|e| e.contains("modifiers"));
+            !changed || named(&ours, entry).is_some()
+        })
 }

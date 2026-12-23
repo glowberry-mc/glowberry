@@ -370,6 +370,7 @@ impl Game {
             // A removed vehicle leaves its passenger at the last seat position.
             if player.controls.vehicle != 0 && gone.contains(&player.controls.vehicle) {
                 player.controls = Default::default();
+                player.send_teleport(player.position, [0.; 2], super::riding::KEEP_ALL);
             }
             if player.bobber.is_some_and(|id| gone.contains(&id.get())) {
                 player.bobber = None;

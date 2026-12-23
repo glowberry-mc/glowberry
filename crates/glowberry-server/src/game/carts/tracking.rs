@@ -39,7 +39,7 @@ pub(in crate::game) fn pairing(cart: &Cart) -> SmallVec<[Bytes; 3]> {
     if cart.fuse >= 0 {
         out.push(encode(&play::EntityEvent {
             entity_id: cart.id,
-            event: 10,
+            event: super::PRIMED,
         }));
     }
     out

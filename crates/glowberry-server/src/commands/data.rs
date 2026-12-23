@@ -48,7 +48,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
         let value = Builder::argument("value", CommandArgument::NbtTag).executes(modify);
         node.then(from)
             .then(string)
-            .then(compute::sources(modify))
+            .then(compute::sources(modify, false))
             .then(literal("value").then(value))
     };
     let get = holders(literal("get"), "target", |target| {

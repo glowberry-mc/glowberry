@@ -503,21 +503,25 @@ impl Game {
             mining_fatigue: player.effects.level("minecraft:mining_fatigue").min(255) as u8,
             ..MiningModifiers::default()
         };
-        let efficiency =
+        let efficiency = player.tuned("minecraft:mining_efficiency", || {
             enchanting::attribute_value(tool, enchanting::MAIN, "minecraft:mining_efficiency", 0.0)
-                as f32;
+        }) as f32;
         let submerged = if physics::eyes_in_water(&self.world, player.eye_position()) {
-            enchanting::attribute_value(
-                player.inventory.slot(5),
-                enchanting::HEAD,
-                "minecraft:submerged_mining_speed",
-                0.2,
-            ) as f32
+            player.tuned("minecraft:submerged_mining_speed", || {
+                enchanting::attribute_value(
+                    player.inventory.slot(5),
+                    enchanting::HEAD,
+                    "minecraft:submerged_mining_speed",
+                    0.2,
+                )
+            }) as f32
         } else {
             1.0
         };
+        let speed = player.tuned("minecraft:block_break_speed", || 1.0) as f32;
         let tool = (!tool.is_empty()).then(|| tool.item());
         destroy_progress_with_attributes(state.block(), tool, modifiers, efficiency, submerged)
+            * speed
     }
 
     pub(super) fn drop_removed_block_entity(
@@ -607,7 +611,7 @@ impl Game {
             return None;
         }
         let tool = player.inventory.main_hand().clone();
-        let luck = player.effects.luck();
+        let luck = player.luck();
         let actor = Actor {
             operator,
             ..player.actor()
@@ -1270,10 +1274,7 @@ impl Game {
     pub(super) fn hurt_from_landing(&mut self, index: usize, landing: vitals::Landing) {
         let player = &self.players[index];
         if !player.may_fly() {
-            let (kind, damage) = landing.damage(
-                player.effects.level("minecraft:jump_boost"),
-                player.crouching(),
-            );
+            let (kind, damage) = landing.damage(player.fall_care(), player.crouching());
             if damage > 0.0 {
                 self.players[index].vitals.last_fall_distance = landing.distance;
                 self.hurt(index, kind, damage);
@@ -1553,6 +1554,14 @@ impl Game {
                 );
             }
         }
+        for (value, name) in defence
+            .iter_mut()
+            .zip(["minecraft:armor", "minecraft:armor_toughness"])
+        {
+            if !kind.has(damage_tags::BYPASSES_ARMOR) {
+                *value = player.tuned(name, || f64::from(*value)) as f32;
+            }
+        }
         // Immunity prevents waking, but the cooldown on a previous hit does not.
         self.wake_player(index);
         let player = &mut self.players[index];
@@ -1577,11 +1586,7 @@ impl Game {
             let after_armour = hit * (1.0 - armour.clamp(0.0, 1.0));
             resisted = after_armour * (1.0 - resistance);
             let damage = after_armour * (1.0 - protection.clamp(0.0, 20.0) / 25.0) * resistance;
-            health_damage = if kind.has(damage_tags::BYPASSES_INVULNERABILITY) {
-                damage
-            } else {
-                player.effects.absorb(damage)
-            };
+            health_damage = player.effects.absorb(damage);
             health_damage
         }) else {
             return false;
@@ -1624,7 +1629,7 @@ impl Game {
                 source_type,
                 source_cause_id: attack.cause.map(|(id, _)| id),
                 source_direct_id: attack.direct,
-                source_position: None,
+                source_position: attack.position,
             });
             self.players.iter().for_each(|p| p.send_bytes(body.clone()));
         }
@@ -1636,7 +1641,7 @@ impl Game {
         if animate {
             let player = &self.players[index];
             if !kind.has(damage_tags::NO_KNOCKBACK)
-                && let Some((_, pos)) = attack.cause
+                && let Some(pos) = attack.origin()
             {
                 let [mut dx, mut dz] = attack
                     .direction
@@ -1663,15 +1668,16 @@ impl Game {
                     });
                 }
             }
-            if !protected
-                && blocked == 0.
-                && (attack.cause.is_some() || kind.has(damage_tags::IS_EXPLOSION))
-            {
+            if !protected && blocked == 0. {
                 let sound = if player.vitals.is_dead() {
                     "minecraft:entity.player.death"
                 } else {
-                    "minecraft:entity.player.hurt"
+                    kind.player_hurt_sound()
                 };
+                let pos = player.position;
+                if kind == DamageKind::Thorns {
+                    self.entity_sound_from("minecraft:enchant.thorns.hit", pos, 1., 1., 7);
+                }
                 self.combat_sound_except(index, sound);
             }
         }
@@ -1756,7 +1762,12 @@ impl Game {
             ))
             .then_some(weapon.as_ref())
             .flatten();
-            self.die(index, attack.cause.map(|(id, _)| id), named);
+            self.die(
+                index,
+                attack.cause.map(|(id, _)| id),
+                named,
+                attack.direct.is_some(),
+            );
         }
         if motion != [0.0; 3] {
             self.players[index].set_motion(motion);
@@ -1787,7 +1798,8 @@ impl Game {
     }
 
     /// Send the death screen and the announcement before dropping the inventory.
-    fn die(&mut self, index: usize, attacker: Option<i32>, weapon: Option<&ItemStack>) {
+    /// `shot` is whether there is something that hit them to name.
+    fn die(&mut self, index: usize, attacker: Option<i32>, weapon: Option<&ItemStack>, shot: bool) {
         self.world.caused_event(
             &self.rules,
             glowberry_data::game_event::ENTITY_DIE,
@@ -1861,7 +1873,11 @@ impl Game {
                 format!("{key}.message"),
                 [
                     name.into(),
-                    Text::translate(format!("{key}.link"), []).into(),
+                    Text::translate(
+                        "chat.square_brackets",
+                        [Text::translate(format!("{key}.link"), []).into()],
+                    )
+                    .into(),
                 ],
             )
         } else if let Some(slot) = mob {
@@ -1887,7 +1903,7 @@ impl Game {
                 .get(EntityTypeId(player.combat.attacker_type))
                 .map_or("entity.minecraft.player", |ty| ty.translation());
             attributed_death(key, name, Text::translate(translation, []), None)
-        } else if kind == DamageKind::Arrow {
+        } else if kind == DamageKind::Arrow && shot {
             Text::translate(
                 key,
                 [
@@ -2009,6 +2025,8 @@ impl Game {
         player.cooldowns = Default::default();
         player.stance = Stance::Standing;
         player.effects = crate::effects::Effects::default();
+        player.respawn_attributes();
+        player.vitals.health = player.max_health();
         player.frozen_ticks = 0;
         player.air = 300;
         player.sent_vitals = None;
@@ -2017,6 +2035,7 @@ impl Game {
         player.tracking.clear();
         player.remove_untracked_bars();
         player.send(&player.abilities());
+        player.changed_attributes(|body| player.send_bytes(body));
         player.sync_experience();
         player.orb_delay = 0;
         player.send(&SetHeldSlot(player.inventory.selected() as i32));
@@ -2094,15 +2113,15 @@ impl Game {
         if player.vitals.is_dead() {
             return;
         }
+        let max_health = player.max_health();
         let natural_regeneration = self
             .world
             .game_rules()
             .get_bool("minecraft:natural_health_regeneration", true);
-        if let Some(damage) = player.vitals.tick_food(
-            difficulty,
-            natural_regeneration,
-            player.effects.player_max_health(),
-        ) {
+        if let Some(damage) = player
+            .vitals
+            .tick_food(difficulty, natural_regeneration, max_health)
+        {
             self.hurt(index, DamageKind::Starve, damage);
         }
     }
@@ -2157,7 +2176,7 @@ mod tests {
                 distance: 10.,
                 rule: rules.landing(floor),
             }
-            .damage(0, crouching)
+            .damage([vitals::SAFE_FALL_DISTANCE, 1.], crouching)
             .1
         };
         assert_eq!(damage(block::HAY_BLOCK, false), 1.);

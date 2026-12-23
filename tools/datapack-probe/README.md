@@ -128,3 +128,38 @@ GLOWBERRY_RELOAD_TRACE="$ref" cargo test -p glowberry-server --lib datapacks::te
 
 Each takes one to two minutes and they can run side by side. The replay names
 the steps it leaves out and why.
+
+## Entity commands
+
+`entity_commands.py` records `/attribute`, `/damage`, `/ride`, `/rotate`, `/enchant`,
+`/swing`, `/compute` and `/setblock` over the same block: the replies, the outcome, the
+state left behind and the packets two players are sent. The world stands still
+between commands, so only what a command did shows. Use one fresh directory per mode:
+
+```sh
+for mode in attributes attribute_ranges attribute_bases0 attribute_bases1 attribute_bases2 \
+  attribute_sent attribute_clients attribute_lives damage damage_kinds0 damage_kinds1 \
+  damage_kinds2 damage_types0 damage_types1 damage_types2 damage_players damage_rules \
+  deaths deadly ride ride_kinds0 ride_kinds1 ride_turns ride_facing rotate enchant swing \
+  swing_turns compute_command compute_invalid same_block completions saves; do
+  python3 tools/datapack-probe/entity_commands.py "$ref/$mode" "$mode"
+done
+tools/run-java.sh tools/scoreboard-probe/ScoreboardProbe.java "$ref/trees" entities
+GLOWBERRY_DATA_TRACE="$ref" GLOWBERRY_ENTITY_COMMAND_TRACE="$ref" \
+  cargo test -p glowberry-server --lib -- data::recorded entity_replay
+```
+
+| Mode | What it records |
+| --- | --- |
+| `attributes`, `attribute_ranges`, `attribute_bases*` | Every subcommand, the range of each attribute and the bases of every mob |
+| `attribute_sent`, `attribute_clients`, `attribute_lives` | What clients are told, and what lasts through a relog, a death and the End |
+| `damage`, `damage_kinds*`, `damage_types*`, `damage_rules` | Every damage type on everything that can or can't be hurt, by difficulty and game rule |
+| `damage_players`, `deaths`, `deadly` | Shields, totems, death messages and deaths in the middle of a function or a selector's list |
+| `ride`, `ride_kinds*` | Every kind of vehicle, stacks, loops, dead, distant and spectating riders |
+| `ride_turns`, `ride_facing`, `rotate`, `swing_turns` | Which way things face, before and after a tick |
+| `compute_command`, `compute_invalid` | Each context, and what it refuses |
+| `same_block` | A comparator beside a block that is set again with other data |
+
+`known` in `commands/entity_replay.rs` and `commands/data/recorded.rs` lists where the two
+differ. Vanilla takes a dead player's body away after a second, puts a mob's gear on in
+its first tick and lets mobs without AI keep their speed.

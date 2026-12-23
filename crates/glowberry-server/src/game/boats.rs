@@ -160,12 +160,12 @@ impl Game {
         self.position_player(index, Vehicle::Boat(slot));
     }
 
-    pub(super) fn hurt_boat(&mut self, slot: Slot, damage: f32, creative: bool) {
+    pub(super) fn hurt_boat(&mut self, slot: Slot, damage: f32, creative: bool) -> bool {
         let boat = self.entities.boat_mut(slot);
         if boat.removed
             || !creative && boat.cargo.data().and_then(|n| n.bool("Invulnerable")) == Some(true)
         {
-            return;
+            return false;
         }
         boat.hurt += damage * 10.;
         boat.hurt_ticks = 10;
@@ -174,6 +174,7 @@ impl Game {
         if creative || boat.hurt > 40. {
             self.destroy_vehicle(slot, !creative);
         }
+        true
     }
 
     fn boat_obstacles(&self, slot: Slot, velocity: [f64; 3]) -> SmallVec<[Aabb; 2]> {

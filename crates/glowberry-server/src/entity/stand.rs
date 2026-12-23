@@ -7,6 +7,7 @@ use glowberry_nbt::Compound;
 use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
 
 use super::{
+    attributes,
     current::Immersion,
     mob::{FLOAT_DEPTH, block_at, sink},
     physics::{self, BubbleContact, BubbleSurfaces, Terrain},
@@ -334,51 +335,60 @@ impl Stand {
 
     /// A saved attribute with its modifiers.
     pub fn attribute(&self, name: &str, default: f64) -> f64 {
-        let Some(entry) = self
-            .extra
-            .as_ref()
-            .and_then(|nbt| nbt.list("attributes"))
-            .into_iter()
-            .flatten()
-            .filter_map(glowberry_nbt::Tag::as_compound)
-            .find(|entry| entry.str("id") == Some(name))
-        else {
+        let Some(entry) = attributes::entry(self.extra.as_deref(), name) else {
             return default;
         };
-        let mut base = entry.double("base").unwrap_or(default);
-        let (mut relative, mut total) = (1.0, 1.0);
-        for modifier in entry
-            .list("modifiers")
-            .into_iter()
-            .flatten()
-            .filter_map(glowberry_nbt::Tag::as_compound)
-        {
-            let amount = modifier.double("amount").unwrap_or_default();
-            match modifier.str("operation") {
-                Some("add_value") => base += amount,
-                Some("add_multiplied_base") => relative += amount,
-                Some("add_multiplied_total") => total *= 1.0 + amount,
-                _ => {}
-            }
-        }
-        // A save can hold NaN, or infinities that make one.
-        let value = base * relative * total;
-        if value.is_nan() { default } else { value }
+        let base = attributes::base(entry).unwrap_or(default);
+        attributes::value(name, base, || attributes::modifiers(Some(entry)))
+    }
+
+    /// See [`crate::vitals::Landing::damage`].
+    pub fn fall_care(&self) -> [f64; 2] {
+        let boost = f64::from(self.effects.level("minecraft:jump_boost"));
+        [
+            self.attribute("minecraft:safe_fall_distance", 3.) + boost,
+            self.attribute("minecraft:fall_damage_multiplier", 1.),
+        ]
+    }
+
+    /// What a stand starts with. Players have a few more.
+    pub fn default_attribute(name: &str) -> Option<f64> {
+        Some(match name {
+            "minecraft:max_health" => f64::from(HEALTH),
+            "minecraft:gravity" => GRAVITY,
+            "minecraft:step_height" | "minecraft:waypoint_transmit_range" => 0.,
+            "minecraft:movement_speed" => 0.7,
+            "minecraft:attack_damage"
+            | "minecraft:attack_speed"
+            | "minecraft:block_break_speed"
+            | "minecraft:block_interaction_range"
+            | "minecraft:luck"
+            | "minecraft:mining_efficiency"
+            | "minecraft:sneaking_speed"
+            | "minecraft:submerged_mining_speed"
+            | "minecraft:sweeping_damage_ratio"
+            | "minecraft:waypoint_receive_range" => return None,
+            _ => attributes::player_base(name)?,
+        })
+    }
+
+    pub fn change_attribute(&mut self, name: &str, change: attributes::Change<'_>) {
+        let base = Self::default_attribute(name).unwrap_or_default();
+        let mut extra = self.extra.take().unwrap_or_default();
+        attributes::change(Arc::make_mut(&mut extra), name, base, change);
+        self.extra = (!extra.is_empty()).then_some(extra);
+        self.read_attributes();
     }
 
     /// Keeps the attributes a tick needs beside the pose instead of
     /// searching the saved list for them.
     pub fn read_attributes(&mut self) {
-        self.scale = self.attribute("minecraft:scale", 1.0).clamp(0.0625, 16.0) as f32;
-        self.gravity = self
-            .attribute("minecraft:gravity", GRAVITY)
-            .clamp(-1.0, 1.0);
+        self.scale = self.attribute("minecraft:scale", 1.0) as f32;
+        self.gravity = self.attribute("minecraft:gravity", GRAVITY);
     }
 
     pub fn max_health(&self) -> f32 {
-        let base = self
-            .attribute("minecraft:max_health", f64::from(HEALTH))
-            .clamp(1.0, 1024.0);
+        let base = self.attribute("minecraft:max_health", f64::from(HEALTH));
         self.effects.health_with_boost(base) as f32
     }
 

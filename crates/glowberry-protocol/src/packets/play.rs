@@ -930,6 +930,22 @@ impl Clientbound for PlayerLookAt {
     }
 }
 
+/// Turns the player, each angle either to a value or by one.
+pub struct PlayerRotation {
+    pub angles: [f32; 2],
+    pub relative: [bool; 2],
+}
+
+impl Clientbound for PlayerRotation {
+    const ID: i32 = clientbound::PLAYER_ROTATION;
+    fn write(&self, out: &mut BytesMut) {
+        for (angle, relative) in self.angles.into_iter().zip(self.relative) {
+            out.put_f32(angle);
+            out.put_bool(relative);
+        }
+    }
+}
+
 pub struct PlayerAbilities {
     pub invulnerable: bool,
     pub flying: bool,

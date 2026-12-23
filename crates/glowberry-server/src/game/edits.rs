@@ -226,6 +226,11 @@ impl Game {
         let before = seen.then(|| Look::of(&self.entities, slot, kinds));
         let frame = (slot.pool() == FRAMES).then(|| self.entities.frame(slot).clone());
         let homes = self.entities.villager_places(slot);
+        let listed = |entities: &Entities| {
+            let extra = entities.saved_fields(slot).1;
+            extra.and_then(|data| data.get("attributes")).cloned()
+        };
+        let attributes = listed(&self.entities);
 
         let now = self.world.game_time();
         let mobs = self.world.mob_registry();
@@ -266,6 +271,10 @@ impl Game {
         }
         if let Some(before) = before {
             self.show_edit(slot, before, kinds);
+        }
+        let edited = listed(&self.entities);
+        if attributes != edited {
+            self.attributes_edited(slot, attributes, edited);
         }
         true
     }

@@ -47,9 +47,18 @@ pub(crate) struct HitSource {
     pub direction: Option<[f64; 2]>,
     pub push: [f64; 3],
     pub melee_knockback: f64,
+    /// Where it came from, if that isn't where whoever did it stands.
+    pub position: Option<[f64; 3]>,
+    /// From a command, which can hit a mob without hurting it.
+    pub ordered: bool,
 }
 
 impl HitSource {
+    /// What a victim is knocked away from, and a shield has to face.
+    pub fn origin(&self) -> Option<[f64; 3]> {
+        self.position.or(self.cause.map(|(_, at)| at))
+    }
+
     pub fn melee(attacker: Option<(i32, [f64; 3])>) -> Self {
         Self {
             cause: attacker,

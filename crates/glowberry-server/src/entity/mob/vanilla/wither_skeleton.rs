@@ -7,7 +7,10 @@ const WITHER: &str = "minecraft:wither";
 
 pub(super) static WITHER_SKELETON: MobType = MobType {
     attributes: &[],
-    riding: &SKELETON_RIDER,
+    riding: &Riding {
+        rider_offset: |_| 0.875,
+        ..Riding::DEFAULT
+    },
     translation: "entity.minecraft.wither_skeleton",
     max_health: 20.0,
     width: 0.7_f32 as f64,

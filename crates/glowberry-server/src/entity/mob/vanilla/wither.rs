@@ -85,14 +85,10 @@ pub(super) static WITHER: MobType = MobType {
             progress,
             last_progress: |mob| &mut mob.data_mut::<Heads>().unwrap().last_progress,
         }),
-        immune: Some(|mob, kind| {
+        immune: Some(|mob, kind, shot| {
             remaining(mob) > 0
                 || kind.has(tags::damage_type::WITHER_IMMUNE_TO)
-                || (mob.health <= mob.max_health() / 2.
-                    && matches!(
-                        kind.registry_name(),
-                        "minecraft:arrow" | "minecraft:trident"
-                    ))
+                || shot && mob.health <= mob.max_health() / 2.
         }),
         // A freshly dropped star lasts twice as long as ordinary loot.
         death_drop: Some(|_| {

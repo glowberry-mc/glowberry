@@ -337,7 +337,7 @@ impl Game {
         hand: Hand,
         mut paid: Vec<u128>,
     ) {
-        let luck = self.players[index].effects.luck();
+        let luck = self.players[index].luck();
         let items = crate::loot::command_roll(
             &mut self.world,
             &config.table,

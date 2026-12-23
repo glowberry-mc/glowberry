@@ -543,11 +543,13 @@ impl Game {
             if let Some(data) = &data {
                 other.send_bytes(data.clone());
             }
+            player.changed_attributes(|body| other.send_bytes(body));
             other.send(&play::SetEquipment {
                 entity_id: player.entity_id,
                 slots: &player.equipment(),
             });
             player.send(&other.add_entity(self.player_entity_type));
+            other.changed_attributes(|body| player.send_bytes(body));
             player.send(&play::SetEquipment {
                 entity_id: other.entity_id,
                 slots: &other.equipment(),

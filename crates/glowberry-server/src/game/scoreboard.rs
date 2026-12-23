@@ -206,7 +206,7 @@ impl Player {
             "minecraft:waypoint_receive_range"
         };
         range(
-            self.data.as_ref().map(|data| &data.data),
+            self.attributes.as_deref(),
             key,
             60_000_000.,
             self.equipment(),

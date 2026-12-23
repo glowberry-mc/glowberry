@@ -7,6 +7,7 @@
 //! are handed out once and never reused.
 
 pub mod arrow;
+pub mod attributes;
 pub mod boat;
 pub mod bobber;
 pub mod cart;
@@ -200,6 +201,9 @@ pub struct Entities {
     pub links: riding::Links,
     /// Victim id to attacker id and victim tick. Only mobs hit in this session need an entry.
     pub(crate) attackers: HashMap<i32, (i32, u32)>,
+    /// Those a command gave a new maximum health. What they have over it goes
+    /// on their next turn.
+    pub(crate) refitted: std::collections::HashSet<i32>,
     /// Short-lived neutral anger activation / scan delay per mob entity id.
     pub(crate) neutral_pending: HashMap<i32, mob::PendingAnger>,
     /// Active door-breaking progress per mob entity id.
@@ -1101,6 +1105,7 @@ impl Entities {
             let (id, _, pos) = self.identity(slot);
             unfile(&mut self.sections, section_of(pos), slot);
             self.by_id.remove(&id);
+            self.refitted.remove(&id);
             if slot.is_mob() {
                 self.attackers.remove(&id);
                 self.neutral_pending.remove(&id);

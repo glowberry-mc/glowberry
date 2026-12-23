@@ -134,6 +134,12 @@ const SKELETON_RIDER: Riding = Riding {
     ..Riding::DEFAULT
 };
 
+/// Vexes and allays hover just above their seat.
+const SPRITE_RIDER: Riding = Riding {
+    rider_offset: |_| -0.04_f32 as f64,
+    ..Riding::DEFAULT
+};
+
 static PIG: MobType = MobType {
     attributes: &[TEMPT_RANGE],
     riding: &Riding {

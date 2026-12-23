@@ -538,7 +538,7 @@ impl NeutralAnger {
 
 pub struct MobHooks {
     pub boss_bar: Option<&'static BossBar>,
-    pub immune: Option<fn(&Mob, DamageKind) -> bool>,
+    pub immune: Option<fn(&Mob, DamageKind, bool) -> bool>,
     /// Nothing its own type does hurts it.
     pub spares_own_type: bool,
     /// Nothing the player with this UUID does hurts it.
@@ -1880,13 +1880,7 @@ impl Mob {
         if self.ty.breeding.is_some() {
             self.goals.set_in_love(0);
         }
-        self.health = (self.health
-            - if bypass {
-                mitigate(taken)
-            } else {
-                self.effects.absorb(mitigate(taken))
-            })
-        .max(0.0);
+        self.health = (self.health - self.effects.absorb(mitigate(taken))).max(0.0);
         self.sync.dirty = true;
         Some(Hurt {
             animate,
@@ -2019,7 +2013,7 @@ impl Mob {
         };
         result.landing = Some(landing);
         if self.ty.fall_damage && !in_lava {
-            let (kind, damage) = landing.damage(self.effects.level("minecraft:jump_boost"), false);
+            let (kind, damage) = landing.damage(self.fall_care(), false);
             let damage = damage - self.ty.hooks.fall_cushion;
             if damage > 0.0 {
                 let hazard = if kind == crate::vitals::DamageKind::Stalagmite {

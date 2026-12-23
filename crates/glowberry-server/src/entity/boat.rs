@@ -124,10 +124,10 @@ impl Boat {
         } else {
             0.1875
         };
-        let along = if self.kind.chest() {
-            0.15
-        } else if double {
+        let along = if double {
             (if first { 0.2 } else { -0.6 }) + forward
+        } else if self.kind.chest() {
+            0.15
         } else {
             0.
         };

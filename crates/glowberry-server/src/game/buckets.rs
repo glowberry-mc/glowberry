@@ -248,11 +248,7 @@ impl Game {
 
     fn finish_item_exchange(&mut self, index: usize, hand: Hand) {
         let player = &self.players[index];
-        let swing = encode(&HandSwing {
-            stab_ticks: None,
-            entity_id: player.entity_id,
-            hand,
-        });
+        let swing = encode(&HandSwing::whack(player.entity_id, hand));
         let chunk = ChunkPos::containing(player.position[0], player.position[2]);
         let entity_id = player.entity_id;
         for other in &self.players {
@@ -470,6 +466,7 @@ mod tests {
             main_hand: &empty,
             off_hand: &empty,
             creative: false,
+            reach: 4.5,
             hungry: false,
             may_build: true,
             can_edit: true,
@@ -597,6 +594,7 @@ mod tests {
             main_hand: &bucket,
             off_hand: &ItemStack::EMPTY,
             creative: false,
+            reach: 4.5,
             hungry: false,
             may_build: true,
             can_edit: true,

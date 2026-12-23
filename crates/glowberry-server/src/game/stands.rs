@@ -23,7 +23,7 @@ use super::{
     effects::Living,
     items::{moved, step_packet},
     mobs::{
-        distance_squared, distance_to_box,
+        distance_squared,
         utility::{egg_data, name},
     },
     projectiles::HitSource,
@@ -369,7 +369,7 @@ impl Game {
             || player.game_mode == GameMode::Spectator
             || player.vitals.is_dead()
             || !player.tracking.contains(&id)
-            || distance_to_box(player.actor().eye_position(), stand.bounds()) >= 36.0
+            || !player.reaches(stand.bounds())
         {
             return true;
         }
@@ -729,6 +729,8 @@ impl Game {
             return;
         }
         let (id, ticks) = (stand.id, stand.ticks);
+        self.refit_health(Living::Stand(slot), id);
+        let stand = self.entities.stand_mut(slot);
         if stand.health <= 0.0 {
             stand.death_ticks += 1;
             if stand.death_ticks >= 20 {
@@ -812,7 +814,7 @@ impl Game {
         let (id, pos, bounds, silent) =
             (stand.id, stand.pos, stand.bounds(), stand.is(Flags::SILENT));
         let half = stand.dimensions()[0] * 0.5;
-        let (_, damage) = landing.damage(stand.effects.level("minecraft:jump_boost"), false);
+        let (_, damage) = landing.damage(stand.fall_care(), false);
         let floor = self.world.block(block_at([pos[0], pos[1] - 0.2, pos[2]]));
         self.world.foot_event(
             &self.rules,

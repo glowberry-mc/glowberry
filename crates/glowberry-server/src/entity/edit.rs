@@ -12,7 +12,7 @@ use glowberry_protocol::item::ItemStack;
 use super::{
     ARROWS, BOATS, BOBBERS, CARTS, CLOUDS, CRYSTALS, EYES, Entities, FALLING_BLOCKS, FANGS,
     FIREBALLS, FRAMES, ICE_BALLS, ITEMS, LARGE_FIREBALLS, OMINOUS_ITEMS, ORBS, PAINTINGS, PROPS,
-    STANDS, Slot, TNT, WIND_CHARGES,
+    STANDS, Slot, TNT, WIND_CHARGES, attributes,
     mob::{
         Mob, MobRegistry,
         villager::{Places, Villager},
@@ -20,6 +20,7 @@ use super::{
     prop,
     riding::LeadTarget,
     saved::{self, StoredEntity},
+    stand::Stand,
 };
 
 /// Copies each field the edit changed.
@@ -99,6 +100,16 @@ impl Entities {
             prop::forget(prop.name(), &mut edited, prop.extra.as_deref());
         }
         tidy(&mut edited, &before);
+        if before.get("attributes") != edited.get("attributes") {
+            let list = attributes::merged(&before, &edited, |name| match slot.pool() {
+                STANDS => Stand::default_attribute(name).is_some(),
+                _ => slot.is_mob() && self.mob(slot).default_attribute(name).is_some(),
+            });
+            match list.is_empty() {
+                true => edited.remove("attributes"),
+                false => edited.insert("attributes", list),
+            };
+        }
         let nowhere = |nbt: &Compound| {
             let pos = nbt.list("Pos").unwrap_or_default();
             pos.iter().any(|n| n.as_double().is_some_and(f64::is_nan))

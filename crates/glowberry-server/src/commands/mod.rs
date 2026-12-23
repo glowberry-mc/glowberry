@@ -4,13 +4,20 @@
 mod admin;
 mod advancement;
 mod arguments;
+mod attribute;
 mod border;
 mod chain;
 mod client;
 mod compute;
+mod damage;
 mod data;
 pub(super) mod datapacks;
 mod effects;
+mod enchant;
+#[cfg(test)]
+mod entity_replay;
+#[cfg(test)]
+mod entity_tests;
 mod experience;
 mod feedback;
 mod forceload;
@@ -31,6 +38,8 @@ mod recipe;
 pub(super) mod remote;
 #[cfg(test)]
 mod replay;
+mod ride;
+mod rotate;
 mod run;
 mod scoreboard;
 mod slots;
@@ -38,6 +47,7 @@ pub(super) mod snbt;
 mod spread;
 mod stopwatch;
 mod summon;
+pub(super) mod swing;
 mod tags;
 mod teleport;
 pub(super) mod tick;
@@ -359,6 +369,13 @@ impl Commands {
         vanilla::register(&mut dispatcher, &has_feature);
         loot::register(&mut dispatcher);
         items::register(&mut dispatcher);
+        attribute::register(&mut dispatcher);
+        damage::register(&mut dispatcher);
+        ride::register(&mut dispatcher);
+        rotate::register(&mut dispatcher);
+        enchant::register(&mut dispatcher);
+        swing::register(&mut dispatcher);
+        compute::register(&mut dispatcher);
         #[cfg(feature = "plugins")]
         if !crate::host::embedded() {
             dispatcher.register(Builder::literal("glowberry").requires(4).then(
@@ -738,6 +755,17 @@ pub(super) fn complete(game: &mut Game, source: usize, id: i32, input: &str) {
             NodeKind::Argument(_, CommandArgument::ColumnPos) if prefix.is_empty() => {
                 suggestions.extend(["~", "~ ~"].map(suggestion));
             }
+            NodeKind::Argument(_, CommandArgument::Vec3 { .. }) if prefix.is_empty() => {
+                suggestions.extend(["~", "~ ~", "~ ~ ~"].map(suggestion));
+            }
+            NodeKind::Argument(_, CommandArgument::SwingAnimation) => {
+                suggestions.extend(
+                    swing::ANIMATIONS
+                        .into_iter()
+                        .filter(|name| name.starts_with(&lowercase))
+                        .map(suggestion),
+                );
+            }
             NodeKind::Argument(_, CommandArgument::EntityAnchor) => {
                 suggestions.extend(
                     ["eyes", "feet"]
@@ -759,6 +787,14 @@ pub(super) fn complete(game: &mut Game, source: usize, id: i32, input: &str) {
                         })
                         .map(suggestion),
                 );
+            }
+            NodeKind::Argument(name, CommandArgument::ResourceId)
+                if name == "id" && parsed.context.get("attribute").is_some() =>
+            {
+                if !parsed.context.has_literal("add") {
+                    let context = &parsed.context;
+                    suggestions.extend(attribute::suggest_modifiers(game, source, context, prefix));
+                }
             }
             NodeKind::Argument(name, CommandArgument::ResourceId) if name == "timemarker" => {
                 let clock_id = match parsed.context.get("clock") {
@@ -829,6 +865,27 @@ pub(super) fn complete(game: &mut Game, source: usize, id: i32, input: &str) {
     });
 }
 
+/// Ids that match what has been typed, with or without their namespace.
+fn suggest_ids<'a>(ids: impl IntoIterator<Item = &'a str>, prefix: &str) -> Vec<Suggestion> {
+    // A word further on will do, as in `out` for `dry_out`.
+    let starts = |text: &str| {
+        text.starts_with(prefix)
+            || text
+                .match_indices(['_', '/', '.'])
+                .any(|(at, _)| text[at + 1..].starts_with(prefix))
+    };
+    ids.into_iter()
+        .filter(|id| match id.split_once(':') {
+            _ if prefix.contains(':') => id.starts_with(prefix),
+            Some((namespace, path)) => {
+                starts(namespace) || namespace == "minecraft" && starts(path)
+            }
+            None => starts(id),
+        })
+        .map(suggestion)
+        .collect()
+}
+
 fn suggestion(text: &str) -> Suggestion {
     Suggestion {
         text: text.to_owned(),
@@ -870,6 +927,8 @@ enum Hints {
     /// From the server, if the node has any.
     Ask,
     Summonable,
+    /// From the registry, which it has. The server still answers others.
+    Registry,
     /// These, which it is sent with the command tree. The reference to a
     /// reference keeps a node small.
     Fixed(&'static &'static [&'static str]),
@@ -951,6 +1010,12 @@ impl Builder {
     fn suggests(mut self, suggest: Suggest) -> Self {
         self.node.suggest = Some(suggest);
         self
+    }
+
+    /// Completes the entries of a registry that clients know.
+    fn lists_registry(mut self, suggest: Suggest) -> Self {
+        self.node.hints = Hints::Registry;
+        self.suggests(suggest)
     }
 
     fn hints(mut self, words: &'static &'static [&'static str]) -> Self {
@@ -1042,7 +1107,7 @@ impl Dispatcher {
                     Hints::Ask if node.suggest.is_some() || node.guest_suggest => {
                         Some(SuggestionProvider::AskServer)
                     }
-                    Hints::Ask => None,
+                    Hints::Ask | Hints::Registry => None,
                 },
             });
         }
@@ -1451,7 +1516,21 @@ fn parse_arg<'a>(
             }
             Argument::String(Cow::Borrowed(axes))
         }
-        CommandArgument::Double => Argument::Double(reader.number()?),
+        CommandArgument::Double => {
+            let start = reader.pos;
+            let n = reader.number()?;
+            if n.is_infinite() {
+                let low = n < 0.;
+                let key = ["argument.double.big", "argument.double.low"][usize::from(low)];
+                let limit = if low { f64::MIN } else { f64::MAX };
+                return Err(CommandError::with_args(
+                    key,
+                    [limit.into(), n.into()],
+                    Some(start),
+                ));
+            }
+            Argument::Double(n)
+        }
         CommandArgument::ColumnPos => Argument::Column(Coordinates::parse_column(reader)?),
         CommandArgument::Vec2 => Argument::Horizontal(Coordinates::parse(reader, true)?),
         CommandArgument::BoundedDouble { min, max } => {
@@ -1624,13 +1703,21 @@ fn parse_arg<'a>(
             }
             Argument::String(key)
         }
-        CommandArgument::Resource(registry @ ("minecraft:world_clock" | "minecraft:timeline")) => {
+        CommandArgument::Resource(
+            registry @ ("minecraft:world_clock"
+            | "minecraft:timeline"
+            | "minecraft:attribute"
+            | "minecraft:damage_type"
+            | "minecraft:enchantment"),
+        ) => {
             let raw = arguments::parse_resource_location(reader)?;
             let full = arguments::normalise_id(raw);
-            if glowberry_data::SyncedRegistry::get(registry)
-                .and_then(|r| r.id_of(&full))
-                .is_none()
-            {
+            let known = match glowberry_data::SyncedRegistry::get(registry) {
+                Some(registry) => registry.id_of(&full).is_some(),
+                None => glowberry_data::StaticRegistry::get(registry)
+                    .is_some_and(|r| r.id_of(&full).is_some()),
+            };
+            if !known {
                 return Err(CommandError::with_args(
                     "argument.resource.not_found",
                     [full.into_owned().into(), registry.into()],
@@ -1689,6 +1776,20 @@ fn parse_arg<'a>(
             }
         }
         CommandArgument::Dialog => client::parse_dialog(reader)?,
+        CommandArgument::SwingAnimation => {
+            let start = reader.pos;
+            let name = reader.word();
+            match swing::ANIMATIONS.iter().position(|known| *known == name) {
+                Some(animation) => Argument::Int(animation as i32),
+                None => {
+                    return Err(CommandError::with_args(
+                        "argument.swing_animation.invalid",
+                        [name.to_owned().into()],
+                        Some(start),
+                    ));
+                }
+            }
+        }
         CommandArgument::ItemStack => Argument::ItemStack(arguments::parse_item_stack(reader)?),
         CommandArgument::Dimension => {
             let start = reader.pos;

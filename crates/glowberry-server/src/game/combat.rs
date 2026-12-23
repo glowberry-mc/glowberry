@@ -26,7 +26,7 @@ use super::{
     Game, Player,
     effects::Living,
     explosion::{Explosion, Interaction},
-    mobs::{attack_charge, distance_squared, distance_to_box, melee_attribute, scaled_damage},
+    mobs::{attack_charge, distance_squared, melee_attribute, scaled_damage},
     projectiles::HitSource,
 };
 use crate::{
@@ -55,13 +55,17 @@ impl Player {
 
     fn charge(&self, tick: u64) -> f32 {
         let weapon = self.inventory.main_hand();
-        let speed = melee_attribute(
-            weapon,
-            "minecraft:attack_speed",
-            4.0,
-            weapon.item().melee().speed,
-            1024.0,
-        ) * self.effects.attack_speed_multiplier();
+        let speed = self.tuned("minecraft:attack_speed", || {
+            f64::from(
+                melee_attribute(
+                    weapon,
+                    "minecraft:attack_speed",
+                    4.0,
+                    weapon.item().melee().speed,
+                    1024.0,
+                ) * self.effects.attack_speed_multiplier(),
+            )
+        }) as f32;
         self.last_attack
             .map_or(1.0, |last| attack_charge(tick.saturating_sub(last), speed))
     }
@@ -83,20 +87,23 @@ impl Player {
     }
 
     pub(super) fn knockback_scale(&self) -> f64 {
-        let mut resistance = 0.0;
-        for slot in ARMOUR {
-            let stack = &self.sent_equipment[10 - slot];
-            let group = 12 - slot as i32;
-            resistance += f64::from(super::mobs::equipment_attribute(
-                stack,
-                "minecraft:knockback_resistance",
-                &[0, group, 8],
-                0.0,
-                f64::from(stack.item().knockback_resistance()),
-                1.0,
-            ));
-        }
-        1.0 - resistance.min(1.0)
+        let worn = || {
+            let mut resistance = 0.0;
+            for slot in ARMOUR {
+                let stack = &self.sent_equipment[10 - slot];
+                let group = 12 - slot as i32;
+                resistance += f64::from(super::mobs::equipment_attribute(
+                    stack,
+                    "minecraft:knockback_resistance",
+                    &[0, group, 8],
+                    0.0,
+                    f64::from(stack.item().knockback_resistance()),
+                    1.0,
+                ));
+            }
+            resistance.min(1.0)
+        };
+        1.0 - self.tuned("minecraft:knockback_resistance", worn)
     }
 }
 
@@ -261,16 +268,12 @@ impl Game {
 
     pub(super) fn swing(&self, index: usize, hand: Hand) {
         let player = &self.players[index];
-        let body = encode(&play::HandSwing {
-            stab_ticks: player
-                .inventory
-                .main_hand()
-                .item()
-                .spear()
-                .map(|s| s.duration),
-            entity_id: player.entity_id,
-            hand,
-        });
+        let mut swing = play::HandSwing::whack(player.entity_id, hand);
+        if let Some(spear) = player.inventory.main_hand().item().spear() {
+            swing.animation = play::HandSwing::STAB;
+            swing.duration = spear.duration;
+        }
+        let body = encode(&swing);
         for other in self.players.iter().filter(|p| p.conn != player.conn) {
             other.send_bytes(body.clone());
         }
@@ -285,8 +288,6 @@ impl Game {
             return;
         }
         let creative = player.game_mode == GameMode::Creative;
-        // The packet handler allows three blocks for movement since the client saw the target.
-        let reach = if creative { 8.0 } else { 6.0 };
         if player.tracking.contains(&id)
             && let Some(slot) = self.entities.by_id(id)
             && matches!(
@@ -294,7 +295,7 @@ impl Game {
                 crate::entity::CRYSTALS | crate::entity::FRAMES | crate::entity::PAINTINGS
             )
             && let Some(bounds) = self.entities.bounds(slot)
-            && distance_to_box(player.actor().eye_position(), bounds) < reach * reach
+            && player.reaches(bounds)
         {
             player.update_attack_item(self.ticks);
             player.last_attack = Some(self.ticks);
@@ -347,9 +348,7 @@ impl Game {
         } else {
             return;
         };
-        if target.health(self) <= 0.0
-            || distance_to_box(player.actor().eye_position(), target.bounds(self)) >= reach * reach
-        {
+        if target.health(self) <= 0.0 || !player.reaches(target.bounds(self)) {
             return;
         }
 
@@ -417,7 +416,7 @@ impl Game {
             &weapon,
             MAIN,
             ValueKind::Knockback,
-            0.0,
+            self.players[index].tuned("minecraft:attack_knockback", || 0.) as f32,
             context,
             None,
         )) * 0.5
@@ -442,12 +441,9 @@ impl Game {
         };
         self.entity_sound_from(sound, pos, 1.0, 1.0, 7);
         if sweep {
-            let ratio = enchantments::attribute_value(
-                &weapon,
-                MAIN,
-                "minecraft:sweeping_damage_ratio",
-                0.0,
-            );
+            let ratio = self.players[index].tuned("minecraft:sweeping_damage_ratio", || {
+                enchantments::attribute_value(&weapon, MAIN, "minecraft:sweeping_damage_ratio", 0.0)
+            });
             let collateral = charge * (1.0 + ratio as f32 * base);
             let area = inflate(target.bounds(self), [1.0, 0.25, 1.0]);
             for other in self.nearby(index, area) {
@@ -750,14 +746,17 @@ impl Game {
 }
 
 fn attack_damage(player: &Player, weapon: &ItemStack) -> f32 {
-    (melee_attribute(
-        weapon,
-        "minecraft:attack_damage",
-        1.0,
-        weapon.item().melee().damage,
-        2048.0,
-    ) + player.effects.attack_modifier())
-    .max(0.0)
+    let usual = || {
+        let weapon = melee_attribute(
+            weapon,
+            "minecraft:attack_damage",
+            1.0,
+            weapon.item().melee().damage,
+            2048.0,
+        );
+        f64::from((weapon + player.effects.attack_modifier()).max(0.0))
+    };
+    player.tuned("minecraft:attack_damage", usual) as f32
 }
 
 fn inflate(mut bounds: Aabb, margin: [f64; 3]) -> Aabb {

@@ -1,6 +1,9 @@
 //! Settings and runtime state shared by hostile mob types.
 
+use glowberry_protocol::packets::play::AttributeModifier;
+
 use super::{GoalMemory, Mob};
+use crate::entity::attributes;
 
 pub struct Hostile {
     pub targeting: PlayerTargeting,
@@ -162,22 +165,31 @@ impl Mob {
         Some(self.attribute(name, self.default_attribute(name)?))
     }
 
+    /// See [`crate::vitals::Landing::damage`].
+    pub fn fall_care(&self) -> [f64; 2] {
+        let tuned = |name, usual| self.registered_attribute(name).unwrap_or(usual);
+        let boost = f64::from(self.effects.level("minecraft:jump_boost"));
+        [
+            tuned("minecraft:safe_fall_distance", 3.) + boost,
+            tuned("minecraft:fall_damage_multiplier", 1.),
+        ]
+    }
+
     /// Use a contextual base for cases such as a rolled attack or a spawn bonus.
     pub fn attribute(&self, name: &str, fallback: f64) -> f64 {
-        let (mut base, modifiers) = self.saved_attribute(name, fallback);
-        if name == "minecraft:max_health" {
+        let boosted = name == "minecraft:max_health";
+        let loaded = self.ballast().is_some();
+        if self.extra.is_none() && !boosted && !loaded {
+            return self.base_attribute(name, fallback);
+        }
+        let (mut base, _) = self.saved_attribute(name, fallback);
+        if boosted {
             base = self.effects.health_with_boost(base);
         }
-        let (mut relative, mut multiplier) = (0.0, 1.0);
-        for modifier in modifiers {
-            match modifier.operation {
-                0 => base += modifier.amount,
-                1 => relative += modifier.amount,
-                _ => multiplier *= 1.0 + modifier.amount,
-            }
+        if !loaded && attributes::entry(self.extra.as_deref(), name).is_none() {
+            return base;
         }
-        let value = base * (1.0 + relative) * multiplier;
-        if value.is_finite() { value } else { fallback }
+        attributes::value(name, base, || self.saved_attribute(name, fallback).1)
     }
 
     /// Unusual saved attributes stay sparse alongside the rest of the entity NBT.
@@ -185,40 +197,11 @@ impl Mob {
         &self,
         name: &str,
         fallback: f64,
-    ) -> (
-        f64,
-        impl Iterator<Item = glowberry_protocol::packets::play::AttributeModifier<'_>>,
-    ) {
-        use glowberry_protocol::packets::play::AttributeModifier;
-        let fallback = self.base_attribute(name, fallback);
-        let attribute = self
-            .extra
-            .as_ref()
-            .and_then(|nbt| nbt.list("attributes"))
-            .into_iter()
-            .flatten()
-            .filter_map(glowberry_nbt::Tag::as_compound)
-            .find(|entry| entry.str("id") == Some(name));
-        let base = attribute
-            .and_then(|entry| entry.double("base"))
-            .unwrap_or(fallback);
-        let modifiers = attribute
-            .and_then(|entry| entry.list("modifiers"))
-            .into_iter()
-            .flatten()
-            .filter_map(glowberry_nbt::Tag::as_compound)
-            .filter_map(|entry| {
-                Some(AttributeModifier {
-                    id: entry.str("id")?,
-                    amount: entry.double("amount")?,
-                    operation: match entry.str("operation")? {
-                        "add_value" => 0,
-                        "add_multiplied_base" => 1,
-                        "add_multiplied_total" => 2,
-                        _ => return None,
-                    },
-                })
-            });
+    ) -> (f64, impl Iterator<Item = AttributeModifier<'_>>) {
+        let entry = attributes::entry(self.extra.as_deref(), name);
+        let base = entry
+            .and_then(attributes::base)
+            .unwrap_or_else(|| self.base_attribute(name, fallback));
         let loaded = self.ballast().map_or(&[][..], |load| load.modifiers);
         let loaded = loaded
             .iter()
@@ -228,42 +211,37 @@ impl Mob {
                 amount: modifier.amount,
                 operation: modifier.operation.into(),
             });
-        (base, modifiers.chain(loaded))
+        (base, attributes::modifiers(entry).chain(loaded))
     }
 }
 
 impl Mob {
-    /// Saves a new base for an attribute, keeping its modifiers. A follow
-    /// range bonus held in the mob moves into the same list first, because
-    /// a saved list replaces the one written from the bonus.
+    /// Saves a new base for an attribute, keeping its modifiers.
     pub fn set_attribute(&mut self, name: &str, base: f64) {
-        use glowberry_nbt::{Compound, Tag};
-        let follow = self
-            .follow_bonus
-            .is_finite()
-            .then(|| crate::entity::saved::follow_entry(self.ty.follow_range, self.follow_bonus));
-        if follow.is_some() {
-            self.follow_bonus = f64::NAN;
+        self.change_attribute(name, attributes::Change::Base(base));
+    }
+
+    /// A follow range bonus held in the mob moves into the saved list first,
+    /// because that list replaces the one written from the bonus.
+    pub fn change_attribute(&mut self, name: &str, change: attributes::Change<'_>) {
+        let usual = self.default_attribute(name).unwrap_or_default();
+        let base = self.base_attribute(name, usual);
+        let bonus = std::mem::replace(&mut self.follow_bonus, f64::NAN);
+        let mut extra = self.extra.take().unwrap_or_default();
+        let nbt = std::sync::Arc::make_mut(&mut extra);
+        if bonus.is_finite() {
+            let mut list = nbt
+                .list("attributes")
+                .map(<[_]>::to_vec)
+                .unwrap_or_default();
+            list.push(crate::entity::saved::follow_entry(
+                self.ty.follow_range,
+                bonus,
+            ));
+            nbt.insert("attributes", list);
         }
-        let extra = std::sync::Arc::make_mut(self.extra.get_or_insert_with(Default::default));
-        let mut list: Vec<Tag> = extra
-            .list("attributes")
-            .map(<[Tag]>::to_vec)
-            .unwrap_or_default();
-        list.extend(follow);
-        match list
-            .iter_mut()
-            .filter_map(Tag::as_compound_mut)
-            .find(|entry| entry.str("id") == Some(name))
-        {
-            Some(entry) => {
-                entry.insert("base", base);
-            }
-            None => list.push(Tag::compound(
-                Compound::new().with("id", name).with("base", base),
-            )),
-        }
-        extra.insert("attributes", list);
+        attributes::change(nbt, name, base, change);
+        self.extra = (!extra.is_empty()).then_some(extra);
     }
 }
 

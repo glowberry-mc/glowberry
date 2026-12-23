@@ -154,16 +154,16 @@ impl Game {
         true
     }
 
-    pub(super) fn wear_wolf_armour(&mut self, slot: Slot, cost: u16) {
+    pub(super) fn wear_wolf_armour(&mut self, slot: Slot, cost: u16) -> bool {
         let armour = self.entities.mob(slot).equipment("body");
         if armour.has_unit_component("minecraft:unbreakable") {
-            return;
+            return true;
         }
         let Some(max) = armour.integer_component(
             "minecraft:max_damage",
             armour.item().max_damage().map(i32::from),
         ) else {
-            return;
+            return true;
         };
         let damage = armour
             .integer_component("minecraft:damage", Some(0))
@@ -175,7 +175,17 @@ impl Game {
         } else {
             armour.with_component(key, Some(Component::Integer(damage)))
         };
+        let broken = worn.is_empty();
         self.set_wolf_armour(slot, worn);
+        if broken {
+            let entity_id = self.entities.mob(slot).id;
+            let event = encode(&play::EntityEvent {
+                entity_id,
+                event: 65,
+            });
+            self.broadcast_entity(entity_id, event);
+        }
+        !broken
     }
 
     fn set_wolf_armour(&mut self, slot: Slot, stack: ItemStack) {

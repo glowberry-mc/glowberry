@@ -51,6 +51,9 @@ tools/run-java.sh tools/scoreboard-probe/ScoreboardProbe.java "$ref" execute
 GLOWBERRY_EXECUTE_TRACE="$ref/vanilla.tsv" cargo test -p glowberry-server --lib execute_
 ```
 
+`functions`, `data` and `entities` instead of `execute` record only the command trees
+of those groups at each permission level, for the [data pack probe](../datapack-probe/README.md).
+
 The fixture waits for the plot to tick before summoning the pigs. It records
 each command, every success flag and integer result delivered by vanilla,
 feedback, entity positions and command storage. A failed terminal test reports

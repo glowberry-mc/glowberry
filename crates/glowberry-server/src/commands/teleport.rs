@@ -61,7 +61,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
 
 /// The ids of what an argument selects, players included. They outlast the
 /// moves, which can change every index and slot.
-fn pick(
+pub(super) fn pick(
     game: &Game,
     source: Source,
     argument: Option<&Argument>,
@@ -80,7 +80,7 @@ fn pick(
     Ok(picked)
 }
 
-fn name_of(game: &Game, id: i32) -> Text {
+pub(super) fn name_of(game: &Game, id: i32) -> Text {
     let board = game.world.board();
     game.entity_sets()
         .find_map(|(_, players, pool)| {
@@ -94,14 +94,14 @@ fn name_of(game: &Game, id: i32) -> Text {
 }
 
 /// What to look at once there.
-enum Facing {
+pub(super) enum Facing {
     Position([f64; 3]),
     Entity { id: i32, eyes: bool },
 }
 
 impl Facing {
     /// Where that is by now. An entity can be one that has just moved.
-    fn position(&self, game: &Game) -> Option<[f64; 3]> {
+    pub(super) fn position(&self, game: &Game) -> Option<[f64; 3]> {
         match *self {
             Self::Position(position) => Some(position),
             Self::Entity { id, eyes } => {
@@ -265,7 +265,7 @@ fn send(
 
 /// The part of a target that ends up looking at something, which `execute
 /// anchored` picks.
-fn eyes_or_feet(game: &Game, id: i32, source: Source) -> [f64; 3] {
+pub(super) fn eyes_or_feet(game: &Game, id: i32, source: Source) -> [f64; 3] {
     let body = Body::find(game, id).expect("it was only just moved");
     let [x, y, z] = body.pos;
     [
@@ -280,7 +280,7 @@ fn eyes_or_feet(game: &Game, id: i32, source: Source) -> [f64; 3] {
 }
 
 /// Where a position argument is. `^` starts from the eyes if the command does.
-fn place(game: &Game, source: Source, at: &arguments::Coordinates<3>) -> [f64; 3] {
+pub(super) fn place(game: &Game, source: Source, at: &arguments::Coordinates<3>) -> [f64; 3] {
     let origin = if at.local {
         source.anchor(game)
     } else {

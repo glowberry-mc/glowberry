@@ -57,6 +57,7 @@ use crate::{
 
 mod advancements;
 pub(crate) mod adventure;
+mod attributes;
 mod beacons;
 pub(crate) use beacons::beacon_grants;
 mod boats;
@@ -385,6 +386,8 @@ pub(crate) struct Game {
     voice: Option<std::rc::Rc<commands::voice::Voice>>,
     /// Command blocks and carts held up by a command or a chunk.
     posts: Vec<command_blocks::Waiting>,
+    /// Swings under way that `/swing` started.
+    swings: HashMap<i32, commands::swing::Swing>,
     /// Numbers the runs of command blocks.
     command_runs: u32,
     notices: Notices,
@@ -490,6 +493,8 @@ pub(crate) struct Player {
     flying: bool,
     fly_speed: f32,
     walk_speed: f32,
+    /// The `attributes` list, holding only what a command or a save changed.
+    attributes: Option<Box<glowberry_nbt::Compound>>,
     game_mode: GameMode,
     previous_game_mode: Option<GameMode>,
     vitals: Vitals,
@@ -526,6 +531,19 @@ pub(crate) struct Player {
     bossbars: Vec<(i32, Uuid)>,
     /// The latest block change sequence to acknowledge next tick.
     ack: Option<i32>,
+}
+
+/// A player's hitbox. Only a scaled one is any wider or narrower.
+fn body(position: [f64; 3], height: f32, scale: f32) -> glowberry_data::Aabb {
+    let mut bounds = block::bounding_box(position, height * scale);
+    if scale != 1. {
+        for axis in [0, 2] {
+            let half = f64::from(0.6_f32 * scale) / 2.;
+            bounds.min[axis] = position[axis] - half;
+            bounds.max[axis] = position[axis] + half;
+        }
+    }
+    bounds
 }
 
 impl Player {
@@ -579,6 +597,7 @@ impl Player {
             main_hand: self.inventory.main_hand(),
             off_hand: self.inventory.off_hand(),
             creative: self.game_mode == GameMode::Creative,
+            reach: self.block_range(),
             hungry: self.vitals.food < crate::vitals::MAX_FOOD,
             may_build: self.game_mode.may_build(),
             can_edit: self.game_mode.may_build()
@@ -621,7 +640,7 @@ impl Player {
             play::EntityPose::Crouching => 1.5,
             _ => 1.8,
         };
-        block::bounding_box(self.position, height)
+        body(self.position, height, self.scale())
     }
 
     fn send_bytes(&self, body: Bytes) {
@@ -837,6 +856,7 @@ impl Game {
             capture: Default::default(),
             voice: None,
             posts: Vec::new(),
+            swings: HashMap::new(),
             command_runs: 0,
             notices,
             saving: false,
@@ -1112,7 +1132,7 @@ impl Game {
         let book = inventory.recipe_book_mut();
         *book = RecipeBook::load(saved_book, &joining.name);
         book.limited = self.world.game_rules().limited_crafting();
-        let mut vitals = restored
+        let vitals = restored
             .as_ref()
             .map(|r| r.vitals.clone())
             .unwrap_or_default();
@@ -1129,7 +1149,6 @@ impl Game {
             .map_or_else(crate::effects::Effects::default, |data| {
                 crate::effects::Effects::load(&data.data)
             });
-        vitals.health = vitals.health.min(effects.player_max_health());
         let air = data
             .as_ref()
             .and_then(|data| data.data.short("Air"))
@@ -1144,6 +1163,9 @@ impl Game {
             .and_then(|data| data.data.int("XpSeed"))
             .filter(|&seed| seed != 0)
             .unwrap_or_else(|| self.rng.next_u64() as i32);
+        let attributes = data
+            .as_ref()
+            .and_then(|data| Player::load_attributes(&data.data));
         let mut player = Player {
             conn: joining.conn,
             ip: joining.ip,
@@ -1200,6 +1222,7 @@ impl Game {
             },
             fly_speed: abilities.fly_speed,
             walk_speed: abilities.walk_speed,
+            attributes,
             game_mode,
             previous_game_mode: restored.as_ref().and_then(|r| r.previous_game_mode),
             vitals,
@@ -1238,6 +1261,8 @@ impl Game {
             next_container_id: 0,
             waiting_chest: None,
         };
+
+        player.vitals.health = player.vitals.health.min(player.max_health());
 
         let config = &self.shared.config;
         let game_rules = self.world.game_rules();
@@ -1734,6 +1759,14 @@ impl Game {
             data.data.remove("TicksFrozen");
         }
         player.effects.save(&mut data.data);
+        match player
+            .attributes
+            .as_ref()
+            .and_then(|nbt| nbt.get("attributes"))
+        {
+            Some(list) => data.data.insert("attributes", list.clone()),
+            None => data.data.remove("attributes"),
+        };
     }
 
     /// Encodes a player's live NBT for `data get entity` and `execute if data`,
@@ -1761,6 +1794,10 @@ impl Game {
             self.save_pearls(owner, &mut data);
             if let Some((_, tree)) = root.and_then(|r| self.save_vehicle_from(r, vehicle_id)) {
                 data.data.insert("RootVehicle", tree);
+            }
+            if let Some(mount) = self.entities.by_id(vehicle_id) {
+                let at = self.entities.identity(mount).2;
+                crate::entity::riding::show_aboard(&mut data.data, at);
             }
             data.data
         });
@@ -2379,6 +2416,17 @@ impl Game {
         rotation: [f32; 2],
         relative: [bool; 5],
     ) {
+        self.teleport_player_with(index, position, rotation, relative, 0);
+    }
+
+    fn teleport_player_with(
+        &mut self,
+        index: usize,
+        position: [f64; 3],
+        rotation: [f32; 2],
+        relative: [bool; 5],
+        also: i32,
+    ) {
         self.unseat(self.players[index].entity_id);
         if self.players[index].sleep.bed.is_some() {
             self.leave_bed(index);
@@ -2397,7 +2445,7 @@ impl Game {
             .enumerate()
             .fold(0, |flags, (index, set)| flags | (i32::from(set) << index));
         // Relative position also retains the client's velocity along that axis.
-        let relative_flags = relative_flags | ((relative_flags & 7) << 5);
+        let relative_flags = relative_flags | ((relative_flags & 7) << 5) | also;
         player.send_teleport(delta, angles, relative_flags);
         player.wind_origin = None;
         player.position = position;

@@ -714,6 +714,13 @@ impl Game {
         }
         if self.entities.mob(slot).health <= 0.0 && self.entities.mob(slot).death_ticks == 20 {
             self.release_effects(super::effects::Living::Mob(slot));
+            // Clients puff smoke where the body was.
+            let entity_id = self.entities.mob(slot).id;
+            let puff = play::EntityEvent {
+                entity_id,
+                event: 60,
+            };
+            self.broadcast_entity(entity_id, encode(&puff));
         }
         let mob = self.entities.mob(slot);
         if let Some(AttackGoal::Hop(hop)) = mob.ty.hooks.attack {
@@ -826,7 +833,7 @@ impl Game {
         }
     }
 
-    fn reachable_mob(&self, player_index: usize, id: i32, range: f64) -> Option<Slot> {
+    fn reachable_mob(&self, player_index: usize, id: i32) -> Option<Slot> {
         let player = &self.players[player_index];
         if player.vitals.is_dead()
             || player.game_mode == GameMode::Spectator
@@ -839,9 +846,7 @@ impl Game {
             return None;
         }
         let mob = self.entities.mob(slot);
-        (mob.health > 0.0
-            && distance_to_box(player.actor().eye_position(), mob.bbox()) < range * range)
-            .then_some(slot)
+        (mob.health > 0.0 && player.reaches(mob.bbox())).then_some(slot)
     }
 
     pub(super) fn damage_mob(
@@ -898,7 +903,7 @@ impl Game {
         // At the edge of a splash, damage can round to zero and still credit the thrower.
         let kind = DamageKind::named(source).expect("registered damage type");
         let potion = source == "minecraft:indirect_magic";
-        if amount == 0.0 && source != "minecraft:thrown" && !potion {
+        if amount == 0.0 && source != "minecraft:thrown" && !potion && !attack.ordered {
             return false;
         }
         let blow = Blow {
@@ -934,11 +939,15 @@ impl Game {
             .and_then(|(id, _)| self.players.iter().find(|p| p.entity_id == id));
         // Credit a player for their projectiles independently of which item hit.
         let player_attack = melee || ((arrow || thrown) && attacker.is_some());
+        let shot = attack
+            .direct
+            .and_then(|id| self.entities.by_id(id))
+            .is_some_and(|slot| slot.pool() == crate::entity::ARROWS);
         let mob = self.entities.mob(slot);
         let victim = mob.type_id.name();
         if let Some(immune) = mob.ty.hooks.immune
             && !kind.has(tags::damage_type::BYPASSES_INVULNERABILITY)
-            && immune(mob, kind)
+            && immune(mob, kind, shot)
         {
             return false;
         }
@@ -1133,9 +1142,14 @@ impl Game {
             amount
         };
         let previous_health = mob.health;
+        if kind.has(tags::damage_type::BYPASSES_COOLDOWN) {
+            mob.flags.clear_damage_cooldown();
+        }
         let Some(mut hurt) = mob.hurt_mitigated(
             amount,
-            bypass || kind.has(tags::damage_type::BYPASSES_INVULNERABILITY),
+            bypass
+                || kind.has(tags::damage_type::BYPASSES_INVULNERABILITY)
+                || attack.ordered && attacker.is_some_and(|p| p.game_mode == GameMode::Creative),
             mitigate,
         ) else {
             return false;
@@ -1198,6 +1212,7 @@ impl Game {
                 struck(self, slot, attacker, attack.direct == Some(attacker));
             }
         }
+        let armoured = absorbed > 0. && self.wear_wolf_armour(slot, absorbed.ceil() as u16);
         if hurt.animate {
             let damage_type = kind.id();
             self.broadcast_entity(
@@ -1207,11 +1222,11 @@ impl Game {
                     source_type: damage_type,
                     source_cause_id: attack.cause.map(|(id, _)| id),
                     source_direct_id: attack.direct,
-                    source_position: None,
+                    source_position: attack.position,
                 }),
             );
         }
-        if victim == "minecraft:iron_golem" && !hurt.killed {
+        if victim == "minecraft:iron_golem" {
             let health = self.entities.mob(slot).health;
             if [25., 50., 75.]
                 .iter()
@@ -1241,15 +1256,26 @@ impl Game {
             return true;
         }
         if hurt.animate && !protected {
-            self.mob_sound(
-                slot,
-                if hurt.killed {
-                    MobSound::Death
-                } else {
-                    MobSound::Hurt
-                },
-                1.0,
-            );
+            if kind == DamageKind::Thorns {
+                self.entity_sound_from("minecraft:enchant.thorns.hit", pos, 1., 1., 5);
+            }
+            if armoured {
+                if let Some((_, volume, pitch, source)) = self.mob_voice(slot, MobSound::Hurt, 1.0)
+                {
+                    let sound = "minecraft:item.wolf_armor.damage";
+                    self.entity_sound_from(sound, pos, volume, pitch, source);
+                }
+            } else {
+                self.mob_sound(
+                    slot,
+                    if hurt.killed {
+                        MobSound::Death
+                    } else {
+                        MobSound::Hurt
+                    },
+                    1.0,
+                );
+            }
         }
         if self.entities.mob(slot).ty.hooks.swimmer.is_some() {
             self.hurt_swimmer(slot, amount, attack.cause);
@@ -1317,7 +1343,7 @@ impl Game {
                     luck: attack
                         .cause
                         .and_then(|(id, _)| self.players.iter().find(|p| p.entity_id == id))
-                        .map_or(0., |p| p.effects.luck()),
+                        .map_or(0., |p| p.luck()),
                 };
                 let drops = loot::kill(
                     &mut self.world,
@@ -1363,9 +1389,6 @@ impl Game {
                     self.spawn_experience(pos, points);
                 }
             }
-        }
-        if absorbed > 0. {
-            self.wear_wolf_armour(slot, absorbed.ceil() as u16);
         }
         if let Some(index) = attack.cause.and_then(|(attacker, _)| {
             self.players
@@ -1430,7 +1453,7 @@ impl Game {
 
     /// The usual push away from whoever answers for a blow.
     fn knock_mob(&mut self, slot: Slot, attack: &HitSource) {
-        let Some((_, at)) = attack.cause else { return };
+        let Some(at) = attack.origin() else { return };
         let mob = self.entities.mob_mut(slot);
         let mut away = attack
             .direction
@@ -1477,7 +1500,7 @@ impl Game {
         if self.use_knot(index, id, false) {
             return;
         }
-        let Some(slot) = self.reachable_mob(index, id, 6.0) else {
+        let Some(slot) = self.reachable_mob(index, id) else {
             return;
         };
         let held = self.players[index]
@@ -1896,6 +1919,7 @@ pub(super) fn pairing(mob: &Mob) -> SmallVec<[Bytes; 3]> {
             ],
         }));
     }
+    mob.saved_attributes(|packet| packets.push(packet));
     mob.effect_attributes(super::effects::AttributeUpdate::Join, |packet| {
         packets.push(packet)
     });
@@ -2265,34 +2289,93 @@ impl AttributeModifiers {
         let Some(replacement) = patch.get(ty) else {
             return false;
         };
-        let Some(Component::Other(ComponentValue::List(modifiers))) = replacement else {
-            return true;
-        };
-        let Some(attribute) = SyncedRegistry::get("minecraft:attribute")
-            .and_then(|r| r.id_of(attribute))
-            .or_else(|| {
-                StaticRegistry::get("minecraft:attribute").and_then(|r| r.id_of(attribute))
-            })
-        else {
-            return true;
-        };
-        for modifier in modifiers.iter() {
-            if let ComponentValue::Record(fields) = modifier
-                && let [
-                    ComponentValue::VarInt(id),
-                    _,
-                    ComponentValue::Double(bits),
-                    ComponentValue::VarInt(operation),
-                    ComponentValue::VarInt(slot),
-                    _,
-                ] = fields.as_ref()
-                && *id == attribute as i32
-                && groups.contains(slot)
-            {
-                self.add(*operation, f64::from_bits(*bits));
-            }
-        }
+        patched_modifiers(replacement, attribute, groups, |_, amount, operation| {
+            self.add(operation, amount);
+        });
         true
+    }
+}
+
+fn patched_modifiers<'a>(
+    replacement: Option<&'a Component>,
+    attribute: &str,
+    groups: &[i32],
+    mut each: impl FnMut(&'a str, f64, i32),
+) {
+    let Some(Component::Other(ComponentValue::List(modifiers))) = replacement else {
+        return;
+    };
+    let Some(attribute) = SyncedRegistry::get("minecraft:attribute")
+        .and_then(|r| r.id_of(attribute))
+        .or_else(|| StaticRegistry::get("minecraft:attribute").and_then(|r| r.id_of(attribute)))
+    else {
+        return;
+    };
+    for modifier in modifiers.iter() {
+        if let ComponentValue::Record(fields) = modifier
+            && let [
+                ComponentValue::VarInt(id),
+                ComponentValue::String(name),
+                ComponentValue::Double(bits),
+                ComponentValue::VarInt(operation),
+                ComponentValue::VarInt(slot),
+                _,
+            ] = fields.as_ref()
+            && *id == attribute as i32
+            && groups.contains(slot)
+        {
+            each(name, f64::from_bits(*bits), *operation);
+        }
+    }
+}
+
+/// The modifiers a stack gives whoever has it in a network equipment slot,
+/// by id. This reads the item report, so it is for commands and for the few
+/// attributes one has changed.
+pub(super) fn stack_modifiers(
+    stack: &ItemStack,
+    slot: usize,
+    attribute: &str,
+    mut each: impl FnMut(String, f64, i32),
+) {
+    const GROUPS: [&str; 11] = [
+        "any", "mainhand", "offhand", "hand", "feet", "legs", "chest", "head", "armor", "body",
+        "saddle",
+    ];
+    let groups: &[i32] = match slot {
+        0 => &[0, 1, 3],
+        1 => &[0, 2, 3],
+        2 => &[0, 4, 8],
+        3 => &[0, 5, 8],
+        4 => &[0, 6, 8],
+        5 => &[0, 7, 8],
+        6 => &[0, 9],
+        _ => &[0, 10],
+    };
+    let ty = ComponentType::from_name("minecraft:attribute_modifiers").unwrap();
+    if let Some(replacement) = stack.patch().and_then(|patch| patch.get(ty)) {
+        return patched_modifiers(replacement, attribute, groups, |id, amount, operation| {
+            each(id.to_owned(), amount, operation);
+        });
+    }
+    let Some(list) = stack
+        .item()
+        .default_component("minecraft:attribute_modifiers")
+    else {
+        return;
+    };
+    for entry in list.as_array().into_iter().flatten() {
+        let group = entry["slot"].as_str().unwrap_or("any");
+        let operation = crate::entity::attributes::OPERATIONS
+            .iter()
+            .position(|&name| entry["operation"] == name);
+        if entry["type"] == attribute
+            && groups.iter().any(|&at| GROUPS[at as usize] == group)
+            && let Some(operation) = operation
+            && let (Some(id), Some(amount)) = (entry["id"].as_str(), entry["amount"].as_f64())
+        {
+            each(id.to_owned(), amount, operation as i32);
+        }
     }
 }
 

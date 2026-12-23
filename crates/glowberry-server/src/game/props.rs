@@ -18,7 +18,6 @@ use super::{
     bows::hand_slot,
     commands::{Origin, resolve_words},
     items::{moved, step_packet},
-    mobs::distance_to_box,
 };
 use crate::entity::{
     PROPS, Slot,
@@ -127,9 +126,7 @@ impl Game {
         let now = self.world.game_time();
         let player = &mut self.players[index];
         let prop = self.entities.prop_mut(slot);
-        if prop.is(flag::REMOVED)
-            || distance_to_box(player.actor().eye_position(), prop.bounds()) > 36.0
-        {
+        if prop.is(flag::REMOVED) || !player.reaches(prop.bounds()) {
             return true;
         }
         player.update_attack_item(self.ticks);
@@ -170,7 +167,7 @@ impl Game {
         if prop.is(flag::REMOVED)
             || player.game_mode == GameMode::Spectator
             || player.vitals.is_dead()
-            || distance_to_box(player.actor().eye_position(), prop.bounds()) >= 36.0
+            || !player.reaches(prop.bounds())
         {
             return true;
         }

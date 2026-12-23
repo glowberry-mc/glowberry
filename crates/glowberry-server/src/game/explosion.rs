@@ -298,7 +298,7 @@ impl Game {
                     push(&mut orb.velocity, impact.impulse);
                 }
                 crate::entity::FRAMES | crate::entity::PAINTINGS if !wind => {
-                    self.hit_wall_entity(slot, false, true)
+                    self.hit_wall_entity(slot, false, true);
                 }
                 crate::entity::CRYSTALS if !wind => {
                     self.entities.crystal_mut(slot).destroy(false);
@@ -422,16 +422,17 @@ impl Game {
             {
                 continue;
             }
-            let resistance = crate::inventory::ARMOUR
-                .map(|slot| {
+            let resistance = player.tuned(EXPLOSION_RESISTANCE, || {
+                let worn = crate::inventory::ARMOUR.map(|slot| {
                     crate::enchantments::attribute_value(
                         player.inventory.slot(slot),
                         crate::enchantments::armour_mask(slot),
                         EXPLOSION_RESISTANCE,
                         0.0,
                     )
-                })
-                .sum::<f64>();
+                });
+                worn.into_iter().sum()
+            });
             let eye_height = player.actor().eye_position()[1] - player.position[1];
             let impact = blast.impact(
                 &self.world,

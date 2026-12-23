@@ -91,7 +91,7 @@ pub(super) async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
             }
             Packet::MoveEntityPos(p) => track(p.entity_id.0, &p.delta),
             Packet::MoveEntityPosRot(p) => track(p.entity_id.0, &p.delta),
-            Packet::EntityEvent(p) if p.event_id == 10 => PRIMED.store(true, Relaxed),
+            Packet::EntityEvent(p) if p.event_id == 70 => PRIMED.store(true, Relaxed),
             Packet::Explode(p) if p.radius == 4. => EXPLODED.store(true, Relaxed),
             _ => {}
         },

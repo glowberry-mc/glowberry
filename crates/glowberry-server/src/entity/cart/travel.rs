@@ -349,8 +349,21 @@ impl Cart {
         }
         if improved {
             self.step(start, cap);
+        } else {
+            self.turn(start);
         }
         path
+    }
+
+    /// Standard carts lie level and point the way they went, either end first.
+    fn turn(&mut self, start: [f64; 3]) {
+        self.rotation[1] = 0.;
+        let [x, z] = [0, 2].map(|i| self.pos[i] - start[i]);
+        if x * x + z * z > 0.001 {
+            let yaw = z.atan2(x).to_degrees() as f32;
+            self.flipped = (yaw - self.rotation[0] + 90.).rem_euclid(360.) < 180.;
+            self.rotation[0] = if self.flipped { yaw } else { yaw + 180. };
+        }
     }
 
     /// Standard motion has two different speeds. The displacement is capped
@@ -398,12 +411,7 @@ impl Cart {
             // Leaving the rail loses its height offset without a downhill boost.
             self.pos[1] = track.ends[exit][1].floor();
         }
-        let [x, z] = [0, 2].map(|i| self.pos[i] - start[i]);
-        if x * x + z * z > 0.001 {
-            let yaw = z.atan2(x).to_degrees() as f32;
-            self.flipped = (yaw - self.rotation[0] + 90.).rem_euclid(360.) < 180.;
-            self.rotation = [if self.flipped { yaw } else { yaw + 180. }, 0.];
-        }
+        self.turn(start);
         let rolling = if path.impact { 0. } else { speed };
         let mut out = self.engine(rolling, dir, incoming[1]) * course.drag + drop * 0.05;
         if power == Some(true) {

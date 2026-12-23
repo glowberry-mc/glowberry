@@ -95,6 +95,11 @@ pub(super) fn item_display_name(stack: &ItemStack) -> Text {
     }
 }
 
+/// An item's name in English, for the messages that send it as such.
+pub(super) fn item_plain_name(stack: &ItemStack) -> Text {
+    Text::plain(plain(&shown(item_name(stack))))
+}
+
 fn shown(name: Name<'_>) -> Text {
     let translated =
         |key: String| Text::from_nbt(Tag::compound(Compound::new().with("translate", key)));

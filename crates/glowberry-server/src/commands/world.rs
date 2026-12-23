@@ -329,6 +329,8 @@ fn setblock(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<()
         .as_ref()
         .is_some_and(|data| furnish(game, pos, data.clone()));
     if stored && !changed {
+        // The block is still the same one, so nothing else says what it holds.
+        game.edit_blocks(|level| block::redstone::notify_comparators(level, pos));
         game.send_block_entity(pos);
     }
     if !changed && !stored {

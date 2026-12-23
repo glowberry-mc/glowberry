@@ -254,8 +254,7 @@ impl Game {
             || player.vitals.is_dead()
             || fireball.removed
             || !player.tracking.contains(&id)
-            || super::mobs::distance_to_box(player.actor().eye_position(), fireball.hitbox())
-                >= 36.0
+            || !player.reaches(fireball.hitbox())
         {
             return true;
         }

@@ -279,6 +279,13 @@ impl DamageKind {
         )
     }
 
+    /// What others hear when this hurts a player.
+    pub fn player_hurt_sound(self) -> &'static str {
+        let data = bake::content();
+        let record = data.slice(data.damage)[usize::from(self.index())];
+        bake::HURT_SOUNDS[usize::from(record.effect)]
+    }
+
     pub fn scales(self, mob: bool) -> bool {
         let data = bake::content();
         let record = data.slice(data.damage)[usize::from(self.index())];

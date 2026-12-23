@@ -91,7 +91,7 @@ class Viewer:
             row = [number(s), number(s)]
         elif name == "entity_event":
             row = [self.label(unpack(s, "i")[0]), *s.read()]
-        elif name in ("container_close",):
+        elif name in ("container_close", "player_rotation"):
             row = [body.hex()]
         else:
             row = [self.label(number(s)), s.read().hex()]
@@ -211,7 +211,11 @@ class Probe:
     def step(self, ticks=1):
         self.row("step", ticks)
         def clock():
-            return int(flatten(text(self.server.run("time query gametime")[0])["with"][-1]))
+            # A chat line can turn up late and be taken for the reply.
+            while True:
+                told = flatten(text(self.server.run("time query gametime")[0])["with"][-1])
+                if told.isdecimal():
+                    return int(told)
         end = clock() + ticks
         self.server.run(f"tick step {ticks}")
         while clock() < end:

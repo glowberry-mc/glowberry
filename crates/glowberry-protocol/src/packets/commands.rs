@@ -51,6 +51,7 @@ pub enum CommandArgument {
     NbtCompound,
     NbtTag,
     EntityAnchor,
+    SwingAnimation,
     Time {
         min: i32,
     },
@@ -117,6 +118,7 @@ impl CommandArgument {
             Self::NbtCompound => "minecraft:nbt_compound_tag",
             Self::NbtTag => "minecraft:nbt_tag",
             Self::EntityAnchor => "minecraft:entity_anchor",
+            Self::SwingAnimation => "minecraft:swing_animation",
             Self::Time { .. } => "minecraft:time",
             Self::GameMode => "minecraft:gamemode",
             Self::ItemStack => "minecraft:item_stack",

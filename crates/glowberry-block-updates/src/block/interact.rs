@@ -21,6 +21,8 @@ pub struct Actor<'a> {
     pub off_hand: &'a ItemStack,
     /// Creative players reach further and break blocks outright.
     pub creative: bool,
+    /// Blocks between the eyes and a block they can work.
+    pub reach: f64,
     pub hungry: bool,
     /// Survival and creative players may place blocks and retune repeaters;
     /// adventure and spectator players may not.
@@ -57,14 +59,13 @@ impl Actor<'_> {
     }
 
     /// Whether the nearest point of the block at `pos` is within reach of the
-    /// player's eyes: 4.5 blocks, or 5 in creative, with the extra block of
-    /// slack vanilla's server allows.
+    /// player's eyes, with the extra block of slack vanilla's server allows.
     pub fn can_reach(&self, pos: BlockPos) -> bool {
         self.within_block_range(pos, 1.0)
     }
 
     pub fn within_block_range(&self, pos: BlockPos, slack: f64) -> bool {
-        let reach = if self.creative { 5.0 } else { 4.5 } + slack;
+        let reach = self.reach + slack;
         let eye = self.eye_position();
         let min = [pos.x, pos.y, pos.z].map(f64::from);
         let distance_sq: f64 = (0..3)
@@ -281,6 +282,7 @@ pub fn builder(pos: BlockPos, hand: &ItemStack) -> Actor<'_> {
         main_hand: hand,
         off_hand: &EMPTY,
         creative: true,
+        reach: 5.0,
         hungry: false,
         may_build: true,
         can_edit: true,
