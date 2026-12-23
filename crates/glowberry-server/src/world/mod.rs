@@ -1924,6 +1924,12 @@ impl World {
         self.chunks.contains_key(&pos) && !self.chunks.is_failed(&pos)
     }
 
+    /// Whether the chunk at `pos` is an empty stand-in for a stored one that
+    /// can't be read. Nothing put there is ever saved.
+    pub fn failed_to_load(&self, pos: ChunkPos) -> bool {
+        self.chunks.is_failed(&pos)
+    }
+
     pub fn block_revision(&self) -> u64 {
         self.block_revision
     }

@@ -27,6 +27,9 @@ use crate::{
 /// the last one is in.
 const CHUNKS: usize = 512;
 const TOO_FAR: &str = "Too much of that area isn't loaded. Load some of it first.";
+/// A chunk that failed to load stands in as air and is never saved, so what
+/// an edit put there would be lost.
+const UNREADABLE: &str = "Part of that area can't be read from disk, so nothing was changed.";
 
 pub(super) fn register(commands: &mut Dispatcher) {
     let literal = Builder::literal;
@@ -165,10 +168,28 @@ impl Area {
             && other.min.z <= self.max.z
     }
 
+    fn reaches(&self, at: ChunkPos) -> bool {
+        (self.min.x >> 4..=self.max.x >> 4).contains(&at.x)
+            && (self.min.z >> 4..=self.max.z >> 4).contains(&at.z)
+    }
+
     pub fn chunks(self) -> impl Iterator<Item = ChunkPos> {
         (self.min.x >> 4..=self.max.x >> 4)
             .flat_map(move |x| (self.min.z >> 4..=self.max.z >> 4).map(move |z| ChunkPos { x, z }))
     }
+}
+
+/// The chunks under these boxes, each of them once however many share it.
+fn footprint(areas: &[(Dimension, Area)]) -> impl Iterator<Item = (Dimension, ChunkPos)> {
+    let each = areas.iter().enumerate();
+    each.flat_map(move |(index, &(dimension, area))| {
+        let seen = move |at: ChunkPos| {
+            let mut earlier = areas[..index].iter();
+            earlier.any(|(there, area)| *there == dimension && area.reaches(at))
+        };
+        let fresh = area.chunks().filter(move |&at| !seen(at));
+        fresh.map(move |at| (dimension, at))
+    })
 }
 
 /// Refuses a box that holds more blocks than one command may change.
@@ -193,6 +214,8 @@ type Work = Box<dyn FnOnce(&mut Game, Sender) -> Outcome>;
 
 /// An edit waiting for the chunks it reads and writes.
 pub(super) struct Edit {
+    /// Everything it touches, kept loaded until it runs. Empty if it never
+    /// had to wait.
     chunks: Vec<(Dimension, ChunkPos)>,
     reading: usize,
     waiting: bool,
@@ -213,31 +236,29 @@ pub(super) fn when_loaded(
 }
 
 impl Edit {
-    /// Refuses a box with more missing chunks than may be read for it.
+    /// Refuses boxes with more missing chunks than may be read for them, or
+    /// with one that can't be read.
     pub fn new(
         game: &mut Game,
         areas: &[(Dimension, Area)],
         work: impl FnOnce(&mut Game, Sender) -> Outcome + 'static,
     ) -> Result<Self, CommandError> {
         let home = game.dimension();
-        let mut chunks = Vec::new();
         let mut missing = 0;
-        for &(dimension, area) in areas {
+        let refusal = footprint(areas).find_map(|(dimension, at)| {
             game.enter(dimension);
-            let gaps = area
-                .chunks()
-                .filter(|&at| game.world.loaded(at).is_none())
-                .take(CHUNKS + 1)
-                .count();
-            missing += gaps;
-            if gaps > 0 && missing <= CHUNKS {
-                chunks.extend(area.chunks().map(|at| (dimension, at)));
-            }
-        }
+            missing += usize::from(game.world.loaded(at).is_none());
+            let unreadable = game.world.failed_to_load(at).then_some(UNREADABLE);
+            unreadable.or((missing > CHUNKS).then_some(TOO_FAR))
+        });
         game.enter(home);
-        if missing > CHUNKS {
-            return Err(CommandError::new(TOO_FAR));
+        if let Some(refusal) = refusal {
+            return Err(CommandError::new(refusal));
         }
+        let chunks = match missing {
+            0 => Vec::new(),
+            _ => footprint(areas).collect(),
+        };
         Ok(Self {
             chunks,
             reading: 0,
@@ -254,6 +275,12 @@ impl Edit {
         let mut ready = true;
         for &(dimension, at) in &self.chunks {
             game.enter(dimension);
+            if game.world.failed_to_load(at) {
+                *reads = room;
+                self.views_changed(game);
+                game.enter(home);
+                return Poll::Ready(Err(CommandError::new(UNREADABLE)));
+            }
             if game.world.loaded(at).is_some() {
                 continue;
             }
@@ -454,6 +481,9 @@ fn setblock(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Co
     let pos = resolve_block_pos(game, source, ctx, "pos").expect("pos argument");
     let (state, data) = block_argument(ctx);
     check_pos_loaded(game, pos)?;
+    if game.world.failed_to_load(ChunkPos::of_block(pos)) {
+        return Err(CommandError::new(UNREADABLE));
+    }
     let failed = || CommandError::new("commands.setblock.failed");
     if ctx.has_literal("keep") && !Pick::Air.takes(&game.world, pos) {
         return Err(failed());

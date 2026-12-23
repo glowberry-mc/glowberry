@@ -1336,6 +1336,18 @@ fn run(layouts: &[Layout<'_>]) -> String {
     out
 }
 
+/// Whether a case drops what containers held, which splits at random but
+/// always adds up to the same.
+fn spills(case: &str) -> bool {
+    let kinds = [
+        "cart_",
+        "command_setblock_",
+        "command_fill_",
+        "command_clone_",
+    ];
+    kinds.iter().any(|kind| case.starts_with(kind))
+}
+
 /// What of an entity line can be compared. Where an item lands and how
 /// many drop are random. Keep the item name and packed contents. A summoned
 /// item on the floor in front of a lid and other deterministic entities keep
@@ -1350,10 +1362,7 @@ fn entity_summary(case: &str, line: &str) -> String {
         return fields[4..].join(" ");
     }
     if fields[0] == "item" && case != "shulker_viewers" {
-        if ["interact_", "cart_", "command_"]
-            .iter()
-            .any(|kind| case.starts_with(kind))
-        {
+        if case.starts_with("interact_") || spills(case) {
             return format!("item {}", fields[4]);
         }
         let name = fields[4]
@@ -1575,7 +1584,7 @@ fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
             || name.starts_with("dispense_")
         {
             items.sort_unstable();
-        } else if name.starts_with("cart_") || name.starts_with("command_") {
+        } else if spills(name) {
             // Container drops split randomly. Compare the total of each item
             // each tick without changing the order of any other entities.
             let mut drops = BTreeMap::new();
