@@ -403,7 +403,7 @@ fn replay(mode: &'static str) {
     };
     // Far enough to follow what a command moves.
     trace.replay.view = 8;
-    let mut follow = false;
+    let (mut follow, mut again) = (false, false);
     let mut written = (String::new(), String::new());
     while let Some(row) = rows.next() {
         let mut heard = Vec::new();
@@ -460,9 +460,20 @@ fn replay(mode: &'static str) {
         match row[0] {
             "join" => {
                 replay.tick();
-                replay.join(row[1]);
+                if again {
+                    replay.rejoin(row[1]);
+                } else {
+                    replay.join(row[1]);
+                }
                 replay.arrive();
+                // Whatever the last visit left forced.
+                replay.wait(0.);
                 replay.chat();
+            }
+            "leave" => replay.leave(row[1]),
+            "start" => {
+                trace.replay = trace.replay.reopen(row[1]);
+                again = true;
             }
             "frozen" => {
                 replay.frozen = true;
@@ -505,6 +516,9 @@ fn replay(mode: &'static str) {
                 let replay = &mut trace.replay;
                 if row[1].starts_with("tp ") {
                     replay.arrive();
+                }
+                if row[1].starts_with("forceload add ") {
+                    replay.wait(0.);
                 }
             }
             // Carries on from the number vanilla came to.
@@ -674,6 +688,7 @@ modes! {
     enchanting_matches_vanilla: "enchant",
     computing_matches_vanilla: "compute_command",
     invalid_numbers_match_vanilla: "compute_invalid",
+    stacks_match_vanilla: "stacks0",
 }
 
 /// The trees sent at each permission level.

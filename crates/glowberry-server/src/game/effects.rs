@@ -309,6 +309,7 @@ impl Game {
             self.status_packet(target, Change::Removed(id));
         }
         if !removed.is_empty() {
+            self.fit_vitals(target);
             self.effect_metadata_changed(target, None);
         }
         !removed.is_empty()
@@ -342,7 +343,6 @@ impl Game {
     fn effect_metadata_changed(&mut self, target: Living, source_id: Option<i32>) {
         match target {
             Living::Player(index) => {
-                self.fit_health(target);
                 self.sync_player_effect_data(index);
                 self.trigger(
                     index,
@@ -353,12 +353,24 @@ impl Game {
                     },
                 );
             }
-            Living::Mob(slot) => {
-                self.fit_health(target);
-                self.entities.mob_mut(slot).sync.mark_effects_changed();
+            Living::Mob(slot) => self.entities.mob_mut(slot).sync.mark_effects_changed(),
+            Living::Stand(slot) => {
+                let stand = self.entities.stand_mut(slot);
+                stand.set(crate::entity::stand::Flags::DIRTY, true);
             }
-            Living::Stand(_) => self.fit_health(target),
         }
+    }
+
+    /// An effect that ends takes the health and absorption it made room for.
+    /// One that starts leaves a maximum lowered this tick to the next turn.
+    fn fit_vitals(&mut self, target: Living) {
+        self.fit_health(target);
+        let most = match target {
+            Living::Player(index) => self.players[index].max_absorption(),
+            Living::Mob(slot) => self.entities.mob(slot).max_absorption(),
+            Living::Stand(slot) => self.entities.stand(slot).max_absorption(),
+        };
+        target.effects(self).limit_absorption(most);
     }
 
     /// Nothing keeps more health than its maximum when that falls.
@@ -433,6 +445,7 @@ impl Game {
             for change in changes {
                 self.status_packet(target, change);
             }
+            self.fit_vitals(target);
             self.effect_metadata_changed(target, None);
         }
     }
@@ -546,7 +559,6 @@ impl Game {
     }
 
     pub(super) fn tick_mob_effects(&mut self, slot: Slot) {
-        self.refit_health(Living::Mob(slot), self.entities.mob(slot).id);
         let mob = self.entities.mob_mut(slot);
         let (alive, ticks) = (mob.death_ticks < 19, u64::from(mob.ticks));
         let undead = tags::entity_type::INVERTED_HEALING_AND_HARM.contains(mob.type_id.0);
@@ -554,6 +566,8 @@ impl Game {
         if alive && mob.effects.iter().next().is_some() {
             self.tick_effects(Living::Mob(slot), ticks, undead);
         }
+        // An instant effect meets the health from before the limit.
+        self.refit_health(Living::Mob(slot), self.entities.mob(slot).id);
     }
 
     pub(super) fn tick_player_effects(&mut self, index: usize) {
@@ -568,10 +582,10 @@ impl Game {
             return;
         }
         let target = Living::Player(index);
-        self.refit_health(target, self.players[index].entity_id);
         if self.players[index].effects.iter().next().is_some() && !self.tick_omens(index) {
             self.tick_effects(target, self.ticks, false);
         }
+        self.refit_health(target, self.players[index].entity_id);
         let powder = in_powder_snow(&self.world, self.players[index].hitbox());
         self.tick_freezing(target, powder, self.ticks);
         let player = &mut self.players[index];

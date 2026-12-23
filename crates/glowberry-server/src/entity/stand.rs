@@ -392,6 +392,11 @@ impl Stand {
         self.effects.health_with_boost(base) as f32
     }
 
+    pub fn max_absorption(&self) -> f32 {
+        let base = self.attribute("minecraft:max_absorption", 0.);
+        self.effects.absorption_cap(base)
+    }
+
     pub fn glowing(&self) -> bool {
         self.extra_flag("Glowing")
     }

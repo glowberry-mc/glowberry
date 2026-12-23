@@ -265,21 +265,22 @@ impl Game {
     /// A `literal` summon has a command's data, taken as it stands.
     fn prepare_summon(&mut self, mob: &mut Mob, nbt: &Compound, literal: bool) {
         let pos = mob.pos;
-        if let Some(AttackGoal::Hop(hop)) = mob.ty.hooks.attack
+        if !literal
+            && let Some(AttackGoal::Hop(hop)) = mob.ty.hooks.attack
             && !nbt.contains("Size")
         {
-            if literal {
-                cubes::set_size(mob, 1);
-                if let Some(health) = nbt.float("Health") {
-                    mob.health = health.clamp(0., mob.max_health());
-                }
-            } else if hop.random_size {
+            if hop.random_size {
                 let difficulty = self
                     .world
                     .spawn_equipment_factor(ChunkPos::containing(pos[0], pos[2]));
                 let mut random =
                     glowberry_features::random::FeatureRandom::new(mob.uuid.as_u128() as i64);
                 cubes::roll_size(mob, difficulty, &mut random);
+            } else {
+                cubes::set_size(mob, mob.ty.initial_state[0].into());
+                if let Some(health) = nbt.float("Health") {
+                    mob.health = health.clamp(0., mob.max_health());
+                }
             }
         }
         if let Some(summoned) = mob.ty.hooks.summoned {

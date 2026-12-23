@@ -467,7 +467,7 @@ impl Effects {
             Some(packet)
         };
         if absorption && packet.is_some() {
-            let after = self.absorption_cap();
+            let after = self.absorption_cap(0.);
             let active = self.0.as_mut().expect("absorption effect added");
             active.absorption = active.absorption.max(after);
         }
@@ -519,13 +519,19 @@ impl Effects {
         changes
     }
 
+    /// Gives the memory back once nothing is left.
     fn trim(&mut self) {
-        let cap = self.absorption_cap();
+        if self.0.as_ref().is_some_and(|active| {
+            active.effects.is_empty() && active.absorption == 0. && active.location_groups == 0
+        }) {
+            self.0 = None;
+        }
+    }
+
+    pub fn limit_absorption(&mut self, most: f32) {
         if let Some(active) = &mut self.0 {
-            active.absorption = active.absorption.min(cap);
-            if active.effects.is_empty() && active.location_groups == 0 {
-                self.0 = None;
-            }
+            active.absorption = active.absorption.min(most);
+            self.trim();
         }
     }
 
@@ -533,16 +539,14 @@ impl Effects {
         self.0.as_ref().map_or(0.0, |active| active.absorption)
     }
 
-    pub fn absorb(&mut self, damage: f32) -> f32 {
+    /// What is left of a hit. A hit also brings the absorption down to `most`.
+    pub fn absorb(&mut self, damage: f32, most: f32) -> f32 {
         let absorbed = damage.min(self.absorption());
         if absorbed > 0.0
             && let Some(active) = &mut self.0
         {
             active.absorption -= absorbed;
-            if active.absorption == 0.0 && active.effects.is_empty() && active.location_groups == 0
-            {
-                self.0 = None;
-            }
+            self.limit_absorption(most);
         }
         damage - absorbed
     }
@@ -601,8 +605,8 @@ impl Effects {
             .clamp(1., 1024.) as f32
     }
 
-    fn absorption_cap(&self) -> f32 {
-        self.attribute(attribute::MAX_ABSORPTION, 0.)
+    pub fn absorption_cap(&self, base: f64) -> f32 {
+        self.attribute(attribute::MAX_ABSORPTION, base)
             .clamp(0., 2048.) as f32
     }
 

@@ -523,7 +523,9 @@ impl Game {
                 if !fast_rideable {
                     continue;
                 }
-                if self.entities.links.riders(id).next().is_none() {
+                if self.entities.links.riders(id).next().is_none()
+                    && self.entities.stacks(slot, other)
+                {
                     self.mob_event(other, glowberry_data::game_event::ENTITY_MOUNT, pos);
                     self.entities.mount(slot, other);
                     self.send_seats(id);

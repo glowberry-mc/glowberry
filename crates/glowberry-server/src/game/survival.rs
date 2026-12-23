@@ -1566,9 +1566,10 @@ impl Game {
         self.wake_player(index);
         let player = &mut self.players[index];
         let previous_health = player.vitals.health;
+        let [max_health, max_absorption] = [player.max_health(), player.max_absorption()];
         let mut resisted = 0.;
         let mut health_damage = 0.;
-        let Some(taken) = player.vitals.hurt(kind, amount, |hit| {
+        let Some(taken) = player.vitals.hurt(kind, amount, max_health, |hit| {
             let hit = if helmet_hit { hit * 0.75 } else { hit };
             let mut armour = vitals::armour_fraction(hit, defence[0], defence[1]);
             if armour > 0.0
@@ -1586,7 +1587,7 @@ impl Game {
             let after_armour = hit * (1.0 - armour.clamp(0.0, 1.0));
             resisted = after_armour * (1.0 - resistance);
             let damage = after_armour * (1.0 - protection.clamp(0.0, 20.0) / 25.0) * resistance;
-            health_damage = player.effects.absorb(damage);
+            health_damage = player.effects.absorb(damage, max_absorption);
             health_damage
         }) else {
             return false;

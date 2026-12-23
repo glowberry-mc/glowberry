@@ -3,6 +3,7 @@
 //! before a command is through with them.
 
 use super::{replay::Replay, *};
+use crate::entity::saved::TALLEST;
 
 const FLAT: &str = r#"{"level-type": "minecraft:flat", "generate-structures": "false"}"#;
 
@@ -167,6 +168,127 @@ fn a_tree_built_by_command_survives_a_log_out() {
     assert_eq!(result(&mut replay, "attribute Bob scale get 10"), 15);
     let mid = "attribute @e[tag=mid,limit=1] max_health base get";
     assert_eq!(result(&mut replay, mid), 14);
+}
+
+fn mount(replay: &mut Replay, rider: &str, vehicle: &str) -> bool {
+    let command = format!("ride @e[tag={rider},limit=1] mount @e[tag={vehicle},limit=1]");
+    succeeds(replay, &command)
+}
+
+/// Summons entities tagged with a name and their floor, each on the last.
+fn build(replay: &mut Replay, name: &str, ground: &str, x: i32, floors: usize) {
+    replay.frozen = true;
+    for floor in 1..=floors {
+        let kind = if floor == 1 { ground } else { "armor_stand" };
+        replay.run(&format!(
+            "summon {kind} {x}.5 -60 3.5 {{Tags:[{name}{floor}],NoAI:1b,NoGravity:1b}}"
+        ));
+        if floor > 1 {
+            let below = format!("{name}{}", floor - 1);
+            assert!(mount(replay, &format!("{name}{floor}"), &below), "{below}");
+        }
+    }
+    replay.frozen = false;
+}
+
+/// How many sit on one another from this one up, players included.
+fn height(replay: &Replay, tag: &str) -> usize {
+    let entities = &replay.game.entities;
+    let id = entities.identity(replay.tagged(tag)).0;
+    std::iter::successors(Some(id), |&id| entities.links.riders(id).next()).count()
+}
+
+#[test]
+fn the_tallest_stack_survives_a_restart() {
+    const HALF: usize = TALLEST / 2;
+    let mut replay = open(&[]);
+    build(&mut replay, "a", "armor_stand", 3, TALLEST);
+    build(&mut replay, "b", "armor_stand", 5, HALF);
+    build(&mut replay, "c", "armor_stand", 7, HALF);
+    build(&mut replay, "d", "armor_stand", 9, HALF + 1);
+    build(&mut replay, "e", "armor_stand", 11, 1);
+    let top = |name, floors: usize| format!("{name}{floors}");
+    let before = replay.field("entity @e[tag=d1,limit=1]", "Pos");
+    for (rider, vehicle) in [
+        ("e1", top("a", TALLEST)),
+        ("a1", top("e", 1)),
+        ("d1", top("b", HALF)),
+    ] {
+        assert!(!mount(&mut replay, rider, &vehicle), "{rider} on {vehicle}");
+    }
+    assert_eq!(replay.field("entity @e[tag=d1,limit=1]", "Pos"), before);
+    assert!(mount(&mut replay, "c1", &top("b", HALF)));
+    // A player adds nothing to what is saved.
+    let climb = format!("ride Alice mount @e[tag={},limit=1]", top("a", TALLEST));
+    assert!(succeeds(&mut replay, &climb));
+    replay.wait(0.5);
+
+    let stands = "execute if entity @e[type=armor_stand]";
+    let all = (TALLEST + HALF * 3 + 2) as i32;
+    assert_eq!(result(&mut replay, stands), all);
+    let mut replay = replay.reopen(FLAT);
+    replay.rejoin("Alice");
+    replay.arrive();
+    assert_eq!(result(&mut replay, stands), all);
+    let heights = ["a1", "b1", "d1", "e1"].map(|tag| height(&replay, tag));
+    assert_eq!(heights, [TALLEST + 1, TALLEST, HALF + 1, 1]);
+}
+
+/// Boats and carts take a mob aboard by themselves, with all that it carries.
+#[test]
+fn nothing_picks_up_a_stack_that_is_too_tall() {
+    let mut replay = open(&[]);
+    let mut x = 0;
+    for vehicle in ["oak_boat", "minecart"] {
+        for (floors, boards) in [(TALLEST - 1, true), (TALLEST, false)] {
+            x += 4;
+            let name = format!("{vehicle}{floors}_");
+            build(&mut replay, &name, "pig", x, floors);
+            replay.run(&format!(
+                "summon {vehicle} {x}.5 -60 3.5 {{Motion:[0.3d,0d,0d]}}"
+            ));
+            replay.wait(0.2);
+            let pig = replay.tagged(&format!("{name}1"));
+            assert_eq!(replay.game.entities.parent(pig).is_some(), boards, "{name}");
+            replay.run("kill @e[type=!player]");
+            replay.wait(0.1);
+        }
+    }
+}
+
+/// A maximum that comes down waits for the next turn, unless a hit gets
+/// through first.
+#[test]
+fn a_hit_leaves_no_more_than_a_lowered_maximum() {
+    let mut replay = open(&[]);
+    for (kind, who, harm) in [
+        ("pig", "@e[tag=pig,limit=1]", "magic"),
+        ("armor_stand", "@e[tag=armor_stand,limit=1]", "on_fire"),
+        ("player", "Bob", "magic"),
+    ] {
+        if kind != "player" {
+            replay.run(&format!(
+                "summon {kind} 3.5 -60 3.5 {{Tags:[{kind}],NoAI:1b}}"
+            ));
+        }
+        replay.run(&format!("attribute {who} max_health base set 40"));
+        replay.run(&format!("effect give {who} instant_health 1 5 true"));
+        replay.wait(0.1);
+        // No turns between these commands.
+        replay.frozen = true;
+        let health = |replay: &mut Replay| replay.field(&format!("entity {who}"), "Health");
+        assert_eq!(health(&mut replay), "40.0f", "{kind}");
+        replay.run(&format!("attribute {who} max_health base set 10"));
+        assert_eq!(health(&mut replay), "40.0f", "{kind}");
+        // Any fire at all takes a set amount off a stand.
+        if kind != "armor_stand" {
+            replay.run(&format!("damage {who} 0 {harm}"));
+            assert_eq!(health(&mut replay), "40.0f", "{kind}");
+        }
+        replay.run(&format!("damage {who} 2.75 {harm}"));
+        assert_eq!(health(&mut replay), "10.0f", "{kind}");
+        replay.frozen = false;
+    }
 }
 
 /// Most entities never meet a command, so asking about one costs nothing.

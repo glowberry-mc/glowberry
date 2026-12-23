@@ -141,7 +141,8 @@ for mode in attributes attribute_ranges attribute_bases0 attribute_bases1 attrib
   attribute_sent attribute_clients attribute_lives damage damage_kinds0 damage_kinds1 \
   damage_kinds2 damage_types0 damage_types1 damage_types2 damage_players damage_rules \
   deaths deadly ride ride_kinds0 ride_kinds1 ride_turns ride_facing rotate enchant swing \
-  swing_turns compute_command compute_invalid same_block completions saves; do
+  swing_turns compute_command compute_invalid same_block completions saves stacks0 stacks1 \
+  stacks2 lowered0 lowered1 lowered2; do
   python3 tools/datapack-probe/entity_commands.py "$ref/$mode" "$mode"
 done
 tools/run-java.sh tools/scoreboard-probe/ScoreboardProbe.java "$ref/trees" entities
@@ -156,9 +157,16 @@ GLOWBERRY_DATA_TRACE="$ref" GLOWBERRY_ENTITY_COMMAND_TRACE="$ref" \
 | `damage`, `damage_kinds*`, `damage_types*`, `damage_rules` | Every damage type on everything that can or can't be hurt, by difficulty and game rule |
 | `damage_players`, `deaths`, `deadly` | Shields, totems, death messages and deaths in the middle of a function or a selector's list |
 | `ride`, `ride_kinds*` | Every kind of vehicle, stacks, loops, dead, distant and spectating riders |
+| `stacks*` | How many can sit on one another, joined, summoned and with a player on top, over a restart |
+| `lowered*` | Health and absorption over a maximum lowered in the same tick, through hits, healing and effects |
 | `ride_turns`, `ride_facing`, `rotate`, `swing_turns` | Which way things face, before and after a tick |
 | `compute_command`, `compute_invalid` | Each context, and what it refuses |
 | `same_block` | A comparator beside a block that is set again with other data |
+
+Vanilla lets any number ride one another, keeps a stack of 254 block displays through a
+restart and loses all of one with 255, as saves nest at most 512 levels deep. Glowberry
+refuses to join more than 200, which leaves room for the riders' own data. Only `stacks0`
+is played back.
 
 `known` in `commands/entity_replay.rs` and `commands/data/recorded.rs` lists where the two
 differ. Vanilla takes a dead player's body away after a second, puts a mob's gear on in

@@ -3,11 +3,12 @@
 use super::{
     Entities, Slot,
     mob::Mob,
-    saved::{EntityTree, StoredEntity, read_uuid, uuid_words},
+    saved::{EntityTree, StoredEntity, TALLEST, read_uuid, uuid_words},
 };
 use crate::block_entity::StorageKind;
 use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
+use smallvec::SmallVec;
 use std::{collections::BTreeMap, sync::Arc};
 
 /// Container vehicles keep unrolled loot in their saved fields and allocate
@@ -471,7 +472,28 @@ impl Entities {
         }
     }
 
+    /// Whether a stack with this rider's own on top of the mount would still
+    /// be one that can be saved. Players don't count, as their seats are saved
+    /// by name.
+    pub fn stacks(&self, mount: Slot, rider: Slot) -> bool {
+        let below = std::iter::successors(Some(mount), |&slot| self.by_id(self.parent(slot)?));
+        let mut tall = below.take(TALLEST).count();
+        let mut level: SmallVec<[Slot; 4]> = SmallVec::from_elem(rider, 1);
+        while !level.is_empty() && tall <= TALLEST {
+            tall += 1;
+            level = level
+                .iter()
+                .flat_map(|&slot| self.links.riders(self.identity(slot).0))
+                .filter_map(|id| self.by_id(id))
+                .collect();
+        }
+        tall <= TALLEST
+    }
+
+    /// The caller has checked that it [stacks](Self::stacks) if either could
+    /// be part of one already.
     pub fn link_rider(&mut self, mount: Slot, rider: Slot) {
+        debug_assert!(self.stacks(mount, rider));
         let id = self.identity(mount).0;
         self.links.board(id, self.identity(rider).0);
         self.set_parent(rider, id);

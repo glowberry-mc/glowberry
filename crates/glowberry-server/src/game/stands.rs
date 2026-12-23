@@ -563,7 +563,7 @@ impl Game {
             self.break_stand(slot, false);
             return;
         }
-        stand.health = left;
+        stand.health = left.min(stand.max_health());
         stand.set(Flags::DIRTY, true);
         stand.wake();
         let pos = stand.pos;

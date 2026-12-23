@@ -127,6 +127,21 @@ impl Replay {
         }
     }
 
+    /// Saves everything and opens the world again, with nobody in it.
+    pub(super) fn reopen(self, properties: &str) -> Self {
+        let Self {
+            mut game,
+            dir,
+            view,
+            ..
+        } = self;
+        game.save_and_flush();
+        drop(game);
+        let mut replay = Self::open(dir, properties);
+        replay.view = view;
+        replay
+    }
+
     pub(super) fn join(&mut self, name: &str) {
         let (joining, packets) = self.joining(name);
         self.game.join(joining, Ok(None));
@@ -307,6 +322,12 @@ impl Replay {
         let Some(tag) = tag else {
             return self.game.dismount(index);
         };
+        let mount = self.game.entities.identity(self.tagged(tag)).0;
+        self.game.board_player(index, mount);
+    }
+
+    /// The first entity here with this tag.
+    pub(super) fn tagged(&self, tag: &str) -> crate::entity::Slot {
         let selector = format!("@e[tag={tag},limit=1]");
         let selector = Selector::parse(&mut Cursor::new(&selector, 0), true, false, false);
         let Ok(selector) = selector else {
@@ -317,8 +338,7 @@ impl Replay {
         else {
             panic!("{tag} is a player");
         };
-        let mount = self.game.entities.identity(slot).0;
-        self.game.board_player(index, mount);
+        slot
     }
 
     /// Has Alice's client accept where it was last put.

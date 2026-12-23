@@ -902,8 +902,8 @@ impl Game {
     }
 
     /// Puts a player or an entity on anything here that can carry it, however
-    /// many are aboard. The caller has checked that it isn't riding and that
-    /// this makes no loop.
+    /// many are aboard, unless the stack would get too tall to save. The caller
+    /// has checked that it isn't riding and that this makes no loop.
     pub(super) fn ride(&mut self, id: i32, vehicle: i32) -> bool {
         let Some(mount) = self
             .entities
@@ -929,7 +929,7 @@ impl Game {
         let Some(slot) = self
             .entities
             .by_id(id)
-            .filter(|&slot| Vehicle::of(slot).is_some())
+            .filter(|&slot| Vehicle::of(slot).is_some() && self.entities.stacks(mount, slot))
         else {
             return false;
         };
@@ -942,6 +942,7 @@ impl Game {
         let pos = self.entities.identity(mount).2;
         self.entities.put(slot, pos);
         self.entities.link_rider(mount, slot);
+        self.manned(mount, true);
         // A horse has its rider look where it is going.
         if mount.is_mob() && self.entities.mob(mount).ty.hooks.mount.is_some() {
             self.entities.turn(slot, self.entities.rotation(mount));
