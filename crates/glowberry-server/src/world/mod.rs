@@ -27,7 +27,9 @@ mod powers;
 pub(crate) mod springs;
 pub(crate) mod vibrations;
 pub use powers::{BeaconTick, ConduitTick};
+mod bonus_chest;
 mod claims;
+mod debug;
 mod dimension;
 #[cfg(any(test, feature = "embedded"))]
 pub(crate) mod embedded;
@@ -58,6 +60,7 @@ mod population;
 mod portals;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod pregen;
+mod preset;
 pub(crate) mod raids;
 #[cfg(test)]
 mod save_test;
@@ -104,8 +107,7 @@ use chunk::{Chunk, ChunkPos};
 use chunks::Chunks;
 use entity_homes::Homes;
 use entity_storage::{EntityRead, EntityWrite};
-use flat::FlatGenerator;
-use generation::{Nether, Overworld, Terrain};
+use generation::{Overworld, Terrain};
 use glowberry_anvil::{
     ClockState, Difficulty, GameRules, LevelData, PlayerData, RuleDef, RuleValue, WeatherData,
     WorldClocks, WorldGenSettings, level::Spawn,
@@ -125,6 +127,7 @@ use glowberry_protocol::{
 };
 pub use io::PlayerRead;
 use io::{Io, LevelFile, Request};
+use preset::Source;
 use tracing::{error, info};
 
 use crate::{
@@ -134,7 +137,7 @@ use crate::{
         furnace::{FurnaceKind, Tick as FurnaceTick},
         transfer::{HopperContents, hopper_facing},
     },
-    config::{Config, LevelType},
+    config::Config,
     entity::mob::MobRegistry,
 };
 
@@ -242,6 +245,13 @@ struct LevelState {
     seed: i64,
     spawn: Spawn,
     flat: bool,
+    /// Whether the overworld is the debug world.
+    debug: bool,
+    /// The spawn chunk gets a chest of supplies when it is first made.
+    bonus_chest: bool,
+    /// The generators of the Nether and the End if either has another than
+    /// vanilla's usual one.
+    others: Option<Box<[Source; 2]>>,
     generate_structures: bool,
     #[cfg(not(target_arch = "wasm32"))]
     worldgen_threads: usize,
@@ -530,6 +540,7 @@ pub(crate) struct SolidBody {
 pub struct World {
     dimension: Dimension,
     height: Height,
+    sea_level: i32,
     #[cfg(not(target_arch = "wasm32"))]
     dir: PathBuf,
     chunks: Chunks,
@@ -582,7 +593,7 @@ pub struct World {
     homes: Homes,
     mobs: Arc<MobRegistry>,
     pub block_rules: Arc<crate::block::Rules>,
-    overworld: Option<Arc<generation::Overworld>>,
+    overworld: Option<Arc<Overworld>>,
     /// The staged generator, for pregeneration in a recorded order.
     staged: Option<Arc<dyn generation::Staged>>,
     /// Game time in ticks, as `level.dat` stores it. Every open dimension
@@ -695,37 +706,33 @@ impl World {
             tables.install();
             crate::memory::trim();
         }
-        let (mut level, terrain, seed) = match saved {
+        let (mut level, made) = match saved {
             Some(mut level) => {
                 level.set_game_type(config.game_mode as i32);
                 level.set_difficulty(config.difficulty);
-                let (terrain, seed) = existing_terrain(dir)?;
-                (level, terrain, seed)
+                (level, existing_generators(dir)?)
             }
             None => create(dir, config)?,
         };
+        let Generators {
+            terrain,
+            sources,
+            seed,
+            structures: generate_structures,
+            bonus_chest,
+        } = made;
         if let Some(lists) = pack_lists {
             level.set_data_packs(&lists.enabled, &lists.disabled);
         }
-        let overworld = match &terrain {
-            Terrain::Normal(overworld) => Some(overworld.clone()),
-            Terrain::Flat(_) | Terrain::Villages(_) | Terrain::Nether(_) | Terrain::End(_) => None,
-        };
+        let overworld = terrain.overworld();
+        let sea_level = terrain.sea_level();
         let staged = terrain.staged();
-        let flat = overworld.is_none();
         if let Some(staged) = &staged {
             staged.set_peaceful(level.difficulty() == Difficulty::Peaceful);
         }
         // Only a level.dat edited by hand lacks a spawn.
         let spawn = level.spawn().unwrap_or_else(|| Spawn {
-            pos: match &terrain {
-                Terrain::Flat(flat) => [0, flat.surface_y(), 0],
-                Terrain::Villages(villages) => [0, villages.flat.surface_y(), 0],
-                Terrain::Normal(overworld) => spawn::find(&overworld.generator),
-                Terrain::Nether(_) | Terrain::End(_) => {
-                    unreachable!("a world opens in the overworld")
-                }
-            },
+            pos: spawn::of(&terrain),
             yaw: 0.0,
             pitch: 0.0,
         });
@@ -764,10 +771,6 @@ impl World {
             rain_level,
             thunder_level,
         );
-        let generate_structures = WorldGenSettings::read(dir)
-            .ok()
-            .flatten()
-            .is_none_or(|settings| settings.generates_structures());
         let dimension = Dimension::Overworld;
         let (sequences, save_sequences) = sequences::load(
             glowberry_anvil::world_state::read_saved_data(&dir.join(sequences::FILE))
@@ -794,7 +797,10 @@ impl World {
             improved_carts: crate::packs::improved_carts(&level),
             seed,
             spawn,
-            flat,
+            flat: sources[0].is_flat(),
+            debug: sources[0] == Source::Debug,
+            bonus_chest,
+            others: preset::others(sources),
             generate_structures,
             worldgen_threads: config.worldgen_threads,
             fluid_sources: fluid::Sources::from_rules(&game_rules),
@@ -860,6 +866,7 @@ impl World {
         world.lodestones = lodestones::Lodestones::read(dir, dimension);
         world.forced = forced::Forced::read(dir, dimension);
         world.overworld = overworld;
+        world.sea_level = sea_level;
         world.staged = staged;
         world.time = state.level.time();
         world.state = Some(Box::new(state));
@@ -893,6 +900,9 @@ impl World {
             seed,
             spawn,
             flat: false,
+            debug: false,
+            bonus_chest: false,
+            others: None,
             generate_structures: structures,
             worldgen_threads: 0,
             fluid_sources: fluid::Sources::from_rules(&game_rules),
@@ -944,13 +954,13 @@ impl World {
     /// worldgen threads. Call it on the dimension the game thread is in.
     pub fn open_dimension(&self, dimension: Dimension) -> Self {
         let state = self.state();
-        let terrain = match dimension {
-            Dimension::Overworld => unreachable!("the overworld opens with the world"),
-            Dimension::Nether => {
-                Terrain::Nether(Arc::new(Nether::new(state.seed, state.generate_structures)))
-            }
-            Dimension::End => Terrain::End(Arc::new(generation::End::new(state.seed))),
+        let source = match (&state.others, dimension) {
+            (_, Dimension::Overworld) => unreachable!("the overworld opens with the world"),
+            (None, _) => &Source::OWN,
+            (Some(others), Dimension::Nether) => &others[0],
+            (Some(others), Dimension::End) => &others[1],
         };
+        let terrain = source.terrain(dimension, state.seed, state.generate_structures);
         info!(dimension = dimension.id(), "opening a dimension");
         #[cfg(any(test, feature = "embedded"))]
         if let Some(files) = self.io.files() {
@@ -971,6 +981,7 @@ impl World {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let staged = terrain.staged();
+            let sea_level = terrain.sea_level();
             let io = Io::start(
                 self.dir.clone(),
                 dimension,
@@ -999,6 +1010,7 @@ impl World {
                 world.end_exit = end_exit::Exit::read(&self.dir);
             }
             world.staged = staged;
+            world.sea_level = sea_level;
             world.time = self.time;
             world
         }
@@ -1016,6 +1028,7 @@ impl World {
         Self {
             dimension,
             height: dimension.height(),
+            sea_level: 63,
             #[cfg(not(target_arch = "wasm32"))]
             dir,
             chunks: Chunks::new(io.saves()),
@@ -1123,6 +1136,8 @@ impl World {
     pub fn set_spawn(&mut self, spawn: Spawn) {
         let state = self.state_mut();
         state.spawn = spawn;
+        // The chest belongs to the first spawn only.
+        state.bonus_chest = false;
         state.level.set_spawn(spawn);
         self.save_level();
     }
@@ -1449,18 +1464,18 @@ impl World {
     }
 
     /// Whether the client should treat this as a superflat world, which
-    /// moves its horizon and void fog.
+    /// moves its horizon and void fog. It goes by the overworld, whichever
+    /// dimension the player is in.
     pub fn is_flat(&self) -> bool {
-        self.dimension == Dimension::Overworld && self.state().flat
+        self.state().flat
+    }
+
+    pub fn is_debug(&self) -> bool {
+        self.state().debug
     }
 
     pub fn sea_level(&self) -> i32 {
-        match self.dimension {
-            Dimension::Overworld if self.state().flat => -63,
-            Dimension::Overworld => 63,
-            Dimension::Nether => 32,
-            Dimension::End => 0,
-        }
+        self.sea_level
     }
 
     /// Advances game time, installs chunks the IO thread has finished and
@@ -1699,6 +1714,14 @@ impl World {
                         }
                     }
                     storage::finish_generating(self.chunks.get_mut(&pos).unwrap());
+                    if self.dimension == Dimension::Overworld
+                        && let state = self.state()
+                        && let [x, y, z] = state.spawn.pos
+                        && state.bonus_chest
+                        && pos == ChunkPos::of_block(BlockPos::new(x, y, z))
+                    {
+                        self.place_bonus_chest(pos);
+                    }
                 }
                 if let Some(entities) = entities.transpose() {
                     self.entities_read.push((pos, entities));
@@ -2047,7 +2070,7 @@ impl World {
     pub(crate) fn is_cold(&self, biome: u16, at: [i32; 3]) -> bool {
         match &self.overworld {
             Some(overworld) => overworld.generator.is_cold(biome, at),
-            None => flat_is_cold(biome, at),
+            None => is_cold(biome, at, self.sea_level),
         }
     }
 
@@ -2410,7 +2433,7 @@ impl World {
     }
 
     pub fn nearest_stronghold(&self, from: BlockPos) -> Option<BlockPos> {
-        self.overworld.as_ref()?.nearest_stronghold(from)
+        self.staged.as_ref()?.nearest_stronghold(from)
     }
 
     pub fn block_entity(&self, pos: BlockPos) -> Option<&crate::block_entity::BlockEntity> {
@@ -3176,12 +3199,12 @@ fn lock(dir: &Path) -> Result<File, String> {
 /// Creates a world in `dir`: its generator settings first, so a world with a
 /// `level.dat` always has them, then `level.dat` with the spawn.
 #[cfg(not(target_arch = "wasm32"))]
-fn create(dir: &Path, config: &Config) -> Result<(LevelData, Terrain, i64), String> {
+fn create(dir: &Path, config: &Config) -> Result<(LevelData, Generators), String> {
     // Vanilla chooses a seed across the full signed 64-bit range.
     let seed = config
         .seed
         .unwrap_or_else(|| crate::host::entropy().expect("the OS has no random numbers") as i64);
-    let (terrain, settings, spawn) = new_terrain(config, seed);
+    let (generators, settings, spawn) = new_generators(config, seed);
     settings
         .write(dir)
         .map_err(|e| format!("writing world_gen_settings.dat: {e}"))?;
@@ -3192,104 +3215,113 @@ fn create(dir: &Path, config: &Config) -> Result<(LevelData, Terrain, i64), Stri
     level.set_hardcore(config.hardcore);
     level.set_game_type(config.game_mode as i32);
     level.set_difficulty(config.difficulty);
+    if generators.is_debug() {
+        level.set_difficulty_locked(true);
+        let mut rules = GameRules::new(WORLD_VERSION);
+        let mut clocks = WorldClocks::new(WORLD_VERSION);
+        debug::stand_still(&mut rules, &mut clocks);
+        rules
+            .write(dir)
+            .and_then(|()| clocks.write(dir))
+            .map_err(|e| format!("writing the debug world's rules: {e}"))?;
+    }
     level.mark_saved(0, BRAND);
     level
         .write(dir)
         .map_err(|e| format!("writing level.dat: {e}"))?;
     info!(path = %dir.display(), kind = ?config.level_type, seed, "created a new world");
-    Ok((level, terrain, seed))
+    Ok((level, generators))
 }
 
-fn flat_is_cold(biome: u16, at: [i32; 3]) -> bool {
+/// Whether water freezes at a block of this biome, in a world without noise
+/// terrain to ask.
+fn is_cold(biome: u16, at: [i32; 3], sea_level: i32) -> bool {
     use glowberry_terrain::Temperature;
     static TEMPERATURE: std::sync::LazyLock<Temperature> =
         std::sync::LazyLock::new(Temperature::new);
     glowberry_data::BiomeClimate::get(biome).is_some_and(|climate| {
-        Temperature::cold(TEMPERATURE.at(climate.temperature, climate.frozen, at, -63))
+        Temperature::cold(TEMPERATURE.at(climate.temperature, climate.frozen, at, sea_level))
     })
 }
 
-fn new_terrain(config: &Config, seed: i64) -> (Terrain, WorldGenSettings, Spawn) {
-    let (terrain, overworld, spawn) = match config.level_type {
-        LevelType::Flat => {
-            let flat = FlatGenerator::classic();
-            let spawn = [0, flat.surface_y(), 0];
-            (
-                Terrain::flat(flat.clone(), seed, config.generate_structures),
-                flat.settings(),
-                spawn,
-            )
-        }
-        LevelType::Normal => {
-            let generator = Arc::new(Overworld::new(seed, config.generate_structures));
-            let spawn = spawn::find(&generator.generator);
-            let overworld = WorldGenSettings::normal_overworld();
-            (Terrain::Normal(generator), overworld, spawn)
-        }
-    };
-    let settings = WorldGenSettings::new(seed, overworld, WORLD_VERSION)
-        .with_structures(config.generate_structures);
-    (
-        terrain,
-        settings,
-        Spawn {
-            pos: spawn,
-            yaw: 0.0,
-            pitch: 0.0,
-        },
-    )
+/// How a world makes its chunks, with the overworld's generator ready.
+struct Generators {
+    terrain: Terrain,
+    sources: preset::Sources,
+    seed: i64,
+    structures: bool,
+    bonus_chest: bool,
 }
 
-/// The terrain an existing world was made with. A world without
+impl Generators {
+    fn new(sources: preset::Sources, seed: i64, structures: bool, bonus_chest: bool) -> Self {
+        Self {
+            terrain: sources[0].terrain(Dimension::Overworld, seed, structures),
+            sources,
+            seed,
+            structures,
+            bonus_chest,
+        }
+    }
+
+    fn is_debug(&self) -> bool {
+        self.sources[0] == Source::Debug
+    }
+
+    /// The generators an existing world was made with. Settings that ask for
+    /// others are for new worlds only.
+    fn saved(settings: &WorldGenSettings) -> Result<Self, String> {
+        let seed = settings
+            .seed()
+            .ok_or("world_gen_settings.dat has no seed")?;
+        let sources = preset::saved(settings)?;
+        Ok(Self::new(
+            sources,
+            seed,
+            settings.generates_structures(),
+            settings.data.bool("bonus_chest").unwrap_or(false),
+        ))
+    }
+}
+
+fn new_generators(config: &Config, seed: i64) -> (Generators, WorldGenSettings, Spawn) {
+    let sources = preset::chosen(config);
+    let mut settings = preset::settings(&sources, seed, config.generate_structures);
+    settings.data.insert("bonus_chest", config.bonus_chest);
+    let generators = Generators::new(
+        sources,
+        seed,
+        config.generate_structures,
+        config.bonus_chest,
+    );
+    let spawn = Spawn {
+        pos: spawn::of(&generators.terrain),
+        yaw: 0.0,
+        pitch: 0.0,
+    };
+    (generators, settings, spawn)
+}
+
+/// The generators of the world in `dir`. One without
 /// `world_gen_settings.dat` is one Glowberry made before it wrote one, which
 /// is classic flat.
 #[cfg(not(target_arch = "wasm32"))]
-fn existing_terrain(dir: &Path) -> Result<(Terrain, i64), String> {
-    let settings = match WorldGenSettings::read(dir) {
-        Ok(Some(settings)) => settings,
-        Ok(None) => return Ok((Terrain::Flat(FlatGenerator::classic()), 0)),
-        Err(e) => return Err(format!("reading world_gen_settings.dat: {e}")),
-    };
-    saved_terrain(dir, &settings)
-}
-
-fn saved_terrain(dir: &Path, settings: &WorldGenSettings) -> Result<(Terrain, i64), String> {
-    let seed = settings.seed().unwrap_or(0);
-    let unsupported = || {
-        format!(
-            "{} has an overworld generator Glowberry can't run yet; it only generates normal \
-             and flat worlds",
-            dir.display()
-        )
-    };
-    let generator = settings.overworld().ok_or_else(unsupported)?;
-    match generator.str("type") {
-        Some("minecraft:flat") => {
-            let flat = generator
-                .compound("settings")
-                .ok_or_else(unsupported)
-                .and_then(|s| {
-                    FlatGenerator::from_settings(s).map_err(|e| format!("{}: {e}", unsupported()))
-                })?;
-            Ok((
-                Terrain::flat(flat, seed, settings.generates_structures()),
-                seed,
-            ))
+fn existing_generators(dir: &Path) -> Result<Generators, String> {
+    match WorldGenSettings::read(dir) {
+        Ok(Some(settings)) => {
+            Generators::saved(&settings).map_err(|e| format!("can't open {}: {e}", dir.display()))
         }
-        Some("minecraft:noise")
-            if generator.str("settings") == Some("minecraft:overworld")
-                && generator
-                    .compound("biome_source")
-                    .and_then(|b| b.str("preset"))
-                    == Some("minecraft:overworld") =>
-        {
-            let seed = settings
-                .seed()
-                .ok_or("world_gen_settings.dat has no seed")?;
-            let overworld = Overworld::new(seed, settings.generates_structures());
-            Ok((Terrain::Normal(Arc::new(overworld)), seed))
+        Ok(None) => {
+            let flat = flat::FlatGenerator::classic();
+            Ok(Generators {
+                terrain: Terrain::Quick(generation::Quick::Flat(flat.clone())),
+                sources: [Source::Flat(flat), Source::OWN, Source::OWN],
+                seed: 0,
+                structures: true,
+                bonus_chest: false,
+            })
         }
-        _ => Err(unsupported()),
+        Err(e) => Err(format!("reading world_gen_settings.dat: {e}")),
     }
 }
 
@@ -3297,6 +3329,8 @@ fn saved_terrain(dir: &Path, settings: &WorldGenSettings) -> Result<(Terrain, i6
 /// entire stronghold and its generation halo into a running test world.
 #[cfg(test)]
 pub(crate) fn portal_room(seed: i64) -> (ChunkPos, Box<Chunk>, BlockPos) {
+    use generation::Staged;
+
     let generator = Overworld::new(seed, true);
     let origin = ChunkPos::of_block(
         generator
@@ -3355,6 +3389,7 @@ mod tests {
     use glowberry_light::Channel;
 
     use super::*;
+    use crate::config::LevelType;
 
     pub(super) fn scratch_world(name: &str, run: impl FnOnce(&mut World)) {
         let dir = std::env::temp_dir().join(format!("glowberry-{name}-{}", std::process::id()));

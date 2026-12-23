@@ -18,9 +18,25 @@ struct Slot {
 }
 
 impl Slot {
-    fn locate(&self, mut biome_at: impl FnMut([i32; 3]) -> u16, preferred: TagKey) -> (i32, i32) {
+    /// `single` is the biome of a world with only one. Vanilla then doesn't
+    /// look around: any column in reach will do.
+    fn locate(
+        &self,
+        single: Option<u16>,
+        mut biome_at: impl FnMut([i32; 3]) -> u16,
+        preferred: TagKey,
+    ) -> (i32, i32) {
         *self.result.get_or_init(|| {
             let mut random = CarverRandom::new(self.seed);
+            if let Some(biome) = single {
+                if !preferred.contains(biome) {
+                    return self.centre;
+                }
+                let reach = BIAS_QUARTS * 4;
+                let mut nudge =
+                    |chunk: i32| (chunk * 16 + 8 - reach + random.below(2 * reach + 1)) >> 4;
+                return (nudge(self.centre.0), nudge(self.centre.1));
+            }
             let (cx, cz) = (self.centre.0 * 4 + 2, self.centre.1 * 4 + 2);
             let mut found = 0;
             let mut selected = self.centre;
@@ -90,6 +106,7 @@ impl Rings {
     pub fn nearest(
         &self,
         from: [i32; 2],
+        single: Option<u16>,
         mut biome_at: impl FnMut([i32; 3], &mut Option<u16>) -> u16,
     ) -> Option<[i32; 2]> {
         let squared = |dx: i64, dz: i64| dx.unsigned_abs().pow(2) + dz.unsigned_abs().pow(2);
@@ -113,7 +130,11 @@ impl Rings {
                 continue;
             }
             let mut last = None;
-            let (x, z) = slot.locate(|position| biome_at(position, &mut last), self.preferred);
+            let (x, z) = slot.locate(
+                single,
+                |position| biome_at(position, &mut last),
+                self.preferred,
+            );
             let pos = [x * 16, z * 16];
             let actual = squared(
                 i64::from(pos[0]) + 8 - i64::from(from[0]),
@@ -144,6 +165,7 @@ impl Rings {
             .map(move |slot| {
                 let mut last = None;
                 slot.locate(
+                    terrain.single_biome(),
                     |position| terrain.biome_with_previous(position, &mut last),
                     self.preferred,
                 )
@@ -165,8 +187,14 @@ fn nearest_ranks_chunk_centres_but_returns_the_corner() {
             .into(),
         preferred: glowberry_data::tags::worldgen_biome::STRONGHOLD_BIASED_TO,
     };
-    assert_eq!(rings.nearest([18, 8], |_, _| unreachable!()), Some([0, 0]));
-    assert_eq!(rings.nearest([25, 8], |_, _| unreachable!()), Some([32, 0]));
+    assert_eq!(
+        rings.nearest([18, 8], None, |_, _| unreachable!()),
+        Some([0, 0])
+    );
+    assert_eq!(
+        rings.nearest([25, 8], None, |_, _| unreachable!()),
+        Some([32, 0])
+    );
 }
 
 #[cfg(test)]
@@ -204,6 +232,7 @@ fn rings_match_vanilla() {
         for (slot, wanted) in slots(seed, config).iter().zip(expected) {
             let mut last = None;
             let found = slot.locate(
+                None,
                 |position| generator.biome_at_quart_with_previous(position, &mut last),
                 config.preferred,
             );
@@ -216,4 +245,66 @@ fn rings_match_vanilla() {
     assert!(count > 0, "no ring positions");
     eprintln!("{count} ring positions checked");
     assert!(mismatches.is_empty(), "{mismatches:?}");
+}
+
+/// Replays the strongholds `tools/preset-probe settings` recorded for flat
+/// worlds and worlds of a single biome.
+#[cfg(test)]
+#[test]
+fn single_biome_rings_match_vanilla() {
+    use crate::bake;
+
+    let Some(directory) = std::env::var_os("GLOWBERRY_PRESET_PROBE") else {
+        return;
+    };
+    let strongholds = bake::sets()
+        .find(|set| set.id == "minecraft:strongholds")
+        .unwrap();
+    let mut worlds = 0;
+    for case in std::fs::read_dir(directory).unwrap() {
+        let case = case.unwrap().path();
+        let Ok(dump) = std::fs::read_to_string(case.join("generators.txt")) else {
+            continue;
+        };
+        let expected: Vec<(i32, i32)> = dump
+            .lines()
+            .take_while(|line| !line.starts_with("dimension minecraft:the_nether"))
+            .filter_map(|line| line.strip_prefix("ring ")?.split_once(' '))
+            .map(|(x, z)| (x.parse().unwrap(), z.parse().unwrap()))
+            .collect();
+        if expected.is_empty() {
+            continue;
+        }
+        // A single biome world only has its rings written down, and its
+        // biome is always plains.
+        let biome = dump
+            .lines()
+            .find_map(|line| line.strip_prefix("biome "))
+            .unwrap_or("minecraft:plains");
+        let biome = glowberry_data::SyncedRegistry::get("minecraft:worldgen/biome")
+            .unwrap()
+            .id_of(biome)
+            .unwrap() as u16;
+        let properties = std::fs::read_to_string(case.join("server.properties")).unwrap();
+        let property = |key: &str| {
+            let line = properties.lines().find_map(|line| line.strip_prefix(key));
+            line.unwrap().to_owned()
+        };
+        // Flat worlds place their strongholds as seed 0 does.
+        let seed = if property("level-type=").to_lowercase().contains("flat") {
+            0
+        } else {
+            property("level-seed=").parse().unwrap()
+        };
+        let slots = slots(seed, strongholds.rings.unwrap());
+        let preferred = strongholds.rings.unwrap().preferred;
+        let found: Vec<_> = slots
+            .iter()
+            .map(|slot| slot.locate(Some(biome), |_| unreachable!(), preferred))
+            .collect();
+        assert_eq!(found, expected, "{}", case.display());
+        worlds += 1;
+    }
+    assert!(worlds > 0, "no worlds with strongholds");
+    eprintln!("{worlds} worlds checked");
 }

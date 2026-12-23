@@ -1,4 +1,4 @@
-//! Where a new normal world puts its spawn.
+//! Where a new world puts its spawn.
 //!
 //! The clean-room evidence comes from vanilla's spawn positions for known
 //! seeds, its scores for synthetic climates and its chunk search on open
@@ -15,12 +15,12 @@
 //! decoration, so where vanilla stands on a tree Glowberry stands on the
 //! ground below, and water that vanilla covers in ice or lily pads stays open.
 
-use glowberry_data::spawns::overworld_spawn_targets;
+use glowberry_data::{BlockState, spawns::overworld_spawn_targets};
 use glowberry_terrain::{Generator, Scratch};
 
 use super::{
-    chunk::{Chunk, LIGHT_HEIGHT},
-    generation,
+    chunk::{Chunk, ChunkPos, LIGHT_HEIGHT},
+    generation::{self, Quick, Staged, Terrain},
 };
 
 /// An interval of one climate parameter, as `[min, max]`.
@@ -112,24 +112,65 @@ fn spiral() -> impl Iterator<Item = [i32; 2]> {
         .take(((2 * MAX_CHUNK_OFFSET + 1) * (2 * MAX_CHUNK_OFFSET + 1)) as usize)
 }
 
-/// The first column, x outermost, whose top block can be stood on: anything
-/// but a fluid. Returns chunk-local x and z and the y to stand at, which is
-/// above leaves.
+/// The first column, x outermost, with something to stand on: the highest
+/// block with a whole top face, as long as there is no fluid above it.
+/// Returns chunk-local x and z and the y to stand at, which is above leaves.
 fn column(chunk: &Chunk) -> Option<[i32; 3]> {
     const MOTION_BLOCKING: usize = 2;
     (0..16)
         .flat_map(|x| (0..16).map(move |z| (x, z)))
-        .find(|&(x, z)| {
-            let top = chunk.height(MOTION_BLOCKING, x, z) - 1;
-            chunk.block(x, top, z).data().fluid.is_empty()
+        .find_map(|(x, z)| {
+            let ground = (chunk.min_y()..chunk.height(MOTION_BLOCKING, x, z))
+                .rev()
+                .map(|y| (y, chunk.block(x, y, z)))
+                .find(|(_, state)| !state.data().fluid.is_empty() || has_whole_top(*state));
+            let (y, _) = ground.filter(|(_, state)| state.data().fluid.is_empty())?;
+            Some([x as i32, y + 1, z as i32])
         })
-        .map(|(x, z)| [x as i32, chunk.height(MOTION_BLOCKING, x, z), z as i32])
+}
+
+pub(super) fn has_whole_top(state: BlockState) -> bool {
+    state
+        .data()
+        .collision
+        .boxes()
+        .iter()
+        .any(|part| [part.min[0], part.min[2]] == [0.0; 2] && part.max == [1.0; 3])
+}
+
+/// Vanilla's spawn for a new world with this overworld.
+pub fn of(terrain: &Terrain) -> [i32; 3] {
+    match terrain {
+        Terrain::Normal(overworld) => find(&overworld.generator),
+        Terrain::Superflat(world) => find_surface([0, 0], world.flat.spawn_height(), |cx, cz| {
+            // What grows on the layers can be the ground: a tree, or the
+            // platform of the void.
+            let mut region = std::array::from_fn(|i| {
+                let i = i as i32;
+                let pos = ChunkPos {
+                    x: cx + i % 3 - 1,
+                    z: cz + i / 3 - 1,
+                };
+                Some(Box::new(world.terrain(&mut Scratch::default(), pos)))
+            });
+            world.decorate(ChunkPos { x: cx, z: cz }, &mut region, &|_, _| false);
+            column(region[4].as_ref().unwrap())
+        }),
+        Terrain::Quick(Quick::Flat(flat)) => {
+            let ground = column(&flat.generate());
+            // Every chunk is the same, so one look is enough.
+            ground.unwrap_or([8, flat.spawn_height(), 8])
+        }
+        Terrain::Quick(Quick::Debug(_)) => [0, 80, 0],
+        Terrain::Nether(_) | Terrain::End(_) => unreachable!("a world opens in the overworld"),
+    }
 }
 
 /// Vanilla's spawn for a new world of this generator's seed.
 pub fn find(generator: &Generator) -> [i32; 3] {
     let mut scratch = Scratch::default();
-    find_surface(search(generator), |cx, cz| {
+    // The flooded noise probe recorded spawn y 64 with a surface heightmap of 90.
+    find_surface(search(generator), 64, |cx, cz| {
         let terrain = generator.generate_with(&mut scratch, cx, cz);
         column(&generation::convert(&terrain, LIGHT_HEIGHT))
     })
@@ -137,6 +178,7 @@ pub fn find(generator: &Generator) -> [i32; 3] {
 
 fn find_surface(
     [x, z]: [i32; 2],
+    fallback: i32,
     mut dry_column: impl FnMut(i32, i32) -> Option<[i32; 3]>,
 ) -> [i32; 3] {
     let [cx, cz] = [x >> 4, z >> 4];
@@ -146,8 +188,7 @@ fn find_surface(
             return [cx * 16 + lx, y, cz * 16 + lz];
         }
     }
-    // The flooded noise probe recorded spawn y 64 with a surface heightmap of 90.
-    [cx * 16 + 8, 64, cz * 16 + 8]
+    [cx * 16 + 8, fallback, cz * 16 + 8]
 }
 
 #[cfg(test)]
@@ -239,7 +280,7 @@ mod tests {
             [-24, 64, 8]
         };
         let origin = search(&Generator::new(42));
-        assert_eq!(find_surface(origin, |_, _| None), expected);
+        assert_eq!(find_surface(origin, 64, |_, _| None), expected);
     }
 
     #[test]

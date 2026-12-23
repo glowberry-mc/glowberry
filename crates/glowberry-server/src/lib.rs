@@ -173,6 +173,7 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
             return ExitCode::FAILURE;
         }
     };
+    config.bonus_chest = std::env::args_os().any(|arg| arg == "--bonusChest");
     if config.experimental_end {
         world::enable_experimental_end();
         warn!(

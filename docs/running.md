@@ -53,6 +53,7 @@ On first start, Glowberry writes `server.properties` in its working directory wi
 | `online-mode`, `white-list` | `true` each | `GLOWBERRY_ONLINE_MODE`, `GLOWBERRY_WHITELIST` |
 | `level-name` | `world` | `GLOWBERRY_WORLD` |
 | `level-type`, `level-seed`, `generate-structures` | `minecraft:normal`, random seed, `true` | `GLOWBERRY_LEVEL_TYPE`, `GLOWBERRY_SEED`, `GLOWBERRY_GENERATE_STRUCTURES` |
+| `generator-settings` | `{}` | `GLOWBERRY_GENERATOR_SETTINGS` |
 | `gamemode` | `survival` | `GLOWBERRY_GAMEMODE` |
 | `force-gamemode` | `false` | `GLOWBERRY_FORCE_GAMEMODE` |
 | `hardcore` | `false` | `GLOWBERRY_HARDCORE` |
@@ -82,7 +83,36 @@ Glowberry corrects a single player move of more than 128 blocks along any axis, 
 
 Online mode checks players with Mojang's session server. Set `online-mode=false` for offline UUIDs and no account checks. With the whitelist enabled, add allowed players to `whitelist.json` or set `white-list=false` to allow players without an entry. Operators can join either way. Changes from `/whitelist on` or `off` are saved to the file. If a write fails, the server logs a warning and uses the settings for the current session. Environment overrides apply on each start and are kept out of the file.
 
-Choose `minecraft:normal` or `minecraft:flat` for new worlds. The seed can be a number or text, which is hashed. Existing worlds keep their generation settings. Players normally keep their saved game mode. Use `/gamemode` to change an individual player or `/defaultgamemode` to change the default until the next start. With `force-gamemode=true`, the default also applies to returning players and changing it updates everyone online.
+The seed can be a number or text, which is hashed. An existing world keeps the seed and generator it was made with, whatever the file says. Players normally keep their saved game mode. Use `/gamemode` to change an individual player or `/defaultgamemode` to change the default until the next start. With `force-gamemode=true`, the default also applies to returning players and changing it updates everyone online.
+
+### World types
+
+`level-type` picks the generator of a new world. As in vanilla the `minecraft:` can be left out, and any other name gives a normal world.
+
+| `level-type` | World |
+| --- | --- |
+| `minecraft:normal` | The usual overworld |
+| `minecraft:amplified` | Mountains up to the height limit |
+| `minecraft:large_biomes` | Biomes four times as wide |
+| `minecraft:single_biome_surface` | Plains everywhere |
+| `minecraft:flat` | Superflat, see below |
+| `minecraft:flat_all_dimensions` | A flat desert, with a flat Nether and End |
+| `minecraft:debug_all_block_states` | Every block state on a grid, with time stopped |
+
+`generator-settings` holds the layers of a `minecraft:flat` world as JSON. Leave it empty for grass, two layers of dirt and bedrock with villages.
+
+```properties
+level-type=minecraft:flat
+generator-settings={"biome":"minecraft:desert","layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:sandstone","height":60},{"block":"minecraft:sand","height":3}],"features":true,"lakes":false,"structure_overrides":["minecraft:villages","minecraft:desert_pyramids"]}
+```
+
+- `layers` run from the bottom of the world up. Anything above the top of the world is cut off.
+- `features` adds the biome's trees, plants and ores, and `lakes` adds lava lakes.
+- `structure_overrides` names the only structure sets to use. Leave it out for every set the biome allows, or give `[]` for none.
+
+Vanilla's rules for mistakes apply. An unknown block or a height outside 0 to 4064 leaves out that layer, an unknown biome becomes plains, and settings without a list of `layers` give the default world. The server logs a warning for each. It won't start if the setting isn't a JSON object.
+
+Start a new world with `--bonusChest` to place a chest of supplies near the spawn.
 
 `hardcore=true` creates a hardcore world. Existing worlds keep the hardcore flag in `level.dat`. Hardcore worlds stay on Hard. After death, choosing to spectate switches the player to spectator mode and turns off `spectators_generate_chunks`.
 
@@ -137,7 +167,7 @@ Settings changed through the API are saved to `server.properties`. These methods
 
 ## Worlds and saves
 
-Glowberry stores worlds in vanilla's 26.4 Anvil layout. It opens worlds saved by vanilla 26.4 and vanilla opens Glowberry's. A folder without a `level.dat` becomes a new world, spawning where vanilla would for its seed. Normal and flat worlds are supported; Glowberry will not open a world of any other type.
+Glowberry stores worlds in vanilla's 26.4 Anvil layout. It opens worlds saved by vanilla 26.4 and vanilla opens Glowberry's. A folder without a `level.dat` becomes a new world, spawning where vanilla would for its seed. Every [world type](#world-types) can be moved either way. Glowberry won't open a world whose generator comes from a data pack, and says which one it is.
 
 Worlds from older versions cannot be opened yet. Vanilla's own upgrade leaves every finished chunk waiting for its biomes to be worked out again, which Glowberry does not do yet. It shows those chunks empty and never saves over them.
 

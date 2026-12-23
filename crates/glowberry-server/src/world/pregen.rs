@@ -61,7 +61,8 @@ pub fn run(config: &Config, args: impl Iterator<Item = String>) -> Result<(), St
         .map_err(|e| format!("creating fresh world {}: {e}", config.world.display()))?;
     let mut world = World::open(config)?;
     let shutdown = select_dimension(&mut world, dimension);
-    if let Some(order) = order {
+    // Chunks made whole, with nothing to decorate, have no order to follow.
+    if let Some(order) = order.filter(|_| world.staged.is_some()) {
         generate_in_order(&mut world, positions, order)?;
     } else if reverse {
         for pos in positions.rev() {
@@ -152,7 +153,7 @@ fn generate_in_order(
     let generator = world
         .staged
         .clone()
-        .ok_or("ordered pregeneration requires a normal world")?;
+        .ok_or("ordered pregeneration requires a decorated world")?;
     let mut terrain = HashMap::new();
     let mut scratch = glowberry_terrain::Scratch::default();
     for &centre in &order {

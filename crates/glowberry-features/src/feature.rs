@@ -1,7 +1,10 @@
 //! Configured features: what a placed feature does at each position its
 //! placement yields.
 
-use glowberry_data::block::{SMALL_DRIPLEAF, TALL_SEAGRASS, WATER};
+use glowberry_data::{
+    BlockState,
+    block::{SMALL_DRIPLEAF, TALL_SEAGRASS, WATER},
+};
 use serde_json::Value;
 
 use crate::{
@@ -124,6 +127,14 @@ impl Worldgen {
 }
 
 impl Placed {
+    /// A feature that runs once, at the chunk's lowest corner.
+    pub(crate) fn unfiltered(feature: Feature) -> Self {
+        Self {
+            chain: Box::new([]),
+            feature,
+        }
+    }
+
     /// Loads named placed features used by structure pools.
     /// To share definitions, use [`Worldgen::structure_features`].
     pub fn for_structures<'a>(ids: impl IntoIterator<Item = &'a str>) -> Vec<(&'a str, Self)> {
@@ -179,6 +190,8 @@ pub enum Feature {
     NoOp,
     EndIsland,
     EndPlatform,
+    /// What a player starts on in an empty world.
+    VoidPlatform,
     EndSpike,
     EndGateway {
         exit: Option<[i32; 3]>,
@@ -227,6 +240,12 @@ pub enum Feature {
     Columns(Box<Columns>),
     Pillar(Box<Pillar>),
     PatchySquare(Box<PatchySquare>),
+    /// Fills the air of one layer of the chunk, `height` above the bottom
+    /// of the world.
+    Layer {
+        height: i32,
+        state: BlockState,
+    },
     /// Kinds not done yet. They place nothing.
     Unsupported(Box<str>),
 }
@@ -331,6 +350,7 @@ impl Feature {
             "minecraft:monster_room" => Self::MonsterRoom,
             "minecraft:end_island" => Self::EndIsland,
             "minecraft:end_platform" => Self::EndPlatform,
+            "minecraft:void_start_platform" => Self::VoidPlatform,
             "minecraft:end_spike" => Self::EndSpike,
             "minecraft:end_gateway" => Self::EndGateway {
                 exit: json
@@ -378,8 +398,36 @@ impl Feature {
         }
         match self {
             Self::NoOp => true,
+            Self::Layer { height, state } => {
+                let y = level.bounds().min_y + height;
+                for x in pos[0]..pos[0] + 16 {
+                    for z in pos[2]..pos[2] + 16 {
+                        if level.block(x, y, z).data().is_air() {
+                            level.set_block(x, y, z, *state);
+                        }
+                    }
+                }
+                true
+            }
             Self::EndIsland => crate::end::island(level, random, pos),
             Self::EndPlatform => crate::end::platform(level, pos),
+            Self::VoidPlatform => {
+                // Each chunk places its own part of the square around (8, 8),
+                // wherever in the chunk a command asks for it.
+                let [x, z] = [pos[0] & !15, pos[2] & !15];
+                let y = pos[1] + 3;
+                for x in x.max(-8)..=(x + 15).min(24) {
+                    for z in z.max(-8)..=(z + 15).min(24) {
+                        let state = if [x, z] == [8, 8] {
+                            glowberry_data::block::COBBLESTONE
+                        } else {
+                            glowberry_data::block::STONE
+                        };
+                        level.set_block(x, y, z, state);
+                    }
+                }
+                true
+            }
             Self::EndSpike => crate::end::spikes(level, random, pos),
             Self::EndGateway { exit, exact } => crate::end::gateway(level, pos, *exit, *exact),
             Self::EndPodium { active } => {

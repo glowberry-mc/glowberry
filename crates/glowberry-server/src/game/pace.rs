@@ -38,20 +38,18 @@ pub(super) struct Report {
     pub refreeze: bool,
 }
 
-impl Default for Pace {
-    fn default() -> Self {
+impl Pace {
+    pub(super) fn new(frozen: bool) -> Self {
         Self {
             rate: NORMAL,
             interval: TICK,
-            frozen: false,
+            frozen,
             steps: 0,
             sprint: None,
             still: false,
         }
     }
-}
 
-impl Pace {
     pub(super) fn rate(&self) -> f32 {
         self.rate
     }

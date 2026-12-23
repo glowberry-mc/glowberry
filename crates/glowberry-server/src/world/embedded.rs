@@ -340,9 +340,9 @@ impl World {
     pub(crate) fn embedded(
         config: &Config,
         files: Files,
-        game_rules: GameRules,
+        mut game_rules: GameRules,
     ) -> Result<Self, String> {
-        let (level, terrain, seed, generate_structures, game_rules, clocks, weather) =
+        let (level, generators, game_rules, clocks, weather) =
             if let Some(mut root) = files.root("level.dat")? {
                 let data = root
                     .remove("Data")
@@ -360,12 +360,11 @@ impl World {
                         .ok_or_else(|| format!("missing {SETTINGS}"))?,
                     data_version: WORLD_VERSION,
                 };
-                let (terrain, seed) = saved_terrain(dir, &settings)?;
+                let generators = Generators::saved(&settings)
+                    .map_err(|e| format!("can't open {}: {e}", dir.display()))?;
                 (
                     level,
-                    terrain,
-                    seed,
-                    settings.generates_structures(),
+                    generators,
                     match files.data(RULES)? {
                         Some(data) => GameRules {
                             data,
@@ -390,22 +389,32 @@ impl World {
                     return Err("missing level.dat".into());
                 }
                 let seed = config.seed.expect("embedded seed");
-                let (terrain, settings, spawn) = new_terrain(config, seed);
+                let (generators, settings, spawn) = new_generators(config, seed);
                 files.write_data(SETTINGS, settings.data);
                 let mut level = LevelData::new("world", VERSION_NAME, WORLD_VERSION, spawn);
                 level.set_game_type(config.game_mode as i32);
                 level.set_hardcore(config.hardcore);
                 level.set_difficulty(config.difficulty);
+                let mut clocks = WorldClocks::new(WORLD_VERSION);
+                if generators.is_debug() {
+                    level.set_difficulty_locked(true);
+                    debug::stand_still(&mut game_rules, &mut clocks);
+                }
                 (
                     level,
-                    terrain,
-                    seed,
-                    config.generate_structures,
+                    generators,
                     game_rules,
-                    WorldClocks::new(WORLD_VERSION),
+                    clocks,
                     WeatherData::new(WORLD_VERSION),
                 )
             };
+        let Generators {
+            terrain,
+            sources,
+            seed,
+            structures,
+            bonus_chest,
+        } = generators;
         Self::in_memory(
             files,
             Dimension::Overworld,
@@ -417,8 +426,7 @@ impl World {
         )
         .with_level(
             level,
-            seed,
-            generate_structures,
+            (sources, seed, structures, bonus_chest),
             game_rules,
             (clocks, weather),
             config.max_world_size,
@@ -428,8 +436,7 @@ impl World {
     fn with_level(
         mut self,
         level: LevelData,
-        seed: i64,
-        generate_structures: bool,
+        (sources, seed, generate_structures, bonus_chest): (preset::Sources, i64, bool, bool),
         game_rules: GameRules,
         (clocks, weather): (WorldClocks, WeatherData),
         max_world_size: i32,
@@ -448,7 +455,10 @@ impl World {
             improved_carts: crate::packs::improved_carts(&level),
             seed,
             spawn,
-            flat: self.overworld.is_none(),
+            flat: sources[0].is_flat(),
+            debug: sources[0] == Source::Debug,
+            bonus_chest,
+            others: preset::others(sources),
             generate_structures,
             #[cfg(not(target_arch = "wasm32"))]
             worldgen_threads: 0,
@@ -555,10 +565,8 @@ impl World {
         rules: Arc<crate::block::Rules>,
         homes: Homes,
     ) -> Self {
-        let overworld = match &terrain {
-            Terrain::Normal(generator) => Some(generator.clone()),
-            _ => None,
-        };
+        let overworld = terrain.overworld();
+        let sea_level = terrain.sea_level();
         let staged = terrain.staged();
         let portals = files
             .root(&dimension_path(dimension, "data/glowberry/portals.dat"))
@@ -608,6 +616,7 @@ impl World {
         world.end_exit = exit;
         world.overworld = overworld;
         world.staged = staged;
+        world.sea_level = sea_level;
         world
     }
 }

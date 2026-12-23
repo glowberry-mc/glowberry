@@ -56,13 +56,20 @@ impl Worldgen {
         self.carvers("minecraft:nether_wastes")
     }
 
+    /// The carvers of a world with one biome everywhere, by registry id.
+    pub fn single_biome_carvers(&self, biome: u16) -> Carvers {
+        self.carvers(crate::decoration::biome_name(biome))
+    }
+
     fn carvers(&self, biome: &str) -> Carvers {
         let data = &self.0;
         // One carver is written as its id alone.
-        let listed = &data["biome"][biome]["carvers"];
+        let listed = match &data["biome"][biome]["carvers"] {
+            serde_json::Value::Null => &[],
+            serde_json::Value::Array(list) => list.as_slice(),
+            one => std::slice::from_ref(one),
+        };
         let carvers = listed
-            .as_array()
-            .map_or(std::slice::from_ref(listed), Vec::as_slice)
             .iter()
             .map(|name| {
                 let name = name.as_str().expect("a carver id");

@@ -162,6 +162,11 @@ pub(crate) fn set(index: usize) -> Set {
     definitions::decode_set(root.image().view(&root.slice(root.sets)[index]))
 }
 
+/// Whether vanilla has a structure set by this id.
+pub fn is_set(id: &str) -> bool {
+    sets().any(|set| set.id == id)
+}
+
 pub(crate) fn sets() -> impl ExactSizeIterator<Item = Set> {
     let root = CONTENT.get();
     root.slice(root.sets)

@@ -23,7 +23,7 @@ use serde_json::Value;
 pub use crate::tree::TreeFootprint;
 use crate::{
     Worldgen,
-    feature::Placed,
+    feature::{Feature, Placed},
     random::FeatureRandom,
     value::{Bounds, OVERWORLD},
 };
@@ -278,6 +278,15 @@ pub struct Features {
     listed: Box<[Box<[bool]>]>,
 }
 
+/// The steps vanilla decorates in.
+const STEPS: usize = 11;
+
+pub(crate) fn biome_name(biome: u16) -> &'static str {
+    SyncedRegistry::get("minecraft:worldgen/biome")
+        .expect("the biome registry")
+        .entries[usize::from(biome)]
+}
+
 impl Worldgen {
     pub fn overworld_features(&self, seed: i64) -> Features {
         self.features(seed, "overworld_biomes")
@@ -290,36 +299,100 @@ impl Worldgen {
     /// The features of the biomes a dimension's biome source lists under
     /// `biomes` in the baked data.
     fn features(&self, seed: i64, biomes: &str) -> Features {
-        let data = &self.0;
-        let registries = self.registries();
-        let biomes: Vec<&str> = data[biomes]
+        let biomes = self.0[biomes]
             .as_array()
             .expect("the dimension's biomes")
             .iter()
             .map(|b| b.as_str().unwrap())
-            .collect();
-        let lists = |biome: &str| -> Vec<Vec<&str>> {
-            data["biome"][biome]["features"]
-                .as_array()
-                .expect("a biome's feature steps")
-                .iter()
-                .map(|step| {
-                    step.as_array()
-                        .unwrap()
-                        .iter()
-                        .map(|f| f.as_str().unwrap())
-                        .collect()
-                })
-                .collect()
+            .map(|biome| (biome, self.biome_steps(biome)))
+            .collect::<Vec<_>>();
+        self.sorted_features(seed, &biomes)
+    }
+
+    /// The features of a world with one biome everywhere, by registry id.
+    pub fn single_biome_features(&self, seed: i64, biome: u16) -> Features {
+        let biome = biome_name(biome);
+        self.sorted_features(seed, &[(biome, self.biome_steps(biome))])
+    }
+
+    /// A flat world's features. `decorated` worlds get what their biome
+    /// lists for each step but the structure ones, which hold dungeons and
+    /// the like. `lakes` stand in for the biome's own lakes step.
+    ///
+    /// `plants` are layers that don't block motion, by height above the
+    /// bottom of the world. They are laid after everything else.
+    pub fn flat_features(
+        &self,
+        seed: i64,
+        biome: u16,
+        decorated: bool,
+        lakes: bool,
+        plants: impl IntoIterator<Item = (i32, BlockState)>,
+    ) -> Features {
+        const LAKES: usize = 1;
+        const STRUCTURES: [usize; 2] = [3, 4];
+        const LAST: usize = STEPS - 1;
+        let name = biome_name(biome);
+        let mut steps = if decorated {
+            self.biome_steps(name)
+        } else {
+            Vec::new()
         };
-        let step_count = biomes.iter().map(|b| lists(b).len()).max().unwrap_or(0);
+        steps.resize(steps.len().max(STEPS), Vec::new());
+        for step in STRUCTURES {
+            steps[step].clear();
+        }
+        if lakes {
+            steps[LAKES] = vec![
+                "minecraft:lake_lava_underground",
+                "minecraft:lake_lava_surface",
+            ];
+        }
+        let mut features = self.sorted_features(seed, &[(name, steps)]);
+        let plants: Vec<Placed> = plants
+            .into_iter()
+            .map(|(height, state)| Placed::unfiltered(Feature::Layer { height, state }))
+            .collect();
+        let first = features.placed.len();
+        let mut last = std::mem::take(&mut features.steps[LAST]).into_vec();
+        last.extend(first..first + plants.len());
+        features.steps[LAST] = last.into();
+        let mut listed = std::mem::take(&mut features.listed[usize::from(biome)]).into_vec();
+        listed.resize(first + plants.len(), true);
+        features.listed[usize::from(biome)] = listed.into();
+        let mut placed = std::mem::take(&mut features.placed).into_vec();
+        placed.extend(plants);
+        features.placed = placed.into();
+        features
+    }
+
+    fn biome_steps(&self, biome: &str) -> Vec<Vec<&str>> {
+        self.0["biome"][biome]["features"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|step| {
+                step.as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|f| f.as_str().unwrap())
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn sorted_features(&self, seed: i64, biomes: &[(&str, Vec<Vec<&str>>)]) -> Features {
+        let registries = self.registries();
+        // Structures need every step even where the biomes list nothing.
+        let step_count = biomes.iter().map(|(_, steps)| steps.len()).max();
+        let step_count = step_count.unwrap_or(0).max(STEPS);
         let mut ids: HashMap<&str, usize> = HashMap::new();
         let mut names = Vec::new();
         let steps = (0..step_count)
             .map(|step| {
                 let per_biome: Vec<Vec<&str>> = biomes
                     .iter()
-                    .map(|b| lists(b).get(step).cloned().unwrap_or_default())
+                    .map(|(_, steps)| steps.get(step).cloned().unwrap_or_default())
                     .collect();
                 sort_step(&per_biome)
                     .into_iter()
@@ -342,11 +415,14 @@ impl Worldgen {
             .iter()
             .map(|biome| {
                 let mut listed = vec![false; names.len()].into_boxed_slice();
-                if let Some(steps) = data["biome"][*biome]["features"].as_array() {
-                    for feature in steps.iter().flat_map(|s| s.as_array().unwrap()) {
-                        if let Some(&id) = ids.get(feature.as_str().unwrap()) {
-                            listed[id] = true;
-                        }
+                // A biome from elsewhere still keeps the features it lists.
+                let steps = match biomes.iter().find(|(name, _)| name == biome) {
+                    Some((_, steps)) => steps.clone(),
+                    None => self.biome_steps(biome),
+                };
+                for feature in steps.iter().flatten() {
+                    if let Some(&id) = ids.get(feature) {
+                        listed[id] = true;
                     }
                 }
                 listed
@@ -374,6 +450,18 @@ impl Features {
     /// To share definitions, use [`Worldgen::nether_features`].
     pub fn nether(seed: i64) -> Self {
         Worldgen::load().nether_features(seed)
+    }
+
+    /// Nothing but the steps structures are placed in.
+    pub fn none(seed: i64) -> Self {
+        Self {
+            seed,
+            #[cfg(test)]
+            names: Box::default(),
+            placed: Box::default(),
+            steps: vec![Box::default(); STEPS].into(),
+            listed: Box::default(),
+        }
     }
 
     pub fn end(seed: i64) -> Self {
@@ -507,5 +595,85 @@ mod tests {
         }
         let names: usize = features.steps.iter().map(|s| s.len()).sum();
         assert_eq!(lines, names);
+    }
+
+    /// The features of flat worlds recorded by `tools/preset-probe settings`.
+    #[test]
+    fn flat_features_match_vanilla() {
+        let Some(directory) = std::env::var_os("GLOWBERRY_PRESET_PROBE") else {
+            return;
+        };
+        let biomes = SyncedRegistry::get("minecraft:worldgen/biome").unwrap();
+        let mut worlds = 0;
+        for case in std::fs::read_dir(directory).unwrap() {
+            let case = case.unwrap().path();
+            let (Ok(dump), Ok(properties)) = (
+                std::fs::read_to_string(case.join("generators.txt")),
+                std::fs::read_to_string(case.join("server.properties")),
+            ) else {
+                continue;
+            };
+            let settings = properties
+                .lines()
+                .find_map(|line| line.strip_prefix("generator-settings="))
+                .unwrap()
+                .replace('\\', "");
+            let settings: serde_json::Value = match serde_json::Deserializer::from_str(&settings)
+                .into_iter()
+                .next()
+            {
+                Some(Ok(settings)) => settings,
+                _ => continue,
+            };
+            if !properties
+                .to_lowercase()
+                .contains("level-type=minecraft\\:flat")
+            {
+                continue;
+            }
+            let on = |key: &str| settings[key] == true;
+            // Vanilla refuses to start with some settings.
+            let Some(overworld) = dump
+                .split("dimension ")
+                .find(|part| part.starts_with("minecraft:overworld"))
+            else {
+                continue;
+            };
+            let mut expected: Vec<Vec<&str>> = vec![Vec::new(); STEPS];
+            for line in overworld.lines() {
+                if let Some((step, name)) = line
+                    .strip_prefix("feature ")
+                    .and_then(|rest| rest.split_once(' '))
+                    // Layers that are features have no names.
+                    && !name.starts_with('{')
+                {
+                    expected[step.parse::<usize>().unwrap()].push(name);
+                }
+            }
+            if !(on("features") || on("lakes")) {
+                assert!(expected.iter().all(Vec::is_empty), "{}", case.display());
+                continue;
+            }
+            let biome = overworld
+                .lines()
+                .find_map(|line| line.strip_prefix("biome "))
+                .unwrap();
+            let biome = biomes.id_of(biome).unwrap() as u16;
+            let features = Worldgen::load().flat_features(
+                42,
+                biome,
+                on("features"),
+                on("lakes"),
+                std::iter::empty(),
+            );
+            let actual: Vec<Vec<&str>> = features
+                .steps
+                .iter()
+                .map(|step| step.iter().map(|&id| &*features.names[id]).collect())
+                .collect();
+            assert_eq!(actual, expected, "{}", case.display());
+            worlds += 1;
+        }
+        assert!(worlds > 0);
     }
 }

@@ -281,6 +281,7 @@ impl Chunk {
     }
 
     /// An empty overworld chunk.
+    #[cfg(test)]
     pub fn empty() -> Self {
         Self::empty_in(LIGHT_HEIGHT)
     }
