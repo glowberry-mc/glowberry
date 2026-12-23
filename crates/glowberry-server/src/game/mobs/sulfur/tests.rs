@@ -10,7 +10,7 @@ use crate::{
     world::chunk::ChunkPos,
 };
 use glowberry_nbt::Compound;
-use glowberry_protocol::packets::block::BlockPos;
+use glowberry_protocol::packets::{block::BlockPos, play};
 
 const PLACE: [f64; 3] = [8.5, -60., 8.5];
 
@@ -24,6 +24,12 @@ fn setup() -> (TestWorld, Game) {
 
 fn cube(game: &mut Game, nbt: Compound) -> Slot {
     game.summon("minecraft:sulfur_cube", PLACE, nbt).unwrap()
+}
+
+fn holding(size: i32, block: &str) -> Compound {
+    let block = Compound::new().with("id", block).with("count", 1);
+    let worn = Compound::new().with("body", block);
+    Compound::new().with("Size", size).with("equipment", worn)
 }
 
 fn reload(game: &Game, mob: &Mob) -> Mob {
@@ -106,9 +112,7 @@ fn one_killed_leaves_two_babies_that_grow_up() {
 #[test]
 fn a_blast_shortens_the_fuse_and_a_save_keeps_it() {
     let (_dir, mut game) = setup();
-    let block = Compound::new().with("id", "minecraft:tnt").with("count", 1);
-    let worn = Compound::new().with("body", block);
-    let full = Compound::new().with("Size", 1).with("equipment", worn);
+    let full = holding(1, "minecraft:tnt");
     let mut fuses = Vec::new();
     for _ in 0..64 {
         let slot = cube(&mut game, full.clone());
@@ -126,4 +130,83 @@ fn a_blast_shortens_the_fuse_and_a_save_keeps_it() {
         "{fuses:?}"
     );
     assert!(fuses.iter().any(|fuse| *fuse != fuses[0]));
+}
+
+#[test]
+fn a_block_counts_before_the_first_tick() {
+    let (_dir, mut game) = setup();
+    let _packets = join_probe(&mut game, [8.5, -60., 6.5]);
+    let slot = cube(&mut game, holding(1, "minecraft:blue_ice"));
+    let mob = game.entities.mob(slot);
+    assert!(mob.excluded_from_spawn_caps() && !mob.picks_up_loot());
+    let entity_id = mob.id;
+    let bucket = farm_stack("bucket", 1);
+    game.players[0].awaiting_teleport = None;
+    game.players[0].tracking.insert(entity_id);
+    game.players[0].inventory.set_slot(HOTBAR.start, bucket);
+    let tap = play::Serverbound::Interact {
+        entity_id,
+        hand: Hand::Main,
+        location: [0., 0.5, 0.],
+        secondary: false,
+    };
+    game.handle_packet(0, tap);
+    assert!(game.entities.by_id(entity_id).is_none());
+    let pail = game.players[0].inventory.main_hand().clone();
+    let at = BlockPos::new(8, -60, 8);
+    let mobs = game.world.mob_registry();
+    let freed = aquatic::release(&pail, at, mobs, &mut game.rng).unwrap();
+    assert_eq!(body(&freed).item().name(), "minecraft:blue_ice");
+}
+
+#[test]
+fn a_fuse_at_its_end_survives_a_reload() {
+    let (_dir, mut game) = setup();
+    for (block, blast) in [("minecraft:tnt", true), ("minecraft:dirt", false)] {
+        let floor = BlockPos::new(8, -61, 8);
+        let before = game.world.block(floor);
+        let first = cube(&mut game, holding(1, block).with("fuse", 3));
+        game.tick_mob(first, 0);
+        game.tick_mob(first, 0);
+        let saved = reload(&game, game.entities.mob(first));
+        assert_eq!(cargo(&saved).fuse, 1);
+        game.entities.remove_where(|_, _| true);
+        let mobs = game.world.mob_registry();
+        let slot = game.entities.add_mob(saved, mobs);
+        // The first turn only tells it what it holds.
+        game.tick_mob(slot, 0);
+        assert_eq!(game.entities.mob(slot).death_ticks, 0);
+        game.tick_mob(slot, 0);
+        assert_eq!(game.entities.mob(slot).death_ticks == 20, blast, "{block}");
+        assert_eq!(game.world.block(floor) != before, blast, "{block}");
+        game.world.set_block(floor, before);
+        game.entities.remove_where(|_, _| true);
+    }
+}
+
+#[test]
+fn an_edit_reaches_the_block_and_its_effect_waits_a_turn() {
+    let (_dir, mut game) = setup();
+    let slot = cube(&mut game, holding(1, "minecraft:tnt"));
+    goal(&mut game, slot, None);
+    let tnt = cargo(game.entities.mob(slot)).archetype.unwrap();
+    // With and without a change to the cube's own fields.
+    for (block, fuse) in [("minecraft:blue_ice", -1), ("minecraft:tnt", 40)] {
+        let before = cargo(game.entities.mob(slot)).archetype.unwrap();
+        let mut data = game.entities.snapshot_data(slot).unwrap();
+        data.insert(
+            "equipment",
+            holding(1, block).get("equipment").unwrap().clone(),
+        );
+        data.insert("fuse", fuse);
+        assert!(game.edit_entity(slot, data));
+        let mob = game.entities.mob_mut(slot);
+        assert_eq!(body(mob).item().name(), block);
+        assert!(std::ptr::eq(cargo(mob).archetype.unwrap(), before));
+        settle(mob);
+        assert!(!std::ptr::eq(cargo(mob).archetype.unwrap(), before));
+        assert_eq!(cargo(mob).fuse, fuse);
+    }
+    let now = cargo(game.entities.mob(slot)).archetype.unwrap();
+    assert!(std::ptr::eq(now, tnt));
 }

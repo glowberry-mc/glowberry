@@ -308,6 +308,7 @@ impl Mob {
                 .unwrap()
                 .insert(name, chance);
         }
+        self.dressed();
     }
 
     /// Puts `stack` in its hand, or empties it. A drop chance stays as it is.

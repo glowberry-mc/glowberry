@@ -1,7 +1,7 @@
 //! What a sulphur cube does with the block inside it: takes it in, gives it
 //! up, rolls when hit or shoved, burns, freezes and blows up.
 
-use glowberry_data::{game_event, tags};
+use glowberry_data::{archetypes::Blast, game_event, tags};
 use glowberry_protocol::{
     encode,
     item::ItemStack,
@@ -37,6 +37,9 @@ const BODY_SLOT: u8 = 6;
 const NOSE: f64 = 8.;
 /// It leaves blocks alone for this long after losing one to shears.
 const SATED: i32 = 100;
+/// The shares of a blow and the sound for a block it hasn't settled into, or
+/// that no archetype has.
+const UNKNOWN: ([f64; 2], &str) = ([0.33, 0.06], "minecraft:entity.sulfur_cube.regular.hit");
 /// How close a player has to walk past its middle to send it rolling.
 const SHOVE: f64 = 1.3;
 
@@ -48,8 +51,11 @@ pub(crate) fn goal(game: &mut Game, slot: Slot, _: Option<Target>) -> Option<Tar
     }
     if primed(mob) {
         change(mob, |cargo| cargo.fuse = (cargo.fuse - 1).max(0));
-        if cargo(mob).fuse == 0 {
-            game.burst_cube(slot);
+        // Without a blast it waits at zero for one.
+        if cargo(mob).fuse == 0
+            && let Some(blast) = cargo(mob).archetype.and_then(|kind| kind.blast)
+        {
+            game.burst_cube(slot, blast);
             return None;
         }
     } else if let Some(fuse) = fuse(mob) {
@@ -186,9 +192,12 @@ pub(crate) fn kindled(game: &mut Game, slot: Slot, kind: DamageKind) -> bool {
 /// lifts it.
 pub(crate) fn launch(game: &mut Game, slot: Slot, blow: &Blow) -> bool {
     let mob = game.entities.mob(slot);
-    let Some(kind) = cargo(mob).archetype else {
+    if !laden(mob) {
         return false;
-    };
+    }
+    let ([flat, tall], sound) = cargo(mob)
+        .archetype
+        .map_or(UNKNOWN, |kind| (kind.power, kind.hit_sound.name()));
     let Some(by) = game.striker(blow) else {
         return false;
     };
@@ -206,7 +215,6 @@ pub(crate) fn launch(game: &mut Game, slot: Slot, blow: &Blow) -> bool {
     let [low, high] = [pos[1], pos[1] + mob.dimensions()[1]].map(slope);
     let look = -f64::from(by.pitch).to_radians().sin();
     let up = ((look - low) / (high - low)).clamp(0., 1.);
-    let [flat, tall] = kind.power;
     let [a, b] = [(0.5 + up) * flat, (1.5 - up) * tall];
     let (sin, cos) = (0.8 * (pos[1] - by.feet[1]).atan2(distance)).sin_cos();
     let [a, b] = [a * cos - b * sin, a * sin + b * cos];
@@ -232,7 +240,7 @@ pub(crate) fn launch(game: &mut Game, slot: Slot, blow: &Blow) -> bool {
     mob.vel[2] += sideways * cos;
     mob.sync.mark_urgent();
     if !silent {
-        game.entity_sound(kind.hit_sound.name(), pos, 1., 1.);
+        game.entity_sound(sound, pos, 1., 1.);
     }
     true
 }
@@ -246,18 +254,17 @@ pub(crate) fn after_move(game: &mut Game, slot: Slot) {
         game.swallow_from_ground(slot);
         return;
     };
-    if let Some((name, damage)) = kind.contact {
+    if let Some((hurt, damage)) = kind.contact {
         for victim in game.nearby(usize::MAX, mob.bbox()) {
             match victim {
                 Living::Mob(other) if other != slot => {
                     let full = cargo(game.entities.mob(other)).archetype.is_some();
                     if !full {
-                        game.damage_mob(other, damage, name, None, 0, false);
+                        game.damage_mob(other, damage, hurt.registry_name(), None, 0, false);
                     }
                 }
                 Living::Player(index) => {
-                    let kind = DamageKind::named(name).expect("baked damage type");
-                    game.hurt(index, kind, damage);
+                    game.hurt(index, hurt, damage);
                 }
                 _ => {}
             }
@@ -279,7 +286,8 @@ fn accepts(mob: &Mob, stack: &ItemStack) -> bool {
 }
 
 fn fuse(mob: &Mob) -> Option<i32> {
-    Some(cargo(mob).archetype?.blast?.fuse)
+    let blast = cargo(mob).archetype?.blast?;
+    laden(mob).then_some(blast.fuse)
 }
 
 /// Where a blow came from.
@@ -435,8 +443,10 @@ impl Game {
         let mob = self.entities.mob_mut(slot);
         let block = empty(mob);
         change(mob, |cargo| cargo.sated = SATED);
-        let (pos, silent) = (mob.pos, mob.flags.silent());
-        self.mob_event(slot, game_event::UNEQUIP, pos);
+        let (pos, silent, fresh) = (mob.pos, mob.flags.silent(), mob.ticks == 0);
+        if !fresh {
+            self.mob_event(slot, game_event::UNEQUIP, pos);
+        }
         self.world
             .game_event(&self.rules, game_event::SHEAR, pos, false, None);
         if !silent {
@@ -455,7 +465,7 @@ impl Game {
         }
     }
 
-    fn show_cargo(&mut self, slot: Slot) {
+    pub(in crate::game) fn show_cargo(&mut self, slot: Slot) {
         let mob = self.entities.mob(slot);
         let (id, block) = (mob.id, body(mob));
         self.broadcast_entity(
@@ -491,13 +501,9 @@ impl Game {
     }
 
     /// The end of the fuse. Nothing is left of it, even where TNT is off.
-    fn burst_cube(&mut self, slot: Slot) {
-        let blast = cargo(self.entities.mob(slot))
-            .archetype
-            .and_then(|a| a.blast);
+    fn burst_cube(&mut self, slot: Slot, blast: Blast) {
         let mob = self.entities.mob_mut(slot);
         mob.death_ticks = 20;
-        let Some(blast) = blast else { return };
         let mut explosion = Explosion::mob(mob, blast.power);
         explosion.centre[1] += mob.dimensions()[1] * 0.0625;
         explosion.fire = blast.fire;

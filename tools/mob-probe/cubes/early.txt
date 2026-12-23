@@ -1,0 +1,186 @@
+# A block before the cube's first turn with it: what counts at once and what waits.
+plot fuse0
+tick 12
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b,fuse:0,equipment:{body:{id:"minecraft:tnt",count:1}}}
+trace 5
+plot fuse1
+tick 12
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b,fuse:1,equipment:{body:{id:"minecraft:tnt",count:1}}}
+trace 5
+plot fuse2
+tick 12
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b,fuse:2,equipment:{body:{id:"minecraft:tnt",count:1}}}
+trace 5
+plot fuse3
+tick 12
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b,fuse:3,equipment:{body:{id:"minecraft:tnt",count:1}}}
+trace 5
+plot ai
+tick 12
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,fuse:1,equipment:{body:{id:"minecraft:tnt",count:1}}}
+trace 4
+plot off
+cmd gamerule tnt_explodes false
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b,fuse:1,equipment:{body:{id:"minecraft:tnt",count:1}}}
+trace 4
+cmd gamerule tnt_explodes true
+plot bare
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b,fuse:1,pickup_timer:10}
+trace 4
+plot bare_ai
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,fuse:1,pickup_timer:10}
+trace 15
+plot dud
+tick 12
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b,fuse:1,equipment:{body:{id:"minecraft:dirt",count:1}}}
+trace 4
+cmd item replace entity @e[type=sulfur_cube,limit=1] armor.body with tnt
+trace 4
+plot merge
+tick 12
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b,equipment:{body:{id:"minecraft:tnt",count:1}}}
+tick 3
+cmd data merge entity @e[type=sulfur_cube,limit=1] {fuse:1}
+trace 3
+plot merge_both
+tick 12
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b}
+tick 3
+cmd data merge entity @e[type=sulfur_cube,limit=1] {fuse:1,equipment:{body:{id:"minecraft:tnt",count:1}}}
+trace 4
+plot merge_swap
+tick 12
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 3
+cmd data merge entity @e[type=sulfur_cube,limit=1] {fuse:1,equipment:{body:{id:"minecraft:tnt",count:1}}}
+trace 4
+plot swap_out
+tick 12
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b,fuse:2,equipment:{body:{id:"minecraft:tnt",count:1}}}
+tick 1
+cmd item replace entity @e[type=sulfur_cube,limit=1] armor.body with dirt
+trace 3
+plot take_out
+tick 12
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b,fuse:2,equipment:{body:{id:"minecraft:tnt",count:1}}}
+tick 1
+cmd item replace entity @e[type=sulfur_cube,limit=1] armor.body with air
+trace 3
+plot power
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b}
+cmd setblock 9 80 8 redstone_block
+tick 3
+cmd item replace entity @e[type=sulfur_cube,limit=1] armor.body with tnt
+trace 4
+plot short_id
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b,equipment:{body:{id:"tnt",count:1}}}
+trace 2
+plot bucket
+Alice at 8.5 80 6.5 0 30
+tick 1
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b,equipment:{body:{id:"minecraft:tnt",count:1}}}
+cmd item replace entity Alice weapon.mainhand with bucket
+Alice tap e1 0 0.5 0
+trace 2
+plot shears
+Alice at 8.5 80 6.5 0 30
+tick 1
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b,equipment:{body:{id:"minecraft:tnt",count:1}}}
+cmd item replace entity Alice weapon.mainhand with shears
+Alice tap e1 0 0.5 0
+plot flint
+Alice at 8.5 80 6.5 0 30
+tick 1
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b,equipment:{body:{id:"minecraft:tnt",count:1}}}
+cmd item replace entity Alice weapon.mainhand with flint_and_steel
+Alice tap e1 0 0.5 0
+trace 2
+plot dirt
+Alice at 8.5 80 6.5 0 30
+tick 1
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b,equipment:{body:{id:"minecraft:tnt",count:1}}}
+cmd item replace entity Alice weapon.mainhand with dirt
+Alice tap e1 0 0.5 0
+trace 2
+plot tnt
+Alice at 8.5 80 6.5 0 30
+tick 1
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b,equipment:{body:{id:"minecraft:tnt",count:1}}}
+cmd item replace entity Alice weapon.mainhand with tnt 3
+Alice tap e1 0 0.5 0
+trace 2
+plot hand
+Alice at 8.5 80 6.5 0 30
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b}
+tick 3
+cmd item replace entity Alice weapon.mainhand with tnt
+Alice tap e1 0 0.5 0
+cmd item replace entity Alice weapon.mainhand with flint_and_steel
+Alice tap e1 0 0.5 0
+trace 2
+Alice tap e1 0 0.5 0
+trace 2
+plot blast
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b,equipment:{body:{id:"minecraft:tnt",count:1}}}
+cmd damage @e[type=sulfur_cube,limit=1] 2 explosion
+trace 2
+plot fire
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b,equipment:{body:{id:"minecraft:tnt",count:1}}}
+cmd damage @e[type=sulfur_cube,limit=1] 1 on_fire
+trace 2
+plot magic
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b,equipment:{body:{id:"minecraft:tnt",count:1}}}
+cmd damage @e[type=sulfur_cube,limit=1] 1 magic
+trace 2
+plot cactus
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b,equipment:{body:{id:"minecraft:tnt",count:1}}}
+cmd damage @e[type=sulfur_cube,limit=1] 1 cactus
+trace 2
+plot fire_out
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b,equipment:{body:{id:"minecraft:tnt",count:1}}}
+tick 3
+cmd item replace entity @e[type=sulfur_cube,limit=1] armor.body with dirt
+cmd damage @e[type=sulfur_cube,limit=1] 1 on_fire
+trace 3
+plot hit
+Alice at 8.5 80 6.5 0 30
+tick 1
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b,equipment:{body:{id:"minecraft:blue_ice",count:1}}}
+cmd damage @e[type=sulfur_cube,limit=1] 1 player_attack by Alice
+trace 3
+plot hit_swap
+Alice at 8.5 80 6.5 0 30
+tick 1
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}
+tick 3
+cmd item replace entity @e[type=sulfur_cube,limit=1] armor.body with white_wool
+cmd damage @e[type=sulfur_cube,limit=1] 1 player_attack by Alice
+trace 3
+plot hit_filled
+Alice at 8.5 80 6.5 0 30
+tick 1
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b}
+tick 3
+cmd item replace entity @e[type=sulfur_cube,limit=1] armor.body with blue_ice
+cmd damage @e[type=sulfur_cube,limit=1] 1 player_attack by Alice
+trace 3
+plot hit_emptied
+Alice at 8.5 80 6.5 0 30
+tick 1
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b,equipment:{body:{id:"minecraft:blue_ice",count:1}}}
+tick 3
+cmd item replace entity @e[type=sulfur_cube,limit=1] armor.body with air
+cmd damage @e[type=sulfur_cube,limit=1] 1 player_attack by Alice
+trace 3
+plot hit_other
+Alice at 8.5 80 6.5 0 30
+tick 1
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b,equipment:{body:{id:"minecraft:stick",count:1}}}
+tick 3
+cmd damage @e[type=sulfur_cube,limit=1] 1 player_attack by Alice
+trace 3
+plot hot
+Alice at 8.5 80 8.9
+tick 1
+cmd summon sulfur_cube 8.5 80 8.5 {Size:1,NoAI:1b,equipment:{body:{id:"minecraft:magma_block",count:1}}}
+trace 3

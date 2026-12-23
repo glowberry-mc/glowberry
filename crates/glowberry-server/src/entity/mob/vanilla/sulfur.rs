@@ -13,8 +13,12 @@ const PICKS_UP: &str = "CanPickUpLoot";
 /// saved equipment, where commands and other mods look for it.
 #[derive(Clone)]
 pub struct Cargo {
+    /// Follows the saved block at once.
     item: ItemId,
+    /// What the block turns the cube into, which it only finds out on its
+    /// next turn. Until then the last one holds.
     pub archetype: Option<&'static Archetype>,
+    pub unsettled: bool,
     /// Ticks until it blows up, or -1.
     pub fuse: i32,
     /// What the fuse started from, which is all a client is told.
@@ -29,6 +33,7 @@ pub struct Cargo {
 const EMPTY: Cargo = Cargo {
     item: ItemId(0),
     archetype: None,
+    unsettled: false,
     fuse: -1,
     wick: -1,
     sated: 0,
@@ -150,6 +155,8 @@ pub(super) const CUBE: MobType = MobType {
         young_chance: 0.,
         picks_up_loot: true,
         equipment_pickup: EquipmentPickup::None,
+        dressed: Some(dressed),
+        edited: Some(edited),
         persistent: Some(|mob| laden(mob) || cargo(mob).from_bucket),
         ballast: Some(|mob| {
             cargo(mob).archetype.map(|kind| Ballast {
@@ -158,8 +165,7 @@ pub(super) const CUBE: MobType = MobType {
             })
         }),
         shrugs_off: Some(|mob, kind| {
-            cargo(mob).archetype.is_some()
-                && kind.has(tags::damage_type::SULFUR_CUBE_WITH_BLOCK_IMMUNE_TO)
+            laden(mob) && kind.has(tags::damage_type::SULFUR_CUBE_WITH_BLOCK_IMMUNE_TO)
         }),
         scoop: Some(&SCOOP),
         item_use: Some(ItemUse::Game(crate::game::mobs::sulfur::use_item)),
@@ -229,6 +235,7 @@ pub fn change(mob: &mut Mob, edit: impl FnOnce(&mut Cargo)) {
     let cargo = mob.data_mut::<Cargo>().expect("only cargo rides in a cube");
     edit(cargo);
     if cargo.item == EMPTY.item
+        && !cargo.unsettled
         && cargo.fuse == EMPTY.fuse
         && cargo.sated == 0
         && cargo.hushed == 0
@@ -257,7 +264,6 @@ pub fn body(mob: &Mob) -> ItemStack {
 /// Puts a block inside, in place of any other.
 pub fn swallow(mob: &mut Mob, block: &ItemStack) {
     mob.set_equipment(BODY, block, Some(2.));
-    settle(mob);
 }
 
 /// Takes the block out for good. Its drop chance stays behind.
@@ -272,12 +278,22 @@ pub fn empty(mob: &mut Mob) -> ItemStack {
             }
         }
     }
-    settle(mob);
+    dressed(mob);
     block
 }
 
-/// Catches up with the saved block, which a load or a command can change.
+/// Learns what the block does, a turn after it went in or came out.
 pub fn settle(mob: &mut Mob) {
+    if cargo(mob).unsettled {
+        change(mob, |cargo| {
+            cargo.archetype = archetype(cargo.item);
+            cargo.unsettled = false;
+        });
+    }
+}
+
+/// Keeps up with the saved block.
+fn dressed(mob: &mut Mob) {
     let worn = mob
         .extra
         .as_ref()
@@ -303,7 +319,7 @@ pub fn settle(mob: &mut Mob) {
     }
     change(mob, |cargo| {
         cargo.item = item;
-        cargo.archetype = archetype(item);
+        cargo.unsettled = true;
     });
     // A full cube leaves whatever lies on the ground.
     let extra = Arc::make_mut(mob.extra.get_or_insert_with(Default::default));
@@ -314,6 +330,18 @@ pub fn settle(mob: &mut Mob) {
         }
     } else {
         extra.insert(PICKS_UP, false);
+    }
+}
+
+/// The cube has yet to have a turn with whatever a command put inside.
+fn edited(mob: &mut Mob, was: Option<Box<dyn MobData>>) {
+    let was = was.as_deref().map(|data| data as &dyn std::any::Any);
+    if let Some(was) = was.and_then(|data| data.downcast_ref::<Cargo>()) {
+        change(mob, |cargo| {
+            cargo.archetype = was.archetype;
+            cargo.hushed = was.hushed;
+            cargo.unsettled = true;
+        });
     }
 }
 
