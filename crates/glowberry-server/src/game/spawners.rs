@@ -88,14 +88,19 @@ fn needs_complete(nbt: &Compound) -> bool {
         || (!nbt.contains("SpawnPotentials") && nbt.contains("SpawnData"))
 }
 
-/// Writes out what vanilla would have saved: every setting, and the weighted
-/// list the next mob is picked from.
-fn complete(nbt: &mut Compound) {
+/// Fills in every setting that `nbt` leaves out.
+pub(crate) fn spawner_defaults(nbt: &mut Compound) {
     for (key, default) in DEFAULTS {
         if !nbt.contains(key) {
             nbt.insert(key, default);
         }
     }
+}
+
+/// Writes out what vanilla would have saved: every setting, and the weighted
+/// list the next mob is picked from.
+fn complete(nbt: &mut Compound) {
+    spawner_defaults(nbt);
     if !nbt.contains("SpawnPotentials")
         && let Some(data) = nbt.get("SpawnData").cloned()
     {

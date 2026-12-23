@@ -130,7 +130,7 @@ impl<'a> Cursor<'a> {
         self.skip_whitespace();
         let value = match self.peek() {
             Some('\'' | '"') => Tag::string(self.string()?),
-            Some('{') => Tag::compound(arguments::parse_compound(self)?),
+            Some('{') => Tag::compound(snbt::parse_compound(self)?),
             Some(_) => Tag::string(self.token()),
             None => return Err(syntax()),
         };
@@ -185,7 +185,7 @@ impl<'a> Cursor<'a> {
                 value.insert("value", self.component()?);
             }
             "styled" => {
-                value.insert("style", arguments::parse_compound(self)?);
+                value.insert("style", snbt::parse_compound(self)?);
             }
             _ => return Err(syntax()),
         }

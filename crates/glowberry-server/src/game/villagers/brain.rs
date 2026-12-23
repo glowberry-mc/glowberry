@@ -20,7 +20,7 @@ use crate::{
         Slot,
         mob::{
             Pursuit, Target,
-            villager::{Place, RESTOCK_LIMIT, job_sites, profession_at},
+            villager::{Place, Places, RESTOCK_LIMIT, job_sites, profession_at},
         },
     },
     world::{Dimension, chunk::ChunkPos},
@@ -479,6 +479,34 @@ impl Game {
             }
         }
         v.brain.chose_job_site = self.world.game_time();
+    }
+
+    /// Has a villager let go of a place an edit gave it that somebody else
+    /// already has.
+    pub(in crate::game) fn check_villager_places(&mut self, slot: Slot, before: Places) {
+        let here = dimension_index(self.world.dimension());
+        let kinds = [
+            Kind::Bed,
+            Kind::JobSite(None),
+            Kind::JobSite(None),
+            Kind::Bell,
+        ];
+        let Some(after) = self.entities.villager_places(slot) else {
+            return;
+        };
+        let taken: [bool; 4] = std::array::from_fn(|i| {
+            after[i] != before[i]
+                && after[i].is_some_and(|place| {
+                    place.dimension == here && self.claimed(Some(slot), place.pos, kinds[i])
+                })
+        });
+        if let Some(villager) = self.entities.mob_mut(slot).villager_mut() {
+            for (site, taken) in villager.memories.places_mut().into_iter().zip(taken) {
+                if taken {
+                    *site = None;
+                }
+            }
+        }
     }
 
     /// Forgets remembered blocks that have gone, and a profession that

@@ -28,6 +28,15 @@ fn valid(level: i32, primary: &str, secondary: Option<&str>) -> bool {
         && secondary.is_none_or(|s| level == 4 && (s == primary || s == "minecraft:regeneration"))
 }
 
+/// Whether a beacon of any size can give `effect`.
+pub(crate) fn beacon_grants(effect: &str) -> bool {
+    let id = match effect.contains(':') {
+        true => effect.to_owned(),
+        false => format!("minecraft:{effect}"),
+    };
+    id == "minecraft:regeneration" || valid(4, &id, None)
+}
+
 fn area(pos: BlockPos, radius: f64) -> Aabb {
     let origin = [pos.x, pos.y, pos.z].map(f64::from);
     Aabb {

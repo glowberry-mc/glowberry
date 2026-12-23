@@ -82,7 +82,7 @@ Place a stand by hand or from a dispenser, then click it to put on, swap or take
 
 `/summon` takes every field vanilla has for `block_display`, `item_display`, `text_display`, `interaction` and `marker`. That covers both forms of `transformation`, interpolation, brightness, billboards and text styling. Names, scores and command storage in a text display's `text` are filled in when it appears or is edited.
 
-Change one with `/data merge entity` or `/data remove entity` and it animates on screen as in vanilla. `/data` only edits these entities so far. An interaction remembers who last hit it and who last used it, for `execute on attacker` and `execute on target`. Markers stay on the server, where selectors and functions can find them.
+Change one with `/data merge entity` or `/data remove entity` and it animates on screen as in vanilla. An interaction remembers who last hit it and who last used it, for `execute on attacker` and `execute on target`. Markers stay on the server, where selectors and functions can find them.
 
 They can ride other entities, carry riders of their own and be moved by `/tp`. One at rest does no work of its own. Saves load both ways with vanilla. Mannequins are still to come.
 
@@ -141,3 +141,11 @@ Current redstone limits:
 - **`/random`.** Rolls and named sequences give vanilla's numbers for the same world seed, before and after a restart. Trades and loot share the sequences.
 - **`/version`.** Shows the Minecraft release the server speaks.
 - **Not there yet.** `/debug`, `/perf` and the client's debug charts. `/jfr` records the Java runtime, which Glowberry doesn't have.
+
+## Data and item commands
+
+- **`/data`.** Read, merge, edit and remove the saved data of any block, entity or command storage, with vanilla's paths, scales, limits and error messages. `modify` takes `from`, `string`, `value` and `compute` sources. Players nearby see an entity or block change at once. Bad values are dropped without losing what is beside them, and nobody can edit a player.
+- **Command storage.** Kept in vanilla's files and shared by `/data`, `/execute if|store`, macros and text.
+- **`/clear`.** Counts or takes items by name, tag or components from every slot a player has, including the cursor and the crafting grid.
+- **`/item replace`, `fill` and `override`.** Put a stack in any named slot of a block, player or entity, or copy one from another. Armour, saddles and other special slots refuse what doesn't fit.
+- **Current limits.** Item modifiers (`/item modify` and the last argument of `from`), `/compute`, `/enchant`, `/attribute`, `/damage`, `/ride`, `/rotate` and `/swing` are missing. A `compute` source can't name a number provider by its id.

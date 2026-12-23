@@ -2316,6 +2316,25 @@ impl World {
         }
     }
 
+    /// Has a block entity take on other data. Whoever has it open goes on
+    /// looking at it.
+    pub fn rewrite_block_entity(&mut self, pos: BlockPos, data: BlockEntityData) {
+        let open = self.open_inventories.blocks.remove(&pos);
+        let editor = self.sign_editors.remove(&pos);
+        let moving = self.moving_blocks.len();
+        self.set_block_entity(pos, data);
+        // One already on its way keeps its turn.
+        if self.moving_blocks[..moving].contains(&pos) {
+            self.moving_blocks.truncate(moving);
+        }
+        if let Some(open) = open {
+            self.open_inventories.blocks.insert(pos, open);
+        }
+        if let Some(editor) = editor {
+            self.sign_editors.insert(pos, editor);
+        }
+    }
+
     /// The block a piston is moving into `pos`, if any.
     pub fn moving_block(&self, pos: BlockPos) -> Option<crate::block_entity::MovingBlock> {
         match self.block_entity(pos)?.data {

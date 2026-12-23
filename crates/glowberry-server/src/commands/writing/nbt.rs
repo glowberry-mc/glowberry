@@ -3,7 +3,7 @@
 
 use glowberry_nbt::{Compound, Tag};
 
-use super::{Failure::Limit, Resolved, budget::Budget};
+use super::{Failure::Limit, Resolved, budget::Budget, snbt};
 
 pub(super) fn styled(value: &Tag, budget: &mut Budget) -> Resolved<Tag> {
     // Bound the source before sorting keys or escaping strings. Charge the
@@ -24,18 +24,12 @@ fn coloured(text: impl Into<Tag>, colour: &str) -> Tag {
 }
 
 fn quoted(text: &str, colour: &str) -> [Tag; 3] {
-    let quote = match text.chars().find(|c| matches!(c, '\'' | '"')) {
-        Some('"') => "'",
-        _ => "\"",
-    };
-    let escaped = serde_json::to_string(text).unwrap();
-    let body = &escaped[1..escaped.len() - 1];
-    let value = if quote == "'" {
-        coloured(body.replace("\\\"", "\"").replace('\'', "\\'"), colour)
-    } else {
-        coloured(body, colour)
-    };
-    [Tag::string(quote), value, Tag::string(quote)]
+    let (quote, text) = snbt::quoted(text);
+    [
+        Tag::string(quote),
+        coloured(text, colour),
+        Tag::string(quote),
+    ]
 }
 
 fn key(text: &str) -> Tag {
@@ -99,13 +93,10 @@ impl Tokens<'_> {
         if depth >= 64 {
             return Err(Limit);
         }
+        if let Some((digits, kind)) = snbt::number_parts(value) {
+            return self.number(digits, kind);
+        }
         match value {
-            Tag::Byte(n) => self.number(n.to_string(), "b"),
-            Tag::Short(n) => self.number(n.to_string(), "s"),
-            Tag::Int(n) => self.number(n.to_string(), ""),
-            Tag::Long(n) => self.number(n.to_string(), "L"),
-            Tag::Float(n) => self.number(format!("{n:?}"), "f"),
-            Tag::Double(n) => self.number(format!("{n:?}"), "d"),
             Tag::String(s) => self.add(quoted(s, "green")),
             Tag::ByteArray(values) => self.array("B", values, "b"),
             Tag::IntArray(values) => self.array("I", values, ""),
@@ -138,6 +129,7 @@ impl Tokens<'_> {
                 }
                 self.add([Tag::string("}")])
             }
+            _ => unreachable!("numbers are written above"),
         }
     }
 }

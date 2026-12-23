@@ -259,6 +259,7 @@ impl Game {
             }
             let (id, _, _) = self.entities.identity(slot);
             let mut pairing_packets = None;
+            let kinds = [self.item_entity_type, self.orb_entity_type];
             let entities = &self.entities;
             let mut has_viewers = false;
             for player in &mut self.players {
@@ -270,65 +271,8 @@ impl Game {
                     if slot.is_mob() && entities.mob(slot).ty.hooks.boss_bar.is_some() {
                         player.bossbars.push((id, entities.mob(slot).uuid));
                     }
-                    let packets = pairing_packets.get_or_insert_with(|| match slot.pool() {
-                        ITEMS => pairing(entities.item(slot), self.item_entity_type)
-                            .into_iter()
-                            .collect(),
-                        ORBS => entities
-                            .orb(slot)
-                            .pairing(self.orb_entity_type)
-                            .into_iter()
-                            .collect(),
-                        ARROWS => super::projectiles::pairing(entities.arrow(slot))
-                            .into_iter()
-                            .collect(),
-                        FALLING_BLOCKS => {
-                            super::falling_blocks::pairing(entities.falling_block(slot))
-                                .into_iter()
-                                .collect()
-                        }
-                        crate::entity::BOATS => super::boats::pairing(entities.boat(slot))
-                            .into_iter()
-                            .collect(),
-                        crate::entity::CARTS => super::carts::pairing(entities.cart(slot))
-                            .into_iter()
-                            .collect(),
-                        TNT => super::tnt::pairing(entities.tnt(slot))
-                            .into_iter()
-                            .collect(),
-                        FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => {
-                            super::fireballs::pairing(entities.fireball(slot))
-                                .into_iter()
-                                .collect()
-                        }
-                        CLOUDS => super::potions::pairing(entities.cloud(slot))
-                            .into_iter()
-                            .collect(),
-                        BOBBERS => super::fishing::pairing(entities.bobber(slot))
-                            .into_iter()
-                            .collect(),
-                        crate::entity::PAINTINGS => {
-                            super::paintings::pairing(entities.painting(slot))
-                        }
-                        crate::entity::FRAMES => super::frames::pairing(entities.frame(slot)),
-                        crate::entity::STANDS => super::stands::pairing(entities.stand(slot)),
-                        PROPS => super::props::pairing(entities.prop(slot)),
-                        CRYSTALS => super::crystals::pairing(entities.crystal(slot)),
-                        crate::entity::FANGS => {
-                            smallvec::smallvec![super::mobs::illager::pair_fangs(
-                                entities.fangs(slot)
-                            )]
-                        }
-                        crate::entity::OMINOUS_ITEMS => {
-                            super::ominous::pairing(entities.ominous_item(slot))
-                                .into_iter()
-                                .collect()
-                        }
-                        EYES => super::eyes::pairing(entities.eye(slot))
-                            .into_iter()
-                            .collect(),
-                        _ => super::mobs::pairing(entities.mob(slot)),
-                    });
+                    let packets = pairing_packets
+                        .get_or_insert_with(|| super::edits::introduce(entities, slot, kinds));
                     for packet in packets {
                         player.send_bytes(packet.clone());
                     }
@@ -491,6 +435,59 @@ fn visible(entities: &Entities, slot: Slot, player: &super::Player) -> bool {
         crate::entity::STANDS => super::stands::visible(entities, slot, player, range),
         PROPS => super::props::visible(entities.prop(slot), player, range),
         _ => entities.mob(slot).visible_from(player.position, range),
+    }
+}
+
+/// What a player needs when an entity comes into view.
+pub(super) fn pairing_of(
+    entities: &Entities,
+    slot: Slot,
+    [item, orb]: [i32; 2],
+) -> smallvec::SmallVec<[Bytes; 3]> {
+    match slot.pool() {
+        ITEMS => pairing(entities.item(slot), item).into_iter().collect(),
+        ORBS => entities.orb(slot).pairing(orb).into_iter().collect(),
+        ARROWS => super::projectiles::pairing(entities.arrow(slot))
+            .into_iter()
+            .collect(),
+        FALLING_BLOCKS => super::falling_blocks::pairing(entities.falling_block(slot))
+            .into_iter()
+            .collect(),
+        crate::entity::BOATS => super::boats::pairing(entities.boat(slot))
+            .into_iter()
+            .collect(),
+        crate::entity::CARTS => super::carts::pairing(entities.cart(slot))
+            .into_iter()
+            .collect(),
+        TNT => super::tnt::pairing(entities.tnt(slot))
+            .into_iter()
+            .collect(),
+        FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => {
+            super::fireballs::pairing(entities.fireball(slot))
+                .into_iter()
+                .collect()
+        }
+        CLOUDS => super::potions::pairing(entities.cloud(slot))
+            .into_iter()
+            .collect(),
+        BOBBERS => super::fishing::pairing(entities.bobber(slot))
+            .into_iter()
+            .collect(),
+        crate::entity::PAINTINGS => super::paintings::pairing(entities.painting(slot)),
+        crate::entity::FRAMES => super::frames::pairing(entities.frame(slot)),
+        crate::entity::STANDS => super::stands::pairing(entities.stand(slot)),
+        PROPS => super::props::pairing(entities.prop(slot)),
+        CRYSTALS => super::crystals::pairing(entities.crystal(slot)),
+        crate::entity::FANGS => {
+            smallvec::smallvec![super::mobs::illager::pair_fangs(entities.fangs(slot))]
+        }
+        crate::entity::OMINOUS_ITEMS => super::ominous::pairing(entities.ominous_item(slot))
+            .into_iter()
+            .collect(),
+        EYES => super::eyes::pairing(entities.eye(slot))
+            .into_iter()
+            .collect(),
+        _ => super::mobs::pairing(entities.mob(slot)),
     }
 }
 

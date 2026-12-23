@@ -65,6 +65,23 @@ impl SavedFields {
             == Some(true)
     }
 
+    /// Takes what an edit changed between two readings of an entity.
+    pub(super) fn take(&mut self, old: &Self, new: &Self) {
+        if old.portal_cooldown != new.portal_cooldown {
+            self.portal_cooldown = new.portal_cooldown;
+        }
+        if old.health != new.health {
+            self.health = new.health;
+        }
+        if old.fire != new.fire {
+            self.fire = new.fire;
+        }
+        if old.no_gravity != new.no_gravity {
+            self.no_gravity = new.no_gravity;
+        }
+        super::edit::merge(&mut self.extra, &old.extra, &new.extra);
+    }
+
     /// Items and orbs truncate their remaining health to an integer after a hit.
     /// Returns whether the hit killed it, or nothing if it did not take damage.
     pub fn hurt(&mut self, amount: f32) -> Option<bool> {
@@ -251,6 +268,11 @@ impl StoredEntity {
         if nbt.contains("Passengers") {
             return Some(Self::Tree(Box::new(EntityTree::read(nbt, mobs, 0)?)));
         }
+        Self::read_single(nbt, mobs)
+    }
+
+    /// Reads back one entity whose saved data a command has changed.
+    pub(super) fn read_edited(nbt: &Compound, mobs: &MobRegistry) -> Option<Self> {
         Self::read_single(nbt, mobs)
     }
 
@@ -540,6 +562,20 @@ impl SavedFields {
             extra: (!extra.is_empty()).then(|| Arc::new(extra)),
         }
     }
+
+    /// Everything here for an entity with no use for its fire but to save it.
+    fn with_fire(self) -> Option<Arc<Compound>> {
+        let mut extra = self.extra;
+        if self.fire != 0 {
+            Arc::make_mut(extra.get_or_insert_default()).insert("Fire", self.fire);
+        }
+        extra
+    }
+}
+
+/// Whether an item can be made out, and there is something of it.
+pub(super) fn readable_stack(nbt: &Compound) -> bool {
+    ItemStack::from_nbt(nbt).is_ok_and(|stack| !stack.is_empty())
 }
 
 fn read_item(nbt: &Compound, base: Base) -> Option<DroppedItem> {
@@ -809,13 +845,16 @@ fn write_arrow(arrow: Arrow) -> Compound {
     nbt
 }
 
+fn read_state(tag: &Tag) -> Option<glowberry_data::BlockState> {
+    let entry = glowberry_anvil::BlockStateEntry::from_tag(tag.clone()).ok()?;
+    crate::world::block_state(&entry).ok()
+}
+
 fn read_falling_block(nbt: &Compound, base: Base) -> Option<FallingBlock> {
-    let state = if let Some(state) = nbt.get("BlockState") {
-        let entry = glowberry_anvil::BlockStateEntry::from_tag(state.clone()).ok()?;
-        crate::world::block_state(&entry).ok()?
-    } else {
-        glowberry_data::block::SAND
-    };
+    let state = nbt
+        .get("BlockState")
+        .and_then(read_state)
+        .unwrap_or(glowberry_data::block::SAND);
     let mut entity = FallingBlock::new(base.uuid, base.pos, state);
     entity.portal_cooldown = portal_cooldown(nbt);
     entity.velocity = base.velocity;
@@ -853,7 +892,7 @@ fn read_falling_block(nbt: &Compound, base: Base) -> Option<FallingBlock> {
         None,
     );
     entity.no_gravity = saved.no_gravity;
-    entity.extra = saved.extra;
+    entity.extra = saved.with_fire();
     Some(entity)
 }
 
@@ -996,7 +1035,19 @@ fn read_tnt(nbt: &Compound, base: Base) -> PrimedTnt {
     entity.rotation = base.rotation;
     entity.velocity = base.velocity;
     entity.on_ground = base.on_ground;
-    entity.extra = SavedFields::read(nbt, &["fuse"], None).extra;
+    let saved = SavedFields::read(nbt, &["fuse"], None);
+    let floats = saved.no_gravity;
+    entity.extra = saved.with_fire();
+    if floats {
+        Arc::make_mut(entity.extra.get_or_insert_default()).insert("NoGravity", true);
+    }
+    if nbt
+        .get("block_state")
+        .is_some_and(|state| read_state(state).is_none())
+        && let Some(extra) = &mut entity.extra
+    {
+        Arc::make_mut(extra).remove("block_state");
+    }
     entity
 }
 
@@ -1018,6 +1069,9 @@ fn write_tnt(entity: PrimedTnt) -> Compound {
     );
     nbt.remove("Health");
     nbt.insert("fuse", entity.fuse);
+    if !nbt.contains("block_state") {
+        nbt.insert("block_state", tnt::NAME);
+    }
     nbt
 }
 
@@ -1025,6 +1079,8 @@ fn read_painting(nbt: &Compound, base: Base) -> Option<Painting> {
     let &[x, y, z] = nbt.int_array("block_pos")? else {
         return None;
     };
+    let variant = nbt.str("variant")?;
+    let variant = variant.strip_prefix("minecraft:").unwrap_or(variant);
     Some(Painting {
         id: 0,
         uuid: base.uuid,
@@ -1032,7 +1088,7 @@ fn read_painting(nbt: &Compound, base: Base) -> Option<Painting> {
         face: *painting::FACES.get(nbt.byte("facing")? as usize)?,
         variant: painting::Variant::get(
             painting::variants()
-                .id_of(nbt.str("variant")?)?
+                .id_of(&format!("minecraft:{variant}"))?
                 .try_into()
                 .ok()?,
         )?,
@@ -1066,7 +1122,7 @@ fn write_painting(p: Painting) -> Compound {
 }
 
 /// How far from the middle of the world an entity can be put, on each axis.
-const FARTHEST: [f64; 3] = [30_000_512.0, 20_000_000.0, 30_000_512.0];
+pub(super) const FARTHEST: [f64; 3] = [30_000_512.0, 20_000_000.0, 30_000_512.0];
 
 /// Reads a display, an interaction or a marker. `velocity` and `rotation` are
 /// what it had, which a number that isn't real leaves as it was. The caller
@@ -1273,6 +1329,7 @@ fn read_frame(nbt: &Compound, base: Base) -> Option<super::frame::Frame> {
             .map(ItemStack::from_nbt)
             .transpose()
             .ok()?
+            .map(|stack| stack.with_count(stack.count().min(1)))
             .unwrap_or_default(),
         support_ticks: 0,
         turn: nbt.byte("ItemRotation").unwrap_or_default() as u8 & 7,
@@ -1314,10 +1371,10 @@ fn write_frame(frame: super::frame::Frame) -> Compound {
     );
     nbt.insert("Fixed", frame.fixed);
     nbt.insert("Invisible", frame.invisible);
+    nbt.insert("ItemRotation", frame.turn as i8);
+    nbt.insert("ItemDropChance", frame.chance);
     if let Some(item) = frame.item.to_nbt(|_| {}) {
         nbt.insert("Item", item);
-        nbt.insert("ItemRotation", frame.turn as i8);
-        nbt.insert("ItemDropChance", frame.chance);
     }
     nbt
 }
@@ -1424,6 +1481,7 @@ fn write_eye(entity: Eye) -> Compound {
         on_ground: false,
     }
     .write(eye::NAME, entity.saved);
+    nbt.remove("Health");
     if let Some(stack) = entity.stack.to_nbt(|component| {
         tracing::warn!(
             component = component.name(),
@@ -1585,7 +1643,7 @@ fn read_fireball(nbt: &Compound, base: Base, name: &str) -> Fireball {
         None,
     );
     entity.no_gravity = saved.no_gravity;
-    entity.extra = saved.extra;
+    entity.extra = saved.with_fire();
     entity
 }
 
@@ -1654,10 +1712,12 @@ pub(crate) fn write_fireball(entity: Fireball) -> Compound {
         return nbt;
     }
     // A ball saves the stack it is drawn as.
-    if !matches!(
-        entity.thrown,
-        Some(projectile::Thrown::Wind | projectile::Thrown::Gust | projectile::Thrown::Spit)
-    ) && !nbt.contains("Item")
+    if !matches!(entity.blast, Some(fireball::Blast::Skull { .. }))
+        && !matches!(
+            entity.thrown,
+            Some(projectile::Thrown::Wind | projectile::Thrown::Gust | projectile::Thrown::Spit)
+        )
+        && !nbt.contains("Item")
     {
         nbt.insert(
             "Item",

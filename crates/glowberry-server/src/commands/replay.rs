@@ -91,6 +91,8 @@ pub(super) struct Replay {
     pub(super) view: u8,
     /// Everything else everyone was sent, if anything wants it.
     pub(super) seen: Option<Vec<(String, bytes::Bytes)>>,
+    /// Entities stay as they are between commands, as after `/tick freeze`.
+    pub(super) frozen: bool,
     pub(super) dir: tempfile::TempDir,
 }
 
@@ -117,6 +119,7 @@ impl Replay {
             heard: Vec::new(),
             view: 2,
             seen: None,
+            frozen: false,
             dir,
         }
     }
@@ -324,7 +327,13 @@ impl Replay {
         }
         self.game.enter(Dimension::Overworld);
         let messages = self.chat();
-        self.tick();
+        if self.frozen {
+            self.game.sync_entities();
+            self.game.sweep_entities();
+            self.receive();
+        } else {
+            self.tick();
+        }
         messages
     }
 

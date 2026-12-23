@@ -1574,8 +1574,9 @@ public final class ScoreboardProbe {
             server.getPlayerList().remove(alice);
             return;
         }
-        if (mode.equals("functions")) {
-            trees(source.withPosition(alice.position()), dispatcher, inspector, List.of("function", "return", "schedule"));
+        if (mode.equals("functions") || mode.equals("data")) {
+            List<String> names = mode.equals("data") ? List.of("clear", "data", "item") : List.of("function", "return", "schedule");
+            trees(source.withPosition(alice.position()), dispatcher, inspector, names);
             server.getPlayerList().remove(bob);
             server.getPlayerList().remove(alice);
             return;

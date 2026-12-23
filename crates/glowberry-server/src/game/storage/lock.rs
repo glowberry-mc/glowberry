@@ -1,7 +1,7 @@
 //! Container locks use the item predicate saved on the block entity. A
 //! component patch can add, replace or remove a default. Unknown tests fail closed.
 
-use std::{borrow::Cow, cell::OnceCell};
+use std::borrow::Cow;
 
 use glowberry_data::{ItemId, StaticRegistry, SyncedRegistry, TagKey};
 use glowberry_nbt::{Compound, Tag};
@@ -19,7 +19,6 @@ pub(in crate::game) fn matches(lock: &Tag, stack: &ItemStack) -> bool {
     if stack.is_empty() {
         return false;
     }
-    let saved = OnceCell::new();
     key.iter().all(|(field, value)| match field {
         "items" => selection(value, |id| {
             if let Some(name) = id.strip_prefix('#') {
@@ -34,33 +33,42 @@ pub(in crate::game) fn matches(lock: &Tag, stack: &ItemStack) -> bool {
             let Some(conditions) = value.as_compound() else {
                 return false;
             };
-            let patch = saved
-                .get_or_init(|| stack.to_nbt(|_| {}).unwrap())
-                .compound("components");
             conditions.iter().all(|(name, expected)| {
                 let id = qualified(name);
-                let default;
-                let actual = if let Some(value) = patch.and_then(|values| values.get(&id)) {
-                    value
-                } else {
-                    if patch.is_some_and(|values| values.contains(&format!("!{id}"))) {
-                        return false;
+                component(stack, &id, |actual| {
+                    if field == "components" {
+                        actual == expected
+                    } else {
+                        predicate(&id, expected, stack, actual)
                     }
-                    let Some(value) = stack.item().default_component(&id) else {
-                        return false;
-                    };
-                    default = commands::json_to_nbt(&value);
-                    &default
-                };
-                if field == "components" {
-                    actual == expected
-                } else {
-                    predicate(&id, expected, stack, actual)
-                }
+                })
             })
         }
         _ => false,
     })
+}
+
+/// Shows `test` the stack's own value of a component, or else its item's.
+/// A stack without one passes nothing.
+pub(in crate::game) fn component(
+    stack: &ItemStack,
+    id: &str,
+    test: impl FnOnce(&Tag) -> bool,
+) -> bool {
+    if stack.patch().is_some() {
+        let saved = stack.to_nbt(|_| {}).unwrap_or_default();
+        let patch = saved.compound("components");
+        if let Some(value) = patch.and_then(|values| values.get(id)) {
+            return test(value);
+        }
+        if patch.is_some_and(|values| values.contains(&format!("!{id}"))) {
+            return false;
+        }
+    }
+    stack
+        .item()
+        .default_component(id)
+        .is_some_and(|value| test(&commands::json_to_nbt(&value)))
 }
 
 pub(in crate::game) fn qualified(name: &str) -> Cow<'_, str> {
@@ -124,12 +132,12 @@ fn predicate(id: &str, test: &Tag, stack: &ItemStack, actual: &Tag) -> bool {
             _ => subset(test, actual),
         },
         "minecraft:damage" => {
-            let Some(max) = stack.integer_component(
-                "minecraft:max_damage",
-                stack.item().max_damage().map(i32::from),
-            ) else {
-                return false;
-            };
+            let max = stack
+                .integer_component(
+                    "minecraft:max_damage",
+                    stack.item().max_damage().map(i32::from),
+                )
+                .unwrap_or(0);
             let Some(damage) = actual.as_int() else {
                 return false;
             };

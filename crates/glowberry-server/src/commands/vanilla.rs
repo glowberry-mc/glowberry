@@ -125,7 +125,7 @@ fn give(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Co
     };
     let max_stack = i32::from(template.max_stack_size());
     let limit = max_stack * 100;
-    let display = item_display_name(template);
+    let display = names::item_display_name(template);
     if count > limit {
         return Err(CommandError::with_args(
             "commands.give.failed.toomanyitems",
@@ -191,12 +191,6 @@ fn give(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Co
     };
     feedback(game, source, response);
     Ok(())
-}
-
-/// Vanilla's `[Item Name]` display text used in `/give` feedback.
-pub(super) fn item_display_name(stack: &ItemStack) -> Text {
-    let name = Text::translate(stack.item().translation_key(), []);
-    Text::translate("chat.square_brackets", [name.into()])
 }
 
 fn kill(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {

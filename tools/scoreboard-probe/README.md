@@ -91,7 +91,8 @@ The `ticks` mode records the trees of `/tick`, `/stopwatch`, `/random`, `/time` 
 `/version` for the [admin probe](../admin-probe/README.md#tick-control-stopwatches-and-random-numbers).
 The `functions` mode records the trees of `/function`, `/return` and `/schedule`
 at each permission level for the
-[data pack probe](../datapack-probe/README.md#functions).
+[data pack probe](../datapack-probe/README.md#functions). `data` does the same for
+`/data`, `/clear` and `/item`.
 
 The `locations` mode records the `/forceload`, `/locate` and `/spreadplayers`
 trees at each permission level and the point of interest behind every block

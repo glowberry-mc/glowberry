@@ -171,13 +171,12 @@ fn tellraw(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(),
     let Some(Argument::Component(text)) = context.get("message") else {
         unreachable!()
     };
-    let packet = encode(&play::SystemChat {
-        text,
-        overlay: false,
+    writing::tell(game, source, &targets, text, |text| {
+        encode(&play::SystemChat {
+            text,
+            overlay: false,
+        })
     });
-    for index in targets {
-        game.players[index].send_bytes(packet.clone());
-    }
     Ok(())
 }
 
@@ -236,28 +235,27 @@ fn title_show(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<
     let Some(Argument::Component(text)) = context.get("title") else {
         unreachable!()
     };
-    let (packet, single, multiple) = if context.has_literal("subtitle") {
+    type Show = fn(&Text) -> bytes::Bytes;
+    let (show, single, multiple): (Show, _, _) = if context.has_literal("subtitle") {
         (
-            encode(&SetSubtitleText(text)),
+            |text| encode(&SetSubtitleText(text)),
             "commands.title.show.subtitle.single",
             "commands.title.show.subtitle.multiple",
         )
     } else if context.has_literal("actionbar") {
         (
-            encode(&SetActionBarText(text)),
+            |text| encode(&SetActionBarText(text)),
             "commands.title.show.actionbar.single",
             "commands.title.show.actionbar.multiple",
         )
     } else {
         (
-            encode(&SetTitleText(text)),
+            |text| encode(&SetTitleText(text)),
             "commands.title.show.title.single",
             "commands.title.show.title.multiple",
         )
     };
-    for &index in &targets {
-        game.players[index].send_bytes(packet.clone());
-    }
+    writing::tell(game, source, &targets, text, show);
     title_feedback(game, source, &targets, single, multiple);
     Ok(())
 }

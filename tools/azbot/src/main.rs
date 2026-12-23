@@ -66,6 +66,8 @@
 //! at night, its bite and drops, and a cave spider's poison.
 //! With `--trials` it fights a trial for its key, opens a vault once and takes
 //! a hit from a breeze.
+//! With `--data` it edits a pig, an open chest and a storage, sets slots and
+//! clears them.
 //! With `--displays` it edits, moves, mounts and clicks displays and
 //! interactions and finds them again after a restart.
 //! With `--enderman` it angers an enderman with a stare, waits for one to set
@@ -102,6 +104,7 @@ mod copper;
 mod crafter;
 mod creeper;
 mod damage;
+mod data;
 mod decor;
 mod displays;
 mod effects;
@@ -200,6 +203,8 @@ async fn main() -> AppExit {
             "--special-crafting" => state.special_crafting = true,
             "--far-mobs" => state.far_mobs = Some(false),
             "--far-mobs-restart" => state.far_mobs = Some(true),
+            "--data" => state.data = Some(false),
+            "--data-restart" => state.data = Some(true),
             "--displays" => state.displays = Some(false),
             "--displays-restart" => state.displays = Some(true),
             "--armour-stands" => state.armour_stands = Some(false),
@@ -359,6 +364,7 @@ pub struct State {
     special_crafting: bool,
     far_mobs: Option<bool>,
     armour_stands: Option<bool>,
+    data: Option<bool>,
     displays: Option<bool>,
     decor: Option<bool>,
     decor_wire: decor::Wire,
@@ -753,6 +759,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if let Some(restart) = state.far_mobs {
         return far_mobs::handle(bot, event, restart).await;
+    }
+    if let Some(restart) = state.data {
+        return data::handle(bot, event, restart).await;
     }
     if let Some(restart) = state.displays {
         return displays::handle(bot, event, restart).await;

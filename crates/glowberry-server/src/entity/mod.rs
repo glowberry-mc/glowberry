@@ -13,6 +13,7 @@ pub mod cart;
 pub mod cloud;
 pub mod crystal;
 pub mod current;
+pub mod edit;
 pub mod eye;
 pub mod falling_block;
 pub mod fireball;

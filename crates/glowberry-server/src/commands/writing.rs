@@ -14,7 +14,7 @@ use self::{
     Failure::{Invalid, Limit},
     budget::Budget,
 };
-use super::{arguments::Target, *};
+use super::{arguments::Target, path::Path, *};
 use crate::block_entity::{BlockEntityData, Sign};
 
 pub(super) fn resolve_block(game: &Game, pos: BlockPos, data: &mut BlockEntityData) {
@@ -77,6 +77,34 @@ pub(in crate::game) fn resolve_words(
     Some(text)
 }
 
+/// Sends each of `targets` what `text` comes to, in the packet `encode`
+/// makes of it. Text that can't be worked out is left as it is.
+pub(super) fn tell(
+    game: &mut Game,
+    sender: Sender,
+    targets: &[usize],
+    text: &Text,
+    encode: impl Fn(&Text) -> bytes::Bytes,
+) {
+    let mut last = None;
+    for &index in targets {
+        let packet = last.take().unwrap_or_else(|| {
+            let mut resolver = Resolver::new(game, sender.origin(game));
+            resolver.lenient = true;
+            resolver.reader = Some(&game.players[index].name);
+            let mut filled = text.to_nbt();
+            let packet = match resolver.text(&mut filled) {
+                Ok(()) => encode(&Text::from_nbt(filled)),
+                Err(_) => encode(text),
+            };
+            (packet, resolver.personal)
+        });
+        game.players[index].send_bytes(packet.0.clone());
+        // Most text says the same to everybody.
+        last = Some(packet).filter(|(_, personal)| !personal);
+    }
+}
+
 enum Failure {
     Invalid,
     Limit,
@@ -126,6 +154,10 @@ struct Resolver<'a> {
     game: &'a Game,
     origin: Origin<'a>,
     lenient: bool,
+    /// Whose score `*` is.
+    reader: Option<&'a str>,
+    /// Whether somebody else would read something else.
+    personal: bool,
     budget: Budget,
     sources: HashMap<Source, Tag>,
 }
@@ -136,6 +168,11 @@ impl<'a> Resolver<'a> {
             game,
             origin,
             lenient: false,
+            reader: match origin {
+                Origin::Player(player) => Some(&player.name),
+                _ => None,
+            },
+            personal: false,
             budget: Budget::new(),
             sources: HashMap::new(),
         }
@@ -245,9 +282,10 @@ impl<'a> Resolver<'a> {
                 }
                 super::scoreboard::holder(self.game, selected[0]).ok_or(Invalid)?
             } else if name == "*"
-                && let Origin::Player(p) = self.origin
+                && let Some(reader) = self.reader
             {
-                p.name.clone()
+                self.personal = true;
+                reader.to_owned()
             } else {
                 name.to_owned()
             };
@@ -313,7 +351,26 @@ impl<'a> Resolver<'a> {
         })
     }
 
+    /// Everything one component found, with a gap between each.
+    fn join(&mut self, found: Vec<Tag>, separator: Option<&Tag>) -> Resolved<Tag> {
+        let mut found = found.into_iter();
+        let first = found.next().unwrap_or_else(|| Tag::string(""));
+        let mut tail = Vec::new();
+        for value in found {
+            let gap = Tag::string(", ");
+            tail.push(self.budget.copy(separator.unwrap_or(&gap))?);
+            tail.push(value);
+        }
+        Ok(append(first, tail))
+    }
+
     fn read_data(&mut self, fields: &Compound, path: &str, depth: u8) -> Resolved<Tag> {
+        let mut input = Cursor::new(path, 0);
+        let member = member(&mut Cursor::new(path, 0));
+        let path = Path::parse(&mut input).map_err(|_| Invalid)?;
+        if !input.rest().is_empty() {
+            return Err(Invalid);
+        }
         let interpret = fields.bool("interpret") == Some(true);
         if let Some(coords) = fields.str("block") {
             self.budget.lookup()?;
@@ -330,58 +387,41 @@ impl<'a> Resolver<'a> {
                 return Err(Invalid);
             }
             let pos = coords.block_pos(self.origin.position(), yaw, pitch);
-            return Ok(self
-                .display(Source::Block(pos), path, interpret, depth)?
-                .unwrap_or_else(|| Tag::string("")));
+            let found = self.display(Source::Block(pos), &path, interpret, depth)?;
+            return self.join(found, fields.get("separator"));
         }
         if let Some(id) = fields.str("storage") {
             self.budget.lookup()?;
             let id = arguments::normalise_id(id).into_owned();
-            return Ok(self
-                .display(Source::Storage(id), path, interpret, depth)?
-                .unwrap_or_else(|| Tag::string("")));
+            let found = self.display(Source::Storage(id), &path, interpret, depth)?;
+            return self.join(found, fields.get("separator"));
         }
         let pattern = fields.str("entity").ok_or(Invalid)?;
         let targets = self.select(pattern)?;
-        let source = match member(&mut Cursor::new(path, 0)).as_deref() {
+        let source = match member.as_deref() {
             Some("Pos") => Source::Position,
             Some("SelectedItem") => Source::SelectedItem,
             _ => return Ok(Tag::string("")),
         };
-        let mut first = None;
-        let mut tail = Vec::new();
+        let mut found = Vec::new();
         for target in targets {
             let Target::Player(conn) = target else {
                 continue;
             };
             self.budget.lookup()?;
-            let Some(value) = self.display(source(conn), path, interpret, depth)? else {
-                continue;
-            };
-            if first.is_none() {
-                first = Some(value);
-            } else {
-                tail.push(match fields.get("separator") {
-                    Some(separator) => self.budget.copy(separator)?,
-                    None => {
-                        let gap = Tag::string(", ");
-                        self.budget.charge(&gap)?;
-                        gap
-                    }
-                });
-                tail.push(value);
-            }
+            found.extend(self.display(source(conn), &path, interpret, depth)?);
         }
-        Ok(append(first.unwrap_or_else(|| Tag::string("")), tail))
+        self.join(found, fields.get("separator"))
     }
 
+    /// Shows each thing the path finds in `source`.
     fn display(
         &mut self,
         source: Source,
-        path: &str,
+        path: &Path,
         interpret: bool,
         depth: u8,
-    ) -> Resolved<Option<Tag>> {
+    ) -> Resolved<Vec<Tag>> {
         let root = match self.sources.entry(source) {
             Entry::Occupied(entry) => entry.into_mut(),
             Entry::Vacant(entry) => {
@@ -389,19 +429,27 @@ impl<'a> Resolver<'a> {
                 entry.insert(root)
             }
         };
-        let Some(value) = lookup(root, path) else {
-            return Ok(None);
-        };
+        let mut found = Vec::new();
+        for value in path.find(root).unwrap_or_default() {
+            found.push(if interpret {
+                self.budget.copy(&value)?
+            } else {
+                nbt::styled(&value, &mut self.budget)?
+            });
+        }
         if !interpret {
-            return nbt::styled(value, &mut self.budget).map(Some);
+            return Ok(found);
         }
-        let mut component = self.budget.copy(value)?;
         // A nested reference to this source uses the same snapshot.
-        match self.resolve(&mut component, depth + 1) {
-            Ok(()) => Ok(Some(component)),
-            Err(Invalid) => Ok(None),
-            Err(Limit) => Err(Limit),
+        let mut shown = Vec::new();
+        for mut component in found {
+            match self.resolve(&mut component, depth + 1) {
+                Ok(()) => shown.push(component),
+                Err(Invalid) => {}
+                Err(Limit) => return Err(Limit),
+            }
         }
+        Ok(shown)
     }
 }
 
@@ -444,31 +492,4 @@ fn member<'a>(input: &mut Cursor<'a>) -> Option<Cow<'a, str>> {
     let key = &input.rest()[..length];
     input.pos += length;
     Some(Cow::Borrowed(key))
-}
-
-/// Look up compound members and list indices in the data exposed by the
-/// read-only data command. An absent source produces empty text.
-fn lookup<'a>(mut value: &'a Tag, path: &str) -> Option<&'a Tag> {
-    let mut input = Cursor::new(path, 0);
-    loop {
-        value = value.as_compound()?.get(&member(&mut input)?)?;
-        while input.eat('[') {
-            let (number, _) = input.rest().split_once(']')?;
-            let index = number.parse::<isize>().ok()?;
-            input.pos += number.len() + 1;
-            let list = value.as_list()?;
-            value = list.get(if index < 0 {
-                list.len().checked_add_signed(index)?
-            } else {
-                index as usize
-            })?;
-        }
-        if !input.eat('.') {
-            break;
-        }
-    }
-    if !input.rest().is_empty() {
-        return None;
-    }
-    Some(value)
 }

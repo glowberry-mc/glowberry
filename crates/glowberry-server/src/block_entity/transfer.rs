@@ -201,6 +201,13 @@ static BOOKS: ContainerRules = ContainerRules {
     accepts: |_, _, current, item| {
         current.is_empty() && tags::item::BOOKSHELF_BOOKS.contains(item.item().0)
     },
+    // Anything else is taken without a word and goes nowhere.
+    set: |world, pos, slot, stack| {
+        if stack.is_empty() || tags::item::BOOKSHELF_BOOKS.contains(stack.item().0) {
+            return (DISPLAY.set)(world, pos, slot, stack);
+        }
+        true
+    },
     ..DISPLAY
 };
 static JUKEBOX: ContainerRules = ContainerRules {
@@ -262,6 +269,16 @@ impl Container {
         Some(Self {
             first,
             second,
+            rules,
+        })
+    }
+
+    /// Only what the block itself holds, even when it is half of a pair.
+    pub fn single(world: &World, rules: &Rules, pos: BlockPos) -> Option<Self> {
+        let rules = rules.container(world.block(pos).block())?;
+        Some(Self {
+            first: pos,
+            second: None,
             rules,
         })
     }

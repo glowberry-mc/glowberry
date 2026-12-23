@@ -1573,8 +1573,7 @@ to a file for the full list of differences.
 
 The replay leaves out what Glowberry lacks for every entity: sliding down
 honey blocks, the wither rose's effect and the `projectile_shoot` event of
-a summoned projectile. Glowberry has no `/data` or `/item` for entities, so
-the replay makes those edits itself.
+a summoned projectile. It makes the script's `/data` and `/item` edits itself.
 
 ## Displays, interactions and markers
 

@@ -1,7 +1,6 @@
 use super::*;
 pub(super) mod nbt;
-pub(super) mod slots;
-mod tree;
+pub(super) mod tree;
 pub(super) use tree::{register, storage};
 
 #[cfg(test)]
@@ -239,7 +238,7 @@ impl Context<'_> {
             _ => unreachable!("missing {key}"),
         }
     }
-    pub(super) fn path(&self) -> &Rc<nbt::Path> {
+    pub(super) fn path(&self) -> &Rc<path::Path> {
         let Some(Argument::NbtPath(path)) = self.get("path") else {
             unreachable!()
         };
@@ -602,7 +601,7 @@ pub(super) struct Store {
 #[derive(PartialEq)]
 enum Destination {
     Score(Vec<String>, String),
-    Data(nbt::Address, Rc<nbt::Path>, String, f64),
+    Data(nbt::Address, Rc<path::Path>, String, f64),
     Bar(String, &'static str),
 }
 
@@ -640,7 +639,6 @@ impl Store {
                 unreachable!()
             };
             let address = nbt::Address::bind(game, sender, ctx, "target")?;
-            address.validate_store(game, ctx.path())?;
             Destination::Data(
                 address,
                 Rc::clone(ctx.path()),
@@ -673,7 +671,7 @@ impl Store {
         };
         match &self.target {
             Destination::Data(address, path, ty, scale) => {
-                address.write(game, path, ty, *scale * f64::from(value))
+                address.store(game, path, ty, *scale * f64::from(value))
             }
             Destination::Score(names, key) => {
                 if let Some(id) = game.world.board().objective(key) {
@@ -756,7 +754,23 @@ fn compare_blocks(
     Ok(Some(count))
 }
 
-fn predicate(game: &mut Game, n: &glowberry_nbt::Compound) -> ResultOf<bool> {
+/// Whether `predicate` can answer this one.
+pub(super) fn is_predicate(n: &glowberry_nbt::Compound) -> bool {
+    let ty = n.str("type").unwrap_or_default();
+    match ty.strip_prefix("minecraft:").unwrap_or(ty) {
+        "random_chance" => n.float("chance").is_some(),
+        "inverted" => n.compound("term").is_some_and(is_predicate),
+        "all_of" | "any_of" => n.list("terms").is_some_and(|terms| {
+            terms
+                .iter()
+                .all(|term| term.as_compound().is_some_and(is_predicate))
+        }),
+        "match_block" | "match_tool" => true,
+        _ => false,
+    }
+}
+
+pub(super) fn predicate(game: &mut Game, n: &glowberry_nbt::Compound) -> ResultOf<bool> {
     let invalid = || CommandError::new("argument.resource_or_id.failed_to_parse");
     let ty = n.str("type").ok_or_else(invalid)?;
     Ok(match ty.strip_prefix("minecraft:").unwrap_or(ty) {

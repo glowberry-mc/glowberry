@@ -1,113 +1,90 @@
-//! `/data`: reads entities and block entities, merges into the latter and
-//! edits displays, interactions and markers.
+//! `/data`: reads and edits what blocks, entities and storages save. Built
+//! to the datapack probe's `/data` recordings.
 
 use super::*;
-use crate::entity::Slot;
+use chain::nbt::Address;
 use glowberry_nbt::{Compound, Tag};
+use path::Path;
 
-const UNEDITABLE: &str = "Only displays, interactions and markers can be edited so far";
+/// Puts what comes after `name` behind each kind of thing that holds NBT.
+fn holders(node: Builder, name: &'static str, then: impl Fn(Builder) -> Builder) -> Builder {
+    let literal = Builder::literal;
+    let entity = CommandArgument::Entity {
+        single: true,
+        players_only: false,
+    };
+    node.then(literal("entity").then(then(Builder::argument(name, entity))))
+        .then(literal("block").then(then(Builder::argument(name, CommandArgument::BlockPos))))
+        .then(literal("storage").then(then(chain::storage(name))))
+}
 
 pub(super) fn register(commands: &mut Dispatcher) {
     let literal = Builder::literal;
-    let target = || {
+    let path = |name| Builder::argument(name, CommandArgument::NbtPath);
+    let index = |name| {
         Builder::argument(
-            "target",
-            CommandArgument::Entity {
-                single: true,
-                players_only: false,
+            name,
+            CommandArgument::Integer {
+                min: None,
+                max: None,
             },
         )
-        .suggests(suggest_entities)
     };
-    let get = literal("get")
-        .then(
-            literal("entity").then(
-                target().executes(entity).then(
-                    Builder::argument("path", CommandArgument::NbtPath)
-                        .executes(entity)
-                        .then(Builder::argument("scale", CommandArgument::Double).executes(entity)),
+    let sources = |node: Builder| {
+        let from = holders(literal("from"), "source", |source| {
+            source
+                .executes(modify)
+                .then(path("sourcePath").executes(modify))
+        });
+        let string = holders(literal("string"), "source", |source| {
+            source.executes(modify).then(
+                path("sourcePath").executes(modify).then(
+                    index("start")
+                        .executes(modify)
+                        .then(index("end").executes(modify)),
                 ),
-            ),
+            )
+        });
+        let value = Builder::argument("value", CommandArgument::NbtTag).executes(modify);
+        node.then(from)
+            .then(string)
+            .then(compute::sources(modify))
+            .then(literal("value").then(value))
+    };
+    let get = holders(literal("get"), "target", |target| {
+        target.executes(get).then(
+            path("path")
+                .executes(get)
+                .then(Builder::argument("scale", CommandArgument::Double).executes(get)),
         )
-        .then(
-            literal("block")
-                .then(Builder::argument("pos", CommandArgument::BlockPos).executes(block)),
-        );
-    let nbt = || Builder::argument("nbt", CommandArgument::NbtCompound);
-    let merge = literal("merge")
-        .then(literal("entity").then(target().then(nbt().executes(edit))))
-        .then(literal("block").then(
-            Builder::argument("pos", CommandArgument::BlockPos).then(nbt().executes(merge_block)),
-        ));
-    let remove =
-        literal("remove").then(literal("entity").then(
-            target().then(Builder::argument("path", CommandArgument::NbtPath).executes(edit)),
-        ));
+    });
+    let merge = holders(literal("merge"), "target", |target| {
+        target.then(Builder::argument("nbt", CommandArgument::NbtCompound).executes(merge))
+    });
+    let modify = holders(literal("modify"), "target", |target| {
+        let mut to = path("targetPath").then(literal("insert").then(sources(index("index"))));
+        for name in ["prepend", "append", "set", "merge"] {
+            to = to.then(sources(literal(name)));
+        }
+        target.then(to)
+    });
+    let remove = holders(literal("remove"), "target", |target| {
+        target.then(path("path").executes(remove))
+    });
     commands.register(
         literal("data")
             .requires(2)
-            .then(get)
             .then(merge)
-            .then(remove),
+            .then(get)
+            .then(remove)
+            .then(modify),
     );
 }
 
-/// `data merge entity` and `data remove entity`.
-fn edit(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
-    let (dim, slot) = match context.selection("target", game, source).as_slice() {
-        [] => return Err(CommandError::new("argument.entity.notfound.entity")),
-        [arguments::Target::Entity(dim, slot)] => (*dim, *slot),
-        [_] => return Err(CommandError::new("commands.data.entity.invalid")),
-        _ => return Err(CommandError::new("argument.entity.toomany")),
-    };
-    if slot.pool() != crate::entity::PROPS {
-        return Err(CommandError::new(UNEDITABLE));
-    }
-    let home = game.dimension();
-    game.enter(dim);
-    let result = edit_entity(game, slot, context);
-    let name = entity_display_name(game.world.board(), &game.entities, slot);
-    game.enter(home);
-    context.result.set(Some(result?));
-    feedback(
-        game,
-        source,
-        Text::translate("commands.data.entity.modified", [name.into()]),
-    );
-    Ok(())
-}
-
-fn edit_entity(game: &mut Game, slot: Slot, context: &Context<'_>) -> Result<i32, CommandError> {
-    let before = game
-        .entities
-        .snapshot_data(slot)
-        .ok_or_else(|| CommandError::new("argument.entity.notfound.entity"))?;
-    let mut after = before.clone();
-    let result = match (context.get("nbt"), context.get("path")) {
-        (Some(Argument::NbtCompound(changes)), _) => {
-            merge_into(&mut after, changes);
-            i32::from(after != before)
-        }
-        (_, Some(Argument::NbtPath(path))) => path.remove(&mut after),
-        _ => unreachable!("one of them is required"),
-    };
-    if result == 0 {
-        return Err(CommandError::new("commands.data.merge.failed"));
-    }
-    if !game.edit_prop(slot, after) {
-        return Err(CommandError::new("command.failed"));
-    }
-    Ok(result)
-}
-
-fn merge_into(data: &mut Compound, changes: &Compound) {
-    for (key, change) in changes.iter() {
-        match (data.get_mut(key), change) {
-            (Some(Tag::Compound(inner)), Tag::Compound(change)) => merge_into(inner, change),
-            _ => {
-                data.insert(key, change.clone());
-            }
-        }
+fn path<'a>(context: &'a Context<'_>, name: &str) -> Option<&'a Path> {
+    match context.get(name) {
+        Some(Argument::NbtPath(path)) => Some(path),
+        _ => None,
     }
 }
 
@@ -177,55 +154,22 @@ fn format_scale(scale: f64) -> String {
     out
 }
 
-fn entity(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
-    let targets = context.selection("target", game, source);
-    let target = match targets.as_slice() {
-        [] => return Err(CommandError::new("argument.entity.notfound.entity")),
-        [only] => *only,
-        _ => return Err(CommandError::new("argument.entity.toomany")),
+fn get(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+    let address = Address::bind(game, source, context, "target")?;
+    let heard = source.is_heard();
+    let path = path(context, "path");
+    let scale = match context.get("scale") {
+        Some(&Argument::Double(scale)) => Some(scale),
+        _ => None,
     };
-    let (name, compound) = match target {
-        arguments::Target::Player(conn) => {
-            let Some(name) = game
-                .all_players()
-                .find_map(|p| (p.conn == conn).then(|| display_name(game.world.board(), p)))
-            else {
-                return Err(CommandError::new("argument.entity.notfound.entity"));
-            };
-            let Some(data) = game.snapshot_player(conn) else {
-                return Err(CommandError::new("argument.entity.notfound.entity"));
-            };
-            (name, data)
-        }
-        arguments::Target::Entity(dim, slot) => {
-            let home = game.dimension();
-            game.enter(dim);
-            let result = game.entities.snapshot_data(slot).map(|data| {
-                (
-                    entity_display_name(game.world.board(), &game.entities, slot),
-                    data,
-                )
-            });
-            game.enter(home);
-            let Some((name, data)) = result else {
-                return Err(CommandError::new("argument.entity.notfound.entity"));
-            };
-            (name, data)
-        }
-    };
-    let root = Tag::compound(compound);
-    let Some(Argument::NbtPath(path)) = context.get("path") else {
-        let text = pretty_nbt(&root)?;
-        context.result.set(Some(1));
-        source.reply(
-            game,
-            Text::translate("commands.data.entity.query", [name.into(), text.into()]),
-        );
-        return Ok(());
-    };
-    let tag = path.only(&root)?;
-    let tag = tag.as_ref();
-    if let Some(&Argument::Double(scale)) = context.get("scale") {
+    let (result, text) = address.view(game, |data| {
+        let Some(path) = path else {
+            return Ok((1, heard.then(|| snbt::pretty(data))));
+        };
+        let tag = path.only(data)?;
+        let Some(scale) = scale else {
+            return Ok((tag_result(&tag), heard.then(|| snbt::pretty(&tag))));
+        };
         let Some(number) = tag.as_double() else {
             return Err(CommandError::with_args(
                 "commands.data.get.invalid",
@@ -233,362 +177,222 @@ fn entity(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
                 None,
             ));
         };
-        let result = (number * scale).floor() as i32;
-        context.result.set(Some(result));
-        source.reply(
-            game,
-            Text::translate(
-                "commands.data.entity.get",
-                [
-                    path.raw.to_string().into(),
-                    name.into(),
-                    format_scale(scale).into(),
-                    result.into(),
-                ],
-            ),
-        );
+        Ok(((number * scale).floor() as i32, None))
+    })??;
+    context.result.set(Some(result));
+    if !heard {
         return Ok(());
     }
-    let result = tag_result(tag);
-    let text = pretty_nbt(tag)?;
-    context.result.set(Some(result));
+    let (kind, mut args) = address.describe(game);
+    if let (Some(path), Some(scale)) = (path, scale) {
+        args.insert(0, path.raw.to_string().into());
+        args.push(format_scale(scale).into());
+        args.push(result.into());
+    }
+    let form = if let Some(text) = text {
+        args.push(text.into());
+        "query"
+    } else {
+        "get"
+    };
     source.reply(
         game,
-        Text::translate("commands.data.entity.query", [name.into(), text.into()]),
+        Text::translate(format!("commands.data.{kind}.{form}"), args),
     );
     Ok(())
 }
 
-fn block(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
-    let pos = world::resolve_block_pos(game, source, context, "pos").unwrap();
-    let be = game
-        .world
-        .block_entity(pos)
-        .ok_or_else(|| CommandError::new("commands.data.block.invalid"))?;
-    let text = pretty_nbt(&Tag::compound(
-        be.data.save_nbt(pos, game.world.game_time()),
-    ))?;
-    source.reply(
-        game,
-        Text::translate(
-            "commands.data.block.query",
-            [pos.x.into(), pos.y.into(), pos.z.into(), text.into()],
-        ),
-    );
+/// Edits the target, then says what became of it.
+fn edit(
+    game: &mut Game,
+    source: Sender,
+    context: &Context<'_>,
+    change: impl FnOnce(&mut Tag) -> Result<usize, CommandError>,
+) -> Result<(), CommandError> {
+    let address = Address::bind(game, source, context, "target")?;
+    let changed = address.edit(game, change)?;
+    if changed == 0 {
+        return Err(CommandError::new("commands.data.merge.failed"));
+    }
+    context.result.set(Some(changed as i32));
+    if source.is_heard() {
+        let (kind, args) = address.describe(game);
+        feedback(
+            game,
+            source,
+            Text::translate(format!("commands.data.{kind}.modified"), args),
+        );
+    }
     Ok(())
 }
 
-fn merge_block(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn merge(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
     let Some(Argument::NbtCompound(changes)) = context.get("nbt") else {
         unreachable!()
     };
-    let address = chain::nbt::Address::bind(game, source, context, "pos")?;
-    let pos = world::resolve_block_pos(game, source, context, "pos").unwrap();
-    let old = address
-        .load(game)
-        .ok_or_else(|| CommandError::new("commands.data.block.invalid"))?;
-    let mut new = old.clone();
-    merge(&mut new, changes);
-    if new == old {
-        return Err(CommandError::new("commands.data.merge.failed"));
-    }
-    world::store_data(game, pos, Box::new(new));
-    game.send_block_entity(pos);
-    feedback(
-        game,
-        source,
-        Text::translate(
-            "commands.data.block.modified",
-            [pos.x.into(), pos.y.into(), pos.z.into()],
-        ),
-    );
-    Ok(())
+    edit(game, source, context, |data| {
+        let data = data.as_compound_mut().expect("the whole is an object");
+        Ok(merge_into(data, changes).into())
+    })
 }
 
-/// Lays `changes` over `data`, going into the compounds both have.
-fn merge(data: &mut Compound, changes: &Compound) {
+fn remove(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+    let path = path(context, "path").expect("required");
+    edit(game, source, context, |data| Ok(path.remove(data)))
+}
+
+/// Lays `changes` over `data`, going into the objects both have, and says
+/// whether that changed anything.
+fn merge_into(data: &mut Compound, changes: &Compound) -> bool {
+    let mut changed = false;
     for (key, change) in changes {
-        match (data.get_mut(key), change.as_compound()) {
-            (Some(Tag::Compound(old)), Some(change)) => merge(old, change),
-            (Some(old), _) => *old = change.clone(),
-            (None, _) => {
+        match (data.get_mut(key), change) {
+            (Some(Tag::Compound(old)), Tag::Compound(change)) => changed |= merge_into(old, change),
+            (Some(old), _) if old == change => {}
+            _ => {
                 data.insert(key, change.clone());
+                changed = true;
             }
         }
     }
+    changed
 }
 
-fn format_float(n: f32) -> String {
-    let mut s = n.to_string();
-    if n.is_finite() && !s.contains(['.', 'e', 'E']) {
-        s.push_str(".0");
-    }
-    s
-}
-
-fn format_double(n: f64) -> String {
-    let mut s = n.to_string();
-    if n.is_finite() && !s.contains(['.', 'e', 'E']) {
-        s.push_str(".0");
-    }
-    s
-}
-
-/// Formats an NBT tag as vanilla's coloured text component (e.g. `140.0d` with
-/// gold digits and red type suffixes).
-fn pretty_nbt(value: &Tag) -> Result<Text, CommandError> {
-    struct Pretty {
-        parts: Vec<Text>,
-        bytes: usize,
-    }
-    impl Pretty {
-        fn push(&mut self, text: Text) -> Result<(), ()> {
-            self.bytes += text.text.len();
-            if self.bytes > 32_000 {
-                return Err(());
-            }
-            self.parts.push(text);
-            Ok(())
+fn modify(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+    let path = path(context, "targetPath").expect("required");
+    // The target comes first when neither is there.
+    Address::bind(game, source, context, "target")?;
+    let values = values(game, source, context)?;
+    edit(game, source, context, |data| {
+        let depth = path.check_depth(&values);
+        path.check_growth(data, &values)?;
+        if context.has_literal("merge") {
+            return combine(path, data, &values);
         }
-        fn push_plain(&mut self, s: impl Into<std::borrow::Cow<'static, str>>) -> Result<(), ()> {
-            self.push(Text::plain(s))
+        depth?;
+        if context.has_literal("set") {
+            return path.set(data, values.last().expect("a source finds something"));
         }
-        fn push_colored(
-            &mut self,
-            s: impl Into<std::borrow::Cow<'static, str>>,
-            color: &'static str,
-        ) -> Result<(), ()> {
-            self.push(Text::plain(s).color(color))
-        }
-        fn push_quoted(&mut self, s: &str, color: &'static str) -> Result<(), ()> {
-            let (quote, quote_str) = if s.contains('"') && !s.contains('\'') {
-                ('\'', "'")
-            } else {
-                ('"', "\"")
+        let index = match context.get("index") {
+            Some(&Argument::Int(index)) => index,
+            _ if context.has_literal("prepend") => 0,
+            _ => -1,
+        };
+        path.edit(data, &Tag::list(Vec::<Tag>::new()), |tag| {
+            let Some(len) = path::items(tag) else {
+                return Err(unexpected("commands.data.modify.expected_list", tag));
             };
-            let mut escaped = String::with_capacity(s.len());
-            for ch in s.chars() {
-                if ch == '\\' || ch == quote {
-                    escaped.push('\\');
-                }
-                escaped.push(ch);
+            if !values.iter().any(|value| path::holds(tag, value)) {
+                return Ok(false);
             }
-            self.push_plain(quote_str)?;
-            self.push_colored(escaped, color)?;
-            self.push_plain(quote_str)
-        }
-        fn visit(&mut self, tag: &Tag, depth: usize) -> Result<(), ()> {
-            if depth >= 64 {
-                return Err(());
-            }
-            match tag {
-                Tag::String(s) => self.push_quoted(s, "green"),
-                Tag::Byte(n) => {
-                    self.push_colored(n.to_string(), "gold")?;
-                    self.push_colored("b", "red")
-                }
-                Tag::Short(n) => {
-                    self.push_colored(n.to_string(), "gold")?;
-                    self.push_colored("s", "red")
-                }
-                Tag::Int(n) => self.push_colored(n.to_string(), "gold"),
-                Tag::Long(n) => {
-                    self.push_colored(n.to_string(), "gold")?;
-                    self.push_colored("L", "red")
-                }
-                Tag::Float(n) => {
-                    self.push_colored(format_float(*n), "gold")?;
-                    self.push_colored("f", "red")
-                }
-                Tag::Double(n) => {
-                    self.push_colored(format_double(*n), "gold")?;
-                    self.push_colored("d", "red")
-                }
-                Tag::List(list) => {
-                    self.push_plain("[")?;
-                    for (i, item) in list.iter().enumerate() {
-                        if i > 0 {
-                            self.push_plain(",")?;
-                            self.push_plain(" ")?;
-                        }
-                        self.visit(item, depth + 1)?;
-                    }
-                    self.push_plain("]")
-                }
-                Tag::Compound(fields) => {
-                    self.push_plain("{")?;
-                    for (i, (key, item)) in fields.iter().enumerate() {
-                        if i > 0 {
-                            self.push_plain(",")?;
-                            self.push_plain(" ")?;
-                        }
-                        if !key.is_empty()
-                            && key.bytes().all(|b| {
-                                b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'+')
-                            })
-                        {
-                            self.push_colored(key.to_owned(), "aqua")?;
-                        } else {
-                            self.push_quoted(key, "aqua")?;
-                        }
-                        self.push_plain(":")?;
-                        self.push_plain(" ")?;
-                        self.visit(item, depth + 1)?;
-                    }
-                    self.push_plain("}")
-                }
-                Tag::ByteArray(bytes) => {
-                    self.push_plain("[")?;
-                    self.push_colored("B", "red")?;
-                    self.push_plain(";")?;
-                    if !bytes.is_empty() {
-                        self.push_plain(" ")?;
-                    }
-                    for (i, n) in bytes.iter().enumerate() {
-                        if i > 0 {
-                            self.push_plain(",")?;
-                            self.push_plain(" ")?;
-                        }
-                        self.push_colored(n.to_string(), "gold")?;
-                        self.push_colored("b", "red")?;
-                    }
-                    self.push_plain("]")
-                }
-                Tag::IntArray(ints) => {
-                    self.push_plain("[")?;
-                    self.push_colored("I", "red")?;
-                    self.push_plain(";")?;
-                    if !ints.is_empty() {
-                        self.push_plain(" ")?;
-                    }
-                    for (i, n) in ints.iter().enumerate() {
-                        if i > 0 {
-                            self.push_plain(",")?;
-                            self.push_plain(" ")?;
-                        }
-                        self.push_colored(n.to_string(), "gold")?;
-                    }
-                    self.push_plain("]")
-                }
-                Tag::LongArray(longs) => {
-                    self.push_plain("[")?;
-                    self.push_colored("L", "red")?;
-                    self.push_plain(";")?;
-                    if !longs.is_empty() {
-                        self.push_plain(" ")?;
-                    }
-                    for (i, n) in longs.iter().enumerate() {
-                        if i > 0 {
-                            self.push_plain(",")?;
-                            self.push_plain(" ")?;
-                        }
-                        self.push_colored(n.to_string(), "gold")?;
-                        self.push_colored("L", "red")?;
-                    }
-                    self.push_plain("]")
-                }
-            }
-        }
-    }
-    let mut out = Pretty {
-        parts: Vec::new(),
-        bytes: 0,
-    };
-    if out.visit(value, 0).is_err() {
-        return Err(CommandError::new("parsing.nbt_too_complex"));
-    }
-    let mut text = Text::plain("");
-    text.extra = out.parts;
-    Ok(text)
+            // From the end, minus one is after the last.
+            let at = if index < 0 {
+                len as i64 + i64::from(index) + 1
+            } else {
+                index.into()
+            };
+            let Some(at) = usize::try_from(at).ok().filter(|&at| at <= len) else {
+                return Err(CommandError::with_args(
+                    "commands.data.modify.invalid_index",
+                    [(at as i32).into()],
+                    None,
+                ));
+            };
+            path::splice(tag, at..at, &values);
+            Ok(true)
+        })
+    })
 }
 
-// Leave room for modified UTF-8 expansion in a single chat component.
-pub(super) fn snbt(value: &Tag) -> Result<String, CommandError> {
-    snbt_within(value, 32_000).ok_or_else(|| CommandError::new("parsing.nbt_too_complex"))
-}
-
-/// A tag's SNBT, unless it takes more than about `limit` bytes.
-pub(super) fn snbt_within(value: &Tag, limit: usize) -> Option<String> {
-    fn quoted(s: &str) -> String {
-        let json = serde_json::to_string(s).unwrap();
-        if s.contains('"') && !s.contains('\'') {
-            format!("'{}'", json[1..json.len() - 1].replace("\\\"", "\""))
+/// `data modify ... merge`, where every source has to be an object.
+fn combine(path: &Path, data: &mut Tag, values: &[Tag]) -> Result<usize, CommandError> {
+    let object = |tag: &Tag| unexpected("commands.data.modify.expected_object", tag);
+    let mut changes = Compound::new();
+    for value in values {
+        merge_into(
+            &mut changes,
+            value.as_compound().ok_or_else(|| object(value))?,
+        );
+    }
+    path.check_depth(&[Tag::compound(changes.clone())])?;
+    path.edit(data, &Tag::compound(Compound::new()), |tag| {
+        if let Tag::Compound(old) = tag {
+            Ok(merge_into(old, &changes))
         } else {
-            json
+            Err(object(tag))
         }
-    }
-    fn append(out: &mut String, tag: &Tag, depth: usize, limit: usize) -> std::fmt::Result {
-        use std::fmt::Write;
-        if depth >= 64 || out.len() > limit {
-            return Err(std::fmt::Error);
-        }
-        match tag {
-            Tag::String(s) => out.push_str(&quoted(s)),
-            Tag::Byte(n) => write!(out, "{n}b")?,
-            Tag::Short(n) => write!(out, "{n}s")?,
-            Tag::Int(n) => write!(out, "{n}")?,
-            Tag::Long(n) => write!(out, "{n}L")?,
-            Tag::Float(n) => write!(out, "{}f", format_float(*n))?,
-            Tag::Double(n) => write!(out, "{}d", format_double(*n))?,
-            Tag::List(list) => {
-                out.push('[');
-                for (i, item) in list.iter().enumerate() {
-                    if i > 0 {
-                        out.push(',');
-                    }
-                    append(out, item, depth + 1, limit)?;
-                }
-                out.push(']');
-            }
-            Tag::Compound(fields) => {
-                out.push('{');
-                for (i, (key, item)) in fields.iter().enumerate() {
-                    if i > 0 {
-                        out.push(',');
-                    }
-                    if !key.is_empty()
-                        && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-                    {
-                        out.push_str(key);
-                    } else {
-                        out.push_str(&quoted(key));
-                    }
-                    out.push(':');
-                    append(out, item, depth + 1, limit)?;
-                }
-                out.push('}');
-            }
-            Tag::ByteArray(bytes) => array(out, 'B', bytes, "B", limit)?,
-            Tag::IntArray(ints) => array(out, 'I', ints, "", limit)?,
-            Tag::LongArray(longs) => array(out, 'L', longs, "L", limit)?,
-        }
-        Ok(())
-    }
-    fn array(
-        out: &mut String,
-        kind: char,
-        values: &[impl std::fmt::Display],
-        suffix: &str,
-        limit: usize,
-    ) -> std::fmt::Result {
-        use std::fmt::Write;
-        write!(out, "[{kind};")?;
-        for (i, n) in values.iter().enumerate() {
-            if out.len() > limit {
-                return Err(std::fmt::Error);
-            }
-            if i > 0 {
-                out.push(',');
-            }
-            write!(out, "{n}{suffix}")?;
-        }
-        out.push(']');
-        Ok(())
-    }
-    let mut out = String::new();
-    let written = append(&mut out, value, 0, limit).is_ok();
-    (written && out.len() <= limit).then_some(out)
+    })
 }
+
+fn unexpected(key: &'static str, tag: &Tag) -> CommandError {
+    let text = snbt::write(tag, 32_000).unwrap_or_else(|| "<...>".to_owned());
+    CommandError::with_args(key, [text.into()], None)
+}
+
+/// What `data modify` puts in place, at least one.
+fn values(
+    game: &mut Game,
+    sender: Sender,
+    context: &Context<'_>,
+) -> Result<Vec<Tag>, CommandError> {
+    if let Some(Argument::NbtTag(value)) = context.get("value") {
+        return Ok(vec![value.clone()]);
+    }
+    if let Some(number) = compute::value(game, sender, context)? {
+        return Ok(vec![number]);
+    }
+    let bound = |name| match context.get(name) {
+        Some(&Argument::Int(n)) => Some(n),
+        _ => None,
+    };
+    let path = path(context, "sourcePath");
+    let string = context.has_literal("string");
+    Address::bind(game, sender, context, "source")?.view(game, |data| {
+        let found = match path {
+            Some(path) => path.find(data)?,
+            None => vec![Cow::Borrowed(data)],
+        };
+        found
+            .into_iter()
+            .map(|tag| {
+                if string {
+                    cut(&tag, bound("start"), bound("end")).map(Tag::string)
+                } else {
+                    Ok(tag.into_owned())
+                }
+            })
+            .collect()
+    })?
+}
+
+/// Part of some text, or of how a number is written, counted in UTF-16.
+fn cut(tag: &Tag, start: Option<i32>, end: Option<i32>) -> Result<String, CommandError> {
+    let text = match tag {
+        Tag::String(text) => Cow::Borrowed(text.as_ref()),
+        _ => snbt::number(tag)
+            .map(Cow::Owned)
+            .ok_or_else(|| unexpected("commands.data.modify.expected_value", tag))?,
+    };
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let len = units.len() as i32;
+    let from_end = |n: i32| if n < 0 { len.saturating_add(n) } else { n };
+    let (start, end) = (from_end(start.unwrap_or(0)), from_end(end.unwrap_or(len)));
+    if start < 0 || start > end || end > len {
+        return Err(CommandError::with_args(
+            "commands.data.modify.invalid_substring",
+            [start.into(), end.into()],
+            None,
+        ));
+    }
+    Ok(String::from_utf16_lossy(
+        &units[start as usize..end as usize],
+    ))
+}
+
+#[cfg(test)]
+mod live;
+#[cfg(test)]
+mod recorded;
 
 #[cfg(test)]
 mod tests {

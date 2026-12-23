@@ -66,13 +66,22 @@ fn shared_flags(stand: &Stand) -> u8 {
     u8::from(burning) | u8::from(stand.is(Flags::INVISIBLE)) << 5 | u8::from(glowing) << 6
 }
 
-/// Everything a client can't assume, or what can change without a command.
+/// How much of a stand's look to send.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Look {
+    /// What can change without a command.
+    Changing,
+    /// What a client wouldn't assume.
+    Unusual,
+    Everything,
+}
+
 /// Effects never show their swirls on a stand.
-fn metadata(stand: &Stand, full: bool) -> Bytes {
+pub(super) fn metadata(stand: &Stand, look: Look) -> Bytes {
     let title = title(stand);
     let mut values = SmallVec::<[(u8, EntityData); 16]>::new();
     let mut put = |slot, value, plain: bool| {
-        if !full || !plain {
+        if look != Look::Unusual || !plain {
             values.push((slot, value));
         }
     };
@@ -93,7 +102,7 @@ fn metadata(stand: &Stand, full: bool) -> Bytes {
         title.is_none(),
     );
     put(play::LIVING_HEALTH, EntityData::Float(stand.health), false);
-    if full {
+    if look != Look::Changing {
         for (slot, on) in [
             (
                 play::ENTITY_CUSTOM_NAME_VISIBLE,
@@ -111,11 +120,12 @@ fn metadata(stand: &Stand, full: bool) -> Bytes {
         );
         let flags = stand.client_flags();
         put(play::STAND_FLAGS, EntityData::Byte(flags), flags == 0);
-        for (part, angles) in stand.turned() {
+        for (part, (_, usual)) in stand::PARTS.into_iter().enumerate() {
+            let angles = stand.part(part);
             put(
                 play::STAND_POSE + part as u8,
                 EntityData::Rotations(angles),
-                false,
+                angles == usual,
             );
         }
     }
@@ -138,7 +148,7 @@ pub(super) fn pairing(stand: &Stand) -> SmallVec<[Bytes; 3]> {
             data: 0,
             velocity: stand.sent_vel.map(f64::from),
         }),
-        metadata(stand, true)
+        metadata(stand, Look::Unusual)
     ];
     if stand.scale() != 1.0 {
         let none: &[AttributeModifier] = &[];
@@ -979,7 +989,7 @@ impl Game {
         let (id, pos) = (stand.id, stand.pos);
         let mut updates = SmallVec::<[Bytes; 3]>::new();
         if dirty && has_viewers {
-            updates.push(metadata(stand, false));
+            updates.push(metadata(stand, Look::Changing));
         }
         if urgent || dirty || stand.ticks.saturating_sub(1).is_multiple_of(3) || !has_viewers {
             let moving = moved(stand.sent_pos, pos);

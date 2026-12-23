@@ -584,10 +584,14 @@ fn reads_items_vanilla_saved() {
 
     for broken in [
         compound(&[("id", "minecraft:air".into())]),
-        compound(&[("id", "minecraft:stone".into()), ("count", 100.into())]),
         compound(&[("id", "glowberry:unknown".into())]),
     ] {
         assert!(ItemStack::from_nbt(&broken).is_err(), "{broken:?}");
+    }
+    // Vanilla takes a count it can't use for one.
+    for count in [Tag::Int(0), Tag::Int(100), Tag::string("x")] {
+        let stone = compound(&[("id", "minecraft:stone".into()), ("count", count)]);
+        assert_eq!(ItemStack::from_nbt(&stone).unwrap().count(), 1);
     }
 }
 

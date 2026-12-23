@@ -660,7 +660,7 @@ impl Prop {
 
     /// Takes on as much of an edit as vanilla has read when it trips over a
     /// place that is no number.
-    pub fn become_lost(&mut self, edited: Self) {
+    pub(super) fn become_lost(&mut self, edited: Self) {
         let air = self.kept("Air").cloned();
         self.set_velocity(edited.velocity());
         self.rotation = edited.rotation;

@@ -14,7 +14,7 @@ use crate::{
 };
 use bytes::Bytes;
 use glowberry_data::{Aabb, EntityTypeId, tags};
-use glowberry_protocol::{Text, encode, item::Component, packets::play::EntityData};
+use glowberry_protocol::{encode, item::Component, packets::play::EntityData};
 use smallvec::SmallVec;
 use uuid::Uuid;
 
@@ -376,22 +376,7 @@ impl Game {
 }
 
 fn metadata(boat: &Boat) -> Bytes {
-    let data = boat.cargo.data();
-    let name = data
-        .and_then(|n| n.get("CustomName"))
-        .cloned()
-        .map(Text::from_nbt);
-    let mut values = SmallVec::<[_; 8]>::new();
-    if let Some(name) = &name {
-        values.push((
-            play::ENTITY_CUSTOM_NAME,
-            EntityData::OptionalText(Some(name)),
-        ));
-        let visible = data
-            .and_then(|n| n.bool("CustomNameVisible"))
-            .unwrap_or(false);
-        values.push((play::ENTITY_CUSTOM_NAME_VISIBLE, EntityData::Bool(visible)));
-    }
+    let mut values = SmallVec::<[_; 6]>::new();
     values.extend([
         (8, EntityData::VarInt(i32::from(boat.hurt_ticks))),
         (
@@ -422,11 +407,7 @@ pub(super) fn pairing(boat: &Boat) -> SmallVec<[Bytes; 2]> {
         head_yaw: 0.,
         data: 0,
     }));
-    if boat.hurt > 0.
-        || boat.paddles != [false; 2]
-        || boat.bubbles > 0
-        || boat.cargo.data().is_some_and(|n| n.contains("CustomName"))
-    {
+    if boat.hurt > 0. || boat.paddles != [false; 2] || boat.bubbles > 0 {
         out.push(metadata(boat));
     }
     out

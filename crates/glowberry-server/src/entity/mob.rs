@@ -544,6 +544,8 @@ pub struct MobHooks {
     /// An extra drop with its own starting age.
     pub death_drop: Option<DeathDropHook>,
     pub mount: Option<vanilla::mounts::Kind>,
+    /// How many stacks it carries besides what it wears.
+    pub pockets: usize,
     pub(crate) item_use: Option<ItemUse>,
     pub avoids: Option<(f64, &'static [vanilla::companions::Companion])>,
     pub prey: &'static [&'static str],
@@ -800,6 +802,7 @@ impl MobHooks {
         scaled_attributes: &[],
         item_use: None,
         mount: None,
+        pockets: 0,
         avoids: None,
         prey: &[],
 
@@ -1129,6 +1132,11 @@ impl MobFlags {
 
     pub fn leashed(self) -> bool {
         self.0 & Self::LEASHED != 0
+    }
+
+    /// Takes the flags an edit changed between two readings of a mob.
+    pub fn take(&mut self, old: Self, new: Self) {
+        self.0 ^= old.0 ^ new.0;
     }
 
     pub fn load(&mut self, nbt: &Compound) {

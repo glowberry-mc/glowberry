@@ -272,18 +272,27 @@ pub(super) fn box_volume(min: BlockPos, max: BlockPos) -> i64 {
 /// has any.
 fn furnish(game: &mut Game, pos: BlockPos, data: Box<glowberry_nbt::Compound>) -> bool {
     game.world.running_commands.retain(|(at, _)| *at != pos);
-    store_data(game, pos, data)
+    store_data(game, pos, data, &glowberry_nbt::Compound::new())
 }
 
 /// Rewrites the block entity data of the block at `pos`, if its kind has any.
+/// Gives a block what a command says it holds, which was `before`.
 pub(super) fn store_data(
     game: &mut Game,
     pos: BlockPos,
     mut data: Box<glowberry_nbt::Compound>,
+    before: &glowberry_nbt::Compound,
 ) -> bool {
     let Some(kind) = game.world.block(pos).block().data().block_entity_type() else {
         return false;
     };
+    if let Some(name) = data.get("CustomName")
+        && before.get("CustomName") != Some(name)
+        && resolve_words(game, Origin::Block(pos), name.clone()).is_none()
+    {
+        data.remove("CustomName");
+    }
+    crate::block_entity::tidy(&mut data, before);
     data.insert("id", kind.name());
     data.insert("x", pos.x);
     data.insert("y", pos.y);
@@ -291,7 +300,7 @@ pub(super) fn store_data(
     let mut entity = BlockEntityData::from_nbt(data);
     writing::resolve_block(game, pos, &mut entity);
     let was_auto = game.is_always_active(pos);
-    game.world.set_block_entity(pos, entity);
+    game.world.rewrite_block_entity(pos, entity);
     game.command_block_rewritten(pos, was_auto);
     true
 }

@@ -11,7 +11,7 @@ use std::{cell::Cell, rc::Rc, sync::Arc};
 use smallvec::{SmallVec, smallvec};
 
 use super::{
-    chain::{Branch, Source, Store, condition, nbt},
+    chain::{Branch, Source, Store, condition},
     functions::{self, Called, Filled, Library, Refusal},
     *,
 };
@@ -635,22 +635,12 @@ impl Run {
             }
             self.budget = self.budget.saturating_sub(1);
             let mut next = Branches::new();
-            let mut reported = false;
             for branch in branches {
                 let sender = branch.source.enter(game);
-                if let Err(error) = branch.expand(game, sender, step, &mut next, &self.held) {
-                    // Report an unsupported destination once, even in a fork.
-                    if error.key == nbt::UNSUPPORTED {
-                        if !std::mem::replace(&mut reported, true) {
-                            sender.complain(
-                                game,
-                                Text::plain(format!("{}: {}", error.key, step.path().raw))
-                                    .color("red"),
-                            );
-                        }
-                    } else if !at.forked {
-                        error.send(game, sender, input);
-                    }
+                if let Err(error) = branch.expand(game, sender, step, &mut next, &self.held)
+                    && !at.forked
+                {
+                    error.send(game, sender, input);
                 }
                 if size_of_val(&*next) >= self.room() {
                     self.full = true;
