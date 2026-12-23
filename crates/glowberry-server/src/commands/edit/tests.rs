@@ -1,9 +1,17 @@
 //! Edits checked without a recording to hand.
 
+use std::{
+    fs,
+    os::unix::fs::FileExt,
+    path::Path,
+    time::{Duration, Instant},
+};
+
 use glowberry_features::Worldgen;
 use glowberry_protocol::packets::block::BlockPos;
 
 use super::super::{replay::Replay, *};
+use crate::world::chunk::ChunkPos;
 
 fn open() -> Replay {
     let mut replay = Replay::open(tempfile::tempdir().unwrap(), "minecraft:flat");
@@ -132,4 +140,195 @@ fn all_but_three_features_can_be_placed() {
         .collect();
     let known = ["bonus_chest", "desert_well", "void_start_platform"];
     assert_eq!(missing, known.map(|name| format!("minecraft:{name}")));
+}
+
+const FLAT: &str = "minecraft:flat";
+const CHEST: &str = "chest{Items:[{Slot:0b,id:\"minecraft:diamond\",count:3}]}";
+
+fn flat() -> Replay {
+    Replay::open(tempfile::tempdir().unwrap(), FLAT)
+}
+
+fn until(replay: &mut Replay, what: &str, mut done: impl FnMut(&mut Replay) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !done(replay) {
+        assert!(Instant::now() < deadline, "{what}");
+        std::thread::sleep(Duration::from_millis(1));
+        replay.tick();
+    }
+}
+
+fn is_loaded(replay: &Replay, x: i32) -> bool {
+    replay.game.world.loaded(ChunkPos { x, z: 0 }).is_some()
+}
+
+/// Runs `/forceload` and waits for what it loads.
+fn force(replay: &mut Replay, areas: &[&str]) {
+    for area in areas {
+        replay.run(&format!("forceload add {area}"));
+    }
+    replay.wait(0.);
+}
+
+/// Gives a clone that finds a gap, then takes away what kept `ticket`
+/// loaded, up to chunk `x`, before the gap has been read.
+fn clone_while_leaving(replay: &mut Replay, clone: &str, ticket: &str, x: i32) {
+    let paused = replay.game.world.pause_io();
+    dispatch(&mut replay.game, Sender::Console, clone, 4);
+    assert_eq!(
+        replay.game.later.len(),
+        1,
+        "{clone} had nothing to wait for"
+    );
+    dispatch(
+        &mut replay.game,
+        Sender::Console,
+        &format!("forceload remove {ticket}"),
+        4,
+    );
+    for _ in 0..5 {
+        replay.tick();
+    }
+    assert!(is_loaded(replay, x), "chunk {x} left a waiting edit");
+    drop(paused);
+    until(replay, "the clone hangs", |r| r.game.later.is_empty());
+}
+
+#[test]
+fn a_waiting_clone_keeps_its_source() {
+    let mut replay = flat();
+    force(&mut replay, &["0 0 63 0", "320 0"]);
+    replay.run("fill 0 -60 0 63 -60 0 gold_block");
+    let clone = "clone 0 -60 0 63 -60 0 320 -60 0";
+    clone_while_leaving(&mut replay, clone, "0 0 63 0", 0);
+    force(&mut replay, &["320 0 383 0"]);
+    for x in [320, 350, 383] {
+        assert!(is(&mut replay, &format!("block {x} -60 0 gold_block")));
+    }
+    until(&mut replay, "the source is still held", |r| {
+        !is_loaded(r, 0)
+    });
+}
+
+#[test]
+fn a_waiting_move_keeps_its_destination() {
+    let mut replay = flat();
+    force(&mut replay, &["0 0", "160 0", "640 0 800 0"]);
+    replay.run(&format!("setblock 0 -60 0 {CHEST}"));
+    let clone = "clone 0 -60 0 160 -60 0 640 -60 0 replace move";
+    clone_while_leaving(&mut replay, clone, "640 0 800 0", 40);
+    force(&mut replay, &["640 0"]);
+    assert!(is(
+        &mut replay,
+        "items block 640 -60 0 container.0 diamond[count=3]"
+    ));
+    assert!(is(&mut replay, "block 0 -60 0 air"));
+}
+
+/// Swaps the byte that names how a stored chunk is compressed, and returns
+/// the one that was there.
+fn swap_compression(world: &Path, x: i32, new: u8) -> u8 {
+    let region = Dimension::Overworld.folder(world);
+    let region = region.join(format!("region/r.{}.0.mca", x >> 5));
+    let file = fs::File::options().read(true).write(true).open(region);
+    let file = file.unwrap();
+    let mut location = [0; 4];
+    file.read_exact_at(&mut location, (x & 31) as u64 * 4)
+        .unwrap();
+    let at = u64::from(u32::from_be_bytes(location) >> 8) * 4096 + 4;
+    let mut old = [0];
+    assert_ne!(at, 4, "chunk {x} was never saved");
+    file.read_exact_at(&mut old, at).unwrap();
+    file.write_all_at(&[new], at).unwrap();
+    old[0]
+}
+
+fn reopen(replay: Replay, between: impl FnOnce(&Path)) -> Replay {
+    let Replay { game, dir, .. } = replay;
+    game.shutdown();
+    between(dir.path());
+    Replay::open(dir, FLAT)
+}
+
+/// A world with chests in chunks 0 and 3 where the stored copy of chunk 1
+/// can't be read, and the byte that repairs it.
+fn damaged() -> (Replay, u8) {
+    let mut replay = flat();
+    force(&mut replay, &["0 0 63 0"]);
+    for at in ["0 -60 0", "20 -60 0", "48 -60 0"] {
+        assert_eq!(count(&mut replay, &format!("setblock {at} {CHEST}")), 1);
+    }
+    let mut good = 0;
+    let replay = reopen(replay, |dir| good = swap_compression(dir, 1, 0x7f));
+    (replay, good)
+}
+
+/// Every chest [`damaged`] put down has its diamonds after a restart.
+fn chests_survive(replay: Replay, good: u8) {
+    let mut replay = reopen(replay, |dir| {
+        assert_eq!(swap_compression(dir, 1, good), 0x7f);
+    });
+    replay.wait(0.);
+    for at in ["0 -60 0", "20 -60 0", "48 -60 0"] {
+        let test = format!("items block {at} container.0 diamond[count=3]");
+        assert!(is(&mut replay, &test), "the chest at {at}");
+    }
+}
+
+#[test]
+fn edits_refuse_a_chunk_that_cannot_be_read() {
+    let (mut replay, good) = damaged();
+    replay.join("Alice");
+    replay.wait(0.);
+    for command in [
+        "clone 0 -60 0 5 -60 0 15 -60 0 replace move",
+        "clone 15 -60 0 20 -60 0 48 -60 0",
+        "setblock 20 -60 0 stone",
+        "fill 0 -60 0 48 -60 0 stone",
+        "fillbiome 0 -60 0 48 -60 0 desert",
+        "place feature oak 0 -60 0",
+        "place template igloo/top 12 -60 0",
+        "place structure igloo 20 -60 8",
+    ] {
+        let (replies, [ok, _]) = replay.value(command);
+        assert_eq!(ok, "0", "{command}");
+        let said: String = replies.iter().map(super::super::replay::plain).collect();
+        assert!(said.contains("can't be read"), "{command}: {said}");
+    }
+    assert!(!is(&mut replay, "biome 0 -60 0 desert"));
+    chests_survive(replay, good);
+}
+
+/// The unreadable chunk only turns up once the command is waiting for it.
+#[test]
+fn edits_let_go_when_a_chunk_turns_out_unreadable() {
+    let (mut replay, good) = damaged();
+    replay.run("forceload remove all");
+    // Two rings come with each, so chunk 1 is a gap between them.
+    force(&mut replay, &["-48 0", "80 0", "480 0 640 0"]);
+    assert!(!is_loaded(&replay, 1));
+    for command in [
+        "clone -48 -60 0 80 -60 0 480 -60 0 replace move",
+        "fill -48 -60 0 80 -60 0 stone",
+    ] {
+        assert_eq!(count(&mut replay, command), 0, "{command}");
+        until(&mut replay, "a refused edit holds on", |r| !is_loaded(r, 1));
+    }
+    replay.run("forceload add 0 0 63 0");
+    chests_survive(replay, good);
+}
+
+#[test]
+fn a_chunk_two_areas_share_is_read_once() {
+    let mut replay = flat();
+    replay.join("Alice");
+    force(&mut replay, &["0 0", "4399 0"]);
+    // 269 chunks are missing under each box, so two apart are too many.
+    let moved = count(&mut replay, "clone 0 -61 0 4399 -61 0 0 -61 1 replace move");
+    assert_eq!(moved, 4400);
+    let gone = |r: &mut Replay| !is_loaded(r, 100);
+    until(&mut replay, "the row is still held", gone);
+    let apart = "clone 0 -60 0 4399 -60 0 0 -60 32";
+    let (replies, _) = replay.value(apart);
+    assert_eq!(super::super::replay::plain(&replies[0]), super::TOO_FAR);
 }
