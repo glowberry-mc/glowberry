@@ -1702,13 +1702,7 @@ impl Mob {
         let adjustment = crate::effects::freezing_slowdown(self.frozen_ticks)
             + f64::from(self.effects.location_speed());
         let Some(hostile) = &self.ty.hostile else {
-            let varies =
-                self.ty.hooks.mount.is_some() || !self.ty.hooks.scaled_attributes.is_empty();
-            let base = if varies {
-                self.attribute("minecraft:movement_speed", self.ty.speed)
-            } else {
-                self.ty.speed
-            };
+            let base = self.attribute("minecraft:movement_speed", self.ty.speed);
             return (base
                 + self.ty.hooks.speed_bonus.map_or(0.0, |bonus| bonus(self))
                 + adjustment)
