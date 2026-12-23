@@ -172,7 +172,8 @@ impl Effect {
         let flags = if changed || incoming.flags & AMBIENT == 0 {
             incoming.flags
         } else {
-            incoming.flags | (self.flags & AMBIENT)
+            // A shorter ambient dose leaves a longer ordinary effect as it was.
+            (incoming.flags & !AMBIENT) | (self.flags & AMBIENT)
         };
         changed |= self.flags != flags;
         self.flags = flags;

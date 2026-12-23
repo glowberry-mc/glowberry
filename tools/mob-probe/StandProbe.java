@@ -50,6 +50,9 @@ final class StandProbe {
     static final List<String> events = new ArrayList<>();
     static int now;
     static int sequence;
+    /** The corners of the box whose blocks a plot follows, if it does. */
+    static BlockPos[] watched;
+    static final Map<String, String> blocks = new LinkedHashMap<>();
 
     static void run(ServerLevel level, List<String> scripts) throws Exception {
         world = level;
@@ -190,7 +193,7 @@ final class StandProbe {
                 for (int i = 0; i < Integer.parseInt(words[1]); i++) tick();
             }
             case "trace" -> {
-                for (int i = 0; i < Integer.parseInt(words[1]); i++) { tick(); states(); }
+                for (int i = 0; i < Integer.parseInt(words[1]); i++) { tick(); states(); blocks(); }
             }
             // store {..}: puts data in storage for a command to copy from
             case "store" -> world.getServer().getCommandStorage().set(
@@ -210,6 +213,37 @@ final class StandProbe {
                     entity -> entity);
                 out.println("P " + (loaded == null ? "none" : saved(loaded)));
             }
+            // watch 0 79 0 15 90 15: follows the blocks in a box and the players near them
+            case "watch" -> {
+                watched = new BlockPos[]{new BlockPos((int) number(words, 1), (int) number(words, 2), (int) number(words, 3)),
+                    new BlockPos((int) number(words, 4), (int) number(words, 5), (int) number(words, 6))};
+                blocks.clear();
+                out.println("G " + world.getGameTime());
+            }
+            // grid 5 12 0.5 80 84 0.5 5 12 0.5 item {..}: which of many still entities a tick sets moving,
+            // or for dizzy, which have an effect after ten
+            case "grid", "dizzy" -> {
+                var nbt = String.join(" ", List.of(words).subList(11, words.length));
+                var all = new HashMap<Vec3, Entity>();
+                map(words, 1, (x, y, z) -> {
+                    var tag = net.minecraft.nbt.TagParser.parseCompoundFully(nbt);
+                    tag.putString("id", "minecraft:" + words[10]);
+                    tag.put("Pos", list(x, y, z));
+                    var entity = net.minecraft.world.entity.EntityType.loadEntityRecursive(tag, world,
+                        new net.minecraft.world.entity.EntitySpawnRequest(net.minecraft.world.entity.EntitySpawnReason.LOAD, false), e -> e);
+                    world.addFreshEntity(entity);
+                    all.put(new Vec3(x, y, z), entity);
+                    return ' ';
+                });
+                boolean dizzy = words[0].equals("dizzy");
+                for (int i = 0; i < (dizzy ? 10 : 1); i++) tick();
+                map(words, 1, (x, y, z) -> {
+                    var entity = all.get(new Vec3(x, y, z));
+                    return (dizzy ? !((net.minecraft.world.entity.LivingEntity) entity).getActiveEffects().isEmpty()
+                        : entity.getDeltaMovement().y > 0.1) ? '#' : '.';
+                });
+                for (var entity : all.values()) entity.discard();
+            }
             case "join" -> join(words[1]);
             // view 20: how many chunks each player sees, for tracking ranges
             case "view" -> {
@@ -227,6 +261,19 @@ final class StandProbe {
                 world.getServer().getPlayerList().remove(client.player);
             }
             default -> act(clients.get(words[0]), words);
+        }
+    }
+
+    interface Look { char at(double x, double y, double z) throws Exception; }
+
+    /** Draws a look at each place in a box, one line for each row along x. */
+    static void map(String[] words, int at, Look look) throws Exception {
+        double[] n = new double[9];
+        for (int i = 0; i < 9; i++) n[i] = number(words, at + i);
+        for (double y = n[3]; y <= n[4]; y += n[5]) for (double z = n[6]; z <= n[7]; z += n[8]) {
+            var row = new StringBuilder();
+            for (double x = n[0]; x <= n[1]; x += n[2]) row.append(look.at(x, y, z));
+            if (!row.toString().isBlank()) out.println("Q " + y + " " + z + " " + row);
         }
     }
 
@@ -338,6 +385,7 @@ final class StandProbe {
         label();
         events();
         states();
+        blocks();
         criteria();
         for (var entry : clients.entrySet()) {
             var player = entry.getValue().player;
@@ -381,11 +429,50 @@ final class StandProbe {
         }
     }
 
+    static boolean watched(BlockPos pos) {
+        return watched != null && net.minecraft.world.level.levelgen.structure.BoundingBox.fromCorners(watched[0], watched[1]).isInside(pos);
+    }
+
+    static String motion(Entity entity) {
+        var at = entity.position();
+        var by = entity.getDeltaMovement();
+        return String.format(java.util.Locale.ROOT, "%.6f,%.6f,%.6f %.6f,%.6f,%.6f %.4f", at.x, at.y, at.z, by.x, by.y, by.z, entity.fallDistance);
+    }
+
+    /** Writes down each watched block, block entity, pending tick, player and entity that has changed. */
+    static void blocks() {
+        if (watched == null) return;
+        var seen = new LinkedHashMap<String, String>();
+        for (var pos : BlockPos.betweenClosed(watched[0], watched[1])) {
+            var at = pos.getX() + " " + pos.getY() + " " + pos.getZ();
+            var state = world.getBlockState(pos);
+            if (!state.isAir()) seen.put("B " + at, net.minecraft.commands.arguments.blocks.BlockStateParser.serialize(state));
+            var entity = world.getBlockEntity(pos);
+            if (entity != null) seen.put("N " + at, entity.saveWithoutMetadata(world.registryAccess()).toString());
+            var ticks = new ArrayList<String>();
+            if (world.getBlockTicks().hasScheduledTick(pos, state.getBlock())) ticks.add("block");
+            if (world.getFluidTicks().hasScheduledTick(pos, state.getFluidState().getType())) ticks.add("fluid");
+            if (!ticks.isEmpty()) seen.put("T " + at, String.join(" ", ticks));
+        }
+        for (var entry : clients.entrySet()) {
+            var player = entry.getValue().player;
+            seen.put("S " + entry.getKey(), motion(player) + " " + player.getHealth() + " " + player.getActiveEffects());
+        }
+        for (var entity : entities()) seen.put("K " + name(entity.getId()), motion(entity));
+        for (var key : blocks.keySet()) if (!seen.containsKey(key)) out.println(key.charAt(0) + " " + now + key.substring(1) + " none");
+        for (var entry : seen.entrySet())
+            if (!entry.getValue().equals(blocks.get(entry.getKey())))
+                out.println(entry.getKey().charAt(0) + " " + now + entry.getKey().substring(1) + " " + entry.getValue());
+        blocks.clear();
+        blocks.putAll(seen);
+    }
+
     static String stack(net.minecraft.world.item.ItemStack stack) {
         return stack.isEmpty() ? "-" : MobProbe.stackBytes(world, stack);
     }
 
     static void reset() throws Exception {
+        watched = null;
         for (var client : clients.values()) {
             client.player.stopRiding();
             client.player.setShiftKeyDown(false);
@@ -494,6 +581,18 @@ final class StandProbe {
                     if (entity != null && !mine(entity.getId())) lines.add("move " + name(entity.getId()) + " " + p.getPositionDelta()
                         + " " + p.getYRot() + " " + p.getXRot() + " " + p.hasPosition() + " " + p.hasRotation() + " " + p.isOnGround());
                 }
+                case ClientboundBlockUpdatePacket p when watched(p.getPos()) -> lines.add("block " + p.getPos().toShortString() + " " + p.getBlockState());
+                case ClientboundSectionBlocksUpdatePacket p when watched != null ->
+                    p.runUpdates((pos, state) -> {
+                        if (watched(pos)) lines.add("block " + pos.toShortString() + " " + state);
+                    });
+                case ClientboundBlockEntityDataPacket p when watched(p.getPos()) -> lines.add("entity " + p.getPos().toShortString() + " " + p.getTag());
+                case ClientboundBlockEventPacket p when watched(p.getPos()) ->
+                    lines.add("action " + p.getPos().toShortString() + " " + p.getB0() + " " + p.getB1());
+                case ClientboundUpdateMobEffectPacket p when watched != null -> lines.add("effect " + name(p.getEntityId()) + " "
+                    + p.getEffect().unwrapKey().orElseThrow().identifier().getPath() + " " + p.getEffectAmplifier() + " " + p.getEffectDurationTicks()
+                    + " " + p.isEffectAmbient() + " " + p.isEffectVisible() + " " + p.effectShowsIcon() + " " + p.shouldBlend());
+                case ClientboundRemoveMobEffectPacket p when watched != null -> lines.add("cured " + name(p.entityId()));
                 default -> {}
             }
         }

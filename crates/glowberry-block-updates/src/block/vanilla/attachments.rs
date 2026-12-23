@@ -4,8 +4,8 @@ use crate::block::Host;
 use glowberry_data::{
     Aabb, BlockState, TagKey, block,
     property::{
-        ATTACHED, AXIS, Axis, BOTTOM, DISTANCE, Direction, PERSISTENT, POTENT_SULFUR_STATE,
-        SulfurVentPhase, THICKNESS, Thickness, VERTICAL_DIRECTION, VerticalDirection, WATERLOGGED,
+        ATTACHED, AXIS, Axis, BOTTOM, DISTANCE, Direction, PERSISTENT, THICKNESS, Thickness,
+        VERTICAL_DIRECTION, VerticalDirection, WATERLOGGED,
     },
     tags,
 };
@@ -468,42 +468,6 @@ impl<W: Host> Behaviour<W> {
                 change.state
             }
         },
-        ..Behaviour::LIVE
-    };
-}
-
-fn geyser_shape<W: Host>(
-    level: &BlockWorld<'_, W>,
-    pos: BlockPos,
-    state: BlockState,
-) -> BlockState {
-    let base = level.block(relative(pos, Direction::Down));
-    let shape = if !level.is_water_source(relative(pos, Direction::Up)) {
-        SulfurVentPhase::Dry
-    } else if base == block::LAVA {
-        SulfurVentPhase::Continuous
-    } else if base == block::MAGMA_BLOCK {
-        if state.get(POTENT_SULFUR_STATE) == Some(SulfurVentPhase::Erupting) {
-            SulfurVentPhase::Erupting
-        } else {
-            SulfurVentPhase::Dormant
-        }
-    } else {
-        SulfurVentPhase::Wet
-    };
-    set(state, POTENT_SULFUR_STATE, shape)
-}
-
-impl<W: Host> Behaviour<W> {
-    pub const POTENT_SULFUR: Self = Behaviour {
-        placement: |context, block| {
-            Some(geyser_shape(
-                context.level,
-                context.pos(),
-                block.default_state(),
-            ))
-        },
-        reshape: |level, change| geyser_shape(level, change.pos, change.state),
         ..Behaviour::LIVE
     };
 }

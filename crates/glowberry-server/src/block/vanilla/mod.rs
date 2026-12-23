@@ -94,6 +94,7 @@ impl Rules {
         );
         rules.register_container(id("composter"), &composter::CONTAINER);
         rules.register_catalyst(id("sculk_catalyst"));
+        rules.register_spring(id("potent_sulfur"));
         cauldron::register_exchanges(&mut rules);
         hive::register(&mut rules);
         rules

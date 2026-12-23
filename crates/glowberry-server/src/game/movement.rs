@@ -255,6 +255,11 @@ impl Motion {
     pub(super) fn velocity(&self) -> [f64; 3] {
         self.velocity.map(f64::from)
     }
+
+    /// The client works out for itself how a spring lifts it.
+    pub(super) fn set_rise(&mut self, speed: f64) {
+        self.velocity[1] = speed as f32;
+    }
 }
 
 impl Player {

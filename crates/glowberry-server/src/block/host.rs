@@ -156,6 +156,9 @@ impl BlockEntities for World {
             block.orders.successes = switch.successes;
         }
     }
+    fn restart_spring(&mut self, pos: BlockPos) {
+        self.restart_spring_clock(pos);
+    }
     fn viewers(&self, pos: BlockPos) -> u8 {
         self.open_inventories.viewers(pos).min(255) as u8
     }
