@@ -68,7 +68,7 @@ Use a fresh test world. Previously saved void chunks stay void. End cities, the 
 
 ## Mobs and entities
 
-Farm animals, villagers, cod, salmon, tropical fish, pufferfish, squid, glow squid, axolotls, tadpoles, zombies, frostbite, creepers, skeletons, strays, spiders, cave spiders, slimes, endermen, piglins, piglin brutes, zombified piglins, hoglins, zoglins, arrows, ice balls, End crystals, armour stands, falling blocks, dropped items and experience orbs load and save in each dimension's vanilla entity regions. Unsupported entities and passenger trees stay untouched in the world files for vanilla to load again.
+Farm animals, villagers, cod, salmon, tropical fish, pufferfish, squid, glow squid, axolotls, tadpoles, zombies, frostbite, creepers, skeletons, strays, spiders, cave spiders, slimes, endermen, piglins, piglin brutes, zombified piglins, hoglins, zoglins, arrows, ice balls, End crystals, armour stands, displays, interactions, markers, falling blocks, dropped items and experience orbs load and save in each dimension's vanilla entity regions. Unsupported entities and passenger trees stay untouched in the world files for vanilla to load again.
 
 Operators can use `/kill @e[type=pig]` to kill loaded pigs or `/kill @e[type=item]` to clear dropped items. **`/kill @e` includes players across all open dimensions.** Add a distance such as `distance=..16` to stay within 16 blocks in the current dimension. With `mob_drops` on, mobs drop their usual loot and can drop experience if a player hit them recently. Unsupported entities and passenger trees are outside the simulation and `/kill` leaves them alone.
 
@@ -77,6 +77,14 @@ Use `/kill @e[type=#minecraft:undead]` for a type tag or `/kill @e[type=!player,
 ### Armour stands
 
 Place a stand by hand or from a dispenser, then click it to put on, swap or take off armour and held items. A stand's height, arms, base plate, pose, name and locked slots all come from vanilla's NBT with `/summon armor_stand`, and `Marker` stands take no space. Two quick hits break one and drop it with everything it wears. Stands fall, float, ride and are pushed by pistons and water as in vanilla, and worn enchantments still work. Saves load both ways with vanilla.
+
+### Displays, interactions and markers
+
+`/summon` takes every field vanilla has for `block_display`, `item_display`, `text_display`, `interaction` and `marker`. That covers both forms of `transformation`, interpolation, brightness, billboards and text styling. Names, scores and command storage in a text display's `text` are filled in when it appears or is edited.
+
+Change one with `/data merge entity` or `/data remove entity` and it animates on screen as in vanilla. `/data` only edits these entities so far. An interaction remembers who last hit it and who last used it, for `execute on attacker` and `execute on target`. Markers stay on the server, where selectors and functions can find them.
+
+They can ride other entities, carry riders of their own and be moved by `/tp`. One at rest does no work of its own. Saves load both ways with vanilla. Mannequins are still to come.
 
 ### Natural spawning
 

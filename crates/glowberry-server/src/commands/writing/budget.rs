@@ -91,10 +91,16 @@ impl Budget {
     /// Check variable-sized data in place before the save codecs allocate.
     /// Charge the larger of the live payload and its saved form, even if the
     /// requested path is missing or a component has no saved representation.
-    pub fn snapshot(&mut self, game: &Game, source: Source) -> Resolved<Tag> {
+    pub fn snapshot(&mut self, game: &Game, source: &Source) -> Resolved<Tag> {
         let mut live = Self { ..*self };
         let data = match source {
-            Source::Block(pos) => {
+            Source::Storage(id) => {
+                let empty = Compound::new();
+                let data = game.world.command_storage(id).unwrap_or(&empty);
+                live.fields(data, 0)?;
+                data.clone()
+            }
+            &Source::Block(pos) => {
                 if let Some(block) = game.world.block_entity(pos) {
                     live.block(&block.data)?;
                     block.data.save_nbt(pos, game.world.game_time())
@@ -102,7 +108,7 @@ impl Budget {
                     Compound::new()
                 }
             }
-            Source::Position(conn) | Source::SelectedItem(conn) => {
+            &(Source::Position(conn) | Source::SelectedItem(conn)) => {
                 let mut data = Compound::new();
                 if let Some(player) = game.all_players().find(|player| player.conn == conn) {
                     if matches!(source, Source::Position(_)) {

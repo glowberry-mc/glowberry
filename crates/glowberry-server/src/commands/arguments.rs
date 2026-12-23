@@ -337,16 +337,30 @@ enum Order {
 pub(in crate::game) enum Origin<'a> {
     Player(&'a Player),
     Branch([f64; 3], Option<i32>),
+    /// An entity still being put in the world. Only `@s` finds it, and it has
+    /// no place of its own yet.
+    Arriving(i32),
     Block(BlockPos),
     Position([f64; 3]),
 }
 
 impl Origin<'_> {
+    /// Who `@s` is.
+    fn actor(self) -> Option<i32> {
+        match self {
+            Self::Player(player) => Some(player.entity_id),
+            Self::Branch(_, id) => id,
+            Self::Arriving(id) => Some(id),
+            Self::Block(_) | Self::Position(_) => None,
+        }
+    }
+
     pub(super) fn position(self) -> [f64; 3] {
         match self {
             Self::Player(player) => player.position,
             Self::Block(pos) => [pos.x, pos.y, pos.z].map(|n| f64::from(n) + 0.5),
             Self::Position(pos) | Self::Branch(pos, _) => pos,
+            Self::Arriving(_) => [0.0; 3],
         }
     }
 }
@@ -555,11 +569,7 @@ impl Selector {
         let players = worlds()
             .flat_map(|(_, players, _)| players.iter().map(|p| (Target::Player(p.conn), p)));
         if matches!(self, Self::Query(q) if q.source_only) {
-            let actor = match source {
-                Origin::Branch(_, id) => id,
-                Origin::Player(p) => Some(p.entity_id),
-                _ => None,
-            };
+            let actor = source.actor();
             let entities = worlds().filter_map(|(dim, _, pool)| {
                 let slot = pool.by_id(actor?)?;
                 Some((Target::Entity(dim, slot), pool, slot))
@@ -571,13 +581,18 @@ impl Selector {
             .filter(|(world, _)| !local || world.dimension() == game.dimension())
             .flat_map(|(world, entities)| {
                 let dim = world.dimension();
+                let arriving = match source {
+                    Origin::Arriving(id) => Some(id),
+                    _ => None,
+                };
                 entities
                     .all_slots()
                     .filter(move |&slot| {
-                        let [x, _, z] = entities.identity(slot).2;
-                        world
-                            .loaded(crate::world::chunk::ChunkPos::containing(x, z))
-                            .is_some()
+                        let (id, _, [x, _, z]) = entities.identity(slot);
+                        arriving != Some(id)
+                            && world
+                                .loaded(crate::world::chunk::ChunkPos::containing(x, z))
+                                .is_some()
                     })
                     .map(move |slot| (Target::Entity(dim, slot), entities, slot))
             });
@@ -857,9 +872,7 @@ impl Query {
         };
         let matches_type = |kind: &str| self.types.iter().all(|filter| filter.matches(kind));
         let players = players.filter_map(|(target, player)| {
-            if self.source_only
-                && !matches!(source, Origin::Player(p) if p.conn == player.conn)
-                && !matches!(source,Origin::Branch(_,Some(id)) if id == player.entity_id)
+            if self.source_only && source.actor() != Some(player.entity_id)
                 || self.alive_only && player.vitals.is_dead()
             {
                 return None;
@@ -875,14 +888,12 @@ impl Query {
                     .is_none_or(|(name, inverted)| (player.name == *name) != *inverted))
             .then_some((target, dist))
         });
-        let include_entities = !self.only_players
-            && (!self.source_only || matches!(source, Origin::Branch(_, Some(_))));
+        let include_entities =
+            !self.only_players && (!self.source_only || source.actor().is_some());
         let entities = entities
             .take(if include_entities { usize::MAX } else { 0 })
             .filter_map(|(target, pool, slot)| {
-                if self.source_only
-                    && !matches!(source,Origin::Branch(_,Some(id)) if id == pool.identity(slot).0)
-                {
+                if self.source_only && source.actor() != Some(pool.identity(slot).0) {
                     return None;
                 }
                 if self.alive_only && slot.is_mob() && pool.mob(slot).health <= 0.0 {

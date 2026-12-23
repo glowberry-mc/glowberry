@@ -110,18 +110,18 @@ impl Seen {
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(super) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// Vanilla sends components and their keys in the order of a hash map.
-fn unordered(stack: &[u8]) -> String {
+pub(super) fn unordered(stack: &[u8]) -> String {
     let mut bytes = stack.to_vec();
     bytes.sort_unstable();
     hex(&bytes)
 }
 
-fn vector(text: &str) -> [f64; 3] {
+pub(super) fn vector(text: &str) -> [f64; 3] {
     let mut parts = text.split(',').map(|n| n.parse().unwrap());
     std::array::from_fn(|_| parts.next().unwrap())
 }
@@ -131,7 +131,7 @@ fn rough(velocity: [f64; 3]) -> [i64; 3] {
     velocity.map(|v| (v * 5_000.0).round() as i64)
 }
 
-fn wire(stack: &ItemStack) -> String {
+pub(super) fn wire(stack: &ItemStack) -> String {
     if stack.is_empty() {
         return "-".into();
     }
@@ -936,7 +936,7 @@ impl Replay {
     }
 }
 
-fn name_of(event: u16) -> &'static str {
+pub(super) fn name_of(event: u16) -> &'static str {
     StaticRegistry::get("minecraft:game_event").unwrap().entries[usize::from(event)]
         .trim_start_matches("minecraft:")
 }
@@ -1011,7 +1011,7 @@ fn merge(into: &mut Compound, from: Compound) {
     }
 }
 
-fn compare(path: &str, theirs: &Compound, ours: &Compound, differ: &mut Vec<String>) {
+pub(super) fn compare(path: &str, theirs: &Compound, ours: &Compound, differ: &mut Vec<String>) {
     for (key, value) in theirs.iter() {
         let path = format!("{path}{key}");
         // Vanilla lists attributes as something first asks for them.
@@ -1045,7 +1045,7 @@ fn compare(path: &str, theirs: &Compound, ours: &Compound, differ: &mut Vec<Stri
 fn close(a: &Tag, b: &Tag) -> bool {
     match (a, b) {
         (Tag::Double(a), Tag::Double(b)) => (a - b).abs() < 1.0e-6,
-        (Tag::Float(a), Tag::Float(b)) => (a - b).abs() < 1.0e-5,
+        (Tag::Float(a), Tag::Float(b)) => (a - b).abs() < 1.0e-5 || a.is_nan() && b.is_nan(),
         (Tag::Compound(a), Tag::Compound(b)) => {
             let mut differ = Vec::new();
             compare("", a, b, &mut differ);

@@ -1,0 +1,60 @@
+# The space each kind takes up, as selectors and builders see it.
+plot boxes
+cmd summon block_display 8.5 80 8.5 {width:2f,height:2f}
+cmd summon interaction 8.5 80 8.5 {width:2f,height:2f}
+cmd summon marker 8.5 80 8.5
+tick 1
+cmd execute positioned 8 79.5 8 if entity @e[type=block_display,dx=0,dy=0,dz=0]
+cmd execute positioned 9 80.5 8 if entity @e[type=block_display,dx=0,dy=0,dz=0]
+cmd execute positioned 8 79.5 8 if entity @e[type=marker,dx=0,dy=0,dz=0]
+cmd execute positioned 9 80.5 8 if entity @e[type=interaction,dx=0,dy=0,dz=0]
+cmd execute positioned 9.6 80.5 8 if entity @e[type=interaction,dx=0,dy=0,dz=0]
+cmd execute positioned 8 81.9 8 if entity @e[type=interaction,dx=0,dy=0,dz=0]
+cmd execute positioned 8 82.1 8 if entity @e[type=interaction,dx=0,dy=0,dz=0]
+plot negative
+cmd summon interaction 8.5 80 8.5 {width:-2f,height:-2f}
+tick 1
+cmd execute positioned 8 79.5 8 if entity @e[type=interaction,dx=0,dy=0,dz=0]
+cmd execute positioned 8 78.5 8 if entity @e[type=interaction,dx=0,dy=0,dz=0]
+cmd execute positioned 8 80.5 8 if entity @e[type=interaction,dx=0,dy=0,dz=0]
+plot stand on block_display
+cmd summon block_display 8.5 80 8.5 {width:1f,height:1f}
+cmd item replace entity Alice weapon.mainhand with armor_stand
+tick 1
+Alice use 8 79 8 up 0.5 1 0.5
+tick 1
+cmd execute if entity @e[type=armor_stand]
+plot stand on interaction
+cmd summon interaction 8.5 80 8.5 {width:1f,height:1f}
+cmd item replace entity Alice weapon.mainhand with armor_stand
+tick 1
+Alice use 8 79 8 up 0.5 1 0.5
+tick 1
+cmd execute if entity @e[type=armor_stand]
+plot stand on marker
+cmd summon marker 8.5 80 8.5 {width:1f,height:1f}
+cmd item replace entity Alice weapon.mainhand with armor_stand
+tick 1
+Alice use 8 79 8 up 0.5 1 0.5
+tick 1
+cmd execute if entity @e[type=armor_stand]
+plot eyes
+cmd summon block_display 8.5 80 8.5 {width:2f,height:2f,Tags:["it"]}
+cmd execute as @e[tag=it] at @s anchored eyes run summon marker ^ ^ ^
+cmd kill @e[tag=it]
+cmd summon interaction 8.5 80 8.5 {width:2f,height:2f,Tags:["it"]}
+cmd execute as @e[tag=it] at @s anchored eyes run summon marker ^ ^ ^
+cmd kill @e[tag=it]
+cmd summon marker 8.5 80 8.5 {Tags:["it"]}
+cmd execute as @e[tag=it] at @s anchored eyes run summon marker ^ ^ ^
+plot slots
+cmd summon item_display 8.5 80 8.5 {item:{id:"stick",count:3},Tags:["it"]}
+cmd execute if items entity @e[tag=it] contents stick
+cmd execute if items entity @e[tag=it] container.0 stick
+cmd execute if items entity @e[tag=it] container.1 *
+cmd execute if items entity @e[tag=it] weapon.mainhand stick
+cmd execute if items entity @e[tag=it] * *
+cmd item replace entity @e[tag=it] contents with diamond 2
+tick 1
+cmd item replace entity @e[tag=it] contents with air
+tick 1

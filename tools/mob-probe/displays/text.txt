@@ -1,0 +1,31 @@
+# What a text display says, and who its selectors, scores and data are read for.
+plot resolving
+cmd scoreboard objectives add obj dummy
+cmd scoreboard players set Alice obj 7
+cmd scoreboard players set * obj 9
+cmd data merge storage probe:s {a:{text:"stored",color:"red"}}
+each {text:"hi"} {text:{text:"hi",color:"red",bold:true}} {text:["a",{text:"b",color:"blue"}]} {text:{translate:"block.minecraft.stone"}} {text:{keybind:"key.jump"}} {text:{selector:"@s"}} {text:{selector:"@p"}} {text:{selector:"@a"}} {text:{selector:"@e[type=text_display]"}} {text:{selector:"@e[type=pig]"}} {text:{selector:"@q"}} {text:{score:{name:"Alice",objective:"obj"}}} {text:{score:{name:"@s",objective:"obj"}}} {text:{score:{name:"*",objective:"obj"}}} {text:{score:{name:"Bob",objective:"obj"}}} {text:{nbt:"Pos[0]",entity:"@s"}} {text:{nbt:"Tags",entity:"@s"},Tags:["x"]} {text:{nbt:"a",storage:"probe:s"}} {text:{nbt:"a",storage:"probe:s",interpret:true}} {text:{text:"hi",hover_event:{action:"show_text",value:{selector:"@p"}}}} {text:{text:"hi",extra:[{selector:"@p"}]}} {text:{bogus:1}} {text:5} {text:""} {text:{text:"hi",color:"bogus"}} {text:{object:"atlas",sprite:"block/stone"}} {text:{object:"player",player:"Alice"}} {text:'{"text":"old"}'} {text:{text:"hi",font:"minecraft:alt",insertion:"x"}} | cmd kill @e[type=!player] ; cmd summon text_display 8.5 80 8.5 $ ; tick 1
+plot options
+each {line_width:50} {line_width:-1} {line_width:0} {background:0} {background:-1} {background:1073741824} {background:16711680} {text_opacity:10b} {text_opacity:-128b} {text_opacity:26} {text_opacity:300} {shadow:1b} {see_through:1b} {default_background:1b} {shadow:1b,see_through:1b,default_background:1b,alignment:"left"} {alignment:"left"} {alignment:"right"} {alignment:"center"} {alignment:"middle"} {alignment:2} {shadow:"x"} {default_background:1b,background:5} | cmd kill @e[type=!player] ; cmd summon text_display 8.5 80 8.5 $ ; tick 2
+plot who
+cmd execute as Alice run summon text_display 8.5 80 8.5 {text:{selector:"@s"}}
+tick 1
+cmd execute as Alice run summon text_display 8.5 80 8.5 {text:{selector:"@p"}}
+tick 1
+cmd execute positioned 8.5 80 5.5 run summon text_display 8.5 80 8.5 {text:{selector:"@e[distance=..1]"}}
+tick 1
+cmd summon text_display 8.5 80 8.5 {CustomName:"Sign",text:{selector:"@s"}}
+tick 1
+cmd summon text_display 8.5 80 8.5 {Tags:["t"],text:"plain"}
+tick 1
+each {text:{selector:"@s"}} {text:{selector:"@p"}} {text:"new"} {text:{bogus:1}} {CustomName:{selector:"@p"}} | cmd data merge entity @e[tag=t,limit=1] $ ; tick 1
+cmd data modify entity @e[tag=t,limit=1] text set value {selector:"@p"}
+tick 1
+cmd execute as Bob run data modify entity @e[tag=t,limit=1] text set value {selector:"@s"}
+tick 1
+cmd summon pig 8.5 80 8.5 {NoAI:1b,Passengers:[{id:"minecraft:text_display",text:{selector:"@p"}}]}
+tick 1
+plot names
+cmd summon marker 8.5 80 8.5 {CustomName:{selector:"@p"}}
+cmd summon block_display 8.5 80 8.5 {CustomName:{selector:"@s"}}
+tick 1

@@ -1,0 +1,31 @@
+# Markers stay on the server.
+plot data
+each {} {data:{a:1,b:{c:[1,2]}}} {data:{}} {data:5} {data:"x"} {foo:1b} {CustomName:"Bert",CustomNameVisible:1b} {Glowing:1b} {Silent:1b} {NoGravity:1b} {Rotation:[45f,20f]} {Rotation:[400f,100f]} {Motion:[0.1d,0.2d,0.3d]} {Fire:100s} {Air:10s} {Tags:["a"]} {PortalCooldown:50} {Invulnerable:1b} {fall_distance:4d} {TicksFrozen:9} | cmd kill @e[type=!player] ; cmd summon marker 8.5 80 8.5 $ ; tick 3
+plot edits
+cmd summon marker 8.5 80 8.5 {data:{a:1}}
+each {data:{b:2}} {data:{a:3}} {data:{c:{d:1}}} {CustomName:"Bert"} | cmd data merge entity @e[type=marker,limit=1] $ ; tick 1
+cmd data remove entity @e[type=marker,limit=1] data.a
+cmd data remove entity @e[type=marker,limit=1] data
+tick 1
+cmd tp @e[type=marker] 9.5 81 9.5
+tick 1
+cmd tp @e[type=marker] ~ ~ ~ 90 45
+cmd rotate @e[type=marker,limit=1] 10 20
+tick 1
+plot selecting
+cmd summon marker 8.5 80 8.5 {Tags:["a"]}
+cmd summon marker 9.5 80 8.5 {Tags:["b"]}
+cmd execute if entity @e[type=marker]
+cmd execute if entity @e[type=marker,x=8.5,y=80,z=8.5,distance=..0.5]
+cmd execute if entity @e[type=marker,x=8,y=80,z=8,dx=0,dy=0,dz=0]
+cmd execute if entity @e[type=marker,nbt={Tags:["b"]}]
+cmd execute at @e[tag=b] run setblock ~ ~ ~ stone
+cmd execute if block 9 80 8 stone
+cmd execute as @e[tag=a] at @s run summon marker ~1 ~ ~1
+cmd kill @e[tag=a]
+tick 1
+cmd execute if entity @e[type=marker]
+cmd damage @e[tag=b,limit=1] 5
+cmd effect give @e[tag=b] speed 5
+cmd kill @e
+tick 1

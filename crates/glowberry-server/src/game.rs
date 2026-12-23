@@ -117,6 +117,7 @@ mod plugins;
 mod portals;
 mod potions;
 mod projectiles;
+mod props;
 mod push;
 mod raids;
 mod random_ticks;
@@ -2247,7 +2248,9 @@ impl Game {
                 secondary,
             } => {
                 self.set_sneaking(index, secondary);
-                if !self.use_stand(index, entity_id, hand, location) {
+                if !self.use_prop(index, entity_id, hand)
+                    && !self.use_stand(index, entity_id, hand, location)
+                {
                     self.interact_mob(index, entity_id, hand);
                 }
             }
@@ -3421,6 +3424,7 @@ mod tests {
     mod archaeology;
     mod border;
     mod command_blocks;
+    mod displays;
     mod fluids;
     mod gamerules;
     mod paintings;

@@ -54,7 +54,7 @@ pub(in crate::game) fn resolve_book(
 ) -> Option<ItemStack> {
     let allowed = match origin {
         Origin::Player(player) => game.commands.permission(&game.shared, player.uuid) >= 2,
-        Origin::Block(_) | Origin::Position(_) | Origin::Branch(..) => true,
+        Origin::Block(_) | Origin::Position(_) | Origin::Branch(..) | Origin::Arriving(..) => true,
     };
     let mut resolver = Resolver::new(game, origin);
     crate::books::resolve(stack, |tag| {
@@ -62,6 +62,19 @@ pub(in crate::game) fn resolve_book(
             *tag = Tag::string("");
         }
     })
+}
+
+/// Fills in what a text display says. Returns nothing if it isn't text, but
+/// unlike a sign or a book it only loses the parts of a style that are bad.
+pub(in crate::game) fn resolve_words(
+    game: &Game,
+    origin: Origin<'_>,
+    mut text: Tag,
+) -> Option<Tag> {
+    let mut resolver = Resolver::new(game, origin);
+    resolver.lenient = true;
+    resolver.text(&mut text).ok()?;
+    Some(text)
 }
 
 enum Failure {
@@ -72,16 +85,46 @@ enum Failure {
 type Resolved<T> = Result<T, Failure>;
 
 // Keep position reads independent of the size of the player's held item.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(PartialEq, Eq, Hash)]
 enum Source {
     Block(BlockPos),
     Position(ConnId),
     SelectedItem(ConnId),
+    Storage(String),
 }
+
+/// Content that needs nothing looked up, plainest first, with its fields.
+const PLAIN: [(&str, &[&str]); 3] = [
+    ("text", &["text"]),
+    ("translate", &["translate", "fallback", "with"]),
+    ("keybind", &["keybind"]),
+];
+
+/// The fields that say what a component shows.
+const CONTENT: [&str; 17] = [
+    "text",
+    "translate",
+    "fallback",
+    "with",
+    "keybind",
+    "selector",
+    "nbt",
+    "block",
+    "entity",
+    "storage",
+    "interpret",
+    "separator",
+    "score",
+    "object",
+    "sprite",
+    "atlas",
+    "player",
+];
 
 struct Resolver<'a> {
     game: &'a Game,
     origin: Origin<'a>,
+    lenient: bool,
     budget: Budget,
     sources: HashMap<Source, Tag>,
 }
@@ -91,6 +134,7 @@ impl<'a> Resolver<'a> {
         Self {
             game,
             origin,
+            lenient: false,
             budget: Budget::new(),
             sources: HashMap::new(),
         }
@@ -130,7 +174,7 @@ impl<'a> Resolver<'a> {
             Tag::Compound(fields) => fields.as_mut(),
             _ => return Err(Invalid),
         };
-        style::validate(fields)?;
+        style::validate(fields, self.lenient)?;
         if let Some(extra) = fields.get_mut("extra") {
             let Tag::List(parts) = extra else {
                 return Err(Invalid);
@@ -160,6 +204,21 @@ impl<'a> Resolver<'a> {
         }
         if fields.contains("text") && fields.str("text").is_none() {
             return Err(Invalid);
+        }
+        // With several kinds of content in it, only the plainest one counts.
+        if let Some(&(_, own)) = PLAIN.iter().find(|(kind, _)| fields.contains(kind)) {
+            for key in CONTENT.iter().filter(|key| !own.contains(key)) {
+                fields.remove(key);
+            }
+        }
+        if fields.contains("text") {
+            if fields.len() == 1 {
+                *tag = fields.remove("text").unwrap();
+            }
+            return Ok(());
+        }
+        if fields.contains("translate") || fields.contains("keybind") {
+            return Ok(());
         }
         let value = if let Some(pattern) = fields.remove("selector") {
             let targets = self.select(pattern.as_str().ok_or(Invalid)?)?;
@@ -198,12 +257,17 @@ impl<'a> Resolver<'a> {
                     .map(|s| s.value.to_string())
                     .unwrap_or_default(),
             )
-        } else if fields.str("text").is_some() {
-            if fields.len() == 1 {
-                *tag = fields.remove("text").unwrap();
-            }
+        } else if let Some(sprite) = fields.str("sprite") {
+            let sprite = arguments::normalise_id(sprite).into_owned();
+            fields.insert("sprite", sprite);
+            fields.remove("object");
             return Ok(());
-        } else if fields.str("translate").is_some() || fields.str("keybind").is_some() {
+        } else if let Some(player) = fields.get_mut("player") {
+            if let Tag::String(_) = player {
+                let name = std::mem::replace(player, Tag::Byte(0));
+                *player = Tag::compound(Compound::new().with("name", name));
+            }
+            fields.remove("object");
             return Ok(());
         } else {
             return Err(Invalid);
@@ -252,7 +316,10 @@ impl<'a> Resolver<'a> {
             self.budget.lookup()?;
             let (yaw, pitch) = match self.origin {
                 Origin::Player(player) => (player.yaw, player.pitch),
-                Origin::Block(_) | Origin::Position(_) | Origin::Branch(..) => (0.0, 0.0),
+                Origin::Block(_)
+                | Origin::Position(_)
+                | Origin::Branch(..)
+                | Origin::Arriving(..) => (0.0, 0.0),
             };
             let mut input = Cursor::new(coords, 0);
             let coords = Coordinates::<3>::parse_block_pos(&mut input).map_err(|_| Invalid)?;
@@ -264,9 +331,12 @@ impl<'a> Resolver<'a> {
                 .display(Source::Block(pos), path, interpret, depth)?
                 .unwrap_or_else(|| Tag::string("")));
         }
-        if fields.str("storage").is_some() {
-            // No command storage yet.
-            return Ok(Tag::string(""));
+        if let Some(id) = fields.str("storage") {
+            self.budget.lookup()?;
+            let id = arguments::normalise_id(id).into_owned();
+            return Ok(self
+                .display(Source::Storage(id), path, interpret, depth)?
+                .unwrap_or_else(|| Tag::string("")));
         }
         let pattern = fields.str("entity").ok_or(Invalid)?;
         let targets = self.select(pattern)?;
@@ -311,7 +381,10 @@ impl<'a> Resolver<'a> {
     ) -> Resolved<Option<Tag>> {
         let root = match self.sources.entry(source) {
             Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => entry.insert(self.budget.snapshot(self.game, source)?),
+            Entry::Vacant(entry) => {
+                let root = self.budget.snapshot(self.game, entry.key())?;
+                entry.insert(root)
+            }
         };
         let Some(value) = lookup(root, path) else {
             return Ok(None);

@@ -1,0 +1,12 @@
+# How far off each kind is shown.
+view 20
+plot range
+cmd summon block_display 8.5 80 8.5 {view_range:0.1f}
+cmd summon text_display 8.5 80 8.5 {view_range:5f}
+cmd summon interaction 8.5 80 8.5
+cmd summon marker 8.5 80 8.5
+tick 2
+each 40 90 120 150 168 169 172 180 200 240 | Alice at $ 80 8.5 ; tick 3
+each 180 169 168 150 | Alice at $ 80 8.5 ; tick 3
+each 168 169 | Alice at $ 80 170 ; tick 3
+view 2

@@ -99,7 +99,9 @@ impl Address {
             .find(|(d, _, _)| d == dim)
             .and_then(|(_, _, pool)| pool.by_id(*id))
             .ok_or_else(|| CommandError::new("argument.entity.notfound.entity"))?;
-        let supported = if slot.is_mob() {
+        let supported = if slot.pool() == crate::entity::PROPS {
+            true
+        } else if slot.is_mob() {
             matches!(
                 path,
                 "Health"
@@ -141,6 +143,14 @@ impl Address {
             let Some(slot) = game.entities.by_id(*id) else {
                 return;
             };
+            if slot.pool() == crate::entity::PROPS {
+                if let Some(mut data) = game.entities.snapshot_data(slot)
+                    && set(&mut data, &path.nodes, tag)
+                {
+                    game.edit_prop(slot, data);
+                }
+                return;
+            }
             if path.raw.as_ref() == "fuse" {
                 game.entities.tnt_mut(slot).fuse = n as i16;
                 return;
@@ -437,6 +447,65 @@ fn matches_path(data: &Compound, nodes: &[Node]) -> i32 {
             }
             _ => 0,
         },
+    }
+}
+
+impl Path {
+    /// Takes out everything the path matches, and counts it.
+    pub(in crate::game::commands) fn remove(&self, data: &mut Compound) -> i32 {
+        remove(data, &self.nodes)
+    }
+}
+
+fn remove(data: &mut Compound, nodes: &[Node]) -> i32 {
+    let Some((node, rest)) = nodes.split_first() else {
+        return 0;
+    };
+    match node {
+        Node::Root(filter) => {
+            if matches(filter, data) {
+                remove(data, rest)
+            } else {
+                0
+            }
+        }
+        Node::Key(key, filter) => {
+            if let Some(f) = filter
+                && !data.compound(key).is_some_and(|n| matches(f, n))
+            {
+                return 0;
+            }
+            if rest.is_empty() {
+                return data.remove(key).is_some().into();
+            }
+            data.compound_mut(key).map_or(0, |n| remove(n, rest))
+        }
+        Node::List(key, index) => {
+            let Some(Tag::List(list)) = data.get_mut(key) else {
+                return 0;
+            };
+            let range = index.range(list.len());
+            if !rest.is_empty() {
+                let mut count = 0;
+                for tag in &mut list[range] {
+                    if index.accepts(tag)
+                        && let Some(child) = tag.as_compound_mut()
+                    {
+                        count += remove(child, rest);
+                    }
+                }
+                return count;
+            }
+            let before = list.len();
+            let tags = std::mem::take(list).into_vec().into_iter().enumerate();
+            let kept: Vec<Tag> = tags
+                .filter(|(i, tag)| !range.contains(i) || !index.accepts(tag))
+                .map(|(_, tag)| tag)
+                .collect();
+            let count = before - kept.len();
+            *list = kept.into();
+            count as i32
+        }
     }
 }
 

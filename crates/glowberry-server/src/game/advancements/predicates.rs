@@ -186,10 +186,10 @@ impl<'a> Check<'a> {
         }
     }
     fn mob(&self, slot: Slot) -> Subject<'a> {
-        let mob = self.game.entities.mob(slot);
+        let entities = &self.game.entities;
         Subject {
-            kind: mob.type_id.name(),
-            position: mob.pos,
+            kind: entities.description(slot).0,
+            position: entities.identity(slot).2,
             player: None,
             slot: Some(slot),
         }

@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     entity::{
-        STANDS,
+        PROPS, STANDS,
         mob::{
             Mob,
             vanilla::{illager, mounts, nether},
@@ -192,6 +192,7 @@ pub(super) fn count(game: &mut Game, sender: Sender, ctx: &Context<'_>) -> Resul
                 let pool = &game.entities;
                 match slot.pool() {
                     ITEMS if slots.contains(&0) => check(&pool.item(slot).stack),
+                    PROPS if slots.contains(&0) => pool.prop(slot).stack().map_or(0, &check),
                     FRAMES if slots.contains(&0) => check(&pool.frame(slot).item),
                     BOATS | CARTS => {
                         let cargo = pool.cargo(slot);

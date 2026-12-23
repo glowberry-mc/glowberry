@@ -41,7 +41,7 @@ mod writing;
 pub(super) use arguments::Origin;
 pub(crate) use arguments::json_to_nbt;
 pub(super) use vanilla::change_game_mode;
-pub(super) use writing::resolve_book;
+pub(super) use writing::{resolve_book, resolve_words};
 
 use std::borrow::Cow;
 
@@ -102,6 +102,25 @@ pub(super) fn probe_stack(text: &str) -> glowberry_protocol::item::ItemStack {
     arguments::parse_item_stack(&mut Cursor::new(item, 0))
         .unwrap_or_else(|e| panic!("{} in {text}", e.key))
         .with_count(count)
+}
+
+/// Runs a line as the console and gives what each branch of it came to.
+#[cfg(test)]
+pub(super) fn probe_run(game: &mut Game, line: &str) -> Vec<Option<i32>> {
+    let parsed = game.commands.dispatcher.parse(line, 0, 4);
+    let Some(execute) = parsed.execute.filter(|_| parsed.cursor == line.len()) else {
+        return Vec::new();
+    };
+    let mut results = Vec::new();
+    run::line(
+        game,
+        Sender::Console,
+        line,
+        &parsed.context,
+        execute,
+        |result| results.push(result),
+    );
+    results
 }
 
 /// The console has no player identity. Command blocks and carts are branches.

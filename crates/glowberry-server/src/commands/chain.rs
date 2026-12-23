@@ -392,6 +392,17 @@ fn relations(game: &Game, id: i32, relation: &str) -> Vec<i32> {
                     .is_some_and(|p| mob.is_some_and(|m| crate::game::riding::controls(p, m)))
             }),
             "leasher" => links.lead(id).map(|i| links.leads[i].holder),
+            "attacker" | "target"
+                if let Some(slot) = slot.filter(|s| s.pool() == crate::entity::PROPS) =>
+            {
+                let clicks = pool.prop(slot).clicks();
+                let click = if relation == "attacker" {
+                    clicks.hit
+                } else {
+                    clicks.used
+                };
+                click.and_then(|(player, _)| by_uuid(player))
+            }
             "attacker" => players
                 .iter()
                 .find(|p| p.entity_id == id && p.combat.credit > 0)

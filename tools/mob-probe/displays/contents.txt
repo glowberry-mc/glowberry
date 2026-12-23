@@ -1,0 +1,20 @@
+# Blocks and items, whole and broken.
+plot blocks
+each {block_state:"stone"} {block_state:"minecraft:stone"} {block_state:{Name:"stone"}} {block_state:{id:"oak_log",properties:{axis:"x"}}} {block_state:"oak_log[axis=x]"} {block_state:{id:"oak_log",properties:{axis:"q"}}} {block_state:{id:"oak_log",properties:{colour:"q"}}} {block_state:"nonsense"} {block_state:{id:"mod:thing"}} {block_state:{id:"oak_log",Properties:{axis:"x"}}} {block_state:{id:"oak_log",state:{axis:"x"}}} {block_state:{}} {block_state:5} {block_state:"water"} {block_state:"air"} {block_state:{id:"chest",properties:{facing:"east"}}} {block_state:{id:"stone"}} | cmd kill @e[type=!player] ; cmd summon block_display 8.5 80 8.5 $ ; tick 2
+plot items
+each {item:{id:"diamond"}} {item:{id:"diamond",count:5}} {item:{id:"diamond",count:100}} {item:{id:"diamond",count:0}} {item:{id:"minecraft:air"}} {item:{id:"mod:thing",count:1}} {item:{}} {item:"diamond"} {item:5} {item:{id:"diamond_sword",count:1,components:{"minecraft:custom_name":"Bert","minecraft:enchantments":{"minecraft:sharpness":2}}}} {item:{id:"diamond",count:1,components:{"mod:thing":1}}} {item:{id:"diamond",count:1,components:{"minecraft:custom_data":{a:1}}}} {item:{id:"stick"},item_display:"none"} {item:{id:"stick"},item_display:"thirdperson_lefthand"} {item:{id:"stick"},item_display:"thirdperson_righthand"} {item:{id:"stick"},item_display:"firstperson_lefthand"} {item:{id:"stick"},item_display:"firstperson_righthand"} {item:{id:"stick"},item_display:"head"} {item:{id:"stick"},item_display:"gui"} {item:{id:"stick"},item_display:"ground"} {item:{id:"stick"},item_display:"fixed"} {item:{id:"stick"},item_display:"on_shelf"} {item:{id:"stick"},item_display:"sideways"} {item_display:3} | cmd kill @e[type=!player] ; cmd summon item_display 8.5 80 8.5 $ ; tick 2
+plot commands
+cmd summon item_display 8.5 80 8.5 {Tags:["a"]}
+tick 2
+cmd item replace entity @e[tag=a,limit=1] container.0 with diamond 3
+tick 2
+cmd item replace entity @e[tag=a,limit=1] contents with emerald 2
+tick 2
+cmd item replace entity @e[tag=a,limit=1] weapon.mainhand with stick
+tick 2
+cmd execute if items entity @e[tag=a] contents *
+tick 2
+cmd execute if items entity @e[tag=a] container.* *
+tick 2
+cmd item replace entity @e[tag=a,limit=1] contents with air
+tick 2

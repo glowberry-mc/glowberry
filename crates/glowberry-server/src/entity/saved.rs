@@ -28,6 +28,7 @@ use super::{
     orb::Orb,
     painting::{self, Painting},
     projectile,
+    prop::{self, Prop},
     stand::{self, Flags, Stand},
     tnt::{self, PrimedTnt},
 };
@@ -101,11 +102,14 @@ impl EntityTree {
                 | StoredEntity::Cart(_)
                 | StoredEntity::Boat(_)
                 | StoredEntity::Stand(_)
+                | StoredEntity::Prop(_)
         ) {
             return None;
         }
         let mut passengers = Vec::new();
-        if nbt.contains("Passengers") {
+        // Vanilla lets nothing ride a marker, even in a save.
+        let seats = !matches!(&entity, StoredEntity::Prop(prop) if prop.is_marker());
+        if seats && nbt.contains("Passengers") {
             for child in nbt.list("Passengers")? {
                 passengers.push(Self::read(child.as_compound()?, mobs, depth + 1)?);
             }
@@ -145,6 +149,7 @@ pub enum StoredEntity {
     OminousItem(OminousItem),
     Fangs(super::Fangs),
     Stand(Stand),
+    Prop(Prop),
     Mob(Mob),
     Tree(Box<EntityTree>),
     Raw(Arc<[u8]>),
@@ -223,6 +228,7 @@ impl StoredEntity {
             Self::OminousItem(entity) => entity.uuid,
             Self::Fangs(entity) => entity.uuid,
             Self::Stand(entity) => entity.uuid,
+            Self::Prop(entity) => entity.uuid,
             Self::Tree(tree) => return tree.entity.uuid(),
             Self::Raw(_) => return None,
         })
@@ -270,6 +276,7 @@ impl StoredEntity {
                 read_frame(nbt, base).map(Self::Frame)
             }
             stand::NAME => read_stand(nbt, base).map(Self::Stand),
+            name if prop::NAMES.contains(&name) => read_prop(name, nbt, base).map(Self::Prop),
             painting::NAME => read_painting(nbt, base).map(Self::Painting),
             crystal::NAME => read_crystal(nbt, base).map(Self::Crystal),
             "minecraft:evoker_fangs" if base.velocity == [0.; 3] => {
@@ -332,6 +339,7 @@ impl StoredEntity {
                 Ok(nbt)
             }
             Self::Stand(entity) => Ok(write_stand(entity)),
+            Self::Prop(entity) => Ok(write_prop(entity)),
             Self::Mob(mob) => Ok(write_mob(mob)),
             Self::Tree(tree) => tree.into_nbt(),
             Self::Raw(bytes) => Ok(glowberry_nbt::read_disk_compound_slice(
@@ -1048,6 +1056,35 @@ fn write_painting(p: Painting) -> Compound {
         "variant",
         painting::variants().entries[usize::from(p.variant.id)],
     );
+    nbt
+}
+
+fn read_prop(name: &str, nbt: &Compound, base: Base) -> Option<Prop> {
+    let mut prop = Prop::read(name, nbt, base.uuid, base.pos)?;
+    let [yaw, pitch] = base.rotation;
+    prop.rotation = [yaw % 360.0, (pitch % 360.0).clamp(-90.0, 90.0)];
+    prop.set(prop::flag::GROUNDED, base.on_ground);
+    prop.set_velocity(base.velocity);
+    prop.set(prop::flag::PUSHED, false);
+    Some(prop)
+}
+
+/// Reads one back once a command has changed its saved data.
+pub fn reread_prop(nbt: &Compound) -> Option<Prop> {
+    read_prop(nbt.str("id")?, nbt, Base::read(nbt)?)
+}
+
+fn write_prop(prop: Prop) -> Compound {
+    let mut nbt = Base {
+        uuid: prop.uuid,
+        pos: prop.pos,
+        velocity: [0.0; 3],
+        rotation: prop.rotation,
+        on_ground: prop.is(prop::flag::GROUNDED),
+    }
+    .write(prop.name(), SavedFields::default());
+    nbt.remove("Health");
+    prop.write(&mut nbt);
     nbt
 }
 
@@ -2353,6 +2390,7 @@ mod tests {
                         | StoredEntity::Cart(_)
                         | StoredEntity::Boat(_)
                         | StoredEntity::Stand(_)
+                        | StoredEntity::Prop(_)
                         | StoredEntity::Tnt(_) => {}
                         StoredEntity::Raw(_) => raw += 1,
                     }

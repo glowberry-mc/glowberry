@@ -1,0 +1,54 @@
+# What the world does to displays, interactions and markers, and they to it.
+# These two come first: Alice can't click once a blast has killed her.
+plot building
+each block_display interaction marker | cmd kill @e[type=!player] ; cmd setblock 8 80 8 air ; cmd summon $ 8.5 80 8.5 {width:1f,height:1f} ; tick 1 ; cmd item replace entity Alice weapon.mainhand with stone 8 ; Alice use 8 79 8 up 0.5 1 0.5 ; cmd execute if block 8 80 8 stone ; cmd setblock 8 80 8 air
+plot shulker
+cmd setblock 8 80 8 shulker_box
+cmd summon block_display 8.5 81 8.5
+cmd summon interaction 8.5 81 8.5
+cmd summon marker 8.5 81 8.5
+tick 2
+Alice use 8 80 8 north 0.5 0.5 0
+trace 12
+plot riding
+each block_display interaction marker | cmd kill @e[type=!player] ; cmd summon minecart 8.5 80 8.5 {Tags:["cart"]} ; cmd summon $ 8.5 80 10.5 {Tags:["it"]} ; tick 1 ; cmd ride @e[tag=it,limit=1] mount @e[tag=cart,limit=1] ; trace 2 ; cmd tp @e[tag=cart] 9.5 80 8.5 ; trace 2 ; cmd ride @e[tag=it,limit=1] dismount ; trace 2
+each block_display interaction marker | cmd kill @e[type=!player] ; cmd summon $ 8.5 80 8.5 {Tags:["it"],width:2f,height:2f} ; cmd summon pig 8.5 80 10.5 {Tags:["pig"],NoAI:1b,Silent:1b} ; tick 1 ; cmd ride @e[tag=pig,limit=1] mount @e[tag=it,limit=1] ; trace 2 ; cmd tp @e[tag=it] 9.5 80 8.5 45 0 ; trace 2 ; cmd ride Alice mount @e[tag=it,limit=1] ; trace 2 ; Alice input sneak ; trace 2 ; Alice input none ; cmd kill @e[tag=it] ; trace 2
+each block_display interaction marker | cmd kill @e[type=!player] ; cmd summon pig 8.5 80 8.5 {NoAI:1b,Silent:1b,Passengers:[{id:"minecraft:$",Passengers:[{id:"minecraft:$"}]}]} ; trace 2
+plot blasts
+each block_display interaction marker | cmd kill @e[type=!player] ; cmd summon $ 8.5 80 8.5 ; tick 1 ; cmd summon tnt 8.5 80 9.5 {fuse:1} ; trace 3
+plot elements
+each lava water fire powder_snow cactus magma_block sweet_berry_bush | cmd kill @e[type=!player] ; cmd setblock 8 79 8 sand ; cmd setblock 8 80 8 $ ; cmd summon block_display 8.5 80 8.5 ; cmd summon interaction 8.5 80 8.5 ; cmd summon marker 8.5 80 8.5 ; trace 4 ; cmd setblock 8 80 8 air
+plot pistons
+cmd setblock 6 80 8 piston[facing=east]
+cmd summon block_display 7.5 80 8.5
+cmd summon interaction 7.5 80 8.5
+cmd summon marker 7.5 80 8.5
+tick 2
+cmd setblock 5 80 8 redstone_block
+trace 5
+cmd setblock 5 80 8 air
+trace 5
+plot slime
+cmd setblock 5 80 8 piston[facing=east]
+cmd setblock 6 80 8 slime_block
+cmd summon block_display 7.5 80 8.5
+cmd summon interaction 7.5 80 8.5
+cmd summon marker 7.5 80 8.5
+tick 2
+cmd setblock 4 80 8 redstone_block
+trace 5
+plot plates
+each block_display interaction marker | cmd kill @e[type=!player] ; tick 25 ; cmd setblock 8 80 8 oak_pressure_plate ; cmd summon $ 8.5 80 8.5 {width:1f,height:1f} ; tick 3 ; cmd execute if block 8 80 8 oak_pressure_plate[powered=true] ; cmd setblock 8 80 8 tripwire ; tick 3 ; cmd execute if block 8 80 8 tripwire[powered=true] ; cmd setblock 8 80 8 air
+plot missiles
+each block_display interaction marker | cmd kill @e[type=!player] ; cmd summon $ 8.5 80 8.5 {width:1f,height:1f} ; tick 1 ; cmd summon arrow 8.5 80.5 6.5 {Motion:[0d,0d,1d],NoGravity:1b} ; tick 5 ; cmd summon snowball 8.5 80.5 6.5 {Motion:[0d,0d,1d],NoGravity:1b} ; tick 5 ; cmd summon fireball 8.5 80.5 6.5 {Motion:[0d,0d,1d],acceleration_power:0d} ; tick 5
+plot effects
+each block_display interaction marker | cmd kill @e[type=!player] ; cmd summon $ 8.5 80 8.5 ; tick 1 ; cmd summon lightning_bolt 8.5 80 8.5 ; trace 3 ; cmd effect give @e[type=$] speed 5 ; cmd damage @e[type=$,limit=1] 5 ; cmd damage @e[type=$,limit=1] 5 minecraft:out_of_world ; cmd summon splash_potion 8.5 81 8.5 {Item:{id:"splash_potion",components:{"minecraft:potion_contents":"minecraft:swiftness"}}} ; trace 3
+plot void
+each block_display interaction marker | cmd kill @e[type=!player] ; cmd summon $ 8.5 -127 8.5 ; trace 2 ; cmd tp @e[type=$] 8.5 -129 8.5 ; trace 3 ; cmd tp @e[type=$] 8.5 1000 8.5 ; trace 2
+plot pushing
+each block_display interaction marker | cmd kill @e[type=!player] ; cmd summon $ 8.5 80 8.5 {width:1f,height:1f} ; cmd summon minecart 8.6 80 8.5 ; cmd summon pig 8.4 80 8.6 {NoAI:0b,Silent:1b} ; trace 3
+plot killing
+each block_display item_display text_display interaction marker | cmd summon $ 8.5 80 8.5 ; tick 1 ; cmd kill @e[type=$] ; tick 2
+plot rider Alice
+each block_display interaction marker | cmd kill @e[type=!player] ; cmd summon $ 8.5 80 8.5 {Tags:["it"],width:2f,height:2f} ; tick 1 ; cmd ride Alice mount @e[tag=it,limit=1] ; trace 2 ; cmd kill @e[tag=it] ; trace 1
+each block_display interaction marker | cmd kill @e[type=!player] ; cmd summon $ 8.5 80 8.5 {Tags:["it"],width:2f,height:2f} ; tick 1 ; cmd ride Alice mount @e[tag=it,limit=1] ; trace 2 ; cmd tp @e[tag=it] 9.5 82 8.5 45 0 ; trace 2 ; cmd kill @e[tag=it] ; trace 1

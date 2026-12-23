@@ -109,6 +109,7 @@ impl Game {
                 "minecraft:glow_item_frame",
                 crate::entity::stand::NAME,
             ])
+            .chain(crate::entity::prop::NAMES)
             .chain(crate::entity::boat::Kind::names())
             .chain(crate::entity::cart::KINDS.map(|k| k.name()))
             .chain(projectile::TYPES.iter().map(|ty| ty.name))
@@ -130,7 +131,8 @@ impl Game {
                 | "minecraft:item_frame"
                 | "minecraft:glow_item_frame"
                 | crate::entity::stand::NAME
-        ) || crate::entity::cart::Kind::parse(name).is_some()
+        ) || crate::entity::prop::NAMES.contains(&name)
+            || crate::entity::cart::Kind::parse(name).is_some()
             || crate::entity::boat::Kind::parse(name).is_some()
             || projectile::TYPES.iter().any(|ty| ty.name == name)
             || self.world.mob_registry().get(id).is_some())
@@ -381,6 +383,7 @@ impl Game {
             crate::entity::OMINOUS_ITEMS => self.tick_ominous_item(slot),
             crate::entity::FANGS => self.tick_fangs(slot),
             crate::entity::STANDS => self.tick_armor_stand(slot),
+            crate::entity::PROPS => {}
             _ => self.tick_mob(slot, shade),
         }
         if let Some(before) = before {

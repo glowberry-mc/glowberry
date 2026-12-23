@@ -340,6 +340,14 @@ impl Game {
                     }
                     self.entities.stand_mut(slot).push(impact.impulse);
                 }
+                crate::entity::PROPS if !self.entities.removed(slot) => {
+                    let prop = self.entities.prop(slot);
+                    let eye = self.entities.eye_height(slot);
+                    let impact = blast.impact(&self.world, pos, eye, prop.bounds(), 0.0);
+                    let mut velocity = prop.velocity();
+                    push(&mut velocity, impact.impulse);
+                    self.entities.prop_mut(slot).set_velocity(velocity);
+                }
                 TNT => {
                     let entity = self.entities.tnt(slot);
                     if entity.removed {

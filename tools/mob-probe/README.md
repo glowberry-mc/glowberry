@@ -1550,6 +1550,42 @@ honey blocks, the wither rose's effect and the `projectile_shoot` event of
 a summoned projectile. Glowberry has no `/data` or `/item` for entities, so
 the replay makes those edits itself.
 
+## Displays, interactions and markers
+
+The same `script` mode runs these plots, about two minutes in all:
+
+```sh
+ref=$(mktemp -d)
+tools/mob-probe/run.sh "$ref" script "$PWD"/tools/mob-probe/displays/*.txt
+GLOWBERRY_DISPLAY_TRACE="$ref" cargo test -p glowberry-server --lib displays_match_vanilla
+```
+
+The recordings add each command's result, who rides what, every step on
+screen and the criteria a click meets. `view` sets how many chunks each
+player sees. Set `GLOWBERRY_DISPLAY_FAULTS` to a file for the full list of
+differences.
+
+| Script | Covers |
+| --- | --- |
+| `common`, `transform`, `contents`, `text` | Every summoned field, whole, partial and broken |
+| `edits` | `/data`, `/tp` and `/rotate` on one that clients can already see |
+| `interact` | Clicks and hits, by game mode, held item and distance |
+| `marker`, `boxes` | Selectors, sizes, eyes and item slots |
+| `around` | Riding, blasts, pistons, fluids, projectiles and other surroundings |
+| `portal`, `range` | Portals and how far off each kind is shown |
+
+Glowberry has no `/ride`, `/rotate`, `/item` or `/data modify entity`, so the
+replay makes those changes itself. It skips steps with the `dx` and `nbt`
+selector arguments. It allows for these differences:
+
+* A block, item or text only another server knows stays in the save, where
+  vanilla drops it.
+* Lightning counts up `Fire` on an entity that can't burn. Glowberry leaves
+  it alone.
+* Vanilla sends a negative zero rotation after taking a matrix apart.
+* Text that reads an entity's own NBT comes out empty unless it is a player's
+  `Pos` or `SelectedItem`.
+
 ## Wither
 
 Run `tools/mob-probe/run.sh "$ref" wither` in a fresh directory. Replay with

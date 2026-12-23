@@ -422,7 +422,12 @@ pub(super) fn knot_visible(knot: &Knot, player: &Player) -> bool {
 }
 
 fn knows(entities: &Entities, p: &Player, id: i32) -> bool {
-    p.tracking.contains(&id) || (entities.by_id(id).is_none() && entities.links.knot(id).is_none())
+    p.tracking.contains(&id)
+        || match entities.by_id(id) {
+            // A marker is named to everyone, as nobody is ever shown one.
+            Some(slot) => slot.pool() == crate::entity::PROPS && entities.prop(slot).is_marker(),
+            None => entities.links.knot(id).is_none(),
+        }
 }
 
 /// Either end can enter view first, even on different ticks when the
