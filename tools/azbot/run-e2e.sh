@@ -22,7 +22,7 @@ structures=true
 args=("--$mode")
 case "$mode" in
     scoreboard|chat|sleep|damage|glide|throw|projectiles|enchant-effects|fish|combat|ride|minecart|boat) ;;
-    border|execute|functions|tick|command-blocks|admin|storm|mounts|village-mobs|far-mobs) structures=false ;;
+    border|execute|functions|data|tick|command-blocks|admin|storm|mounts|village-mobs|far-mobs) structures=false ;;
     walk-flat|remote) args=() ;;
     walk-seed-42) level=normal; args=() ;;
     nether|portal-entities) level=normal; structures=false ;;
@@ -206,7 +206,7 @@ settings.write_bytes(gzip.compress(data.replace(old, string(b"minecraft:snowy_pl
 PYTHON
     fi
     run_visit "${args[@]}"
-    if [[ ( $mode == border || $mode == locations || $mode == scoreboard || $mode == advancements || $mode == loot || $mode == armour-stands || $mode == displays || $mode == decor || $mode == bundles || $mode == functions || $mode == storage || $mode == village || $mode == raid || $mode == boat || $mode == mounts || $mode == far-mobs || $mode == warden ) && $status == 0 ]]; then
+    if [[ ( $mode == border || $mode == locations || $mode == scoreboard || $mode == advancements || $mode == loot || $mode == armour-stands || $mode == displays || $mode == decor || $mode == bundles || $mode == functions || $mode == data || $mode == storage || $mode == village || $mode == raid || $mode == boat || $mode == mounts || $mode == far-mobs || $mode == warden ) && $status == 0 ]]; then
         mv server.log first-server.log
         if [[ $mode == warden ]]; then
             # Three more shrieks and their rests would take most of a minute.
@@ -323,6 +323,12 @@ case "$mode" in
     functions)
         grep -Fq "Macro, return, recursion limit and tick tag verified" bot.txt
         grep -Fq "Scheduled function survived restart" bot.txt
+        ;;
+    data)
+        grep -Fq "Pig named, lit and moved" bot.txt
+        grep -Fq "Slots set and an open chest filled and emptied" bot.txt
+        grep -Fq "Storage written and slots cleared" bot.txt
+        grep -Fq "Storage and the edited pig survived restart" bot.txt
         ;;
     execute) grep -Fq "Execute forks, tags, scores and Nether verified" bot.txt ;;
     admin) grep -Fq "Permission changes and whitelist disconnect verified" bot.txt ;;

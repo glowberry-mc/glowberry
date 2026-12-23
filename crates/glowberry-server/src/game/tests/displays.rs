@@ -178,20 +178,29 @@ const UNKNOWN: [&str; 5] = [
 ];
 
 /// Reads a compound, with "NaN" and "Infinity" in a list standing for the
-/// numbers no command can write.
+/// numbers no command can write. Vanilla prints them as `NaNd`.
 fn unreal(snbt: &str) -> Compound {
-    let mut nbt = probe_tag(snbt);
-    for key in ["Pos", "Motion", "Rotation"] {
-        let Some(Tag::List(list)) = nbt.get_mut(key) else {
-            continue;
-        };
-        for tag in list.iter_mut() {
-            if let Some(n) = tag.as_str().and_then(|text| text.parse().ok()) {
-                *tag = Tag::Double(n);
+    fn read(key: &str, tag: &mut Tag) {
+        let place = ["Pos", "Motion", "Rotation"].contains(&key);
+        match tag {
+            Tag::Compound(fields) => {
+                for (key, tag) in fields.iter_mut() {
+                    read(key, tag);
+                }
             }
+            Tag::List(list) => list.iter_mut().for_each(|tag| read(key, tag)),
+            Tag::String(text) if &**text == "NaNf" => *tag = Tag::Float(f32::NAN),
+            Tag::String(text) if place => {
+                if let Ok(n) = text.trim_end_matches('d').parse() {
+                    *tag = Tag::Double(n);
+                }
+            }
+            _ => {}
         }
     }
-    nbt
+    let mut nbt = Tag::compound(probe_tag(snbt));
+    read("", &mut nbt);
+    nbt.as_compound().cloned().unwrap()
 }
 
 fn is_prop(kind: &str) -> bool {
@@ -707,7 +716,7 @@ impl Replay {
                 for (key, value) in self.odd.iter() {
                     nbt.insert(key, value.clone());
                 }
-                let done = self.game.edit_prop(slot, nbt);
+                let done = self.game.edit_entity(slot, nbt);
                 self.results = Some(vec![done.then_some(1)]);
             }
             ["data", "modify", "entity", who, "text", "set", value] => {
@@ -731,7 +740,7 @@ impl Replay {
         let mut nbt = self.saved(slot);
         let mut change = probe_tag(&format!("{{text:{text}}}"));
         nbt.insert("text", change.remove("text").unwrap());
-        self.game.edit_prop(slot, nbt);
+        self.game.edit_entity(slot, nbt);
     }
 
     /// Reads one as from a chunk, and gives what a save would hold of it.
@@ -798,7 +807,7 @@ impl Replay {
                 (theirs, Some(mut ours)) => {
                     ours.remove("id");
                     ours.remove("UUID");
-                    compare("", &probe_tag(theirs), &ours, &mut differ);
+                    compare("", &unreal(theirs), &ours, &mut differ);
                 }
             }
             // What vanilla forgets Glowberry has to have kept.
@@ -879,7 +888,7 @@ impl Replay {
                         self.known.remove(name);
                     }
                     ["E", when, name, kind, nbt] if when.parse() == Ok(tick) && is_prop(kind) => {
-                        let mut nbt = probe_tag(nbt);
+                        let mut nbt = unreal(nbt);
                         let mut known = nbt.clone();
                         forget(&format!("minecraft:{kind}"), &mut known, None);
                         assert_eq!(known.len(), nbt.len(), "vanilla saves more than {known:?}");
@@ -1343,7 +1352,7 @@ fn a_command_cannot_add_unknown_fields_but_leaves_saved_ones() {
     let mut data = replay.saved(slot);
     data.insert("other", 1);
     data.insert("view_range", 2.0_f32);
-    assert!(replay.game.edit_prop(slot, data));
+    assert!(replay.game.edit_entity(slot, data));
     let Kind::Block(state) = replay.game.entities.prop(slot).kind else {
         panic!("not a block")
     };

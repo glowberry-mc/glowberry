@@ -75,6 +75,38 @@ fn item_name(stack: &ItemStack) -> Name<'_> {
     }
 }
 
+/// Vanilla's `[Item Name]`, which shows the item when pointed at.
+pub(super) fn item_display_name(stack: &ItemStack) -> Text {
+    let renamed = ComponentType::from_name("minecraft:custom_name")
+        .and_then(|ty| stack.patch()?.get(ty)?)
+        .and_then(|name| match name {
+            Component::Text(name) => Some(
+                Text::default()
+                    .append(Text::from_nbt(name.clone()))
+                    .italic(),
+            ),
+            _ => None,
+        });
+    let name = renamed.unwrap_or_else(|| Text::default().append(shown(item_name(stack))));
+    let text = Text::translate("chat.square_brackets", [name.into()]);
+    match stack.public().to_nbt(|_| {}) {
+        Some(saved) => text.hover_item(saved),
+        None => text,
+    }
+}
+
+fn shown(name: Name<'_>) -> Text {
+    let translated =
+        |key: String| Text::from_nbt(Tag::compound(Compound::new().with("translate", key)));
+    match name {
+        Name::Empty => Text::default(),
+        Name::Custom(tag) => Text::from_nbt(tag.clone()),
+        Name::Translated(Cow::Borrowed(key)) => Text::translate(key, []),
+        Name::Translated(Cow::Owned(key)) => translated(key),
+        Name::Falling(key) => Text::translate(FALLING, [translated(key).into()]),
+    }
+}
+
 fn potion_name(fields: &[V]) -> &str {
     let [V::Optional(potion), _, _, V::Optional(custom)] = fields else {
         return "empty";
@@ -108,16 +140,7 @@ pub(in crate::game) fn entity_display_name(
 
 pub(super) fn entity_name(entities: &Entities, slot: Slot) -> (&'static str, Text) {
     let (kind, name) = name(entities, slot);
-    let translated =
-        |key: String| Text::from_nbt(Tag::compound(Compound::new().with("translate", key)));
-    let text = match name {
-        Name::Empty => Text::default(),
-        Name::Custom(tag) => Text::from_nbt(tag.clone()),
-        Name::Translated(Cow::Borrowed(key)) => Text::translate(key, []),
-        Name::Translated(Cow::Owned(key)) => translated(key),
-        Name::Falling(key) => Text::translate(FALLING, [translated(key).into()]),
-    };
-    (kind, text)
+    (kind, shown(name))
 }
 
 pub(super) fn entity_name_matches(entities: &Entities, slot: Slot, filter: &str) -> bool {

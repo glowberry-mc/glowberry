@@ -102,6 +102,23 @@ impl Game {
         }
     }
 
+    /// Ties a mob to what its data now names, or to nothing. The other end is
+    /// looked for on its next tick, as after a load.
+    pub(super) fn retie(&mut self, slot: Slot, target: Option<LeadTarget>) {
+        let mob = self.entities.mob(slot).id;
+        if let Some(index) = self.entities.links.lead(mob) {
+            self.detach(index, false);
+        }
+        if let Some(target) = target {
+            self.entities.links.set_lead(Lead {
+                mob,
+                holder: 0,
+                unresolved_ticks: 0,
+                target,
+            });
+        }
+    }
+
     pub(super) fn release_leads(&mut self, id: i32) {
         for i in (0..self.entities.links.leads.len()).rev() {
             let link = self.entities.links.leads[i];

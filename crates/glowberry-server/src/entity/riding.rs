@@ -90,17 +90,21 @@ pub enum LeadTarget {
 }
 
 impl LeadTarget {
+    /// Reads the `leash` of a mob's saved data.
+    pub(super) fn read(data: &Compound) -> Option<Self> {
+        if let Some(&[x, y, z]) = data.int_array("leash") {
+            return Some(Self::Fence(BlockPos::new(x, y, z)));
+        }
+        let uuid = data
+            .compound("leash")
+            .and_then(|tag| read_uuid(tag, "UUID"))
+            .or_else(|| read_uuid(data, "leash"))?;
+        Some(Self::Entity(uuid::Uuid::from_u128(uuid)))
+    }
+
     pub(super) fn take(mob: &mut Mob) -> Option<Self> {
         let data = mob.extra.as_mut()?;
-        let target = if let Some(&[x, y, z]) = data.int_array("leash") {
-            Self::Fence(BlockPos::new(x, y, z))
-        } else {
-            let uuid = data
-                .compound("leash")
-                .and_then(|tag| read_uuid(tag, "UUID"))
-                .or_else(|| read_uuid(data, "leash"))?;
-            Self::Entity(uuid::Uuid::from_u128(uuid))
-        };
+        let target = Self::read(data)?;
         let data = Arc::make_mut(data);
         data.remove("leash");
         if data.is_empty() {

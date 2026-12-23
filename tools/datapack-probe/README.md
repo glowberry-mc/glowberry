@@ -61,3 +61,39 @@ tools/run-java.sh tools/scoreboard-probe/ScoreboardProbe.java "$ref/trees" funct
 Vanilla fails to suggest anything for `/schedule clear` while a tag is
 scheduled. Glowberry suggests the functions. Its log has no stack traces but
 gives the same reasons.
+
+## Data and item commands
+
+`data_commands.py` records `/data`, `/clear` and `/item` on a vanilla server: every
+reply, the result `execute store` sees, the data left behind and, in some modes, the
+packets a second player is sent. Use one fresh directory per mode, named after it:
+
+```sh
+for mode in paths edits sources literals deep_values deep_joins deep_paths targets clients \
+  blocks entities0 entities1 entities2 entities3 compute compute_edges completions \
+  clear slots0 slots1 slots2 block_slots items dressed saddled carried air; do
+  python3 tools/datapack-probe/data_commands.py "$ref/$mode" "$mode"
+done
+tools/run-java.sh tools/scoreboard-probe/ScoreboardProbe.java "$ref/trees" data
+GLOWBERRY_DATA_TRACE="$ref" cargo test -p glowberry-server --lib data::recorded
+```
+
+| Mode | What it records |
+| --- | --- |
+| `paths`, `literals` | Every step of a path and every way to write a value, with the errors |
+| `edits`, `sources` | Each `modify` operation from each source, on lists, arrays, objects and numbers |
+| `compute`, `compute_edges` | What `compute` works out, its rounding and overflow, and what it refuses |
+| `deep_values`, `deep_joins`, `deep_paths` | How deep a value may nest |
+| `targets` | Players, riders, missing targets and unloaded blocks |
+| `entities0` to `entities3` | Good and bad values for the fields of every kind of entity |
+| `blocks` | The same for every block that saves data |
+| `clients` | What a second player is sent after an edit |
+| `clear` | Predicates, counts, the slots it reaches and their order |
+| `slots0` to `slots2`, `block_slots` | Every slot name on every kind of entity and container |
+| `items`, `air` | `with`, `from`, `replace`, `fill`, `override`, counts and errors |
+| `dressed`, `saddled`, `carried` | What each slot refuses, the sounds and the equipment packets |
+
+`GLOWBERRY_DATA_REPORT` names a folder for a list of every difference. The replay
+leaves out what it knows to differ in `known`: keys an entity or block doesn't use
+stay in Glowberry's copy, a player's saddle and body slots hold nothing, and item
+modifiers and loot conditions beyond the random ones are missing.

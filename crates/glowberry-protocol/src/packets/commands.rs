@@ -49,6 +49,7 @@ pub enum CommandArgument {
     ResourceId,
     Resource(&'static str),
     NbtCompound,
+    NbtTag,
     EntityAnchor,
     Time {
         min: i32,
@@ -60,6 +61,11 @@ pub enum CommandArgument {
     /// An entry of this registry, or a tag of them after a `#`.
     ResourceOrTag(&'static str),
     LootPredicate,
+    /// A number to work out, with what is known while doing so.
+    Provider {
+        float: bool,
+        context: &'static str,
+    },
     Function,
     FloatRange,
     IntRange,
@@ -108,6 +114,7 @@ impl CommandArgument {
             Self::ResourceId => "minecraft:resource_location",
             Self::Resource(_) => "minecraft:resource",
             Self::NbtCompound => "minecraft:nbt_compound_tag",
+            Self::NbtTag => "minecraft:nbt_tag",
             Self::EntityAnchor => "minecraft:entity_anchor",
             Self::Time { .. } => "minecraft:time",
             Self::GameMode => "minecraft:gamemode",
@@ -116,6 +123,8 @@ impl CommandArgument {
             Self::Heightmap => "minecraft:heightmap",
             Self::ResourceOrTag(_) => "minecraft:resource_or_tag",
             Self::LootPredicate => "minecraft:loot_predicate",
+            Self::Provider { float: true, .. } => "minecraft:context_float_provider",
+            Self::Provider { float: false, .. } => "minecraft:context_int_provider",
             Self::Function => "minecraft:function",
             Self::FloatRange => "minecraft:float_range",
             Self::IntRange => "minecraft:int_range",
@@ -171,11 +180,11 @@ impl CommandArgument {
                 out.put_f64(max);
             }
             Self::Vec2 => out.put_bool(true),
-            Self::LootPredicate | Self::SlotSource => {
-                let key = if matches!(self, Self::SlotSource) {
-                    "minecraft:command_slot_source"
-                } else {
-                    "minecraft:command_predicate"
+            Self::LootPredicate | Self::SlotSource | Self::Provider { .. } => {
+                let key = match self {
+                    Self::SlotSource => "minecraft:command_slot_source",
+                    Self::Provider { context, .. } => context,
+                    _ => "minecraft:command_predicate",
                 };
                 let id = StaticRegistry::get("minecraft:context_key_set")
                     .and_then(|registry| registry.id_of(key))

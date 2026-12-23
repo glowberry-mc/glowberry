@@ -63,7 +63,7 @@ impl Game {
     /// Mobs, armour stands, displays and vehicles glide to a new place on
     /// screen, so their usual updates do. The rest have to be told to go there at once, and some
     /// only ever send a position when they appear.
-    fn show_put(&self, slot: Slot) {
+    pub(super) fn show_put(&self, slot: Slot) {
         if !slot.is_mob() && !matches!(slot.pool(), BOATS | CARTS | STANDS | PROPS) {
             let id = self.entities.identity(slot).0;
             self.broadcast_entity(id, self.put_packet(slot));
@@ -86,7 +86,7 @@ impl Game {
 
     /// Seats everyone aboard once their mount has been put somewhere. A
     /// player's client moves its own mount, so it has to be told of both.
-    fn seat_riders(&mut self, id: i32, turned: Option<[f32; 2]>) {
+    pub(super) fn seat_riders(&mut self, id: i32, turned: Option<[f32; 2]>) {
         let Some(slot) = self.entities.by_id(id) else {
             return;
         };

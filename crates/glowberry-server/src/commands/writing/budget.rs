@@ -103,7 +103,7 @@ impl Budget {
             &Source::Block(pos) => {
                 if let Some(block) = game.world.block_entity(pos) {
                     live.block(&block.data)?;
-                    block.data.save_nbt(pos, game.world.game_time())
+                    block.data.view_nbt(pos, game.world.game_time())
                 } else {
                     Compound::new()
                 }

@@ -2,7 +2,7 @@
 //! They answer clicks and commands, and tell players what changed.
 use bytes::Bytes;
 use glowberry_data::{EntityTypeId, game_event};
-use glowberry_nbt::{Compound, Tag};
+use glowberry_nbt::Tag;
 use glowberry_protocol::{
     encode,
     packets::{
@@ -22,8 +22,7 @@ use super::{
 };
 use crate::entity::{
     PROPS, Slot,
-    prop::{self, Click, Kind, Prop, flag},
-    saved,
+    prop::{Click, Kind, Prop, flag},
 };
 
 /// The metadata in the slots `wanted` picks by number and by whether a
@@ -105,52 +104,6 @@ impl Game {
                 self.entities.prop_mut(slot).lose("text");
             }
         }
-    }
-
-    /// Makes an entity what a command has turned its saved data into. Returns
-    /// false if that fails, which as in vanilla can leave it half done.
-    pub(super) fn edit_prop(&mut self, slot: Slot, mut data: Compound) -> bool {
-        let prop = self.entities.prop(slot);
-        let (id, before) = (prop.id, prop.pos);
-        prop::forget(prop.name(), &mut data, prop.extra.as_deref());
-        // It stays who it is, and without a place it goes to the origin.
-        data.insert("id", prop.name());
-        data.insert("UUID", saved::uuid_words(prop.uuid));
-        let placed = data
-            .list("Pos")
-            .is_some_and(|pos| pos.len() == 3 && pos.iter().all(|n| n.as_double().is_some()));
-        if !placed {
-            data.insert("Pos", vec![Tag::Double(0.0); 3]);
-        }
-        let Some(mut edited) = saved::read_prop(&data, prop.velocity(), prop.rotation) else {
-            return false;
-        };
-        if edited.is_lost() {
-            self.entities.prop_mut(slot).become_lost(edited);
-            self.entities.refile(slot, before);
-            return false;
-        }
-        // Text it can't make out leaves what was there.
-        let text = data
-            .remove("text")
-            .filter(|tag| matches!(tag, Tag::String(_) | Tag::List(_) | Tag::Compound(_)));
-        let prop = self.entities.prop_mut(slot);
-        if let (Kind::Text(old), Some(new)) = (&prop.kind, edited.words_mut()) {
-            new.text = old.text.clone();
-            if let Some(raw) = prop.kept("text").cloned() {
-                edited.keep("text", raw);
-            }
-        }
-        prop.become_edited(edited);
-        let pos = prop.pos;
-        self.entities.refile(slot, before);
-        if let Some(text) = text
-            && self.entities.prop_mut(slot).words_mut().is_some()
-            && let Some(said) = resolve_words(self, Origin::Branch(pos, Some(id)), text)
-        {
-            self.entities.prop_mut(slot).say(said);
-        }
-        true
     }
 
     /// Takes one out of the world on command.

@@ -6,6 +6,7 @@ mod hashed;
 mod persistent;
 mod public;
 mod saved;
+pub use saved::readable_patterns;
 #[cfg(test)]
 mod tests;
 

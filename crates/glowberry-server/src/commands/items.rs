@@ -1,0 +1,321 @@
+//! `/clear` and `/item`. Built to the datapack probe's `clear`, `slots`,
+//! `block_slots` and `items` recordings.
+use super::*;
+use crate::inventory;
+use arguments::Target;
+use slots::Holder;
+
+pub(super) fn register(commands: &mut Dispatcher) {
+    use Builder as B;
+    use CommandArgument as A;
+    let count = |name, min, max| {
+        B::argument(
+            name,
+            A::Integer {
+                min: Some(min),
+                max,
+            },
+        )
+    };
+    let players = A::Entity {
+        single: false,
+        players_only: true,
+    };
+    commands.register(
+        B::literal("clear").requires(2).executes(clear).then(
+            B::argument("targets", players).executes(clear).then(
+                B::argument("item", A::ItemPredicate)
+                    .executes(clear)
+                    .then(count("maxCount", 0, None).executes(clear)),
+            ),
+        ),
+    );
+
+    let mut item = B::literal("item").requires(2);
+    for name in ["replace", "fill", "override"] {
+        let ways = |slots: Builder| {
+            let with = B::argument("item", A::ItemStack)
+                .executes(put)
+                .then(count("count", 1, Some(99)).executes(put));
+            let from = holders(B::literal("from"), "source", "sourceSlots", |slots| {
+                slots.executes(put)
+            });
+            slots.then(from).then(B::literal("with").then(with))
+        };
+        item = item.then(holders(B::literal(name), "target", "slots", ways));
+    }
+    commands.register(item);
+}
+
+/// Whatever has slots, a name for them, and what comes `then`.
+fn holders(
+    node: Builder,
+    name: &'static str,
+    slots: &'static str,
+    then: impl Fn(Builder) -> Builder,
+) -> Builder {
+    let block = Builder::argument(name, CommandArgument::BlockPos);
+    let entity = Builder::argument(name, vanilla::ENTITIES);
+    let slots = || then(Builder::argument(slots, CommandArgument::SlotSource));
+    node.then(Builder::literal("entity").then(entity.then(slots())))
+        .then(Builder::literal("block").then(block.then(slots())))
+}
+
+fn clear(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+    let targets = match context.get("targets") {
+        Some(_) => context.selection("targets", game, source),
+        None => {
+            vec![Target::Player(source.conn(game).ok_or_else(|| {
+                CommandError::new("permissions.requires.player")
+            })?)]
+        }
+    };
+    let test = match context.get("item") {
+        Some(Argument::ItemPredicate(test)) => Some(test),
+        _ => None,
+    };
+    let limit = match context.get("maxCount") {
+        Some(&Argument::Int(limit)) => Some(limit),
+        _ => None,
+    };
+    let mut names = Vec::new();
+    let mut total = 0i32;
+    for target in targets {
+        let Target::Player(conn) = target else {
+            continue;
+        };
+        let Some(player) = game.all_players_mut().find(|p| p.conn == conn) else {
+            continue;
+        };
+        let matches = |stack: &ItemStack| test.is_none_or(|test| test.matches(stack));
+        total = total.saturating_add(take(player, matches, limit));
+        names.push(Holder::Player(conn).name(game));
+    }
+    let count = names.len() as i32;
+    let (ending, who, failed) = match names.pop() {
+        None => return Err(CommandError::new("argument.entity.notfound.player")),
+        Some(name) if names.is_empty() => ("single", name.into(), "clear.failed.single"),
+        Some(_) => ("multiple", count.into(), "clear.failed.multiple"),
+    };
+    if total == 0 {
+        return Err(CommandError::with_args(failed, [who], None));
+    }
+    context.result.set(Some(total));
+    let done = if limit == Some(0) { "test" } else { "success" };
+    let text = Text::translate(
+        format!("commands.clear.{done}.{ending}"),
+        [total.into(), who],
+    );
+    feedback(game, source, text);
+    Ok(())
+}
+
+/// Takes up to `limit` matching items and returns how many. A limit of zero
+/// counts what there is and leaves it.
+fn take(player: &mut Player, matches: impl Fn(&ItemStack) -> bool, limit: Option<i32>) -> i32 {
+    let mut found = 0i32;
+    let mut from = |stack: &ItemStack| {
+        if stack.is_empty() || !matches(stack) {
+            return None;
+        }
+        let count = match limit {
+            Some(0) => stack.count(),
+            Some(limit) => stack.count().min(limit - found),
+            None => stack.count(),
+        };
+        found += count;
+        (limit != Some(0) && count > 0).then(|| stack.with_count(stack.count() - count))
+    };
+    let slots = inventory::HOTBAR
+        .chain(9..inventory::HOTBAR.start)
+        .chain(inventory::ARMOUR.rev())
+        .chain([inventory::OFF_HAND])
+        .chain(inventory::CRAFTING);
+    let inventory = &mut player.inventory;
+    let mut crafting = false;
+    for slot in slots {
+        if let Some(left) = from(inventory.slot(slot)) {
+            crafting |= inventory::CRAFTING.contains(&slot);
+            inventory.set_slot(slot, left);
+        }
+    }
+    if crafting {
+        inventory.refresh_result();
+    }
+    if let Some(left) = from(player.cursor()) {
+        *player.cursor() = left;
+    }
+    found
+}
+
+/// What `/item` puts in the slots, and how it spreads it.
+fn put(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+    let home = game.dimension();
+    let result = spread(game, source, context);
+    game.enter(home);
+    let text = result?;
+    feedback(game, source, text);
+    Ok(())
+}
+
+fn spread(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<Text, CommandError> {
+    let home = game.dimension();
+    let known = known_item(context)?;
+    let not_a_container = "commands.item.target.not_a_container";
+    let targets = holders_of(game, source, context, "target", not_a_container)?;
+    let sources = match &known {
+        Some(stack) => vec![stack.clone()],
+        None => sources(game, source, context)?,
+    };
+
+    let (name, numbers) = context.slots("slots");
+    let (mut total, mut changed, mut missing) = (0, Vec::new(), true);
+    for (dimension, holder) in targets {
+        game.enter(dimension.unwrap_or(home));
+        holder.unpack(game);
+        let slots = holder.read(game, numbers);
+        missing &= slots.is_empty();
+        let mut stacks: Vec<_> = if context.has_literal("fill") {
+            let every = sources.iter().cycle().cloned();
+            slots.iter().map(|(slot, _)| *slot).zip(every).collect()
+        } else {
+            let rest = if context.has_literal("override") {
+                slots.len()
+            } else {
+                0
+            };
+            let once = sources
+                .iter()
+                .cloned()
+                .chain(std::iter::repeat_n(ItemStack::EMPTY, rest));
+            slots.iter().map(|(slot, _)| *slot).zip(once).collect()
+        };
+        holder.write(game, &mut stacks);
+        if !stacks.is_empty() {
+            total += stacks.len() as i32;
+            changed.push(holder);
+        }
+    }
+    if missing {
+        return Err(CommandError::with_args(
+            "commands.item.target.no_such_slot",
+            [name.to_owned().into()],
+            None,
+        ));
+    }
+    if changed.is_empty() {
+        return Err(match known {
+            Some(stack) => CommandError::with_args(
+                "commands.item.target.failed.known_item",
+                [format!("{} {}", stack.count(), stack.item().name()).into()],
+                None,
+            ),
+            None => CommandError::new("commands.item.target.failed"),
+        });
+    }
+    context.result.set(Some(total));
+
+    let (kind, mut args) = match changed.as_slice() {
+        [Holder::Block(container)] => {
+            let (pos, _) = container.positions();
+            let args = vec![total.into(), pos.x.into(), pos.y.into(), pos.z.into()];
+            ("block.replace.success", args)
+        }
+        [holder] => {
+            let name = holder.name(game);
+            (
+                "entity.replace.success.single",
+                vec![total.into(), name.into()],
+            )
+        }
+        many => (
+            "entity.replace.success.multiple",
+            vec![(many.len() as i32).into()],
+        ),
+    };
+    let mut key = format!("commands.item.{kind}");
+    if let Some(stack) = known {
+        key.push_str(".known_item");
+        args.push(names::item_display_name(&stack).into());
+    }
+    Ok(Text::translate(key, args))
+}
+
+/// The stack after `with`, or nothing for `from`.
+fn known_item(context: &Context<'_>) -> Result<Option<ItemStack>, CommandError> {
+    let Some(Argument::ItemStack(item)) = context.get("item") else {
+        return Ok(None);
+    };
+    let count = match context.get("count") {
+        Some(&Argument::Int(count)) => count,
+        _ => 1,
+    };
+    let most = if item.is_empty() {
+        1
+    } else {
+        inventory::max_size(item)
+    };
+    if count > most {
+        return Err(CommandError::with_args(
+            "arguments.item.overstacked",
+            [item.item().name().into(), most.into()],
+            None,
+        ));
+    }
+    Ok(Some(if item.is_empty() {
+        ItemStack::EMPTY
+    } else {
+        item.with_count(count)
+    }))
+}
+
+/// What is in the slots after `from`, empty ones and all.
+fn sources(
+    game: &mut Game,
+    source: Sender,
+    context: &Context<'_>,
+) -> Result<Vec<ItemStack>, CommandError> {
+    let home = game.dimension();
+    let holders = holders_of(game, source, context, "source", slots::NO_SOURCE)?;
+    let (name, numbers) = context.slots("sourceSlots");
+    let mut stacks = Vec::new();
+    for (dimension, holder) in holders {
+        game.enter(dimension.unwrap_or(home));
+        holder.unpack(game);
+        stacks.extend(
+            holder
+                .read(game, numbers)
+                .into_iter()
+                .map(|(_, stack)| stack),
+        );
+    }
+    game.enter(home);
+    if stacks.is_empty() {
+        return Err(CommandError::with_args(
+            "commands.item.source.no_such_slot",
+            [name.to_owned().into()],
+            None,
+        ));
+    }
+    Ok(stacks)
+}
+
+fn holders_of(
+    game: &Game,
+    source: Sender,
+    context: &Context<'_>,
+    key: &str,
+    not_a_container: &'static str,
+) -> Result<Vec<(Option<Dimension>, Holder)>, CommandError> {
+    if let Some(Argument::Position(_)) = context.get(key) {
+        return Ok(vec![(
+            None,
+            Holder::block(game, source, context, key, not_a_container)?,
+        )]);
+    }
+    let targets = context.selection(key, game, source);
+    if targets.is_empty() {
+        return Err(CommandError::new("argument.entity.notfound.entity"));
+    }
+    Ok(targets.into_iter().map(Holder::of).collect())
+}

@@ -56,7 +56,7 @@ Run `python3 tools/admin-probe/command_blocks.py "$ref/<mode>" <mode>` in the re
 | `restart` | A running chain and what is saved, before and after a restart |
 | `watch` | What other players are sent of an item with a command in it, whether a player or a mob holds it, it lies on the ground or a block shows it. Edits of blocks and carts from far away, and merges that only change the id or coordinates |
 
-Some steps race the server's ticks and can land one step later. Glowberry has no `/clear` and doesn't answer `block_entity_tag_query`, which shows in `players` and `carts`. It also differs on purpose where vanilla shows a command to players who can't edit it: pick block with data and a cart's metadata reach operators only, an item's entity data takes level 2, and `watch` finds no command in what other players are sent of an item.
+Some steps race the server's ticks and can land one step later. Glowberry doesn't answer `block_entity_tag_query`, which shows in `players` and `carts`. It also differs on purpose where vanilla shows a command to players who can't edit it: pick block with data and a cart's metadata reach operators only, an item's entity data takes level 2, and `watch` finds no command in what other players are sent of an item.
 
 ## Forced chunks, searches and spreads
 

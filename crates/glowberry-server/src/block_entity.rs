@@ -26,8 +26,10 @@ pub mod brewing;
 pub mod campfire;
 pub mod command;
 pub mod display;
+mod edit;
 pub mod furnace;
 mod hive;
+pub use edit::tidy;
 pub use glowberry_block_updates::{DIRECTION_IDS, MovingBlock, scheduled::LocalPos};
 pub use hive::Hive;
 pub mod writing;
@@ -588,6 +590,25 @@ impl BlockEntityData {
                     Compound::new().with("shared_data", shared),
                 )
             }
+            // What these look like is all in their data.
+            Self::Unmodelled(nbt) if nbt.str("id") == Some("minecraft:banner") => {
+                let mut update = Compound::new().with("components", Compound::new());
+                for key in ["CustomName", "components", "patterns"] {
+                    if let Some(value) = nbt.get(key) {
+                        update.insert(key, value.clone());
+                    }
+                }
+                ("minecraft:banner", update)
+            }
+            Self::Unmodelled(nbt) if nbt.str("id") == Some("minecraft:skull") => {
+                let mut update = Compound::new();
+                for key in ["custom_name", "note_block_sound", "profile"] {
+                    if let Some(value) = nbt.get(key) {
+                        update.insert(key, value.clone());
+                    }
+                }
+                ("minecraft:skull", update)
+            }
             Self::Beacon(beacon) => (
                 "minecraft:beacon",
                 beacon.write(Compound::new(), beacon.level()),
@@ -819,9 +840,8 @@ pub(crate) fn load_items(tag: Option<Tag>, slots: &mut [ItemStack]) {
         let Tag::Compound(item_nbt) = entry else {
             continue;
         };
-        let Some(slot) = item_nbt.byte("Slot").and_then(|s| usize::try_from(s).ok()) else {
-            continue;
-        };
+        // One that doesn't say goes in the first slot.
+        let slot = usize::from(item_nbt.byte("Slot").unwrap_or(0) as u8);
         if let Some(target) = slots.get_mut(slot) {
             match ItemStack::from_nbt(&item_nbt) {
                 Ok(stack) => *target = stack,

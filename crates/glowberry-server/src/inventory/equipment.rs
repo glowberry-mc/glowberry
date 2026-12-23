@@ -12,16 +12,28 @@ pub(crate) struct Wearable {
 }
 
 pub(crate) fn wearable(stack: &ItemStack, wearer: EntityTypeId) -> Option<Wearable> {
+    wearable_by(stack, Some(wearer))
+}
+
+/// What it sounds like going on, whoever puts it on.
+pub(crate) fn sound(stack: &ItemStack) -> Option<SoundEventId> {
+    wearable_by(stack, None)?.sound
+}
+
+fn wearable_by(stack: &ItemStack, wearer: Option<EntityTypeId>) -> Option<Wearable> {
     equipment_slot(stack)?;
+    let is = |test: &dyn Fn(EntityTypeId) -> bool| wearer.is_none_or(test);
     let tagged = |tag: &str| {
-        TagKey::lookup("minecraft:entity_type", tag).is_some_and(|t| t.contains(wearer.0))
+        is(&|wearer| {
+            TagKey::lookup("minecraft:entity_type", tag).is_some_and(|t| t.contains(wearer.0))
+        })
     };
     match crate::enchantments::component(stack, "minecraft:equippable") {
         None => {
             let data = stack.item().default_component("minecraft:equippable")?;
             let allows = |name: &str| {
                 name.strip_prefix('#')
-                    .map_or_else(|| name == wearer.name(), tagged)
+                    .map_or_else(|| is(&|wearer| name == wearer.name()), tagged)
             };
             if let Some(allowed) = data.get("allowed_entities")
                 && !allowed.as_str().is_some_and(allows)
@@ -71,9 +83,9 @@ pub(crate) fn wearable(stack: &ItemStack, wearer: EntityTypeId) -> Option<Wearab
             let accepts = match allowed.as_deref() {
                 None => true,
                 Some(Value::RegistryTag(tag)) => tagged(tag),
-                Some(Value::RegistryList(ids)) => ids
-                    .iter()
-                    .any(|v| matches!(v, Value::VarInt(id) if *id == i32::from(wearer.0))),
+                Some(Value::RegistryList(ids)) => ids.iter().any(|v| {
+                    is(&|wearer| matches!(v, Value::VarInt(id) if *id == i32::from(wearer.0)))
+                }),
                 _ => false,
             };
             accepts.then(|| Wearable {

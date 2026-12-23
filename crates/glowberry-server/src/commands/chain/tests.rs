@@ -176,22 +176,9 @@ fn execute_outcomes_match_vanilla() {
             assert_eq!(actual, [None], "{cmd}");
             continue;
         }
-        let unsupported = ["Fuse", "Invulnerable"]
-            .into_iter()
-            .find(|key| cmd.contains(&format!(" {key} ")));
-        if unsupported.is_some() {
-            assert_eq!(outcomes, [Some(1)], "{cmd}");
-            assert!(actual.is_empty(), "{cmd}");
-        } else {
-            assert_eq!(actual, outcomes, "{cmd}");
-        }
+        assert_eq!(actual, outcomes, "{cmd}");
         if cmd.starts_with("execute ") {
-            let messages = chat_messages(&mut rx);
-            if let Some(key) = unsupported {
-                assert_eq!(messages, [format!("{}: {key}", nbt::UNSUPPORTED)], "{cmd}");
-            } else {
-                assert_eq!(messages, feedback, "{cmd}");
-            }
+            assert_eq!(chat_messages(&mut rx), feedback, "{cmd}");
         }
     }
     let mobs: Vec<_> = game

@@ -103,11 +103,9 @@ impl ItemStack {
             })
             .filter(|&id| id != 0)
             .ok_or(invalid("saved item has an unknown id"))?;
-        let count = match nbt.get("count") {
-            None => 1,
-            Some(Tag::Int(count)) if (1..=99).contains(count) => *count,
-            Some(_) => return Err(invalid("saved item count is not an int from 1 to 99")),
-        };
+        // Vanilla takes any other count for one.
+        let count = nbt.int("count").filter(|count| (1..=99).contains(count));
+        let count = count.unwrap_or(1);
         let patch = match nbt.get("components") {
             None => None,
             Some(Tag::Compound(components)) => read_components(components)?,
@@ -603,6 +601,11 @@ fn profile(data: &Compound) -> Option<ComponentValue> {
         ]
         .into(),
     ))
+}
+
+/// Whether every layer of a banner names a pattern and a colour.
+pub fn readable_patterns(layers: &[Tag]) -> bool {
+    banner_patterns(layers).is_some()
 }
 
 fn banner_patterns(layers: &[Tag]) -> Option<ComponentValue> {

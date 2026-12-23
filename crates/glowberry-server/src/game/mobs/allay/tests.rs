@@ -342,7 +342,7 @@ impl Watch {
                 entities.mob_mut(slot).pos = [n(1), n(2), n(3)];
                 entities.refile(slot, before);
             }
-            // There is no `/item replace` or `/damage` yet.
+            // These stand in for `/item replace` and for `/damage`, which is missing.
             "cmd" if rest.starts_with("item replace entity ") => {
                 let mut stack = match f[6] {
                     "air" => ItemStack::EMPTY,

@@ -48,6 +48,18 @@ pub fn tame(mob: &Mob) -> bool {
             .as_ref()
             .is_some_and(|n| n.bool("Tame") == Some(true))
 }
+/// Whether it has a place for a saddle, or armour on its body, as it is now.
+pub fn bears(mob: &Mob, slot: &str) -> bool {
+    if mob.ty.riding.swims() {
+        return companions::owner(mob).is_some();
+    }
+    slot != "saddle"
+        || match mob.ty.hooks.mount {
+            Some(Donkey | Mule) => tame(mob) && mob.age >= 0,
+            None | Some(Camel) => mob.ty.riding.saddle.is_none() || mob.age >= 0,
+            _ => true,
+        }
+}
 pub fn columns(mob: &Mob) -> u8 {
     if !mob
         .extra
@@ -122,6 +134,9 @@ fn write(mob: &Mob, nbt: &mut Compound) {
     let kind = mob.ty.hooks.mount.unwrap();
     nbt.insert("Temper", i32::from(mob.state[0]));
     nbt.insert("Tame", tame(mob));
+    if columns(mob) > 0 && !nbt.contains("Items") {
+        nbt.insert("Items", Tag::list(Vec::<Tag>::new()));
+    }
     if kind.llama() {
         nbt.insert("Strength", i32::from(mob.state[1]));
         nbt.insert("Variant", i32::from(mob.variant));
@@ -389,6 +404,7 @@ static WANDERING_TRADER: MobType = MobType {
     sounds: &sounds!("wandering_trader"),
     hooks: MobHooks {
         experience: Some(|_, _| 0),
+        pockets: 8,
         read_field: Some(|mob, key, value| {
             if key != "Offers" {
                 return false;

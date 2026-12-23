@@ -88,6 +88,8 @@ enum HoverEvent {
         name: Text,
     },
     Text(Text),
+    /// A saved stack.
+    Item(Compound),
 }
 
 /// Named colours stay as written. Hexadecimal input may have leading
@@ -175,6 +177,11 @@ impl Text {
         self
     }
 
+    pub fn hover_item(mut self, saved: Compound) -> Self {
+        self.hover_event = Some(Box::new(HoverEvent::Item(saved)));
+        self
+    }
+
     pub fn hover_text(mut self, text: Text) -> Self {
         self.hover_event = Some(Box::new(HoverEvent::Text(text)));
         self
@@ -257,6 +264,13 @@ impl Text {
                 HoverEvent::Text(text) => Compound::new()
                     .with("action", "show_text")
                     .with("value", text.to_nbt()),
+                HoverEvent::Item(saved) => {
+                    let mut shown = saved.clone();
+                    if shown.int("count") == Some(1) {
+                        shown.remove("count");
+                    }
+                    shown.with("action", "show_item")
+                }
             };
             fields.insert("hover_event", compound);
         }

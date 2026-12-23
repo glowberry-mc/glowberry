@@ -6,18 +6,22 @@ mod advancement;
 mod arguments;
 mod border;
 mod chain;
+mod compute;
 mod data;
 mod effects;
 mod experience;
 mod feedback;
 mod forceload;
 pub(super) mod functions;
+mod item_test;
+mod items;
 pub(super) mod later;
 mod locate;
 mod loot;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod management;
 mod names;
+pub(super) mod path;
 pub(super) mod profiles;
 mod random;
 mod recipe;
@@ -27,6 +31,8 @@ pub(super) mod remote;
 mod replay;
 mod run;
 mod scoreboard;
+mod slots;
+pub(super) mod snbt;
 mod spread;
 mod stopwatch;
 mod summon;
@@ -69,7 +75,7 @@ pub(super) use names::entity_display_name;
 
 pub(super) fn saved_compound(snbt: &str) -> Option<glowberry_nbt::Compound> {
     let mut reader = Cursor::new(snbt, 0);
-    let value = arguments::parse_compound(&mut reader).ok()?;
+    let value = snbt::parse_compound(&mut reader).ok()?;
     reader.rest().trim().is_empty().then_some(value)
 }
 
@@ -81,7 +87,7 @@ pub(super) fn probe_item(input: &str) -> glowberry_protocol::item::ItemStack {
 
 #[cfg(test)]
 pub(super) fn probe_tag(snbt: &str) -> glowberry_nbt::Compound {
-    arguments::parse_compound(&mut Cursor::new(snbt, 0))
+    snbt::parse_compound(&mut Cursor::new(snbt, 0))
         .unwrap_or_else(|e| panic!("{} in {snbt}", e.key))
 }
 
@@ -197,6 +203,11 @@ impl Sender {
             Self::Player(i) => system(&game.players[i], text),
             Self::Console => remote::console_reply(game, &text),
         }
+    }
+
+    /// Whether anybody is told what a command did.
+    fn is_heard(self) -> bool {
+        !matches!(self, Self::Branch(branch) if branch.silent)
     }
 
     /// Says why a command failed.
@@ -344,6 +355,7 @@ impl Commands {
         let mut dispatcher = Dispatcher::new();
         vanilla::register(&mut dispatcher, &has_feature);
         loot::register(&mut dispatcher);
+        items::register(&mut dispatcher);
         #[cfg(feature = "plugins")]
         if !crate::host::embedded() {
             dispatcher.register(Builder::literal("glowberry").requires(4).then(
@@ -1315,9 +1327,14 @@ enum Argument<'a> {
     Eyes(bool),
     GameMode(play::GameMode),
     ItemStack(ItemStack),
-    ItemPredicate(chain::slots::Predicate),
-    NbtPath(std::rc::Rc<chain::nbt::Path>),
+    ItemPredicate(item_test::ItemTest),
+    /// The name of some slots, and their numbers.
+    Slots(&'a str, Vec<usize>),
+    /// A number to work out, and whether it is a float.
+    Provider(Box<compute::Provider>, bool),
+    NbtPath(std::rc::Rc<path::Path>),
     NbtCompound(glowberry_nbt::Compound),
+    NbtTag(glowberry_nbt::Tag),
     Dimension(Dimension),
 }
 
@@ -1448,9 +1465,9 @@ fn parse_arg<'a>(
             }
             Argument::Double(n)
         }
-        CommandArgument::NbtPath => Argument::NbtPath(chain::nbt::Path::parse(reader)?),
+        CommandArgument::NbtPath => Argument::NbtPath(path::Path::parse(reader)?),
         CommandArgument::LootPredicate if reader.peek() == Some('{') => {
-            Argument::NbtCompound(arguments::parse_compound(reader)?)
+            Argument::NbtCompound(snbt::parse_compound(reader)?)
         }
         CommandArgument::LootPredicate => {
             let id = arguments::normalise_id(arguments::parse_resource_location(reader)?);
@@ -1472,22 +1489,22 @@ fn parse_arg<'a>(
             Argument::String(id)
         }
         CommandArgument::Function => Argument::String(arguments::parse_function(reader)?.into()),
-        CommandArgument::Heightmap
-        | CommandArgument::SlotSource
-        | CommandArgument::ItemPredicate => {
+        CommandArgument::Heightmap => {
             let text = reader.rest().split(' ').next().unwrap_or_default();
             if text.is_empty() {
                 return Err(reader.error("parsing.string.expected"));
             }
             reader.pos += text.len();
-            if matches!(kind, CommandArgument::ItemPredicate) {
-                return Ok(Argument::ItemPredicate(chain::slots::Predicate::parse(
-                    text,
-                )?));
-            }
             Argument::String(Cow::Borrowed(text))
         }
-        CommandArgument::Style => Argument::NbtCompound(arguments::parse_compound(reader)?),
+        CommandArgument::ItemPredicate => {
+            Argument::ItemPredicate(item_test::ItemTest::parse(reader)?)
+        }
+        CommandArgument::Provider { float, .. } => {
+            Argument::Provider(Box::new(compute::Provider::parse(reader, float)?), float)
+        }
+        CommandArgument::SlotSource => slots::parse(reader)?,
+        CommandArgument::Style => Argument::NbtCompound(snbt::parse_compound(reader)?),
         CommandArgument::ScoreHolder { .. }
         | CommandArgument::Criteria
         | CommandArgument::Operation
@@ -1557,7 +1574,7 @@ fn parse_arg<'a>(
                 reader.pos = start;
                 if reader.peek() == Some('{') {
                     Ok(Text::from_nbt(glowberry_nbt::Tag::compound(
-                        arguments::parse_compound(reader)?,
+                        snbt::parse_compound(reader)?,
                     )))
                 } else {
                     Err(error)
@@ -1633,7 +1650,8 @@ fn parse_arg<'a>(
         CommandArgument::ResourceId | CommandArgument::Resource(_) => {
             Argument::String(arguments::parse_resource_location(reader)?.into())
         }
-        CommandArgument::NbtCompound => Argument::NbtCompound(arguments::parse_compound(reader)?),
+        CommandArgument::NbtTag => Argument::NbtTag(snbt::parse(reader)?),
+        CommandArgument::NbtCompound => Argument::NbtCompound(snbt::parse_compound(reader)?),
         CommandArgument::Time { min } => Argument::Int(arguments::parse_time(reader, min)?),
         CommandArgument::GameMode => {
             let start = reader.pos;

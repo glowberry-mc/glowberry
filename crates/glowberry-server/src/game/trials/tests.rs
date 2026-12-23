@@ -265,7 +265,7 @@ impl Replay {
         let BlockPos { x, y, z } = plot.site;
         let number = |i: usize| f[i].parse::<f64>().unwrap();
         match verb {
-            // There is no `/data merge` yet.
+            // Written straight in, which skips the reply.
             "cmd" if rest.starts_with("data merge ") => {
                 let nbt = probe_tag(&rest[rest.find('{').unwrap()..]);
                 let saved = game

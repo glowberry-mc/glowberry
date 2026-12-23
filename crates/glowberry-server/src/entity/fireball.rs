@@ -12,7 +12,7 @@ pub const SMALL_NAME: &str = "minecraft:small_fireball";
 pub const LARGE_NAME: &str = "minecraft:fireball";
 pub const SKULL_NAME: &str = "minecraft:wither_skull";
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum Blast {
     Fireball(i8),
     Skull { blue: bool },
@@ -106,6 +106,11 @@ impl Fireball {
         } else {
             SMALL_NAME
         }
+    }
+
+    /// Whether it looks like an item that commands can swap.
+    pub fn holds_item(&self) -> bool {
+        self.thrown.is_none() && !matches!(self.blast, Some(Blast::Skull { .. }))
     }
 
     pub fn carry(&mut self, stack: &ItemStack) {

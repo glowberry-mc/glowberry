@@ -3,23 +3,7 @@ use super::*;
 pub(super) const UPDATE_INTERVAL: u32 = 3;
 
 fn metadata(cart: &Cart) -> Bytes {
-    let name = cart
-        .data()
-        .and_then(|n| n.get("CustomName"))
-        .cloned()
-        .map(glowberry_protocol::Text::from_nbt);
-    let mut values = SmallVec::<[_; 6]>::new();
-    if let Some(name) = &name {
-        values.push((
-            play::ENTITY_CUSTOM_NAME,
-            EntityData::OptionalText(Some(name)),
-        ));
-        let visible = cart
-            .data()
-            .and_then(|n| n.bool("CustomNameVisible"))
-            .unwrap_or(false);
-        values.push((play::ENTITY_CUSTOM_NAME_VISIBLE, EntityData::Bool(visible)));
-    }
+    let mut values = SmallVec::<[_; 4]>::new();
     values.push((8, EntityData::VarInt(i32::from(cart.hurt_ticks))));
     values.push((
         9,

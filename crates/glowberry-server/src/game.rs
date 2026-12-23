@@ -58,6 +58,7 @@ use crate::{
 mod advancements;
 pub(crate) mod adventure;
 mod beacons;
+pub(crate) use beacons::beacon_grants;
 mod boats;
 mod bows;
 mod brush;
@@ -80,6 +81,7 @@ mod cooldowns;
 mod crystals;
 mod death_protection;
 mod dimensions;
+mod edits;
 pub(crate) mod effects;
 #[cfg(feature = "embedded")]
 pub mod embedded;
@@ -131,6 +133,7 @@ mod riding;
 mod shriekers;
 mod sleep;
 mod spawners;
+pub(crate) use spawners::spawner_defaults;
 mod spawning;
 mod stands;
 mod statistics;
@@ -519,6 +522,14 @@ pub(crate) struct Player {
 }
 
 impl Player {
+    /// The stack on the cursor, in whichever menu is open.
+    fn cursor(&mut self) -> &mut ItemStack {
+        match &mut self.open_container {
+            Some(menu) => &mut menu.carried,
+            None => &mut self.inventory.carried,
+        }
+    }
+
     fn send<P: Clientbound>(&self, packet: &P) {
         self.send_bytes(encode(packet));
     }

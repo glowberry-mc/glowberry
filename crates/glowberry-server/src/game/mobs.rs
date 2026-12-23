@@ -106,6 +106,8 @@ impl Game {
                 crate::entity::ominous::NAME,
                 "minecraft:evoker_fangs",
                 crate::entity::painting::NAME,
+                crate::entity::crystal::NAME,
+                crate::entity::eye::NAME,
                 "minecraft:item_frame",
                 "minecraft:glow_item_frame",
                 crate::entity::stand::NAME,
@@ -129,6 +131,8 @@ impl Game {
                 | crate::entity::ominous::NAME
                 | "minecraft:evoker_fangs"
                 | crate::entity::painting::NAME
+                | crate::entity::crystal::NAME
+                | crate::entity::eye::NAME
                 | "minecraft:item_frame"
                 | "minecraft:glow_item_frame"
                 | crate::entity::stand::NAME

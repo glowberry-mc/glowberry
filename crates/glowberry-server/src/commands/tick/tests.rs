@@ -354,12 +354,9 @@ fn trees_match_vanilla() {
     assert_eq!(compared, 23);
 }
 
-/// What a recording's sampler stores. There is no `/data modify` yet, so
-/// those lines are read here.
+/// What a recording's sampler stores.
 fn sample(replay: &mut Replay, sampler: &str) -> Compound {
-    const STORAGE: &str = "probe:s";
-    let mut copied = Vec::new();
-    // Nor can a selector look at `nbt`.
+    // A selector can't look at `nbt` yet.
     let sampler = sampler
         .replace(
             r#"if entity @a[nbt={Dimension:"minecraft:the_nether"}]"#,
@@ -370,51 +367,13 @@ fn sample(replay: &mut Replay, sampler: &str) -> Compound {
             "tag=!item,tag=!old",
         );
     for line in sampler.lines() {
-        let Some(copy) = line.strip_prefix("data modify storage probe:s v") else {
-            replay.say(0, line, 4);
-            continue;
-        };
-        if let Some((key, from)) = copy.split_once(" set from block ") {
-            let words: Vec<_> = from.split(' ').collect();
-            let [x, y, z] = [0, 1, 2].map(|word| words[word].parse().unwrap());
-            let pos = BlockPos::new(x, y, z);
-            let world = &replay.game.world;
-            let Some(block) = world.block_entity(pos) else {
-                continue;
-            };
-            let data = Tag::compound(block.data.save_nbt(pos, world.game_time()));
-            let path = chain::nbt::Path::parse(&mut Cursor::new(words[3], 0))
-                .ok()
-                .unwrap();
-            if let Ok(value) = path.only(&data) {
-                copied.push((key[1..].to_owned(), value.into_owned()));
-            }
-            continue;
-        }
-        let Some((key, from)) = copy.split_once(" set from entity ") else {
-            replay
-                .game
-                .world
-                .store_command_data(STORAGE, Compound::new());
-            continue;
-        };
-        replay.chat();
-        replay.say(0, &format!("data get entity {from}"), 4);
-        let shown = plain(&replay.chat()[0]);
-        // Nothing to copy is no error here.
-        if let Some((_, value)) = shown.split_once("entity data: ") {
-            let value = super::super::probe_tag(&format!("{{v:{value}}}"));
-            copied.push((key[1..].to_owned(), value.get("v").unwrap().clone()));
-        }
+        replay.say(0, line, 4);
     }
-    let stored = replay.game.world.command_storage(STORAGE);
-    let mut all = stored
+    replay.chat();
+    let stored = replay.game.world.command_storage("probe:s");
+    stored
         .and_then(|stored| stored.compound("v").cloned())
-        .unwrap_or_default();
-    for (key, value) in copied {
-        all.insert(key, value);
-    }
-    all
+        .unwrap_or_default()
 }
 
 /// Plays a recording where every sample says how many ticks Alice has had,

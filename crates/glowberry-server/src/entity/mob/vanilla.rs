@@ -475,7 +475,8 @@ pub(crate) fn sheared(mob: &Mob) -> bool {
 fn read_sheep(mob: &mut Mob, key: &str, value: &Tag) -> bool {
     match key {
         "Color" => {
-            mob.state[0] = (mob.state[0] & SHEARED) | (value.as_byte().unwrap_or(0) as u8 & COLOUR);
+            let colour = value.as_byte().filter(|colour| (0..16).contains(colour));
+            mob.state[0] = (mob.state[0] & SHEARED) | colour.unwrap_or(0) as u8;
         }
         "Sheared" => {
             mob.state[0] = (mob.state[0] & COLOUR)

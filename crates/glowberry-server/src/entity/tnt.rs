@@ -62,7 +62,10 @@ impl PrimedTnt {
 
     /// One tick of movement. Returns whether the fuse has run out.
     pub fn advance(&mut self, terrain: &dyn Terrain) -> bool {
-        self.velocity[1] -= 0.04;
+        let extra = self.extra.as_ref();
+        if extra.is_none_or(|extra| extra.bool("NoGravity") != Some(true)) {
+            self.velocity[1] -= 0.04;
+        }
         let wanted = self.velocity;
         let moved = physics::collide(terrain, &self.bounds(), wanted);
         moved.apply_to(&mut self.pos, wanted);

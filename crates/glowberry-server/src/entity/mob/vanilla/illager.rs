@@ -147,6 +147,7 @@ const ARCHER: MobType = MobType {
     }),
     sounds: &sounds!("pillager"),
     hooks: MobHooks {
+        pockets: 5,
         cluster_limit: 1,
         equipment_pickup: EquipmentPickup::None,
         preferred_weapons: Some(tags::item::PILLAGER_PREFERRED_WEAPONS),

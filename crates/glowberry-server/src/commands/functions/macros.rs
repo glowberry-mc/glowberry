@@ -5,7 +5,7 @@ use std::borrow::Cow;
 
 use glowberry_nbt::{Compound, Tag};
 
-use super::{super::data, Command, MAX_COMMAND};
+use super::{super::snbt, Command, MAX_COMMAND};
 
 /// A line's text up to each variable, then the variable's name.
 fn parts(line: &str) -> impl Iterator<Item = Result<(&str, Option<&str>), ()>> {
@@ -78,7 +78,7 @@ fn text_of(value: &Tag) -> Option<Cow<'_, str>> {
         Tag::Double(n) => decimal(*n),
         Tag::String(text) => return Some(Cow::Borrowed(text)),
         // UTF-8 takes up to three bytes for one of the units a line counts.
-        other => data::snbt_within(other, 3 * MAX_COMMAND)?,
+        other => snbt::write(other, 3 * MAX_COMMAND)?,
     }))
 }
 

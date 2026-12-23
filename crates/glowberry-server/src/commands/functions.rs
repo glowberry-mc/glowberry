@@ -288,13 +288,13 @@ fn stored(
     sender: Sender,
     context: &Context<'_>,
 ) -> Result<Compound, CommandError> {
-    let data = Address::bind(game, sender, context, "source")?
-        .load(game)
-        .ok_or_else(|| CommandError::new("argument.entity.notfound.entity"))?;
-    let Some(Argument::NbtPath(path)) = context.get("path") else {
-        return Ok(data);
-    };
-    match path.only(&Tag::compound(data))?.into_owned() {
+    let found = Address::bind(game, sender, context, "source")?.view(game, |data| {
+        let Some(Argument::NbtPath(path)) = context.get("path") else {
+            return Ok(data.clone());
+        };
+        path.only(data).map(Cow::into_owned)
+    })??;
+    match found {
         Tag::Compound(arguments) => Ok(*arguments),
         other => Err(CommandError::with_args(
             "commands.function.error.argument_not_compound",

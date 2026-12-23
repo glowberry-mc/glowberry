@@ -69,23 +69,28 @@ pub(super) fn pairing(crystal: &Crystal) -> SmallVec<[Bytes; 3]> {
         velocity: crystal.velocity,
     });
     let mut packets = smallvec![add];
+    packets.extend(metadata(crystal, false));
+    packets
+}
+
+/// Its beam and base, or just what a client wouldn't assume.
+pub(super) fn metadata(crystal: &Crystal, all: bool) -> Option<Bytes> {
     let mut values = SmallVec::<[_; 2]>::new();
-    if crystal.beam.is_some() {
+    if all || crystal.beam.is_some() {
         values.push((
             play::CRYSTAL_BEAM,
             EntityData::OptionalBlockPos(crystal.beam),
         ));
     }
-    if !crystal.base {
-        values.push((play::CRYSTAL_BASE, EntityData::Bool(false)));
+    if all || !crystal.base {
+        values.push((play::CRYSTAL_BASE, EntityData::Bool(crystal.base)));
     }
-    if !values.is_empty() {
-        packets.push(encode(&play::SetEntityData {
+    (!values.is_empty()).then(|| {
+        encode(&play::SetEntityData {
             entity_id: crystal.id,
             values: &values,
-        }));
-    }
-    packets
+        })
+    })
 }
 
 #[cfg(test)]

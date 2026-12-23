@@ -331,6 +331,20 @@ pub struct Memories {
     pub other: Option<Box<Compound>>,
 }
 
+/// A villager's home, its job sites and its bell.
+pub type Places = [Option<Place>; 4];
+
+impl Memories {
+    pub fn places(&self) -> Places {
+        [
+            self.home,
+            self.job_site,
+            self.potential_job_site,
+            self.meeting_point,
+        ]
+    }
+}
+
 const PLACES: [&str; 4] = [
     "minecraft:home",
     "minecraft:job_site",
@@ -344,7 +358,7 @@ const TIMES: [&str; 3] = [
 ];
 
 impl Memories {
-    fn places(&mut self) -> [&mut Option<Place>; 4] {
+    pub fn places_mut(&mut self) -> [&mut Option<Place>; 4] {
         [
             &mut self.home,
             &mut self.job_site,
@@ -372,7 +386,7 @@ impl Memories {
             let read = value.is_some_and(|value| {
                 if let Some(index) = PLACES.iter().position(|name| *name == key) {
                     read_place(value).is_some_and(|place| {
-                        *self.places()[index] = Some(place);
+                        *self.places_mut()[index] = Some(place);
                         true
                     })
                 } else if let Some(index) = TIMES.iter().position(|name| *name == key) {
@@ -394,7 +408,7 @@ impl Memories {
     fn write(&self) -> Compound {
         let mut memories = Compound::new();
         let mut this = self.clone();
-        for (name, place) in PLACES.iter().zip(this.places()) {
+        for (name, place) in PLACES.iter().zip(this.places_mut()) {
             if let Some(place) = place {
                 memories.insert(*name, Compound::new().with("value", write_place(*place)));
             }
@@ -697,10 +711,13 @@ impl Villager {
                 };
                 let kind = data.str("type").unwrap_or("minecraft:plains");
                 let profession = data.str("profession").unwrap_or("minecraft:none");
-                let (Some(kind), Some(profession)) = (
-                    registry_id("minecraft:villager_type", kind),
-                    registry_id("minecraft:villager_profession", profession),
-                ) else {
+                let Some(kind) = registry_id("minecraft:villager_type", kind) else {
+                    return false;
+                };
+                // A job nobody has heard of is no job.
+                let profession = registry_id("minecraft:villager_profession", profession)
+                    .or_else(|| registry_id("minecraft:villager_profession", "minecraft:none"));
+                let Some(profession) = profession else {
                     return false;
                 };
                 let level = data.int("level").unwrap_or(1);
@@ -812,7 +829,7 @@ impl Villager {
                     Tag::list(
                         offers
                             .iter()
-                            .map(|o| Tag::compound(write_offer(o, None)))
+                            .map(|o| Tag::compound(write_offer(o)))
                             .collect::<Vec<_>>(),
                     ),
                 ),
@@ -867,8 +884,9 @@ fn read_offers(value: &Tag) -> Option<Vec<Offer>> {
             let entry = entry.as_compound()?;
             let cost = |key| {
                 let cost = entry.compound(key)?;
-                let stack = ItemStack::from_nbt(cost).ok()?;
-                (cost.int("count").is_some() && !stack.is_empty()).then_some(stack)
+                ItemStack::from_nbt(cost)
+                    .ok()
+                    .filter(|stack| !stack.is_empty())
             };
             // Vanilla leaves out fields at their defaults.
             let int = |key, default| match entry.get(key) {
@@ -897,12 +915,27 @@ fn read_offers(value: &Tag) -> Option<Vec<Offer>> {
                 xp: int("xp", 1)?,
             };
             // Anything else stays with the villager's unread NBT.
-            (write_offer(&offer, Some(entry)) == *entry).then_some(offer)
+            const FIELDS: [&str; 10] = [
+                "buy",
+                "buyB",
+                "sell",
+                "uses",
+                "maxUses",
+                "rewardExp",
+                "specialPrice",
+                "demand",
+                "priceMultiplier",
+                "xp",
+            ];
+            entry
+                .iter()
+                .all(|(key, _)| FIELDS.contains(&key))
+                .then_some(offer)
         })
         .collect()
 }
 
-fn write_offer(offer: &Offer, source: Option<&Compound>) -> Compound {
+fn write_offer(offer: &Offer) -> Compound {
     let stack = |stack: &ItemStack| stack.to_nbt(|_| {}).unwrap_or_default();
     let mut nbt = Compound::new().with("buy", stack(&offer.buy));
     if !offer.buy_b.is_empty() {
@@ -933,7 +966,7 @@ fn write_offer(offer: &Offer, source: Option<&Compound>) -> Compound {
         ("xp", Tag::Int(offer.xp), offer.xp != 1),
     ];
     for (key, value, written) in fields {
-        if written || source.is_some_and(|source| source.contains(key)) {
+        if written {
             nbt.insert(key, value);
         }
     }
@@ -1063,7 +1096,7 @@ mod tests {
             trade_offer(0, 16, 50, 0),
         ]
         .iter()
-        .map(|offer| Tag::compound(write_offer(offer, None).with("maxUses", offer.max_uses)))
+        .map(|offer| Tag::compound(write_offer(offer).with("maxUses", offer.max_uses)))
         .collect::<Vec<_>>();
         assert!(villager.read(
             "Offers",

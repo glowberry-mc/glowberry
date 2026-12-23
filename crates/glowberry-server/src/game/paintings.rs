@@ -34,23 +34,29 @@ pub(super) fn pairing(p: &Painting) -> SmallVec<[Bytes; 3]> {
         data: i32::from(direction_id(p.face)),
         velocity: [0.; 3],
     })];
+    packets.extend(metadata(p, false));
+    packets
+}
+
+/// Which way it faces and what it shows, or just what a client wouldn't
+/// assume.
+pub(super) fn metadata(p: &Painting, all: bool) -> Option<Bytes> {
     let mut values = SmallVec::<[_; 2]>::new();
-    if p.face != Direction::South {
+    if all || p.face != Direction::South {
         values.push((play::FRAME_DIRECTION, EntityData::Direction(p.face)));
     }
-    if p.variant.id != 0 {
+    if all || p.variant.id != 0 {
         values.push((
             play::PAINTING_VARIANT,
             EntityData::PaintingVariant(p.variant.id),
         ));
     }
-    if !values.is_empty() {
-        packets.push(encode(&play::SetEntityData {
+    (!values.is_empty()).then(|| {
+        encode(&play::SetEntityData {
             entity_id: p.id,
             values: &values,
-        }));
-    }
-    packets
+        })
+    })
 }
 
 pub(super) fn support_due(ticks: &mut u8) -> bool {

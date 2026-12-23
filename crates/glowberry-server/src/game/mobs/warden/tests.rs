@@ -335,7 +335,7 @@ impl Watch {
                 game.change_advancement(0, avoided(), None, false);
             }
             "cmd" if rest.starts_with("attribute ") => {}
-            // There is no `/item replace` yet.
+            // Stands in for `/item replace`.
             "cmd" if rest.starts_with("item replace entity P0 armor.") => {
                 let slot = if f[4] == "armor.chest" { 6 } else { 7 };
                 let stack = probe_item(&f[6].replace("protection", "'minecraft:protection'"));

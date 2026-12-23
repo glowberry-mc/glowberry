@@ -410,6 +410,7 @@ pub(super) const PIGLIN_TYPE: MobType = MobType {
     initial_state: [0; 5],
     sounds: &sounds!("piglin"),
     hooks: MobHooks {
+        pockets: 8,
         can_target_player: Some(crate::game::mobs::nether::piglin_may_target),
         metadata: Some(|mob, values| {
             values.extend([

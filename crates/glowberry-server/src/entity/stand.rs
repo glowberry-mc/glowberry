@@ -177,6 +177,56 @@ impl Stand {
         was
     }
 
+    /// Takes what an edit changed between two readings of its saved data.
+    pub fn become_edited(&mut self, old: &Self, new: Self, dressed: bool) {
+        const SAVED: u16 = Flags::CLIENT
+            | Flags::INVISIBLE.0
+            | Flags::INVULNERABLE.0
+            | Flags::SILENT.0
+            | Flags::NO_GRAVITY.0
+            | Flags::GROUNDED.0;
+        self.flags.0 ^= (old.flags.0 ^ new.flags.0) & SAVED;
+        macro_rules! take {
+            ($($field:ident),*) => {
+                $(if old.$field != new.$field {
+                    self.$field = new.$field;
+                })*
+            };
+        }
+        take!(
+            pos,
+            vel,
+            fall,
+            gravity,
+            scale,
+            pose,
+            health,
+            disabled,
+            yaw,
+            pitch,
+            fire,
+            air,
+            portal_cooldown,
+            frozen_ticks,
+            death_ticks
+        );
+        let saved = |effects: &Effects| {
+            let mut nbt = Compound::new();
+            effects.save(&mut nbt);
+            nbt
+        };
+        if saved(&old.effects) != saved(&new.effects) {
+            self.effects = new.effects;
+        }
+        if dressed {
+            self.worn = new.worn;
+            self.set(Flags::BOOTS_CHANGED, true);
+        }
+        super::edit::merge(&mut self.extra, &old.extra, &new.extra);
+        self.set(Flags::URGENT, true);
+        self.wake();
+    }
+
     /// Makes the next tick look at everything again.
     pub fn wake(&mut self) {
         self.rest = None;
