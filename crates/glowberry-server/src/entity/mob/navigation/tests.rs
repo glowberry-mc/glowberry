@@ -543,10 +543,10 @@ fn path_recompute_matches_vanilla_probe() {
         (
             "near_lava",
             &[][..],
-            [13.28, 80.00, 8.50],
+            [10.02, 80.00, 8.50],
             false,
             false,
-            true,
+            false,
         ),
         (
             "near_cactus",
@@ -611,6 +611,7 @@ fn path_recompute_matches_vanilla_probe() {
         let mut recompute_ticks = Vec::new();
         let mut detoured = false;
         let mut fell = false;
+        let mut unhurt_until = 0;
 
         let apply_edit =
             |world: &mut World, changes: &mut Changes, pos: BlockPos, state: BlockState| {
@@ -803,7 +804,14 @@ fn path_recompute_matches_vanilla_probe() {
                 recompute_ticks.push(t);
             }
             let step = mob.follow_path(&world, 1.0);
-            mob.tick(&world, None, step, &mut rng);
+            let result = mob.tick(&world, None, step, &mut rng);
+            // The pig near_lava dies on its third burn.
+            if t >= unhurt_until
+                && let Some((_, amount)) = result.damage
+            {
+                mob.health -= amount;
+                unhurt_until = t + 10;
+            }
             if (mob.pos[2] - 8.5).abs() > 1.5 {
                 detoured = true;
             }
@@ -825,55 +833,43 @@ fn path_recompute_matches_vanilla_probe() {
                 mob.pos[1],
                 vanilla.pos[1]
             );
-            // Non-strider mobs do not yet simulate lava drag/damage, so the
-            // pig crosses the single lava block instead of halting at x=10.02
-            // (zero replans in both).
-            if scenario == "near_lava" {
+            assert_eq!(done, vanilla.done, "{scenario}: done");
+            // Pre-existing movement tolerances: cliff-edge stop (0.14 in
+            // floor_removed), the paddling the probe's pig never does (0.04 in
+            // near_water) and partial-route offset before the shortcut opens
+            // (0.024 in shortcut_wall).
+            let x_tol = match scenario {
+                "floor_removed" => 0.15,
+                "near_water" => 0.05,
+                "shortcut_wall" => 0.03,
+                _ => 0.02,
+            };
+            assert!(
+                (mob.pos[0] - vanilla.pos[0]).abs() <= x_tol,
+                "{scenario}: x {:.2} vs vanilla {:.2} (tol {x_tol})",
+                mob.pos[0],
+                vanilla.pos[0]
+            );
+            // Glowberry observes the
+            // settled wall/closed door at tick 25 (from x=5.54, where the
+            // heap breaks south to z=8.82) rather than vanilla's mid-batch
+            // hook on block 1 of the edit (which routes straight until
+            // tick 45 at x=8.42, where the heap breaks north to z=8.18).
+            if matches!(scenario, "wall_late" | "door_closed") {
                 assert!(
-                    (mob.pos[0] - want_pos[0]).abs() <= 0.02
-                        && (mob.pos[2] - want_pos[2]).abs() <= 0.02,
-                    "{scenario}: pos {:?} vs expected {want_pos:?}",
-                    mob.pos
+                    (mob.pos[2] - want_pos[2]).abs() <= 0.02,
+                    "{scenario}: signed z {:.2} vs expected {:.2} (vanilla {:.2})",
+                    mob.pos[2],
+                    want_pos[2],
+                    vanilla.pos[2]
                 );
             } else {
-                assert_eq!(done, vanilla.done, "{scenario}: done");
-                // Pre-existing movement tolerances: cliff-edge stop (0.14 in
-                // floor_removed), water movement (0.04 in near_water), and
-                // partial-route offset before the shortcut opens (0.024 in
-                // shortcut_wall).
-                let x_tol = match scenario {
-                    "floor_removed" => 0.15,
-                    "near_water" => 0.05,
-                    "shortcut_wall" => 0.03,
-                    _ => 0.02,
-                };
                 assert!(
-                    (mob.pos[0] - vanilla.pos[0]).abs() <= x_tol,
-                    "{scenario}: x {:.2} vs vanilla {:.2} (tol {x_tol})",
-                    mob.pos[0],
-                    vanilla.pos[0]
+                    (mob.pos[2] - vanilla.pos[2]).abs() <= 0.02,
+                    "{scenario}: z {:.2} vs vanilla {:.2}",
+                    mob.pos[2],
+                    vanilla.pos[2]
                 );
-                // Glowberry observes the
-                // settled wall/closed door at tick 25 (from x=5.54, where the
-                // heap breaks south to z=8.82) rather than vanilla's mid-batch
-                // hook on block 1 of the edit (which routes straight until
-                // tick 45 at x=8.42, where the heap breaks north to z=8.18).
-                if matches!(scenario, "wall_late" | "door_closed") {
-                    assert!(
-                        (mob.pos[2] - want_pos[2]).abs() <= 0.02,
-                        "{scenario}: signed z {:.2} vs expected {:.2} (vanilla {:.2})",
-                        mob.pos[2],
-                        want_pos[2],
-                        vanilla.pos[2]
-                    );
-                } else {
-                    assert!(
-                        (mob.pos[2] - vanilla.pos[2]).abs() <= 0.02,
-                        "{scenario}: z {:.2} vs vanilla {:.2}",
-                        mob.pos[2],
-                        vanilla.pos[2]
-                    );
-                }
             }
         } else {
             assert_eq!(

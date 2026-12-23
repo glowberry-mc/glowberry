@@ -975,6 +975,13 @@ impl Chunk {
             .get(section_index(x, local_y & 15, z))
     }
 
+    /// Whether a section between two heights has any fluid, from its count alone.
+    pub fn holds_fluid(&self, low: i32, high: i32) -> bool {
+        let section = |y: i32| ((y - self.min_y()) >> 4).max(0) as usize;
+        let last = section(high).min(self.sections.len() - 1);
+        (section(low)..=last).any(|i| self.sections[i].fluids != 0)
+    }
+
     pub fn block_entity(&self, pos: LocalPos) -> Option<&BlockEntity> {
         block_entity::find(&self.block_entities, pos)
     }

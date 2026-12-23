@@ -38,7 +38,7 @@ pub mod rails;
 pub mod redstone;
 use super::{
     Behaviour, BlockWorld, DirectionExt, HORIZONTAL, Host, ItemAction, ItemPlacement,
-    NeighbourChange, Placing, Support, SupportShape, relative,
+    NeighbourChange, Placing, Support, SupportShape, relative, table::Streams,
 };
 use glowberry_data::{
     Aabb, BlockId, BlockState, ItemId, Property, PropertyValue, block,
@@ -574,6 +574,14 @@ pub fn support(name: &str) -> Option<SupportShape> {
         }),
         _ => return None,
     })
+}
+
+pub fn streams(name: &str) -> Streams {
+    match name {
+        "ice" | "frosted_ice" | "brittle_ice" => Streams::Sheds,
+        "cobweb" | "bamboo_sapling" => Streams::Passes,
+        _ => Streams::ByShape,
+    }
 }
 
 /// Blocks that count as solid, or not, whatever their shape says. Signs and

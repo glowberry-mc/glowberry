@@ -4,6 +4,7 @@ use glowberry_data::Aabb;
 use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
 
 use super::{
+    current::Immersion,
     physics::{self, BubbleContact, BubbleSurfaces, Terrain},
     saved::SavedFields,
 };
@@ -12,6 +13,8 @@ use crate::{rng::Rng, world::chunk::MIN_Y};
 /// Half the width of an item's box; it is 0.25 wide and 0.25 tall.
 pub const HALF_WIDTH: f64 = 0.125;
 pub const HEIGHT: f64 = 0.25;
+/// An item floats once its base is this far under a fluid's surface.
+const FLOAT_DEPTH: f64 = 0.1;
 /// Five minutes, after which an item despawns.
 pub const LIFETIME: i16 = 6000;
 /// A pickup delay that never runs out.
@@ -133,9 +136,17 @@ impl DroppedItem {
             self.pickup_delay -= 1;
         }
         let old_pos = self.pos;
+        let old_bbox = self.bbox();
         let old_vel = self.vel;
 
-        match fluid_drag(terrain, self) {
+        let afloat = Immersion::of(terrain, old_bbox);
+        afloat.carry(&mut self.vel);
+        let drag = match (afloat.water(), afloat.lava()) {
+            (Some(depth), _) if depth > FLOAT_DEPTH => Some(f64::from(0.99f32)),
+            (_, Some(depth)) if depth > FLOAT_DEPTH => Some(f64::from(0.95f32)),
+            _ => None,
+        };
+        match drag {
             Some(drag) => {
                 self.vel[0] *= drag;
                 self.vel[2] *= drag;
@@ -171,12 +182,22 @@ impl DroppedItem {
             BubbleSurfaces::new()
         };
 
+        // The current takes hold again wherever the item ends up.
+        let afloat = if self.pos == old_pos {
+            afloat
+        } else {
+            afloat.after(terrain, old_bbox, self.bbox())
+        };
+        afloat.carry(&mut self.vel);
+        // Clients float it in still fluid by themselves.
+        self.sync.urgent |= afloat.flowing();
+
         let change: f64 = (0..3).map(|i| (self.vel[i] - old_vel[i]).powi(2)).sum();
         if change > 0.01 {
             self.sync.urgent = true;
         }
         (
-            (0..3).any(|i| old_pos[i].floor() != self.pos[i].floor()),
+            old_pos.map(physics::cell) != self.pos.map(physics::cell),
             bubbles,
         )
     }
@@ -205,9 +226,7 @@ impl DroppedItem {
         } else {
             physics::collide(terrain, &self.bbox(), wanted)
         };
-        for i in 0..3 {
-            self.pos[i] += moved.delta[i];
-        }
+        moved.apply_to(&mut self.pos, wanted);
         self.on_ground = moved.landed(wanted[1]);
         if moved.collided[0] {
             self.vel[0] = 0.0;
@@ -226,19 +245,19 @@ impl DroppedItem {
             BubbleContact::apply(terrain, self.bbox(), moved.delta, &mut self.vel[1]).surfaces
         };
         let air = f64::from(0.98f32);
-        let mut ground = air;
-        if self.on_ground {
-            let below = BlockPos::new(
-                self.pos[0].floor() as i32,
-                (self.pos[1] - f64::from(0.999999f32)).floor() as i32,
-                self.pos[2].floor() as i32,
-            );
-            let friction = terrain.block(below).block().data().friction;
-            ground = f64::from(0.98f32 * friction);
-        }
+        let landed = self.on_ground.then_some(moved.delta);
+        let bounds = self.bbox();
+        let footing = || physics::footing(terrain, &bounds, landed, physics::LONG_REACH);
+        let floor = self.on_ground.then(footing);
+        let ground = f64::from(0.98f32 * floor.map_or(1.0, |floor| floor.block().data().friction));
         self.vel[0] *= ground;
         self.vel[1] *= air;
         self.vel[2] *= ground;
+        let grip = f64::from(physics::grip(terrain, self.pos, || {
+            floor.unwrap_or_else(footing)
+        }));
+        self.vel[0] *= grip;
+        self.vel[2] *= grip;
         if self.on_ground && self.vel[1] < 0.0 {
             self.vel[1] *= -0.5;
         }
@@ -279,17 +298,6 @@ impl DroppedItem {
         }
         self.vel[axis] = if positive { speed } else { -speed };
     }
-}
-
-/// The drag from water or lava the item floats in, if it is deep enough.
-fn fluid_drag(terrain: &dyn Terrain, item: &DroppedItem) -> Option<f64> {
-    let [x, y, z] = item.pos;
-    let water = physics::fluid_over(terrain, [x, y + 0.1, z])?;
-    Some(if water {
-        f64::from(0.99f32)
-    } else {
-        f64::from(0.95f32)
-    })
 }
 
 #[cfg(test)]

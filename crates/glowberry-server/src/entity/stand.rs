@@ -7,8 +7,8 @@ use glowberry_nbt::Compound;
 use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
 
 use super::{
-    boat::Water,
-    mob::block_at,
+    current::Immersion,
+    mob::{FLOAT_DEPTH, block_at, sink},
     physics::{self, BubbleContact, BubbleSurfaces, Terrain},
 };
 use crate::{effects::Effects, vitals::Landing};
@@ -421,38 +421,20 @@ impl Stand {
         self.is(Flags::MARKER) || self.is(Flags::NO_GRAVITY)
     }
 
-    /// The current a stand is in, if it touches water at all.
-    pub fn water(&self, world: &dyn Terrain) -> Option<[f64; 2]> {
-        let mut bounds = self.bounds();
-        for axis in 0..3 {
-            bounds.min[axis] += 0.001;
-            bounds.max[axis] -= 0.001;
-        }
-        if bounds.min[1] >= bounds.max[1] {
-            return None;
-        }
-        let water = Water::sample(world, bounds, None);
-        water.surface.map(|_| water.current)
-    }
-
-    /// Moves by last tick's velocity, then works out the next. `current` is
-    /// what [`Stand::water`] found and `climbing` whether the feet are on a
+    /// Moves by last tick's velocity, then works out the next. `around` holds
+    /// the fluids it stands in and `climbing` whether the feet are on a
     /// ladder.
     pub fn advance(
         &mut self,
         world: &dyn Terrain,
-        current: Option<[f64; 2]>,
+        around: &Immersion,
         climbing: impl Fn([f64; 3]) -> bool,
     ) -> Moved {
         let mut result = Moved::default();
-        let wet = current.is_some();
-        if let Some([x, z]) = current {
-            let length = x.hypot(z);
-            if length > 0.0 {
-                self.vel[0] += x / length * 0.014;
-                self.vel[2] += z / length * 0.014;
-            }
-        }
+        let wet = around.water().is_some();
+        around.carry(&mut self.vel);
+        // Far enough back to reach whatever it slid off in the last tick.
+        let slide = self.vel.map(|v| v * 2.);
         for speed in &mut self.vel {
             if speed.abs() < 0.003 {
                 *speed = 0.0;
@@ -460,12 +442,16 @@ impl Stand {
         }
         let [x, y, z] = self.pos;
         let below = |depth: f64, [x, y, z]: [f64; 3]| world.block(block_at([x, y - depth, z]));
-        let lava = !wet && physics::fluid_over(world, self.pos) == Some(false);
-        let grip = (!wet && !lava && self.grounded())
-            .then(|| below(0.01, self.pos).block().data().friction);
+        let lava = around.lava().filter(|_| !wet);
+        let grip = (!wet && lava.is_none() && self.grounded()).then(|| {
+            physics::footing(world, &self.bounds(), Some(slide), 0.01)
+                .block()
+                .data()
+                .friction
+        });
         let levitation = self.effects.level("minecraft:levitation");
         let slow = self.effects.level("minecraft:slow_falling") > 0;
-        if climbing(self.pos) && !wet && !lava {
+        if climbing(self.pos) && !wet && lava.is_none() {
             for axis in [0, 2] {
                 self.vel[axis] = self.vel[axis].clamp(-0.15, 0.15);
             }
@@ -495,7 +481,11 @@ impl Stand {
             dx.hypot(dz)
         } as f32;
         let holding = climbing(self.pos);
+        // Water breaks a fall as soon as the stand reaches it.
+        let splashed = dy < 0.0 && Immersion::splashes(world, bounds, self.bounds());
+        let descent = if splashed { 0.0 } else { dy };
         if wet
+            || splashed
             || slow
             || levitation > 0
             || holding
@@ -504,7 +494,7 @@ impl Stand {
             self.fall = 0.0;
         }
         if landed {
-            let distance = std::mem::take(&mut self.fall) + (-dy).max(0.0);
+            let distance = std::mem::take(&mut self.fall) + (-descent).max(0.0);
             let rule = world.landing_rule(below(0.2, self.pos));
             if distance > 0.0 {
                 result.landing = Some(Landing { distance, rule });
@@ -517,18 +507,28 @@ impl Stand {
                     result.bounced = true;
                 }
             }
-        } else if dy < 0.0 && !wet {
-            self.fall -= dy;
+        } else if descent < 0.0 && !wet {
+            self.fall -= descent;
+        }
+        if around.lava().is_some() {
+            self.fall *= 0.5;
         }
         if self.step_distance >= 1.0 / 0.6 && (landed || holding) {
             self.step_distance = 0.0;
             result.stepped = !wet;
         }
+        let falling = self.vel[1] <= 0.0;
         let friction = if wet {
-            self.vel[1] = self.vel[1] * 0.8 - self.gravity / 16.0;
-            0.8
-        } else if lava {
-            self.vel[1] = self.vel[1] * 0.5 - self.gravity / 4.0;
+            self.vel[1] = sink(self.vel[1] * f64::from(0.8_f32), self.gravity, falling);
+            f64::from(0.8_f32)
+        } else if let Some(depth) = lava {
+            // Near the surface it retains more of its vertical speed.
+            if depth > FLOAT_DEPTH || self.dimensions()[1] < FLOAT_DEPTH {
+                self.vel[1] *= 0.5;
+            } else {
+                self.vel[1] = sink(self.vel[1] * f64::from(0.8_f32), self.gravity, falling);
+            }
+            self.vel[1] -= self.gravity / 4.0;
             0.5
         } else {
             if levitation > 0 {
@@ -544,8 +544,11 @@ impl Stand {
             f64::from(grip.unwrap_or(1.0) * 0.91_f32)
         };
         let mut across = friction;
-        if !wet {
-            let factor = below(0.500_001, self.pos).block().data().speed_factor;
+        let factor = physics::grip(world, self.pos, || {
+            let landed = landed.then_some(moved.delta);
+            physics::footing(world, &self.bounds(), landed, physics::REACH)
+        });
+        if factor != 1.0 {
             let efficiency = self.effects.location_efficiency().clamp(0.0, 1.0);
             across *= f64::from(factor + (1.0 - factor) * efficiency);
         }

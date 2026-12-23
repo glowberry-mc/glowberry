@@ -6,6 +6,7 @@ use glowberry_features::random::CarverRandom;
 use glowberry_protocol::packets::block::BlockPos;
 
 use super::{
+    current::Immersion,
     mob::block_at,
     physics::{self, Terrain},
     projectile,
@@ -150,6 +151,7 @@ impl Bobber {
         sky: bool,
     ) -> Option<Ripple> {
         self.ticks = self.ticks.wrapping_add(1);
+        Immersion::of(terrain, self.bounds()).carry(&mut self.velocity);
         let at = block_at(self.pos);
         let water = terrain.block(at).data().fluid;
         let wet = water.is_water();

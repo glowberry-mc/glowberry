@@ -1,9 +1,9 @@
 //! The short flight of an eye of ender.
 
-use glowberry_data::ItemId;
+use glowberry_data::{Aabb, ItemId};
 use glowberry_protocol::item::ItemStack;
 
-use super::{projectile, saved::SavedFields};
+use super::{current::Immersion, physics::Terrain, projectile, saved::SavedFields};
 
 pub const NAME: &str = "minecraft:eye_of_ender";
 
@@ -42,7 +42,16 @@ impl Eye {
         });
     }
 
-    pub fn tick(&mut self) {
+    pub fn bounds(&self) -> Aabb {
+        let [x, y, z] = self.pos;
+        Aabb {
+            min: [x - 0.125, y, z - 0.125],
+            max: [x + 0.125, y + 0.25, z + 0.125],
+        }
+    }
+
+    pub fn tick(&mut self, terrain: &dyn Terrain) {
+        Immersion::of(terrain, self.bounds()).carry(&mut self.velocity);
         let before = self.pos;
         for (at, velocity) in self.pos.iter_mut().zip(self.velocity) {
             *at += velocity;
@@ -91,6 +100,7 @@ fn eye_follows_the_vanilla_flight_until_tick_81() {
         saved: Default::default(),
     };
     eye.aim([-160.0, 0.0, 320.0]);
+    let sky = super::physics::tests::Grid::floor(glowberry_data::block::STONE, 0);
     // Positions sampled from a vanilla 26.3 eye ticked in a test world.
     let mut checkpoints = [
         (1, [32.5, 81.9, 29.5]),
@@ -102,7 +112,7 @@ fn eye_follows_the_vanilla_flight_until_tick_81() {
     .into_iter()
     .peekable();
     for tick in 1..=81 {
-        eye.tick();
+        eye.tick(&sky);
         assert_eq!(eye.expired(), tick == 81);
         if checkpoints
             .peek()

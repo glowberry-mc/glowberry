@@ -5,7 +5,10 @@ use std::sync::Arc;
 use glowberry_data::Aabb;
 use glowberry_nbt::Compound;
 
-use super::physics::{self, Terrain};
+use super::{
+    current::Immersion,
+    physics::{self, Terrain},
+};
 
 pub const NAME: &str = "minecraft:tnt";
 /// Ticks from lighting to the blast.
@@ -23,6 +26,8 @@ pub struct PrimedTnt {
     pub cause_id: Option<std::num::NonZeroI32>,
     pub fuse: i16,
     pub on_ground: bool,
+    /// In a current, which clients don't follow by themselves.
+    pub carried: bool,
     pub removed: bool,
     pub extra: Option<Arc<Compound>>,
 }
@@ -39,6 +44,7 @@ impl PrimedTnt {
             cause_id: None,
             fuse,
             on_ground: false,
+            carried: false,
             removed: false,
             extra: None,
         }
@@ -59,8 +65,8 @@ impl PrimedTnt {
         self.velocity[1] -= 0.04;
         let wanted = self.velocity;
         let moved = physics::collide(terrain, &self.bounds(), wanted);
-        for (axis, delta) in moved.delta.into_iter().enumerate() {
-            self.pos[axis] += delta;
+        moved.apply_to(&mut self.pos, wanted);
+        for axis in 0..3 {
             if moved.collided[axis] {
                 self.velocity[axis] = 0.0;
             }
@@ -71,6 +77,15 @@ impl PrimedTnt {
             let [x, y, z] = self.velocity;
             self.velocity = [x * 0.7, y * -0.5, z * 0.7];
         }
+        let landed = self.on_ground.then_some(moved.delta);
+        let grip = f64::from(physics::grip(terrain, self.pos, || {
+            physics::footing(terrain, &self.bounds(), landed, physics::REACH)
+        }));
+        self.velocity[0] *= grip;
+        self.velocity[2] *= grip;
+        let afloat = Immersion::of(terrain, self.bounds());
+        afloat.carry(&mut self.velocity);
+        self.carried = afloat.flowing();
         self.fuse -= 1;
         self.fuse <= 0
     }

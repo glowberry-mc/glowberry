@@ -12,6 +12,7 @@ pub mod bobber;
 pub mod cart;
 pub mod cloud;
 pub mod crystal;
+pub mod current;
 pub mod eye;
 pub mod falling_block;
 pub mod fireball;
@@ -116,7 +117,7 @@ pub const FANGS: usize = FRAMES + 1;
 pub const PAINTINGS: usize = FANGS + 1;
 pub const OMINOUS_ITEMS: usize = PAINTINGS + 1;
 pub const STANDS: usize = OMINOUS_ITEMS + 1;
-const FIRST_MOB: usize = STANDS + 1;
+pub const FIRST_MOB: usize = STANDS + 1;
 
 #[derive(Clone)]
 pub struct Fangs {

@@ -4,6 +4,7 @@ use glowberry_data::{Aabb, EntityTypeId, ItemId, tags};
 use glowberry_protocol::packets::block::{BlockPos, PlayerInput};
 
 use super::{
+    current::Immersion,
     physics::{self, Terrain},
     riding::{Cargo, MotionSync},
 };
@@ -170,20 +171,20 @@ impl Boat {
 /// The keel and the rim can be in different cells. A sloping stream
 /// supports the hull at the highest surface under it.
 #[derive(Default)]
-pub(super) struct Water {
-    pub surface: Option<f64>,
+struct Water {
+    surface: Option<f64>,
     under: bool,
     flowing: bool,
-    pub current: [f64; 2],
     column: Option<bool>,
 }
 
 impl Water {
-    pub fn sample(world: &dyn Terrain, bounds: Aabb, mut after_move: Option<&mut f64>) -> Self {
+    fn sample(world: &dyn Terrain, bounds: Aabb, mut after_move: Option<&mut f64>) -> Self {
         let mut water = Self::default();
         let [x0, y0, z0] = bounds.min.map(|n| n.floor() as i32);
         let [x1, _, z1] = bounds.max.map(|n| n.ceil() as i32);
         let rim = bounds.max[1] + 0.001;
+        let keel = (bounds.min[1] + 0.001).floor() as i32;
         for x in x0..x1 {
             for z in z0..z1 {
                 for y in y0..=rim.floor() as i32 {
@@ -212,24 +213,12 @@ impl Water {
                             };
                         }
                     }
-                    if top <= bounds.min[1] {
+                    // Water beside the hull bears it only from the keel's own
+                    // cell, or by swamping it.
+                    if top <= bounds.min[1] || y > keel && top <= rim {
                         continue;
                     }
                     water.surface = Some(top.max(water.surface.unwrap_or(top)));
-                    for (axis, (dx, dz)) in [(1, 0), (0, 1)].into_iter().enumerate() {
-                        let amount = |d: i32| {
-                            let other = world
-                                .block(BlockPos::new(x + dx * d, y, z + dz * d))
-                                .data()
-                                .fluid;
-                            if other.is_water() {
-                                other.amount()
-                            } else {
-                                fluid.amount()
-                            }
-                        };
-                        water.current[axis] += f64::from(amount(-1)) - f64::from(amount(1));
-                    }
                 }
             }
         }
@@ -278,7 +267,7 @@ impl Boat {
             // server's immersion checks without integrating its motion again.
             self.velocity = [0.; 3];
         } else {
-            self.drift(world, &water);
+            let around = self.drift(world, &water);
             if let Pilot::Keys(keys) = pilot {
                 self.steer(keys);
             }
@@ -293,7 +282,13 @@ impl Boat {
                 }
             }
             let contact = Water::sample(world, self.bounds(), Some(&mut self.velocity[1]));
-            self.record_fall(moved.delta[1], contact.surface.is_some());
+            self.record_fall(
+                moved.delta[1],
+                around.water().is_some() || contact.surface.is_some(),
+            );
+            if around.lava().is_some() {
+                self.fall *= 0.5;
+            }
             return self.bubble(contact.column, pilot) || eject;
         }
         self.bubble(water.column, pilot) || eject
@@ -314,19 +309,16 @@ impl Boat {
         }
     }
 
-    fn drift(&mut self, world: &dyn Terrain, water: &Water) {
+    /// Returns the fluids the hull was in.
+    fn drift(&mut self, world: &dyn Terrain, water: &Water) -> Immersion {
         const GRAVITY: f64 = 0.04;
         let gravity = if self.cargo.saved.no_gravity {
             0.
         } else {
             GRAVITY
         };
-        let [cx, cz] = water.current;
-        let length = cx.hypot(cz);
-        if length > 0. {
-            self.velocity[0] += cx / length * 0.014;
-            self.velocity[2] += cz / length * 0.014;
-        }
+        let around = Immersion::of(world, self.bounds());
+        around.carry(&mut self.velocity);
         let drag = if let Some(surface) = water.surface {
             if self.airborne {
                 // First contact in the splash trace leaves the keel 0.4615
@@ -334,7 +326,7 @@ impl Boat {
                 self.pos[1] = surface.ceil() - 0.4615;
                 self.velocity[1] = 0.;
                 self.airborne = false;
-                return;
+                return around;
             }
             if water.flowing {
                 self.velocity[1] -= 0.0007;
@@ -360,6 +352,7 @@ impl Boat {
         self.turn *= drag;
         self.velocity[0] *= f64::from(drag);
         self.velocity[2] *= f64::from(drag);
+        around
     }
 
     fn bubble(&mut self, column: Option<bool>, pilot: Pilot) -> bool {

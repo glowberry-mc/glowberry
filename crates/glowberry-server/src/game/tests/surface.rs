@@ -222,10 +222,10 @@ fn float_data(kind: &str) -> Compound {
 
 /// Collects every row that disagrees, so one run shows the whole picture.
 #[derive(Default)]
-struct Mismatches(BTreeMap<String, (usize, String)>);
+pub(super) struct Mismatches(pub(super) BTreeMap<String, (usize, String)>);
 
 impl Mismatches {
-    fn check(&mut self, group: String, agrees: bool, row: impl FnOnce() -> String) {
+    pub(super) fn check(&mut self, group: String, agrees: bool, row: impl FnOnce() -> String) {
         if !agrees {
             self.0.entry(group).or_insert_with(|| (0, row())).0 += 1;
         }
@@ -280,13 +280,8 @@ fn matches_vanilla_surface_trace() {
         };
         let open = offset >= 1.0 || !fluid.is_same_kind(cover);
         let surface = base + f64::from(near.amount()) / 9.0;
-        // Vanilla counts a body as wet from a thousandth under the surface. Ours
-        // has to sink further, by a margin that differs between callers.
+        // A swimmer's feet count from a thousandth further down than vanilla's.
         let margin = match fields[..2] {
-            // Ours looks at the feet, so misses water around a body standing in lava.
-            ["feet", _] if fluid.is_lava() && cover.is_water() && offset < 1.0 => continue,
-            ["feet", "player"] => 0.1,
-            ["feet", _] => 0.05,
             ["swim", "feet"] => 0.001,
             _ => 0.0,
         };
@@ -312,8 +307,6 @@ fn matches_vanilla_surface_trace() {
                     format!("{row}: {dig}")
                 });
             }
-            // Ours only drown once their feet are in water too.
-            ["eye", "pig"] if fluid.is_lava() && cover.is_water() && offset >= 1.0 => {}
             ["eye", "pig"] => {
                 let slot = mob_eyes_at(&mut game, "pig", offset);
                 game.entities.mob_mut(slot).air = 200;

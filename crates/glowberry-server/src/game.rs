@@ -3429,6 +3429,7 @@ mod tests {
     mod signed_chat;
     mod stands;
     pub(super) mod storage;
+    mod streams;
     mod surface;
     mod workstations;
     mod writing;

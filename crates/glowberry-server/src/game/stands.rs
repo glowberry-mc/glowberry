@@ -33,6 +33,7 @@ use crate::{
     entity::{
         CARTS, Entities, STANDS, Slot,
         cart::Kind,
+        current::Immersion,
         intersects,
         mob::block_at,
         physics,
@@ -666,7 +667,9 @@ impl Game {
     /// Water, fire, breath, death and status effects, before it moves.
     fn live_stand(&mut self, slot: Slot, first: bool) {
         let stand = self.entities.stand_mut(slot);
-        let wet = stand.water(&self.world).is_some();
+        let wet = Immersion::still(&self.world, stand.bounds())
+            .water()
+            .is_some();
         let was_wet = stand.is(Flags::WET);
         stand.set(Flags::WET, wet);
         let (pos, [vx, vy, vz], silent) = (stand.pos, stand.vel, stand.is(Flags::SILENT));
@@ -745,9 +748,14 @@ impl Game {
             // Gravity pulls at it all the same.
             stand.vel = [0.0, -stand.pull(), 0.0];
             stand.set(Flags::GROUNDED, false);
-        } else if !stand.stays_put() {
-            let current = stand.water(world);
-            moved = stand.advance(world, current, |pos| super::push::is_climbable(world, pos));
+        } else {
+            let around = Immersion::of(world, stand.bounds());
+            if stand.stays_put() {
+                // It gathers speed for when it is let go.
+                around.carry(&mut stand.vel);
+            } else {
+                moved = stand.advance(world, &around, |pos| super::push::is_climbable(world, pos));
+            }
         }
         let (pos, id, bounds) = (stand.pos, stand.id, stand.bounds());
         let [width, _] = stand.dimensions();

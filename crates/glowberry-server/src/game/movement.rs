@@ -23,7 +23,7 @@ use crate::{
         intersects,
         mob::block_at,
         physics::{self, Terrain},
-        projectile::{length_squared, touches_fluid},
+        projectile::{length_squared, touches_fluid, touches_water},
     },
     inventory,
     vitals::DamageKind,
@@ -107,6 +107,14 @@ impl<'a> Nearby<'a> {
 impl Terrain for Nearby<'_> {
     fn seals_below(&self, state: BlockState) -> bool {
         self.world.seals_below(state)
+    }
+
+    fn chunk_if_loaded(&self, pos: ChunkPos) -> Option<&Chunk> {
+        self.world.chunk_if_loaded(pos)
+    }
+
+    fn is_loaded(&self, pos: ChunkPos) -> bool {
+        self.world.is_loaded(pos)
     }
 
     fn block(&self, pos: BlockPos) -> BlockState {
@@ -440,8 +448,7 @@ impl Player {
             self.motion.floating = 0;
         }
         let feet = block_at(self.position);
-        let [x, y, z] = self.position;
-        let wet = physics::in_water(&terrain, [x, y + 0.1, z]);
+        let wet = touches_water(&terrain, self.hitbox());
         let cushioned = (dy < 0. || self.vitals.fall_distance > 0.)
             && (terrain.climbing(feet)
                 || terrain.block(feet) == blocks::POWDER_SNOW
