@@ -247,6 +247,7 @@ pub enum Vehicle {
     Boat(Slot),
     Cart(Slot),
     Stand(Slot),
+    Prop(Slot),
     Mob(Slot),
 }
 
@@ -256,6 +257,7 @@ impl Vehicle {
             super::BOATS => Some(Self::Boat(slot)),
             super::CARTS => Some(Self::Cart(slot)),
             super::STANDS => Some(Self::Stand(slot)),
+            super::PROPS => Some(Self::Prop(slot)),
             _ if slot.is_mob() => Some(Self::Mob(slot)),
             _ => None,
         }
@@ -263,13 +265,17 @@ impl Vehicle {
 
     pub fn slot(self) -> Slot {
         match self {
-            Self::Boat(slot) | Self::Cart(slot) | Self::Stand(slot) | Self::Mob(slot) => slot,
+            Self::Boat(slot)
+            | Self::Cart(slot)
+            | Self::Stand(slot)
+            | Self::Prop(slot)
+            | Self::Mob(slot) => slot,
         }
     }
 
     pub fn alive(self, entities: &Entities) -> bool {
         match self {
-            Self::Boat(slot) | Self::Cart(slot) => !entities.removed(slot),
+            Self::Boat(slot) | Self::Cart(slot) | Self::Prop(slot) => !entities.removed(slot),
             Self::Stand(slot) => entities.stand(slot).health > 0. && !entities.removed(slot),
             Self::Mob(slot) => entities.mob(slot).health > 0. && !entities.removed(slot),
         }
@@ -279,7 +285,7 @@ impl Vehicle {
         let rider = entities.by_id(id);
         let offset = rider.map_or(0.6, |slot| {
             match Self::of(slot).expect("supported passenger") {
-                Self::Cart(_) | Self::Boat(_) | Self::Stand(_) => 0.,
+                Self::Cart(_) | Self::Boat(_) | Self::Stand(_) | Self::Prop(_) => 0.,
                 Self::Mob(slot) => {
                     let mob = entities.mob(slot);
                     (mob.ty.riding.rider_offset)(mob)
@@ -305,6 +311,11 @@ impl Vehicle {
                 let stand = entities.stand(slot);
                 let [x, y, z] = stand.pos;
                 [x, y + stand.dimensions()[1] - offset, z]
+            }
+            Self::Prop(slot) => {
+                let prop = entities.prop(slot);
+                let [x, y, z] = prop.pos;
+                [x, y + prop.tall() - offset, z]
             }
             Self::Mob(slot) => {
                 let mount = entities.mob(slot);
@@ -352,6 +363,7 @@ impl Entities {
             Vehicle::Boat(slot) => self.boat(slot).vehicle,
             Vehicle::Cart(slot) => self.cart(slot).vehicle,
             Vehicle::Stand(slot) => self.stand(slot).vehicle,
+            Vehicle::Prop(slot) => self.prop(slot).vehicle,
             Vehicle::Mob(slot) => self.mob(slot).vehicle,
         };
         (id != 0).then_some(id)
@@ -365,6 +377,11 @@ impl Entities {
                 let stand = self.stand_mut(slot);
                 stand.wake();
                 stand.vehicle = id;
+            }
+            Vehicle::Prop(slot) => {
+                let prop = self.prop_mut(slot);
+                prop.vehicle = id;
+                prop.set(super::prop::flag::RODE, true);
             }
             Vehicle::Mob(slot) => self.mob_mut(slot).vehicle = id,
         }
@@ -402,6 +419,11 @@ impl Entities {
                     stand.sent_pos = pos;
                 }
                 stand.fall = 0.;
+            }
+            Vehicle::Prop(slot) => {
+                let prop = self.prop_mut(slot);
+                prop.pos = pos;
+                prop.sync_pos();
             }
             Vehicle::Mob(slot) => {
                 let mob = self.mob_mut(slot);

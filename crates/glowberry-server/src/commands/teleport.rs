@@ -228,10 +228,11 @@ fn send(
         let Some(slot) = game.move_entity(id, to.dimension, to.position) else {
             return Vec::new();
         };
+        game.settle_entity(slot, to.rotation);
+        // Whoever hears of the move at once is told how it stood before.
         if !crossing {
             game.entities.ground(slot);
         }
-        game.settle_entity(slot, to.rotation);
         if let Some(at) = facing.and_then(|facing| facing.position(game)) {
             game.face_entity(slot, look(eyes_or_feet(game, id, source), at));
         }

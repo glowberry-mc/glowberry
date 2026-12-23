@@ -24,6 +24,7 @@ pub mod orb;
 pub mod painting;
 pub mod physics;
 pub mod projectile;
+pub mod prop;
 pub mod riding;
 pub mod saved;
 pub mod stand;
@@ -117,7 +118,9 @@ pub const FANGS: usize = FRAMES + 1;
 pub const PAINTINGS: usize = FANGS + 1;
 pub const OMINOUS_ITEMS: usize = PAINTINGS + 1;
 pub const STANDS: usize = OMINOUS_ITEMS + 1;
-pub const FIRST_MOB: usize = STANDS + 1;
+/// Displays, interactions and markers.
+pub const PROPS: usize = STANDS + 1;
+pub const FIRST_MOB: usize = PROPS + 1;
 
 #[derive(Clone)]
 pub struct Fangs {
@@ -190,6 +193,7 @@ pub struct Entities {
     paintings: Pool<painting::Painting>,
     ominous_items: Pool<OminousItem>,
     stands: Pool<stand::Stand>,
+    props: Pool<prop::Prop>,
     mobs: Vec<Pool<Mob>>,
     pub links: riding::Links,
     /// Victim id to attacker id and victim tick. Only mobs hit in this session need an entry.
@@ -556,6 +560,26 @@ impl Entities {
         self.insert(slot, id, pos)
     }
 
+    pub fn prop(&self, slot: Slot) -> &prop::Prop {
+        debug_assert_eq!(slot.pool(), PROPS);
+        self.props.get(slot)
+    }
+    pub fn prop_mut(&mut self, slot: Slot) -> &mut prop::Prop {
+        debug_assert_eq!(slot.pool(), PROPS);
+        self.props.get_mut(slot)
+    }
+    pub fn add_prop(&mut self, mut entity: prop::Prop) -> Slot {
+        entity.sync_pos();
+        entity.resend();
+        entity.sent_angles = entity
+            .rotation
+            .map(glowberry_protocol::packets::play::pack_angle);
+        entity.set(prop::flag::SENT_GROUNDED, entity.is(prop::flag::GROUNDED));
+        let (id, pos) = (entity.id, entity.pos);
+        let slot = self.props.add(PROPS, entity);
+        self.insert(slot, id, pos)
+    }
+
     pub fn add_eye(&mut self, entity: Eye) -> Slot {
         let (id, pos) = (entity.id, entity.pos);
         let slot = self.eyes.add(EYES, entity);
@@ -697,6 +721,7 @@ impl Entities {
                 (!stand.removed() && (include_dying || stand.health > 0.))
                     .then(|| StoredEntity::Stand(stand.clone()))
             }
+            PROPS => (!self.removed(slot)).then(|| StoredEntity::Prop(self.prop(slot).clone())),
             _ => self.snapshot_mob_with(slot, include_dying),
         }
     }
@@ -714,6 +739,7 @@ impl Entities {
             BOATS => self.boat(slot).on_ground,
             CLOUDS => false,
             STANDS => self.stand(slot).grounded(),
+            PROPS => self.prop(slot).is(prop::flag::GROUNDED),
             BOBBERS => self.bobber(slot).grounded(),
             FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES | EYES => false,
             _ => self.mob(slot).on_ground,
@@ -770,6 +796,7 @@ impl Entities {
                 let stand = self.stand(slot);
                 (!stand.removed() && stand.health > 0.).then(|| stand.bounds())
             }
+            PROPS => (!self.removed(slot)).then(|| self.prop(slot).bounds()),
             CARTS => {
                 let cart = self.cart(slot);
                 (!cart.removed).then(|| cart.bounds())
@@ -795,7 +822,7 @@ impl Entities {
 
     /// Whether blocks and builders treat an entity as if it were not there.
     pub fn intangible(&self, slot: Slot) -> bool {
-        slot.pool() == STANDS && self.stand(slot).is(stand::Flags::MARKER)
+        slot.pool() == PROPS || slot.pool() == STANDS && self.stand(slot).is(stand::Flags::MARKER)
     }
 
     /// How many entities' boxes meet `area`, living ones alone with `living`.
@@ -884,6 +911,10 @@ impl Entities {
                 let stand = self.stand(slot);
                 (stand.id, stand.uuid, stand.pos)
             }
+            PROPS => {
+                let prop = self.prop(slot);
+                (prop.id, prop.uuid, prop.pos)
+            }
             _ => {
                 let mob = self.mob(slot);
                 (mob.id, mob.uuid.as_u128(), mob.pos)
@@ -927,6 +958,7 @@ impl Entities {
             CRYSTALS => (crystal::NAME, &self.crystal(slot).saved.extra),
             EYES => (eye::NAME, &self.eye(slot).saved.extra),
             STANDS => (stand::NAME, &self.stand(slot).extra),
+            PROPS => (self.prop(slot).name(), &self.prop(slot).extra),
             OMINOUS_ITEMS => (ominous::NAME, &self.ominous_item(slot).saved.extra),
             _ => {
                 let mob = self.mob(slot);
@@ -956,6 +988,7 @@ impl Entities {
             CRYSTALS => &mut self.crystal_mut(slot).saved.extra,
             EYES => &mut self.eye_mut(slot).saved.extra,
             STANDS => &mut self.stand_mut(slot).extra,
+            PROPS => &mut self.prop_mut(slot).extra,
             OMINOUS_ITEMS => &mut self.ominous_item_mut(slot).saved.extra,
             FANGS => &mut self.fangs_mut(slot).saved.extra,
             CLOUDS => &mut self.cloud_mut(slot).saved.extra,
@@ -982,6 +1015,7 @@ impl Entities {
             EYES => self.eye(slot).expired(),
             OMINOUS_ITEMS => self.ominous_item(slot).removed,
             STANDS => self.stand(slot).removed(),
+            PROPS => self.prop(slot).is(prop::flag::REMOVED),
             FANGS => self.fangs(slot).warmup < -22,
             _ => self.mob(slot).death_ticks >= 20,
         }
@@ -1072,6 +1106,7 @@ impl Entities {
                 EYES => self.eyes.remove(slot),
                 OMINOUS_ITEMS => self.ominous_items.remove(slot),
                 STANDS => self.stands.remove(slot),
+                PROPS => self.props.remove(slot),
                 FANGS => self.fangs.remove(slot),
                 pool => self.mobs[pool - FIRST_MOB].remove(slot),
             }
@@ -1134,6 +1169,13 @@ impl Entities {
                 stand.set(stand::Flags::URGENT, true);
                 &mut stand.vel
             }
+            PROPS => {
+                let prop = self.prop_mut(slot);
+                let mut velocity = prop.velocity();
+                velocity[axis] = speed;
+                prop.set_velocity(velocity);
+                return;
+            }
             EYES | CRYSTALS | FANGS | FRAMES | PAINTINGS | OMINOUS_ITEMS | CLOUDS => return,
             _ => &mut self.mob_mut(slot).vel,
         };
@@ -1160,6 +1202,7 @@ impl Entities {
                 stand.wake();
                 &mut stand.pos
             }
+            PROPS => self.prop_mut(slot).pos_mut(),
             EYES | CRYSTALS | FANGS | OMINOUS_ITEMS | FRAMES | PAINTINGS => return None,
             _ => &mut self.mob_mut(slot).pos,
         })
@@ -1175,6 +1218,7 @@ impl Entities {
             STANDS => self.stand(slot).eye()[1] - self.stand(slot).pos[1],
             TNT => 0.15,
             WIND_CHARGES | FRAMES | PAINTINGS => 0.,
+            PROPS => self.prop(slot).tall() * SHARE,
             EYES | OMINOUS_ITEMS => 0.25 * SHARE,
             FANGS => 0.8 * SHARE,
             _ => self
@@ -1205,6 +1249,7 @@ impl Entities {
             CARTS => self.cart(slot).rotation,
             BOATS => self.boat(slot).rotation,
             STANDS => [self.stand(slot).yaw, self.stand(slot).pitch],
+            PROPS => self.prop(slot).rotation,
             CRYSTALS => self.crystal(slot).rotation,
             EYES => self.eye(slot).rotation,
             FANGS => [self.fangs(slot).yaw, 0.],
@@ -1236,6 +1281,7 @@ impl Entities {
                 [stand.yaw, stand.pitch] = rotation;
                 stand.set(stand::Flags::URGENT, true);
             }
+            PROPS => self.prop_mut(slot).rotation = rotation,
             CRYSTALS => self.crystal_mut(slot).rotation = rotation,
             EYES => self.eye_mut(slot).rotation = rotation,
             FANGS => self.fangs_mut(slot).yaw = rotation[0],
@@ -1261,6 +1307,7 @@ impl Entities {
             CARTS => self.cart_mut(slot).on_ground = true,
             BOATS => self.boat_mut(slot).on_ground = true,
             STANDS => self.stand_mut(slot).set(stand::Flags::GROUNDED, true),
+            PROPS => self.prop_mut(slot).set(prop::flag::GROUNDED, true),
             CRYSTALS => self.crystal_mut(slot).on_ground = true,
             FIREBALLS
             | LARGE_FIREBALLS

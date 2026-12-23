@@ -241,7 +241,10 @@ fn kill(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Co
                     || slot.is_mob()
                     || matches!(
                         slot.pool(),
-                        crate::entity::CARTS | crate::entity::BOATS | crate::entity::STANDS
+                        crate::entity::CARTS
+                            | crate::entity::BOATS
+                            | crate::entity::STANDS
+                            | crate::entity::PROPS
                     )
                 {
                     game.enter(dimension);
@@ -265,6 +268,8 @@ fn kill(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Co
                 } else {
                     if matches!(slot.pool(), crate::entity::CARTS | crate::entity::BOATS) {
                         game.destroy_vehicle(slot, false);
+                    } else if slot.pool() == crate::entity::PROPS {
+                        game.end_prop(slot);
                     } else if slot.pool() == crate::entity::STANDS && !game.fell_stand(slot) {
                         continue;
                     }

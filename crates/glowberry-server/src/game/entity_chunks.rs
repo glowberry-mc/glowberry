@@ -221,6 +221,10 @@ impl Game {
                 entity.id = id;
                 self.entities.add_stand(entity)
             }
+            StoredEntity::Prop(mut entity) => {
+                entity.id = id;
+                self.install_prop(entity)
+            }
             StoredEntity::Mob(mut mob) => {
                 crate::entity::mob::vanilla::mounts::start_pose(&mut mob, self.world.game_time());
                 if let Some(villager) = mob.villager_mut() {

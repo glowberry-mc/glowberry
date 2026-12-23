@@ -1,0 +1,13 @@
+# Standing in a nether portal.
+plot portal
+cmd setblock 8 80 8 nether_portal strict
+cmd summon block_display 8.5 80 8.5
+cmd summon interaction 8.5 80 8.5
+cmd summon marker 8.5 80 8.5
+trace 6
+cmd kill @e[type=!player]
+cmd setblock 8 80 8 end_portal strict
+cmd summon block_display 8.5 80 8.5
+cmd summon interaction 8.5 80 8.5
+cmd summon marker 8.5 80 8.5
+trace 6

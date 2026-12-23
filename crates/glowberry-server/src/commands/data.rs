@@ -1,47 +1,112 @@
-//! `/data`: reads entities and block entities, and merges into the latter.
+//! `/data`: reads entities and block entities, merges into the latter and
+//! edits displays, interactions and markers.
 
 use super::*;
+use crate::entity::Slot;
 use glowberry_nbt::{Compound, Tag};
+
+const UNEDITABLE: &str = "Only displays, interactions and markers can be edited so far";
 
 pub(super) fn register(commands: &mut Dispatcher) {
     let literal = Builder::literal;
-    let target = Builder::argument(
-        "target",
-        CommandArgument::Entity {
-            single: true,
-            players_only: false,
-        },
-    )
-    .suggests(suggest_entities);
+    let target = || {
+        Builder::argument(
+            "target",
+            CommandArgument::Entity {
+                single: true,
+                players_only: false,
+            },
+        )
+        .suggests(suggest_entities)
+    };
+    let get = literal("get")
+        .then(
+            literal("entity").then(
+                target().executes(entity).then(
+                    Builder::argument("path", CommandArgument::NbtPath)
+                        .executes(entity)
+                        .then(Builder::argument("scale", CommandArgument::Double).executes(entity)),
+                ),
+            ),
+        )
+        .then(
+            literal("block")
+                .then(Builder::argument("pos", CommandArgument::BlockPos).executes(block)),
+        );
+    let nbt = || Builder::argument("nbt", CommandArgument::NbtCompound);
+    let merge = literal("merge")
+        .then(literal("entity").then(target().then(nbt().executes(edit))))
+        .then(literal("block").then(
+            Builder::argument("pos", CommandArgument::BlockPos).then(nbt().executes(merge_block)),
+        ));
+    let remove =
+        literal("remove").then(literal("entity").then(
+            target().then(Builder::argument("path", CommandArgument::NbtPath).executes(edit)),
+        ));
     commands.register(
         literal("data")
             .requires(2)
-            .then(literal("merge").then(literal("block").then(
-                Builder::argument("pos", CommandArgument::BlockPos).then(
-                    Builder::argument("nbt", CommandArgument::NbtCompound).executes(merge_block),
-                ),
-            )))
-            .then(
-                literal("get")
-                    .then(
-                        literal("entity").then(
-                            target.executes(entity).then(
-                                Builder::argument("path", CommandArgument::NbtPath)
-                                    .executes(entity)
-                                    .then(
-                                        Builder::argument("scale", CommandArgument::Double)
-                                            .executes(entity),
-                                    ),
-                            ),
-                        ),
-                    )
-                    .then(
-                        literal("block").then(
-                            Builder::argument("pos", CommandArgument::BlockPos).executes(block),
-                        ),
-                    ),
-            ),
+            .then(get)
+            .then(merge)
+            .then(remove),
     );
+}
+
+/// `data merge entity` and `data remove entity`.
+fn edit(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+    let (dim, slot) = match context.selection("target", game, source).as_slice() {
+        [] => return Err(CommandError::new("argument.entity.notfound.entity")),
+        [arguments::Target::Entity(dim, slot)] => (*dim, *slot),
+        [_] => return Err(CommandError::new("commands.data.entity.invalid")),
+        _ => return Err(CommandError::new("argument.entity.toomany")),
+    };
+    if slot.pool() != crate::entity::PROPS {
+        return Err(CommandError::new(UNEDITABLE));
+    }
+    let home = game.dimension();
+    game.enter(dim);
+    let result = edit_entity(game, slot, context);
+    let name = entity_display_name(game.world.board(), &game.entities, slot);
+    game.enter(home);
+    context.result.set(Some(result?));
+    feedback(
+        game,
+        source,
+        Text::translate("commands.data.entity.modified", [name.into()]),
+    );
+    Ok(())
+}
+
+fn edit_entity(game: &mut Game, slot: Slot, context: &Context<'_>) -> Result<i32, CommandError> {
+    let before = game
+        .entities
+        .snapshot_data(slot)
+        .ok_or_else(|| CommandError::new("argument.entity.notfound.entity"))?;
+    let mut after = before.clone();
+    let result = match (context.get("nbt"), context.get("path")) {
+        (Some(Argument::NbtCompound(changes)), _) => {
+            merge_into(&mut after, changes);
+            i32::from(after != before)
+        }
+        (_, Some(Argument::NbtPath(path))) => path.remove(&mut after),
+        _ => unreachable!("one of them is required"),
+    };
+    if result == 0 {
+        return Err(CommandError::new("commands.data.merge.failed"));
+    }
+    game.edit_prop(slot, after);
+    Ok(result)
+}
+
+fn merge_into(data: &mut Compound, changes: &Compound) {
+    for (key, change) in changes.iter() {
+        match (data.get_mut(key), change) {
+            (Some(Tag::Compound(inner)), Tag::Compound(change)) => merge_into(inner, change),
+            _ => {
+                data.insert(key, change.clone());
+            }
+        }
+    }
 }
 
 /// Vanilla's integer command return value for an unscaled `data get` tag.

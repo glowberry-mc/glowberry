@@ -306,6 +306,9 @@ impl Game {
             }
             return;
         }
+        if self.hit_prop(index, id) {
+            return;
+        }
         if let Some(slot) = self.reachable_vehicle(index, id) {
             let player = &mut self.players[index];
             player.update_attack_item(self.ticks);

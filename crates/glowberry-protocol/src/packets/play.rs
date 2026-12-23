@@ -1633,6 +1633,33 @@ pub const STAND_FLAGS: u8 = 15;
 /// The first of a stand's six parts: head, body, left arm, right arm, left
 /// leg and right leg.
 pub const STAND_POSE: u8 = 16;
+/// Setting this has clients start interpolating over again.
+pub const DISPLAY_START: u8 = 8;
+pub const DISPLAY_INTERPOLATION: u8 = 9;
+pub const DISPLAY_TELEPORT: u8 = 10;
+pub const DISPLAY_TRANSLATION: u8 = 11;
+pub const DISPLAY_SCALE: u8 = 12;
+pub const DISPLAY_LEFT_ROTATION: u8 = 13;
+pub const DISPLAY_RIGHT_ROTATION: u8 = 14;
+pub const DISPLAY_BILLBOARD: u8 = 15;
+/// Block light from bit 4 and sky light from bit 20, or -1.
+pub const DISPLAY_BRIGHTNESS: u8 = 16;
+pub const DISPLAY_VIEW_RANGE: u8 = 17;
+pub const DISPLAY_SHADOW_RADIUS: u8 = 18;
+pub const DISPLAY_SHADOW_STRENGTH: u8 = 19;
+pub const DISPLAY_WIDTH: u8 = 20;
+pub const DISPLAY_HEIGHT: u8 = 21;
+pub const DISPLAY_GLOW: u8 = 22;
+/// The block, item or text it shows.
+pub const DISPLAY_CONTENT: u8 = 23;
+pub const ITEM_DISPLAY_CONTEXT: u8 = 24;
+pub const TEXT_DISPLAY_LINE_WIDTH: u8 = 24;
+pub const TEXT_DISPLAY_BACKGROUND: u8 = 25;
+pub const TEXT_DISPLAY_OPACITY: u8 = 26;
+pub const TEXT_DISPLAY_STYLE: u8 = 27;
+pub const INTERACTION_WIDTH: u8 = 8;
+pub const INTERACTION_HEIGHT: u8 = 9;
+pub const INTERACTION_RESPONSE: u8 = 10;
 pub const CREEPER_SWELL: u8 = 16;
 pub const CREEPER_POWERED: u8 = 17;
 pub const CREEPER_IGNITED: u8 = 18;
@@ -1674,6 +1701,9 @@ pub enum EntityData<'a> {
     Direction(glowberry_data::property::Direction),
     /// A block state id, as an enderman carries one.
     OptionalBlockState(Option<u32>),
+    BlockState(u32),
+    Vector([f32; 3]),
+    Quaternion([f32; 4]),
     OptionalUnsignedInt(Option<u32>),
     EffectParticle(u32),
     EffectParticles(&'a [(i32, Option<u32>)]),
@@ -1776,6 +1806,18 @@ impl Clientbound for SetEntityData<'_> {
                 EntityData::Direction(face) => {
                     out.put_varint(12);
                     out.put_varint(i32::from(super::block::direction_id(face)));
+                }
+                EntityData::BlockState(state) => {
+                    out.put_varint(14);
+                    out.put_varint(state as i32);
+                }
+                EntityData::Vector(values) => {
+                    out.put_varint(39);
+                    values.iter().for_each(|&n| out.put_f32(n));
+                }
+                EntityData::Quaternion(values) => {
+                    out.put_varint(40);
+                    values.iter().for_each(|&n| out.put_f32(n));
                 }
                 EntityData::OptionalBlockState(state) => {
                     out.put_varint(15);

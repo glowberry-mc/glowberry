@@ -11,7 +11,7 @@ use glowberry_protocol::{
     item::{Component, ComponentType, ItemStack},
     packets::{
         block::{BlockHit, BlockPos, Hand},
-        play::{self, AttributeModifier, EntityData, GameMode, PositionDelta, PositionPath},
+        play::{self, AttributeModifier, EntityData, GameMode},
     },
     text::Text,
 };
@@ -21,6 +21,7 @@ use super::{
     Game,
     bows::hand_slot,
     effects::Living,
+    items::{moved, step_packet},
     mobs::{
         distance_squared, distance_to_box,
         utility::{egg_data, name},
@@ -980,47 +981,15 @@ impl Game {
             updates.push(metadata(stand, false));
         }
         if urgent || dirty || stand.ticks.saturating_sub(1).is_multiple_of(3) || !has_viewers {
-            let moving = distance_squared(stand.sent_pos, pos) >= 7.629_394_5e-6;
-            let turning = angles != stand.sent_angles;
-            let (yaw, pitch) = (stand.yaw, stand.pitch);
-            let delta = std::array::from_fn(|i| {
-                let to = (pos[i] * 4096.0).round() as i64;
-                i16::try_from(to - (stand.sent_pos[i] * 4096.0).round() as i64)
-            });
-            let movement = match delta {
-                [Ok(dx), Ok(dy), Ok(dz)] if !landed => {
-                    let delta = PositionDelta::Linear([dx, dy, dz]);
-                    match (moving, turning) {
-                        (true, true) => Some(encode(&play::MoveEntityPosRot {
-                            entity_id: id,
-                            delta,
-                            yaw,
-                            pitch,
-                            on_ground: ground,
-                        })),
-                        (true, false) => Some(encode(&play::MoveEntityPos {
-                            entity_id: id,
-                            delta,
-                            on_ground: ground,
-                        })),
-                        (false, true) => Some(encode(&play::MoveEntityRot {
-                            entity_id: id,
-                            yaw,
-                            pitch,
-                            on_ground: ground,
-                        })),
-                        (false, false) => None,
-                    }
-                }
-                _ => Some(encode(&play::EntityPositionSync {
-                    entity_id: id,
-                    path: PositionPath::Linear(pos),
-                    yaw,
-                    pitch,
-                    head_yaw: yaw,
-                    on_ground: ground,
-                })),
-            };
+            let moving = moved(stand.sent_pos, pos);
+            let movement = step_packet(
+                id,
+                [stand.sent_pos, pos],
+                [stand.yaw, stand.pitch, stand.yaw],
+                angles != stand.sent_angles,
+                ground,
+                landed,
+            );
             if has_viewers {
                 updates.extend(movement);
             }

@@ -60,6 +60,8 @@ final class StandProbe {
             world.getChunk(chunk).getListenerRegistry(chunk.getY() >> 4).register(new Ear(chunk));
         for (var name : List.of("Alice", "Bob")) join(name);
         for (var script : scripts) play(Path.of(script));
+        // They have no socket for a closing server to shut.
+        for (var client : clients.values()) world.getServer().getPlayerList().remove(client.player);
     }
 
     /** Each script gets a recording of its own, under the same name. */
@@ -99,6 +101,41 @@ final class StandProbe {
             client.player.connection.chunkSender.onChunkBatchReceivedByClient(64);
         }
         client.lines.clear();
+        for (var trigger : TRIGGERS) watch(client.player, trigger);
+    }
+
+    static final List<String> TRIGGERS = List.of("player_interacted_with_entity", "player_hurt_entity", "player_killed_entity");
+
+    /** Waits for a criterion that any entity meets. */
+    static net.minecraft.advancements.AdvancementHolder watch(ServerPlayer player, String trigger) {
+        var json = com.google.gson.JsonParser.parseString(
+            "{\"criteria\":{\"met\":{\"trigger\":\"minecraft:" + trigger + "\"}}}");
+        var advancement = net.minecraft.advancements.Advancement.CODEC.parse(
+            world.registryAccess().createSerializationContext(com.mojang.serialization.JsonOps.INSTANCE), json).getOrThrow();
+        var holder = new net.minecraft.advancements.AdvancementHolder(net.minecraft.resources.Identifier.parse("probe:" + trigger), advancement);
+        var criterion = advancement.criteria().get("met");
+        listen(player, holder, criterion);
+        return holder;
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    static void listen(ServerPlayer player, net.minecraft.advancements.AdvancementHolder holder, net.minecraft.advancements.triggers.Criterion criterion) {
+        ((Map) player.getAdvancements().getTriggerMapForType(criterion.trigger())).put(
+            new net.minecraft.server.PlayerAdvancements.TriggerInstanceKey(holder, "met"), criterion.triggerInstance());
+    }
+
+    /** Writes down the criteria each player has met since the last look. */
+    static void criteria() {
+        for (var entry : clients.entrySet()) {
+            var player = entry.getValue().player;
+            for (var trigger : TRIGGERS) {
+                var holder = watch(player, trigger);
+                if (!player.getAdvancements().getOrStartProgress(holder).isDone()) continue;
+                out.println("C " + entry.getKey() + " " + trigger);
+                player.getAdvancements().revoke(holder, "met");
+                watch(player, trigger);
+            }
+        }
     }
 
     static void accept(ServerPlayer player) throws Exception {
@@ -126,6 +163,17 @@ final class StandProbe {
                 for (int i = 0; i < Integer.parseInt(words[1]); i++) { tick(); states(); }
             }
             case "join" -> join(words[1]);
+            // view 20: how many chunks each player sees, for tracking ranges
+            case "view" -> {
+                int distance = Integer.parseInt(words[1]);
+                world.getServer().getPlayerList().setViewDistance(distance);
+                for (var client : clients.values()) {
+                    var old = client.player.clientInformation();
+                    client.player.updateOptions(new net.minecraft.server.level.ClientInformation(old.language(), distance, old.chatVisibility(),
+                        old.chatColors(), old.modelCustomisation(), old.mainHand(), old.textFilteringEnabled(), old.allowsListing(), old.particleStatus()));
+                    world.getChunkSource().move(client.player);
+                }
+            }
             case "leave" -> {
                 var client = clients.remove(words[1]);
                 world.getServer().getPlayerList().remove(client.player);
@@ -198,6 +246,7 @@ final class StandProbe {
         label();
         events();
         states();
+        criteria();
         for (var entry : clients.entrySet()) {
             var player = entry.getValue().player;
             var held = "main " + stack(player.getMainHandItem()) + " off " + stack(player.getOffhandItem())
@@ -345,6 +394,12 @@ final class StandProbe {
                     + java.util.Arrays.stream(p.getPassengers()).mapToObj(StandProbe::name).toList());
                 case ClientboundEntityPositionSyncPacket p -> add("sync " + name(p.id()), ClientboundEntityPositionSyncPacket.STREAM_CODEC, p, p.id(), 0, p.position().toString());
                 case ClientboundAnimatePacket p -> lines.add("animate " + name(p.getId()) + " " + p.getAction());
+                case ClientboundTeleportEntityPacket p -> add("teleport " + name(p.id()), ClientboundTeleportEntityPacket.STREAM_CODEC, p, p.id(), 0, p.change().toString());
+                case ClientboundMoveEntityPacket p -> {
+                    var entity = p.getEntity(world);
+                    if (entity != null && !mine(entity.getId())) lines.add("move " + name(entity.getId()) + " " + p.getPositionDelta()
+                        + " " + p.getYRot() + " " + p.getXRot() + " " + p.hasPosition() + " " + p.hasRotation() + " " + p.isOnGround());
+                }
                 default -> {}
             }
         }

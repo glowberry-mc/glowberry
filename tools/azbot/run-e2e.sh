@@ -27,7 +27,7 @@ case "$mode" in
     walk-seed-42) level=normal; args=() ;;
     nether|portal-entities) level=normal; structures=false ;;
     piglin|ghast|strider|spawning|locations) level=normal ;;
-    armour-stands|decor|utility|wildlife|special-mobs|stats|advancements|survival|craft|special-crafting|maps|effects|beacon|brew|smelt|bucket|aquatic|guardian|sea-life|hopper|brush|crafter|shelves|loot|bundles|storage|copper|trials|wither|cauldron|plants|bees|farm|transform|adventure|interact|consume|growth|trees|spread|fire|natural|gravity|villager|village|villager-breed|breed|raid|companions|farm-animals|mob|path|zombie|zombie-variants|illagers|creeper|hostiles|skeleton|slime|spider|enderman|piston-entities|redstone|sculk|warden|allay-sniffer|fortress|recipe|workstations|signs|timber|end|end-eye) ;;
+    armour-stands|displays|decor|utility|wildlife|special-mobs|stats|advancements|survival|craft|special-crafting|maps|effects|beacon|brew|smelt|bucket|aquatic|guardian|sea-life|hopper|brush|crafter|shelves|loot|bundles|storage|copper|trials|wither|cauldron|plants|bees|farm|transform|adventure|interact|consume|growth|trees|spread|fire|natural|gravity|villager|village|villager-breed|breed|raid|companions|farm-animals|mob|path|zombie|zombie-variants|illagers|creeper|hostiles|skeleton|slime|spider|enderman|piston-entities|redstone|sculk|warden|allay-sniffer|fortress|recipe|workstations|signs|timber|end|end-eye) ;;
     *) echo "Unknown bot mode: $mode" >&2; exit 2 ;;
 esac
 
@@ -206,7 +206,7 @@ settings.write_bytes(gzip.compress(data.replace(old, string(b"minecraft:snowy_pl
 PYTHON
     fi
     run_visit "${args[@]}"
-    if [[ ( $mode == border || $mode == locations || $mode == scoreboard || $mode == advancements || $mode == loot || $mode == armour-stands || $mode == decor || $mode == bundles || $mode == functions || $mode == storage || $mode == village || $mode == raid || $mode == boat || $mode == mounts || $mode == far-mobs || $mode == warden ) && $status == 0 ]]; then
+    if [[ ( $mode == border || $mode == locations || $mode == scoreboard || $mode == advancements || $mode == loot || $mode == armour-stands || $mode == displays || $mode == decor || $mode == bundles || $mode == functions || $mode == storage || $mode == village || $mode == raid || $mode == boat || $mode == mounts || $mode == far-mobs || $mode == warden ) && $status == 0 ]]; then
         mv server.log first-server.log
         if [[ $mode == warden ]]; then
             # Three more shrieks and their rests would take most of a minute.
@@ -281,6 +281,11 @@ case "$mode" in
     armour-stands)
         [[ $(grep -Eo '^(Dressed|Found) stands .*' bot.txt | cut -d' ' -f2- | sort -u | wc -l) == 1 ]]
         grep -Fq "Stands kept their armour over the restart and one broke into its drops" bot.txt
+        ;;
+    displays)
+        [[ $(grep '^Displays \[' bot.txt | sort -u | wc -l) == 1 ]]
+        grep -Fq "Edited, moved and clicked displays and hung one over a pig" bot.txt
+        grep -Fq "Displays, clicks and the marker survived the restart" bot.txt
         ;;
     decor)
         [[ $(grep -c '^Painting ' bot.txt) == 2 ]]

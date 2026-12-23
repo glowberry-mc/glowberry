@@ -1,0 +1,87 @@
+# Clicks and hits on interaction entities.
+plot shapes
+each {} {width:2f,height:3f} {width:0f} {height:0f} {width:-2f,height:-3f} {width:100f} {width:2} {width:"x"} {response:1b} {response:0b} {response:"x"} {CustomName:"Bert",CustomNameVisible:1b} {Glowing:1b} {Silent:1b} {NoGravity:1b} {Rotation:[45f,20f]} {Motion:[0.1d,0.2d,0.3d]} {Fire:100s} {Air:10s} {Invulnerable:1b} {data:{a:1}} {foo:1b} {attack:{player:[I;0,0,0,1],timestamp:5L}} {interaction:{player:[I;0,0,0,9],timestamp:5L}} {attack:{timestamp:5L}} {attack:{player:[I;0,0,0,1]}} {attack:5} {attack:{player:"x",timestamp:5L}} | cmd kill @e[type=!player] ; cmd summon interaction 8.5 80 8.5 $ ; tick 2
+plot clicks
+cmd summon interaction 8.5 80 7.5 {Tags:["a"]}
+tick 2
+Alice tap last 0 0.5 0
+tick 1
+Bob tap last 0 0.5 0 off
+tick 1
+Alice hit last
+tick 1
+Bob hit last
+tick 1
+cmd execute as @e[tag=a] on target run tag @s add clicked
+cmd execute as @e[tag=a] on attacker run tag @s add struck
+cmd execute if entity Bob[tag=clicked]
+cmd execute as Bob if entity @s[tag=clicked]
+cmd execute as Bob if entity @s[tag=struck]
+cmd execute as Alice if entity @s[tag=clicked]
+cmd execute as Alice if entity @s[tag=struck]
+cmd execute as @e[tag=a] on vehicle run tag @s add struck
+cmd execute as @e[tag=a] on controller run tag @s add struck
+cmd execute as @e[tag=a] on owner run tag @s add struck
+cmd tag Bob remove clicked
+cmd tag Bob remove struck
+cmd data merge entity @e[tag=a,limit=1] {response:1b}
+tick 1
+Alice tap last 0 0.5 0
+tick 1
+Alice hit last
+tick 1
+Alice sneak true
+Alice tap last 0 0.5 0
+tick 1
+Alice hit last
+Alice sneak false
+tick 1
+cmd data remove entity @e[tag=a,limit=1] attack
+cmd execute as @e[tag=a] on attacker run tag @s add struck
+cmd data remove entity @e[tag=a,limit=1] interaction
+cmd execute as @e[tag=a] on target run tag @s add struck
+Bob tap last 0 0.5 0
+leave Bob
+cmd execute as @e[tag=a] on target run tag @s add struck
+tick 1
+join Bob
+cmd execute as @e[tag=a] on target run tag @s add struck
+cmd execute as Bob if entity @s[tag=struck]
+cmd tag Bob remove struck
+plot modes
+each 0b 1b | cmd kill @e[type=!player] ; cmd summon interaction 8.5 80 7.5 {response:$} ; tick 1 ; cmd gamemode creative Alice ; Alice tap last 0 0.5 0 ; Alice hit last ; cmd gamemode adventure Alice ; tick 1 ; Alice tap last 0 0.5 0 ; Alice hit last ; cmd gamemode spectator Alice ; tick 1 ; Alice tap last 0 0.5 0 ; Alice hit last ; cmd gamemode survival Alice ; tick 1
+plot held
+each stone diamond_sword wooden_axe apple bow lead bucket water_bucket flint_and_steel shears bone_meal snowball ender_pearl brush pig_spawn_egg | cmd kill @e[type=!player] ; cmd summon interaction 8.5 80 7.5 ; cmd item replace entity Alice weapon.mainhand with $ 1 ; tick 1 ; Alice tap last 0 0.5 0 ; tick 1 ; Alice hit last ; tick 1
+cmd kill @e[type=!player]
+cmd summon interaction 8.5 80 7.5
+cmd item replace entity Alice weapon.mainhand with name_tag[custom_name="Bert"] 2
+tick 1
+Alice tap last 0 0.5 0
+tick 1
+cmd item replace entity Alice weapon.mainhand with air
+cmd item replace entity Alice weapon.offhand with name_tag[custom_name="Bob"] 2
+Alice tap last 0 0.5 0
+Alice tap last 0 0.5 0 off
+tick 1
+cmd item replace entity Alice weapon.offhand with air
+plot reach
+each 9 10 11 11.4 11.6 12 13 14 16 20 | cmd kill @e[type=!player] ; cmd summon interaction 8.5 80 $ ; tick 1 ; Alice tap last 0 0.5 0 ; Alice hit last ; tick 1
+each 9 12 14 16 18 20 | cmd kill @e[type=!player] ; cmd summon interaction 8.5 80 $ {width:6f,height:4f} ; tick 1 ; Alice tap last 0 0.5 0 ; Alice hit last ; tick 1
+plot weapons
+cmd summon interaction 8.5 80 7.5
+cmd summon pig 9.2 80 7.5 {NoAI:1b,Silent:1b}
+cmd summon interaction 7.8 80 7.5
+cmd item replace entity Alice weapon.mainhand with diamond_sword
+tick 20
+Alice hit e1
+tick 20
+Alice hit e2
+tick 2
+Alice hit e3
+tick 2
+cmd damage @e[type=interaction,limit=1] 5 minecraft:player_attack by Alice
+cmd damage @e[type=interaction,limit=1] 5 minecraft:generic
+cmd damage @e[type=interaction,limit=1] 5 minecraft:out_of_world
+tick 2
+plot others
+each block_display item_display text_display marker | cmd kill @e[type=!player] ; cmd summon $ 8.5 80 7.5 {width:1f,height:1f} ; tick 1 ; Alice tap last 0 0.5 0 ; Alice hit last ; tick 1

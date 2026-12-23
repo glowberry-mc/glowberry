@@ -306,18 +306,8 @@ impl Game {
 
     pub(super) fn board_player(&mut self, index: usize, id: i32) {
         let player = &mut self.players[index];
-        // Boarding a boat or camel puts the first player ahead of a mob already aboard.
-        let first = self.entities.by_id(id).is_some_and(|s| {
-            s.pool() == BOATS
-                || s.is_mob()
-                    && self
-                        .entities
-                        .mob(s)
-                        .ty
-                        .hooks
-                        .mount
-                        .is_some_and(mounts::Kind::camel)
-        }) && self
+        // The first player goes ahead of anything else already aboard.
+        let first = self
             .entities
             .links
             .riders(id)
@@ -779,6 +769,11 @@ impl Game {
             Vehicle::Stand(slot) => {
                 let [x, _, z] = self.entities.stand(slot).pos;
                 [x, self.entities.stand(slot).bounds().max[1], z]
+            }
+            Vehicle::Prop(slot) => {
+                let prop = self.entities.prop(slot);
+                let [x, _, z] = prop.pos;
+                [x, prop.bounds().max[1], z]
             }
         };
         let angles = [p.yaw, p.pitch];

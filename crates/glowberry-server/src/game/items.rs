@@ -15,7 +15,7 @@ use super::Game;
 use crate::{
     entity::{
         ARROWS, BOBBERS, CLOUDS, CRYSTALS, EYES, Entities, FALLING_BLOCKS, FIREBALLS, ICE_BALLS,
-        ITEMS, LARGE_FIREBALLS, ORBS, Slot, TNT, WIND_CHARGES,
+        ITEMS, LARGE_FIREBALLS, ORBS, PROPS, Slot, TNT, WIND_CHARGES,
         item::{DroppedItem, SyncState, THROWN_DELAY},
         mob::Mob,
     },
@@ -254,6 +254,9 @@ impl Game {
         self.sync_knots();
         for index in 0..self.entities.len() {
             let slot = self.entities.at(index);
+            if slot.pool() == PROPS && self.entities.prop(slot).is_marker() {
+                continue;
+            }
             let (id, _, _) = self.entities.identity(slot);
             let mut pairing_packets = None;
             let entities = &self.entities;
@@ -309,6 +312,7 @@ impl Game {
                         }
                         crate::entity::FRAMES => super::frames::pairing(entities.frame(slot)),
                         crate::entity::STANDS => super::stands::pairing(entities.stand(slot)),
+                        PROPS => super::props::pairing(entities.prop(slot)),
                         CRYSTALS => super::crystals::pairing(entities.crystal(slot)),
                         crate::entity::FANGS => {
                             smallvec::smallvec![super::mobs::illager::pair_fangs(
@@ -363,6 +367,7 @@ impl Game {
                 BOBBERS => self.sync_bobber(slot, has_viewers),
                 EYES => self.sync_eye(slot, has_viewers),
                 crate::entity::STANDS => self.sync_stand(slot, has_viewers),
+                PROPS => self.sync_prop(slot, has_viewers),
                 _ => self.sync_mob(slot, has_viewers),
             }
         }
@@ -484,6 +489,7 @@ fn visible(entities: &Entities, slot: Slot, player: &super::Player) -> bool {
         }
         EYES => super::eyes::visible(entities.eye(slot), player, range),
         crate::entity::STANDS => super::stands::visible(entities, slot, player, range),
+        PROPS => super::props::visible(entities.prop(slot), player, range),
         _ => entities.mob(slot).visible_from(player.position, range),
     }
 }
@@ -599,6 +605,57 @@ fn relative_move(sync: &SyncState, pos: [f64; 3]) -> Option<[i16; 3]> {
         delta[i] = i16::try_from(step(pos[i]) - step(sync.base[i])).ok()?;
     }
     Some(delta)
+}
+
+/// The packet that takes viewers from `sent` to where an entity is now, if
+/// they'd notice. `jump` sends the place itself whatever the distance.
+pub(super) fn step_packet(
+    entity_id: i32,
+    [sent, pos]: [[f64; 3]; 2],
+    [yaw, pitch, head_yaw]: [f32; 3],
+    turned: bool,
+    on_ground: bool,
+    jump: bool,
+) -> Option<Bytes> {
+    let steps = |v: f64| (v * 4096.0).round() as i64;
+    let delta = std::array::from_fn(|i| i16::try_from(steps(pos[i]) - steps(sent[i])));
+    let ([Ok(x), Ok(y), Ok(z)], false) = (delta, jump) else {
+        return Some(encode(&play::EntityPositionSync {
+            entity_id,
+            path: play::PositionPath::Linear(pos),
+            yaw,
+            pitch,
+            head_yaw,
+            on_ground,
+        }));
+    };
+    let delta = play::PositionDelta::Linear([x, y, z]);
+    Some(match (moved(sent, pos), turned) {
+        (true, true) => encode(&play::MoveEntityPosRot {
+            entity_id,
+            delta,
+            yaw,
+            pitch,
+            on_ground,
+        }),
+        (true, false) => encode(&play::MoveEntityPos {
+            entity_id,
+            delta,
+            on_ground,
+        }),
+        (false, true) => encode(&play::MoveEntityRot {
+            entity_id,
+            yaw,
+            pitch,
+            on_ground,
+        }),
+        (false, false) => return None,
+    })
+}
+
+/// Whether an entity has gone far enough to be worth a packet.
+pub(super) fn moved(from: [f64; 3], to: [f64; 3]) -> bool {
+    super::mobs::distance_squared(from, to) >= MIN_MOVE_SQ
 }
 
 pub(super) fn position_sync(

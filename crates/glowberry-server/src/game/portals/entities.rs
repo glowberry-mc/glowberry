@@ -490,6 +490,10 @@ fn relocate(value: &mut StoredEntity, target: [f64; 3], turn: f32, end: bool) ->
         // Portals leave the rest alone, so only a command brings them here.
         StoredEntity::Crystal(e) => (&mut e.pos, &mut e.velocity, &mut e.rotation[0]),
         StoredEntity::Eye(e) => (&mut e.pos, &mut e.velocity, &mut e.rotation[0]),
+        StoredEntity::Prop(e) => {
+            e.rotation[0] += if end { 90. - e.rotation[0] } else { turn };
+            return place(&mut e.pos, target);
+        }
         StoredEntity::Cloud(e) => return place(&mut e.pos, target),
         StoredEntity::OminousItem(e) => return place(&mut e.pos, target),
         StoredEntity::Fangs(e) => return place(&mut e.pos, target),

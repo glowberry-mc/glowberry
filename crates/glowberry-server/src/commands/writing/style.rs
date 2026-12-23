@@ -10,34 +10,48 @@ use uuid::Uuid;
 
 use super::{Failure::Invalid, Resolved, arguments::normalise_id};
 
-pub(super) fn validate(fields: &mut Compound) -> Resolved<()> {
+/// Puts each part of a style in its saved form. `lenient` drops what is no
+/// good in place of refusing the lot.
+pub(super) fn validate(fields: &mut Compound, lenient: bool) -> Resolved<()> {
+    let mut bad = Vec::new();
     for (key, value) in fields.iter_mut() {
-        match key {
-            "bold" | "italic" | "underlined" | "strikethrough" | "obfuscated" | "interpret" => {
-                *value = value.as_bool().ok_or(Invalid)?.into();
-            }
-            "color" => {
-                if let Cow::Owned(hex) = value.as_str().and_then(parse_color).ok_or(Invalid)? {
-                    *value = Tag::string(hex);
-                }
-            }
-            "shadow_color" => {
-                // The saved form always uses a packed ARGB integer.
-                let color = if let Some(color) = value.as_int() {
-                    color
-                } else {
-                    let [r, g, b, a] = four_numbers(value)
-                        .ok_or(Invalid)?
-                        .map(|v| (v * 255.0).floor() as i32);
-                    (a << 24) | (r << 16) | (g << 8) | b
-                };
-                *value = Tag::Int(color);
-            }
-            "insertion" if value.as_str().is_none() => return Err(Invalid),
-            "font" if !value.as_str().is_some_and(valid_identifier) => return Err(Invalid),
-            "click_event" if !value.as_compound().is_some_and(click) => return Err(Invalid),
-            _ => {}
+        match canonical(key, value) {
+            Err(_) if lenient => bad.push(key.to_owned()),
+            result => result?,
         }
+    }
+    for key in bad {
+        fields.remove(&key);
+    }
+    Ok(())
+}
+
+fn canonical(key: &str, value: &mut Tag) -> Resolved<()> {
+    match key {
+        "bold" | "italic" | "underlined" | "strikethrough" | "obfuscated" | "interpret" => {
+            *value = value.as_bool().ok_or(Invalid)?.into();
+        }
+        "color" => {
+            if let Cow::Owned(hex) = value.as_str().and_then(parse_color).ok_or(Invalid)? {
+                *value = Tag::string(hex);
+            }
+        }
+        "shadow_color" => {
+            // The saved form always uses a packed ARGB integer.
+            let color = if let Some(color) = value.as_int() {
+                color
+            } else {
+                let [r, g, b, a] = four_numbers(value)
+                    .ok_or(Invalid)?
+                    .map(|v| (v * 255.0).floor() as i32);
+                (a << 24) | (r << 16) | (g << 8) | b
+            };
+            *value = Tag::Int(color);
+        }
+        "insertion" if value.as_str().is_none() => return Err(Invalid),
+        "font" if !value.as_str().is_some_and(valid_identifier) => return Err(Invalid),
+        "click_event" if !value.as_compound().is_some_and(click) => return Err(Invalid),
+        _ => {}
     }
     Ok(())
 }

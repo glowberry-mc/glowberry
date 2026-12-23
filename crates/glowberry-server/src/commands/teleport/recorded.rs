@@ -10,16 +10,7 @@ use super::super::replay::{Replay, component, hex, json, plain};
 use super::*;
 
 /// What Glowberry can't summon or select yet.
-const MISSING: [&str; 8] = [
-    "crystal",
-    "eye",
-    "shulker",
-    "display",
-    "marker",
-    "interaction",
-    "lightning",
-    "knot",
-];
+const MISSING: [&str; 5] = ["crystal", "eye", "shulker", "lightning", "knot"];
 
 /// These never send where they are after they appear, so Glowberry sends a
 /// packet vanilla leaves out.
