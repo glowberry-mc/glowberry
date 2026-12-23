@@ -83,7 +83,7 @@ fn rotation(facing: Direction) -> [f32; 2] {
 }
 
 impl Game {
-    fn edit_blocks<T>(&mut self, edit: impl FnOnce(&mut BlockWorld<'_>) -> T) -> T {
+    pub(super) fn edit_blocks<T>(&mut self, edit: impl FnOnce(&mut BlockWorld<'_>) -> T) -> T {
         let view = Present {
             entities: &self.entities,
             players: &self.players,

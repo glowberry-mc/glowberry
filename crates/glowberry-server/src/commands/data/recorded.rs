@@ -281,6 +281,18 @@ fn known(mode: &str, kind: &str, line: &str) -> bool {
                 UNKEPT_IN_BLOCKS.contains(&key) || unkept_by(kind).contains(&key)
             })
         }
+        _ if mode.starts_with("comparators") => {
+            let refuses = ["furnace", "brewing_stand", "crafter", "jukebox"];
+            // Ours don't read a shelf's slots or a frame's turn.
+            (matches!(kind, "oak_shelf" | "item_frame") && line.contains("OutputSignal"))
+                // Loot goes in slots that would turn it away, and not in a pot.
+                || refuses.contains(&kind) && line.starts_with("loot ")
+                || kind == "decorated_pot" && line.starts_with("loot insert ")
+                // Emptying an empty slot counts as touching it.
+                || kind == "chiseled_bookshelf" && line.contains(" with air")
+                // A lectern that only says it has a book reads as if it had one.
+                || kind == "lectern" && line.contains(" Book")
+        }
         // Characters by their Unicode names.
         "literals" => line.contains("\\N{Snowman}") || line.ends_with("p:v/104 v"),
         // Vanilla lets a merge nest deeper than its own files can hold.
@@ -345,6 +357,7 @@ fn replay(mode: &'static str) {
     // Far enough to follow what a command moves.
     trace.replay.view = 8;
     let mut follow = false;
+    let mut written = (String::new(), String::new());
     while let Some(row) = rows.next() {
         let mut heard = Vec::new();
         while let Some(row) = rows.next_if(|row| row[0] == "reply") {
@@ -358,6 +371,26 @@ fn replay(mode: &'static str) {
             let end = rest.find(|c: char| c != '_' && !c.is_ascii_lowercase());
             trace.kind = rest[..end.unwrap_or(rest.len())].to_owned();
         }
+        // What comparators read comes down to the last write to the block.
+        let reading = mode.starts_with("comparators");
+        if reading && matches!(row[0], "do" | "value") {
+            let block = row[1].strip_prefix("setblock 4 -60 4 minecraft:");
+            let frame = row[1].strip_prefix("summon minecraft:");
+            if let Some(what) = block.or(frame) {
+                let end = what.find(|c: char| c != '_' && !c.is_ascii_lowercase());
+                written = (what[..end.unwrap_or(what.len())].to_owned(), String::new());
+            } else if row[0] == "value" && !row[1].starts_with("execute ") {
+                written.1 = row[1].to_owned();
+            }
+        }
+        if reading {
+            trace.kind.clone_from(&written.0);
+        }
+        let about = if reading && row.len() > 1 {
+            &format!("{} then {}", written.1, row[1])
+        } else {
+            row.get(1).copied().unwrap_or_default()
+        };
         let kind = &trace.kind.clone();
         // Advancements wait for the tick in ours.
         let theirs = heard
@@ -385,6 +418,11 @@ fn replay(mode: &'static str) {
                 replay.chat();
             }
             "frozen" => replay.frozen = true,
+            "step" => {
+                let ticks: usize = row[1].parse().unwrap();
+                replay.run(&format!("tick step {ticks}"));
+                (0..ticks).for_each(|_| replay.tick());
+            }
             "name" => {}
             "storage" => {
                 let data = probe_tag(row[2]);
@@ -431,7 +469,7 @@ fn replay(mode: &'static str) {
                 if row[1].ends_with(" equipment") && bare(&said) && bare(&theirs) {
                     continue;
                 }
-                if !known(mode, kind, row[1]) {
+                if !known(mode, kind, about) {
                     trace.check(row[1], said, theirs);
                 }
             }
@@ -445,7 +483,7 @@ fn replay(mode: &'static str) {
                 let (said, outcome) = replay.value(row[1]);
                 let sent = sent(&replay.seen.take().unwrap());
                 let expected = rows.next_if(|row| row[0] == "outcome").unwrap();
-                if known(mode, kind, row[1]) {
+                if known(mode, kind, about) {
                     follow = mode.starts_with("compute");
                     continue;
                 }
@@ -555,6 +593,10 @@ modes! {
     saddles_match_vanilla: "saddled",
     single_stacks_match_vanilla: "carried",
     air_matches_vanilla: "air",
+    first_comparators_match_vanilla: "comparators0",
+    second_comparators_match_vanilla: "comparators1",
+    third_comparators_match_vanilla: "comparators2",
+    fourth_comparators_match_vanilla: "comparators3",
 }
 
 /// The trees sent at each permission level.
@@ -588,12 +630,54 @@ fn trees_match_vanilla() {
     assert_eq!(compared, 10);
 }
 
+/// Data as the probe's script reads it out of a file.
+fn json(tag: &Tag) -> serde_json::Value {
+    match tag {
+        Tag::Compound(data) => data
+            .iter()
+            .map(|(key, tag)| (key.to_owned(), json(tag)))
+            .collect(),
+        Tag::List(list) => list.iter().map(json).collect(),
+        Tag::ByteArray(list) => list.to_vec().into(),
+        Tag::IntArray(list) => list.to_vec().into(),
+        Tag::LongArray(list) => list.to_vec().into(),
+        Tag::String(text) => text.as_ref().into(),
+        Tag::Float(_) | Tag::Double(_) => tag.as_double().into(),
+        _ => tag.as_long().into(),
+    }
+}
+
+/// The script leaves a mixed list's items in the objects a file wraps them in.
+fn unwrapped(value: serde_json::Value) -> serde_json::Value {
+    match value {
+        serde_json::Value::Object(mut fields) if fields.len() == 1 && fields.contains_key("") => {
+            fields.remove("").unwrap()
+        }
+        serde_json::Value::Object(fields) => fields
+            .into_iter()
+            .map(|(key, value)| (key, unwrapped(value)))
+            .collect(),
+        serde_json::Value::Array(list) => list.into_iter().map(unwrapped).collect(),
+        other => other,
+    }
+}
+
 #[test]
 fn completions_match_vanilla() {
+    offers("completions");
+}
+
+#[test]
+fn storage_files_match_vanilla() {
+    offers("restart");
+}
+
+/// Plays back what completions offered, and what storages were saved as.
+fn offers(mode: &str) {
     let Some(dir) = std::env::var_os("GLOWBERRY_DATA_TRACE").map(PathBuf::from) else {
         return;
     };
-    let trace = std::fs::read_to_string(dir.join("completions/completions.tsv")).unwrap();
+    let trace = std::fs::read_to_string(dir.join(format!("{mode}/{mode}.tsv"))).unwrap();
     let mut replay = Replay::open(tempfile::tempdir().unwrap(), "minecraft:flat");
     replay.join("Alice");
     let uuid = replay.game.players[0].uuid;
@@ -607,6 +691,15 @@ fn completions_match_vanilla() {
             }
             ["do", line] => {
                 replay.run(line);
+            }
+            ["file", file, data] => {
+                let saved =
+                    glowberry_anvil::world_state::read_saved_data(&replay.dir.path().join(file));
+                let ours = json(&Tag::compound(saved.unwrap().unwrap().0));
+                let theirs = unwrapped(serde_json::from_str(data).unwrap());
+                if ours != theirs {
+                    failures.push(format!("{file}\n   ours: {ours}\n theirs: {theirs}"));
+                }
             }
             ["complete", input, start, list] => {
                 while replay.players[0].1.try_recv().is_ok() {}

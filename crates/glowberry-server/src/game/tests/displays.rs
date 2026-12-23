@@ -1308,7 +1308,8 @@ fn an_edit_to_a_place_that_is_no_number_fails() {
         "plot unreal",
         "cmd summon text_display 8.5 80 8.5 {Tags:[\"a\"]}",
         "tick 2",
-        "store {Pos:[9d,\"NaN\",9d],line_width:71}",
+        // A UUID is never read, so a bad one can't keep the rest out.
+        "store {Pos:[9d,\"NaN\",9d],line_width:71,UUID:\"x\"}",
         "cmd data modify entity @e[tag=a,limit=1] {} merge from storage probe:odd",
     ] {
         replay.step(line);

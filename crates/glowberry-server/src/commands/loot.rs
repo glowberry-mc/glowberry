@@ -175,7 +175,7 @@ fn run(game: &mut Game, source: Sender, c: &Context<'_>) -> Result<(), CommandEr
     };
     let dest = if let Some(pos) = world::resolve_block_pos(game, source, c, "dest") {
         world::check_pos_loaded(game, pos)?;
-        let container = Container::at(&game.world, &game.rules, pos)
+        let container = Container::single(&game.world, &game.rules, pos)
             .filter(|b| b.rules.slot_count > 0)
             .ok_or_else(|| {
                 CommandError::with_args(
@@ -219,20 +219,19 @@ fn run(game: &mut Game, source: Sender, c: &Context<'_>) -> Result<(), CommandEr
     if let Some(container) = dest {
         container.unpack(&mut game.world);
         if let Some(first) = first {
-            for (slot, stack) in replacements(first, container.rules.slot_count) {
-                if container.set(&mut game.world, slot, stack.clone()) {
-                    accepted.push(stack);
-                }
-            }
+            let mut stacks: Vec<_> = replacements(first, container.rules.slot_count).collect();
+            Holder::Block(container).write(game, &mut stacks);
+            accepted.extend(stacks.into_iter().map(|(_, stack)| stack));
         } else {
             for stack in &stacks {
                 if container.insert(&mut game.world, Direction::Up, stack, None) > 0 {
                     accepted.push(stack.clone());
                 }
             }
-        }
-        if !accepted.is_empty() {
-            container.changed(&mut game.world);
+            if !accepted.is_empty() {
+                let (pos, _) = container.positions();
+                game.edit_blocks(|level| crate::block::display::changed(level, pos));
+            }
         }
     } else if let Some(Argument::Position(coords)) = c.get("spawn") {
         let (pos, yaw, pitch) = source.location(game);

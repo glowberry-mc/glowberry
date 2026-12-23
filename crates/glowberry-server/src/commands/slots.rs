@@ -1,6 +1,7 @@
 //! The numbered slots that commands know players, entities and containers by.
 use super::*;
 use crate::{
+    block::display,
     block_entity::transfer::Container,
     entity::{
         ARROWS, BOATS, CARTS, FIREBALLS, FRAMES, ITEMS, LARGE_FIREBALLS, PROPS, STANDS, Slot,
@@ -196,7 +197,10 @@ impl Holder {
             Self::Block(container) => {
                 stacks.retain(|(i, stack)| container.set(&mut game.world, *i, stack.clone()));
                 if !stacks.is_empty() {
-                    container.changed(&mut game.world);
+                    let mut stacks = stacks.iter();
+                    let tell = stacks.any(|(_, stack)| (container.rules.command_tells)(stack));
+                    let (pos, _) = container.positions();
+                    game.edit_blocks(|level| display::commit(level, pos, tell));
                 }
             }
             Self::Player(conn) => {

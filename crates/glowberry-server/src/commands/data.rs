@@ -4,7 +4,7 @@
 use super::*;
 use chain::nbt::Address;
 use glowberry_nbt::{Compound, Tag};
-use path::Path;
+use path::{Draft, Path};
 
 /// Puts what comes after `name` behind each kind of thing that holds NBT.
 fn holders(node: Builder, name: &'static str, then: impl Fn(Builder) -> Builder) -> Builder {
@@ -207,7 +207,7 @@ fn edit(
     game: &mut Game,
     source: Sender,
     context: &Context<'_>,
-    change: impl FnOnce(&mut Tag) -> Result<usize, CommandError>,
+    change: impl FnOnce(&mut Draft<'_>) -> Result<usize, CommandError>,
 ) -> Result<(), CommandError> {
     let address = Address::bind(game, source, context, "target")?;
     let changed = address.edit(game, change)?;
@@ -230,15 +230,17 @@ fn merge(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), C
     let Some(Argument::NbtCompound(changes)) = context.get("nbt") else {
         unreachable!()
     };
-    edit(game, source, context, |data| {
-        let data = data.as_compound_mut().expect("the whole is an object");
-        Ok(merge_into(data, changes).into())
+    edit(game, source, context, |draft| {
+        let data = draft.tag.as_compound_mut();
+        let data = data.expect("the whole is an object");
+        *draft.changed = merge_into(data, changes);
+        Ok((*draft.changed).into())
     })
 }
 
 fn remove(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
     let path = path(context, "path").expect("required");
-    edit(game, source, context, |data| Ok(path.remove(data)))
+    edit(game, source, context, |draft| Ok(path.remove(draft)))
 }
 
 /// Lays `changes` over `data`, going into the objects both have, and says
@@ -263,22 +265,20 @@ fn modify(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
     // The target comes first when neither is there.
     Address::bind(game, source, context, "target")?;
     let values = values(game, source, context)?;
-    edit(game, source, context, |data| {
-        let depth = path.check_depth(&values);
-        path.check_growth(data, &values)?;
+    edit(game, source, context, |draft| {
         if context.has_literal("merge") {
-            return combine(path, data, &values);
+            return combine(path, draft, &values);
         }
-        depth?;
+        path.check_depth(&values)?;
         if context.has_literal("set") {
-            return path.set(data, values.last().expect("a source finds something"));
+            return path.set(draft, values.last().expect("a source finds something"));
         }
         let index = match context.get("index") {
             Some(&Argument::Int(index)) => index,
             _ if context.has_literal("prepend") => 0,
             _ => -1,
         };
-        path.edit(data, &Tag::list(Vec::<Tag>::new()), |tag| {
+        path.edit(draft, &Tag::list(Vec::<Tag>::new()), &values, |tag| {
             let Some(len) = path::items(tag) else {
                 return Err(unexpected("commands.data.modify.expected_list", tag));
             };
@@ -305,7 +305,7 @@ fn modify(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
 }
 
 /// `data modify ... merge`, where every source has to be an object.
-fn combine(path: &Path, data: &mut Tag, values: &[Tag]) -> Result<usize, CommandError> {
+fn combine(path: &Path, draft: &mut Draft<'_>, values: &[Tag]) -> Result<usize, CommandError> {
     let object = |tag: &Tag| unexpected("commands.data.modify.expected_object", tag);
     let mut changes = Compound::new();
     for value in values {
@@ -314,10 +314,11 @@ fn combine(path: &Path, data: &mut Tag, values: &[Tag]) -> Result<usize, Command
             value.as_compound().ok_or_else(|| object(value))?,
         );
     }
-    path.check_depth(&[Tag::compound(changes.clone())])?;
-    path.edit(data, &Tag::compound(Compound::new()), |tag| {
-        if let Tag::Compound(old) = tag {
-            Ok(merge_into(old, &changes))
+    let changes = [Tag::compound(changes)];
+    path.check_depth(&changes)?;
+    path.edit(draft, &Tag::compound(Compound::new()), &changes, |tag| {
+        if let (Tag::Compound(old), [Tag::Compound(changes)]) = (&mut *tag, &changes) {
+            Ok(merge_into(old, changes))
         } else {
             Err(object(tag))
         }

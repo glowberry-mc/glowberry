@@ -71,7 +71,8 @@ packets a second player is sent. Use one fresh directory per mode, named after i
 ```sh
 for mode in paths edits sources literals deep_values deep_joins deep_paths targets clients \
   blocks entities0 entities1 entities2 entities3 compute compute_edges completions \
-  clear slots0 slots1 slots2 block_slots items dressed saddled carried air; do
+  clear slots0 slots1 slots2 block_slots items dressed saddled carried air restart \
+  comparators0 comparators1 comparators2 comparators3; do
   python3 tools/datapack-probe/data_commands.py "$ref/$mode" "$mode"
 done
 tools/run-java.sh tools/scoreboard-probe/ScoreboardProbe.java "$ref/trees" data
@@ -91,9 +92,14 @@ GLOWBERRY_DATA_TRACE="$ref" cargo test -p glowberry-server --lib data::recorded
 | `clear` | Predicates, counts, the slots it reaches and their order |
 | `slots0` to `slots2`, `block_slots` | Every slot name on every kind of entity and container |
 | `items`, `air` | `with`, `from`, `replace`, `fill`, `override`, counts and errors |
+| `comparators0` to `comparators3` | When comparators hear of a write to each block they read, tick by tick |
+| `restart` | The storage files, before and after a storage is emptied |
 | `dressed`, `saddled`, `carried` | What each slot refuses, the sounds and the equipment packets |
 
 `GLOWBERRY_DATA_REPORT` names a folder for a list of every difference. The replay
 leaves out what it knows to differ in `known`: keys an entity or block doesn't use
 stay in Glowberry's copy, a player's saddle and body slots hold nothing, and item
-modifiers and loot conditions beyond the random ones are missing.
+modifiers and loot conditions beyond the random ones are missing. Comparators don't
+read shelves or item frames yet, or a lectern that only claims to hold a book. Loot
+goes in slots that should refuse it, but not in a decorated pot, and emptying an
+empty slot of a chiselled bookshelf changes what its comparator reads.

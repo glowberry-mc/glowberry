@@ -1,5 +1,7 @@
 use super::*;
+use crate::block::redstone;
 use glowberry_nbt::{Compound, Tag};
+use path::Draft;
 
 /// Something commands read NBT from and write it to.
 #[derive(PartialEq)]
@@ -95,9 +97,10 @@ impl Address {
     pub(in crate::game::commands) fn edit(
         &self,
         game: &mut Game,
-        change: impl FnOnce(&mut Tag) -> ResultOf<usize>,
+        change: impl FnOnce(&mut Draft<'_>) -> ResultOf<usize>,
     ) -> ResultOf<usize> {
         if let Self::Storage(id) = self {
+            let change = |tag: &mut Tag, changed: &mut bool| change(&mut Draft { tag, changed });
             return game.world.edit_command_storage(id, change);
         }
         let home = game.dimension();
@@ -109,14 +112,17 @@ impl Address {
     fn rewrite(
         &self,
         game: &mut Game,
-        change: impl FnOnce(&mut Tag) -> ResultOf<usize>,
+        change: impl FnOnce(&mut Draft<'_>) -> ResultOf<usize>,
     ) -> ResultOf<usize> {
         let mut data = self.read(game).ok_or_else(gone)?;
         let before = match self {
             Self::Block(..) => data.as_compound().cloned().unwrap_or_default(),
             _ => Compound::new(),
         };
-        let changed = change(&mut data)?;
+        let changed = change(&mut Draft {
+            tag: &mut data,
+            changed: &mut false,
+        })?;
         let Tag::Compound(data) = data else {
             unreachable!("nothing replaces the whole of it")
         };
@@ -126,6 +132,8 @@ impl Address {
         match self {
             Self::Block(_, pos) => {
                 world::store_data(game, *pos, data, &before);
+                // Only the block itself, even when it is half of a chest.
+                game.edit_blocks(|level| redstone::notify_comparators(level, *pos));
                 game.send_block_entity(*pos);
             }
             Self::Entity(_, id) => {
@@ -155,9 +163,9 @@ impl Address {
             "byte" => Tag::from(n as i32 as i8),
             _ => unreachable!(),
         };
-        let _ = self.edit(game, |data| {
+        let _ = self.edit(game, |draft| {
             path.check_depth(std::slice::from_ref(&tag))?;
-            path.set(data, &tag)
+            path.set(draft, &tag)
         });
     }
 
