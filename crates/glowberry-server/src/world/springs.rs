@@ -72,6 +72,10 @@ impl Spring {
         self.extra.as_deref()
     }
 
+    pub fn running(&self) -> bool {
+        matches!(self.clock, Clock::Until(_))
+    }
+
     pub fn load(mut data: Compound) -> Self {
         let clock = data.int("countdown").map_or(Clock::default(), Clock::Held);
         for key in ["id", "x", "y", "z", "keepPacked", "countdown"] {
