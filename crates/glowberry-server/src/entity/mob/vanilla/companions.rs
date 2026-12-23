@@ -291,6 +291,7 @@ static PARROT_TYPE: MobType = MobType {
     navigation: &bee::flight::Air,
     hooks: MobHooks {
         item_use: Some(ItemUse::Companion(Companion::Parrot)),
+        no_young: true,
         loot_table: Some("minecraft:entities/parrot"),
         flight: Some(FlightGoal::Perch),
         generated: Some(|mob, _, _, random| {

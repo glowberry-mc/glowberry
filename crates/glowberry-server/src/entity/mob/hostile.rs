@@ -1,6 +1,7 @@
 //! Settings and runtime state shared by hostile mob types.
 
 use glowberry_protocol::packets::play::AttributeModifier;
+use smallvec::SmallVec;
 
 use super::{GoalMemory, Mob};
 use crate::entity::attributes;
@@ -326,6 +327,17 @@ impl Mob {
             }
         }
         self.dressed();
+    }
+
+    /// Takes off everything sure to drop, cursed or not.
+    pub(crate) fn shed_kept(&mut self) -> SmallVec<[glowberry_protocol::item::ItemStack; 2]> {
+        let (slots, stacks): (SmallVec<[u8; 8]>, _) = self
+            .equipped()
+            .filter(|&(_, slot, _)| self.equipment_drop_chance(slot) > 1.)
+            .map(|(wire, _, stack)| (wire, stack))
+            .unzip();
+        self.strip(slots);
+        stacks
     }
 
     pub fn equipment(&self, slot: &str) -> glowberry_protocol::item::ItemStack {

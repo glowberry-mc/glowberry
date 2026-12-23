@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use super::*;
 use crate::{
     entity::{
@@ -9,6 +11,7 @@ use crate::{
     game::{
         entity_chunks::tests::{TestWorld, join_probe, load, open_game, open_game_with_mobs},
         leads,
+        trials::tests::{Plot, Replay, clear_plot, due, open_replay, plots},
     },
     world::chunk::ChunkPos,
 };
@@ -1932,4 +1935,104 @@ fn bounces_match_vanilla() {
     }
     assert_eq!(drops, 27);
     game.shutdown();
+}
+
+/// Plays a plot of `mount-jumps.txt` and returns the first mob's height and
+/// whether it is on the ground, a tick at a time.
+fn play_jumps(replay: &mut Replay, plot: &Plot) -> Vec<(f64, bool)> {
+    let rider = replay.game.players[0].entity_id;
+    replay.game.unseat(rider);
+    replay.game.players[0].controls = Default::default();
+    clear_plot(replay, plot.site);
+    let mut mount = 0;
+    let mut path = Vec::new();
+    for tick in 0..100 {
+        for (_, verb, rest) in plot.actions.iter().filter(|(when, ..)| due(when, tick)) {
+            let game = &mut replay.game;
+            match verb.as_str() {
+                "fresh" | "lean" | "tie" | "pilot" => {}
+                "interact" => {
+                    game.players[0].tracking.insert(mount);
+                    game.interact_mob(0, mount, Hand::Main);
+                }
+                "leap" => game.charge_jump(0, rest[2..].parse().unwrap()),
+                _ => replay.act(plot, verb, rest),
+            }
+            if rest.starts_with("summon ") {
+                let entities = &replay.game.entities;
+                let slot = entities
+                    .mob_slots()
+                    .find(|&slot| entities.mob(slot).vehicle == 0);
+                mount = entities.mob(slot.unwrap()).id;
+            }
+        }
+        let game = &mut replay.game;
+        game.players[0].awaiting_teleport = None;
+        game.ticks += 1;
+        game.tick_dimension();
+        let mob = game.entities.mob(game.entities.by_id(mount).unwrap());
+        path.push((mob.pos[1], mob.on_ground));
+    }
+    path
+}
+
+fn jump_plots() -> HashMap<String, Plot> {
+    let script = include_str!("../../../../../tools/mob-probe/mount-jumps.txt");
+    let plots = plots(script).into_iter();
+    plots.map(|plot| (plot.name.clone(), plot)).collect()
+}
+
+/// A horse saves a jump for its landing and a camel forgets it.
+#[test]
+fn only_a_horse_remembers_a_jump_asked_for_in_the_air() {
+    let (_dir, mut replay) = open_replay();
+    for (name, jumps) in [("air_horse", true), ("air_camel", false)] {
+        let path = play_jumps(&mut replay, &jump_plots()[name]);
+        let landed = path.iter().position(|&(_, ground)| ground).unwrap();
+        let floor = path[landed].0;
+        let jumped = path[landed..].iter().any(|&(y, _)| y > floor + 0.5);
+        assert_eq!(jumped, jumps, "{name}");
+    }
+}
+
+/// The camel sinks into the ground a little every tick, and that comes off
+/// its dash.
+#[test]
+fn a_dash_starts_from_the_speed_the_camel_had() {
+    let (_dir, mut replay) = open_replay();
+    let path = play_jumps(&mut replay, &jump_plots()["dash_fresh_0"]);
+    let rise = path[10].0 - path[9].0;
+    assert!((rise - 0.521_57).abs() < 1e-5, "{rise}");
+}
+
+#[test]
+fn mount_jumps_match_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_MOUNT_JUMPS") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let plots = jump_plots();
+    let (_dir, mut replay) = open_replay();
+    let mut wrong = Vec::new();
+    let mut checked = 0;
+    for case in trace.split("\ncase ").skip(1) {
+        let name = case.split(' ').next().unwrap();
+        let path = play_jumps(&mut replay, &plots[name]);
+        let mut tick = 0;
+        for row in case.lines() {
+            if let Some(rest) = row.strip_prefix("t ") {
+                tick = rest.split(' ').next().unwrap().parse().unwrap();
+            } else if let Some(rest) = row.strip_prefix("at E0 ") {
+                let f = rest.split(' ').collect::<Vec<_>>();
+                let want = (f[2].parse::<f64>().unwrap(), f[10] == "true");
+                let got = path[tick];
+                checked += 1;
+                if (got.0 - want.0).abs() > 1e-6 || got.1 != want.1 {
+                    wrong.push(format!("{name} at {tick}: got {got:?}, want {want:?}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert!(checked > 0);
 }

@@ -434,6 +434,7 @@ pub const fn definition(
         },
         hooks: MobHooks {
             swimmer: Some(kind),
+            no_young: larva,
             holds_station: true,
             cluster_limit: kind.cluster,
             baby_dimensions: if kind.jet {

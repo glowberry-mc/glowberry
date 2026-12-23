@@ -1141,7 +1141,7 @@ pub fn death_drops(
     let id = mob_table(mob);
     let context = mob_context(mob, vehicle, looting, Killer::default(), &ItemStack::EMPTY);
     let mut drops = Vec::new();
-    if !(mob.age < 0 && mob.ty.hostile.is_none())
+    if !mob.leaves_nothing()
         && let Some(table) = named_table(&id)
     {
         roll_table(table, &context, rng, &mut |d| {
@@ -1201,7 +1201,7 @@ pub(crate) fn kill(
     killer: Killer,
     tool: &ItemStack,
 ) -> Vec<ItemStack> {
-    if mob.age < 0 && mob.ty.hostile.is_none() {
+    if mob.leaves_nothing() {
         return Vec::new();
     }
     named_roll(
@@ -1368,17 +1368,10 @@ pub(crate) fn vanishes(stack: &ItemStack) -> bool {
 /// What it drops of what it wore, and from which slot.
 pub fn mob_equipment_drops(mob: &Mob, bonus: f32, rng: &mut Rng) -> SmallVec<[(u8, ItemStack); 8]> {
     let mut drops = SmallVec::new();
-    let hostile = mob.ty.hostile.is_some();
-    let strider = mob.type_id.name() == crate::entity::mob::vanilla::strider::NAME;
-    let copper = mob.type_id.name() == crate::entity::mob::vanilla::copper::NAME;
-    let harness = mob.ty.riding.soars();
-    if !hostile && !strider && !copper && !harness && mob.ty.hooks.mount.is_none() {
+    if mob.leaves_nothing() {
         return drops;
     }
     for (wire, slot, mut stack) in mob.equipped() {
-        if strider && slot != "saddle" {
-            continue;
-        }
         let chance = mob.equipment_drop_chance(slot);
         let preserved = chance > 1.0;
         if chance <= 0.0

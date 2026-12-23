@@ -638,9 +638,11 @@ impl Game {
             }
             sideways = (key(4) - key(8)) * 0.5;
             let camel = mob.ty.hooks.mount.is_some_and(mounts::Kind::camel);
-            if let Some(charge) = player.controls.jump.take()
-                && (!camel || mob.state[2] == 0)
-                && mob.on_ground
+            // A horse saves a jump for when it lands. A camel forgets a dash it
+            // can't make at once.
+            if (camel || mob.on_ground)
+                && let Some(charge) = player.controls.jump.take()
+                && (!camel || mob.state[2] == 0 && mob.on_ground)
             {
                 let power = jump_power(charge);
                 if camel {
@@ -648,7 +650,7 @@ impl Game {
                     let distance = 22.2222 * mob.speed() * power;
                     mob.vel[0] += distance * x;
                     mob.vel[2] += distance * z;
-                    mob.vel[1] = jump_velocity(mob, power) * 1.4285;
+                    mob.vel[1] += jump_velocity(mob, power) * 1.4285;
                     mob.state[2] = 55;
                 } else {
                     mob.vel[1] = jump_velocity(mob, power);

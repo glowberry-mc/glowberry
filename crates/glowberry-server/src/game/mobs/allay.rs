@@ -346,10 +346,15 @@ impl Game {
         // One about to be picked up doesn't hold up a delivery.
         let near = item
             .is_some_and(|item| distance_squared(mob.pos, item.pos) < THROW_RANGE * THROW_RANGE);
-        let ready = known && holding(mob);
+        let lay = item.map(|item| block_at(item.pos));
+        let ready = holding(mob);
         let mind = mind_mut(self.entities.mob_mut(slot));
+        if let Some(lay) = lay {
+            mind.lay = lay;
+        }
         let tired = mind.tired > 0;
-        let fetch = ready && !tired;
+        let seeking = ready && !tired && mind.spotted != 0;
+        let fetch = seeking && known;
         if mind.pocket.is_empty() || mind.round > DELIVERY {
             mind.round = 0;
         }
@@ -359,7 +364,7 @@ impl Game {
             mind.round = 1;
         }
         let delivering = (1..=DELIVERY).contains(&mind.round) && home.is_some();
-        if fetch {
+        if seeking {
             mind.errand = Some(Errand::Fetch(mind.spotted));
         } else if delivering {
             // It sets off once a round, however far it gets.
@@ -442,11 +447,8 @@ impl Game {
         Some(match errand {
             Errand::Fetch(id) => {
                 let item = self.entities.by_id(id).map(|slot| self.entities.item(slot));
-                (
-                    item.map_or_else(last, |item| Some(item.pos))?,
-                    0,
-                    FETCH_PACE,
-                )
+                let lay = || centre(mind(mob).map_or_else(Default::default, |mind| mind.lay));
+                (item.map_or_else(lay, |item| item.pos), 0, FETCH_PACE)
             }
             Errand::Deliver => (home()?, 3, HOME_PACE),
             Errand::Follow => (home()?, 4, HOME_PACE),
@@ -485,6 +487,7 @@ impl Game {
             mob.navigate(&self.world, &mut self.pathfinder, None, &mut self.rng)
                 .map(|step| (step.point, pace))
         } else {
+            mob.wait_to_plan();
             None
         };
         let mob = self.entities.mob_mut(slot);
@@ -515,7 +518,14 @@ impl Game {
     ) -> Option<[f64; 3]> {
         let mob = self.entities.mob_mut(slot);
         let there = cells(mob.pos, feet) <= close;
-        let step = if there && mob.path_target().is_none() {
+        let step = if there && mob.path_target().is_none()
+            || !there
+                && !mob.begin_visit(
+                    &self.world,
+                    &mut self.pathfinder,
+                    block_at(feet),
+                    &mut self.rng,
+                ) {
             None
         } else {
             let target = Target {

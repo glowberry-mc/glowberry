@@ -756,6 +756,43 @@ impl Mob {
         false
     }
 
+    /// Plans a visit on any tick, for a mob that keeps its own time instead of
+    /// waiting for its goals' turn. Whatever else it was on the way to goes.
+    /// A place out of reach isn't searched for again for a while.
+    pub fn begin_visit(
+        &mut self,
+        terrain: &dyn Terrain,
+        finder: &mut SearchScratch,
+        to: BlockPos,
+        rng: &mut Rng,
+    ) -> bool {
+        if self
+            .path
+            .as_ref()
+            .is_some_and(|path| path.goal == Intent::Visit)
+        {
+            return true;
+        }
+        self.stop_navigation();
+        if self.no_ai || self.health <= 0. || !self.ty.navigation.can_plan(terrain, self) {
+            return false;
+        }
+        if self.nav_delay > 0 {
+            self.wait_to_plan();
+            return false;
+        }
+        self.path = finder.find(terrain, self, Intent::Visit, Some(to), rng);
+        if self.path.is_none() {
+            self.nav_delay = 20;
+        }
+        self.path.is_some()
+    }
+
+    /// Counts down to its next try while it has nowhere to go.
+    pub fn wait_to_plan(&mut self) {
+        self.nav_delay = self.nav_delay.saturating_sub(1);
+    }
+
     /// Takes the next step along the current route, whatever it was planned
     /// for, without searching for a new one.
     pub fn follow_path(&mut self, terrain: &dyn Terrain, speed: f64) -> Option<Step> {

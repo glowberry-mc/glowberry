@@ -543,7 +543,8 @@ pub struct MobHooks {
     pub spares_own_type: bool,
     /// Nothing the player with this UUID does hurts it.
     pub trusts: Option<fn(&Mob, u128) -> bool>,
-    /// What it hands over as it dies, whatever `mob_drops` says.
+    /// What it hands over as it dies, whatever `mob_drops` says. The slots it
+    /// empties are shown empty to its viewers.
     pub belongings: Option<BelongingsHook>,
     /// An extra drop with its own starting age.
     pub death_drop: Option<DeathDropHook>,
@@ -590,7 +591,7 @@ pub struct MobHooks {
     pub grazes: bool,
     /// Lays eggs after courtship instead of bearing a child.
     pub clutch: Option<&'static Clutch>,
-    /// Breeds without ever being young itself, so its egg does nothing for
+    /// Never counts as young, whatever its age, so its egg does nothing for
     /// an adult.
     pub no_young: bool,
     /// The equipment slot that keeps the sun off a mob that burns in it.
@@ -1812,6 +1813,14 @@ impl Mob {
             },
             bounce: of("minecraft:bounciness"),
         })
+    }
+
+    /// Too young to drop loot or what it wears. Mobs that never grow up, such
+    /// as small zombies and piglins, drop both.
+    pub fn leaves_nothing(&self) -> bool {
+        self.age < 0
+            && !self.ty.hooks.no_young
+            && (self.ty.hostile.is_none() || self.ty.breeding.is_some())
     }
 
     pub fn can_grow(&self) -> bool {

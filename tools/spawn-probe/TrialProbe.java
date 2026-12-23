@@ -594,6 +594,15 @@ public final class TrialProbe {
                 player.xxa = (input.left() ? 1 : 0) - (input.right() ? 1 : 0);
                 player.setJumping(input.jump());
             }
+            // leap <player> <charge>, the jump key let go of on a mount. A client moves
+            // its own mount, so this asks the mount as well as the connection.
+            case "leap" -> {
+                var player = players.get(Integer.parseInt(f[0]));
+                if (player.getControlledVehicle() instanceof net.minecraft.world.entity.PlayerRideableJumping mount)
+                    mount.onPlayerJump(Integer.parseInt(f[1]));
+                player.connection.handlePlayerCommand(new ServerboundPlayerCommandPacket(player,
+                    ServerboundPlayerCommandPacket.Action.START_RIDING_JUMP, Integer.parseInt(f[1])));
+            }
             // drive <player> <x> <y> <z> <yaw> <pitch>, as the client reports its mount
             case "drive" -> {
                 var connection = players.get(Integer.parseInt(f[0])).connection;
@@ -951,7 +960,7 @@ public final class TrialProbe {
         if (minding && !told.containsKey("at " + name)) {
             // What a mob does every so often is counted from its network id.
             lines.add("id " + name + " " + entity.getId());
-            if (entity instanceof Mob mob) mob.getRandom().setSeed(beat * 7919L + 17);
+            if (!loose && entity instanceof Mob mob) mob.getRandom().setSeed(beat * 7919L + 17);
         }
         var where = EntityType.getKey(entity.getType()).getPath() + " " + entity.getX() + " " + entity.getY() + " " + entity.getZ()
             + " " + v.x + " " + v.y + " " + v.z + " " + entity.getYRot() + " " + entity.getXRot() + " " + entity.getYHeadRot()
