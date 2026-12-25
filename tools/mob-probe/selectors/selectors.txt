@@ -125,6 +125,69 @@ cmd summon marker 8.5 80 24.5
 cmd summon marker 24.5 80 8.5
 cmd summon marker 9.5 80 9.5
 each type=marker type=marker,x=-30,y=-40,z=-30,dx=60,dy=200,dz=60 type=marker,distance=..150 type=marker,x=0,distance=0.. type=marker,limit=3 type=marker,x=-30,y=-40,z=-30,dx=60,dy=200,dz=60,limit=3 type=marker,distance=..150,limit=3 x=-30,y=-40,z=-30,dx=60,dy=200,dz=60 distance=..150 | select console 8 80 8 @e[$]
+# Moving to another section puts an entity behind whoever is there already.
+plot arrivals
+cmd summon marker 24.5 80.5 8.5 {Tags:["far"]}
+cmd summon marker 8.5 80.5 8.5
+cmd summon marker 9.5 80.5 8.5
+cmd tp @e[tag=far] 10.5 80.5 8.5
+each type=marker type=marker,distance=..5 type=marker,dx=5 type=marker,dx=5,limit=2 type=marker,x=9.5,sort=nearest type=marker,x=9.5,distance=..5,sort=nearest type=marker,x=9.5,distance=..5,sort=furthest | select console 8 80 8 @e[$]
+
+# Above and below what a section's key can hold, no box or distance finds it.
+plot high
+cmd summon marker 8.5 10000000.5 8.5
+cmd summon marker 8.5 8000000.5 8.5
+cmd summon marker 8.5 -10000000.5 8.5
+cmd summon marker 8.5 300.5 8.5
+each @e[type=marker] @e[type=marker,x=8,y=10000000,z=8,dx=0] @e[type=marker,x=8,y=10000000,z=8,distance=..5] @e[type=marker,x=8,y=8000000,z=8,dx=0] @e[type=marker,x=8,y=8000000,z=8,distance=..5] @e[type=marker,x=8,y=-10000001,z=8,dx=0] @e[type=marker,x=8,y=-10000001,z=8,distance=..5] @e[type=marker,x=8,y=300,z=8,dx=0] | select console 8 80 8 $
+
+# How far from a box it looks for something large enough to reach into it, first
+# with little else about and then with plenty.
+plot wide
+cmd summon interaction 24.5 88.5 24.5 {width:96f,height:64f}
+cmd summon interaction -8.5 72.5 -8.5 {width:96f,height:64f}
+cmd fill 4 78 13 12 86 13 stone
+cmd summon painting 8 80 12 {facing:2b,variant:"minecraft:pointer"}
+cmd summon mannequin 15.5 80 8.5 {NoGravity:1b,immovable:1b,attributes:[{id:"minecraft:scale",base:16d}]}
+cmd attribute Alice minecraft:scale base set 16
+Alice at 15.5 80 5.5
+tick 1
+each @e[x=12.99,y=90,z=24,dx=0] @e[x=13,y=90,z=24,dx=0] @e[x=33.99,y=90,z=24,dx=0] @e[x=34,y=90,z=24,dx=0] @e[x=-19.01,y=90,z=24,dx=0] @e[x=-19,y=90,z=24,dx=0] @e[x=1.99,y=90,z=24,dx=0] @e[x=2,y=90,z=24,dx=0] @e[x=24,y=90,z=12.99,dx=0] @e[x=24,y=90,z=13,dx=0] @e[x=24,y=90,z=33.99,dx=0] @e[x=24,y=90,z=34,dx=0] @e[x=24,y=90,z=-19.01,dx=0] @e[x=24,y=90,z=-19,dx=0] @e[x=24,y=90,z=1.99,dx=0] @e[x=24,y=90,z=2,dx=0] @e[x=12.99,y=74,z=-8,dx=0] @e[x=13,y=74,z=-8,dx=0] @e[x=33.99,y=74,z=-8,dx=0] @e[x=34,y=74,z=-8,dx=0] @e[x=-19.01,y=74,z=-8,dx=0] @e[x=-19,y=74,z=-8,dx=0] @e[x=1.99,y=74,z=-8,dx=0] @e[x=2,y=74,z=-8,dx=0] @e[x=-8,y=74,z=12.99,dx=0] @e[x=-8,y=74,z=13,dx=0] @e[x=-8,y=74,z=33.99,dx=0] @e[x=-8,y=74,z=34,dx=0] @e[x=-8,y=74,z=-19.01,dx=0] @e[x=-8,y=74,z=-19,dx=0] @e[x=-8,y=74,z=1.99,dx=0] @e[x=-8,y=74,z=2,dx=0] @e[x=8,y=78.99,z=12.5,dx=0] @e[x=8,y=79,z=12.5,dx=0] @e[x=8,y=99.99,z=12.5,dx=0] @e[x=8,y=100,z=12.5,dx=0] @e[x=8,y=62.99,z=12.5,dx=0] @e[x=8,y=63,z=12.5,dx=0] @e[x=8,y=83.99,z=12.5,dx=0] @e[x=8,y=84,z=12.5,dx=0] @e[x=8,y=77.5,z=12.5,dx=0] @e[x=8,y=76.99,z=12.5,dx=0] @e[x=8,y=77,z=12.5,dx=0] @e[x=24,y=99.99,z=24,dx=0] @e[x=24,y=100,z=24,dx=0] @e[x=-8,y=83.99,z=-8,dx=0] @e[x=-8,y=84,z=-8,dx=0] @e[x=17.5,y=80,z=5,dx=0] @e[x=18.5,y=80,z=5,dx=0] @e[x=12,y=99,z=5,dx=0] @e[x=12,y=100.5,z=5,dx=0] @a[x=17.5,y=80,z=5,dx=0] @a[x=18.5,y=80,z=5,dx=0] @a[x=12,y=99,z=5,dx=0] @a[x=12,y=100.5,z=5,dx=0] @p[x=17.5,y=80,z=5,dx=0] @p[x=18.5,y=80,z=5,dx=0] @p[x=12,y=99,z=5,dx=0] @p[x=12,y=100.5,z=5,dx=0] @n[x=17.5,y=80,z=5,dx=0] @n[x=18.5,y=80,z=5,dx=0] @n[x=12,y=99,z=5,dx=0] @n[x=12,y=100.5,z=5,dx=0] @s[x=17.5,y=80,z=5,dx=0] @s[x=18.5,y=80,z=5,dx=0] @s[x=12,y=99,z=5,dx=0] @s[x=12,y=100.5,z=5,dx=0] @e[type=player,x=18.5,y=80,z=5,dx=0] @e[type=!mannequin,x=18.5,y=80,z=5,dx=0] @e[x=18.5,y=80,z=5,distance=..4] @e[x=18.5,y=80,z=5,dx=0,distance=..4] @e[x=18.5,y=80,z=5,dx=0,distance=..40] @e[x=40,y=100,z=40,distance=..30] @e[x=18.5,y=80,z=5,distance=..20,limit=1] @e[x=24,y=90,z=24,dx=9] @e[x=24,y=90,z=24,dx=-11.99] @e[x=36,y=90,z=24,dx=-2] @e[x=36,y=90,z=24,dx=-2.01] @e[x=2,y=90,z=24,dx=10] @e[x=2,y=90,z=24,dx=10.99] @e[x=2,y=90,z=24,dx=11] @e[x=-60,y=60,z=-60,dx=120,dy=60,dz=120] | select Alice 10 80 8 $
+cmd summon marker -12 64 -12
+cmd summon marker -12 85 -12
+cmd summon marker -12 64 3
+cmd summon marker -12 85 3
+cmd summon marker -12 64 19
+cmd summon marker -12 85 19
+cmd summon marker -12 64 35
+cmd summon marker -12 85 35
+cmd summon marker 3 64 -12
+cmd summon marker 3 85 -12
+cmd summon marker 3 64 3
+cmd summon marker 3 85 3
+cmd summon marker 3 64 19
+cmd summon marker 3 85 19
+cmd summon marker 3 64 35
+cmd summon marker 3 85 35
+cmd summon marker 19 64 -12
+cmd summon marker 19 85 -12
+cmd summon marker 19 64 3
+cmd summon marker 19 85 3
+cmd summon marker 19 64 19
+cmd summon marker 19 85 19
+cmd summon marker 19 64 35
+cmd summon marker 19 85 35
+cmd summon marker 35 64 -12
+cmd summon marker 35 85 -12
+cmd summon marker 35 64 3
+cmd summon marker 35 85 3
+cmd summon marker 35 64 19
+cmd summon marker 35 85 19
+cmd summon marker 35 64 35
+cmd summon marker 35 85 35
+each @e[x=12.99,y=90,z=24,dx=0] @e[x=13,y=90,z=24,dx=0] @e[x=33.99,y=90,z=24,dx=0] @e[x=34,y=90,z=24,dx=0] @e[x=-19.01,y=90,z=24,dx=0] @e[x=-19,y=90,z=24,dx=0] @e[x=1.99,y=90,z=24,dx=0] @e[x=2,y=90,z=24,dx=0] @e[x=24,y=90,z=12.99,dx=0] @e[x=24,y=90,z=13,dx=0] @e[x=24,y=90,z=33.99,dx=0] @e[x=24,y=90,z=34,dx=0] @e[x=24,y=90,z=-19.01,dx=0] @e[x=24,y=90,z=-19,dx=0] @e[x=24,y=90,z=1.99,dx=0] @e[x=24,y=90,z=2,dx=0] @e[x=12.99,y=74,z=-8,dx=0] @e[x=13,y=74,z=-8,dx=0] @e[x=33.99,y=74,z=-8,dx=0] @e[x=34,y=74,z=-8,dx=0] @e[x=-19.01,y=74,z=-8,dx=0] @e[x=-19,y=74,z=-8,dx=0] @e[x=1.99,y=74,z=-8,dx=0] @e[x=2,y=74,z=-8,dx=0] @e[x=-8,y=74,z=12.99,dx=0] @e[x=-8,y=74,z=13,dx=0] @e[x=-8,y=74,z=33.99,dx=0] @e[x=-8,y=74,z=34,dx=0] @e[x=-8,y=74,z=-19.01,dx=0] @e[x=-8,y=74,z=-19,dx=0] @e[x=-8,y=74,z=1.99,dx=0] @e[x=-8,y=74,z=2,dx=0] @e[x=8,y=78.99,z=12.5,dx=0] @e[x=8,y=79,z=12.5,dx=0] @e[x=8,y=99.99,z=12.5,dx=0] @e[x=8,y=100,z=12.5,dx=0] @e[x=8,y=62.99,z=12.5,dx=0] @e[x=8,y=63,z=12.5,dx=0] @e[x=8,y=83.99,z=12.5,dx=0] @e[x=8,y=84,z=12.5,dx=0] @e[x=8,y=77.5,z=12.5,dx=0] @e[x=8,y=76.99,z=12.5,dx=0] @e[x=8,y=77,z=12.5,dx=0] @e[x=24,y=99.99,z=24,dx=0] @e[x=24,y=100,z=24,dx=0] @e[x=-8,y=83.99,z=-8,dx=0] @e[x=-8,y=84,z=-8,dx=0] @e[x=17.5,y=80,z=5,dx=0] @e[x=18.5,y=80,z=5,dx=0] @e[x=12,y=99,z=5,dx=0] @e[x=12,y=100.5,z=5,dx=0] @a[x=17.5,y=80,z=5,dx=0] @a[x=18.5,y=80,z=5,dx=0] @a[x=12,y=99,z=5,dx=0] @a[x=12,y=100.5,z=5,dx=0] @p[x=17.5,y=80,z=5,dx=0] @p[x=18.5,y=80,z=5,dx=0] @p[x=12,y=99,z=5,dx=0] @p[x=12,y=100.5,z=5,dx=0] @n[x=17.5,y=80,z=5,dx=0] @n[x=18.5,y=80,z=5,dx=0] @n[x=12,y=99,z=5,dx=0] @n[x=12,y=100.5,z=5,dx=0] @s[x=17.5,y=80,z=5,dx=0] @s[x=18.5,y=80,z=5,dx=0] @s[x=12,y=99,z=5,dx=0] @s[x=12,y=100.5,z=5,dx=0] @e[type=player,x=18.5,y=80,z=5,dx=0] @e[type=!mannequin,x=18.5,y=80,z=5,dx=0] @e[x=18.5,y=80,z=5,distance=..4] @e[x=18.5,y=80,z=5,dx=0,distance=..4] @e[x=18.5,y=80,z=5,dx=0,distance=..40] @e[x=40,y=100,z=40,distance=..30] @e[x=18.5,y=80,z=5,distance=..20,limit=1] @e[x=24,y=90,z=24,dx=9] @e[x=24,y=90,z=24,dx=-11.99] @e[x=36,y=90,z=24,dx=-2] @e[x=36,y=90,z=24,dx=-2.01] @e[x=2,y=90,z=24,dx=10] @e[x=2,y=90,z=24,dx=10.99] @e[x=2,y=90,z=24,dx=11] @e[x=-60,y=60,z=-60,dx=120,dy=60,dz=120] | select Alice 10 80 8 $
+cmd attribute Alice minecraft:scale base set 1
+Alice at 8.5 80 5.5
 # Which of them a command for players takes, and which it refuses outright.
 plot players
 cmd gamemode creative Alice

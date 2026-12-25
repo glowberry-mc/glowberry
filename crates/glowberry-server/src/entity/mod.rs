@@ -62,13 +62,63 @@ use tnt::PrimedTnt;
 /// A 16 block cube of the world, packed for use as a key.
 type SectionKey = u64;
 
+fn section_around(pos: [f64; 3]) -> [i64; 3] {
+    pos.map(|v| (v.floor() as i64) >> 4)
+}
+
 fn section_of(pos: [f64; 3]) -> SectionKey {
-    section_key(pos.map(|v| (v.floor() as i64) >> 4))
+    section_key(section_around(pos))
 }
 
 fn section_key([x, y, z]: [i64; 3]) -> SectionKey {
     // 22 bits each for x and z, 20 for y: far beyond the world's limits.
     ((x as u64 & 0x3F_FFFF) << 42) | ((z as u64 & 0x3F_FFFF) << 20) | (y as u64 & 0xF_FFFF)
+}
+
+/// Undoes `section_key`. Shifting down again brings back the sign.
+fn section_at(key: SectionKey) -> [i64; 3] {
+    [
+        key as i64 >> 42,
+        (key << 44) as i64 >> 44,
+        (key << 22) as i64 >> 42,
+    ]
+}
+
+/// Where a section comes when vanilla looks through a box.
+type SectionRank = (i64, SectionKey);
+
+fn rank(section: [i64; 3]) -> SectionRank {
+    (section[0], section_key(section))
+}
+
+/// The sections vanilla looks through for whatever a selector's box or distance
+/// takes in. It misses an entity in any other, however far that one reaches.
+#[derive(Clone, Copy)]
+pub struct Window {
+    lo: [i64; 3],
+    hi: [i64; 3],
+}
+
+impl Window {
+    pub fn around(area: &Aabb) -> Self {
+        let [x, y, z] = area.min;
+        let [to_x, to_y, to_z] = area.max;
+        let mut lo = section_around([x - 2.0, y - 4.0, z - 2.0]);
+        let mut hi = section_around([to_x + 2.0, to_y, to_z + 2.0]);
+        // A key holds no more of y than this.
+        lo[1] = lo[1].max(-1 << 19);
+        hi[1] = hi[1].min((1 << 19) - 1);
+        Self { lo, hi }
+    }
+
+    fn covers(&self, section: [i64; 3]) -> bool {
+        (0..3).all(|axis| (self.lo[axis]..=self.hi[axis]).contains(&section[axis]))
+    }
+
+    /// Whether an entity at `pos` is in one of them.
+    pub fn holds(&self, pos: [f64; 3]) -> bool {
+        self.covers(section_around(pos))
+    }
 }
 
 /// Pool and index are packed into four bytes in the tick and section lists.
@@ -1533,22 +1583,40 @@ impl Entities {
         });
     }
 
-    /// Where the section around `pos` comes when vanilla looks through a box.
-    pub fn section_rank(pos: [f64; 3]) -> (i64, u64) {
-        let section = pos.map(|v| (v.floor() as i64) >> 4);
-        (section[0], section_key(section))
+    /// Where whoever is at `pos` comes among them.
+    pub fn section_rank(pos: [f64; 3]) -> SectionRank {
+        rank(section_around(pos))
     }
 
-    /// Everything filed near enough to `area` to touch it, however large it is.
-    pub fn slots_in(&self, area: &Aabb) -> Vec<Slot> {
-        let mut found = Vec::new();
-        let spans: f64 = (0..3)
-            .map(|axis| (area.max[axis] - area.min[axis]) / 16.0 + 2.0)
+    /// Every section a selector's box covers that has anything in it. Each comes
+    /// with its place in vanilla's order, its chunk and its entities in order of
+    /// arrival.
+    pub fn sections_near(&self, area: &Aabb) -> Vec<(SectionRank, ChunkPos, &[Slot])> {
+        let window = Window::around(area);
+        let covered: f64 = (0..3)
+            .map(|axis| (window.hi[axis] - window.lo[axis] + 1) as f64)
             .product();
-        if spans <= self.sections.len() as f64 {
-            self.visit_sections(area, |slot| found.push(slot));
-        } else {
-            found.extend(self.all_slots());
+        let filed = |section: [i64; 3], slots| {
+            let [x, z] = [section[0] as i32, section[2] as i32];
+            (rank(section), ChunkPos { x, z }, slots)
+        };
+        if covered > self.sections.len() as f64 {
+            let all = self.sections.iter();
+            return all
+                .map(|(&key, slots)| (section_at(key), &slots[..]))
+                .filter(|&(section, _)| window.covers(section))
+                .map(|(section, slots)| filed(section, slots))
+                .collect();
+        }
+        let mut found = Vec::new();
+        for x in window.lo[0]..=window.hi[0] {
+            for z in window.lo[2]..=window.hi[2] {
+                for y in window.lo[1]..=window.hi[1] {
+                    if let Some(slots) = self.sections.get(&section_key([x, y, z])) {
+                        found.push(filed([x, y, z], &slots[..]));
+                    }
+                }
+            }
         }
         found
     }
