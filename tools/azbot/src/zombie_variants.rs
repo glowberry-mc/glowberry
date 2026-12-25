@@ -76,12 +76,16 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     bot.write_command_packet(
         r#"summon drowned 8.5 -62 12.5 {equipment:{mainhand:{id:"minecraft:trident",count:1}}}"#,
     );
-    wait_for(bot, "no thrown trident", || {
-        Ok(bot
-            .nearest_entity_by::<(), With<Trident>>(|_| true)?
-            .is_some())
-    })
-    .await?;
+    // It notices the bot on a random roll, then takes two seconds to draw.
+    let mut ticks = 0;
+    while bot
+        .nearest_entity_by::<(), With<Trident>>(|_| true)?
+        .is_none()
+    {
+        eyre::ensure!(ticks < 400, "no thrown trident");
+        bot.wait_ticks(2).await;
+        ticks += 2;
+    }
     println!("Observed Hunger, Poison, shearing, Weakness and a thrown trident");
     Ok(())
 }
