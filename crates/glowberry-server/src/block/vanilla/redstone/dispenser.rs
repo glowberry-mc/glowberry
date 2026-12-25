@@ -157,9 +157,11 @@ impl Pulse {
         let Some(target) = Container::at(world, rules, front) else {
             return false;
         };
-        target.unpack(world);
+        let ready = target.unpack(world);
         let face = self.facing.opposite();
-        let accepted = if let Some(push) = target.rules.push_one {
+        let accepted = if !ready {
+            false
+        } else if let Some(push) = target.rules.push_one {
             push(level, front, face, one)
         } else {
             target.insert(world, face, one, None) == 1
@@ -631,7 +633,9 @@ impl Pulse {
 
 /// One of the filled slots, each as likely as the next.
 fn pick(world: &mut World, pos: BlockPos) -> Option<(usize, ItemStack)> {
-    world.roll_container_loot(pos, 0.0, None, Default::default());
+    if !world.roll_container_loot(pos, 0.0, None, Default::default()) {
+        return None;
+    }
     let storage = world.block_entity(pos)?.as_storage()?;
     let slots = &storage.items[..storage.kind.slots()];
     let filled = slots.iter().filter(|stack| !stack.is_empty()).count() as u32;

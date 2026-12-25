@@ -120,7 +120,7 @@ impl Filters {
 
     pub fn predicate(&mut self, reader: &mut Cursor<'_>) -> Parsed<()> {
         let (_, inverted) = negated(reader);
-        let id = arguments::parse_function(reader)?;
+        let id = arguments::normalise_id(arguments::read_id(reader)?).into_owned();
         self.predicates.push((id, inverted));
         Ok(())
     }

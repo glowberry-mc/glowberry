@@ -702,7 +702,7 @@ impl Game {
             .map(|chosen| config.rewards[chosen].1.clone());
         }
         if let Some(table) = &table {
-            let mut drops = crate::loot::command_roll(
+            let drops = crate::loot::command_roll(
                 &mut self.world,
                 table,
                 &ItemStack::EMPTY,
@@ -710,6 +710,10 @@ impl Game {
                 0.,
                 Stage::beside(pos),
             );
+            // Whoever it is for stays next in line if this was stopped.
+            let Ok(mut drops) = drops else {
+                return;
+            };
             drops.retain(|stack| !stack.is_empty());
             if !drops.is_empty() {
                 for stack in drops {
@@ -827,7 +831,8 @@ impl Game {
         );
         let seed = self.world.seed().wrapping_add(cell.packed());
         let random = &mut CarverRandom::new(seed);
-        crate::loot::seeded_roll(&self.world, table, 0., random, Stage::beside(pos))
+        let items = crate::loot::seeded_roll(&self.world, table, 0., random, Stage::beside(pos));
+        items.unwrap_or_else(crate::loot::Stock::take)
     }
 
     pub(super) fn eject_upwards(&mut self, pos: BlockPos, stack: ItemStack) {

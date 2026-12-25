@@ -142,7 +142,8 @@ impl Game {
                         .at(pos)
                         .with(player.inventory.slot(hand_slot))
                 }),
-            );
+            )
+            .unwrap_or_else(loot::Stock::take);
             let distance = length_squared([x - pos[0], y - pos[1], z - pos[2]]).sqrt();
             pull[1] += 0.08 * distance.sqrt();
             for stack in stacks {

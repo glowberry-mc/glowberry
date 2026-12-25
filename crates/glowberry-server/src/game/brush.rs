@@ -90,6 +90,10 @@ impl Game {
             });
             loot::single_stack(&mut self.world, &id, seed, player.luck(), stage)
         });
+        // Nothing comes off while its table is stopped, so nothing is lost.
+        let Ok(rolled) = rolled.transpose() else {
+            return;
+        };
         let BlockEntityData::Brush(brush) = &mut self.world.block_entity_mut(pos).unwrap().data
         else {
             unreachable!()

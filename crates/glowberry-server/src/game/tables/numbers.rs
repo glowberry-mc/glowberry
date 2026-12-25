@@ -26,7 +26,8 @@ type Work<T> = Box<dyn Fn(&mut Roll<'_>) -> Worked<T>>;
 
 pub(crate) enum Number<T> {
     Fixed(T),
-    Worked(Work<T>),
+    /// With the steps it takes, besides those of the numbers in it.
+    Worked(u32, Work<T>),
 }
 
 const OVERFLOW: &str = "integer overflow";
@@ -93,7 +94,12 @@ impl<T: Numeric> Definition for Number<T> {
     }
 
     fn written(decoder: &mut Decoder, tag: &Tag) -> Decoded<Self> {
-        Self::object(decoder, tag).map_err(|error| either(&error))
+        let read = decoder.weigh(tag, |decoder| Self::object(decoder, tag));
+        let (mut number, cost) = read.map_err(|error| either(&error))?;
+        if let Self::Worked(steps, _) = &mut number {
+            *steps = cost;
+        }
+        Ok(number)
     }
 }
 
@@ -103,14 +109,14 @@ fn either(error: &str) -> String {
 
 impl<T: Numeric> Number<T> {
     fn work(work: impl Fn(&mut Roll<'_>) -> Worked<T> + 'static) -> Self {
-        Self::Worked(Box::new(work))
+        Self::Worked(1, Box::new(work))
     }
 
     pub(crate) fn get(&self, roll: &mut Roll<'_>) -> Worked<T> {
         match self {
             Self::Fixed(number) => number.settle(),
-            Self::Worked(_) if !roll.spend(1) => Err("too much to work out".into()),
-            Self::Worked(work) => work(roll),
+            Self::Worked(steps, _) if !roll.spend(*steps) => Err("too much to work out".into()),
+            Self::Worked(_, work) => work(roll),
         }
     }
 

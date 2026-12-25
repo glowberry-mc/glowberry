@@ -23,7 +23,7 @@ use glowberry_protocol::{
 };
 use tracing::warn;
 
-use crate::{effects::EffectId, world::chunk::ChunkPos};
+use crate::{effects::EffectId, game::tables::Stopped, world::chunk::ChunkPos};
 
 pub mod brewing;
 pub mod campfire;
@@ -304,18 +304,19 @@ impl StorageBlockEntity {
         self.cooldown_at(time) > 0
     }
 
-    /// Rolls pending loot so callers can read the world before mutating the container.
+    /// Rolls pending loot so callers can read the world before mutating the
+    /// container, which keeps its table if that is stopped.
     pub fn roll_loot(
         &self,
         context: &crate::loot::Breaking<'_>,
         rng: &mut impl crate::loot::LootRandom,
         maps: &crate::loot::ChestMaps,
-    ) -> Option<[ItemStack; STORAGE_SLOTS]> {
+    ) -> Option<Result<[ItemStack; STORAGE_SLOTS], Stopped>> {
         let extra = self.extra.as_deref()?;
         let table = extra.str("LootTable")?;
         let seed = extra.long("LootTableSeed").unwrap_or_default();
         let mut items = std::array::from_fn(|i| self.items.get(i).cloned().unwrap_or_default());
-        crate::loot::fill_container(
+        let filled = crate::loot::fill_container(
             table,
             seed,
             context,
@@ -323,7 +324,7 @@ impl StorageBlockEntity {
             &mut items[..self.kind.slots()],
             maps,
         );
-        Some(items)
+        Some(filled.map(|()| items))
     }
 
     /// Commits the items and clears the saved table so it can only roll once.
@@ -1403,6 +1404,7 @@ mod tests {
         let mut fallback = crate::rng::Rng::seeded(1);
         let rolled = storage
             .roll_loot(&context, &mut fallback, &Default::default())
+            .unwrap()
             .unwrap();
         storage.store_rolled_loot(rolled);
 

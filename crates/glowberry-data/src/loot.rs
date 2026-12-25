@@ -215,8 +215,7 @@ pub enum LootCondition {
         step: f32,
     },
     SurvivesExplosion,
-    /// A predicate by its name, with what vanilla has under it.
-    Named(&'static str, LootList<ConditionRecord>),
+    Named(NamedCondition),
     AnyOf(LootList<ConditionRecord>),
     AllOf(LootList<ConditionRecord>),
     Inverted(InvertedCondition),
@@ -234,6 +233,20 @@ pub enum LootCondition {
     Biome(&'static str),
     EntityPresent,
     MatchTool(ToolMatch),
+}
+
+/// A predicate by its name.
+pub struct NamedCondition {
+    pub(crate) name: Str,
+    /// What vanilla has under it.
+    pub stock: LootList<ConditionRecord>,
+}
+
+impl NamedCondition {
+    /// Read only when asked for, as nobody does without packs.
+    pub fn name(&self) -> &'static str {
+        self.stock.image.str(self.name)
+    }
 }
 
 pub struct InvertedCondition(pub(crate) LootList<ConditionRecord>);
@@ -347,6 +360,12 @@ pub enum BonusFormula {
 impl<T: LootRecord<Value: fmt::Debug>> fmt::Debug for LootList<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_list().entries(self.iter()).finish()
+    }
+}
+
+impl fmt::Debug for NamedCondition {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {:?}", self.name(), self.stock)
     }
 }
 

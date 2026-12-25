@@ -27,21 +27,28 @@ pub fn read(world: &World, pos: BlockPos) -> Option<&Contents> {
     }
 }
 
-pub fn unpack_pot(world: &mut World, pos: BlockPos) {
+/// Rolls what a pot is still to hold, and says whether it can be used. A
+/// table that was stopped stays for the next try.
+#[must_use]
+pub fn unpack_pot(world: &mut World, pos: BlockPos) -> bool {
     let Some(BlockEntityData::Display(d)) = world.block_entity(pos).map(|be| &be.data) else {
-        return;
+        return true;
     };
     let Some((table, seed)) = d.pending() else {
-        return;
+        return true;
     };
     let table = table.to_owned();
     let item = crate::loot::single_stack(world, &table, seed, 0., Stage::beside(pos));
+    let Ok(item) = item else {
+        return false;
+    };
     let BlockEntityData::Display(d) = &mut world.block_entity_mut(pos).unwrap().data else {
         unreachable!()
     };
     d.extra.remove("LootTable");
     d.extra.remove("LootTableSeed");
     d.contents = Contents::Pot(item);
+    true
 }
 
 pub fn write(world: &mut World, pos: BlockPos, slot: usize, stack: ItemStack) -> bool {
@@ -148,8 +155,9 @@ fn click(
     let pos = hit.pos;
     if state.block() == glowberry_data::block::DECORATED_POT.block()
         && let Some(world) = level.world_mut()
+        && !unpack_pot(world, pos)
     {
-        unpack_pot(world, pos);
+        return true;
     }
     let Some(contents) = level.world().and_then(|w| read(w, pos)) else {
         return false;

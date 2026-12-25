@@ -204,14 +204,16 @@ impl Stack {
 
 type Change = Box<dyn Fn(&mut Stack, &mut Roll<'_>)>;
 
-/// Any number of modifiers, one after the other.
-pub(crate) struct Changes(Box<[Change]>);
+/// Any number of modifiers, one after the other, each with the steps it
+/// takes besides those of the parts in it.
+pub(crate) struct Changes(Box<[(Change, u32)]>);
 
 impl Definition for Changes {
     const KIND: Kind = Kind::ItemModifier;
 
     fn read(decoder: &mut Decoder, tag: &Tag) -> Decoded<Self> {
-        let changes = many(tag).iter().map(|tag| one(decoder, tag));
+        let changes = many(tag).iter();
+        let changes = changes.map(|tag| decoder.weigh(tag, |decoder| one(decoder, tag)));
         changes.collect::<Decoded<_>>().map(Self)
     }
 
@@ -228,10 +230,11 @@ impl Changes {
     }
 
     pub fn apply(&self, stack: &mut Stack, roll: &mut Roll<'_>) {
-        for change in &self.0 {
-            if roll.spend(1) {
-                change(stack, roll);
+        for (change, steps) in &self.0 {
+            if !roll.spend(*steps) {
+                return;
             }
+            change(stack, roll);
         }
     }
 }
@@ -1086,7 +1089,16 @@ fn copy_data(decoder: &mut Decoder, map: Map<'_>) -> Decoded<Change> {
         let mut data = Tag::compound(stack.map(CUSTOM_DATA));
         let mut changed = false;
         for (from, to, how) in &copies {
-            changed |= copy(from, &source, to, &mut data, *how);
+            if !super::spend_search(0, &source) {
+                return;
+            }
+            if copy(from, &source, to, &mut data, *how) {
+                changed = true;
+                // Each can add to what the last one made.
+                if !data.as_compound().is_some_and(super::spend_data) {
+                    return;
+                }
+            }
         }
         if changed {
             stack.set(CUSTOM_DATA, data);
@@ -1281,7 +1293,11 @@ impl Contents {
     /// What is in there, and in which slot. `None` for a stack that holds
     /// nothing of the kind.
     pub fn stacks(self, stack: &ItemStack) -> Option<Vec<(usize, ItemStack)>> {
-        let held = component(stack, self.id())?.into_list()?;
+        let held = component(stack, self.id())?;
+        if !super::spend_search(0, &held) {
+            return None;
+        }
+        let held = held.into_list()?;
         let held = held.iter().enumerate().filter_map(|(i, tag)| {
             let tag = tag.as_compound()?;
             let (slot, item) = match self {

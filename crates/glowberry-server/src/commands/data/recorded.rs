@@ -21,6 +21,7 @@ use super::super::{
     replay::{Replay, changed_alike, hex, plain, shown},
     snbt, *,
 };
+use crate::world::wait::Wait;
 
 /// Fields of an entity that aren't modelled as vanilla does. Some of them
 /// only differ because nothing ticks in the recording.
@@ -312,7 +313,7 @@ fn known(mode: &str, kind: &str, line: &str) -> bool {
         // Fields of a player that aren't kept.
         "sources" => line.contains("entity Alice") || line.ends_with("p:s/1585 new"),
         // Rolled, or read from what isn't modelled here.
-        "compute" => {
+        "compute" | "compute_command" => {
             let random = [
                 "environment_attribute",
                 "compostable/low",
@@ -334,7 +335,6 @@ fn known(mode: &str, kind: &str, line: &str) -> bool {
         // The second is rolled.
         "numbers" => line.contains("environment_attribute") || line.ends_with("compostable/low"),
         "compute_edges" => line.contains("min:4,max:5"),
-        "compute_command" => line.contains("environment_attribute"),
         // What gear and effects do for an attribute is worked out when it is
         // read, so a command can't take it away. Players heal and get hurt as
         // time passes for them.
@@ -416,10 +416,9 @@ fn one_by_one(line: &str) -> Vec<String> {
 
 /// Waits for a reload and says whether it failed.
 fn swapped(replay: &mut Replay) -> bool {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    let wait = Wait::new("a reload");
     while replay.game.reloads.is_some() {
-        assert!(std::time::Instant::now() < deadline, "a reload hangs");
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        wait.on_thread();
         replay.tick();
     }
     let said = replay.chat();

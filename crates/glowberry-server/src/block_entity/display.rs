@@ -1,6 +1,6 @@
 //! Inventories whose contents are visible or audible without opening a container.
 use super::{load_items, save_items};
-use crate::game::tables::Stage;
+use crate::{game::tables::Stage, loot::Stock};
 use glowberry_data::SyncedRegistry;
 use glowberry_nbt::{Compound, Limits, Tag, read_network};
 use glowberry_protocol::{
@@ -188,8 +188,8 @@ impl Display {
         world: &mut crate::world::World,
     ) -> impl Iterator<Item = ItemStack> + use<> {
         if let Some((table, seed)) = self.pending() {
-            let stage = Stage::beside(pos);
-            self.contents = Contents::Pot(crate::loot::single_stack(world, table, seed, 0., stage));
+            let item = crate::loot::single_stack(world, table, seed, 0., Stage::beside(pos));
+            self.contents = Contents::Pot(item.unwrap_or_else(Stock::take));
         }
         self.contents.into_items()
     }

@@ -51,7 +51,8 @@ pub(super) fn component(stack: &ItemStack, id: &str) -> Option<Tag> {
 /// What `components` and `predicates` ask.
 pub(super) struct ComponentTest {
     exact: Vec<(ComponentType, Tag)>,
-    loose: Vec<(Box<str>, Tag)>,
+    /// Each with its size in bytes.
+    loose: Vec<(Box<str>, Tag, usize)>,
 }
 
 impl ComponentTest {
@@ -74,7 +75,8 @@ impl ComponentTest {
                     component_type(name)?;
                 }
                 check(plain(&id), value)?;
-                test.loose.push((id.into(), value.clone()));
+                test.loose
+                    .push((id.into(), value.clone(), super::bytes(value)));
             }
         }
         Ok(test)
@@ -99,7 +101,7 @@ impl ComponentTest {
     /// The names it asks about.
     pub fn names(&self) -> impl Iterator<Item = &str> {
         let exact = self.exact.iter().map(|(kind, _)| kind.name());
-        exact.chain(self.loose.iter().map(|(name, _)| &**name))
+        exact.chain(self.loose.iter().map(|(name, ..)| &**name))
     }
 
     pub fn passes(
@@ -107,23 +109,24 @@ impl ComponentTest {
         component: impl Fn(&str) -> Option<Tag>,
         stack: Option<&ItemStack>,
     ) -> bool {
-        self.exact
-            .iter()
-            .all(|(kind, value)| component(kind.name()).as_ref() == Some(value))
-            && self.loose.iter().all(|(id, test)| {
-                let found = component(id);
-                match found {
-                    Some(actual) => {
-                        lock::predicate(id, test, stack.unwrap_or(&ItemStack::EMPTY), &actual)
-                    }
-                    // Without any it is as good as empty.
-                    None if &**id == "minecraft:custom_data" => {
-                        let none = Tag::compound(Default::default());
-                        lock::predicate(id, test, &ItemStack::EMPTY, &none)
-                    }
-                    None => false,
+        self.exact.iter().all(|(kind, value)| {
+            component(kind.name())
+                .is_some_and(|actual| super::spend_search(0, &actual) && actual == *value)
+        }) && self.loose.iter().all(|(id, test, size)| {
+            let found = component(id);
+            match found {
+                Some(actual) => {
+                    super::spend_search(*size, &actual)
+                        && lock::predicate(id, test, stack.unwrap_or(&ItemStack::EMPTY), &actual)
                 }
-            })
+                // Without any it is as good as empty.
+                None if &**id == "minecraft:custom_data" => {
+                    let none = Tag::compound(Default::default());
+                    lock::predicate(id, test, &ItemStack::EMPTY, &none)
+                }
+                None => false,
+            }
+        })
     }
 }
 

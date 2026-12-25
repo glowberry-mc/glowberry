@@ -141,14 +141,18 @@ impl Holder {
     }
 
     /// Loot that waits for somebody to look has to be there before it counts.
-    pub(super) fn unpack(self, game: &mut Game) {
-        match self {
+    /// If its table is stopped it stays as it is, and the command fails.
+    pub(super) fn unpack(self, game: &mut Game) -> Result<(), CommandError> {
+        let ready = match self {
             Self::Block(container) => container.unpack(&mut game.world),
             Self::Entity(slot) if matches!(slot.pool(), BOATS | CARTS) => {
-                game.unpack_vehicle(slot, None);
+                game.unpack_vehicle(slot, None)
             }
-            _ => {}
-        }
+            _ => true,
+        };
+        ready
+            .then_some(())
+            .ok_or_else(|| CommandError::new("command.failed"))
     }
 
     /// Those of `slots` it has, with what is in them.
@@ -170,7 +174,9 @@ impl Holder {
         if stacks.is_empty() {
             return;
         }
-        self.unpack(game);
+        if self.unpack(game).is_err() {
+            return stacks.clear();
+        }
         match self {
             Self::Block(container) => {
                 stacks.retain(|(i, stack)| container.set(&mut game.world, *i, stack.clone()));
@@ -489,19 +495,18 @@ pub(super) fn count(game: &mut Game, sender: Sender, ctx: &Context<'_>) -> Resul
     let (_, slots) = ctx.slots("slots");
     let check = |game: &mut Game, holder: Holder| {
         let Some(Argument::ItemPredicate(test)) = ctx.get("item_predicate") else {
-            return holder.read(game, slots).len() as i32;
+            return Ok(holder.read(game, slots).len() as i32);
         };
-        holder.unpack(game);
-        holder
-            .read(game, slots)
-            .iter()
-            .filter(|(_, stack)| test.matches(stack))
+        holder.unpack(game)?;
+        let stacks = holder.read(game, slots);
+        let found = stacks.iter().filter(|(_, stack)| test.matches(stack));
+        Ok(found
             .map(|(_, stack)| stack.count())
-            .fold(0, i32::saturating_add)
+            .fold(0, i32::saturating_add))
     };
     if ctx.has_literal("block") {
         let holder = Holder::block(game, sender, ctx, "source", NO_SOURCE)?;
-        return Ok(check(game, holder));
+        return check(game, holder);
     }
     let mut total = 0i32;
     let home = game.dimension();
@@ -512,9 +517,10 @@ pub(super) fn count(game: &mut Game, sender: Sender, ctx: &Context<'_>) -> Resul
     for target in targets {
         let (dimension, holder) = Holder::of(target);
         game.enter(dimension.unwrap_or(home));
-        total = total.saturating_add(check(game, holder));
+        let count = check(game, holder);
+        game.enter(home);
+        total = total.saturating_add(count?);
     }
-    game.enter(home);
     Ok(total)
 }
 

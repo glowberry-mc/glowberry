@@ -494,6 +494,8 @@ pub(crate) struct Player {
     /// Next container id to assign (cycles 1..=100, as vanilla does).
     next_container_id: i32,
     waiting_chest: Option<BlockPos>,
+    /// The tables of advancements that were stopped, for another go.
+    owed: Vec<&'static str>,
     /// The player's file as last read or saved, with everything Glowberry
     /// doesn't model. `None` if their file couldn't be read: it is left
     /// alone until someone repairs it.
@@ -1276,6 +1278,7 @@ impl Game {
             open_container: None,
             next_container_id: 0,
             waiting_chest: None,
+            owed: Vec::new(),
         };
 
         player.vitals.health = player.vitals.health.min(player.max_health());
@@ -1691,6 +1694,7 @@ impl Game {
             return;
         };
         let was_sleeping = self.wake_without_progress(index);
+        self.settle_rewards(index);
         // The cursor, open container and crafting grid go back in, or on the floor.
         self.return_menu_items(index);
         self.players[index]
@@ -3023,6 +3027,7 @@ impl Game {
             }
         }
         for i in 0..self.players.len() {
+            self.settle_rewards(i);
             if let Some(pos) = self.players[i].waiting_chest.take()
                 && self.players[i].actor().can_reach(pos)
                 && self.players[i].open_container.is_none()

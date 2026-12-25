@@ -62,23 +62,19 @@ impl World {
         }
     }
 
-    /// A machine opens the container with zero luck and an empty cast.
+    /// A machine opens the container with zero luck and an empty cast. Says
+    /// whether the container can be used. One whose table was stopped keeps
+    /// it for the next try, and what is put in there meanwhile would be lost.
+    #[must_use]
     pub(crate) fn roll_container_loot(
         &mut self,
         pos: BlockPos,
         luck: f32,
         opener: Option<i32>,
         cast: Cast<'_>,
-    ) {
-        if self
-            .block_entity(pos)
-            .and_then(|e| e.as_storage())
-            .and_then(|s| s.extra.as_deref())
-            .and_then(|nbt| nbt.str("LootTable"))
-            .is_none()
-            || self.waiting_for_map(pos)
-        {
-            return;
+    ) -> bool {
+        if !self.holds_loot(pos) || self.waiting_for_map(pos) {
+            return true;
         }
         let roll = Roll {
             pos,
@@ -89,6 +85,15 @@ impl World {
             maps: self.chest_maps(pos),
         };
         self.roll_chest(roll, cast);
+        !self.holds_loot(pos) || self.waiting_for_map(pos)
+    }
+
+    /// Whether the container at `pos` has yet to be filled from its table.
+    fn holds_loot(&self, pos: BlockPos) -> bool {
+        self.block_entity(pos)
+            .and_then(|e| e.as_storage())
+            .and_then(|s| s.extra.as_deref())
+            .is_some_and(|nbt| nbt.str("LootTable").is_some())
     }
 
     pub(crate) fn broken_chest(
@@ -124,27 +129,33 @@ impl World {
             .or_else(|| self.block_entity(pos)?.as_storage())?;
         let id = storage.extra.as_ref()?.str("LootTable")?.to_owned();
         let mut sequence = crate::loot::Draw::new(self, &id);
-        let items = storage.roll_loot(
-            &Breaking {
-                state: roll.state,
-                pos,
-                tool: &ItemStack::EMPTY,
-                metadata: None,
-                breaker: roll.removed.is_none(),
-                luck: roll.luck,
-                explosion_radius: None,
-                block_at: &|at| self.block(at),
-                stage: Stage::when(|| {
-                    Stage::new(Cast {
-                        this: roll.opener.and_then(|id| cast.find(id)),
-                        ..cast
-                    })
+        let breaking = Breaking {
+            state: roll.state,
+            pos,
+            tool: &ItemStack::EMPTY,
+            metadata: None,
+            breaker: roll.removed.is_none(),
+            luck: roll.luck,
+            explosion_radius: None,
+            block_at: &|at| self.block(at),
+            stage: Stage::when(|| {
+                Stage::new(Cast {
+                    this: roll.opener.and_then(|id| cast.find(id)),
+                    ..cast
                 })
-                .map(|stage| (&*self, stage)),
-            },
-            &mut sequence,
-            &roll.maps,
-        )?;
+            })
+            .map(|stage| (&*self, stage)),
+        };
+        let mut items = storage.roll_loot(&breaking, &mut sequence, &roll.maps)?;
+        if items.is_err() && roll.removed.is_some() {
+            // With the chest gone there is no next try, so it is vanilla's.
+            let own = Breaking {
+                stage: None,
+                ..breaking
+            };
+            items = storage.roll_loot(&own, &mut sequence, &roll.maps)?;
+        }
+        let items = items.ok()?;
         if let Some(target) = roll.maps.waiting.take() {
             let block = roll
                 .removed

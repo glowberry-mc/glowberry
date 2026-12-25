@@ -757,7 +757,7 @@ fn chest_raft_keeps_passenger_and_unopened_loot_across_restart() {
         game.entities.identity(game.entities.by_id(pig).unwrap()).1,
         uuid
     );
-    game.unpack_vehicle(slot, None);
+    assert!(game.unpack_vehicle(slot, None));
     let cargo = game.entities.cargo(slot);
     assert!(cargo.items.as_ref().unwrap().iter().any(|s| !s.is_empty()));
     assert!(!cargo.data().is_some_and(|data| data.contains("LootTable")));

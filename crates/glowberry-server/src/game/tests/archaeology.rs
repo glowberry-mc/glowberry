@@ -355,7 +355,8 @@ fn archaeology_seeds_match_vanilla() {
             seed.parse().unwrap(),
             0.,
             None,
-        );
+        )
+        .unwrap();
         assert!(
             crate::inventory::same_stack(&got, &wanted),
             "{table} {seed}: {got:?} != {wanted:?}"

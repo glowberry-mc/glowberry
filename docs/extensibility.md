@@ -349,7 +349,9 @@ A command that waits, such as `/locate`, holds up the rest of its function and w
 
 Like vanilla's, a reload fails for any file here that doesn't parse, for a reference to something that isn't there and for files that lead back to themselves. It also fails for what Glowberry can't do yet, and the message names it: the `environment_attribute` provider and check, a fluid's `state`, entity components other than `custom_name`, `custom_data` and the variants, and text in a modifier that uses a selector other than `@s` or an entity's NBT. A file may nest 128 levels deep, where vanilla takes 255.
 
-One roll can take 200,000 steps and give 8,192 stacks. Reading or writing an item's data counts by its size. All rolls in a tick share a million steps, after which each still gets enough for an ordinary drop. A roll that runs out stops, its tests fail, and the log says so once for each set of packs. Vanilla has no such limit.
+One roll can take 200,000 steps and give 8,192 stacks, and all the rolls of a tick share a million steps. Lists, texts and item data count by their size. Vanilla has no such limit, so the log says when a pack reaches one, once for each set of packs.
+
+Being stopped never costs anybody anything. A modifier leaves the item as it was and the command fails. A container keeps its table and stays shut until a later try gets through, and a vault keeps its key and a pot its item. What can't wait, such as a broken block, a dead mob or a catch, gives what vanilla's own table does, or nothing if vanilla has no table by that name. So ordinary drops still come in a tick whose steps are gone.
 
 **What a pack may change, and what happens otherwise.** A pack cannot add blocks, items or entity types. Glowberry reports pack content as follows.
 

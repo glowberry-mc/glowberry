@@ -72,7 +72,9 @@ impl Game {
     ) {
         let hopper = Container::hopper(pos);
         if matches!(contents, HopperContents::PendingLoot) {
-            hopper.unpack(&mut self.world);
+            if !hopper.unpack(&mut self.world) {
+                return;
+            }
             let storage = self
                 .world
                 .block_entity(pos)
@@ -116,7 +118,9 @@ impl Game {
             return self.push_to_vehicle(hopper, relative(pos, facing));
         };
         let face = facing.opposite();
-        target.unpack(&mut self.world);
+        if !target.unpack(&mut self.world) {
+            return false;
+        }
         if target.rules.push_one.is_none() && target.full(&self.world, face) {
             return false;
         }
@@ -161,7 +165,9 @@ impl Game {
                 self.apply_effects(effects);
                 return success;
             }
-            source.unpack(&mut self.world);
+            if !source.unpack(&mut self.world) {
+                return false;
+            }
             return super::vehicle_storage::pull_one(&mut self.world, source, insert);
         }
         if let Some(vehicle) = self.container_vehicle(above) {

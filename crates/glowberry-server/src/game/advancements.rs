@@ -230,25 +230,44 @@ impl Game {
         true
     }
 
+    /// Gives a player the rewards that were stopped, before the next tick or
+    /// before they leave.
+    pub(super) fn settle_rewards(&mut self, index: usize) {
+        for table in std::mem::take(&mut self.players[index].owed) {
+            self.award_loot(index, table, true);
+        }
+    }
+
+    /// Gives a player the loot of an advancement. If its table is stopped it
+    /// gets a second go in the next tick, which has steps of its own.
+    pub(super) fn award_loot(&mut self, index: usize, table: &'static str, again: bool) {
+        let rolled = crate::loot::command_roll(
+            &mut self.world,
+            table,
+            &glowberry_protocol::item::ItemStack::EMPTY,
+            None,
+            self.players[index].luck(),
+            Stage::when(|| {
+                let player = &self.players[index];
+                let cast = Cast::around(&self.players, &self.entities);
+                Stage::new(cast.by(Who::Player(player))).at(player.position)
+            }),
+        );
+        let stacks = match rolled {
+            Ok(stacks) => stacks,
+            Err(stock) if again => stock.take(),
+            Err(_) => return self.players[index].owed.push(table),
+        };
+        for stack in stacks {
+            let remainder = self.players[index].inventory.add(stack);
+            self.drop_given_item(index, remainder);
+        }
+    }
+
     fn reward(&mut self, index: usize, i: u16) {
         let entry = tree::get(i);
         for table in entry.loot() {
-            let luck = self.players[index].luck();
-            for stack in crate::loot::command_roll(
-                &mut self.world,
-                table,
-                &glowberry_protocol::item::ItemStack::EMPTY,
-                None,
-                luck,
-                Stage::when(|| {
-                    let player = &self.players[index];
-                    let cast = Cast::around(&self.players, &self.entities);
-                    Stage::new(cast.by(Who::Player(player))).at(player.position)
-                }),
-            ) {
-                let remainder = self.players[index].inventory.add(stack);
-                self.drop_given_item(index, remainder);
-            }
+            self.award_loot(index, table, false);
         }
         let player = &mut self.players[index];
         if entry.experience() != 0 {
