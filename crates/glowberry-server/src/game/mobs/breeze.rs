@@ -364,13 +364,11 @@ fn jump(from: [f64; 3], to: [f64; 3], angle: f64) -> Option<[f64; 3]> {
         return None;
     }
     let speed = 0.95 * (GRAVITY * reach * reach / (2. * cos * cos * rise)).sqrt();
-    (speed <= MAX_JUMP).then(|| {
-        [
-            x / length * speed * cos,
-            speed * sin,
-            z / length * speed * cos,
-        ]
-    })
+    (speed <= MAX_JUMP).then_some([
+        x / length * speed * cos,
+        speed * sin,
+        z / length * speed * cos,
+    ])
 }
 
 #[cfg(test)]
