@@ -14,6 +14,7 @@ pub mod cart;
 pub mod cloud;
 pub mod crystal;
 pub mod current;
+pub mod cushion;
 pub mod edit;
 pub mod eye;
 pub mod falling_block;
@@ -139,6 +140,11 @@ impl Slot {
         self.pool() >= FIRST_MOB
     }
 
+    /// Whether one blow is all it takes to break it.
+    pub fn is_fixture(self) -> bool {
+        matches!(self.pool(), FRAMES | PAINTINGS | CUSHIONS)
+    }
+
     fn index(self) -> usize {
         (self.0 & 0xff_ffff) as usize
     }
@@ -173,7 +179,8 @@ pub const OMINOUS_ITEMS: usize = PAINTINGS + 1;
 pub const STANDS: usize = OMINOUS_ITEMS + 1;
 /// Displays, interactions and markers.
 pub const PROPS: usize = STANDS + 1;
-pub const FIRST_MOB: usize = PROPS + 1;
+pub const CUSHIONS: usize = PROPS + 1;
+pub const FIRST_MOB: usize = CUSHIONS + 1;
 
 #[derive(Clone)]
 pub struct Fangs {
@@ -247,6 +254,7 @@ pub struct Entities {
     ominous_items: Pool<OminousItem>,
     stands: Pool<stand::Stand>,
     props: Pool<prop::Prop>,
+    cushions: Pool<cushion::Cushion>,
     mobs: Vec<Pool<Mob>>,
     pub links: riding::Links,
     /// Victim id to attacker id and victim tick. Only mobs hit in this session need an entry.
@@ -427,6 +435,18 @@ impl Entities {
     pub fn add_painting(&mut self, entity: painting::Painting) -> Slot {
         let (id, pos) = (entity.id, entity.position());
         let slot = self.paintings.add(PAINTINGS, entity);
+        self.insert(slot, id, pos)
+    }
+
+    pub fn cushion(&self, slot: Slot) -> &cushion::Cushion {
+        self.cushions.get(slot)
+    }
+    pub fn cushion_mut(&mut self, slot: Slot) -> &mut cushion::Cushion {
+        self.cushions.get_mut(slot)
+    }
+    pub fn add_cushion(&mut self, entity: cushion::Cushion) -> Slot {
+        let (id, pos) = (entity.id, entity.pos);
+        let slot = self.cushions.add(CUSHIONS, entity);
         self.insert(slot, id, pos)
     }
 
@@ -797,6 +817,9 @@ impl Entities {
                     .then(|| StoredEntity::Stand(stand.clone()))
             }
             PROPS => (!self.removed(slot)).then(|| StoredEntity::Prop(self.prop(slot).clone())),
+            CUSHIONS => {
+                (!self.removed(slot)).then(|| StoredEntity::Cushion(self.cushion(slot).clone()))
+            }
             _ => self.snapshot_mob_with(slot, include_dying),
         }
     }
@@ -815,6 +838,7 @@ impl Entities {
             CLOUDS => false,
             STANDS => self.stand(slot).grounded(),
             PROPS => self.prop(slot).is(prop::flag::GROUNDED),
+            CUSHIONS => self.cushion(slot).on_ground,
             BOBBERS => self.bobber(slot).grounded(),
             FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES | EYES => false,
             _ => self.mob(slot).on_ground,
@@ -872,6 +896,7 @@ impl Entities {
                 (!stand.removed() && stand.health > 0.).then(|| stand.bounds())
             }
             PROPS => (!self.removed(slot)).then(|| self.prop(slot).bounds()),
+            CUSHIONS => (!self.removed(slot)).then(|| self.cushion(slot).bounds()),
             CARTS => {
                 let cart = self.cart(slot);
                 (!cart.removed).then(|| cart.bounds())
@@ -917,11 +942,13 @@ impl Entities {
     }
 
     /// How many entities' boxes meet `area`, living ones alone with `living`.
+    /// Cushions are too light to count.
     pub fn count_in(&self, area: &Aabb, living: bool) -> u32 {
         let mut count = 0;
         self.visit_sections(area, |slot| {
             if (!living || slot.is_mob() || slot.pool() == STANDS)
                 && !self.intangible(slot)
+                && slot.pool() != CUSHIONS
                 && self
                     .bounds(slot)
                     .is_some_and(|bounds| intersects(area, &bounds))
@@ -1006,6 +1033,10 @@ impl Entities {
                 let prop = self.prop(slot);
                 (prop.id, prop.uuid, prop.pos)
             }
+            CUSHIONS => {
+                let cushion = self.cushion(slot);
+                (cushion.id, cushion.uuid, cushion.pos)
+            }
             _ => {
                 let mob = self.mob(slot);
                 (mob.id, mob.uuid.as_u128(), mob.pos)
@@ -1050,6 +1081,7 @@ impl Entities {
             EYES => (eye::NAME, &self.eye(slot).saved.extra),
             STANDS => (stand::NAME, &self.stand(slot).extra),
             PROPS => (self.prop(slot).name(), &self.prop(slot).extra),
+            CUSHIONS => (cushion::NAME, &self.cushion(slot).saved.extra),
             OMINOUS_ITEMS => (ominous::NAME, &self.ominous_item(slot).saved.extra),
             _ => {
                 let mob = self.mob(slot);
@@ -1080,6 +1112,7 @@ impl Entities {
             EYES => &mut self.eye_mut(slot).saved.extra,
             STANDS => &mut self.stand_mut(slot).extra,
             PROPS => &mut self.prop_mut(slot).extra,
+            CUSHIONS => &mut self.cushion_mut(slot).saved.extra,
             OMINOUS_ITEMS => &mut self.ominous_item_mut(slot).saved.extra,
             FANGS => &mut self.fangs_mut(slot).saved.extra,
             CLOUDS => &mut self.cloud_mut(slot).saved.extra,
@@ -1107,6 +1140,7 @@ impl Entities {
             OMINOUS_ITEMS => self.ominous_item(slot).removed,
             STANDS => self.stand(slot).removed(),
             PROPS => self.prop(slot).is(prop::flag::REMOVED),
+            CUSHIONS => self.cushion(slot).removed,
             FANGS => self.fangs(slot).warmup < -22,
             _ => self.mob(slot).death_ticks >= 20,
         }
@@ -1130,6 +1164,7 @@ impl Entities {
             BOBBERS => self.bobber_mut(slot).removed = true,
             PAINTINGS => self.painting_mut(slot).removed = true,
             FRAMES => self.frame_mut(slot).removed = true,
+            CUSHIONS => self.cushion_mut(slot).removed = true,
             CRYSTALS => self.crystal_mut(slot).removed = true,
             EYES => self.eye_mut(slot).ticks = u8::MAX,
             OMINOUS_ITEMS => self.ominous_item_mut(slot).removed = true,
@@ -1199,6 +1234,7 @@ impl Entities {
                 OMINOUS_ITEMS => self.ominous_items.remove(slot),
                 STANDS => self.stands.remove(slot),
                 PROPS => self.props.remove(slot),
+                CUSHIONS => self.cushions.remove(slot),
                 FANGS => self.fangs.remove(slot),
                 pool => self.mobs[pool - FIRST_MOB].remove(slot),
             }
@@ -1272,7 +1308,8 @@ impl Entities {
             BOATS => &mut self.boat_mut(slot).velocity,
             BOBBERS => &mut self.bobber_mut(slot).velocity,
             STANDS => &mut self.stand_mut(slot).vel,
-            EYES | CRYSTALS | FANGS | FRAMES | PAINTINGS | OMINOUS_ITEMS | CLOUDS | PROPS => {
+            EYES | CRYSTALS | FANGS | FRAMES | PAINTINGS | CUSHIONS | OMINOUS_ITEMS | CLOUDS
+            | PROPS => {
                 return None;
             }
             _ => &mut self.mob_mut(slot).vel,
@@ -1328,7 +1365,9 @@ impl Entities {
                 &mut stand.pos
             }
             PROPS => self.prop_mut(slot).pos_mut(),
-            EYES | CRYSTALS | FANGS | OMINOUS_ITEMS | FRAMES | PAINTINGS => return None,
+            EYES | CRYSTALS | FANGS | OMINOUS_ITEMS | FRAMES | PAINTINGS | CUSHIONS => {
+                return None;
+            }
             _ => &mut self.mob_mut(slot).pos,
         })
     }
@@ -1375,6 +1414,7 @@ impl Entities {
             BOATS => self.boat(slot).rotation,
             STANDS => [self.stand(slot).yaw, self.stand(slot).pitch],
             PROPS => self.prop(slot).rotation,
+            CUSHIONS => self.cushion(slot).rotation,
             CRYSTALS => self.crystal(slot).rotation,
             EYES => self.eye(slot).rotation,
             FANGS => [self.fangs(slot).yaw, 0.],
@@ -1407,6 +1447,7 @@ impl Entities {
                 stand.set(stand::Flags::URGENT, true);
             }
             PROPS => self.prop_mut(slot).rotation = rotation,
+            CUSHIONS => self.cushion_mut(slot).rotation = rotation,
             CRYSTALS => self.crystal_mut(slot).rotation = rotation,
             EYES => self.eye_mut(slot).rotation = rotation,
             FANGS => self.fangs_mut(slot).yaw = rotation[0],
@@ -1433,6 +1474,7 @@ impl Entities {
             BOATS => self.boat_mut(slot).on_ground = true,
             STANDS => self.stand_mut(slot).set(stand::Flags::GROUNDED, true),
             PROPS => self.prop_mut(slot).set(prop::flag::GROUNDED, true),
+            CUSHIONS => self.cushion_mut(slot).on_ground = true,
             CRYSTALS => self.crystal_mut(slot).on_ground = true,
             FIREBALLS
             | LARGE_FIREBALLS
@@ -1456,6 +1498,7 @@ impl Entities {
         match slot.pool() {
             FRAMES => self.frame_mut(slot).anchor = mob::block_at(to),
             PAINTINGS => self.painting_mut(slot).anchor = mob::block_at(to),
+            CUSHIONS => self.cushion_mut(slot).move_to(to),
             CRYSTALS => self.crystal_mut(slot).pos = to,
             EYES => self.eye_mut(slot).pos = to,
             FANGS => self.fangs_mut(slot).pos = to,
@@ -1502,7 +1545,7 @@ impl Entities {
                 return false;
             };
             let Some(pos) = self.position_mut(slot) else {
-                return matches!(slot.pool(), FRAMES | PAINTINGS);
+                return slot.is_fixture();
             };
             let before = *pos;
             for i in 0..3 {

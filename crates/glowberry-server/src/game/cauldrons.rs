@@ -219,7 +219,8 @@ impl Game {
         );
     }
 
-    pub(super) fn cauldron_lava_sound(&mut self, pos: [f64; 3], category: i32) {
+    /// Something burns up in lava.
+    pub(super) fn lava_sound(&mut self, pos: [f64; 3], category: i32) {
         let pitch = 2.0 + self.rng.next_f32() * 0.4;
         self.entity_sound_from("minecraft:entity.generic.burn", pos, 0.4, pitch, category);
     }
@@ -254,7 +255,7 @@ impl Game {
         } else if contact.lava && !invulnerable {
             self.set_player_alight(index, LAVA_FIRE_TICKS);
             if self.hurt_from(index, DamageKind::Lava, 4.0, None) {
-                self.cauldron_lava_sound(pos, 7);
+                self.lava_sound(pos, 7);
             }
         }
         if burning != (self.players[index].projectile_fire > 0) {
@@ -303,7 +304,7 @@ impl Game {
             if self.damage_mob(slot, 4.0, DamageKind::Lava.registry_name(), None, 0, false)
                 && !silent
             {
-                self.cauldron_lava_sound(pos, category);
+                self.lava_sound(pos, category);
             }
         }
     }
@@ -394,7 +395,7 @@ impl Game {
             burn_sound = kind == "minecraft:lava" && (dead || item.age % 10 == 0);
         }
         if burn_sound {
-            self.cauldron_lava_sound(pos, 6);
+            self.lava_sound(pos, 6);
         }
         self.sync_small_entity_fire(id, old_fire, fire);
     }
@@ -417,7 +418,7 @@ impl Game {
                 orb.count = 0;
             }
             if kind == "minecraft:lava" {
-                self.cauldron_lava_sound(pos, 6);
+                self.lava_sound(pos, 6);
             }
         }
         self.sync_small_entity_fire(id, old_fire, fire);

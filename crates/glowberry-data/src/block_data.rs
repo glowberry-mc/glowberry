@@ -102,6 +102,12 @@ impl BlockState {
         SUFFOCATING[id / 64] & (1 << (id % 64)) != 0
     }
 
+    /// What a player points at, which isn't always what stops them. It has a
+    /// table of its own because little needs it.
+    pub fn outline(self) -> ShapeId {
+        ShapeId(OUTLINES[usize::from(self.0)])
+    }
+
     /// The top face hides fluid in the same cell when it supports a full block.
     pub fn map_colour(self) -> u8 {
         let entry = MAP_COLOURS[usize::from(self.0)];

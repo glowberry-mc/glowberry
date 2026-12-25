@@ -19,8 +19,8 @@ use super::{
 use crate::{
     effects::EffectId,
     entity::{
-        ARROWS, BOBBERS, CRYSTALS, Entities, FIREBALLS, FRAMES, ITEMS, LARGE_FIREBALLS, PAINTINGS,
-        PEARLS, PROPS, STANDS, Slot, edit::Edited, fireball::Blast, riding::Vehicle,
+        ARROWS, BOBBERS, CRYSTALS, CUSHIONS, Entities, FIREBALLS, FRAMES, ITEMS, LARGE_FIREBALLS,
+        PAINTINGS, PEARLS, PROPS, STANDS, Slot, edit::Edited, fireball::Blast, riding::Vehicle,
     },
 };
 
@@ -166,6 +166,9 @@ impl Look {
             PAINTINGS => super::paintings::metadata(entities.painting(slot), true)
                 .into_iter()
                 .collect(),
+            CUSHIONS => super::cushions::metadata(entities.cushion(slot), true)
+                .into_iter()
+                .collect(),
             // These notice for themselves.
             PROPS => SmallVec::new(),
             _ => {
@@ -244,6 +247,7 @@ impl Game {
             self.retie(slot, target);
         }
         if let Some(frame) = frame {
+            self.frame_told(slot);
             // A map it still shows puts its marker back when it is next sent.
             self.world.maps().remove_frame(&frame);
         }

@@ -236,18 +236,7 @@ fn kill(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Co
                 }
             }
             Target::Entity(dimension, slot) => {
-                if count == 1
-                    || slot.is_mob()
-                    || matches!(
-                        slot.pool(),
-                        crate::entity::CARTS
-                            | crate::entity::BOATS
-                            | crate::entity::STANDS
-                            | crate::entity::PROPS
-                    )
-                {
-                    game.enter(dimension);
-                }
+                game.enter(dimension);
                 if count == 1 {
                     name = Some(entity_display_name(
                         game.world.board(),
@@ -269,8 +258,15 @@ fn kill(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Co
                         game.destroy_vehicle(slot, false);
                     } else if slot.pool() == crate::entity::PROPS {
                         game.end_prop(slot);
+                    } else if slot.pool() == crate::entity::CUSHIONS {
+                        game.clear_seat(slot);
                     } else if slot.pool() == crate::entity::STANDS && !game.fell_stand(slot) {
                         continue;
+                    }
+                    // Stands and props have already said so.
+                    if !matches!(slot.pool(), crate::entity::STANDS | crate::entity::PROPS) {
+                        let pos = game.entities.identity(slot).2;
+                        game.mob_event(slot, glowberry_data::game_event::ENTITY_DIE, pos);
                     }
                     discard.insert((dimension, slot));
                 }

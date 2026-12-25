@@ -499,6 +499,11 @@ fn relocate(value: &mut StoredEntity, target: [f64; 3], turn: f32, end: bool) ->
         StoredEntity::Fangs(e) => return place(&mut e.pos, target),
         StoredEntity::Frame(e) => return place(&mut e.anchor, entity::mob::block_at(target)),
         StoredEntity::Painting(e) => return place(&mut e.anchor, entity::mob::block_at(target)),
+        StoredEntity::Cushion(e) => {
+            e.move_to(target);
+            e.rotation[0] += if end { 90. - e.rotation[0] } else { turn };
+            return true;
+        }
         StoredEntity::Tree(_) | StoredEntity::Raw(_) => return false,
     };
     *pos = target;

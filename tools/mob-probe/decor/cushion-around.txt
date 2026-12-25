@@ -1,0 +1,123 @@
+# What the world does to a cushion.
+plot blasts
+cmd gamemode survival Alice
+cmd gamemode survival Bob
+cmd gamemode creative Alice
+cmd gamemode creative Bob
+cmd summon cushion 8.5 80 8.5
+cmd summon tnt 8.5 80 10.5 {fuse:1}
+tick 3
+plot far blast
+cmd gamemode creative Alice
+cmd gamemode creative Bob
+cmd summon cushion 8.5 80 8.5
+cmd summon tnt 14.5 80 8.5 {fuse:1}
+tick 3
+plot creeper without griefing
+cmd gamemode creative Alice
+cmd gamemode creative Bob
+cmd gamerule mob_griefing false
+cmd summon cushion 8.5 80 8.5
+cmd summon creeper 8.5 80 10.5 {Fuse:1s,ignited:1b}
+tick 6
+cmd gamerule mob_griefing true
+plot elements
+each lava water fire soul_fire powder_snow cactus magma_block sweet_berry_bush campfire bubble_column | cmd kill @e[type=!player] ; cmd setblock 8 79 8 netherrack ; cmd setblock 8 80 8 $ strict ; cmd summon cushion 8.5 80 8.5 ; trace 6 ; cmd setblock 8 80 8 air strict
+plot stream
+cmd summon cushion 8.5 80 8.5
+cmd setblock 7 80 8 water
+trace 12
+plot piston
+cmd setblock 6 80 8 piston[facing=east]
+cmd summon cushion 7.5 80 8.5
+tick 2
+cmd setblock 5 80 8 redstone_block
+trace 5
+cmd setblock 5 80 8 air
+trace 5
+plot piston with a rider
+cmd setblock 6 80 8 piston[facing=east]
+cmd summon cushion 7.5 80 8.5
+watch 8 80 8 8 80 8
+Alice tap last 0 0.2 0
+tick 2
+cmd setblock 5 80 8 redstone_block
+trace 5
+plot piston from below
+cmd setblock 8 79 8 piston[facing=up]
+cmd summon cushion 8.5 80 8.5
+tick 2
+cmd setblock 8 79 9 redstone_block
+trace 5
+plot slime
+cmd setblock 5 80 8 piston[facing=east]
+cmd setblock 6 80 8 slime_block
+cmd summon cushion 7.5 80 8.5
+tick 2
+cmd setblock 4 80 8 redstone_block
+trace 5
+plot pushed floor
+cmd setblock 7 79 8 piston[facing=east]
+cmd summon cushion 8.5 80 8.5
+tick 2
+cmd setblock 7 78 8 redstone_block
+trace 5
+tick 105
+plot plates
+each oak_pressure_plate stone_pressure_plate tripwire | cmd kill @e[type=!player] ; tick 25 ; cmd setblock 8 80 8 $ ; cmd summon cushion 8.5 80 8.5 ; tick 3 ; cmd execute if block 8 80 8 $[powered=true] ; cmd setblock 8 80 8 air
+cmd kill @e[type=!player]
+tick 25
+cmd setblock 8 80 8 light_weighted_pressure_plate
+cmd summon cushion 8.5 80 8.5
+tick 3
+cmd execute if block 8 80 8 light_weighted_pressure_plate[power=1]
+cmd setblock 8 80 8 air
+plot building
+each stone torch oak_slab red_carpet | cmd kill @e[type=!player] ; cmd summon cushion 8.5 80 8.5 ; cmd item replace entity Alice weapon.mainhand with $ 4 ; Alice use 8 79 8 up 0.5 1 0.5 ; cmd execute if block 8 80 8 $ ; cmd setblock 8 80 8 air
+plot falling sand
+cmd summon cushion 8.5 80 8.5
+cmd setblock 8 84 8 sand
+tick 20
+plot anvil
+cmd summon cushion 8.5 80 8.5
+cmd setblock 8 84 8 anvil
+tick 20
+plot lightning
+cmd summon cushion 8.5 80 8.5
+cmd summon lightning_bolt 8.5 80 8.5
+trace 5
+plot shoved
+cmd summon cushion 8.5 80 8.5 {Motion:[0.3d,0.2d,0.0d]}
+trace 5
+plot sword sweep
+cmd summon cushion 8.0 80 8.5
+cmd summon pig 9 80 8.5 {NoAI:1b,Silent:1b,Tags:["pig"]}
+cmd item replace entity Alice weapon.mainhand with iron_sword
+tick 30
+Alice hit last
+tick 1
+plot latecomer
+cmd summon cushion 8.5 80 8.5 {color:"blue",Rotation:[90f,0f]}
+Alice tap last 0 0.2 0
+tick 2
+leave Bob
+tick 2
+join Bob
+tick 2
+cmd gamemode spectator Bob
+tick 2
+Bob hit e1
+Bob tap e1 0 0.2 0
+tick 1
+plot chicken jockey seat
+cmd summon cushion 8.5 80 8.5
+cmd effect give @e[type=cushion] speed 5
+cmd summon splash_potion 8.5 81 8.5 {Item:{id:"splash_potion",components:{"minecraft:potion_contents":"minecraft:swiftness"}}}
+trace 3
+plot void
+cmd summon cushion 8.5 -127 8.5
+trace 2
+cmd tp @e[type=cushion] 8.5 -129 8.5
+trace 3
+plot dispenser
+each north up down | cmd kill @e[type=!player] ; cmd setblock 8 82 8 dispenser[facing=$]{Items:[{Slot:0b,id:"minecraft:red_cushion",count:2}]} ; cmd setblock 8 83 8 redstone_block ; tick 6 ; cmd fill 8 82 8 8 83 8 air strict

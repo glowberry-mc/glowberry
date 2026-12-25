@@ -68,6 +68,8 @@ final class StandProbe {
             world.getChunk(chunk).getListenerRegistry(chunk.getY() >> 4).register(new Ear(chunk));
         for (var name : List.of("Alice", "Bob")) join(name);
         for (var script : scripts) play(Path.of(script));
+        // Nobody wants the world, and saving it takes longer than most scripts.
+        if (System.getenv("PROBE_DISCARD") != null) Runtime.getRuntime().halt(0);
         // They have no socket for a closing server to shut.
         for (var client : clients.values()) world.getServer().getPlayerList().remove(client.player);
     }
@@ -310,6 +312,8 @@ final class StandProbe {
         var player = client.player;
         var off = words[words.length - 1].equals("off");
         var hand = off ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
+        // Nothing came of the step before, so there is nothing to click.
+        if (words.length > 2 && words[2].equals("last") && entities().stream().allMatch(e -> e instanceof ItemEntity)) return;
         switch (words[1]) {
             case "at" -> {
                 player.setPos(number(words, 2), number(words, 3), number(words, 4));
@@ -424,6 +428,26 @@ final class StandProbe {
                 + " riding " + (player.getVehicle() == null ? "-" : name(player.getVehicle().getId()));
             if (!held.equals(entry.getValue().held)) out.println("H " + entry.getKey() + " " + held);
             entry.getValue().held = held;
+            var counted = counts(player);
+            for (var stat : counted.entrySet())
+                if (!stat.getValue().equals(entry.getValue().counts.get(stat.getKey())))
+                    out.println("Z " + entry.getKey() + " " + stat.getKey() + " " + stat.getValue());
+            entry.getValue().counts = counted;
+        }
+    }
+
+    /** The statistics about items, blocks and entities, and those that aren't about time or distance. */
+    static Map<String, Integer> counts(ServerPlayer player) {
+        var all = new java.util.TreeMap<String, Integer>();
+        for (var type : BuiltInRegistries.STAT_TYPE) counts(player, type, all);
+        return all;
+    }
+
+    static <T> void counts(ServerPlayer player, net.minecraft.stats.StatType<T> type, Map<String, Integer> all) {
+        for (var stat : type) {
+            int value = player.getStats().getValue(stat);
+            var name = stat.getName();
+            if (value != 0 && !name.contains("time") && !name.contains("one_cm")) all.put(name, value);
         }
     }
 
@@ -567,6 +591,7 @@ final class StandProbe {
         final List<String> lines = new ArrayList<>();
         ServerPlayer player;
         String held;
+        Map<String, Integer> counts = Map.of();
         /** Its last step came with the end of its tick. */
         boolean moved;
 

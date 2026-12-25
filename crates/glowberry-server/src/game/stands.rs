@@ -5,7 +5,7 @@ use glowberry_data::{
     Aabb, DamageKind, EntityTypeId, EquipmentSlot, StaticRegistry, block as blocks, game_event,
     property::Direction, tags::damage_type as harm,
 };
-use glowberry_nbt::{Compound, Tag};
+use glowberry_nbt::Tag;
 use glowberry_protocol::{
     encode,
     item::{Component, ComponentType, ItemStack},
@@ -21,11 +21,9 @@ use super::{
     Game,
     bows::hand_slot,
     effects::Living,
+    fixtures::item_data,
     items::{moved, step_packet},
-    mobs::{
-        distance_squared,
-        utility::{egg_data, name},
-    },
+    mobs::{distance_squared, utility::name},
     projectiles::HitSource,
 };
 use crate::{
@@ -306,24 +304,7 @@ impl Game {
 
     /// Adds the stand an item describes.
     fn stand_up(&mut self, item: &ItemStack, at: [f64; 3], yaw: f32) -> Option<Slot> {
-        let mut data = Compound::new();
-        if let Some(name) = name(item) {
-            data.insert("CustomName", name.clone());
-        }
-        if let Some(Some(Component::CustomData(custom))) =
-            enchantments::component(item, "minecraft:custom_data")
-        {
-            data.insert("data", custom.as_compound().clone());
-        }
-        if let Some((kind, entity)) = egg_data(item)
-            && kind == stand_type()
-        {
-            for (key, value) in entity.iter() {
-                if !["id", "UUID", "Pos", "Rotation", "Passengers"].contains(&key) {
-                    data.insert(key, value.clone());
-                }
-            }
-        }
+        let mut data = item_data(item, stand::NAME);
         data.insert("Rotation", vec![Tag::Float(yaw), Tag::Float(0.0)]);
         self.summon(stand::NAME, at, data).ok()
     }

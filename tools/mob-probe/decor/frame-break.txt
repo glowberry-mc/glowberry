@@ -1,0 +1,132 @@
+# What breaks a frame, what falls out and what a comparator reads.
+plot support lost each way
+cmd gamemode survival Alice
+cmd gamemode survival Bob
+each 2b 3b 4b 5b 0b 1b | cmd fill 7 80 7 9 82 9 air ; cmd setblock 8 81 8 stone ; cmd kill @e[type=!player] ; cmd execute positioned 8 81 8 run summon item_frame ~ ~ ~ {Facing:$,Item:{id:"diamond"}} ; tick 1
+plot drops when full
+cmd setblock 8 81 8 stone
+cmd summon item_frame 8 81 7 {Facing:2b,block_pos:[I;8,81,7],Item:{id:"diamond",components:{"minecraft:custom_name":"Bert"}},ItemRotation:2b}
+tick 1
+cmd setblock 8 81 8 air
+tick 102
+plot drops when empty
+cmd setblock 8 81 8 stone
+cmd summon glow_item_frame 8 81 7 {Facing:2b,block_pos:[I;8,81,7]}
+tick 1
+cmd setblock 8 81 8 air
+tick 102
+plot never drops
+cmd setblock 8 81 8 stone
+each {ItemDropChance:0.0f,Item:{id:"diamond"}} {Fixed:1b,Item:{id:"diamond"}} {Invisible:1b,Item:{id:"diamond"}} {Invulnerable:1b,Item:{id:"diamond"}} | cmd kill @e[type=!player] ; cmd setblock 8 81 8 stone ; cmd summon item_frame 8 81 7 {Facing:2b,block_pos:[I;8,81,7]} ; cmd data merge entity @e[type=item_frame,limit=1] $ ; cmd setblock 8 81 8 air ; tick 105
+plot buried
+cmd setblock 8 81 8 stone
+cmd summon item_frame 8 81 7 {Facing:2b,block_pos:[I;8,81,7],Item:{id:"diamond"}}
+cmd setblock 8 81 7 stone
+tick 105
+plot no drops
+cmd gamerule entity_drops false
+cmd setblock 8 81 8 stone
+cmd summon item_frame 8 81 7 {Facing:2b,block_pos:[I;8,81,7],Item:{id:"diamond"}}
+Alice hit last
+Alice hit last
+tick 1
+cmd gamerule entity_drops true
+plot damage types
+cmd setblock 8 81 8 stone
+each arrow cactus explosion fall fireball fireworks generic generic_kill in_fire lava lightning_bolt magic mob_attack mob_projectile on_fire out_of_world player_attack player_explosion thrown trident wind_charge wither_skull | cmd kill @e[type=!player] ; cmd summon item_frame 8 81 7 {Facing:2b,block_pos:[I;8,81,7],Item:{id:"diamond"}} ; cmd damage @e[type=item_frame,limit=1] 1 minecraft:$ ; tick 1 ; cmd damage @e[type=item_frame,limit=1] 1 minecraft:$ ; tick 1
+each arrow cactus explosion fall fireball generic generic_kill in_fire lava lightning_bolt mob_attack mob_projectile out_of_world player_attack thrown wind_charge | cmd kill @e[type=!player] ; cmd summon painting 8 81 7 {facing:2b,block_pos:[I;8,81,7]} ; cmd damage @e[type=painting,limit=1] 1 minecraft:$ ; tick 1
+plot damage to the protected
+cmd setblock 8 81 8 stone
+each explosion player_attack generic_kill out_of_world arrow | cmd kill @e[type=!player] ; cmd summon item_frame 8 81 7 {Facing:2b,block_pos:[I;8,81,7],Item:{id:"diamond"},Fixed:1b} ; cmd damage @e[type=item_frame,limit=1] 1 minecraft:$ ; tick 1 ; cmd kill @e[type=!player] ; cmd summon item_frame 8 81 7 {Facing:2b,block_pos:[I;8,81,7],Item:{id:"diamond"},Invulnerable:1b} ; cmd damage @e[type=item_frame,limit=1] 1 minecraft:$ ; tick 1
+plot damage by a pig without griefing
+cmd setblock 8 81 8 stone
+cmd summon pig 8.5 80 11.5 {NoAI:1b,Silent:1b}
+each true false | cmd gamerule mob_griefing $ ; cmd kill @e[type=item_frame] ; cmd kill @e[type=item] ; cmd summon item_frame 8 81 7 {Facing:2b,block_pos:[I;8,81,7],Item:{id:"diamond"}} ; cmd damage @e[type=item_frame,limit=1] 1 minecraft:mob_attack by @e[type=pig,limit=1] ; tick 1 ; cmd kill @e[type=item_frame] ; cmd summon painting 8 81 7 {facing:2b,block_pos:[I;8,81,7]} ; cmd damage @e[type=painting,limit=1] 1 minecraft:mob_attack by @e[type=pig,limit=1] ; tick 1 ; cmd kill @e[type=painting]
+cmd gamerule mob_griefing true
+plot killing
+cmd setblock 8 81 8 stone
+cmd summon item_frame 8 81 7 {Facing:2b,block_pos:[I;8,81,7],Item:{id:"diamond"}}
+cmd kill @e[type=item_frame]
+tick 1
+cmd summon painting 8 81 7 {facing:2b,block_pos:[I;8,81,7]}
+cmd kill @e[type=painting]
+tick 1
+plot comparator
+cmd setblock 8 80 8 stone
+cmd setblock 8 80 9 comparator[facing=north]
+cmd setblock 8 80 10 stone
+cmd summon item_frame 8 80 7 {Facing:2b,block_pos:[I;8,80,7]}
+watch 8 80 9 8 80 9
+cmd item replace entity Alice weapon.mainhand with diamond
+trace 3
+each 1 2 3 4 5 6 7 8 9 10 | Alice tap e1 0 0 0 ; trace 3
+Alice hit e1
+trace 3
+cmd item replace entity Alice weapon.mainhand with diamond
+Alice tap e1 0 0 0
+trace 3
+cmd data merge entity @e[type=item_frame,limit=1] {ItemRotation:5b}
+trace 3
+cmd item replace entity @e[type=item_frame,limit=1] contents with emerald
+trace 3
+Alice hit e1
+Alice hit e1
+trace 3
+plot comparator and a side frame
+cmd setblock 8 80 8 stone
+cmd setblock 8 80 9 comparator[facing=north]
+cmd summon item_frame 7 80 8 {Facing:4b,block_pos:[I;7,80,8]}
+cmd summon item_frame 8 81 8 {Facing:1b,block_pos:[I;8,81,8]}
+watch 8 80 9 8 80 9
+cmd item replace entity Alice weapon.mainhand with diamond 5
+Alice tap e1 0 0 0
+trace 3
+Alice tap e2 0 0 0
+trace 3
+plot blasts
+cmd gamemode creative Alice
+cmd gamemode creative Bob
+cmd fill 6 80 6 10 83 6 obsidian
+cmd summon item_frame 7 81 7 {Facing:3b,block_pos:[I;7,81,7],Item:{id:"diamond"}}
+cmd summon item_frame 8 81 7 {Facing:3b,block_pos:[I;8,81,7]}
+cmd summon painting 9 81 7 {facing:0b,block_pos:[I;9,81,7]}
+cmd summon item_frame 10 81 7 {Facing:3b,block_pos:[I;10,81,7],Item:{id:"diamond"},Fixed:1b}
+cmd summon tnt 8.5 80 9.5 {fuse:1}
+tick 3
+plot creeper without griefing
+cmd gamemode creative Alice
+cmd gamemode creative Bob
+cmd gamerule mob_griefing false
+cmd fill 6 80 6 10 83 6 obsidian
+cmd summon item_frame 7 81 7 {Facing:3b,block_pos:[I;7,81,7],Item:{id:"diamond"}}
+cmd summon item_frame 8 81 7 {Facing:3b,block_pos:[I;8,81,7]}
+cmd summon painting 9 81 7 {facing:0b,block_pos:[I;9,81,7]}
+cmd summon creeper 8.5 80 9.5 {Fuse:1s,ignited:1b}
+tick 6
+cmd gamerule mob_griefing true
+plot pistons and fire
+cmd setblock 8 81 8 stone
+cmd summon item_frame 8 81 7 {Facing:2b,block_pos:[I;8,81,7],Item:{id:"diamond"}}
+cmd setblock 7 81 7 piston[facing=east]
+tick 2
+cmd setblock 6 81 7 redstone_block
+trace 5
+cmd kill @e[type=!player]
+cmd fill 6 81 7 8 81 7 air
+each fire lava water | cmd summon item_frame 8 81 7 {Facing:2b,block_pos:[I;8,81,7],Item:{id:"diamond"}} ; cmd setblock 8 80 7 netherrack ; cmd setblock 8 81 7 $ ; trace 5 ; cmd setblock 8 81 7 air ; cmd kill @e[type=!player]
+plot dispenser
+each item_frame glow_item_frame painting | cmd kill @e[type=!player] ; cmd setblock 8 82 8 dispenser[facing=north]{Items:[{Slot:0b,id:"minecraft:$",count:2}]} ; cmd setblock 8 83 8 redstone_block ; tick 6 ; cmd fill 8 82 8 8 83 8 air strict
+plot latecomer
+cmd setblock 8 81 8 stone
+cmd summon item_frame 8 81 7 {Facing:2b,block_pos:[I;8,81,7],Item:{id:"diamond"},ItemRotation:3b,Invisible:1b}
+tick 1
+leave Bob
+tick 2
+join Bob
+tick 2
+cmd gamemode spectator Bob
+Bob hit e1
+Bob tap e1 0 0.2 0
+tick 1
+plot loaded
+each {} {Facing:3b} {Item:{id:"diamond"}} {Item:{id:"diamond",count:5},ItemRotation:12b,ItemDropChance:0.5f,Fixed:1b,Invisible:1b} {Item:{id:"nope"}} {block_pos:[I;8,80,8]} {block_pos:[I;60,80,8]} {Facing:9b} | load item_frame $

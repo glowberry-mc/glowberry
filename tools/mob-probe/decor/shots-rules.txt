@@ -1,0 +1,87 @@
+# Game rules and protection.
+plot painting without mob_griefing
+cmd gamemode survival Alice
+cmd gamemode survival Bob
+cmd gamemode creative Alice
+cmd gamemode creative Bob
+Alice at 1.5 80 14.5
+Bob at 1.5 80 14.5
+cmd gamerule mob_griefing false
+each arrow trident snowball small_fireball fireball wind_charge firework_rocket | cmd kill @e[type=!player] ; cmd fill 0 80 0 15 90 15 air ; cmd fill 0 79 0 15 79 15 stone ; cmd kill @e[type=!player] ; cmd fill 6 80 7 10 83 7 stone ; cmd summon painting 8 81 8 {facing:0b,block_pos:[I;8,81,8],variant:"minecraft:kebab"} ; tick 1 ; cmd summon $ 8.5 81.5 11.5 {Motion:[0.0d,0.0d,-0.9d],NoGravity:1b} ; tick 6
+cmd gamerule mob_griefing true
+plot full frame without mob_griefing
+cmd gamemode creative Alice
+cmd gamemode creative Bob
+Alice at 1.5 80 14.5
+Bob at 1.5 80 14.5
+cmd gamerule mob_griefing false
+each arrow trident snowball small_fireball fireball wind_charge firework_rocket | cmd kill @e[type=!player] ; cmd fill 0 80 0 15 90 15 air ; cmd fill 0 79 0 15 79 15 stone ; cmd kill @e[type=!player] ; cmd fill 6 80 7 10 83 7 stone ; cmd summon glow_item_frame 8 81 8 {Facing:3b,block_pos:[I;8,81,8],Item:{id:"diamond"},ItemRotation:3b} ; tick 1 ; cmd summon $ 8.5 81.5 11.5 {Motion:[0.0d,0.0d,-0.9d],NoGravity:1b} ; tick 6
+cmd gamerule mob_griefing true
+plot cushion without mob_griefing
+cmd gamemode creative Alice
+cmd gamemode creative Bob
+Alice at 1.5 80 14.5
+Bob at 1.5 80 14.5
+cmd gamerule mob_griefing false
+each arrow trident snowball small_fireball fireball wind_charge firework_rocket | cmd kill @e[type=!player] ; cmd fill 0 80 0 15 90 15 air ; cmd fill 0 79 0 15 79 15 stone ; cmd kill @e[type=!player] ; cmd setblock 8 80 8 stone ; cmd summon cushion 8.5 81 8.5 ; tick 1 ; cmd summon $ 8.5 81.15 11.5 {Motion:[0.0d,0.0d,-0.9d],NoGravity:1b} ; tick 6
+cmd gamerule mob_griefing true
+plot painting without projectiles_can_break_blocks
+cmd gamemode creative Alice
+cmd gamemode creative Bob
+Alice at 1.5 80 14.5
+Bob at 1.5 80 14.5
+cmd gamerule projectiles_can_break_blocks false
+each arrow trident snowball small_fireball fireball wind_charge firework_rocket | cmd kill @e[type=!player] ; cmd fill 0 80 0 15 90 15 air ; cmd fill 0 79 0 15 79 15 stone ; cmd kill @e[type=!player] ; cmd fill 6 80 7 10 83 7 stone ; cmd summon painting 8 81 8 {facing:0b,block_pos:[I;8,81,8],variant:"minecraft:kebab"} ; tick 1 ; cmd summon $ 8.5 81.5 11.5 {Motion:[0.0d,0.0d,-0.9d],NoGravity:1b} ; tick 6
+cmd gamerule projectiles_can_break_blocks true
+plot full frame without projectiles_can_break_blocks
+cmd gamemode creative Alice
+cmd gamemode creative Bob
+Alice at 1.5 80 14.5
+Bob at 1.5 80 14.5
+cmd gamerule projectiles_can_break_blocks false
+each arrow trident snowball small_fireball fireball wind_charge firework_rocket | cmd kill @e[type=!player] ; cmd fill 0 80 0 15 90 15 air ; cmd fill 0 79 0 15 79 15 stone ; cmd kill @e[type=!player] ; cmd fill 6 80 7 10 83 7 stone ; cmd summon glow_item_frame 8 81 8 {Facing:3b,block_pos:[I;8,81,8],Item:{id:"diamond"},ItemRotation:3b} ; tick 1 ; cmd summon $ 8.5 81.5 11.5 {Motion:[0.0d,0.0d,-0.9d],NoGravity:1b} ; tick 6
+cmd gamerule projectiles_can_break_blocks true
+plot cushion without projectiles_can_break_blocks
+cmd gamemode creative Alice
+cmd gamemode creative Bob
+Alice at 1.5 80 14.5
+Bob at 1.5 80 14.5
+cmd gamerule projectiles_can_break_blocks false
+each arrow trident snowball small_fireball fireball wind_charge firework_rocket | cmd kill @e[type=!player] ; cmd fill 0 80 0 15 90 15 air ; cmd fill 0 79 0 15 79 15 stone ; cmd kill @e[type=!player] ; cmd setblock 8 80 8 stone ; cmd summon cushion 8.5 81 8.5 ; tick 1 ; cmd summon $ 8.5 81.15 11.5 {Motion:[0.0d,0.0d,-0.9d],NoGravity:1b} ; tick 6
+cmd gamerule projectiles_can_break_blocks true
+plot invulnerable painting
+cmd gamemode creative Alice
+cmd gamemode creative Bob
+Alice at 1.5 80 14.5
+Bob at 1.5 80 14.5
+each arrow trident snowball small_fireball fireball wind_charge firework_rocket | cmd kill @e[type=!player] ; cmd fill 0 80 0 15 90 15 air ; cmd fill 0 79 0 15 79 15 stone ; cmd kill @e[type=!player] ; cmd fill 6 80 7 10 83 7 stone ; cmd summon painting 8 81 8 {facing:0b,block_pos:[I;8,81,8],variant:"minecraft:kebab",Invulnerable:1b} ; tick 1 ; cmd summon $ 8.5 81.5 11.5 {Motion:[0.0d,0.0d,-0.9d],NoGravity:1b} ; tick 6
+plot invulnerable painting, by creative Alice
+cmd gamemode creative Alice
+cmd gamemode creative Bob
+Alice at 1.5 80 14.5
+Bob at 1.5 80 14.5
+each arrow trident snowball small_fireball fireball wind_charge firework_rocket | cmd kill @e[type=!player] ; cmd fill 0 80 0 15 90 15 air ; cmd fill 0 79 0 15 79 15 stone ; cmd kill @e[type=!player] ; cmd fill 6 80 7 10 83 7 stone ; cmd summon painting 8 81 8 {facing:0b,block_pos:[I;8,81,8],variant:"minecraft:kebab",Invulnerable:1b} ; tick 1 ; cmd summon $ 8.5 81.5 11.5 {Motion:[0.0d,0.0d,-0.9d],NoGravity:1b,Owner:[I;0,0,0,1]} ; tick 6
+plot invulnerable full frame
+cmd gamemode creative Alice
+cmd gamemode creative Bob
+Alice at 1.5 80 14.5
+Bob at 1.5 80 14.5
+each arrow trident snowball small_fireball fireball wind_charge firework_rocket | cmd kill @e[type=!player] ; cmd fill 0 80 0 15 90 15 air ; cmd fill 0 79 0 15 79 15 stone ; cmd kill @e[type=!player] ; cmd fill 6 80 7 10 83 7 stone ; cmd summon glow_item_frame 8 81 8 {Facing:3b,block_pos:[I;8,81,8],Item:{id:"diamond"},ItemRotation:3b,Invulnerable:1b} ; tick 1 ; cmd summon $ 8.5 81.5 11.5 {Motion:[0.0d,0.0d,-0.9d],NoGravity:1b} ; tick 6
+plot invulnerable full frame, by creative Alice
+cmd gamemode creative Alice
+cmd gamemode creative Bob
+Alice at 1.5 80 14.5
+Bob at 1.5 80 14.5
+each arrow trident snowball small_fireball fireball wind_charge firework_rocket | cmd kill @e[type=!player] ; cmd fill 0 80 0 15 90 15 air ; cmd fill 0 79 0 15 79 15 stone ; cmd kill @e[type=!player] ; cmd fill 6 80 7 10 83 7 stone ; cmd summon glow_item_frame 8 81 8 {Facing:3b,block_pos:[I;8,81,8],Item:{id:"diamond"},ItemRotation:3b,Invulnerable:1b} ; tick 1 ; cmd summon $ 8.5 81.5 11.5 {Motion:[0.0d,0.0d,-0.9d],NoGravity:1b,Owner:[I;0,0,0,1]} ; tick 6
+plot fixed full frame
+cmd gamemode creative Alice
+cmd gamemode creative Bob
+Alice at 1.5 80 14.5
+Bob at 1.5 80 14.5
+each arrow trident snowball small_fireball fireball wind_charge firework_rocket | cmd kill @e[type=!player] ; cmd fill 0 80 0 15 90 15 air ; cmd fill 0 79 0 15 79 15 stone ; cmd kill @e[type=!player] ; cmd fill 6 80 7 10 83 7 stone ; cmd summon glow_item_frame 8 81 8 {Facing:3b,block_pos:[I;8,81,8],Item:{id:"diamond"},ItemRotation:3b,Fixed:1b} ; tick 1 ; cmd summon $ 8.5 81.5 11.5 {Motion:[0.0d,0.0d,-0.9d],NoGravity:1b} ; tick 6
+plot fixed empty frame
+cmd gamemode creative Alice
+cmd gamemode creative Bob
+Alice at 1.5 80 14.5
+Bob at 1.5 80 14.5
+each arrow trident snowball small_fireball fireball wind_charge firework_rocket | cmd kill @e[type=!player] ; cmd fill 0 80 0 15 90 15 air ; cmd fill 0 79 0 15 79 15 stone ; cmd kill @e[type=!player] ; cmd fill 6 80 7 10 83 7 stone ; cmd summon item_frame 8 81 8 {Facing:3b,block_pos:[I;8,81,8],Fixed:1b} ; tick 1 ; cmd summon $ 8.5 81.5 11.5 {Motion:[0.0d,0.0d,-0.9d],NoGravity:1b} ; tick 6

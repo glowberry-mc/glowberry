@@ -1,0 +1,72 @@
+# Shots from a survival player and from a pig.
+plot painting, by survival Alice
+cmd gamemode survival Alice
+cmd gamemode survival Bob
+cmd gamemode creative Alice
+cmd gamemode creative Bob
+Alice at 1.5 80 14.5
+Bob at 1.5 80 14.5
+cmd gamemode survival Alice
+each arrow trident snowball small_fireball fireball wind_charge firework_rocket | cmd kill @e[type=!player] ; cmd fill 0 80 0 15 90 15 air ; cmd fill 0 79 0 15 79 15 stone ; cmd kill @e[type=!player] ; cmd fill 6 80 7 10 83 7 stone ; cmd summon painting 8 81 8 {facing:0b,block_pos:[I;8,81,8],variant:"minecraft:kebab"} ; tick 1 ; cmd summon $ 8.5 81.5 11.5 {Motion:[0.0d,0.0d,-0.9d],NoGravity:1b,Owner:[I;0,0,0,1]} ; tick 6
+plot full frame, by survival Alice
+cmd gamemode creative Alice
+cmd gamemode creative Bob
+Alice at 1.5 80 14.5
+Bob at 1.5 80 14.5
+cmd gamemode survival Alice
+each arrow trident snowball small_fireball fireball wind_charge firework_rocket | cmd kill @e[type=!player] ; cmd fill 0 80 0 15 90 15 air ; cmd fill 0 79 0 15 79 15 stone ; cmd kill @e[type=!player] ; cmd fill 6 80 7 10 83 7 stone ; cmd summon glow_item_frame 8 81 8 {Facing:3b,block_pos:[I;8,81,8],Item:{id:"diamond"},ItemRotation:3b} ; tick 1 ; cmd summon $ 8.5 81.5 11.5 {Motion:[0.0d,0.0d,-0.9d],NoGravity:1b,Owner:[I;0,0,0,1]} ; tick 6
+plot cushion, by survival Alice
+cmd gamemode creative Alice
+cmd gamemode creative Bob
+Alice at 1.5 80 14.5
+Bob at 1.5 80 14.5
+cmd gamemode survival Alice
+each arrow trident snowball small_fireball fireball wind_charge firework_rocket | cmd kill @e[type=!player] ; cmd fill 0 80 0 15 90 15 air ; cmd fill 0 79 0 15 79 15 stone ; cmd kill @e[type=!player] ; cmd setblock 8 80 8 stone ; cmd summon cushion 8.5 81 8.5 ; tick 1 ; cmd summon $ 8.5 81.15 11.5 {Motion:[0.0d,0.0d,-0.9d],NoGravity:1b,Owner:[I;0,0,0,1]} ; tick 6
+plot painting, by a pig, griefing true
+cmd gamemode creative Alice
+cmd gamemode creative Bob
+Alice at 1.5 80 14.5
+Bob at 1.5 80 14.5
+cmd gamerule mob_griefing true
+each arrow trident snowball small_fireball fireball wind_charge firework_rocket | cmd kill @e[type=!player] ; cmd fill 0 80 0 15 90 15 air ; cmd fill 0 79 0 15 79 15 stone ; cmd kill @e[type=!player] ; cmd fill 6 80 7 10 83 7 stone ; cmd summon painting 8 81 8 {facing:0b,block_pos:[I;8,81,8],variant:"minecraft:kebab"} ; cmd summon pig 13.5 80 13.5 {NoAI:1b,Silent:1b,UUID:[I;7,7,7,7]} ; tick 1 ; cmd summon $ 8.5 81.5 11.5 {Motion:[0.0d,0.0d,-0.9d],NoGravity:1b,Owner:[I;7,7,7,7]} ; tick 6
+cmd gamerule mob_griefing true
+plot full frame, by a pig, griefing true
+cmd gamemode creative Alice
+cmd gamemode creative Bob
+Alice at 1.5 80 14.5
+Bob at 1.5 80 14.5
+cmd gamerule mob_griefing true
+each arrow trident snowball small_fireball fireball wind_charge firework_rocket | cmd kill @e[type=!player] ; cmd fill 0 80 0 15 90 15 air ; cmd fill 0 79 0 15 79 15 stone ; cmd kill @e[type=!player] ; cmd fill 6 80 7 10 83 7 stone ; cmd summon glow_item_frame 8 81 8 {Facing:3b,block_pos:[I;8,81,8],Item:{id:"diamond"},ItemRotation:3b} ; cmd summon pig 13.5 80 13.5 {NoAI:1b,Silent:1b,UUID:[I;7,7,7,7]} ; tick 1 ; cmd summon $ 8.5 81.5 11.5 {Motion:[0.0d,0.0d,-0.9d],NoGravity:1b,Owner:[I;7,7,7,7]} ; tick 6
+cmd gamerule mob_griefing true
+plot cushion, by a pig, griefing true
+cmd gamemode creative Alice
+cmd gamemode creative Bob
+Alice at 1.5 80 14.5
+Bob at 1.5 80 14.5
+cmd gamerule mob_griefing true
+each arrow trident snowball small_fireball fireball wind_charge firework_rocket | cmd kill @e[type=!player] ; cmd fill 0 80 0 15 90 15 air ; cmd fill 0 79 0 15 79 15 stone ; cmd kill @e[type=!player] ; cmd setblock 8 80 8 stone ; cmd summon cushion 8.5 81 8.5 ; cmd summon pig 13.5 80 13.5 {NoAI:1b,Silent:1b,UUID:[I;7,7,7,7]} ; tick 1 ; cmd summon $ 8.5 81.15 11.5 {Motion:[0.0d,0.0d,-0.9d],NoGravity:1b,Owner:[I;7,7,7,7]} ; tick 6
+cmd gamerule mob_griefing true
+plot painting, by a pig, griefing false
+cmd gamemode creative Alice
+cmd gamemode creative Bob
+Alice at 1.5 80 14.5
+Bob at 1.5 80 14.5
+cmd gamerule mob_griefing false
+each arrow trident snowball small_fireball fireball wind_charge firework_rocket | cmd kill @e[type=!player] ; cmd fill 0 80 0 15 90 15 air ; cmd fill 0 79 0 15 79 15 stone ; cmd kill @e[type=!player] ; cmd fill 6 80 7 10 83 7 stone ; cmd summon painting 8 81 8 {facing:0b,block_pos:[I;8,81,8],variant:"minecraft:kebab"} ; cmd summon pig 13.5 80 13.5 {NoAI:1b,Silent:1b,UUID:[I;7,7,7,7]} ; tick 1 ; cmd summon $ 8.5 81.5 11.5 {Motion:[0.0d,0.0d,-0.9d],NoGravity:1b,Owner:[I;7,7,7,7]} ; tick 6
+cmd gamerule mob_griefing true
+plot full frame, by a pig, griefing false
+cmd gamemode creative Alice
+cmd gamemode creative Bob
+Alice at 1.5 80 14.5
+Bob at 1.5 80 14.5
+cmd gamerule mob_griefing false
+each arrow trident snowball small_fireball fireball wind_charge firework_rocket | cmd kill @e[type=!player] ; cmd fill 0 80 0 15 90 15 air ; cmd fill 0 79 0 15 79 15 stone ; cmd kill @e[type=!player] ; cmd fill 6 80 7 10 83 7 stone ; cmd summon glow_item_frame 8 81 8 {Facing:3b,block_pos:[I;8,81,8],Item:{id:"diamond"},ItemRotation:3b} ; cmd summon pig 13.5 80 13.5 {NoAI:1b,Silent:1b,UUID:[I;7,7,7,7]} ; tick 1 ; cmd summon $ 8.5 81.5 11.5 {Motion:[0.0d,0.0d,-0.9d],NoGravity:1b,Owner:[I;7,7,7,7]} ; tick 6
+cmd gamerule mob_griefing true
+plot cushion, by a pig, griefing false
+cmd gamemode creative Alice
+cmd gamemode creative Bob
+Alice at 1.5 80 14.5
+Bob at 1.5 80 14.5
+cmd gamerule mob_griefing false
+each arrow trident snowball small_fireball fireball wind_charge firework_rocket | cmd kill @e[type=!player] ; cmd fill 0 80 0 15 90 15 air ; cmd fill 0 79 0 15 79 15 stone ; cmd kill @e[type=!player] ; cmd setblock 8 80 8 stone ; cmd summon cushion 8.5 81 8.5 ; cmd summon pig 13.5 80 13.5 {NoAI:1b,Silent:1b,UUID:[I;7,7,7,7]} ; tick 1 ; cmd summon $ 8.5 81.15 11.5 {Motion:[0.0d,0.0d,-0.9d],NoGravity:1b,Owner:[I;7,7,7,7]} ; tick 6
+cmd gamerule mob_griefing true

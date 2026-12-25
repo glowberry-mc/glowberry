@@ -293,6 +293,7 @@ pub enum Vehicle {
     Cart(Slot),
     Stand(Slot),
     Prop(Slot),
+    Cushion(Slot),
     Mob(Slot),
 }
 
@@ -303,6 +304,7 @@ impl Vehicle {
             super::CARTS => Some(Self::Cart(slot)),
             super::STANDS => Some(Self::Stand(slot)),
             super::PROPS => Some(Self::Prop(slot)),
+            super::CUSHIONS => Some(Self::Cushion(slot)),
             _ if slot.is_mob() => Some(Self::Mob(slot)),
             _ => None,
         }
@@ -314,13 +316,16 @@ impl Vehicle {
             | Self::Cart(slot)
             | Self::Stand(slot)
             | Self::Prop(slot)
+            | Self::Cushion(slot)
             | Self::Mob(slot) => slot,
         }
     }
 
     pub fn alive(self, entities: &Entities) -> bool {
         match self {
-            Self::Boat(slot) | Self::Cart(slot) | Self::Prop(slot) => !entities.removed(slot),
+            Self::Boat(slot) | Self::Cart(slot) | Self::Prop(slot) | Self::Cushion(slot) => {
+                !entities.removed(slot)
+            }
             Self::Stand(slot) => entities.stand(slot).health > 0. && !entities.removed(slot),
             Self::Mob(slot) => entities.mob(slot).health > 0. && !entities.removed(slot),
         }
@@ -330,7 +335,11 @@ impl Vehicle {
         let rider = entities.by_id(id);
         let offset = rider.map_or(0.6, |slot| {
             match Self::of(slot).expect("supported passenger") {
-                Self::Cart(_) | Self::Boat(_) | Self::Stand(_) | Self::Prop(_) => 0.,
+                Self::Cart(_)
+                | Self::Boat(_)
+                | Self::Stand(_)
+                | Self::Prop(_)
+                | Self::Cushion(_) => 0.,
                 Self::Mob(slot) => {
                     let mob = entities.mob(slot);
                     (mob.ty.riding.rider_offset)(mob)
@@ -361,6 +370,10 @@ impl Vehicle {
                 let prop = entities.prop(slot);
                 let [x, y, z] = prop.pos;
                 [x, y + prop.tall() - offset, z]
+            }
+            Self::Cushion(slot) => {
+                let [x, y, z] = entities.cushion(slot).pos;
+                [x, y + super::cushion::HEIGHT - offset, z]
             }
             Self::Mob(slot) => {
                 let mount = entities.mob(slot);
@@ -441,6 +454,7 @@ impl Entities {
             Vehicle::Cart(slot) => self.cart(slot).vehicle,
             Vehicle::Stand(slot) => self.stand(slot).vehicle,
             Vehicle::Prop(slot) => self.prop(slot).vehicle,
+            Vehicle::Cushion(slot) => self.cushion(slot).vehicle,
             Vehicle::Mob(slot) => self.mob(slot).vehicle,
         };
         (id != 0).then_some(id)
@@ -468,6 +482,7 @@ impl Entities {
                 prop.vehicle = id;
                 prop.set(super::prop::flag::RODE, true);
             }
+            Vehicle::Cushion(slot) => self.cushion_mut(slot).vehicle = id,
             Vehicle::Mob(slot) => self.mob_mut(slot).vehicle = id,
         }
     }
@@ -544,6 +559,7 @@ impl Entities {
                 prop.pos = pos;
                 prop.sync_pos();
             }
+            Vehicle::Cushion(slot) => self.cushion_mut(slot).move_to(pos),
             Vehicle::Mob(slot) => {
                 let mob = self.mob_mut(slot);
                 mob.pos = pos;

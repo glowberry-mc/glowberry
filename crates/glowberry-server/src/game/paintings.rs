@@ -1,19 +1,25 @@
-use super::{Game, ItemStack, bows::hand_slot};
+use super::{
+    Game,
+    bows::hand_slot,
+    fixtures::{self, Blow, Force},
+};
 use crate::{
     block::{DirectionExt, relative},
+    enchantments,
     entity::{
-        FRAMES, PAINTINGS, Slot, intersects,
-        painting::{NAME, Painting, Variant},
+        FRAMES, PAINTINGS, Slot,
+        painting::{FACES, NAME, Painting, Variant},
         physics,
+        saved::StoredEntity,
     },
     world::chunk::ChunkPos,
 };
 use bytes::Bytes;
-use glowberry_data::{Aabb, EntityTypeId, ItemId, property::Direction, tags};
+use glowberry_data::{Aabb, EntityTypeId, game_event, property::Direction, tags};
 use glowberry_features::random::CarverRandom;
 use glowberry_protocol::{
     encode,
-    item::{Component, ComponentType, ComponentValue},
+    item::{Component, ComponentValue},
     packets::{
         block::{BlockPos, Hand, direction_id},
         play::{self, EntityData},
@@ -69,22 +75,6 @@ pub(super) fn support_due(ticks: &mut u8) -> bool {
 }
 
 impl Game {
-    fn wall_entity_overlap(&self, bounds: &Aabb, except: Option<Slot>) -> bool {
-        let mut overlap = false;
-        self.entities.visit_sections(bounds, |slot| {
-            if Some(slot) != except
-                && matches!(slot.pool(), FRAMES | PAINTINGS)
-                && self
-                    .entities
-                    .bounds(slot)
-                    .is_some_and(|b| intersects(&b, bounds))
-            {
-                overlap = true;
-            }
-        });
-        overlap
-    }
-
     // A canvas can straddle a chunk boundary. Defer the support check while
     // a neighbour is absent, but never place across an unknown cell.
     pub(super) fn wall_entity_fits(
@@ -102,7 +92,7 @@ impl Game {
                 self.world.loaded(ChunkPos::of_block(cell))?;
                 self.world.loaded(ChunkPos::of_block(back))?;
                 for _ in min[1]..max[1] {
-                    if !crate::block::shape::supports_wall_entity(self.world.block(back)) {
+                    if !crate::block::shape::supports_wall_entity(self.world.block(back), face) {
                         return Some(false);
                     }
                     back.y += 1;
@@ -113,7 +103,7 @@ impl Game {
             physics::block_collisions(&self.world, &bounds)
                 .next()
                 .is_none()
-                && !self.wall_entity_overlap(&bounds, except),
+                && !self.overlaps_fixture(&bounds, except, &[FRAMES, PAINTINGS]),
         )
     }
 
@@ -164,40 +154,48 @@ impl Game {
         if !face.is_horizontal() || !player.can_place(&self.world, support, held) {
             return;
         }
-        let Some(variant) = Variant::get(0) else {
-            return;
-        };
-        let mut p = Painting {
-            id: self.next_entity_id,
-            uuid: crate::host::uuid().as_u128(),
-            anchor: relative(support, face),
-            face,
-            variant,
-            support_ticks: 0,
-            removed: false,
-            saved: Default::default(),
-        };
+        let held = held.clone();
         const VARIANT: &str = "minecraft:painting/variant";
-        let patch = held.patch();
         // Leave unsupported inline or unknown variants intact in the hand.
-        if patch.is_some_and(|patch| patch.kept().contains(VARIANT)) {
+        if held
+            .patch()
+            .is_some_and(|patch| patch.kept().contains(VARIANT))
+        {
             return;
         }
-        if let Some(component) = patch
-            .and_then(|patch| patch.get(ComponentType::from_name(VARIANT)?))
-            .flatten()
-        {
-            let Component::Other(ComponentValue::VarInt(id)) = component else {
-                return;
-            };
-            let Ok(variant) = u16::try_from(id - 1) else {
-                return;
-            };
-            let Some(variant) = Variant::get(variant) else {
-                return;
-            };
+        let mut data = fixtures::item_data(&held, NAME);
+        // One the entity data can't name counts as none at all.
+        let named = data.remove("variant").map(|tag| {
+            let name = tag.as_str().and_then(Variant::named);
+            name.ok_or(())
+        });
+        let wanted = match named {
+            Some(Ok(variant)) => Some(variant),
+            Some(Err(())) => None,
+            None => match enchantments::component(&held, VARIANT).flatten() {
+                Some(Component::Other(ComponentValue::VarInt(id))) => {
+                    let known = u16::try_from(id - 1).ok().and_then(Variant::get);
+                    let Some(variant) = known else {
+                        return;
+                    };
+                    Some(variant)
+                }
+                Some(_) => return,
+                None => None,
+            },
+        };
+        if !data.contains("facing") {
+            let facing = FACES.iter().position(|&side| side == face);
+            data.insert("facing", facing.unwrap_or(0) as i8);
+        }
+        let Some(StoredEntity::Painting(mut p)) = self.hang(NAME, relative(support, face), data)
+        else {
+            return;
+        };
+        self.players[index].statistics.used(held.item());
+        if let Some(variant) = wanted {
             p.variant = variant;
-            if self.wall_entity_fits(p.bounds(), face, None) != Some(true) {
+            if self.wall_entity_fits(p.bounds(), p.face, None) != Some(true) {
                 return;
             }
         } else {
@@ -207,14 +205,10 @@ impl Game {
             p.variant = variant;
         }
         let pos = p.position();
+        p.id = self.next_entity_id;
         self.next_entity_id += 1;
-        self.world.game_event(
-            &self.rules,
-            glowberry_data::game_event::ENTITY_PLACE,
-            pos,
-            false,
-            None,
-        );
+        self.world
+            .game_event(&self.rules, game_event::ENTITY_PLACE, pos, false, None);
         self.entities.add_painting(p);
         self.players[index].inventory.consume(hand == Hand::Off, 1);
         self.entity_sound_from("minecraft:entity.painting.place", pos, 1., 1., 6);
@@ -227,31 +221,7 @@ impl Game {
         }
         let (bounds, face) = (p.bounds(), p.face);
         if self.wall_entity_fits(bounds, face, Some(slot)) == Some(false) {
-            self.break_painting(slot, false);
-        }
-    }
-
-    pub(super) fn break_painting(&mut self, slot: Slot, creative: bool) {
-        let p = self.entities.painting_mut(slot);
-        if p.removed {
-            return;
-        }
-        p.removed = true;
-        let pos = p.position();
-        let normal = p.face.step();
-        self.entity_sound_from("minecraft:entity.painting.break", pos, 1., 1., 6);
-        if !creative
-            && self
-                .world
-                .game_rules()
-                .get_bool("minecraft:entity_drops", true)
-        {
-            let drop_pos =
-                std::array::from_fn(|i| pos[i] + f64::from(normal[i]) * f64::from(0.15_f32));
-            self.mob_drop(
-                drop_pos,
-                ItemStack::new(ItemId::from_name(NAME).unwrap(), 1, None),
-            );
+            self.knock(slot, Blow::of(Force::Drop));
         }
     }
 }

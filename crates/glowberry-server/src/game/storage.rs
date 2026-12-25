@@ -15,7 +15,10 @@ use glowberry_protocol::{
     },
 };
 
-use super::{Game, Player};
+use super::{
+    Game, Player,
+    fixtures::{Blow, Force},
+};
 use crate::{
     block::{BlockWorld, DirectionExt, Effect, flags, relative},
     block_entity::{
@@ -441,7 +444,7 @@ impl Game {
                 let direction = state.get(FACING).unwrap_or(Direction::Up);
                 let delta = direction.step().map(|d| f64::from(d) * 0.11);
                 for frame in self.entities.push_from_lid(&self.world, &area, delta) {
-                    self.hit_wall_entity(frame, false, true);
+                    self.knock(frame, Blow::of(Force::Shove));
                 }
                 for player in &mut self.players {
                     if player.game_mode == GameMode::Spectator

@@ -12,7 +12,7 @@ pub struct Frame {
     pub face: Direction,
     pub glow: bool,
     pub item: ItemStack,
-    pub turn: u8,
+    pub turn: i8,
     pub support_ticks: u8,
     pub chance: f32,
     pub fixed: bool,
@@ -58,9 +58,5 @@ impl Frame {
             min: std::array::from_fn(|i| pos[i] - half[i]),
             max: std::array::from_fn(|i| pos[i] + half[i]),
         }
-    }
-
-    pub fn protected(&self) -> bool {
-        self.fixed || self.saved.invulnerable()
     }
 }

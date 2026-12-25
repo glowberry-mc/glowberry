@@ -5,7 +5,10 @@ use std::sync::Arc;
 
 use glowberry_data::{EntityTypeId, spawns::Counts};
 use glowberry_nbt::{Compound, Limits, Tag};
-use glowberry_protocol::item::ItemStack;
+use glowberry_protocol::{
+    item::{ItemStack, dye_id},
+    packets::block::BlockPos,
+};
 
 use super::{
     arrow::{self, Arrow, Pickup},
@@ -13,6 +16,7 @@ use super::{
     cart::{Cart, Kind},
     cloud::{self, Cloud},
     crystal::{self, Crystal},
+    cushion::{self, Cushion},
     eye::{self, Eye},
     falling_block::{self, FallingBlock},
     fireball::{self, Fireball},
@@ -36,6 +40,13 @@ use super::{
 
 pub(crate) const ITEM: &str = "minecraft:item";
 pub(crate) const ORB: &str = "minecraft:experience_orb";
+/// What saves the block it is in beside its position.
+const FIXTURES: [&str; 4] = [
+    painting::NAME,
+    cushion::NAME,
+    "minecraft:item_frame",
+    "minecraft:glow_item_frame",
+];
 
 #[derive(Clone)]
 pub struct SavedFields {
@@ -127,6 +138,7 @@ impl EntityTree {
                 | StoredEntity::Boat(_)
                 | StoredEntity::Stand(_)
                 | StoredEntity::Prop(_)
+                | StoredEntity::Cushion(_)
         ) {
             return None;
         }
@@ -174,6 +186,7 @@ pub enum StoredEntity {
     Fangs(super::Fangs),
     Stand(Stand),
     Prop(Prop),
+    Cushion(Cushion),
     Mob(Mob),
     Tree(Box<EntityTree>),
     Raw(Arc<[u8]>),
@@ -253,6 +266,7 @@ impl StoredEntity {
             Self::Fangs(entity) => entity.uuid,
             Self::Stand(entity) => entity.uuid,
             Self::Prop(entity) => entity.uuid,
+            Self::Cushion(entity) => entity.uuid,
             Self::Tree(tree) => return tree.entity.uuid(),
             Self::Raw(_) => return None,
         })
@@ -310,6 +324,7 @@ impl StoredEntity {
             }
             stand::NAME => read_stand(nbt, base).map(Self::Stand),
             painting::NAME => read_painting(nbt, base).map(Self::Painting),
+            cushion::NAME => Some(Self::Cushion(read_cushion(nbt, base))),
             crystal::NAME => read_crystal(nbt, base).map(Self::Crystal),
             "minecraft:evoker_fangs" if base.velocity == [0.; 3] => {
                 Some(Self::Fangs(super::Fangs {
@@ -372,6 +387,7 @@ impl StoredEntity {
             }
             Self::Stand(entity) => Ok(write_stand(entity)),
             Self::Prop(entity) => Ok(write_prop(entity)),
+            Self::Cushion(entity) => Ok(write_cushion(entity)),
             Self::Mob(mob) => Ok(write_mob(mob)),
             Self::Tree(tree) => tree.into_nbt(),
             Self::Raw(bytes) => Ok(glowberry_nbt::read_disk_compound_slice(
@@ -407,23 +423,22 @@ pub fn summoned(
     nbt: &mut Compound,
     mobs: &MobRegistry,
 ) -> Option<StoredEntity> {
-    if kind == painting::NAME {
-        nbt.insert("block_pos", Tag::int_array(pos.map(|n| n.floor() as i32)));
-        if !nbt.contains("facing") {
-            nbt.insert("facing", 0i8);
-        }
-        if !nbt.contains("variant") {
-            nbt.insert("variant", painting::variants().entries[0]);
-        }
+    // It goes in the block it is summoned to, whatever its data says.
+    if FIXTURES.contains(&kind) {
+        nbt.remove("block_pos");
     }
-    if matches!(kind, "minecraft:item_frame" | "minecraft:glow_item_frame") {
-        nbt.insert("block_pos", pos.map(|n| n.floor() as i32).to_vec());
-        if !nbt.contains("Facing") {
-            nbt.insert("Facing", 0i8);
-        }
-        if let Some(item) = nbt.compound_mut("Item") {
-            item.insert("count", 1);
-        }
+    if let Some(item) = nbt.compound_mut("Item")
+        && matches!(kind, "minecraft:item_frame" | "minecraft:glow_item_frame")
+    {
+        item.insert("count", 1);
+    }
+    if kind == painting::NAME
+        && nbt
+            .str("variant")
+            .and_then(painting::Variant::named)
+            .is_none()
+    {
+        nbt.remove("variant");
     }
     nbt.insert("id", kind);
     fill_summon(nbt, pos, uuid, mobs, 0)?;
@@ -1092,27 +1107,79 @@ fn write_tnt(entity: PrimedTnt) -> Compound {
     nbt
 }
 
+/// The block a fixture is in. One that is missing or nowhere near where it
+/// says it is gives way to that place.
+fn fixture_block(nbt: &Compound, pos: [f64; 3]) -> BlockPos {
+    const REACH: f64 = 16.0;
+    let at = pos.map(f64::floor);
+    if let Some(&[x, y, z]) = nbt.int_array("block_pos") {
+        let gaps = at.iter().zip([x, y, z]).map(|(at, n)| at - f64::from(n));
+        if gaps.map(|gap| gap * gap).sum::<f64>() < REACH * REACH {
+            return BlockPos::new(x, y, z);
+        }
+    }
+    let [x, y, z] = at.map(|n| n as i32);
+    BlockPos::new(x, y, z)
+}
+
+/// Vanilla shows the first painting in place of any it doesn't know, and turns
+/// a facing it doesn't know into one it does. One with a variant from a data
+/// pack stays as it was saved, because we don't read those yet.
 fn read_painting(nbt: &Compound, base: Base) -> Option<Painting> {
-    let &[x, y, z] = nbt.int_array("block_pos")? else {
+    let name = nbt.str("variant");
+    let variant = name.and_then(painting::Variant::named);
+    let packed = |name: &str| name.contains(':') && !name.starts_with("minecraft:");
+    if variant.is_none() && name.is_some_and(packed) {
         return None;
-    };
-    let variant = nbt.str("variant")?;
-    let variant = variant.strip_prefix("minecraft:").unwrap_or(variant);
+    }
     Some(Painting {
         id: 0,
         uuid: base.uuid,
-        anchor: glowberry_protocol::packets::block::BlockPos::new(x, y, z),
-        face: *painting::FACES.get(nbt.byte("facing")? as usize)?,
-        variant: painting::Variant::get(
-            painting::variants()
-                .id_of(&format!("minecraft:{variant}"))?
-                .try_into()
-                .ok()?,
-        )?,
+        anchor: fixture_block(nbt, base.pos),
+        face: painting::FACES[usize::from((nbt.byte("facing").unwrap_or(0) % 4).unsigned_abs())],
+        variant: variant.unwrap_or_else(painting::Variant::first),
         support_ticks: 0,
         removed: false,
         saved: SavedFields::read(nbt, &["block_pos", "facing", "variant"], None),
     })
+}
+
+fn read_cushion(nbt: &Compound, base: Base) -> Cushion {
+    let [yaw, pitch] = base.rotation;
+    Cushion {
+        id: 0,
+        uuid: base.uuid,
+        pos: base.pos,
+        block: fixture_block(nbt, base.pos),
+        rotation: [yaw % 360.0, (pitch % 360.0).clamp(-90.0, 90.0)],
+        velocity: base.velocity,
+        colour: nbt
+            .str("color")
+            .and_then(dye_id)
+            .map_or(0, |colour| colour as u8),
+        on_ground: base.on_ground,
+        removed: false,
+        support_ticks: 0,
+        vehicle: 0,
+        saved: SavedFields::read(nbt, &["block_pos", "color"], None),
+    }
+}
+
+fn write_cushion(cushion: Cushion) -> Compound {
+    let colour = cushion.colour_name();
+    let BlockPos { x, y, z } = cushion.block;
+    let mut nbt = Base {
+        uuid: cushion.uuid,
+        pos: cushion.pos,
+        velocity: cushion.velocity,
+        rotation: cushion.rotation,
+        on_ground: cushion.on_ground,
+    }
+    .write(cushion::NAME, cushion.saved);
+    nbt.remove("Health");
+    nbt.insert("block_pos", Tag::int_array([x, y, z]));
+    nbt.insert("color", colour);
+    nbt
 }
 
 fn write_painting(p: Painting) -> Compound {
@@ -1331,25 +1398,21 @@ fn write_stand(stand: Stand) -> Compound {
 }
 
 fn read_frame(nbt: &Compound, base: Base) -> Option<super::frame::Frame> {
-    use glowberry_protocol::packets::block::{BlockPos, DIRECTIONS_3D};
-    let &[x, y, z] = nbt.int_array("block_pos")? else {
-        return None;
-    };
+    use glowberry_protocol::packets::block::DIRECTIONS_3D;
+    let facing = nbt.byte("Facing").unwrap_or(0) % 6;
     Some(super::frame::Frame {
         id: 0,
         uuid: base.uuid,
-        anchor: BlockPos::new(x, y, z),
-        face: *DIRECTIONS_3D.get(nbt.byte("Facing")? as usize)?,
+        anchor: fixture_block(nbt, base.pos),
+        face: DIRECTIONS_3D[usize::from(facing.unsigned_abs())],
         glow: nbt.str("id")? == "minecraft:glow_item_frame",
         item: nbt
             .compound("Item")
-            .map(ItemStack::from_nbt)
-            .transpose()
-            .ok()?
+            .and_then(|item| ItemStack::from_nbt(item).ok())
             .map(|stack| stack.with_count(stack.count().min(1)))
             .unwrap_or_default(),
         support_ticks: 0,
-        turn: nbt.byte("ItemRotation").unwrap_or_default() as u8 & 7,
+        turn: nbt.byte("ItemRotation").unwrap_or_default() % 8,
         chance: nbt.float("ItemDropChance").unwrap_or(1.),
         fixed: nbt.bool("Fixed").unwrap_or(false),
         invisible: nbt.bool("Invisible").unwrap_or(false),
@@ -1388,7 +1451,7 @@ fn write_frame(frame: super::frame::Frame) -> Compound {
     );
     nbt.insert("Fixed", frame.fixed);
     nbt.insert("Invisible", frame.invisible);
-    nbt.insert("ItemRotation", frame.turn as i8);
+    nbt.insert("ItemRotation", frame.turn);
     nbt.insert("ItemDropChance", frame.chance);
     if let Some(item) = frame.item.to_nbt(|_| {}) {
         nbt.insert("Item", item);
@@ -1401,7 +1464,7 @@ fn read_crystal(nbt: &Compound, base: Base) -> Option<Crystal> {
         let &[x, y, z] = nbt.int_array("beam_target")? else {
             return None;
         };
-        Some(glowberry_protocol::packets::block::BlockPos::new(x, y, z))
+        Some(BlockPos::new(x, y, z))
     } else {
         None
     };
@@ -2532,6 +2595,7 @@ mod tests {
                         | StoredEntity::Cloud(_)
                         | StoredEntity::Crystal(_)
                         | StoredEntity::Frame(_)
+                        | StoredEntity::Cushion(_)
                         | StoredEntity::Eye(_)
                         | StoredEntity::OminousItem(_)
                         | StoredEntity::Fangs(_)

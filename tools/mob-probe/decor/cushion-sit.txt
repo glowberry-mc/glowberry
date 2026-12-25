@@ -1,0 +1,133 @@
+# Sitting down, getting up and who else can.
+plot hands
+cmd gamemode survival Alice
+cmd gamemode survival Bob
+each air stick red_dye red_cushion lead name_tag[custom_name="Bert"] water_bucket saddle shears cooked_beef | cmd kill @e[type=!player] ; cmd item replace entity Alice weapon.mainhand with $ 1 ; cmd summon cushion 8.5 80 8.5 ; tick 1 ; Alice tap last 0 0.2 0 ; tick 1 ; Alice input sneak ; tick 1 ; Alice input none ; Alice at 8.5 80 5.5 ; tick 1
+plot off hand
+cmd summon cushion 8.5 80 8.5
+Alice tap last 0 0.2 0 off
+tick 1
+plot sneaking
+cmd summon cushion 8.5 80 8.5
+Alice sneak true
+Alice tap last 0 0.2 0
+tick 2
+Alice sneak false
+plot modes
+each creative adventure spectator | cmd kill @e[type=!player] ; cmd gamemode $ Alice ; cmd summon cushion 8.5 80 8.5 ; Alice tap last 0 0.2 0 ; tick 2 ; Alice input sneak ; tick 1 ; Alice input none ; Alice at 8.5 80 5.5
+cmd gamemode survival Alice
+plot taken
+cmd summon cushion 8.5 80 8.5
+watch 8 80 8 8 80 8
+Alice tap last 0 0.2 0
+Bob tap last 0 0.2 0
+tick 2
+Alice tap last 0 0.2 0
+Alice hit last
+tick 2
+plot from one to another
+cmd summon cushion 8.5 80 8.5
+cmd summon cushion 9.5 80 8.5
+watch 8 80 8 8 80 8
+Alice tap e1 0 0.2 0
+tick 1
+Alice tap e2 0 0.2 0
+trace 2
+cmd summon minecart 7.5 80 8.5
+tick 1
+Alice tap last 0 0.2 0
+trace 2
+Alice tap e1 0 0.2 0
+trace 2
+plot too far
+cmd summon cushion 8.5 80 8.5
+Alice at 8.5 80 1.5
+Alice tap last 0 0.2 0
+tick 1
+plot low ceiling
+cmd summon cushion 8.5 80 8.5
+cmd setblock 8 81 8 stone
+watch 8 80 8 8 80 8
+Alice tap last 0 0.2 0
+trace 3
+Alice input sneak
+trace 3
+Alice input none
+plot surrounded
+cmd summon cushion 8.5 80 8.5
+cmd fill 7 80 7 9 81 7 stone
+cmd fill 7 80 9 9 81 9 stone
+cmd fill 7 80 8 7 81 8 stone
+cmd fill 9 80 8 9 81 8 stone
+watch 8 80 8 8 80 8
+Alice tap last 0 0.2 0
+trace 2
+Alice input sneak
+trace 3
+Alice input none
+plot getting up facing
+each 0 45 90 135 180 -90 | cmd kill @e[type=!player] ; cmd summon cushion 8.5 80 8.5 ; watch 8 80 8 8 80 8 ; Alice at 8.5 80 5.5 $ 0 ; Alice tap last 0 0.2 0 ; trace 2 ; Alice input sneak ; trace 2 ; Alice input none
+plot turned cushion
+each 0 90 180 -90 45 | cmd kill @e[type=!player] ; cmd summon cushion 8.5 80 8.5 {Rotation:[$f,0f]} ; watch 8 80 8 8 80 8 ; Alice at 8.5 80 5.5 30 10 ; Alice tap last 0 0.2 0 ; trace 2 ; Alice input sneak ; trace 2 ; Alice input none
+plot raised
+cmd setblock 8 80 8 stone_slab
+cmd summon cushion 8.5 80.5 8.5
+watch 8 80 8 8 80 8
+Alice tap last 0 0.2 0
+trace 2
+Alice input sneak
+trace 2
+Alice input none
+plot broken under Alice
+cmd summon cushion 8.5 80 8.5
+watch 8 80 8 8 80 8
+Alice tap last 0 0.2 0
+trace 2
+Bob hit e1
+trace 3
+plot support lost under Alice
+cmd summon cushion 8.5 80 8.5
+watch 8 80 8 8 80 8
+Alice tap last 0 0.2 0
+cmd setblock 8 79 8 air
+trace 104
+plot hurt while seated
+cmd summon cushion 8.5 80 8.5
+Alice tap last 0 0.2 0
+tick 1
+cmd damage Alice 2 minecraft:mob_attack
+tick 2
+cmd tp Alice 5.5 80 5.5
+tick 2
+plot death while seated
+cmd summon cushion 8.5 80 8.5
+Bob tap last 0 0.2 0
+tick 1
+cmd ride Bob dismount
+tick 1
+cmd ride Bob mount @e[type=cushion,limit=1]
+tick 1
+cmd ride Alice mount @e[type=cushion,limit=1]
+tick 1
+cmd kill @e[type=cushion]
+tick 1
+plot put there
+each pig villager zombie cat armor_stand minecart cushion item bat ghast iron_golem slime wolf chicken | cmd kill @e[type=!player] ; cmd summon cushion 8.5 80 8.5 {Tags:["seat"]} ; cmd summon $ 8.5 80 10.5 {NoAI:1b,Silent:1b,Tags:["it"]} ; cmd ride @e[tag=it,limit=1] mount @e[tag=seat,limit=1] ; trace 3 ; Alice tap e1 0 0.2 0 ; cmd ride @e[tag=it,limit=1] dismount ; trace 2
+plot summoned rider
+cmd summon cushion 8.5 80 8.5 {Passengers:[{id:"minecraft:pig",NoAI:1b,Silent:1b}]}
+trace 2
+cmd summon pig 10.5 80 8.5 {NoAI:1b,Silent:1b,Tags:["two"]}
+cmd ride @e[tag=two,limit=1] mount @e[type=cushion,limit=1]
+trace 2
+Alice hit e1
+trace 3
+plot rider with a mind
+each pig villager zombie cat wolf chicken | cmd kill @e[type=!player] ; cmd summon cushion 8.5 80 8.5 {Passengers:[{id:"minecraft:$",Silent:1b}]} ; tick 40
+plot cushion as a rider
+cmd summon minecart 8.5 80 8.5 {Passengers:[{id:"minecraft:cushion"}]}
+trace 2
+cmd kill @e[type=!player]
+cmd summon pig 8.5 80 8.5 {NoAI:1b,Silent:1b,Tags:["pig"]}
+cmd summon cushion 10.5 80 8.5
+cmd ride @e[type=cushion,limit=1] mount @e[tag=pig,limit=1]
+trace 110

@@ -5,8 +5,10 @@ use super::{
     vanilla::ENTITY,
     *,
 };
-use crate::entity::{BOATS, CARTS, CRYSTALS, FRAMES, ITEMS, ORBS, PAINTINGS, Slot};
-use crate::game::{cauldrons::item_resists, effects::Living, projectiles::HitSource};
+use crate::entity::{BOATS, CARTS, CRYSTALS, ITEMS, ORBS, Slot};
+use crate::game::{
+    cauldrons::item_resists, effects::Living, fixtures::Force, projectiles::HitSource,
+};
 use crate::loot::enchantment_level;
 use crate::vitals::DamageKind;
 use glowberry_data::tags::damage_type as harm;
@@ -148,7 +150,17 @@ impl Game {
             }
             BOATS => self.hurt_boat(slot, amount, creative),
             CARTS => self.hurt_cart(slot, amount, creative, blast || fire),
-            FRAMES | PAINTINGS => self.hit_wall_entity(slot, creative, blast),
+            _ if slot.is_fixture() => {
+                let force = if kind.has(harm::BYPASSES_INVULNERABILITY) {
+                    Force::Fatal
+                } else if blast {
+                    Force::Blast
+                } else {
+                    Force::Hit
+                };
+                let blow = self.blow_by(hit.cause.map(|(id, _)| id), force);
+                self.knock(slot, blow)
+            }
             CRYSTALS if fire => false,
             CRYSTALS if blast => self.entities.crystal_mut(slot).destroy(creative),
             CRYSTALS => self.hit_crystal(slot, hit.cause.map(|(id, _)| id), creative),

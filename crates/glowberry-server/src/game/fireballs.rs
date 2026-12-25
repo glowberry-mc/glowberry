@@ -15,6 +15,7 @@ use super::{
     Game, Player,
     effects::Living,
     explosion::{Explosion, Interaction, Source},
+    fixtures::Force,
     items::position_sync,
     pearls::Ticket,
     projectiles::{HitSource, Shot},
@@ -39,8 +40,16 @@ const TRACKING_RANGE: f64 = 64.0;
 const SYNC_INTERVAL: u64 = 10;
 
 #[derive(Clone, Copy)]
+enum Struck {
+    Living(Living),
+    Fixture(Slot),
+}
+
+#[derive(Clone, Copy)]
 pub(super) enum Impact {
     Direct(Living),
+    /// A frame, a painting or a cushion.
+    Fixture,
     Block(
         glowberry_protocol::packets::block::BlockPos,
         glowberry_data::property::Direction,
@@ -384,10 +393,10 @@ impl Game {
         let thrown = fireball.thrown;
         let is_thrown = thrown.is_some();
         // The longer it has flown, the further past a box it still hits.
-        let margin =
-            f64::from((f32::from(fireball.flight_ticks.saturating_sub(2)) / 20.0).min(0.3));
+        let age = u16::from(fireball.flight_ticks) + u16::from(spit);
+        let margin = f64::from((f32::from(age.saturating_sub(2)) / 20.0).min(0.3));
         let turned_back = |victim| thrown.is_none_or(Thrown::bounces) && self.deflects(victim);
-        let mut hit: Option<(Living, f64, f64)> = None;
+        let mut hit: Option<(Struck, f64, f64)> = None;
         let mut consider = |victim, uuid: u128, position: [f64; 3], bounds: Aabb| {
             if (!left_owner && uuid == owner) || !intersects(&area, &bounds) {
                 return;
@@ -401,9 +410,10 @@ impl Game {
             let inside = (0..3)
                 .all(|axis| before[axis] > inflated.min[axis] && before[axis] < inflated.max[axis]);
             // One that has just bounced off starts inside its deflector's margin.
-            if let Some(time) = (!is_thrown && inside && !self.deflects(victim))
-                .then_some(0.0)
-                .or_else(|| path.entry(&inflated))
+            if let Some(time) =
+                (!is_thrown && inside && !matches!(victim, Struck::Living(it) if self.deflects(it)))
+                    .then_some(0.0)
+                    .or_else(|| path.entry(&inflated))
             {
                 let order = if large || is_thrown { time } else { distance };
                 if hit.is_none_or(|(_, _, best)| order < best) {
@@ -414,7 +424,7 @@ impl Game {
         for (index, player) in self.players.iter().enumerate() {
             if !player.vitals.is_dead() && player.game_mode != GameMode::Spectator {
                 consider(
-                    Living::Player(index),
+                    Struck::Living(Living::Player(index)),
                     player.uuid.as_u128(),
                     player.position,
                     player.hitbox(),
@@ -425,17 +435,27 @@ impl Game {
             if other.is_mob() {
                 let mob = self.entities.mob(other);
                 if mob.health > 0.0 && mob.death_ticks < 20 {
-                    consider(Living::Mob(other), mob.uuid.as_u128(), mob.pos, mob.bbox());
+                    let victim = Struck::Living(Living::Mob(other));
+                    consider(victim, mob.uuid.as_u128(), mob.pos, mob.bbox());
                 }
             } else if other.pool() == crate::entity::STANDS && !self.entities.intangible(other) {
                 let stand = self.entities.stand(other);
-                consider(Living::Stand(other), stand.uuid, stand.pos, stand.bounds());
+                let victim = Struck::Living(Living::Stand(other));
+                consider(victim, stand.uuid, stand.pos, stand.bounds());
+            } else if other.is_fixture()
+                && let Some(bounds) = self.entities.bounds(other)
+            {
+                let (_, uuid, pos) = self.entities.identity(other);
+                consider(Struck::Fixture(other), uuid, pos, bounds);
             }
         });
 
         let deflector = hit
-            .filter(|&(victim, ..)| turned_back(victim))
-            .map(|(victim, time, _)| (victim, path.point(time)));
+            .and_then(|(struck, time, _)| match struck {
+                Struck::Living(victim) => Some((victim, path.point(time))),
+                Struck::Fixture(_) => None,
+            })
+            .filter(|&(victim, _)| turned_back(victim));
         if !self.entities.fireball(slot).has_been_shot {
             self.shot_event(owner, stop);
         }
@@ -468,7 +488,15 @@ impl Game {
                 self.hit_target_block(pos, stop, 8, false, projectile);
             }
             self.tick_rocket(slot, hit_rocket);
-        } else if let Some((victim, time, _)) = hit {
+            if let Some((_, time, _)) = hit {
+                let event = glowberry_data::game_event::PROJECTILE_LAND;
+                self.world
+                    .game_event(&self.rules, event, path.point(time), false, None);
+            }
+        } else if let Some((Struck::Fixture(target), time, _)) = hit {
+            fireball.pos = path.point(time);
+            self.strike_with(slot, target, before);
+        } else if let Some((Struck::Living(victim), time, _)) = hit {
             fireball.pos = path.point(time);
             if let Some(kind) = thrown {
                 if !matches!(kind, Thrown::Bottle | Thrown::Splash | Thrown::Lingering) {
@@ -558,6 +586,35 @@ impl Game {
         self.entities.refile(slot, before);
     }
 
+    /// Flies into a frame, a painting or a cushion. Spit carries on through.
+    fn strike_with(&mut self, slot: Slot, target: Slot, before: [f64; 3]) {
+        let ball = self.entities.fireball(slot);
+        let (kind, blast) = (ball.thrown, ball.blast);
+        let owner = self.fireball_shooter(ball.owner).map(|(id, _)| id);
+        let harmless = match kind {
+            Some(Thrown::Bottle | Thrown::Splash | Thrown::Lingering) => true,
+            Some(Thrown::Spit) => owner.is_none(),
+            _ => false,
+        };
+        if !harmless {
+            // Without an owner, only a fireball answers for itself.
+            let own = kind.is_none() && !matches!(blast, Some(Blast::Skull { .. }));
+            let blow = self.blow_by(owner.or(own.then_some(ball.id)), Force::Hit);
+            self.knock(target, blow);
+        }
+        if let Some(kind) = kind.filter(|&kind| kind != Thrown::Spit) {
+            return self.break_throwable(slot, kind, Impact::Fixture, before);
+        }
+        let ball = self.entities.fireball_mut(slot);
+        ball.removed = kind.is_none();
+        let event = glowberry_data::game_event::PROJECTILE_LAND;
+        self.world
+            .game_event(&self.rules, event, ball.pos, false, None);
+        if blast.is_some() {
+            self.explode_fireball(slot, owner);
+        }
+    }
+
     fn tick_rocket(&mut self, slot: Slot, hit: bool) {
         let fireball = self.entities.fireball_mut(slot);
         let Some(Thrown::Rocket { age, lifetime, .. }) = &mut fireball.thrown else {
@@ -591,6 +648,11 @@ impl Game {
         let rocket = self.entities.fireball_mut(slot);
         rocket.removed = true;
         let (id, pos, owner) = (rocket.id, rocket.pos, rocket.owner);
+        let cause = self.entity_cause(slot);
+        let event = glowberry_data::game_event::EXPLODE;
+        self.world
+            .caused_event(&self.rules, event, pos, false, cause);
+        let rocket = self.entities.fireball(slot);
         let stars = rocket.stars();
         let attached = matches!(
             rocket.thrown,
@@ -734,13 +796,15 @@ impl Game {
         } else {
             (pos, None)
         };
-        self.world.game_event(
-            &self.rules,
-            glowberry_data::game_event::PROJECTILE_LAND,
-            heard,
-            false,
-            affected,
-        );
+        let land = |game: &mut Self| {
+            let event = glowberry_data::game_event::PROJECTILE_LAND;
+            game.world
+                .game_event(&game.rules, event, heard, false, affected);
+        };
+        let late = kind.is_wind() && matches!(impact, Impact::Fixture);
+        if !late {
+            land(self);
+        }
         match kind {
             Thrown::Rocket { .. } => unreachable!("rockets burst on their own timer"),
             Thrown::Splash | Thrown::Lingering => return self.shatter_potion(slot, kind, impact),
@@ -748,6 +812,7 @@ impl Game {
             Thrown::Spit => return,
             Thrown::Egg(item) => {
                 if self.rng.below(8) == 0 {
+                    let ball = self.entities.fireball(slot);
                     let variant = ball
                         .extra
                         .as_ref()
@@ -823,6 +888,9 @@ impl Game {
                         silent: false,
                     }),
                 });
+                if late {
+                    land(self);
+                }
                 return;
             }
         }

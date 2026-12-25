@@ -80,6 +80,7 @@ pub(crate) use commands::management;
 pub(crate) use commands::{json_to_nbt, tidy_text};
 mod cooldowns;
 mod crystals;
+mod cushions;
 mod death_protection;
 mod dimensions;
 mod edits;
@@ -97,6 +98,7 @@ mod farm_tests;
 mod fire_tests;
 mod fireballs;
 mod fishing;
+mod fixtures;
 mod food;
 mod frames;
 mod furnaces;
@@ -2702,6 +2704,7 @@ impl Game {
         }
         if pass {
             if self.place_wall_entity(index, pos, hit.face, packet.hand)
+                || self.place_cushion(index, hit, packet.hand)
                 || self.place_stand(index, hit, packet.hand)
             {
                 return;
@@ -3507,6 +3510,7 @@ pub(crate) mod tests {
     mod border;
     mod command_blocks;
     mod cubes;
+    mod decor;
     mod displays;
     mod fluids;
     mod gamerules;

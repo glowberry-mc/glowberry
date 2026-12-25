@@ -1,0 +1,84 @@
+# Cushions summoned, edited, moved and loaded.
+plot fields
+cmd gamemode survival Alice
+cmd gamemode survival Bob
+each {} {color:"red"} {color:"RED"} {color:"nope"} {color:5} {color:14b} {block_pos:[I;8,80,8]} {block_pos:[I;9,80,8]} {block_pos:[I;40,80,8]} {block_pos:[I;8,80]} {block_pos:5} {Rotation:[45f,20f]} {Rotation:[-100f,0f]} {Rotation:[400f,100f]} {Glowing:1b} {Silent:1b} {NoGravity:1b} {CustomName:"Bert",CustomNameVisible:1b} {Invisible:1b} {Invulnerable:1b} {HasVisualFire:1b} {Fire:100s} {Air:10s} {TicksFrozen:50} {Tags:["a","b"]} {PortalCooldown:50} {OnGround:1b} {fall_distance:3.0} {data:{a:1}} {foo:1b} {Item:{id:"stone"}} | cmd kill @e[type=!player] ; cmd summon cushion 8.5 80 8.5 $ ; tick 2
+plot places
+cmd kill @e[type=!player]
+cmd summon cushion 8.5 80 8.5
+tick 2
+cmd kill @e[type=!player]
+cmd summon cushion 8.2 80 8.7
+tick 2
+cmd kill @e[type=!player]
+cmd summon cushion 8.0 80 8.0
+tick 2
+cmd kill @e[type=!player]
+cmd summon cushion 8.99 80 8.99
+tick 2
+cmd kill @e[type=!player]
+cmd summon cushion 8.5 80.4 8.5
+tick 2
+cmd kill @e[type=!player]
+cmd summon cushion 8.5 80.5 8.5
+tick 2
+cmd kill @e[type=!player]
+cmd summon cushion 8.5 80.0625 8.5
+tick 2
+cmd kill @e[type=!player]
+cmd summon cushion 8.5 80.99 8.5
+tick 2
+cmd kill @e[type=!player]
+cmd summon cushion -0.2 80 -0.3
+tick 2
+plot edits
+cmd summon cushion 8.5 80 8.5
+tick 2
+each {color:"red"} {color:"nope"} {Rotation:[90f,0f]} {Rotation:[33f,5f]} {CustomName:"Bert"} {block_pos:[I;9,80,8]} {block_pos:[I;8,80,8]} {Pos:[9.3d,80.0d,8.3d]} {Pos:[8.5d,81.0d,8.5d]} {Motion:[0.1d,0.2d,0.0d]} {Invulnerable:1b} {Glowing:1b} | cmd data merge entity @e[type=cushion,limit=1] $ ; tick 3
+cmd data remove entity @e[type=cushion,limit=1] color
+tick 2
+cmd data remove entity @e[type=cushion,limit=1] block_pos
+tick 2
+plot moves
+cmd summon cushion 8.5 80 8.5
+tick 2
+cmd tp @e[type=cushion] 9.5 80 8.5
+trace 2
+cmd tp @e[type=cushion] 9.7 80.3 8.4 45 10
+trace 2
+cmd tp @e[type=cushion] 9.5 84 8.5
+trace 2
+cmd rotate @e[type=cushion,limit=1] 90 0
+trace 2
+cmd rotate @e[type=cushion,limit=1] 100 20
+trace 2
+Alice tap last 0 0.2 0
+Alice at 9.5 84 6.5
+Alice tap last 0 0.2 0
+trace 2
+cmd tp @e[type=cushion] 8.5 80 8.5
+trace 2
+tick 105
+plot commands
+cmd summon cushion 8.5 80 8.5 {Tags:["a"]}
+cmd item replace entity @e[tag=a,limit=1] contents with stone
+cmd item replace entity @e[tag=a,limit=1] armor.head with stone
+cmd attribute @e[tag=a,limit=1] max_health get
+cmd effect give @e[tag=a] speed
+cmd enchant @e[tag=a] unbreaking
+cmd execute if entity @e[type=cushion,name=Cushion]
+cmd data get entity @e[tag=a,limit=1] color
+cmd data get entity @e[tag=a,limit=1] block_pos
+cmd team add red
+cmd team modify red color red
+cmd team join red @e[tag=a]
+tick 1
+cmd team remove red
+plot loaded
+load cushion {}
+load cushion {color:"red",block_pos:[I;8,80,8]}
+load cushion {color:"nope",block_pos:[I;8,80,8]}
+load cushion {color:"red",block_pos:[I;12,80,8]}
+load cushion {color:"red",block_pos:[I;60,80,8]}
+load cushion {color:"red",Pos:[8.3d,80.0d,8.6d]}
+load cushion {color:"red",Pos:[8.3d,80.5d,8.6d],block_pos:[I;8,80,8],Rotation:[33f,12f]}

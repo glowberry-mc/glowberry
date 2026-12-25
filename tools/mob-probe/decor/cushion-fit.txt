@@ -1,0 +1,57 @@
+# Where a cushion settles on and beside blocks that don't fill their cell, and how long it stays.
+plot low floors
+cmd gamemode survival Alice
+cmd gamemode survival Bob
+each stone_slab snow[layers=5] cake sculk_sensor sculk_shrieker | cmd item replace entity Alice weapon.mainhand with red_cushion 2 ; cmd setblock 8 80 8 $ strict ; Alice sneak true ; Alice use 8 80 8 up 0.5 0.5 0.5 ; Alice sneak false ; tick 103 ; cmd kill @e[type=cushion] ; cmd kill @e[type=item] ; cmd setblock 8 80 8 air strict
+each white_carpet stone_pressure_plate moss_carpet | cmd item replace entity Alice weapon.mainhand with red_cushion 2 ; cmd setblock 8 80 8 $ strict ; Alice sneak true ; Alice use 8 80 8 up 0.5 0.0625 0.5 ; Alice sneak false ; tick 103 ; cmd kill @e[type=cushion] ; cmd kill @e[type=item] ; cmd setblock 8 80 8 air strict
+each snow[layers=2] rail repeater | cmd item replace entity Alice weapon.mainhand with red_cushion 2 ; cmd setblock 8 80 8 $ strict ; Alice sneak true ; Alice use 8 80 8 up 0.5 0.125 0.5 ; Alice sneak false ; tick 103 ; cmd kill @e[type=cushion] ; cmd kill @e[type=item] ; cmd setblock 8 80 8 air strict
+each farmland dirt_path big_dripleaf cactus | cmd item replace entity Alice weapon.mainhand with red_cushion 2 ; cmd setblock 8 80 8 $ strict ; Alice sneak true ; Alice use 8 80 8 up 0.5 0.9375 0.5 ; Alice sneak false ; tick 103 ; cmd kill @e[type=cushion] ; cmd kill @e[type=item] ; cmd setblock 8 80 8 air strict
+each chest ender_chest soul_sand mud honey_block | cmd item replace entity Alice weapon.mainhand with red_cushion 2 ; cmd setblock 8 80 8 $ strict ; Alice sneak true ; Alice use 8 80 8 up 0.5 0.875 0.5 ; Alice sneak false ; tick 103 ; cmd kill @e[type=cushion] ; cmd kill @e[type=item] ; cmd setblock 8 80 8 air strict
+each enchanting_table piston[extended=true,facing=up] | cmd item replace entity Alice weapon.mainhand with red_cushion 2 ; cmd setblock 8 80 8 $ strict ; Alice sneak true ; Alice use 8 80 8 up 0.5 0.75 0.5 ; Alice sneak false ; tick 103 ; cmd kill @e[type=cushion] ; cmd kill @e[type=item] ; cmd setblock 8 80 8 air strict
+each stonecutter white_bed | cmd item replace entity Alice weapon.mainhand with red_cushion 2 ; cmd setblock 8 80 8 $ strict ; Alice sneak true ; Alice use 8 80 8 up 0.5 0.5625 0.5 ; Alice sneak false ; tick 103 ; cmd kill @e[type=cushion] ; cmd kill @e[type=item] ; cmd setblock 8 80 8 air strict
+each oak_trapdoor | cmd item replace entity Alice weapon.mainhand with red_cushion 2 ; cmd setblock 8 80 8 $ strict ; Alice sneak true ; Alice use 8 80 8 up 0.5 0.1875 0.5 ; Alice sneak false ; tick 103 ; cmd kill @e[type=cushion] ; cmd kill @e[type=item] ; cmd setblock 8 80 8 air strict
+each daylight_detector | cmd item replace entity Alice weapon.mainhand with red_cushion 2 ; cmd setblock 8 80 8 $ strict ; Alice sneak true ; Alice use 8 80 8 up 0.5 0.375 0.5 ; Alice sneak false ; tick 103 ; cmd kill @e[type=cushion] ; cmd kill @e[type=item] ; cmd setblock 8 80 8 air strict
+each campfire | cmd item replace entity Alice weapon.mainhand with red_cushion 2 ; cmd setblock 8 80 8 $ strict ; Alice sneak true ; Alice use 8 80 8 up 0.5 0.4375 0.5 ; Alice sneak false ; tick 103 ; cmd kill @e[type=cushion] ; cmd kill @e[type=item] ; cmd setblock 8 80 8 air strict
+plot off centre
+each stone stone_slab[type=top] | cmd item replace entity Alice weapon.mainhand with red_cushion 2 ; cmd setblock 8 80 8 $ strict ; Alice sneak true ; Alice use 8 80 8 up 0.1 1 0.9 ; Alice sneak false ; tick 103 ; cmd kill @e[type=cushion] ; cmd kill @e[type=item] ; cmd setblock 8 80 8 air strict
+each stone stone_slab[type=top] | cmd item replace entity Alice weapon.mainhand with red_cushion 2 ; cmd setblock 8 80 8 $ strict ; Alice sneak true ; Alice use 8 80 8 up 0.9 1 0.1 ; Alice sneak false ; tick 103 ; cmd kill @e[type=cushion] ; cmd kill @e[type=item] ; cmd setblock 8 80 8 air strict
+each stone stone_slab[type=top] | cmd item replace entity Alice weapon.mainhand with red_cushion 2 ; cmd setblock 8 80 8 $ strict ; Alice sneak true ; Alice use 8 80 8 up 0 1 0 ; Alice sneak false ; tick 103 ; cmd kill @e[type=cushion] ; cmd kill @e[type=item] ; cmd setblock 8 80 8 air strict
+each stone stone_slab[type=top] | cmd item replace entity Alice weapon.mainhand with red_cushion 2 ; cmd setblock 8 80 8 $ strict ; Alice sneak true ; Alice use 8 80 8 up 1 1 0.5 ; Alice sneak false ; tick 103 ; cmd kill @e[type=cushion] ; cmd kill @e[type=item] ; cmd setblock 8 80 8 air strict
+each oak_stairs[facing=north] | cmd item replace entity Alice weapon.mainhand with red_cushion 2 ; cmd setblock 8 80 8 $ strict ; Alice sneak true ; Alice use 8 80 8 up 0.5 0.5 0.75 ; Alice sneak false ; tick 103 ; cmd kill @e[type=cushion] ; cmd kill @e[type=item] ; cmd setblock 8 80 8 air strict
+each oak_stairs[facing=north] | cmd item replace entity Alice weapon.mainhand with red_cushion 2 ; cmd setblock 8 80 8 $ strict ; Alice sneak true ; Alice use 8 80 8 up 0.5 1 0.25 ; Alice sneak false ; tick 103 ; cmd kill @e[type=cushion] ; cmd kill @e[type=item] ; cmd setblock 8 80 8 air strict
+each oak_trapdoor[open=true,facing=north] | cmd item replace entity Alice weapon.mainhand with red_cushion 2 ; cmd setblock 8 80 8 $ strict ; Alice sneak true ; Alice use 8 80 8 up 0.5 1 0.95 ; Alice sneak false ; tick 103 ; cmd kill @e[type=cushion] ; cmd kill @e[type=item] ; cmd setblock 8 80 8 air strict
+each hopper | cmd item replace entity Alice weapon.mainhand with red_cushion 2 ; cmd setblock 8 80 8 $ strict ; Alice sneak true ; Alice use 8 80 8 up 0.5 0.6875 0.5 ; Alice sneak false ; tick 103 ; cmd kill @e[type=cushion] ; cmd kill @e[type=item] ; cmd setblock 8 80 8 air strict
+each cauldron | cmd item replace entity Alice weapon.mainhand with red_cushion 2 ; cmd setblock 8 80 8 $ strict ; Alice sneak true ; Alice use 8 80 8 up 0.5 0.25 0.5 ; Alice sneak false ; tick 103 ; cmd kill @e[type=cushion] ; cmd kill @e[type=item] ; cmd setblock 8 80 8 air strict
+each composter | cmd item replace entity Alice weapon.mainhand with red_cushion 2 ; cmd setblock 8 80 8 $ strict ; Alice sneak true ; Alice use 8 80 8 up 0.5 0.125 0.5 ; Alice sneak false ; tick 103 ; cmd kill @e[type=cushion] ; cmd kill @e[type=item] ; cmd setblock 8 80 8 air strict
+plot reported heights
+each stone | cmd item replace entity Alice weapon.mainhand with red_cushion 2 ; cmd setblock 8 80 8 $ strict ; Alice sneak true ; Alice use 8 80 8 up 0.5 0 0.5 ; Alice sneak false ; tick 103 ; cmd kill @e[type=cushion] ; cmd kill @e[type=item] ; cmd setblock 8 80 8 air strict
+each stone | cmd item replace entity Alice weapon.mainhand with red_cushion 2 ; cmd setblock 8 80 8 $ strict ; Alice sneak true ; Alice use 8 80 8 up 0.5 0.2 0.5 ; Alice sneak false ; tick 103 ; cmd kill @e[type=cushion] ; cmd kill @e[type=item] ; cmd setblock 8 80 8 air strict
+each stone | cmd item replace entity Alice weapon.mainhand with red_cushion 2 ; cmd setblock 8 80 8 $ strict ; Alice sneak true ; Alice use 8 80 8 up 0.5 0.7 0.5 ; Alice sneak false ; tick 103 ; cmd kill @e[type=cushion] ; cmd kill @e[type=item] ; cmd setblock 8 80 8 air strict
+each stone | cmd item replace entity Alice weapon.mainhand with red_cushion 2 ; cmd setblock 8 80 8 $ strict ; Alice sneak true ; Alice use 8 80 8 up 0.5 0.99 0.5 ; Alice sneak false ; tick 103 ; cmd kill @e[type=cushion] ; cmd kill @e[type=item] ; cmd setblock 8 80 8 air strict
+each stone | cmd item replace entity Alice weapon.mainhand with red_cushion 2 ; cmd setblock 8 80 8 $ strict ; Alice sneak true ; Alice use 8 80 8 up 0.5 0.999999 0.5 ; Alice sneak false ; tick 103 ; cmd kill @e[type=cushion] ; cmd kill @e[type=item] ; cmd setblock 8 80 8 air strict
+plot sharing the cell
+each stone_slab[type=top] oak_stairs[half=top] oak_stairs chest cauldron hopper lectern oak_trapdoor oak_trapdoor[half=top] oak_trapdoor[open=true] daylight_detector farmland cake bell anvil honey_block soul_sand mud shulker_box enchanting_table glass glass_pane oak_leaves cobblestone_wall scaffolding[distance=0] white_bed campfire flower_pot lily_pad repeater turtle_egg sea_pickle candle pointed_dripstone bamboo cactus sweet_berry_bush azalea big_dripleaf end_rod iron_door end_portal_frame sculk_sensor moss_carpet snow[layers=3] snow[layers=8] oak_sign oak_wall_sign decorated_pot barrier moving_piston tinted_glass ice slime_block | cmd item replace entity Alice weapon.mainhand with red_cushion 2 ; cmd setblock 8 80 8 $ strict ; Alice use 8 79 8 up 0.5 1 0.5 ; cmd kill @e[type=cushion] ; cmd kill @e[type=item] ; cmd setblock 8 80 8 air strict
+plot staying in the cell
+each stone_slab[type=top] oak_stairs[half=top] oak_stairs chest cauldron hopper lectern oak_trapdoor oak_trapdoor[half=top] oak_trapdoor[open=true] daylight_detector farmland cake bell anvil honey_block soul_sand mud shulker_box enchanting_table glass glass_pane oak_leaves cobblestone_wall scaffolding[distance=0] white_bed campfire flower_pot lily_pad repeater turtle_egg sea_pickle candle pointed_dripstone bamboo cactus sweet_berry_bush azalea big_dripleaf end_rod iron_door end_portal_frame sculk_sensor moss_carpet snow[layers=3] snow[layers=8] oak_sign oak_wall_sign decorated_pot barrier moving_piston tinted_glass ice slime_block | cmd summon cushion 8.5 80 8.5 ; cmd setblock 8 80 8 $ strict ; tick 103 ; cmd kill @e[type=cushion] ; cmd kill @e[type=item] ; cmd setblock 8 80 8 air strict
+plot staying up
+each stone_slab white_carpet snow[layers=3] farmland chest air | cmd setblock 8 80 8 $ strict ; cmd summon cushion 8.5 80.0625 8.5 ; tick 103 ; cmd kill @e[type=cushion] ; cmd kill @e[type=item] ; cmd setblock 8 80 8 air strict
+each stone_slab white_carpet snow[layers=3] farmland chest air | cmd setblock 8 80 8 $ strict ; cmd summon cushion 8.5 80.25 8.5 ; tick 103 ; cmd kill @e[type=cushion] ; cmd kill @e[type=item] ; cmd setblock 8 80 8 air strict
+each stone_slab white_carpet snow[layers=3] farmland chest air | cmd setblock 8 80 8 $ strict ; cmd summon cushion 8.5 80.5 8.5 ; tick 103 ; cmd kill @e[type=cushion] ; cmd kill @e[type=item] ; cmd setblock 8 80 8 air strict
+each stone_slab white_carpet snow[layers=3] farmland chest air | cmd setblock 8 80 8 $ strict ; cmd summon cushion 8.5 80.75 8.5 ; tick 103 ; cmd kill @e[type=cushion] ; cmd kill @e[type=item] ; cmd setblock 8 80 8 air strict
+each stone_slab white_carpet snow[layers=3] farmland chest air | cmd setblock 8 80 8 $ strict ; cmd summon cushion 8.5 80.9375 8.5 ; tick 103 ; cmd kill @e[type=cushion] ; cmd kill @e[type=item] ; cmd setblock 8 80 8 air strict
+plot staying aside
+each 8.0 8.1 8.9 9.0 | cmd setblock 9 79 8 air strict ; cmd summon cushion $ 80 8.5 ; tick 103 ; cmd kill @e[type=cushion] ; cmd kill @e[type=item] ; cmd setblock 9 79 8 stone strict
+plot staying aside of nothing
+each 8.0 8.1 8.9 9.0 | cmd setblock 8 79 8 air strict ; cmd summon cushion $ 80 8.5 ; tick 103 ; cmd kill @e[type=cushion] ; cmd kill @e[type=item] ; cmd setblock 8 79 8 stone strict
+plot moved off
+cmd summon cushion 8.5 80 8.5
+cmd setblock 9 79 8 air
+cmd tp @e[type=cushion] 9.2 80 8.5
+tick 103
+plot named place
+each block_pos:[I;8,79,8] block_pos:[I;8,81,8] block_pos:[I;9,80,8] | cmd setblock 9 79 8 air strict ; cmd summon cushion 8.5 80 8.5 {$} ; tick 103 ; cmd kill @e[type=cushion] ; cmd kill @e[type=item] ; cmd setblock 9 79 8 stone strict
+plot two together
+cmd summon cushion 8.5 80 8.5
+cmd summon cushion 8.5 80 8.5
+cmd summon cushion 8.9 80 8.5
+tick 103

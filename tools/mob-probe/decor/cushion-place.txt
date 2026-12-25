@@ -1,0 +1,183 @@
+# Where a cushion may go, which way it faces and what it takes from its item.
+plot colours
+cmd gamemode survival Alice
+cmd gamemode survival Bob
+each white orange magenta light_blue yellow lime pink gray light_gray cyan purple blue brown green red black | cmd item replace entity Alice weapon.mainhand with $_cushion 2 ; Alice use 8 79 8 up 0.5 1 0.5 ; Alice hit last ; cmd kill @e[type=item]
+plot turning
+each 0 22 44 45 46 89 90 134 135 136 179 180 -22 -44 -45 -46 -90 -134 -135 -136 | cmd item replace entity Alice weapon.mainhand with red_cushion 2 ; Alice at 8.5 80 5.5 $ 30 ; Alice use 8 79 8 up 0.5 1 0.5 ; cmd kill @e[type=cushion] ; cmd kill @e[type=item]
+plot faces
+cmd setblock 8 80 8 stone
+each north south east west up down | cmd item replace entity Alice weapon.mainhand with red_cushion 2 ; Alice use 8 80 8 $ 0.5 0.5 0.5 ; cmd kill @e[type=cushion] ; cmd kill @e[type=item]
+plot faces in the air
+cmd setblock 8 82 8 stone
+each north south east west up down | cmd item replace entity Alice weapon.mainhand with red_cushion 2 ; Alice use 8 82 8 $ 0.5 0.5 0.5 ; cmd kill @e[type=cushion] ; cmd kill @e[type=item]
+plot surfaces
+each stone_slab stone_slab[type=top] stone_slab[type=double] oak_stairs oak_stairs[half=top] snow[layers=1] snow[layers=4] snow[layers=8] white_carpet white_wool white_wool_slab moss_carpet oak_fence cobblestone_wall cactus soul_sand short_grass tall_grass water lava torch oak_sign farmland dirt_path glass glass_pane oak_leaves chest[facing=north] ender_chest shulker_box hopper lectern flower_pot decorated_pot cobweb powder_snow ladder[facing=north] scaffolding[distance=0] end_rod stone_pressure_plate rail white_bed campfire cauldron composter anvil enchanting_table stonecutter honey_block slime_block mud bell big_dripleaf azalea candle cake barrier light structure_void oak_trapdoor oak_trapdoor[half=top] oak_trapdoor[open=true] iron_bars tripwire redstone_wire repeater daylight_detector sculk_sensor sculk_shrieker piston[extended=true,facing=up] piston[facing=up] brewing_stand conduit turtle_egg sea_pickle lily_pad ice magma_block bamboo chorus_plant pointed_dripstone air | cmd item replace entity Alice weapon.mainhand with red_cushion 2 ; cmd setblock 8 80 8 $ strict ; Alice sneak true ; Alice use 8 80 8 up 0.5 1 0.5 ; Alice sneak false ; cmd kill @e[type=cushion] ; cmd kill @e[type=item] ; cmd setblock 8 80 8 air strict
+plot in the cell
+each water water[level=3] lava short_grass tall_grass torch snow[layers=1] snow[layers=2] white_carpet stone_slab stone_slab[type=top] fire vine cobweb oak_fence stone_button[face=floor] stone_pressure_plate rail redstone_wire powder_snow light structure_void stone ladder[facing=north] bubble_column tripwire | cmd item replace entity Alice weapon.mainhand with red_cushion 2 ; cmd setblock 8 80 8 $ strict ; Alice use 8 79 8 up 0.5 1 0.5 ; tick 1 ; cmd kill @e[type=cushion] ; cmd kill @e[type=item] ; cmd setblock 8 80 8 air strict
+plot shared cell
+cmd item replace entity Alice weapon.mainhand with red_cushion 16
+cmd summon item 8.5 80 8.5 {Item:{id:stone},PickupDelay:32767s}
+Alice use 8 79 8 up 0.5 1 0.5
+cmd kill @e[type=!player]
+tick 21
+cmd kill @e[type=!player]
+tick 1
+cmd summon pig 8.5 80 8.5 {NoAI:1b}
+Alice use 8 79 8 up 0.5 1 0.5
+cmd kill @e[type=!player]
+tick 21
+cmd kill @e[type=!player]
+tick 1
+cmd summon arrow 8.5 80 8.5 {NoGravity:1b}
+Alice use 8 79 8 up 0.5 1 0.5
+cmd kill @e[type=!player]
+tick 21
+cmd kill @e[type=!player]
+tick 1
+cmd summon armor_stand 8.5 80 8.5 {Marker:1b}
+Alice use 8 79 8 up 0.5 1 0.5
+cmd kill @e[type=!player]
+tick 21
+cmd kill @e[type=!player]
+tick 1
+cmd summon armor_stand 8.5 80 8.5
+Alice use 8 79 8 up 0.5 1 0.5
+cmd kill @e[type=!player]
+tick 21
+cmd kill @e[type=!player]
+tick 1
+cmd summon experience_orb 8.5 80 8.5
+Alice use 8 79 8 up 0.5 1 0.5
+cmd kill @e[type=!player]
+tick 21
+cmd kill @e[type=!player]
+tick 1
+cmd summon minecart 8.5 80 8.5
+Alice use 8 79 8 up 0.5 1 0.5
+cmd kill @e[type=!player]
+tick 21
+cmd kill @e[type=!player]
+tick 1
+cmd summon oak_boat 8.5 80 8.5
+Alice use 8 79 8 up 0.5 1 0.5
+cmd kill @e[type=!player]
+tick 21
+cmd kill @e[type=!player]
+tick 1
+cmd summon cushion 8.5 80 8.5
+Alice use 8 79 8 up 0.5 1 0.5
+cmd kill @e[type=!player]
+tick 21
+cmd kill @e[type=!player]
+tick 1
+cmd summon marker 8.5 80 8.5
+Alice use 8 79 8 up 0.5 1 0.5
+cmd kill @e[type=!player]
+tick 21
+cmd kill @e[type=!player]
+tick 1
+cmd summon interaction 8.5 80 8.5 {width:1f,height:1f}
+Alice use 8 79 8 up 0.5 1 0.5
+cmd kill @e[type=!player]
+tick 21
+cmd kill @e[type=!player]
+tick 1
+cmd summon block_display 8.5 80 8.5
+Alice use 8 79 8 up 0.5 1 0.5
+cmd kill @e[type=!player]
+tick 21
+cmd kill @e[type=!player]
+tick 1
+cmd summon item_frame 8.5 80 8.5 {Facing:1b,block_pos:[I;8,80,8]}
+Alice use 8 79 8 up 0.5 1 0.5
+cmd kill @e[type=!player]
+tick 21
+cmd kill @e[type=!player]
+tick 1
+cmd summon painting 8.5 80 8.5 {facing:2b,block_pos:[I;8,80,8]}
+Alice use 8 79 8 up 0.5 1 0.5
+cmd kill @e[type=!player]
+tick 21
+cmd kill @e[type=!player]
+tick 1
+cmd summon leash_knot 8.5 80 8.5 {block_pos:[I;8,80,8]}
+Alice use 8 79 8 up 0.5 1 0.5
+cmd kill @e[type=!player]
+tick 21
+cmd kill @e[type=!player]
+tick 1
+cmd summon end_crystal 8.5 80 8.5
+Alice use 8 79 8 up 0.5 1 0.5
+cmd kill @e[type=!player]
+tick 21
+cmd kill @e[type=!player]
+tick 1
+cmd summon tnt 8.5 80 8.5
+Alice use 8 79 8 up 0.5 1 0.5
+cmd kill @e[type=!player]
+tick 21
+cmd kill @e[type=!player]
+tick 1
+cmd summon falling_block 8.5 80 8.5
+Alice use 8 79 8 up 0.5 1 0.5
+cmd kill @e[type=!player]
+tick 21
+cmd kill @e[type=!player]
+tick 1
+plot players in the way
+cmd item replace entity Alice weapon.mainhand with red_cushion 9
+Bob at 8.5 80 8.5
+Alice use 8 79 8 up 0.5 1 0.5
+cmd kill @e[type=cushion]
+cmd gamemode spectator Bob
+Alice use 8 79 8 up 0.5 1 0.5
+cmd kill @e[type=cushion]
+cmd gamemode survival Bob
+Bob at 8.5 80 5.5
+Alice at 8.5 80 8.5
+Alice use 8 79 8 up 0.5 1 0.5
+plot neighbours
+cmd item replace entity Alice weapon.mainhand with red_cushion 9
+Alice use 8 79 8 up 0.5 1 0.5
+Alice use 9 79 8 up 0.5 1 0.5
+Alice use 8 79 7 up 0.5 1 0.5
+Alice use 8 79 8 up 0.5 1 0.5
+tick 105
+plot item data
+each red_cushion[custom_name="Bert"] red_cushion[item_name="Fred"] red_cushion[cushion/color="blue"] red_cushion[!cushion/color] stick[cushion/color="blue"] red_cushion[entity_data={id:"minecraft:cushion",color:"lime",Tags:["a"]}] red_cushion[entity_data={id:"minecraft:cushion",Rotation:[45f,10f],Invulnerable:1b}] red_cushion[entity_data={id:"minecraft:pig",color:"lime"}] red_cushion[entity_data={id:"minecraft:cushion",CustomName:"Inner"},custom_name="Outer"] red_cushion[custom_data={a:1}] red_cushion[lore=["x"]] | cmd item replace entity Alice weapon.mainhand with $ 2 ; Alice use 8 79 8 up 0.5 1 0.5 ; tick 1 ; Alice hit last ; cmd kill @e[type=!player]
+plot modes
+cmd item replace entity Alice weapon.mainhand with red_cushion 4
+cmd gamemode creative Alice
+Alice use 8 79 8 up 0.5 1 0.5
+cmd kill @e[type=!player]
+cmd gamemode adventure Alice
+Alice use 8 79 8 up 0.5 1 0.5
+cmd item replace entity Alice weapon.mainhand with red_cushion[can_place_on={blocks:"stone"}] 4
+Alice use 8 79 8 up 0.5 1 0.5
+Alice hit last
+cmd kill @e[type=!player]
+cmd gamemode spectator Alice
+Alice use 8 79 8 up 0.5 1 0.5
+cmd gamemode survival Alice
+cmd item replace entity Alice weapon.offhand with red_cushion 4
+cmd item replace entity Alice weapon.mainhand with stick
+Alice use 8 79 8 up 0.5 1 0.5
+Alice use 8 79 8 up 0.5 1 0.5 off
+cmd kill @e[type=!player]
+cmd item replace entity Alice weapon.mainhand with red_cushion 4
+cmd setblock 8 80 8 chest
+Alice use 8 80 8 up 0.5 1 0.5
+Alice sneak true
+Alice use 8 80 8 up 0.5 1 0.5
+Alice sneak false
+plot too far
+cmd item replace entity Alice weapon.mainhand with red_cushion 4
+Alice at 8.5 80 1.5
+Alice use 8 79 8 up 0.5 1 0.5
+plot world top
+cmd setblock 8 319 8 stone
+cmd item replace entity Alice weapon.mainhand with red_cushion 4
+Alice at 8.5 318 6.5
+Alice use 8 319 8 up 0.5 1 0.5
+cmd setblock 8 319 8 air

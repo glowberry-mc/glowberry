@@ -1,0 +1,15 @@
+# Everything that flies, at a painting. Nobody or Alice sent it.
+plot painting
+cmd gamemode survival Alice
+cmd gamemode survival Bob
+cmd gamemode creative Alice
+cmd gamemode creative Bob
+Alice at 1.5 80 14.5
+Bob at 1.5 80 14.5
+each arrow spectral_arrow trident snowball egg ice_ball ender_pearl experience_bottle splash_potion lingering_potion small_fireball fireball dragon_fireball wither_skull wind_charge breeze_wind_charge llama_spit shulker_bullet firework_rocket | cmd kill @e[type=!player] ; cmd fill 0 80 0 15 90 15 air ; cmd fill 0 79 0 15 79 15 stone ; cmd kill @e[type=!player] ; cmd fill 6 80 7 10 83 7 stone ; cmd summon painting 8 81 8 {facing:0b,block_pos:[I;8,81,8],variant:"minecraft:kebab"} ; tick 1 ; cmd summon $ 8.5 81.5 11.5 {Motion:[0.0d,0.0d,-0.9d],NoGravity:1b} ; tick 6
+plot painting, by Alice
+cmd gamemode creative Alice
+cmd gamemode creative Bob
+Alice at 1.5 80 14.5
+Bob at 1.5 80 14.5
+each arrow spectral_arrow trident snowball egg ice_ball ender_pearl experience_bottle splash_potion lingering_potion small_fireball fireball dragon_fireball wither_skull wind_charge breeze_wind_charge llama_spit shulker_bullet firework_rocket | Alice at 1.5 80 14.5 ; cmd kill @e[type=!player] ; cmd fill 0 80 0 15 90 15 air ; cmd fill 0 79 0 15 79 15 stone ; cmd kill @e[type=!player] ; cmd fill 6 80 7 10 83 7 stone ; cmd summon painting 8 81 8 {facing:0b,block_pos:[I;8,81,8],variant:"minecraft:kebab"} ; tick 1 ; cmd summon $ 8.5 81.5 11.5 {Motion:[0.0d,0.0d,-0.9d],NoGravity:1b,Owner:[I;0,0,0,1]} ; tick 6

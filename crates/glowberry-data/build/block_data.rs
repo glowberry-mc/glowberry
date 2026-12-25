@@ -38,6 +38,7 @@ struct State {
     dynamic_shape: bool,
     collision: Vec<[f64; 6]>,
     occlusion: Vec<[f64; 6]>,
+    outline: Vec<[f64; 6]>,
     light_emission: u8,
     light_block: u8,
     skylight_down: bool,
@@ -228,6 +229,7 @@ pub fn generate(
     let mut spawn_ground = spawn_space.clone();
     let mut colours = Vec::with_capacity(data.states.len());
     let mut suffocating = spawn_space.clone();
+    let mut outlines = Vec::new();
     for (id, state) in data.states.into_iter().enumerate() {
         assert_eq!(usize::from(state.id), id);
         assert!(usize::from(state.fluid) < fluid_types.len());
@@ -267,6 +269,7 @@ pub fn generate(
         };
         let collision = shapes.intern(state.collision);
         let occlusion = shapes.intern(state.occlusion);
+        outlines.push(shapes.intern(state.outline));
         assert!(state.push_reaction < 8 && usize::from(state.instrument) < data.instruments.len());
         let redstone = u8::from(state.signal_source)
             | u8::from(state.analog_output) << 1
@@ -285,6 +288,7 @@ pub fn generate(
         ).unwrap();
     }
     out.push_str("];\n");
+    writeln!(out, "static OUTLINES: &[u16] = &{outlines:?};").unwrap();
     writeln!(out, "static MAP_COLOURS: &[u8] = &{colours:?};").unwrap();
     writeln!(out, "static SUFFOCATING: &[u64] = &{suffocating:?};").unwrap();
     writeln!(out, "static SPAWN_SPACE: &[u64] = &{spawn_space:?};").unwrap();

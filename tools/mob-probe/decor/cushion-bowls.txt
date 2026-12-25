@@ -1,0 +1,13 @@
+# Heights inside the blocks whose bowl a cushion doesn't sit in.
+plot fine heights
+cmd gamemode survival Alice
+cmd gamemode survival Bob
+each 0.87 0.875 0.876 0.88 0.885 0.89 0.9 0.905 0.91 0.915 0.92 0.922 0.925 0.93 0.9375 0.94 0.985 0.99 | cmd item replace entity Alice weapon.mainhand with red_cushion 2 ; cmd setblock 8 80 8 hopper strict ; Alice sneak true ; Alice use 8 80 8 up 0.5 $ 0.5 ; Alice sneak false ; cmd kill @e[type=cushion] ; cmd setblock 8 80 8 air strict
+each 0.87 0.875 0.876 0.88 0.9 0.91 0.915 0.92 0.922 0.925 0.93 0.99 | cmd item replace entity Alice weapon.mainhand with red_cushion 2 ; cmd setblock 8 80 8 composter[level=7] strict ; Alice sneak true ; Alice use 8 80 8 up 0.5 $ 0.5 ; Alice sneak false ; cmd kill @e[type=cushion] ; cmd setblock 8 80 8 air strict
+plot under a lid
+each stone stone_slab stone_slab[type=top] white_carpet | cmd item replace entity Alice weapon.mainhand with red_cushion 2 ; cmd setblock 8 80 8 hopper strict ; cmd setblock 8 81 8 $ strict ; Alice sneak true ; Alice use 8 80 8 up 0.5 0.88 0.5 ; Alice use 8 80 8 up 0.5 0.95 0.5 ; Alice use 8 80 8 up 0.5 1 0.5 ; Alice sneak false ; cmd kill @e[type=cushion] ; cmd setblock 8 80 8 air strict ; cmd setblock 8 81 8 air strict
+plot from above
+Alice at 8.5 82 8.5
+each hopper cauldron composter composter[level=7] water_cauldron[level=2] | cmd item replace entity Alice weapon.mainhand with red_cushion 2 ; cmd setblock 8 80 8 $ strict ; Alice sneak true ; Alice use 8 80 8 up 0.5 0.2 0.5 ; Alice use 8 80 8 up 0.5 0.6875 0.5 ; Alice use 8 80 8 up 0.5 0.9375 0.5 ; Alice sneak false ; tick 103 ; cmd kill @e[type=!player] ; cmd setblock 8 80 8 air strict
+Alice at 8.5 82 7.2
+each hopper cauldron composter composter[level=7] water_cauldron[level=2] | cmd item replace entity Alice weapon.mainhand with red_cushion 2 ; cmd setblock 8 80 8 $ strict ; Alice sneak true ; Alice use 8 80 8 up 0.5 0.125 0.5 ; Alice use 8 80 8 up 0.5 0.25 0.5 ; Alice use 8 80 8 up 0.5 0.6875 0.5 ; Alice use 8 80 8 up 0.5 0.9375 0.5 ; Alice sneak false ; tick 103 ; cmd kill @e[type=!player] ; cmd setblock 8 80 8 air strict

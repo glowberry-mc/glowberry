@@ -2,7 +2,9 @@
 //! repeat, so a reused pool slot cannot inherit another entity's line.
 
 use bytes::Bytes;
-use glowberry_data::{Aabb, EntityTypeId, StaticRegistry, enchantments::ValueKind};
+use glowberry_data::{
+    Aabb, EntityTypeId, StaticRegistry, enchantments::ValueKind, property::Direction,
+};
 use glowberry_protocol::{
     encode,
     packets::{
@@ -23,7 +25,7 @@ use crate::{
         projectile::{angles, length_squared},
     },
     loot,
-    world::chunk::ChunkPos,
+    world::{chunk::ChunkPos, vibrations::centre},
 };
 
 const ROD: &str = "minecraft:fishing_rod";
@@ -187,7 +189,8 @@ impl Game {
             item.sync.urgent = true;
             (&mut item.vel, 3)
         } else {
-            return 0;
+            // The rod wears even if what it caught stays put.
+            return if slot.is_fixture() { 5 } else { 0 };
         };
         for (speed, delta) in velocity.iter_mut().zip(pull) {
             *speed += delta;
@@ -237,18 +240,19 @@ impl Game {
             let at = block_at(before);
             let above = BlockPos::new(at.x, at.y + 1, at.z);
             // Water catches the hook before anything it might touch.
-            let mut target = if hook.flying() && !self.world.block(at).data().fluid.is_water() {
-                self.hook_target(hook)
-            } else {
-                None
-            };
+            let (mut target, mut landing) =
+                if hook.flying() && !self.world.block(at).data().fluid.is_water() {
+                    self.hook_target(hook)
+                } else {
+                    (None, None)
+                };
             let deflector = target
                 .and_then(|id| self.entities.by_id(id))
                 .filter(|slot| slot.is_mob())
                 .map(Living::Mob)
                 .filter(|&mob| self.deflects(mob));
             if deflector.is_some() {
-                target = None;
+                (target, landing) = (None, None);
                 self.entities.bobber_mut(slot).bounce();
             }
             let rain = self.world.rains_at(above)
@@ -260,6 +264,10 @@ impl Game {
                     .step(&self.world, target, rain, sky)
             {
                 self.fishing_ripple(id, before, ripple);
+            }
+            if let Some(at) = landing {
+                let event = glowberry_data::game_event::PROJECTILE_LAND;
+                self.world.game_event(&self.rules, event, at, false, None);
             }
             if let Some(mob) = deflector {
                 self.deflect_sound(mob);
@@ -278,11 +286,17 @@ impl Game {
     }
 
     /// Clip against blocks first, then pick the closest body along the remaining segment.
-    fn hook_target(&self, hook: &Bobber) -> Option<i32> {
+    /// The second value is where anyone listening hears it land.
+    fn hook_target(&self, hook: &Bobber) -> (Option<i32>, Option<[f64; 3]>) {
         let end = std::array::from_fn(|i| hook.pos[i] + hook.velocity[i]);
         let ray = Ray::between(hook.pos, end);
-        let mut stop = ray.collision(&self.world).map_or(1.0, |(_, t)| t);
-        let mut result = None;
+        let wall = ray.collision_face(&self.world);
+        let mut stop = wall.map_or(1.0, |(_, _, t)| t);
+        // Coming down on a floor doesn't count.
+        let landing = wall
+            .filter(|&(_, face, _)| face != Direction::Up)
+            .map(|(at, ..)| centre(at));
+        let mut result = (None, landing);
         // The third flight tick is the first with extra reach. Only completed ticks count here.
         let margin = f64::from((f32::from(hook.ticks.saturating_sub(1)) / 20.0).min(0.3));
         let mut consider = |id: i32, bounds: Aabb| {
@@ -297,7 +311,7 @@ impl Game {
                 && t <= stop
             {
                 stop = t;
-                result = Some(id);
+                result = (Some(id), Some(ray.point(t)));
             }
         };
         for player in self.players.iter().filter(|p| hookable(p)) {
@@ -308,7 +322,7 @@ impl Game {
             max: std::array::from_fn(|i| hook.pos[i].max(end[i]) + 1.0),
         };
         self.entities.visit_sections(&area, |slot| {
-            if (slot.is_mob() || slot.pool() == ITEMS)
+            if (slot.is_mob() || slot.pool() == ITEMS || slot.is_fixture())
                 && let Some(bounds) = self.entities.bounds(slot)
             {
                 consider(self.entities.identity(slot).0, bounds);
