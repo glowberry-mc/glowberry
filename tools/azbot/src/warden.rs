@@ -118,8 +118,14 @@ async fn meet(bot: &Client) -> eyre::Result<()> {
         bot.wait_ticks(1).await;
     }
     bot.walk(WalkDirection::None);
+    // One that catches a scent on its first turn sniffs for a tick before it
+    // climbs out, as in vanilla.
+    let climbed_out = matches!(
+        poses[..],
+        [Pose::Emerging, ..] | [Pose::Sniffing, Pose::Emerging, ..]
+    );
     eyre::ensure!(
-        poses.first() == Some(&Pose::Emerging) && struck && anger >= 80,
+        climbed_out && struck && anger >= 80,
         "saw {poses:?}, anger {anger}, struck {struck}"
     );
     let at = find()?.expect("the warden is still here").position()?;
