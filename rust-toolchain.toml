@@ -1,5 +1,7 @@
+# Pinned so that a new Rust release, with its new lints, can't fail CI by itself.
+# To upgrade, change this line and fix whatever Clippy finds.
 [toolchain]
-channel = "stable"
+channel = "1.100.1"
 components = ["rustfmt", "clippy"]
 # Plugins, including the example `/rtp`, build for this target.
 targets = ["wasm32-unknown-unknown"]
