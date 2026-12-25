@@ -15,7 +15,7 @@ pub(in crate::block) fn craft(level: &mut BlockWorld<'_>, pos: BlockPos, state: 
     let Some(world) = level.world_mut() else {
         return;
     };
-    world.roll_container_loot(pos, 0.0);
+    world.roll_container_loot(pos, 0.0, None, Default::default());
     let Some(storage) = world.block_entity(pos).and_then(|e| e.as_storage()) else {
         return;
     };

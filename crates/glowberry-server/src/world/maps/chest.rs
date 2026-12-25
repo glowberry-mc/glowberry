@@ -5,6 +5,7 @@
 use super::{BlockPos, Poll, Search, World};
 use crate::{
     block_entity::StorageBlockEntity,
+    game::tables::{Cast, Stage},
     loot::{Breaking, ChestMaps},
     world::{Dimension, MenuBlock, View},
 };
@@ -21,6 +22,8 @@ struct Roll {
     pos: BlockPos,
     state: BlockState,
     luck: f32,
+    /// The network id of who opened it, for as long as they stay.
+    opener: Option<i32>,
     // A broken chest can finish its roll after the block is gone.
     removed: Option<StorageBlockEntity>,
     maps: ChestMaps,
@@ -59,8 +62,14 @@ impl World {
         }
     }
 
-    /// A machine opens the container with zero luck.
-    pub fn roll_container_loot(&mut self, pos: BlockPos, luck: f32) {
+    /// A machine opens the container with zero luck and an empty cast.
+    pub(crate) fn roll_container_loot(
+        &mut self,
+        pos: BlockPos,
+        luck: f32,
+        opener: Option<i32>,
+        cast: Cast<'_>,
+    ) {
         if self
             .block_entity(pos)
             .and_then(|e| e.as_storage())
@@ -75,10 +84,11 @@ impl World {
             pos,
             state: self.block(pos),
             luck,
+            opener,
             removed: None,
             maps: self.chest_maps(pos),
         };
-        self.roll_chest(roll);
+        self.roll_chest(roll, cast);
     }
 
     pub(crate) fn broken_chest(
@@ -99,13 +109,14 @@ impl World {
             pos,
             state,
             luck: 0.,
+            opener: None,
             removed: Some(storage),
             maps: self.chest_maps(pos),
         };
-        self.roll_chest(roll)
+        self.roll_chest(roll, Cast::default())
     }
 
-    fn roll_chest(&mut self, mut roll: Roll) -> Option<StorageBlockEntity> {
+    fn roll_chest(&mut self, mut roll: Roll, cast: Cast<'_>) -> Option<StorageBlockEntity> {
         let pos = roll.pos;
         let storage = roll
             .removed
@@ -123,9 +134,16 @@ impl World {
                 luck: roll.luck,
                 explosion_radius: None,
                 block_at: &|at| self.block(at),
+                stage: Stage::when(|| {
+                    Stage::new(Cast {
+                        this: roll.opener.and_then(|id| cast.find(id)),
+                        ..cast
+                    })
+                })
+                .map(|stage| (&*self, stage)),
             },
             &mut sequence,
-            &mut roll.maps,
+            &roll.maps,
         )?;
         if let Some(target) = roll.maps.waiting.take() {
             let block = roll
@@ -151,7 +169,11 @@ impl World {
         roll.removed
     }
 
-    pub(crate) fn finish_map_chests(&mut self) -> Vec<(BlockPos, StorageBlockEntity)> {
+    /// `cast` is everybody, as whoever opened one is asked for again.
+    pub(crate) fn finish_map_chests(
+        &mut self,
+        cast: Cast<'_>,
+    ) -> Vec<(BlockPos, StorageBlockEntity)> {
         let mut drops = Vec::new();
         if self.dimension != Dimension::Overworld || self.state().maps.chests.is_empty() {
             return drops;
@@ -181,7 +203,7 @@ impl World {
             }
             roll.maps.answers.push((search.query.target, answer));
             let pos = roll.pos;
-            if let Some(storage) = self.roll_chest(roll) {
+            if let Some(storage) = self.roll_chest(roll, cast) {
                 drops.push((pos, storage));
             }
         }

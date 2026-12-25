@@ -1,7 +1,15 @@
 //! The destination consumes the result of one roll, even for multiple targets.
 use super::*;
-use crate::{block_entity::transfer::Container, game::effects::Living, loot};
+use crate::{
+    block_entity::transfer::Container,
+    game::{
+        effects::Living,
+        tables::{Cast, Stage, Who},
+    },
+    loot,
+};
 use glowberry_data::{SyncedRegistry, property::Direction};
+use glowberry_protocol::packets::block::BlockPos;
 use slots::Holder;
 
 pub(super) fn register(commands: &mut Dispatcher) {
@@ -25,10 +33,16 @@ pub(super) fn register(commands: &mut Dispatcher) {
             .then(B::argument("tool", A::ItemStack).executes(run))
     };
     let sources = |node: Builder| {
-        node.then(B::literal("fish").then(B::argument("table", A::ResourceId).then(tool())))
-            .then(B::literal("kill").then(entity("victim", true, false).executes(run)))
-            .then(B::literal("loot").then(B::argument("table", A::ResourceId).executes(run)))
-            .then(B::literal("mine").then(tool()))
+        node.then(
+            B::literal("fish")
+                .then(B::argument("loot_table", A::LootTable("minecraft:fishing")).then(tool())),
+        )
+        .then(B::literal("kill").then(entity("victim", true, false).executes(run)))
+        .then(
+            B::literal("loot")
+                .then(B::argument("loot_table", A::LootTable("minecraft:chest")).executes(run)),
+        )
+        .then(B::literal("mine").then(tool()))
     };
     let slots = || {
         sources(B::argument("slot", A::Word)).then(sources(B::argument(
@@ -61,6 +75,10 @@ fn roll(
     source: Sender,
     c: &Context<'_>,
 ) -> Result<(String, Vec<ItemStack>), CommandError> {
+    game.flush_scores();
+    let place = source.origin(game);
+    let (actor, position) = (place.actor(), place.position());
+    let cast = definitions::cast(&game.players, &game.entities, &game.parked, actor);
     let player = source.player().ok().map(|i| &game.players[i]);
     let luck = player.as_ref().map_or(0., |p| p.effects.luck());
     let tool = match c.get("tool") {
@@ -86,7 +104,7 @@ fn roll(
         };
         let mob = game.entities.mob(*slot);
         let id = loot::mob_table(mob);
-        if glowberry_data::loot::named_table(&id).is_none() {
+        if loot::own_table(mob).is_none() && !definitions::exists(&id) {
             return Err(CommandError::with_args(
                 "commands.drop.no_loot_table",
                 [mob.type_id.name().to_string().into()],
@@ -103,13 +121,26 @@ fn roll(
             &mut game.world,
             mob,
             vehicle,
-            loot::enchantment_level(hand, "minecraft:looting"),
             loot::Killer {
+                looting: loot::enchantment_level(hand, "minecraft:looting"),
                 player: matches!(source, Sender::Player(_)),
                 luck,
                 ..Default::default()
             },
             hand,
+            Stage::when(|| {
+                Stage::new(Cast {
+                    attacker: cast.this,
+                    direct: cast.this,
+                    hunter: cast.this.filter(|_| player.is_some()),
+                    damage: glowberry_data::DamageKind::named("minecraft:magic"),
+                    unsourced: true,
+                    ..Cast::around(&game.players, &game.entities)
+                        .by(Who::Slot(&game.entities, *slot))
+                })
+                .at(position)
+            }),
+            0,
         );
         return Ok((id, stacks));
     }
@@ -131,21 +162,32 @@ fn roll(
             let (namespace, path) = id.name().split_once(':').unwrap();
             return Ok((
                 format!("{namespace}:blocks/{path}"),
-                loot::mine(&mut game.world, pos, tool, luck),
+                loot::mine(
+                    &mut game.world,
+                    pos,
+                    tool,
+                    luck,
+                    Stage::when(|| Stage::new(cast)),
+                ),
             ));
         }
     }
-    let Some(Argument::String(name)) = c.get("table") else {
+    let Some(Argument::Table(table)) = c.get("loot_table") else {
         unreachable!()
     };
-    let id = arguments::normalise_id(name).into_owned();
-    if id == "minecraft:empty" || glowberry_data::loot::named_table(&id).is_none() {
-        return Err(CommandError::with_args(
-            "argument.resource_or_id.no_such_element",
-            [id.into(), "minecraft:loot_table".to_string().into()],
-            None,
+    let centre = |pos: BlockPos| [pos.x, pos.y, pos.z].map(|n| f64::from(n) + 0.5);
+    let stage = Stage::new(cast).at(origin.map_or(position, centre));
+    let stage = if origin.is_some() {
+        stage.with(tool)
+    } else {
+        stage
+    };
+    let Some(id) = &table.name else {
+        return Ok((
+            String::new(),
+            loot::inline_roll(&mut game.world, table.get(), stage),
         ));
-    }
+    };
     let pos =
         origin.unwrap_or_else(|| crate::entity::mob::block_at(source.origin(game).position()));
     let biome = SyncedRegistry::get("minecraft:worldgen/biome")
@@ -156,7 +198,7 @@ fn roll(
         .copied();
     Ok((
         id.clone(),
-        loot::command_roll(&mut game.world, &id, tool, biome, 0.),
+        loot::command_roll(&mut game.world, id, tool, biome, 0., Some(stage)),
     ))
 }
 
@@ -279,6 +321,7 @@ fn run(game: &mut Game, source: Sender, c: &Context<'_>) -> Result<(), CommandEr
         }
     }
     game.enter(dimension);
+    c.result.set(Some(accepted.len() as i32));
     let named = c.has_literal("mine") || c.has_literal("kill");
     let response = if let [stack] = accepted.as_slice() {
         let mut args = vec![stack.count().into(), names::item_display_name(stack).into()];

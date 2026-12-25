@@ -196,6 +196,11 @@ PROPERTIES
         echo '{"values":["dirt"]}' > "$pack/data/bot/tags/item/fuel.json"
         echo '{"type":"minecraft:crafting_shapeless","ingredients":["#bot:fuel"],"result":{"id":"minecraft:emerald"}}' \
             > "$pack/data/bot/recipe/made.json"
+        mkdir -p "$pack"/data/{minecraft/loot_table/blocks,bot/{predicate,item_modifier}}
+        echo '{"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:amethyst_shard"}]}]}' \
+            > "$pack/data/minecraft/loot_table/blocks/sand.json"
+        echo '{"type":"minecraft:random_chance","chance":1}' > "$pack/data/bot/predicate/lucky.json"
+        echo '{"type":"minecraft:set_count","count":3}' > "$pack/data/bot/item_modifier/more.json"
     fi
     if [[ $mode == special-mobs ]]; then
         mkdir -p world/players/stats
@@ -355,7 +360,7 @@ case "$mode" in
         grep -Fq "Sprint completed with" bot.txt
         ;;
     world-edit) grep -Fq "Strict fill, biomes, template and a clone into the Nether verified" bot.txt ;;
-    datapacks) grep -Fq "Pack tag and recipe followed an edit, a reload and a disable" bot.txt ;;
+    datapacks) grep -Fq "Pack tag, recipe and loot followed an edit, a reload and a disable" bot.txt ;;
     functions)
         grep -Fq "Macro, return, recursion limit and tick tag verified" bot.txt
         grep -Fq "Scheduled function survived restart" bot.txt

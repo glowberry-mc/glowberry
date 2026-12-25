@@ -56,11 +56,22 @@ pub trait Source: Send + Sync {
 
     /// Like `resources`, for resource files with a different suffix.
     fn resources_with_suffix(&self, kind: &str, suffix: &str) -> Result<Vec<Resource>, Error> {
+        let out = self.any_resources(kind, suffix)?;
+        if !out.iter().any(|file| file.id.starts_with("minecraft:")) {
+            return Err(Error::new(format!(
+                "{} is missing the required folder data/minecraft/{kind}",
+                self.describe()
+            )));
+        }
+        Ok(out)
+    }
+
+    /// Like `resources_with_suffix`, for a kind vanilla may have none of.
+    fn any_resources(&self, kind: &str, suffix: &str) -> Result<Vec<Resource>, Error> {
         let failed = |what: &str, e: io::Error| {
             Error::new(format!("listing {what} in {}: {e}", self.describe()))
         };
         let mut out = Vec::new();
-        let mut vanilla = false;
         for namespace in self.namespaces().map_err(|e| failed("data", e))? {
             let dir = format!("data/{namespace}/{kind}");
             let files = match self.list(&dir) {
@@ -70,18 +81,11 @@ pub trait Source: Send + Sync {
             };
             out.extend(files.iter().filter_map(|file| {
                 let name = file.strip_suffix(suffix)?;
-                vanilla |= namespace == "minecraft";
                 Some(Resource {
                     id: format!("{namespace}:{name}"),
                     path: format!("{dir}/{file}"),
                 })
             }));
-        }
-        if !vanilla {
-            return Err(Error::new(format!(
-                "{} is missing the required folder data/minecraft/{kind}",
-                self.describe()
-            )));
         }
         out.sort_unstable_by(|a, b| a.id.cmp(&b.id));
         Ok(out)

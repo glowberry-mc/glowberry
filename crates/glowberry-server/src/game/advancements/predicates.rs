@@ -1,11 +1,14 @@
 //! Conditions are read from the shared image. Missing event data fails a
 //! condition, so a new predicate cannot silently award an advancement.
 
-use super::{Game, tree};
+use super::{Game, Player, tree};
 use crate::{
-    entity::Slot,
-    game::storage::lock::{matches as item, member, qualified, range},
-    world::Dimension,
+    entity::{Entities, Slot},
+    game::{
+        storage::lock::{matches as item, member, qualified, range},
+        tables::{self, Cast, Scene, Who},
+    },
+    world::{Dimension, World},
 };
 use glowberry_data::{BlockState, SyncedRegistry, TagKey};
 use glowberry_nbt::{Compound, Tag};
@@ -69,34 +72,37 @@ fn distance(test: &Tag, a: Point, b: Point) -> bool {
 pub(in crate::game) fn block(test: &Compound, state: BlockState) -> bool {
     test.get("blocks")
         .is_none_or(|v| member("minecraft:block", v, state.block().name()))
-        && test.get("state").is_none_or(|v| {
-            fields(v, |key, value| {
-                let Some(actual) = state.get_str(key) else {
+        && test.get("state").is_none_or(|v| properties(v, state))
+}
+
+/// Whether a block has the values, or values within the ranges, wanted.
+pub(in crate::game) fn properties(test: &Tag, state: BlockState) -> bool {
+    fields(test, |key, value| {
+        let Some(actual) = state.get_str(key) else {
+            return false;
+        };
+        if let Some(bounds) = value.as_compound() {
+            bounds.iter().all(|(bound, value)| {
+                let Some(limit) = value.as_str() else {
                     return false;
                 };
-                if let Some(bounds) = value.as_compound() {
-                    bounds.iter().all(|(bound, value)| {
-                        let Some(limit) = value.as_str() else {
-                            return false;
-                        };
-                        if state.with_str(key, limit).is_none() {
-                            return false;
-                        }
-                        let order = match (actual.parse::<i32>(), limit.parse::<i32>()) {
-                            (Ok(a), Ok(b)) => a.cmp(&b),
-                            _ => actual.cmp(limit),
-                        };
-                        match bound {
-                            "min" => order.is_ge(),
-                            "max" => order.is_le(),
-                            _ => false,
-                        }
-                    })
-                } else {
-                    Some(actual) == value.as_str()
+                if state.with_str(key, limit).is_none() {
+                    return false;
+                }
+                let order = match (actual.parse::<i32>(), limit.parse::<i32>()) {
+                    (Ok(a), Ok(b)) => a.cmp(&b),
+                    _ => actual.cmp(limit),
+                };
+                match bound {
+                    "min" => order.is_ge(),
+                    "max" => order.is_le(),
+                    _ => false,
                 }
             })
-        })
+        } else {
+            Some(actual) == value.as_str()
+        }
+    })
 }
 
 fn biome_at(game: &Game, position: Point) -> &'static str {
@@ -223,8 +229,12 @@ impl<'a> Check<'a> {
                 location(g, pos, v, None)
             }
             "distance" => distance(v, p.position, subject.position),
-            "flags" => fields(v, |name, flag| {
-                name == "is_baby" && mob.is_some_and(|m| flag.as_bool() == Some(m.age < 0))
+            "flags" => fields(v, |name, flag| match mob {
+                Some(mob) if name == "is_baby" => flag.as_bool() == Some(mob.age < 0),
+                _ => {
+                    let flag = Compound::new().with(name, flag.clone());
+                    self.general_properties(key, flag, subject)
+                }
             }),
             "equipment" => fields(v, |slot, wanted| {
                 if let Some(m) = mob {
@@ -269,19 +279,20 @@ impl<'a> Check<'a> {
                 key == "blocks_set_on_fire" && self.event.count.is_some_and(|n| range(test, n))
             }),
             "type_specific/player" => fields(v, |key, test| {
-                key == "looking_at"
-                    && self
-                        .event
-                        .looking_at
-                        .is_some_and(|name| self.properties(test, self.subject(name)))
+                if key == "looking_at" {
+                    let seen = self.event.looking_at;
+                    return seen.is_some_and(|name| self.properties(test, self.subject(name)));
+                }
+                let test = Compound::new().with(key, test.clone());
+                self.general_properties("type_specific/player", test, subject)
             }),
-            _ => false,
+            _ => self.general_properties(key, v.clone(), subject),
         })
     }
 
     fn condition(&self, test: &Tag, subject: Subject<'_>) -> bool {
         let Some(obj) = test.as_compound() else {
-            return false;
+            return self.general(test, subject);
         };
         let e = self.event;
         match obj.str("type") {
@@ -321,8 +332,35 @@ impl<'a> Check<'a> {
                     )
                 })
             }
-            _ => false,
+            _ => self.general(test, subject),
         }
+    }
+
+    /// What only a pack's advancement asks, a predicate by name included.
+    fn general(&self, test: &Tag, subject: Subject<'_>) -> bool {
+        let Some(test) = tables::test(test) else {
+            return false;
+        };
+        let game = self.game;
+        let who = match (subject.player, subject.slot) {
+            (Some(index), _) => Who::Player(&game.players[index]),
+            (_, Some(slot)) => Who::Slot(&game.entities, slot),
+            // All that is known of this one is what it was.
+            _ => return false,
+        };
+        let cast = Cast::around(&game.players, &game.entities).by(who);
+        let mut scene = Scene::new(&game.world, cast, subject.position);
+        scene.tool = self.event.item;
+        scene.state = self.event.state;
+        scene.passes(&test)
+    }
+
+    fn general_properties(&self, key: &str, test: impl Into<Tag>, subject: Subject<'_>) -> bool {
+        let test = Compound::new()
+            .with("type", "minecraft:entity_properties")
+            .with("entity", "this")
+            .with("predicate", Compound::new().with(key, test));
+        self.general(&Tag::compound(test), subject)
     }
 
     fn damage_type(&self, test: &Tag) -> bool {
@@ -530,31 +568,8 @@ impl Game {
     }
 
     fn looking_at(&self, index: usize) -> Option<&'static str> {
-        use crate::game::ray::Ray;
-        let actor = self.players[index].actor();
-        let origin = actor.eye_position();
-        let end = Ray::from_actor(&actor).point(100.);
-        let ray = Ray::between(origin, end);
-        let mut stop = ray.collision(&self.world).map_or(1., |(_, time)| time);
-        let area = glowberry_data::Aabb {
-            min: std::array::from_fn(|i| origin[i].min(end[i]) - 1.),
-            max: std::array::from_fn(|i| origin[i].max(end[i]) + 1.),
-        };
-        let mut seen = None;
-        self.entities.visit_sections(&area, |slot| {
-            if !slot.is_mob() {
-                return;
-            }
-            let mob = self.entities.mob(slot);
-            if mob.health > 0.
-                && let Some(time) = ray.entry(&mob.bbox())
-                && time < stop
-            {
-                stop = time;
-                seen = Some(mob.type_id.name());
-            }
-        });
-        seen
+        let slot = in_sight(&self.players[index], &self.world, &self.entities)?;
+        Some(self.entities.mob(slot).type_id.name())
     }
 
     pub(in crate::game) fn using_item_criteria(&mut self, index: usize) {
@@ -676,4 +691,37 @@ impl Game {
             self.players[index].progress.lava_start = None;
         }
     }
+}
+
+/// The nearest mob in a player's view that no block hides.
+pub(in crate::game) fn in_sight(
+    player: &Player,
+    world: &World,
+    entities: &Entities,
+) -> Option<Slot> {
+    use crate::game::ray::Ray;
+    let actor = player.actor();
+    let origin = actor.eye_position();
+    let end = Ray::from_actor(&actor).point(100.);
+    let ray = Ray::between(origin, end);
+    let mut stop = ray.collision(world).map_or(1., |(_, time)| time);
+    let area = glowberry_data::Aabb {
+        min: std::array::from_fn(|i| origin[i].min(end[i]) - 1.),
+        max: std::array::from_fn(|i| origin[i].max(end[i]) + 1.),
+    };
+    let mut seen = None;
+    entities.visit_sections(&area, |slot| {
+        if !slot.is_mob() {
+            return;
+        }
+        let mob = entities.mob(slot);
+        if mob.health > 0.
+            && let Some(time) = ray.entry(&mob.bbox())
+            && time < stop
+        {
+            stop = time;
+            seen = Some(slot);
+        }
+    });
+    seen
 }

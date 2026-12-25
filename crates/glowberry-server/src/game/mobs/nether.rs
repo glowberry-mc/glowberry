@@ -14,6 +14,7 @@ use uuid::Uuid;
 use super::{
     Game, Mob, Player, Pursuit, Slot, Target, distance_squared, hostile::attackable, ranged,
 };
+use crate::game::tables::Stage;
 use crate::{
     effects::{Effect, EffectId},
     entity::{
@@ -707,6 +708,7 @@ impl Game {
             &mut self.world,
             "minecraft:gameplay/piglin_bartering",
             self.entities.mob(slot),
+            Stage::mob(&self.players, &self.entities, slot),
         ) {
             self.spawn_item(
                 pos,

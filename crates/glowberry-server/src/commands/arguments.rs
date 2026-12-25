@@ -390,7 +390,7 @@ pub(in crate::game) enum Origin<'a> {
 
 impl Origin<'_> {
     /// Who `@s` is.
-    fn actor(self) -> Option<i32> {
+    pub(super) fn actor(self) -> Option<i32> {
         match self {
             Self::Player(player) => Some(player.entity_id),
             Self::Branch(_, id) => id,
@@ -1093,14 +1093,14 @@ impl Query {
                 .is_none_or(|filters| filters.admits(found, volume.as_ref()))
                 .then_some((target, found, dist))
         });
-        // Saved data costs the most to work out, so only as many as it takes
-        // to reach the limit are asked for it.
+        // Predicates and saved data cost the most to work out, so only as many
+        // as it takes to reach the limit are asked about them.
         let first = |candidates: &mut dyn Iterator<Item = (T, Found<'a>, f64)>| {
             candidates
                 .filter(|&(_, found, _)| {
                     self.filters
                         .as_ref()
-                        .is_none_or(|filters| filters.data_matches(game, found))
+                        .is_none_or(|filters| filters.asked_last(game, found))
                 })
                 .take(self.limit)
                 .map(|(target, ..)| target)
@@ -1286,7 +1286,7 @@ pub(super) fn read_id<'a>(reader: &mut Cursor<'a>) -> Result<&'a str, CommandErr
     Ok(id)
 }
 
-pub(super) fn normalise_id(raw: &str) -> std::borrow::Cow<'_, str> {
+pub(in crate::game) fn normalise_id(raw: &str) -> std::borrow::Cow<'_, str> {
     match raw.split_once(':') {
         Some(("", path)) => std::borrow::Cow::Owned(format!("minecraft:{path}")),
         Some(_) => std::borrow::Cow::Borrowed(raw),
@@ -1748,15 +1748,10 @@ pub(super) fn parse_item_stack(reader: &mut Cursor<'_>) -> Result<ItemStack, Com
                         CommandError::at("arguments.item.component.malformed", val_start)
                     })?;
                 }
-                // The ids in these may come without their namespace.
-                if matches!(
-                    full_comp.as_str(),
-                    "minecraft:entity_data"
-                        | "minecraft:block_entity_data"
-                        | "minecraft:enchantments"
-                        | "minecraft:stored_enchantments"
-                ) && let Some(full) =
+                // The saved form has every name and number written out.
+                if let Some(full) =
                     ComponentType::from_name(&full_comp).and_then(|ty| ty.canonical_nbt(&tag))
+                    && spells_out(&tag, &full)
                 {
                     tag = full;
                 }
@@ -1800,6 +1795,44 @@ pub(super) fn parse_item_stack(reader: &mut Cursor<'_>) -> Result<ItemStack, Com
         }
     }
     Ok(stack)
+}
+
+/// Whether `full` is what `given` says, with the namespaces written out,
+/// numbers of the right kind and without numbers that go without saying.
+fn spells_out(given: &Tag, full: &Tag) -> bool {
+    if given == full {
+        return true;
+    }
+    if let (Some(given), Some(full)) = (given.as_double(), full.as_double()) {
+        return given as f32 == full as f32;
+    }
+    let items = |tag: &Tag| match tag {
+        Tag::List(items) => Some(items.to_vec()),
+        Tag::IntArray(items) => Some(items.iter().copied().map(Tag::Int).collect()),
+        _ => None,
+    };
+    if let (Some(given), Some(full)) = (items(given), items(full)) {
+        return given.len() == full.len()
+            && given
+                .iter()
+                .zip(&full)
+                .all(|(given, full)| spells_out(given, full));
+    }
+    match (given, full) {
+        (Tag::String(given), Tag::String(full)) => *normalise_id(given) == **full,
+        (Tag::Compound(given), Tag::Compound(full)) => given.iter().all(|(key, value)| match full
+            .get(key)
+            .or_else(|| full.get(&normalise_id(key)))
+        {
+            Some(full) => spells_out(value, full),
+            None => value.as_double().is_some(),
+        }),
+        // Text with nothing filtered out of it.
+        (_, Tag::Compound(full)) if full.len() == 1 => {
+            full.get("raw").is_some_and(|raw| spells_out(given, raw))
+        }
+        _ => false,
+    }
 }
 
 pub(super) fn int_range(

@@ -631,7 +631,7 @@ impl Pulse {
 
 /// One of the filled slots, each as likely as the next.
 fn pick(world: &mut World, pos: BlockPos) -> Option<(usize, ItemStack)> {
-    world.roll_container_loot(pos, 0.0);
+    world.roll_container_loot(pos, 0.0, None, Default::default());
     let storage = world.block_entity(pos)?.as_storage()?;
     let slots = &storage.items[..storage.kind.slots()];
     let filled = slots.iter().filter(|stack| !stack.is_empty()).count() as u32;

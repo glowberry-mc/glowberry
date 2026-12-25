@@ -629,6 +629,7 @@ fn loot(game: &mut Game, f: &[&str], case: &str) {
         luck: 0.0,
         explosion_radius: None,
         block_at: &|_| plant,
+        stage: None,
     };
     let n = f[2].parse().unwrap();
     let mut counts = BTreeMap::new();

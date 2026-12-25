@@ -19,6 +19,7 @@ use glowberry_protocol::{
 };
 
 use super::{Game, effects::Living, ray::Ray, redstone::ejection};
+use crate::game::tables::Stage;
 use crate::{
     block::flags,
     block_entity::TickerKind,
@@ -701,8 +702,15 @@ impl Game {
             .map(|chosen| config.rewards[chosen].1.clone());
         }
         if let Some(table) = &table {
-            let drops =
-                crate::loot::command_roll(&mut self.world, table, &ItemStack::EMPTY, None, 0.);
+            let mut drops = crate::loot::command_roll(
+                &mut self.world,
+                table,
+                &ItemStack::EMPTY,
+                None,
+                0.,
+                Stage::beside(pos),
+            );
+            drops.retain(|stack| !stack.is_empty());
             if !drops.is_empty() {
                 for stack in drops {
                     self.eject_upwards(pos, stack);
@@ -818,7 +826,8 @@ impl Game {
             pos.z.div_euclid(z),
         );
         let seed = self.world.seed().wrapping_add(cell.packed());
-        crate::loot::random_roll(table, &mut CarverRandom::new(seed))
+        let random = &mut CarverRandom::new(seed);
+        crate::loot::seeded_roll(&self.world, table, 0., random, Stage::beside(pos))
     }
 
     pub(super) fn eject_upwards(&mut self, pos: BlockPos, stack: ItemStack) {

@@ -1,5 +1,6 @@
 //! Container locks use the item predicate saved on the block entity. A
-//! component patch can add, replace or remove a default. Unknown tests fail closed.
+//! component patch can add, replace or remove a default. Fields vanilla
+//! doesn't know are ignored, as it ignores them.
 
 use std::borrow::Cow;
 
@@ -44,7 +45,7 @@ pub(in crate::game) fn matches(lock: &Tag, stack: &ItemStack) -> bool {
                 })
             })
         }
-        _ => false,
+        _ => true,
     })
 }
 
@@ -111,7 +112,7 @@ pub(in crate::game) fn range(value: &Tag, actual: impl Into<f64>) -> bool {
         bounds.iter().all(|(bound, n)| match bound {
             "min" => n.as_double().is_some_and(|n| actual >= n),
             "max" => n.as_double().is_some_and(|n| actual <= n),
-            _ => false,
+            _ => true,
         })
     })
 }
@@ -121,7 +122,27 @@ fn fields(test: &Tag, check: impl Fn(&str, &Tag) -> bool) -> bool {
         .is_some_and(|c| c.iter().all(|(key, value)| check(key, value)))
 }
 
-fn predicate(id: &str, test: &Tag, stack: &ItemStack, actual: &Tag) -> bool {
+/// The components with tests of their own. For any other a test only asks
+/// whether there is one.
+pub(in crate::game) const TESTS: [&str; 15] = [
+    "attribute_modifiers",
+    "bundle_contents",
+    "container",
+    "custom_data",
+    "damage",
+    "enchantments",
+    "firework_explosion",
+    "fireworks",
+    "jukebox_playable",
+    "potion_contents",
+    "stored_enchantments",
+    "trim",
+    "villager/variant",
+    "writable_book_content",
+    "written_book_content",
+];
+
+pub(in crate::game) fn predicate(id: &str, test: &Tag, stack: &ItemStack, actual: &Tag) -> bool {
     let data = actual.as_compound();
     let get = |name: &str| data.and_then(|c| c.get(name));
     match id {
@@ -144,7 +165,7 @@ fn predicate(id: &str, test: &Tag, stack: &ItemStack, actual: &Tag) -> bool {
             fields(test, |field, value| match field {
                 "damage" => range(value, damage),
                 "durability" => range(value, max.saturating_sub(damage)),
-                _ => false,
+                _ => true,
             })
         }
         "minecraft:enchantments" | "minecraft:stored_enchantments" => {
@@ -158,8 +179,8 @@ fn predicate(id: &str, test: &Tag, stack: &ItemStack, actual: &Tag) -> bool {
                 return false;
             };
             fields(test, |field, value| {
-                field == "items"
-                    && collection(value, slots, |matcher, slot| {
+                field != "items"
+                    || collection(value, slots, |matcher, slot| {
                         let Some(slot) = slot.as_compound() else {
                             return false;
                         };
@@ -172,21 +193,21 @@ fn predicate(id: &str, test: &Tag, stack: &ItemStack, actual: &Tag) -> bool {
             let registry = match key {
                 "material" => "minecraft:trim_material",
                 "pattern" => "minecraft:trim_pattern",
-                _ => return false,
+                _ => return true,
             };
             get(key)
                 .and_then(Tag::as_str)
                 .is_some_and(|id| member(registry, value, id))
         }),
         "minecraft:potion_contents" => fields(test, |key, value| {
-            key == "potions"
-                && get("potion")
+            key != "potions"
+                || get("potion")
                     .and_then(Tag::as_str)
                     .is_some_and(|id| member("minecraft:potion", value, id))
         }),
         "minecraft:jukebox_playable" => fields(test, |key, value| {
-            key == "song"
-                && actual
+            key != "song"
+                || actual
                     .as_str()
                     .is_some_and(|id| member("minecraft:jukebox_song", value, id))
         }),
@@ -205,7 +226,7 @@ fn predicate(id: &str, test: &Tag, stack: &ItemStack, actual: &Tag) -> bool {
                 "resolved" => {
                     value.as_bool() == Some(get(key).and_then(Tag::as_bool).unwrap_or(false))
                 }
-                _ => false,
+                _ => true,
             })
         }
         "minecraft:fireworks" => fields(test, |key, value| match key {
@@ -215,16 +236,16 @@ fn predicate(id: &str, test: &Tag, stack: &ItemStack, actual: &Tag) -> bool {
                 get(key).and_then(Tag::as_list).unwrap_or_default(),
                 explosion,
             ),
-            _ => false,
+            _ => true,
         }),
         "minecraft:firework_explosion" => explosion(test, actual),
         "minecraft:attribute_modifiers" => fields(test, |key, value| {
-            key == "modifiers"
-                && actual
+            key != "modifiers"
+                || actual
                     .as_list()
                     .is_some_and(|list| collection(value, list, modifier))
         }),
-        _ => false,
+        _ => true,
     }
 }
 
@@ -259,7 +280,7 @@ fn collection(test: &Tag, list: &[Tag], check: impl Fn(&Tag, &Tag) -> bool) -> b
                 )
             })
         }),
-        _ => false,
+        _ => true,
     })
 }
 
@@ -274,7 +295,7 @@ fn modifier(test: &Tag, actual: &Tag) -> bool {
         "amount" => data.double(key).is_some_and(|amount| range(value, amount)),
         "slot" => Some(data.str(key).unwrap_or("any")) == value.as_str(),
         "id" | "operation" => data.get(key) == Some(value),
-        _ => false,
+        _ => true,
     })
 }
 
@@ -285,7 +306,7 @@ fn explosion(test: &Tag, actual: &Tag) -> bool {
     fields(test, |key, value| match key {
         "shape" => data.get(key) == Some(value),
         "has_trail" | "has_twinkle" => Some(data.bool(key).unwrap_or(false)) == value.as_bool(),
-        _ => false,
+        _ => true,
     })
 }
 
@@ -294,7 +315,7 @@ fn enchantment(condition: &Tag, levels: &Compound) -> bool {
         fields(condition, |field, value| match field {
             "enchantments" => member("minecraft:enchantment", value, name),
             "levels" => level.as_int().is_some_and(|level| range(value, level)),
-            _ => false,
+            _ => true,
         })
     })
 }

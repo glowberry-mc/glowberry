@@ -61,6 +61,9 @@ pub enum CommandArgument {
     Heightmap,
     /// An entry of this registry, or a tag of them after a `#`.
     ResourceOrTag(&'static str),
+    /// A loot table that rolls with what is known in this context.
+    LootTable(&'static str),
+    LootModifier,
     LootPredicate,
     /// A number to work out, with what is known while doing so.
     Provider {
@@ -129,6 +132,8 @@ impl CommandArgument {
             Self::Swizzle => "minecraft:swizzle",
             Self::Heightmap => "minecraft:heightmap",
             Self::ResourceOrTag(_) => "minecraft:resource_or_tag",
+            Self::LootTable(_) => "minecraft:loot_table",
+            Self::LootModifier => "minecraft:loot_modifier",
             Self::LootPredicate => "minecraft:loot_predicate",
             Self::Provider { float: true, .. } => "minecraft:context_float_provider",
             Self::Provider { float: false, .. } => "minecraft:context_int_provider",
@@ -191,8 +196,14 @@ impl CommandArgument {
                 out.put_f64(max);
             }
             Self::Vec2 => out.put_bool(true),
-            Self::LootPredicate | Self::SlotSource | Self::Provider { .. } => {
+            Self::LootTable(_)
+            | Self::LootModifier
+            | Self::LootPredicate
+            | Self::SlotSource
+            | Self::Provider { .. } => {
                 let key = match self {
+                    Self::LootTable(context) => context,
+                    Self::LootModifier => "minecraft:command_modifier",
                     Self::SlotSource => "minecraft:command_slot_source",
                     Self::Provider { context, .. } => context,
                     _ => "minecraft:command_predicate",

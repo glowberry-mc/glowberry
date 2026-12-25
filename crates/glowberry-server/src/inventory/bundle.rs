@@ -86,6 +86,21 @@ fn insert(bundle: &mut ItemStack, source: &mut ItemStack) -> bool {
     true
 }
 
+/// What a bundle would save after being handed these one by one.
+pub(crate) fn packed(items: impl Iterator<Item = ItemStack>) -> Vec<glowberry_nbt::Tag> {
+    let bundle = glowberry_data::ItemId::from_name("minecraft:bundle").expect("a vanilla item");
+    let mut bundle = ItemStack::new(bundle, 1, None);
+    for mut item in items {
+        insert(&mut bundle, &mut item);
+    }
+    let held = contents(&bundle).unwrap_or_default().iter();
+    held.filter_map(|value| match value {
+        Value::Stack(stack) => stack.to_nbt(|_| {}).map(Into::into),
+        _ => None,
+    })
+    .collect()
+}
+
 pub(crate) fn remove(
     bundle: &mut ItemStack,
     index: usize,

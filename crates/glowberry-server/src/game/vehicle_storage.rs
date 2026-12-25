@@ -1,6 +1,7 @@
 //! A menu and automation both address the live slots by entity id. Pending
 //! loot becomes ordinary contents on the first access, including a break.
 use super::{Game, Player};
+use crate::game::tables::{Cast, Stage, Who};
 use crate::{
     block::BlockWorld,
     entity::{BOATS, CARTS, Slot, intersects, mob::block_at, riding::Cargo},
@@ -70,8 +71,11 @@ impl Game {
             .then_some(slot)
     }
 
-    pub(super) fn unpack_vehicle(&mut self, slot: Slot, luck: f32) {
-        let pos = block_at(self.entities.identity(slot).2);
+    /// `opener` is the index of the player who opens it, if one does.
+    pub(super) fn unpack_vehicle(&mut self, slot: Slot, opener: Option<usize>) {
+        let at = self.entities.identity(slot).2;
+        let pos = block_at(at);
+        let opener = opener.map(|index| &self.players[index]);
         let cargo = self.entities.cargo_mut(slot);
         if cargo.kind.is_none() || cargo.data().and_then(|n| n.str("LootTable")).is_none() {
             return;
@@ -94,13 +98,22 @@ impl Game {
                 tool: &ItemStack::EMPTY,
                 metadata: None,
                 breaker: true,
-                luck,
+                luck: opener.map_or(0., Player::luck),
                 explosion_radius: None,
                 block_at: &|at| self.world.block(at),
+                stage: Stage::when(|| {
+                    let cast = Cast {
+                        this: opener.map(Who::Player),
+                        players: &self.players,
+                        ..Cast::default()
+                    };
+                    Stage::new(cast).at(at)
+                })
+                .map(|stage| (&self.world, stage)),
             },
             &mut sequence,
             cargo.slots_mut(),
-            &mut Default::default(),
+            &Default::default(),
         );
         if seed == 0 {
             sequence.commit(&mut self.world, &table);
@@ -124,7 +137,7 @@ impl Game {
                 },
             );
         }
-        self.unpack_vehicle(slot, self.players[index].luck());
+        self.unpack_vehicle(slot, Some(index));
         self.close_open_container(index, false);
         let (id, _, pos) = self.entities.identity(slot);
         let cargo = self.entities.cargo(slot);
@@ -183,7 +196,7 @@ impl Game {
             .block_random
             .next_int_below(vehicles.len() as i32);
         let slot = vehicles[index as usize];
-        self.unpack_vehicle(slot, 0.);
+        self.unpack_vehicle(slot, None);
         Some(slot)
     }
 
@@ -237,7 +250,7 @@ impl Game {
             return;
         }
         let [x, y, z] = cart.pos;
-        self.unpack_vehicle(slot, 0.);
+        self.unpack_vehicle(slot, None);
         let above = block_at([x, y + 1., z]);
         if let Some(source) = Container::at(&self.world, &self.rules, above) {
             let target = self.entities.cargo_mut(slot);

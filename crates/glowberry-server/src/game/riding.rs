@@ -184,7 +184,7 @@ impl Game {
         {
             return;
         }
-        self.unpack_vehicle(slot, 0.);
+        self.unpack_vehicle(slot, None);
         if let Some(items) = self.entities.cargo_mut(slot).items.take() {
             for mut stack in items.into_vec().into_iter().filter(|s| !s.is_empty()) {
                 // Pieces of one slot share an origin but scatter independently.

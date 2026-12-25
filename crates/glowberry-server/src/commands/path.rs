@@ -102,6 +102,11 @@ impl Path {
         self.search(root).map_or(0, |found| found.len())
     }
 
+    /// `only` for the rest of the game, which has no use for why not.
+    pub(in crate::game) fn single<'a>(&self, root: &'a Tag) -> Option<Cow<'a, Tag>> {
+        self.only(root).ok()
+    }
+
     /// The one thing the path finds inside `root`.
     pub(super) fn only<'a>(&self, root: &'a Tag) -> Found<Cow<'a, Tag>> {
         let mut found = self.find(root)?;

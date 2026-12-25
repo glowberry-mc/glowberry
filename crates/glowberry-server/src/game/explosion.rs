@@ -14,6 +14,7 @@ use glowberry_protocol::{
 };
 
 use super::{Game, fixtures::Force, projectiles::HitSource, ray::Ray};
+use crate::game::tables::{Cast, Stage, Who};
 use crate::{
     block::{BlockView, Effect, flags},
     block_entity::{BlockEntityData, StorageKind},
@@ -399,6 +400,16 @@ impl Game {
                             &mut self.world,
                             "minecraft:charged_creeper/root",
                             victim,
+                            Stage::when(|| {
+                                let cast = Cast::around(&self.players, &self.entities);
+                                let by = attacker.and_then(|(id, _)| cast.find(id));
+                                Stage::new(Cast {
+                                    attacker: by,
+                                    direct: by,
+                                    damage: Some(kind),
+                                    ..cast.by(Who::Slot(&self.entities, slot))
+                                })
+                            }),
                         );
                         head = stacks.is_empty();
                         for stack in stacks {
@@ -508,12 +519,17 @@ impl Game {
             let empty = &ItemStack::EMPTY;
             let shulker = match &entity {
                 Some(BlockEntityData::Storage(storage))
-                    if storage.kind == StorageKind::ShulkerBox =>
+                    if storage.kind == StorageKind::ShulkerBox && !loot::block_replaced(state) =>
                 {
                     Some(storage)
                 }
                 _ => None,
             };
+            let time = self.world.game_time();
+            let saved = entity
+                .as_ref()
+                .filter(|_| glowberry_data::definitions::any())
+                .map(|data| data.save_nbt(pos, time));
             if let Some(id) = state.block().loot_owner() {
                 loot::block_sequence(&mut self.world, id, |world, rng| {
                     let context = Breaking {
@@ -525,8 +541,16 @@ impl Game {
                         luck: 0.0,
                         explosion_radius: radius,
                         block_at: &|at| world.block(at),
+                        stage: Stage::block(world, saved.as_ref()).map(|(world, mut stage)| {
+                            stage.cast = Cast::around(&self.players, &self.entities);
+                            stage.cast.this = source.and_then(|s| stage.cast.find(s.entity_id));
+                            (world, stage)
+                        }),
                     };
                     loot::for_block_drop(&context, rng, |stack| {
+                        if stack.is_empty() {
+                            return;
+                        }
                         let stack = match shulker {
                             Some(storage) => storage.pack_shulker(stack),
                             None => stack,

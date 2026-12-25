@@ -3,6 +3,7 @@ use super::{
     bows::{Draw, UseAction},
     ray::Ray,
 };
+use crate::game::tables::{Cast, Stage, Who};
 use crate::{
     block::{flags, relative},
     block_entity::BlockEntityData,
@@ -80,7 +81,14 @@ impl Game {
             .str("LootTable")
             .map(|id| (id.to_owned(), brush.data.long("LootTableSeed").unwrap_or(0)));
         let rolled = pending.map(|(id, seed)| {
-            loot::single_stack(&mut self.world, &id, seed, self.players[index].luck())
+            let player = &self.players[index];
+            let stage = Stage::when(|| {
+                let cast = Cast::around(&self.players, &self.entities);
+                Stage::new(cast.by(Who::Player(player)))
+                    .at(super::survival::block_centre(pos))
+                    .with(player.inventory.main_hand())
+            });
+            loot::single_stack(&mut self.world, &id, seed, player.luck(), stage)
         });
         let BlockEntityData::Brush(brush) = &mut self.world.block_entity_mut(pos).unwrap().data
         else {

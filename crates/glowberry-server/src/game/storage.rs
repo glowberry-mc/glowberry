@@ -19,6 +19,7 @@ use super::{
     Game, Player,
     fixtures::{Blow, Force},
 };
+use crate::game::tables::Cast;
 use crate::{
     block::{DirectionExt, Effect, flags, relative},
     block_entity::{
@@ -250,8 +251,13 @@ impl Game {
                             },
                         );
                     }
-                    self.world
-                        .roll_container_loot(at, self.players[index].luck());
+                    let opener = &self.players[index];
+                    self.world.roll_container_loot(
+                        at,
+                        opener.luck(),
+                        Some(opener.entity_id),
+                        Cast::around(&self.players, &self.entities),
+                    );
                     if self.world.waiting_for_map(at) {
                         self.players[index].waiting_chest = Some(pos);
                         return;

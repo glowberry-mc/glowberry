@@ -9,23 +9,15 @@ use glowberry_protocol::packets::play::GameMode;
 use super::{
     CommandError, Game, Player,
     arguments::{self, Cursor, parse_bool},
-    path, snbt, wrap_degrees,
+    definitions, path, snbt, wrap_degrees,
 };
 use crate::{
     entity::{Entities, Slot},
-    game::advancements::Progress,
+    game::{advancements::Progress, tables::Who},
 };
 use glowberry_data::{Aabb, advancements as tree};
 
 type Parsed<T> = Result<T, CommandError>;
-
-/// The predicates the jar ships. All of them ask about a tool or a block, so
-/// none ever holds for an entity.
-pub(super) const SHIPPED_PREDICATES: [&str; 3] = [
-    "minecraft:block/fast_cooking",
-    "minecraft:tool/can_shear",
-    "minecraft:tool/can_silk_touch",
-];
 
 #[derive(Default)]
 pub(super) struct Filters {
@@ -37,9 +29,9 @@ pub(super) struct Filters {
     /// One bit for each game mode that will do.
     modes: Option<u8>,
     advancements: Vec<(String, Wanted)>,
+    /// Names of predicates to pass, or to fail.
+    predicates: Vec<(String, bool)>,
     data: Vec<(Compound, bool)>,
-    /// A predicate nobody passes.
-    nobody: bool,
 }
 
 enum Wanted {
@@ -126,12 +118,10 @@ impl Filters {
         Ok(())
     }
 
-    /// Glowberry reads no predicates from packs. As in vanilla, one that isn't
-    /// there passes nobody, whichever way round it is asked.
     pub fn predicate(&mut self, reader: &mut Cursor<'_>) -> Parsed<()> {
         let (_, inverted) = negated(reader);
         let id = arguments::parse_function(reader)?;
-        self.nobody |= !(inverted && SHIPPED_PREDICATES.contains(&id.as_str()));
+        self.predicates.push((id, inverted));
         Ok(())
     }
 
@@ -167,11 +157,8 @@ impl Filters {
         })
     }
 
-    /// Everything but the saved data, which costs the most to look at.
+    /// Everything but the predicates and the saved data, which cost the most.
     pub fn admits(&self, found: Found<'_>, volume: Option<&Aabb>) -> bool {
-        if self.nobody {
-            return false;
-        }
         match found {
             Found::Player(player) => {
                 if self
@@ -205,7 +192,16 @@ impl Filters {
             })
     }
 
-    pub fn data_matches(&self, game: &Game, found: Found<'_>) -> bool {
+    /// The predicates, then the saved data.
+    pub fn asked_last(&self, game: &Game, found: Found<'_>) -> bool {
+        let who = match found {
+            Found::Player(player) => Who::Player(player),
+            Found::Entity(pool, slot) => Who::Slot(pool, slot),
+        };
+        let mut predicates = self.predicates.iter();
+        if !predicates.all(|(name, inverted)| definitions::picks(game, name, who, *inverted)) {
+            return false;
+        }
         if self.data.is_empty() {
             return true;
         }

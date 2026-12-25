@@ -98,8 +98,7 @@ GLOWBERRY_DATA_TRACE="$ref" cargo test -p glowberry-server --lib data::recorded
 
 `GLOWBERRY_DATA_REPORT` names a folder for a list of every difference. The replay
 leaves out what it knows to differ in `known`: keys an entity or block doesn't use
-stay in Glowberry's copy, a player's saddle and body slots hold nothing, and item
-modifiers and loot conditions beyond the random ones are missing. Comparators don't
+stay in Glowberry's copy, and a player's saddle and body slots hold nothing. Comparators don't
 read shelves or item frames yet, or a lectern that only claims to hold a book. Loot
 goes in slots that should refuse it, but not in a decorated pot, and emptying an
 empty slot of a chiselled bookshelf changes what its comparator reads.
@@ -128,6 +127,34 @@ GLOWBERRY_RELOAD_TRACE="$ref" cargo test -p glowberry-server --lib datapacks::te
 
 Each takes one to two minutes and they can run side by side. The replay names
 the steps it leaves out and why.
+
+## Loot tables, predicates and item modifiers
+
+`loot.py` records what packs can do with loot tables, predicates, item modifiers and
+number providers, by id and written out in a command:
+
+```sh
+for mode in broken modifiers predicates players entities numbers selectors modify \
+  tables contexts chests; do
+  python3 tools/datapack-probe/loot.py "$ref/$mode" "$mode"
+done
+GLOWBERRY_PACK_LOOT_TRACE="$ref" cargo test -p glowberry-server --lib data::recorded
+```
+
+| Mode | What it records |
+| --- | --- |
+| `broken` | One mistake of each kind in a file, missing references, loops, and whether `/reload` minds |
+| `modifiers` | Every item modifier on a range of items |
+| `predicates`, `players`, `entities` | Every kind of test, and what one can ask of a player and of each entity |
+| `numbers` | Number providers through `/compute` |
+| `selectors` | `execute if predicate` and the `predicate` option |
+| `modify` | `/item modify` and the last argument of `/item replace ... from` |
+| `tables` | Entry types, pools, nested tables, sequences and `/loot` |
+| `contexts` | What a table is told by blocks, mobs, chests, fishing, gifts, bartering and explosions |
+| `chests` | Chests that name a pack's table, opened before and after it changes or goes |
+
+The replay's `known` gives the reason for each line it leaves out. Vanilla crashes
+the command for a `time_check` with a period of 0, where Glowberry's test fails.
 
 ## Entity commands
 

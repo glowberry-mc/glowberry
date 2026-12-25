@@ -10,6 +10,7 @@
 //! it has built, so a set that fails takes no memory and no tag indices.
 
 use std::{
+    borrow::Cow,
     cell::RefCell,
     collections::{BTreeMap, HashMap},
     sync::{Mutex, MutexGuard, PoisonError},
@@ -26,6 +27,7 @@ use crate::{
         self, AdvancementSections, AdvancementViews, RecipeFiles, RecipeSections, RecipeViews,
         recipes::CookingRoot,
     },
+    definitions::{self, Definitions, Kind, Record},
     generation::{self, BAKED, Generation, RegistryTags, Tag},
 };
 
@@ -75,6 +77,7 @@ struct Kept {
     tags: Vec<(usize, RegistryTags<'static>)>,
     recipes: Vec<(u128, &'static RecipeViews)>,
     advancements: Vec<(u128, &'static AdvancementViews)>,
+    definitions: Vec<(u128, &'static Definitions<'static>)>,
     generations: Vec<&'static Generation<'static>>,
     bytes: usize,
 }
@@ -85,6 +88,7 @@ fn kept() -> MutexGuard<'static, Kept> {
         tags: Vec::new(),
         recipes: Vec::new(),
         advancements: Vec::new(),
+        definitions: Vec::new(),
         generations: Vec::new(),
         bytes: 0,
     });
@@ -200,6 +204,39 @@ impl<R: Pod, V> Records<R, V> {
     }
 }
 
+/// What packs define by name: a set kept already, or a new one.
+enum Named {
+    Known(&'static Definitions<'static>),
+    New {
+        key: u128,
+        blob: String,
+        records: Vec<Record>,
+    },
+}
+
+impl Named {
+    fn view(&self) -> Definitions<'_> {
+        match self {
+            Self::Known(found) => **found,
+            Self::New { blob, records, .. } => Definitions { blob, records },
+        }
+    }
+
+    fn keep(self, kept: &mut Kept) -> &'static Definitions<'static> {
+        match self {
+            Self::Known(found) => found,
+            Self::New { key, blob, records } => {
+                let found: &'static Definitions<'static> = Box::leak(Box::new(Definitions {
+                    blob: blob.leak(),
+                    records: records.leak(),
+                }));
+                kept.definitions.push((key, found));
+                found
+            }
+        }
+    }
+}
+
 /// Everything one set of packs needs, built but not kept.
 struct Staged {
     /// In the order of the registries.
@@ -208,6 +245,7 @@ struct Staged {
     recipes: Option<Records<RecipeRoot, RecipeViews>>,
     recipes_changed: bool,
     advancements: Option<Records<AdvancementRoot, AdvancementViews>>,
+    definitions: Option<Named>,
     /// The same tables from an earlier reload.
     known: Option<&'static Generation<'static>>,
     /// What [`Kept::bytes`] comes to with all of this.
@@ -230,6 +268,11 @@ impl Staged {
             .find(|known| {
                 same(known.recipes, recipes)
                     && same(known.advancements, self.advancements.as_ref())
+                    && match (known.definitions, &self.definitions) {
+                        (None, None) => true,
+                        (Some(known), Some(Named::Known(new))) => std::ptr::eq(known, *new),
+                        _ => false,
+                    }
                     && known.tags.iter().zip(&self.tags).all(|(known, new)| {
                         matches!(new, Table::Known(new) if std::ptr::eq(known.tags, new.tags))
                     })
@@ -269,6 +312,7 @@ impl Staged {
                 }
             })
         });
+        let definitions = self.definitions.map(|definitions| definitions.keep(kept));
         if let Some(known) = self.known {
             return known;
         }
@@ -276,6 +320,7 @@ impl Staged {
             tags,
             recipes: recipes.filter(|_| self.recipes_changed),
             advancements,
+            definitions,
         }));
         kept.generations.push(next);
         next
@@ -320,6 +365,21 @@ pub(crate) fn previewed(registry: &str, name: &str) -> Option<Option<TagKey>> {
     PREVIEW.with_borrow(|staged| Some(staged.as_ref()?.lookup(registry, name)))
 }
 
+/// Whether this thread is being shown tables that aren't in use yet.
+pub(crate) fn previewing() -> bool {
+    PREVIEW.with_borrow(Option::is_some)
+}
+
+/// What packs define in the tables a preview shows this thread.
+pub(crate) fn previewed_definitions<R>(read: impl FnOnce(Option<&Definitions<'_>>) -> R) -> R {
+    PREVIEW.with_borrow(|staged| {
+        let staged = staged
+            .as_ref()
+            .and_then(|staged| staged.definitions.as_ref());
+        read(staged.map(Named::view).as_ref())
+    })
+}
+
 /// Builds the tables for these packs, lowest first. `stock` says how many of
 /// them sit below vanilla's own data.
 ///
@@ -349,6 +409,7 @@ fn stage(layers: &[Layer], stock: usize, kept: &Kept) -> Result<Staged, Error> {
             recipes: None,
             recipes_changed: false,
             advancements: None,
+            definitions: None,
             known: Some(&BAKED),
             bytes: kept.bytes,
         });
@@ -366,7 +427,9 @@ fn stage(layers: &[Layer], stock: usize, kept: &Kept) -> Result<Staged, Error> {
         tags: std::array::from_fn(|at| tables[at].view()),
         recipes: None,
         advancements: None,
+        definitions: None,
     };
+    let definitions = named(below, above, kept, &mut bytes)?;
 
     // A filter can hide any file, so work out what is left of each kind.
     let files = stack(&stock_files, below, above, |path, bytes, pack| {
@@ -387,6 +450,25 @@ fn stage(layers: &[Layer], stock: usize, kept: &Kept) -> Result<Staged, Error> {
         if let Some(pack) = pack {
             check(path, bytes)
                 .map_err(|why| Error::new(format!("data pack {pack} has {why} in {path}")))?;
+        }
+    }
+    {
+        let vanilla = Definitions::default();
+        let definitions = definitions.as_ref().map_or(vanilla, Named::view);
+        let hides = definitions.iter().any(|(_, _, text)| text.is_none());
+        let advancements = files
+            .iter()
+            .filter(|(path, (_, pack))| {
+                path.split('/').nth(2) == Some("advancement") && (hides || pack.is_some())
+            })
+            .filter_map(|(path, (bytes, _))| Some((path, serde_json::from_slice(bytes).ok()?)));
+        for (path, doc) in advancements {
+            if let Some((kind, name)) = missing(&doc, &definitions) {
+                return Err(Error::new(format!(
+                    "{path} refers to the {} {name}, which doesn't exist",
+                    kind.dir().replace('_', " ")
+                )));
+            }
         }
     }
     // The bakers name the file they stopped at, but not whose it is.
@@ -432,11 +514,15 @@ fn stage(layers: &[Layer], stock: usize, kept: &Kept) -> Result<Staged, Error> {
     let mut recipes = None;
     let mut advancements = None;
     if recipes_changed || advancements_changed {
+        // Fuels keep vanilla's number providers whatever a pack makes of them.
+        let named = |path: &str| path.split('/').nth(2).and_then(Kind::of_dir).is_some();
+        let stock = stock_files.iter().filter(|(path, _)| named(path));
         let source = MemorySource::new(
             files
                 .iter()
-                .filter(|(path, _)| path.split('/').nth(2) != Some("tags"))
-                .map(|(path, (bytes, _))| ((*path).to_owned(), bytes.to_vec())),
+                .filter(|(path, _)| path.split('/').nth(2) != Some("tags") && !named(path))
+                .map(|(path, (bytes, _))| ((*path).to_owned(), bytes.to_vec()))
+                .chain(stock.map(|(path, bytes)| (path.clone(), bytes.clone()))),
         );
         let docs = bake::recipe_docs(&source).map_err(blame)?;
         let docs = RecipeFiles {
@@ -520,6 +606,7 @@ fn stage(layers: &[Layer], stock: usize, kept: &Kept) -> Result<Staged, Error> {
         recipes,
         recipes_changed,
         advancements,
+        definitions,
         known: None,
         bytes,
     };
@@ -537,6 +624,160 @@ struct RecipeRoot(RecipeSections);
 #[repr(transparent)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct AdvancementRoot(AdvancementSections);
+
+/// What is left of the packs' loot tables, predicates, item modifiers and
+/// number providers. `None` if that is what vanilla has.
+fn named(
+    below: &[Layer],
+    above: &[Layer],
+    kept: &Kept,
+    bytes: &mut usize,
+) -> Result<Option<Named>, Error> {
+    let mut found: BTreeMap<(Kind, String), Option<&str>> = BTreeMap::new();
+    let file = |(kind, name): &(Kind, String)| {
+        let (namespace, path) = name.split_once(':').expect("a full name");
+        (namespace.to_owned(), format!("{}/{path}.json", kind.dir()))
+    };
+    let vanilla = std::cell::OnceCell::new();
+    let vanilla = || {
+        vanilla.get_or_init(|| {
+            let names = |kind| {
+                let names = definitions::stock_names(kind).into_iter();
+                names.map(move |name| (kind, name))
+            };
+            Kind::ALL.into_iter().flat_map(names).collect::<Vec<_>>()
+        })
+    };
+    for (at, layer) in below.iter().chain(above).enumerate() {
+        if at == below.len() && !found.is_empty() {
+            for entry in vanilla() {
+                found.remove(entry);
+            }
+        }
+        if let Some(hides) = &layer.hides {
+            let hidden = |entry: &(Kind, String)| {
+                let (namespace, path) = file(entry);
+                hides(&namespace, &path)
+            };
+            found.retain(|entry, _| !hidden(entry));
+            if at >= below.len() {
+                let gone = vanilla().iter().filter(|entry| hidden(entry));
+                found.extend(gone.map(|entry| (entry.clone(), None)));
+            }
+        }
+        for (path, bytes) in &layer.files {
+            let Some((namespace, rest)) = split(path) else {
+                continue;
+            };
+            let Some((dir, name)) = rest.split_once('/') else {
+                continue;
+            };
+            let Some((kind, name)) = Kind::of_dir(dir).zip(name.strip_suffix(".json")) else {
+                continue;
+            };
+            let text = std::str::from_utf8(bytes).map_err(|_| {
+                Error::new(format!(
+                    "data pack {} has {path} in no encoding that can be read",
+                    layer.pack
+                ))
+            })?;
+            found.insert((kind, format!("{namespace}:{name}")), Some(text));
+        }
+    }
+    if above.is_empty() && !found.is_empty() {
+        for entry in vanilla() {
+            found.remove(entry);
+        }
+    }
+    if found.is_empty() {
+        return Ok(None);
+    }
+    let mut hash = Xxh3::new();
+    let mut blob = String::new();
+    let mut add = |text: &str| {
+        let start = blob.len();
+        blob.push_str(text);
+        u32::try_from(blob.len()).map(|_| (start as u32, text.len() as u32))
+    };
+    let mut records = Vec::with_capacity(found.len());
+    for ((kind, name), text) in &found {
+        feed(&mut hash, &[*kind as u8, u8::from(text.is_some())]);
+        feed(&mut hash, name.as_bytes());
+        feed(&mut hash, text.unwrap_or_default().as_bytes());
+        let name = add(name).map_err(|_| full())?;
+        let text = text.map(&mut add).transpose().map_err(|_| full())?;
+        records.push(Record {
+            kind: *kind,
+            name,
+            text,
+        });
+    }
+    let key = hash.digest128();
+    if let Some(&(_, known)) = kept.definitions.iter().find(|(known, _)| *known == key) {
+        return Ok(Some(Named::Known(known)));
+    }
+    blob.shrink_to_fit();
+    room(bytes, blob.len() + size_of_val(records.as_slice()))?;
+    Ok(Some(Named::New { key, blob, records }))
+}
+
+/// The first loot table or predicate an advancement names that isn't there.
+fn missing<'a>(doc: &'a Value, definitions: &Definitions<'_>) -> Option<(Kind, Cow<'a, str>)> {
+    let gone = |kind, name: &'a str| {
+        let full = if name.contains(':') {
+            Cow::from(name)
+        } else {
+            format!("minecraft:{name}").into()
+        };
+        let found = definitions.find(kind, &full).is_some();
+        (!found).then_some((kind, full))
+    };
+    /// The names among a condition, or a list of them.
+    fn names<'a>(test: &'a Value, found: &mut Vec<&'a str>) {
+        match test {
+            Value::String(name) => found.push(name),
+            Value::Array(tests) => tests.iter().for_each(|test| names(test, found)),
+            Value::Object(fields) => {
+                for key in ["term", "terms"] {
+                    if let Some(test) = fields.get(key) {
+                        names(test, found);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let tables = doc["rewards"]["loot"].as_array().into_iter().flatten();
+    let mut tables = tables.filter_map(Value::as_str);
+    if let Some(gone) = tables.find_map(|name| gone(Kind::LootTable, name)) {
+        return Some(gone);
+    }
+    let mut found = Vec::new();
+    for criterion in doc["criteria"].as_object()?.values() {
+        // The conditions about who is involved.
+        for key in [
+            "player",
+            "entity",
+            "parent",
+            "partner",
+            "child",
+            "victims",
+            "bystander",
+            "lightning",
+            "source",
+            "villager",
+            "zombie",
+            "projectile",
+            "cause",
+            "shooter",
+        ] {
+            names(&criterion["conditions"][key], &mut found);
+        }
+    }
+    found
+        .into_iter()
+        .find_map(|name| gone(Kind::Predicate, name))
+}
 
 /// Adds to what would be kept, if there is room.
 fn room(bytes: &mut usize, more: usize) -> Result<(), Error> {
@@ -1063,7 +1304,7 @@ mod tests {
     }
 
     /// How much is kept, and how many of each thing.
-    fn holding() -> (usize, Vec<usize>, [usize; 5]) {
+    fn holding() -> (usize, Vec<usize>, [usize; 6]) {
         let kept = kept();
         let names = kept.names.iter().map(Vec::len).collect();
         let cooking = COOKING.lock().unwrap().len();
@@ -1071,6 +1312,7 @@ mod tests {
             kept.tags.len(),
             kept.recipes.len(),
             kept.advancements.len(),
+            kept.definitions.len(),
             kept.generations.len(),
             cooking,
         ];

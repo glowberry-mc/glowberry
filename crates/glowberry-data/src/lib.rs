@@ -5,6 +5,7 @@
 
 mod bake;
 mod block_data;
+pub mod definitions;
 mod generation;
 pub mod loot;
 mod mining;

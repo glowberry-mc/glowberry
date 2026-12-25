@@ -523,12 +523,19 @@ pub(super) fn condition(
     } else if ctx.has_literal("stopwatch") {
         i32::from(stopwatch::within(game, ctx)?)
     } else if ctx.has_literal("predicate") {
-        match ctx.get("predicate") {
-            Some(Argument::NbtCompound(n)) => i32::from(predicate(game, n)?),
-            // Built-in match_tool and match_block predicates have no tool
-            // or block state in a command context.
-            _ => 0,
-        }
+        let Some(Argument::Predicate(test)) = ctx.get("predicate") else {
+            unreachable!()
+        };
+        let origin = sender.origin(game);
+        let (this, origin) = (origin.actor(), origin.position());
+        i32::from(definitions::ask(
+            game,
+            this,
+            origin,
+            None,
+            |_| {},
+            |roll| test.passes(roll),
+        )?)
     } else if ctx.has_literal("score") {
         game.flush_scores();
         let board = game.world.board();
@@ -752,40 +759,4 @@ fn compare_blocks(
         }
     }
     Ok(Some(count))
-}
-
-/// Whether `predicate` can answer this one.
-pub(super) fn is_predicate(n: &glowberry_nbt::Compound) -> bool {
-    let ty = n.str("type").unwrap_or_default();
-    match ty.strip_prefix("minecraft:").unwrap_or(ty) {
-        "random_chance" => n.float("chance").is_some(),
-        "inverted" => n.compound("term").is_some_and(is_predicate),
-        "all_of" | "any_of" => n.list("terms").is_some_and(|terms| {
-            terms
-                .iter()
-                .all(|term| term.as_compound().is_some_and(is_predicate))
-        }),
-        "match_block" | "match_tool" => true,
-        _ => false,
-    }
-}
-
-pub(super) fn predicate(game: &mut Game, n: &glowberry_nbt::Compound) -> ResultOf<bool> {
-    let invalid = || CommandError::new("argument.resource_or_id.failed_to_parse");
-    let ty = n.str("type").ok_or_else(invalid)?;
-    Ok(match ty.strip_prefix("minecraft:").unwrap_or(ty) {
-        "random_chance" => game.world.rng.next_f32() < n.float("chance").ok_or_else(invalid)?,
-        "inverted" => !predicate(game, n.compound("term").ok_or_else(invalid)?)?,
-        "all_of" | "any_of" => {
-            let all = ty.ends_with("all_of");
-            for term in n.list("terms").ok_or_else(invalid)? {
-                if predicate(game, term.as_compound().ok_or_else(invalid)?)? != all {
-                    return Ok(!all);
-                }
-            }
-            all
-        }
-        "match_block" | "match_tool" => false,
-        _ => return Err(invalid()),
-    })
 }

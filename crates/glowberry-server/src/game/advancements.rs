@@ -7,6 +7,7 @@ mod tests;
 
 use super::{Game, Player, commands};
 use crate::advancements::{Bits, Date, Saved};
+use crate::game::tables::{Cast, Stage, Who};
 use glowberry_data::{ItemId, advancements as tree, recipe_book::book_recipe_at};
 use glowberry_protocol::{
     Text, encode,
@@ -15,7 +16,7 @@ use glowberry_protocol::{
         play::SystemChat,
     },
 };
-pub(super) use predicates::{Event, block};
+pub(super) use predicates::{Event, block, in_sight, properties};
 use smallvec::SmallVec;
 
 pub(super) struct Progress {
@@ -239,6 +240,11 @@ impl Game {
                 &glowberry_protocol::item::ItemStack::EMPTY,
                 None,
                 luck,
+                Stage::when(|| {
+                    let player = &self.players[index];
+                    let cast = Cast::around(&self.players, &self.entities);
+                    Stage::new(cast.by(Who::Player(player))).at(player.position)
+                }),
             ) {
                 let remainder = self.players[index].inventory.add(stack);
                 self.drop_given_item(index, remainder);

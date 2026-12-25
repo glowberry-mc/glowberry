@@ -191,8 +191,9 @@ fn a_pack_is_reported_by_what_it_would_change() {
         "world/datapacks/tweaks",
         &[
             ("data/minecraft/tags/item/logs.json", r#"{"values": []}"#),
-            // Vanilla has this one, so not applying it changes the game.
             ("data/minecraft/loot_table/blocks/dirt.json", "{}"),
+            // Vanilla has this one, so not applying it changes the game.
+            ("data/minecraft/enchantment/mending.json", "{}"),
             // New things, inert without the systems that read them.
             ("data/minecraft/tags/function/tick.json", "{}"),
             ("data/tweaks/function/tick.mcfunction", ""),
@@ -206,19 +207,18 @@ fn a_pack_is_reported_by_what_it_would_change() {
         ],
     );
     let report = scan(&server, "world/datapacks", "file");
-    assert!(
-        report
-            .files
-            .keys()
-            .eq(["data/minecraft/tags/item/logs.json"])
-    );
+    assert!(report.files.keys().eq([
+        "data/minecraft/loot_table/blocks/dirt.json",
+        "data/minecraft/tags/item/logs.json",
+        "data/tweaks/predicate/root.json",
+    ]));
     assert_eq!(
         report.overrides,
-        ["data/minecraft/loot_table/blocks/dirt.json"]
+        ["data/minecraft/enchantment/mending.json"]
     );
     assert_eq!(
         report.ignored,
-        BTreeMap::from([("predicate".to_owned(), 1), ("structure".to_owned(), 1)])
+        BTreeMap::from([("structure".to_owned(), 1)])
     );
     assert!(report.functions.keys().eq(["tweaks:load", "tweaks:tick"]));
     assert!(report.function_tags.keys().eq(["minecraft:tick"]));

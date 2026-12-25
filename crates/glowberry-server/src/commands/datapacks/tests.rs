@@ -19,6 +19,7 @@ use crate::{
     packs::tests::{Server, alone},
 };
 
+mod loot;
 mod recorded;
 
 const CONFIG: &str = r#"{"level-type": "minecraft:flat", "generate-structures": "false"}"#;
@@ -32,6 +33,11 @@ fn recipe(count: i32) -> String {
 
 fn advancement(criterion: &str) -> String {
     format!(r#"{{"criteria": {{"{criterion}": {{"trigger": "minecraft:impossible"}}}}}}"#)
+}
+
+/// A table that gives one of an item.
+fn table(item: &str) -> String {
+    format!(r#"{{"pools": [{{"rolls": 1, "entries": [{{"type": "item", "name": "{item}"}}]}}]}}"#)
 }
 
 /// A pack in two versions that differ in every kind of file.
@@ -55,6 +61,15 @@ fn version(n: i32) -> Vec<(String, String)> {
         (
             format!("data/t/advancement/only_{n}.json"),
             advancement("one"),
+        ),
+        ("data/t/loot_table/box.json".into(), table(other)),
+        (
+            format!("data/t/predicate/only_{n}.json"),
+            r#"{"type": "random_chance", "chance": 1}"#.into(),
+        ),
+        (
+            "data/t/item_modifier/more.json".into(),
+            format!(r#"{{"type": "set_count", "count": {}}}"#, n + 1),
         ),
         (
             "data/t/function/text.mcfunction".into(),

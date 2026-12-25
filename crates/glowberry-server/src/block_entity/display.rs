@@ -1,8 +1,12 @@
 //! Inventories whose contents are visible or audible without opening a container.
 use super::{load_items, save_items};
+use crate::game::tables::Stage;
 use glowberry_data::SyncedRegistry;
 use glowberry_nbt::{Compound, Limits, Tag, read_network};
-use glowberry_protocol::item::{ItemStack, public_data};
+use glowberry_protocol::{
+    item::{ItemStack, public_data},
+    packets::block::BlockPos,
+};
 use std::sync::OnceLock;
 
 pub const POT: &str = "minecraft:decorated_pot";
@@ -180,10 +184,12 @@ impl Display {
 
     pub fn into_items(
         mut self,
+        pos: BlockPos,
         world: &mut crate::world::World,
     ) -> impl Iterator<Item = ItemStack> + use<> {
         if let Some((table, seed)) = self.pending() {
-            self.contents = Contents::Pot(crate::loot::single_stack(world, table, seed, 0.));
+            let stage = Stage::beside(pos);
+            self.contents = Contents::Pot(crate::loot::single_stack(world, table, seed, 0., stage));
         }
         self.contents.into_items()
     }

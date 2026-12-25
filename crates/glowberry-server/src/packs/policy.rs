@@ -1,6 +1,8 @@
 //! What Glowberry does about pack content. The whole policy
 //! lives in this file, so changing it is one edit.
 
+use glowberry_data::definitions::Kind as Definition;
+
 use super::{meta::Filter, report::Kind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,8 +38,9 @@ pub fn verdict(kind: Kind<'_>, namespace: &str, baked: bool) -> Verdict {
         // leaves seams that never go away, so this is never just a warning.
         Kind::Element(kind) if changes_world_generation(kind, namespace) => Verdict::Refuse,
         Kind::Element("recipe" | "advancement") => Verdict::Apply,
+        Kind::Element(kind) if Definition::of_dir(kind).is_some() => Verdict::Apply,
         Kind::Element(_) if baked => UNAPPLIED_OVERRIDE,
-        // Inert without the system that reads it: a predicate nobody tests.
+        // Inert without the system that reads it, such as a trade nobody offers.
         Kind::Element(_) => Verdict::Count,
         Kind::Legacy(_) | Kind::Other => Verdict::Count,
     }
@@ -71,6 +74,7 @@ fn outside_generation(pattern: &str) -> bool {
         return false;
     };
     let path = path.strip_suffix(".*").unwrap_or(path);
+    let path = path.strip_suffix('$').unwrap_or(path).replace(r"\.", ".");
     path.split_once('/').is_some_and(|(directory, rest)| {
         !directory.is_empty()
             && directory
@@ -99,7 +103,8 @@ fn leaves_generation_tags(path: &str) -> bool {
 pub fn applied(filter: &Filter) -> bool {
     filter.path.as_deref().is_some_and(|path| {
         ["recipe", "advancement", "function", "tags"]
-            .iter()
+            .into_iter()
+            .chain(Definition::ALL.map(Definition::dir))
             .any(|kind| {
                 path.strip_prefix('^')
                     .and_then(|path| path.strip_prefix(kind))

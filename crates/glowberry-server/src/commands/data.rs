@@ -243,9 +243,58 @@ fn remove(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
     edit(game, source, context, |draft| Ok(path.remove(draft)))
 }
 
+/// How something found goes where it is wanted.
+#[derive(Clone, Copy)]
+pub(in crate::game) enum Copying {
+    Replace,
+    Append,
+    Merge,
+}
+
+/// Copies what `from` finds in `source` to `to`, and says whether that
+/// changed anything. What doesn't fit there is left out.
+pub(in crate::game) fn copy(
+    from: &Path,
+    source: &Tag,
+    to: &Path,
+    data: &mut Tag,
+    how: Copying,
+) -> bool {
+    let Ok(values) = from.find(source) else {
+        return false;
+    };
+    let values: Vec<_> = values.into_iter().map(Cow::into_owned).collect();
+    let Some(last) = values.last().filter(|_| to.check_depth(&values).is_ok()) else {
+        return false;
+    };
+    let mut changed = false;
+    let draft = &mut Draft {
+        tag: data,
+        changed: &mut changed,
+    };
+    let edited = match how {
+        Copying::Replace => to.set(draft, last),
+        Copying::Append => to.edit(draft, &Tag::list(Vec::<Tag>::new()), &values, |tag| {
+            let len = path::items(tag);
+            Ok(len.is_some_and(|len| path::splice(tag, len..len, &values) > 0))
+        }),
+        Copying::Merge => to.edit(draft, &Tag::compound(Compound::new()), &values, |tag| {
+            let Tag::Compound(old) = tag else {
+                return Ok(false);
+            };
+            let mut changed = false;
+            for change in values.iter().filter_map(Tag::as_compound) {
+                changed |= merge_into(old, change);
+            }
+            Ok(changed)
+        }),
+    };
+    edited.is_ok_and(|count| count > 0) || changed
+}
+
 /// Lays `changes` over `data`, going into the objects both have, and says
 /// whether that changed anything.
-fn merge_into(data: &mut Compound, changes: &Compound) -> bool {
+pub(in crate::game) fn merge_into(data: &mut Compound, changes: &Compound) -> bool {
     let mut changed = false;
     for (key, change) in changes {
         match (data.get_mut(key), change) {

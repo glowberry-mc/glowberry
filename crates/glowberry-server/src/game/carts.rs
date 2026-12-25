@@ -357,7 +357,7 @@ impl Game {
             }
         }
         if !detectors.is_empty() {
-            self.unpack_vehicle(slot, 0.);
+            self.unpack_vehicle(slot, None);
             let mut level = blocks!(self);
             for at in detectors {
                 let state = level.block(at);

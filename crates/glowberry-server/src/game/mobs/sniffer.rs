@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::entity::mob::{block_at, navigation::Errand};
+use crate::game::tables::Stage;
 use glowberry_data::BlockState;
 use vanilla::sniffer::{self, Act, act, begin, count_down, rest, set_rest, set_wait, wait};
 
@@ -347,7 +348,9 @@ impl Game {
         let mob = self.entities.mob(slot);
         let at = nose(mob);
         let pos = [at.x, at.y, at.z].map(f64::from);
-        for stack in loot::entity_roll(&mut self.world, "minecraft:gameplay/sniffer_digging", mob) {
+        let stage = Stage::mob(&self.players, &self.entities, slot);
+        let table = "minecraft:gameplay/sniffer_digging";
+        for stack in loot::entity_roll(&mut self.world, table, mob, stage) {
             self.mob_drop(pos, stack);
         }
         self.sniffer_sound(slot, DUG_UP, 1.);

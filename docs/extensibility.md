@@ -323,7 +323,7 @@ Mods depend on `glowberry-mod-api` and nothing else of ours. It holds `Mod`, `Re
 
 Vanilla loads its data pack and the world's `datapacks/` at startup. Glowberry bakes vanilla's pack, and the content of compiled mods, into the content cache's images at first run: the 30 MB of JSON becomes file pages that are resident only where touched. Facts stay in rodata.
 
-Packs in `mods/` and in the world's `datapacks/`, as directories or `.zip` files, can supply tags, recipes, advancements and functions. Glowberry reads the enabled packs under the world lock at startup and again on `/reload`, and builds the tables they change in memory over the baked ones (`glowberry_data::reload`). Recipes can use items, tags and trim patterns known to the build. Brewing accepts lists of bottles, base potions and reagents, including item tags for bottles and reagents. The finished stack takes its components from the recipe. Unsupported brewing predicates are skipped with a warning. Stonecutting and transform results accept an item and count. Transforms carry the base stack’s components across. Stonecutting and smithing reject explicit result component patches. Crafting accepts names, enchantments, damage, maximum durability, repair cost, dye colour, map id and suspicious stew effects. Unsupported crafting patches are an error that names the recipe. Startup discovery may allocate temporary paths and lists. A packless server retains no pack entries or overlay heap.
+Packs in `mods/` and in the world's `datapacks/`, as directories or `.zip` files, can supply tags, recipes, advancements, functions, loot tables, predicates, item modifiers and number providers. Glowberry reads the enabled packs under the world lock at startup and again on `/reload`, and builds the tables they change in memory over the baked ones (`glowberry_data::reload`). Recipes can use items, tags and trim patterns known to the build. Brewing accepts lists of bottles, base potions and reagents, including item tags for bottles and reagents. The finished stack takes its components from the recipe. Unsupported brewing predicates are skipped with a warning. Stonecutting and transform results accept an item and count. Transforms carry the base stack’s components across. Stonecutting and smithing reject explicit result component patches. Crafting accepts names, enchantments, damage, maximum durability, repair cost, dye colour, map id and suspicious stew effects. Unsupported crafting patches are an error that names the recipe. Startup discovery may allocate temporary paths and lists. A packless server retains no pack entries or overlay heap.
 
 **Order.** Baked vanilla and compiled mods go first, followed by packs in `mods/` by file name. These apply to every world and stay out of `level.dat` (ids `mods/<name>`). The world's packs (ids `file/<name>`, as vanilla) follow in the order of `Data.DataPacks.Enabled`, with newly found packs appended in Java's UTF-16 id order. `Disabled` is honoured. A pack may sit below vanilla's own, and then vanilla's files win. If the selection is empty, vanilla's fallback applies and an explicit disable stays in `level.dat`. An explicitly enabled ZIP the server cannot inspect stops startup before the lists can be rewritten.
 
@@ -337,13 +337,19 @@ It differs from vanilla in these ways:
 
 - Vanilla stops its tick for a reload. Here the command waits, as `/locate` does, and so does the rest of its function. Commands given after it don't, so they still see the old data.
 - Vanilla's own pack can't be turned off. A pack in `mods/` is always on and sits right above it.
-- A pack that breaks the rules in the table below fails the reload. Vanilla fails one for a broken loot table or predicate, which Glowberry doesn't read yet.
+- A pack that breaks the rules in the table below fails the reload.
 - Progress in an advancement that goes away is kept and comes back with it. Vanilla forgets it.
 - Block transformers and anything in a compiled mod need a restart. `/reload` says so when a pack changes the former.
 
 **Functions.** `/function`, `/return`, `/schedule`, `execute if|unless function` and the `#minecraft:load` and `#minecraft:tick` tags follow recordings of vanilla. `commands/functions/library.rs` keeps every name and distinct line once in one string, and running a line parses it again. That trades time for memory: parsed arguments would take hundreds of bytes a line. A server whose packs have no functions keeps nothing and ticks nothing. `commands/run.rs` carries out every command that can lead to a function, from a stack on the heap, so endless recursion ends at `max_command_sequence_length`. A run stops, as vanilla's does, once ten million entries wait in it. It also stops once they take 64 MiB, which vanilla doesn't limit. Command blocks can start there too. `/schedule` saves to `data/minecraft/scheduled_events.dat` as vanilla does.
 
 A command that waits, such as `/locate`, holds up the rest of its function and whatever called it. Vanilla stops its whole tick instead, so there nothing else runs in between. If the server stops before the command finishes, the rest of the function is lost. A scheduled function is saved until it finishes and starts again from the top. A function that is running finishes with the text it started with, and one that is scheduled runs the text there is when its time comes.
+
+**Loot tables, predicates, item modifiers and number providers.** These follow [recordings of vanilla](../tools/datapack-probe/README.md#loot-tables-predicates-and-item-modifiers). `glowberry_data::definitions` keeps the packs' files as text beside the baked tables. Vanilla's own loot tables stay baked records, so a block or mob whose table no pack replaces rolls as it does without packs. The first use of a pack's file reads it into closures in `game/tables.rs`, and the next swap drops them. A chest or a function that waits rolls the tables in force when it carries on. A saved chest whose table has gone opens empty, as in vanilla.
+
+Like vanilla's, a reload fails for any file here that doesn't parse, for a reference to something that isn't there and for files that lead back to themselves. It also fails for what Glowberry can't do yet, and the message names it: the `environment_attribute` provider and check, a fluid's `state`, entity components other than `custom_name`, `custom_data` and the variants, and text in a modifier that uses a selector other than `@s` or an entity's NBT. A file may nest 128 levels deep, where vanilla takes 255.
+
+One roll can take 200,000 steps and give 8,192 stacks. Reading or writing an item's data counts by its size. All rolls in a tick share a million steps, after which each still gets enough for an ordinary drop. A roll that runs out stops, its tests fail, and the log says so once for each set of packs. Vanilla has no such limit.
 
 **What a pack may change, and what happens otherwise.** A pack cannot add blocks, items or entity types. Glowberry reports pack content as follows.
 
@@ -357,8 +363,9 @@ A command that waits, such as `/locate`, holds up the rest of its function and w
 | Vanilla crafting serializers, `minecraft:stonecutting`, `minecraft:smithing_transform` and `minecraft:smithing_trim` under `data/<namespace>/recipe/` | Applied in pack order. Later definitions of an id take priority |
 | Advancements under `data/<namespace>/advancement/` | Applied with the recipes. Only implemented gameplay events fire. A function reward runs once the command, packet or dimension tick that earned it is done |
 | Functions under `data/<namespace>/function/` and tags under `tags/function/` | Checked and kept as text. A function with a line that doesn't parse is logged and left out, as is a tag that requires it |
+| Loot tables, predicates, item modifiers and number providers | Applied in pack order. One that doesn't load, or asks for what isn't supported, is an error that names it |
 | Other changes to vanilla resources that Glowberry cannot apply yet | Warning per file, or once for an unsupported filter section |
-| New resources of a kind Glowberry doesn't load yet (predicates) | One line per pack with counts per kind |
+| New resources of a kind Glowberry doesn't load yet | One line per pack with counts per kind |
 | `data/minecraft/block_transformer/` | Applied at startup only |
 | Pre-1.21 directory names such as `recipes/` or `tags/blocks/` | One line per pack. Vanilla skips these directories too |
 
@@ -380,7 +387,7 @@ A player who was configured before a reload and joins after it is sent the new t
 
 RAM: a pack costs roughly its compact size, a few hundred bytes per recipe or loot table and two bytes per tag member in each order. The risk is the transient parse, so files are parsed one at a time and the heap is trimmed afterwards.
 
-Built so far: stages 1 to 4, and recipes. The stages:
+Built so far: stages 1 to 6. The stages:
 
 | # | Stage | Proven by |
 | --- | --- | --- |
@@ -389,7 +396,7 @@ Built so far: stages 1 to 4, and recipes. The stages:
 | 3 | Tags from packs at startup | `tools/datapack-probe` tag dump with packs |
 | 4 | `/reload`, `/datapack enable`, `disable` and `create` | `tools/datapack-probe` reload recordings, Azbot |
 | 5 | Recipes | Probe grid fixtures, `--recipe-dump` with a pack |
-| 6 | Loot tables | Probe loot rolls |
+| 6 | Loot tables, predicates, item modifiers and number providers | `tools/datapack-probe` loot recordings, Azbot |
 | 7 | Synced registry entries, chat types first | Vanilla's full-contents capture |
 
 ### Clients

@@ -1,5 +1,6 @@
 //! A dispenser must know whether the target accepted an item before the
 //! next block tick. Only the game thread can change a player or a mob.
+use crate::game::tables::Stage;
 use crate::{
     block::dispenser::Target,
     entity::{
@@ -96,9 +97,10 @@ impl Game {
                 {
                     return true;
                 }
+                let stage = Stage::when(|| Stage::default().with(stack));
                 let mob = self.entities.mob_mut(slot);
                 let Some(result) =
-                    crate::loot::interact(&mut self.world, mob, stack.item(), &mut self.rng)
+                    crate::loot::interact(&mut self.world, mob, stack.item(), &mut self.rng, stage)
                 else {
                     continue;
                 };

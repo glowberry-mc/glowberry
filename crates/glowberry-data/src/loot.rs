@@ -75,6 +75,22 @@ pub fn named_table(id: &str) -> Option<LootTable> {
     Some(named[index].table.decode(loot.image()))
 }
 
+/// The full name of every table.
+pub(crate) fn names() -> Vec<String> {
+    let loot = loot();
+    let blocks = (0..loot.by_block.len()).filter_map(|id| {
+        let block = BlockId(id as u16);
+        let (namespace, path) = block.name().split_once(':')?;
+        (block.loot_owner() == Some(block)).then(|| format!("{namespace}:blocks/{path}"))
+    });
+    let named = loot.slice(loot.named).iter();
+    let mut names: Vec<_> = blocks
+        .chain(named.map(|table| loot.str(table.name).to_owned()))
+        .collect();
+    names.sort_unstable();
+    names
+}
+
 /// A list of loot records. Decode each child only when evaluation visits it.
 pub struct LootList<T: 'static> {
     image: &'static Image,
@@ -199,6 +215,8 @@ pub enum LootCondition {
         step: f32,
     },
     SurvivesExplosion,
+    /// A predicate by its name, with what vanilla has under it.
+    Named(&'static str, LootList<ConditionRecord>),
     AnyOf(LootList<ConditionRecord>),
     AllOf(LootList<ConditionRecord>),
     Inverted(InvertedCondition),

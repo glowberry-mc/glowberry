@@ -1,4 +1,5 @@
 use super::{Actor, Behaviour, BlockWorld, flags, relative, set};
+use crate::game::tables::Stage;
 use crate::{
     block::{DirectionExt, Effect, HeldItemChange, redstone},
     block_entity::{
@@ -34,7 +35,7 @@ pub fn unpack_pot(world: &mut World, pos: BlockPos) {
         return;
     };
     let table = table.to_owned();
-    let item = crate::loot::single_stack(world, &table, seed, 0.);
+    let item = crate::loot::single_stack(world, &table, seed, 0., Stage::beside(pos));
     let BlockEntityData::Display(d) = &mut world.block_entity_mut(pos).unwrap().data else {
         unreachable!()
     };
@@ -303,7 +304,6 @@ fn shatter(
     if !hit.is_impact() || !super::projectile_may_break(level, hit) {
         return;
     }
-    use crate::loot::{self, Breaking};
     let cracked = set(state, glowberry_data::property::CRACKED, true);
     level.level_event(
         None,
@@ -311,30 +311,7 @@ fn shatter(
         pos,
         i32::from(cracked.id()),
     );
-    // The table needs the decorations before the replacement spills the contents.
-    if let Some(world) = level.world_mut()
-        && world.game_rules().get_bool("minecraft:block_drops", true)
-        && let Some(owner) = cracked.block().loot_owner()
-    {
-        let drops = loot::block_sequence(world, owner, |world, rng| {
-            loot::block_drops(
-                &Breaking {
-                    state: cracked,
-                    pos,
-                    tool: &ItemStack::EMPTY,
-                    metadata: world.block_entity(pos).and_then(|be| be.metadata()),
-                    breaker: false,
-                    luck: 0.,
-                    explosion_radius: None,
-                    block_at: &|at| world.block(at),
-                },
-                rng,
-            )
-        });
-        for stack in drops {
-            level.effects.push(Effect::DropItem { pos, stack });
-        }
-    }
+    crate::loot::shed(level, pos, cracked);
     level.clear_block(pos);
 }
 
