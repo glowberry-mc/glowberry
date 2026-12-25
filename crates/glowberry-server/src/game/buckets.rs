@@ -115,7 +115,7 @@ impl Game {
             return;
         }
         let player = &self.players[index];
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let mut level = blocks!(self);
         if bottle {
             if level.is_water_source(hit) {
                 pickup_sound(&mut level, player, "minecraft:item.bottle.fill");

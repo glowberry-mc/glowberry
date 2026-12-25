@@ -176,6 +176,7 @@ impl Game {
                 let packet = super::frames::metadata(frame);
                 self.broadcast_entity(id, packet);
             }
+            self.frame_changed(slot);
         }
         if breaks {
             self.fixture_sound(slot, "break");

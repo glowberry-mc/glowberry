@@ -37,7 +37,7 @@ use uuid::Uuid;
 
 use super::{ConnId, Game};
 use crate::{
-    block::{BlockWorld, flags},
+    block::flags,
     entity::item::BLOCK_DROP_DELAY,
     loot::{self, Breaking},
     world::Dimension,
@@ -750,7 +750,7 @@ unsafe extern "C" fn cb_set_block_and_update(
             return 0;
         }
         game.enter(target);
-        let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+        let mut level = blocks!(game);
         let changed = level.set_block(BlockPos::new(x, y, z), state, flags::DEFAULT);
         let effects = level.effects;
         game.apply_effects(effects);

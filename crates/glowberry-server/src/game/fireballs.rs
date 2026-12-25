@@ -22,7 +22,7 @@ use super::{
     ray::Ray,
 };
 use crate::{
-    block::{BlockWorld, flags},
+    block::flags,
     entity::{
         LARGE_FIREBALLS, Slot, WIND_CHARGES,
         current::Immersion,
@@ -548,6 +548,11 @@ impl Game {
                 if let Some(score) = self.hit_target_block(pos, stop, 8, false, projectile) {
                     self.target_criteria(slot, stop, score);
                 }
+                let event = glowberry_data::game_event::PROJECTILE_LAND;
+                let (heard, struck) =
+                    (crate::world::vibrations::centre(pos), self.world.block(pos));
+                self.world
+                    .game_event(&self.rules, event, heard, false, Some(struck));
                 if slot.pool() == LARGE_FIREBALLS {
                     let cause = self.fireball_shooter(owner).map(|(id, _)| id);
                     self.explode_fireball(slot, cause);
@@ -801,7 +806,8 @@ impl Game {
             game.world
                 .game_event(&game.rules, event, heard, false, affected);
         };
-        let late = kind.is_wind() && matches!(impact, Impact::Fixture);
+        // A gust is heard to burst before it is heard to land.
+        let late = kind.is_wind() && matches!(impact, Impact::Fixture | Impact::Block(..));
         if !late {
             land(self);
         }
@@ -1111,7 +1117,7 @@ impl Game {
         if !self.world.block(at).data().is_air() {
             return;
         }
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let mut level = blocks!(self);
         let Some(fire) = crate::block::burning_at(&level, at) else {
             return;
         };

@@ -212,6 +212,8 @@ pub(crate) enum Traced {
     Explosion([f64; 3], f32),
     Scheduled(BlockPos, u16, u32, i8),
     Heard(u16, [f64; 3]),
+    /// A player did something that an advancement may ask for.
+    Criterion(i32, Box<str>),
     /// A command block or cart gives its command.
     Command([f64; 3], Box<str>),
 }

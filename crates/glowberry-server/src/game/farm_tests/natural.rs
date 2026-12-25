@@ -27,7 +27,7 @@ fn matches_vanilla_natural_trace_in_world() {
                 } else {
                     P
                 };
-                let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+                let mut level = blocks!(game);
                 assert_eq!(
                     click(&mut level, target, &item),
                     UseResult::Placed(P),
@@ -96,7 +96,7 @@ fn coral(game: &mut Game, line: &str) {
         (f[4].parse().unwrap(), f[5].parse().unwrap()),
         "{line}"
     );
-    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    let mut level = blocks!(game);
     (level.behaviour(live).scheduled_tick)(&mut level, P, live);
     assert_eq!(level.block(P), state(f[6]), "{line}");
 }

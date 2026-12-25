@@ -16,7 +16,7 @@ use glowberry_protocol::{
 
 use super::{Game, Player, respawn::bed_exit};
 use crate::{
-    block::{BlockWorld, DirectionExt, flags, relative},
+    block::{DirectionExt, flags, relative},
     entity::{intersects, mob::vanilla::nether},
     world::{Dimension, sky},
 };
@@ -122,7 +122,7 @@ impl Game {
             if dimension != Dimension::Nether {
                 self.invalid_respawn(pos, state);
             } else if self.players[index].set_home(dimension, pos) {
-                let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                let mut level = blocks!(self);
                 level.play_sound(
                     None,
                     pos,
@@ -199,7 +199,7 @@ impl Game {
 
     fn invalid_respawn(&mut self, pos: BlockPos, state: BlockState) {
         let blast = super::explosion::Explosion::respawn_block(&self.world, pos, state);
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let mut level = blocks!(self);
         level.set_block(pos, block::AIR, flags::DEFAULT | flags::NO_DROPS);
         if blast.is_none() {
             level.play_sound(None, pos, "minecraft:block.straw_bed.break_leave", 1.0, 1.0);
@@ -216,7 +216,7 @@ impl Game {
         if state.block() == block::RESPAWN_ANCHOR.block()
             && let Some(charges) = state.get(CHARGES).and_then(|n| n.checked_sub(1))
         {
-            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            let mut level = blocks!(self);
             level.set_block(pos, state.with(CHARGES, charges).unwrap(), flags::DEFAULT);
             level.play_sound(
                 None,
@@ -274,7 +274,7 @@ impl Game {
     fn start_sleep(&mut self, index: usize, head: BlockPos, bed: BlockState, straw: bool) {
         self.cancel_bow(index);
         self.close_open_container(index, false);
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let mut level = blocks!(self);
         level.set_block(head, bed.with(OCCUPIED, true).unwrap(), flags::DEFAULT);
         let effects = level.effects;
         self.apply_effects(effects);
@@ -390,7 +390,7 @@ impl Game {
             ([x, f64::from(head.y) + 1.1, z], rotation)
         });
         if state.get(OCCUPIED) == Some(true) {
-            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            let mut level = blocks!(self);
             if state.block() == block::STRAW_BED.block() {
                 level.set_block(head, block::AIR, flags::DEFAULT | flags::NO_DROPS);
                 level.play_sound(

@@ -136,8 +136,7 @@ fn matches_vanilla_fluid_interactions() {
                     if action == "frost" {
                         game.thaw_frost(AT, initial);
                     } else {
-                        let mut level =
-                            BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+                        let mut level = blocks!(game);
                         (game.rules.behaviour(initial).random_tick)(
                             &mut level,
                             AT,

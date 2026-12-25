@@ -201,7 +201,7 @@ impl Game {
             if player.is_some_and(|index| self.spawn_protects(index, at)) {
                 continue;
             }
-            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            let mut level = blocks!(self);
             lower(&mut level, at);
             let effects = level.effects;
             self.apply_effects(effects);

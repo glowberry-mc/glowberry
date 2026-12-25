@@ -618,6 +618,10 @@ impl Template {
             }
             let point = laying.point(entity.point);
             nbt.insert("Pos", Tag::list(point.map(Tag::from).to_vec()));
+            // Whatever lies on a block or hangs from one says where that is.
+            if nbt.contains("block_pos") {
+                nbt.insert("block_pos", Tag::int_array(laying.block(entity.block)));
+            }
             let (yaw, pitch) = match nbt.list("Rotation") {
                 Some([Tag::Float(yaw), Tag::Float(pitch)]) => (*yaw, *pitch),
                 _ => (0.0, 0.0),

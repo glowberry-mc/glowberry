@@ -15,7 +15,7 @@ use glowberry_protocol::{
 
 use super::{Game, fixtures::Force, projectiles::HitSource, ray::Ray};
 use crate::{
-    block::{BlockView, BlockWorld, Effect, flags},
+    block::{BlockView, Effect, flags},
     block_entity::{BlockEntityData, StorageKind},
     entity::{
         ITEMS, ORBS, Slot, TNT,
@@ -197,7 +197,7 @@ impl Game {
             scratch.positions.clear();
         }
         if wind {
-            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            let mut level = blocks!(self);
             for &pos in &scratch.positions {
                 crate::block::wind_burst(&mut level, pos);
             }
@@ -592,7 +592,7 @@ impl Game {
         state: glowberry_data::BlockState,
         effects: &mut Vec<Effect>,
     ) {
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let mut level = blocks!(self);
         level.effects = std::mem::take(effects);
         level.set_block(pos, state, flags::DEFAULT);
         *effects = level.effects;

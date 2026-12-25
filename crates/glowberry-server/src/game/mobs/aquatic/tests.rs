@@ -803,16 +803,13 @@ fn hunting_delay_survives_bucketing_and_feeding_leaves_water() {
 }
 
 fn dispense_bucket(game: &mut Game, pos: BlockPos, item: ItemStack) -> ItemStack {
-    use crate::{
-        block::BlockWorld,
-        block_entity::{BlockEntityData, StorageBlockEntity, StorageKind},
-    };
+    use crate::block_entity::{BlockEntityData, StorageBlockEntity, StorageKind};
     let mut storage = StorageBlockEntity::new(StorageKind::Dispenser);
     storage.items[0] = item;
     game.world
         .set_block_entity(pos, BlockEntityData::Storage(storage));
     let dispenser = game.world.block(pos);
-    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    let mut level = blocks!(game);
     (level.behaviour(dispenser).scheduled_tick)(&mut level, pos, dispenser);
     let effects = level.effects;
     game.apply_effects(effects);

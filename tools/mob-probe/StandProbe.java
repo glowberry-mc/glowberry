@@ -244,6 +244,16 @@ final class StandProbe {
                     entity -> entity);
                 out.println("P " + (loaded == null ? "none" : saved(loaded)));
             }
+            // reload e1: takes it out as an unloading chunk would and puts it back as a loading one does
+            case "reload" -> {
+                var old = world.getEntity(id(words[1]));
+                var output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, world.registryAccess());
+                old.save(output);
+                old.remove(Entity.RemovalReason.UNLOADED_TO_CHUNK);
+                var loaded = net.minecraft.world.entity.EntityType.loadEntityRecursive(output.buildResult(), world,
+                    new net.minecraft.world.entity.EntitySpawnRequest(net.minecraft.world.entity.EntitySpawnReason.LOAD, false), entity -> entity);
+                world.addLegacyChunkEntities(java.util.stream.Stream.of(loaded));
+            }
             // watch 0 79 0 15 90 15: follows the blocks in a box and the players near them
             case "watch" -> {
                 watched = new BlockPos[]{new BlockPos((int) number(words, 1), (int) number(words, 2), (int) number(words, 3)),

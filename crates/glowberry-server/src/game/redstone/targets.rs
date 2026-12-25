@@ -1,7 +1,7 @@
 //! A dispenser must know whether the target accepted an item before the
 //! next block tick. Only the game thread can change a player or a mob.
 use crate::{
-    block::{BlockWorld, dispenser::Target},
+    block::dispenser::Target,
     entity::{
         STANDS, Slot, intersects,
         mob::MobSound,
@@ -213,7 +213,7 @@ impl Game {
         source: i32,
     ) {
         let Some(sound) = sound else { return };
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let mut level = blocks!(self);
         level.play_sound_at(None, pos, sound, source, volume, pitch);
         let effects = level.effects;
         self.apply_effects(effects);

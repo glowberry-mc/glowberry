@@ -463,11 +463,10 @@ impl Game {
         {
             return;
         }
-        let bounds = mob.bbox();
+        let (bounds, on_ground) = (mob.bbox(), mob.on_ground);
         let [x0, y0, z0] = bounds.min.map(|n| (n - 0.2).floor() as i32);
         let [x1, y1, z1] = bounds.max.map(|n| (n + 0.2).floor() as i32);
-        let mut level =
-            crate::block::BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let mut level = blocks!(self);
         let mut broken = false;
         for z in z0..=z1 {
             for y in y0..=y1 {
@@ -480,10 +479,10 @@ impl Game {
                 }
             }
         }
-        if !broken && mob.on_ground {
+        let effects = level.effects;
+        if !broken && on_ground {
             self.entities.mob_mut(slot).vel[1] = 0.42;
         }
-        let effects = level.effects;
         self.apply_effects(effects);
     }
 

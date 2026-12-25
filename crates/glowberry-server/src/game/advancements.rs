@@ -305,8 +305,14 @@ impl Game {
 
     pub(super) fn trigger(&mut self, index: usize, trigger: &str, event: Event<'_>) {
         #[cfg(test)]
-        if trigger == "minecraft:filled_bucket" {
-            self.players[index].progress.filled_bucket = true;
+        {
+            if trigger == "minecraft:filled_bucket" {
+                self.players[index].progress.filled_bucket = true;
+            }
+            if let Some(trace) = &mut self.world.trace {
+                let id = self.players[index].entity_id;
+                trace.push(crate::world::Traced::Criterion(id, trigger.into()));
+            }
         }
         self.dispatch(index, tree::listeners(trigger), event);
     }

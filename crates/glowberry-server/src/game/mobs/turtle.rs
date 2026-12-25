@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::{
-    block::{BlockWorld, flags},
+    block::flags,
     entity::mob::{approach_angle, block_at, heading, navigation::Step},
     world::World,
 };
@@ -238,7 +238,7 @@ impl Game {
         mob.reset_navigation();
         let clutch = block::TURTLE_EGG.with(property::EGGS, 1 + self.rng.below(4) as u8);
         let pitch = 0.9 + self.rng.next_f32() * 0.2;
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let mut level = blocks!(self);
         level.set_block(nest, clutch.expect("a clutch of eggs"), flags::DEFAULT);
         level.play_sound(None, nest, "minecraft:entity.turtle.lay_egg", 0.3, pitch);
         let effects = level.effects;

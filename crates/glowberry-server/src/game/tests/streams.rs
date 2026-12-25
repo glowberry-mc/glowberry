@@ -5,7 +5,7 @@ use glowberry_data::{Aabb, block as blocks};
 
 use super::{surface::Mismatches, *};
 use crate::{
-    block::{BlockWorld, flags},
+    block::flags,
     block_entity::BlockEntityData,
     entity::{
         self, Slot,
@@ -42,11 +42,7 @@ fn stage() -> impl Iterator<Item = BlockPos> {
 }
 
 fn place(game: &mut Game, pos: BlockPos, state: BlockState) {
-    BlockWorld::new(&mut game.world, &game.rules, &mut game.changes).set_block(
-        pos,
-        state,
-        flags::DEFAULT,
-    );
+    blocks!(game).set_block(pos, state, flags::DEFAULT);
 }
 
 /// A channel along x from 10, one block deep, that thins out over eight blocks.

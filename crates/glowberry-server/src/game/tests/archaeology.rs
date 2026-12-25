@@ -440,8 +440,7 @@ fn brush_interruptions_match_vanilla() {
                     .unwrap();
                 }
                 ("fall", "1") => {
-                    let mut level =
-                        BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+                    let mut level = blocks!(game);
                     level.set_block(
                         BlockPos::new(0, 139, 0),
                         blocks::AIR,
@@ -639,7 +638,7 @@ fn pot_components_and_blast_match_vanilla() {
     let at = BlockPos::new(1, 140, 0);
     game.world
         .set_block(BlockPos::new(1, 139, 0), blocks::STONE);
-    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    let mut level = blocks!(game);
     level.set_block(
         at,
         blocks::COMPARATOR.with_str("facing", "west").unwrap(),

@@ -17,7 +17,7 @@ use super::{
     neutral,
 };
 use crate::{
-    block::{BlockWorld, flags},
+    block::flags,
     entity::{
         Entities, intersects,
         mob::{
@@ -412,7 +412,7 @@ impl Game {
         if !reached {
             return;
         }
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let mut level = blocks!(self);
         level.clear_block(pos);
         let effects = level.effects;
         self.apply_effects(effects);
@@ -455,7 +455,7 @@ impl Game {
         if occupied {
             return;
         }
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let mut level = blocks!(self);
         let state = level.shaped_by_neighbours(pos, carried);
         if !(level.behaviour(state).supported)(&level, pos, state) {
             return;
@@ -622,7 +622,7 @@ impl Game {
     }
 
     pub(in crate::game) fn teleport_trail(&mut self, origin: BlockPos, feet: BlockPos) {
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let mut level = blocks!(self);
         level.level_event(None, TELEPORT_TRAIL, origin, trail_data(origin, feet));
         let effects = level.effects;
         self.apply_effects(effects);

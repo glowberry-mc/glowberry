@@ -14,7 +14,7 @@ use smallvec::SmallVec;
 
 use super::{Game, effects::Living, fireballs::Impact, projectiles::HitSource};
 use crate::{
-    block::{BlockWorld, flags, relative},
+    block::{flags, relative},
     effects::Effect,
     entity::{
         Slot,
@@ -90,7 +90,7 @@ impl Game {
         let dose = potion::effects(&stack);
         let water = potion::is_water(&stack) && dose.is_empty();
         let colour = potion::colour(&stack).unwrap_or(potion::WATER_COLOUR);
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let mut level = blocks!(self);
         if water && let Impact::Block(at, face) = impact {
             let origin = relative(at, face);
             for pos in [

@@ -54,14 +54,14 @@ fn farm() -> (TestWorld, Game) {
 }
 
 fn edit(game: &mut Game, pos: BlockPos, state: BlockState) {
-    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    let mut level = blocks!(game);
     level.set_block(pos, state, flags::DEFAULT);
     let effects = level.effects;
     game.apply_effects(effects);
 }
 
 fn tick_plot(game: &mut Game, pos: BlockPos) {
-    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    let mut level = blocks!(game);
     let state = level.block(pos);
     if state.data().takes_random_ticks() {
         (level.behaviour(state).random_tick)(&mut level, pos, state, &mut game.rng);
@@ -228,7 +228,7 @@ fn bone_meal_clicks_stop_when_surface_plants_run_out_of_space() {
 
     let (_dir, mut game) = farm();
     let meal = ItemStack::new(ItemId::from_name("bone_meal").unwrap(), 1, None);
-    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    let mut level = blocks!(game);
     let at = |x, y| BlockPos::new(P.x + x, P.y + y, P.z);
     level.set_block(at(0, -1), block::DIRT, flags::DEFAULT);
     level.set_block(at(1, 0), block::OAK_LOG, flags::DEFAULT);
@@ -291,7 +291,7 @@ fn dark_oak_needs_four_saplings_and_leaves_the_square_intact_when_blocked() {
     let (_dir, mut game) = farm();
     let meal = ItemStack::new(ItemId::from_name("bone_meal").unwrap(), 1, None);
     let square = [(15, 15), (16, 15), (15, 16), (16, 16)].map(|(x, z)| BlockPos::new(x, 80, z));
-    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    let mut level = blocks!(game);
     let sapling = block::DARK_OAK_SAPLING;
     let target = square[3];
     let ceiling = BlockPos::new(target.x, target.y + 2, target.z);
@@ -372,7 +372,7 @@ fn a_canopy_waits_for_the_neighbouring_chunk() {
     edit(&mut game, pos, block::BIRCH_SAPLING.with(STAGE, 1).unwrap());
     let before = game.world.block_revision();
     let meal = ItemStack::new(ItemId::from_name("bone_meal").unwrap(), 1, None);
-    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    let mut level = blocks!(game);
     for _ in 0..16 {
         assert_eq!(click(&mut level, pos, &meal), UseResult::Consumed);
     }
@@ -381,7 +381,7 @@ fn a_canopy_waits_for_the_neighbouring_chunk() {
     let trunk = BlockPos::new(31, 81, 8);
     game.world.set_block(trunk, block::VOID_AIR);
     assert_eq!(game.world.block(trunk), block::VOID_AIR);
-    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    let mut level = blocks!(game);
     for _ in 0..16 {
         if level.block(pos) == block::BIRCH_LOG {
             break;
@@ -402,7 +402,7 @@ fn compost_layers_follow_the_stack_component() {
 
     let (_dir, mut game) = farm();
     edit(&mut game, P, block::COMPOSTER);
-    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    let mut level = blocks!(game);
     let key = "minecraft:compostable";
     let removed =
         ComponentPatch::from_changes([(ComponentType::from_name(key).unwrap(), None)]).unwrap();
@@ -459,7 +459,7 @@ fn composter_only_takes_from_above_and_waits_for_room_below() {
         game.world.tick();
         game.run_scheduled_ticks();
         game.tick_block_entities();
-        let level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+        let level = blocks!(game);
         let bin = level.block(P);
         let expected = match tick {
             0..20 => 7,
@@ -708,7 +708,7 @@ fn fill(game: &mut Game, f: &[&str], case: &str) {
     let n = f[3].parse().unwrap();
     let mut used = 0;
     let mut changed = 0;
-    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    let mut level = blocks!(game);
     for _ in 0..n {
         level.blocks_mut().set_block(P, bin);
         click(&mut level, P, &item);
@@ -728,7 +728,7 @@ fn fill(game: &mut Game, f: &[&str], case: &str) {
 
 fn ready(game: &mut Game, f: &[&str]) {
     edit(game, P, block::COMPOSTER.with(LEVEL, 6).unwrap());
-    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    let mut level = blocks!(game);
     click(
         &mut level,
         P,
@@ -743,7 +743,7 @@ fn ready(game: &mut Game, f: &[&str]) {
         }
         assert_eq!(game.world.block(P), state(id), "tick {tick}");
     }
-    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    let mut level = blocks!(game);
     click(&mut level, P, &ItemStack::EMPTY);
     assert_eq!(level.block(P), state(f[f.len() - 2]));
     let count: i32 = level

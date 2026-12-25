@@ -20,7 +20,7 @@ use super::{
     fixtures::{Blow, Force},
 };
 use crate::{
-    block::{BlockWorld, DirectionExt, Effect, flags, relative},
+    block::{DirectionExt, Effect, flags, relative},
     block_entity::{
         BlockEntityData, StorageBlockEntity, StorageKind,
         furnace::{Furnace, FurnaceKind},
@@ -368,7 +368,7 @@ impl Game {
             let transition = count == u32::from(opening);
             if kind == StorageKind::ShulkerBox {
                 // A box sends its event before the sound, a chest after it.
-                let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                let mut level = blocks!(self);
                 level.queue_block_event(pos, 1, count.min(255) as u8);
                 if opening
                     && transition
@@ -380,7 +380,7 @@ impl Game {
             if transition && !sounded {
                 let sound = SoundEventId::from_name(if opening { open } else { close }).unwrap();
                 let pitch = 0.9 + self.rng.next_f32() * 0.1;
-                let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                let mut level = blocks!(self);
                 level.emit_game_event(
                     pos,
                     if opening {
@@ -408,7 +408,7 @@ impl Game {
             if kind == StorageKind::ShulkerBox {
                 continue;
             }
-            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            let mut level = blocks!(self);
             if kind == StorageKind::Barrel {
                 if transition && let Some(updated) = state.with(OPEN, opening) {
                     level.set_block(pos, updated, flags::DEFAULT);

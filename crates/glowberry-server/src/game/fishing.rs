@@ -2,9 +2,7 @@
 //! repeat, so a reused pool slot cannot inherit another entity's line.
 
 use bytes::Bytes;
-use glowberry_data::{
-    Aabb, EntityTypeId, StaticRegistry, enchantments::ValueKind, property::Direction,
-};
+use glowberry_data::{Aabb, BlockState, EntityTypeId, StaticRegistry, enchantments::ValueKind};
 use glowberry_protocol::{
     encode,
     packets::{
@@ -27,6 +25,9 @@ use crate::{
     loot,
     world::{chunk::ChunkPos, vibrations::centre},
 };
+
+/// Where a hook is heard to land, and the block it struck if it was one.
+type Landing = ([f64; 3], Option<BlockState>);
 
 const ROD: &str = "minecraft:fishing_rod";
 
@@ -265,9 +266,9 @@ impl Game {
             {
                 self.fishing_ripple(id, before, ripple);
             }
-            if let Some(at) = landing {
+            if let Some((at, struck)) = landing {
                 let event = glowberry_data::game_event::PROJECTILE_LAND;
-                self.world.game_event(&self.rules, event, at, false, None);
+                self.world.game_event(&self.rules, event, at, false, struck);
             }
             if let Some(mob) = deflector {
                 self.deflect_sound(mob);
@@ -286,16 +287,16 @@ impl Game {
     }
 
     /// Clip against blocks first, then pick the closest body along the remaining segment.
-    /// The second value is where anyone listening hears it land.
-    fn hook_target(&self, hook: &Bobber) -> (Option<i32>, Option<[f64; 3]>) {
+    /// The second value is where anyone listening hears it land, and on which block.
+    fn hook_target(&self, hook: &Bobber) -> (Option<i32>, Option<Landing>) {
         let end = std::array::from_fn(|i| hook.pos[i] + hook.velocity[i]);
         let ray = Ray::between(hook.pos, end);
-        let wall = ray.collision_face(&self.world);
+        // One that has come to rest touches what it lies on without landing again.
+        let wall = (hook.velocity != [0.0; 3])
+            .then(|| ray.collision_face(&self.world))
+            .flatten();
         let mut stop = wall.map_or(1.0, |(_, _, t)| t);
-        // Coming down on a floor doesn't count.
-        let landing = wall
-            .filter(|&(_, face, _)| face != Direction::Up)
-            .map(|(at, ..)| centre(at));
+        let landing = wall.map(|(at, ..)| (centre(at), Some(self.world.block(at))));
         let mut result = (None, landing);
         // The third flight tick is the first with extra reach. Only completed ticks count here.
         let margin = f64::from((f32::from(hook.ticks.saturating_sub(1)) / 20.0).min(0.3));
@@ -311,7 +312,7 @@ impl Game {
                 && t <= stop
             {
                 stop = t;
-                result = (Some(id), Some(ray.point(t)));
+                result = (Some(id), Some((ray.point(t), None)));
             }
         };
         for player in self.players.iter().filter(|p| hookable(p)) {

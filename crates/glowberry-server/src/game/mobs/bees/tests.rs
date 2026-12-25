@@ -95,7 +95,7 @@ fn a_generated_nest_and_its_forager_survive_separate_saves() {
     let tree =
         glowberry_features::Worldgen::load().configured_feature("minecraft:super_birch_bees");
     game.world.set_block(BlockPos::new(8, 79, 8), blocks::DIRT);
-    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    let mut level = blocks!(game);
     crate::block::grow_test_tree(&mut level, BlockPos::new(8, 80, 8), &tree, 0);
     let pos = generated_nest(&game.world);
     let before = hive::occupants(&game.world, pos).to_vec();
@@ -402,7 +402,7 @@ fn matches_vanilla_bee_spawns_and_harvests() {
                 let bottle = ItemStack::new(ItemId::from_name("glass_bottle").unwrap(), 1, None);
                 game.players[0].inventory.set_slot(HOTBAR.start, bottle);
                 let actor = game.players[0].actor();
-                let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+                let mut level = blocks!(game);
                 let smoked = block::hive::smoked(&level, HIVE);
                 block::use_item_on(
                     &mut level,
@@ -456,7 +456,7 @@ fn check_bottles(game: &mut Game, fields: &[&str]) {
         .set_block_entity(pos, BlockEntityData::Storage(contents));
     // Select the glass bottles, as in each recorded harvest.
     game.world.rng = Rng::seeded(0);
-    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    let mut level = blocks!(game);
     (level.behaviour(dispenser).scheduled_tick)(&mut level, pos, dispenser);
     let items = &game
         .world
@@ -496,7 +496,7 @@ fn check_removal(game: &mut Game, f: &[&str]) {
             contents.items[0] = ItemStack::new(ItemId::from_name(f[2]).unwrap(), 1, None);
             game.world
                 .set_block_entity(pos, BlockEntityData::Storage(contents));
-            let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+            let mut level = blocks!(game);
             (level.behaviour(dispenser).scheduled_tick)(&mut level, pos, dispenser);
             let effects = level.effects;
             game.apply_effects(effects);
@@ -569,7 +569,7 @@ fn matches_vanilla_nest_population() {
         .filter(|s| s.starts_with("tree "))
     {
         let f: Vec<_> = line.split_ascii_whitespace().collect();
-        let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+        let mut level = blocks!(game);
         crate::block::grow_test_tree(
             &mut level,
             BlockPos::new(8, 80, 8),

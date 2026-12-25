@@ -184,7 +184,7 @@ fn launch_and_flight_match_vanilla() {
                 box_data.items[0] = item(name);
                 game.world
                     .set_block_entity(pos, BlockEntityData::Storage(box_data));
-                let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+                let mut level = blocks!(game);
                 (level.behaviour(state).scheduled_tick)(&mut level, pos, state);
                 let effects = level.effects;
                 game.apply_effects(effects);

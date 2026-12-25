@@ -8,10 +8,7 @@ use glowberry_protocol::{
 };
 
 use super::{Game, Mob, Pursuit, Slot, Target, distance_squared};
-use crate::{
-    block::{BlockWorld, flags},
-    entity::mob::DoorBreak,
-};
+use crate::{block::flags, entity::mob::DoorBreak};
 
 const BREAK_TICKS: u16 = 240;
 const KNOCK_EVENT: i32 = 1019;
@@ -106,7 +103,7 @@ impl Game {
         };
 
         if self.rng.below(20) == 0 {
-            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            let mut level = blocks!(self);
             level.level_event(None, KNOCK_EVENT, entry.pos, 0);
             let effects = level.effects;
             self.apply_effects(effects);
@@ -121,7 +118,7 @@ impl Game {
 
         if entry.ticks >= BREAK_TICKS {
             self.entities.door_breaks.remove(&id);
-            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            let mut level = blocks!(self);
             level.set_block(entry.pos, block::AIR, flags::DEFAULT);
             let after = level.block(entry.pos);
             level.level_event(None, BREAK_EVENT, entry.pos, 0);

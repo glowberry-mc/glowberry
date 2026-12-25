@@ -805,7 +805,7 @@ fn a_villager_wakes_on_the_tick_after_its_bed_breaks() {
     let asleep = |game: &Game| game.entities.mob(slot).villager().unwrap().sleeping == Some(SITE);
     game.villager_goal(slot);
     assert!(asleep(&game));
-    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    let mut level = blocks!(game);
     level.set_block(SITE, block::AIR, flags::DEFAULT);
     let broken = asleep(&game);
     game.villager_goal(slot);

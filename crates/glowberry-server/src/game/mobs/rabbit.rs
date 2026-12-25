@@ -2,7 +2,7 @@
 //! time until the next bite survives a save, alongside the coat and age.
 use super::*;
 use crate::{
-    block::{BlockWorld, flags},
+    block::flags,
     entity::mob::{approach_angle, block_at, navigation::Step},
     game::effects::Living,
     rng::Rng,
@@ -264,7 +264,7 @@ impl Game {
                 set_delay(mob, 40);
                 mob.state[2] = RAID;
                 mob.state[0] = 10;
-                let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                let mut level = blocks!(self);
                 level.set_block(crop, ripe.with(AGE, 6).unwrap(), flags::DEFAULT);
                 level.level_event(None, LevelEvent::DESTROY_BLOCK, crop, i32::from(ripe.id()));
                 let effects = level.effects;

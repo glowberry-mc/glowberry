@@ -8,7 +8,7 @@ use glowberry_protocol::packets::{
 
 use super::{Arrival, COOLDOWN, SpawnTarget, Travel, load_exit};
 use crate::{
-    block::{BlockWorld, flags},
+    block::flags,
     game::{
         Game,
         respawn::{Search, respawn_at},
@@ -241,7 +241,7 @@ impl Game {
         if !natural {
             return false;
         }
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let mut level = blocks!(self);
         glowberry_features::end::podium([0, y, 0], true, |[x, y, z], state| {
             level.set_block(BlockPos::new(x, y, z), state, flags::DEFAULT);
         });
@@ -261,8 +261,7 @@ impl Game {
                         continue;
                     }
                     self.demolish(at);
-                    let mut level =
-                        BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                    let mut level = blocks!(self);
                     level.set_block(at, state, flags::DEFAULT);
                     let effects = level.effects;
                     self.apply_effects(effects);

@@ -79,9 +79,9 @@ cmd summon item_frame 7 80 8 {Facing:4b,block_pos:[I;7,80,8]}
 cmd summon item_frame 8 81 8 {Facing:1b,block_pos:[I;8,81,8]}
 watch 8 80 9 8 80 9
 cmd item replace entity Alice weapon.mainhand with diamond 5
-Alice tap e1 0 0 0
-trace 3
 Alice tap e2 0 0 0
+trace 3
+Alice tap e3 0 0 0
 trace 3
 plot blasts
 cmd gamemode creative Alice

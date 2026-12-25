@@ -9,10 +9,7 @@ use smallvec::SmallVec;
 
 use super::{Game, effects::Living, ray::Ray};
 use crate::{
-    block::{
-        BlockWorld,
-        spring::{is_active, phase},
-    },
+    block::spring::{is_active, phase},
     effects::{Effect, EffectId},
     entity::{self, Slot, intersects, mob::block_at},
     world::{chunk::ChunkPos, springs},
@@ -46,7 +43,7 @@ impl Game {
                     self.fume(pos, depth);
                 }
             }
-            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            let mut level = blocks!(self);
             springs::take_turn(&mut level, pos, depth);
             let effects = level.effects;
             self.apply_effects(effects);

@@ -20,7 +20,7 @@ pub(super) use entities::{Crossing, pane};
 
 use super::{ConnId, Game};
 use crate::{
-    block::{BlockWorld, portal},
+    block::portal,
     world::{Dimension, World, chunk::ChunkPos},
 };
 use end::touches_end_portal;
@@ -327,8 +327,7 @@ impl Game {
                     world.border().columns(),
                 );
                 site.map(|site| {
-                    let mut level =
-                        BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                    let mut level = blocks!(self);
                     let gate = portal::raise(&mut level, site, axis);
                     let effects = level.effects;
                     self.apply_effects(effects);

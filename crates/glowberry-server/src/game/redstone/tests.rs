@@ -247,7 +247,7 @@ fn finish_step(game: &mut Game) {
 }
 
 fn apply(game: &mut Game, layout: &Layout<'_>, action: &Action<'_>) {
-    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    let mut level = blocks!(game);
     match action.kind {
         Kind::Set(min, max, state) => {
             for z in min[2]..=max[2] {
@@ -984,7 +984,7 @@ fn extraction_trace(out: &mut String, prefix: &str, game: &mut Game, pos: BlockP
             if face == Down
                 && let Some(pull) = source.rules.pull_below
             {
-                let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+                let mut level = blocks!(game);
                 // Reject the offer so the real hopper can still take it.
                 pull(&mut level, pos, &mut |_, _| {
                     out.push_str(" 0");
@@ -2071,7 +2071,7 @@ fn jukebox_listeners_match_storage_probe() {
     use glowberry_protocol::packets::inventory::{ContainerSetData, OpenScreen};
     let above = BlockPos::new(0, 141, 0);
     for cover in ["air", "barrel", "chest", "copper_chest"] {
-        let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+        let mut level = blocks!(game);
         level.set_block(above, BlockState::AIR, flags::DEFAULT);
         level.set_block(pos, glowberry_data::block::JUKEBOX, flags::DEFAULT);
         let block = state(cover);

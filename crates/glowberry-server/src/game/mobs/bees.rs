@@ -8,7 +8,7 @@ pub(in crate::game) use hive::hive_data;
 
 use super::{Game, Mob, Pursuit, Slot, StoredEntity, Target, distance_squared, hostile, nearest};
 use crate::{
-    block::{self, BlockWorld},
+    block::{self},
     entity::{
         intersects,
         mob::{
@@ -478,7 +478,7 @@ impl Game {
     }
 
     fn pollinate_crops(&mut self, mut pos: BlockPos, flight: &mut Flight) {
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let mut level = blocks!(self);
         for _ in 0..2 {
             pos = block::relative(pos, Direction::Down);
             if flight.crops < 10 && block::bee_growth(&mut level, pos) {

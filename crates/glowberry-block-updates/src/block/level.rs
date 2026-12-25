@@ -347,6 +347,8 @@ pub enum Effect<D> {
 pub trait EntityView {
     /// A detector's search box can contain a cart with no analogue output.
     fn cart_signal(&self, area: &Aabb) -> Option<u8>;
+    /// The signal of the only item frame in a cell that faces `face`.
+    fn frame_signal(&self, at: BlockPos, face: Direction) -> Option<u8>;
     /// How many entities' boxes meet `area`. With `living`, only players
     /// and mobs count.
     fn count_in(&self, area: &Aabb, living: bool) -> u32;
@@ -356,6 +358,9 @@ pub trait EntityView {
 
 impl EntityView for () {
     fn cart_signal(&self, _: &Aabb) -> Option<u8> {
+        None
+    }
+    fn frame_signal(&self, _: BlockPos, _: Direction) -> Option<u8> {
         None
     }
     fn count_in(&self, _: &Aabb, _: bool) -> u32 {
@@ -441,7 +446,7 @@ pub struct BlockWorld<'a, W: Host> {
     generating: bool,
     pub dispensing_meal: bool,
     source: BlockId,
-    entities: Option<&'a W::Entities<'a>>,
+    entities: Option<W::Entities<'a>>,
     pub effects: Vec<Effect<W::Dispense>>,
 }
 
@@ -466,7 +471,7 @@ impl<'a, W: Host> BlockWorld<'a, W> {
     }
 
     /// Lets blocks that react to entities, such as pressure plates, see them.
-    pub fn with_entities(mut self, entities: &'a W::Entities<'a>) -> Self {
+    pub fn with_entities(mut self, entities: W::Entities<'a>) -> Self {
         self.entities = Some(entities);
         self
     }
@@ -505,19 +510,27 @@ impl<'a, W: Host> BlockWorld<'a, W> {
             || radius > 0
                 && self
                     .entities
+                    .as_ref()
                     .is_some_and(|view| view.player_near(pos, radius))
     }
 
     pub fn cart_signal(&self, at: BlockPos) -> Option<u8> {
         let [x, y, z] = [at.x, at.y, at.z].map(f64::from);
-        self.entities?.cart_signal(&Aabb {
+        self.entities.as_ref()?.cart_signal(&Aabb {
             min: [x + 0.2, y, z + 0.2],
             max: [x + 0.8, y + 0.8, z + 0.8],
         })
     }
 
+    /// What a comparator facing `face` reads from the frame that hangs in
+    /// this cell and faces the same way. Two of them come to nothing.
+    pub fn frame_signal(&self, at: BlockPos, face: Direction) -> Option<u8> {
+        self.entities.as_ref()?.frame_signal(at, face)
+    }
+
     pub fn entities_in(&self, area: &Aabb, living: bool) -> u32 {
         self.entities
+            .as_ref()
             .map_or(0, |entities| entities.count_in(area, living))
     }
 

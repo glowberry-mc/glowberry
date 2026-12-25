@@ -307,7 +307,7 @@ fn picking_glow_berries_removes_the_light_but_keeps_the_vine() {
         (&meal, UseResult::Consumed, 14),
         (&ItemStack::EMPTY, UseResult::DefaultAction, 0),
     ] {
-        let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+        let mut level = blocks!(game);
         assert_eq!(click(&mut level, P, held), result);
         let effects = level.effects;
         game.apply_effects(effects);

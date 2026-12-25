@@ -5,7 +5,7 @@ use super::{
     fixtures::{Blow, Force, item_data},
 };
 use crate::{
-    block::{ItemAction, relative},
+    block::{ItemAction, redstone, relative},
     entity::{
         FRAMES, Slot,
         frame::Frame,
@@ -68,6 +68,13 @@ impl Game {
         if !self.entities.frame(slot).item.is_empty() {
             self.fixture_sound(slot, "add_item");
         }
+    }
+
+    /// Tells the comparators around a frame's cell that it holds something else
+    /// or shows it another way up. Edits to its data tell nobody.
+    pub(crate) fn frame_changed(&mut self, slot: Slot) {
+        let cell = self.entities.frame(slot).anchor;
+        self.edit_blocks(|level| redstone::notify_comparators(level, cell));
     }
 
     pub(super) fn place_wall_entity(
@@ -179,6 +186,7 @@ impl Game {
             None,
         );
         self.fixture_sound(slot, action);
+        self.frame_changed(slot);
         self.trigger(
             index,
             "minecraft:player_interacted_with_entity",

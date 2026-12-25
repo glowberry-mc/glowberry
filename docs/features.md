@@ -91,6 +91,8 @@ Lay a cushion of any colour on whatever you can point at from above, then right-
 
 Arrows, tridents, thrown items, fireballs and wind charges knock all three down. The first hit on a full frame only takes the item out. Players get the blame for what they shoot. A mob's shot does nothing to a painting, a cushion or an empty frame while `mob_griefing` is off. `Fixed` and `Invulnerable` work as they do in vanilla.
 
+A comparator with a block behind it and a frame on that block's far side reads how far the frame's item is turned, from 1 to 8.
+
 ### Armour stands
 
 Place a stand by hand or from a dispenser, then click it to put on, swap or take off armour and held items. A stand's height, arms, base plate, pose, name and locked slots all come from vanilla's NBT with `/summon armor_stand`, and `Marker` stands take no space. Two quick hits break one and drop it with everything it wears. Stands fall, float, ride and are pushed by pistons and water as in vanilla, and worn enchantments still work. Saves load both ways with vanilla.

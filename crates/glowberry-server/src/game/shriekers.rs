@@ -21,7 +21,7 @@ use super::{
     mobs::{distance_squared, earshot},
 };
 use crate::{
-    block::{BlockWorld, Support, relative, shape},
+    block::{Support, relative, shape},
     effects::{Effect, EffectId},
     entity::{
         Entities, Slot, intersects,
@@ -113,7 +113,9 @@ impl Player {
 
 /// Who the events of this entity's turn come back to.
 pub(super) fn cause(entities: &Entities, players: &[Player], slot: Slot) -> Cause {
-    use crate::entity::{ARROWS, FIREBALLS, ICE_BALLS, ITEMS, LARGE_FIREBALLS, WIND_CHARGES};
+    use crate::entity::{
+        ARROWS, BOBBERS, FIREBALLS, ICE_BALLS, ITEMS, LARGE_FIREBALLS, WIND_CHARGES,
+    };
     let entity = entities.identity(slot).1;
     let owned = |owner: u128, projectile| Cause {
         entity,
@@ -127,6 +129,11 @@ pub(super) fn cause(entities: &Entities, players: &[Player], slot: Slot) -> Caus
         ARROWS => owned(entities.arrow(slot).owner, true),
         FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => {
             owned(entities.fireball(slot).owner, true)
+        }
+        BOBBERS => {
+            let angler = entities.bobber(slot).owner;
+            let angler = players.iter().find(|p| p.entity_id == angler);
+            owned(angler.map_or(0, |p| p.uuid.as_u128()), true)
         }
         _ if slot.is_mob() => {
             let mob = entities.mob(slot);
@@ -219,7 +226,7 @@ impl Game {
         };
         self.world.set_shrieker_warning(pos, warning);
         let before = self.world.blame(self.players[culprit].cause());
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let mut level = blocks!(self);
         level.shriek(pos, state);
         let effects = level.effects;
         self.world.blame(before);

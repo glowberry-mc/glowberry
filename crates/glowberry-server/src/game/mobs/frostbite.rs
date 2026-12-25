@@ -3,7 +3,6 @@ use glowberry_protocol::packets::play;
 
 use super::{Game, Slot, Target, distance_squared};
 use crate::{
-    block::BlockWorld,
     entity::{
         arrow::Pickup,
         mob::{
@@ -136,7 +135,7 @@ impl Game {
         };
         let (position, silent, _) = self.convert_mob(slot, target, false);
         if !silent {
-            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            let mut level = blocks!(self);
             level.level_event(None, event, block_at(position), 0);
             let effects = level.effects;
             self.apply_effects(effects);

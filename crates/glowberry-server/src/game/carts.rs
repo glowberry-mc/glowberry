@@ -4,10 +4,9 @@ use super::{
     Game,
     commands::{self, voice},
     explosion::{Explosion, Interaction, Source},
-    redstone::Present,
 };
 use crate::{
-    block::{BlockWorld, Effect, rails},
+    block::{Effect, rails},
     block_entity::command::{Orders, Start},
     entity::{
         CARTS, Slot,
@@ -359,12 +358,7 @@ impl Game {
         }
         if !detectors.is_empty() {
             self.unpack_vehicle(slot, 0.);
-            let view = Present {
-                entities: &self.entities,
-                players: &self.players,
-            };
-            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes)
-                .with_entities(&view);
+            let mut level = blocks!(self);
             for at in detectors {
                 let state = level.block(at);
                 if state.block() == block::DETECTOR_RAIL.block()

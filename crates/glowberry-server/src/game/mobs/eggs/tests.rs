@@ -33,7 +33,7 @@ fn eggs_crack_hatch_and_break_as_vanilla() {
     let mut rng = Rng::seeded(7);
     let mut tick = |game: &mut Game| {
         let state = game.world.block(NEST);
-        let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+        let mut level = blocks!(game);
         (level.behaviour(state).random_tick)(&mut level, NEST, state, &mut rng);
         let effects = level.effects;
         game.apply_effects(effects);

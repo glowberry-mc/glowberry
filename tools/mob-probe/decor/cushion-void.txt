@@ -1,0 +1,30 @@
+# A cushion that falls out of the world, with somebody on it or not.
+plot Alice
+cmd gamemode creative Alice
+cmd gamemode creative Bob
+cmd summon cushion 8.5 80 8.5
+watch 8 80 8 8 80 8
+Alice tap last 0 0.2 0
+trace 1
+cmd tp @e[type=cushion] 8.5 -120 8.5
+trace 2
+cmd tp @e[type=cushion] 8.5 -130 8.5
+trace 3
+plot a pig
+cmd gamemode creative Alice
+cmd gamemode creative Bob
+cmd summon cushion 8.5 80 8.5 {Passengers:[{id:"minecraft:pig",NoAI:1b,Silent:1b}]}
+watch 8 80 8 8 80 8
+trace 1
+cmd tp @e[type=cushion] 8.5 -130 8.5
+trace 3
+plot nobody
+cmd gamemode creative Alice
+cmd gamemode creative Bob
+cmd summon cushion 8.5 80 8.5
+watch 8 80 8 8 80 8
+trace 1
+cmd tp @e[type=cushion] 8.5 -128 8.5
+trace 1
+cmd tp @e[type=cushion] 8.5 -128.1 8.5
+trace 3

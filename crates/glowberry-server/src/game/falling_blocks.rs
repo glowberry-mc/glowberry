@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use super::{Game, Player, items::position_sync, projectiles::HitSource, ray::Ray};
 use crate::{
-    block::{BlockWorld, flags, gravity, relative},
+    block::{flags, gravity, relative},
     block_entity::BlockEntityData,
     entity::{
         Slot,
@@ -178,7 +178,7 @@ impl Game {
                 state = state.with(WATERLOGGED, true).unwrap_or(state);
             }
             let carried = entity.block_entity.clone();
-            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            let mut level = blocks!(self);
             if (level.behaviour(state).supported)(&level, pos, state)
                 && level.set_block(pos, state, flags::DEFAULT)
             {
@@ -244,7 +244,7 @@ impl Game {
                 _ => None,
             };
             if let Some(event) = event {
-                let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                let mut level = blocks!(self);
                 level.level_event(None, event, pos, i32::from(state.id()));
                 let effects = level.effects;
                 self.apply_effects(effects);
@@ -340,7 +340,7 @@ mod tests {
     const ORIGIN: ChunkPos = ChunkPos { x: 0, z: 0 };
 
     fn edit(game: &mut Game, pos: BlockPos, state: BlockState) {
-        let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+        let mut level = blocks!(game);
         level.set_block(pos, state, flags::DEFAULT);
         let effects = level.effects;
         game.apply_effects(effects);
@@ -694,7 +694,7 @@ mod tests {
         edit(&mut game, at, icicle);
         edit(&mut game, below, icicle);
         edit(&mut game, position(5, 5, 5), block::MAGMA_BLOCK);
-        let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+        let mut level = blocks!(game);
         for pos in [at, below] {
             let state = level.block(pos);
             (level.behaviour(state).random_tick)(&mut level, pos, state, &mut game.rng);
@@ -814,7 +814,7 @@ mod tests {
                 icicle.with(WATERLOGGED, waterlogged).unwrap(),
             );
             let mut rng = Rng::seeded(42);
-            let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+            let mut level = blocks!(game);
             for _ in 0..2000 {
                 let state = level.block(at);
                 (level.behaviour(state).random_tick)(&mut level, at, state, &mut rng);
