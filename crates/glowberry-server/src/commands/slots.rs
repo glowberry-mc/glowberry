@@ -327,6 +327,9 @@ impl Holder {
         }
         let (_, _, pos) = game.entities.identity(slot);
         game.edit_entity(slot, data);
+        if slot.pool() == FRAMES {
+            game.frame_changed(slot);
+        }
         for sound in sounds {
             game.entity_sound_from(sound.name(), pos, 1., 1., 6);
         }

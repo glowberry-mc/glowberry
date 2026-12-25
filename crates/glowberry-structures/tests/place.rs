@@ -5,7 +5,7 @@
 //! Chests must match in loot table and seed. Other block entities are
 //! checked for where they are and what they are: vanilla rewrites their
 //! data as it loads it, Glowberry keeps the template's. Entities are checked
-//! for kind, position and rotation; their identities are random. A ruin's
+//! for kind, place, block and rotation; their identities are random. A ruin's
 //! drowned is also checked for what the level's random gave it: its hand,
 //! its age, what it holds and what it rides. Ticks are checked for where
 //! they are and what they are for. A swamp hut's
@@ -360,8 +360,9 @@ fn describe(state: BlockState) -> String {
     out
 }
 
-/// What of an entity must match: its kind, where it is and how it faces,
-/// and for a ruin's drowned and what it rides, what [`mob_summary`] lists.
+/// What of an entity must match: its kind, where it is, how it faces and the
+/// block it belongs to if it has one. For a ruin's drowned and what it rides,
+/// what [`mob_summary`] lists as well.
 fn entity_summary(nbt: &Compound, kind: Kind) -> String {
     let id = nbt.str("id").unwrap_or("?");
     let mob = match id {
@@ -380,9 +381,10 @@ fn entity_summary(nbt: &Compound, kind: Kind) -> String {
         _ => String::new(),
     };
     format!(
-        "{id} {:?} {:?} {mob}",
+        "{id} {:?} {:?} {:?} {mob}",
         nbt.list("Pos"),
-        nbt.list("Rotation")
+        nbt.list("Rotation"),
+        nbt.get("block_pos")
     )
 }
 
@@ -667,6 +669,49 @@ fn places_match_vanilla() {
     eprintln!("{replayed} placements replayed");
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     assert!(replayed > 0, "no placement dumps");
+}
+
+/// Whatever a camp lays down or hangs up says which block that is on, not
+/// where the template's author had it.
+#[test]
+fn camp_entities_know_their_own_blocks() {
+    let (terrain, biome) = ("bedrock,stone*126,dirt*2,grass_block", "minecraft:forest");
+    let (index, definition) = structures()
+        .enumerate()
+        .find(|(_, entry)| entry.id() == "minecraft:abandoned_camp_forest")
+        .unwrap();
+    let mut found = 0;
+    for seed in 1..=8 {
+        let mut world = Layered::new(terrain, biome, seed);
+        let mut random = CarverRandom::default();
+        random.chunk_seed(seed, 3, 5);
+        let kind = definition.kind();
+        let begun = pieces::begin(&kind, &world, &mut random, (3, 5), seed, |_| true).unwrap();
+        let mut start = Start {
+            structure: index as u16,
+            chunk: (3, 5),
+            pieces: begun.pieces,
+        };
+        for chunk in (0..8).flat_map(|x| (2..10).map(move |z| (x, z))) {
+            let mut random = FeatureRandom::default();
+            random.decoration_seed(seed, chunk.0 * 16, chunk.1 * 16);
+            start.place(&mut world, &mut random, &Bounds::of_chunk(chunk));
+        }
+        for entity in &world.entities {
+            let (Some(Tag::IntArray(block)), Some(at)) =
+                (entity.get("block_pos"), entity.list("Pos"))
+            else {
+                continue;
+            };
+            let at = at.iter().map(|tag| match tag {
+                Tag::Double(axis) => axis.floor() as i32,
+                _ => panic!("{entity:?}"),
+            });
+            assert!(at.eq(block.iter().copied()), "{entity:?}");
+            found += 1;
+        }
+    }
+    assert!(found > 0, "no camp here has a cushion");
 }
 
 #[test]

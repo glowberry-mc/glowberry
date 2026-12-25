@@ -85,7 +85,7 @@ fn stalactite_drips_land_after_the_fall_delay_and_check_the_source_again() {
                 .unwrap();
         }
         set(&mut game, x, -53, fluid);
-        let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+        let mut level = blocks!(game);
         let tick = game.rules.behaviour(dripstone).random_tick;
         for _ in 0..1000 {
             tick(&mut level, tip, dripstone, &mut game.rng);
@@ -177,7 +177,7 @@ fn speleothem_tip_emits_a_drip_when_mud_dries_to_clay() {
         game.world.set_block(pos, state).unwrap();
     }
 
-    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    let mut level = blocks!(game);
     let sample = game.rules.behaviour(stalactite).random_tick;
     for _ in 0..1000 {
         sample(&mut level, top, stalactite, &mut game.rng);
@@ -201,7 +201,7 @@ fn powder_snow_collects_snow_and_leaves_water_after_extinguishing() {
     let snow = block::POWDER_SNOW_CAULDRON.with(LEVEL, 2).unwrap();
     game.world.set_block(pos, snow).unwrap();
     let precipitate = game.rules.behaviour(snow).precipitation.unwrap();
-    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    let mut level = blocks!(game);
     for _ in 0..1000 {
         precipitate(&mut level, pos, snow, Precipitation::Rain, &mut game.rng);
     }
@@ -283,7 +283,7 @@ const CLICK: BlockPos = BlockPos::new(3, -60, 4);
 
 fn click(game: &mut Game, next: BlockState, result: Option<(&ItemStack, bool)>) {
     let actor = game.players[0].actor();
-    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    let mut level = blocks!(game);
     assert_eq!(
         blocks::use_item_on(
             &mut level,

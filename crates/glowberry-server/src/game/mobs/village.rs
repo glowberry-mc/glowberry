@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    block::{BlockWorld, flags},
+    block::flags,
     effects::{Effect, EffectId},
     entity::mob::{
         block_at,
@@ -97,7 +97,7 @@ impl Game {
         let mob = self.entities.mob(slot);
         let pos = mob.pos;
         if !mob.flags.silent() {
-            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            let mut level = blocks!(self);
             level.level_event(None, event, block_at(pos), 0);
             let effects = level.effects;
             self.apply_effects(effects);
@@ -323,7 +323,7 @@ impl Game {
         feet: BlockPos,
         offset: f64,
     ) {
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let mut level = blocks!(self);
         for &part in parts {
             let state = level.block(part);
             level.set_block(part, block::AIR, flags::SEND);
@@ -344,7 +344,7 @@ impl Game {
         if let Ok(entity) = self.summon(name, centre, nbt) {
             self.summon_criteria(entity);
         }
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let mut level = blocks!(self);
         for &part in parts {
             level.notify_neighbours(part, block::AIR.block());
         }
@@ -367,7 +367,7 @@ impl Game {
         {
             return;
         }
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let mut level = blocks!(self);
         for dx in [-0.25, 0.25] {
             for dz in [-0.25, 0.25] {
                 let p = block_at([x + dx, y, z + dz]);

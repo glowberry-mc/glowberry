@@ -237,7 +237,7 @@ impl Game {
 mod tests {
     use super::super::village::tests::{reload, setup};
     use super::*;
-    use crate::block::{BlockWorld, flags};
+    use crate::block::flags;
     use glowberry_anvil::Difficulty;
     use glowberry_data::block;
 
@@ -305,8 +305,7 @@ mod tests {
                         if i == 0 && *plot == "missing" {
                             continue;
                         }
-                        let mut level =
-                            BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+                        let mut level = blocks!(game);
                         let skull = if *plot == "wall" && i != 1 {
                             block::WITHER_SKELETON_WALL_SKULL
                         } else {

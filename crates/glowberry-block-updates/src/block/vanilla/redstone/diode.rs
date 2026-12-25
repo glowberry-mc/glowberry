@@ -104,7 +104,7 @@ impl<W: Host> Behaviour<W> {
     pub const COMPARATOR: Self = Behaviour {
         interact: super::switch::toggle_comparator,
         after_place: |level, pos, state| {
-            if input(level, pos, state) > 0 {
+            if comparator_input(level, pos, state) > 0 {
                 level.schedule_tick(pos, 1);
             }
         },
@@ -222,7 +222,9 @@ fn stored_output<W: Host>(level: &BlockWorld<'_, W>, pos: BlockPos) -> u8 {
 }
 
 /// What a comparator reads behind it: a container's fullness where there is
-/// one, directly or through one conductor, and power otherwise.
+/// one, directly or through one conductor, and power otherwise. A frame past
+/// the conductor counts as a container, even while it is empty, and the
+/// fuller of the two is read.
 fn comparator_input<W: Host>(level: &BlockWorld<'_, W>, pos: BlockPos, state: BlockState) -> u8 {
     let mut power = input(level, pos, state);
     let back = facing(state);
@@ -233,9 +235,13 @@ fn comparator_input<W: Host>(level: &BlockWorld<'_, W>, pos: BlockPos, state: Bl
     } else if power < 15 && source.data().conducts_redstone() {
         let beyond = relative(behind, back);
         let far = level.block(beyond);
-        if far.block().data().has_analog_output() {
-            power = (level.behaviour(far).comparator_output)(level, beyond, far);
-        }
+        let held = far
+            .block()
+            .data()
+            .has_analog_output()
+            .then(|| (level.behaviour(far).comparator_output)(level, beyond, far));
+        // Nothing is less than an empty one.
+        power = held.max(level.frame_signal(beyond, back)).unwrap_or(power);
     }
     power
 }

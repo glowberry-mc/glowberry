@@ -1,0 +1,214 @@
+# Whose landing sculk hears, and on what. The sculk is only put down once the
+# throw itself has been heard.
+plot hook at a wall
+cmd gamemode creative Alice
+cmd gamemode creative Bob
+Bob at 1.5 80 1.5
+cmd kill @e[type=!player]
+cmd fill 0 80 0 15 90 15 air
+cmd fill 0 79 0 15 79 15 stone
+cmd kill @e[type=!player]
+cmd fill 6 80 7 10 83 7 stone
+Alice at 8.5 80 11.5 180 0
+cmd item replace entity Alice weapon.mainhand with fishing_rod
+tick 1
+Alice air
+tick 2
+cmd setblock 5 80 9 sculk_sensor
+watch 5 80 9 5 80 10
+trace 14
+Alice air
+tick 1
+cmd kill @e[type=!player]
+cmd fill 0 80 0 15 90 15 air
+cmd fill 0 79 0 15 79 15 stone
+cmd kill @e[type=!player]
+cmd fill 6 80 7 10 83 7 white_wool
+Alice at 8.5 80 11.5 180 0
+cmd item replace entity Alice weapon.mainhand with fishing_rod
+tick 1
+Alice air
+tick 2
+cmd setblock 5 80 9 sculk_sensor
+watch 5 80 9 5 80 10
+trace 14
+Alice air
+tick 1
+cmd kill @e[type=!player]
+cmd fill 0 80 0 15 90 15 air
+cmd fill 0 79 0 15 79 15 stone
+cmd kill @e[type=!player]
+cmd fill 6 80 7 10 83 7 white_wool_slab[type=double]
+Alice at 8.5 80 11.5 180 0
+cmd item replace entity Alice weapon.mainhand with fishing_rod
+tick 1
+Alice air
+tick 2
+cmd setblock 5 80 9 sculk_sensor
+watch 5 80 9 5 80 10
+trace 14
+Alice air
+tick 1
+cmd kill @e[type=!player]
+cmd fill 0 80 0 15 90 15 air
+cmd fill 0 79 0 15 79 15 stone
+cmd kill @e[type=!player]
+cmd fill 6 80 7 10 83 7 white_wool_slab[type=top]
+Alice at 8.5 80 11.5 180 0
+cmd item replace entity Alice weapon.mainhand with fishing_rod
+tick 1
+Alice air
+tick 2
+cmd setblock 5 80 9 sculk_sensor
+watch 5 80 9 5 80 10
+trace 14
+Alice air
+tick 1
+cmd kill @e[type=!player]
+cmd fill 0 80 0 15 90 15 air
+cmd fill 0 79 0 15 79 15 stone
+cmd kill @e[type=!player]
+cmd fill 6 80 7 10 83 7 white_wool_stairs[facing=north]
+Alice at 8.5 80 11.5 180 0
+cmd item replace entity Alice weapon.mainhand with fishing_rod
+tick 1
+Alice air
+tick 2
+cmd setblock 5 80 9 sculk_sensor
+watch 5 80 9 5 80 10
+trace 14
+Alice air
+tick 1
+cmd kill @e[type=!player]
+cmd fill 0 80 0 15 90 15 air
+cmd fill 0 79 0 15 79 15 stone
+cmd kill @e[type=!player]
+cmd fill 6 80 7 10 83 7 pale_moss_block
+Alice at 8.5 80 11.5 180 0
+cmd item replace entity Alice weapon.mainhand with fishing_rod
+tick 1
+Alice air
+tick 2
+cmd setblock 5 80 9 sculk_sensor
+watch 5 80 9 5 80 10
+trace 14
+Alice air
+tick 1
+plot hook on the ground
+Bob at 1.5 80 1.5
+cmd kill @e[type=!player]
+cmd fill 0 80 0 15 90 15 air
+cmd fill 0 79 0 15 79 15 stone
+cmd kill @e[type=!player]
+cmd fill 6 80 6 10 80 8 stone
+Alice at 8.5 80 11.5 180 25
+cmd item replace entity Alice weapon.mainhand with fishing_rod
+tick 1
+Alice air
+tick 2
+cmd setblock 5 80 9 sculk_sensor
+watch 5 80 9 5 80 10
+trace 14
+Alice air
+tick 1
+cmd kill @e[type=!player]
+cmd fill 0 80 0 15 90 15 air
+cmd fill 0 79 0 15 79 15 stone
+cmd kill @e[type=!player]
+cmd fill 6 80 6 10 80 8 white_wool_slab[type=double]
+Alice at 8.5 80 11.5 180 25
+cmd item replace entity Alice weapon.mainhand with fishing_rod
+tick 1
+Alice air
+tick 2
+cmd setblock 5 80 9 sculk_sensor
+watch 5 80 9 5 80 10
+trace 14
+Alice air
+tick 1
+cmd kill @e[type=!player]
+cmd fill 0 80 0 15 90 15 air
+cmd fill 0 79 0 15 79 15 stone
+cmd kill @e[type=!player]
+cmd fill 6 80 6 10 80 8 white_carpet
+Alice at 8.5 80 11.5 180 25
+cmd item replace entity Alice weapon.mainhand with fishing_rod
+tick 1
+Alice air
+tick 2
+cmd setblock 5 80 9 sculk_sensor
+watch 5 80 9 5 80 10
+trace 14
+Alice air
+tick 1
+plot shrieker
+Bob at 1.5 80 1.5
+cmd kill @e[type=!player]
+cmd fill 0 80 0 15 90 15 air
+cmd fill 0 79 0 15 79 15 stone
+cmd kill @e[type=!player]
+cmd fill 6 80 7 10 83 7 white_wool_slab[type=double]
+Alice at 8.5 80 11.5 180 0
+cmd item replace entity Alice weapon.mainhand with fishing_rod
+tick 1
+Alice air
+tick 2
+cmd setblock 5 80 9 sculk_sensor
+cmd setblock 5 80 10 sculk_shrieker[can_summon=true]
+watch 5 80 9 5 80 10
+trace 14
+Alice air
+tick 1
+cmd kill @e[type=!player]
+cmd fill 0 80 0 15 90 15 air
+cmd fill 0 79 0 15 79 15 stone
+cmd kill @e[type=!player]
+cmd fill 6 80 7 10 83 7 stone
+Alice at 8.5 80 11.5 180 0
+cmd item replace entity Alice weapon.mainhand with fishing_rod
+tick 1
+Alice air
+tick 2
+cmd setblock 5 80 9 sculk_sensor
+cmd setblock 5 80 10 sculk_shrieker[can_summon=true]
+watch 5 80 9 5 80 10
+trace 14
+Alice air
+tick 1
+tick 200
+Alice at 1.5 80 14.5
+cmd kill @e[type=!player]
+cmd fill 0 80 0 15 90 15 air
+cmd fill 0 79 0 15 79 15 stone
+cmd kill @e[type=!player]
+cmd fill 6 80 7 10 83 7 stone
+tick 1
+cmd summon arrow 8.5 81.5 11.5 {Motion:[0.0d,0.0d,-0.9d],NoGravity:1b,Owner:[I;0,0,0,1]}
+tick 2
+cmd setblock 5 80 9 sculk_sensor
+cmd setblock 5 80 10 sculk_shrieker[can_summon=true]
+watch 5 80 9 5 80 10
+trace 8
+tick 200
+cmd kill @e[type=!player]
+cmd fill 0 80 0 15 90 15 air
+cmd fill 0 79 0 15 79 15 stone
+cmd kill @e[type=!player]
+cmd fill 6 80 7 10 83 7 stone
+tick 1
+cmd summon snowball 8.5 81.5 11.5 {Motion:[0.0d,0.0d,-0.9d],NoGravity:1b,Owner:[I;0,0,0,1]}
+tick 2
+cmd setblock 5 80 9 sculk_sensor
+cmd setblock 5 80 10 sculk_shrieker[can_summon=true]
+watch 5 80 9 5 80 10
+trace 8
+plot everything at a wall, by nobody
+Bob at 1.5 80 1.5
+Alice at 1.5 80 14.5
+each arrow spectral_arrow trident snowball egg ice_ball ender_pearl experience_bottle splash_potion lingering_potion small_fireball fireball wither_skull wind_charge breeze_wind_charge llama_spit firework_rocket | cmd kill @e[type=!player] ; cmd fill 0 80 0 15 90 15 air ; cmd fill 0 79 0 15 79 15 stone ; cmd kill @e[type=!player] ; cmd fill 6 80 7 10 83 7 stone ; tick 1 ; cmd summon $ 8.5 81.5 11.5 {Motion:[0.0d,0.0d,-0.9d],NoGravity:1b} ; tick 2 ; cmd setblock 5 80 9 sculk_sensor ; watch 5 80 9 5 80 10 ; trace 8
+each arrow spectral_arrow trident snowball egg ice_ball ender_pearl experience_bottle splash_potion lingering_potion small_fireball fireball wither_skull wind_charge breeze_wind_charge llama_spit firework_rocket | cmd kill @e[type=!player] ; cmd fill 0 80 0 15 90 15 air ; cmd fill 0 79 0 15 79 15 stone ; cmd kill @e[type=!player] ; cmd fill 6 80 7 10 83 7 white_wool_slab[type=double] ; tick 1 ; cmd summon $ 8.5 81.5 11.5 {Motion:[0.0d,0.0d,-0.9d],NoGravity:1b} ; tick 2 ; cmd setblock 5 80 9 sculk_sensor ; watch 5 80 9 5 80 10 ; trace 8
+plot everything at a wall, by Alice
+Bob at 1.5 80 1.5
+Alice at 1.5 80 14.5
+each arrow spectral_arrow trident snowball egg ice_ball ender_pearl experience_bottle splash_potion lingering_potion small_fireball fireball wither_skull wind_charge breeze_wind_charge llama_spit firework_rocket | Alice at 1.5 80 14.5 ; cmd kill @e[type=!player] ; cmd fill 0 80 0 15 90 15 air ; cmd fill 0 79 0 15 79 15 stone ; cmd kill @e[type=!player] ; cmd fill 6 80 7 10 83 7 stone ; tick 1 ; cmd summon $ 8.5 81.5 11.5 {Motion:[0.0d,0.0d,-0.9d],NoGravity:1b,Owner:[I;0,0,0,1]} ; tick 2 ; cmd setblock 5 80 9 sculk_sensor ; watch 5 80 9 5 80 10 ; trace 8
+each arrow spectral_arrow trident snowball egg ice_ball ender_pearl experience_bottle splash_potion lingering_potion small_fireball fireball wither_skull wind_charge breeze_wind_charge llama_spit firework_rocket | Alice at 1.5 80 14.5 ; cmd kill @e[type=!player] ; cmd fill 0 80 0 15 90 15 air ; cmd fill 0 79 0 15 79 15 stone ; cmd kill @e[type=!player] ; cmd fill 6 80 7 10 83 7 white_wool_slab[type=double] ; tick 1 ; cmd summon $ 8.5 81.5 11.5 {Motion:[0.0d,0.0d,-0.9d],NoGravity:1b,Owner:[I;0,0,0,1]} ; tick 2 ; cmd setblock 5 80 9 sculk_sensor ; watch 5 80 9 5 80 10 ; trace 8

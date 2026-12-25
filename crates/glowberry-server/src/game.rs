@@ -55,6 +55,18 @@ use crate::{
     },
 };
 
+/// The blocks of the game's current dimension, for one change to them and all
+/// that comes of it. Blocks near it may ask about the entities around them.
+macro_rules! blocks {
+    ($game:expr) => {
+        crate::block::BlockWorld::new(&mut $game.world, &$game.rules, &mut $game.changes)
+            .with_entities(crate::game::Present {
+                entities: &$game.entities,
+                players: &$game.players,
+            })
+    };
+}
+
 mod advancements;
 pub(crate) mod adventure;
 mod attributes;
@@ -1507,8 +1519,7 @@ impl Game {
                         .and_then(glowberry_data::BlockId::from_name)
                         .and_then(|block| block.default_state().with_str("facing", facing))
                         .unwrap_or(BlockState::AIR);
-                    let mut level =
-                        BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                    let mut level = blocks!(self);
                     level.set_block(pos, result, flags::DEFAULT);
                     let effects = level.effects;
                     self.apply_effects(effects);
@@ -2618,7 +2629,8 @@ impl Game {
         if can_use && !handled {
             let obstacles = obstacles(players, entities, pos);
             let before = world.block(pos);
-            let mut level = BlockWorld::new(world, rules, changes);
+            let mut level =
+                BlockWorld::new(world, rules, changes).with_entities(Present { entities, players });
             let result = block::use_item_on(&mut level, &actor, item, packet.hand, hit, &obstacles);
             if let UseResult::Placed(at) = result {
                 placed = Some(at);

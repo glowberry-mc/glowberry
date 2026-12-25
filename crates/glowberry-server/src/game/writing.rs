@@ -348,7 +348,7 @@ impl Game {
             let sound = treatment.apply(sign, side);
             self.world.sign_editors.remove(&pos);
             self.players[index].inventory.consume(hand == Hand::Off, 1);
-            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            let mut level = blocks!(self);
             level.play_sound(None, pos, sound, 1.0, 1.0);
             if sound == "minecraft:item.honeycomb.wax_on" {
                 level.level_event(None, 3003, pos, 0);
@@ -370,7 +370,7 @@ impl Game {
             } else {
                 "minecraft:block.sign.waxed_interact_fail"
             };
-            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            let mut level = blocks!(self);
             level.play_sound(None, pos, sound, 1.0, 1.0);
             let effects = level.effects;
             self.apply_effects(effects);
@@ -469,16 +469,17 @@ impl Game {
         }
         let book = commands::resolve_book(self, commands::Origin::Block(pos), held)
             .unwrap_or_else(|| held.clone());
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
-        if block::lectern::insert(&mut level, pos, book.with_count(1)) {
+        let mut level = blocks!(self);
+        let placed = block::lectern::insert(&mut level, pos, book.with_count(1));
+        let effects = level.effects;
+        if placed {
             self.players[index].inventory.consume(hand == Hand::Off, 1);
         }
-        let effects = level.effects;
         self.apply_effects(effects);
     }
 
     pub(super) fn lectern_button(&mut self, index: usize, pos: BlockPos, button: i32) {
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let mut level = blocks!(self);
         let taken = block::lectern::button(&mut level, pos, button);
         let effects = level.effects;
         self.apply_effects(effects);

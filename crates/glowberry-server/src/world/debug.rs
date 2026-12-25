@@ -157,7 +157,7 @@ pub(crate) fn state_at(x: i32, z: i32) -> BlockState {
 
 /// The entities shown in a chunk: one type every eight blocks away from the
 /// origin, by id, in rows towards negative z.
-fn entities_at(dimension: Dimension, chunk: ChunkPos) -> impl Iterator<Item = Compound> {
+pub(crate) fn entities_at(dimension: Dimension, chunk: ChunkPos) -> impl Iterator<Item = Compound> {
     let types = StaticRegistry::get("minecraft:entity_type").expect("vanilla has entities");
     let count = types.entries.len();
     let side = (count as f64).sqrt().ceil() as i32;
@@ -230,6 +230,7 @@ fn entity(name: &str, path: &str, [x, y, z]: [i32; 3], mob: bool, young: bool) -
                 nbt.insert("Facing", 3i8);
             }
         }
+        "cushion" => drop(nbt.insert("block_pos", Tag::int_array(vec![x, y, z]))),
         // Shulkers keep to the middle of their block.
         "shulker" => at = [at[0] + 0.5, at[1], at[2] + 0.5],
         _ => {}

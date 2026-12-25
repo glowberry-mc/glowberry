@@ -83,8 +83,8 @@ menu or generating loot. Vanilla and mod blocks use `Table::register` with
 a block id and a `Behaviour`. Family checks use the registered family id.
 
 The [host traits](src/block/host.rs) supply block access, sky light and time,
-comparator inputs, moving blocks and an `EntityView` for pressure plates
-and tripwires. [`TickStorage`](src/scheduled.rs) keeps the queues in the
+comparator inputs, moving blocks and an `EntityView` for pressure plates,
+tripwires and the item frames comparators read. [`TickStorage`](src/scheduled.rs) keeps the queues in the
 host's chunks. This lets the server record a chunk before its first change
 during a save. The host decides when to run each phase and handles effects
 such as item drops and dispensing.

@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    block::{BlockWorld, EntityView, flags},
+    block::{EntityView, flags},
     game::{
         entity_chunks::tests::{TestWorld, join_probe, load, open_game},
         redstone::{Present, tests::state},
@@ -350,11 +350,7 @@ fn chest_boat_hopper_matches_vanilla() {
     {
         let mut lines = case.lines();
         let name = lines.next().unwrap();
-        BlockWorld::new(&mut game.world, &game.rules, &mut game.changes).set_block(
-            at,
-            block::HOPPER,
-            flags::DEFAULT,
-        );
+        blocks!(game).set_block(at, block::HOPPER, flags::DEFAULT);
         let slot = summon(&mut game, name, [5.5, 141., 8.5]);
         let hex = lines.next().unwrap().strip_prefix("menu\t").unwrap();
         let wire = (0..hex.len())
@@ -428,11 +424,7 @@ fn chest_boat_hopper_matches_vanilla() {
             ticks += 1;
         }
         game.entities.remove_where(|_, _| true);
-        BlockWorld::new(&mut game.world, &game.rules, &mut game.changes).set_block(
-            at,
-            block::AIR,
-            flags::DEFAULT,
-        );
+        blocks!(game).set_block(at, block::AIR, flags::DEFAULT);
     }
     assert_eq!(ticks, 36);
     game.world.shutdown();

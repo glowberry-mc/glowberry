@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::{
-    block::{self, BlockWorld},
+    block::{self},
     entity::mob::{EggRaid, block_at},
     world::World,
 };
@@ -69,7 +69,7 @@ impl Game {
             raid.stamps += 1;
             if raid.stamps >= STAMPS {
                 self.entities.mob_mut(slot).vel[1] = 0.3;
-                let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                let mut level = blocks!(self);
                 block::crush_eggs(&mut level, raid.pos);
                 let effects = level.effects;
                 self.apply_effects(effects);

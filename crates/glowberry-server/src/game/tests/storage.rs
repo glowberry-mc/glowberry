@@ -346,7 +346,7 @@ fn crafter_signal_counts_disabled_slots_and_each_stack_once() {
     game.world.set_block(POS, block::CRAFTER);
     game.world
         .set_block_entity(POS, BlockEntityData::from_nbt(Box::new(tag)));
-    let level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    let level = blocks!(game);
     assert_eq!(
         (level.behaviour(block::CRAFTER).comparator_output)(&level, POS, block::CRAFTER),
         5
@@ -975,7 +975,7 @@ fn map_crafter() -> (TestWorld, Game, OutboundReceiver, i32, BlockPos) {
         .survey("minecraft:overworld", POS)
         .unwrap();
     let output = relative(POS, Direction::East);
-    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    let mut level = blocks!(game);
     level.set_block(
         POS,
         block::CRAFTER
@@ -1001,7 +1001,7 @@ fn map_crafter() -> (TestWorld, Game, OutboundReceiver, i32, BlockPos) {
 }
 
 fn power_crafter(game: &mut Game, power: glowberry_data::BlockState) {
-    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    let mut level = blocks!(game);
     level.set_block(
         relative(POS, Direction::North),
         power,
@@ -1126,7 +1126,7 @@ fn crafter_menu_matches_vanilla() {
             .carried
             .is_empty()
     );
-    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    let mut level = blocks!(game);
     level.set_block(
         relative(POS, Direction::East),
         block::REDSTONE_BLOCK,

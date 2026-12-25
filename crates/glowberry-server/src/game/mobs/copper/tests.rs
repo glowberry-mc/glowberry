@@ -292,7 +292,7 @@ fn matches_vanilla_copper_golem_trace() {
         match f[..] {
             ["built", base, chest, top, age, deadline, y] => {
                 game.world.set_block(HERE, state(base));
-                let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+                let mut level = blocks!(game);
                 level.set_block(
                     relative(HERE, Direction::Up),
                     state("carved_pumpkin[facing=east]"),
@@ -406,7 +406,7 @@ fn matches_vanilla_copper_golem_trace() {
                 click(&mut game, item);
                 let state = game.world.block(HERE);
                 assert_eq!(state, parse_block(expected), "{line}");
-                let level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+                let level = blocks!(game);
                 let power = (game.rules.behaviour(state).comparator_output)(&level, HERE, state);
                 assert_eq!(power.to_string(), signal);
                 let tool = game.players[0].inventory.main_hand();

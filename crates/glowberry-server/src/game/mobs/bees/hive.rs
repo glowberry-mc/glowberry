@@ -4,7 +4,7 @@
 use super::*;
 use crate::block::DirectionExt;
 use crate::{
-    block::{BlockWorld, flags, relative},
+    block::{flags, relative},
     block_entity::{BlockEntityData, Hive},
 };
 use glowberry_data::property::{Direction, FACING, HONEY_LEVEL};
@@ -126,7 +126,7 @@ impl Game {
     }
 
     fn hive_sound(&mut self, pos: BlockPos, sound: &str) {
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let mut level = blocks!(self);
         level.play_sound(None, pos, sound, 1.0, 1.0);
         let effects = level.effects;
         self.apply_effects(effects);
@@ -240,7 +240,7 @@ impl Game {
                 } else {
                     1
                 };
-                let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                let mut level = blocks!(self);
                 level.set_block(
                     pos,
                     state.with(HONEY_LEVEL, amount + increment).unwrap(),
@@ -317,7 +317,7 @@ impl Game {
             .ok();
         }
         if let Some(bees) = data.list("bees") {
-            let level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            let level = blocks!(self);
             let exit = if crate::block::hive::smoked(&level, pos) {
                 Exit::Smoked
             } else {

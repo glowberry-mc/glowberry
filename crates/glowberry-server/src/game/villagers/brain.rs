@@ -15,7 +15,7 @@ use glowberry_protocol::{encode, packets::block::BlockPos, packets::play};
 
 use super::super::Game;
 use crate::{
-    block::{BlockWorld, flags, set_door_open},
+    block::{flags, set_door_open},
     entity::{
         Slot,
         mob::{
@@ -639,7 +639,7 @@ impl Game {
     fn sleep_in(&mut self, slot: Slot, bed: BlockPos, now: i64) {
         let state = self.world.block(bed);
         if let Some(occupied) = state.with(OCCUPIED, true) {
-            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            let mut level = blocks!(self);
             level.set_block(bed, occupied, flags::DEFAULT);
         }
         let mob = self.entities.mob_mut(slot);
@@ -702,7 +702,7 @@ impl Game {
         }
         brain.door_node = Some(to);
         let mut doors = std::mem::take(&mut brain.doors);
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let mut level = blocks!(self);
         for (door, always) in [(from, true), (to, false)] {
             if !tags::block::MOB_INTERACTABLE_DOORS.contains(level.block(door).block().0) {
                 continue;

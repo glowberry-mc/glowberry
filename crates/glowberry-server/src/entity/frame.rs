@@ -30,6 +30,15 @@ impl Frame {
         }
     }
 
+    /// How far round its item has been turned, for a comparator.
+    pub fn signal(&self) -> u8 {
+        if self.item.is_empty() {
+            0
+        } else {
+            (self.turn + 1).max(0) as u8
+        }
+    }
+
     pub fn position(&self) -> [f64; 3] {
         let p = self.anchor;
         let normal = self.face.step();

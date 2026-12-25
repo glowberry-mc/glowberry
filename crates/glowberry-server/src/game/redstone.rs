@@ -27,6 +27,7 @@ use crate::{
 #[cfg(test)]
 pub(super) use glowberry_block_updates::block::interact::builder;
 /// The players and entities, as blocks see them.
+#[derive(Clone, Copy)]
 pub struct Present<'a> {
     pub entities: &'a Entities,
     pub(super) players: &'a [Player],
@@ -79,6 +80,10 @@ impl EntityView for Present<'_> {
         signal
     }
 
+    fn frame_signal(&self, at: BlockPos, face: Direction) -> Option<u8> {
+        self.entities.frame_signal(at, face)
+    }
+
     fn player_near(&self, pos: BlockPos, radius: i32) -> bool {
         self.players.iter().any(|player| {
             let [x, y, z] = player.position;
@@ -113,8 +118,7 @@ impl super::Game {
             entities: &self.entities,
             players: &self.players,
         };
-        let mut level =
-            BlockWorld::new(&mut self.world, &self.rules, &mut self.changes).with_entities(&view);
+        let mut level = blocks!(self);
         let listening = level.world_mut().is_some_and(|world| world.listening());
         let players = view
             .players
@@ -179,7 +183,7 @@ impl super::Game {
             return;
         }
         let mut changed = std::mem::take(&mut self.world.container_changes);
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let mut level = blocks!(self);
         for pos in changed.drain(..) {
             crate::block::display::changed(&mut level, pos);
         }
@@ -251,7 +255,7 @@ impl super::Game {
             kind,
             may_break,
         };
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let mut level = blocks!(self);
         if burning && crate::block::interactions::lightable(state) {
             let lit = state.with(glowberry_data::property::LIT, true).unwrap();
             level.set_block(pos, lit, crate::block::flags::DEFAULT);
@@ -277,20 +281,20 @@ impl super::Game {
             Dispense::TryVehicle(slot, one) => {
                 let pulse = crate::block::dispenser::Pulse { pos, facing, slot };
                 let vehicle = self.container_vehicle(crate::block::relative(pos, facing));
-                let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
-                if let Some(vehicle) = vehicle {
-                    if self.entities.cargo_mut(vehicle).insert(&one) == 1 {
-                        pulse.transferred(&mut level);
-                    }
-                } else {
-                    pulse.drop(&mut level, &one);
+                let taken =
+                    vehicle.map(|vehicle| self.entities.cargo_mut(vehicle).insert(&one) == 1);
+                let mut level = blocks!(self);
+                match taken {
+                    Some(true) => pulse.transferred(&mut level),
+                    Some(false) => {}
+                    None => pulse.drop(&mut level, &one),
                 }
                 let effects = level.effects;
                 self.apply_effects(effects);
             }
             Dispense::Finish(slot, pending) => {
                 let pulse = crate::block::dispenser::Pulse { pos, facing, slot };
-                let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                let mut level = blocks!(self);
                 pulse.complete(&mut level, pending);
                 let effects = level.effects;
                 self.apply_effects(effects);
@@ -299,7 +303,7 @@ impl super::Game {
                 let pulse = crate::block::dispenser::Pulse { pos, facing, slot };
                 let success =
                     self.dispenser_target(crate::block::relative(pos, facing), target, &stack);
-                let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                let mut level = blocks!(self);
                 pulse.resume(&mut level, &stack, target, next, success);
                 let effects = level.effects;
                 self.apply_effects(effects);
@@ -370,7 +374,7 @@ impl super::Game {
                     .iter()
                     .position(|&d| d == facing)
                     .unwrap();
-                let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                let mut level = blocks!(self);
                 level.level_event(None, 1049, pos, 0);
                 level.level_event(None, 2010, pos, face as i32);
                 let effects = level.effects;
@@ -461,6 +465,12 @@ impl super::Game {
             return;
         }
         let mut moving = std::mem::take(&mut self.world.moving_blocks);
+        // The entities move meanwhile, so blocks can't ask about them until the end.
+        let landing = if self.entities.has_frames() {
+            moving.clone()
+        } else {
+            Vec::new()
+        };
         let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
         let mut pushes = piston::Pushes::default();
         let mut frames = smallvec::SmallVec::<[_; 4]>::new();
@@ -482,6 +492,15 @@ impl super::Game {
             self.knock(frame, Blow::of(Force::Shove));
         }
         self.apply_effects(effects);
+        if !landing.is_empty() {
+            self.edit_blocks(|level| {
+                for pos in landing {
+                    if level.moving_block(pos).is_none() {
+                        crate::block::redstone::notify_comparators(level, pos);
+                    }
+                }
+            });
+        }
     }
 }
 

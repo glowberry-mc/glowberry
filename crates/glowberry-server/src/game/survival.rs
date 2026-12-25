@@ -25,7 +25,6 @@ use super::{
     effects::Living,
     fixtures::{Blow, Force},
     projectiles::HitSource,
-    redstone::Present,
     send_effects,
 };
 use crate::{
@@ -332,12 +331,12 @@ impl Game {
         let state = self.world.block(pos);
         let air = state.data().is_air();
         if !air {
-            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
             if state.block().name() == "minecraft:note_block" {
                 self.players[index]
                     .statistics
                     .custom(glowberry_data::custom_stat::PLAY_NOTEBLOCK);
             }
+            let mut level = blocks!(self);
             (self.rules.behaviour(state).attack)(&mut level, pos, state);
             let effects = level.effects;
             self.apply_effects(effects);
@@ -541,7 +540,7 @@ impl Game {
             packed => Some(packed),
         };
         let contents = self.world.remove_block_entity(pos);
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let mut level = blocks!(self);
         level.break_unsupported(pos);
         let mut effects = level.effects;
         if let Some(packed) = boxed {
@@ -641,6 +640,7 @@ impl Game {
         let Game {
             players,
             world,
+            entities,
             rules,
             changes,
             ..
@@ -659,7 +659,8 @@ impl Game {
         // drop what it holds, and put it back if the block stays.
         let metadata = world.block_entity(pos).and_then(|e| e.metadata()).cloned();
         let block_entity = world.remove_block_entity(pos);
-        let mut level = BlockWorld::new(world, rules, changes);
+        let mut level = BlockWorld::new(world, rules, changes)
+            .with_entities(super::Present { entities, players });
         let broke = block::player_break(&mut level, &actor, pos, predicted);
         let effects = std::mem::take(&mut level.effects);
         drop(level);
@@ -1016,7 +1017,7 @@ impl Game {
                     if let Some(player) = self.players.iter_mut().find(|p| p.entity_id == entity_id)
                     {
                         let mut level =
-                            block::BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                            BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
                         block::display::swap(&mut level, pos, &mut player.inventory);
                         let effects = level.effects;
                         self.apply_effects(effects);
@@ -1090,12 +1091,7 @@ impl Game {
     pub(super) fn run_scheduled_ticks(&mut self) {
         self.world.begin_block_ticks();
         loop {
-            let view = Present {
-                entities: &self.entities,
-                players: &self.players,
-            };
-            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes)
-                .with_entities(&view);
+            let mut level = blocks!(self);
             let pause = level.run_block_ticks();
             let effects = level.effects;
             self.apply_effects(effects);
@@ -1108,7 +1104,7 @@ impl Game {
         let due = self.world.due_ticks(Kind::Fluid);
         if !due.is_empty() {
             let flows = self.world.flows();
-            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            let mut level = blocks!(self);
             for (pos, id) in due {
                 fluid::tick(&mut level, pos, id, flows);
             }
@@ -1120,7 +1116,7 @@ impl Game {
     /// Block events run after every scheduled and random tick, and before
     /// entities, as in vanilla. Pistons and note blocks act here.
     pub(super) fn run_block_events(&mut self) {
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let mut level = blocks!(self);
         level.run_block_events();
         let effects = level.effects;
         self.apply_effects(effects);
@@ -1342,7 +1338,7 @@ impl Game {
             let volume = (0..3)
                 .map(|axis| bounds.max[axis] - bounds.min[axis])
                 .product();
-            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            let mut level = blocks!(self);
             landed(&mut level, pos, distance, volume);
             let effects = level.effects;
             self.apply_effects(effects);
@@ -1376,7 +1372,7 @@ impl Game {
         if careful || self.world.rng.below(if landed { 3 } else { 100 }) != 0 {
             return;
         }
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let mut level = blocks!(self);
         block::trample_eggs(&mut level, pos, state);
         let effects = level.effects;
         self.apply_effects(effects);
@@ -1435,7 +1431,7 @@ impl Game {
                 && !matches!(entity, Living::Player(index) if self.players[index].sneaking)
         };
         if reacts {
-            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            let mut level = blocks!(self);
             if ice {
                 crate::block::crack_ice(&mut level, pos);
             } else {

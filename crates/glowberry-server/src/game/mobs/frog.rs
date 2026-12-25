@@ -2,7 +2,7 @@
 //! can't walk from. Every choice is made on its own tick.
 use super::*;
 use crate::{
-    block::{BlockWorld, flags},
+    block::flags,
     entity::mob::{block_at, heading, navigation::Step},
     game::effects::Living,
     world::World,
@@ -349,7 +349,7 @@ impl Game {
         if mob.on_ground
             && let Some(cell) = spawning_water(&self.world, at)
         {
-            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            let mut level = blocks!(self);
             level.set_block(cell, block::FROGSPAWN, flags::DEFAULT);
             level.play_sound(None, cell, "minecraft:entity.frog.lay_spawn", 1., 1.);
             let effects = level.effects;

@@ -82,7 +82,7 @@ impl Game {
         if points > 0 {
             self.world.charge_catalyst(pos, death, points);
         }
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let mut level = blocks!(self);
         let state = level.block(pos);
         level.bloom(pos, state);
         let pitch = 0.6 + self.spawning.random.next_f32() * 0.4;
@@ -153,7 +153,7 @@ impl Game {
             return;
         }
         let mut charges = self.world.take_charges(pos);
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let mut level = blocks!(self);
         sculk::advance(
             &mut Soil(&mut level),
             &mut self.spawning.random,

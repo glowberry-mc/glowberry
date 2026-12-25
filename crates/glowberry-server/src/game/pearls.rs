@@ -122,13 +122,7 @@ impl Game {
             );
             index
         };
-        self.world.game_event(
-            &self.rules,
-            glowberry_data::game_event::TELEPORT,
-            pos,
-            false,
-            None,
-        );
+        // Sculk only hears the pearl itself land.
         self.entity_sound_from("minecraft:entity.player.teleport", pos, 1.0, 1.0, 7);
         self.hurt(index, DamageKind::EnderPearl, 5.0);
     }

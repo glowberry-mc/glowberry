@@ -3,7 +3,7 @@
 
 use super::{Game, Mob, Pursuit, Slot, Target, distance_squared};
 use crate::{
-    block::{BlockWorld, DirectionExt, copper, flags, horizontal_facing, relative},
+    block::{DirectionExt, copper, flags, horizontal_facing, relative},
     block_entity::{BlockEntityData, StorageKind, transfer::Container},
     container::is_chest_blocked_by,
     entity::mob::{
@@ -179,7 +179,7 @@ impl Game {
         let Ok(golem) = self.summon(NAME, [x, y, z], tag) else {
             return;
         };
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let mut level = blocks!(self);
         if source(replace) {
             for at in [top, pos] {
                 let state = level.block(at);
@@ -269,7 +269,7 @@ impl Game {
             .cloned();
         let held = mob.equipment("mainhand");
         self.stop_sorting(slot);
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let mut level = blocks!(self);
         if !level.set_block(at, statue, flags::DEFAULT) {
             return false;
         }

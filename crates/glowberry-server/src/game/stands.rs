@@ -27,7 +27,7 @@ use super::{
     projectiles::HitSource,
 };
 use crate::{
-    block::{BlockWorld, Placing, UseResult},
+    block::{Placing, UseResult},
     enchantments,
     entity::{
         CARTS, Entities, STANDS, Slot,
@@ -235,7 +235,7 @@ impl Game {
             return false;
         }
         let state = self.world.block(hit.pos);
-        let level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let level = blocks!(self);
         let actor = player.actor();
         let space = Placing::new(&level, &actor, held, hit);
         let (cell, fits) = (space.pos(), space.fits());

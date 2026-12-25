@@ -11,7 +11,7 @@ use smallvec::SmallVec;
 
 use super::{Game, Player, effects::Living};
 use crate::{
-    block::{BlockWorld, flags},
+    block::flags,
     enchantments::{self, FEET, HEAD, MAIN},
     entity::{Entities, Slot, mob::block_at},
     vitals::DamageKind,
@@ -474,7 +474,7 @@ impl Game {
         }
         let centre = block_at(position);
         let width = radius.ceil() as i32;
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let mut level = blocks!(self);
         for z in centre.z - width..=centre.z + width {
             for x in centre.x - width..=centre.x + width {
                 if (f64::from(x) + 0.5 - position[0]).hypot(f64::from(z) + 0.5 - position[2])
@@ -531,7 +531,7 @@ impl Game {
                 .and_then(|age| state.with_str("age", age))
                 .unwrap_or(melted)
         };
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let mut level = blocks!(self);
         let next = if melts { advance(state) } else { state };
         if next != state {
             level.set_block(pos, next, flags::DEFAULT);

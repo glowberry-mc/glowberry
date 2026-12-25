@@ -3,7 +3,7 @@ use glowberry_protocol::packets::{block::BlockPos, play::VibrationTarget};
 
 use super::{Game, Player};
 use crate::{
-    block::{BlockWorld, flags},
+    block::flags,
     block_entity::{
         BlockEntity, BlockEntityData, StorageItems, brewing,
         furnace::{Furnace, FurnaceKind},
@@ -63,8 +63,7 @@ impl Game {
                     if let Some(lit) = change.lit
                         && let Some(state) = self.world.block(pos).with(LIT, lit)
                     {
-                        let mut level =
-                            BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                        let mut level = blocks!(self);
                         level.set_block(pos, state, flags::DEFAULT);
                         let effects = std::mem::take(&mut level.effects);
                         self.apply_effects(effects);
@@ -73,8 +72,7 @@ impl Game {
                     self.notify_container_changes();
                 }
                 Some(tick @ (InventoryTick::SongEnded | InventoryTick::Playlist)) => {
-                    let mut level =
-                        BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                    let mut level = blocks!(self);
                     let ended = matches!(tick, InventoryTick::SongEnded);
                     if ended {
                         level.level_event(None, 1011, pos, 0);
@@ -106,9 +104,13 @@ impl Game {
                 Some(InventoryTick::Beacon(tick)) => self.tick_beacon(pos, tick),
                 Some(InventoryTick::Conduit(tick)) => self.tick_conduit(pos, tick),
                 Some(InventoryTick::Sensor) => {
+                    let view = super::Present {
+                        entities: &self.entities,
+                        players: &self.players,
+                    };
                     let listened =
                         self.world
-                            .tick_sensor(index, pos, &self.rules, &mut self.changes);
+                            .tick_sensor(index, pos, &self.rules, &mut self.changes, view);
                     if let Some((from, ticks)) = listened.shown {
                         self.show_vibration(from, ticks, VibrationTarget::Block(pos));
                     }
@@ -128,8 +130,7 @@ impl Game {
                         .block(pos)
                         .with(glowberry_data::property::CRAFTING, false)
                     {
-                        let mut level =
-                            BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                        let mut level = blocks!(self);
                         level.set_block(pos, state, flags::DEFAULT);
                         let effects = level.effects;
                         self.apply_effects(effects);
@@ -176,7 +177,7 @@ impl Game {
             brewing::Tick::default()
         };
         if change.finished || bottles != state {
-            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            let mut level = blocks!(self);
             if change.finished {
                 level.level_event(None, 1035, pos, 0);
             }
@@ -200,7 +201,7 @@ impl Game {
             .extract_if(.., |pos| self.world.forced.still(ChunkPos::of_block(*pos)))
             .collect();
         if !detectors.is_empty() {
-            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            let mut level = blocks!(self);
             level.update_daylight(&mut detectors);
             let effects = std::mem::take(&mut level.effects);
             self.apply_effects(effects);

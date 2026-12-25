@@ -4,7 +4,7 @@ use super::{
     ray::Ray,
 };
 use crate::{
-    block::{BlockWorld, flags, relative},
+    block::{flags, relative},
     block_entity::BlockEntityData,
     loot,
 };
@@ -60,7 +60,7 @@ impl Game {
             }
             _ => ("minecraft:item.brush.brushing.generic", block::AIR),
         };
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let mut level = blocks!(self);
         level.play_sound(Some(self.players[index].entity_id), pos, sound, 1., 1.);
         let effects = level.effects;
         self.apply_effects(effects);
@@ -102,7 +102,7 @@ impl Game {
             if reveal || next != state {
                 self.world.brush_previews.push(pos);
             }
-            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            let mut level = blocks!(self);
             if next != state {
                 level.set_block(pos, next, flags::NOTIFY);
             }
@@ -123,7 +123,7 @@ impl Game {
             ];
             self.spawn_item(at, [0.; 3], item, 0, None);
         }
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let mut level = blocks!(self);
         level.level_event(None, 3008, pos, i32::from(state.id()));
         level.set_block(pos, replacement, flags::DEFAULT);
         let effects = level.effects;

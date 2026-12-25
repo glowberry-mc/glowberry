@@ -1,7 +1,7 @@
 //! Hand interactions and the sheep's grazing goal.
 use super::*;
 use crate::{
-    block::{BlockWorld, HeldItemChange, flags},
+    block::{HeldItemChange, flags},
     entity::mob::{block_at, vanilla::farm::Action},
 };
 use glowberry_data::block;
@@ -189,7 +189,7 @@ impl Game {
                 } else {
                     (self.world.block(pos), flags::DEFAULT)
                 };
-                let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                let mut level = blocks!(self);
                 level.level_event(None, LevelEvent::DESTROY_BLOCK, pos, i32::from(state.id()));
                 level.set_block(pos, replacement, updates);
                 let effects = level.effects;

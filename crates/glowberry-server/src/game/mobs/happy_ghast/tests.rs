@@ -16,7 +16,6 @@ use glowberry_protocol::{
 
 use super::*;
 use crate::{
-    block::BlockWorld,
     entity::mob::vanilla::happy_ghast::{Drifter, NAME},
     game::{
         entity_chunks::tests::TestWorld,
@@ -860,7 +859,7 @@ fn block_lines(packets: &mut OutboundReceiver) -> Vec<String> {
 
 /// Gives a block a random tick, or the scheduled one it waits for.
 fn tick_block(game: &mut Game, pos: BlockPos, random: bool) {
-    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    let mut level = blocks!(game);
     let state = level.block(pos);
     let rules = level.behaviour(state);
     if random {

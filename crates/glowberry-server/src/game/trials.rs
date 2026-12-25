@@ -20,7 +20,7 @@ use glowberry_protocol::{
 
 use super::{Game, effects::Living, ray::Ray, redstone::ejection};
 use crate::{
-    block::{BlockWorld, flags},
+    block::flags,
     block_entity::TickerKind,
     effects::{Effect, EffectId},
     entity::{Slot, ominous::OminousItem, physics, saved::uuid_words},
@@ -320,7 +320,7 @@ impl Game {
 
     /// Changes a spawner's or vault's block and sends its data along with it.
     pub(super) fn set_ticker_block(&mut self, pos: BlockPos, state: BlockState) {
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let mut level = blocks!(self);
         level.set_block(pos, state, flags::DEFAULT);
         let effects = level.effects;
         self.apply_effects(effects);

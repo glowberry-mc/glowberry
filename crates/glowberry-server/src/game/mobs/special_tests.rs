@@ -513,8 +513,7 @@ fn heart_encounters_match_vanilla() {
                     [8.5, -60., 8.5 + offset]
                 };
                 game.tick_hearts();
-                let level =
-                    crate::block::BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+                let level = blocks!(game);
                 let state = level.block(HEART);
                 assert_eq!(
                     (level.behaviour(state).comparator_output)(&level, HEART, state),

@@ -18,7 +18,7 @@ use super::{
     distance_squared,
 };
 use crate::{
-    block::{BlockWorld, dispenser},
+    block::dispenser,
     entity::{
         ARROWS, FALLING_BLOCKS, FIREBALLS, LARGE_FIREBALLS,
         mob::{
@@ -60,7 +60,7 @@ pub(crate) fn goal(game: &mut Game, slot: Slot, _: Option<Target>) -> Option<Tar
         }
     } else if let Some(fuse) = fuse(mob) {
         let pos = block_at(mob.pos);
-        let level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+        let level = blocks!(game);
         if level.is_powered(pos) {
             game.prime_cube(slot, fuse);
         }

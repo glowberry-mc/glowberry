@@ -802,7 +802,7 @@ impl Game {
     }
 
     fn weave(&mut self, centre: BlockPos) {
-        use crate::block::{BlockWorld, Support, flags};
+        use crate::block::{Support, flags};
         use glowberry_data::property::Direction;
         let mut sites = SmallVec::<[BlockPos; 9]>::new();
         for x in centre.x - 1..=centre.x + 1 {
@@ -820,7 +820,7 @@ impl Game {
                 }
             }
         }
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let mut level = blocks!(self);
         for _ in 0..(2 + self.rng.below(2)).min(sites.len() as u32) {
             let index = self.rng.below(sites.len() as u32) as usize;
             level.set_block(sites.swap_remove(index), block::COBWEB, flags::DEFAULT);

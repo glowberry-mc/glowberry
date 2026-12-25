@@ -7,7 +7,7 @@ use glowberry_data::{
 };
 use glowberry_protocol::packets::{block::BlockPos, play::GameMode};
 
-use super::{Game, Player, redstone::Present};
+use super::{Game, Player};
 use crate::{
     block::{BlockWorld, Effect, HORIZONTAL, Precipitation, flags, relative, snow_rests_on},
     world::chunk::ChunkPos,
@@ -82,13 +82,7 @@ impl Game {
                 if crate::block::portal::is_portal(state) {
                     self.tick_portal_spawn(at);
                 } else if state.data().takes_random_ticks() {
-                    let view = Present {
-                        players: &self.players,
-                        entities: &self.entities,
-                    };
-                    let mut level =
-                        BlockWorld::new(&mut self.world, &self.rules, &mut self.changes)
-                            .with_entities(&view);
+                    let mut level = blocks!(self);
                     (self.rules.behaviour(state).random_tick)(&mut level, at, state, &mut self.rng);
                     let effects = level.effects;
                     self.apply_effects(effects);
@@ -131,12 +125,7 @@ impl Game {
         if !rain && !freeze {
             return;
         }
-        let view = Present {
-            entities: &self.entities,
-            players: &self.players,
-        };
-        let mut level =
-            BlockWorld::new(&mut self.world, &self.rules, &mut self.changes).with_entities(&view);
+        let mut level = blocks!(self);
         if freeze {
             level.set_block(below, block::ICE, flags::DEFAULT);
         }

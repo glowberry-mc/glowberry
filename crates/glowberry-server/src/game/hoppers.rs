@@ -3,7 +3,7 @@ use glowberry_protocol::packets::block::BlockPos;
 
 use super::Game;
 use crate::{
-    block::{BlockWorld, DirectionExt, relative},
+    block::{DirectionExt, relative},
     block_entity::transfer::{Container, HOPPER_DELAY, HopperContents, hopper_facing},
     entity::{Slot, physics::is_full_block},
     world::HopperTick,
@@ -128,7 +128,7 @@ impl Game {
             let one = stack.with_count(1);
             let rest = stack.with_count(stack.count() - 1);
             if let Some(push) = target.rules.push_one {
-                let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                let mut level = blocks!(self);
                 if !push(&mut level, relative(pos, facing), face, &one) {
                     continue;
                 }
@@ -155,7 +155,7 @@ impl Game {
                     hopper.insert(world, Direction::Up, one, None) == 1
                 };
             if let Some(pull) = source.rules.pull_below {
-                let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                let mut level = blocks!(self);
                 let success = pull(&mut level, above, &mut insert);
                 let effects = level.effects;
                 self.apply_effects(effects);
@@ -208,7 +208,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        block::{BlockWorld, flags},
+        block::flags,
         block_entity::{BlockEntityData, StorageBlockEntity, StorageKind, furnace},
         entity::item::{DroppedItem, LIFETIME},
         game::entity_chunks::tests::{TestWorld, load, open_game},
@@ -225,7 +225,7 @@ mod tests {
     }
 
     fn place(game: &mut Game, pos: BlockPos, state: BlockState) {
-        let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+        let mut level = blocks!(game);
         level.set_block(pos, state, flags::DEFAULT);
     }
 
@@ -268,7 +268,7 @@ mod tests {
         let box_pos = relative(hopper, Direction::East);
 
         {
-            let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+            let mut level = blocks!(game);
             let chest = block::CHEST.with(FACING, Direction::North).unwrap();
             level.set_block(
                 left,

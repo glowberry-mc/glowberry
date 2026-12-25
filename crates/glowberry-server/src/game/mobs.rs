@@ -454,8 +454,7 @@ impl Game {
     }
 
     fn encounter_block(&mut self, pos: BlockPos, state: BlockState) {
-        let mut level =
-            crate::block::BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let mut level = blocks!(self);
         level.set_block(pos, state, crate::block::flags::DEFAULT);
         let effects = level.effects;
         self.apply_effects(effects);
@@ -1637,8 +1636,7 @@ impl Game {
                 "minecraft:item.axe.wax_off" => 3004,
                 _ => 3005,
             };
-            let mut level =
-                crate::block::BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            let mut level = blocks!(self);
             level.level_event(None, event, crate::entity::mob::block_at(pos), 0);
             let effects = level.effects;
             self.apply_effects(effects);

@@ -208,7 +208,7 @@ impl Game {
         let pos = cushion.pos;
         let looks = support_due(&mut cushion.support_ticks);
         if pos[1] < f64::from(self.world.min_y() - 64) {
-            self.entities.discard(slot);
+            self.clear_seat(slot);
             return;
         }
         if !looks {

@@ -1846,9 +1846,13 @@ GLOWBERRY_DECOR_TRACE="$ref" cargo test -p glowberry-server --lib decor_matches_
 ```
 
 A run given a few scripts at a time can share the wait with others. Set
-`PROBE_DISCARD=1` to drop the world as soon as the scripts end. Lines
-starting with `Z` hold the statistics a step changed. Set
+`PROBE_DISCARD=1` to drop the world as soon as the scripts end. Set
 `GLOWBERRY_DECOR_FAULTS` to a file for the full list of differences.
+`reload <entity>` saves one and loads it again as a chunk would. `B`, `N` and
+`T` lines are the blocks a script watches, their data and their pending
+ticks. `Z` lines hold the statistics a step changed and `C` lines the criteria
+it met. The replay compares all of these. The top of `game/tests/decor.rs`
+lists the lines it leaves out and why.
 
 | Script | Covers |
 | --- | --- |
@@ -1856,7 +1860,11 @@ starting with `Z` hold the statistics a step changed. Set
 | `cushion-sit`, `cushion-walk` | Sitting down, getting up and changing seats |
 | `cushion-break`, `cushion-around` | Hits, damage types, blasts, fire, pistons, fluids, lightning and dispensers |
 | `cushion-data`, `painting-data` | Summoned, edited and loaded fields, whole and broken |
-| `frame-use`, `frame-break` | Six faces, rotations and comparators, game modes, lost supports and protection |
+| `cushion-void` | Falling out of the world, with and without somebody on it |
+| `frame-use`, `frame-break` | Six faces, rotations, game modes, lost supports and protection |
+| `frame-comparator` | What a comparator reads from a frame, past which blocks and beside what else |
+| `frame-heard` | Which comparators hear of a change to a frame, and of which changes |
+| `landings` | Whose landing sculk hears and which blocks muffle it, for hooks and every other projectile |
 | `shots-*` | Every projectile at each of them, by who fired it and under each game rule |
 
 Vanilla takes no painting variant written out in place of its name. Where it

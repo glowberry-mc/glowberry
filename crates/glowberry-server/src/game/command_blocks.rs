@@ -21,7 +21,7 @@ use glowberry_protocol::{
     packets::block::{CommandMode, SetCommandBlock},
 };
 
-use super::{commands::voice, redstone::Present, *};
+use super::{commands::voice, *};
 use crate::{
     block::{
         command::{self, CommandSwitch, Trigger},
@@ -84,12 +84,7 @@ fn rotation(facing: Direction) -> [f32; 2] {
 
 impl Game {
     pub(super) fn edit_blocks<T>(&mut self, edit: impl FnOnce(&mut BlockWorld<'_>) -> T) -> T {
-        let view = Present {
-            entities: &self.entities,
-            players: &self.players,
-        };
-        let mut level =
-            BlockWorld::new(&mut self.world, &self.rules, &mut self.changes).with_entities(&view);
+        let mut level = blocks!(self);
         let done = edit(&mut level);
         let effects = level.effects;
         self.apply_effects(effects);
@@ -99,7 +94,7 @@ impl Game {
     /// Runs the command block at `pos`, whose scheduled tick came due.
     pub(super) fn run_command_block(&mut self, pos: BlockPos) {
         let state = self.world.block(pos);
-        let level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let level = blocks!(self);
         let trigger = Trigger::of(&level, state);
         let met = command::condition(&level, pos, state);
         let Some(block) = self.world.command_block(pos) else {
@@ -218,7 +213,7 @@ impl Game {
             return self.hold_chain(Then::Visit(*walk), voice);
         }
         let state = self.world.block(pos);
-        let level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let level = blocks!(self);
         if Trigger::of(&level, state) != Some(Trigger::Chain) {
             return Next::Stop;
         }

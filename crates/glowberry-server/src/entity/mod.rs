@@ -456,6 +456,38 @@ impl Entities {
     pub fn frame_mut(&mut self, slot: Slot) -> &mut frame::Frame {
         self.frames.get_mut(slot)
     }
+    pub fn has_frames(&self) -> bool {
+        self.frames.entries.len() > self.frames.free.len()
+    }
+
+    /// What a comparator reads from the frame in a cell that faces this way,
+    /// if there is just the one.
+    pub fn frame_signal(
+        &self,
+        at: BlockPos,
+        face: glowberry_data::property::Direction,
+    ) -> Option<u8> {
+        if !self.has_frames() {
+            return None;
+        }
+        let corner = [at.x, at.y, at.z].map(f64::from);
+        let cell = Aabb {
+            min: corner,
+            max: corner.map(|v| v + 1.0),
+        };
+        let (mut signal, mut found) = (0, 0);
+        self.visit_sections(&cell, |slot| {
+            if slot.pool() == FRAMES {
+                let frame = self.frame(slot);
+                if !frame.removed && frame.anchor == at && frame.face == face {
+                    signal = frame.signal();
+                    found += 1;
+                }
+            }
+        });
+        (found == 1).then_some(signal)
+    }
+
     #[cfg(test)]
     pub fn frames(&self) -> impl Iterator<Item = &frame::Frame> {
         self.frames

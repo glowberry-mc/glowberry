@@ -24,7 +24,7 @@ use smallvec::SmallVec;
 
 use super::{Game, Player, advancements::Event, effects::Living, mobs::illager::enchant_weapon};
 use crate::{
-    block::{BlockWorld, set_door_open},
+    block::set_door_open,
     effects::{Effect, EffectId},
     entity::{
         Slot, intersects,
@@ -1034,8 +1034,7 @@ impl Game {
                 let [x, z] = from(door);
                 if x * ahead[0] + z * ahead[1] <= 0. || x.hypot(z) > 3. {
                     member.door = None;
-                    let mut level =
-                        BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                    let mut level = blocks!(self);
                     set_door_open(&mut level, door, false);
                 }
                 continue;
@@ -1052,7 +1051,7 @@ impl Game {
             });
             if let Some(door) = door {
                 member.door = Some((door, from(door)));
-                let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                let mut level = blocks!(self);
                 set_door_open(&mut level, door, true);
             }
         }

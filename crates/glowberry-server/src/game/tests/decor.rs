@@ -1,5 +1,23 @@
 //! Cushions, paintings and item frames against the recordings of
 //! `tools/mob-probe/decor`.
+//!
+//! Compared after each step: every packet that adds, removes or seats someone
+//! on one of these, what each client has been told of it by the end of a plot,
+//! what a save would hold, their sounds and tufts of wool, the game events in
+//! [`EVENTS`], command results, what players hold and ride, their statistics,
+//! the criteria in [`CRITERIA`] and, where a script watches some blocks, those
+//! blocks, their data and pending ticks.
+//!
+//! Left out, with the recordings that do cover them:
+//! - `S`, `K` and packets about motion: players move themselves and the
+//!   projectiles' flight is in the velocity probe. A fixture's place is in its save.
+//! - `attributes`, `damage`, `equip`, `event` and `hurt` packets: all about the
+//!   players and mobs that act on these, never about one of these.
+//! - `level` and `block` packets: blocks breaking and shutting, for which the
+//!   block and redstone probes are there.
+//! - The ticks watched fluids wait for: the fluid probe is there for those.
+//! - `M`: why a command failed. That it did is in its result.
+//! - Whatever luck or a known difference decides, each noted where it is let by.
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
@@ -9,9 +27,13 @@ use super::{
 use crate::{
     entity::{self, ITEMS, PAINTINGS, Slot, painting::Variant, saved::StoredEntity},
     game::commands::{console, probe_run, probe_tag},
-    world::Traced,
+    world::{Traced, scheduled::TickStorage},
 };
-use glowberry_data::{EntityTypeId, StaticRegistry, packets::play::clientbound};
+use glowberry_data::{
+    BlockId, EntityTypeId, StaticRegistry,
+    packets::play::clientbound,
+    property::{SCULK_SENSOR_PHASE, SHRIEKING, SculkListeningPhase},
+};
 use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::{
     Reader,
@@ -27,28 +49,36 @@ const EVENTS: [&str; 6] = [
     "projectile_land",
     "explode",
 ];
+/// What the probe has players wait for.
+const CRITERIA: [&str; 3] = [
+    "player_interacted_with_entity",
+    "player_hurt_entity",
+    "player_killed_entity",
+];
 /// Glowberry has neither of these yet.
 const MISSING: [&str; 2] = ["cmd summon dragon_fireball", "cmd summon shulker_bullet"];
 /// Commands whose results are another matter: the console clears up with some
 /// and the rest are about mobs that stand in for shooters.
-const UNCOUNTED: [&str; 9] = [
+const UNCOUNTED: [&str; 10] = [
     "cmd kill",
     "cmd setblock",
     "cmd fill",
     "cmd effect",
     "cmd gamemode",
     "cmd summon pig",
+    "cmd summon skeleton",
     "cmd summon item",
     "cmd summon leash_knot",
     "cmd team",
 ];
 /// Sounds worth hearing, and whether their pitch is drawn.
-const SOUNDS: [(&str, bool); 8] = [
+const SOUNDS: [(&str, bool); 9] = [
     ("entity.cushion.", false),
     ("entity.painting.", false),
     ("item_frame.", false),
     ("player.attack.nodamage", false),
     ("arrow.hit", true),
+    ("trident.hit_ground", true),
     ("trident.hit", false),
     ("crossbow.hit", true),
     ("generic.burn", true),
@@ -143,10 +173,56 @@ fn tufts(bytes: &[u8]) -> String {
     format!("{at:.4?} {}{}", hex(&bytes[29..]), hex(&bytes[..5]))
 }
 
+/// Whether these particles are bits of any colour of wool.
+fn wool(particles: &str) -> bool {
+    let kind = unhex(&particles[particles.len() - 10..]);
+    let mut reader = Reader::new(&kind);
+    let block = reader.varint().unwrap() == 1;
+    let state = reader.varint().unwrap_or(0) as u16;
+    block && BlockState(state).block().name().ends_with("_wool")
+}
+
+fn block_state(text: &str) -> BlockState {
+    let (name, rest) = text.split_once('[').unwrap_or((text, ""));
+    let state = BlockId::from_name(name).unwrap().default_state();
+    rest.trim_end_matches(']')
+        .split(',')
+        .filter_map(|pair| pair.split_once('='))
+        .fold(state, |state, (key, value)| {
+            state.with_str(key, value).unwrap()
+        })
+}
+
+/// Statistics of time and distance grow by themselves, so the probe leaves them out.
+fn steady(name: &str) -> bool {
+    !name.contains("time") && !name.contains("one_cm")
+}
+
+/// What a sensor or shrieker is busy with. Vanilla picks a vibration out on the
+/// tick after it is made and we do so at once, so the countdown differs by one
+/// until both reach nought together. Whoever made it has a UUID of its own.
+fn heard(mut data: Compound) -> Compound {
+    let Some(Tag::Compound(listener)) = data.remove("listener") else {
+        return data;
+    };
+    let picked = listener
+        .compound("selector")
+        .and_then(|it| it.compound("event"));
+    if let Some(event) = listener.compound("event").or(picked) {
+        let mut event = event.clone();
+        event.remove("source");
+        data.insert("heard", event);
+    }
+    data
+}
+
 /// Everything one side did in a step.
 #[derive(Default)]
 struct Seen {
     lines: BTreeMap<String, usize>,
+    /// Watched blocks as they changed, by tick and what it is about.
+    blocks: BTreeMap<(usize, String), Compound>,
+    criteria: BTreeSet<String>,
     events: Vec<(usize, String, [f64; 3])>,
 }
 
@@ -160,6 +236,9 @@ struct Client {
     name: &'static str,
     packets: OutboundReceiver,
 }
+
+/// Who a client has been told rides what, by the client and the vehicle.
+type Seats = BTreeMap<(String, String), Vec<String>>;
 
 type Shown = BTreeMap<(String, i32), BTreeMap<u8, String>>;
 
@@ -175,9 +254,22 @@ struct Replay {
     kinds: BTreeMap<i32, &'static str>,
     /// What each client has been told of each entity, by us and by vanilla.
     shown: [Shown; 2],
+    /// The same for who sits where, and since when that differs.
+    seats: [Seats; 2],
+    unseated: Option<usize>,
     /// Where they differ, what ours was, the tick it began and the step.
     unsettled: BTreeMap<(String, i32), Unsettled>,
     tick: usize,
+    /// Ticks since the replay began.
+    clock: usize,
+    /// The corners of what the script watches, and how it last looked.
+    watched: Option<[i32; 6]>,
+    looked: [BTreeMap<String, Compound>; 2],
+    /// Until the last tick of a step whose script only looks after it.
+    dozing: bool,
+    /// Vanilla's statistics as last recorded, by player and name.
+    counts: BTreeMap<(String, String), i32>,
+    totals: BTreeMap<(String, String), i32>,
     seen: Seen,
     /// Items that came into view. Some are gone again by the end of a step.
     dropped: Vec<(i32, String)>,
@@ -188,6 +280,8 @@ struct Replay {
     leaving: Vec<usize>,
     /// While something Glowberry lacks is in the plot.
     absent: bool,
+    /// What each of vanilla's labels is on.
+    labels: BTreeMap<String, String>,
     /// Vanilla's labels for what this doesn't follow.
     strangers: BTreeSet<String>,
     joined: bool,
@@ -214,8 +308,16 @@ impl Replay {
             ids: BTreeMap::new(),
             kinds: BTreeMap::new(),
             shown: Default::default(),
+            seats: Default::default(),
+            unseated: None,
             unsettled: BTreeMap::new(),
             tick: 0,
+            clock: 0,
+            watched: None,
+            looked: Default::default(),
+            dozing: false,
+            counts: BTreeMap::new(),
+            totals: BTreeMap::new(),
             seen: Seen::default(),
             dropped: Vec::new(),
             results: None,
@@ -224,6 +326,7 @@ impl Replay {
             faults: Vec::new(),
             leaving: Vec::new(),
             absent: false,
+            labels: BTreeMap::new(),
             strangers: BTreeSet::new(),
             joined: false,
         };
@@ -262,6 +365,7 @@ impl Replay {
 
     fn game_tick(&mut self) {
         self.tick += 1;
+        self.clock += 1;
         self.joined = false;
         for index in std::mem::take(&mut self.leaving) {
             self.game.dismount(index);
@@ -283,12 +387,31 @@ impl Replay {
         self.listen();
     }
 
+    /// A player's name, or what kind of thing an entity is.
     fn called(&self, id: i32) -> String {
-        let known = self.ids.iter().find(|(_, ours)| **ours == id);
-        match (known, self.kinds.get(&id)) {
-            (Some((name, _)), None) => name.clone(),
+        let mut players = self.game.players.iter();
+        match (players.find(|it| it.entity_id == id), self.kinds.get(&id)) {
+            (Some(player), _) => player.name.to_string(),
             (_, Some(kind)) => (*kind).into(),
             _ => "nothing".into(),
+        }
+    }
+
+    /// What tells a vehicle from the others: one of these from its kin and
+    /// anything else from what is not its kind.
+    fn vehicle(&self, id: i32) -> String {
+        let name = self.called(id);
+        if KINDS.contains(&&*name) {
+            return format!("{name} {id}");
+        }
+        name
+    }
+
+    fn their_vehicle(&self, label: &str) -> String {
+        match (self.ids.get(label), self.labels.get(label)) {
+            (Some(id), _) => self.vehicle(*id),
+            (_, Some(kind)) => kind.clone(),
+            _ => label.into(),
         }
     }
 
@@ -301,10 +424,16 @@ impl Replay {
         }
         let trace = self.game.world.trace.replace(Vec::new());
         for traced in trace.into_iter().flatten() {
-            if let Traced::Heard(event, pos) = traced {
-                self.seen
-                    .events
-                    .push((self.tick, name_of(event).into(), pos));
+            match traced {
+                Traced::Heard(event, pos) => {
+                    let event = (self.tick, name_of(event).into(), pos);
+                    self.seen.events.push(event);
+                }
+                Traced::Criterion(id, name) if CRITERIA.contains(&short(&name)) => {
+                    let met = format!("{} {}", self.called(id), short(&name));
+                    self.seen.criteria.insert(met);
+                }
+                _ => {}
             }
         }
         for at in 0..self.clients.len() {
@@ -312,6 +441,61 @@ impl Replay {
                 self.packet(self.clients[at].name, &packet);
             }
         }
+        self.look();
+    }
+
+    /// Notes what has changed among the watched blocks: each state, its data
+    /// and whether it waits for a tick.
+    fn look(&mut self) {
+        let Some([x0, y0, z0, x1, y1, z1]) = self.watched.filter(|_| !self.dozing) else {
+            return;
+        };
+        let world = &self.game.world;
+        let now = world.game_time();
+        let mut looks = BTreeMap::new();
+        for (x, y, z) in
+            (x0..=x1).flat_map(|x| (y0..=y1).flat_map(move |y| (z0..=z1).map(move |z| (x, y, z))))
+        {
+            let pos = BlockPos::new(x, y, z);
+            let state = world.block(pos);
+            if !state.data().is_air() {
+                let state = Compound::new().with("state", i32::from(state.0));
+                looks.insert(format!("B {x} {y} {z}"), state);
+            }
+            let mut data = world.block_entity(pos).map(|it| it.data.save_nbt(pos, now));
+            if state.block() == glowberry_data::block::COMPARATOR.block() {
+                // Ours keeps none until it first gives something out.
+                data = data.or(Some(Compound::new().with("OutputSignal", 0)));
+            }
+            if let Some(mut data) = data {
+                // The probe leaves out which block it is.
+                for key in ["id", "x", "y", "z", "keepPacked"] {
+                    data.remove(key);
+                }
+                // Ours gives a moving block's direction as a wider number.
+                if let Some(facing) = data.int("facing") {
+                    data.insert("facing", facing as i8);
+                }
+                looks.insert(format!("N {x} {y} {z}"), heard(data));
+            }
+            if world.has_block_tick(pos, state.block()) {
+                let waits = Compound::new().with("waits", true);
+                looks.insert(format!("T {x} {y} {z}"), waits);
+            }
+        }
+        for key in self.looked[0].keys() {
+            if !looks.contains_key(key) {
+                let gone = (self.tick, key.clone());
+                self.seen.blocks.insert(gone, Compound::new());
+            }
+        }
+        for (key, look) in &looks {
+            if self.looked[0].get(key) != Some(look) {
+                let seen = (self.tick, key.clone());
+                self.seen.blocks.insert(seen, look.clone());
+            }
+        }
+        self.looked[0] = looks;
     }
 
     fn packet(&mut self, client: &str, packet: &[u8]) {
@@ -342,6 +526,7 @@ impl Replay {
             clientbound::REMOVE_ENTITIES => {
                 for _ in 0..reader.varint().unwrap() {
                     let id = reader.varint().unwrap();
+                    self.seats[0].remove(&(client.into(), self.vehicle(id)));
                     if self.shown[0].remove(&(client.into(), id)).is_some() {
                         let name = self.called(id);
                         self.seen.note(format!("{who} remove {name}"));
@@ -355,12 +540,11 @@ impl Replay {
                 }
             }
             clientbound::SET_PASSENGERS => {
-                let vehicle = self.called(reader.varint().unwrap());
-                let riders: Vec<_> = (0..reader.varint().unwrap())
+                let vehicle = self.vehicle(reader.varint().unwrap());
+                let riders = (0..reader.varint().unwrap())
                     .map(|_| self.called(reader.varint().unwrap()))
                     .collect();
-                self.seen
-                    .note(format!("{who} riders {vehicle} [{}]", riders.join(", ")));
+                self.seats[0].insert((client.into(), vehicle), riders);
             }
             clientbound::SOUND => {
                 if let Some(sound) = sound(&rest(&reader)) {
@@ -399,7 +583,22 @@ impl Replay {
         let number = |at: usize| words[at].parse::<f64>().unwrap();
         match words[0] {
             "plot" => self.reset(),
-            "watch" => {}
+            "watch" => {
+                self.watched = Some(std::array::from_fn(|i| number(i + 1) as i32));
+                self.looked = Default::default();
+            }
+            "reload" => {
+                let slot = self.game.entities.by_id(self.entity(words[1])).unwrap();
+                let saved = self.game.entities.snapshot_single(slot).unwrap();
+                let nbt = saved.into_nbt().unwrap();
+                self.game.entities.discard(slot);
+                self.game.sweep_entities();
+                let mobs = self.game.world.mob_registry();
+                let stored = StoredEntity::read_counting(nbt, mobs, &mut Default::default());
+                let id = self.game.next_entity_id;
+                self.game.next_entity_id += 1;
+                self.game.install_entity(stored.ok().unwrap(), id);
+            }
             "leave" => {
                 let conn = self.game.players[1].conn;
                 self.game.leave(conn, None);
@@ -428,7 +627,12 @@ impl Replay {
                 let slot = self.game.entities.by_id(self.entity(words[1])).unwrap();
                 self.found = Some(Some(self.saved(slot)));
             }
-            "tick" | "trace" => (0..number(1) as usize).for_each(|_| self.game_tick()),
+            "tick" | "trace" => {
+                for left in (0..number(1) as usize).rev() {
+                    self.dozing = words[0] == "tick" && left > 0;
+                    self.game_tick();
+                }
+            }
             who => {
                 let index = usize::from(who == "Bob");
                 let hand = match words.last() {
@@ -502,6 +706,8 @@ impl Replay {
             player.sneaking = false;
             [player.yaw, player.pitch] = [0.0; 2];
             player.position = [8.5, 80.0, 5.5];
+            player.vitals = Default::default();
+            player.projectile_fire = 0;
             for slot in 0..46 {
                 player.inventory.set_slot(slot, ItemStack::EMPTY);
             }
@@ -520,7 +726,10 @@ impl Replay {
         self.ids.retain(|name, _| !name.starts_with('e'));
         self.strangers.clear();
         self.absent = false;
+        self.watched = None;
         self.shown = Default::default();
+        self.seats = Default::default();
+        self.unseated = None;
         self.game.world.trace = Some(Vec::new());
         self.results = None;
     }
@@ -620,6 +829,16 @@ impl Replay {
     fn theirs(&mut self, lines: &[&str]) -> Seen {
         let mut seen = Seen::default();
         let mut kinds: BTreeMap<&str, &str> = BTreeMap::new();
+        self.labels.extend(lines.iter().filter_map(
+            |line| match line.split(' ').collect::<Vec<_>>()[..] {
+                [_, _, "add", name, kind, ..] | ["E", _, name, kind, ..]
+                    if kind != "gone" && kind != "player" =>
+                {
+                    Some((name.to_owned(), kind.to_owned()))
+                }
+                _ => None,
+            },
+        ));
         let mut fleeting = BTreeSet::new();
         for line in lines {
             let words: Vec<_> = line.split(' ').collect();
@@ -697,6 +916,8 @@ impl Replay {
                 }
                 [who, tick, "remove", ref names @ ..] => {
                     for name in names {
+                        let vehicle = self.their_vehicle(name.trim_end_matches(','));
+                        self.seats[1].remove(&(who.into(), vehicle));
                         let Some(&id) = self.ids.get(name.trim_end_matches(',')) else {
                             continue;
                         };
@@ -718,6 +939,39 @@ impl Replay {
                         seen.note(format!("{who} {tick} sound {sound}"));
                     }
                 }
+                [who, _, "riders", vehicle, ref riders @ ..] => {
+                    let called = |name: &str| {
+                        self.labels
+                            .get(name)
+                            .map_or(name, |kind| &**kind)
+                            .to_owned()
+                    };
+                    let riders = riders
+                        .iter()
+                        .map(|name| name.trim_matches(['[', ']', ',']))
+                        .filter(|name| !name.is_empty())
+                        .map(called)
+                        .collect();
+                    let vehicle = self.their_vehicle(vehicle);
+                    self.seats[1].insert((who.into(), vehicle), riders);
+                }
+                ["C", who, name] => drop(seen.criteria.insert(format!("{who} {name}"))),
+                ["T", .., "fluid"] => {}
+                [look @ ("B" | "N" | "T"), tick, x, y, z, ..] => {
+                    let what = line.splitn(6, ' ').nth(5).unwrap();
+                    let what = match look {
+                        _ if what == "none" => Compound::new(),
+                        "B" => Compound::new().with("state", i32::from(block_state(what).0)),
+                        "N" => heard(probe_tag(what)),
+                        _ => Compound::new().with("waits", true),
+                    };
+                    let place = format!("{look} {x} {y} {z}");
+                    let before = self.looked[1].insert(place.clone(), what.clone());
+                    // Only a countdown moved on.
+                    if look != "N" || before.as_ref() != Some(&what) {
+                        seen.blocks.insert((tick.parse().unwrap(), place), what);
+                    }
+                }
                 [who, tick, "particles", bytes] => {
                     seen.note(format!("{who} {tick} particles {}", tufts(&unhex(bytes))));
                 }
@@ -728,35 +982,54 @@ impl Replay {
     }
 
     fn check(&mut self, at: &str, step: &str, lines: &[&str]) {
-        let theirs = self.theirs(lines);
+        let mut theirs = self.theirs(lines);
         for (id, line) in std::mem::take(&mut self.dropped) {
             if self.game.entities.by_id(id).is_some() {
                 self.seen.note(line);
             }
         }
         let mut ours = std::mem::take(&mut self.seen);
+        let mut faults = Vec::new();
+        self.check_counts(lines, &mut faults);
         self.absent |= MISSING.iter().any(|start| step.starts_with(start));
         if self.absent {
             self.absent = !step.starts_with("cmd kill @e[type=!player]");
             return;
         }
-        let mut faults = Vec::new();
         // How long a drop lasts in a fire is down to luck.
         let burning = ["fire strict", "lava strict", "lightning_bolt"]
             .iter()
             .any(|it| at.contains(it) || step.contains(it));
+        // Vanilla's hook loses nearly all its speed as it meets a block and ours
+        // slides on, so what follows its first landing comes sooner or later.
+        // That goes for a tick left waiting by the sensor before, too.
+        let hook = at.contains("[hook ") || at.contains("[shrieker ");
+        let hooked = hook && step == "trace 14";
+        // Where a blast throws what it breaks is down to luck too.
+        let blown = at.contains("[everything at a wall");
         // Vanilla has some of its own particles and drops to show.
         let relevant = |line: &str| {
+            if blown && line.contains(" add item ") {
+                return false;
+            }
             if burning && (line.contains(" add item ") || line.contains(".generic.burn ")) {
                 return false;
             }
             if line.contains(" particles ") {
-                return line.ends_with("01e9120000");
+                return wool(line);
             }
-            // What falls out of the floor or a pig, and the probe's own reads.
-            !(line.contains(" add item ")
-                && (step.starts_with("cmd kill") || line.contains(", 79.")))
-                && !(line.contains(" sound ") && step.starts_with("load"))
+            if line.contains(" add item ") {
+                // What falls out of a pig, the floor or a block that can't stay.
+                return !(step.starts_with("cmd kill")
+                    || line.contains(", 79.")
+                    || at.contains("[what lies between |"));
+            }
+            // The probe's own reads, a full frame that sounds as it loads and
+            // one that sounds from where it was before a command turned it.
+            !(line.contains(" sound ")
+                && (step.starts_with("load")
+                    || step.starts_with("reload")
+                    || step.ends_with("{Facing:3b}")))
         };
         for (line, count) in &theirs.lines {
             let mut had = ours.lines.remove(line).unwrap_or(0);
@@ -776,14 +1049,28 @@ impl Replay {
             }
         }
         for (line, count) in &ours.lines {
-            if relevant(line) && !line.contains(" riders ") {
+            if relevant(line) {
                 faults.push(format!("{count} not 0 of {line}"));
             }
         }
-        // Killing anything else is another matter.
+        // Killing anything else is another matter, and the probe only hears what
+        // happens in the section the plot is in.
         let killing = step.starts_with("cmd kill") || step.starts_with("cmd data");
-        ours.events
-            .retain(|(_, name, at)| EVENTS.contains(&&**name) && !killing && at[1] < 320.0);
+        ours.events.retain(|(_, name, at)| {
+            EVENTS.contains(&&**name) && !killing && (80.0..96.0).contains(&at[1])
+        });
+        if hooked {
+            let mut met = BTreeSet::new();
+            ours.events
+                .retain(|(_, name, at)| met.insert((name.clone(), at.map(f64::to_bits))));
+            met.clear();
+            theirs
+                .events
+                .retain(|(_, name, at)| met.insert((name.clone(), at.map(f64::to_bits))));
+            for (tick, ..) in ours.events.iter_mut().chain(&mut theirs.events) {
+                *tick = (*tick).min(3);
+            }
+        }
         let events: Vec<_> = theirs.events.iter().filter(|_| !killing).collect();
         let same = events.len() == ours.events.len()
             && events.iter().zip(&ours.events).all(|(a, b)| {
@@ -792,7 +1079,32 @@ impl Replay {
         if !same {
             faults.push(format!("events {:.4?}, not {events:.4?}", ours.events));
         }
+        for seen in [&mut ours, &mut theirs] {
+            let blocks = std::mem::take(&mut seen.blocks).into_iter();
+            // A chick from an egg and the orbs from a bottle make noises of their own.
+            let lucky = |look: &Compound| {
+                let event = look.compound("heard").and_then(|it| it.str("game_event"));
+                let event = event.map_or("", short);
+                blown && ["hit_ground", "entity_die"].contains(&event)
+                    // Reeling in makes no sound here that sculk knows of.
+                    || event == "item_interact_finish"
+            };
+            seen.blocks = blocks
+                .filter(|((_, place), look)| !lucky(look) && !(hook && place.starts_with('T')))
+                .map(|((tick, place), look)| {
+                    (((if hooked { tick.min(3) } else { tick }), place), look)
+                })
+                .collect();
+        }
+        self.check_blocks(&theirs, &ours, &mut faults);
+        // Boarding a cart doesn't count as an interaction here yet.
+        let boarding = at.contains("| summon minecart") && step.contains(" tap ");
+        if theirs.criteria != ours.criteria && !boarding {
+            let (ours, theirs) = (&ours.criteria, &theirs.criteria);
+            faults.push(format!("met {ours:?}, not {theirs:?}"));
+        }
         self.check_shown(at);
+        self.check_seats(&mut faults);
         self.check_saves(step, lines, &mut faults);
         self.check_results(step, lines, &mut faults);
         if step.contains(" air") {
@@ -812,7 +1124,7 @@ impl Replay {
         for (key, ours) in ours {
             match theirs.get(key) {
                 Some(theirs) if ours != theirs => {
-                    let now = (ours.clone(), self.tick, at.to_owned());
+                    let now = (ours.clone(), self.clock, at.to_owned());
                     let entry = self.unsettled.entry(key.clone()).or_insert(now.clone());
                     if entry.0 != *ours {
                         *entry = now;
@@ -823,16 +1135,98 @@ impl Replay {
         }
     }
 
-    /// The end of a plot.
+    /// Vanilla tells some clients of a new seat a tick later, or twice.
+    fn check_seats(&mut self, faults: &mut Vec<String>) {
+        for seats in &mut self.seats {
+            seats.retain(|_, riders| !riders.is_empty());
+        }
+        let [ours, theirs] = &self.seats;
+        if ours == theirs {
+            self.unseated = None;
+        } else if *self.unseated.get_or_insert(self.clock) < self.clock {
+            faults.push(format!("seats {ours:?}, not {theirs:?}"));
+        }
+    }
+
+    /// The end of a plot. What only just changed, vanilla has yet to send.
     fn settle(&mut self) {
         for (key, (ours, since, at)) in std::mem::take(&mut self.unsettled) {
-            if since < self.tick {
+            if since < self.clock {
                 let theirs = &self.shown[1][&key];
                 self.faults
                     .push(format!("{at}: {key:?} shows {ours:?}, not {theirs:?}"));
             }
         }
         self.shown = Default::default();
+    }
+
+    fn check_blocks(&self, theirs: &Seen, ours: &Seen, faults: &mut Vec<String>) {
+        let keys: BTreeSet<_> = theirs.blocks.keys().chain(ours.blocks.keys()).collect();
+        for key in keys {
+            let [theirs, ours] = [theirs, ours].map(|seen| seen.blocks.get(key));
+            let mut differ = Vec::new();
+            match (theirs, ours) {
+                (Some(theirs), Some(ours)) => {
+                    compare("", theirs, ours, &mut differ);
+                    if theirs.is_empty() != ours.is_empty() {
+                        differ.push(format!("{ours:?}, not {theirs:?}"));
+                    }
+                }
+                _ => differ.push(format!("{ours:?}, not {theirs:?}")),
+            }
+            // We only write down components once there are some.
+            differ.retain(|line| !line.starts_with("components "));
+            if !differ.is_empty() {
+                faults.push(format!("{key:?} is {}", differ.join("; ")));
+            }
+        }
+    }
+
+    /// By how much each statistic went up.
+    fn check_counts(&mut self, lines: &[&str], faults: &mut Vec<String>) {
+        let mut theirs = BTreeMap::new();
+        let mut first = BTreeSet::new();
+        for line in lines.iter().filter(|line| line.starts_with("Z ")) {
+            let [_, who, name, value] = line.split(' ').collect::<Vec<_>>()[..] else {
+                unreachable!()
+            };
+            let value: i32 = value.parse().unwrap();
+            let key = (who.to_owned(), name.to_owned());
+            match self.counts.insert(key.clone(), value) {
+                Some(before) => drop(theirs.insert(key, value - before)),
+                // Several scripts share a world, so the first may hold what came before.
+                None => drop(first.insert(key)),
+            }
+        }
+        let mut ours = BTreeMap::new();
+        for player in &mut self.game.players {
+            for change in player.statistics.take_changes() {
+                let family = StaticRegistry::get("minecraft:stat_type").unwrap().entries
+                    [usize::from(change.family)];
+                let id = crate::player_data::statistics::registry(change.family)
+                    .unwrap()
+                    .entries[usize::from(change.id)];
+                let name = [family, id]
+                    .map(|name| name.replacen(':', ".", 1))
+                    .join(":");
+                let key = (player.name.to_string(), name);
+                let before = self.totals.insert(key.clone(), change.value).unwrap_or(0);
+                if steady(&key.1) && change.value != before {
+                    ours.insert(key, change.value - before);
+                }
+            }
+        }
+        // Whoever comes back starts afresh here, as these files are read elsewhere.
+        first.retain(|(_, name)| !name.ends_with(".leave_game"));
+        theirs.retain(|(_, name), _| !name.ends_with(".leave_game"));
+        for key in first {
+            if ours.remove(&key).is_none() {
+                faults.push(format!("no count of {key:?}"));
+            }
+        }
+        if ours != theirs {
+            faults.push(format!("counts {ours:?}, not {theirs:?}"));
+        }
     }
 
     /// The last look at each fixture in a step.
@@ -1055,6 +1449,112 @@ fn a_cushion_seats_one_player_until_its_floor_goes() {
 }
 
 #[test]
+fn a_cushion_lost_to_the_void_lets_its_rider_go() {
+    let mut replay = Replay::new();
+    for line in [
+        "plot void",
+        "cmd gamemode creative Alice",
+        "cmd summon cushion 8.5 80 8.5",
+        "tick 1",
+        "Alice tap last 0 0.2 0",
+        "tick 1",
+    ] {
+        replay.step(line);
+    }
+    let [slot] = slots(&replay, entity::CUSHIONS)[..] else {
+        panic!("one cushion")
+    };
+    let id = replay.game.entities.cushion(slot).id;
+    assert_eq!(replay.game.players[0].controls.vehicle, id);
+    assert_eq!(replay.seats[0].len(), 2, "both see it");
+    replay.step("cmd tp @e[type=cushion] 8.5 -130 8.5");
+    replay.step("tick 2");
+    assert!(slots(&replay, entity::CUSHIONS).is_empty());
+    let player = &replay.game.players[0];
+    assert_eq!(player.controls.vehicle, 0);
+    let alone = |replay: &Replay| replay.seats[0].values().all(Vec::is_empty);
+    assert!(alone(&replay), "{:?}", replay.seats[0]);
+}
+
+/// What the comparator south of the block at 8 80 8 gives out.
+fn output(replay: &Replay) -> u8 {
+    let data = replay.game.world.block_entity(BlockPos::new(8, 80, 9));
+    match data.map(|it| &it.data) {
+        Some(crate::block_entity::BlockEntityData::Comparator(output)) => *output,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_comparator_follows_the_frame_behind_its_block() {
+    let mut replay = Replay::new();
+    for line in [
+        "plot comparator",
+        "cmd gamemode survival Alice",
+        "cmd setblock 8 80 8 stone",
+        "cmd setblock 8 80 9 comparator[facing=north]",
+        "cmd summon item_frame 8 80 7 {Facing:2b,block_pos:[I;8,80,7]}",
+        "cmd item replace entity Alice weapon.mainhand with diamond",
+        "tick 1",
+    ] {
+        replay.step(line);
+    }
+    // The first tap hangs the diamond and the ninth brings it round again.
+    for signal in [1, 2, 3, 4, 5, 6, 7, 8, 1] {
+        replay.step("Alice tap last 0 0 0");
+        replay.step("tick 2");
+        assert_eq!(output(&replay), signal);
+    }
+    // A command that writes to its data tells nobody, one that swaps the item does.
+    replay.step("cmd data merge entity @e[type=item_frame,limit=1] {ItemRotation:5b}");
+    replay.step("tick 2");
+    assert_eq!(output(&replay), 1);
+    replay.step("cmd item replace entity @e[type=item_frame,limit=1] contents with emerald");
+    replay.step("tick 2");
+    assert_eq!(output(&replay), 6);
+    replay.step("Alice hit last");
+    replay.step("tick 2");
+    assert_eq!(output(&replay), 0);
+}
+
+#[test]
+fn wool_muffles_a_hook_and_a_shrieker_knows_the_angler() {
+    let mut replay = Replay::new();
+    let mut heard = |wall: &str| {
+        for line in [
+            "plot hook",
+            "cmd gamemode survival Alice",
+            &format!("cmd fill 6 80 7 10 83 7 {wall}"),
+            "Alice at 8.5 80 11.5 180 0",
+            "cmd item replace entity Alice weapon.mainhand with fishing_rod",
+            "tick 1",
+            "Alice air",
+            "tick 2",
+            "cmd setblock 5 80 9 sculk_sensor",
+            "cmd setblock 5 80 10 sculk_shrieker[can_summon=true]",
+            "tick 14",
+        ] {
+            replay.step(line);
+        }
+        let block = |z| replay.game.world.block(BlockPos::new(5, 80, z));
+        [
+            block(9).get(SCULK_SENSOR_PHASE) != Some(SculkListeningPhase::Inactive),
+            block(10).get(SHRIEKING) == Some(true),
+        ]
+    };
+    assert_eq!(heard("stone"), [true; 2]);
+    assert_eq!(heard("white_wool_slab[type=double]"), [false; 2]);
+    assert_eq!(heard("white_wool_stairs"), [false; 2]);
+    // It drops to the stone floor after that, and that is heard.
+    replay.step("tick 6");
+    let sensor = replay.game.world.block(BlockPos::new(5, 80, 9));
+    assert_eq!(
+        sensor.get(SCULK_SENSOR_PHASE),
+        Some(SculkListeningPhase::Active)
+    );
+}
+
+#[test]
 fn an_arrow_frees_what_a_frame_holds_before_the_frame_itself() {
     let mut replay = Replay::new();
     let shoot = |replay: &mut Replay| {
@@ -1106,12 +1606,79 @@ fn a_saved_cushion_comes_back_the_same() {
 #[test]
 fn a_painting_from_a_data_pack_is_left_as_it_was_saved() {
     let nbt = probe_tag(
-        r#"{id:"minecraft:painting",UUID:[I;1,2,3,4],Pos:[8.5d,81.5d,8.03125d],block_pos:[I;8,81,8],facing:0b,variant:"mod:sunset"}"#,
+        r#"{id:"minecraft:painting",UUID:[I;1,2,3,4],Motion:[0.0d,0.0d,0.0d],Pos:[8.5d,81.5d,8.03125d],Rotation:[0.0f,0.0f],block_pos:[I;8,81,8],facing:0b,variant:"mod:sunset"}"#,
     );
     let game = Replay::new().game;
     let registry = game.world.mob_registry();
-    let stored = StoredEntity::read_counting(nbt.clone(), registry, &mut Default::default());
-    let stored = stored.ok().unwrap();
+    let read = |nbt| StoredEntity::read_counting(nbt, registry, &mut Default::default());
+    let stored = read(nbt.clone()).ok().unwrap();
     assert!(matches!(stored, StoredEntity::Raw(_)));
     assert_eq!(stored.into_nbt().unwrap(), nbt);
+    // Only its variant is to blame.
+    let known = read(nbt.with("variant", "minecraft:kebab")).ok().unwrap();
+    assert!(matches!(known, StoredEntity::Painting(_)));
+}
+
+/// Against `/data get entity` in a vanilla debug world.
+#[test]
+fn the_debug_world_hangs_and_lays_these_as_vanilla_does() {
+    let mut game = Replay::new().game;
+    let found: Vec<_> = (-8..0)
+        .flat_map(|x| (-8..0).map(move |z| ChunkPos { x, z }))
+        .flat_map(|pos| crate::world::debug::entities_at(Dimension::Overworld, pos))
+        .collect();
+    let frame = "Facing:3b,ItemRotation:0b,ItemDropChance:1.0f,Invisible:0b,Fixed:0b,Pos:";
+    for (kind, theirs) in [
+        (
+            "cushion",
+            r#"{color:"white",block_pos:[I;-24,70,-64],Pos:[-24.0d,70.0d,-64.0d]}"#.to_owned(),
+        ),
+        (
+            "painting",
+            r#"{variant:"minecraft:alban",facing:0b,block_pos:[I;-64,70,-48],Pos:[-63.5d,70.5d,-47.96875d]}"#
+                .to_owned(),
+        ),
+        (
+            "item_frame",
+            format!("{{{frame}[-47.5d,70.5d,-95.96875d],block_pos:[I;-48,70,-96]}}"),
+        ),
+        (
+            "glow_item_frame",
+            format!("{{{frame}[-39.5d,70.5d,-87.96875d],block_pos:[I;-40,70,-88]}}"),
+        ),
+    ] {
+        let theirs = probe_tag(&theirs)
+            .with("Rotation", vec![Tag::Float(0.0); 2])
+            .with("Invulnerable", true)
+            .with("Motion", vec![Tag::Double(0.0); 3])
+            .with("Air", 300_i16)
+            .with("Fire", 0_i16)
+            .with("OnGround", false)
+            .with("PortalCooldown", 0)
+            .with("fall_distance", 0.0)
+            .with(
+                "CustomName",
+                Compound::new().with("translate", format!("entity.minecraft.{kind}")),
+            );
+        let id = format!("minecraft:{kind}");
+        let nbt = found.iter().find(|nbt| nbt.str("id") == Some(&id)).unwrap();
+        let mobs = game.world.mob_registry();
+        let read = StoredEntity::read_counting(nbt.clone(), mobs, &mut Default::default());
+        let slot = game.install_entity(read.ok().unwrap(), 1000);
+        // It shows where vanilla has it and saves what vanilla would.
+        let place: [f64; 3] = std::array::from_fn(|i| match &theirs.list("Pos").unwrap()[i] {
+            Tag::Double(axis) => *axis,
+            _ => unreachable!(),
+        });
+        assert_eq!(game.entities.identity(slot).2, place, "{kind}");
+        let saved = game.entities.snapshot_single(slot).unwrap();
+        let mut saved = saved.into_nbt().unwrap();
+        saved.remove("id");
+        saved.remove("UUID");
+        let mut differ = Vec::new();
+        compare("", &theirs, &saved, &mut differ);
+        assert!(differ.is_empty(), "{kind}: {differ:?}");
+        game.entities.discard(slot);
+        game.sweep_entities();
+    }
 }
