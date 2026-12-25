@@ -7,6 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use glowberry_data::block;
 use glowberry_features::Worldgen;
 use glowberry_protocol::packets::block::BlockPos;
 
@@ -227,17 +228,17 @@ fn a_waiting_move_keeps_its_destination() {
 
 /// Swaps the byte that names how a stored chunk is compressed, and returns
 /// the one that was there.
-fn swap_compression(world: &Path, x: i32, new: u8) -> u8 {
+fn swap_compression(world: &Path, [x, z]: [i32; 2], new: u8) -> u8 {
     let region = Dimension::Overworld.folder(world);
-    let region = region.join(format!("region/r.{}.0.mca", x >> 5));
+    let region = region.join(format!("region/r.{}.{}.mca", x >> 5, z >> 5));
     let file = fs::File::options().read(true).write(true).open(region);
     let file = file.unwrap();
     let mut location = [0; 4];
-    file.read_exact_at(&mut location, (x & 31) as u64 * 4)
-        .unwrap();
+    let index = (x & 31) + (z & 31) * 32;
+    file.read_exact_at(&mut location, index as u64 * 4).unwrap();
     let at = u64::from(u32::from_be_bytes(location) >> 8) * 4096 + 4;
     let mut old = [0];
-    assert_ne!(at, 4, "chunk {x} was never saved");
+    assert_ne!(at, 4, "chunk {x} {z} was never saved");
     file.read_exact_at(&mut old, at).unwrap();
     file.write_all_at(&[new], at).unwrap();
     old[0]
@@ -259,14 +260,14 @@ fn damaged() -> (Replay, u8) {
         assert_eq!(count(&mut replay, &format!("setblock {at} {CHEST}")), 1);
     }
     let mut good = 0;
-    let replay = reopen(replay, |dir| good = swap_compression(dir, 1, 0x7f));
+    let replay = reopen(replay, |dir| good = swap_compression(dir, [1, 0], 0x7f));
     (replay, good)
 }
 
 /// Every chest [`damaged`] put down has its diamonds after a restart.
 fn chests_survive(replay: Replay, good: u8) {
     let mut replay = reopen(replay, |dir| {
-        assert_eq!(swap_compression(dir, 1, good), 0x7f);
+        assert_eq!(swap_compression(dir, [1, 0], good), 0x7f);
     });
     replay.wait(0.);
     for at in ["0 -60 0", "20 -60 0", "48 -60 0"] {
@@ -331,4 +332,95 @@ fn a_chunk_two_areas_share_is_read_once() {
     let apart = "clone 0 -60 0 4399 -60 0 0 -60 32";
     let (replies, _) = replay.value(apart);
     assert_eq!(super::super::replay::plain(&replies[0]), super::TOO_FAR);
+}
+
+/// A layout with a spruce that writes past every piece's box.
+struct Overhang {
+    command: &'static str,
+    /// Loads every chunk the boxes are in and not [`Self::chunk`].
+    forced: &'static str,
+    /// A chunk that only its leaves get to.
+    chunk: [i32; 2],
+}
+
+/// A spruce at 10516 -60 -47.
+const VILLAGE: Overhang = Overhang {
+    command: "place structure village_taiga 10512 -60 0",
+    forced: "10496 -16 10543 31",
+    chunk: [657, -4],
+};
+/// A spruce at 4768 -60 -1.
+const STREET: Overhang = Overhang {
+    command: "place jigsaw village/taiga/streets street 3 4800 -60 0",
+    forced: "4800 -16 4815 15",
+    chunk: [297, -1],
+};
+impl Overhang {
+    fn force_chunk(&self, replay: &mut Replay) {
+        let [x, z] = self.chunk.map(|n| n * 16);
+        force(replay, &[&format!("{x} {z}")]);
+    }
+
+    fn is_whole_with_a_missing_neighbour(&self) {
+        let mut replay = flat();
+        force(&mut replay, &[self.forced]);
+        let [x, z] = self.chunk;
+        assert!(replay.game.world.loaded(ChunkPos { x, z }).is_none());
+        assert_eq!(count(&mut replay, self.command), 1);
+        self.force_chunk(&mut replay);
+        let mut blocks = ground(&replay, self.chunk);
+        let leaves = |state: BlockState| state.block() == block::SPRUCE_LEAVES.block();
+        assert!(blocks.any(leaves), "the leaves past the edge were lost");
+    }
+
+    fn is_refused_with_an_unreadable_neighbour(&self) {
+        let mut replay = flat();
+        self.force_chunk(&mut replay);
+        replay.run("forceload remove all");
+        let mut replay = reopen(replay, |dir| {
+            swap_compression(dir, self.chunk, 0x7f);
+        });
+        // Someone has to hear why.
+        replay.join("Alice");
+        force(&mut replay, &[self.forced]);
+        let forced: Vec<_> = replay.game.world.forced.chunks().to_vec();
+        let blocks = |replay: &Replay| -> Vec<BlockState> {
+            let chunks = forced.iter();
+            chunks.flat_map(|at| ground(replay, [at.x, at.z])).collect()
+        };
+        let before = blocks(&replay);
+        let (replies, [ok, _]) = replay.value(self.command);
+        let said: String = replies.iter().map(super::super::replay::plain).collect();
+        assert_eq!(ok, "0");
+        assert!(said.contains("can't be read"), "{said}");
+        assert!(before == blocks(&replay), "it was half placed");
+    }
+}
+
+/// The lowest blocks of a loaded chunk.
+fn ground(replay: &Replay, [x, z]: [i32; 2]) -> impl Iterator<Item = BlockState> {
+    let world = &replay.game.world;
+    assert!(world.loaded(ChunkPos { x, z }).is_some());
+    let cells = (-64..-40).flat_map(|y| (0..256).map(move |n| [n & 15, y, n >> 4]));
+    cells.map(move |[dx, y, dz]| world.block(BlockPos::new(x * 16 + dx, y, z * 16 + dz)))
+}
+
+#[test]
+fn a_structures_tree_keeps_the_leaves_past_its_edge() {
+    VILLAGE.is_whole_with_a_missing_neighbour();
+}
+
+#[test]
+fn a_jigsaws_tree_keeps_the_leaves_past_its_edge() {
+    STREET.is_whole_with_a_missing_neighbour();
+}
+
+#[test]
+fn a_structure_is_refused_if_a_tree_reaches_an_unreadable_chunk() {
+    VILLAGE.is_refused_with_an_unreadable_neighbour();
+}
+
+#[test]
+fn a_jigsaw_is_refused_if_a_tree_reaches_an_unreadable_chunk() {
+    STREET.is_refused_with_an_unreadable_neighbour();
 }

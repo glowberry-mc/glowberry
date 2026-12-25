@@ -484,6 +484,18 @@ pub fn bounds(pieces: &[Piece]) -> Bounds {
         .expect("a start has pieces")
 }
 
+/// How far the features among these pieces can reach. Their own bounds are
+/// one block, and a tree at the edge writes past the box around every piece.
+///
+/// A ruined portal spreads netherrack past its box too, but in vanilla that
+/// stops at a chunk nobody has loaded.
+pub fn overhangs(pieces: &[Piece]) -> impl Iterator<Item = Bounds> {
+    pieces.iter().filter_map(|piece| match &piece.kind {
+        PieceKind::Jigsaw(layout) => layout.overhang(),
+        _ => None,
+    })
+}
+
 impl Start {
     pub fn id(&self) -> &'static str {
         bake::structure(usize::from(self.structure)).id()

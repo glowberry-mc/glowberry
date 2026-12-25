@@ -527,6 +527,7 @@ replays! {
     dimensions "dimensions",
     biomes "biomes",
     gaps "gaps",
+    overhangs "overhangs" by worn,
     template "template" by unseeded,
     jigsaw "jigsaw" by unseeded,
     features_first "features-0" by grown,
