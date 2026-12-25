@@ -1149,48 +1149,8 @@ impl Game {
             player.add_exhaustion(cost);
         }
         let horizontal = (delta[0] * delta[0] + delta[2] * delta[2]).sqrt();
-        if player.game_mode != GameMode::Spectator
-            && !player.flying
-            && (player.on_ground || in_water)
-        {
-            use glowberry_data::game_event::{HIT_GROUND, STEP, SWIM};
-            if in_water
-                && self.world.listening()
-                && !crate::entity::physics::in_water(&self.world, [from[0], from[1] + 0.1, from[2]])
-            {
-                self.world.game_event(
-                    &self.rules,
-                    glowberry_data::game_event::SPLASH,
-                    to,
-                    false,
-                    None,
-                );
-            }
-            let landing = !was_on_ground && player.on_ground && player.vitals.fall_distance > 0.;
-            // Careful feet make no steps at all.
-            if !(player.sneaking && player.on_ground) {
-                player.step_distance += horizontal as f32 * 0.6;
-            }
-            if landing || player.step_distance > 1. {
-                if player.step_distance > 1. {
-                    player.step_distance = player.step_distance.fract();
-                }
-                let event = if in_water {
-                    SWIM
-                } else if landing {
-                    HIT_GROUND
-                } else {
-                    STEP
-                };
-                if in_water {
-                    self.world
-                        .game_event(&self.rules, event, to, player.sneaking, None);
-                } else {
-                    self.world
-                        .foot_event(&self.rules, event, to, from, 0.3, player.sneaking);
-                }
-            }
-        }
+        self.player_tread(index, from, was_on_ground, in_water);
+        let player = &mut self.players[index];
         let centimetres = |d: f64| (d * 100.0).round() as i32;
         if player.motion.wet() {
             // Wading counts horizontal travel. A swimmer also pays for diving.
@@ -1309,7 +1269,15 @@ impl Game {
                 self.players[index].bounce(rule);
             }
             if rule != crate::block::LandingRule::Slime {
-                self.hurt_from_landing(index, vitals::Landing { distance, rule });
+                let landing = vitals::Landing { distance, rule };
+                let falls = [
+                    "minecraft:entity.player.small_fall",
+                    "minecraft:entity.player.big_fall",
+                ];
+                self.cushion(landing, to, falls, super::footsteps::PLAYER, Some(index));
+                if let Some(damage) = self.hurt_from_landing(index, landing) {
+                    self.player_crash(index, damage);
+                }
             }
         }
         if crate::entity::mob::block_at(from) != crate::entity::mob::block_at(to) {
@@ -1317,15 +1285,20 @@ impl Game {
         }
     }
 
-    pub(super) fn hurt_from_landing(&mut self, index: usize, landing: vitals::Landing) {
+    /// How much a landing hurt, if it did.
+    pub(super) fn hurt_from_landing(
+        &mut self,
+        index: usize,
+        landing: vitals::Landing,
+    ) -> Option<f32> {
         let player = &self.players[index];
-        if !player.may_fly() {
-            let (kind, damage) = landing.damage(player.fall_care(), player.crouching());
-            if damage > 0.0 {
-                self.players[index].vitals.last_fall_distance = landing.distance;
-                self.hurt(index, kind, damage);
-            }
+        let (kind, damage) = landing.damage(player.fall_care(), player.crouching());
+        if player.may_fly() || damage <= 0. {
+            return None;
         }
+        self.players[index].vitals.last_fall_distance = landing.distance;
+        self.hurt(index, kind, damage);
+        Some(damage)
     }
 
     pub(super) fn land_on_block(
@@ -1863,6 +1836,7 @@ impl Game {
         stats.reset(glowberry_data::custom_stat::TIME_SINCE_DEATH);
         stats.reset(glowberry_data::custom_stat::TIME_SINCE_REST);
         self.players[index].record_death(self.world.dimension());
+        self.company_felled(index);
         self.release_leads(self.players[index].entity_id);
         self.cut_line(index);
         let index = if self.guest.is_some() {

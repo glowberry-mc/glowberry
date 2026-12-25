@@ -1,0 +1,31 @@
+# What a floor and whatever lies on it sound like, under a villager, which
+# takes the block's own sound, and a cow, which has a sound to itself.
+
+each grass_block gravel sand white_wool oak_planks glass iron_block soul_sand slime_block honey_block mud moss_block snow_block powder_snow amethyst_block netherrack nether_wart_block bamboo_planks cherry_planks scaffolding brittle_ice farmland dirt_path sculk wet_sponge anvil oak_leaves crimson_nylium
+case floor_%
+fill -10 -1 -4 10 -1 4 %
+mob villager -8.5 0.5 0.5 {NoAI:1b}
+move 1 0 -0.7 0
+move 10 0.4 -0.08 0
+
+each white_carpet moss_carpet pale_moss_carpet snow[layers=1] snow[layers=2] snow[layers=5] snow[layers=8] nether_sprouts warped_roots crimson_roots resin_clump[down=true] sculk_vein[down=true] glow_lichen[down=true] pink_petals wildflowers leaf_litter small_amethyst_bud medium_amethyst_bud lily_pad short_grass fern dandelion sweet_berry_bush torch rail stone_pressure_plate redstone_wire cobweb vine[down=true] oak_slab oak_trapdoor
+case cover_%
+fill -10 0 -4 10 0 4 %
+mob villager -8.5 1.2 0.5 {NoAI:1b}
+move 1 0 -1.4 0
+move 12 0.4 -0.08 0
+
+each white_carpet snow[layers=1] snow[layers=2] nether_sprouts resin_clump[down=true] pink_petals leaf_litter lily_pad small_amethyst_bud short_grass
+case cow_%
+fill -10 0 -4 10 0 4 %
+mob cow -8.5 1.2 0.5 {NoAI:1b}
+move 1 0 -1.4 0
+move 12 0.4 -0.08 0
+
+each white_carpet pink_petals snow[layers=1]
+case wool_under_%
+fill -10 -1 -4 10 -1 4 white_wool
+fill -10 0 -4 10 0 4 %
+mob villager -8.5 1.2 0.5 {NoAI:1b}
+move 1 0 -1.4 0
+move 8 0.4 -0.08 0

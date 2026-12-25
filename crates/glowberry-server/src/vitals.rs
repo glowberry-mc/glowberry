@@ -251,6 +251,7 @@ impl Landing {
         // honey reduce the damage after that allowance.
         let (distance, multiplier) = match self.rule {
             LandingRule::Cushioned | LandingRule::Sticky => (self.distance, 0.2),
+            LandingRule::Powder => (self.distance, 0.0),
             LandingRule::Slime if !crouching => (self.distance, 0.0),
             LandingRule::Bed => (self.distance * 0.5, 1.0),
             _ => (self.distance, 1.0),

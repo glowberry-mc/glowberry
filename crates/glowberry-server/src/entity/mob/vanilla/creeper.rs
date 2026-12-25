@@ -53,7 +53,7 @@ pub(super) static CREEPER: MobType = MobType {
         ambient: "",
         hurt: "minecraft:entity.creeper.hurt",
         death: "minecraft:entity.creeper.death",
-        step: "minecraft:entity.creeper.step",
+        ..MobSounds::BLOCK
     },
     hooks: MobHooks {
         avoids: Some((

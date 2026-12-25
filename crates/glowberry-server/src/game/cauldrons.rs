@@ -270,7 +270,7 @@ impl Game {
             return;
         }
         let (pos, silent) = (mob.pos, mob.flags.silent());
-        let category = if mob.ty.hostile.is_some() { 5 } else { 6 };
+        let category = mob.sound_source();
         let contact = self.world.block_contact(mob.bbox(), mob.fire > 0);
         let fire_immune = mob.ty.hooks.fire_immune;
         self.entity_portal(slot, contact.portal);

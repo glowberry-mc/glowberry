@@ -19,6 +19,7 @@ pub(super) static MUSHROOM_COW: MobType = MobType {
         ..COW.breeding.unwrap()
     }),
     hooks: MobHooks {
+        comfort: Some(Comfort::Home(glowberry_data::block::MYCELIUM)),
         voice_volume: COW.hooks.voice_volume,
         item_use: Some(ItemUse::Farm(farm::mooshroom)),
         interact: Some(|mob, item, rng| {
@@ -88,7 +89,7 @@ pub(super) static WITCH_TYPE: MobType = MobType {
         ambient: "minecraft:entity.witch.ambient",
         hurt: "minecraft:entity.witch.hurt",
         death: "minecraft:entity.witch.death",
-        step: "",
+        ..MobSounds::BLOCK
     },
     hooks: MobHooks {
         attack: Some(AttackGoal::Witch),
@@ -130,11 +131,21 @@ pub(super) const SKELETON_HORSE: MobType = MobType {
     natural_spawn: None,
     breeding: None,
     food: None,
-    sounds: &sounds!("skeleton_horse"),
+    sounds: &MobSounds {
+        footstep: mounts::BONY_HOOVES,
+        noises: |_| &Noises {
+            swim: "minecraft:entity.skeleton_horse.swim",
+            stroke: |volume| (volume * 25.).min(0.1),
+            ..mounts::NOISES
+        },
+        ..sounds!("skeleton_horse", OWN)
+    },
     hooks: MobHooks {
+        comfort: Some(Comfort::Home(glowberry_data::block::GRASS_BLOCK)),
         cluster_limit: 6,
         water_drag: 0.96,
         mount: Some(mounts::Kind::Skeleton),
+        heavy_landing: Some(mounts::LANDING),
         metadata: Some(|mob, values| {
             let tame = mob
                 .extra
@@ -146,9 +157,7 @@ pub(super) const SKELETON_HORSE: MobType = MobType {
         read_field: Some(|mob, key, value| {
             match key {
                 "SkeletonTrap" => mob.state[0] = u8::from(value.as_bool().unwrap_or(false)),
-                "SkeletonTrapTime" => {
-                    mob.state[1..].copy_from_slice(&value.as_int().unwrap_or(0).to_ne_bytes())
-                }
+                "SkeletonTrapTime" => set_trap_age(mob, value.as_int().unwrap_or(0)),
                 _ => return false,
             }
             true
@@ -162,6 +171,13 @@ pub(super) const SKELETON_HORSE: MobType = MobType {
     ..COW
 };
 
+/// How long a trap has waited, in the three bytes before its hoof count.
 pub fn trap_age(mob: &Mob) -> i32 {
-    i32::from_ne_bytes(mob.state[1..].try_into().unwrap())
+    let [_, a, b, c, _] = mob.state;
+    i32::from_le_bytes([a, b, c, 0])
+}
+
+pub fn set_trap_age(mob: &mut Mob, age: i32) {
+    let [a, b, c, _] = age.clamp(0, 0xff_ffff).to_le_bytes();
+    mob.state[1..4].copy_from_slice(&[a, b, c]);
 }

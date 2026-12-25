@@ -71,13 +71,21 @@ pub(super) fn register(registry: &mut MobRegistry) {
     mounts::register(registry);
 }
 
+/// The sounds named after a mob. It steps with its own unless a second
+/// argument picks another of the [`MobSounds`] to start from.
 macro_rules! sounds {
     ($animal:literal) => {
+        MobSounds {
+            step: concat!("minecraft:entity.", $animal, ".step"),
+            ..sounds!($animal, OWN)
+        }
+    };
+    ($animal:literal, $base:ident) => {
         MobSounds {
             ambient: concat!("minecraft:entity.", $animal, ".ambient"),
             hurt: concat!("minecraft:entity.", $animal, ".hurt"),
             death: concat!("minecraft:entity.", $animal, ".death"),
-            step: concat!("minecraft:entity.", $animal, ".step"),
+            ..MobSounds::$base
         }
     };
 }
@@ -90,6 +98,7 @@ pub(crate) mod bee;
 pub(crate) mod blaze;
 pub(crate) mod breeze;
 pub(crate) mod companions;
+pub(crate) mod company;
 pub(crate) mod copper;
 pub(crate) mod creaking;
 pub(crate) mod creeper;
@@ -421,9 +430,7 @@ fn cow_sound(mob: &Mob, sound: MobSound) -> &'static str {
 fn chicken_sound(mob: &Mob, sound: MobSound) -> &'static str {
     let sounds = if mob.age < 0 {
         &sounds!("baby_chicken")
-    } else if !matches!(sound, MobSound::Step)
-        && mob.ty.variant_name(mob.voice, true) == Some("minecraft:picky")
-    {
+    } else if mob.ty.variant_name(mob.voice, true) == Some("minecraft:picky") {
         &sounds!("chicken_picky")
     } else {
         mob.ty.sounds

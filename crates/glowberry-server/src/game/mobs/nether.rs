@@ -1,4 +1,5 @@
 use glowberry_data::{Aabb, BlockId, EntityTypeId, ItemId, TagKey, tags};
+use glowberry_nbt::Compound;
 use glowberry_protocol::{
     encode,
     item::ItemStack,
@@ -22,6 +23,7 @@ use crate::{
         item::NEVER_PICK_UP,
         mob::{
             BABY_AGE, anger, block_at,
+            company::{ANGRY_WITH_ALL, flees, set_mood},
             nether::{
                 ADMIRE_DISABLED, ADMIRES, ANGRY_AT, BRUTE, BRUTE_HOME, HOGLIN, INGOT, PIGLIN,
                 ZOGLIN, ZOMBIFIED, conversion_time, equip_brute, forget, immune_to_conversion,
@@ -30,16 +32,31 @@ use crate::{
         },
         saved::{read_uuid, uuid_words},
     },
-    game::ray::Ray,
+    game::{effects::Living, ray::Ray},
     loot,
     rng::Rng,
     vitals::DamageKind,
 };
 
+/// The game tick on which it took a fancy to the gold it is after.
+const SINCE: &str = "glowberry:since";
+/// It gives up on gold it can't get to after this long, and won't go to any
+/// for nearly as long again.
+const PATIENCE: i64 = 203;
+const DESPAIR: i64 = 201;
+/// Marks that as the reason, so it still takes what comes within its grasp.
+const GAVE_UP: &str = "glowberry:gave_up";
+
+/// Whether it wants nothing to do with gold.
+fn spurns_gold(mob: &Mob) -> bool {
+    memory(mob, ADMIRE_DISABLED).is_some_and(|entry| !entry.contains(GAVE_UP))
+}
+
 pub(crate) fn piglin_may_target(mob: &Mob, player: &Player) -> bool {
     let mut armour = crate::inventory::ARMOUR;
     mob.age >= 0
         && (piglin_angry_at(mob, player)
+            || memory(mob, ANGRY_WITH_ALL).is_some()
             || !armour.any(|slot| {
                 item_has_tag(
                     player.inventory.slot(slot).item(),
@@ -63,16 +80,7 @@ impl Game {
             return;
         }
         match self.entities.mob(slot).type_id.name() {
-            PIGLIN => self.piglin_hurt(slot, player),
-            BRUTE => {
-                let uuid = self.players[player].uuid.as_u128();
-                remember(
-                    self.entities.mob_mut(slot),
-                    ANGRY_AT,
-                    uuid_words(uuid),
-                    Some(600),
-                );
-            }
+            PIGLIN | BRUTE | HOGLIN => self.company_struck(slot, Living::Player(player)),
             _ if self.entities.mob(slot).ty.hooks.shy_in_light => self.retaliate(slot, player),
             _ => {}
         }
@@ -248,7 +256,7 @@ impl Game {
         }
         replacement.age = if mob.age < 0 { BABY_AGE } else { 0 };
         if let Some(data) = &mob.extra {
-            let mut kept = glowberry_nbt::Compound::new();
+            let mut kept = Compound::new();
             for key in [
                 "CustomName",
                 "CustomNameVisible",
@@ -310,7 +318,11 @@ impl Game {
         // Stagger the repellent sensors when a group loads together.
         if mob.ticks == 0 || (mob.ticks.wrapping_add(mob.id as u32)).is_multiple_of(20) {
             mob.state[4] = 0;
-            if let Some(repellent) = nearest_hoglin_repellent(&self.world, block_at(mob.pos)) {
+            if let Some(repellent) = nearest_repellent(
+                &self.world,
+                block_at(mob.pos),
+                tags::block::HOGLIN_REPELLENTS,
+            ) {
                 mob.state[3] = 200;
                 let dx = mob.pos[0] - (f64::from(repellent.x) + 0.5);
                 let dz = mob.pos[2] - (f64::from(repellent.z) + 0.5);
@@ -318,7 +330,7 @@ impl Game {
                     ((dz.atan2(dx).to_degrees() + 22.5).rem_euclid(360.0) / 45.0) as u8 + 1;
             }
         }
-        if mob.state[3] == 0 && mob.goals.in_love() == 0 && mob.age >= 0 {
+        if !hoglin_pacified(mob) && mob.goals.in_love() == 0 {
             return None;
         }
         mob.set_aggressive(false);
@@ -338,7 +350,28 @@ impl Game {
         }))
     }
 
-    pub(super) fn hoglin_attack(&mut self, slot: Slot, index: usize, adult_damage: f32) {
+    /// An idle piglin keeps away from soul fire. It looks for some once a
+    /// second and walks on until it is out of range.
+    pub(super) fn piglin_avoidance(&mut self, slot: Slot) -> Option<Target> {
+        let mob = self.entities.mob(slot);
+        if !mob.ticks.wrapping_add(mob.id as u32).is_multiple_of(20) || mob.type_id.name() != PIGLIN
+        {
+            return None;
+        }
+        let fire = nearest_repellent(
+            &self.world,
+            block_at(mob.pos),
+            tags::block::PIGLIN_REPELLENTS,
+        )?;
+        let at = [
+            f64::from(fire.x) + 0.5,
+            f64::from(fire.y),
+            f64::from(fire.z) + 0.5,
+        ];
+        Some(super::companions::flee(mob.pos, at, 1.))
+    }
+
+    pub(super) fn hoglin_attack(&mut self, slot: Slot, victim: Living, adult_damage: f32) {
         let mob = self.entities.mob(slot);
         let adult = mob.age >= 0;
         let fallback = if adult { adult_damage } else { 0.5 };
@@ -367,33 +400,47 @@ impl Game {
                 event: 4,
             }),
         );
+        let index = match victim {
+            Living::Player(index) => index,
+            Living::Mob(prey) => {
+                let kind = DamageKind::MobAttack.registry_name();
+                if self.damage_mob(prey, damage, kind, Some(source), 0, false) {
+                    let there = self.entities.mob(prey);
+                    let power = knockback - 1. + there.knockback_scale();
+                    if adult && power > 0. {
+                        let push = self.hoglin_toss(there.pos, source.1, power);
+                        let there = self.entities.mob_mut(prey);
+                        there.vel = std::array::from_fn(|i| there.vel[i] + push[i]);
+                    }
+                    self.hoglin_struck(slot, prey);
+                }
+                return;
+            }
+            Living::Stand(_) => return,
+        };
         let mut hit = super::HitSource::melee(Some(source));
         if adult {
-            hit.push = self.hoglin_toss(index, source.1, knockback);
+            let player = &self.players[index];
+            let resistance = crate::inventory::ARMOUR
+                .map(|slot| {
+                    crate::enchantments::attribute_value(
+                        player.inventory.slot(slot),
+                        crate::enchantments::armour_mask(slot),
+                        "minecraft:knockback_resistance",
+                        0.0,
+                    )
+                })
+                .sum::<f64>();
+            let power = knockback - resistance.clamp(0.0, 1.0);
+            if power > 0. {
+                hit.push = self.hoglin_toss(self.players[index].position, source.1, power);
+            }
         }
         self.hurt_with_source(index, DamageKind::MobAttack, damage, hit);
     }
 
-    fn hoglin_toss(&mut self, index: usize, origin: [f64; 3], knockback: f64) -> [f64; 3] {
-        let player = &self.players[index];
-        let resistance = crate::inventory::ARMOUR
-            .map(|slot| {
-                crate::enchantments::attribute_value(
-                    player.inventory.slot(slot),
-                    crate::enchantments::armour_mask(slot),
-                    "minecraft:knockback_resistance",
-                    0.0,
-                )
-            })
-            .sum::<f64>();
-        let power = knockback - resistance.clamp(0.0, 1.0);
-        if power <= 0.0 {
-            return [0.0; 3];
-        }
-        let [dx, dz] = [
-            player.position[0] - origin[0],
-            player.position[2] - origin[2],
-        ];
+    fn hoglin_toss(&mut self, victim: [f64; 3], origin: [f64; 3], power: f64) -> [f64; 3] {
+        let [dx, dz] = [victim[0] - origin[0], victim[2] - origin[2]];
         let angle = self.rng.between(-10, 10) as f64;
         let scale = power * f64::from(self.rng.next_f32() * 0.5 + 0.2) / dx.hypot(dz).max(1.0e-5);
         let (sin, cos) = angle.sin_cos();
@@ -405,8 +452,11 @@ impl Game {
     }
 }
 
-fn nearest_hoglin_repellent(world: &crate::world::World, origin: BlockPos) -> Option<BlockPos> {
-    let repellents = tags::block::HOGLIN_REPELLENTS;
+fn nearest_repellent(
+    world: &crate::world::World,
+    origin: BlockPos,
+    repellents: TagKey,
+) -> Option<BlockPos> {
     let mut best = 21;
     let mut found = None;
     for y in -4_i32..=4 {
@@ -443,7 +493,11 @@ fn mob_eye(mob: &Mob) -> [f64; 3] {
     [mob.pos[0], mob.pos[1] + mob.dimensions()[2], mob.pos[2]]
 }
 
-fn piglin_angry_at(mob: &Mob, player: &Player) -> bool {
+pub(super) fn holds_grudge(mob: &Mob) -> bool {
+    memory(mob, ANGRY_AT).is_some()
+}
+
+pub(super) fn piglin_angry_at(mob: &Mob, player: &Player) -> bool {
     memory(mob, ANGRY_AT).and_then(|entry| read_uuid(entry, "value")) == Some(player.uuid.as_u128())
 }
 
@@ -468,6 +522,7 @@ impl Game {
             let mob = self.entities.mob(slot);
             if mob.type_id.name() == PIGLIN
                 && mob.goal_target == 0
+                && !flees(mob)
                 && mob.health > 0.0
                 && !mob.no_ai
                 && memory(mob, ADMIRES).is_none()
@@ -477,13 +532,14 @@ impl Game {
                 nearby.push(slot);
             }
         });
+        let id = player.entity_id;
         for slot in nearby {
-            remember(
-                self.entities.mob_mut(slot),
-                ANGRY_AT,
-                uuid_words(uuid),
-                Some(600),
-            );
+            let mob = self.entities.mob_mut(slot);
+            remember(mob, ANGRY_AT, uuid_words(uuid), Some(600));
+            if mob.age >= 0 {
+                mob.goal_target = id;
+                mob.reset_navigation();
+            }
         }
     }
 
@@ -502,7 +558,7 @@ impl Game {
             || mob.health <= 0.0
             || stack.item().name() != INGOT
             || memory(mob, ADMIRES).is_some()
-            || memory(mob, ADMIRE_DISABLED).is_some()
+            || spurns_gold(mob)
         {
             return false;
         }
@@ -514,7 +570,9 @@ impl Game {
         true
     }
 
-    pub(super) fn piglin_items(&mut self, slot: Slot) -> Option<Target> {
+    /// Gold comes before anything else on a piglin's mind, once it has had a
+    /// look about and seen some. `looks` is when it does.
+    pub(super) fn piglin_items(&mut self, slot: Slot, looks: bool) -> Option<Target> {
         let mob = self.entities.mob_mut(slot);
         if mob.type_id.name() == BRUTE {
             tick_memory(mob, ANGRY_AT);
@@ -523,8 +581,9 @@ impl Game {
         if mob.type_id.name() != PIGLIN {
             return None;
         }
+        let since = memory(mob, ADMIRES).map(|entry| entry.long(SINCE));
         tick_memory(mob, ANGRY_AT);
-        tick_memory(mob, ADMIRE_DISABLED);
+        let looks = tick_memory(mob, ADMIRE_DISABLED) || looks;
         tick_memory(mob, ADMIRES);
         let held = mob.equipment("offhand");
         if !held.is_empty() && item_has_tag(held.item(), tags::item::PIGLIN_LOVED) {
@@ -536,9 +595,10 @@ impl Game {
                 });
             }
             self.finish_piglin_admiration(slot, held);
+            self.look_up(slot);
             return None;
         }
-        if memory(mob, ADMIRE_DISABLED).is_some()
+        if spurns_gold(mob)
             || mob
                 .extra
                 .as_ref()
@@ -554,9 +614,20 @@ impl Game {
 
         let mob = self.entities.mob(slot);
         let origin = mob_eye(mob);
-        let area = Aabb {
-            min: mob.pos.map(|at| at - 9.0),
-            max: mob.pos.map(|at| at + 9.0),
+        let body = mob.bbox();
+        let grasp = Aabb {
+            min: [body.min[0] - 1.0, body.min[1], body.min[2] - 1.0],
+            max: [body.max[0] + 1.0, body.max[1], body.max[2] + 1.0],
+        };
+        // Between looks it only notices what it could take on the spot.
+        let sees_far = (since.is_some() || looks) && memory(mob, ADMIRE_DISABLED).is_none();
+        let area = if sees_far {
+            Aabb {
+                min: mob.pos.map(|at| at - 9.0),
+                max: mob.pos.map(|at| at + 9.0),
+            }
+        } else {
+            grasp
         };
         let mut nearest = None;
         let mut best = 81.0;
@@ -569,6 +640,7 @@ impl Game {
             if d < best
                 && !item.removed
                 && item.pickup_delay != NEVER_PICK_UP
+                && (sees_far || item.pickup_delay == 0 && intersects(&grasp, &item.bbox()))
                 && item_has_tag(item.stack.item(), tags::item::PIGLIN_LOVED)
                 && !Ray::between(origin, [item.pos[0], item.pos[1] + 0.125, item.pos[2]])
                     .hits_collision(&self.world)
@@ -577,14 +649,38 @@ impl Game {
                 best = d;
             }
         });
-        let item_slot = nearest?;
-        let item = self.entities.item(item_slot);
-        let body = mob.bbox();
-        let overlap = Aabb {
-            min: [body.min[0] - 1.0, body.min[1], body.min[2] - 1.0],
-            max: [body.max[0] + 1.0, body.max[1], body.max[2] + 1.0],
+        let Some(item_slot) = nearest else {
+            let mob = self.entities.mob_mut(slot);
+            // It only finds out that its gold has gone on its next look.
+            if !looks && memory(mob, ADMIRES).is_some() {
+                return Some(Target {
+                    feet: mob.pos,
+                    eyes: None,
+                    pursuit: None,
+                });
+            }
+            forget(mob, ADMIRES);
+            return None;
         };
-        if !intersects(&overlap, &item.bbox()) || item.pickup_delay != 0 {
+        let now = self.world.game_time();
+        if let Some(since) = since {
+            let since = since.unwrap_or(now);
+            let mob = self.entities.mob_mut(slot);
+            if now - since >= PATIENCE {
+                forget(mob, ADMIRES);
+                remember(mob, ADMIRE_DISABLED, true, Some(DESPAIR)).insert(GAVE_UP, true);
+                return None;
+            }
+            // It sets its heart on the gold afresh for as long as it sees it.
+            if memory(mob, ADMIRES).is_none() {
+                remember(mob, ADMIRES, true, Some(119)).insert(SINCE, since);
+            }
+        } else {
+            self.covet(slot).insert(SINCE, now);
+        }
+        let mob = self.entities.mob(slot);
+        let item = self.entities.item(item_slot);
+        if !intersects(&grasp, &item.bbox()) || item.pickup_delay != 0 {
             return Some(Target {
                 feet: item.pos,
                 eyes: Some(item.pos[1]),
@@ -635,22 +731,31 @@ impl Game {
         })
     }
 
-    fn admire_piglin_item(&mut self, slot: Slot, taken: ItemStack) {
+    /// It forgets whoever it was after or running from.
+    fn covet(&mut self, slot: Slot) -> &mut Compound {
         let mob = self.entities.mob_mut(slot);
-        let previous = mob.equipment("offhand");
-        let at = mob.pos;
         mob.goal_target = 0;
         mob.set_aggressive(false);
         ranged::clear(mob);
+        if flees(mob) {
+            set_mood(mob, None);
+        }
         mob.reset_navigation();
-        remember(mob, ADMIRES, true, Some(119));
+        remember(mob, ADMIRES, true, Some(119))
+    }
+
+    fn admire_piglin_item(&mut self, slot: Slot, taken: ItemStack) {
+        self.covet(slot);
+        let mob = self.entities.mob(slot);
+        let previous = mob.equipment("offhand");
+        let at = mob.pos;
         self.piglin_offhand(slot, &taken);
         if !previous.is_empty() {
             self.mob_drop(at, previous);
         }
     }
 
-    fn piglin_offhand(&mut self, slot: Slot, stack: &ItemStack) {
+    pub(super) fn piglin_offhand(&mut self, slot: Slot, stack: &ItemStack) {
         let mob = self.entities.mob_mut(slot);
         set_offhand(mob, stack);
         let id = mob.id;
@@ -748,24 +853,6 @@ impl Game {
             }
         }
     }
-
-    fn piglin_hurt(&mut self, slot: Slot, player: usize) {
-        let mob = self.entities.mob_mut(slot);
-        let held = mob.equipment("offhand");
-        let uuid = self.players[player].uuid.as_u128();
-        forget(mob, ADMIRES);
-        remember(mob, ADMIRE_DISABLED, true, Some(400));
-        remember(mob, ANGRY_AT, uuid_words(uuid), Some(600));
-        if !held.is_empty() && item_has_tag(held.item(), tags::item::PIGLIN_LOVED) {
-            self.piglin_offhand(slot, &ItemStack::EMPTY);
-            if held.item().name() != INGOT {
-                let mob = self.entities.mob_mut(slot);
-                let remaining = store_loved_item(mob, held);
-                let at = mob.pos;
-                self.mob_drop(at, remaining);
-            }
-        }
-    }
 }
 
 pub(super) fn set_brute_home(mob: &mut Mob, dimension: &str) {
@@ -774,12 +861,10 @@ pub(super) fn set_brute_home(mob: &mut Mob, dimension: &str) {
         remember(
             mob,
             BRUTE_HOME,
-            glowberry_nbt::Compound::new()
-                .with("dimension", dimension)
-                .with(
-                    "pos",
-                    glowberry_nbt::Tag::int_array(vec![pos.x, pos.y, pos.z]),
-                ),
+            Compound::new().with("dimension", dimension).with(
+                "pos",
+                glowberry_nbt::Tag::int_array(vec![pos.x, pos.y, pos.z]),
+            ),
             None,
         );
     }

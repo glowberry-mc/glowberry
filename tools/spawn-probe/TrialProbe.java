@@ -335,6 +335,8 @@ public final class TrialProbe {
         }
         server.setDifficulty(Difficulty.NORMAL, true);
         command(server, "random reset *");
+        // case <name> <ticks> <game time> starts at that time, for what only a few ticks bring about.
+        if (head.length == 4) server.getWorldData().overworldData().setGameTime(Long.parseLong(head[3]) - 20);
         // Every plot starts on the same beat of the twenty tick scan.
         do {
             step(world);
@@ -475,6 +477,17 @@ public final class TrialProbe {
         var f = rest.split(" ");
         switch (verb) {
             case "cmd" -> command(server, rest);
+            // Vanilla's light has a thread of its own, which these ticks outrun.
+            case "settle" -> {
+                var light = world.getChunkSource().getLightEngine();
+                var ready = light.waitForPendingTasks(SITE.getX() >> 4, SITE.getZ() >> 4);
+                for (int i = 0; i < 30_000 && !ready.isDone(); i++) {
+                    light.tryScheduleUpdate();
+                    world.getChunkSource().pollTask();
+                    java.util.concurrent.locks.LockSupport.parkNanos(1_000_000L);
+                }
+                if (!ready.isDone()) throw new IllegalStateException("The light never settled");
+            }
             case "put" -> command(server, "setblock " + SITE.getX() + " " + SITE.getY() + " " + SITE.getZ() + " " + rest);
             // Records the draw count of a tick on which nothing else is due.
             case "note" -> noted = true;
@@ -603,9 +616,11 @@ public final class TrialProbe {
                 player.connection.handlePlayerCommand(new ServerboundPlayerCommandPacket(player,
                     ServerboundPlayerCommandPacket.Action.START_RIDING_JUMP, Integer.parseInt(f[1])));
             }
-            // drive <player> <x> <y> <z> <yaw> <pitch>, as the client reports its mount
+            // drive <player> <x> <y> <z> <yaw> <pitch> [ground] [forward], as the client reports its mount
             case "drive" -> {
                 var connection = players.get(Integer.parseInt(f[0])).connection;
+                if (f.length > 7) connection.handlePlayerInput(new ServerboundPlayerInputPacket(
+                    new net.minecraft.world.entity.player.Input(true, false, false, false, false, false, false)));
                 // A client answers the teleport into its seat before it steers.
                 var teleport = net.minecraft.server.network.ServerGamePacketListenerImpl.class.getDeclaredField("awaitingPositionFromClient");
                 teleport.setAccessible(true);
@@ -614,7 +629,7 @@ public final class TrialProbe {
                 connection.tick();
                 connection.handleMoveVehicle(new ServerboundMoveVehiclePacket(
                     net.minecraft.core.PositionAndRotation.of(new Vec3(Double.parseDouble(f[1]), Double.parseDouble(f[2]), Double.parseDouble(f[3])),
-                        Float.parseFloat(f[4]), Float.parseFloat(f[5])), false));
+                        Float.parseFloat(f[4]), Float.parseFloat(f[5])), f.length > 6));
             }
             // relog <player>: logs out and straight back in from the saved file, mount and all
             case "relog" -> {
@@ -855,12 +870,20 @@ public final class TrialProbe {
 
     /** A place as its numbers, with the pace and margin of a walk there, and anything else as true. */
     static String think(LivingEntity mob, String key) {
+        if (key.equals("activity")) return mob.getBrain().getActiveNonCoreActivity().map(net.minecraft.world.entity.schedule.Activity::getName).orElse("-");
+        // A name ending in ! also gets the tick the thought ends on.
+        if (key.endsWith("!")) {
+            key = key.substring(0, key.length() - 1);
+            var left = mob.getBrain().hasMemoryValue(thought(key)) ? mob.getBrain().getTimeUntilExpiry(thought(key)) : Long.MAX_VALUE;
+            return think(mob, key) + (left == Long.MAX_VALUE ? "" : " until " + (left + beat));
+        }
         if (!mob.getBrain().hasMemoryValue(thought(key))) return "-";
         var value = mob.getBrain().getMemory(thought(key)).orElseThrow();
         if (value instanceof net.minecraft.world.entity.ai.memory.WalkTarget walk) {
             var at = walk.getTarget().currentBlockPosition();
             return at.getX() + "," + at.getY() + "," + at.getZ() + "," + walk.getSpeedModifier() + "," + walk.getCloseEnoughDist();
         }
+        if (value instanceof LivingEntity other) return who(other);
         return value instanceof BlockPos at ? at.getX() + "," + at.getY() + "," + at.getZ() : "true";
     }
 
@@ -904,7 +927,7 @@ public final class TrialProbe {
                 var data = save(entity);
                 // The delay counts down by one, so write the tick it ends on.
                 int delay = data.getIntOr("PickupDelay", 0);
-                tell(lines, "stack " + names.getOrDefault(entity.getUUID(), "-"), label(data.get("Item").toString()) + " "
+                tell(lines, "stack " + names.getOrDefault(entity.getUUID(), "-"), label(String.valueOf(data.get("Item"))) + " "
                     + (delay > 0 && delay < 32767 ? "until " + (delay + beat) : "" + delay) + " " + label(String.valueOf(data.get("Thrower"))));
             }
             if (!(entity instanceof Mob mob)) continue;

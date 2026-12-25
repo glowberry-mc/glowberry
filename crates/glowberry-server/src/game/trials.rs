@@ -652,12 +652,12 @@ impl Game {
         if !Ray::between(at, centre(pos)).sees_block(&self.world, pos) {
             return None;
         }
-        if let Some(rules) = data.compound("custom_spawn_rules")
+        if let Some(rules) = super::spawners::light_rules(data)
             && !self.spawner_allows(ty, at, Some(rules))
         {
             return None;
         }
-        let slot = self.spawner_mob(ty, at, entity, data).ok()?;
+        let slot = self.spawner_mob(ty, at, entity, data, true).ok()?;
         Arc::make_mut(self.entities.mob_mut(slot).extra.get_or_insert_default())
             .insert("PersistenceRequired", true);
         Some(slot)

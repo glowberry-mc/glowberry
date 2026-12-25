@@ -751,12 +751,8 @@ impl Game {
             self.land_stand(slot, landing, before);
         }
         if moved.stepped {
-            let floor = self.world.step_floor(pos, before, width * 0.5);
-            let group = floor.block().data().sound_group();
-            if !self.entities.stand(slot).is(Flags::SILENT)
-                && let Some(sound) = group.step_sound
-            {
-                self.entity_sound(sound.name(), pos, group.volume * 0.15, group.pitch);
+            if !self.entities.stand(slot).is(Flags::SILENT) {
+                self.step_on_floor(pos, before, width * 0.5, 6);
             }
             self.world.foot_event(
                 &self.rules,

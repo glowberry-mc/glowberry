@@ -52,8 +52,20 @@ pub(super) static STRIDER: MobType = MobType {
     appearance: None,
     voice: None,
     initial_state: [0; 5],
-    sounds: &sounds!("strider"),
+    sounds: &MobSounds {
+        footstep: Footstep::Varied(|_, _, under| {
+            let on_lava = under?.feet.block() == glowberry_data::block::LAVA.block();
+            let name = if on_lava {
+                "minecraft:entity.strider.step_lava"
+            } else {
+                "minecraft:entity.strider.step"
+            };
+            Some((name, 1.))
+        }),
+        ..sounds!("strider")
+    },
     hooks: MobHooks {
+        comfort: Some(Comfort::Anywhere),
         lava_walker: true,
         fire_immune: true,
         water_sensitive: true,
@@ -65,13 +77,7 @@ pub(super) static STRIDER: MobType = MobType {
             }
         }),
         metadata: Some(|mob, values| values.push((19, EntityData::Bool(cold(mob))))),
-        sound: Some(|mob, action| {
-            if matches!(action, MobSound::Step) && !cold(mob) {
-                "minecraft:entity.strider.step_lava"
-            } else {
-                mob.ty.sounds.get(action)
-            }
-        }),
+        stride: Some(0.6),
         ..MobHooks::DEFAULT
     },
 };

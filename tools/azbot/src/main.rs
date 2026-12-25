@@ -48,7 +48,7 @@
 //! With `--nether` it lights a portal, goes to the Nether and comes back.
 //! With `--end` it fills an End portal, travels and tests the credits and exit.
 //! Use `run-end.sh` to start a local Glowberry server with the End enabled.
-//! With `--piglin` it barters in the Nether and checks zombified piglin anger.
+//! With `--piglin` it barters in the Nether, checks zombified piglin anger and hears their footsteps.
 //! With `--world-edit` it fills, clones, repaints biomes and places a template.
 //! With `--stay` it never leaves by itself, for measuring a server with a
 //! player in place: `--cmd` can put it there first.

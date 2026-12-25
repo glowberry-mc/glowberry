@@ -18,6 +18,8 @@ pub enum LandingRule {
     Slime,
     /// Halve the fall distance and rebound at three quarters speed unless sneaking.
     Bed,
+    /// Cancel damage.
+    Powder,
     /// Add 2.5 blocks to the fall and double the damage.
     Stalagmite,
 }

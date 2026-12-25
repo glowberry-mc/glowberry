@@ -63,7 +63,8 @@ pub(super) static ENDERMAN: MobType = MobType {
         ambient: "minecraft:entity.enderman.ambient",
         hurt: "minecraft:entity.enderman.hurt",
         death: "minecraft:entity.enderman.death",
-        step: "",
+        noises: MobSounds::HUSHED.noises,
+        ..MobSounds::BLOCK
     },
     hooks: MobHooks {
         neutral: Some(NeutralAnger {

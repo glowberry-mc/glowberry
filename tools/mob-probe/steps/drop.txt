@@ -1,0 +1,6 @@
+# Every mob dropped on stone.
+
+each mobs
+case drop_%
+mob % 0.5 9.0 0.5 {NoAI:1b,NoGravity:1b,Health:1000f,attributes:[{id:"max_health",base:1000}]}
+move 11 0 -1 0

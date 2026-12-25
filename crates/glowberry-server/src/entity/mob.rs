@@ -6,7 +6,7 @@ mod rest;
 pub(crate) mod vanilla;
 pub mod villager;
 pub use vanilla::aquatic::Swimmer;
-pub(crate) use vanilla::nether;
+pub(crate) use vanilla::{company, nether};
 
 use std::{any::Any, sync::Arc};
 
@@ -97,6 +97,18 @@ impl RegisteredMob {
         }
     }
 
+    pub fn comfort(self) -> Comfort {
+        self.definition.hooks.comfort.unwrap_or({
+            if self.definition.hostile.is_some() {
+                Comfort::Shade
+            } else if self.definition.breeding.is_some() {
+                Comfort::Home(block::GRASS_BLOCK)
+            } else {
+                Comfort::Anywhere
+            }
+        })
+    }
+
     pub fn cluster_limit(self) -> u8 {
         self.definition.hooks.cluster_limit
     }
@@ -184,6 +196,22 @@ impl MobRegistry {
     pub fn names(&self) -> impl Iterator<Item = &'static str> + '_ {
         self.types.iter().map(|ty| ty.id.name())
     }
+}
+
+/// Where a mob is content to appear, on top of its own spawn rule.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Comfort {
+    Anywhere,
+    /// Out of bright light.
+    Shade,
+    /// In bright light.
+    Light,
+    /// On its home ground, or in bright light.
+    Home(BlockState),
+    /// As at home on grass, but nowhere below the sea or off grass and leaves.
+    Canopy,
+    /// On something it can stand on.
+    Footing,
 }
 
 /// Bases that vary independently of the mob's movement and combat settings.
@@ -330,14 +358,119 @@ pub enum MobSound {
     Step,
 }
 
+/// What is heard as a mob's foot comes down. The `step` game event goes out
+/// whichever it is.
+#[derive(Clone, Copy)]
+pub enum Footstep {
+    /// Nothing.
+    Silent,
+    /// The sound of the block underfoot.
+    Block,
+    /// The type's own `step` sound at this volume.
+    Own(f32),
+    /// A name and volume the type picks each time, knowing what is on its
+    /// back. It learns what is underfoot only if there is somebody to hear.
+    Varied(fn(&mut Mob, Load, Option<Underfoot>) -> Option<StepSound>),
+}
+
+/// A name and a volume.
+pub type StepSound = (&'static str, f32);
+
+/// What a mount has on its back.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Load {
+    Nothing,
+    Rider,
+    /// A player who isn't urging it on.
+    Idler,
+}
+
+/// What a foot comes down on.
+pub struct Underfoot {
+    /// The block that bears it, which is the one below a carpet.
+    pub floor: BlockState,
+    /// The block the feet are in.
+    pub feet: BlockState,
+}
+
+/// What water and hard landings sound like on a body. An empty name is silent.
+pub struct Noises {
+    pub swim: &'static str,
+    pub splash: &'static str,
+    /// How loud a stroke of a given volume comes out.
+    pub stroke: fn(f32) -> f32,
+    /// A fall that does up to four damage.
+    pub small_fall: &'static str,
+    pub big_fall: &'static str,
+}
+
+impl Noises {
+    pub const NEUTRAL: Self = Self {
+        swim: "minecraft:entity.generic.swim",
+        splash: "minecraft:entity.generic.splash",
+        stroke: |volume| volume,
+        small_fall: "minecraft:entity.generic.small_fall",
+        big_fall: "minecraft:entity.generic.big_fall",
+    };
+    pub const HOSTILE: Self = Self {
+        swim: "minecraft:entity.hostile.swim",
+        splash: "minecraft:entity.hostile.splash",
+        stroke: |volume| volume,
+        small_fall: "minecraft:entity.hostile.small_fall",
+        big_fall: "minecraft:entity.hostile.big_fall",
+    };
+}
+
 pub struct MobSounds {
     pub ambient: &'static str,
     pub hurt: &'static str,
     pub death: &'static str,
     pub step: &'static str,
+    pub footstep: Footstep,
+    /// Heard among the friendly creatures, although it is a hostile one.
+    pub gentle: bool,
+    pub noises: fn(&Mob) -> &'static Noises,
 }
 
 impl MobSounds {
+    /// Steps with a sound of its own.
+    pub const OWN: Self = Self {
+        ambient: "",
+        hurt: "",
+        death: "",
+        step: "",
+        footstep: Footstep::Own(0.15),
+        gentle: false,
+        noises: |mob| match mob.ty.hostile {
+            Some(_) => &Noises::HOSTILE,
+            None => &Noises::NEUTRAL,
+        },
+    };
+    /// Steps with the sound of the block underfoot.
+    pub const BLOCK: Self = Self {
+        footstep: Footstep::Block,
+        ..Self::OWN
+    };
+    /// Steps without a sound.
+    pub const SILENT: Self = Self {
+        footstep: Footstep::Silent,
+        ..Self::OWN
+    };
+    /// The same, and it swims without one as well.
+    pub const HUSHED: Self = Self {
+        noises: |mob| match mob.ty.hostile {
+            Some(_) => &Noises {
+                swim: "",
+                ..Noises::HOSTILE
+            },
+            None => &Noises {
+                swim: "",
+                ..Noises::NEUTRAL
+            },
+        },
+        ..Self::SILENT
+    };
+
     pub fn get(&self, action: MobSound) -> &'static str {
         match action {
             MobSound::Ambient => self.ambient,
@@ -602,8 +735,8 @@ pub struct MobHooks {
     /// Chooses whether to pursue the target after its distance and sight are known.
     pub hostile_pursuit: Option<HostilePursuitHook>,
     pub landed: Option<fn(&mut Mob, f64)>,
-    /// The sound of a fall of more than three blocks.
-    pub heavy_landing: Option<&'static str>,
+    /// The least drop, the name and the volume of the sound it lands with.
+    pub heavy_landing: Option<(f64, &'static str, f32)>,
     /// While this holds, only gravity changes its speed.
     pub glides: Option<fn(&Mob) -> bool>,
     pub interact: Option<InteractHook>,
@@ -635,15 +768,20 @@ pub struct MobHooks {
     pub(crate) touched: Option<TouchHook>,
     /// Runs after damage from the entity with this id, dealt in person or not.
     pub(crate) struck: Option<fn(&mut crate::game::Game, super::Slot, i32, bool)>,
+    /// Fights, flees and hunts together with others of its kind.
+    pub social: bool,
     /// Wardens take no notice of it.
     pub hushed: bool,
-    /// Has no natural spawns, but a monster spawner has to find it a place as
-    /// dark as any monster's.
-    pub dark_spawner: bool,
+    /// Has no natural spawns, and a monster spawner makes it in any light
+    /// where others of its sort want the dark.
+    pub lit_spawner: bool,
+    /// A spawner makes it even where another mob is in the way.
+    pub elbows_in: bool,
     /// Its blows put a raised shield away for this many ticks.
     pub shield_break: u16,
-    /// The volume of its steps.
-    pub footfall: f32,
+    /// How far it goes between steps, when they don't come at every whole
+    /// stride of its travels.
+    pub stride: Option<f32>,
     /// Choose a default appearance for a summon in this biome.
     pub summon_variant: Option<fn(u16, &mut Rng) -> u8>,
     /// Initialise a litter member on the chunk population stream.
@@ -656,8 +794,6 @@ pub struct MobHooks {
     pub adjacent_visits: bool,
     /// Decide whether an airborne mob has cleared a path node.
     pub airborne_waypoint: Option<fn(&Mob, BlockPos) -> bool>,
-    /// Count airborne distance towards a stride of 1 / 0.6 blocks and use the floor sound.
-    pub block_steps: bool,
     pub voice_volume: f32,
     /// The volume and base pitch of its young, when they aren't just higher.
     pub young_voice: Option<(f32, f32)>,
@@ -732,8 +868,14 @@ pub struct MobHooks {
     pub raids_eggs: bool,
     /// Spawns no more than three blocks above the sea.
     pub beach: bool,
+    /// A new chunk's leaves are as good as its ground.
+    pub treetops: bool,
+    /// Where it is content to appear, if not where most of its sort are.
+    pub comfort: Option<Comfort>,
     /// The odds that each later member of a spawned group is a baby.
     pub young_chance: f32,
+    /// Later members of a group draw for young, though none ever is.
+    pub idle_young_roll: bool,
     /// Damage dealt back to a direct melee attacker as thorns, or zero.
     pub retaliation: Option<fn(&Mob, &str, bool) -> f32>,
     /// Runs after the mob survives damage.
@@ -954,7 +1096,6 @@ impl MobHooks {
         first_waits: None,
         adjacent_visits: false,
         airborne_waypoint: None,
-        block_steps: false,
         voice_volume: 1.0,
         young_voice: None,
         after_move: None,
@@ -963,10 +1104,12 @@ impl MobHooks {
         tows_by_four: None,
         touched: None,
         struck: None,
+        social: false,
         hushed: false,
-        dark_spawner: false,
+        lit_spawner: false,
+        elbows_in: false,
         shield_break: 0,
-        footfall: 0.15,
+        stride: None,
         sound: None,
         knockback_resistance: 0.,
         speed_bonus: None,
@@ -1006,7 +1149,10 @@ impl MobHooks {
         spares_eggs: false,
         raids_eggs: false,
         beach: false,
+        treetops: false,
+        comfort: None,
         young_chance: 0.05,
+        idle_young_roll: false,
         retaliation: None,
         on_hurt: None,
         forced_stroll: None,
@@ -1173,7 +1319,8 @@ pub struct Mob {
     tempt_ticks: u8,
     panic_ticks: u8,
     pub(crate) sound_ticks: u8,
-    step_distance: f32,
+    /// How far it has to go to its next step, in strides.
+    pub(crate) to_step: f32,
 }
 
 /// Hoglins can fight and breed, so love and courtship outlive changes to combat goals.
@@ -1484,13 +1631,30 @@ struct Handling {
     bounce: f64,
 }
 
+/// How a mob covered its last stride.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Tread {
+    Step,
+    /// Swimming, at this speed.
+    Swim(f32),
+}
+
+/// How fast a body moves through water as far as its splashes go, which make
+/// more of a drop than of a drift.
+pub fn stroke(vel: [f64; 3]) -> f32 {
+    let [x, y, z] = vel;
+    (x * x * f64::from(0.2_f32) + y * y + z * z * f64::from(0.2_f32)).sqrt() as f32
+}
+
 #[derive(Default)]
 pub struct MobTick {
     pub horizontal_collision: bool,
     pub damage: Option<(Hazard, f32)>,
     pub drop: Option<PendingDrop>,
     pub ambient: bool,
-    pub step: bool,
+    pub tread: Option<Tread>,
+    /// How fast it was going as it went into water.
+    pub splash: Option<f32>,
     pub flop: bool,
     pub bounced: bool,
     pub landing: Option<crate::vitals::Landing>,
@@ -1615,7 +1779,7 @@ impl Mob {
             tempt_ticks: 0,
             panic_ticks: 0,
             sound_ticks: 0,
-            step_distance: 0.0,
+            to_step: 1.0,
         }
     }
 
@@ -2039,6 +2203,56 @@ impl Mob {
         result
     }
 
+    /// The sound category its noises play in.
+    pub fn sound_source(&self) -> i32 {
+        if self.ty.hostile.is_some() && !self.ty.sounds.gentle {
+            5 // Hostile creatures.
+        } else {
+            6 // Friendly creatures.
+        }
+    }
+
+    /// How fast it was going if it has just gone into water.
+    pub(crate) fn wade_in(&mut self, soaked: bool) -> Option<f32> {
+        let enters = soaked && !self.nav_state.wet();
+        self.nav_state.set_wet(soaked);
+        (enters && self.ticks > 1).then(|| stroke(self.vel))
+    }
+
+    /// Counts a move towards the next step and says how it was taken. Strides
+    /// add up in the air too, for a single step on landing.
+    pub(crate) fn tread(
+        &mut self,
+        terrain: &dyn Terrain,
+        [x, y, z]: [f64; 3],
+        around: &Immersion,
+    ) -> Option<Tread> {
+        let flat = x * x + z * z;
+        let climbs = y != 0. && physics::has_footholds(terrain, self.pos);
+        let distance = if climbs { flat + y * y } else { flat }.sqrt();
+        self.to_step -= distance as f32 * 0.6;
+        if self.to_step >= 0. {
+            return None;
+        }
+        let tread = if self.on_ground || climbs {
+            // Nothing wades through lava with a sound.
+            if around.lava().is_some() && !self.ty.hooks.lava_walker {
+                return None;
+            }
+            Tread::Step
+        } else if around.water().is_some() {
+            Tread::Swim(stroke(self.vel))
+        } else {
+            return None;
+        };
+        self.to_step = self
+            .ty
+            .hooks
+            .stride
+            .unwrap_or_else(|| 1. - (-self.to_step).fract());
+        Some(tread)
+    }
+
     fn landing_rule(&self, terrain: &dyn Terrain) -> crate::block::LandingRule {
         let [x, y, z] = self.pos;
         terrain.landing_rule(terrain.block(block_at([x, y - 0.2, z])))
@@ -2116,6 +2330,7 @@ impl Mob {
         let [x, y, z] = self.pos;
         let eye_height = self.dimensions()[2];
         let around = Immersion::of(terrain, self.bbox());
+        result.splash = self.wade_in(around.water().is_some());
         let fluid = self.medium(&around);
         let wet = fluid == Some(TravelFluid::Water);
         // A burn comes before the damage cooldown counts down for the tick.
@@ -2445,8 +2660,8 @@ impl Mob {
             self.flags.0 ^= MobFlags::CLIMBING;
             self.sync.dirty = true;
         }
-        if self.on_ground || self.ty.hooks.block_steps {
-            self.step_distance += moved.delta[0].hypot(moved.delta[2]) as f32;
+        if self.health > 0. || self.ty.hooks.lifeless {
+            result.tread = self.tread(terrain, moved.delta, &around);
         }
         if self.on_ground {
             self.land(terrain, descent, in_lava, &mut result);
@@ -2462,16 +2677,6 @@ impl Mob {
                 let rise = rule.spring(down, moved.delta[1], gravity, bounce, keeps);
                 self.vel[1] = self.vel[1].max(rise);
                 result.bounced |= rise > 0.;
-            }
-            let stride = if self.ty.hooks.block_steps {
-                1. / 0.6
-            } else {
-                1.65
-            };
-            if self.step_distance >= stride {
-                // One that kept counting in the air still takes a single step.
-                self.step_distance %= stride;
-                result.step = !wet && (self.health > 0.0 || self.ty.hooks.lifeless);
             }
         } else if descent < 0.0 {
             self.fall -= descent;

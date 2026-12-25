@@ -1,0 +1,8 @@
+# Every mob dropped into water.
+
+each mobs
+case plunge_%
+fill -10 0 -4 10 3 4 water
+mob % 0.5 6.0 0.5 {NoAI:1b,NoGravity:1b}
+vel 0.1 -0.6 0
+move 8 0.1 -0.6 0

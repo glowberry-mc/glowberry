@@ -449,7 +449,7 @@ pub(super) static MANNEQUIN: MobType = MobType {
         ambient: "",
         hurt: "minecraft:entity.generic.hurt",
         death: "minecraft:entity.generic.death",
-        step: "",
+        ..MobSounds::BLOCK
     },
     hooks: MobHooks {
         lifeless: true,
@@ -469,7 +469,6 @@ pub(super) static MANNEQUIN: MobType = MobType {
         persistent: Some(|_| true),
         experience: Some(|_, _| 0),
         equipment_pickup: EquipmentPickup::None,
-        block_steps: true,
         ..MobHooks::DEFAULT
     },
 };

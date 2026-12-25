@@ -6,8 +6,8 @@ pub(super) fn register(registry: &mut MobRegistry) {
     registry.register("minecraft:elder_guardian", &ELDER);
 }
 
-static GUARDIAN: MobType = guardian(false, &sounds!("guardian"));
-static ELDER: MobType = guardian(true, &sounds!("elder_guardian"));
+static GUARDIAN: MobType = guardian(false, &sounds!("guardian", HUSHED));
+static ELDER: MobType = guardian(true, &sounds!("elder_guardian", HUSHED));
 
 const fn guardian(elder: bool, sounds: &'static MobSounds) -> MobType {
     let size = if elder { 1.9975_f32 } else { 0.85_f32 };
@@ -50,11 +50,7 @@ const fn guardian(elder: bool, sounds: &'static MobSounds) -> MobType {
             armour: 0.,
             experience: 10,
         }),
-        natural_spawn: if elder {
-            None
-        } else {
-            Some(NaturalSpawn::Guardian)
-        },
+        natural_spawn: Some(NaturalSpawn::Guardian),
         food: None,
         tempt_item: None,
         tracking_range: swim.tracking_range,
@@ -65,6 +61,7 @@ const fn guardian(elder: bool, sounds: &'static MobSounds) -> MobType {
         initial_state: [0; 5],
         sounds,
         hooks: MobHooks {
+            comfort: Some(Comfort::Anywhere),
             attack: Some(AttackGoal::Beam { elder }),
             persistent: if elder { Some(|_| true) } else { None },
             swimmer: Some(swim),

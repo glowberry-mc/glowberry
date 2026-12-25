@@ -16,8 +16,13 @@ pub(super) static PHANTOM: MobType = MobType {
         melee: None,
         ..endermite::hostile(6., 5)
     }),
-    sounds: &sounds!("phantom"),
+    sounds: &MobSounds {
+        noises: |_| &Noises::NEUTRAL,
+        ..sounds!("phantom", BLOCK)
+    },
     hooks: MobHooks {
+        comfort: Some(Comfort::Anywhere),
+        lit_spawner: true,
         flight: Some(FlightGoal::Swoop),
         metadata: Some(|mob, values| values.push((16, EntityData::VarInt(mob.variant.into())))),
         scale: Some(|mob| 1. + f32::from(mob.variant) * 0.15),

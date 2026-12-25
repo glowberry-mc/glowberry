@@ -1,0 +1,63 @@
+# Landings and splashes at different speeds.
+
+each 1 2 3 4 5 6 7 8 9 11 14
+case fall_%
+mob villager 0.5 %.0 0.5 {NoAI:1b,NoGravity:1b,Health:1000f,attributes:[{id:"max_health",base:1000}]}
+move % 0 -0.99 0
+move 1 0 -0.99 0
+
+each hay_block slime_block white_wool honey_block sand powder_snow
+case onto_%
+fill -4 -1 -4 4 -1 4 %
+mob villager 0.5 9.0 0.5 {NoAI:1b,NoGravity:1b,Health:1000f,attributes:[{id:"max_health",base:1000}]}
+move 11 0 -0.95 0
+
+each 2 3 4 5 6 7 8
+case powder_%
+fill -4 -1 -4 4 -1 4 powder_snow
+mob villager 0.5 %.0 0.5 {NoAI:1b,NoGravity:1b,Health:1000f,attributes:[{id:"max_health",base:1000}]}
+move % 0 -0.99 0
+move 3 0 -0.99 0
+
+each 3 6 8 12
+case honey_%
+fill -4 -1 -4 4 -1 4 honey_block
+mob villager 0.5 %.0 0.5 {NoAI:1b,NoGravity:1b,Health:1000f,attributes:[{id:"max_health",base:1000}]}
+move % 0 -0.99 0
+move 3 0 -0.99 0
+
+each white_carpet snow[layers=1] pink_petals
+case through_%
+fill -4 0 -4 4 0 4 %
+mob villager 0.5 9.0 0.5 {NoAI:1b,NoGravity:1b,Health:1000f,attributes:[{id:"max_health",base:1000}]}
+move 11 0 -0.95 0
+
+each 0.05 0.1 0.2 0.4 0.8 1.2 2 4 6
+case splash_%
+fill -10 0 -4 10 6 4 water
+mob villager 0.5 8.0 0.5 {NoAI:1b,NoGravity:1b}
+vel 0 -% 0
+move 1 0 -2 0
+wait 2
+
+each 0.2 0.4 1 2 4
+case skim_%
+fill -10 0 -4 10 6 4 water
+mob villager 0.5 8.0 0.5 {NoAI:1b,NoGravity:1b}
+vel % 0 0
+move 1 0 -2 0
+wait 2
+
+each 0.1 0.4 1.5 4
+case swept_%
+fill -10 0 -4 10 6 4 water
+mob villager -8.5 1.0 0.5 {NoAI:1b,NoGravity:1b}
+vel % 0 0
+move 12 0.4 0 0
+
+each 0.1 0.4 1.5 4
+case sunk_%
+fill -10 0 -4 10 6 4 water
+mob villager 0.5 5.0 0.5 {NoAI:1b,NoGravity:1b}
+vel 0 -% 0
+move 12 0.1 -0.4 0

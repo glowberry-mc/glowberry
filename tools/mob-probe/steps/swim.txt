@@ -1,0 +1,7 @@
+# Every mob under water.
+
+each mobs
+case swim_%
+fill -10 0 -4 10 6 4 water
+mob % -8.5 1.0 0.5 {NoAI:1b,NoGravity:1b}
+move 24 0.3 0 0

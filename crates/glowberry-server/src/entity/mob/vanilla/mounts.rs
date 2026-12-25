@@ -337,14 +337,27 @@ pub(super) const CAMEL_RIDING: Riding = Riding {
 };
 const fn hooks(kind: Kind) -> MobHooks {
     MobHooks {
+        comfort: Some(Comfort::Home(glowberry_data::block::GRASS_BLOCK)),
         cluster_limit: 6,
         mount: Some(kind),
         metadata: Some(metadata),
         read_field: Some(read),
         write_fields: Some(write),
+        heavy_landing: match kind {
+            Llama | Trader => None,
+            _ => Some(LANDING),
+        },
         ..MobHooks::DEFAULT
     }
 }
+/// Heard from a drop of more than a block, hurt or not.
+pub(super) const LANDING: (f64, &str, f32) = (1., "minecraft:entity.horse.land", 0.4);
+/// A mount says nothing of its own when a fall hurts it.
+pub(super) const NOISES: Noises = Noises {
+    small_fall: "",
+    big_fall: "",
+    ..Noises::NEUTRAL
+};
 const fn breed(width: f64, height: f64) -> Option<Breeding> {
     Some(Breeding {
         baby_width: width * 0.5,
@@ -355,6 +368,77 @@ const fn breed(width: f64, height: f64) -> Option<Breeding> {
         eating_sound: None,
     })
 }
+/// Hooves ring on wood, unless there is snow in the way.
+fn clop(mob: &Mob, under: Option<Underfoot>) -> Option<(&'static str, f32)> {
+    use glowberry_data::block;
+    let under = under?;
+    let ring = under.floor.block().data().sound_group().step_sound;
+    let wood = [
+        "minecraft:block.wood.step",
+        "minecraft:block.cherry_wood.step",
+        "minecraft:block.bamboo_wood.step",
+        "minecraft:block.nether_wood.step",
+        "minecraft:block.stem.step",
+    ];
+    let name = if under.feet.block() != block::SNOW.block()
+        && ring.is_some_and(|sound| wood.contains(&sound.name()))
+    {
+        "minecraft:entity.horse.step_wood"
+    } else if mob.age < 0 {
+        "minecraft:entity.baby_horse.step"
+    } else {
+        "minecraft:entity.horse.step"
+    };
+    Some((name, 0.15))
+}
+
+/// A ridden horse breaks into a gallop after five steps and is then heard on
+/// every third, for as long as its rider urges it on. Its last state byte
+/// counts them, going round from 6 to 8.
+/// Water slows all but a skeleton horse to a plain step.
+const HOOVES: Footstep = Footstep::Varied(|mob, load, under| {
+    if mob.nav_state.wet() {
+        clop(mob, under)
+    } else {
+        gallop(mob, load, under)
+    }
+});
+pub(super) const BONY_HOOVES: Footstep = Footstep::Varied(gallop);
+
+fn gallop(mob: &mut Mob, load: Load, under: Option<Underfoot>) -> Option<(&'static str, f32)> {
+    if load == Load::Nothing {
+        return clop(mob, under);
+    }
+    let count = &mut mob.state[4];
+    if load == Load::Idler {
+        *count = 0;
+    }
+    *count = if *count == 8 { 6 } else { *count + 1 };
+    match *count {
+        ..=5 => Some(("minecraft:entity.horse.step_wood", 0.15)),
+        6 => Some(("minecraft:entity.horse.gallop", 0.15)),
+        _ => None,
+    }
+}
+
+/// Those that never gallop sound the same on every floor under a rider.
+const PLOD: Footstep = Footstep::Varied(|mob, load, under| match load {
+    Load::Nothing => clop(mob, under),
+    _ => Some(("minecraft:entity.horse.step", 0.15)),
+});
+
+/// A camel's feet are softer on sand.
+macro_rules! pads {
+    ($hard:literal, $sand:literal, $volume:literal $(,)?) => {
+        Footstep::Varied(|_, _, under| {
+            let floor = under?.floor.block().0;
+            let sandy = tags::block::CAMEL_SAND_STEP_SOUND_BLOCKS.contains(floor);
+            Some((if sandy { $sand } else { $hard }, $volume))
+        })
+    };
+}
+pub(super) use pads;
+
 const HORSE: MobType = MobType {
     translation: "entity.minecraft.horse",
     max_health: 53.,
@@ -363,7 +447,11 @@ const HORSE: MobType = MobType {
     food: Some(tags::item::HORSE_FOOD),
     natural_spawn: COW.natural_spawn,
     breeding: breed(1.3964844, 1.6),
-    sounds: &sounds!("horse"),
+    sounds: &MobSounds {
+        footstep: HOOVES,
+        noises: |_| &NOISES,
+        ..sounds!("horse", OWN)
+    },
     hooks: hooks(Horse),
     ..storm::SKELETON_HORSE
 };
@@ -375,7 +463,11 @@ const DONKEY: MobType = MobType {
     speed: 0.175_f32 as f64,
     riding: &riding(|_| 1.1125),
     breeding: breed(1.3964844, 1.5),
-    sounds: &sounds!("donkey"),
+    sounds: &MobSounds {
+        footstep: PLOD,
+        noises: |_| &NOISES,
+        ..sounds!("donkey", OWN)
+    },
     hooks: hooks(Donkey),
     ..HORSE
 };
@@ -391,7 +483,10 @@ const LLAMA: MobType = MobType {
     },
     food: Some(tags::item::LLAMA_FOOD),
     breeding: breed(0.9, 1.87),
-    sounds: &sounds!("llama"),
+    sounds: &MobSounds {
+        noises: |_| &NOISES,
+        ..sounds!("llama")
+    },
     hooks: hooks(Llama),
     initial_state: [0, 1, 0, 0, 0],
     ..DONKEY
@@ -402,7 +497,7 @@ use crate::entity::mob::villager::Villager;
 static WANDERING_TRADER: MobType = MobType {
     speed: 0.7,
     translation: "entity.minecraft.wandering_trader",
-    sounds: &sounds!("wandering_trader"),
+    sounds: &sounds!("wandering_trader", BLOCK),
     hooks: MobHooks {
         experience: Some(|_, _| 0),
         pockets: 8,
@@ -448,9 +543,12 @@ pub(super) fn register(registry: &mut MobRegistry) {
     static MULE: MobType = MobType {
         translation: "entity.minecraft.mule",
         riding: &riding(|_| 1.2125),
-        natural_spawn: None,
         breeding: None,
-        sounds: &sounds!("mule"),
+        sounds: &MobSounds {
+            footstep: PLOD,
+            noises: |_| &NOISES,
+            ..sounds!("mule", OWN)
+        },
         hooks: hooks(Mule),
         ..DONKEY
     };
@@ -466,7 +564,11 @@ pub(super) fn register(registry: &mut MobRegistry) {
         natural_spawn: Some(NaturalSpawn::MONSTER),
         food: Some(tags::item::ZOMBIE_HORSE_FOOD),
         breeding: None,
-        sounds: &sounds!("zombie_horse"),
+        sounds: &MobSounds {
+            footstep: HOOVES,
+            noises: |_| &NOISES,
+            ..sounds!("zombie_horse", OWN)
+        },
         hooks: hooks(Zombie),
         ..HORSE
     };
@@ -474,7 +576,6 @@ pub(super) fn register(registry: &mut MobRegistry) {
     registry.register("minecraft:llama", &LLAMA);
     static TRADER_LLAMA: MobType = MobType {
         translation: "entity.minecraft.trader_llama",
-        natural_spawn: None,
         hooks: hooks(Trader),
         ..LLAMA
     };
@@ -492,7 +593,15 @@ pub(super) fn register(registry: &mut MobRegistry) {
         }),
         food: Some(tags::item::CAMEL_FOOD),
         breeding: breed(1.7, 2.375),
-        sounds: &sounds!("camel"),
+        sounds: &MobSounds {
+            footstep: pads!(
+                "minecraft:entity.camel.step",
+                "minecraft:entity.camel.step_sand",
+                1.,
+            ),
+            noises: |_| &NOISES,
+            ..sounds!("camel", OWN)
+        },
         hooks: hooks(Camel),
         ..HORSE
     };

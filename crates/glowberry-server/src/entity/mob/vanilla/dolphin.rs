@@ -117,7 +117,6 @@ fn sound(mob: &Mob, action: MobSound) -> &'static str {
         MobSound::Ambient if moisture(mob) == MOIST && !mob.on_ground => {
             "minecraft:entity.dolphin.ambient_water"
         }
-        MobSound::Step => "",
         _ => mob.ty.sounds.get(action),
     }
 }
@@ -205,7 +204,14 @@ pub(super) static DOLPHIN: MobType = MobType {
 const BASE: MobType = aquatic::definition(
     &POD,
     "entity.minecraft.dolphin",
-    &sounds!("dolphin"),
+    &MobSounds {
+        noises: |_| &Noises {
+            swim: "minecraft:entity.dolphin.swim",
+            splash: "minecraft:entity.dolphin.splash",
+            ..Noises::NEUTRAL
+        },
+        ..sounds!("dolphin", BLOCK)
+    },
     [0.9, 0.6, 0.3],
     10.,
 );

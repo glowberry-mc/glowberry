@@ -181,8 +181,8 @@ impl Living {
     pub(super) fn sound_source(self, game: &Game) -> i32 {
         match self {
             Self::Player(_) => 7,
-            Self::Mob(slot) if game.entities.mob(slot).ty.hostile.is_some() => 5,
-            Self::Mob(_) | Self::Stand(_) => 6,
+            Self::Mob(slot) => game.entities.mob(slot).sound_source(),
+            Self::Stand(_) => 6,
         }
     }
 }

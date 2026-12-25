@@ -208,6 +208,7 @@ pub(super) static NAUTILUS: MobType = MobType {
         eating_sound: Some(eating_sound),
     }),
     hooks: MobHooks {
+        comfort: Some(Comfort::Anywhere),
         young_chance: 0.05,
         // Its first hunt, which it never sets out on here.
         first_waits: Some(|_, rng| {
@@ -231,7 +232,22 @@ pub(super) static NAUTILUS: MobType = MobType {
 const BASE: MobType = aquatic::definition(
     &SHELL,
     "entity.minecraft.nautilus",
-    &sounds!("nautilus"),
+    &MobSounds {
+        noises: |mob| {
+            if mob.age < 0 {
+                &Noises {
+                    swim: "minecraft:entity.baby_nautilus.swim",
+                    ..Noises::NEUTRAL
+                }
+            } else {
+                &Noises {
+                    swim: "minecraft:entity.nautilus.swim",
+                    ..Noises::NEUTRAL
+                }
+            }
+        },
+        ..sounds!("nautilus", SILENT)
+    },
     [0.875, 0.95, 0.2751],
     15.,
 );

@@ -169,13 +169,13 @@ pub(super) static BREEZE: MobType = MobType {
         ambient: "",
         hurt: "minecraft:entity.breeze.hurt",
         death: "minecraft:entity.breeze.death",
-        step: "",
+        ..MobSounds::HUSHED
     },
     hooks: MobHooks {
         attack: Some(AttackGoal::Gusts),
         spares_own_type: true,
         glides: Some(|mob| mob.breeze_phase() == Phase::Jumping),
-        heavy_landing: Some("minecraft:entity.breeze.land"),
+        heavy_landing: Some((3., "minecraft:entity.breeze.land", 1.)),
         metadata: Some(|mob, values| {
             values.push((ENTITY_POSE, EntityData::Pose(pose(mob.breeze_phase()))));
         }),

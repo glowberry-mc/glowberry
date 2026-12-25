@@ -3,7 +3,7 @@
 //! can hurt any player it touches, even if it has another target.
 
 use super::{
-    Game, Mob, Pursuit, Slot, Target, distance_squared,
+    Game, Pursuit, Slot, Target, distance_squared,
     hostile::{attackable, melee_reach},
 };
 use crate::{
@@ -11,10 +11,6 @@ use crate::{
     game::ray::Ray,
     vitals::DamageKind,
 };
-
-fn category(mob: &Mob) -> i32 {
-    if mob.ty.hostile.is_some() { 5 } else { 6 }
-}
 
 /// Reach inside which a touch counts, past the body's own box.
 const BITE_REACH: f64 = 0.828_285_648_512_600_4;
@@ -102,7 +98,7 @@ impl Game {
         } else {
             speed
         };
-        let source = category(mob);
+        let source = mob.sound_source();
         let pos = mob.pos;
         let yaw = mob.yaw;
         if jumped && !mob.flags.silent() {
@@ -140,7 +136,7 @@ impl Game {
         if !mob.flags.silent() {
             let size = cube::size(mob);
             let pos = mob.pos;
-            let source = category(mob);
+            let source = mob.sound_source();
             let sound = if size > 1 && mob.ballast().is_some() {
                 hop.laden_land
             } else {

@@ -112,6 +112,7 @@ mod fireballs;
 mod fishing;
 mod fixtures;
 mod food;
+mod footsteps;
 mod frames;
 mod furnaces;
 mod maps;
@@ -3545,6 +3546,7 @@ pub(crate) mod tests {
     mod decor;
     mod displays;
     mod fluids;
+    mod footsteps;
     mod gamerules;
     mod mannequins;
     mod paintings;

@@ -8600,6 +8600,10 @@ public final class MobProbe {
             passes(world, new BlockPos(70, y, 7));
             return;
         }
+        if (scenario.equals("aborts")) {
+            aborts(world);
+            return;
+        }
         if (scenario.equals("caps")) {
             capLayouts(world, spacing);
             return;
@@ -8770,7 +8774,88 @@ public final class MobProbe {
         }
         field.set(world, rng);
         if (regional) return;
+        for (var biome : List.of("plains", "birch_forest", "soul_sand_valley", "warped_forest", "river", "lush_caves")) {
+            paintBiome(world, biome);
+            if (biome.equals("river")) {
+                var src = world.getServer().createCommandSourceStack().withSuppressedOutput();
+                world.getServer().getCommands().performPrefixedCommand(src, "fill 16 -61 -48 127 -61 63 clay");
+                world.getServer().getCommands().performPrefixedCommand(src, "fill 16 -60 -48 127 -59 63 water");
+            }
+            dump.printf("plot %s%n", world.getBiome(point).getRegisteredName());
+            for (var category : MobCategory.values()) {
+                if (category == MobCategory.MISC) continue;
+                spawnPasses(world, category, rng, category == MobCategory.MONSTER && !biome.equals("river") && !biome.equals("lush_caves") ? 400 : 64);
+            }
+        }
+    }
+
+    static void paintBiome(ServerLevel world, String biome) {
         var src = world.getServer().createCommandSourceStack().withSuppressedOutput();
+        for (int cx = 1; cx <= 7; cx++) for (int cz = -3; cz <= 3; cz++)
+            world.getServer().getCommands().performPrefixedCommand(src, "fillbiome " + (cx * 16) + " -64 " + (cz * 16)
+                + " " + (cx * 16 + 15) + " -33 " + (cz * 16 + 15) + " " + biome);
+    }
+
+    /** Every pack of every biome over ground that changes from one block to the next, so most of them fail part way. */
+    static void aborts(ServerLevel world) throws Exception {
+        var field = Level.class.getDeclaredField("random");
+        field.setAccessible(true);
+        var rng = new LegacyRandomSource(0);
+        field.set(world, rng);
+        for (int x = 16; x < 128; x++) for (int z = -48; z < 64; z++) {
+            var at = new BlockPos(x, -61, z);
+            switch (Math.floorMod(x * 3 + z * 5, 7)) {
+                case 0, 1 -> {
+                    world.setBlock(at, Blocks.WATER.defaultBlockState(), 2);
+                    world.setBlock(at.above(), Blocks.WATER.defaultBlockState(), 2);
+                }
+                case 2 -> world.setBlock(at.above(), Blocks.GLASS.defaultBlockState(), 2);
+                case 3 -> world.setBlock(at, Blocks.SAND.defaultBlockState(), 2);
+                default -> {}
+            }
+        }
+        for (var biome : world.registryAccess().lookupOrThrow(Registries.BIOME).listElements().toList()) {
+            var settings = biome.value().getAttributes().get(net.minecraft.world.attribute.EnvironmentAttributes.NATURAL_MOB_SPAWNS);
+            if (settings == null) continue;
+            var lists = settings.applyModifier(net.minecraft.world.level.biome.MobSpawnSettings.EMPTY);
+            paintBiome(world, biome.getRegisteredName());
+            dump.printf("plot %s mosaic%n", biome.getRegisteredName());
+            for (var category : MobCategory.values())
+                if (category != MobCategory.MISC && !lists.getMobsToSpawn(category).isEmpty()) spawnPasses(world, category, rng, 48);
+        }
+        footing(world, rng);
+    }
+
+    /** Mobs on each floor they may stand on, as the sky goes dark. */
+    static void footing(ServerLevel world, RandomSource rng) throws Exception {
+        var source = world.getServer().createCommandSourceStack().withSuppressedOutput();
+        for (var plot : new String[] {"desert sand", "snowy_plains snow_block", "snowy_slopes stone", "snowy_slopes grass_block",
+                "grove coarse_dirt", "taiga podzol", "swamp grass_block", "mangrove_swamp mud", "mushroom_fields mycelium",
+                "windswept_hills gravel", "beach sand", "sparse_jungle oak_leaves", "sparse_jungle oak_log", "frozen_ocean ice",
+                "nether_wastes netherrack", "crimson_forest crimson_nylium"}) {
+            var f = plot.split(" ");
+            var floor = BuiltInRegistries.BLOCK.getValue(net.minecraft.resources.Identifier.withDefaultNamespace(f[1])).defaultBlockState();
+            for (int x = 16; x < 128; x++) for (int z = -48; z < 64; z++) {
+                world.setBlock(new BlockPos(x, -60, z), Blocks.AIR.defaultBlockState(), 2);
+                world.setBlock(new BlockPos(x, -61, z), floor, 2);
+            }
+            paintBiome(world, "minecraft:" + f[0]);
+            int last = -1;
+            for (int time = 11800; time < 14000; time += 20) {
+                world.getServer().getCommands().performPrefixedCommand(source, "time set " + time);
+                world.updateSkyBrightness();
+                int shade = world.getSkyDarken();
+                if (shade == last) continue;
+                last = shade;
+                dump.printf("plot minecraft:%s footing %s %d%n", f[0], f[1], shade);
+                var nether = f[0].startsWith("nether") || f[0].startsWith("crimson");
+                spawnPasses(world, nether ? MobCategory.MONSTER : MobCategory.CREATURE, rng, 12);
+            }
+        }
+    }
+
+    /** What one chunk's attempts at a category look at and place, and the draw that comes after them. */
+    static void spawnPasses(ServerLevel world, MobCategory category, RandomSource rng, int trials) throws Exception {
         var chunk = world.getChunk(4, 0);
         var stateClass = Class.forName("net.minecraft.world.level.NaturalSpawner$SpawnState");
         var can = stateClass.getDeclaredMethod("canSpawn", net.minecraft.world.entity.EntityType.class, Level.class, BlockPos.class,
@@ -8782,40 +8867,26 @@ public final class MobProbe {
             var c = world.getChunkSource().getChunkNow(ChunkPos.getX(pos), ChunkPos.getZ(pos));
             if (c != null) consume.accept(c);
         };
-        for (var biome : List.of("plains", "birch_forest", "soul_sand_valley", "warped_forest", "river", "lush_caves")) {
-            for (int cx = 1; cx <= 7; cx++) for (int cz = -3; cz <= 3; cz++)
-                world.getServer().getCommands().performPrefixedCommand(src, "fillbiome " + (cx * 16) + " -64 " + (cz * 16)
-                    + " " + (cx * 16 + 15) + " -33 " + (cz * 16 + 15) + " " + biome);
-            if (biome.equals("river")) {
-                world.getServer().getCommands().performPrefixedCommand(src, "fill 16 -61 -48 127 -61 63 clay");
-                world.getServer().getCommands().performPrefixedCommand(src, "fill 16 -60 -48 127 -59 63 water");
-            }
-            dump.printf("plot %s%n", world.getBiome(point).getRegisteredName());
-            for (var category : MobCategory.values()) {
-                if (category == MobCategory.MISC) continue;
-                int trials = category == MobCategory.MONSTER && !biome.equals("river") && !biome.equals("lush_caves") ? 400 : 64;
-                for (int seed = 0; seed < trials; seed++) {
-                    discardPlotEntities(world);
-                    var state = NaturalSpawner.createState(289, world, all,
-                        new LocalMobCapCalculator(world.getChunkSource().chunkMap));
-                    rng.setSeed(seed);
-                    dump.printf("pass %d %d%n", category.ordinal(), seed);
-                    NaturalSpawner.spawnCategoryForChunk(category, world, chunk,
-                        (type, level, pos, c) -> {
-                            try {
-                                boolean ok = (boolean) can.invoke(state, type, level, pos, c);
-                                dump.printf("candidate %s %d %d %d %s%n", BuiltInRegistries.ENTITY_TYPE.getKey(type),
-                                    pos.getX(), pos.getY(), pos.getZ(), ok);
-                                return ok;
-                            } catch (Exception ex) { throw new RuntimeException(ex); }
-                        }, (spawned, c) -> {
-                            try { after.invoke(state, spawned, c); } catch (Exception ex) { throw new RuntimeException(ex); }
-                            dump.printf("placed %s %s %s %s%n", BuiltInRegistries.ENTITY_TYPE.getKey(spawned.getType()),
-                                spawned.getX(), spawned.getY(), spawned.getZ());
-                        });
-                    dump.printf("next %d%n", rng.nextInt());
-                }
-            }
+        for (int seed = 0; seed < trials; seed++) {
+            discardPlotEntities(world);
+            var state = NaturalSpawner.createState(289, world, all,
+                new LocalMobCapCalculator(world.getChunkSource().chunkMap));
+            rng.setSeed(seed);
+            dump.printf("pass %d %d%n", category.ordinal(), seed);
+            NaturalSpawner.spawnCategoryForChunk(category, world, chunk,
+                (type, level, pos, c) -> {
+                    try {
+                        boolean ok = (boolean) can.invoke(state, type, level, pos, c);
+                        dump.printf("candidate %s %d %d %d %s%n", BuiltInRegistries.ENTITY_TYPE.getKey(type),
+                            pos.getX(), pos.getY(), pos.getZ(), ok);
+                        return ok;
+                    } catch (Exception ex) { throw new RuntimeException(ex); }
+                }, (spawned, c) -> {
+                    try { after.invoke(state, spawned, c); } catch (Exception ex) { throw new RuntimeException(ex); }
+                    dump.printf("placed %s %s %s %s%n", BuiltInRegistries.ENTITY_TYPE.getKey(spawned.getType()),
+                        spawned.getX(), spawned.getY(), spawned.getZ());
+                });
+            dump.printf("next %d%n", rng.nextInt());
         }
     }
 

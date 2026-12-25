@@ -201,7 +201,7 @@ pub(super) static ALLAY: MobType = MobType {
         ambient: "minecraft:entity.allay.ambient_without_item",
         hurt: "minecraft:entity.allay.hurt",
         death: "minecraft:entity.allay.death",
-        step: "",
+        ..MobSounds::SILENT
     },
     hooks: MobHooks {
         experience: Some(|_, _| 0),

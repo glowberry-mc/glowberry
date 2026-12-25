@@ -60,9 +60,11 @@ pub(super) static GHAST: MobType = MobType {
         ambient: "minecraft:entity.ghast.ambient",
         hurt: "minecraft:entity.ghast.hurt",
         death: "minecraft:entity.ghast.death",
-        step: "",
+        noises: |_| &Noises::NEUTRAL,
+        ..MobSounds::BLOCK
     },
     hooks: MobHooks {
+        comfort: Some(Comfort::Anywhere),
         cluster_limit: 1,
         metadata: Some(|mob, values| {
             values.push((16, EntityData::Bool(charge(mob) > 10)));

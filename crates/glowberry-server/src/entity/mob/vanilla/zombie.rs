@@ -263,7 +263,13 @@ pub(super) static DROWNED: MobType = MobType {
     natural_spawn: Some(NaturalSpawn::Submerged { baby_chance: 0.05 }),
     navigation: &aquatic::AMPHIBIOUS,
     initial_state: [0; 5],
-    sounds: &sounds!("drowned"),
+    sounds: &MobSounds {
+        noises: |_| &Noises {
+            swim: "minecraft:entity.drowned.swim",
+            ..Noises::HOSTILE
+        },
+        ..sounds!("drowned")
+    },
     hostile: Some(Hostile {
         ranged: Some(hostile::Ranged {
             weapon: "minecraft:trident",
@@ -372,16 +378,32 @@ pub(super) static CAMEL: MobType = MobType {
     height: 2.375,
     eye_height: 2.275_f32 as f64,
     speed: 0.09_f32 as f64,
-    sounds: &sounds!("camel_husk"),
+    sounds: &MobSounds {
+        footstep: mounts::pads!(
+            "minecraft:entity.camel_husk.step",
+            "minecraft:entity.camel_husk.step_sand",
+            0.4,
+        ),
+        noises: |_| &Noises {
+            small_fall: "",
+            big_fall: "",
+            ..Noises::NEUTRAL
+        },
+        gentle: true,
+        ..sounds!("camel_husk")
+    },
     food: Some(tags::item::CAMEL_HUSK_FOOD),
     riding: &Riding {
         follows_rider: true,
         ..mounts::CAMEL_RIDING
     },
     hooks: MobHooks {
+        comfort: Some(Comfort::Home(glowberry_data::block::GRASS_BLOCK)),
+        heavy_landing: Some(mounts::LANDING),
         write_fields: Some(|_, nbt| {
             nbt.insert("Tame", true);
         }),
+        idle_young_roll: true,
         cluster_limit: 6,
         mount: Some(mounts::Kind::Husk),
         metadata: Some(mounts::metadata),
@@ -399,7 +421,14 @@ pub(super) static NAUTILUS: MobType = MobType {
     height: 0.95_f32 as f64,
     eye_height: 0.2751_f32 as f64,
     speed: 1.1_f32 as f64,
-    sounds: &sounds!("zombie_nautilus"),
+    sounds: &MobSounds {
+        noises: |_| &Noises {
+            swim: "minecraft:entity.zombie_nautilus.swim",
+            ..Noises::NEUTRAL
+        },
+        gentle: true,
+        ..sounds!("zombie_nautilus", SILENT)
+    },
     // A mount outlasts Peaceful, and its armour covers all of it.
     hostile: Some(Hostile {
         burns_in_daylight: true,
@@ -420,6 +449,9 @@ pub(super) static NAUTILUS: MobType = MobType {
         default: "minecraft:temperate",
     }),
     hooks: MobHooks {
+        idle_young_roll: true,
+        lit_spawner: true,
+        comfort: Some(Comfort::Anywhere),
         // As the living kind's, but it picks from a list of one first.
         first_waits: Some(|_, rng| {
             rng.below(1);

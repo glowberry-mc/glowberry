@@ -12,6 +12,7 @@ use glowberry_protocol::{
 
 use super::{
     arrow::{self, Arrow, Pickup},
+    attributes,
     boat::{self, Boat},
     cart::{Cart, Kind},
     cloud::{self, Cloud},
@@ -1313,7 +1314,11 @@ fn read_stand(nbt: &Compound, base: Base) -> Option<Stand> {
     let mut extra = Compound::new();
     for (key, value) in nbt.iter() {
         let kept = match key {
-            "CustomName" | "Tags" | "data" | "attributes" | "locator_bar_icon" => true,
+            "attributes" => {
+                extra.insert(key, attributes::in_full(value).into_owned());
+                false
+            }
+            "CustomName" | "Tags" | "data" | "locator_bar_icon" => true,
             "CustomNameVisible" | "Glowing" | "HasVisualFire" => value.as_bool() == Some(true),
             _ => false,
         };
@@ -1996,10 +2001,10 @@ fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
             extra.insert(key, value.clone());
         }
     }
-    if let Some(attributes) = nbt.get("attributes")
-        && !inline_attributes(&mut mob, attributes)
+    if let Some(attributes) = nbt.get("attributes").map(attributes::in_full)
+        && !inline_attributes(&mut mob, &attributes)
     {
-        extra.insert("attributes", attributes.clone());
+        extra.insert("attributes", attributes.into_owned());
     }
     // Size and other type-specific fields can determine the health limit.
     mob.extra = (!extra.is_empty()).then(|| Arc::new(extra));

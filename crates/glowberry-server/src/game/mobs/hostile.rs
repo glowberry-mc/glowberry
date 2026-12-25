@@ -200,7 +200,15 @@ impl Game {
             })
             .flatten();
         let frostbite = mob.ty.hooks.attack == Some(AttackGoal::IceBalls);
-        let hunts_mobs = matches!(mob.ty.hooks.attack, Some(AttackGoal::Beam { .. }))
+        let social = super::company::is_social(mob);
+        // Hoglins hold on to a foe for longer than they would look for one.
+        let hold = if social && !super::company::is_kin(mob) {
+            range.max(super::company::SIGHT)
+        } else {
+            range
+        };
+        let hunts_mobs = social
+            || matches!(mob.ty.hooks.attack, Some(AttackGoal::Beam { .. }))
             || frostbite
             || mob.ty.hooks.attack == Some(AttackGoal::Gusts)
             || crate::entity::mob::vanilla::zombie::infects(mob.type_id.name())
@@ -211,7 +219,7 @@ impl Game {
                 .filter(|&slot| Entities::is_mob(slot))
                 .filter(|&slot| {
                     let prey = self.entities.mob(slot);
-                    can_hunt(mob, prey) && distance_squared(mob.pos, prey.pos) <= range * range
+                    can_hunt(mob, prey) && distance_squared(mob.pos, prey.pos) <= hold * hold
                 })
         } else {
             None
@@ -220,7 +228,7 @@ impl Game {
         if update {
             target = target.filter(|&index| {
                 let player = &self.players[index];
-                if distance_squared(mob.pos, player.position) > range * range
+                if distance_squared(mob.pos, player.position) > hold * hold
                     || !within_height(mob, player)
                 {
                     return false;
@@ -238,8 +246,17 @@ impl Game {
             let shy = mob.ty.hooks.shy_in_light && super::spider::too_bright(&self.world, mob);
             let delayed_neutral =
                 mob.ty.hooks.neutral.is_some() && self.neutral_scan_delayed(mob.id, now);
-            if target.is_none() && !shy && !delayed_neutral && self.rng.below(interval) == 0 {
-                target = self
+            let looks = if social {
+                // Once a second, on one of its goal updates.
+                (mob.ticks.wrapping_add(1).wrapping_add(mob.id as u32)).is_multiple_of(20)
+            } else {
+                !shy && !delayed_neutral && self.rng.below(interval) == 0
+            };
+            // Piglins go for whoever is nearest each time, or for the one who
+            // has wronged them.
+            let fickle = super::company::is_kin(mob);
+            if (target.is_none() || fickle) && looks {
+                let found = self
                     .players
                     .iter()
                     .enumerate()
@@ -257,13 +274,25 @@ impl Game {
                         .then_some((eye_distance, index))
                     })
                     .filter(|&(_, index)| can_see(mob, &self.players[index]))
-                    .min_by(|a, b| a.0.total_cmp(&b.0))
+                    .min_by(|a, b| {
+                        let owes = |index: usize| {
+                            fickle && super::nether::piglin_angry_at(mob, &self.players[index])
+                        };
+                        owes(b.1).cmp(&owes(a.1)).then(a.0.total_cmp(&b.0))
+                    })
                     .map(|(_, index)| index);
+                if found.is_some() || target.is_none() {
+                    target = found;
+                    sight = found.map(|_| true);
+                }
                 if mob.ty.hooks.neutral.is_some() {
                     acquired_neutral = target;
                 }
-                sight = target.map(|_| true);
-                if hunts_mobs && target.is_none() && prey.is_none() {
+                if hunts_mobs
+                    && target.is_none()
+                    && prey.is_none()
+                    && (!social || super::nether::holds_grudge(mob))
+                {
                     prey = nearest_prey(&self.entities, mob, range);
                 }
             }
@@ -500,8 +529,8 @@ impl Game {
         );
         if attacks {
             match victim {
-                Living::Player(index) if super::nether::is_tusked(mob) => {
-                    self.hoglin_attack(slot, index, melee.damage);
+                _ if super::nether::is_tusked(mob) => {
+                    self.hoglin_attack(slot, victim, melee.damage);
                 }
                 _ => {
                     if mob.ty.hooks.attack
@@ -653,6 +682,9 @@ fn nearest_prey(entities: &Entities, mob: &Mob, range: f64) -> Option<Slot> {
 fn can_hunt(hunter: &Mob, prey: &Mob) -> bool {
     if prey.health <= 0. || prey.id == hunter.id {
         return false;
+    }
+    if super::company::is_social(hunter) {
+        return super::company::resents(hunter, prey);
     }
     if crate::entity::mob::vanilla::zombie::infects(hunter.type_id.name()) {
         return matches!(

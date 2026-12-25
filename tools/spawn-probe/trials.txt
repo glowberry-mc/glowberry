@@ -184,7 +184,8 @@ case light 200
 0 put trial_spawner{normal_config:{ticks_between_spawn:10,simultaneous_mobs:9,spawn_potentials:[{data:{entity:{id:"minecraft:zombie"},custom_spawn_rules:{block_light_limit:[0,7]}},weight:1}]}}
 0 mode 0 survival
 0 at 0 8.5 160 3.5
-100 cmd setblock 8 161 8 glowstone
+95 cmd setblock 8 161 8 glowstone
+96 settle
 
 case placed 120
 0 put trial_spawner{normal_config:{simultaneous_mobs:4,ticks_between_spawn:4,spawn_potentials:[{data:{entity:{id:"minecraft:zombie",Pos:[6.5d,160d,8.5d]}},weight:1}]}}

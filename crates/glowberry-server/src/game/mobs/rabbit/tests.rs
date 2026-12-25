@@ -6,7 +6,7 @@ use crate::{
     rng::Rng,
 };
 use glowberry_anvil::gamerules::{RuleValue, find_rule};
-use glowberry_data::{ItemId, packets::play::clientbound as ids};
+use glowberry_data::{ItemId, SoundEventId, packets::play::clientbound as ids};
 use glowberry_protocol::Reader;
 use std::collections::{BTreeMap, BTreeSet};
 

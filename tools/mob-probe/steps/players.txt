@@ -1,0 +1,227 @@
+# What the walker and a bystander hear of a player.
+
+each stone gravel white_wool sand
+case step_%
+fill -10 -1 -4 10 -1 4 %
+player -8.5 0 0.5 survival
+walk 30 0.215 0 0 true
+
+each snow[layers=1] pink_petals short_grass
+case over_%
+fill -10 0 -4 10 0 4 %
+player -8.5 0 0.5 survival
+walk 12 0.4 0 0 true
+
+case over_white_carpet
+fill -10 0 -4 10 0 4 white_carpet
+player -8.5 0.0625 0.5 survival
+walk 12 0.4 0 0 true
+
+each creative adventure spectator
+case mode_%
+player -8.5 0 0.5 %
+walk 12 0.4 0 0 true
+
+case fly
+player -8.5 0 0.5 creative fly
+walk 12 0.4 0 0 false
+
+case sneak
+player -8.5 0 0.5 survival sneak
+walk 60 0.07 0 0 true
+
+case sprint
+player -8.5 0 0.5 survival sprint
+walk 40 0.28 0 0 true
+
+case jump
+player -8.5 0 0.5 survival
+walk 1 0.3 0.42 0 false
+walk 1 0.3 0.33 0 false
+walk 1 0.3 0.25 0 false
+walk 1 0.3 0.16 0 false
+walk 1 0.3 0.08 0 false
+walk 1 0.3 -0.08 0 false
+walk 1 0.3 -0.16 0 false
+walk 1 0.3 -0.25 0 false
+walk 1 0.3 -0.33 0 false
+walk 1 0.3 -0.42 0 true
+walk 8 0.3 0 0 true
+
+each ladder[facing=west] vine[east=true] scaffolding
+case climb_%
+fill 1 0 0 1 12 0 stone
+fill 0 0 0 0 12 0 %
+player 0.5 0 0.5 survival
+walk 40 0 0.117 0 false
+walk 24 0 -0.15 0 false
+
+case climb_sneak
+fill 1 0 0 1 12 0 stone
+fill 0 0 0 0 12 0 ladder[facing=west]
+player 0.5 0 0.5 survival sneak
+walk 40 0 0.117 0 false
+
+each water[level=0] water[level=7]
+case wade_%
+fill -10 0 -4 10 0 4 %
+player -8.5 0 0.5 survival
+walk 30 0.2 0 0 true
+
+case dive
+fill -10 0 -4 10 6 4 water
+player -8.5 10 0.5 survival
+walk 8 0 -0.7 0 false
+walk 20 0.2 0 0 false
+walk 20 0.2 0.05 0 false
+
+case swim
+fill -10 0 -4 10 6 4 water
+player -8.5 3 0.5 survival sprint
+walk 40 0.28 0 0 false
+
+case swim_sneak
+fill -10 0 -4 10 6 4 water
+player -8.5 3 0.5 survival sneak
+walk 40 0.2 0 0 false
+
+each 2 4 6 12
+case land_%
+player 0.5 % 0.5 survival
+walk % 0 -0.99 0 false
+walk 1 0 0 0 true
+walk 6 0.3 0 0 true
+
+each powder_snow honey_block slime_block
+case landon_%
+fill -4 -1 -4 4 -1 4 %
+player 0.5 9 0.5 survival
+walk 9 0 -0.99 0 false
+walk 1 0 0 0 true
+walk 3 0.3 0 0 true
+
+each 0.55 0.65
+case range_%
+player -2.5 0 % survival
+walk 12 0.4 0 0 true
+
+each 0.05 0.19 0.21
+case hover_%
+player -8.5 % 0.5 survival
+walk 10 0.4 0 0 false
+
+# The server only knows a player's speed when it gave them some.
+each 0 0.5 1.5
+case dive_%
+fill -10 0 -4 10 6 4 water
+player 0.5 7.5 0.5 survival
+vel 0 -% 0
+walk 3 0 -0.7 0 false
+walk 8 0.4 0 0 false
+
+each sculk_vein[down=true] leaf_litter lily_pad small_amethyst_bud medium_amethyst_bud resin_clump[down=true] snow[layers=2] snow[layers=5] moss_carpet warped_roots oak_slab
+case under_%
+fill -10 -1 -4 10 -1 4 oak_planks
+fill -10 0 -4 10 0 4 %
+player -8.5 1.2 0.5 survival
+walk 1 0 -1.4 0 true
+walk 8 0.4 -0.08 0 true
+
+# Under gravity the server works out the drop for itself, so these splash.
+case fall_8
+fill -10 0 -4 10 6 4 water
+player -8.5 8 0.5 survival heavy
+walk 1 0 -0.078400 0 false
+walk 1 0 -0.155232 0 false
+walk 1 0 -0.230527 0 false
+walk 1 0 -0.304317 0 false
+walk 1 0 -0.376630 0 false
+walk 1 0.1 -0.306304 0 false
+walk 1 0.1 -0.250044 0 false
+walk 1 0.1 -0.205035 0 false
+walk 1 0.1 -0.169028 0 false
+walk 1 0.1 -0.140222 0 false
+walk 1 0.1 -0.117178 0 false
+walk 1 0.1 -0.098742 0 false
+walk 1 0.1 -0.083994 0 false
+walk 1 0.1 -0.072195 0 false
+walk 1 0.1 -0.062756 0 false
+walk 1 0.1 -0.055205 0 false
+walk 1 0.1 -0.049164 0 false
+walk 1 0.1 -0.044331 0 false
+walk 1 0.1 -0.040465 0 false
+walk 1 0.1 -0.037372 0 false
+walk 1 0.1 -0.034898 0 false
+
+case fall_10
+fill -10 0 -4 10 6 4 water
+player -8.5 10 0.5 survival heavy
+walk 1 0 -0.078400 0 false
+walk 1 0 -0.155232 0 false
+walk 1 0 -0.230527 0 false
+walk 1 0 -0.304317 0 false
+walk 1 0 -0.376630 0 false
+walk 1 0 -0.447498 0 false
+walk 1 0 -0.516948 0 false
+walk 1 0 -0.585009 0 false
+walk 1 0 -0.651709 0 false
+walk 1 0.1 -0.526367 0 false
+walk 1 0.1 -0.426094 0 false
+walk 1 0.1 -0.345875 0 false
+walk 1 0.1 -0.281700 0 false
+walk 1 0.1 -0.230360 0 false
+walk 1 0.1 -0.189288 0 false
+walk 1 0.1 -0.156430 0 false
+walk 1 0.1 -0.130144 0 false
+walk 1 0.1 -0.109115 0 false
+walk 1 0.1 -0.092292 0 false
+walk 1 0.1 -0.078834 0 false
+walk 1 0.1 -0.068067 0 false
+walk 1 0.1 -0.059454 0 false
+walk 1 0.1 -0.052563 0 false
+walk 1 0.1 -0.047050 0 false
+walk 1 0.1 -0.042640 0 false
+
+case fall_20
+fill -10 0 -4 10 6 4 water
+player -8.5 20 0.5 survival heavy
+walk 1 0 -0.078400 0 false
+walk 1 0 -0.155232 0 false
+walk 1 0 -0.230527 0 false
+walk 1 0 -0.304317 0 false
+walk 1 0 -0.376630 0 false
+walk 1 0 -0.447498 0 false
+walk 1 0 -0.516948 0 false
+walk 1 0 -0.585009 0 false
+walk 1 0 -0.651709 0 false
+walk 1 0 -0.717075 0 false
+walk 1 0 -0.781133 0 false
+walk 1 0 -0.843910 0 false
+walk 1 0 -0.905432 0 false
+walk 1 0 -0.965724 0 false
+walk 1 0 -1.024809 0 false
+walk 1 0 -1.082713 0 false
+walk 1 0 -1.139459 0 false
+walk 1 0 -1.195070 0 false
+walk 1 0 -1.249568 0 false
+walk 1 0.1 -1.004654 0 false
+walk 1 0.1 -0.808724 0 false
+walk 1 0.1 -0.651979 0 false
+walk 1 0.1 -0.526583 0 false
+walk 1 0.1 -0.426266 0 false
+walk 1 0.1 -0.346013 0 false
+walk 1 0.1 -0.281811 0 false
+walk 1 0.1 -0.230448 0 false
+walk 1 0.1 -0.189359 0 false
+walk 1 0.1 -0.156487 0 false
+walk 1 0.1 -0.130190 0 false
+walk 1 0.1 -0.109152 0 false
+walk 1 0.1 -0.092321 0 false
+walk 1 0.1 -0.078857 0 false
+walk 1 0.1 -0.068086 0 false
+walk 1 0.1 -0.059469 0 false
+
+case swim_heavy
+fill -10 0 -4 10 6 4 water
+player -8.5 3 0.5 survival sprint heavy
+walk 40 0.28 0 0 false

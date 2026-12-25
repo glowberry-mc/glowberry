@@ -1,13 +1,22 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{
+    Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 
 use azalea::{
-    BlockPos,
+    BlockPos, EntityRef,
     core::direction::Direction,
     ecs::query::With,
     entity::metadata::{Aggressive, Item, ItemItem, Piglin, ZombifiedPiglin},
     prelude::*,
-    protocol::packets::game::s_player_action::{Action, ServerboundPlayerAction},
-    registry::builtin::ItemKind,
+    protocol::packets::game::{
+        ClientboundGamePacket as Packet,
+        s_player_action::{Action, ServerboundPlayerAction},
+    },
+    registry::{
+        Holder,
+        builtin::{ItemKind, SoundEvent},
+    },
     world::WorldName,
 };
 use azalea_inventory::operations::{ClickOperation, QuickMoveClick};
@@ -15,6 +24,8 @@ use azalea_inventory::operations::{ClickOperation, QuickMoveClick};
 use super::buckets::{select, wait_for};
 
 static STARTED: AtomicBool = AtomicBool::new(false);
+/// Where each zombie footstep was heard, in blocks.
+static STEPS: Mutex<Vec<(f64, f64)>> = Mutex::new(Vec::new());
 
 pub(super) async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
     match event {
@@ -28,6 +39,15 @@ pub(super) async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
         Event::Death(_) | Event::Disconnect(_) | Event::ConnectionFailed(_) => {
             eprintln!("[{}] piglin test failed: {event:?}", bot.username());
             std::process::exit(1);
+        }
+        Event::Packet(packet) => {
+            if let Packet::Sound(sound) = &*packet
+                && matches!(sound.sound, Holder::Reference(SoundEvent::EntityZombieStep))
+            {
+                let at = (f64::from(sound.x) / 8.0, f64::from(sound.z) / 8.0);
+                STEPS.lock().unwrap().push(at);
+            }
+            Ok(())
         }
         Event::Chat(message) => {
             println!("[{}] chat: {}", bot.username(), message.message());
@@ -183,5 +203,20 @@ async fn check(bot: &Client) -> eyre::Result<()> {
         "[{}] both zombified piglins became aggressive after one hit",
         bot.username()
     );
+
+    STEPS.lock().unwrap().clear();
+    wait_for(bot, "no footsteps from the zombified piglins", || {
+        let heard = STEPS.lock().unwrap().pop();
+        let Some((x, z)) = heard else {
+            return Ok(false);
+        };
+        let near = |mob: &EntityRef| {
+            mob.position()
+                .is_ok_and(|at| (at.x - x).hypot(at.z - z) < 1.5)
+        };
+        Ok(near(&first) || near(&neighbour))
+    })
+    .await?;
+    println!("[{}] heard a zombified piglin's footsteps", bot.username());
     Ok(())
 }

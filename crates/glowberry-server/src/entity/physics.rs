@@ -162,6 +162,14 @@ impl ChangeLog {
     }
 }
 
+/// Whether a body moving up or down here counts it towards its steps. That
+/// goes by what is just below its feet, as a step's sound does.
+pub fn has_footholds(world: &dyn Terrain, [x, y, z]: [f64; 3]) -> bool {
+    let floor = [x, y - 0.2, z];
+    is_climbable(world, floor)
+        || world.block(super::mob::block_at(floor)).block() == block::POWDER_SNOW.block()
+}
+
 /// Whether feet at `pos` are on something to climb.
 pub fn is_climbable(world: &dyn Terrain, pos: [f64; 3]) -> bool {
     let feet = BlockPos::new(

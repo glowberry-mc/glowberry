@@ -94,8 +94,12 @@ pub(super) const SLIME: MobType = MobType {
     appearance: None,
     voice: None,
     initial_state: [1, 0, 0, 0, 0],
-    sounds: &sounds!("slime"),
+    sounds: &MobSounds {
+        noises: |_| &Noises::NEUTRAL,
+        ..sounds!("slime", BLOCK)
+    },
     hooks: MobHooks {
+        comfort: Some(Comfort::Anywhere),
         scaled_attributes: &STATS,
         metadata: Some(|mob, values| values.push((18, EntityData::VarInt(size(mob))))),
         read_field: Some(read),
@@ -133,8 +137,13 @@ pub(super) const MAGMA_CUBE: MobType = MobType {
         ..SLIME.hostile.unwrap()
     }),
     natural_spawn: Some(NaturalSpawn::AnyLightMonster),
-    sounds: &sounds!("magma_cube"),
+    fall_damage: false,
+    sounds: &MobSounds {
+        noises: |_| &Noises::NEUTRAL,
+        ..sounds!("magma_cube", BLOCK)
+    },
     hooks: MobHooks {
+        comfort: Some(Comfort::Anywhere),
         scaled_attributes: &[
             STATS[0],
             STATS[1],

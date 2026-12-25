@@ -5,6 +5,7 @@ mod aquatic;
 mod bat;
 mod breeding;
 mod companions;
+mod company;
 pub(crate) mod nether;
 mod neutral;
 pub(super) mod utility;
@@ -54,15 +55,13 @@ mod witch;
 mod wither;
 
 use bytes::Bytes;
-use glowberry_data::{
-    Aabb, BlockState, EntityTypeId, SoundEventId, StaticRegistry, SyncedRegistry, tags,
-};
+use glowberry_data::{Aabb, BlockState, EntityTypeId, StaticRegistry, SyncedRegistry, tags};
 use glowberry_nbt::Compound;
 use glowberry_protocol::{
     Text, encode,
     item::{Component, ComponentType, ComponentValue, ItemStack},
     packets::{
-        block::{BlockPos, Hand, Sound},
+        block::{BlockPos, Hand},
         play::{self, EntityData, GameMode, pack_angle},
         scoreboard::{BossChange, BossEvent},
     },
@@ -593,12 +592,17 @@ impl Game {
         let target = if let Some(hostile) = &mob.ty.hostile {
             if !mob.no_ai && mob.health > 0.0 {
                 self.tick_zombified_alert(slot);
-                if let Some(admire) = self.piglin_items(slot) {
-                    Some(admire)
+                let looks = company::looks(self.entities.mob(slot));
+                let admire = self.piglin_items(slot, looks);
+                let away = self.company_goal(slot, looks);
+                if let Some(first) = admire.or(away) {
+                    Some(first)
                 } else if let Some(avoid) = self.hoglin_avoidance(slot) {
                     avoid
                 } else if self.world.difficulty() != glowberry_anvil::Difficulty::Peaceful {
                     self.hostile_goal(slot, hostile)
+                        .or_else(|| self.feast_goal(slot))
+                        .or_else(|| self.piglin_avoidance(slot))
                         .or_else(|| self.brute_guard(slot))
                 } else {
                     None
@@ -648,6 +652,7 @@ impl Game {
         } else {
             target
         };
+        self.voice_mood(slot);
         let hooks = &self.entities.mob(slot).ty.hooks;
         let target = hooks.goal.map_or(target, |goal| goal(self, slot, target));
         // The goal can be the end of it.
@@ -738,20 +743,16 @@ impl Game {
             };
             self.broadcast_entity(entity_id, encode(&puff));
         }
+        if let Some(speed) = result.splash {
+            self.mob_splash(slot, before, speed);
+        }
         let mob = self.entities.mob(slot);
         if let Some(AttackGoal::Hop(hop)) = mob.ty.hooks.attack {
             self.cube_landing(slot, hop);
         }
         self.entities.refile(slot, before);
         if let Some(landing) = result.landing {
-            self.mob_landing(slot, landing);
-            if landing.distance > 0. {
-                let mob = self.entities.mob(slot);
-                let event = glowberry_data::game_event::HIT_GROUND;
-                let reach = mob.dimensions()[0] * 0.5;
-                self.world
-                    .foot_event(&self.rules, event, mob.pos, before, reach, false);
-            }
+            self.mob_lands(slot, landing, before);
         }
         if result.bounced {
             let pos = self.entities.mob(slot).pos;
@@ -787,21 +788,14 @@ impl Game {
                     };
                     self.broadcast_entity(id, encode(&bubbles));
                 }
-                Hazard::Fall if lifeless => {
-                    let big = "minecraft:entity.generic.big_fall";
-                    let small = "minecraft:entity.generic.small_fall";
-                    if !silent {
-                        self.entity_sound(if amount > 4. { big } else { small }, pos, 1., 1.);
-                    }
-                    self.thud(pos, amount, silent);
-                }
+                Hazard::Fall | Hazard::Stalagmite => self.mob_crash(slot, amount),
                 _ => {}
             }
             let void = matches!(kind, Hazard::Void);
             let hurt = self.damage_mob(slot, amount, source, None, 0, void);
             if hurt && !silent && matches!(kind, Hazard::Lava) {
-                let hostile = self.entities.mob(slot).ty.hostile.is_some();
-                self.lava_sound(pos, if hostile { 5 } else { 6 });
+                let source = self.entities.mob(slot).sound_source();
+                self.lava_sound(pos, source);
             }
             self.entities
                 .mob_mut(slot)
@@ -851,30 +845,8 @@ impl Game {
         if result.ambient {
             self.mob_sound(slot, MobSound::Ambient, 1.0);
         }
-        if result.step {
-            let mob = self.entities.mob(slot);
-            self.world.foot_event(
-                &self.rules,
-                glowberry_data::game_event::STEP,
-                mob.pos,
-                before,
-                mob.dimensions()[0] * 0.5,
-                false,
-            );
-        }
-        if result.step && hooks.block_steps {
-            let mob = self.entities.mob(slot);
-            let floor = self
-                .world
-                .step_floor(mob.pos, before, mob.dimensions()[0] * 0.5);
-            let group = floor.block().data().sound_group();
-            if !mob.flags.silent()
-                && let Some(sound) = group.step_sound
-            {
-                self.entity_sound(sound.name(), mob.pos, group.volume * 0.15, group.pitch);
-            }
-        } else if result.step {
-            self.mob_sound(slot, MobSound::Step, hooks.footfall);
+        if let Some(tread) = result.tread.filter(|_| !self.entities.removed(slot)) {
+            self.mob_tread(slot, tread, before);
         }
     }
 
@@ -1501,13 +1473,27 @@ impl Game {
                 self.hurt(index, crate::vitals::DamageKind::Thorns, damage);
                 self.wear_mob_armour(slot, piece, name, wear);
             }
-        } else if spikes > 0.
-            && let Some(other) = attack
-                .direct
-                .and_then(|id| self.entities.by_id(id))
-                .filter(|s| s.is_mob() && *s != slot)
-        {
-            self.damage_mob(other, spikes, "minecraft:thorns", Some((id, pos)), 0, false);
+        } else {
+            if !hurt.killed
+                && company::is_social(self.entities.mob(slot))
+                && let Some(foe) = attack
+                    .cause
+                    .and_then(|(id, _)| self.entities.by_id(id))
+                    .filter(|s| s.is_mob() && *s != slot)
+            {
+                self.company_struck(slot, super::effects::Living::Mob(foe));
+            }
+            if spikes > 0.
+                && let Some(other) = attack
+                    .direct
+                    .and_then(|id| self.entities.by_id(id))
+                    .filter(|s| s.is_mob() && *s != slot)
+            {
+                self.damage_mob(other, spikes, "minecraft:thorns", Some((id, pos)), 0, false);
+            }
+        }
+        if hurt.killed {
+            self.company_fell(slot, attack.cause.map(|(id, _)| id));
         }
         // The experience and the killer's advancements count what it wore.
         if !shed.is_empty() {
@@ -1713,7 +1699,7 @@ impl Game {
                 self.convert_mob(slot, kind, false);
             }
         } else if !mob.flags.silent() {
-            let category = if mob.ty.hostile.is_some() { 5 } else { 6 };
+            let category = mob.sound_source();
             self.entity_sound_from(result.sound, pos, 1.0, result.pitch, category);
         }
         for stack in result.drops {
@@ -1734,7 +1720,7 @@ impl Game {
         self.spawn_aged_item(pos, vel, stack, BLOCK_DROP_DELAY, None, age);
     }
 
-    fn mob_sound(&mut self, slot: Slot, action: MobSound, volume: f32) {
+    pub(super) fn mob_sound(&mut self, slot: Slot, action: MobSound, volume: f32) {
         let mob = self.entities.mob(slot);
         let range = earshot(volume * voice(mob).0);
         if mob.flags.silent()
@@ -1766,7 +1752,7 @@ impl Game {
         if sound.is_empty() || mob.flags.silent() {
             return None;
         }
-        let source = if mob.ty.hostile.is_some() { 5 } else { 6 };
+        let source = mob.sound_source();
         let (loudness, base) = voice(mob);
         if matches!(action, MobSound::Step) {
             return Some((sound, volume, 1., source));
@@ -1792,19 +1778,7 @@ impl Game {
         pitch: f32,
         source: i32,
     ) {
-        let Some(sound) = SoundEventId::from_name(name) else {
-            return;
-        };
-        self.broadcast_entity_sound(pos, earshot(volume), None, |seed| {
-            encode(&Sound {
-                sound,
-                source,
-                position: pos,
-                volume,
-                pitch,
-                seed,
-            })
-        });
+        self.body_sound(name, pos, volume, pitch, source, None);
     }
 
     pub(super) fn broadcast_entity_sound(

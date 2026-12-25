@@ -183,6 +183,7 @@ pub(super) static SNIFFER: MobType = MobType {
         hurt: "minecraft:entity.sniffer.hurt",
         death: "minecraft:entity.sniffer.death",
         step: "minecraft:entity.sniffer.step",
+        ..MobSounds::OWN
     },
     hooks: MobHooks {
         baby_age: CHILDHOOD,

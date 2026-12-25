@@ -62,7 +62,7 @@ pub(super) static BLAZE: MobType = MobType {
         ambient: "minecraft:entity.blaze.ambient",
         hurt: "minecraft:entity.blaze.hurt",
         death: "minecraft:entity.blaze.death",
-        step: "",
+        ..MobSounds::BLOCK
     },
     hooks: MobHooks {
         metadata: Some(|mob, values| {
