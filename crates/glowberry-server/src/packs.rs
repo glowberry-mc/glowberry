@@ -35,6 +35,8 @@ use glowberry_data::reload::Layer;
 use tracing::{info, warn};
 
 #[cfg(not(target_arch = "wasm32"))]
+use crate::config::Config;
+#[cfg(not(target_arch = "wasm32"))]
 pub use create::{CreateError, create};
 #[cfg(not(target_arch = "wasm32"))]
 use meta::Meta;
@@ -164,6 +166,15 @@ pub struct Lists {
 }
 
 const CARTS: &str = "minecart_improvements";
+
+/// Turns the minecart experiment on in a new world.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn improve_carts(level: &mut LevelData) {
+    let flag = |name| glowberry_nbt::Tag::string(format!("minecraft:{name}"));
+    level
+        .data
+        .insert("enabled_features", vec![flag(CARTS), flag(VANILLA)]);
+}
 
 pub(crate) fn has_feature(level: &LevelData, feature: &str) -> bool {
     let target = meta::feature_id(feature);
@@ -332,8 +343,30 @@ impl Loaded {
     }
 }
 
+/// The packs a new world starts with. Naming an experiment's pack is what
+/// turns the experiment on.
+#[cfg(not(target_arch = "wasm32"))]
+fn initial(config: &Config) -> Saved {
+    let (enabled, disabled) = (
+        &config.initial_enabled_packs,
+        &config.initial_disabled_packs,
+    );
+    if disabled.is_empty() && matches!(&enabled[..], [only] if only == VANILLA) {
+        return Saved::default();
+    }
+    Saved {
+        carts: enabled.iter().any(|id| id == CARTS),
+        lists: Some(Lists {
+            enabled: enabled.clone(),
+            disabled: disabled.clone(),
+        }),
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub struct Opened {
+    /// Whether the world has the minecart experiment.
+    pub carts: bool,
     pub packs: Packs,
     /// The lists to save, when the world has any packs of its own.
     pub lists: Option<Lists>,
@@ -341,15 +374,25 @@ pub struct Opened {
 }
 
 /// Finds the packs for a world and reads those that are on. `level` is `None`
-/// for a world about to be created. An error means the world can't be opened
-/// as it is.
+/// for a world about to be created, which starts from the settings. An error
+/// means the world can't be opened as it is.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn open(folders: &Folders, level: Option<&LevelData>) -> Result<Opened, String> {
-    if let Some(level) = level {
-        check_features(&folders.world, level)?;
-    }
-    let selection = find(folders, level.map(saved).unwrap_or_default(), Look::Load)?;
+pub fn open(
+    folders: &Folders,
+    level: Option<&LevelData>,
+    config: &Config,
+) -> Result<Opened, String> {
+    let saved = match level {
+        Some(level) => {
+            check_features(&folders.world, level)?;
+            saved(level)
+        }
+        None => initial(config),
+    };
+    let carts = saved.carts;
+    let selection = find(folders, saved, Look::Load)?;
     Ok(Opened {
+        carts,
         packs: selection.packs(),
         lists: selection.lists(),
         loaded: Loaded::read(&selection)?,

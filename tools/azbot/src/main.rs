@@ -151,6 +151,7 @@ mod ride;
 mod scoreboard;
 mod sculk;
 mod sea_life;
+mod settings;
 mod shelves;
 mod signs;
 mod skeleton;
@@ -265,6 +266,7 @@ async fn main() -> AppExit {
             "--transform" => state.farm = Some(farm::Mode::Transform),
             "--interact" => state.farm = Some(farm::Mode::Interact),
             "--client-config" => return client_config::run(&name, &addr).await,
+            "--settings" => return settings::run(&name, &addr).await,
             "--consume" => state.consume = true,
             "--growth" => state.farm = Some(farm::Mode::Growth),
             "--trees" => state.farm = Some(farm::Mode::Trees),

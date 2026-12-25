@@ -19,6 +19,8 @@ pub(super) struct Pace {
     /// frozen.
     steps: i32,
     sprint: Option<Sprint>,
+    /// Nobody is online: see `pause.rs`. Clients never hear of it.
+    paused: bool,
     /// The world stands still in this tick.
     still: bool,
 }
@@ -46,6 +48,7 @@ impl Pace {
             frozen,
             steps: 0,
             sprint: None,
+            paused: false,
             still: false,
         }
     }
@@ -72,6 +75,16 @@ impl Pace {
         self.frozen
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn paused(&self) -> bool {
+        self.paused
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+    }
+
     pub(super) fn sprinting(&self) -> bool {
         self.sprint.is_some()
     }
@@ -86,6 +99,10 @@ impl Pace {
 
     /// Starts a tick.
     fn advance(&mut self) {
+        if self.paused {
+            self.still = true;
+            return;
+        }
         self.still = self.frozen && self.steps == 0;
         self.steps = (self.steps - 1).max(0);
         if let Some(sprint) = &mut self.sprint {

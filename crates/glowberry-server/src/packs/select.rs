@@ -92,7 +92,7 @@ impl Selection {
             .find(|id| *id != CARTS && experiment_packs().any(|pack| pack == *id))
         {
             return Err(format!(
-                "level.dat turns on the experimental data pack {experiment}, which Glowberry \
+                "this world turns on the experimental data pack {experiment}, which Glowberry \
                  doesn't have"
             ));
         }
@@ -148,7 +148,7 @@ impl Selection {
                 selection.fallback = true;
             } else {
                 return Err(
-                    "level.dat turns vanilla's own data pack off, which Glowberry can't do".into(),
+                    "this world turns vanilla's own data pack off, which Glowberry can't do".into(),
                 );
             }
         }

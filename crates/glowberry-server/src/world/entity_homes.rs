@@ -7,6 +7,8 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
+use glowberry_anvil::RegionOptions;
+
 use super::Dimension;
 
 /// One dimension's handle on the record its world shares. An idle world
@@ -14,6 +16,8 @@ use super::Dimension;
 #[derive(Clone)]
 pub struct Homes {
     dimension: usize,
+    /// How every dimension writes its region files.
+    pub regions: RegionOptions,
     shared: Arc<Mutex<Shared>>,
 }
 
@@ -59,6 +63,7 @@ impl Homes {
     pub fn new(dimension: Dimension) -> Self {
         Self {
             dimension: dimension as usize,
+            regions: RegionOptions::default(),
             shared: Default::default(),
         }
     }
@@ -66,6 +71,7 @@ impl Homes {
     pub fn in_dimension(&self, dimension: Dimension) -> Self {
         Self {
             dimension: dimension as usize,
+            regions: self.regions,
             shared: self.shared.clone(),
         }
     }
@@ -107,6 +113,12 @@ impl Homes {
 
     pub fn has_left_copies(&self) -> bool {
         self.lock().dimensions[self.dimension].left > 0
+    }
+
+    /// Whether entity writes are on their way to the IO thread.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn is_writing(&self) -> bool {
+        self.lock().dimensions[self.dimension].queued > 0
     }
 
     /// Whether the IO thread has no entity work left, so nothing is lost by

@@ -165,6 +165,8 @@ Current redstone limits:
 ## Tick control and other commands
 
 - **`/tick`.** Set the rate from 1 to 10,000 ticks a second, freeze the world, step it or sprint. In a frozen world blocks, fluids, mobs, items, clocks and weather stand still. Players carry on, with whatever they ride and everything else aboard. They can still dig, eat, load chunks, take a portal and sleep through the night. A restart returns to 20 ticks a second.
+- **Empty servers.** A minute after the last player leaves, the server saves and stands still until somebody joins. It still answers server lists, the console and RCON, and uses next to no processor time.
+- **`/setidletimeout`.** Disconnects players who do nothing for that many minutes.
 - **`/stopwatch`.** Named timers that follow the real clock whatever the tick rate. They pause while the server is down.
 - **`/random`.** Rolls and named sequences give vanilla's numbers for the same world seed, before and after a restart. Trades and loot share the sequences.
 - **`/transfer`.** Sends players to another server. `accepts-transfers` lets them in at the other end.

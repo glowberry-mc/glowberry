@@ -1,6 +1,7 @@
 //! Checks that an online player owns the account they claim.
 
 use std::{
+    net::IpAddr,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -31,6 +32,7 @@ const READ_TIMEOUT: Duration = Duration::from_secs(5);
 /// `None` means it hasn't: the session is invalid. Blocks, so run it off the
 /// async workers. Gives up at `deadline`, counted from before the call waited
 /// for a thread, so a backlog can't keep a login's lookup alive after it.
+/// With `address` the player must also have authenticated from there.
 ///
 /// Follows authlib: an empty answer or one without an id is invalid, as is
 /// any 4xx; transport failures and 5xx mean the service is unavailable.
@@ -38,6 +40,7 @@ pub fn has_joined(
     session_server: &str,
     name: &str,
     hash: &str,
+    address: Option<IpAddr>,
     deadline: Instant,
 ) -> Result<Option<Joined>, Unavailable> {
     let budget = deadline.saturating_duration_since(Instant::now());
@@ -45,12 +48,14 @@ pub fn has_joined(
         return Err(Unavailable);
     }
     let agent = agent(session_server, budget);
-    let mut response = agent
+    let mut request = agent
         .get(format!("{session_server}/session/minecraft/hasJoined"))
         .query("username", name)
-        .query("serverId", hash)
-        .call()
-        .map_err(|_| Unavailable)?;
+        .query("serverId", hash);
+    if let Some(address) = address {
+        request = request.query("ip", address.to_string());
+    }
+    let mut response = request.call().map_err(|_| Unavailable)?;
     let status = response.status().as_u16();
     if status >= 500 {
         return Err(Unavailable);
@@ -175,11 +180,11 @@ mod tests {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let start = Instant::now();
         let deadline = start + Duration::from_millis(300);
-        assert!(has_joined(&url, "alice", "0", deadline).is_err());
+        assert!(has_joined(&url, "alice", "0", None, deadline).is_err());
         // Well inside authlib's 5 second read timeout.
         assert!(start.elapsed() < Duration::from_secs(3));
         // A lookup that waited past its deadline doesn't call at all.
-        assert!(has_joined(&url, "alice", "0", start).is_err());
+        assert!(has_joined(&url, "alice", "0", None, start).is_err());
         listener.set_nonblocking(true).unwrap();
         assert!(listener.accept().is_ok(), "the first lookup connected");
         assert!(listener.accept().is_err(), "the late lookup connected");
@@ -194,6 +199,7 @@ mod tests {
             "https://sessionserver.mojang.com",
             "Notch",
             "-1234abcd",
+            None,
             deadline,
         );
         assert!(matches!(result, Ok(None)), "{result:?}");

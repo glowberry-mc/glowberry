@@ -135,6 +135,10 @@ impl Shared {
             config,
             online: 0.into(),
             #[cfg(not(target_arch = "wasm32"))]
+            listed: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            icon: None,
+            #[cfg(not(target_arch = "wasm32"))]
             session_id: uuid::Uuid::nil(),
             admin: AdminLists::default().into(),
             shutdown: tokio::sync::Notify::new(),

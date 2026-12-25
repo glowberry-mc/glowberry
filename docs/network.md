@@ -22,6 +22,7 @@ unimplemented are discarded after framing and rate checks.
 | Connection rate per source IP | Eight initially, then one slot refills every two seconds. Set `connection-burst` in `server.properties` or override it with `GLOWBERRY_CONNECTION_BURST`. Zero disables both per-IP limits. Loopback is exempt. The table stores up to 4,096 active addresses |
 | Play packet rate | 160 packets per second with a burst allowance of 256, and about 2 MiB per second of packet bodies with an 8 MiB burst allowance |
 | Chat, command and completion rate | Chat and commands have independent limits. Each defaults to a threshold of ten seconds. Operators are exempt from both. 20 completion requests per second with a burst of 40 |
+| `rate-limit` | Off by default. Once a player's packets, averaged over a few seconds, pass it, they are disconnected. It comes on top of the play packet rate above, which it can't raise |
 | Play queue to the game | Up to 256 waiting or executing packets. Larger packets use more of the 4 MiB accounting budget. The reader waits for space |
 | Play queue to the socket | Chunk batches and packets for newly visible entities wait at 1,024 packets or 1 MiB of packet bodies. Above 2,048 packets or 16 MiB, five seconds without writing bytes to the socket exhausts the queue's grace period. The absolute limits are 8,192 packets and 32 MiB. A blocked play write times out after 15 seconds without progress |
 | Play keepalive | The server sends a challenge every 15 seconds and gives the client 15 seconds to reply with its id |
@@ -108,7 +109,7 @@ Differences from vanilla:
 - It only answers at `/`, and closes with code 1001 when the server stops.
 - `server/started` is never sent, since the port opens once the world is loaded.
   The world upgrade notices aren't sent either.
-- `rpc.discover` leaves out unsupported methods and descriptions.
+- `rpc.discover` leaves out the descriptions.
 
 ## Fuzzing
 

@@ -5,11 +5,13 @@
 
 mod offers;
 mod queue;
+mod status;
 
 pub(crate) use offers::{CONDUCT_DIR, Offers};
 pub(crate) use queue::{InboundPermit, Outbound, is_valid_name, offline_uuid};
 #[cfg(any(test, feature = "embedded"))]
 pub(crate) use queue::{OutboundReceiver, play_channel};
+pub(crate) use status::{Listed, icon};
 
 use std::{
     collections::HashMap,
@@ -38,7 +40,7 @@ use glowberry_protocol::{
         config::{self, ClientInformation, KnownPack},
         handshake::{Intent, Intention},
         login::{self, ProfileProperty},
-        play, status,
+        play,
     },
 };
 use tokio::{
@@ -123,6 +125,7 @@ enum ConnError {
 const TIMED_OUT: &str = "disconnect.timeout";
 const PACKET_ERROR: &str = "disconnect.packetError";
 const PACK_DECLINED: &str = "multiplayer.requiredTexturePrompt.disconnect";
+const EXCEEDED_RATE: &str = "disconnect.exceeded_packet_rate";
 const UNEXPECTED_COOKIE: &str = "multiplayer.disconnect.unexpected_query_response";
 
 impl ConnError {
@@ -338,6 +341,11 @@ pub async fn serve(
         let (shared, logins, events) = (shared.clone(), logins.clone(), events.clone());
         tokio::spawn(async move {
             let conn = Conn::new(stream, Some(pending));
+            let peer = if shared.config.log_ips {
+                peer.to_string()
+            } else {
+                "hidden".into()
+            };
             match handle(conn, ip, id, shared, logins, events).await {
                 Ok(()) | Err(ConnError::Closed) => debug!(%peer, "disconnected"),
                 Err(error) => debug!(%peer, "disconnected: {error}"),
@@ -369,6 +377,14 @@ impl Conn {
             max_frame: MAX_FRAME_LEN,
             pending,
         }
+    }
+
+    /// What the client opened with, left in place for `read`.
+    async fn first_bytes(&mut self) -> Result<&[u8], ConnError> {
+        if self.read_buf.is_empty() && self.stream.read_buf(&mut self.read_buf).await? == 0 {
+            return Err(ConnError::Closed);
+        }
+        Ok(&self.read_buf)
     }
 
     /// Reads the next packet body. Cancel safe.
@@ -449,7 +465,7 @@ async fn handle(
 ) -> Result<(), ConnError> {
     conn.stream.set_nodelay(true)?;
     match before_play(&mut conn, peer_ip, &shared, &logins).await? {
-        Some(profile) => play(conn, peer_ip, id, profile, events, logins).await,
+        Some(profile) => play(conn, peer_ip, id, profile, events, logins, &shared).await,
         None => Ok(()),
     }
 }
@@ -475,15 +491,28 @@ async fn before_play(
 ) -> Result<Option<Profile>, ConnError> {
     // A 1,024-unit hostname can take three bytes per unit, plus the other fields.
     conn.max_frame = 3_100;
-    let body = tokio::time::timeout(HANDSHAKE_TIMEOUT, conn.read())
-        .await
-        .map_err(|_| ConnError::TimedOut)??;
+    let opening = async {
+        // Left unanswered as in vanilla, an old ping waits for its timeout.
+        if shared.config.legacy_status && shared.config.status_replies.get() {
+            let old_reply = status::old_reply(conn.first_bytes().await?, shared);
+            if let Some(reply) = old_reply {
+                conn.stream.write_all(&reply).await?;
+                return Ok(None);
+            }
+        }
+        conn.read().await.map(Some)
+    };
+    let opening = tokio::time::timeout(HANDSHAKE_TIMEOUT, opening).await;
+    let Some(body) = opening.map_err(|_| ConnError::TimedOut)?? else {
+        return Ok(None);
+    };
     let intention = Intention::decode(&body)?;
     conn.max_frame = 1_024;
     match intention.intent {
+        Intent::Status if !shared.config.status_replies.get() => Ok(None),
         Intent::Status => {
             conn.max_frame = 16;
-            tokio::time::timeout(STATUS_TIMEOUT, status(conn, shared))
+            tokio::time::timeout(STATUS_TIMEOUT, status::reply(conn, shared))
                 .await
                 .map_err(|_| ConnError::TimedOut)?
                 .map(|()| None)
@@ -552,39 +581,6 @@ async fn before_play(
     }
 }
 
-async fn status(conn: &mut Conn, shared: &Shared) -> Result<(), ConnError> {
-    let mut sent_status = false;
-    loop {
-        match status::Serverbound::decode(&conn.read().await?)? {
-            status::Serverbound::StatusRequest if !sent_status => {
-                sent_status = true;
-                let mut json = serde_json::json!({
-                    "version": { "name": VERSION_NAME, "protocol": PROTOCOL_VERSION },
-                    "players": {
-                        "max": shared.config.max_players.get(),
-                        "online": shared.online.load(Ordering::Relaxed),
-                        "sample": [],
-                    },
-                    "description": { "text": shared.config.motd.get() },
-                    "enforcesSecureChat": shared.config.secure_chat(),
-                });
-                if let Some(contact) = &shared.config.contact {
-                    json["contact"] = contact.as_str().into();
-                }
-                conn.send(&status::StatusResponse(&json.to_string()))
-                    .await?;
-            }
-            status::Serverbound::StatusRequest => {
-                return Err(DecodeError::Invalid("duplicate status request").into());
-            }
-            status::Serverbound::PingRequest(payload) => {
-                conn.send(&status::PongResponse(payload)).await?;
-                return Ok(());
-            }
-        }
-    }
-}
-
 /// A translatable text component, as JSON, so the client shows it in its own language.
 fn translated(key: &str) -> String {
     serde_json::json!({ "translate": key }).to_string()
@@ -610,7 +606,7 @@ async fn login(
     }
 
     let (uuid, properties) = if shared.config.online_mode {
-        let joined = authenticate(conn, shared, logins, &name, deadline).await?;
+        let joined = authenticate(conn, peer_ip, shared, logins, &name, deadline).await?;
         (joined.uuid, joined.properties)
     } else {
         (offline_uuid(&name), Vec::new())
@@ -670,6 +666,7 @@ async fn login(
 /// Verifies the key exchange and session before asking the client to encrypt.
 async fn authenticate(
     conn: &mut Conn,
+    peer_ip: IpAddr,
     shared: &Shared,
     logins: &Logins,
     name: &str,
@@ -709,12 +706,13 @@ async fn authenticate(
     let digest = keys.auth_digest;
 
     let (url, player) = (shared.config.session_server.clone(), name.to_owned());
+    let address = shared.config.prevent_proxy_connections.then_some(peer_ip);
     let lookups = logins.lookups.clone();
     let lookup = async move {
         let permit = lookups.acquire_owned().await.expect("never closed");
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            auth::has_joined(&url, &player, &digest, deadline.into_std())
+            auth::has_joined(&url, &player, &digest, address, deadline.into_std())
         })
         .await
     };
@@ -1017,6 +1015,7 @@ async fn play(
     profile: Profile,
     events: Sender<Event>,
     mut logins: Logins,
+    shared: &Shared,
 ) -> Result<(), ConnError> {
     let Conn {
         mut stream,
@@ -1032,7 +1031,12 @@ async fn play(
     out.pending = pending;
     out.tables = profile.tables;
 
-    info!(name = %profile.name, uuid = %profile.uuid, "joined");
+    let ip = if shared.config.log_ips {
+        peer_ip.to_string()
+    } else {
+        "hidden".into()
+    };
+    info!(name = %profile.name, uuid = %profile.uuid, ip, "joined");
     let joining = Joining {
         conn: id,
         ip: peer_ip,
@@ -1049,6 +1053,7 @@ async fn play(
     let handling = PlayHandling {
         guest_payloads: logins.guest_payloads,
         pack_required: logins.offers.as_ref().is_some_and(|o| o.pack_required()),
+        rate_limit: shared.config.rate_limit,
     };
     let result = tokio::select! {
         Ok(()) = logins.failure.changed() => Ok(()),
@@ -1114,11 +1119,54 @@ async fn write_play(
     Ok(())
 }
 
+/// Counts packets for `rate-limit`. As in vanilla a second's count moves the
+/// average by a quarter, so a short burst can go over the limit.
+struct RateLimit {
+    limit: u32,
+    second_ends: Instant,
+    count: u32,
+    average: f32,
+}
+
+impl RateLimit {
+    const SECOND: Duration = Duration::from_secs(1);
+
+    /// `None` without a limit.
+    fn new(limit: u32, now: Instant) -> Option<Self> {
+        (limit > 0).then(|| Self {
+            limit,
+            second_ends: now + Self::SECOND,
+            count: 0,
+            average: 0.,
+        })
+    }
+
+    /// Counts a packet. The average is the error once it is over the limit.
+    fn count(&mut self, now: Instant) -> Result<(), f32> {
+        while now >= self.second_ends {
+            self.average = self.average * 0.75 + self.count as f32 * 0.25;
+            self.count = 0;
+            if self.average > self.limit as f32 {
+                return Err(self.average);
+            }
+            if self.average < 0.01 {
+                // Nothing left of what was sent before a silence.
+                self.average = 0.;
+                self.second_ends = now;
+            }
+            self.second_ends += Self::SECOND;
+        }
+        self.count += 1;
+        Ok(())
+    }
+}
+
 /// What the connection task does with packets the game may not need.
 #[derive(Clone, Copy)]
 struct PlayHandling {
     guest_payloads: bool,
     pack_required: bool,
+    rate_limit: u32,
 }
 
 async fn read_play(
@@ -1134,11 +1182,16 @@ async fn read_play(
     let mut bytes = packets;
     let mut completions = packets;
     let mut overloaded_since = None;
+    let mut limit = RateLimit::new(handling.rate_limit, packets);
     let packet_burst = PACKET_COST * PACKET_BURST;
     let byte_burst = Duration::from_nanos(BYTE_COST_NS * MAX_UNCOMPRESSED_LEN as u64);
     loop {
         let frame = read_frame(reader, buf, decoder, MAX_FRAME_LEN).await?;
         let now = Instant::now();
+        if let Some(Err(rate)) = limit.as_mut().map(|limit| limit.count(now)) {
+            warn!("a player went over rate-limit with {rate} packets a second");
+            return Err(ConnError::Kicked(EXCEEDED_RATE));
+        }
         let body_len = frame.body_len();
         let byte_cost = Duration::from_nanos(BYTE_COST_NS * body_len as u64);
         let packet_debt = packets.saturating_duration_since(now);
@@ -1204,6 +1257,7 @@ async fn read_play(
 mod tests {
     mod configuration;
     mod panic;
+    mod status;
     use crate::world::wait::HANG;
     use std::{
         io::{BufRead, BufReader, Write},
@@ -1233,6 +1287,8 @@ mod tests {
                 ..Config::default()
             },
             online: AtomicUsize::new(0),
+            listed: Default::default(),
+            icon: None,
             session_id: Uuid::nil(),
             admin: std::sync::RwLock::new(
                 crate::admin::AdminLists::load(
@@ -1489,6 +1545,50 @@ mod tests {
             session_server.join().unwrap(),
             format!("GET /session/minecraft/hasJoined?username=alice&serverId={hash} HTTP/1.1")
         );
+    }
+
+    #[tokio::test]
+    async fn prevent_proxy_connections_names_the_players_address() {
+        let (url, session_server) = fake_session_server(204, "");
+        let mut shared = shared(&url);
+        shared.config.prevent_proxy_connections = true;
+        let (mut client, server) = start(shared, Logins::default()).await;
+        let (.., hash) = handshake(&mut client, false).await;
+        client.disconnected().await;
+        assert!(server.await.unwrap().is_err());
+        assert_eq!(
+            session_server.join().unwrap(),
+            format!(
+                "GET /session/minecraft/hasJoined?username=alice&serverId={hash}&ip=127.0.0.1 \
+                 HTTP/1.1"
+            )
+        );
+    }
+
+    #[test]
+    fn rate_limit_goes_by_a_moving_average() {
+        let start = Instant::now();
+        let rate = |second: u32, packets: u32, limit: &mut RateLimit| {
+            let now = start + Duration::from_secs(second.into());
+            (0..packets).try_for_each(|_| limit.count(now))
+        };
+        assert!(RateLimit::new(0, start).is_none());
+        // Four times the limit for one second is as far as it goes.
+        let mut limit = RateLimit::new(10, start).unwrap();
+        assert_eq!(rate(0, 40, &mut limit), Ok(()));
+        assert_eq!(rate(1, 10, &mut limit), Ok(()));
+        let mut limit = RateLimit::new(10, start).unwrap();
+        assert_eq!(rate(0, 44, &mut limit), Ok(()));
+        assert_eq!(rate(1, 1, &mut limit), Err(11.));
+        // A steady rate has to stay over it for a while.
+        let mut limit = RateLimit::new(10, start).unwrap();
+        let ends = (0..20).find(|&second| rate(second, 12, &mut limit).is_err());
+        assert_eq!(ends, Some(7));
+        // And a long silence forgets a burst.
+        let mut limit = RateLimit::new(10, start).unwrap();
+        assert_eq!(rate(0, 40, &mut limit), Ok(()));
+        assert_eq!(rate(3600, 40, &mut limit), Ok(()));
+        assert_eq!(rate(3601, 1, &mut limit), Ok(()));
     }
 
     #[tokio::test]
@@ -1768,20 +1868,25 @@ mod tests {
             .unwrap();
         let (server, peer) = listener.accept().await.unwrap();
         let (send, events) = std::sync::mpsc::channel();
-        let server = tokio::spawn(play(
-            Conn::new(server, None),
-            peer.ip(),
-            1,
-            Profile {
-                uuid: Uuid::nil(),
-                name: "alice".into(),
-                properties: Vec::new(),
-                client: ClientInformation::default(),
-                tables: glowberry_data::swaps(),
-            },
-            send,
-            Logins::default(),
-        ));
+        let server = tokio::spawn(async move {
+            let shared = offline();
+            play(
+                Conn::new(server, None),
+                peer.ip(),
+                1,
+                Profile {
+                    uuid: Uuid::nil(),
+                    name: "alice".into(),
+                    properties: Vec::new(),
+                    client: ClientInformation::default(),
+                    tables: glowberry_data::swaps(),
+                },
+                send,
+                Logins::default(),
+                &shared,
+            )
+            .await
+        });
 
         let mut client = Client {
             conn: Conn::new(stream, None),
@@ -1834,6 +1939,7 @@ mod tests {
                 PlayHandling {
                     guest_payloads: false,
                     pack_required: false,
+                    rate_limit: 0,
                 },
             )
             .await

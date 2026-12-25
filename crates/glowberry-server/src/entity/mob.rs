@@ -2039,12 +2039,6 @@ impl Mob {
         self.panic_ticks = self.panic_ticks.saturating_sub(1);
     }
 
-    pub fn visible_from(&self, [x, _, z]: [f64; 3], range: f64) -> bool {
-        self.death_ticks < 20
-            && (self.pos[0] - x).abs() <= range.min(self.ty.tracking_range)
-            && (self.pos[2] - z).abs() <= range.min(self.ty.tracking_range)
-    }
-
     #[cfg(test)]
     pub fn hurt(&mut self, damage: f32, bypass: bool) -> Option<Hurt> {
         if damage <= 0.0 {

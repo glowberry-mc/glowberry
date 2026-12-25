@@ -235,7 +235,13 @@ impl Game {
 
     pub(in crate::game) fn run_crossings(&mut self) {
         let mut queue = std::mem::take(&mut self.crossings);
+        #[cfg(not(target_arch = "wasm32"))]
+        let waiting = queue.len();
         queue.retain_mut(|trip| self.waiting_for_exit(trip));
+        #[cfg(not(target_arch = "wasm32"))]
+        if queue.len() < waiting {
+            self.note_command();
+        }
         self.crossings = queue;
     }
 

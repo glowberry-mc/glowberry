@@ -27,7 +27,6 @@ use crate::{
 const VALUES: [i32; 11] = [2477, 1237, 617, 307, 149, 73, 37, 17, 7, 3, 1];
 const SIZE: f64 = 0.5;
 const MERGE_GROUPS: i32 = 40;
-const TRACKING_RANGE: f64 = 96.0;
 
 impl Orb {
     pub(super) fn hitbox(&self) -> Aabb {
@@ -36,13 +35,6 @@ impl Orb {
             min: [x - SIZE * 0.5, y, z - SIZE * 0.5],
             max: [x + SIZE * 0.5, y + SIZE, z + SIZE * 0.5],
         }
-    }
-
-    pub(super) fn visible(&self, player: &Player) -> bool {
-        let range = TRACKING_RANGE.min(f64::from((player.view.radius - 1) * 16));
-        let [x, _, z] = self.pos;
-        (x - player.position[0]).powi(2) + (z - player.position[2]).powi(2) <= range.powi(2)
-            && player.chunks.sent.contains(&ChunkPos::containing(x, z))
     }
 
     pub(super) fn pairing(&self, kind: i32) -> [Bytes; 2] {
@@ -209,14 +201,21 @@ impl Game {
             on_ground: false,
             saved: Default::default(),
         };
+        let id = orb.id;
+        let slot = self.entities.add_orb(orb);
+        // Its viewers see it this tick, not on the next pass.
+        let percentage = self.shared.config.entity_broadcast_range.get();
         let mut pairing = None;
-        for player in self.players.iter_mut().filter(|p| orb.visible(p)) {
+        for player in &mut self.players {
+            if !super::items::visible(&self.entities, slot, player, percentage) {
+                continue;
+            }
+            let orb = self.entities.orb(slot);
             for packet in pairing.get_or_insert_with(|| orb.pairing(self.orb_entity_type)) {
                 player.send_bytes(packet.clone());
             }
-            player.tracking.insert(orb.id);
+            player.tracking.insert(id);
         }
-        self.entities.add_orb(orb);
     }
 
     pub(super) fn tick_orb(&mut self, slot: Slot) {

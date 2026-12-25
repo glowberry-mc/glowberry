@@ -59,6 +59,10 @@ pub struct RegionFile {
     /// Whether the on-disk 8 KiB header needs a full rewrite (e.g. truncated
     /// or invalid locations cleared on open).
     header_dirty: bool,
+    /// Wait for every write to reach the disk, in order.
+    sync: bool,
+    /// Something written has yet to be waited for.
+    unsynced: bool,
 }
 
 impl RegionFile {
@@ -92,6 +96,8 @@ impl RegionFile {
             timestamps: Box::new(std::array::from_fn(|i| word(SECTOR + i * 4))),
             used: Vec::new(),
             header_dirty: false,
+            sync: true,
+            unsynced: false,
         };
         region.mark(0, HEADER_SECTORS, true);
         for i in 0..CHUNKS {
@@ -173,7 +179,7 @@ impl RegionFile {
             let start = self.write_inline(compression, data, needed)?;
             (start, needed, None)
         };
-        self.file.sync_data()?;
+        self.settle()?;
 
         self.locations[slot] = (start << 8 | count) as u32;
         self.timestamps[slot] = now();
@@ -213,8 +219,7 @@ impl RegionFile {
             return Ok(());
         }
         self.write_slot(slot, self.locations[slot], self.timestamps[slot])?;
-        self.file.sync_data()?;
-        Ok(())
+        self.settle()
     }
 
     fn write_slot(&mut self, slot: usize, location: u32, timestamp: u32) -> Result<()> {
@@ -231,7 +236,25 @@ impl RegionFile {
             header.extend_from_slice(&word.to_be_bytes());
         }
         self.file.write_all_at(&header, 0)?;
-        self.file.sync_data()?;
+        self.settle()
+    }
+
+    /// Puts what has been written on disk before anything that relies on it,
+    /// unless told not to wait.
+    fn settle(&mut self) -> Result<()> {
+        self.unsynced = !self.sync;
+        if self.sync {
+            self.file.sync_data()?;
+        }
+        Ok(())
+    }
+
+    /// Waits for whatever hasn't been waited for yet.
+    fn catch_up(&mut self) -> Result<()> {
+        if self.unsynced {
+            self.file.sync_data()?;
+            self.unsynced = false;
+        }
         Ok(())
     }
 
@@ -418,21 +441,50 @@ fn remove_if_present(path: &Path) -> std::io::Result<()> {
     }
 }
 
+/// How a store writes. Reading takes every scheme.
+#[derive(Clone, Copy, Debug)]
+pub struct RegionOptions {
+    pub compression: Compression,
+    /// Wait for each write to reach the disk. Without it the writes are made
+    /// in the same order, so a process that dies loses nothing written. A
+    /// machine that does can lose or damage recently written chunks.
+    pub sync: bool,
+}
+
+impl From<Compression> for RegionOptions {
+    fn from(compression: Compression) -> Self {
+        Self {
+            compression,
+            sync: true,
+        }
+    }
+}
+
+impl Default for RegionOptions {
+    fn default() -> Self {
+        Compression::default().into()
+    }
+}
+
 /// The region files of one folder, with a bounded number held open.
 pub struct RegionStorage {
     dir: PathBuf,
-    compression: Compression,
+    options: RegionOptions,
     max_open: usize,
     /// Least recently used first.
     open: Vec<((i32, i32), RegionFile)>,
 }
 
 impl RegionStorage {
-    /// `compression` applies to writes; reads accept every scheme.
-    pub fn new(dir: impl Into<PathBuf>, compression: Compression, max_open: usize) -> Self {
+    /// `options` can be just the compression scheme for writes.
+    pub fn new(
+        dir: impl Into<PathBuf>,
+        options: impl Into<RegionOptions>,
+        max_open: usize,
+    ) -> Self {
         Self {
             dir: dir.into(),
-            compression,
+            options: options.into(),
             max_open: max_open.max(1),
             open: Vec::new(),
         }
@@ -440,7 +492,7 @@ impl RegionStorage {
 
     /// The compression scheme used for writes.
     pub fn compression(&self) -> Compression {
-        self.compression
+        self.options.compression
     }
 
     /// The chunk's uncompressed NBT, or `None` if it was never saved.
@@ -458,12 +510,12 @@ impl RegionStorage {
 
     /// Compress separately when measuring encoding and disk IO independently.
     pub fn compress(&self, nbt: &[u8]) -> Vec<u8> {
-        self.compression.compress(nbt)
+        self.options.compression.compress(nbt)
     }
 
     /// Stores a chunk compressed with this store's compression scheme.
     pub fn write_compressed(&mut self, x: i32, z: i32, data: &[u8]) -> Result<()> {
-        let compression = self.compression;
+        let compression = self.options.compression;
         let region = self.region(x, z, true)?.expect("created");
         region.write(x, z, compression, data)
     }
@@ -474,7 +526,7 @@ impl RegionStorage {
         let Some(&(x, z, _)) = chunks.first() else {
             return Ok(true);
         };
-        let compression = self.compression;
+        let compression = self.options.compression;
         let region = self.region(x, z, true)?.expect("created");
         let mut seen = [0u64; CHUNKS / 64];
         if region.header_dirty
@@ -499,14 +551,14 @@ impl RegionStorage {
             let start = region.write_inline(compression, data, count)?;
             slots.push((index(x, z), (start << 8 | count) as u32));
         }
-        region.file.sync_data()?;
+        region.settle()?;
         // A failed header write may have published some locations. Keep
         // their sectors reserved even on error until the file is reopened.
         let timestamp = now();
         for &(slot, location) in &slots {
             region.write_slot(slot, location, timestamp)?;
         }
-        region.file.sync_data()?;
+        region.settle()?;
         for (slot, location) in slots {
             region.locations[slot] = location;
             region.timestamps[slot] = timestamp;
@@ -520,6 +572,14 @@ impl RegionStorage {
             region.clear(x, z)?;
         }
         Ok(())
+    }
+
+    /// Waits for every write so far to reach the disk, if they don't anyway.
+    pub fn sync(&mut self) -> Result<()> {
+        // A region file closed since has done its own.
+        self.open
+            .iter_mut()
+            .try_for_each(|(_, region)| region.catch_up())
     }
 
     /// Closes every open region file.
@@ -537,9 +597,10 @@ impl RegionStorage {
                 fs::create_dir_all(&self.dir)?;
             }
             let path = self.dir.join(format!("r.{}.{}.mca", key.0, key.1));
-            let Some(region) = RegionFile::open(&path, create)? else {
+            let Some(mut region) = RegionFile::open(&path, create)? else {
                 return Ok(None);
             };
+            region.sync = self.options.sync;
             if self.open.len() >= self.max_open {
                 self.open.remove(0);
             }

@@ -21,7 +21,7 @@ level=flat
 structures=true
 args=("--$mode")
 case "$mode" in
-    client-config|scoreboard|chat|sleep|damage|glide|throw|projectiles|enchant-effects|fish|combat|ride|minecart|boat) ;;
+    client-config|settings|scoreboard|chat|sleep|damage|glide|throw|projectiles|enchant-effects|fish|combat|ride|minecart|boat) ;;
     border|execute|world-edit|functions|data|datapacks|tick|command-blocks|admin|storm|mounts|village-mobs|far-mobs) structures=false ;;
     walk-flat|remote) args=() ;;
     walk-seed-42) level=normal; args=() ;;
@@ -161,6 +161,7 @@ PROPERTIES
             mkdir codeofconduct
             printf 'Be kind\r\nto others\n' > codeofconduct/en_us.txt
             ;;
+        settings) printf 'hide-online-players=true\npause-when-empty-seconds=1\n' > server.properties ;;
         remote)
             cat > server.properties <<PROPERTIES
 enable-query=true
@@ -295,6 +296,7 @@ case "$mode" in
         grep -Fq "chat: [Rcon] hello over RCON" bot.txt
         grep -Fq "chat: hello from a panel" bot.txt
         ;;
+    settings) grep -Fq "Hidden players, a pause and an idle kick verified" bot.txt ;;
     utility) grep -Fq "Spawned and named a cow in survival" bot.txt ;;
     wildlife)
         grep -Fq "Bat roosted and took flight when the ceiling was removed" bot.txt

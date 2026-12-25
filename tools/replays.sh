@@ -261,6 +261,7 @@ add game-modes 'python3 tools/admin-probe/modes.py $D' 'GLOWBERRY_MODE_TRACE=$D'
 add game-rules 'python3 tools/admin-probe/gamerules.py $D' 'GLOWBERRY_GAMERULE_TRACE=$D' 'drive tools/admin-probe/gamerules.py'
 add tick-end 'python3 tools/admin-probe/tick_end.py $D' 'GLOWBERRY_TICK_END_TRACE=$D' 'drive tools/admin-probe/tick_end.py'
 add remote 'python3 tools/remote-probe/remote.py $D' 'GLOWBERRY_REMOTE_TRACE=$D' 'drive tools/remote-probe/remote.py'
+add settings 'python3 tools/settings-probe/settings.py $D' 'GLOWBERRY_SETTINGS_TRACE=$D' 'drive tools/settings-probe/settings.py'
 add chat 'tools/run-java.sh tools/chat-probe/ChatProbe.java $D' 'GLOWBERRY_CHAT_PROBE=$D/vanilla.tsv' signed_chat
 add advancements 'tools/advancement-probe/run.sh $D' 'GLOWBERRY_ADVANCEMENT_PROBE=$D' game::advancements
 add scoreboard "$scoreboard \$D" 'GLOWBERRY_SCOREBOARD_WORLD=$D/worlds/scoreboard' scoreboard

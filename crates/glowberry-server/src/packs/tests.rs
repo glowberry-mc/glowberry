@@ -46,7 +46,7 @@ impl Server {
     }
 
     fn open(&self, level: Option<&LevelData>) -> Result<(Packs, Option<Lists>), String> {
-        open(&self.folders(), level).map(|opened| (opened.packs, opened.lists))
+        open(&self.folders(), level, &Config::default()).map(|opened| (opened.packs, opened.lists))
     }
 
     pub(crate) fn config(&self) -> Config {
@@ -328,6 +328,32 @@ fn selection_follows_level_dat() {
     // An experiment Glowberry doesn't have is refused.
     let saved = level(&["vanilla", "trade_rebalance"], &[]);
     assert!(server.open(Some(&saved)).is_err());
+}
+
+/// The initial lists choose a new world's packs. After that `level.dat` does.
+#[test]
+fn initial_packs_only_count_for_a_new_world() {
+    let server = Server::new("initial");
+    for name in ["a", "b", "c"] {
+        server.pack(&format!("world/datapacks/{name}"), &[]);
+    }
+    let owned = |ids: &[&str]| -> Vec<String> { ids.iter().map(|id| (*id).to_owned()).collect() };
+    let mut config = Config {
+        initial_enabled_packs: owned(&["file/b", "vanilla", CARTS]),
+        initial_disabled_packs: owned(&["file/a"]),
+        ..server.config()
+    };
+    for _ in 0..2 {
+        World::open(&config).unwrap().shutdown();
+        let saved = LevelData::read(&config.world).unwrap().unwrap();
+        let (packs, _) = server.open(Some(&saved)).unwrap();
+        // Nobody named `c`, so it comes on as any new pack does.
+        assert_eq!(ids(packs.enabled()), ["file/b", "vanilla", CARTS, "file/c"]);
+        assert_eq!(ids(packs.available()), ["file/a"]);
+        assert!(improved_carts(&saved));
+        config.initial_enabled_packs = owned(&["vanilla", "file/a"]);
+        config.initial_disabled_packs = owned(&["file/b", "file/c"]);
+    }
 }
 
 #[test]
@@ -728,7 +754,11 @@ fn crafting_and_workstation_recipes_follow_pack_and_overlay_order() {
             ),
         ],
     );
-    let selected = |level| open(&server.folders(), level).unwrap().loaded;
+    let selected = |level| {
+        open(&server.folders(), level, &Config::default())
+            .unwrap()
+            .loaded
+    };
     let enabled = selected(None);
     let [base_layer, more] = &enabled.layers[..] else {
         panic!("one layer a pack")
@@ -783,7 +813,9 @@ fn potions_match_vanilla_pack() {
             ),
         ],
     );
-    let loaded = open(&server.folders(), None).unwrap().loaded;
+    let loaded = open(&server.folders(), None, &Config::default())
+        .unwrap()
+        .loaded;
     let (tables, ()) =
         glowberry_data::reload::prepare(loaded.layers, loaded.below, || Ok(())).unwrap();
     tables.install();

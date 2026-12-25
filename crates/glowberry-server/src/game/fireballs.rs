@@ -36,7 +36,6 @@ use crate::{
 
 /// Tracked 64 blocks out, and refreshed every ten ticks: the client flies
 /// it on its own in between.
-const TRACKING_RANGE: f64 = 64.0;
 const SYNC_INTERVAL: u64 = 10;
 
 #[derive(Clone, Copy)]
@@ -1143,14 +1142,6 @@ impl Game {
         self.broadcast_entity(id, motion);
         self.broadcast_entity(id, position);
     }
-}
-
-pub(super) fn visible(fireball: &Fireball, player: &Player, range: f64) -> bool {
-    let [x, _, z] = fireball.pos;
-    let [px, _, pz] = player.position;
-    !fireball.removed
-        && (x - px).abs() <= range.min(TRACKING_RANGE)
-        && (z - pz).abs() <= range.min(TRACKING_RANGE)
 }
 
 pub(super) fn pairing(fireball: &Fireball) -> [Bytes; 2] {

@@ -68,7 +68,7 @@ impl Io {
             dimension,
             terrain,
             seed,
-            RegionStorage::new(regions, Compression::default(), MAX_OPEN_REGIONS),
+            RegionStorage::new(regions, homes.regions, MAX_OPEN_REGIONS),
             EntityStorage::new(&folder, mobs, homes),
             None,
         )
@@ -392,8 +392,12 @@ pub(in crate::world) enum RegionStorage {
 
 impl RegionStorage {
     #[cfg(not(target_arch = "wasm32"))]
-    pub(in crate::world) fn new(dir: PathBuf, compression: Compression, limit: usize) -> Self {
-        Self::Disk(glowberry_anvil::RegionStorage::new(dir, compression, limit))
+    pub(in crate::world) fn new(
+        dir: PathBuf,
+        options: impl Into<glowberry_anvil::RegionOptions>,
+        limit: usize,
+    ) -> Self {
+        Self::Disk(glowberry_anvil::RegionStorage::new(dir, options, limit))
     }
 
     pub(in crate::world) fn read(
@@ -438,6 +442,14 @@ impl RegionStorage {
                 dimension,
                 entities,
             } => files.write_chunk(*dimension, *entities, x, z, None),
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::world) fn sync(&mut self) -> glowberry_anvil::Result<()> {
+        match self {
+            Self::Disk(disk) => disk.sync(),
+            Self::Memory { .. } => Ok(()),
         }
     }
 

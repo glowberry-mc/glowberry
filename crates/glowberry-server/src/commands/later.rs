@@ -228,6 +228,8 @@ impl Game {
                 continue;
             };
             self.views_changed |= !command.kept.is_empty();
+            #[cfg(not(target_arch = "wasm32"))]
+            self.note_command();
             let held = command.held;
             let value = outcome.as_ref().ok().copied();
             if let Some(store) = held.stores {

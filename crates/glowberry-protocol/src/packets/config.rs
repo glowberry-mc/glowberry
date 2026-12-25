@@ -121,6 +121,8 @@ pub struct ClientInformation {
     pub model_customisation: u8,
     pub main_hand: MainHand,
     pub text_filtering: bool,
+    /// Whether server lists may name the player.
+    pub listed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -138,6 +140,7 @@ impl Default for ClientInformation {
             model_customisation: 0,
             main_hand: MainHand::Right,
             text_filtering: false,
+            listed: false,
         }
     }
 }
@@ -162,7 +165,7 @@ impl ClientInformation {
             _ => MainHand::Right,
         };
         let text_filtering = r.bool()?;
-        let _allows_listing = r.bool()?;
+        let listed = r.bool()?;
         let _particles = r.varint()?;
         let client = Self {
             visibility,
@@ -170,6 +173,7 @@ impl ClientInformation {
             model_customisation,
             main_hand,
             text_filtering,
+            listed,
         };
         Ok((client, language))
     }

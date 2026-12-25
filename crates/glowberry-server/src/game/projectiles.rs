@@ -10,7 +10,7 @@ use glowberry_protocol::{
 use smallvec::SmallVec;
 use uuid::Uuid;
 
-use super::{Game, Player, fixtures::Force, items::position_sync, ray::Ray};
+use super::{Game, fixtures::Force, items::position_sync, ray::Ray};
 use crate::{
     enchantments::{self as enchanting, Context as EnchantContext},
     entity::{
@@ -953,12 +953,6 @@ impl Game {
             }
         }
     }
-}
-
-pub(super) fn visible(arrow: &Arrow, player: &Player, range: f64) -> bool {
-    let [x, _, z] = arrow.pos;
-    let [px, _, pz] = player.position;
-    !arrow.removed && (x - px).abs() <= range.min(64.0) && (z - pz).abs() <= range.min(64.0)
 }
 
 pub(super) fn pairing(arrow: &Arrow) -> [Bytes; 2] {

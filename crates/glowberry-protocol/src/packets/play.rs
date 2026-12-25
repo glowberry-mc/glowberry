@@ -148,6 +148,31 @@ pub struct MovePlayer {
 }
 
 impl Serverbound {
+    /// Whether vanilla takes this for a sign of life from the player. Moving
+    /// and using a block are too, but only the game can tell whether a report
+    /// moved them or a click was in reach.
+    pub fn is_activity(&self) -> bool {
+        matches!(
+            self,
+            Self::Attack(_)
+                | Self::Chat(_)
+                | Self::ChatCommand(_)
+                | Self::ClientCommand(_)
+                | Self::ContainerButtonClick { .. }
+                | Self::ContainerClick(_)
+                | Self::Interact { .. }
+                | Self::PlaceRecipe(_)
+                | Self::PlayerAction(_)
+                | Self::PlayerCommand(_)
+                | Self::PlayerInput(_)
+                | Self::Punch
+                | Self::SetCarriedItem(_)
+                | Self::SignUpdate { .. }
+                | Self::SignedCommand(_)
+                | Self::UseItem(_)
+        )
+    }
+
     pub fn decode(body: &[u8]) -> Result<Self, DecodeError> {
         Self::decode_play(body, false)
     }

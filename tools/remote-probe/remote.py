@@ -78,7 +78,7 @@ class Server:
 
     def __enter__(self):
         try:
-            for _ in range(900):
+            for _ in range(3000):
                 if self.process.poll() is not None:
                     raise RuntimeError(f"server stopped: {self.log.read_text()[-2000:]}")
                 try:

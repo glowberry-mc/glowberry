@@ -1,0 +1,300 @@
+//! `player-idle-timeout`, `pause-when-empty-seconds` and
+//! `max-chained-neighbor-updates` in a running game. The replays in
+//! `tools/settings-probe` compare a whole server with vanilla.
+use super::{
+    super::{
+        commands::{console, probe_run},
+        entity_chunks::tests::{join_probe, load, open_config, open_game_on_threads},
+    },
+    *,
+};
+use crate::{
+    config::{Config, LevelType},
+    entity::mob::MobRegistry,
+};
+
+const MINUTE: Duration = Duration::from_secs(60);
+
+fn flat(dir: &std::path::Path, change: impl FnOnce(&mut Config)) -> Game {
+    let mut config = Config {
+        world: dir.to_owned(),
+        level_type: LevelType::Flat,
+        generate_structures: false,
+        seed: Some(42),
+        online_mode: false,
+        ..Config::default()
+    };
+    change(&mut config);
+    open_config(config, MobRegistry::vanilla())
+}
+
+#[test]
+fn a_player_who_does_nothing_is_disconnected() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = flat(dir.path(), |config| config.player_idle_timeout.set(1));
+    let mut packets = join_probe(&mut game, [0.5, 200., 0.5]);
+    game.players[0].awaiting_teleport = None;
+    let ago = |game: &mut Game| {
+        game.players[0].last_active = Instant::now() - MINUTE * 2;
+    };
+
+    // Any sign of life starts the minute again.
+    ago(&mut game);
+    game.handle_packet(0, play::Serverbound::Punch);
+    game.tick();
+    assert_eq!(game.players.len(), 1);
+    // Looking about on the spot is none.
+    ago(&mut game);
+    let position = game.players[0].position;
+    game.move_player(
+        0,
+        play::MovePlayer {
+            position: Some(position),
+            rotation: Some([90., 10.]),
+            on_ground: true,
+        },
+    );
+    while packets.try_recv().is_ok() {}
+    game.tick();
+    assert!(game.players.is_empty());
+    let mut sent = std::iter::from_fn(|| packets.try_recv().ok());
+    let kick = b"multiplayer.disconnect.idling";
+    assert!(sent.any(|packet| packet.windows(kick.len()).any(|part| part == kick)));
+
+    // Steering a boat counts, sitting in one doesn't.
+    let _packets = join_probe(&mut game, [0.5, -60., 0.5]);
+    game.players[0].awaiting_teleport = None;
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    console(&mut game, "summon oak_boat 0.5 -60 0.5 {NoGravity:1b}");
+    let boat = "@e[type=oak_boat,limit=1]";
+    console(&mut game, &format!("ride ZombieProbe mount {boat}"));
+    assert_ne!(game.players[0].controls.vehicle, 0);
+    game.players[0].awaiting_teleport = None;
+    for (x, stays) in [(0.6, true), (0.6, false)] {
+        ago(&mut game);
+        let report = play::VehiclePosition {
+            position: [x, -60., 0.5],
+            rotation: [0.; 2],
+        };
+        game.handle_packet(0, play::Serverbound::MoveVehicle(report, true));
+        game.tick();
+        assert_eq!(game.players.len() == 1, stays);
+    }
+
+    // Zero is off, and the command changes it at once.
+    let _packets = join_probe(&mut game, [0.5, 200., 0.5]);
+    console(&mut game, "setidletimeout 0");
+    ago(&mut game);
+    game.tick();
+    assert_eq!(game.players.len(), 1);
+    console(&mut game, "setidletimeout 1");
+    game.tick();
+    assert!(game.players.is_empty());
+}
+
+fn pass(game: &mut Game, ticks: u32) {
+    for _ in 0..ticks {
+        game.consider_pause();
+        game.tick();
+    }
+}
+
+/// Runs a paused game until its thread would sleep.
+fn settle(game: &mut Game) -> Duration {
+    (0..1000)
+        .find_map(|_| {
+            pass(game, 1);
+            game.rest()
+        })
+        .expect("the game never settled")
+}
+
+#[test]
+fn an_empty_world_pauses_and_a_join_wakes_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = flat(dir.path(), |config| config.pause_when_empty_seconds.set(2));
+    let packets = join_probe(&mut game, [0.5, 200., 0.5]);
+    pass(&mut game, 100);
+    let ran = game.world.game_time();
+    assert!(ran >= 100, "it paused with somebody online");
+    game.leave(1, None);
+    drop(packets);
+    pass(&mut game, 200);
+    // The fortieth tick is the first to stand still.
+    assert_eq!(game.world.game_time(), ran + 39);
+
+    // Nothing is left to do, so only an event wakes the thread.
+    assert_eq!(settle(&mut game), Duration::MAX);
+    // A change is saved within the time between two autosaves.
+    console(&mut game, "time set 6000");
+    let wake = settle(&mut game);
+    assert!((MINUTE * 4..=MINUTE * 5).contains(&wake), "{wake:?}");
+    assert_eq!(game.world.game_time(), ran + 39);
+
+    let _packets = join_probe(&mut game, [0.5, 200., 0.5]);
+    pass(&mut game, 10);
+    assert!(game.rest().is_none());
+    assert_eq!(game.world.game_time(), ran + 49);
+}
+
+#[test]
+fn a_join_where_everything_is_loaded_ends_the_pause() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = flat(dir.path(), |config| {
+        config.pause_when_empty_seconds.set(1);
+        config.view_distance.set(2);
+    });
+    console(&mut game, "forceload add -80 -80 80 80");
+    settle(&mut game);
+    let stood = game.world.game_time();
+    let (out, _packets) = crate::net::play_channel();
+    game.handle(Event::Join(Joining {
+        conn: 1,
+        ip: std::net::Ipv4Addr::LOCALHOST.into(),
+        uuid: Uuid::new_v4(),
+        name: "Alice".into(),
+        properties: Vec::new(),
+        client: Default::default(),
+        out,
+    }));
+    // The tick they join in was already standing still.
+    while game.online() == 0 {
+        pass(&mut game, 1);
+        assert_eq!(game.rest(), None);
+    }
+    assert_eq!(game.world.waiting_chunks(), 0);
+    pass(&mut game, 5);
+    assert_eq!(game.world.game_time(), stood + 5);
+}
+
+#[test]
+fn what_a_paused_tick_finishes_is_seen_to_before_the_rest() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = flat(dir.path(), |config| config.pause_when_empty_seconds.set(1));
+    pass(&mut game, 19);
+    // It waits for the chunk in the middle, so the pause and its save come
+    // first.
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    load(&mut game, ChunkPos { x: 2, z: 0 });
+    console(&mut game, "fill 1 100 1 40 100 1 glowstone");
+    assert_eq!(game.later.len(), 1);
+    assert_ne!(settle(&mut game), Duration::MAX, "nothing would save it");
+
+    // With its last chunk let go the Nether has nothing to stay open for.
+    let nether = "execute in the_nether run forceload";
+    console(&mut game, &format!("{nether} add 0 0"));
+    settle(&mut game);
+    assert!(game.is_open(Dimension::Nether));
+    console(&mut game, &format!("{nether} remove all"));
+    settle(&mut game);
+    assert!(!game.is_open(Dimension::Nether));
+}
+
+/// As the settings probe recorded: a rider at any height counts, a vehicle
+/// doesn't count for its riders.
+#[test]
+fn vehicles_and_knots_are_heard_of_as_far_as_vanillas() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = flat(dir.path(), |_| ());
+    let _packets = join_probe(&mut game, [0.5, 100., 0.5]);
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    game.players[0].chunks.sent.insert(ChunkPos { x: 0, z: 0 });
+    game.players[0].view.radius = 32;
+    console(&mut game, "setblock 8 100 8 oak_fence");
+    let still = "NoAI:1b,NoGravity:1b";
+    let on = |riders: &str| format!("bat 8.5 100 8.5 {{{still},Passengers:[{riders}]}}");
+    let pig = format!("{{id:pig,{still}}}");
+    let tower = format!("{{id:bat,{still},Passengers:[{{id:minecart,Passengers:[{pig}]}}]}}");
+    let mut heard = |summon: &str| {
+        console(&mut game, &format!("summon {summon}"));
+        game.tick();
+        let mut slots = (0..game.entities.len()).map(|index| game.entities.at(index));
+        let entity = slots.find(|slot| slot.is_mob()).unwrap();
+        let knot = game.entities.links.knots().first();
+        let ranges = [100, 50, 10].map(|percentage| {
+            let player = &mut game.players[0];
+            (0..500).rfind(|&away| {
+                player.position = [8.5 + f64::from(away), 100., 8.5];
+                match knot {
+                    Some(knot) => leads::knot_visible(knot, player, percentage),
+                    None => items::visible(&game.entities, entity, player, percentage),
+                }
+            })
+        });
+        console(&mut game, "kill @e[type=!player]");
+        (0..30).for_each(|_| game.tick());
+        ranges.map(Option::unwrap)
+    };
+    assert_eq!(heard(&on("")), [80, 40, 8]);
+    assert_eq!(heard(&on(&pig)), [160, 80, 16]);
+    assert_eq!(heard(&on(&tower)), [160, 80, 16]);
+    let carrier = format!("pig 8.5 100 8.5 {{{still},leash:[I;8,100,8]}}");
+    assert_eq!(heard(&carrier), [160, 80, 16]);
+}
+
+#[test]
+fn a_kill_during_a_pause_loses_nothing_from_before_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = flat(dir.path(), |config| config.pause_when_empty_seconds.set(1));
+    let here = ChunkPos { x: 0, z: 0 };
+    load(&mut game, here);
+    console(&mut game, "forceload add 0 0");
+    console(&mut game, "setblock 1 100 1 gold_block");
+    settle(&mut game);
+    // An IO thread goes on writing while the game's sleeps. This one shares it.
+    pass(&mut game, 5);
+    // What is on disk now is all a kill would leave.
+    let killed = tempfile::tempdir().unwrap();
+    copy(dir.path(), killed.path());
+    let mut game = open_game_on_threads(killed.path());
+    load(&mut game, here);
+    let gold = "execute if block 1 100 1 gold_block";
+    assert_eq!(probe_run(&mut game, gold), [Some(1)]);
+    game.shutdown();
+}
+
+/// A block of redstone at the end of a line of wire. The lengths and places
+/// are vanilla's.
+#[test]
+fn one_change_sets_off_as_many_updates_as_the_limit_allows() {
+    for (limit, lit, dropped) in [
+        (0, 0, Some([-1, -60, 8])),
+        (1, 1, Some([0, -60, 8])),
+        (7, 1, Some([1, -59, 8])),
+        (30, 4, Some([3, -60, 9])),
+        (100, 9, Some([7, -60, 8])),
+        (-1, 14, None),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut game = flat(dir.path(), |config| {
+            config.max_chained_neighbour_updates = limit;
+        });
+        load(&mut game, ChunkPos { x: 0, z: 0 });
+        load(&mut game, ChunkPos { x: -1, z: 0 });
+        for x in 1..15 {
+            console(&mut game, &format!("setblock {x} -60 8 redstone_wire"));
+        }
+        game.changes.take_dropped();
+        console(&mut game, "setblock 0 -60 8 redstone_block");
+        let skipped = game.changes.take_dropped();
+        assert_eq!(skipped.map(|pos| [pos.x, pos.y, pos.z]), dropped, "{limit}");
+        for x in 1..15 {
+            let power = if x <= lit { 16 - x } else { 0 };
+            let wire = format!("execute if block {x} -60 8 redstone_wire[power={power}]");
+            assert_eq!(probe_run(&mut game, &wire), [Some(1)], "{limit}: {wire}");
+        }
+    }
+}
+
+fn copy(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let to = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy(&entry.path(), &to);
+        } else {
+            std::fs::copy(entry.path(), to).unwrap();
+        }
+    }
+}

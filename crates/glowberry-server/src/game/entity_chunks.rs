@@ -523,6 +523,8 @@ pub(super) mod tests {
         let world = World::open_with_mobs(&config, mobs).unwrap();
         let shared = Arc::new(Shared {
             online: 0.into(),
+            listed: Default::default(),
+            icon: None,
             session_id: Uuid::new_v4(),
             admin: RwLock::new(AdminLists::load(&config.world, false).unwrap()),
             config,

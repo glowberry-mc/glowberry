@@ -71,17 +71,42 @@ enum Update {
     },
 }
 
+impl Update {
+    fn pos(&self) -> BlockPos {
+        match *self {
+            Self::Neighbours { pos, .. }
+            | Self::Neighbour { pos, .. }
+            | Self::Shape { pos, .. } => pos,
+        }
+    }
+}
+
 /// Vanilla's neighbour updater. A block reacting to an update finishes
 /// before the updates it caused begin, and those run before anything queued
 /// earlier: depth first, but never re-entrant. Redstone depends on exactly
 /// this order.
-#[derive(Default)]
 struct Updates {
     stack: Vec<Update>,
     /// Queued by the update that is running, in the order they were asked for.
     added: Vec<Update>,
     /// Updates since the stack was last empty. Zero means nothing is running.
     count: u32,
+    /// How many can run before the rest are dropped.
+    limit: u32,
+    /// Where the first one was dropped, until the host asks.
+    dropped: Option<BlockPos>,
+}
+
+impl Default for Updates {
+    fn default() -> Self {
+        Self {
+            stack: Vec::new(),
+            added: Vec::new(),
+            count: 0,
+            limit: MAX_CHAINED_UPDATES,
+            dropped: None,
+        }
+    }
 }
 
 /// Block changes waiting for the end of the tick, which is when vanilla sends
@@ -179,6 +204,19 @@ impl SettledWires {
 }
 
 impl Changes {
+    /// With a limit of its own on the updates one change may set off. A
+    /// negative one is no limit.
+    pub fn with_update_limit(limit: i32) -> Self {
+        let mut changes = Self::default();
+        changes.updates.limit = u32::try_from(limit).unwrap_or(u32::MAX);
+        changes
+    }
+
+    /// Where the first update past the limit was dropped since the last ask.
+    pub fn take_dropped(&mut self) -> Option<BlockPos> {
+        self.updates.dropped.take()
+    }
+
     #[inline]
     pub fn record(&mut self, pos: BlockPos, send: bool) {
         let changed = self.chunks.entry(ChunkPos::of_block(pos)).or_default();
@@ -819,12 +857,14 @@ impl<'a, W: Host> BlockWorld<'a, W> {
         let updates = &mut self.changes.updates;
         let running = updates.count > 0;
         updates.count += 1;
-        if updates.count <= MAX_CHAINED_UPDATES {
+        if updates.count <= updates.limit {
             if running {
                 updates.added.push(update);
             } else {
                 updates.stack.push(update);
             }
+        } else if updates.dropped.is_none() {
+            updates.dropped = Some(update.pos());
         }
         if !running {
             self.run_updates();

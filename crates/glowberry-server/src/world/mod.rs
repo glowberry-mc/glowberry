@@ -697,7 +697,8 @@ impl World {
             packs,
             lists: pack_lists,
             loaded,
-        } = crate::packs::open(&folders, saved.as_ref())?;
+            carts,
+        } = crate::packs::open(&folders, saved.as_ref(), config)?;
         let transformers = loaded.transformers_id();
         open(loaded.transformers)?;
         let functions = loaded.functions;
@@ -716,7 +717,14 @@ impl World {
                 level.set_difficulty(config.difficulty);
                 (level, existing_generators(dir)?)
             }
-            None => create(dir, config)?,
+            None => create(dir, config, |level| {
+                if carts {
+                    crate::packs::improve_carts(level);
+                }
+                if let Some(lists) = &pack_lists {
+                    level.set_data_packs(&lists.enabled, &lists.disabled);
+                }
+            })?,
         };
         let Generators {
             terrain,
@@ -780,7 +788,11 @@ impl World {
             tracing::warn!(%error, "cannot read map ids, disabling map extension");
             i32::MAX
         });
-        let homes = Homes::new(dimension);
+        let mut homes = Homes::new(dimension);
+        homes.regions = glowberry_anvil::RegionOptions {
+            compression: config.region_compression,
+            sync: config.sync_chunk_writes,
+        };
         let io = Io::start(
             dir.to_owned(),
             dimension,
@@ -3190,9 +3202,14 @@ fn lock(dir: &Path) -> Result<File, String> {
 }
 
 /// Creates a world in `dir`: its generator settings first, so a world with a
-/// `level.dat` always has them, then `level.dat` with the spawn.
+/// `level.dat` always has them, then `level.dat` with the spawn. `packs` notes
+/// the new world's packs and features before it is first saved.
 #[cfg(not(target_arch = "wasm32"))]
-fn create(dir: &Path, config: &Config) -> Result<(LevelData, Generators), String> {
+fn create(
+    dir: &Path,
+    config: &Config,
+    packs: impl FnOnce(&mut LevelData),
+) -> Result<(LevelData, Generators), String> {
     let saved = read_settings(dir)?;
     let resumed = saved.is_some();
     let (generators, settings) = match saved {
@@ -3232,6 +3249,7 @@ fn create(dir: &Path, config: &Config) -> Result<(LevelData, Generators), String
             .and_then(|()| clocks.write(dir))
             .map_err(|e| format!("writing the debug world's rules: {e}"))?;
     }
+    packs(&mut level);
     level.mark_saved(0, BRAND);
     level
         .write(dir)

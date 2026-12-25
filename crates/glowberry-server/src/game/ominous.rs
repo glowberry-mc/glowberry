@@ -12,7 +12,7 @@ use glowberry_protocol::{
 };
 use uuid::Uuid;
 
-use super::{Game, Player};
+use super::Game;
 use crate::{
     block::{
         Effect,
@@ -29,7 +29,6 @@ use crate::{
 
 const WARNING: i64 = 36;
 const RELEASED: i32 = 3021;
-const RANGE: f64 = 128.;
 const TRIDENT: Launch = Launch {
     offset: [0.; 3],
     scale: 0.,
@@ -99,13 +98,6 @@ impl Game {
             },
         }]);
     }
-}
-
-pub(super) fn visible(entity: &OminousItem, player: &Player, range: f64) -> bool {
-    let [x, _, z] = entity.pos;
-    let [px, _, pz] = player.position;
-    let range = range.min(RANGE);
-    !entity.removed && (x - px).abs() <= range && (z - pz).abs() <= range
 }
 
 pub(super) fn pairing(entity: &OminousItem) -> [Bytes; 2] {

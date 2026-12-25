@@ -150,7 +150,7 @@ impl Game {
             });
             return;
         }
-        self.players[index].controls.reported = true;
+        self.players[index].reported_vehicle(delta);
         let boat = self.entities.boat_mut(slot);
         boat.pos = report.position;
         boat.rotation = report.rotation;

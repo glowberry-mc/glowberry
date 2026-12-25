@@ -653,6 +653,7 @@ pub(super) fn console(game: &mut Game, line: &str) {
     if input.is_empty() {
         return;
     }
+    game.note_command();
     game.enter(Dimension::Overworld);
     dispatch(
         game,

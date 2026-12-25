@@ -570,12 +570,12 @@ impl Game {
         }
     }
 
-    pub(super) fn sync_knots(&mut self) {
+    pub(super) fn sync_knots(&mut self, percentage: u16) {
         for knot in self.entities.links.knots() {
             let mut packet = None;
             for player in &mut self.players {
                 if !player.tracking.contains(&knot.id)
-                    && knot_visible(knot, player)
+                    && knot_visible(knot, player, percentage)
                     && player.out.can_send_bulk()
                 {
                     player.tracking.insert(knot.id);
@@ -609,9 +609,9 @@ impl Game {
     }
 }
 
-pub(super) fn knot_visible(knot: &Knot, player: &Player) -> bool {
+pub(super) fn knot_visible(knot: &Knot, player: &Player, percentage: u16) -> bool {
     player.chunks.sent.contains(&ChunkPos::of_block(knot.pos))
-        && squared(between(player.position, centre(knot.pos))) <= 64. * 64.
+        && super::items::in_range(player, centre(knot.pos), 160., percentage)
 }
 
 fn knows(entities: &Entities, p: &Player, id: i32) -> bool {

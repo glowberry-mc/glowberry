@@ -22,6 +22,12 @@ pub(in crate::game) struct Profiles {
 }
 
 impl Profiles {
+    /// Whether a command waits for a profile.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::game) fn is_busy(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
     pub(super) fn remember(&mut self, profile: Profile) {
         self.cache
             .retain(|(id, name)| *id != profile.0 && !name.eq_ignore_ascii_case(&profile.1));

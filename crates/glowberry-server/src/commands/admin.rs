@@ -93,6 +93,15 @@ pub(super) fn register(commands: &mut Dispatcher) {
     );
     commands.register(literal("save-on").requires(4).executes(save_on));
     commands.register(literal("save-off").requires(4).executes(save_off));
+    let minutes = CommandArgument::Integer {
+        min: Some(0),
+        max: None,
+    };
+    commands.register(
+        literal("setidletimeout")
+            .requires(3)
+            .then(argument("minutes", minutes).executes(set_idle_timeout)),
+    );
 
     commands.register(literal("seed").requires(2).executes(seed));
     commands.register(
@@ -716,6 +725,36 @@ fn save_off(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<(), Comm
     }
     game.autosave = false;
     feedback(game, source, Text::translate("commands.save.disabled", []));
+    Ok(())
+}
+
+fn set_idle_timeout(
+    game: &mut Game,
+    source: Sender,
+    context: &Context<'_>,
+) -> Result<(), CommandError> {
+    let Some(&Argument::Int(minutes)) = context.get("minutes") else {
+        unreachable!("the parser requires an integer");
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    super::management::set(
+        game,
+        "player-idle-timeout",
+        |c| &c.player_idle_timeout,
+        minutes,
+    );
+    #[cfg(target_arch = "wasm32")]
+    game.shared.config.player_idle_timeout.set(minutes);
+    let message = if minutes > 0 {
+        Text::translate(
+            "commands.setidletimeout.success",
+            [minutes.to_string().into()],
+        )
+    } else {
+        Text::translate("commands.setidletimeout.success.disabled", [])
+    };
+    feedback(game, source, message);
+    context.result.set(Some(minutes));
     Ok(())
 }
 
