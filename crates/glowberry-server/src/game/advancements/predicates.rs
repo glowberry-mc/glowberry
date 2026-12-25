@@ -530,7 +530,7 @@ impl Event<'_> {
         };
         // All as one roll, so that one part being stopped fails it whole.
         let passes = tables::limited(|| {
-            test.is_none_or(|test| test.iter().all(|(key, value)| check.field(key, value)))
+            Ok(test.is_none_or(|test| test.iter().all(|(key, value)| check.field(key, value))))
         });
         passes == Ok(true)
     }

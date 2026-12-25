@@ -7,7 +7,7 @@ use glowberry_protocol::packets::block::BlockPos;
 use smallvec::SmallVec;
 
 use super::{
-    Definition, Point, Roll, Scene, Who,
+    Definition, Point, Ran, Roll, Scene, Who, all, any,
     decode::{
         Bounds, Decoded, Decoder, Map, Names, double, entry, flag, identifier, integer, list, many,
         plain, shown, text, unknown, unknown_type, unsupported,
@@ -24,10 +24,12 @@ use crate::{
     world::{Dimension, chunk::ChunkPos},
 };
 
+type Ask = dyn Fn(&mut Roll<'_>) -> Ran<bool>;
+
 pub(crate) struct Test {
     /// The steps it takes, besides those of the tests in it.
     steps: u32,
-    ask: Box<dyn Fn(&mut Roll<'_>) -> bool>,
+    ask: Box<Ask>,
 }
 
 pub(super) type Tests = Box<[Test]>;
@@ -38,7 +40,10 @@ impl Definition for Test {
     fn read(decoder: &mut Decoder, tag: &Tag) -> Decoded<Self> {
         if let Some(name) = tag.as_str() {
             let named = decoder.refer::<Self>(name)?;
-            return on(move |roll| named.get().is_some_and(|test| test.passes(roll)));
+            return on(move |roll| match named.get() {
+                Some(test) => test.passes(roll),
+                None => Ok(false),
+            });
         }
         let map = Map::of(tag)?;
         let id = map.kind()?;
@@ -51,8 +56,9 @@ impl Definition for Test {
 }
 
 impl Test {
-    pub fn passes(&self, roll: &mut Roll<'_>) -> bool {
-        roll.spend(self.steps) && (self.ask)(roll)
+    pub fn passes(&self, roll: &mut Roll<'_>) -> Ran<bool> {
+        roll.spend(self.steps)?;
+        (self.ask)(roll)
     }
 
     /// The `condition` of a pool, an entry or a modifier.
@@ -62,11 +68,11 @@ impl Test {
 }
 
 /// Whether what may have a condition gets past it.
-pub(super) fn clear(test: &Option<Test>, roll: &mut Roll<'_>) -> bool {
-    test.as_ref().is_none_or(|test| test.passes(roll))
+pub(super) fn clear(test: &Option<Test>, roll: &mut Roll<'_>) -> Ran<bool> {
+    test.as_ref().map_or(Ok(true), |test| test.passes(roll))
 }
 
-fn on(test: impl Fn(&mut Roll<'_>) -> bool + 'static) -> Decoded<Test> {
+fn on(test: impl Fn(&mut Roll<'_>) -> Ran<bool> + 'static) -> Decoded<Test> {
     Ok(Test {
         steps: 1,
         ask: Box::new(test),
@@ -82,21 +88,21 @@ fn read(decoder: &mut Decoder, id: &str, map: Map<'_>) -> Decoded<Test> {
     match plain(id) {
         "all_of" => {
             let terms = terms(decoder, map)?;
-            on(move |roll| terms.iter().all(|test| test.passes(roll)))
+            on(move |roll| all(&terms, |test| test.passes(roll)))
         }
         "any_of" => {
             let terms = terms(decoder, map)?;
-            on(move |roll| terms.iter().any(|test| test.passes(roll)))
+            on(move |roll| any(&terms, |test| test.passes(roll)))
         }
         "inverted" => {
             let term = Test::read(decoder, map.need("term")?)?;
-            on(move |roll| !term.passes(roll))
+            on(move |roll| Ok(!term.passes(roll)?))
         }
         "random_chance" => {
             let chance = Number::<f32>::read(decoder, map.need("chance")?)?;
             on(move |roll| {
-                let chance = chance.or_zero(roll);
-                roll.fraction() < chance
+                let chance = chance.or_zero(roll)?;
+                Ok(roll.fraction() < chance)
             })
         }
         "random_chance_with_enchanted_bonus" => enchanted_chance(map),
@@ -110,28 +116,30 @@ fn read(decoder: &mut Decoder, id: &str, map: Map<'_>) -> Decoded<Test> {
             };
             on(move |roll| {
                 let level = roll.scene.tool.map_or(0, |tool| level(tool, enchantment));
-                roll.fraction() < chances[usize::from(level).min(last)]
+                Ok(roll.fraction() < chances[usize::from(level).min(last)])
             })
         }
-        "survives_explosion" => on(|roll| match roll.scene.explosion {
-            Some(radius) => roll.fraction() <= radius.recip(),
-            None => true,
+        "survives_explosion" => on(|roll| {
+            let radius = roll.scene.explosion;
+            Ok(radius.is_none_or(|radius| roll.fraction() <= radius.recip()))
         }),
         "killed_by_player" => on(|roll| {
             let cast = &roll.scene.cast;
             let victim = cast.this.and_then(Who::mob);
-            cast.hunter.is_some() || victim.is_some_and(|mob| mob.player_damage_ticks > 0)
+            Ok(cast.hunter.is_some() || victim.is_some_and(|mob| mob.player_damage_ticks > 0))
         }),
         "match_tool" => {
             let test = map.maybe("predicate", ItemTest::read)?;
             on(move |roll| {
-                let tool = roll.scene.tool;
-                tool.is_some_and(|tool| test.as_ref().is_none_or(|test| test.passes(tool)))
+                let Some(tool) = roll.scene.tool else {
+                    return Ok(false);
+                };
+                test.as_ref().map_or(Ok(true), |test| test.passes(tool))
             })
         }
         "match_block" => {
             let test = BlockTest::read(map)?;
-            on(move |roll| roll.scene.state.is_some_and(|state| test.fits(state)))
+            on(move |roll| Ok(roll.scene.state.is_some_and(|state| test.fits(state))))
         }
         "location_check" => {
             let place = map.maybe("predicate", LocationTest::read)?;
@@ -142,7 +150,9 @@ fn read(decoder: &mut Decoder, id: &str, map: Map<'_>) -> Decoded<Test> {
             on(move |roll| {
                 let origin = roll.scene.origin;
                 let at = std::array::from_fn(|i| origin[i] + offset[i]);
-                place.as_ref().is_none_or(|place| place.passes(roll, at))
+                place
+                    .as_ref()
+                    .map_or(Ok(true), |place| place.passes(roll, at))
             })
         }
         "weather_check" => {
@@ -150,8 +160,8 @@ fn read(decoder: &mut Decoder, id: &str, map: Map<'_>) -> Decoded<Test> {
             let thundering = optional_flag(map, "thundering")?;
             on(move |roll| {
                 let world = roll.scene.world;
-                raining.is_none_or(|on| world.is_raining() == on)
-                    && thundering.is_none_or(|on| world.is_thundering() == on)
+                Ok(raining.is_none_or(|on| world.is_raining() == on)
+                    && thundering.is_none_or(|on| world.is_thundering() == on))
             })
         }
         "time_check" => time(decoder, map),
@@ -159,8 +169,11 @@ fn read(decoder: &mut Decoder, id: &str, map: Map<'_>) -> Decoded<Test> {
             let who = Person::read(decoder, map.need("entity")?)?;
             let test = map.maybe("predicate", |tag| EntityTest::read(decoder, tag))?;
             on(move |roll| {
-                let who = who.of(&roll.scene.cast);
-                who.is_some_and(|who| test.as_ref().is_none_or(|test| test.passes(who, roll)))
+                let Some(who) = who.of(&roll.scene.cast) else {
+                    return Ok(false);
+                };
+                test.as_ref()
+                    .map_or(Ok(true), |test| test.passes(who, roll))
             })
         }
         "entity_scores" => scores(decoder, map),
@@ -169,7 +182,7 @@ fn read(decoder: &mut Decoder, id: &str, map: Map<'_>) -> Decoded<Test> {
             let value = Number::<i32>::read(decoder, map.need("value")?)?;
             let limits = Limits::read(decoder, map.need("test")?)?;
             on(move |roll| {
-                let value = value.or_zero(roll);
+                let value = value.or_zero(roll)?;
                 limits.hold(value, roll)
             })
         }
@@ -177,14 +190,14 @@ fn read(decoder: &mut Decoder, id: &str, map: Map<'_>) -> Decoded<Test> {
             let value = Number::<f32>::read(decoder, map.need("value")?)?;
             let limits = Limits::read(decoder, map.need("test")?)?;
             on(move |roll| {
-                let value = value.or_zero(roll);
+                let value = value.or_zero(roll)?;
                 limits.hold(value, roll)
             })
         }
         "enchantment_active_check" => {
             flag(map.need("active")?)?;
             // Only an enchantment's own effects know.
-            on(|_| false)
+            on(|_| Ok(false))
         }
         "environment_attribute_check" => Err(unsupported("environment_attribute_check")),
         _ => Err(unknown_type("minecraft:loot_condition_type", id)),
@@ -236,7 +249,7 @@ fn enchanted_chance(map: Map<'_>) -> Decoded<Test> {
         } else {
             without
         };
-        roll.fraction() < chance
+        Ok(roll.fraction() < chance)
     })
 }
 
@@ -319,7 +332,7 @@ fn time(decoder: &mut Decoder, map: Map<'_>) -> Decoded<Test> {
             // Vanilla divides by it, which takes the command down.
             Some(0) => {
                 roll.scene.failed.set(true);
-                return false;
+                return Ok(false);
             }
             Some(period) => ticks = ticks.wrapping_rem(period),
             None => {}
@@ -340,11 +353,14 @@ fn scores(decoder: &mut Decoder, map: Map<'_>) -> Decoded<Test> {
     on(move |roll| {
         let scene = roll.scene;
         let Some(who) = who.of(&scene.cast) else {
-            return false;
+            return Ok(false);
         };
         let holder = who.holder();
-        wanted.iter().all(|(objective, limits)| {
-            score_of(scene, &holder, objective).is_some_and(|score| limits.hold(score, roll))
+        all(&wanted, |(objective, limits)| {
+            match score_of(scene, &holder, objective) {
+                Some(score) => limits.hold(score, roll),
+                None => Ok(false),
+            }
         })
     })
 }
@@ -366,7 +382,7 @@ fn damage(decoder: &mut Decoder, map: Map<'_>) -> Decoded<Test> {
     on(move |roll| {
         let cast = roll.scene.cast;
         let Some(kind) = cast.damage else {
-            return false;
+            return Ok(false);
         };
         let (attacker, direct) = match cast.unsourced {
             true => (None, None),
@@ -377,15 +393,16 @@ fn damage(decoder: &mut Decoder, map: Map<'_>) -> Decoded<Test> {
             (None, None) => true,
             _ => false,
         };
-        let mut asks = |test: &Option<EntityTest>, who: Option<Who<'_>>| match test {
-            Some(test) => who.is_some_and(|who| test.passes(who, roll)),
-            None => true,
+        let mut asks = |test: &Option<EntityTest>, who: Option<Who<'_>>| match (test, who) {
+            (Some(test), Some(who)) => test.passes(who, roll),
+            (test, _) => Ok(test.is_none()),
         };
-        tags.iter()
+        Ok(tags
+            .iter()
             .all(|(kinds, expected)| kinds.has(kind.id() as u32) == *expected)
-            && asks(&source, attacker)
-            && asks(&direct_test, direct)
-            && near.is_none_or(|near| near == same)
+            && asks(&source, attacker)?
+            && asks(&direct_test, direct)?
+            && near.is_none_or(|near| near == same))
     })
 }
 
@@ -486,24 +503,25 @@ impl LocationTest {
         })
     }
 
-    pub fn passes(&self, roll: &mut Roll<'_>, at: Point) -> bool {
+    pub fn passes(&self, roll: &mut Roll<'_>, at: Point) -> Ran<bool> {
         let scene = roll.scene;
         let mut axes = self.position.iter().zip(at);
         if !axes.all(|(bounds, at)| bounds.is_none_or(|bounds| bounds.hold(at))) {
-            return false;
+            return Ok(false);
         }
         let world = scene.world;
         if let Some(dimension) = self.dimension
             && dimension != Some(world.dimension())
         {
-            return false;
+            return Ok(false);
         }
         let [x, y, z] = at.map(physics::cell);
         let pos = BlockPos::new(x, y, z);
         let loaded = world.loaded(ChunkPos::of_block(pos)).is_some()
             && (world.min_y()..=world.max_y()).contains(&y);
         // These all need the block to be there to look at.
-        self.biomes
+        Ok(self
+            .biomes
             .as_ref()
             .is_none_or(|biomes| loaded && biomes.has(u32::from(world.biome([x, y, z]))))
             && self.structures.as_ref().is_none_or(|names| {
@@ -516,10 +534,10 @@ impl LocationTest {
                 loaded && level.hold(world.sky_light(pos).max(world.block_light(pos)).into())
             })
             && self.light[1].is_none_or(|level| loaded && level.hold(world.sky_light(pos).into()))
-            && self
-                .block
-                .as_ref()
-                .is_none_or(|test| loaded && block(test, scene, pos))
+            && match &self.block {
+                Some(test) => loaded && block(test, scene, pos)?,
+                None => true,
+            }
             && self.fluid.as_ref().is_none_or(|test| {
                 loaded
                     && test.fluids.as_ref().is_none_or(|fluids| {
@@ -529,7 +547,7 @@ impl LocationTest {
             })
             && self
                 .sky
-                .is_none_or(|sky| loaded && world.sees_sky(pos) == sky)
+                .is_none_or(|sky| loaded && world.sees_sky(pos) == sky))
     }
 }
 
@@ -537,31 +555,30 @@ fn block(
     (test, nbt, components): &(BlockTest, Option<Tag>, ComponentTest),
     scene: &Scene<'_>,
     pos: BlockPos,
-) -> bool {
+) -> Ran<bool> {
     let state = scene.state_at(pos);
     if !test.fits(state) {
-        return false;
+        return Ok(false);
     }
     if nbt.is_none() && components.is_empty() {
-        return true;
+        return Ok(true);
     }
     let Some(entity) = scene.world.block_entity(pos) else {
-        return false;
+        return Ok(false);
     };
     let saved = entity.data.save_nbt(pos, scene.world.game_time());
-    if !super::spend_data(&saved) {
-        return false;
+    super::spend_data(&saved)?;
+    let passes = components.passes(|id| loot::block_component(state, &saved, id), None)?;
+    match nbt {
+        Some(wanted) if passes => contains(&Tag::compound(saved), wanted),
+        _ => Ok(passes),
     }
-    let passes = components.passes(|id| loot::block_component(state, &saved, id), None);
-    passes
-        && nbt
-            .as_ref()
-            .is_none_or(|wanted| contains(&Tag::compound(saved), wanted))
 }
 
 /// Whether saved data has all that a test wants of it.
-pub(super) fn contains(saved: &Tag, wanted: &Tag) -> bool {
-    super::spend_search(super::bytes(wanted), saved) && lock::subset(wanted, saved)
+pub(super) fn contains(saved: &Tag, wanted: &Tag) -> Ran<bool> {
+    super::spend_search(super::bytes(wanted), saved)?;
+    Ok(lock::subset(wanted, saved))
 }
 
 fn structures(tag: &Tag) -> Decoded<Vec<&'static str>> {

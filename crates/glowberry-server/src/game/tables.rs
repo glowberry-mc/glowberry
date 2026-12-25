@@ -22,7 +22,7 @@ mod words;
 use std::{
     any::Any,
     cell::{Cell, OnceCell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     rc::Rc,
 };
 
@@ -232,7 +232,7 @@ impl<'a> Scene<'a> {
 
     /// Whether a test passes, for a caller that can't reach the level's
     /// randoms.
-    pub fn passes(&self, test: &Test) -> Result<bool, Stopped> {
+    pub fn passes(&self, test: &Test) -> Ran<bool> {
         // A copy, as one roll can lead to another.
         let mut rng = CHANCE.with_borrow(Clone::clone);
         let passes = self.roll(&mut rng, |roll| test.passes(roll));
@@ -244,13 +244,12 @@ impl<'a> Scene<'a> {
     pub fn roll<T>(
         &self,
         rng: &mut dyn LootRandom,
-        with: impl FnOnce(&mut Roll<'_>) -> T,
-    ) -> Result<T, Stopped> {
+        with: impl FnOnce(&mut Roll<'_>) -> Ran<T>,
+    ) -> Ran<T> {
         limited(|| self.join(rng, with))
     }
 
-    /// The same as part of a roll that has begun, which finds out itself
-    /// whether it was stopped.
+    /// The same as part of a roll that has begun.
     pub fn join<T>(&self, rng: &mut dyn LootRandom, with: impl FnOnce(&mut Roll<'_>) -> T) -> T {
         with(&mut Roll { scene: self, rng })
     }
@@ -263,9 +262,8 @@ pub(crate) struct Roll<'a> {
 }
 
 impl Roll<'_> {
-    /// Counts work done. Once a roll has done too much everything in it
-    /// fails, and `limited` throws away what came of it.
-    fn spend(&self, steps: u32) -> bool {
+    /// Counts work done.
+    fn spend(&self, steps: u32) -> Ran {
         spend(steps)
     }
 }
@@ -288,6 +286,9 @@ const PER_TICK: u32 = 1_000_000;
 const STEP: usize = 64;
 /// The most stacks one roll can come to.
 const STACKS: u32 = 8_192;
+/// How many steps making one of them takes, which is about how much longer it
+/// takes than a step on a release build. A roll can still come to them all.
+const STACK: u32 = 20;
 
 thread_local! {
     static TICK: Cell<u32> = const { Cell::new(PER_TICK) };
@@ -303,6 +304,32 @@ pub(in crate::game) fn refill() {
     TICK.set(PER_TICK);
 }
 
+/// What the tests see of the budget.
+#[cfg(test)]
+pub(in crate::game) mod watch {
+    use super::*;
+
+    pub(in crate::game) const FULL: u32 = PER_TICK;
+
+    thread_local! {
+        /// How often a roll asked for more after it was stopped.
+        pub(super) static LATE: Cell<u64> = const { Cell::new(0) };
+    }
+
+    pub(in crate::game) fn late() -> u64 {
+        LATE.get()
+    }
+
+    /// The steps this tick still has.
+    pub(in crate::game) fn left() -> u32 {
+        TICK.get()
+    }
+
+    pub(in crate::game) fn leave(steps: u32) {
+        TICK.set(steps);
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Budget {
     /// How many scenes are open, one inside the other.
@@ -311,6 +338,9 @@ struct Budget {
     left: u32,
     stacks: u32,
     stopped: bool,
+    /// Whether it was the roll itself that asked for too much, and not all
+    /// of the tick's together.
+    alone: bool,
 }
 
 impl Budget {
@@ -320,6 +350,7 @@ impl Budget {
         left: 0,
         stacks: 0,
         stopped: false,
+        alone: false,
     };
 }
 
@@ -328,15 +359,50 @@ impl Budget {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Stopped;
 
+/// What a part of a roll comes to. Each hands a stop on with `?`, which ends
+/// every loop on the way out, so a roll that is over does no more work.
+pub(crate) type Ran<T = ()> = Result<T, Stopped>;
+
 /// Runs a whole roll within what is left of the tick's steps. One inside
 /// another shares what that was given, and stops it too.
-pub(crate) fn limited<T>(roll: impl FnOnce() -> T) -> Result<T, Stopped> {
+pub(crate) fn limited<T>(roll: impl FnOnce() -> Ran<T>) -> Ran<T> {
     let _allowance = Allowance::new();
     let result = roll();
+    // The baked tables' tests only say no when one from a pack is stopped.
     if NOW.get().stopped {
         return Err(Stopped);
     }
-    Ok(result)
+    result
+}
+
+/// Does work that can't wait for the next tick with a tick's steps of its
+/// own, whatever is left of this one's.
+pub(in crate::game) fn apart<T>(work: impl FnOnce() -> T) -> T {
+    let left = TICK.replace(PER_TICK);
+    let result = work();
+    TICK.set(left);
+    result
+}
+
+/// Remembers a table that has just been stopped in a machine's hands, if it
+/// had all the steps a roll can have: it would only be stopped again.
+pub(crate) fn note_stopped(table: &str) {
+    if NOW.get().alone {
+        let name = commands::normalise_id(table);
+        CACHE.with_borrow_mut(|cache| {
+            cache.renew();
+            cache.hopeless.insert(name.into())
+        });
+    }
+}
+
+/// Whether a table asks for more than any roll can have, as far as is known
+/// since the packs last changed. For whatever would try it over and over.
+pub(crate) fn hopeless(table: &str) -> bool {
+    CACHE.with_borrow_mut(|cache| {
+        cache.renew();
+        !cache.hopeless.is_empty() && cache.hopeless.contains(&*commands::normalise_id(table))
+    })
 }
 
 struct Allowance(());
@@ -349,6 +415,7 @@ impl Allowance {
             now.left = now.given;
             now.stacks = STACKS;
             now.stopped = false;
+            now.alone = false;
         }
         now.open += 1;
         NOW.set(now);
@@ -368,18 +435,24 @@ impl Drop for Allowance {
     }
 }
 
-fn spend(steps: u32) -> bool {
+pub(crate) fn spend(steps: u32) -> Ran {
     let mut now = NOW.get();
     let left = now.left.checked_sub(steps);
     now.left = left.unwrap_or(0);
-    charge(now, left.is_some())
+    charge(now, left.is_some(), now.given == PER_ROLL)
 }
 
 /// Notes what has been used, and that the roll is over if it was too much.
-fn charge(mut now: Budget, enough: bool) -> bool {
+/// `alone` is whether it had all it could have had.
+fn charge(mut now: Budget, enough: bool, alone: bool) -> Ran {
     debug_assert!(now.open > 0, "only a roll has steps to spend");
+    #[cfg(test)]
+    if now.stopped {
+        watch::LATE.set(watch::LATE.get() + 1);
+    }
     if !enough && !now.stopped {
         now.stopped = true;
+        now.alone = alone;
         // The rest of it has nothing to go on with.
         now.left = 0;
         now.stacks = 0;
@@ -391,18 +464,18 @@ fn charge(mut now: Budget, enough: bool) -> bool {
         }
     }
     NOW.set(now);
-    enough
+    if now.stopped { Err(Stopped) } else { Ok(()) }
 }
 
 /// Counts what it takes to read or write this much saved data, so that a pack
 /// can't pile up big items or go through a big entity over and over.
-fn spend_data(saved: &Compound) -> bool {
+fn spend_data(saved: &Compound) -> Ran {
     spend(20 + steps(fields(saved) / 8))
 }
 
 /// Counts what it takes to look for `wanted` bytes of data among all of
 /// `actual`. Lists are compared each with each.
-fn spend_search(wanted: usize, actual: &Tag) -> bool {
+fn spend_search(wanted: usize, actual: &Tag) -> Ran {
     let actual = bytes(actual);
     spend(1 + steps(actual / STEP + wanted.saturating_mul(actual) / (STEP * STEP)))
 }
@@ -431,12 +504,28 @@ fn fields(all: &Compound) -> usize {
         .sum::<usize>()
 }
 
-/// Counts one stack that comes of a roll.
-pub(crate) fn spend_stack() -> bool {
+/// Counts one stack that comes of a roll, against its own limit and the tick's.
+pub(crate) fn spend_stack() -> Ran {
     let mut now = NOW.get();
     let left = now.stacks.checked_sub(1);
     now.stacks = left.unwrap_or(0);
-    charge(now, left.is_some())
+    charge(now, left.is_some(), true)?;
+    spend(STACK)
+}
+
+/// `Iterator::all` for tests that can be stopped.
+fn all<I: IntoIterator>(items: I, mut test: impl FnMut(I::Item) -> Ran<bool>) -> Ran<bool> {
+    for item in items {
+        if !test(item)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// `Iterator::any` for the same.
+fn any<I: IntoIterator>(items: I, mut test: impl FnMut(I::Item) -> Ran<bool>) -> Ran<bool> {
+    all(items, |item| test(item).map(|passed| !passed)).map(|none| !none)
 }
 
 /// One of the kinds of file.
@@ -458,6 +547,8 @@ struct Cache {
     swaps: u32,
     read: HashMap<Kind, HashMap<Box<str>, Rc<dyn Any>>>,
     needs: HashMap<(Kind, Box<str>), decode::Needs>,
+    /// The tables that `note_stopped` was told of.
+    hopeless: HashSet<Box<str>>,
 }
 
 impl Cache {

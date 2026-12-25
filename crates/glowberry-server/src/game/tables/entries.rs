@@ -7,7 +7,7 @@ use glowberry_protocol::item::ItemStack;
 use smallvec::SmallVec;
 
 use super::{
-    Definition, Ref, Roll,
+    Definition, Ran, Ref, Roll, all, any,
     conditions::{Test, clear},
     decode::{
         Decoded, Decoder, Map, Names, entry, identifier, integer, list, plain, text, unknown_type,
@@ -19,7 +19,7 @@ use super::{
 use crate::{container::enchanting::EnchantRandom, loot};
 
 /// Takes each stack as it is made.
-pub(crate) type Out<'a> = dyn FnMut(Stack, &mut Roll<'_>) + 'a;
+pub(crate) type Out<'a> = dyn FnMut(Stack, &mut Roll<'_>) -> Ran + 'a;
 
 pub(crate) struct Table {
     /// The sequence of randoms it draws from, if it names one.
@@ -98,13 +98,15 @@ impl Definition for Table {
 }
 
 impl Table {
-    pub fn roll(&self, roll: &mut Roll<'_>, out: &mut Out<'_>) {
+    pub fn roll(&self, roll: &mut Roll<'_>, out: &mut Out<'_>) -> Ran {
+        roll.spend(1)?;
         for pool in &self.pools {
             pool.roll(roll, &mut |mut stack, roll| {
-                self.changes.apply(&mut stack, roll);
-                out(stack, roll);
-            });
+                self.changes.apply(&mut stack, roll)?;
+                out(stack, roll)
+            })?;
         }
+        Ok(())
     }
 }
 
@@ -123,22 +125,22 @@ impl Pool {
         })
     }
 
-    fn roll(&self, roll: &mut Roll<'_>, out: &mut Out<'_>) {
-        if !roll.spend(1) || !clear(&self.test, roll) {
-            return;
+    fn roll(&self, roll: &mut Roll<'_>, out: &mut Out<'_>) -> Ran {
+        roll.spend(1)?;
+        if !clear(&self.test, roll)? {
+            return Ok(());
         }
         let luck = roll.scene.luck;
-        let mut rolls = i64::from(self.rolls.or_zero(roll));
+        let mut rolls = i64::from(self.rolls.or_zero(roll)?);
         if luck != 0.0 {
-            rolls += (self.bonus.or_zero(roll) * luck).floor() as i64;
+            let more = (self.bonus.or_zero(roll)? * luck).floor() as i64;
+            rolls = rolls.saturating_add(more);
         }
         for _ in 0..rolls {
-            if !roll.spend(1) {
-                return;
-            }
+            roll.spend(1)?;
             let mut found = SmallVec::<[Candidate<'_>; 8]>::new();
             for entry in &self.entries {
-                entry.expand(roll, &mut found);
+                entry.expand(roll, &mut found)?;
             }
             found.retain(|(leaf, _)| leaf.chance(luck) > 0);
             let total: u64 = found.iter().map(|(leaf, _)| leaf.chance(luck)).sum();
@@ -158,10 +160,11 @@ impl Pool {
                 }
             };
             make(chosen, roll, &mut |mut stack, roll| {
-                self.changes.apply(&mut stack, roll);
-                out(stack, roll);
-            });
+                self.changes.apply(&mut stack, roll)?;
+                out(stack, roll)
+            })?;
         }
+        Ok(())
     }
 }
 
@@ -229,40 +232,40 @@ impl Entry {
     }
 
     /// Adds the leaves this stands for, and says whether its test passed.
-    fn expand<'t>(&'t self, roll: &mut Roll<'_>, out: &mut SmallVec<[Candidate<'t>; 8]>) -> bool {
-        if !roll.spend(1) || !clear(&self.test, roll) {
-            return false;
+    fn expand<'t>(
+        &'t self,
+        roll: &mut Roll<'_>,
+        out: &mut SmallVec<[Candidate<'t>; 8]>,
+    ) -> Ran<bool> {
+        roll.spend(1)?;
+        if !clear(&self.test, roll)? {
+            return Ok(false);
         }
         match &self.part {
             Part::Group(children) => {
                 for child in children {
-                    child.expand(roll, out);
+                    child.expand(roll, out)?;
                 }
-                true
             }
-            Part::Sequence(children) => children.iter().all(|child| child.expand(roll, out)),
-            Part::Alternatives(children) => children.iter().any(|child| child.expand(roll, out)),
-            Part::Leaf(leaf) => {
-                out.push((leaf, None));
-                true
-            }
+            Part::Sequence(children) => return all(children, |child| child.expand(roll, out)),
+            Part::Alternatives(children) => return any(children, |child| child.expand(roll, out)),
+            Part::Leaf(leaf) => out.push((leaf, None)),
             Part::Items(items, leaf) => {
-                let ids = items.ids();
-                if roll.spend(ids.len() as u32) {
-                    out.extend(ids.into_iter().map(|id| (leaf, Some(ItemId(id)))));
-                }
-                true
+                let ids = items.members(roll)?.iter();
+                out.extend(ids.map(|&id| (leaf, Some(ItemId(id)))));
             }
         }
+        Ok(true)
     }
 
     /// Makes everything it stands for, whatever the weights.
-    pub(super) fn each(&self, roll: &mut Roll<'_>, out: &mut Out<'_>) {
+    pub(super) fn each(&self, roll: &mut Roll<'_>, out: &mut Out<'_>) -> Ran {
         let mut found = SmallVec::new();
-        self.expand(roll, &mut found);
+        self.expand(roll, &mut found)?;
         for candidate in found {
-            make(candidate, roll, out);
+            make(candidate, roll, out)?;
         }
+        Ok(())
     }
 }
 
@@ -277,51 +280,52 @@ impl Leaf {
     }
 }
 
-fn make((leaf, item): Candidate<'_>, roll: &mut Roll<'_>, out: &mut Out<'_>) {
+fn make((leaf, item): Candidate<'_>, roll: &mut Roll<'_>, out: &mut Out<'_>) -> Ran {
     let mut give = |mut stack: Stack, roll: &mut Roll<'_>| {
-        leaf.changes.apply(&mut stack, roll);
-        out(stack, roll);
+        leaf.changes.apply(&mut stack, roll)?;
+        out(stack, roll)
     };
     if let Some(item) = item {
         return give(Stack::of(item, 1, None), roll);
     }
     match &leaf.make {
         Make::Nothing => {}
-        Make::Item(item) => give(Stack::of(*item, 1, None), roll),
+        Make::Item(item) => give(Stack::of(*item, 1, None), roll)?,
         Make::Items(items) => {
-            for item in items.ids() {
-                if roll.spend(1) {
-                    give(Stack::of(ItemId(item), 1, None), roll);
-                }
+            for &item in items.members(roll)? {
+                give(Stack::of(ItemId(item), 1, None), roll)?;
             }
         }
-        Make::Inline(table) => table.roll(roll, &mut give),
+        Make::Inline(table) => table.roll(roll, &mut give)?,
         Make::Table(named) => match named.get() {
-            Some(table) => table.roll(roll, &mut give),
-            None => loot::nested(&named.name, roll, &mut give),
+            Some(table) => table.roll(roll, &mut give)?,
+            None => loot::nested(&named.name, roll, &mut give)?,
         },
         Make::Slots(source) => {
-            for stack in source.stacks(roll) {
+            for stack in source.stacks(roll)? {
+                roll.spend(1)?;
                 if !stack.is_empty() {
-                    give(Stack::new(&stack), roll);
+                    give(Stack::new(&stack), roll)?;
                 }
             }
         }
         Make::Dynamic(name) => {
-            for stack in held(name, roll) {
-                give(Stack::new(&stack), roll);
+            for stack in held(name, roll)? {
+                give(Stack::new(&stack), roll)?;
             }
         }
     }
+    Ok(())
 }
 
 /// What only the block knows: a pot's sides, or a shulker box's insides.
-fn held(name: &str, roll: &Roll<'_>) -> Vec<ItemStack> {
-    let Some(block) = roll.scene.block.filter(|block| super::spend_data(block)) else {
-        return Vec::new();
+fn held(name: &str, roll: &Roll<'_>) -> Ran<Vec<ItemStack>> {
+    let Some(block) = roll.scene.block else {
+        return Ok(Vec::new());
     };
+    super::spend_data(block)?;
     let read = |tag: &Compound| ItemStack::from_nbt(tag).ok();
-    match name {
+    Ok(match name {
         "minecraft:sherds" => {
             let sides = ["back", "left", "right", "front"].into_iter();
             let sherds = block.compound("sherds");
@@ -336,5 +340,5 @@ fn held(name: &str, roll: &Roll<'_>) -> Vec<ItemStack> {
                 .collect()
         }
         _ => Vec::new(),
-    }
+    })
 }

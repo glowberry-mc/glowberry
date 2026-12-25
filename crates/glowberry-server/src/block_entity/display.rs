@@ -1,5 +1,5 @@
 //! Inventories whose contents are visible or audible without opening a container.
-use super::{load_items, save_items};
+use super::{Retry, load_items, save_items};
 use crate::{game::tables::Stage, loot::Stock};
 use glowberry_data::SyncedRegistry;
 use glowberry_nbt::{Compound, Limits, Tag, read_network};
@@ -22,7 +22,7 @@ pub struct Display {
 
 #[derive(Clone, Debug)]
 pub enum Contents {
-    Pot(ItemStack),
+    Pot(ItemStack, Retry),
     Shelf([ItemStack; 3]),
     Books {
         items: [ItemStack; 6],
@@ -92,6 +92,10 @@ pub fn song(stack: &ItemStack) -> Option<Song> {
 }
 
 impl Contents {
+    pub fn pot(item: ItemStack) -> Self {
+        Self::Pot(item, Retry::new())
+    }
+
     pub fn with_disc(&self, item: ItemStack, position: i32, now: i64) -> Self {
         let song = song(&item);
         Self::Disc {
@@ -105,7 +109,7 @@ impl Contents {
 
     pub fn empty(id: &str) -> Option<Self> {
         Some(match id {
-            POT => Self::Pot(ItemStack::EMPTY),
+            POT => Self::pot(ItemStack::EMPTY),
             SHELF => Self::Shelf(Default::default()),
             BOOKS => Self::Books {
                 items: Default::default(),
@@ -123,7 +127,7 @@ impl Contents {
     }
     pub fn id(&self) -> &'static str {
         match self {
-            Self::Pot(_) => POT,
+            Self::Pot(..) => POT,
             Self::Shelf(_) => SHELF,
             Self::Books { .. } => BOOKS,
             Self::Disc { .. } => JUKEBOX,
@@ -133,7 +137,7 @@ impl Contents {
         match self {
             Self::Shelf(items) => items,
             Self::Books { items, .. } => items,
-            Self::Pot(item) | Self::Disc { item, .. } => std::slice::from_ref(item),
+            Self::Pot(item, _) | Self::Disc { item, .. } => std::slice::from_ref(item),
         }
     }
     fn into_items(mut self) -> impl Iterator<Item = ItemStack> {
@@ -142,7 +146,7 @@ impl Contents {
                 std::mem::take(match &mut self {
                     Self::Shelf(items) => &mut items[i],
                     Self::Books { items, .. } => &mut items[i],
-                    Self::Pot(item) | Self::Disc { item, .. } => item,
+                    Self::Pot(item, _) | Self::Disc { item, .. } => item,
                 })
             })
             .filter(|stack| !stack.is_empty())
@@ -172,14 +176,15 @@ impl Contents {
 }
 
 impl Display {
-    pub fn pending(&self) -> Option<(&str, i64)> {
-        if !matches!(self.contents, Contents::Pot(_)) {
+    /// The table and seed of a pot that is still to be filled, and when a
+    /// machine can next try to.
+    pub fn pending(&self) -> Option<(&str, i64, &Retry)> {
+        let Contents::Pot(_, retry) = &self.contents else {
             return None;
-        }
-        Some((
-            self.extra.str("LootTable")?,
-            self.extra.long("LootTableSeed").unwrap_or_default(),
-        ))
+        };
+        let table = self.extra.str("LootTable")?;
+        let seed = self.extra.long("LootTableSeed").unwrap_or_default();
+        Some((table, seed, retry))
     }
 
     pub fn into_items(
@@ -187,9 +192,9 @@ impl Display {
         pos: BlockPos,
         world: &mut crate::world::World,
     ) -> impl Iterator<Item = ItemStack> + use<> {
-        if let Some((table, seed)) = self.pending() {
+        if let Some((table, seed, _)) = self.pending() {
             let item = crate::loot::single_stack(world, table, seed, 0., Stage::beside(pos));
-            self.contents = Contents::Pot(item.unwrap_or_else(Stock::take));
+            self.contents = Contents::pot(item.unwrap_or_else(Stock::take));
         }
         self.contents.into_items()
     }
@@ -199,7 +204,7 @@ impl Display {
             extra.remove(key);
         }
         match &mut contents {
-            Contents::Pot(item) => {
+            Contents::Pot(item, _) => {
                 if let Some(Tag::Compound(data)) = extra.remove("item") {
                     *item = ItemStack::from_nbt(&data).unwrap_or_default();
                 }
@@ -259,7 +264,7 @@ impl Display {
                     data.insert("ticks_since_song_started", clock.elapsed(time));
                 }
             }
-            Contents::Pot(item) => {
+            Contents::Pot(item, _) => {
                 if let Some(stack) = item.to_nbt(|_| {}) {
                     data.insert("item", stack);
                 }
@@ -280,7 +285,7 @@ impl Display {
     }
     pub fn update(&self) -> Tag {
         let mut data = Compound::new();
-        if let Contents::Pot(item) = &self.contents {
+        if let Contents::Pot(item, _) = &self.contents {
             for key in ["sherds", "LootTable", "LootTableSeed"] {
                 if let Some(value) = self.extra.get(key) {
                     data.insert(key, value.clone());

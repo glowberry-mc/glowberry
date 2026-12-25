@@ -8,7 +8,7 @@ use super::{
     super::{Stage, advance},
     *,
 };
-use crate::block_entity::BlockEntityData;
+use crate::{block_entity::BlockEntityData, game::tables::watch};
 
 type Files = Vec<(String, String)>;
 
@@ -697,5 +697,575 @@ fn the_last_pack_with_a_table_has_the_say() {
     assert_eq!(dug("datapack disable \"file/b\""), from("Gold Ingot"));
     assert_eq!(dug("datapack disable \"file/a\""), from("Diamond"));
     assert_eq!(dug("datapack enable \"file/b\""), from("Emerald"));
+    replay.game.shutdown();
+}
+
+/// One that is stopped whatever it is given.
+const ENDLESS: &str = r#"{"rolls": 2147483647, "entries": []}"#;
+
+fn endless() -> String {
+    format!(r#"{{"pools": [{ENDLESS}]}}"#)
+}
+
+/// A roll that is over leaves its lists where they are.
+#[test]
+fn a_stopped_roll_does_no_more_work() {
+    if !alone() {
+        return;
+    }
+    const LEN: usize = 10_000;
+    let long = |one: &str| vec![one; LEN].join(",");
+    let pool = |entries: &str| format!(r#"{{"pools": [{{"rolls": 1, "entries": [{entries}]}}]}}"#);
+    let item = r#"{"type": "item", "name": "stone"}"#;
+    let never =
+        r#"{"type": "item", "name": "stone", "condition": {"type": "random_chance", "chance": 0}}"#;
+    let tag = |expand: bool| {
+        format!(r##"{{"type": "tag", "items": "#minecraft:planks", "expand": {expand}}}"##)
+    };
+    let slots = r#"{"type": "slot_range", "source": "this", "slots": "hotbar.*"}"#;
+    let chest_with = |modifier: &str| {
+        pool(&format!(
+            r#"{{"type": "item", "name": "chest", "modifier": {modifier}}}"#
+        ))
+    };
+    let sum = format!(r#"{{"type": "add", "inputs": [{}]}}"#, long("1"));
+    let children = |kind: &str, of: &str| {
+        pool(&format!(
+            r#"{{"type": "{kind}", "children": [{}]}}"#,
+            long(of)
+        ))
+    };
+    let tables = [
+        (
+            "pools",
+            format!(
+                r#"{{"pools": [{}]}}"#,
+                long(r#"{"rolls": 0, "entries": []}"#)
+            ),
+        ),
+        ("entries", pool(&long(item))),
+        ("group", children("group", item)),
+        ("sequence", children("sequence", item)),
+        ("alternatives", children("alternatives", never)),
+        ("expanded", pool(&long(&tag(true)))),
+        (
+            "members",
+            format!(
+                r#"{{"pools": [{{"rolls": {LEN}, "entries": [{}]}}]}}"#,
+                tag(false)
+            ),
+        ),
+        (
+            "slots",
+            pool(&format!(
+                r#"{{"type": "slots", "slot_source": {{"type": "group", "terms": [{}]}}}}"#,
+                long(slots)
+            )),
+        ),
+        (
+            "contents",
+            chest_with(&format!(
+                r#"{{"type": "set_contents", "component": "container", "entries": [{}]}}"#,
+                long(item)
+            )),
+        ),
+        (
+            "modifiers",
+            chest_with(&format!(
+                "[{}]",
+                long(r#"{"type": "set_count", "count": 1}"#)
+            )),
+        ),
+        (
+            "number",
+            format!(r#"{{"pools": [{{"rolls": {sum}, "entries": []}}]}}"#),
+        ),
+        (
+            "test",
+            format!(
+                r#"{{"pools": [{{"rolls": 1, "entries": [], "condition": {{"type": "all_of", "terms": [{}]}}}}]}}"#,
+                long(r#"{"type": "random_chance", "chance": 1}"#)
+            ),
+        ),
+    ];
+    let pack = tables.iter();
+    let pack = pack.map(|(name, table)| (format!("data/t/loot_table/{name}.json"), table.clone()));
+    let mut replay = with(&pack.collect::<Files>());
+    for (name, _) in &tables {
+        // Stopped at the start, on the way in and somewhere in the list.
+        for steps in [0, 1_000, 6_000, 12_000, 18_000, 25_000] {
+            watch::leave(steps);
+            let command = format!("loot replace entity Alice weapon loot t:{name}");
+            replay.say(0, &command, 4);
+            assert_eq!(watch::late(), 0, "{name} with {steps}");
+        }
+        watch::leave(1_000);
+        replay.say(0, &format!("loot spawn 5 -60 5 loot t:{name}"), 4);
+        assert_eq!(watch::left(), 0, "{name}");
+    }
+    replay.game.shutdown();
+}
+
+/// The limit on stacks holds for a pack's table that one of vanilla's names,
+/// even for plain items and for what a furnace has made of them.
+#[test]
+fn nested_tables_keep_to_the_limit_on_stacks() {
+    if !alone() {
+        return;
+    }
+    // More stacks than one roll can have, but few enough to be counted.
+    let many = |item: &str| {
+        table(item).replace(
+            "\"}]",
+            "\", \"modifier\": {\"type\": \"set_count\", \"count\": 640000}}]",
+        )
+    };
+    let mut replay = with(&files(&[
+        (
+            "data/minecraft/loot_table/entities/sheep/white.json",
+            &many("dirt"),
+        ),
+        (
+            "data/minecraft/loot_table/gameplay/fishing/fish.json",
+            &many("cod"),
+        ),
+    ]));
+    run(&mut replay, "difficulty easy");
+    run(
+        &mut replay,
+        "item replace entity Alice weapon with \
+            diamond_sword[enchantments={looting:255,fire_aspect:1}]",
+    );
+    let failed = ["An unexpected error occurred while trying to execute that command"];
+    for mob in ["sheep", "elder_guardian"] {
+        run(
+            &mut replay,
+            &format!("summon {mob} 9 -60 9 {{NoAI:1b,Color:0b}}"),
+        );
+        let said = run(
+            &mut replay,
+            &format!("loot spawn 5 -60 5 kill @e[type={mob},limit=1]"),
+        );
+        assert_eq!(said, failed, "{mob}");
+        let items = run(&mut replay, "execute if entity @e[type=item]");
+        assert_eq!(items, ["Test failed"], "{mob}");
+        run(&mut replay, "kill @e[type=!player]");
+        replay.wait(2.0);
+        run(&mut replay, "kill @e[type=item]");
+    }
+    replay.game.shutdown();
+}
+
+/// Hoppers and carts look into a container on every tick. One whose table is
+/// stopped must not take every tick's steps, nor be shut for good.
+#[test]
+fn machines_leave_a_stopped_table_alone() {
+    if !alone() {
+        return;
+    }
+    const CHESTS: i32 = 12;
+    const GEM: &str = r#"{"rolls": 1, "entries": [{"type": "item", "name": "emerald"}]}"#;
+    // This stops for a machine, which is nobody.
+    let nobody = r#"{"type": "inverted", "term": {"type": "entity_properties", "entity": "this", "predicate": {}}}"#;
+    let somebody = r#"{"type": "entity_properties", "entity": "this", "predicate": {}}"#;
+    let given = |test: &str| {
+        let pool = ENDLESS.replace(r#""rolls""#, &format!(r#""condition": {test}, "rolls""#));
+        format!(r#"{{"pools": [{pool}, {GEM}]}}"#)
+    };
+    let mut pack = files(&[
+        ("data/t/loot_table/shy.json", &given(nobody)),
+        ("data/t/loot_table/proud.json", &given(somebody)),
+        (
+            "data/t/loot_table/slow.json",
+            &format!(r#"{{"pools": [{{"rolls": 150000, "entries": []}}, {GEM}]}}"#),
+        ),
+        ("data/t/loot_table/cart.json", &endless()),
+        ("data/t/loot_table/rail.json", &endless()),
+    ]);
+    let mut stopped = String::new();
+    let mut slow = String::new();
+    for z in 0..CHESTS {
+        pack.push((format!("data/t/loot_table/box{z}.json"), endless()));
+        stopped += &format!(
+            "setblock 6 -60 {z} hopper\nsetblock 6 -59 {z} chest{{LootTable:\"t:box{z}\"}}\n"
+        );
+        slow += &format!(
+            "setblock 8 -60 {z} hopper\nsetblock 8 -59 {z} chest{{LootTable:\"t:slow\"}}\n"
+        );
+    }
+    stopped += "setblock 6 -60 -2 hopper\nsetblock 6 -59 -2 chest{LootTable:\"t:shy\"}\n\
+        setblock 3 -60 3 rail\nsetblock 3 -59 3 chest{LootTable:\"t:cart\"}\n\
+        summon hopper_minecart 3.5 -60 3.5\n\
+        setblock 3 -60 5 detector_rail\nsummon chest_minecart 3.5 -60 5.5 {LootTable:\"t:rail\"}\n";
+    pack.push(("data/t/function/stopped.mcfunction".into(), stopped));
+    pack.push(("data/t/function/slow.mcfunction".into(), slow));
+    let mut replay = with(&pack);
+
+    // A few rounds, well apart, until every table is known to be too much.
+    run(&mut replay, "function t:stopped");
+    let mut busy = Vec::new();
+    for tick in 0..100 {
+        replay.tick();
+        if watch::left() < watch::FULL {
+            busy.push(tick);
+        }
+    }
+    assert!(busy.len() <= 5, "{busy:?}");
+    assert!(busy.windows(2).all(|two| two[1] - two[0] >= 18), "{busy:?}");
+    assert!(busy.iter().all(|&tick| tick < 80), "{busy:?}");
+
+    // A player never waits, and isn't nobody.
+    let pos = BlockPos::new(6, -59, -2);
+    assert_eq!(chest(&replay, pos), (vec![], Some("t:shy".to_owned())));
+    run(&mut replay, "tp Alice 5.0 -60 -1.5");
+    // Nor does what stops for one count against a machine.
+    let proud = BlockPos::new(6, -59, -4);
+    run(
+        &mut replay,
+        "setblock 6 -59 -4 chest{LootTable:\"t:proud\"}",
+    );
+    replay.click(proud);
+    assert_eq!(chest(&replay, proud).1, Some("t:proud".to_owned()));
+    run(&mut replay, "setblock 6 -60 -4 hopper");
+    replay.wait(0.5);
+    assert_eq!(chest(&replay, BlockPos::new(6, -60, -4)), one("emerald"));
+    replay.click(pos);
+    assert_eq!(chest(&replay, pos), one("emerald"));
+
+    // One that only met an empty budget is filled soon after.
+    run(&mut replay, "function t:slow");
+    replay.wait(2.0);
+    for z in 0..CHESTS {
+        assert_eq!(
+            chest(&replay, BlockPos::new(8, -60, z)),
+            one("emerald"),
+            "{z}"
+        );
+    }
+
+    // A pack that no longer asks for too much gets another chance.
+    let mut mended: Files = (0..CHESTS)
+        .map(|z| (format!("data/t/loot_table/box{z}.json"), table("emerald")))
+        .collect();
+    for name in ["cart", "rail"] {
+        mended.push((format!("data/t/loot_table/{name}.json"), table("emerald")));
+    }
+    swap(&mut replay, &mended);
+    replay.wait(2.0);
+    for z in 0..CHESTS {
+        assert_eq!(
+            chest(&replay, BlockPos::new(6, -60, z)),
+            one("emerald"),
+            "{z}"
+        );
+    }
+    for cart in ["hopper", "chest"] {
+        let held = format!("execute if items entity @e[type={cart}_minecart] container.* emerald");
+        assert_eq!(run(&mut replay, &held), ["Test passed. Count: 1"], "{cart}");
+    }
+    replay.game.shutdown();
+}
+
+/// Making stacks takes steps too, so asking again and again doesn't get a
+/// tick any more of them.
+#[test]
+fn a_tick_only_makes_so_many_stacks() {
+    if !alone() {
+        return;
+    }
+    const EACH: i32 = 8_000;
+    let many = table("stone").replace(
+        "\"}]",
+        &format!(
+            "\", \"modifier\": {{\"type\": \"set_count\", \"count\": {}}}}}]",
+            EACH * 64
+        ),
+    );
+    let ask = "execute store success score made n run \
+        loot replace entity Alice weapon loot t:many\n\
+        scoreboard players operation all n += made n\n";
+    let mut replay = with(&files(&[
+        ("data/t/loot_table/many.json", &many),
+        ("data/t/function/ask.mcfunction", &ask.repeat(1_000)),
+    ]));
+    run(&mut replay, "scoreboard objectives add n dummy");
+    run(&mut replay, "scoreboard players set all n 0");
+    replay.tick();
+    replay.say(0, "function t:ask", 4);
+    assert_eq!(watch::left(), 0);
+    let board = replay.game.world.board();
+    let made = board.score("all", board.objective("n").unwrap()).unwrap();
+    let stacks = made.value * EACH;
+    assert!((EACH..=65_536).contains(&stacks), "{stacks}");
+    replay.game.shutdown();
+}
+
+/// A pot keeps machines waiting as a chest does, and only machines.
+#[test]
+fn machines_leave_a_stopped_pot_alone() {
+    if !alone() {
+        return;
+    }
+    const POTS: i32 = 5;
+    let mut pack = Files::new();
+    let mut build = String::new();
+    for z in 0..POTS {
+        pack.push((format!("data/t/loot_table/pot{z}.json"), endless()));
+        build += &format!(
+            "setblock 6 -60 {z} hopper\n\
+             setblock 6 -59 {z} decorated_pot{{LootTable:\"t:pot{z}\"}}\n"
+        );
+    }
+    pack.push(("data/t/loot_table/gem.json".into(), table("emerald")));
+    pack.push(("data/t/function/build.mcfunction".into(), build));
+    let mut replay = with(&pack);
+    run(&mut replay, "function t:build");
+    let busy = (0..100).filter(|_| {
+        replay.tick();
+        watch::left() < watch::FULL
+    });
+    let busy = busy.collect::<Vec<_>>();
+    assert!(busy.len() <= 2, "{busy:?}");
+
+    // One that only met an empty budget keeps a command waiting, but nobody
+    // who clicks on it, nor whoever breaks it.
+    let gem = "decorated_pot{LootTable:\"t:gem\"}";
+    let put = |replay: &mut Replay| {
+        run(replay, "setblock 2 -60 1 air");
+        run(replay, &format!("setblock 2 -60 1 {gem}"));
+        watch::leave(0);
+        let fill = "item replace block 2 -60 1 container.0 with stone";
+        for steps in [0, watch::FULL] {
+            watch::leave(steps);
+            replay.say(0, fill, 4);
+        }
+        let entity = replay.game.world.block_entity(BlockPos::new(2, -60, 1));
+        let BlockEntityData::Display(pot) = &entity.unwrap().data else {
+            panic!("no pot");
+        };
+        assert!(pot.pending().is_some(), "filled too soon");
+    };
+    let holds = "execute if items block 2 -60 1 container.0 emerald";
+    put(&mut replay);
+    replay.click(BlockPos::new(2, -60, 1));
+    assert_eq!(run(&mut replay, holds), ["Test passed. Count: 1"]);
+    put(&mut replay);
+    run(&mut replay, "setblock 2 -60 1 air destroy");
+    let dropped = "execute if items entity @e[type=item] contents emerald";
+    assert_eq!(run(&mut replay, dropped), ["Test passed. Count: 1"]);
+    replay.game.shutdown();
+}
+
+/// Neither a cart that is given something else nor a container whose packs
+/// have changed waits for what stopped it before.
+#[test]
+fn a_change_ends_the_wait() {
+    if !alone() {
+        return;
+    }
+    let slow = |item: &str| {
+        let none = r#"{"rolls": 150000, "entries": []}"#;
+        table(item).replace("[{\"rolls\"", &format!("[{none}, {{\"rolls\""))
+    };
+    let pack = |item: &str| {
+        files(&[
+            ("data/t/loot_table/slow.json", &slow(item)),
+            ("data/t/loot_table/gem.json", &table("emerald")),
+        ])
+    };
+    let mut replay = with(&pack("diamond"));
+    // The second try has all the steps it needs and still has to wait.
+    let stop = |replay: &mut Replay, holder: &str| {
+        for steps in [0, watch::FULL] {
+            watch::leave(steps);
+            let failed = "An unexpected error occurred while trying to execute that command";
+            let looked = run(replay, &format!("execute if items {holder} container.1 *"));
+            assert_eq!(looked, [failed], "{holder}");
+        }
+    };
+    for kind in ["chest_minecart", "oak_chest_boat"] {
+        run(
+            &mut replay,
+            &format!("summon {kind} 3.5 -60 3.5 {{LootTable:\"t:slow\"}}"),
+        );
+        let cart = format!("@e[type={kind},limit=1]");
+        let filled = format!("execute if items entity {cart} container.1 emerald");
+        for change in ["LootTable:\"t:gem\"", "Items:[{Slot:3b,id:emerald}]"] {
+            stop(&mut replay, &format!("entity {cart}"));
+            replay.say(0, &format!("data merge entity {cart} {{{change}}}"), 4);
+            replay.say(
+                0,
+                &format!("item replace entity {cart} container.1 with emerald"),
+                4,
+            );
+            let passed = run(&mut replay, &filled);
+            assert_eq!(passed, ["Test passed. Count: 1"], "{kind} {change}");
+            run(
+                &mut replay,
+                &format!("data merge entity {cart} {{Items:[],LootTable:\"t:slow\"}}"),
+            );
+        }
+    }
+
+    run(&mut replay, "setblock 2 -60 1 chest{LootTable:\"t:slow\"}");
+    stop(&mut replay, "block 2 -60 1");
+    let started = replay.game.world.game_time();
+    ready(&mut replay, &pack("emerald"));
+    replay.tick();
+    replay.say(0, "item replace block 2 -60 1 container.1 with emerald", 4);
+    assert!(replay.game.world.game_time() < started + 15);
+    assert_eq!(chest(&replay, BlockPos::new(2, -60, 1)).1, None);
+    replay.game.shutdown();
+}
+
+/// Any finite number loads, however large.
+#[test]
+fn huge_numbers_stay_in_range() {
+    if !alone() {
+        return;
+    }
+    let bonus = r#"{"pools": [{"rolls": 1, "bonus_rolls": 1e38,
+        "entries": [{"type": "item", "name": "stone"}]}]}"#;
+    let looting = r#"{"pools": [{"rolls": 1, "entries": [{"type": "item", "name": "bone", "modifier": [
+        {"type": "enchanted_count_increase", "enchantment": "looting", "count": 1e38},
+        {"type": "limit_count", "limit": {"max": 3}}]}]}]}"#;
+    let mut replay = with(&files(&[
+        ("data/t/loot_table/box.json", bonus),
+        ("data/minecraft/loot_table/entities/pig.json", looting),
+    ]));
+    run(&mut replay, "attribute Alice luck base set 1024");
+    replay.tick();
+    let pos = BlockPos::new(2, -60, 1);
+    run(&mut replay, "setblock 2 -60 1 chest{LootTable:\"t:box\"}");
+    replay.click(pos);
+    assert_eq!(chest(&replay, pos), (vec![], Some("t:box".to_owned())));
+
+    run(
+        &mut replay,
+        "item replace entity Alice weapon with diamond_sword[enchantments={looting:3}]",
+    );
+    run(&mut replay, "summon pig 9 -60 9 {NoAI:1b}");
+    run(&mut replay, "loot give Alice kill @e[type=pig,limit=1]");
+    let given = run(&mut replay, "clear Alice bone");
+    assert_eq!(given, ["Removed 3 item(s) from player Alice"]);
+    replay.game.shutdown();
+}
+
+/// Vaults and brushes keep the key and the table for another go.
+#[test]
+fn a_stopped_vault_or_brush_can_be_tried_again() {
+    if !alone() {
+        return;
+    }
+    // Vanilla's own would give something, which must not come out instead.
+    let id = "minecraft:chests/simple_dungeon";
+    let path = "data/minecraft/loot_table/chests/simple_dungeon.json";
+    let mut replay = with(&files(&[(path, &endless())]));
+    run(&mut replay, "gamemode survival Alice");
+    let vault = format!(
+        "setblock 2 -60 1 vault[vault_state=active]{{config:{{loot_table:\"{id}\",\
+            key_item:{{id:stone,count:1}}}},server_data:{{}}}}"
+    );
+    run(&mut replay, &vault);
+    run(&mut replay, "item replace entity Alice weapon with stone 2");
+    let sand = BlockPos::new(0, -61, 0);
+    let buried = format!("setblock 0 -61 0 suspicious_sand{{LootTable:\"{id}\"}}");
+    run(&mut replay, &buried);
+    run(&mut replay, "tp Alice 0.5 -60 0.5 0 90");
+    let state = |replay: &Replay| {
+        let entity = replay.game.world.block_entity(sand).unwrap();
+        let BlockEntityData::Brush(brush) = &entity.data else {
+            panic!("no brushable block");
+        };
+        let item = brush.data.compound("item").and_then(|item| item.str("id"));
+        (
+            brush.strokes,
+            brush.data.contains("LootTable"),
+            item.map(str::to_owned),
+        )
+    };
+    let go = |replay: &mut Replay| {
+        replay.click(BlockPos::new(2, -60, 1));
+        let index = replay.game.locate(1).unwrap();
+        let hand = glowberry_protocol::packets::block::Hand::Main;
+        replay.game.tick_brush(index, hand, 5);
+    };
+    go(&mut replay);
+    let keys = "execute if items entity Alice weapon stone";
+    assert_eq!(run(&mut replay, keys), ["Test passed. Count: 2"]);
+    assert_eq!(state(&replay), (0, true, None));
+
+    swap(&mut replay, &files(&[(path, &table("emerald"))]));
+    go(&mut replay);
+    assert_eq!(run(&mut replay, keys), ["Test passed. Count: 1"]);
+    let item = Some("minecraft:emerald".to_owned());
+    assert_eq!(state(&replay), (1, false, item));
+    replay.game.shutdown();
+}
+
+/// The file only says that an advancement is done, so its reward has to be
+/// in there too, even one the tick had no steps left for.
+#[test]
+fn a_reward_that_was_stopped_still_comes() {
+    if !alone() {
+        return;
+    }
+    let mut replay = with(&files(&[
+        ("data/t/loot_table/gem.json", &table("emerald")),
+        (
+            "data/t/advancement/gem.json",
+            r#"{"criteria": {"a": {"trigger": "inventory_changed",
+                "conditions": {"items": [{"items": "diamond"}]}}},
+                "rewards": {"loot": ["t:gem"]}}"#,
+        ),
+    ]));
+    let has = |replay: &mut Replay| {
+        run(replay, "execute if items entity Alice container.* emerald")
+            == ["Test passed. Count: 1"]
+    };
+    // It comes with the next tick.
+    watch::leave(0);
+    replay.say(0, "advancement grant Alice only t:gem", 4);
+    assert_eq!(replay.game.players[0].owed, ["t:gem"]);
+    replay.tick();
+    assert!(has(&mut replay), "in the next tick");
+
+    // Or with a save, before that is written.
+    let again = |replay: &mut Replay| {
+        run(replay, "clear Alice");
+        run(replay, "advancement revoke Alice only t:gem");
+    };
+    again(&mut replay);
+    watch::leave(0);
+    replay.say(0, "advancement grant Alice only t:gem", 4);
+    replay.game.save();
+    let held = |replay: &Replay| {
+        let inventory = &replay.game.players[0].inventory;
+        (0..46).any(|slot| inventory.slot(slot).item().name() == "minecraft:emerald")
+    };
+    assert!(held(&replay), "with a save");
+
+    // Or as they leave, with something they still had on the cursor.
+    let leaves: [fn(Replay) -> Replay; 2] = [
+        |mut replay| {
+            replay.leave("Alice");
+            replay
+        },
+        |Replay { game, dir, .. }| {
+            game.shutdown();
+            Replay::open(dir, CONFIG)
+        },
+    ];
+    for leave in leaves {
+        again(&mut replay);
+        let diamond = ItemId::from_name("minecraft:diamond").unwrap();
+        let carried = glowberry_protocol::item::ItemStack::new(diamond, 1, None);
+        replay.game.players[0].inventory.carried = carried;
+        watch::leave(0);
+        replay = leave(replay);
+        replay.rejoin("Alice");
+        replay.arrive();
+        assert!(has(&mut replay), "after leaving");
+    }
     replay.game.shutdown();
 }

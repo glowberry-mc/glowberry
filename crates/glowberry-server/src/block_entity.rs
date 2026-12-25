@@ -11,7 +11,10 @@ use crate::world::{
     catalysts::{self, Catalyst},
     springs::{self, Spring},
 };
-use std::ops::{Deref, DerefMut};
+use std::{
+    ops::{Deref, DerefMut},
+    sync::atomic::{AtomicU32, Ordering::Relaxed},
+};
 
 use bytes::{BufMut, BytesMut};
 use glowberry_data::{BlockId, StaticRegistry};
@@ -163,10 +166,57 @@ impl Clone for TickScratch {
     }
 }
 
+/// When a machine's last try to fill a container was stopped, as one more than
+/// `Retry::clock` read, or 0 if none was. Trying on every tick would leave no
+/// steps for anything else. It isn't saved, and a player who opens the
+/// container never waits.
+#[derive(Debug)]
+pub struct Retry(AtomicU32);
+
+impl Retry {
+    /// How many ticks a machine leaves the container alone for.
+    const WAIT: i64 = 20;
+    /// The clock starts again after this many ticks, which is almost seven years.
+    const ROUND: i64 = u32::MAX as i64;
+
+    pub fn new() -> Self {
+        Self(AtomicU32::new(0))
+    }
+
+    /// The game time, moved on by a whole wait for every change of packs, so
+    /// that a change ends them all.
+    fn clock(now: i64) -> i64 {
+        let swapped = i64::from(glowberry_data::swaps()) * Self::WAIT;
+        now.wrapping_add(swapped).rem_euclid(Self::ROUND)
+    }
+
+    /// Whether a machine has to leave the container as it is for now.
+    pub fn holds_back(&self, table: &str, now: i64) -> bool {
+        let last = self.0.load(Relaxed).checked_sub(1);
+        let waiting = last.is_some_and(|last| {
+            (Self::clock(now) - i64::from(last)).rem_euclid(Self::ROUND) < Self::WAIT
+        });
+        waiting || crate::game::tables::hopeless(table)
+    }
+
+    /// Notes that a machine's try has just been stopped.
+    pub fn stopped(&self, table: &str, now: i64) {
+        crate::game::tables::note_stopped(table);
+        self.0.store(Self::clock(now) as u32 + 1, Relaxed);
+    }
+}
+
+impl Clone for Retry {
+    fn clone(&self) -> Self {
+        Self(AtomicU32::new(self.0.load(Relaxed)))
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct StorageBlockEntity {
     pub kind: StorageKind,
     cooldown: Cooldown,
+    pub(crate) retry: Retry,
     /// Tick order for hopper transfers. This scratch value is never saved.
     pub last_transfer_tick: TickScratch,
     pub items: Box<StorageItems>,
@@ -259,6 +309,7 @@ impl StorageBlockEntity {
             extra: None,
             cooldown: Cooldown::Saved,
             last_transfer_tick: TickScratch::new(0),
+            retry: Retry::new(),
         }
     }
 
@@ -1204,6 +1255,29 @@ mod tests {
         assert!(size_of::<StorageItems>() <= 440);
         // Sorted Vec entry stays compact (32 bytes inline).
         assert!(size_of::<BlockEntity>() <= 32);
+        // What a machine's wait takes fits in space that was there anyway.
+        assert_eq!(size_of::<StorageBlockEntity>(), 24);
+        assert_eq!(
+            size_of::<display::Contents>(),
+            size_of::<([ItemStack; 6], [i32; 2])>()
+        );
+    }
+
+    /// However long the world has run, a wait lasts as long, and one that is
+    /// over stays over.
+    #[test]
+    fn a_wait_ends_once() {
+        const TABLE: &str = "t:box";
+        let round = Retry::ROUND;
+        for start in [0, 65_516, 65_536, round - 21, round - 20, round - 1, round] {
+            let retry = Retry::new();
+            assert!(!retry.holds_back(TABLE, start), "{start}");
+            retry.stopped(TABLE, start);
+            for after in 0..70_000 {
+                let held = retry.holds_back(TABLE, start + after);
+                assert_eq!(held, after < 20, "{after} after {start}");
+            }
+        }
     }
 
     #[test]

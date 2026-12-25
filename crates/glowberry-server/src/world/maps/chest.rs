@@ -73,8 +73,14 @@ impl World {
         opener: Option<i32>,
         cast: Cast<'_>,
     ) -> bool {
-        if !self.holds_loot(pos) || self.waiting_for_map(pos) {
+        let Some((storage, table)) = self.pending_loot(pos) else {
             return true;
+        };
+        if self.waiting_for_map(pos) {
+            return true;
+        }
+        if opener.is_none() && storage.retry.holds_back(table, self.time) {
+            return false;
         }
         let roll = Roll {
             pos,
@@ -85,15 +91,13 @@ impl World {
             maps: self.chest_maps(pos),
         };
         self.roll_chest(roll, cast);
-        !self.holds_loot(pos) || self.waiting_for_map(pos)
+        self.pending_loot(pos).is_none() || self.waiting_for_map(pos)
     }
 
-    /// Whether the container at `pos` has yet to be filled from its table.
-    fn holds_loot(&self, pos: BlockPos) -> bool {
-        self.block_entity(pos)
-            .and_then(|e| e.as_storage())
-            .and_then(|s| s.extra.as_deref())
-            .is_some_and(|nbt| nbt.str("LootTable").is_some())
+    /// The container at `pos` and the table it has yet to be filled from.
+    fn pending_loot(&self, pos: BlockPos) -> Option<(&StorageBlockEntity, &str)> {
+        let storage = self.block_entity(pos)?.as_storage()?;
+        Some((storage, storage.extra.as_deref()?.str("LootTable")?))
     }
 
     pub(crate) fn broken_chest(
@@ -154,6 +158,9 @@ impl World {
                 ..breaking
             };
             items = storage.roll_loot(&own, &mut sequence, &roll.maps)?;
+        }
+        if items.is_err() && roll.opener.is_none() {
+            storage.retry.stopped(&id, self.time);
         }
         let items = items.ok()?;
         if let Some(target) = roll.maps.waiting.take() {

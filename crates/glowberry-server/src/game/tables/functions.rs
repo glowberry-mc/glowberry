@@ -15,7 +15,7 @@ use glowberry_protocol::item::{ComponentPatch, ComponentType, Enchantment, ItemS
 use smallvec::SmallVec;
 
 use super::{
-    Definition, Roll,
+    Definition, Ran, Roll,
     conditions::{Test, clear, level, wielded},
     decode::{
         Decoded, Decoder, Map, Names, Needs, choice, double, entry, flag, identifier, integer,
@@ -72,12 +72,12 @@ impl Stack {
     }
 
     /// Puts components on it.
-    pub fn add(&mut self, components: &Compound) {
+    pub fn add(&mut self, components: &Compound) -> Ran {
         self.change(
             components
                 .iter()
                 .map(|(id, value)| (id, Some(value.clone()))),
-        );
+        )
     }
 
     fn is_empty(&self) -> bool {
@@ -101,17 +101,21 @@ impl Stack {
     }
 
     /// As many full stacks as it takes, or one empty one.
-    pub fn split(&self, out: &mut dyn FnMut(ItemStack)) {
+    pub fn split(&self, out: &mut dyn FnMut(ItemStack)) -> Ran {
         if self.is_empty() {
-            return out(ItemStack::EMPTY);
+            out(ItemStack::EMPTY);
+            return Ok(());
         }
         let saved = self.stack.patch().and_then(|_| self.stack.to_nbt(|_| {}));
         let mut left = self.count;
-        while left > 0 && super::spend_stack() && saved.as_ref().is_none_or(super::spend_data) {
+        while left > 0 {
+            super::spend_stack()?;
+            saved.as_ref().map_or(Ok(()), super::spend_data)?;
             let count = left.min(self.most());
             out(self.stack.with_count(count as i32));
             left -= count;
         }
+        Ok(())
     }
 
     fn set_count(&mut self, count: i64) {
@@ -133,24 +137,22 @@ impl Stack {
         found.map(<[_]>::into_vec).unwrap_or_default()
     }
 
-    fn set(&mut self, id: &str, value: impl Into<Tag>) {
-        self.change([(id, Some(value.into()))]);
+    fn set(&mut self, id: &str, value: impl Into<Tag>) -> Ran {
+        self.change([(id, Some(value.into()))])
     }
 
     /// Sets components or, with `None`, takes them away. One that can't be
     /// right leaves the stack as it was.
-    fn change<'a>(&mut self, changes: impl IntoIterator<Item = (&'a str, Option<Tag>)>) {
+    fn change<'a>(&mut self, changes: impl IntoIterator<Item = (&'a str, Option<Tag>)>) -> Ran {
         let Some(mut nbt) = self.stack.to_nbt(|_| {}) else {
-            return;
+            return Ok(());
         };
-        if !super::spend_data(&nbt) {
-            return;
-        }
+        super::spend_data(&nbt)?;
         let own = nbt.remove("components").and_then(Tag::into_compound);
         let mut own = own.unwrap_or_default();
         for (id, value) in changes {
             let Some(kind) = ComponentType::from_name(id) else {
-                return;
+                return Ok(());
             };
             let gone = format!("!{id}");
             own.remove(id);
@@ -160,7 +162,7 @@ impl Stack {
             match value {
                 Some(value) => {
                     let Some(value) = kind.canonical_nbt(&value) else {
-                        return;
+                        return Ok(());
                     };
                     if usual.and_then(|tag| kind.canonical_nbt(&tag)).as_ref() != Some(&value) {
                         own.insert(id, value);
@@ -175,11 +177,11 @@ impl Stack {
         if !own.is_empty() {
             nbt.insert("components", own);
         }
-        if super::spend_data(&nbt)
-            && let Ok(changed) = ItemStack::from_nbt(&nbt)
-        {
+        super::spend_data(&nbt)?;
+        if let Ok(changed) = ItemStack::from_nbt(&nbt) {
             self.stack = changed;
         }
+        Ok(())
     }
 
     /// Books keep what they hold where using them can't reach it.
@@ -202,7 +204,7 @@ impl Stack {
     }
 }
 
-type Change = Box<dyn Fn(&mut Stack, &mut Roll<'_>)>;
+type Change = Box<dyn Fn(&mut Stack, &mut Roll<'_>) -> Ran>;
 
 /// Any number of modifiers, one after the other, each with the steps it
 /// takes besides those of the parts in it.
@@ -229,23 +231,21 @@ impl Changes {
         Ok(changes.unwrap_or(Self(Box::default())))
     }
 
-    pub fn apply(&self, stack: &mut Stack, roll: &mut Roll<'_>) {
+    pub fn apply(&self, stack: &mut Stack, roll: &mut Roll<'_>) -> Ran {
         for (change, steps) in &self.0 {
-            if !roll.spend(*steps) {
-                return;
-            }
-            change(stack, roll);
+            roll.spend(*steps)?;
+            change(stack, roll)?;
         }
+        Ok(())
     }
 }
 
 fn one(decoder: &mut Decoder, tag: &Tag) -> Decoded<Change> {
     if let Some(name) = tag.as_str() {
         let named = decoder.refer::<Changes>(name)?;
-        return on(move |stack, roll| {
-            if let Some(changes) = named.get() {
-                changes.apply(stack, roll);
-            }
+        return on(move |stack, roll| match named.get() {
+            Some(changes) => changes.apply(stack, roll),
+            None => Ok(()),
         });
     }
     let map = Map::of(tag)?;
@@ -257,15 +257,24 @@ fn one(decoder: &mut Decoder, tag: &Tag) -> Decoded<Change> {
             return Ok(change);
         }
         on(move |stack, roll| {
-            if clear(&test, roll) {
-                change(stack, roll);
+            if clear(&test, roll)? {
+                change(stack, roll)?;
             }
+            Ok(())
         })
     })
 }
 
-fn on(change: impl Fn(&mut Stack, &mut Roll<'_>) + 'static) -> Decoded<Change> {
+fn on(change: impl Fn(&mut Stack, &mut Roll<'_>) -> Ran + 'static) -> Decoded<Change> {
     Ok(Box::new(change))
+}
+
+/// One that takes no more steps than it is counted for.
+fn plainly(change: impl Fn(&mut Stack, &mut Roll<'_>) + 'static) -> Decoded<Change> {
+    on(move |stack, roll| {
+        change(stack, roll);
+        Ok(())
+    })
 }
 
 /// Where new parts of a list go among the old.
@@ -341,17 +350,13 @@ fn fitting_one(id: &str, value: &Tag) -> Decoded<Tag> {
     one.ok_or_else(|| format!("Not a valid part of {id}: {}", shown(value)))
 }
 
-/// Which enchantments a modifier picks from.
-fn enchantments(map: Map<'_>) -> Decoded<Box<dyn Fn() -> Vec<u16>>> {
-    Ok(
-        match map.maybe("options", |tag| Names::read(ENCHANTMENT, tag))? {
-            Some(names) => Box::new(move || names.ids()),
-            None => Box::new(|| {
-                let known = SyncedRegistry::get(ENCHANTMENT).map_or(0, |all| all.entries.len());
-                (0..known as u16).collect()
-            }),
-        },
-    )
+/// What a modifier picks from: its `options`, or any of a registry.
+fn options(map: Map<'_>, registry: &str) -> Decoded<Names> {
+    let options = map.maybe("options", |tag| Names::read(registry, tag))?;
+    Ok(options.unwrap_or_else(|| {
+        let known = entries_of(registry).map_or(0, <[_]>::len);
+        Names::Ids((0..known as u16).collect())
+    }))
 }
 
 const ENCHANTMENT: &str = "minecraft:enchantment";
@@ -369,18 +374,20 @@ fn read(decoder: &mut Decoder, id: &str, map: Map<'_>) -> Decoded<Change> {
             let count = Number::<i32>::read(decoder, map.need("count")?)?;
             let add = map.flag("add", false)?;
             on(move |stack, roll| {
-                let count = i64::from(count.or_zero(roll));
+                let count = i64::from(count.or_zero(roll)?);
                 stack.set_count(if add { stack.count + count } else { count });
+                Ok(())
             })
         }
         "limit_count" => {
             let limit = Limits::<i32>::ends(decoder, Map::of(map.need("limit")?)?)?;
             on(move |stack, roll| {
-                let count = limit.clamp(stack.count as i32, roll);
-                stack.set_count(count.into());
+                let count = stack.count.min(i32::MAX.into()) as i32;
+                stack.set_count(limit.clamp(count, roll)?.into());
+                Ok(())
             })
         }
-        "discard" => on(|stack, _| *stack = Stack::new(&ItemStack::EMPTY)),
+        "discard" => plainly(|stack, _| *stack = Stack::new(&ItemStack::EMPTY)),
         "sequence" => {
             let changes = Changes::read(decoder, map.need("functions")?)?;
             on(move |stack, roll| changes.apply(stack, roll))
@@ -390,19 +397,20 @@ fn read(decoder: &mut Decoder, id: &str, map: Map<'_>) -> Decoded<Change> {
             let mut part = |key| map.maybe(key, |tag| Changes::read(decoder, tag));
             let (pass, fail) = (part("on_pass")?, part("on_fail")?);
             on(move |stack, roll| {
-                let passed = test.passes(&stack.whole());
-                if let Some(changes) = if passed { &pass } else { &fail } {
-                    changes.apply(stack, roll);
+                let passed = test.passes(&stack.whole())?;
+                match if passed { &pass } else { &fail } {
+                    Some(changes) => changes.apply(stack, roll),
+                    None => Ok(()),
                 }
             })
         }
         "set_item" => {
             let item = item(map.need("item")?)?;
-            on(move |stack, _| stack.become_item(item))
+            plainly(move |stack, _| stack.become_item(item))
         }
         "furnace_smelt" => {
             let keep = map.flag("use_input_count", true)?;
-            on(move |stack, _| {
+            plainly(move |stack, _| {
                 let item = stack.stack.item();
                 if let Some(recipe) = find_cooking_recipe(CookingKind::Smelting, item)
                     && !stack.is_empty()
@@ -416,12 +424,13 @@ fn read(decoder: &mut Decoder, id: &str, map: Map<'_>) -> Decoded<Change> {
         }
         "explosion_decay" => on(|stack, roll| {
             if let Some(radius) = roll.scene.explosion {
-                let count = u32::try_from(stack.count).unwrap_or(0);
-                let count = if roll.spend(count) { count } else { 0 };
+                let count = stack.count.clamp(0, u32::MAX.into());
+                roll.spend(count as u32)?;
                 let left = (0..count).filter(|_| roll.fraction() <= radius.recip());
                 let left = left.count();
                 stack.set_count(left as i64);
             }
+            Ok(())
         }),
         "apply_bonus" => bonus(decoder, map),
         "enchanted_count_increase" => {
@@ -433,10 +442,11 @@ fn read(decoder: &mut Decoder, id: &str, map: Map<'_>) -> Decoded<Change> {
                 let attacker = roll.scene.cast.attacker;
                 let level = attacker.map_or(0, |who| wielded(who, enchantment));
                 if level > 0 {
-                    let more = (count.or_zero(roll) * f32::from(level)).round() as i64;
+                    let more = (count.or_zero(roll)? * f32::from(level)).round() as i64;
                     let limit = limit.map_or(i64::MAX, i64::from);
-                    stack.set_count((stack.count + more).min(limit));
+                    stack.set_count(stack.count.saturating_add(more).min(limit));
                 }
+                Ok(())
             })
         }
         "set_name" => {
@@ -445,10 +455,9 @@ fn read(decoder: &mut Decoder, id: &str, map: Map<'_>) -> Decoded<Change> {
             let targets = ["custom_name", "item_name"].map(|name| (name, name));
             let target = map.maybe("target", |tag| choice(tag, &targets))?;
             let id = format!("minecraft:{}", target.unwrap_or("custom_name"));
-            on(move |stack, roll| {
-                if let Some(name) = &name {
-                    stack.set(&id, name.shown(roll));
-                }
+            on(move |stack, roll| match &name {
+                Some(name) => stack.set(&id, name.shown(roll)),
+                None => Ok(()),
             })
         }
         "set_lore" => {
@@ -461,7 +470,7 @@ fn read(decoder: &mut Decoder, id: &str, map: Map<'_>) -> Decoded<Change> {
                 let mut lore = stack.list(LORE);
                 let lines = lines.iter().map(|line| line.shown(roll)).collect();
                 way.put(&mut lore, lines);
-                stack.set(LORE, lore);
+                stack.set(LORE, lore)
             })
         }
         "set_attributes" => attributes(decoder, map),
@@ -470,7 +479,7 @@ fn read(decoder: &mut Decoder, id: &str, map: Map<'_>) -> Decoded<Change> {
             on(move |stack, _| {
                 let mut own = stack.map(CUSTOM_DATA);
                 merge_into(&mut own, data.as_compound().expect("custom data is a map"));
-                stack.set(CUSTOM_DATA, own);
+                stack.set(CUSTOM_DATA, own)
             })
         }
         "set_custom_model_data" => model_data(decoder, map),
@@ -485,11 +494,12 @@ fn read(decoder: &mut Decoder, id: &str, map: Map<'_>) -> Decoded<Change> {
             }
             on(move |stack, _| {
                 let before = stack.stack.clone();
-                stack.change(patch.iter().map(|(id, value)| (*id, value.clone())));
+                stack.change(patch.iter().map(|(id, value)| (*id, value.clone())))?;
                 // Nothing that wears out can pile up.
                 if stack.most() > 1 && durability(&stack.stack).is_some() {
                     stack.stack = before;
                 }
+                Ok(())
             })
         }
         "toggle_tooltips" => {
@@ -513,7 +523,7 @@ fn read(decoder: &mut Decoder, id: &str, map: Map<'_>) -> Decoded<Change> {
                 hidden.sort_by_key(|name| super::decode::id_of(COMPONENTS, name));
                 let hidden: Vec<_> = hidden.into_iter().map(Tag::string).collect();
                 display.insert("hidden_components", hidden);
-                stack.set(TOOLTIPS, display);
+                stack.set(TOOLTIPS, display)
             })
         }
         "set_damage" => {
@@ -521,20 +531,20 @@ fn read(decoder: &mut Decoder, id: &str, map: Map<'_>) -> Decoded<Change> {
             let add = map.flag("add", false)?;
             on(move |stack, roll| {
                 let Some(most) = durability(&stack.stack) else {
-                    return;
+                    return Ok(());
                 };
                 if stack.stack.has_unit_component("minecraft:unbreakable") {
-                    return;
+                    return Ok(());
                 }
                 let most = most as f32;
                 // It works in fractions of what is left.
-                let mut left = damage.or_zero(roll);
+                let mut left = damage.or_zero(roll)?;
                 if add {
                     let worn = stack.stack.integer_component(DAMAGE, None).unwrap_or(0);
                     left += 1.0 - worn as f32 / most;
                 }
                 let worn = ((1.0 - left.clamp(0.0, 1.0)) * most).floor() as i32;
-                stack.set(DAMAGE, worn);
+                stack.set(DAMAGE, worn)
             })
         }
         "set_enchantments" => {
@@ -552,7 +562,7 @@ fn read(decoder: &mut Decoder, id: &str, map: Map<'_>) -> Decoded<Change> {
                 let mut own = crate::enchantments::list(&stack.stack, stored).to_vec();
                 for (id, level) in &levels {
                     let known = own.iter().position(|e| e.id == *id);
-                    let level = i64::from(level.or_zero(roll));
+                    let level = i64::from(level.or_zero(roll)?);
                     let before = known.filter(|_| add).map_or(0, |at| own[at].level.into());
                     let level = (before + level).clamp(0, 255) as u8;
                     match known {
@@ -564,17 +574,18 @@ fn read(decoder: &mut Decoder, id: &str, map: Map<'_>) -> Decoded<Change> {
                         None => {}
                     }
                 }
-                enchant(stack, stored, &own);
+                enchant(stack, stored, &own)
             })
         }
         "enchant_randomly" => {
-            let options = enchantments(map)?;
+            let options = options(map, ENCHANTMENT)?;
             let picky = map.flag("only_compatible", true)?;
             on(move |stack, roll| {
                 let book = stack.is("minecraft:book");
-                let options: SmallVec<[_; 64]> = options()
-                    .into_iter()
-                    .filter_map(|id| {
+                let options: SmallVec<[_; 64]> = options
+                    .members(roll)?
+                    .iter()
+                    .filter_map(|&id| {
                         Some((id, glowberry_data::enchantments::definition(id.into())?))
                     })
                     .filter(|(_, known)| {
@@ -582,7 +593,7 @@ fn read(decoder: &mut Decoder, id: &str, map: Map<'_>) -> Decoded<Change> {
                     })
                     .collect();
                 let Some((id, known)) = pick(&options, roll) else {
-                    return;
+                    return Ok(());
                 };
                 let level = roll.between(1, known.max_level.into()) as u8;
                 let id = i32::from(id);
@@ -596,17 +607,18 @@ fn read(decoder: &mut Decoder, id: &str, map: Map<'_>) -> Decoded<Change> {
                     Some(known) => known.level = known.level.max(level),
                     None => own.push(Enchantment { id, level }),
                 }
-                enchant(stack, stored, &own);
+                enchant(stack, stored, &own)
             })
         }
         "enchant_with_levels" => {
             let levels = Number::<i32>::read(decoder, map.need("levels")?)?;
-            let options = enchantments(map)?;
+            let options = options(map, ENCHANTMENT)?;
             on(move |stack, roll| {
-                let levels = levels.or_zero(roll);
+                let levels = levels.or_zero(roll)?;
+                let options = options.members(roll)?;
                 let own = crate::enchantments::list(&stack.stack, false).to_vec();
                 let book = stack.is("minecraft:book");
-                let new = enchant_with_levels(roll, &stack.stack, levels, &options());
+                let new = enchant_with_levels(roll, &stack.stack, levels, options);
                 stack.stack = new;
                 if book {
                     stack.count = 1;
@@ -618,17 +630,19 @@ fn read(decoder: &mut Decoder, id: &str, map: Map<'_>) -> Decoded<Change> {
                             None => all.push(*new),
                         }
                     }
-                    enchant(stack, false, &all);
+                    enchant(stack, false, &all)?;
                 }
+                Ok(())
             })
         }
         "copy_name" => {
             let source = Source::read(decoder, map.need("source")?, false)?;
-            on(move |stack, roll| {
-                if let Some(name) = source.component(roll, "minecraft:custom_name") {
-                    stack.set("minecraft:custom_name", name);
-                }
-            })
+            on(
+                move |stack, roll| match source.component(roll, "minecraft:custom_name")? {
+                    Some(name) => stack.set("minecraft:custom_name", name),
+                    None => Ok(()),
+                },
+            )
         }
         "copy_custom_data" => copy_data(decoder, map),
         "copy_components" => copy_components(decoder, map),
@@ -648,7 +662,7 @@ fn read(decoder: &mut Decoder, id: &str, map: Map<'_>) -> Decoded<Change> {
             on(move |stack, roll| {
                 // Any block with such a property will do.
                 let Some(state) = roll.scene.state else {
-                    return;
+                    return Ok(());
                 };
                 let mut own = stack.map(STATE);
                 for name in &names {
@@ -656,7 +670,7 @@ fn read(decoder: &mut Decoder, id: &str, map: Map<'_>) -> Decoded<Change> {
                         own.insert(name.clone(), value);
                     }
                 }
-                stack.set(STATE, own);
+                stack.set(STATE, own)
             })
         }
         "set_potion" => {
@@ -664,18 +678,13 @@ fn read(decoder: &mut Decoder, id: &str, map: Map<'_>) -> Decoded<Change> {
             on(move |stack, _| brew(stack, id as u16))
         }
         "set_random_potion" => {
-            let options = match map.maybe("options", |tag| Names::read(POTION, tag))? {
-                Some(names) => names.ids(),
-                None => {
-                    let known = glowberry_data::StaticRegistry::get(POTION);
-                    (0..known.map_or(0, |all| all.entries.len()) as u16).collect()
-                }
-            };
-            on(move |stack, roll| {
-                if let Some(id) = pick(&options, roll) {
-                    brew(stack, id);
-                }
-            })
+            let options = options(map, POTION)?;
+            on(
+                move |stack, roll| match pick(options.members(roll)?, roll) {
+                    Some(id) => brew(stack, id),
+                    None => Ok(()),
+                },
+            )
         }
         "set_stew_effect" => {
             let mut effects = Vec::<(&str, _)>::new();
@@ -690,10 +699,10 @@ fn read(decoder: &mut Decoder, id: &str, map: Map<'_>) -> Decoded<Change> {
             }
             on(move |stack, roll| {
                 if !stack.is("minecraft:suspicious_stew") || effects.is_empty() {
-                    return;
+                    return Ok(());
                 }
                 let (name, duration) = &effects[roll.below(effects.len() as u32) as usize];
-                let duration = duration.or_zero(roll);
+                let duration = duration.or_zero(roll)?;
                 let ticks = match *name {
                     "minecraft:saturation" => duration,
                     _ => duration.saturating_mul(20),
@@ -701,38 +710,40 @@ fn read(decoder: &mut Decoder, id: &str, map: Map<'_>) -> Decoded<Change> {
                 let mut own = stack.list(STEW);
                 let effect = Compound::new().with("id", *name).with("duration", ticks);
                 own.push(effect.into());
-                stack.set(STEW, own);
+                stack.set(STEW, own)
             })
         }
         "set_ominous_bottle_amplifier" => {
             let amplifier = Number::<i32>::read(decoder, map.need("amplifier")?)?;
             on(move |stack, roll| {
-                let amplifier = amplifier.or_zero(roll).clamp(0, 4);
-                stack.set("minecraft:ominous_bottle_amplifier", amplifier);
+                let amplifier = amplifier.or_zero(roll)?.clamp(0, 4);
+                stack.set("minecraft:ominous_bottle_amplifier", amplifier)
             })
         }
         "set_random_dyes" => {
             let count = Number::<i32>::read(decoder, map.need("number_of_dyes")?)?;
             on(move |stack, roll| {
-                let count = count.or_zero(roll).clamp(0, 1024) as usize;
-                if count == 0 || !roll.spend(count as u32) {
-                    return;
+                let count = count.or_zero(roll)?.clamp(0, 1024) as usize;
+                if count == 0 {
+                    return Ok(());
                 }
+                roll.spend(count as u32)?;
                 let own = stack.stack.integer_component(DYE, None);
                 let own = own.or_else(|| stack.get(DYE)?.as_int());
                 let mut colours: Vec<_> = own.map(|colour| colour as u32).into_iter().collect();
                 colours.extend((0..count).map(|_| dyes::DYES[roll.below(16) as usize]));
-                stack.set(DYE, dyes::mix(&colours));
+                stack.set(DYE, dyes::mix(&colours))
             })
         }
         "set_instrument" => {
             let options = Names::read(INSTRUMENT, map.need("options")?)?;
             on(move |stack, roll| {
-                if let Some(id) = pick(&options.ids(), roll)
+                if let Some(id) = pick(options.members(roll)?, roll)
                     && let Some(known) = SyncedRegistry::get(INSTRUMENT)
                 {
-                    stack.set(INSTRUMENT, known.entries[usize::from(id)]);
+                    stack.set(INSTRUMENT, known.entries[usize::from(id)])?;
                 }
+                Ok(())
             })
         }
         "set_loot_table" => {
@@ -760,7 +771,7 @@ fn read(decoder: &mut Decoder, id: &str, map: Map<'_>) -> Decoded<Change> {
                     Vec::new()
                 };
                 own.extend(layers.iter().cloned());
-                stack.set(PATTERNS, own);
+                stack.set(PATTERNS, own)
             })
         }
         "set_fireworks" | "set_firework_explosion" => fireworks(id, map),
@@ -772,8 +783,9 @@ fn read(decoder: &mut Decoder, id: &str, map: Map<'_>) -> Decoded<Change> {
                 if let Some(player) = who.and_then(super::Who::player)
                     && stack.is("minecraft:player_head")
                 {
-                    stack.set("minecraft:profile", player.saved_profile());
+                    stack.set("minecraft:profile", player.saved_profile())?;
                 }
+                Ok(())
             })
         }
         "exploration_map" => exploration_map(decoder, map),
@@ -781,16 +793,16 @@ fn read(decoder: &mut Decoder, id: &str, map: Map<'_>) -> Decoded<Change> {
             let kind = Contents::read(map.need("component")?)?;
             let changes = Changes::read(decoder, map.need("modifier")?)?;
             on(move |stack, roll| {
-                let Some(own) = kind.stacks(&stack.stack) else {
-                    return;
+                let Some(own) = kind.stacks(&stack.stack)? else {
+                    return Ok(());
                 };
                 let mut changed = Vec::new();
                 for (slot, item) in own {
                     let mut item = Stack::new(&item);
-                    changes.apply(&mut item, roll);
+                    changes.apply(&mut item, roll)?;
                     changed.push((slot, item.whole()));
                 }
-                kind.fill(stack, changed);
+                kind.fill(stack, changed)
             })
         }
         "set_contents" => {
@@ -804,10 +816,10 @@ fn read(decoder: &mut Decoder, id: &str, map: Map<'_>) -> Decoded<Change> {
                     entry.each(roll, &mut |item, _| {
                         item.split(&mut |item| {
                             stacks.push((stacks.len(), item));
-                        });
-                    });
+                        })
+                    })?;
                 }
-                kind.fill(stack, stacks);
+                kind.fill(stack, stacks)
             })
         }
         _ => Err(unknown_type("minecraft:loot_function_type", id)),
@@ -836,11 +848,14 @@ fn item(tag: &Tag) -> Decoded<ItemId> {
 /// The name of one entry of a registry, as the registry spells it.
 fn name_in(registry: &str, tag: &Tag) -> Decoded<&'static str> {
     let id = entry(registry, tag)? as usize;
-    let fixed = glowberry_data::StaticRegistry::get(registry).map(|all| all.entries);
-    let entries = fixed.or_else(|| SyncedRegistry::get(registry).map(|all| all.entries));
-    entries
+    entries_of(registry)
         .and_then(|entries| entries.get(id).copied())
         .ok_or_else(|| unknown(registry, &shown(tag)))
+}
+
+fn entries_of(registry: &str) -> Option<&'static [&'static str]> {
+    let fixed = glowberry_data::StaticRegistry::get(registry).map(|all| all.entries);
+    fixed.or_else(|| SyncedRegistry::get(registry).map(|all| all.entries))
 }
 
 fn durability(stack: &ItemStack) -> Option<i32> {
@@ -848,24 +863,24 @@ fn durability(stack: &ItemStack) -> Option<i32> {
     stack.integer_component("minecraft:max_damage", usual)
 }
 
-fn enchant(stack: &mut Stack, stored: bool, levels: &[Enchantment]) {
+fn enchant(stack: &mut Stack, stored: bool, levels: &[Enchantment]) -> Ran {
     if levels.is_empty() {
         let id = if stored {
             "minecraft:stored_enchantments"
         } else {
             "minecraft:enchantments"
         };
-        stack.set(id, Compound::new());
-    } else {
-        stack.stack = crate::enchantments::with_list(&stack.stack, stored, levels);
+        return stack.set(id, Compound::new());
     }
+    stack.stack = crate::enchantments::with_list(&stack.stack, stored, levels);
+    Ok(())
 }
 
-fn brew(stack: &mut Stack, potion: u16) {
+fn brew(stack: &mut Stack, potion: u16) -> Ran {
     let known = glowberry_data::StaticRegistry::get(POTION).expect("the potions");
     let mut contents = stack.map("minecraft:potion_contents");
     contents.insert("potion", known.entries[usize::from(potion)]);
-    stack.set("minecraft:potion_contents", contents);
+    stack.set("minecraft:potion_contents", contents)
 }
 
 fn bonus(decoder: &mut Decoder, map: Map<'_>) -> Decoded<Change> {
@@ -886,16 +901,15 @@ fn bonus(decoder: &mut Decoder, map: Map<'_>) -> Decoded<Change> {
     };
     on(move |stack, roll| {
         let Some(tool) = roll.scene.tool else {
-            return;
+            return Ok(());
         };
         let level = i64::from(level(tool, enchantment));
-        if let BonusFormula::BinomialWithBonusCount { extra, .. } = formula
-            && !roll.spend((level + extra).max(0) as u32)
-        {
-            return;
+        if let BonusFormula::BinomialWithBonusCount { extra, .. } = formula {
+            roll.spend((level + extra).max(0) as u32)?;
         }
         let count = loot::bonus(formula, stack.count, level, roll);
         stack.set_count(count);
+        Ok(())
     })
 }
 
@@ -938,11 +952,11 @@ fn attributes(decoder: &mut Decoder, map: Map<'_>) -> Decoded<Change> {
         };
         for one in &added {
             let slot = roll.below(one.slots.len() as u32) as usize;
-            let amount = f64::from(one.amount.or_zero(roll));
+            let amount = f64::from(one.amount.or_zero(roll)?);
             let entry = one.entry.clone().with("amount", amount);
             all.push(entry.with("slot", one.slots[slot].clone()).into());
         }
-        stack.set(ATTRIBUTES, all);
+        stack.set(ATTRIBUTES, all)
     })
 }
 
@@ -970,8 +984,8 @@ fn model_data(decoder: &mut Decoder, map: Map<'_>) -> Decoded<Change> {
             data.insert(key, old);
         };
         if let Some((values, way)) = &floats {
-            let values = values.iter().map(|n| n.or_zero(roll).into());
-            put("floats", (values.collect(), *way));
+            let values = values.iter().map(|n| Ok(n.or_zero(roll)?.into()));
+            put("floats", (values.collect::<Ran<_>>()?, *way));
         }
         if let Some((values, way)) = &flags {
             put(
@@ -983,10 +997,10 @@ fn model_data(decoder: &mut Decoder, map: Map<'_>) -> Decoded<Change> {
             put("strings", (values.clone(), *way));
         }
         if let Some((values, way)) = &colours {
-            let values = values.iter().map(|n| n.or_zero(roll).into());
-            put("colors", (values.collect(), *way));
+            let values = values.iter().map(|n| Ok(n.or_zero(roll)?.into()));
+            put("colors", (values.collect::<Ran<_>>()?, *way));
         }
-        stack.set(MODEL, data);
+        stack.set(MODEL, data)
     })
 }
 
@@ -1030,31 +1044,49 @@ impl Source {
         }
     }
 
-    fn component(&self, roll: &Roll<'_>, id: &str) -> Option<Tag> {
+    fn component(&self, roll: &Roll<'_>, id: &str) -> Ran<Option<Tag>> {
         let scene = roll.scene;
-        match self {
-            Self::Person(person) => {
-                let who = person.of(&scene.cast)?;
-                match id {
-                    // It always has some, if only empty.
-                    CUSTOM_DATA => Some(who.component(id).unwrap_or(Compound::new().into())),
-                    _ => who.component(id),
-                }
-            }
-            Self::BlockEntity => loot::block_component(scene.state?, scene.block?, id),
-            Self::Tool => component(scene.tool?, id),
+        let found = match self {
+            Self::Person(person) => person.of(&scene.cast).and_then(|who| match id {
+                // It always has some, if only empty.
+                CUSTOM_DATA => Some(who.component(id).unwrap_or(Compound::new().into())),
+                _ => who.component(id),
+            }),
+            Self::BlockEntity => match (scene.state, scene.block) {
+                (Some(state), Some(block)) => loot::block_component(state, block, id),
+                _ => None,
+            },
+            Self::Tool => scene.tool.and_then(|tool| component(tool, id)),
             Self::Storage(_) => None,
-        }
+        };
+        let read = |found| super::spend_search(0, found);
+        found.as_ref().map_or(Ok(()), read)?;
+        Ok(found)
     }
 
-    fn nbt(&self, roll: &Roll<'_>) -> Option<Tag> {
+    /// All it saves. This is counted before a copy is made, where there is
+    /// something to count.
+    fn nbt(&self, roll: &Roll<'_>) -> Ran<Option<Tag>> {
         let scene = roll.scene;
-        match self {
-            Self::Person(person) => person.of(&scene.cast)?.nbt(scene).map(Tag::compound),
-            Self::BlockEntity => scene.block.cloned().map(Tag::compound),
+        // Reading all of an entity is slow.
+        roll.spend(50)?;
+        Ok(match self {
+            Self::Person(person) => {
+                let saved = person.of(&scene.cast).and_then(|who| who.nbt(scene));
+                saved.as_ref().map_or(Ok(()), super::spend_data)?;
+                saved.map(Tag::compound)
+            }
+            Self::BlockEntity => {
+                scene.block.map_or(Ok(()), super::spend_data)?;
+                scene.block.cloned().map(Tag::compound)
+            }
             Self::Tool => None,
-            Self::Storage(name) => scene.level.command_storage_tag(name).cloned(),
-        }
+            Self::Storage(name) => {
+                let whole = scene.level.command_storage_tag(name);
+                whole.map_or(Ok(()), |whole| super::spend_search(0, whole))?;
+                whole.cloned()
+            }
+        })
     }
 }
 
@@ -1077,32 +1109,23 @@ fn copy_data(decoder: &mut Decoder, map: Map<'_>) -> Decoded<Change> {
         ));
     }
     on(move |stack, roll| {
-        // Reading all of an entity is slow.
-        if !roll.spend(50) {
-            return;
-        }
-        let source = source.nbt(roll);
-        let Some(source) = source.filter(|tag| tag.as_compound().is_none_or(super::spend_data))
-        else {
-            return;
+        let Some(source) = source.nbt(roll)? else {
+            return Ok(());
         };
         let mut data = Tag::compound(stack.map(CUSTOM_DATA));
         let mut changed = false;
         for (from, to, how) in &copies {
-            if !super::spend_search(0, &source) {
-                return;
-            }
+            super::spend_search(0, &source)?;
             if copy(from, &source, to, &mut data, *how) {
                 changed = true;
                 // Each can add to what the last one made.
-                if !data.as_compound().is_some_and(super::spend_data) {
-                    return;
-                }
+                data.as_compound().map_or(Ok(()), super::spend_data)?;
             }
         }
         if changed {
-            stack.set(CUSTOM_DATA, data);
+            stack.set(CUSTOM_DATA, data)?;
         }
+        Ok(())
     })
 }
 
@@ -1123,14 +1146,14 @@ fn copy_components(decoder: &mut Decoder, map: Map<'_>) -> Decoded<Change> {
     let mut wanted = include.unwrap_or_else(all);
     wanted.retain(|name| !exclude.contains(name));
     on(move |stack, roll| {
-        if !roll.spend(wanted.len() as u32) {
-            return;
+        roll.spend(wanted.len() as u32)?;
+        let mut found = Vec::new();
+        for &id in &wanted {
+            if let Some(value) = source.component(roll, id)? {
+                found.push((id, Some(value)));
+            }
         }
-        let found: Vec<_> = wanted
-            .iter()
-            .filter_map(|&id| Some((id, Some(source.component(roll, id)?))))
-            .collect();
-        stack.change(found);
+        stack.change(found)
     })
 }
 
@@ -1151,7 +1174,7 @@ fn fireworks(id: &str, map: Map<'_>) -> Decoded<Change> {
                 way.put(&mut old, stars.clone());
                 rocket.insert("explosions", old);
             }
-            stack.set(ROCKET, rocket);
+            stack.set(ROCKET, rocket)
         });
     }
     let mut changes = Compound::new();
@@ -1178,7 +1201,7 @@ fn fireworks(id: &str, map: Map<'_>) -> Decoded<Change> {
         for (key, value) in changes.iter() {
             star.insert(key, value.clone());
         }
-        stack.set(STAR, star);
+        stack.set(STAR, star)
     })
 }
 
@@ -1207,7 +1230,7 @@ fn books(id: &str, map: Map<'_>) -> Decoded<Change> {
             for (key, value) in cover.iter() {
                 own.insert(key, value.clone());
             }
-            stack.set(WRITTEN, own);
+            stack.set(WRITTEN, own)
         });
     }
     let (kind, blank) = match plain(id) {
@@ -1224,7 +1247,7 @@ fn books(id: &str, map: Map<'_>) -> Decoded<Change> {
         let mut old = old.map(<[_]>::into_vec).unwrap_or_default();
         way.put(&mut old, pages.clone());
         own.insert("pages", old);
-        stack.set(kind, own);
+        stack.set(kind, own)
     })
 }
 
@@ -1251,14 +1274,12 @@ fn exploration_map(decoder: &mut Decoder, map: Map<'_>) -> Decoded<Change> {
     };
     on(move |stack, roll| {
         // Only a container can wait for the search.
-        let Some(maps) = roll.scene.maps else {
-            return;
+        let Some(maps) = roll.scene.maps.filter(|_| !stack.is_empty()) else {
+            return Ok(());
         };
-        if stack.is_empty() {
-            return;
-        }
-        if let Some(found) = maps.answer(target) {
-            stack.add(found);
+        match maps.answer(target) {
+            Some(found) => stack.add(found),
+            None => Ok(()),
         }
     })
 }
@@ -1292,12 +1313,14 @@ impl Contents {
 
     /// What is in there, and in which slot. `None` for a stack that holds
     /// nothing of the kind.
-    pub fn stacks(self, stack: &ItemStack) -> Option<Vec<(usize, ItemStack)>> {
-        let held = component(stack, self.id())?;
-        if !super::spend_search(0, &held) {
-            return None;
-        }
-        let held = held.into_list()?;
+    pub fn stacks(self, stack: &ItemStack) -> Ran<Option<Vec<(usize, ItemStack)>>> {
+        let Some(held) = component(stack, self.id()) else {
+            return Ok(None);
+        };
+        super::spend_search(0, &held)?;
+        let Some(held) = held.into_list() else {
+            return Ok(None);
+        };
         let held = held.iter().enumerate().filter_map(|(i, tag)| {
             let tag = tag.as_compound()?;
             let (slot, item) = match self {
@@ -1306,32 +1329,35 @@ impl Contents {
             };
             Some((slot, ItemStack::from_nbt(item).ok()?))
         });
-        Some(held.collect())
+        Ok(Some(held.collect()))
     }
 
-    fn fill(self, stack: &mut Stack, items: Vec<(usize, ItemStack)>) {
+    fn fill(self, stack: &mut Stack, items: Vec<(usize, ItemStack)>) -> Ran {
         let items = items.into_iter().filter(|(_, item)| !item.is_empty());
         let saved = |item: &ItemStack| {
-            let saved = item.to_nbt(|_| {}).filter(super::spend_data);
-            saved.unwrap_or_default()
+            let saved = item.to_nbt(|_| {}).unwrap_or_default();
+            super::spend_data(&saved)?;
+            Ok(saved)
         };
         let value = match self {
             Self::Bundle => bundle::packed(items.map(|(_, item)| item)),
-            Self::Crossbow => items.map(|(_, item)| saved(&item).into()).collect(),
+            Self::Crossbow => items
+                .map(|(_, item)| Ok(saved(&item)?.into()))
+                .collect::<Ran<_>>()?,
             Self::Container => items
                 .filter(|(slot, _)| *slot < 256)
                 .map(|(slot, item)| {
-                    let item = saved(&item);
+                    let item = saved(&item)?;
                     let slot = slot as i32;
-                    Compound::new().with("slot", slot).with("item", item).into()
+                    Ok(Compound::new().with("slot", slot).with("item", item).into())
                 })
-                .collect::<Vec<Tag>>(),
+                .collect::<Ran<Vec<Tag>>>()?,
         };
         // Empty is as good as none, on something not made to hold any.
         if value.is_empty() && stack.stack.item().default_component(self.id()).is_none() {
-            stack.change([(self.id(), None)]);
+            stack.change([(self.id(), None)])
         } else {
-            stack.set(self.id(), value);
+            stack.set(self.id(), value)
         }
     }
 }

@@ -194,7 +194,7 @@ const DISPLAY: ContainerRules = ContainerRules {
     ..ContainerRules::OPAQUE
 };
 static POT: ContainerRules = ContainerRules {
-    unpack: Some(crate::block::display::unpack_pot),
+    unpack: Some(|world, pos| crate::block::display::unpack_pot(world, pos, true)),
     slot_count: 1,
     command_tells: |_| false,
     ..DISPLAY
