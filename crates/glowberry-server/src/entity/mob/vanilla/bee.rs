@@ -59,9 +59,10 @@ pub(super) static BEE: MobType = MobType {
         ambient: "",
         hurt: "minecraft:entity.bee.hurt",
         death: "minecraft:entity.bee.death",
-        step: "",
+        ..MobSounds::SILENT
     },
     hooks: MobHooks {
+        comfort: Some(Comfort::Anywhere),
         neutral: Some(NeutralAnger {
             on_clear: Some(|mob| {
                 set(mob, ROLLING, false);

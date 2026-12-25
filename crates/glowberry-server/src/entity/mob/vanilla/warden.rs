@@ -284,7 +284,10 @@ pub(super) static WARDEN: MobType = MobType {
         }),
         ..endermite::hostile(30., 5)
     }),
-    sounds: &sounds!("warden"),
+    sounds: &MobSounds {
+        footstep: Footstep::Own(10.),
+        ..sounds!("warden")
+    },
     hooks: MobHooks {
         data: Some(|| {
             let mut mind = Warden::default();
@@ -294,12 +297,11 @@ pub(super) static WARDEN: MobType = MobType {
         }),
         stroll_speed: Some(0.5),
         hushed: true,
-        dark_spawner: true,
         fire_immune: true,
         shield_break: 100,
         knockback_resistance: 1.,
         voice_volume: 4.,
-        footfall: 10.,
+        stride: Some(0.55),
         immune: Some(|mob, _: DamageKind, _| mind(mob).buried()),
         sound: Some(|mob, action| match (action, mind(mob).mood()) {
             (MobSound::Ambient, _) if mind(mob).buried() || mind(mob).act == Act::Roaring => "",

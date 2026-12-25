@@ -27,8 +27,9 @@ pub(super) const SILVERFISH: MobType = MobType {
     appearance: None,
     voice: None,
     initial_state: [0; 5],
-    sounds: &sounds!("silverfish"),
+    sounds: &sounds!("silverfish", HUSHED),
     hooks: MobHooks {
+        lit_spawner: true,
         stroll_speed: Some(1.),
         ..MobHooks::DEFAULT
     },
@@ -37,8 +38,9 @@ pub(super) const SILVERFISH: MobType = MobType {
 pub(super) const ENDERMITE: MobType = MobType {
     translation: "entity.minecraft.endermite",
     hostile: Some(hostile(2., 3)),
-    sounds: &sounds!("endermite"),
+    sounds: &sounds!("endermite", HUSHED),
     hooks: MobHooks {
+        lit_spawner: true,
         read_field: Some(|mob, key, tag| {
             if key != "Lifetime" {
                 return false;

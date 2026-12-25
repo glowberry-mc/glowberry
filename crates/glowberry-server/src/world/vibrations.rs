@@ -783,33 +783,55 @@ impl World {
     // neighbouring block in its footprint.
     pub(crate) fn step_floor(&self, pos: [f64; 3], before: [f64; 3], half: f64) -> BlockState {
         let [x, y, z] = pos;
-        let at = crate::entity::mob::block_at([x, y - 0.01, z]);
+        match self.support(pos, before, half) {
+            Some(at) => self.block(at),
+            None => self.block(crate::entity::mob::block_at([x, y - 0.01, z])),
+        }
+    }
+
+    /// The block whose sound a step on that floor makes, which is the one
+    /// under anything as thin as a carpet.
+    pub(crate) fn tread_floor(&self, pos: [f64; 3], before: [f64; 3], half: f64) -> BlockState {
+        let [x, y, z] = pos;
+        let below = crate::entity::mob::block_at([x, y - 0.2, z]);
+        self.block(match self.support(pos, before, half) {
+            // A fence reaches up into the cell above its own.
+            Some(at) if at.y < below.y => at,
+            Some(at) => BlockPos { y: below.y, ..at },
+            None => below,
+        })
+    }
+
+    /// The block that holds up a body `half` as wide again at `pos`.
+    fn support(&self, pos: [f64; 3], before: [f64; 3], half: f64) -> Option<BlockPos> {
+        let y = pos[1];
+        let top = (y - 0.01).floor() as i32;
         // A landing can carry the feet past the edge that caught the fall.
         for [x, _, z] in [pos, before] {
             let mut floor = None;
             let mut nearest = f64::INFINITY;
             for bx in (x - half).floor() as i32..=(x + half).floor() as i32 {
                 for bz in (z - half).floor() as i32..=(z + half).floor() as i32 {
-                    let state = self.block(BlockPos::new(bx, at.y, bz));
                     let d = (x - f64::from(bx) - 0.5).powi(2) + (z - f64::from(bz) - 0.5).powi(2);
+                    let holds = |at: &BlockPos| {
+                        let shape = self.block(*at).data().collision;
+                        let up = y - f64::from(at.y);
+                        shape.boxes().iter().any(|b| (b.max[1] - up).abs() < 1e-6)
+                    };
+                    let cells = [top, top - 1].map(|by| BlockPos::new(bx, by, bz));
                     if d < nearest
-                        && state
-                            .data()
-                            .collision
-                            .boxes()
-                            .iter()
-                            .any(|shape| (f64::from(at.y) + shape.max[1] - y).abs() < 1e-6)
+                        && let Some(at) = cells.into_iter().find(holds)
                     {
                         nearest = d;
-                        floor = Some(state);
+                        floor = Some(at);
                     }
                 }
             }
-            if let Some(floor) = floor {
+            if floor.is_some() {
                 return floor;
             }
         }
-        self.block(at)
+        None
     }
 
     pub(crate) fn foot_event(

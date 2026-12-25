@@ -343,6 +343,8 @@ impl Replay {
             ),
             // Vanilla's side of what `idle_trial_blocks_leave_their_chunk_clean` checks.
             "clean" => {}
+            // Ours has settled by the next tick.
+            "settle" => {}
             "aim" => {
                 let player = &mut game.players[f[0].parse::<usize>().unwrap()];
                 (player.yaw, player.pitch) = (number(1) as f32, number(2) as f32);

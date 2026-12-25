@@ -4,6 +4,7 @@
 use super::{BlockPos, Game, GameMode, Hand, Player, encode, play, respawn, survival::Stance};
 use crate::entity::{
     BOATS, CARTS, Entities, Slot, boat,
+    current::Immersion,
     item::BLOCK_DROP_DELAY,
     mob::{
         Hazard, Mob, Pursuit, Target, block_at,
@@ -731,14 +732,21 @@ impl Game {
         }
         self.players[index].controls.reported = true;
         let mob = self.entities.mob_mut(slot);
+        // It is as wet as its last turn left it.
+        let around = Immersion::of(&self.world, mob.bbox());
         mob.pos = report.position;
         [mob.yaw, mob.pitch] = report.rotation;
         mob.on_ground = ground;
         let result = mob.reported_fall(&self.world, delta[1]);
+        let tread = mob.tread(&self.world, delta, &around);
         self.entities.refile(slot, before);
         self.position_player(index, vehicle);
+        // The driver's client leaves these to the server.
+        if let Some(tread) = tread {
+            self.mob_tread(slot, tread, before);
+        }
         if let Some(landing) = result.landing {
-            self.mob_landing(slot, landing);
+            self.mob_lands(slot, landing, before);
         }
         if let Some((kind, amount)) = result.damage {
             let source = if matches!(kind, Hazard::Stalagmite) {
@@ -746,7 +754,20 @@ impl Game {
             } else {
                 "minecraft:fall"
             };
+            self.mob_crash(slot, amount);
             self.damage_mob(slot, amount, source, None, 0, false);
+        }
+    }
+
+    /// A landing, for those aboard, the ground and whoever feels it.
+    pub(super) fn mob_lands(&mut self, slot: Slot, landing: Landing, before: [f64; 3]) {
+        self.mob_landing(slot, landing);
+        if landing.distance > 0. {
+            let mob = self.entities.mob(slot);
+            let reach = mob.dimensions()[0] * 0.5;
+            let event = game_event::HIT_GROUND;
+            self.world
+                .foot_event(&self.rules, event, mob.pos, before, reach, false);
         }
     }
 
@@ -756,12 +777,24 @@ impl Game {
             return;
         }
         let (id, pos) = (mob.id, mob.pos);
-        if landing.distance > 3.
+        if let Some((least, sound, volume)) = mob.ty.hooks.heavy_landing
+            && landing.distance > least
             && !mob.flags.silent()
-            && let Some(sound) = mob.ty.hooks.heavy_landing
         {
-            let hostile = play::SoundSource::Hostile as i32;
-            self.entity_sound_from(sound, pos, 1., 1., hostile);
+            let source = mob.sound_source();
+            self.entity_sound_from(sound, pos, volume, 1., source);
+        }
+        let mob = self.entities.mob(slot);
+        if !mob.flags.silent() {
+            let noises = (mob.ty.sounds.noises)(mob);
+            let source = mob.sound_source();
+            self.cushion(
+                landing,
+                pos,
+                [noises.small_fall, noises.big_fall],
+                source,
+                None,
+            );
         }
         let mob = self.entities.mob(slot);
         self.land_on_block(mob.bbox(), landing.distance, false);
@@ -775,12 +808,15 @@ impl Game {
         let riders: SmallVec<[_; 2]> = self.entities.links.riders(vehicle).collect();
         for id in riders {
             if let Some(i) = self.players.iter().position(|p| p.entity_id == id) {
-                self.hurt_from_landing(i, landing);
+                if let Some(damage) = self.hurt_from_landing(i, landing) {
+                    self.player_crash(i, damage);
+                }
             } else if let Some(Vehicle::Mob(slot)) = self.entities.by_id(id).and_then(Vehicle::of) {
                 self.passenger_fall(id, landing);
                 let rider = self.entities.mob(slot);
                 let (kind, damage) = landing.damage(rider.fall_care(), false);
                 if rider.ty.fall_damage && damage > 0. {
+                    self.mob_crash(slot, damage);
                     self.damage_mob(slot, damage, kind.registry_name(), None, 0, false);
                 }
             }
@@ -801,9 +837,18 @@ impl Game {
             return;
         }
         let pos = vehicle.seat(&self.entities, player.entity_id);
-        player.moved |= player.position != pos;
-        player.position = pos;
+        let before = std::mem::replace(&mut player.position, pos);
+        player.moved |= before != pos;
         player.on_ground = false;
+        if before != pos && matches!(vehicle, Vehicle::Mob(_)) {
+            let wet = |[x, y, z]: [f64; 3]| physics::in_water(&self.world, [x, y + 0.001, z]);
+            if wet(pos) && !wet(before) {
+                // They sit too still for it to make a sound.
+                let cause = player.cause();
+                self.world
+                    .caused_event(&self.rules, game_event::SPLASH, pos, false, cause);
+            }
+        }
         self.update_view_centre(index);
     }
 

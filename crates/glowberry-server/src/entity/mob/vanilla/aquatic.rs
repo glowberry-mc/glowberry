@@ -176,12 +176,24 @@ const fn fish_bucket(item: &'static str, release: &'static str) -> Option<Bucket
     })
 }
 
+macro_rules! fish {
+    ($name:literal) => {
+        MobSounds {
+            noises: |_| &Noises {
+                swim: "minecraft:entity.fish.swim",
+                ..Noises::NEUTRAL
+            },
+            ..sounds!($name, SILENT)
+        }
+    };
+}
+
 macro_rules! swimmer {
-    ($kind:expr, $name:literal, $sound:literal, $width:expr, $height:expr, $eye:expr, $health:expr) => {
+    ($kind:expr, $name:literal, $sounds:expr, $width:expr, $height:expr, $eye:expr, $health:expr) => {
         definition(
             $kind,
             concat!("entity.minecraft.", $name),
-            &sounds!($sound),
+            &$sounds,
             [$width, $height, $eye],
             $health,
         )
@@ -196,7 +208,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
             ..FISH
         },
         "cod",
-        "cod",
+        fish!("cod"),
         0.5,
         0.3,
         0.195,
@@ -212,7 +224,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
             ..FISH
         },
         "salmon",
-        "salmon",
+        fish!("salmon"),
         0.7,
         0.4,
         0.26,
@@ -233,7 +245,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
             ..FISH
         },
         "tropical_fish",
-        "tropical_fish",
+        fish!("tropical_fish"),
         0.5,
         0.4,
         0.26,
@@ -248,13 +260,13 @@ pub(super) fn register(registry: &mut MobRegistry) {
             ..FISH
         },
         "pufferfish",
-        "puffer_fish",
+        fish!("puffer_fish"),
         0.7,
         0.7,
         0.455,
         3.0
     );
-    static SQUID: MobType = swimmer!(&JET, "squid", "squid", 0.8, 0.8, 0.4, 10.0);
+    static SQUID: MobType = swimmer!(&JET, "squid", sounds!("squid", HUSHED), 0.8, 0.8, 0.4, 10.0);
     static GLOW: MobType = swimmer!(
         &Swimmer {
             appearance: Darkening,
@@ -265,7 +277,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
             ..JET
         },
         "glow_squid",
-        "glow_squid",
+        sounds!("glow_squid", HUSHED),
         0.8,
         0.8,
         0.4,
@@ -295,7 +307,16 @@ pub(super) fn register(registry: &mut MobRegistry) {
             ..FISH
         },
         "axolotl",
-        "axolotl",
+        MobSounds {
+            noises: |_| {
+                &Noises {
+                    swim: "minecraft:entity.axolotl.swim",
+                    splash: "minecraft:entity.axolotl.splash",
+                    ..Noises::NEUTRAL
+                }
+            },
+            ..sounds!("axolotl", BLOCK)
+        },
         0.75,
         0.42,
         0.2751,
@@ -323,7 +344,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
             ..FISH
         },
         "tadpole",
-        "tadpole",
+        fish!("tadpole"),
         0.4,
         0.3,
         0.19500001,
@@ -433,6 +454,7 @@ pub const fn definition(
             _ => [0; 5],
         },
         hooks: MobHooks {
+            comfort: Some(Comfort::Anywhere),
             swimmer: Some(kind),
             no_young: larva,
             holds_station: true,
@@ -465,7 +487,7 @@ pub const fn definition(
             }),
             sound: Some(|mob, action| match (species(mob).appearance, action) {
                 (_, MobSound::Ambient) if species(mob).growth == Growth::Larva => "",
-                (_, MobSound::Step) | (Inflation, MobSound::Ambient) => "",
+                (Inflation, MobSound::Ambient) => "",
                 (Colour, MobSound::Ambient) if mob.air < 6000 => {
                     "minecraft:entity.axolotl.idle_air"
                 }

@@ -249,8 +249,8 @@ light 15 at y=66 over x=11..15) to pin stopping on a dark first sample.
 Glowberry checks the species' floor tag and raw `max(sky, block) > 8` without
 sky darkening on both paths, and stops a population group on a dark first
 sample. On vanilla spawners, raw `max(sky, block) > 8` holds on grass blocks
-(and mycelium for mooshrooms) only; other valid floors in a species' spawnable
-tag require darkened light of at least 12 in vanilla and are not yet matched.
+(and mycelium for mooshrooms) only. On any other floor in a species' spawnable
+tag a spawner needs light 12 or more after sky darkening.
 
 To check real-worldgen chunk population with settled 3x3 border light against
 vanilla, record one or more normal samples without terrain snapshots using
@@ -424,6 +424,31 @@ The replay compares complete equipment and drop chance compounds, including
 trims and enchantments, as well as positions, ages, delays and the next draw.
 Seed 10577660 puts the candidate inside the player in all three search modes.
 A blocked attempt retries on the next tick. A full nearby cap resets the delay.
+
+### Odd spawners
+
+`spawners.txt` places ordinary spawners with settings a map maker or a broken
+save might hold: first waits, reversed and negative delays, nearby caps,
+ranges, weights, bad entries, riders, `custom_spawn_rules` and equipment
+tables. Every mob also gets a turn by day and by night on several floors.
+
+```sh
+tools/spawn-probe/run.sh spawners "$ref"
+GLOWBERRY_SPAWNER_TRACE="$ref/spawners.txt" cargo test -p glowberry-server --lib odd_spawners_match_vanilla
+```
+
+`GLOWBERRY_SPAWNER_CASE` picks cases by name. Unless the spawner sets
+`custom_spawn_rules`, a monster needs light 11 or less where it appears. An
+animal needs its home ground beneath it or light 12 or more.
+Rules that can't be read count as none. Vanilla reads `Delay` as a short and
+the other numbers as ints, and saves them all as shorts. Leave `SpawnRange`
+small in new cases, because vanilla generates every chunk a mob is tried in.
+
+### Aborted attempts
+
+The `aborts` mode of the mob probe also puts each category on ground, in
+light or in water that its mobs refuse, and in biomes that list mobs
+Glowberry doesn't have yet. The replay checks where each walk stops and which draw comes next.
 
 ## Bats
 

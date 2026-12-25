@@ -1,0 +1,26 @@
+# Every mob over stone, and the sizes and loads that change a step.
+
+each mobs
+case walk_%
+mob % -8.5 0.0 0.5 {NoAI:1b}
+move 27 0.2 -0.08 0
+
+each 0 1 3 7
+case slime_%
+mob slime -8.5 0.0 0.5 {NoAI:1b,Size:%}
+move 20 0.2 -0.08 0
+
+each 0 1 3
+case magma_%
+mob magma_cube -8.5 0.0 0.5 {NoAI:1b,Size:%}
+move 20 0.2 -0.08 0
+
+each 0 1 2 3
+case golem_%
+mob copper_golem -8.5 0.0 0.5 {NoAI:1b,weather_state:"%"}
+move 20 0.2 -0.08 0
+
+each unaffected exposed weathered oxidized
+case golem_%
+mob copper_golem -8.5 0.0 0.5 {NoAI:1b,weather_state:"%"}
+move 20 0.2 -0.08 0

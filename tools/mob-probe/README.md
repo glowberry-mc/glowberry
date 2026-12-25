@@ -324,6 +324,39 @@ and exports five entities as `nether-mobs.nbt`. Set `GLOWBERRY_NETHER_MOB_PROBE`
 to that directory when running `nether_mob_nbt_matches_vanilla_probe`.
 
 
+## Piglins in company
+
+`piglins.txt` puts piglins, brutes, zombified piglins, hoglins and zoglins
+together and records each one's target, activity and movement every tick.
+The cases hit one of them, raid chests and gold, wear gold, drop gold, start a
+hunt, end one with a dance, outnumber the piglins, scare them with soul fire,
+turn `universal_anger` on and kill the player they are angry with. The mobs in
+the still plots have no speed, so every distance stays as placed.
+
+```sh
+tools/mob-probe/run.sh "$ref" piglins
+GLOWBERRY_PIGLIN_TRACE="$ref/piglins.txt" cargo test -p glowberry-server --lib piglins_match_vanilla
+```
+
+A cry carries as far as the caller can follow a foe, through walls. That is 16
+blocks for a piglin and 12 for a brute unless `follow_range` says otherwise.
+Whoever hears it only joins in if the foe is within its own follow range, and
+otherwise keeps no grudge. A piglin drops a foe that gets further away than that
+at once, where a hoglin holds on. A hunt, a retreat and the count of the herd do
+need sight.
+With `universal_anger` a hit piglin goes for any player it can see, gold or
+not, for 600 ticks, and turning the rule off doesn't end it. A player's death
+ends every grudge against them at once unless `forgive_dead_players` is off.
+A piglin with gold to admire starts no fight until it has finished, but still
+notices what it is afraid of. Gold takes its mind off fleeing until the next
+tick. After 203 ticks in sight of gold it can't reach, it leaves any beyond its
+grasp alone for 201.
+
+The game time of a kill alone decides whether they dance, so the `hunt_dance`
+plots each start at a set time. How long a fright or a feast lasts is checked where nobody walks. A
+stroll can take one out of reach before it first looks, so the replay plays a
+plot up to three times before it calls it wrong.
+
 ## Ghasts
 
 `tools/spawn-probe/run.sh placements minecraft:ghast` reports a 4 by 4
@@ -2022,6 +2055,28 @@ GLOWBERRY_CREEPER_DROPS_TRACE="$ref/creeper/mobs.txt" \
   and charged creeper blasts across 15 victim species, multi-victim groups
   (at most one head per charged creeper), a totem save, uncharged blasts
   and `mob_griefing`.
+
+## Steps and falls
+
+`StepProbe.java` moves mobs and players by fixed amounts and writes down
+every sound and game event that one listener close by and one far off
+receives. Each script in `steps/` covers one thing: every mob on stone, every
+block, covers such as snow and carpet, the young, horses with and without a
+saddle, players in each stance, water, falls and landings.
+
+```sh
+tools/mob-probe/run.sh "$ref" steps
+GLOWBERRY_STEP_TRACE="$ref" cargo test -p glowberry-server --lib tests::footsteps
+```
+
+Name scripts after `steps` to record only those, and set `GLOWBERRY_STEP_CASE`
+to replay only the cases with that text in their name. A stride grows by 0.6
+of the distance walked and a step falls each time it passes a whole number.
+A step is heard from less than 16 blocks away. Climbing counts the height
+too, and so does powder snow. `steps/driven.trial` and
+`steps/mounts.trial` are scripts for `TrialProbe.java`. The first has horses,
+pigs and striders under a rider. The second takes mounts and their passengers
+off ledges and into water, driven by the client and by the server.
 
 ## Entity pushing
 

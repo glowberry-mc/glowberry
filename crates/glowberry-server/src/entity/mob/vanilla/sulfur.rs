@@ -97,9 +97,11 @@ pub(super) const CUBE: MobType = MobType {
         ambient: "",
         hurt: "minecraft:entity.sulfur_cube.hurt",
         death: "minecraft:entity.sulfur_cube.death",
-        step: "",
+        ..MobSounds::BLOCK
     },
     hooks: MobHooks {
+        comfort: Some(Comfort::Anywhere),
+        spawn_scale: 2.,
         scaled_attributes: &[
             ("minecraft:movement_speed", |mob| {
                 f64::from(0.2_f32 + 0.1_f32 * cube::size(mob) as f32)
@@ -153,6 +155,7 @@ pub(super) const CUBE: MobType = MobType {
             }
         }),
         young_chance: 0.,
+        idle_young_roll: true,
         picks_up_loot: true,
         equipment_pickup: EquipmentPickup::None,
         dressed: Some(dressed),

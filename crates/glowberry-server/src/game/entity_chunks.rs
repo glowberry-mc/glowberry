@@ -578,6 +578,7 @@ pub(super) mod tests {
                 hurt: "minecraft:entity.goat.hurt",
                 death: "minecraft:entity.goat.death",
                 step: "minecraft:entity.goat.step",
+                ..MobSounds::OWN
             },
             hooks: MobHooks {
                 read_field: Some(|mob, key, value| {

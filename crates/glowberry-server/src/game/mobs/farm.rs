@@ -4,8 +4,8 @@ use crate::{
     block::{HeldItemChange, flags},
     entity::mob::{block_at, vanilla::farm::Action},
 };
-use glowberry_data::block;
-use glowberry_protocol::packets::block::{EntitySound, LevelEvent};
+use glowberry_data::{SoundEventId, block};
+use glowberry_protocol::packets::block::{EntitySound, LevelEvent, Sound};
 
 impl Game {
     pub(super) fn farm_action(&mut self, index: usize, slot: Slot, hand: Hand, action: Action) {

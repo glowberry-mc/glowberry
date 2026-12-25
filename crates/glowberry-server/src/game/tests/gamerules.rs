@@ -2583,12 +2583,7 @@ fn hook_only_neutral_mob_angers_from_hit() {
         appearance: None,
         voice: None,
         initial_state: [0; 5],
-        sounds: &MobSounds {
-            ambient: "",
-            hurt: "",
-            death: "",
-            step: "",
-        },
+        sounds: &MobSounds::SILENT,
         riding: &crate::entity::riding::Riding::DEFAULT,
         hooks: MobHooks {
             neutral: Some(NeutralAnger::DEFAULT),
@@ -2618,12 +2613,7 @@ fn hook_only_neutral_mob_angers_from_hit() {
         appearance: None,
         voice: None,
         initial_state: [0; 5],
-        sounds: &MobSounds {
-            ambient: "",
-            hurt: "",
-            death: "",
-            step: "",
-        },
+        sounds: &MobSounds::SILENT,
         riding: &crate::entity::riding::Riding::DEFAULT,
         hooks: MobHooks {
             neutral: Some(NeutralAnger::DEFAULT),

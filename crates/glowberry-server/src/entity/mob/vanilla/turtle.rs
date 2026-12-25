@@ -217,11 +217,17 @@ pub(super) static TURTLE: MobType = MobType {
         hurt: "minecraft:entity.turtle.hurt",
         death: "minecraft:entity.turtle.death",
         step: "minecraft:entity.turtle.shamble",
+        noises: |_| &Noises {
+            swim: "minecraft:entity.turtle.swim",
+            ..Noises::NEUTRAL
+        },
+        ..MobSounds::OWN
     },
     hooks: MobHooks {
         swimmer: Some(&SHELL),
         holds_station: true,
         beach: true,
+        comfort: Some(Comfort::Home(glowberry_data::block::SAND)),
         clutch: Some(&Clutch {
             ready: |_, _| true,
             eggs: Eggs::Carried {
@@ -230,6 +236,7 @@ pub(super) static TURTLE: MobType = MobType {
             },
         }),
         spares_eggs: true,
+        stride: Some(0.15),
         hatching: Some(&Hatching {
             place: |nth, _| ([0.3 + f64::from(nth) * 0.2, 0., 0.3], 0.),
             settle: set_home,

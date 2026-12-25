@@ -391,8 +391,10 @@ async fn magma_cube(bot: &Client, hits: &Hits) -> eyre::Result<()> {
 }
 
 /// A monster spawner with a blaze to spawn places one within a couple of
-/// seconds of the player being near, however bright it is.
+/// seconds of the player being near.
 async fn spawner(bot: &Client) -> eyre::Result<()> {
+    // By day it is too bright out here for a blaze.
+    bot.write_command_packet("time set midnight");
     bot.write_command_packet("kill @e[type=magma_cube]");
     bot.write_command_packet("effect clear @s");
     bot.write_command_packet("effect give @s instant_health 1 3");

@@ -6,6 +6,7 @@ use super::{
     saved::{EntityTree, StoredEntity, TALLEST, read_uuid, uuid_words},
 };
 use crate::block_entity::{Retry, StorageKind};
+use crate::world::World;
 use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
 use smallvec::SmallVec;
@@ -825,6 +826,15 @@ pub struct MountedGroup {
     pub requires: Option<&'static str>,
     pub equip: Option<fn(&mut Mob)>,
     pub chance: f32,
+}
+
+impl MountedGroup {
+    /// Whether there is room for the mount, which comes before the roll for it.
+    pub fn has_room(&self, terrain: &World, at: [f64; 3]) -> bool {
+        glowberry_data::EntityTypeId::from_name(self.mount)
+            .and_then(|id| terrain.mob_registry().get(id))
+            .is_some_and(|mount| !super::physics::is_stuck(terrain, &mount.initial_box(at)))
+    }
 }
 
 /// The rider's feet sit below the anchor. The player's offset is 0.6.

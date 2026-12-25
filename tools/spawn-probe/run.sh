@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: run.sh seeds <seed>... | trace <seed> | respawn <directory> | pearls <directory> | rabbit-spawns | bat-spawns | water-spawns | bee-spawns | throw-spawns | surface-scan <directory> [seed|flooded] | trials <directory> | vaults <directory> | ominous <directory> | breezes <directory> | wardens <directory> | catalysts <directory> | sculk-spread <directory> | placements <entity>... | variant-spawns | winter-data | jockeys | slimes | score <x,z>... <continents> <ridges>
+# Usage: run.sh seeds <seed>... | trace <seed> | respawn <directory> | pearls <directory> | rabbit-spawns | bat-spawns | water-spawns | bee-spawns | throw-spawns | surface-scan <directory> [seed|flooded] | spawners <directory> | trials <directory> | vaults <directory> | ominous <directory> | breezes <directory> | wardens <directory> | catalysts <directory> | sculk-spread <directory> | placements <entity>... | variant-spawns | winter-data | jockeys | slimes | score <x,z>... <continents> <ridges>
 set -euo pipefail
 here="$(dirname "$0")"
 if [[ ${1:-} == monument ]]; then
@@ -16,6 +16,9 @@ if [ "${1:-}" = pearls ] || [ "${1:-}" = cart ] || [ "${1:-}" = categories ] || 
 fi
 if [ "${1:-}" = trials ] || [ "${1:-}" = vaults ] || [ "${1:-}" = ominous ] || [ "${1:-}" = breezes ] || [ "${1:-}" = catalysts ] || [ "${1:-}" = sculk-spread ]; then
     exec "$here/../run-java.sh" "$here/TrialProbe.java" "${2:?Pass a fresh output directory}" "$(realpath "$here/$1.txt")"
+fi
+if [ "${1:-}" = spawners ]; then
+    exec "$here/../run-java.sh" "$here/SpawnerProbe.java" "${2:?Pass a fresh output directory}" "$(realpath "$here/spawners.txt")"
 fi
 if [ "${1:-}" = wardens ]; then
     exec "$here/../run-java.sh" "$here/TrialProbe.java" "${2:?Pass a fresh output directory}" "$(realpath "$here/shriekers.txt")" "$(realpath "$here/wardens.txt")"

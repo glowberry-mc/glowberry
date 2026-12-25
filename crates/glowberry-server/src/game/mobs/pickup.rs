@@ -112,7 +112,7 @@ impl Game {
             && (self.rng.next_f32() - 0.1).max(0.0) < mob.equipment_drop_chance(name);
         let at = mob.pos;
         let silent = mob.flags.silent();
-        let source = if mob.ty.hostile.is_some() { 5 } else { 6 };
+        let source = mob.sound_source();
 
         if !silent && let Some(sound) = equip_sound {
             self.entity_sound_from(sound, at, 1.0, 1.0, source);
@@ -666,7 +666,7 @@ mod tests {
                         .unwrap();
                     let before_count = game.entities.item(item_slot).stack.count();
                     if kind == "minecraft:piglin" {
-                        game.piglin_items(mob_slot);
+                        game.piglin_items(mob_slot, true);
                     }
                     game.pick_up_equipment(mob_slot);
                     let item = game.entities.item(item_slot);

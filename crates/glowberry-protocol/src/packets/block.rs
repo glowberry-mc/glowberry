@@ -287,6 +287,11 @@ impl PlayerInput {
     pub fn shift(self) -> bool {
         self.0 & 32 != 0
     }
+
+    /// Forward and not back.
+    pub fn onwards(self) -> bool {
+        self.0 & 3 == 1
+    }
 }
 
 /// `block_update`: one block changed.

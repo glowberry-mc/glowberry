@@ -35,7 +35,7 @@ pub(super) static BAT: MobType = MobType {
         ambient: "minecraft:entity.bat.ambient",
         hurt: "minecraft:entity.bat.hurt",
         death: "minecraft:entity.bat.death",
-        step: "",
+        ..MobSounds::HUSHED
     },
     hooks: MobHooks {
         spares_eggs: true,

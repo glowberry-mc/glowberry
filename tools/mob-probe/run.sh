@@ -26,6 +26,23 @@ fi
 if [[ ${1:-} == happy-ghasts ]]; then
     exec "$here/../run-java.sh" "$here/../spawn-probe/TrialProbe.java" "$work" "$here/${2:-happy-ghasts}.txt"
 fi
+if [[ ${1:-} == piglins ]]; then
+    exec "$here/../run-java.sh" "$here/../spawn-probe/TrialProbe.java" "$work" "$here/${2:-piglins}.txt"
+fi
+if [[ ${1:-} == steps ]]; then
+    shift
+    [[ $# != 0 ]] || set -- driven mounts $(basename -s .txt "$here"/steps/*.txt)
+    for script in "$@"; do
+        if [[ -f $here/steps/$script.trial ]]; then
+            "$here/../run-java.sh" "$here/../spawn-probe/TrialProbe.java" "$work/$script" "$here/steps/$script.trial"
+            mv "$work/$script/$script.trial" "$work/$script.trial"
+            continue
+        fi
+        "$here/../run-java.sh" "$here/StepProbe.java" "$work/$script" "$here/steps/$script.txt"
+        mv "$work/$script/$script.txt" "$work/$script.txt"
+    done
+    exit
+fi
 if [[ ${1:-} == raids ]]; then
     shift
     # Each scene leaves its own world behind, so each gets its own directory.

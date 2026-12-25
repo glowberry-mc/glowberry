@@ -160,7 +160,7 @@ const BASE: MobType = MobType {
     appearance: None,
     voice: None,
     initial_state: [0, 14, 0, 0, 0],
-    sounds: &sounds!("ocelot"),
+    sounds: &sounds!("ocelot", BLOCK),
     hooks: MobHooks {
         metadata: Some(metadata),
         read_field: Some(read),
@@ -188,6 +188,7 @@ static OCELOT_TYPE: MobType = MobType {
     },
     hooks: MobHooks {
         item_use: Some(ItemUse::Companion(Companion::Ocelot)),
+        comfort: Some(Comfort::Canopy),
         prey: &["minecraft:chicken"],
         ..BASE.hooks
     },
@@ -209,7 +210,7 @@ static CAT_TYPE: MobType = MobType {
         registry: "minecraft:cat_sound_variant",
         default: "minecraft:classic",
     }),
-    sounds: &sounds!("cat"),
+    sounds: &sounds!("cat", BLOCK),
     hooks: MobHooks {
         item_use: Some(ItemUse::Companion(Companion::Cat)),
         loot_table: Some("minecraft:entities/cat"),
@@ -255,6 +256,10 @@ static WOLF_TYPE: MobType = MobType {
             ..NeutralAnger::DEFAULT
         }),
         cluster_limit: 8,
+        sound: Some(|mob, action| match action {
+            MobSound::Step if mob.age < 0 => "minecraft:entity.baby_wolf.step",
+            _ => mob.ty.sounds.get(action),
+        }),
         item_use: Some(ItemUse::Companion(Companion::Wolf)),
         prey: &[
             "minecraft:sheep",
@@ -290,7 +295,9 @@ static PARROT_TYPE: MobType = MobType {
     descent_scale: Some(0.6),
     navigation: &bee::flight::Air,
     hooks: MobHooks {
+        comfort: Some(Comfort::Home(glowberry_data::block::GRASS_BLOCK)),
         item_use: Some(ItemUse::Companion(Companion::Parrot)),
+        treetops: true,
         no_young: true,
         loot_table: Some("minecraft:entities/parrot"),
         flight: Some(FlightGoal::Perch),

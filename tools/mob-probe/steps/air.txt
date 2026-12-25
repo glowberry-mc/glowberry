@@ -1,0 +1,6 @@
+# Every mob in the air.
+
+each mobs
+case air_%
+mob % -8.5 6.0 0.5 {NoAI:1b,NoGravity:1b}
+move 14 0.6 0 0

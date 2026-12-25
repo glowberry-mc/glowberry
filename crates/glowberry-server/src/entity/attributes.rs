@@ -3,6 +3,8 @@
 //! Bases and bounds are from the entity command probe's `attributes`,
 //! `attribute_bases` and `attribute_ranges` recordings.
 
+use std::borrow::Cow;
+
 use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::packets::play::AttributeModifier;
 
@@ -97,6 +99,29 @@ pub fn entry<'a>(nbt: Option<&'a Compound>, name: &str) -> Option<&'a Compound> 
         .iter()
         .filter_map(Tag::as_compound)
         .find(|entry| entry.str("id") == Some(name))
+}
+
+/// The list with every id in full, as commands often leave out the namespace.
+pub fn in_full(list: &Tag) -> Cow<'_, Tag> {
+    let short = |entry: &Compound| {
+        let id = entry.str("id").filter(|id| !id.contains(':'))?;
+        Some(format!("minecraft:{id}"))
+    };
+    let mut list = Cow::Borrowed(list);
+    let entries = list.as_list().unwrap_or_default();
+    if entries
+        .iter()
+        .filter_map(Tag::as_compound)
+        .any(|entry| short(entry).is_some())
+        && let Tag::List(entries) = list.to_mut()
+    {
+        for entry in entries.iter_mut().filter_map(Tag::as_compound_mut) {
+            if let Some(id) = short(entry) {
+                entry.insert("id", id);
+            }
+        }
+    }
+    list
 }
 
 pub fn modifiers(entry: Option<&Compound>) -> impl Iterator<Item = AttributeModifier<'_>> {

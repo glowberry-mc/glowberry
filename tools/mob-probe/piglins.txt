@@ -1,0 +1,1054 @@
+# Piglins, brutes, zombified piglins and hoglins in company, for TrialProbe.
+# The mobs in the still plots have no speed, so every distance stays as placed.
+# A brute sees 12 blocks and a piglin 16, but with a brute about a piglin can
+# miss a player beyond 12, by chance. So nobody stands between the two.
+
+# Who joins in when one of them is hit
+
+each piglin piglin_brute zombified_piglin hoglin zoglin
+case hit_%_by_player 160
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 mode 0 survival
+0 cmd item replace entity P0 armor.head with golden_helmet
+0 at 0 -12.5 160 8.5
+0 cmd summon % -10.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,Tags:[victim],equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -6.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -2 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -0.75 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 4.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 6.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 9.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 13.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin_brute -5.5 160 11.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_axe}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin_brute 3.5 160 11.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_axe}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -5.5 160 5.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],IsBaby:1b}
+0 cmd summon zombified_piglin 4.5 160 15.5 {equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon hoglin -5.5 160 15.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}]}
+0 cmd summon hoglin 2.5 160 13.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -10.5 160 14.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],Tags:[walled]}
+0 cmd fill -13 160 13 -10 163 13 stone
+45 cmd damage @e[tag=victim,limit=1] 1 player_attack by P0
+
+each piglin piglin_brute zombified_piglin hoglin zoglin
+case hit_%_by_zombie 160
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 cmd summon zombie -12.5 160 8.5 {Tags:[foe],NoAI:1b,IsBaby:0b,equipment:{head:{id:iron_helmet}}}
+0 cmd summon % -10.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,Tags:[victim],equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -6.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -2 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -0.75 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 4.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 6.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 9.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 13.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin_brute -5.5 160 11.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_axe}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin_brute 3.5 160 11.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_axe}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -5.5 160 5.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],IsBaby:1b}
+0 cmd summon zombified_piglin 4.5 160 15.5 {equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon hoglin -5.5 160 15.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}]}
+0 cmd summon hoglin 2.5 160 13.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -10.5 160 14.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],Tags:[walled]}
+0 cmd fill -13 160 13 -10 163 13 stone
+45 cmd damage @e[tag=victim,limit=1] 1 mob_attack by @e[tag=foe,limit=1]
+
+each piglin zombified_piglin hoglin
+case hit_young_% 500
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 mode 0 survival
+0 cmd item replace entity P0 armor.head with golden_helmet
+0 at 0 -12.5 160 8.5
+0 cmd summon % -10.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,IsBaby:1b,Age:-24000,Tags:[victim],equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -6.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -2 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -0.75 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 4.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 6.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 9.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 13.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin_brute -5.5 160 11.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_axe}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin_brute 3.5 160 11.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_axe}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -5.5 160 5.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],IsBaby:1b}
+0 cmd summon zombified_piglin 4.5 160 15.5 {equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon hoglin -5.5 160 15.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}]}
+0 cmd summon hoglin 2.5 160 13.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -10.5 160 14.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],Tags:[walled]}
+0 cmd fill -13 160 13 -10 163 13 stone
+45 cmd damage @e[tag=victim,limit=1] 1 player_attack by P0
+
+each piglin piglin_brute zombified_piglin
+case hit_universal_% 160
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 cmd gamerule universal_anger true
+0 mode 0 survival
+0 cmd item replace entity P0 armor.head with golden_helmet
+0 at 0 -12.5 160 8.5
+0 mode 1 survival
+0 cmd item replace entity P1 armor.head with golden_helmet
+0 at 1 6.5 160 5.5
+0 cmd summon % -10.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,Tags:[victim],equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -6.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -2 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -0.75 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 4.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 6.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 9.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 13.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin_brute -5.5 160 11.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_axe}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin_brute 3.5 160 11.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_axe}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -5.5 160 5.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],IsBaby:1b}
+0 cmd summon zombified_piglin 4.5 160 15.5 {equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon hoglin -5.5 160 15.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}]}
+0 cmd summon hoglin 2.5 160 13.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -10.5 160 14.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],Tags:[walled]}
+0 cmd fill -13 160 13 -10 163 13 stone
+45 cmd damage @e[tag=victim,limit=1] 1 player_attack by P0
+160 cmd gamerule universal_anger false
+
+case hit_twice 200
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 mode 0 survival
+0 cmd item replace entity P0 armor.head with golden_helmet
+0 at 0 -12.5 160 8.5
+0 mode 1 survival
+0 cmd item replace entity P1 armor.head with golden_helmet
+0 at 1 -12.5 160 6.5
+0 cmd summon piglin -10.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],Tags:[victim]}
+0 cmd summon piglin -6.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -2 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -0.75 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 4.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 6.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 9.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 13.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin_brute -5.5 160 11.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_axe}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin_brute 3.5 160 11.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_axe}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -5.5 160 5.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],IsBaby:1b}
+0 cmd summon zombified_piglin 4.5 160 15.5 {equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon hoglin -5.5 160 15.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}]}
+0 cmd summon hoglin 2.5 160 13.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -10.5 160 14.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],Tags:[walled]}
+0 cmd fill -13 160 13 -10 163 13 stone
+45 cmd damage @e[tag=victim,limit=1] 1 player_attack by P0
+100 cmd damage @e[tag=victim,limit=1] 1 player_attack by P1
+
+case hit_creative 120
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 mode 0 creative
+0 at 0 -12.5 160 8.5
+0 cmd summon piglin -10.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],Tags:[victim]}
+0 cmd summon piglin -6.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -2 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -0.75 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 4.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 6.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 9.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 13.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin_brute -5.5 160 11.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_axe}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin_brute 3.5 160 11.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_axe}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -5.5 160 5.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],IsBaby:1b}
+0 cmd summon zombified_piglin 4.5 160 15.5 {equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon hoglin -5.5 160 15.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}]}
+0 cmd summon hoglin 2.5 160 13.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -10.5 160 14.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],Tags:[walled]}
+0 cmd fill -13 160 13 -10 163 13 stone
+45 cmd damage @e[tag=victim,limit=1] 1 player_attack by P0
+
+case hit_out_of_reach 420
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 mode 0 survival
+0 cmd item replace entity P0 armor.head with golden_helmet
+0 at 0 -12.5 160 8.5
+0 cmd summon piglin -10.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],Tags:[victim]}
+0 cmd summon piglin -6.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+45 cmd damage @e[tag=victim,limit=1] 1 player_attack by P0
+46 at 0 32.5 160 8.5
+
+# How far a cry carries. They are all close to whoever dealt the blow.
+each piglin piglin_brute
+case call_% 100
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 mode 0 survival
+0 cmd item replace entity P0 armor.head with golden_helmet
+0 at 0 -2.5 160 6.5
+0 cmd summon % -10.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],Tags:[victim]}
+0 cmd summon piglin 1.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 2.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 3.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 4.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 5.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 6.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+45 cmd damage @e[tag=victim,limit=1] 1 player_attack by P0
+
+# Gold and guarded blocks
+
+each chest trapped_chest ender_chest barrel shulker_box copper_chest gold_block crafting_table
+case open_% 120
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 mode 0 survival
+0 cmd item replace entity P0 armor.head with golden_helmet
+0 at 0 -12.5 160 8.5
+0 cmd summon piglin -6.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -2 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -0.75 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 4.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 6.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 9.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin_brute -5.5 160 11.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_axe}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -5.5 160 5.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],IsBaby:1b}
+0 cmd summon zombified_piglin 4.5 160 15.5 {equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -10.5 160 14.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],Tags:[walled]}
+0 cmd fill -13 160 13 -10 163 13 stone
+0 cmd setblock -12 160 10 %
+45 use 0 -12 160 10 up
+
+each chest gold_block gold_ore gilded_blackstone stone
+case break_% 120
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 mode 0 survival
+0 cmd item replace entity P0 armor.head with golden_helmet
+0 at 0 -12.5 160 8.5
+0 cmd summon piglin -6.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -2 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -0.75 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 4.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 6.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 9.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin_brute -5.5 160 11.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_axe}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -5.5 160 5.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],IsBaby:1b}
+0 cmd summon zombified_piglin 4.5 160 15.5 {equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -10.5 160 14.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],Tags:[walled]}
+0 cmd fill -13 160 13 -10 163 13 stone
+0 cmd setblock -12 160 10 %
+45 mine 0 -12 160 10
+
+# Who they go after on sight
+
+each 12.5 20.5 23.5 25.5
+case bare_% 100
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 mode 0 survival
+0 at 0 % 160 8.5
+0 cmd summon piglin 8.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 8.5 160 10.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],IsBaby:1b}
+
+each head
+case dressed_% 100
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 mode 0 survival
+0 cmd item replace entity P0 armor.% with golden_%
+0 at 0 12.5 160 8.5
+0 cmd summon piglin 8.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin_brute 8.5 160 10.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_axe}},attributes:[{id:movement_speed,base:0}]}
+
+case undress 200
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 mode 0 survival
+0 cmd item replace entity P0 armor.head with golden_helmet
+0 at 0 12.5 160 8.5
+0 cmd summon piglin 8.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+40 cmd item replace entity P0 armor.head with air
+100 cmd item replace entity P0 armor.head with golden_helmet
+
+# The hunt and the dance
+
+each 1 40
+case hunt_% 900
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 cmd summon hoglin 14.5 160 8.5 {IsImmuneToZombification:1b,Tags:[prey],Health:%.0f}
+0 cmd summon piglin 4.5 160 6.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin 4.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin 4.5 160 10.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin 6.5 160 12.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+
+case hunt_young 900
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 cmd summon hoglin 14.5 160 8.5 {IsImmuneToZombification:1b,Tags:[prey],Age:-24000}
+0 cmd summon piglin 4.5 160 6.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin 4.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin 4.5 160 10.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin 6.5 160 12.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+
+each CannotHunt:1b
+case hunt_% 400
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 cmd summon hoglin 14.5 160 8.5 {IsImmuneToZombification:1b,Tags:[prey],CannotBeHunted:1b}
+0 cmd summon piglin 4.5 160 6.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},%}
+0 cmd summon piglin 4.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},%}
+
+case hunt_still 900
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 cmd summon hoglin 12.5 160 8.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}],Tags:[prey]}
+0 cmd summon piglin 4.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -3.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -6.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 14.5 160 12.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],IsBaby:1b}
+0 cmd summon piglin_brute 16.5 160 12.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_axe}},attributes:[{id:movement_speed,base:0}]}
+
+case hunt_killed 500
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 cmd summon hoglin 12.5 160 8.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}],Tags:[prey]}
+0 cmd summon piglin 9.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 4.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -3.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -6.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 14.5 160 12.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],IsBaby:1b}
+0 cmd summon piglin_brute 16.5 160 12.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_axe}},attributes:[{id:movement_speed,base:0}]}
+45 cmd damage @e[tag=prey,limit=1] 1 mob_attack by @e[type=piglin,limit=1,sort=nearest,x=9.5,y=160,z=8.5]
+100 cmd damage @e[tag=prey,limit=1] 100 mob_attack by @e[type=piglin,limit=1,sort=nearest,x=9.5,y=160,z=8.5]
+
+case hunt_player_kills 500
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 mode 0 survival
+0 cmd item replace entity P0 armor.head with golden_helmet
+0 at 0 12.5 160 6.5
+0 cmd summon hoglin 12.5 160 8.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}],Tags:[prey]}
+0 cmd summon piglin 9.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 4.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+100 cmd damage @e[tag=prey,limit=1] 100 player_attack by P0
+
+# Hoglins against piglins
+
+case strike_hoglin_1v2 160
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 cmd summon piglin -10.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],Tags:[victim],CannotHunt:1b}
+0 cmd summon hoglin -6.5 160 8.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}],Tags:[foe]}
+0 cmd summon hoglin -6.5 160 10.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}]}
+45 cmd damage @e[tag=foe,limit=1] 1 mob_attack by @e[tag=victim,limit=1]
+
+case strike_piglin_1v2 160
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 cmd summon piglin -10.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],Tags:[victim],CannotHunt:1b}
+0 cmd summon hoglin -6.5 160 8.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}],Tags:[foe]}
+0 cmd summon hoglin -6.5 160 10.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}]}
+45 cmd damage @e[tag=victim,limit=1] 1 mob_attack by @e[tag=foe,limit=1]
+
+case strike_hoglin_2v2 160
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 cmd summon piglin -10.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],Tags:[victim],CannotHunt:1b}
+0 cmd summon piglin -10.6 160 10.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],CannotHunt:1b}
+0 cmd summon hoglin -6.5 160 8.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}],Tags:[foe]}
+0 cmd summon hoglin -6.5 160 10.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}]}
+45 cmd damage @e[tag=foe,limit=1] 1 mob_attack by @e[tag=victim,limit=1]
+
+case strike_piglin_2v2 160
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 cmd summon piglin -10.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],Tags:[victim],CannotHunt:1b}
+0 cmd summon piglin -10.6 160 10.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],CannotHunt:1b}
+0 cmd summon hoglin -6.5 160 8.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}],Tags:[foe]}
+0 cmd summon hoglin -6.5 160 10.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}]}
+45 cmd damage @e[tag=victim,limit=1] 1 mob_attack by @e[tag=foe,limit=1]
+
+case strike_hoglin_3v1 160
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 cmd summon piglin -10.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],Tags:[victim],CannotHunt:1b}
+0 cmd summon piglin -10.6 160 10.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],CannotHunt:1b}
+0 cmd summon piglin -10.7 160 12.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],CannotHunt:1b}
+0 cmd summon hoglin -6.5 160 8.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}],Tags:[foe]}
+45 cmd damage @e[tag=foe,limit=1] 1 mob_attack by @e[tag=victim,limit=1]
+
+case strike_piglin_3v1 160
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 cmd summon piglin -10.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],Tags:[victim],CannotHunt:1b}
+0 cmd summon piglin -10.6 160 10.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],CannotHunt:1b}
+0 cmd summon piglin -10.7 160 12.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],CannotHunt:1b}
+0 cmd summon hoglin -6.5 160 8.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}],Tags:[foe]}
+45 cmd damage @e[tag=victim,limit=1] 1 mob_attack by @e[tag=foe,limit=1]
+
+case strike_hoglin_1v1 160
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 cmd summon piglin -10.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],Tags:[victim],CannotHunt:1b}
+0 cmd summon hoglin -6.5 160 8.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}],Tags:[foe]}
+45 cmd damage @e[tag=foe,limit=1] 1 mob_attack by @e[tag=victim,limit=1]
+
+case strike_piglin_1v1 160
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 cmd summon piglin -10.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],Tags:[victim],CannotHunt:1b}
+0 cmd summon hoglin -6.5 160 8.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}],Tags:[foe]}
+45 cmd damage @e[tag=victim,limit=1] 1 mob_attack by @e[tag=foe,limit=1]
+
+case strike_hoglin_3v3 160
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 cmd summon piglin -10.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],Tags:[victim],CannotHunt:1b}
+0 cmd summon piglin -10.6 160 10.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],CannotHunt:1b}
+0 cmd summon piglin -10.7 160 12.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],CannotHunt:1b}
+0 cmd summon hoglin -6.5 160 8.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}],Tags:[foe]}
+0 cmd summon hoglin -6.5 160 10.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}]}
+0 cmd summon hoglin -6.5 160 12.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}]}
+45 cmd damage @e[tag=foe,limit=1] 1 mob_attack by @e[tag=victim,limit=1]
+
+case strike_piglin_3v3 160
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 cmd summon piglin -10.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],Tags:[victim],CannotHunt:1b}
+0 cmd summon piglin -10.6 160 10.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],CannotHunt:1b}
+0 cmd summon piglin -10.7 160 12.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],CannotHunt:1b}
+0 cmd summon hoglin -6.5 160 8.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}],Tags:[foe]}
+0 cmd summon hoglin -6.5 160 10.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}]}
+0 cmd summon hoglin -6.5 160 12.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}]}
+45 cmd damage @e[tag=victim,limit=1] 1 mob_attack by @e[tag=foe,limit=1]
+
+case strike_hoglin_2v3 160
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 cmd summon piglin -10.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],Tags:[victim],CannotHunt:1b}
+0 cmd summon piglin -10.6 160 10.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],CannotHunt:1b}
+0 cmd summon hoglin -6.5 160 8.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}],Tags:[foe]}
+0 cmd summon hoglin -6.5 160 10.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}]}
+0 cmd summon hoglin -6.5 160 12.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}]}
+45 cmd damage @e[tag=foe,limit=1] 1 mob_attack by @e[tag=victim,limit=1]
+
+case strike_piglin_2v3 160
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 cmd summon piglin -10.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],Tags:[victim],CannotHunt:1b}
+0 cmd summon piglin -10.6 160 10.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],CannotHunt:1b}
+0 cmd summon hoglin -6.5 160 8.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}],Tags:[foe]}
+0 cmd summon hoglin -6.5 160 10.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}]}
+0 cmd summon hoglin -6.5 160 12.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}]}
+45 cmd damage @e[tag=victim,limit=1] 1 mob_attack by @e[tag=foe,limit=1]
+
+each victim
+case retreat_% 400
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 cmd summon piglin 4.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},Tags:[victim],CannotHunt:1b}
+0 cmd summon hoglin 9.5 160 8.5 {IsImmuneToZombification:1b,Tags:[foe]}
+0 cmd summon hoglin 9.5 160 10.5 {IsImmuneToZombification:1b}
+45 cmd damage @e[tag=%,limit=1] 1 mob_attack by @e[tag=foe,limit=1]
+
+# What they are afraid of
+
+each zombified_piglin zoglin hoglin wither_skeleton wither zombie
+case fear_% 240
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 cmd summon piglin 8.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 8.5 160 12.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],IsBaby:1b}
+0 cmd summon piglin_brute 8.5 160 4.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_axe}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon % 12.5 160 8.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}]}
+200 cmd tp @e[type=%] 30.5 160 8.5
+
+each 13.5 14.0 14.4 14.6 16.5
+case fear_near_% 100
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 cmd summon piglin 8.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon zombified_piglin % 160 8.5 {attributes:[{id:movement_speed,base:0}]}
+
+each 13.5 14.4 16.5
+case fear_young_% 100
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 cmd summon piglin 8.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],IsBaby:1b}
+0 cmd summon hoglin % 160 8.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}]}
+
+case fear_walks 300
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 cmd summon piglin 8.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin 9.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},IsBaby:1b}
+0 cmd summon zombified_piglin 11.5 160 8.5 {attributes:[{id:movement_speed,base:0}]}
+
+case fear_unarmed 200
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 mode 0 survival
+0 cmd item replace entity P0 armor.head with golden_helmet
+0 at 0 8.5 160 5.5
+0 cmd summon piglin 8.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],Tags:[victim]}
+0 cmd summon zombified_piglin 11.5 160 8.5 {attributes:[{id:movement_speed,base:0}]}
+45 cmd damage @e[tag=victim,limit=1] 1 player_attack by P0
+
+each soul_fire soul_torch soul_lantern soul_campfire soul_campfire[lit=false] fire
+case repelled_% 200
+0 fresh
+0 watch activity avoid_target! walk_target nearest_repellent
+0 cmd summon piglin 8.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin 8.5 160 10.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},IsBaby:1b}
+0 cmd summon piglin_brute 6.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_axe}}}
+0 cmd setblock 11 159 8 soul_soil
+0 cmd setblock 11 160 8 %
+
+each 15 16 17
+case repelled_far_% 60
+0 fresh
+0 watch activity nearest_repellent
+0 cmd summon piglin 8.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd setblock % 160 8 soul_campfire
+
+each 156 157 163 164 165
+case repelled_high_% 60
+0 fresh
+0 watch activity nearest_repellent
+0 cmd summon piglin 8.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd setblock 10 % 8 soul_campfire
+
+# How many dance after a hunt, for how long and where
+
+case hunt_crowd 420
+0 fresh
+0 watch activity celebrate_location! dancing! walk_target
+0 cmd summon hoglin 2.5 160 2.5 {IsImmuneToZombification:1b,NoAI:1b,Tags:[prey]}
+0 cmd summon piglin -6.0 160 -4.0 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin -3.8 160 -4.0 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin -1.6 160 -4.0 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin 0.6 160 -4.0 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin 2.8 160 -4.0 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin 5.0 160 -4.0 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin 7.2 160 -4.0 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin 9.4 160 -4.0 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin -6.0 160 -1.4 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin -3.8 160 -1.4 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin -1.6 160 -1.4 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin 0.6 160 -1.4 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin 2.8 160 -1.4 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin 5.0 160 -1.4 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin 7.2 160 -1.4 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin 9.4 160 -1.4 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin -6.0 160 1.2 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin -3.8 160 1.2 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin -1.6 160 1.2 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin 0.6 160 1.2 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin 2.8 160 1.2 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin 5.0 160 1.2 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin 7.2 160 1.2 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin 9.4 160 1.2 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin -6.0 160 3.8 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin -3.8 160 3.8 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin -1.6 160 3.8 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin 0.6 160 3.8 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin 2.8 160 3.8 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin 5.0 160 3.8 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin 7.2 160 3.8 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin 9.4 160 3.8 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin -6.0 160 6.4 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin -3.8 160 6.4 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin -1.6 160 6.4 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin 0.6 160 6.4 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin 2.8 160 6.4 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin 5.0 160 6.4 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin 7.2 160 6.4 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin 9.4 160 6.4 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+40 cmd damage @e[tag=prey,limit=1] 100 mob_attack by @e[type=piglin,limit=1]
+
+# Whether they dance depends on the game time of the kill, and neighbouring
+# ticks nearly always agree. The first two times are on the dancing side of one
+# in ten and the last two aren't.
+each 1006000 1012060 1015260 1020000
+case hunt_dance_% 120 %
+0 fresh
+0 watch activity celebrate_location! dancing! walk_target
+0 cmd summon hoglin 2.5 160 2.5 {IsImmuneToZombification:1b,NoAI:1b,Tags:[prey]}
+0 cmd summon piglin 0.5 160 2.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin 4.5 160 2.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 cmd summon piglin 4.5 160 6.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+40 cmd damage @e[tag=prey,limit=1] 100 mob_attack by @e[type=piglin,limit=1]
+
+# What they say as their mood changes
+
+each gold_ingot golden_sword gold_nugget
+case voice_admire_% 400
+0 fresh
+0 watch activity
+0 cmd summon piglin 2.5 160 2.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+40 cmd summon item 2.5 160 3.5 {Item:{id:%,count:1}}
+
+each piglin piglin_brute hoglin zoglin zombified_piglin
+case voice_calm_% 700
+0 fresh
+0 watch activity attack_target
+0 mode 0 survival
+0 at 0 6.5 160 2.5
+0 cmd summon % 2.5 160 2.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+80 mode 0 creative
+
+case voice_jealous 600
+0 fresh
+0 watch activity
+0 mode 0 survival
+0 cmd item replace entity P0 armor.head with golden_helmet
+0 cmd item replace entity P0 weapon.mainhand with gold_ingot
+0 at 0 6.5 160 2.5
+0 cmd summon piglin 2.5 160 2.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+
+each skeleton wither_skeleton
+case fear_far_% 100
+0 fresh
+0 watch activity avoid_target!
+0 cmd summon piglin 8.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],IsBaby:1b}
+0 cmd summon % 16.5 160 8.5 {NoAI:1b,equipment:{head:{id:iron_helmet}}}
+
+# Whether they need to see each other for any of it
+
+case walled_hunt 200
+0 fresh
+0 watch activity attack_target avoid_target! hunted_recently
+0 cmd fill -12 160 11 -5 163 11 stone
+0 cmd summon hoglin 0.5 160 8.5 {IsImmuneToZombification:1b,NoAI:1b}
+0 cmd summon piglin -8.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -8.5 160 14.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+
+case walled_retreat 160
+0 fresh
+0 watch activity attack_target avoid_target! hunted_recently
+0 cmd fill -12 160 11 -5 163 11 stone
+0 cmd summon piglin -8.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,Tags:[victim],equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -8.5 160 14.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon hoglin -2.5 160 6.5 {IsImmuneToZombification:1b,Tags:[boar],NoAI:1b}
+0 cmd summon hoglin -2.5 160 8.5 {IsImmuneToZombification:1b,NoAI:1b}
+45 cmd damage @e[tag=victim,limit=1] 1 mob_attack by @e[tag=boar,limit=1]
+
+case walled_hoglin 160
+0 fresh
+0 watch activity attack_target avoid_target!
+0 mode 0 survival
+0 at 0 0.5 160 8.5
+0 cmd fill -12 160 11 -5 163 11 stone
+0 cmd summon hoglin -8.5 160 8.5 {IsImmuneToZombification:1b,Tags:[victim],attributes:[{id:movement_speed,base:0},{id:follow_range,base:1}]}
+0 cmd summon hoglin -8.5 160 14.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0},{id:follow_range,base:1}]}
+0 cmd fill -3 160 11 3 163 11 stone
+45 cmd damage @e[tag=victim,limit=1] 1 player_attack by P0
+
+# What a piglin says as it picks up gold, with somebody to hear it
+each gold_ingot golden_sword gold_nugget
+case voice_admire_% 300
+0 fresh
+0 watch activity
+0 at 0 6.5 160 2.5
+0 cmd summon piglin 2.5 160 2.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+40 cmd summon item 2.5 160 3.5 {Item:{id:%,count:1}}
+
+each 7 12 15 18
+case fear_reach_% 60
+0 fresh
+0 watch activity avoid_target!
+0 cmd summon piglin 0.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],IsBaby:1b}
+0 cmd summon wither_skeleton %.5 160 8.5 {NoAI:1b}
+
+each adult baby
+case jealous_% 900
+0 fresh
+0 watch activity
+0 mode 0 creative
+0 cmd item replace entity P0 weapon.offhand with gold_ingot
+0 at 0 6.5 160 2.5
+0 cmd summon piglin 2.5 160 2.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],Tags:[%]}
+
+# Under universal anger a grudge is against everybody, for as long as it lasts.
+
+each 90 330 600 620 660
+case later_% 760
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 cmd gamerule universal_anger true
+0 mode 0 survival
+0 cmd item replace entity P0 armor.head with golden_helmet
+0 at 0 -7.5 160 8.5
+0 mode 1 survival
+0 cmd item replace entity P1 armor.head with golden_helmet
+0 cmd summon piglin -4.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],Tags:[victim]}
+0 cmd summon piglin -1.5 160 10.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin_brute -1.5 160 5.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_axe}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -4.5 160 12.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],IsBaby:1b}
+45 cmd damage @e[tag=victim,limit=1] 1 player_attack by P0
+46 at 0 48.5 160 8.5
+% at 1 3.5 160 8.5
+759 cmd gamerule universal_anger false
+
+case later_off 200
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 cmd gamerule universal_anger true
+0 mode 0 survival
+0 cmd item replace entity P0 armor.head with golden_helmet
+0 at 0 -7.5 160 8.5
+0 mode 1 survival
+0 cmd item replace entity P1 armor.head with golden_helmet
+0 cmd summon piglin -4.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],Tags:[victim]}
+0 cmd summon piglin -1.5 160 10.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin_brute -1.5 160 5.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_axe}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -4.5 160 12.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],IsBaby:1b}
+45 cmd damage @e[tag=victim,limit=1] 1 player_attack by P0
+46 at 0 48.5 160 8.5
+60 cmd gamerule universal_anger false
+90 at 1 3.5 160 8.5
+
+case later_two 300
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 cmd gamerule universal_anger true
+0 mode 0 survival
+0 cmd item replace entity P0 armor.head with golden_helmet
+0 at 0 -7.5 160 8.5
+0 mode 1 survival
+0 cmd item replace entity P1 armor.head with golden_helmet
+0 mode 2 survival
+0 cmd item replace entity P2 armor.head with golden_helmet
+0 cmd summon piglin -4.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],Tags:[victim]}
+0 cmd summon piglin -1.5 160 10.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin_brute -1.5 160 5.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_axe}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -4.5 160 12.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],IsBaby:1b}
+45 cmd damage @e[tag=victim,limit=1] 1 player_attack by P0
+46 at 0 48.5 160 8.5
+90 at 1 6.5 160 8.5
+150 at 2 0.5 160 8.5
+220 at 1 48.5 160 8.5
+299 cmd gamerule universal_anger false
+
+case later_mob 200
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 cmd gamerule universal_anger true
+0 mode 1 survival
+0 cmd item replace entity P1 armor.head with golden_helmet
+0 cmd summon piglin -4.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],Tags:[victim]}
+0 cmd summon piglin -1.5 160 10.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin_brute -1.5 160 5.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_axe}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -4.5 160 12.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],IsBaby:1b}
+0 cmd summon zombie -7.5 160 8.5 {Tags:[foe],NoAI:1b,IsBaby:0b,equipment:{head:{id:iron_helmet}}}
+45 cmd damage @e[tag=victim,limit=1] 1 mob_attack by @e[tag=foe,limit=1]
+60 cmd kill @e[tag=foe]
+90 at 1 3.5 160 8.5
+199 cmd gamerule universal_anger false
+
+case later_saved 200
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 cmd gamerule universal_anger true
+0 mode 0 survival
+0 cmd item replace entity P0 armor.head with golden_helmet
+0 at 0 -7.5 160 8.5
+0 mode 1 survival
+0 cmd item replace entity P1 armor.head with golden_helmet
+0 cmd summon piglin -4.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],Tags:[victim]}
+0 cmd summon piglin -1.5 160 10.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin_brute -1.5 160 5.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_axe}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -4.5 160 12.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],IsBaby:1b}
+45 cmd damage @e[tag=victim,limit=1] 1 player_attack by P0
+46 at 0 48.5 160 8.5
+60 restore
+90 at 1 3.5 160 8.5
+199 cmd gamerule universal_anger false
+
+case later_both 300
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 cmd gamerule universal_anger true
+0 mode 0 survival
+0 cmd item replace entity P0 armor.head with golden_helmet
+0 at 0 -7.5 160 8.5
+0 mode 1 survival
+0 cmd item replace entity P1 armor.head with golden_helmet
+0 cmd summon piglin -4.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],Tags:[victim]}
+0 cmd summon piglin -1.5 160 10.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin_brute -1.5 160 5.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_axe}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -4.5 160 12.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],IsBaby:1b}
+45 cmd damage @e[tag=victim,limit=1] 1 player_attack by P0
+70 at 0 0.5 160 8.5
+110 at 1 -6.5 160 8.5
+170 at 1 6.5 160 8.5
+299 cmd gamerule universal_anger false
+
+# Without a grudge it is whoever is nearest at each look.
+case nearer_bare 200
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 mode 0 survival
+0 at 0 -7.5 160 8.5
+0 mode 1 survival
+0 cmd summon piglin -0.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin_brute -0.5 160 11.5 {IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_axe}},attributes:[{id:movement_speed,base:0}]}
+60 at 1 3.5 160 9.5
+130 at 1 48.5 160 8.5
+
+# What becomes of a grudge once its player has died.
+
+case forgive_true_near 260
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 cmd gamerule forgive_dead_players true
+0 cmd gamerule keep_inventory true
+0 mode 0 survival
+0 cmd item replace entity P0 armor.head with golden_helmet
+0 at 0 -7.5 160 8.5
+0 cmd summon piglin -4.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],Tags:[victim]}
+0 cmd summon piglin -1.5 160 10.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin_brute -1.5 160 5.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_axe}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -4.5 160 12.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],IsBaby:1b}
+45 cmd damage @e[tag=victim,limit=1] 1 player_attack by P0
+80 cmd kill P0
+100 respawn 0
+101 mode 0 survival
+101 cmd item replace entity P0 armor.head with golden_helmet
+120 at 0 -7.5 160 8.5
+259 cmd gamerule forgive_dead_players true
+
+case forgive_true_away 260
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 cmd gamerule forgive_dead_players true
+0 cmd gamerule keep_inventory true
+0 mode 0 survival
+0 cmd item replace entity P0 armor.head with golden_helmet
+0 at 0 -7.5 160 8.5
+0 cmd summon piglin -4.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],Tags:[victim]}
+0 cmd summon piglin -1.5 160 10.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin_brute -1.5 160 5.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_axe}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -4.5 160 12.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],IsBaby:1b}
+45 cmd damage @e[tag=victim,limit=1] 1 player_attack by P0
+60 at 0 48.5 160 8.5
+80 cmd kill P0
+100 respawn 0
+101 mode 0 survival
+101 cmd item replace entity P0 armor.head with golden_helmet
+120 at 0 -7.5 160 8.5
+259 cmd gamerule forgive_dead_players true
+
+case forgive_false_near 260
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 cmd gamerule forgive_dead_players false
+0 cmd gamerule keep_inventory true
+0 mode 0 survival
+0 cmd item replace entity P0 armor.head with golden_helmet
+0 at 0 -7.5 160 8.5
+0 cmd summon piglin -4.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],Tags:[victim]}
+0 cmd summon piglin -1.5 160 10.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin_brute -1.5 160 5.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_axe}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -4.5 160 12.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],IsBaby:1b}
+45 cmd damage @e[tag=victim,limit=1] 1 player_attack by P0
+80 cmd kill P0
+100 respawn 0
+101 mode 0 survival
+101 cmd item replace entity P0 armor.head with golden_helmet
+120 at 0 -7.5 160 8.5
+259 cmd gamerule forgive_dead_players true
+
+case forgive_false_away 260
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 cmd gamerule forgive_dead_players false
+0 cmd gamerule keep_inventory true
+0 mode 0 survival
+0 cmd item replace entity P0 armor.head with golden_helmet
+0 at 0 -7.5 160 8.5
+0 cmd summon piglin -4.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],Tags:[victim]}
+0 cmd summon piglin -1.5 160 10.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin_brute -1.5 160 5.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_axe}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -4.5 160 12.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],IsBaby:1b}
+45 cmd damage @e[tag=victim,limit=1] 1 player_attack by P0
+60 at 0 48.5 160 8.5
+80 cmd kill P0
+100 respawn 0
+101 mode 0 survival
+101 cmd item replace entity P0 armor.head with golden_helmet
+120 at 0 -7.5 160 8.5
+259 cmd gamerule forgive_dead_players true
+
+case forgive_universal 300
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 cmd gamerule universal_anger true
+0 cmd gamerule keep_inventory true
+0 mode 0 survival
+0 cmd item replace entity P0 armor.head with golden_helmet
+0 at 0 -7.5 160 8.5
+0 mode 1 survival
+0 cmd item replace entity P1 armor.head with golden_helmet
+0 cmd summon piglin -4.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],Tags:[victim]}
+0 cmd summon piglin -1.5 160 10.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin_brute -1.5 160 5.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_axe}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -4.5 160 12.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],IsBaby:1b}
+45 cmd damage @e[tag=victim,limit=1] 1 player_attack by P0
+80 cmd kill P0
+100 respawn 0
+101 mode 0 survival
+101 cmd item replace entity P0 armor.head with golden_helmet
+120 at 0 -7.5 160 8.5
+180 at 1 3.5 160 8.5
+299 cmd gamerule universal_anger false
+
+case forgive_hidden 260
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 cmd gamerule keep_inventory true
+0 mode 0 survival
+0 cmd item replace entity P0 armor.head with golden_helmet
+0 at 0 -7.5 160 8.5
+0 cmd summon piglin -4.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],Tags:[victim]}
+0 cmd summon piglin -1.5 160 10.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin_brute -1.5 160 5.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_axe}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -4.5 160 12.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],IsBaby:1b}
+45 cmd damage @e[tag=victim,limit=1] 1 player_attack by P0
+60 cmd fill -6 160 6 -6 163 11 stone
+80 cmd kill P0
+90 cmd fill -6 160 6 -6 163 11 air
+100 respawn 0
+101 mode 0 survival
+101 cmd item replace entity P0 armor.head with golden_helmet
+120 at 0 -7.5 160 8.5
+259 cmd gamerule forgive_dead_players true
+
+# A player eight blocks off, inside or outside its follow range.
+
+each 4 6 7 7.5 9 10 12
+case range_% 100
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 mode 0 survival
+0 at 0 8.5 160 8.5
+0 cmd summon piglin 0.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0},{id:follow_range,base:%d}]}
+
+each 4 7 9 12
+case range_hit_% 160
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 mode 0 survival
+0 cmd item replace entity P0 armor.head with golden_helmet
+0 at 0 -7.5 160 8.5
+0 cmd summon piglin -5.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,Tags:[victim],equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0},{id:follow_range,base:%d}]}
+0 cmd summon piglin 0.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0},{id:follow_range,base:%d}]}
+45 cmd damage @e[tag=victim,limit=1] 1 player_attack by P0
+
+# Gold and what else is on its mind.
+
+case admire_fear_still 300
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing! admiring_item!
+0 cmd summon piglin 8.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+20 cmd summon item 8.5 160 8.5 {Item:{id:gold_ingot,count:1},PickupDelay:1s}
+50 cmd summon zombified_piglin 11.5 160 8.5 {IsBaby:0b,attributes:[{id:movement_speed,base:0}]}
+
+case flee_gold_still 200
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing! admiring_item!
+0 cmd summon piglin 8.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon zombified_piglin 11.5 160 8.5 {IsBaby:0b,attributes:[{id:movement_speed,base:0}]}
+50 cmd summon item 5.5 160 8.5 {Item:{id:gold_ingot,count:1},PickupDelay:0s}
+
+case flee_gold_feet_still 260
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing! admiring_item!
+0 cmd summon piglin 8.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon zombified_piglin 11.5 160 8.5 {IsBaby:0b,attributes:[{id:movement_speed,base:0}]}
+60 cmd execute at @e[type=piglin] run summon item ~ ~ ~ {Item:{id:gold_ingot,count:1},PickupDelay:0s}
+
+case flee_young_gold_still 200
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing! admiring_item!
+0 cmd summon piglin 8.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],IsBaby:1b}
+0 cmd summon zombified_piglin 11.5 160 8.5 {IsBaby:0b,attributes:[{id:movement_speed,base:0}]}
+50 cmd summon item 5.5 160 8.5 {Item:{id:gold_ingot,count:1},PickupDelay:0s}
+
+case gold_first_still 200
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing! admiring_item!
+0 cmd summon piglin 8.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon item 3.5 160 8.5 {Item:{id:gold_ingot,count:1},PickupDelay:0s}
+40 cmd summon zombified_piglin 11.5 160 8.5 {IsBaby:0b,attributes:[{id:movement_speed,base:0}]}
+
+case admire_clock 200
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing! admiring_item!
+0 cmd summon piglin 8.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],Brain:{memories:{"minecraft:hunted_recently":{value:true,ttl:100L}}}}
+20 cmd summon item 8.5 160 8.5 {Item:{id:gold_ingot,count:1},PickupDelay:0s}
+
+case admire_nemesis 260
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing! admiring_item!
+0 cmd summon piglin 8.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+20 cmd summon item 8.5 160 8.5 {Item:{id:gold_ingot,count:1},PickupDelay:1s}
+50 cmd summon wither_skeleton 13.5 160 8.5 {NoAI:1b}
+
+case admire_player 260
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing! admiring_item!
+0 cmd summon piglin 8.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 mode 0 survival
+20 cmd summon item 8.5 160 8.5 {Item:{id:gold_ingot,count:1},PickupDelay:0s}
+50 at 0 13.5 160 8.5
+
+case admire_hunt 260
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing! admiring_item!
+0 cmd summon piglin 8.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+20 cmd summon item 8.5 160 8.5 {Item:{id:gold_ingot,count:1},PickupDelay:1s}
+50 cmd summon hoglin 15.5 160 8.5 {IsImmuneToZombification:1b,NoAI:1b}
+
+case angry_gold 260
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing! admiring_item!
+0 cmd summon piglin 8.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 mode 0 survival
+0 at 0 13.5 160 8.5
+60 cmd summon item 8.5 160 8.5 {Item:{id:gold_ingot,count:1},PickupDelay:0s}
+
+case angry_gold_far 260
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing! admiring_item!
+0 cmd summon piglin 8.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+0 mode 0 survival
+0 at 0 13.5 160 8.5
+40 cmd summon item 5.5 160 8.5 {Item:{id:gold_ingot,count:1},PickupDelay:0s}
+
+case blow_gold 260
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing! admiring_item!
+0 mode 0 survival
+0 cmd item replace entity P0 armor.head with golden_helmet
+0 at 0 11.5 160 8.5
+0 cmd summon piglin 8.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},IsBaby:1b,Tags:[victim]}
+45 cmd damage @e[tag=victim,limit=1] 1 player_attack by P0
+47 cmd summon item 4.5 160 8.5 {Item:{id:gold_ingot,count:1},PickupDelay:0s}
+
+case gold_gone 200
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing! admiring_item!
+0 cmd summon piglin -0.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+40 cmd summon item 4.5 160 8.5 {Item:{id:gold_ingot,count:1},PickupDelay:0s,Tags:[gold]}
+100 cmd kill @e[type=item]
+150 mode 0 survival
+150 at 0 -8.5 160 8.5
+
+case gold_still 240
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing! admiring_item!
+0 mode 0 survival
+0 at 0 -8.5 160 8.5
+0 cmd summon piglin -0.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+40 cmd summon item 3.5 160 8.5 {Item:{id:gold_ingot,count:1},PickupDelay:0s,Tags:[gold]}
+
+# It gives up on gold it can't get to.
+case gold_sulk 400
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing! admiring_item!
+0 cmd summon piglin -0.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+40 cmd summon item 3.5 160 8.5 {Item:{id:gold_ingot,count:1},PickupDelay:0s}

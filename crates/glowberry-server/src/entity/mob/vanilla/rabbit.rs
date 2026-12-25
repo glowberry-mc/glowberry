@@ -89,10 +89,7 @@ pub(super) static RABBIT: MobType = MobType {
     appearance: None,
     voice: None,
     initial_state: [0; 5],
-    sounds: &MobSounds {
-        step: "",
-        ..sounds!("rabbit")
-    },
+    sounds: &sounds!("rabbit", BLOCK),
     hooks: MobHooks {
         goal: Some(crate::game::Game::rabbit_goal),
         prepare_step: Some(crate::game::Game::rabbit_jump),
@@ -106,7 +103,6 @@ pub(super) static RABBIT: MobType = MobType {
             let [x, y, z] = mob.pos;
             x.floor() as i32 == node.x && z.floor() as i32 == node.z && y >= f64::from(node.y) + 0.5
         }),
-        block_steps: true,
         scaled_attributes: &[
             (
                 "minecraft:armor",

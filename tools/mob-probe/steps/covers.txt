@@ -1,0 +1,15 @@
+# Every mob over a carpet on planks and over petals on planks, and up a vine.
+
+each mobs
+case carpet_%
+fill -10 -1 -4 10 -1 4 oak_planks
+fill -10 0 -4 10 0 4 white_carpet
+mob % -8.5 0.0625 0.5 {NoAI:1b}
+move 6 0.4 -0.08 0
+
+each mobs
+case petals_%
+fill -10 -1 -4 10 -1 4 oak_planks
+fill -10 0 -4 10 0 4 pink_petals
+mob % -8.5 0.0 0.5 {NoAI:1b}
+move 6 0.4 -0.08 0

@@ -1,0 +1,260 @@
+import java.io.PrintWriter;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import net.minecraft.SharedConstants;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.*;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.MoverType;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.gameevent.BlockPositionSource;
+import net.minecraft.world.level.gameevent.GameEvent;
+import net.minecraft.world.level.gameevent.GameEventListener;
+import net.minecraft.world.level.gameevent.PositionSource;
+import net.minecraft.world.level.gamerules.GameRules;
+import net.minecraft.world.level.storage.LevelStorageSource;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * Moves mobs and players by fixed amounts and writes down what somebody
+ * standing by hears, along with the game events. The script is copied into
+ * the recording, so the replay needs nothing else.
+ */
+public final class StepProbe {
+    static final BlockPos SITE = new BlockPos(0, 100, 0);
+    static PrintWriter out;
+    static ServerLevel world;
+    static Entity mover;
+    static Listener walker, near, far;
+    static final List<String> heard = new ArrayList<>();
+
+    public static void main(String[] args) {
+        try {
+            SharedConstants.tryDetectVersion();
+            Bootstrap.bootStrap();
+            var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("steps");
+            var server = RaidProbe.server = RaidProbe.create(storage);
+            var initialise = MinecraftServer.class.getDeclaredMethod("createLevels");
+            initialise.setAccessible(true);
+            initialise.invoke(server);
+            world = RaidProbe.world = server.overworld();
+            RaidProbe.ticking.add(world);
+            var rules = world.getGameRules();
+            rules.set(GameRules.SPAWN_MOBS, false, server);
+            rules.set(GameRules.ADVANCE_TIME, false, server);
+            rules.set(GameRules.ADVANCE_WEATHER, false, server);
+            rules.set(GameRules.RANDOM_TICK_SPEED, 0, server);
+            server.setDifficulty(Difficulty.NORMAL, true);
+            server.getPlayerList().setViewDistance(3);
+            server.getPlayerList().setSimulationDistance(3);
+            RaidProbe.command("time set noon");
+            RaidProbe.force(world, 3);
+            for (int x = -1; x <= 1; x++) for (int z = -1; z <= 1; z++) for (int y = 80; y <= 128; y += 16) {
+                var at = new BlockPos(x * 16 + 8, y + 8, z * 16 + 8);
+                world.getChunk(at).getListenerRegistry(at.getY() >> 4).register(new Ear(at));
+            }
+            walker = new Listener("Walker", 0.5, 100, 40.5);
+            near = new Listener("Near", 0.5, 100, 3.5);
+            far = new Listener("Far", 0.5, 100, 16.6);
+            for (var script : args) {
+                try (var file = new PrintWriter(Files.newBufferedWriter(Path.of(Path.of(script).getFileName().toString())))) {
+                    out = file;
+                    play(Path.of(script));
+                }
+            }
+        } catch (Throwable failure) {
+            failure.printStackTrace();
+            System.exit(1);
+        }
+        System.exit(0);
+    }
+
+    static void play(Path script) throws Exception {
+        List<String> each = List.of(""), next = each;
+        var lines = new ArrayList<String>();
+        var all = new ArrayList<>(Files.readAllLines(script));
+        all.add("case");
+        for (var line : all) {
+            line = line.strip();
+            if (line.isEmpty() || line.startsWith("#")) continue;
+            if (line.startsWith("case")) {
+                for (var word : each) if (!lines.isEmpty()) plot(lines, word);
+                lines.clear();
+                each = next;
+                next = List.of("");
+                lines.add(line);
+            } else if (line.startsWith("each ")) {
+                next = line.equals("each mobs") ? mobs() : List.of(line.substring(5).split(" "));
+            } else lines.add(line);
+        }
+    }
+
+    /** Every living thing a world can hold, bar players. */
+    static List<String> mobs() {
+        var found = new ArrayList<String>();
+        for (var type : BuiltInRegistries.ENTITY_TYPE) {
+            var made = type.create(world, EntitySpawnReason.COMMAND);
+            if (made instanceof Mob) found.add(BuiltInRegistries.ENTITY_TYPE.getKey(type).getPath());
+        }
+        java.util.Collections.sort(found);
+        return found;
+    }
+
+    static void plot(List<String> lines, String word) throws Exception {
+        clean();
+        for (var raw : lines) {
+            var line = raw.replace("%", word);
+            out.println(line);
+            var f = line.split(" ");
+            switch (f[0]) {
+                case "case" -> {}
+                // set x y z block, relative to the site; fill takes two corners
+                case "set" -> RaidProbe.command("setblock " + place(f, 1) + " " + f[4] + " strict");
+                case "fill" -> RaidProbe.command("fill " + place(f, 1) + " " + place(f, 4) + " " + f[7] + " strict");
+                case "cmd" -> { RaidProbe.command(line.substring(4)); tick(); report(); }
+                // mob type x y z nbt
+                case "mob" -> {
+                    var ids = new java.util.HashSet<Integer>();
+                    for (var entity : world.getAllEntities()) ids.add(entity.getId());
+                    RaidProbe.command("summon " + f[1] + " " + place(f, 2) + " " + line.split(" ", 6)[5]);
+                    for (var entity : world.getAllEntities()) if (!ids.contains(entity.getId()) && !entity.isPassenger()) mover = entity;
+                    // Let it touch down and learn what it stands in.
+                    RaidProbe.step();
+                    hush();
+                }
+                // player x y z mode [sneak] [sprint] [swim] [fly] [heavy]
+                case "player" -> {
+                    var p = walker.player;
+                    p.setGameMode(GameType.byName(f[4]));
+                    p.setPos(real(f[1], 0), real(f[2], 1), real(f[3], 2));
+                    p.getAbilities().flying = line.contains(" fly");
+                    p.setNoGravity(!line.contains(" heavy"));
+                    p.setShiftKeyDown(line.contains(" sneak"));
+                    p.setSprinting(line.contains(" sprint"));
+                    if (p.isShiftKeyDown()) p.connection.handlePlayerInput(new ServerboundPlayerInputPacket(
+                        new net.minecraft.world.entity.player.Input(false, false, false, false, false, true, false)));
+                    else p.connection.handlePlayerInput(new ServerboundPlayerInputPacket(net.minecraft.world.entity.player.Input.EMPTY));
+                    mover = p;
+                    RaidProbe.step();
+                    hush();
+                }
+                // vel dx dy dz: what it is going at when it next looks around
+                case "vel" -> mover.setDeltaMovement(new Vec3(Double.parseDouble(f[1]), Double.parseDouble(f[2]), Double.parseDouble(f[3])));
+                // move times dx dy dz
+                case "move" -> {
+                    var by = new Vec3(Double.parseDouble(f[2]), Double.parseDouble(f[3]), Double.parseDouble(f[4]));
+                    for (int i = 0; i < Integer.parseInt(f[1]); i++) { tick(); go(by); report(); }
+                }
+                // walk times dx dy dz ground, as the player's own client reports it
+                case "walk" -> {
+                    var by = new Vec3(Double.parseDouble(f[2]), Double.parseDouble(f[3]), Double.parseDouble(f[4]));
+                    for (int i = 0; i < Integer.parseInt(f[1]); i++) { tick(); stride(by, f[5].equals("true")); report(); }
+                }
+                case "wait" -> { for (int i = 0; i < Integer.parseInt(f[1]); i++) { tick(); report(); } }
+                default -> throw new IllegalArgumentException(line);
+            }
+        }
+        out.println();
+    }
+
+    static void tick() throws Exception { RaidProbe.step(); }
+
+    static void go(Vec3 by) { mover.move(MoverType.SELF, by); }
+
+    static void stride(Vec3 by, boolean ground) throws Exception {
+        var p = walker.player;
+        var listener = net.minecraft.server.network.ServerGamePacketListenerImpl.class;
+        for (var name : new String[]{"awaitingPositionFromClient", "receivedPositionThisTick"}) {
+            var field = listener.getDeclaredField(name);
+            field.setAccessible(true);
+            if (field.getType() == boolean.class) field.setBoolean(p.connection, false);
+            else field.set(p.connection, null);
+        }
+        var to = p.position().add(by);
+        p.connection.handleMovePlayer(new ServerboundMovePlayerPacket.Pos(to.x, to.y, to.z, ground, false));
+    }
+
+    static void report() {
+        var at = mover == null ? Vec3.ZERO : mover.position();
+        out.print("t " + at.x + " " + at.y + " " + at.z + " " + (mover != null && mover.onGround()) + "\n");
+        heard.forEach(out::println);
+        heard.clear();
+    }
+
+    static void hush() { heard.clear(); }
+
+    static void clean() throws Exception {
+        var gone = new ArrayList<Entity>();
+        for (var entity : world.getAllEntities()) if (!(entity instanceof net.minecraft.world.entity.player.Player)) gone.add(entity);
+        gone.forEach(Entity::discard);
+        mover = null;
+        for (var c : List.of(walker, near, far)) {
+            c.player.setGameMode(GameType.SPECTATOR);
+            c.player.setPos(c.home);
+            c.player.setDeltaMovement(Vec3.ZERO);
+        }
+        RaidProbe.command("fill -14 96 -8 14 98 8 air strict");
+        RaidProbe.command("fill -14 99 -8 14 99 8 stone strict");
+        RaidProbe.command("fill -14 100 -8 14 116 8 air strict");
+        for (int i = 0; i < 3; i++) RaidProbe.step();
+        hush();
+    }
+
+    static double real(String text, int axis) {
+        return Double.parseDouble(text) + (axis == 1 ? SITE.getY() : 0);
+    }
+
+    static String place(String[] f, int from) {
+        return f[from] + " " + (f[from + 1].contains(".") ? Double.toString(real(f[from + 1], 1)) : Integer.toString(Integer.parseInt(f[from + 1]) + SITE.getY()))
+            + " " + f[from + 2];
+    }
+
+    record Ear(BlockPos at) implements GameEventListener {
+        @Override public PositionSource getListenerSource() { return new BlockPositionSource(at); }
+        @Override public int getListenerRadius() { return 16; }
+        @Override public boolean handleGameEvent(ServerLevel level, Holder<GameEvent> event, GameEvent.Context context, Vec3 pos) {
+            var where = BlockPos.containing(pos);
+            if (where.getY() >> 4 != at.getY() >> 4 || where.getX() >> 4 != at.getX() >> 4 || where.getZ() >> 4 != at.getZ() >> 4) return false;
+            var name = event.unwrapKey().orElseThrow().identifier().getPath();
+            if (!name.startsWith("block_")) heard.add("event " + name + " " + pos.x + " " + pos.y + " " + pos.z + " "
+                + (context.affectedState() == null ? "-" : BuiltInRegistries.BLOCK.getKey(context.affectedState().getBlock()).getPath()));
+            return false;
+        }
+    }
+
+    static final class Listener extends RaidProbe.Client {
+        final Vec3 home;
+
+        Listener(String name, double x, double y, double z) {
+            super(name);
+            home = new Vec3(x, y, z);
+            join(world, x, y, z);
+        }
+
+        @Override public void send(Packet<?> packet, io.netty.channel.ChannelFutureListener listener, boolean flush) {
+            switch (packet) {
+                case ClientboundBundlePacket bundle -> bundle.subPackets().forEach(this::send);
+                case ClientboundSoundPacket p -> heard.add("sound " + name.toLowerCase(java.util.Locale.ROOT) + " " + p.getSound().value().location().getPath() + " "
+                    + p.getSource().getName() + " " + p.getX() + " " + p.getY() + " " + p.getZ() + " " + p.getVolume() + " " + p.getPitch());
+                case ClientboundSoundEntityPacket p -> heard.add("voice " + name.toLowerCase(java.util.Locale.ROOT) + " " + p.getSound().value().location().getPath() + " "
+                    + p.getSource().getName() + " " + p.getVolume() + " " + p.getPitch());
+                default -> {}
+            }
+        }
+    }
+}

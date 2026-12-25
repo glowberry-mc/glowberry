@@ -3,11 +3,12 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use glowberry_data::SoundEventId;
 use glowberry_nbt::Compound;
 use glowberry_protocol::{
     Clientbound, Reader,
     packets::{
-        block::{EntitySound, LevelEvent},
+        block::{EntitySound, LevelEvent, Sound},
         play::EntityEvent,
     },
 };

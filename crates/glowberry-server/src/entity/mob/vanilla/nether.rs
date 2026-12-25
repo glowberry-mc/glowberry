@@ -60,7 +60,10 @@ pub(super) static ZOMBIFIED_PIGLIN: MobType = MobType {
     appearance: None,
     voice: None,
     initial_state: [0; 5],
-    sounds: &sounds!("zombified_piglin"),
+    sounds: &MobSounds {
+        step: "minecraft:entity.zombie.step",
+        ..sounds!("zombified_piglin")
+    },
     hooks: MobHooks {
         raids_eggs: true,
         breaks_doors: true,
@@ -236,8 +239,18 @@ pub(super) const HOGLIN_TYPE: MobType = MobType {
     appearance: None,
     voice: None,
     initial_state: [0; 5],
-    sounds: &sounds!("hoglin"),
+    sounds: &MobSounds {
+        noises: |_| &Noises {
+            small_fall: Noises::NEUTRAL.small_fall,
+            big_fall: Noises::NEUTRAL.big_fall,
+            ..Noises::HOSTILE
+        },
+        ..sounds!("hoglin")
+    },
     hooks: MobHooks {
+        comfort: Some(Comfort::Anywhere),
+        social: true,
+        sound: Some(company::hoglin_sound),
         knockback_resistance: 0.6_f32 as f64,
         metadata: Some(|mob, values| {
             values.extend([
@@ -273,6 +286,7 @@ pub(super) static ZOGLIN_TYPE: MobType = MobType {
     food: None,
     sounds: &sounds!("zoglin"),
     hooks: MobHooks {
+        lit_spawner: true,
         knockback_resistance: 0.6_f32 as f64,
         metadata: Some(|mob, values| values.push((16, EntityData::Bool(mob.age < 0)))),
         read_field: Some(read_baby),
@@ -411,12 +425,15 @@ pub(super) const PIGLIN_TYPE: MobType = MobType {
     sounds: &sounds!("piglin"),
     hooks: MobHooks {
         pockets: 8,
+        social: true,
+        sound: Some(company::piglin_sound),
         can_target_player: Some(crate::game::mobs::nether::piglin_may_target),
         metadata: Some(|mob, values| {
             values.extend([
                 (16, EntityData::Bool(immune_to_conversion(mob))),
                 (17, EntityData::Bool(mob.age < 0)),
                 (18, EntityData::Bool(mob.state[3] != 0)),
+                (19, EntityData::Bool(company::dances(mob))),
             ]);
         }),
         read_field: Some(|mob, key, value| match key {
@@ -502,7 +519,12 @@ fn compound_child<'a>(parent: &'a mut Compound, name: &str) -> &'a mut Compound 
     parent.compound_mut(name).unwrap()
 }
 
-pub fn remember(mob: &mut Mob, name: &str, value: impl Into<Tag>, ttl: Option<i64>) {
+pub fn remember<'a>(
+    mob: &'a mut Mob,
+    name: &str,
+    value: impl Into<Tag>,
+    ttl: Option<i64>,
+) -> &'a mut Compound {
     let extra = Arc::make_mut(mob.extra.get_or_insert_with(Default::default));
     let brain = compound_child(extra, "Brain");
     let memories = compound_child(brain, "memories");
@@ -511,6 +533,7 @@ pub fn remember(mob: &mut Mob, name: &str, value: impl Into<Tag>, ttl: Option<i6
         entry.insert("ttl", ttl);
     }
     memories.insert(name, entry);
+    memories.compound_mut(name).unwrap()
 }
 
 pub fn tick_memory(mob: &mut Mob, name: &str) -> bool {
@@ -614,9 +637,12 @@ pub(super) static BRUTE_TYPE: MobType = MobType {
     natural_spawn: None,
     sounds: &sounds!("piglin_brute"),
     hooks: MobHooks {
+        lit_spawner: true,
         metadata: Some(|mob, values| {
             values.push((16, EntityData::Bool(immune_to_conversion(mob))))
         }),
+        social: true,
+        sound: Some(company::brute_sound),
         read_field: Some(read_conversion),
         write_fields: Some(write_conversion),
         picks_up_loot: true,

@@ -128,7 +128,7 @@ const VINDICATOR: MobType = MobType {
         melee: Some(melee(5., 1.)),
         ..HOSTILE
     }),
-    sounds: &sounds!("vindicator"),
+    sounds: &sounds!("vindicator", BLOCK),
     hooks: MobHooks {
         attack: Some(AttackGoal::Raider(Role::Vindicator)),
         opens_doors: Some(|mob| raid(mob).is_some()),
@@ -149,8 +149,9 @@ const ARCHER: MobType = MobType {
         }),
         ..HOSTILE
     }),
-    sounds: &sounds!("pillager"),
+    sounds: &sounds!("pillager", BLOCK),
     hooks: MobHooks {
+        comfort: Some(Comfort::Anywhere),
         pockets: 5,
         cluster_limit: 1,
         equipment_pickup: EquipmentPickup::None,
@@ -176,7 +177,7 @@ const EVOKER: MobType = MobType {
         experience: 10,
         ..HOSTILE
     }),
-    sounds: &sounds!("evoker"),
+    sounds: &sounds!("evoker", BLOCK),
     hooks: MobHooks {
         attack: Some(AttackGoal::Raider(Role::Evoker)),
         metadata: Some(|mob, values| values.push((17, EntityData::Byte(mob.state[1])))),
@@ -193,7 +194,7 @@ const ILLUSIONER: MobType = MobType {
         ranged: Some(skeleton::BOW),
         ..HOSTILE
     }),
-    sounds: &sounds!("illusioner"),
+    sounds: &sounds!("illusioner", BLOCK),
     hooks: MobHooks {
         attack: Some(AttackGoal::Raider(Role::Illusioner)),
         ..RAIDER
@@ -233,6 +234,7 @@ const RAVAGER: MobType = MobType {
     sounds: &sounds!("ravager"),
     hooks: MobHooks {
         attack: Some(AttackGoal::Raider(Role::Ravager)),
+        elbows_in: true,
         knockback_resistance: 0.75,
         speed_bonus: Some(|m| {
             f64::from(u16::from_ne_bytes([m.state[3], m.state[4]])) / 180_000. - m.ty.speed
@@ -265,8 +267,11 @@ const IRON_GOLEM: MobType = MobType {
         hurt: "minecraft:entity.iron_golem.hurt",
         death: "minecraft:entity.iron_golem.death",
         step: "minecraft:entity.iron_golem.step",
+        footstep: Footstep::Own(1.),
+        ..MobSounds::OWN
     },
     hooks: MobHooks {
+        comfort: Some(Comfort::Footing),
         experience: Some(|_, _| 0),
         neutral: Some(NeutralAnger {
             can_anger: Some(|mob| mob.state[0] == 0),
@@ -315,9 +320,12 @@ const GIANT: MobType = MobType {
         ambient: "",
         hurt: "minecraft:entity.hostile.hurt",
         death: "minecraft:entity.hostile.death",
-        step: "",
+        ..MobSounds::BLOCK
     },
-    hooks: MobHooks::DEFAULT,
+    hooks: MobHooks {
+        comfort: Some(Comfort::Light),
+        ..MobHooks::DEFAULT
+    },
     ..skeleton::SKELETON
 };
 
@@ -335,7 +343,7 @@ const SPIRIT: MobType = MobType {
         ..HOSTILE
     }),
     natural_spawn: None,
-    sounds: &sounds!("vex"),
+    sounds: &sounds!("vex", BLOCK),
     hooks: MobHooks {
         attack: Some(AttackGoal::Vex),
         flight: Some(FlightGoal::Charge),
@@ -513,7 +521,7 @@ const SNOW_GOLEM: MobType = MobType {
         ambient: "minecraft:entity.snow_golem.ambient",
         hurt: "minecraft:entity.snow_golem.hurt",
         death: "minecraft:entity.snow_golem.death",
-        step: "",
+        ..MobSounds::BLOCK
     },
     hooks: MobHooks {
         no_young: true,

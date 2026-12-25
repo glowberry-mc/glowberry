@@ -34,8 +34,7 @@ pub(super) const VILLAGER: MobType = MobType {
         ambient: "minecraft:entity.villager.ambient",
         hurt: "minecraft:entity.villager.hurt",
         death: "minecraft:entity.villager.death",
-        // Villagers step with the block's own sound, which mobs don't play yet.
-        step: "",
+        ..MobSounds::BLOCK
     },
     hooks: MobHooks {
         experience: Some(|_, _| 0),

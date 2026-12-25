@@ -72,6 +72,8 @@ pub(super) static GOLEM: MobType = MobType {
         hurt: "minecraft:entity.copper_golem.hurt",
         death: "minecraft:entity.copper_golem.death",
         step: "minecraft:entity.copper_golem.step",
+        footstep: Footstep::Own(1.),
+        ..MobSounds::OWN
     },
     hooks: MobHooks {
         partial_visits: true,

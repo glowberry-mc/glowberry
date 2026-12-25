@@ -76,6 +76,7 @@ impl Rules {
                 _ if name.ends_with("_shelf") => rules.register(block, &display::SHELF),
                 "hay_block" => rules.register_landing(block, LandingRule::Cushioned),
                 "honey_block" => rules.register_landing(block, LandingRule::Sticky),
+                "powder_snow" => rules.register_landing(block, LandingRule::Powder),
                 "slime_block" => rules.register_landing(block, LandingRule::Slime),
                 _ if glowberry_data::tags::block::BEDS.contains(block.0) => {
                     rules.register_landing(block, LandingRule::Bed)

@@ -37,8 +37,9 @@ pub(super) enum Intent {
     Ranged = 8,
 }
 
-/// Packs the optional queued replan goal and last tick's horizontal collision
-/// into a single byte so `Mob` stays 280 bytes.
+/// Packs the optional queued replan goal, last tick's horizontal collision and
+/// whether that tick started in water into a single byte so `Mob` stays 280
+/// bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct NavState(u8);
 
@@ -46,6 +47,7 @@ impl NavState {
     const NONE: u8 = 0x0f;
     const GOAL_MASK: u8 = 0x0f;
     const HORIZONTAL_COLLISION: u8 = 0x80;
+    const WET: u8 = 0x40;
 
     pub(super) const EMPTY: Self = Self(Self::NONE);
 
@@ -79,6 +81,14 @@ impl NavState {
         } else {
             self.0 &= !Self::HORIZONTAL_COLLISION;
         }
+    }
+
+    pub(super) fn wet(self) -> bool {
+        self.0 & Self::WET != 0
+    }
+
+    pub(super) fn set_wet(&mut self, wet: bool) {
+        self.0 = (self.0 & !Self::WET) | (u8::from(wet) * Self::WET);
     }
 }
 

@@ -201,6 +201,7 @@ impl Group {
             && group
                 .requires
                 .is_none_or(|item| mob.equipment("mainhand").item().name() == item)
+            && group.has_room(world.terrain, mob.pos)
             && rng.next_f32() < group.chance
             && (mob.age >= 0 || mob.type_id.name() != "minecraft:drowned")
         {
@@ -266,7 +267,9 @@ impl Group {
             }
         };
         if matches!(kind, Some(Jockey::ZombieHorse | Jockey::Strider)) {
-            return jockeys::roll(kind, false, rng);
+            // A spawner's horse comes without its zombie.
+            let alone = self.from_spawner && matches!(kind, Some(Jockey::ZombieHorse));
+            return (!alone).then(|| jockeys::roll(kind, false, rng)).flatten();
         }
         if let Some(waits) = mob.ty.hooks.first_waits {
             waits(mob, rng);
@@ -276,7 +279,7 @@ impl Group {
                 initialise(mob);
                 return None;
             }
-            "minecraft:camel_husk" | "minecraft:zombie_nautilus" => {
+            _ if mob.ty.hooks.idle_young_roll => {
                 if index > 0 {
                     rng.next_f32();
                 }

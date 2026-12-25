@@ -24,18 +24,20 @@ use crate::{
     entity::{
         intersects,
         mob::{
-            BABY_AGE, Mob, NaturalSpawn, RegisteredMob, Swimmer,
+            BABY_AGE, Comfort, Mob, NaturalSpawn, RegisteredMob, Swimmer,
             vanilla::{aquatic, cube, frostbite},
         },
         physics,
     },
-    world::{ChunkHasher, chunk::ChunkPos},
+    world::{ChunkHasher, World, chunk::ChunkPos},
 };
 
 const RANGE: f64 = 128.0;
 const CAP_RADIUS: i32 = 8;
 const FULL_CAP_AREA: u32 = (2 * CAP_RADIUS + 1).pow(2) as u32;
 const CREATURE_INTERVAL: i64 = 400;
+/// Animals take to any ground this bright, and monsters to none.
+const COMFORTABLE_LIGHT: u8 = 12;
 
 fn global_cap(category: Category, area: usize) -> u32 {
     category.cap() * area as u32 / FULL_CAP_AREA
@@ -577,6 +579,10 @@ impl Cycle {
                             .and_then(|ty| Some((entry, ty, ty.natural_spawn()?)));
                         let Some(registered) = registered else {
                             // A skipped type still uses its weighted draw, count and walk.
+                            #[cfg(test)]
+                            if let Some(trace) = &mut self.trace {
+                                trace.push(format!("dormant {}", entry.entity.name()));
+                            }
                             for _ in step..attempts {
                                 walk_step(&mut self.random);
                             }
@@ -628,6 +634,9 @@ impl Cycle {
                     continue;
                 }
                 let yaw = self.random.next_f32() * 360.;
+                if !comforts(world.terrain, pos, ty.comfort(), shade) {
+                    continue;
+                }
                 // Cubes check blocks at their maximum size, but meet other
                 // entities at their initial size, before rolling their size.
                 let area = ty.initial_box(at);
@@ -665,6 +674,25 @@ impl Cycle {
             }
         }
         added
+    }
+}
+
+/// Whether a mob that may spawn somewhere is content to.
+pub(super) fn comforts(terrain: &World, pos: BlockPos, comfort: Comfort, shade: u8) -> bool {
+    let below = || terrain.block(BlockPos::new(pos.x, pos.y - 1, pos.z));
+    let bright = || terrain.local_brightness(pos, shade) >= COMFORTABLE_LIGHT;
+    match comfort {
+        Comfort::Anywhere => true,
+        Comfort::Shade => !bright(),
+        Comfort::Light => bright(),
+        Comfort::Home(ground) => below().block() == ground.block() || bright(),
+        Comfort::Canopy => {
+            let ground = below().block();
+            let grass = ground == block::GRASS_BLOCK.block();
+            pos.y >= terrain.sea_level()
+                && (grass || tags::block::LEAVES.contains(ground.0) && bright())
+        }
+        Comfort::Footing => below().is_spawn_ground(),
     }
 }
 
@@ -881,7 +909,7 @@ fn drowned_roll(biome: u16, height: i32, random: &mut CarverRandom) -> bool {
     }
 }
 
-fn water_spawn(
+pub(super) fn water_spawn(
     species: &Swimmer,
     relative_y: i32,
     [below, at, above]: [glowberry_data::BlockState; 3],

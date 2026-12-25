@@ -29,7 +29,7 @@ impl Game {
             horse.death_ticks = 20;
             return true;
         }
-        horse.state[1..].copy_from_slice(&(age + 1).to_ne_bytes());
+        storm::set_trap_age(horse, age + 1);
         let pos = horse.pos;
         if horse.no_ai
             || !self.players.iter().any(|player| {

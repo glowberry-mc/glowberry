@@ -1,0 +1,105 @@
+# Horses under a rider, in water and out of it, and the young under water.
+
+each stone grass_block sand oak_planks snow_block
+case trot_%
+fill -10 -1 -4 10 -1 4 %
+mob horse -8.5 0.0 0.5 {NoAI:1b,Tame:1b,Passengers:[{id:zombie,NoAI:1b}]}
+move 45 0.4 -0.08 0
+
+each stone sand oak_planks amethyst_block
+case loose_%
+fill -10 -1 -4 10 -1 4 %
+mob horse -8.5 0.0 0.5 {NoAI:1b}
+move 20 0.4 -0.08 0
+
+case let_go
+mob horse -8.5 0.0 0.5 {NoAI:1b,Tame:1b,Passengers:[{id:zombie,NoAI:1b}]}
+move 14 0.4 -0.08 0
+cmd ride @e[type=zombie,limit=1] dismount
+move 10 0.4 -0.08 0
+cmd ride @e[type=zombie,limit=1] mount @e[type=horse,limit=1]
+move 14 0.4 -0.08 0
+
+case foal
+fill -10 -1 -4 10 -1 4 oak_planks
+mob horse -8.5 0.0 0.5 {NoAI:1b,Age:-24000}
+move 14 0.4 -0.08 0
+
+each skeleton_horse horse
+case wet_%
+fill -10 0 -4 10 5 4 water
+mob % -8.5 0.0 0.5 {NoAI:1b,Tame:1b,Passengers:[{id:zombie,NoAI:1b}]}
+move 45 0.4 -0.08 0
+
+each skeleton_horse
+case afloat_%
+fill -10 0 -4 10 5 4 water
+mob % -8.5 1.0 0.5 {NoAI:1b,NoGravity:1b,Tame:1b,Passengers:[{id:zombie,NoAI:1b}]}
+move 30 0.4 0 0
+
+each skeleton_horse
+case paddle_%
+fill -10 0 -4 10 0 4 water
+mob % -8.5 0.0 0.5 {NoAI:1b,Tame:1b,Passengers:[{id:zombie,NoAI:1b}]}
+move 30 0.4 -0.08 0
+
+each mobs
+case young_swim_%
+fill -10 0 -4 10 6 4 water
+mob % -8.5 1.0 0.5 {NoAI:1b,NoGravity:1b,Age:-24000,IsBaby:1b}
+move 6 0.4 0 0
+
+each horse donkey zombie_horse skeleton_horse mule camel llama breeze
+case hop_%
+mob % 0.5 3.0 0.5 {NoAI:1b,NoGravity:1b}
+move 4 0 -0.9 0
+
+each horse camel breeze
+case step_down_%
+mob % 0.5 1.0 0.5 {NoAI:1b,NoGravity:1b}
+move 3 0 -0.45 0
+
+# What counts as wood to a horse.
+each cherry_planks bamboo_planks crimson_planks crimson_stem oak_log cherry_log bookshelf crafting_table chest hay_block mangrove_roots brown_mushroom_block melon ladder scaffolding note_block
+case hoof_%
+fill -10 -1 -4 10 -1 4 stone
+fill -10 -1 0 10 -1 1 %
+mob horse -8.5 0.0 0.5 {NoAI:1b}
+move 6 0.4 -0.08 0
+
+each snow[layers=1] snow[layers=2] white_carpet moss_carpet
+case hoof_under_%
+fill -10 -1 -4 10 -1 4 oak_planks
+fill -10 0 -4 10 0 4 %
+mob horse -8.5 1.0 0.5 {NoAI:1b}
+move 1 0 -1 0
+move 8 0.4 -0.08 0
+
+each donkey mule camel llama pig strider
+case load_%
+mob % -8.5 0.0 0.5 {NoAI:1b,Tame:1b,Passengers:[{id:zombie,NoAI:1b}]}
+move 45 0.4 -0.08 0
+
+# A mannequin walks as any other body does, or as a player does.
+each white_carpet snow[layers=1] pink_petals powder_snow warped_roots
+case doll_%
+fill -10 -1 -4 10 -1 4 oak_planks
+fill -10 0 -4 10 0 4 %
+mob mannequin -8.5 1.0 0.5 {NoGravity:1b}
+move 1 0 -1 0
+move 8 0.4 -0.08 0
+
+case doll_wade
+fill -10 0 -4 10 0 4 water
+mob mannequin -8.5 0.0 0.5 {NoGravity:1b}
+move 12 0.4 -0.08 0
+
+case doll_plunge
+fill -10 0 -4 10 3 4 water
+mob mannequin 0.5 6.0 0.5 {NoGravity:1b}
+vel 0.1 -0.6 0
+move 8 0.1 -0.6 0
+
+case doll_drop
+mob mannequin 0.5 12.0 0.5 {NoGravity:1b}
+move 14 0 -1 0

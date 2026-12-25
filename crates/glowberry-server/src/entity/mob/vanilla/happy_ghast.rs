@@ -206,7 +206,7 @@ pub(super) static HAPPY_GHAST: MobType = MobType {
     tempt_speed: 1.25,
     breeding: None,
     hostile: None,
-    natural_spawn: None,
+    natural_spawn: super::COW.natural_spawn,
     food: Some(tags::item::HAPPY_GHAST_FOOD),
     tempt_item: None,
     tracking_range: 160.,
@@ -219,7 +219,7 @@ pub(super) static HAPPY_GHAST: MobType = MobType {
         ambient: "minecraft:entity.happy_ghast.ambient",
         hurt: "minecraft:entity.happy_ghast.hurt",
         death: "minecraft:entity.happy_ghast.death",
-        step: "",
+        ..MobSounds::SILENT
     },
     hooks: MobHooks {
         baby_dimensions: Some([0.95_f32 as f64, 0.95_f32 as f64, 0.46875]),

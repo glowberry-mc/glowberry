@@ -3,6 +3,7 @@ use crate::effects::{Effect, EffectId};
 use crate::game::effects::Living;
 use crate::game::tables::Stage;
 use Companion::{Cat, Ocelot, Parrot, Wolf};
+use glowberry_data::SoundEventId;
 use std::sync::Arc;
 use vanilla::companions::*;
 

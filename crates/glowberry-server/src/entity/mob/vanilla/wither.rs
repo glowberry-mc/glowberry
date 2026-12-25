@@ -75,7 +75,7 @@ pub(super) static WITHER: MobType = MobType {
         ambient: "minecraft:entity.wither.ambient",
         hurt: "minecraft:entity.wither.hurt",
         death: "minecraft:entity.wither.death",
-        step: "",
+        ..MobSounds::BLOCK
     },
     hooks: MobHooks {
         boss_bar: Some(&BossBar {

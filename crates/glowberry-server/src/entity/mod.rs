@@ -1706,6 +1706,25 @@ impl Entities {
     }
 
     fn visit_section_box(&self, lo: [i64; 3], hi: [i64; 3], mut visit: impl FnMut(Slot)) {
+        let covered: f64 = (0..3)
+            .map(|axis| (hi[axis] - lo[axis] + 1) as f64)
+            .product();
+        if covered > 64. && covered > self.sections.len() as f64 {
+            // Mostly nothing: go through what there is, in the same order.
+            let mut filed: Vec<_> = self
+                .sections
+                .iter()
+                .map(|(&key, slots)| (section_at(key), slots))
+                .filter(|(at, _)| (0..3).all(|axis| (lo[axis]..=hi[axis]).contains(&at[axis])))
+                .collect();
+            filed.sort_unstable_by_key(|&([x, y, z], _)| [x, z, y]);
+            filed
+                .into_iter()
+                .flat_map(|(_, slots)| slots)
+                .copied()
+                .for_each(visit);
+            return;
+        }
         for x in lo[0]..=hi[0] {
             for z in lo[2]..=hi[2] {
                 for y in lo[1]..=hi[1] {
@@ -1840,6 +1859,36 @@ mod tests {
 
     fn stone(count: i32) -> ItemStack {
         ItemStack::new(ItemId::from_name("minecraft:stone").unwrap(), count, None)
+    }
+
+    /// A box too wide to walk is looked through by what is in it instead.
+    #[test]
+    fn a_wide_box_visits_in_the_order_of_a_narrow_one() {
+        let mut entities = Entities::default();
+        let mut rng = Rng::seeded(5);
+        let spots = [
+            [40., 70., -20.],
+            [-20., 20., 5.],
+            [5., 70., 5.],
+            [5., 20., 40.],
+            [6., 20., 41.],
+            [5., 20., 5.],
+        ];
+        for (id, pos) in (1..).zip(spots) {
+            let item = DroppedItem::new(id, id as u128, pos, [0.; 3], stone(1), &mut rng);
+            entities.add_item(item);
+        }
+        let visited = |lo, hi| {
+            let mut ids = Vec::new();
+            entities.visit_section_box(lo, hi, |slot| ids.push(entities.identity(slot).0));
+            ids
+        };
+        let narrow: Vec<_> = (-2..=2)
+            .flat_map(|x| (-2..=2).flat_map(move |z| (0..=4).map(move |y| [x, y, z])))
+            .flat_map(|at| visited(at, at))
+            .collect();
+        assert_eq!(visited([-(1 << 27); 3], [1 << 27; 3]), narrow);
+        assert_eq!(narrow.len(), spots.len());
     }
 
     #[test]

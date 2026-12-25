@@ -336,7 +336,7 @@ impl Placement {
                     width,
                     height,
                     floor: ground_tag,
-                    motion_blocking: ground_tag == tags::block::PARROTS_SPAWNABLE_ON,
+                    motion_blocking: mob.hooks().treetops,
                     animal_light: true,
                 },
                 _ => Self {

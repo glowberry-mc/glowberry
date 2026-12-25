@@ -1,0 +1,134 @@
+# Edges, climbing, wading, silence, riders and who is near enough to hear.
+
+# Along a seam, with the middle on one side or the other of it.
+each 0.75 0.95 1.05 1.25
+case seam_%
+fill -10 -1 -4 10 -1 0 gravel
+fill -10 -1 1 10 -1 4 white_wool
+mob villager -8.5 0.0 % {NoAI:1b}
+move 10 0.4 -0.08 0
+
+# Along a ledge, with nothing under the middle in the later two.
+each 0.75 0.95 1.05 1.25
+case ledge_%
+fill -10 -1 1 10 -1 4 air
+fill -10 -2 1 10 -2 4 white_wool
+mob villager -8.5 0.0 % {NoAI:1b}
+move 10 0.4 -0.08 0
+
+each oak_fence cobblestone_wall oak_fence_gate[in_wall=false]
+case top_%
+fill -10 0 0 10 0 0 %
+mob villager -8.5 2.0 0.5 {NoAI:1b}
+move 1 0 -0.7 0
+move 10 0.4 -0.08 0
+
+each ladder[facing=west] vine[east=true] scaffolding twisting_vines_plant
+case climb_%
+fill 1 0 0 1 12 0 stone
+fill 0 0 0 0 12 0 %
+mob villager 0.5 0.0 0.5 {NoAI:1b}
+move 24 0 0.2 0
+move 12 0 -0.2 0
+
+each cow spider iron_golem
+case climb_%
+fill 0 0 0 0 12 0 vine[east=true]
+mob % 0.5 0.0 0.5 {NoAI:1b}
+move 24 0 0.2 0
+
+# Just above the ground, but not on it.
+each 0.05 0.15 0.19 0.21 0.3
+case hover_%
+mob villager -8.5 % 0.5 {NoAI:1b,NoGravity:1b}
+move 10 0.4 0 0
+
+each cow villager
+case jump_%
+mob % -8.5 0.0 0.5 {NoAI:1b}
+move 6 0.4 0.3 0
+move 6 0.4 -0.3 0
+move 6 0.4 -0.08 0
+
+each water[level=0] water[level=5] water[level=7]
+case wade_%
+fill -10 0 -4 10 0 4 %
+mob villager -8.5 0.0 0.5 {NoAI:1b}
+move 16 0.4 -0.08 0
+
+each cow drowned skeleton
+case wade_%
+fill -10 0 -4 10 0 4 water
+mob % -8.5 0.0 0.5 {NoAI:1b}
+move 16 0.4 -0.08 0
+
+# A lone puddle: the way in and out of it.
+case puddle
+fill -4 0 -4 0 0 4 water
+mob villager -6.5 0.0 0.5 {NoAI:1b}
+vel 0.4 -0.08 0
+move 20 0.4 -0.08 0
+
+each villager
+case lava_%
+fill -10 0 -4 10 0 4 lava
+mob % -8.5 0.0 0.5 {NoAI:1b,Invulnerable:1b}
+move 10 0.4 0 0
+
+case lava
+fill -10 0 -4 10 0 4 lava
+mob strider -8.5 0.0 0.5 {NoAI:1b}
+move 10 0.4 0 0
+
+case lava_top
+fill -10 0 -4 10 0 4 lava
+mob strider -8.5 1.0 0.5 {NoAI:1b}
+move 10 0.4 -0.08 0
+
+case silent
+mob cow -8.5 0.0 0.5 {NoAI:1b,Silent:1b}
+move 10 0.4 -0.08 0
+
+case silent_villager
+mob villager -8.5 0.0 0.5 {NoAI:1b,Silent:1b}
+move 10 0.4 -0.08 0
+
+case silent_plunge
+fill -10 0 -4 10 3 4 water
+mob villager 0.5 6.0 0.5 {NoAI:1b,NoGravity:1b,Silent:1b}
+vel 0.1 -0.6 0
+move 12 0.1 -0.6 0
+
+case ridden
+mob pig -8.5 0.0 0.5 {NoAI:1b,Passengers:[{id:zombie,NoAI:1b}]}
+move 10 0.4 -0.08 0
+
+# The far listener stands at z 16.6.
+each 0.55 0.65 -8.5
+case range_%
+mob camel 0.5 0.0 % {NoAI:1b}
+move 8 0.4 -0.08 0
+
+each 0.55 -8.5
+case loud_%
+mob warden 0.5 0.0 % {NoAI:1b}
+move 8 0.4 -0.08 0
+
+each horse mule skeleton_horse zombie_horse camel
+case gallop_%
+mob % -8.5 0.0 0.5 {NoAI:1b,Tame:1b,Passengers:[{id:zombie,NoAI:1b}]}
+move 40 0.4 -0.08 0
+
+each white_carpet snow[layers=1] sand gravel
+case horse_%
+fill -10 -1 -4 10 -1 4 oak_planks
+fill -10 0 -4 10 0 4 %
+mob horse -8.5 1.2 0.5 {NoAI:1b}
+move 1 0 -1.4 0
+move 12 0.4 -0.08 0
+
+each camel camel_husk
+case sandy_%
+fill -10 -1 -4 10 -1 4 sand
+mob % -8.5 0.0 0.5 {NoAI:1b}
+move 12 0.4 -0.08 0

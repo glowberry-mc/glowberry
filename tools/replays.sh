@@ -179,6 +179,8 @@ plots happy-ghasts happy-ghasts GLOWBERRY_HAPPY_GHAST_TRACE matches_vanilla_happ
 plots happy-ghast-idle 'happy-ghasts happy-ghast-idle' GLOWBERRY_HAPPY_GHAST_IDLE idle_happy_ghasts_drift_like_vanilla
 plots gear 'happy-ghasts gear' GLOWBERRY_GEAR_TRACE gear_matches_vanilla
 plots mount-jumps 'happy-ghasts mount-jumps' GLOWBERRY_MOUNT_JUMPS mount_jumps_match_vanilla
+plots piglins piglins GLOWBERRY_PIGLIN_TRACE piglins_match_vanilla
+add steps 'tools/mob-probe/run.sh $D steps' 'GLOWBERRY_STEP_TRACE=$D' tests::footsteps
 # Scripts, one recording for each file in a folder
 script() { add "$1" "tools/mob-probe/run.sh \$D script \$repo/tools/mob-probe/$1/*.txt" "$2=\$D" "$1_match_vanilla"; }
 script stands GLOWBERRY_STAND_TRACE
@@ -224,6 +226,7 @@ spawn guardian-spawns GLOWBERRY_GUARDIAN_SPAWNS guardian_placement
 add bat-plots 'for m in bat-dark bat-floor bat-night3; do tools/mob-probe/run.sh $D/$m $m; done; cat $D/bat-*/mobs.txt > $D/plots.txt' 'GLOWBERRY_BAT_PLOTS=$D/plots.txt' bat_plots_match_vanilla
 add surface-scan 'tools/spawn-probe/run.sh surface-scan $D' 'GLOWBERRY_SPAWN_SCAN=$D/spawn-chunks.txt' spiral_covers_the_square_once
 add flooded-scan 'tools/spawn-probe/run.sh surface-scan $D flooded' 'GLOWBERRY_SPAWN_NOISE_SCAN=$D/spawn.txt' all_water_spawn_matches_vanilla
+add spawners 'tools/spawn-probe/run.sh spawners $D' 'GLOWBERRY_SPAWNER_TRACE=$D/spawners.txt' odd_spawners_match_vanilla
 add spawner-cart 'tools/spawn-probe/run.sh cart $D' 'GLOWBERRY_SPAWNER_CART_TRACE=$D/spawner-cart.txt' spawner_cart_matches_vanilla
 add egg-spawners 'tools/spawn-probe/run.sh egg-spawners $D' 'GLOWBERRY_EGG_SPAWNERS=$D/mobs.txt' egg_spawners_match_vanilla
 add animal-light 'tools/spawn-probe/run.sh animal-light $D' 'GLOWBERRY_ANIMAL_LIGHT_TRACE=$D/animal-light.txt' 'animal_spawner_light animal_population_light'
