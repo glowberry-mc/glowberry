@@ -5,13 +5,14 @@
 //! short grass, aren't terrain. They go on as a feature, after the biome's
 //! own.
 
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use glowberry_data::{BlockId, BlockState, SyncedRegistry, block};
 use glowberry_light::Height;
 use glowberry_nbt::{Compound, Tag};
 use glowberry_terrain::Estimate;
-use serde_json::{Map, Value};
+use serde::Deserialize;
+use serde_json::value::RawValue;
 
 use super::{
     chunk::{Chunk, LIGHT_HEIGHT, Section},
@@ -20,6 +21,13 @@ use super::{
 
 /// The tallest one layer can be.
 const TALLEST: i32 = 4064;
+/// The most layers a new world can have: enough to fill the tallest there
+/// could be with layers of one block.
+const MOST_LAYERS: usize = TALLEST as usize;
+/// The most structure sets a new world can name. Vanilla has 20 or so.
+const MOST_SETS: usize = 256;
+/// The most `generator-settings` for a new world, in bytes.
+const LONGEST_SETTINGS: usize = 1 << 20;
 /// Where the sea would be, whatever the layers hold.
 pub(super) const SEA_LEVEL: i32 = -63;
 
@@ -37,6 +45,9 @@ pub struct FlatGenerator {
     pub(super) height: Height,
 }
 
+/// A JSON object with its values unread, which keeps numbers as written.
+type Object<'a> = HashMap<String, &'a RawValue>;
+
 fn biomes() -> &'static SyncedRegistry {
     SyncedRegistry::get("minecraft:worldgen/biome").expect("vanilla has biomes")
 }
@@ -50,14 +61,39 @@ fn full_id(id: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
-/// A number as Java makes an int of it: fractions go, and one that is too
-/// big wraps round.
-fn java_int(value: &Value) -> Option<i32> {
-    let number = value.as_number()?;
-    if let Some(int) = number.as_i64() {
-        return Some(int as i32);
+/// A JSON number as Java makes an int of it: fractions go, and one that is
+/// too big wraps round, however long it is.
+fn java_int(number: &str) -> Option<i32> {
+    if !number.starts_with(['-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9']) {
+        return None;
     }
-    Some((number.as_f64()?.trunc() % 2f64.powi(32)) as i64 as i32)
+    let (number, exponent) = number.split_once(['e', 'E']).unwrap_or((number, "0"));
+    let (whole, fraction) = number.split_once('.').unwrap_or((number, ""));
+    let digits = whole.trim_start_matches('-');
+    // An exponent too long to read leaves no digit above the point, or
+    // enough noughts to wrap round to nothing.
+    let exponent = exponent.parse::<i64>().unwrap_or(i64::MIN);
+    let count = (digits.len() as i64).saturating_add(exponent).max(0);
+    let count = usize::try_from(count).unwrap_or(usize::MAX);
+    let noughts = std::iter::repeat_n(b'0', i32::BITS as usize);
+    let size = digits
+        .bytes()
+        .chain(fraction.bytes())
+        .chain(noughts)
+        .take(count)
+        .fold(0i32, |sum, digit| {
+            sum.wrapping_mul(10).wrapping_add(i32::from(digit - b'0'))
+        });
+    Some(if whole.starts_with('-') {
+        size.wrapping_neg()
+    } else {
+        size
+    })
+}
+
+/// A part of the settings, if it is JSON of the right kind.
+fn read<'a, T: Deserialize<'a>>(json: Option<&&'a RawValue>) -> Option<T> {
+    serde_json::from_str(json?.get()).ok()
 }
 
 impl FlatGenerator {
@@ -93,16 +129,36 @@ impl FlatGenerator {
         }
     }
 
-    /// Reads `generator-settings`. As in vanilla nothing here is an error:
+    /// Reads `generator-settings`. As in vanilla few mistakes are an error:
     /// without a list of layers the world is classic flat, a layer that
-    /// makes no sense is left out and an unknown biome becomes plains.
-    pub fn from_json(settings: &Map<String, Value>) -> Self {
-        let Some(layers) = settings.get("layers").and_then(Value::as_array) else {
+    /// makes no sense is left out and an unknown biome becomes plains. The
+    /// limits are Glowberry's own.
+    pub fn from_json(settings: &str) -> Result<Self, String> {
+        if settings.is_empty() {
+            return Ok(Self::classic());
+        }
+        if settings.len() > LONGEST_SETTINGS {
+            return Err(format!(
+                "generator-settings is {} bytes long, and the most for a new world is \
+                 {LONGEST_SETTINGS}",
+                settings.len()
+            ));
+        }
+        let settings: Object =
+            Deserialize::deserialize(&mut serde_json::Deserializer::from_str(settings))
+                .map_err(|e| format!("generator-settings must be a JSON object: {e}"))?;
+        let Some(layers) = read::<Vec<&RawValue>>(settings.get("layers")) else {
             if !settings.is_empty() {
                 tracing::warn!("generator-settings has no list of layers, using classic flat");
             }
-            return Self::classic();
+            return Ok(Self::classic());
         };
+        let bounded = |what, count: usize, most: usize| {
+            (count <= most).then_some(()).ok_or_else(|| {
+                format!("generator-settings has {count} {what}, and the most is {most}")
+            })
+        };
+        bounded("layers", layers.len(), MOST_LAYERS)?;
         let layers = layers
             .iter()
             .filter_map(|layer| {
@@ -113,38 +169,47 @@ impl FlatGenerator {
                 read
             })
             .collect();
-        let named = settings.get("biome").and_then(Value::as_str);
+        let named = read::<String>(settings.get("biome"));
         let biome = named
+            .as_deref()
             .and_then(|name| biomes().id_of(&full_id(name)))
             .unwrap_or_else(|| {
-                tracing::warn!(biome = ?settings.get("biome"), "unknown biome, using plains");
+                tracing::warn!(biome = ?named, "unknown biome, using plains");
                 biomes()
                     .id_of("minecraft:plains")
                     .expect("vanilla has plains")
             });
-        let on = |key: &str| settings.get(key) == Some(&Value::Bool(true));
-        let set = |value: &Value| -> Option<Box<str>> {
-            let id = full_id(value.as_str()?);
+        let on = |key: &str| read(settings.get(key)) == Some(true);
+        let set = |id: &str| -> Option<Box<str>> {
+            let id = full_id(id);
             glowberry_structures::is_set(&id).then(|| id.into())
         };
-        let sets = match settings.get("structure_overrides") {
-            Some(Value::Array(list)) => list.iter().map(set).collect(),
-            Some(one) => set(one).map(|id| [id].into()),
-            None => None,
+        let sets = settings.get("structure_overrides");
+        let sets = if let Some(list) = read::<Vec<&RawValue>>(sets) {
+            bounded("structure_overrides", list.len(), MOST_SETS)?;
+            // One that isn't a set drops the whole list.
+            list.iter()
+                .map(|id| set(&read::<String>(Some(id))?))
+                .collect()
+        } else {
+            read::<String>(sets)
+                .and_then(|id| set(&id))
+                .map(|id| [id].into())
         };
-        Self {
+        Ok(Self {
             layers,
             biome: biome as u16,
             features: on("features"),
             lakes: on("lakes"),
             sets,
             height: LIGHT_HEIGHT,
-        }
+        })
     }
 
-    fn layer(layer: &Value) -> Option<(BlockState, u16)> {
-        let block = BlockId::from_name(&full_id(layer.get("block")?.as_str()?))?;
-        let height = java_int(layer.get("height")?)?;
+    fn layer(layer: &RawValue) -> Option<(BlockState, u16)> {
+        let layer: Object = read(Some(&layer))?;
+        let block = BlockId::from_name(&full_id(&read::<String>(layer.get("block"))?))?;
+        let height = java_int(layer.get("height")?.get())?;
         (0..=TALLEST)
             .contains(&height)
             .then(|| (block.default_state(), height as u16))

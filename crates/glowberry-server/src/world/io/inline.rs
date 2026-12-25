@@ -249,7 +249,7 @@ impl Io {
             if let Loaded::Chunk {
                 pos,
                 ref chunk,
-                promote: true,
+                arrival: Arrival::Decorated,
                 ..
             } = reply
             {

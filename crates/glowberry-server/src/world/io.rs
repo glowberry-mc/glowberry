@@ -423,14 +423,25 @@ impl Saves {
     }
 }
 
+/// What the game still has to do for a chunk it is given.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Arrival {
+    /// It has been in the game before.
+    Saved,
+    /// New, from a [`Quick`] generator, with every block as it should be. It
+    /// needs its first entities and the bonus chest.
+    Whole,
+    /// New, with its terrain and features complete. As [`Self::Whole`], and
+    /// the game settles its shapes and adds any original mobs too.
+    Decorated,
+}
+
 pub enum Loaded {
     Chunk {
         pos: ChunkPos,
         chunk: Box<Chunk>,
         entities: Result<Option<Box<EntityRead>>, ()>,
-        /// Its terrain and features are complete. The game settles light
-        /// and adds any original mobs before saving it at full status.
-        promote: bool,
+        arrival: Arrival,
     },
     /// The chunk is on disk but can't be used. It must not be overwritten.
     Failed(ChunkPos),
@@ -604,7 +615,13 @@ impl Io {
     }
 
     fn dequeued(loaded: &Loaded) {
-        if matches!(loaded, Loaded::Chunk { promote: true, .. }) {
+        if matches!(
+            loaded,
+            Loaded::Chunk {
+                arrival: Arrival::Decorated,
+                ..
+            }
+        ) {
             timing::PROMOTION.leave();
         }
     }
@@ -1020,12 +1037,14 @@ impl Worker {
             if let Loaded::Chunk {
                 pos,
                 mut chunk,
-                promote,
+                arrival,
                 ..
             } = loaded
+                // The next start makes it again, with all it comes with.
+                && arrival != Arrival::Whole
                 && chunk.needs_saving(time)
             {
-                let stage = promote.then_some(Stage::Decorated);
+                let stage = (arrival == Arrival::Decorated).then_some(Stage::Decorated);
                 self.queue_write(pos, chunk, time, stage, None);
             }
         }
@@ -1551,7 +1570,7 @@ impl Worker {
             pos,
             chunk,
             entities,
-            promote: true,
+            arrival: Arrival::Decorated,
         };
         timing::PROMOTION.enter();
         let _ = self.loaded.send(loaded);
@@ -1641,7 +1660,7 @@ impl Worker {
                 Ok(None) if pipeline.handed_off(pos) => return Some(Loaded::Failed(pos)),
                 Ok(None) => Stored::Absent,
                 Ok(Some(chunk)) => match storage::status(&chunk) {
-                    Status::Full => return Some(self.with_entities(pos, chunk)),
+                    Status::Full => return Some(self.with_entities(pos, chunk, Arrival::Saved)),
                     _ if pipeline.handed_off(pos) => return Some(Loaded::Failed(pos)),
                     status => for_generation(chunk, status),
                 },
@@ -1658,7 +1677,7 @@ impl Worker {
                         "showing a chunk vanilla hasn't finished generating"
                     );
                 }
-                Some(self.with_entities(pos, chunk))
+                Some(self.with_entities(pos, chunk, Arrival::Saved))
             }
             Ok(None) => {
                 let Generation::Quick(quick) = &self.generation else {
@@ -1666,18 +1685,18 @@ impl Worker {
                 };
                 let mut chunk = quick.generate(pos);
                 chunk.dirty = true;
-                Some(self.with_entities(pos, Box::new(chunk)))
+                Some(self.with_entities(pos, Box::new(chunk), Arrival::Whole))
             }
             Err(()) => Some(Loaded::Failed(pos)),
         }
     }
 
-    fn with_entities(&mut self, pos: ChunkPos, chunk: Box<Chunk>) -> Loaded {
+    fn with_entities(&mut self, pos: ChunkPos, chunk: Box<Chunk>, arrival: Arrival) -> Loaded {
         Loaded::Chunk {
             pos,
             chunk,
             entities: timing::READS.measure(|| self.entities.load(pos)),
-            promote: false,
+            arrival,
         }
     }
 
@@ -2442,7 +2461,7 @@ mod tests {
             inbox.try_recv(),
             Ok(Loaded::Chunk {
                 pos: ORIGIN,
-                promote: true,
+                arrival: Arrival::Decorated,
                 ..
             })
         ));
@@ -2476,7 +2495,7 @@ mod tests {
             inbox.try_recv(),
             Ok(Loaded::Chunk {
                 pos,
-                promote: true,
+                arrival: Arrival::Decorated,
                 ..
             }) if pos == first
         ));
@@ -2484,7 +2503,7 @@ mod tests {
             inbox.try_recv(),
             Ok(Loaded::Chunk {
                 pos,
-                promote: true,
+                arrival: Arrival::Decorated,
                 ..
             }) if pos == second
         ));
@@ -2686,7 +2705,7 @@ mod tests {
         let Loaded::Chunk {
             pos: ORIGIN,
             chunk,
-            promote: false,
+            arrival: Arrival::Saved,
             ..
         } = inbox.try_recv().unwrap()
         else {

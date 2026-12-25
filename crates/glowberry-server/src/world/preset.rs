@@ -43,7 +43,7 @@ fn biomes() -> &'static SyncedRegistry {
 }
 
 /// The generators a new world gets.
-pub(crate) fn chosen(config: &Config) -> Sources {
+pub(crate) fn chosen(config: &Config) -> Result<Sources, String> {
     let shaped = |shape| Source::Noise(Preset { shape, biome: None });
     let overworld = match config.level_type {
         LevelType::Normal => shaped(Shape::Normal),
@@ -58,13 +58,13 @@ pub(crate) fn chosen(config: &Config) -> Sources {
                     .expect("vanilla has plains") as u16,
             ),
         }),
-        LevelType::Flat => Source::Flat(FlatGenerator::from_json(&config.generator_settings)),
+        LevelType::Flat => Source::Flat(FlatGenerator::from_json(&config.generator_settings)?),
         LevelType::Debug => Source::Debug,
         LevelType::FlatAllDimensions => {
             let flat = |dimension: Dimension, biome, layers: &[_]| {
                 Source::Flat(FlatGenerator::plain(biome, layers, dimension.height()))
             };
-            return [
+            return Ok([
                 flat(
                     Dimension::Overworld,
                     "minecraft:desert",
@@ -80,10 +80,10 @@ pub(crate) fn chosen(config: &Config) -> Sources {
                     "minecraft:the_end",
                     &[(block::BEDROCK, 1), (block::END_STONE, 3)],
                 ),
-            ];
+            ]);
         }
     };
-    [overworld, Source::OWN, Source::OWN]
+    Ok([overworld, Source::OWN, Source::OWN])
 }
 
 /// The settings to save for a new world.
@@ -235,15 +235,10 @@ mod tests {
     use glowberry_terrain::Estimate;
 
     use super::*;
-    use crate::world::spawn;
+    use crate::world::{World, spawn};
 
     fn json(text: &str) -> FlatGenerator {
-        FlatGenerator::from_json(
-            serde_json::from_str::<serde_json::Value>(text)
-                .unwrap()
-                .as_object()
-                .unwrap(),
-        )
+        FlatGenerator::from_json(text).unwrap()
     }
 
     /// Vanilla corrects what it can and drops the rest, one layer at a time.
@@ -273,6 +268,73 @@ mod tests {
         assert_eq!(flat.spawn_height(), -59);
     }
 
+    /// From `flat_wide_heights` of `tools/preset-probe`.
+    #[test]
+    fn heights_wrap_round_as_in_vanilla() {
+        for (written, height) in [
+            ("9223372036854775811", 3),
+            ("-9223372036854775805", 3),
+            ("18446744073709551619.9", 3),
+            ("1.8446744073709551621e19", 5),
+            ("1e40", 0),
+            ("1e-400", 0),
+            ("1e99999999999999999999", 0),
+            ("5e0", 5),
+        ] {
+            let layer =
+                |height: &str| format!(r#"{{"layers":[{{"block":"stone","height":{height}}}]}}"#);
+            assert_eq!(
+                json(&layer(written)),
+                json(&layer(&height.to_string())),
+                "{written}"
+            );
+        }
+    }
+
+    /// Too much is refused before anything is saved. Worlds that don't read
+    /// the settings start whatever they hold.
+    #[test]
+    fn oversized_settings_never_reach_a_world() {
+        let many = |key: &str, one: &str, count| {
+            let list = vec![one; count].join(",");
+            let layers = r#""layers":[{"block":"stone","height":1}]"#;
+            format!(r#"{{{layers},"{key}":[{list}]}}"#)
+        };
+        let layer = r#"{"block":"stone","height":0}"#;
+        assert!(FlatGenerator::from_json(&many("layers", layer, 4064)).is_ok());
+
+        let dir = std::env::temp_dir().join(format!("glowberry-oversized-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let config = |level_type, settings: &str| Config {
+            world: dir.clone(),
+            level_type,
+            generator_settings: settings.into(),
+            ..Config::default()
+        };
+        let long = many("layers", layer, 60_000);
+        for (settings, named) in [
+            (many("layers", layer, 4065), "4065 layers"),
+            (long.clone(), "bytes long"),
+            (
+                many("structure_overrides", r#""villages""#, 257),
+                "257 structure_overrides",
+            ),
+        ] {
+            let error = World::open(&config(LevelType::Flat, &settings))
+                .err()
+                .expect("a refusal");
+            assert!(error.contains(named), "{error}");
+            assert!(!dir.join("data").exists() && !dir.join("level.dat").exists());
+        }
+        World::open(&config(LevelType::Normal, &long))
+            .unwrap()
+            .shutdown();
+        World::open(&config(LevelType::Flat, &long))
+            .unwrap()
+            .shutdown();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn layers_past_the_sky_are_cut_off() {
         let layer = r#"{"block":"minecraft:stone","height":4064}"#;
@@ -296,10 +358,10 @@ mod tests {
         ] {
             let config = Config {
                 level_type,
-                generator_settings: serde_json::from_str(flat).unwrap(),
+                generator_settings: flat.into(),
                 ..Config::default()
             };
-            let sources = chosen(&config);
+            let sources = chosen(&config).unwrap();
             let settings = settings(&sources, 42, true);
             assert_eq!(saved(&settings).unwrap(), sources, "{level_type:?}");
         }
@@ -360,7 +422,7 @@ mod tests {
                 continue;
             }
             let config = config.unwrap_or_else(|e| panic!("{name}: {e}"));
-            let sources = chosen(&config);
+            let sources = chosen(&config).unwrap();
             let settings = settings(&sources, config.seed.unwrap(), config.generate_structures);
             // The bonus chest isn't in server.properties.
             let mut expected = expected;
@@ -429,7 +491,7 @@ mod tests {
                 continue;
             };
             let config = Config::from_file(&case.join("spawn.properties")).unwrap();
-            let terrain = chosen(&config)[0].terrain(
+            let terrain = chosen(&config).unwrap()[0].terrain(
                 Dimension::Overworld,
                 config.seed.unwrap(),
                 config.generate_structures,

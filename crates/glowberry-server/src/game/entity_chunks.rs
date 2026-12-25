@@ -655,6 +655,126 @@ pub(super) mod tests {
         game.world.shutdown();
     }
 
+    /// Everything a new player is sent as they join the debug world, by UUID.
+    fn seen_on_joining(game: &mut Game) -> Vec<Uuid> {
+        use glowberry_protocol::{
+            Reader,
+            packets::{Clientbound, config::ClientInformation, play},
+        };
+
+        let (out, mut packets) = crate::net::play_channel();
+        game.join(
+            super::super::Joining {
+                conn: 1,
+                ip: std::net::Ipv4Addr::LOCALHOST.into(),
+                uuid: Uuid::new_v4(),
+                name: "Visitor".into(),
+                properties: Vec::new(),
+                client: ClientInformation {
+                    view_distance: 6,
+                    ..Default::default()
+                },
+                out,
+            },
+            Ok(None),
+        );
+        let near: Vec<_> = (-3..=2)
+            .flat_map(|x| (-3..=2).map(move |z| ChunkPos { x, z }))
+            .collect();
+        let mut wait = Wait::new("the chunks around the spawn");
+        let mut seen = Vec::new();
+        let mut settled = 0;
+        while settled < 40 {
+            wait.on_world(&game.world);
+            game.tick();
+            settled += i32::from(near.iter().all(|&pos| game.world.chunk(pos).is_some()));
+            let mut batches = 0;
+            while let Ok(body) = packets.try_recv() {
+                let mut body = Reader::new(&body);
+                match body.varint().unwrap() {
+                    play::AddEntity::ID => {
+                        body.varint().unwrap();
+                        seen.push(Uuid::from_slice(body.bytes(16).unwrap()).unwrap());
+                    }
+                    play::ChunkBatchFinished::ID => batches += 1,
+                    _ => {}
+                }
+            }
+            for _ in 0..batches {
+                let chunks_per_tick = 64.0;
+                let taken = play::Serverbound::ChunkBatchReceived { chunks_per_tick };
+                game.handle_packet(0, taken);
+            }
+        }
+        seen
+    }
+
+    /// The debug world's entities are live from the first visit, once each,
+    /// and its blocks are left as they are.
+    #[test]
+    fn a_new_player_sees_the_debug_worlds_entities() {
+        let dir =
+            TestWorld(std::env::temp_dir().join(format!("glowberry-debug-{}", Uuid::new_v4())));
+        let config = Config {
+            world: dir.0.clone(),
+            level_type: LevelType::Debug,
+            bonus_chest: true,
+            online_mode: false,
+            ..Config::default()
+        };
+        let mut game = open_config(config.clone(), MobRegistry::vanilla());
+        let first = seen_on_joining(&mut game);
+        // Only in the chunks a visit waits for.
+        let near = |game: &Game| {
+            let slots = game.entities.all_slots();
+            let mut live: Vec<_> = slots
+                .map(|slot| game.entities.identity(slot))
+                .filter(|(_, _, [x, _, z])| x.min(*z) >= -48.0)
+                .map(|(_, uuid, _)| Uuid::from_u128(uuid))
+                .collect();
+            live.sort_unstable();
+            live
+        };
+        let live = near(&game);
+        for name in ["acacia_boat", "allay", "armor_stand", "chicken"] {
+            let kind = EntityTypeId::from_name(&format!("minecraft:{name}")).unwrap();
+            let grown = Uuid::from_u128(crate::world::debug::uuid(
+                crate::world::Dimension::Overworld,
+                usize::from(kind.0),
+                false,
+            ));
+            assert!(live.contains(&grown), "{name} is live");
+            assert!(first.contains(&grown), "{name} is sent");
+        }
+        // Water beside a torch, a floating door: nothing reacts.
+        let shown = |x: i32, z: i32| game.world.block(BlockPos::new(x, 70, z));
+        for x in 1..32 {
+            for z in 1..32 {
+                assert_eq!(shown(x, z), crate::world::debug::state_at(x, z), "{x} {z}");
+                assert_eq!(game.world.block(BlockPos::new(x, 71, z)), block::AIR);
+            }
+        }
+
+        // The entities reach the disk before most of the chunks do.
+        game.save();
+        let killed = TestWorld(dir.0.with_extension("killed"));
+        game.shutdown_entities();
+        game.world.shutdown();
+        copy_folder(&dir.0, &killed.0);
+        fs::remove_dir_all(killed.0.join("dimensions/minecraft/overworld/region")).unwrap();
+
+        for world in [&dir.0, &killed.0] {
+            let config = Config {
+                world: world.clone(),
+                ..config.clone()
+            };
+            let mut game = open_config(config, MobRegistry::vanilla());
+            seen_on_joining(&mut game);
+            assert_eq!(near(&game), live, "{}", world.display());
+            game.world.shutdown();
+        }
+    }
+
     fn copy_folder(from: &Path, to: &Path) {
         fs::create_dir_all(to).unwrap();
         for entry in fs::read_dir(from).unwrap() {

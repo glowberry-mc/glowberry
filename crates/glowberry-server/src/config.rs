@@ -18,8 +18,7 @@ use std::{
 
 use glowberry_anvil::Difficulty;
 use glowberry_protocol::packets::play::GameMode;
-use serde::Deserialize;
-use serde_json::{Map, Value};
+use serde::{Deserialize, de::IgnoredAny};
 
 const FILE: &str = "server.properties";
 
@@ -77,8 +76,10 @@ pub struct Config {
     /// world keeps the one it was made with.
     pub level_type: LevelType,
     /// The layers and biome of a new flat world, vanilla's
-    /// `generator-settings`. Other types ignore it, as in vanilla.
-    pub generator_settings: Map<String, Value>,
+    /// `generator-settings`. JSON that has only been checked to be an object,
+    /// since other types and existing worlds ignore it. Emptied once the
+    /// world is open.
+    pub generator_settings: String,
     /// A new world gets a chest of supplies by its spawn. Vanilla takes this
     /// from the command line only.
     pub bonus_chest: bool,
@@ -276,14 +277,18 @@ impl LevelType {
     }
 }
 
-/// Reads `generator-settings` as vanilla does: a JSON object, or nothing at
+/// Checks `generator-settings` as vanilla does: a JSON object, or nothing at
 /// all. Whatever follows the object is ignored.
-fn parse_generator_settings(key: &str, value: &str) -> Result<Map<String, Value>, String> {
+fn check_generator_settings(key: &str, value: &str) -> Result<(), String> {
     if value.is_empty() {
-        return Ok(Map::new());
+        return Ok(());
     }
-    Map::deserialize(&mut serde_json::Deserializer::from_str(value))
-        .map_err(|e| format!("{key} must be a JSON object: {e}"))
+    let problem = match IgnoredAny::deserialize(&mut serde_json::Deserializer::from_str(value)) {
+        Ok(_) if value.trim_start().starts_with('{') => return Ok(()),
+        Ok(_) => "it is another kind of value".to_owned(),
+        Err(e) => e.to_string(),
+    };
+    Err(format!("{key} must be a JSON object: {problem}"))
 }
 
 /// Reads `gamemode` as vanilla does: a name or a numeric id, falling back
@@ -442,8 +447,9 @@ impl Config {
         let connection_burst = parse(key, &burst)?;
         let (key, level_type) = get("level-type", "minecraft:normal", "GLOWBERRY_LEVEL_TYPE");
         let level_type = LevelType::parse(key, &level_type);
-        let (key, value) = get("generator-settings", "{}", "GLOWBERRY_GENERATOR_SETTINGS");
-        let generator_settings = parse_generator_settings(key, &value)?;
+        let (key, generator_settings) =
+            get("generator-settings", "{}", "GLOWBERRY_GENERATOR_SETTINGS");
+        check_generator_settings(key, &generator_settings)?;
         let (_, seed) = get("level-seed", "", "GLOWBERRY_SEED");
         let (key, structures) = get(
             "generate-structures",
