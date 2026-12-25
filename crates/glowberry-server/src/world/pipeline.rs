@@ -344,8 +344,13 @@ impl Pipeline {
         self.handed_off.contains(&pos)
     }
 
+    /// The finished chunk at `pos` is on disk. A neighbour that is still waiting
+    /// has to go on finding it finished: the job it waits for can end too far
+    /// from `pos` for anything to look at the disk again.
     pub fn full_saved(&mut self, pos: ChunkPos) {
-        self.handed_off.remove(&pos);
+        if self.handed_off.remove(&pos) && self.needed(pos, 2) {
+            self.finished.insert(pos);
+        }
     }
 
     fn is_finished(&self, pos: ChunkPos) -> bool {
@@ -850,6 +855,29 @@ mod tests {
                 .iter()
                 .any(|(pos, _, stage)| *pos == ORIGIN && *stage == Stage::Decorated)
         );
+    }
+
+    #[test]
+    fn a_neighbour_saved_during_a_wait_does_not_strand_the_chunk_beside_it() {
+        let mut pipeline = stopped_pool();
+        let at = |x| ChunkPos { x, z: 0 };
+        for pos in around(at(2), 2).filter(|&pos| pos != ORIGIN) {
+            let slot = Slot::stored(Box::new(Chunk::empty()), Stage::Decorated);
+            pipeline.slots.insert(pos, slot);
+        }
+        // The game has the origin, and a job three chunks from it still
+        // holds a chunk that its neighbour needs.
+        pipeline.handed_off.insert(ORIGIN);
+        let lent = pipeline.slots.get_mut(&at(2)).unwrap().chunk.take();
+        pipeline.want(at(1), Stored::Absent);
+        assert!(pipeline.pump(&mut |_| Stored::Full).is_empty());
+
+        pipeline.full_saved(ORIGIN);
+        let mut region: [Option<Box<Chunk>>; 9] = std::array::from_fn(|_| None);
+        region[3] = lent;
+        pipeline.return_region(at(3), region, None);
+        let ready = pipeline.pump(&mut |_| Stored::Full);
+        assert_eq!(ready.first().map(|(pos, ..)| *pos), Some(at(1)));
     }
 
     #[test]
