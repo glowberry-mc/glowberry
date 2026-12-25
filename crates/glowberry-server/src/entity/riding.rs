@@ -5,7 +5,7 @@ use super::{
     mob::Mob,
     saved::{EntityTree, StoredEntity, TALLEST, read_uuid, uuid_words},
 };
-use crate::block_entity::StorageKind;
+use crate::block_entity::{Retry, StorageKind};
 use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
 use smallvec::SmallVec;
@@ -16,6 +16,7 @@ use std::{collections::BTreeMap, sync::Arc};
 #[derive(Clone)]
 pub struct Cargo {
     pub kind: Option<StorageKind>,
+    pub(crate) retry: Retry,
     pub saved: super::saved::SavedFields,
     pub items: Option<Box<[ItemStack]>>,
 }
@@ -24,6 +25,7 @@ impl Cargo {
     pub fn new(kind: Option<StorageKind>) -> Self {
         Self {
             kind,
+            retry: Retry::new(),
             saved: Default::default(),
             items: None,
         }
@@ -41,6 +43,12 @@ impl Cargo {
         let count = self.kind.expect("container vehicle").slots();
         self.items
             .get_or_insert_with(|| vec![ItemStack::EMPTY; count].into_boxed_slice())
+    }
+
+    /// Puts something else in, and lets machines at it again.
+    pub fn replace(&mut self, items: Option<Box<[ItemStack]>>) {
+        self.items = items;
+        self.retry = Retry::new();
     }
 
     pub fn load(&mut self, nbt: &Compound) {

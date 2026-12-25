@@ -279,7 +279,7 @@ impl Entities {
                     push, fuse, flipped, first);
                 live.cargo.saved.take(&old.cargo.saved, &new.cargo.saved);
                 if changed("Items") || changed("LootTable") {
-                    live.cargo.items = new.cargo.items;
+                    live.cargo.replace(new.cargo.items);
                 }
                 live.sync.impulse = true;
                 live.sync.dirty = true;
@@ -289,7 +289,7 @@ impl Entities {
                 take!(live, old, new; pos, velocity, rotation, fall, on_ground);
                 live.cargo.saved.take(&old.cargo.saved, &new.cargo.saved);
                 if changed("Items") || changed("LootTable") {
-                    live.cargo.items = new.cargo.items;
+                    live.cargo.replace(new.cargo.items);
                 }
                 live.sync.impulse = true;
             }

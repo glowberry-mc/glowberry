@@ -12,7 +12,7 @@ use crate::{
     entity::Entities,
     game::{
         dimensions::Parked,
-        tables::{self, Cast, Definition, Roll, Scene, Stopped, Who},
+        tables::{self, Cast, Definition, Ran, Roll, Scene, Stopped, Who},
     },
 };
 
@@ -107,7 +107,7 @@ pub(super) fn ask<T>(
     origin: [f64; 3],
     block: Option<&Compound>,
     set: impl FnOnce(&mut Scene<'_>),
-    ask: impl FnOnce(&mut Roll<'_>) -> T,
+    ask: impl FnOnce(&mut Roll<'_>) -> Ran<T>,
 ) -> Result<T, CommandError> {
     game.flush_scores();
     let mut rng = game.world.rng.clone();

@@ -173,9 +173,10 @@ fn modified(
         |roll| {
             for stack in stacks {
                 let mut changed = tables::Stack::new(stack);
-                changes.apply(&mut changed, roll);
+                changes.apply(&mut changed, roll)?;
                 *stack = changed.whole();
             }
+            Ok(())
         },
     )
 }

@@ -3,7 +3,7 @@
 use crate::{
     block::{BlockWorld, Effect},
     block_entity::{BlockEntityData, StorageKind},
-    game::tables::{self, Scene, Stack, Stage, Stopped, Table},
+    game::tables::{self, Ran, Scene, Stack, Stage, Stopped, Table},
     world::World,
 };
 use glowberry_nbt::Tag;
@@ -334,7 +334,8 @@ pub fn for_block_drop(
         let drops = roll_block(context, rng).unwrap_or_else(Stock::take);
         drops.into_iter().for_each(drop);
     } else {
-        roll_own_block(&Context::block(context), context.state, rng, &mut drop);
+        // Only what a pack brings is ever stopped.
+        let _ = roll_own_block(&Context::block(context), context.state, rng, &mut drop);
     }
 }
 
@@ -344,9 +345,10 @@ fn roll_own_block(
     state: BlockState,
     rng: &mut impl LootRandom,
     out: &mut impl FnMut(ItemStack),
-) {
-    if let Some(table) = state.block().loot_table() {
-        roll_table(table, context, rng, &mut |drop| split(drop, out));
+) -> Ran {
+    match state.block().loot_table() {
+        Some(table) => roll_table(table, context, rng, &mut |drop| split(drop, out)),
+        None => Ok(()),
     }
 }
 
@@ -358,7 +360,7 @@ fn roll_block(breaking: &Breaking<'_>, rng: &mut impl LootRandom) -> Rolled {
     if !replaced {
         let mut stacks = Vec::new();
         let rolled = tables::limited(|| {
-            roll_own_block(&context, state, rng, &mut |stack| stacks.push(stack));
+            roll_own_block(&context, state, rng, &mut |stack| stacks.push(stack))
         });
         if rolled.is_ok() {
             return Ok(stacks);
@@ -372,7 +374,7 @@ fn roll_block(breaking: &Breaking<'_>, rng: &mut impl LootRandom) -> Rolled {
         }
     }
     let mut stock = Vec::new();
-    roll_own_block(&context.own(), state, rng, &mut |stack| stock.push(stack));
+    let _ = roll_own_block(&context.own(), state, rng, &mut |stack| stock.push(stack));
     // Whoever asked leaves this to the table when it is a pack's.
     if replaced
         && let Some(saved) = breaking.stage.and_then(|(_, stage)| stage.block)
@@ -443,7 +445,7 @@ pub fn fill_container(
     fallback: &mut impl LootRandom,
     items: &mut [ItemStack],
     maps: &ChestMaps,
-) -> Result<(), Stopped> {
+) -> Ran {
     if seed == 0 {
         fill(table, context, fallback, items, maps)
     } else {
@@ -579,7 +581,7 @@ pub fn fishing(
         ..Context::of(None, luck)
     };
     let mut stacks = SmallVec::new();
-    roll_table(table, &context, &mut CarverRandom::new(seed), &mut |drop| {
+    let _ = roll_table(table, &context, &mut CarverRandom::new(seed), &mut |drop| {
         split(drop, &mut |stack| stacks.push(stack))
     });
     stacks
@@ -664,7 +666,7 @@ fn fill(
     rng: &mut impl LootRandom,
     items: &mut [ItemStack],
     maps: &ChestMaps,
-) -> Result<(), Stopped> {
+) -> Ran {
     let mut rolled = Vec::new();
     let mut context = Context::block(context);
     context.biome = maps.biome;
@@ -724,6 +726,9 @@ struct Drop {
     components: Compound,
     /// What a pack's table already made of it. All else goes on top.
     base: Option<Arc<ComponentPatch>>,
+    /// Whether a pack's table gave it, whatever has become of it since. A
+    /// pack can ask for any number.
+    from_pack: bool,
 }
 
 impl Drop {
@@ -740,6 +745,7 @@ impl Drop {
             discard_unlocated: false,
             components: Compound::new(),
             base: None,
+            from_pack: false,
         }
     }
 
@@ -749,6 +755,7 @@ impl Drop {
             count: stack.count(),
             damage: one.integer_component("minecraft:damage", None),
             base: one.patch().cloned(),
+            from_pack: true,
             ..Self::new(one.item())
         }
     }
@@ -756,7 +763,7 @@ impl Drop {
 
 /// Finishes what a baked table gives. A map is only good once its place has
 /// been found.
-fn settle(drop: Drop, maps: Option<&ChestMaps>, out: &mut impl FnMut(ItemStack)) {
+fn settle(drop: Drop, maps: Option<&ChestMaps>, out: &mut impl FnMut(ItemStack)) -> Ran {
     if let Some(target) = drop.map {
         if let Some(components) = maps.and_then(|maps| maps.answer(target)) {
             let mut components = components.clone();
@@ -770,17 +777,17 @@ fn settle(drop: Drop, maps: Option<&ChestMaps>, out: &mut impl FnMut(ItemStack))
             if let Ok(stack) = ItemStack::from_nbt(&tag) {
                 out(stack);
             }
-            return;
+            return Ok(());
         }
         if drop.discard_unlocated || maps.is_some_and(|maps| maps.waiting.get().is_some()) {
-            return;
+            return Ok(());
         }
     }
-    split(drop, out);
+    split(drop, out)
 }
 
-fn split(drop: Drop, out: &mut impl FnMut(ItemStack)) {
-    let base = drop.base.is_some();
+fn split(drop: Drop, out: &mut impl FnMut(ItemStack)) -> Ran {
+    let (base, from_pack) = (drop.base.is_some(), drop.from_pack);
     let (item, count, patch) = finish(drop);
     let max = match base {
         false => item.max_stack_size(),
@@ -788,7 +795,10 @@ fn split(drop: Drop, out: &mut impl FnMut(ItemStack)) {
     };
     let max = i64::from(max.max(1));
     let mut left = count;
-    while left > 0 && (!base || tables::spend_stack()) {
+    while left > 0 {
+        if from_pack {
+            tables::spend_stack()?;
+        }
         let count = left.min(max);
         let stack = ItemStack::new(item, count as i32, patch.as_ref().map(Arc::clone));
         if !stack.is_empty() {
@@ -796,6 +806,7 @@ fn split(drop: Drop, out: &mut impl FnMut(ItemStack)) {
         }
         left -= count;
     }
+    Ok(())
 }
 
 /// The item, how many, and all their components.
@@ -888,15 +899,14 @@ fn roll_named<R: LootRandom>(
     context: &Context<'_>,
     rng: &mut R,
     out: &mut impl FnMut(ItemStack),
-) -> Result<(), Stopped> {
+) -> Ran {
     if context.stage.is_none() {
-        roll_own(id, context, rng, out);
-        return Ok(());
+        return roll_own(id, context, rng, out);
     }
     let mut stacks = Vec::new();
     tables::limited(|| match tables::replacement(id) {
         Some(Some(table)) => roll_pack(&table, context, rng, &mut stacks),
-        Some(None) => {}
+        Some(None) => Ok(()),
         None => roll_own(id, context, rng, &mut |stack| stacks.push(stack)),
     })?;
     stacks.into_iter().for_each(out);
@@ -909,11 +919,12 @@ fn roll_own<R: LootRandom>(
     context: &Context<'_>,
     rng: &mut R,
     out: &mut impl FnMut(ItemStack),
-) {
-    if let Some(table) = named_table(id) {
-        roll_table(table, context, rng, &mut |drop| {
+) -> Ran {
+    match named_table(id) {
+        Some(table) => roll_table(table, context, rng, &mut |drop| {
             settle(drop, context.maps, out)
-        });
+        }),
+        None => Ok(()),
     }
 }
 
@@ -922,7 +933,7 @@ fn roll<R: LootRandom>(id: &str, context: &Context<'_>, rng: &mut R) -> Rolled {
     let mut stacks = Vec::new();
     let done = roll_named(id, context, rng, &mut |stack| stacks.push(stack));
     if done == Err(Stopped) {
-        roll_own(id, &context.own(), rng, &mut |stack| stacks.push(stack));
+        let _ = roll_own(id, &context.own(), rng, &mut |stack| stacks.push(stack));
         return Err(Stock(stacks));
     }
     Ok(stacks)
@@ -933,20 +944,21 @@ fn roll_pack(
     context: &Context<'_>,
     rng: &mut dyn LootRandom,
     stacks: &mut Vec<ItemStack>,
-) {
-    context.scene(|scene| {
+) -> Ran {
+    let rolled = context.scene(|scene| {
         scene.join(rng, |roll| {
             table.roll(roll, &mut |stack, _| {
                 stack.split(&mut |stack| stacks.push(stack))
-            });
-        });
+            })
+        })
     });
+    rolled.unwrap_or(Ok(()))
 }
 
 /// Rolls one of the baked tables for a pack's that names it.
-pub(crate) fn nested(id: &str, roll: &mut tables::Roll<'_>, out: &mut tables::Out<'_>) {
+pub(crate) fn nested(id: &str, roll: &mut tables::Roll<'_>, out: &mut tables::Out<'_>) -> Ran {
     let Some(table) = named_table(id) else {
-        return;
+        return Ok(());
     };
     let scene = roll.scene;
     let bare;
@@ -963,44 +975,46 @@ pub(crate) fn nested(id: &str, roll: &mut tables::Roll<'_>, out: &mut tables::Ou
         let (item, count, patch) = finish(drop);
         let mut stack = Stack::of(item, count, patch);
         match (map, located) {
-            (Some(_), Some(components)) => stack.add(components),
-            (Some(_), None) if dropped => return,
+            (Some(_), Some(components)) => stack.add(components)?,
+            (Some(_), None) if dropped => return Ok(()),
             _ => {}
         }
-        scene.join(rng, |roll| out(stack, roll));
+        scene.join(rng, |roll| out(stack, roll))
     };
     let mut apply_table = |mut drop: Drop, mut rng: &mut dyn LootRandom| {
-        modify(&mut drop, table.modifiers, context, &mut rng);
-        apply(drop, rng);
+        modify(&mut drop, table.modifiers, context, &mut rng)?;
+        apply(drop, rng)
     };
     for pool in table.pools.iter() {
-        roll_pool(pool, context, roll, &mut apply_table);
+        roll_pool(pool, context, roll, &mut apply_table)?;
     }
+    Ok(())
 }
 
 fn roll_table<R: LootRandom>(
     table: LootTable,
     context: &Context<'_>,
     rng: &mut R,
-    out: &mut dyn FnMut(Drop),
-) {
+    out: &mut dyn FnMut(Drop) -> Ran,
+) -> Ran {
     let mut apply_table = |mut drop: Drop, mut rng: &mut dyn LootRandom| {
-        modify(&mut drop, table.modifiers, context, &mut rng);
-        out(drop);
+        modify(&mut drop, table.modifiers, context, &mut rng)?;
+        out(drop)
     };
     for pool in table.pools.iter() {
-        roll_pool(pool, context, rng, &mut apply_table);
+        roll_pool(pool, context, rng, &mut apply_table)?;
     }
+    Ok(())
 }
 
 fn roll_pool<R: LootRandom>(
     pool: LootPool,
     context: &Context<'_>,
     rng: &mut R,
-    out: &mut dyn FnMut(Drop, &mut dyn LootRandom),
-) {
+    out: &mut dyn FnMut(Drop, &mut dyn LootRandom) -> Ran,
+) -> Ran {
     if !all(pool.conditions, context, rng) {
-        return;
+        return Ok(());
     }
     let rolls = int(pool.rolls, rng)
         + if context.luck == 0.0 {
@@ -1037,17 +1051,17 @@ fn roll_pool<R: LootRandom>(
         match chosen.decode(chosen.image()) {
             LootEntry::Tag { modifiers, .. } => {
                 let mut drop = Drop::new(member.unwrap());
-                modify(&mut drop, modifiers, context, rng);
-                modify(&mut drop, pool.modifiers, context, rng);
-                out(drop, rng);
+                modify(&mut drop, modifiers, context, rng)?;
+                modify(&mut drop, pool.modifiers, context, rng)?;
+                out(drop, rng)?;
             }
             LootEntry::Item {
                 item, modifiers, ..
             } => {
                 let mut drop = Drop::new(item);
-                modify(&mut drop, modifiers, context, rng);
-                modify(&mut drop, pool.modifiers, context, rng);
-                out(drop, rng);
+                modify(&mut drop, modifiers, context, rng)?;
+                modify(&mut drop, pool.modifiers, context, rng)?;
+                out(drop, rng)?;
             }
             LootEntry::Table {
                 table: name,
@@ -1057,25 +1071,26 @@ fn roll_pool<R: LootRandom>(
             } => {
                 if let Some(id) = name.filter(|id| context.stage.is_some() && replaced(id)) {
                     if let Some(table) = tables::find::<Table>(id) {
-                        context.scene(|scene| {
+                        let rolled = context.scene(|scene| {
                             scene.join(rng, |roll| {
                                 table.roll(roll, &mut |stack, roll| {
                                     let mut drop = Drop::made(&stack);
-                                    modify(&mut drop, modifiers, context, roll);
-                                    modify(&mut drop, pool.modifiers, context, roll);
-                                    out(drop, roll);
-                                });
-                            });
+                                    modify(&mut drop, modifiers, context, roll)?;
+                                    modify(&mut drop, pool.modifiers, context, roll)?;
+                                    out(drop, roll)
+                                })
+                            })
                         });
+                        rolled.unwrap_or(Ok(()))?;
                     }
                 } else if let Some(table) = inline.or_else(|| name.and_then(named_table)) {
                     for nested_pool in table.pools.iter() {
                         roll_pool(nested_pool, context, rng, &mut |mut drop, mut rng| {
-                            modify(&mut drop, table.modifiers, context, &mut rng);
-                            modify(&mut drop, modifiers, context, &mut rng);
-                            modify(&mut drop, pool.modifiers, context, &mut rng);
-                            out(drop, rng);
-                        });
+                            modify(&mut drop, table.modifiers, context, &mut rng)?;
+                            modify(&mut drop, modifiers, context, &mut rng)?;
+                            modify(&mut drop, pool.modifiers, context, &mut rng)?;
+                            out(drop, rng)
+                        })?;
                     }
                 }
             }
@@ -1093,8 +1108,8 @@ fn roll_pool<R: LootRandom>(
                             if let Some(patch) = template.compound("components") {
                                 drop.components = patch.clone();
                             }
-                            modify(&mut drop, pool.modifiers, context, rng);
-                            out(drop, rng);
+                            modify(&mut drop, pool.modifiers, context, rng)?;
+                            out(drop, rng)?;
                         }
                     }
                 }
@@ -1102,6 +1117,7 @@ fn roll_pool<R: LootRandom>(
             _ => {}
         }
     }
+    Ok(())
 }
 
 fn weight(entry: &EntryRecord, luck: f32) -> u32 {
@@ -1242,7 +1258,8 @@ fn test<R: LootRandom>(condition: LootCondition, context: &Context<'_>, rng: &mu
             let test = tables::find::<tables::Test>(named.name());
             let passes = test
                 .and_then(|test| context.scene(|scene| scene.join(rng, |roll| test.passes(roll))));
-            passes == Some(true)
+            // Whoever began the roll sees that it was stopped.
+            passes == Some(Ok(true))
         }
         LootCondition::AnyOf(terms) => terms.iter().any(|c| test(c, context, rng)),
         LootCondition::AllOf(terms) => all(terms, context, rng),
@@ -1325,7 +1342,7 @@ fn modify<R: LootRandom>(
     functions: LootList<FunctionRecord>,
     context: &Context<'_>,
     rng: &mut R,
-) {
+) -> Ran {
     for function in functions.iter() {
         if !all(function.conditions, context, rng) {
             continue;
@@ -1446,6 +1463,9 @@ fn modify<R: LootRandom>(
             }
             LootFunctionKind::ExplosionDecay => {
                 if let Some(radius) = context.explosion_radius() {
+                    if drop.from_pack {
+                        tables::spend(drop.count.clamp(0, u32::MAX.into()) as u32)?;
+                    }
                     let chance = radius.recip();
                     drop.count =
                         (0..drop.count).filter(|_| rng.fraction() <= chance).count() as i64;
@@ -1517,6 +1537,7 @@ fn modify<R: LootRandom>(
             }
         }
     }
+    Ok(())
 }
 
 pub(crate) fn bonus<R: LootRandom>(
@@ -1586,7 +1607,7 @@ pub fn death_drops(
     if !mob.leaves_nothing()
         && let Some(table) = named_table(&id)
     {
-        roll_table(table, &context, rng, &mut |d| {
+        let _ = roll_table(table, &context, rng, &mut |d| {
             split(d, &mut |stack| drops.push(stack))
         });
     }
@@ -1803,7 +1824,7 @@ pub(crate) fn inline_roll(
     world: &mut World,
     table: &Table,
     stage: Stage<'_>,
-) -> Result<Vec<ItemStack>, Stopped> {
+) -> Ran<Vec<ItemStack>> {
     let mut rng = Draw::of(world, table.sequence.clone());
     let mut stacks = Vec::new();
     let context = Context::of(Some((world, stage)), 0.0);
@@ -2272,20 +2293,21 @@ fn replay_vanilla_loot() {
 
         let mut actual = Vec::new();
         let mut collect = |drop: Drop| {
-            if !drop.discard_unlocated {
-                split(drop, &mut |stack| actual.push(canonical(stack)));
+            if drop.discard_unlocated {
+                return Ok(());
             }
+            split(drop, &mut |stack| actual.push(canonical(stack)))
         };
         let table = named_table(id).unwrap();
         if trial == 3 {
-            roll_table(
+            let _ = roll_table(
                 table,
                 &context,
                 &mut Xoroshiro::named(42, Some(id)),
                 &mut collect,
             );
         } else {
-            roll_table(
+            let _ = roll_table(
                 table,
                 &context,
                 &mut CarverRandom::new(42 + trial),
@@ -2406,7 +2428,7 @@ fn replay_vanilla_loot_entities() {
             )
         };
         let mut actual = Vec::new();
-        roll_table(
+        let _ = roll_table(
             named_table(table).unwrap(),
             &context,
             &mut CarverRandom::new(seed),

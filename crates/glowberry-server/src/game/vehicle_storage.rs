@@ -91,6 +91,10 @@ impl Game {
         let Some((table, seed)) = pending else {
             return true;
         };
+        let (machine, now) = (opener.is_none(), self.world.game_time());
+        if machine && !gone && cargo.retry.holds_back(&table, now) {
+            return false;
+        }
         let mut sequence = loot::Draw::new(&self.world, &table);
         let breaking = loot::Breaking {
             state: self.world.block(pos),
@@ -123,6 +127,9 @@ impl Game {
             filled = loot::fill_container(&table, seed, &own, &mut sequence, slots, &maps);
         }
         if filled.is_err() {
+            if machine {
+                cargo.retry.stopped(&table, now);
+            }
             return false;
         }
         let data = cargo.data_mut();

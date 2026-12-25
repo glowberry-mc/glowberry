@@ -8,7 +8,7 @@ use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
 use uuid::Uuid;
 
 use super::{
-    Cast, Point, Roll, Scene, Who,
+    Cast, Point, Ran, Roll, Scene, Who, all, any,
     conditions::{LocationTest, contains},
     decode::{
         Bounds, Decoded, Decoder, Map, Names, Needs, choice, entry, flag, identifier, integer,
@@ -244,7 +244,7 @@ impl<'a> Who<'a> {
 }
 
 /// One thing to ask, given what to measure from.
-type Ask = Box<dyn Fn(Who<'_>, &mut Roll<'_>) -> bool>;
+type Ask = Box<dyn Fn(Who<'_>, &mut Roll<'_>) -> Ran<bool>>;
 
 pub(super) struct EntityTest(Vec<Ask>);
 
@@ -261,13 +261,19 @@ impl EntityTest {
         })
     }
 
-    pub fn passes(&self, who: Who<'_>, roll: &mut Roll<'_>) -> bool {
-        roll.spend(1 + self.0.len() as u32) && self.0.iter().all(|ask| ask(who, roll))
+    pub fn passes(&self, who: Who<'_>, roll: &mut Roll<'_>) -> Ran<bool> {
+        roll.spend(1 + self.0.len() as u32)?;
+        all(&self.0, |ask| ask(who, roll))
     }
 }
 
-fn boxed(ask: impl Fn(Who<'_>, &mut Roll<'_>) -> bool + 'static) -> Decoded<Ask> {
+fn boxed(ask: impl Fn(Who<'_>, &mut Roll<'_>) -> Ran<bool> + 'static) -> Decoded<Ask> {
     Ok(Box::new(ask))
+}
+
+/// One that takes no more steps than it is counted for.
+fn plainly(ask: impl Fn(Who<'_>, &Roll<'_>) -> bool + 'static) -> Decoded<Ask> {
+    boxed(move |who, roll| Ok(ask(who, roll)))
 }
 
 fn ask(decoder: &mut Decoder, key: &str, tag: &Tag) -> Decoded<Ask> {
@@ -275,11 +281,11 @@ fn ask(decoder: &mut Decoder, key: &str, tag: &Tag) -> Decoded<Ask> {
         "entity_type" => {
             let kinds = Names::read("minecraft:entity_type", tag)?;
             let registry = StaticRegistry::get("minecraft:entity_type").expect("entity types");
-            boxed(move |who, _| registry.id_of(who.kind()).is_some_and(|id| kinds.has(id)))
+            plainly(move |who, _| registry.id_of(who.kind()).is_some_and(|id| kinds.has(id)))
         }
         "distance" => {
             let distance = Distance::read(tag)?;
-            boxed(move |who, roll| distance.passes(roll.scene.origin, who.position()))
+            plainly(move |who, roll| distance.passes(roll.scene.origin, who.position()))
         }
         "movement" => movement(tag),
         "location" => {
@@ -288,7 +294,7 @@ fn ask(decoder: &mut Decoder, key: &str, tag: &Tag) -> Decoded<Ask> {
         }
         "stepping_on" => {
             let place = LocationTest::read(tag)?;
-            boxed(move |who, roll| who.on_ground() && place.passes(roll, below(who, 0.000_01)))
+            boxed(move |who, roll| Ok(who.on_ground() && place.passes(roll, below(who, 0.000_01))?))
         }
         "movement_affected_by" => {
             let place = LocationTest::read(tag)?;
@@ -297,10 +303,9 @@ fn ask(decoder: &mut Decoder, key: &str, tag: &Tag) -> Decoded<Ask> {
         "effects" => effects(tag),
         "nbt" => {
             let wanted = custom_data(tag)?;
-            boxed(move |who, roll| {
-                let saved = roll.spend(200).then(|| who.nbt(roll.scene)).flatten();
-                let saved = saved.filter(super::spend_data);
-                saved.is_some_and(|saved| contains(&Tag::compound(saved), &wanted))
+            boxed(move |who, roll| match read(who, roll)? {
+                Some(saved) => contains(&Tag::compound(saved), &wanted),
+                None => Ok(false),
             })
         }
         "flags" => flags(tag),
@@ -313,10 +318,13 @@ fn ask(decoder: &mut Decoder, key: &str, tag: &Tag) -> Decoded<Ask> {
                 }
             }
             boxed(move |who, roll| {
-                who.living()
-                    && worn.iter().all(|(part, test): &(Box<str>, ItemTest)| {
-                        roll.spend(20) && test.passes(&who.worn(part).unwrap_or_default())
-                    })
+                if !who.living() {
+                    return Ok(false);
+                }
+                all(&worn, |(part, test): &(Box<str>, ItemTest)| {
+                    roll.spend(20)?;
+                    test.passes(&who.worn(part).unwrap_or_default())
+                })
             })
         }
         "periodic_tick" => {
@@ -324,7 +332,7 @@ fn ask(decoder: &mut Decoder, key: &str, tag: &Tag) -> Decoded<Ask> {
             if period < 1 {
                 return Err(format!("Value must be positive: {period}"));
             }
-            boxed(move |who, roll| who.age(roll.scene) % i64::from(period) == 0)
+            plainly(move |who, roll| who.age(roll.scene) % i64::from(period) == 0)
         }
         "vehicle" => {
             let test = EntityTest::read(decoder, tag)?;
@@ -335,9 +343,10 @@ fn ask(decoder: &mut Decoder, key: &str, tag: &Tag) -> Decoded<Ask> {
                     Who::Slot(pool, slot) => pool.parent(slot),
                     Who::Mob(mob) => Some(mob.vehicle).filter(|&id| id != 0),
                 };
-                mount
-                    .and_then(|id| cast.find(id))
-                    .is_some_and(|mount| test.passes(mount, roll))
+                match mount.and_then(|id| cast.find(id)) {
+                    Some(mount) => test.passes(mount, roll),
+                    None => Ok(false),
+                }
             })
         }
         "passenger" => {
@@ -345,23 +354,25 @@ fn ask(decoder: &mut Decoder, key: &str, tag: &Tag) -> Decoded<Ask> {
             boxed(move |who, roll| {
                 let cast = roll.scene.cast;
                 let riders = cast.entities.map(|pool| pool.links.riders(who.id()));
-                riders
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|id| cast.find(id))
-                    .any(|rider| test.passes(rider, roll))
+                let riders = riders.into_iter().flatten();
+                any(riders.filter_map(|id| cast.find(id)), |rider| {
+                    test.passes(rider, roll)
+                })
             })
         }
         "targeted_entity" => {
             let test = EntityTest::read(decoder, tag)?;
             boxed(move |who, roll| {
                 let cast = roll.scene.cast;
-                targeted(who, &cast).is_some_and(|target| test.passes(target, roll))
+                match targeted(who, &cast) {
+                    Some(target) => test.passes(target, roll),
+                    None => Ok(false),
+                }
             })
         }
         "team" => {
             let name = text(tag)?.to_owned();
-            boxed(move |who, roll| {
+            plainly(move |who, roll| {
                 let team = roll.scene.level.board().team(&who.holder());
                 team.is_some_and(|team| team.data.str("Name") == Some(&name))
             })
@@ -374,12 +385,9 @@ fn ask(decoder: &mut Decoder, key: &str, tag: &Tag) -> Decoded<Ask> {
                 held.push((slots, ItemTest::read(test)?));
             }
             boxed(move |who, roll| {
-                held.iter().all(|(slots, test): &(Vec<usize>, ItemTest)| {
-                    roll.spend(20 * slots.len() as u32)
-                        && who
-                            .stacks(slots)
-                            .iter()
-                            .any(|(_, stack)| test.passes(stack))
+                all(&held, |(slots, test): &(Vec<usize>, ItemTest)| {
+                    roll.spend(20 * slots.len() as u32)?;
+                    any(who.stacks(slots), |(_, stack)| test.passes(&stack))
                 })
             })
         }
@@ -393,7 +401,7 @@ fn ask(decoder: &mut Decoder, key: &str, tag: &Tag) -> Decoded<Ask> {
         "type_specific/player" => player(decoder, tag),
         "type_specific/cube_mob" => {
             let size = Map::of(tag)?.maybe("size", Bounds::whole)?;
-            boxed(move |who, _| {
+            plainly(move |who, _| {
                 let kinds = [
                     "minecraft:slime",
                     "minecraft:magma_cube",
@@ -408,7 +416,7 @@ fn ask(decoder: &mut Decoder, key: &str, tag: &Tag) -> Decoded<Ask> {
         }
         "type_specific/fishing_hook" => {
             let open = Map::of(tag)?.maybe("in_open_water", flag)?;
-            boxed(move |who, roll| match (open, who) {
+            plainly(move |who, roll| match (open, who) {
                 (None, _) => true,
                 (Some(open), Who::Slot(pool, slot)) if slot.pool() == BOBBERS => {
                     let real = roll.scene.open.unwrap_or(pool.bobber(slot).open);
@@ -422,13 +430,13 @@ fn ask(decoder: &mut Decoder, key: &str, tag: &Tag) -> Decoded<Ask> {
             let map = Map::of(tag)?;
             map.maybe("blocks_set_on_fire", Bounds::whole)?;
             map.maybe("entity_struck", |tag| EntityTest::read(decoder, tag))?;
-            boxed(|_, _| false)
+            plainly(|_, _| false)
         }
         "type_specific/raider" => {
             let map = Map::of(tag)?;
             let raid = map.maybe("has_raid", flag)?;
             let captain = map.maybe("is_captain", flag)?;
-            boxed(move |who, _| {
+            plainly(move |who, _| {
                 let raider = who.mob().filter(|mob| {
                     let kind = StaticRegistry::get("minecraft:entity_type")
                         .and_then(|types| types.id_of(mob.type_id.name()));
@@ -450,7 +458,7 @@ fn ask(decoder: &mut Decoder, key: &str, tag: &Tag) -> Decoded<Ask> {
         }
         "type_specific/sheep" => {
             let sheared = Map::of(tag)?.maybe("sheared", flag)?;
-            boxed(move |who, _| {
+            plainly(move |who, _| {
                 let sheep = who.mob().filter(|m| m.type_id.name() == "minecraft:sheep");
                 sheep
                     .is_some_and(|mob| sheared.is_none_or(|wanted| vanilla::sheared(mob) == wanted))
@@ -532,13 +540,14 @@ fn movement(tag: &Tag) -> Decoded<Ask> {
     }
     boxed(move |who, roll| {
         if wanted.is_empty() {
-            return true;
+            return Ok(true);
         }
         let (velocity, fall) = match (who, who.mob()) {
             (Who::Player(player), _) => (player.known_movement, player.vitals.fall_distance),
             (_, Some(mob)) => (mob.vel, mob.fall),
             // The others keep these each in its own way, but save them alike.
-            _ if roll.spend(200) => {
+            _ => {
+                roll.spend(200)?;
                 let saved = who.nbt(roll.scene).unwrap_or_default();
                 let motion = saved.double_list("Motion");
                 let mut velocity = [0.0; 3];
@@ -547,12 +556,11 @@ fn movement(tag: &Tag) -> Decoded<Ask> {
                 }
                 (velocity, saved.double("fall_distance").unwrap_or(0.0))
             }
-            _ => return false,
         };
         let [x, y, z] = velocity.map(|speed| speed * 20.0);
         let flat = x.hypot(z);
         let real = [x, y, z, flat.hypot(y), flat, y.abs(), fall];
-        wanted.iter().all(|&(i, bounds)| bounds.hold(real[i]))
+        Ok(wanted.iter().all(|&(i, bounds)| bounds.hold(real[i])))
     })
 }
 
@@ -577,7 +585,7 @@ fn effects(tag: &Tag) -> Decoded<Ask> {
         });
     }
     let registry = crate::effects::EffectId::registry();
-    boxed(move |who, _| {
+    plainly(move |who, _| {
         let Some(effects) = who.effects() else {
             return false;
         };
@@ -616,11 +624,11 @@ fn flags(tag: &Tag) -> Decoded<Ask> {
         }
     }
     boxed(move |who, roll| {
-        wanted.iter().all(|&(i, on)| {
+        all(&wanted, |&(i, on)| {
             let player = who.player();
             let real = match i {
                 0 => who.on_ground(),
-                1 => on_fire(who, roll),
+                1 => on_fire(who, roll)?,
                 2 => player.is_some_and(|p| p.sneaking),
                 3 => player.is_some_and(|p| p.sprinting),
                 4 => player.is_some_and(|p| p.motion.swimming()),
@@ -628,7 +636,7 @@ fn flags(tag: &Tag) -> Decoded<Ask> {
                     (Some(mob), _) => mob.age < 0,
                     (_, Some(stand)) => stand.is(stand::Flags::SMALL),
                     // Only what lives can be told apart by age.
-                    _ if !who.living() => return true,
+                    _ if !who.living() => return Ok(true),
                     _ => false,
                 },
                 6 => who
@@ -637,24 +645,28 @@ fn flags(tag: &Tag) -> Decoded<Ask> {
                 7 => player.is_some_and(|p| p.gliding()),
                 _ => player.is_some_and(|p| p.flying),
             };
-            real == on
+            Ok(real == on)
         })
     })
 }
 
-fn on_fire(who: Who<'_>, roll: &Roll<'_>) -> bool {
-    match (who, who.mob()) {
+/// All that somebody saves, for the steps that takes.
+fn read(who: Who<'_>, roll: &Roll<'_>) -> Ran<Option<Compound>> {
+    roll.spend(200)?;
+    let saved = who.nbt(roll.scene);
+    saved.as_ref().map_or(Ok(()), super::spend_data)?;
+    Ok(saved)
+}
+
+fn on_fire(who: Who<'_>, roll: &Roll<'_>) -> Ran<bool> {
+    Ok(match (who, who.mob()) {
         (Who::Player(player), _) => player.projectile_fire > 0,
         (_, Some(mob)) => mob.fire > 0,
-        _ => {
-            let saved = roll.spend(200).then(|| who.nbt(roll.scene)).flatten();
-            let saved = saved.filter(super::spend_data);
-            saved.is_some_and(|saved| {
-                saved.int("Fire").is_some_and(|ticks| ticks > 0)
-                    || saved.bool("HasVisualFire") == Some(true)
-            })
-        }
-    }
+        _ => read(who, roll)?.is_some_and(|saved| {
+            saved.int("Fire").is_some_and(|ticks| ticks > 0)
+                || saved.bool("HasVisualFire") == Some(true)
+        }),
+    })
 }
 
 fn in_water(scene: &Scene<'_>, bounds: &Aabb) -> bool {
@@ -702,7 +714,7 @@ fn tags(tag: &Tag) -> Decoded<Ask> {
         })
     };
     let (all, any, none) = (read("all_of")?, read("any_of")?, read("none_of")?);
-    boxed(move |who, _| {
+    plainly(move |who, _| {
         let own = who.extra().and_then(|data| data.list("Tags"));
         let own = own.unwrap_or_default();
         let has = |wanted: &str| own.iter().any(|tag| tag.as_str() == Some(wanted));
@@ -796,9 +808,9 @@ fn player(decoder: &mut Decoder, tag: &Tag) -> Decoded<Ask> {
     let looking = map.maybe("looking_at", |tag| EntityTest::read(decoder, tag))?;
     boxed(move |who, roll| {
         let Who::Player(player) = who else {
-            return false;
+            return Ok(false);
         };
-        modes
+        let passes = modes
             .as_ref()
             .is_none_or(|modes| modes.contains(&player.game_mode))
             && level.is_none_or(|level| level.hold(player.experience.level.into()))
@@ -820,11 +832,15 @@ fn player(decoder: &mut Decoder, tag: &Tag) -> Decoded<Ask> {
                 .iter()
                 .flatten()
                 .all(|(name, wanted)| done(player, name, wanted))
-            && input.is_none_or(|(asked, on)| player.controls.input.0 & asked == on)
-            && looking.as_ref().is_none_or(|test| {
-                let seen = roll.spend(200).then(|| seen(player, roll.scene));
-                seen.flatten().is_some_and(|seen| test.passes(seen, roll))
-            })
+            && input.is_none_or(|(asked, on)| player.controls.input.0 & asked == on);
+        let Some(test) = looking.as_ref().filter(|_| passes) else {
+            return Ok(passes);
+        };
+        roll.spend(200)?;
+        match seen(player, roll.scene) {
+            Some(seen) => test.passes(seen, roll),
+            None => Ok(false),
+        }
     })
 }
 

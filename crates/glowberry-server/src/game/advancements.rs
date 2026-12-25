@@ -7,7 +7,7 @@ mod tests;
 
 use super::{Game, Player, commands};
 use crate::advancements::{Bits, Date, Saved};
-use crate::game::tables::{Cast, Stage, Who};
+use crate::game::tables::{self, Cast, Stage, Who};
 use glowberry_data::{ItemId, advancements as tree, recipe_book::book_recipe_at};
 use glowberry_protocol::{
     Text, encode,
@@ -230,11 +230,20 @@ impl Game {
         true
     }
 
-    /// Gives a player the rewards that were stopped, before the next tick or
-    /// before they leave.
+    /// Gives a player the rewards that were stopped. The next tick does, or
+    /// before that `settle_now`.
     pub(super) fn settle_rewards(&mut self, index: usize) {
         for table in std::mem::take(&mut self.players[index].owed) {
             self.award_loot(index, table, true);
+        }
+    }
+
+    /// Does it before a save or before they leave, which can't wait for the
+    /// next tick. A file only says that the advancement is done, not that
+    /// its reward is still to come.
+    pub(super) fn settle_now(&mut self, index: usize) {
+        if !self.players[index].owed.is_empty() {
+            tables::apart(|| self.settle_rewards(index));
         }
     }
 

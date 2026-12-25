@@ -1694,9 +1694,10 @@ impl Game {
             return;
         };
         let was_sleeping = self.wake_without_progress(index);
-        self.settle_rewards(index);
-        // The cursor, open container and crafting grid go back in, or on the floor.
+        // The cursor, open container and crafting grid go back in, or on the
+        // floor. That can earn one more reward.
         self.return_menu_items(index);
+        self.settle_now(index);
         self.players[index]
             .statistics
             .custom(glowberry_data::custom_stat::LEAVE_GAME);
@@ -3295,6 +3296,9 @@ impl Game {
             if self.is_open(dimension) {
                 self.enter(dimension);
                 self.flush_scores();
+                for index in 0..self.players.len() {
+                    self.settle_now(index);
+                }
                 self.save_players();
                 // As after a reload, a fed dolphin looks for its landmark anew.
                 self.entities.guides.clear();

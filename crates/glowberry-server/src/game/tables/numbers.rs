@@ -6,7 +6,7 @@ use glowberry_data::definitions::Kind;
 use glowberry_nbt::Tag;
 
 use super::{
-    Definition, Roll, Scene,
+    Definition, Ran, Roll, Scene, Stopped,
     conditions::Test,
     decode::{
         Decoded, Decoder, Map, Needs, double, flag, integer, list, many, plain, text, unknown_type,
@@ -20,8 +20,29 @@ use crate::{
     loot::LootRandom,
 };
 
-/// A number, or why there isn't one.
-pub(crate) type Worked<T> = Result<T, Cow<'static, str>>;
+/// Why there is no number.
+type Why = Cow<'static, str>;
+
+/// What keeps a number from being worked out. Only the first kind can count
+/// as a zero.
+pub(crate) enum Fault {
+    Why(Why),
+    Stopped,
+}
+
+impl From<Stopped> for Fault {
+    fn from(_: Stopped) -> Self {
+        Self::Stopped
+    }
+}
+
+impl<T: Into<Why>> From<T> for Fault {
+    fn from(why: T) -> Self {
+        Self::Why(why.into())
+    }
+}
+
+type Worked<T> = Result<T, Fault>;
 type Work<T> = Box<dyn Fn(&mut Roll<'_>) -> Worked<T>>;
 
 pub(crate) enum Number<T> {
@@ -32,7 +53,7 @@ pub(crate) enum Number<T> {
 
 const OVERFLOW: &str = "integer overflow";
 
-fn unfit(number: &impl std::fmt::Display) -> Cow<'static, str> {
+fn unfit(number: &impl std::fmt::Display) -> Fault {
     format!("Value {number} can't be safely converted to int").into()
 }
 
@@ -86,7 +107,7 @@ impl<T: Numeric> Definition for Number<T> {
         if let Some(name) = tag.as_str() {
             let named = decoder.refer::<Self>(name)?;
             return Ok(Self::work(move |roll| match named.get() {
-                Some(number) => number.get(roll),
+                Some(number) => number.work_out(roll),
                 None => Ok(T::default()),
             }));
         }
@@ -112,17 +133,28 @@ impl<T: Numeric> Number<T> {
         Self::Worked(1, Box::new(work))
     }
 
-    pub(crate) fn get(&self, roll: &mut Roll<'_>) -> Worked<T> {
+    fn work_out(&self, roll: &mut Roll<'_>) -> Worked<T> {
         match self {
             Self::Fixed(number) => number.settle(),
-            Self::Worked(steps, _) if !roll.spend(*steps) => Err("too much to work out".into()),
-            Self::Worked(_, work) => work(roll),
+            Self::Worked(steps, work) => {
+                roll.spend(*steps)?;
+                work(roll)
+            }
+        }
+    }
+
+    /// The number, or why there isn't one.
+    pub(crate) fn get(&self, roll: &mut Roll<'_>) -> Ran<Result<T, Why>> {
+        match self.work_out(roll) {
+            Ok(number) => Ok(Ok(number)),
+            Err(Fault::Why(why)) => Ok(Err(why)),
+            Err(Fault::Stopped) => Err(Stopped),
         }
     }
 
     /// What can't be worked out counts as zero.
-    pub(super) fn or_zero(&self, roll: &mut Roll<'_>) -> T {
-        self.get(roll).unwrap_or_default()
+    pub(super) fn or_zero(&self, roll: &mut Roll<'_>) -> Ran<T> {
+        Ok(self.get(roll)?.unwrap_or_default())
     }
 
     /// A provider written out in full, where a plain number won't do.
@@ -173,14 +205,14 @@ impl<T: Numeric> Number<T> {
         )
         .map(|(a, b)| [a, b])?;
         Ok(Self::work(move |roll| {
-            let (a, b) = (a.get(roll), b.get(roll));
+            let (a, b) = (a.get(roll)?, b.get(roll)?);
             T::pair(how, a?, b?, roll)
         }))
     }
 
     fn one(decoder: &mut Decoder, map: Map<'_>, change: fn(T) -> Worked<T>) -> Decoded<Self> {
         let input = Self::read(decoder, map.need("input")?)?;
-        Ok(Self::work(move |roll| change(input.get(roll)?)))
+        Ok(Self::work(move |roll| change(input.work_out(roll)?)))
     }
 
     fn weighted(decoder: &mut Decoder, map: Map<'_>) -> Decoded<Self> {
@@ -202,7 +234,7 @@ impl<T: Numeric> Number<T> {
             let mut left = roll.below(total as u32);
             for (weight, input) in &entries {
                 if left < *weight {
-                    return input.get(roll);
+                    return input.work_out(roll);
                 }
                 left -= weight;
             }
@@ -213,12 +245,15 @@ impl<T: Numeric> Number<T> {
     fn storage(map: Map<'_>) -> Decoded<Self> {
         let storage = super::decode::identifier(text(map.need("storage")?)?)?.into_owned();
         // The whole of it is never a number.
-        let path = match text(map.need("path")?)? {
-            "" => return Ok(Self::Fixed(T::default())),
-            path => read_path(path)?,
-        };
+        let path = text(map.need("path")?)?;
+        if path.is_empty() {
+            return Ok(Self::Fixed(T::default()));
+        }
+        let (path, size) = (read_path(path)?, path.len());
         Ok(Self::work(move |roll| {
             let whole = roll.scene.level.command_storage_tag(&storage);
+            // A path can compare all there is with what it looks for.
+            whole.map_or(Ok(()), |whole| super::spend_search(size, whole))?;
             let found = whole.and_then(|whole| path.single(whole));
             Ok(found.map_or(T::default(), |tag| T::stored(&tag)))
         }))
@@ -230,10 +265,12 @@ impl<T: Numeric> Number<T> {
         let then = Self::read(decoder, map.need("on_true")?)?;
         let other = map.maybe("on_false", |tag| Self::read(decoder, tag))?;
         Ok(Self::work(move |roll| {
-            if test.passes(roll) {
-                then.get(roll)
+            if test.passes(roll)? {
+                then.work_out(roll)
             } else {
-                other.as_ref().map_or(Ok(T::default()), |n| n.get(roll))
+                other
+                    .as_ref()
+                    .map_or(Ok(T::default()), |n| n.work_out(roll))
             }
         }))
     }
@@ -250,12 +287,12 @@ impl<T: Numeric> Number<T> {
         Ok(Self::work(move |roll| {
             let mut found = default.as_ref();
             for (test, number) in &cases {
-                if test.passes(roll) {
+                if test.passes(roll)? {
                     found = Some(number);
                     break;
                 }
             }
-            found.map_or(Ok(T::default()), |number| number.get(roll))
+            found.map_or(Ok(T::default()), |number| number.work_out(roll))
         }))
     }
 }
@@ -297,7 +334,7 @@ impl Numeric for i32 {
                 .need("input")
                 .and_then(|tag| Number::<f32>::read(decoder, tag))
                 .map(|input| {
-                    Number::work(move |roll| match input.get(roll) {
+                    Number::work(move |roll| match input.get(roll)? {
                         Ok(n) => i32::try_from(n as i64).map_err(|_| unfit(&(n as i64))),
                         Err(n) => Err(unfit(&n)),
                     })
@@ -309,12 +346,10 @@ impl Numeric for i32 {
             )
             .map(|(tries, chance)| {
                 Number::work(move |roll| {
-                    let (tries, chance) = (tries.get(roll), chance.get(roll));
+                    let (tries, chance) = (tries.get(roll)?, chance.get(roll)?);
                     // Nothing here is worth holding a tick up for.
                     let (tries, chance) = (tries?.clamp(0, 1 << 20), chance?);
-                    if !roll.spend(tries as u32 / 8) {
-                        return Err("too much to work out".into());
-                    }
+                    roll.spend(tries as u32 / 8)?;
                     Ok((0..tries).filter(|_| roll.fraction() < chance).count() as i32)
                 })
             }),
@@ -332,7 +367,7 @@ impl Numeric for i32 {
             Many::Min => i32::MAX.into(),
         };
         for input in inputs {
-            let n = i128::from(input.get(roll)?);
+            let n = i128::from(input.work_out(roll)?);
             total = match how {
                 Many::Add | Many::Avg => total + n,
                 Many::Mul => total.saturating_mul(n),
@@ -470,7 +505,7 @@ impl Numeric for f32 {
                 return Some(
                     input
                         .and_then(|tag| Number::<i32>::read(decoder, tag))
-                        .map(|input| Number::work(move |roll| Ok(input.get(roll)? as f32))),
+                        .map(|input| Number::work(move |roll| Ok(input.work_out(roll)? as f32))),
                 );
             }
             "length" => return Some(length(decoder, map)),
@@ -490,7 +525,7 @@ impl Numeric for f32 {
         Some(
             input
                 .and_then(|tag| Number::<f32>::read(decoder, tag))
-                .map(|input| Number::work(move |roll| finite(change(input.get(roll)?)))),
+                .map(|input| Number::work(move |roll| finite(change(input.work_out(roll)?)))),
         )
     }
 
@@ -502,7 +537,7 @@ impl Numeric for f32 {
             Many::Min => f32::MAX,
         };
         for input in inputs {
-            let n = input.get(roll)?;
+            let n = input.work_out(roll)?;
             total = match how {
                 Many::Add | Many::Avg => total + n,
                 Many::Mul => total * n,
@@ -547,7 +582,7 @@ fn length(decoder: &mut Decoder, map: Map<'_>) -> Decoded<Number<f32>> {
     Ok(Number::work(move |roll| {
         let mut total = 0.0;
         for input in &inputs {
-            let n = input.get(roll)?;
+            let n = input.work_out(roll)?;
             total += n * n;
         }
         finite(total.sqrt())
@@ -578,31 +613,38 @@ impl<T: Numeric> Limits<T> {
         Ok(Self::Between(min, max))
     }
 
-    pub fn hold(&self, value: T, roll: &mut Roll<'_>) -> bool {
+    pub fn hold(&self, value: T, roll: &mut Roll<'_>) -> Ran<bool> {
         match self {
-            Self::Exactly(number) => number.or_zero(roll) == value,
+            Self::Exactly(number) => Ok(number.or_zero(roll)? == value),
             Self::Between(min, max) => {
-                let above = min.as_ref().is_none_or(|n| value >= n.or_zero(roll));
-                above && max.as_ref().is_none_or(|n| value <= n.or_zero(roll))
+                let above = match min {
+                    Some(min) => value >= min.or_zero(roll)?,
+                    None => true,
+                };
+                Ok(above
+                    && match max {
+                        Some(max) => value <= max.or_zero(roll)?,
+                        None => true,
+                    })
             }
         }
     }
 
     /// The nearest value within them.
-    pub fn clamp(&self, value: T, roll: &mut Roll<'_>) -> T {
+    pub fn clamp(&self, value: T, roll: &mut Roll<'_>) -> Ran<T> {
         match self {
             Self::Exactly(number) => number.or_zero(roll),
             Self::Between(min, max) => {
                 let mut value = value;
                 if let Some(min) = min {
-                    let min = min.or_zero(roll);
+                    let min = min.or_zero(roll)?;
                     value = if value < min { min } else { value };
                 }
                 if let Some(max) = max {
-                    let max = max.or_zero(roll);
+                    let max = max.or_zero(roll)?;
                     value = if value > max { max } else { value };
                 }
-                value
+                Ok(value)
             }
         }
     }

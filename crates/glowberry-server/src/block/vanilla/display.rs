@@ -3,7 +3,7 @@ use crate::game::tables::Stage;
 use crate::{
     block::{DirectionExt, Effect, HeldItemChange, redstone},
     block_entity::{
-        BlockEntityData,
+        BlockEntityData, Retry,
         display::{self, Contents},
     },
     world::World,
@@ -27,19 +27,32 @@ pub fn read(world: &World, pos: BlockPos) -> Option<&Contents> {
     }
 }
 
+/// What the pot at `pos` is still to be filled from, as `Display::pending`.
+fn pending(world: &World, pos: BlockPos) -> Option<(&str, i64, &Retry)> {
+    match &world.block_entity(pos)?.data {
+        BlockEntityData::Display(d) => d.pending(),
+        _ => None,
+    }
+}
+
 /// Rolls what a pot is still to hold, and says whether it can be used. A
-/// table that was stopped stays for the next try.
+/// table that was stopped stays for the next try, which a `machine` has to
+/// wait for as it does at a chest.
 #[must_use]
-pub fn unpack_pot(world: &mut World, pos: BlockPos) -> bool {
-    let Some(BlockEntityData::Display(d)) = world.block_entity(pos).map(|be| &be.data) else {
+pub fn unpack_pot(world: &mut World, pos: BlockPos, machine: bool) -> bool {
+    let now = world.game_time();
+    let Some((table, seed, retry)) = pending(world, pos) else {
         return true;
     };
-    let Some((table, seed)) = d.pending() else {
-        return true;
-    };
+    if machine && retry.holds_back(table, now) {
+        return false;
+    }
     let table = table.to_owned();
     let item = crate::loot::single_stack(world, &table, seed, 0., Stage::beside(pos));
     let Ok(item) = item else {
+        if machine && let Some((_, _, retry)) = pending(world, pos) {
+            retry.stopped(&table, now);
+        }
         return false;
     };
     let BlockEntityData::Display(d) = &mut world.block_entity_mut(pos).unwrap().data else {
@@ -47,7 +60,7 @@ pub fn unpack_pot(world: &mut World, pos: BlockPos) -> bool {
     };
     d.extra.remove("LootTable");
     d.extra.remove("LootTableSeed");
-    d.contents = Contents::Pot(item);
+    d.contents = Contents::pot(item);
     true
 }
 
@@ -58,7 +71,7 @@ pub fn write(world: &mut World, pos: BlockPos, slot: usize, stack: ItemStack) ->
         return false;
     };
     match &mut d.contents {
-        Contents::Pot(item) => *item = stack,
+        Contents::Pot(item, _) => *item = stack,
         Contents::Shelf(items) => items[slot] = stack,
         Contents::Books { items, last } => {
             items[slot] = stack;
@@ -111,7 +124,7 @@ pub fn commit(level: &mut BlockWorld<'_>, pos: BlockPos, tell: bool) {
                 level.set_block(pos, next, flags::DEFAULT);
             }
         }
-        Some(Contents::Shelf(_) | Contents::Pot(_)) => level.sync_block_entity(pos),
+        Some(Contents::Shelf(_) | Contents::Pot(..)) => level.sync_block_entity(pos),
         Some(Contents::Disc {
             item,
             song,
@@ -155,7 +168,7 @@ fn click(
     let pos = hit.pos;
     if state.block() == glowberry_data::block::DECORATED_POT.block()
         && let Some(world) = level.world_mut()
-        && !unpack_pot(world, pos)
+        && !unpack_pot(world, pos, false)
     {
         return true;
     }
@@ -163,7 +176,7 @@ fn click(
         return false;
     };
     let mut slot = 0;
-    if !matches!(contents, Contents::Pot(_))
+    if !matches!(contents, Contents::Pot(..))
         && let Some(face) = state.get(FACING)
     {
         if hit.face != face {
@@ -194,7 +207,7 @@ fn click(
     let mut sound = None;
     let mut drop = None;
     let (new, change) = match contents {
-        Contents::Pot(_) => {
+        Contents::Pot(..) => {
             use crate::inventory::{max_size, same_kind};
             let accepts = !held.is_empty()
                 && (old.is_empty() || (same_kind(old, held) && old.count() < max_size(old)));

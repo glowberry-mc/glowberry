@@ -336,8 +336,8 @@ impl Game {
                 self.enter(dimension);
                 for index in 0..self.players.len() {
                     self.wake_without_progress(index);
-                    self.settle_rewards(index);
                     self.return_menu_items(index);
+                    self.settle_now(index);
                 }
                 self.flush_scores();
                 self.save_players();

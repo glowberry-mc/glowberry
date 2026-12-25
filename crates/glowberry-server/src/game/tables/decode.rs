@@ -9,7 +9,7 @@ use glowberry_data::{
 };
 use glowberry_nbt::{Compound, Tag};
 
-use super::{Definition, Ref, commands::snbt};
+use super::{Definition, Ran, Ref, Roll, commands::snbt};
 use crate::game::commands;
 
 pub(crate) type Decoded<T> = Result<T, String>;
@@ -310,7 +310,7 @@ pub(super) fn entry(registry: &str, tag: &Tag) -> Decoded<u32> {
 /// Some entries of a registry: a tag, or any number of them by name.
 pub(super) enum Names {
     Tag(TagKey),
-    Ids(Box<[u32]>),
+    Ids(Box<[u16]>),
 }
 
 impl Names {
@@ -319,7 +319,7 @@ impl Names {
             return Self::tag(registry, name).map(Self::Tag);
         }
         let names = many(tag).iter();
-        let ids = names.map(|name| entry(registry, name));
+        let ids = names.map(|name| Ok(entry(registry, name)? as u16));
         Ok(Self::Ids(ids.collect::<Decoded<_>>()?))
     }
 
@@ -332,15 +332,18 @@ impl Names {
     pub fn has(&self, id: u32) -> bool {
         match self {
             Self::Tag(tag) => tag.contains(id),
-            Self::Ids(ids) => ids.contains(&id),
+            Self::Ids(ids) => ids.iter().any(|&own| u32::from(own) == id),
         }
     }
 
-    pub fn ids(&self) -> Vec<u16> {
-        match self {
-            Self::Tag(tag) => tag.ids().to_vec(),
-            Self::Ids(ids) => ids.iter().map(|&id| id as u16).collect(),
-        }
+    /// All of them, counted before anything goes through them.
+    pub fn members(&self, roll: &Roll<'_>) -> Ran<&[u16]> {
+        let ids = match self {
+            Self::Tag(tag) => tag.ids(),
+            Self::Ids(ids) => ids,
+        };
+        roll.spend(super::steps(ids.len()))?;
+        Ok(ids)
     }
 }
 

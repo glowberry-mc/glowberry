@@ -69,7 +69,7 @@ impl Game {
                 crate::enchantments::component(stack, "minecraft:container")
                 && let Some(Some(item)) = slots.first()
             {
-                d.contents = crate::block_entity::display::Contents::Pot(item.clone());
+                d.contents = crate::block_entity::display::Contents::pot(item.clone());
             }
             if let Some(sherds) = stack.to_nbt(|_| {}).and_then(|mut nbt| {
                 nbt.compound_mut("components")?

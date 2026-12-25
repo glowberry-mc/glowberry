@@ -4,13 +4,18 @@ use glowberry_data::SyncedRegistry;
 use glowberry_nbt::Tag;
 use glowberry_protocol::item::{ComponentType, ItemStack};
 
-use super::decode::{Bounds, Decoded, Map, Names, list, many, plain, shown, text, unknown_type};
+use super::{
+    Ran, all,
+    decode::{Bounds, Decoded, Map, Names, list, many, plain, shown, text, unknown_type},
+};
 use crate::game::{commands, storage::lock};
 
 pub(super) struct ItemTest {
     items: Option<Names>,
     count: Option<Bounds>,
     components: ComponentTest,
+    /// What asking it of one stack takes, going by its size.
+    steps: u32,
 }
 
 impl ItemTest {
@@ -20,19 +25,22 @@ impl ItemTest {
             items: map.maybe("items", |tag| Names::read("minecraft:item", tag))?,
             count: map.maybe("count", Bounds::whole)?,
             components: ComponentTest::read(map)?,
+            steps: super::steps(super::bytes(tag) / super::STEP),
         })
     }
 
-    pub fn passes(&self, stack: &ItemStack) -> bool {
-        self.items
-            .as_ref()
-            .is_none_or(|items| !stack.is_empty() && items.has(u32::from(stack.item().0)))
-            && self
-                .count
-                .is_none_or(|count| count.hold(stack.count().into()))
-            && self
-                .components
-                .passes(|id| component(stack, id), Some(stack))
+    pub fn passes(&self, stack: &ItemStack) -> Ran<bool> {
+        super::spend(self.steps)?;
+        let items = self.items.as_ref();
+        Ok(
+            items.is_none_or(|items| !stack.is_empty() && items.has(u32::from(stack.item().0)))
+                && self
+                    .count
+                    .is_none_or(|count| count.hold(stack.count().into()))
+                && self
+                    .components
+                    .passes(|id| component(stack, id), Some(stack))?,
+        )
     }
 }
 
@@ -108,24 +116,29 @@ impl ComponentTest {
         &self,
         component: impl Fn(&str) -> Option<Tag>,
         stack: Option<&ItemStack>,
-    ) -> bool {
-        self.exact.iter().all(|(kind, value)| {
-            component(kind.name())
-                .is_some_and(|actual| super::spend_search(0, &actual) && actual == *value)
-        }) && self.loose.iter().all(|(id, test, size)| {
-            let found = component(id);
-            match found {
-                Some(actual) => {
-                    super::spend_search(*size, &actual)
-                        && lock::predicate(id, test, stack.unwrap_or(&ItemStack::EMPTY), &actual)
-                }
-                // Without any it is as good as empty.
-                None if &**id == "minecraft:custom_data" => {
-                    let none = Tag::compound(Default::default());
-                    lock::predicate(id, test, &ItemStack::EMPTY, &none)
-                }
-                None => false,
+    ) -> Ran<bool> {
+        let exact = all(&self.exact, |(kind, value)| {
+            let Some(actual) = component(kind.name()) else {
+                return Ok(false);
+            };
+            super::spend_search(0, &actual)?;
+            Ok(actual == *value)
+        })?;
+        if !exact {
+            return Ok(false);
+        }
+        all(&self.loose, |(id, test, size)| match component(id) {
+            Some(actual) => {
+                super::spend_search(*size, &actual)?;
+                let stack = stack.unwrap_or(&ItemStack::EMPTY);
+                Ok(lock::predicate(id, test, stack, &actual))
             }
+            // Without any it is as good as empty.
+            None if &**id == "minecraft:custom_data" => {
+                let none = Tag::compound(Default::default());
+                Ok(lock::predicate(id, test, &ItemStack::EMPTY, &none))
+            }
+            None => Ok(false),
         })
     }
 }
