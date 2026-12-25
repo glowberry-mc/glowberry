@@ -1,0 +1,25 @@
+# Rockets that live long enough to arrive.
+plot rockets at things
+cmd gamemode survival Alice
+cmd gamemode survival Bob
+each arrow | cmd fill 6 80 7 10 83 7 stone
+cmd summon painting 8 81 8 {facing:0b,block_pos:[I;8,81,8],variant:"minecraft:kebab"}
+cmd summon firework_rocket 8.5 81.5 11.5 {LifeTime:30,ShotAtAngle:1b,Motion:[0d,0d,-0.9d]}
+trace 6
+cmd kill @e[type=!player]
+cmd summon painting 8 81 8 {facing:0b,block_pos:[I;8,81,8],variant:"minecraft:kebab"}
+cmd summon firework_rocket 8.5 81.5 11.5 {LifeTime:30,ShotAtAngle:1b,Motion:[0d,0d,-0.9d],FireworksItem:{id:"firework_rocket",components:{fireworks:{explosions:[{shape:"small_ball",colors:[I;255]}]}}}}
+trace 6
+cmd kill @e[type=!player]
+cmd summon glow_item_frame 8 81 8 {Facing:3b,block_pos:[I;8,81,8],Item:{id:"diamond"}}
+cmd summon firework_rocket 8.5 81.5 11.5 {LifeTime:30,ShotAtAngle:1b,Motion:[0d,0d,-0.9d],FireworksItem:{id:"firework_rocket",components:{fireworks:{explosions:[{shape:"small_ball",colors:[I;255]}]}}}}
+trace 6
+cmd kill @e[type=!player]
+cmd summon cushion 8.5 81 8.5
+cmd summon firework_rocket 8.5 81.15 11.5 {LifeTime:30,ShotAtAngle:1b,Motion:[0d,0d,-0.9d]}
+trace 6
+cmd kill @e[type=!player]
+cmd summon cushion 8.5 81 8.5
+cmd summon firework_rocket 8.5 81.15 11.5 {LifeTime:30,ShotAtAngle:1b,Motion:[0d,0d,-0.9d],FireworksItem:{id:"firework_rocket",components:{fireworks:{explosions:[{shape:"small_ball",colors:[I;255]}]}}}}
+trace 6
+cmd kill @e[type=!player]

@@ -116,6 +116,7 @@ impl Game {
                 "minecraft:item_frame",
                 "minecraft:glow_item_frame",
                 crate::entity::stand::NAME,
+                crate::entity::cushion::NAME,
             ])
             .chain(crate::entity::prop::NAMES)
             .chain(crate::entity::boat::Kind::names())
@@ -141,6 +142,7 @@ impl Game {
                 | "minecraft:item_frame"
                 | "minecraft:glow_item_frame"
                 | crate::entity::stand::NAME
+                | crate::entity::cushion::NAME
         ) || crate::entity::prop::NAMES.contains(&name)
             || crate::entity::cart::Kind::parse(name).is_some()
             || crate::entity::boat::Kind::parse(name).is_some()
@@ -419,6 +421,7 @@ impl Game {
             crate::entity::FANGS => self.tick_fangs(slot),
             crate::entity::STANDS => self.tick_armor_stand(slot),
             crate::entity::PROPS => {}
+            crate::entity::CUSHIONS => self.tick_cushion(slot),
             _ => self.tick_mob(slot, shade),
         }
         if let Some(before) = before {
@@ -798,7 +801,7 @@ impl Game {
             let hurt = self.damage_mob(slot, amount, source, None, 0, void);
             if hurt && !silent && matches!(kind, Hazard::Lava) {
                 let hostile = self.entities.mob(slot).ty.hostile.is_some();
-                self.cauldron_lava_sound(pos, if hostile { 5 } else { 6 });
+                self.lava_sound(pos, if hostile { 5 } else { 6 });
             }
             self.entities
                 .mob_mut(slot)
@@ -1545,7 +1548,7 @@ impl Game {
             }
             return;
         }
-        if self.use_frame(index, id, hand) {
+        if self.use_frame(index, id, hand) || self.use_cushion(index, id, hand) {
             return;
         }
         if self.use_knot(index, id, false) {

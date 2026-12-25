@@ -1,0 +1,65 @@
+# Paintings with a variant written out rather than named.
+plot summoned
+cmd gamemode survival Alice
+cmd gamemode survival Bob
+cmd fill 4 80 7 12 86 7 stone
+each "minecraft:kebab" "minecraft:earth" "minecraft:nope" {asset_id:"minecraft:earth",width:2,height:2} {asset_id:"minecraft:earth",width:2,height:2,title:"Mine",author:"Me"} {asset_id:"minecraft:earth",width:2,height:2,title:{translate:"painting.minecraft.earth.title",color:"yellow"},author:{translate:"painting.minecraft.earth.author",color:"gray"}} {asset_id:"other:thing",width:3,height:1} {asset_id:"minecraft:kebab",width:1,height:1} {asset_id:"minecraft:earth",width:16,height:16} {asset_id:"minecraft:earth",width:17,height:1} {asset_id:"minecraft:earth",width:0,height:1} {asset_id:"minecraft:earth",width:-1,height:1} {asset_id:"minecraft:earth",width:2} {width:2,height:2} {asset_id:"Bad_Id",width:1,height:1} {asset_id:"minecraft:earth",width:2.7d,height:2b} {asset_id:"minecraft:earth",width:"2",height:2} {asset_id:"minecraft:earth",width:2,height:2,title:5} {asset_id:"minecraft:earth",width:2,height:2,foo:1b} 5 {} | cmd summon painting 8 81 8 {facing:0b,block_pos:[I;8,81,8],variant:$} ; tick 1 ; cmd kill @e[type=!player] ; tick 1 ; cmd kill @e[type=!player]
+cmd summon painting 8 81 8 {facing:0b,block_pos:[I;8,81,8]}
+tick 1
+plot how long each stays
+cmd fill 4 80 7 12 86 7 stone
+each {asset_id:"minecraft:earth",width:2,height:2} {asset_id:"minecraft:earth",width:4,height:4} {asset_id:"minecraft:earth",width:5,height:3} {asset_id:"minecraft:earth",width:16,height:1} {asset_id:"minecraft:earth",width:1,height:16} | cmd summon painting 8 81 8 {facing:0b,block_pos:[I;8,82,8],variant:$} ; tick 105 ; cmd kill @e[type=!player] ; tick 1 ; cmd kill @e[type=!player]
+plot every way
+each 0b 1b 2b 3b 4b | cmd summon painting 8 81 8 {facing:$,block_pos:[I;8,81,8],variant:{asset_id:"minecraft:earth",width:4,height:3}} ; tick 1 ; cmd kill @e[type=!player] ; cmd summon painting 8 81 8 {facing:$,block_pos:[I;8,81,8],variant:{asset_id:"minecraft:earth",width:3,height:2}} ; tick 1 ; cmd kill @e[type=!player]
+plot edits
+cmd fill 4 80 7 12 86 7 stone
+cmd summon painting 8 81 8 {facing:0b,block_pos:[I;8,81,8],variant:"minecraft:kebab"}
+tick 2
+each {variant:{asset_id:"minecraft:earth",width:2,height:2}} {variant:{asset_id:"minecraft:earth",width:3,height:2,title:"New"}} {variant:{title:"Newer"}} {variant:"minecraft:wind"} {variant:"minecraft:nope"} {variant:{asset_id:"minecraft:earth",width:99,height:2}} {facing:1b} {facing:0b} {block_pos:[I;9,82,8]} {Rotation:[90f,0f]} {Invulnerable:1b} | cmd data merge entity @e[type=painting,limit=1] $ ; tick 2
+cmd data remove entity @e[type=painting,limit=1] variant
+tick 2
+cmd data get entity @e[type=painting,limit=1] variant
+plot in hand
+cmd fill 4 80 9 12 86 9 stone
+Alice at 8.5 80 5.5
+each {asset_id:"minecraft:earth",width:2,height:2} {asset_id:"minecraft:earth",width:2,height:2,title:"Mine",author:"Me"} {asset_id:"minecraft:earth",width:16,height:16} {asset_id:"minecraft:kebab",width:1,height:1} {asset_id:"other:thing",width:3,height:3} "minecraft:earth" "minecraft:wind" | cmd item replace entity Alice weapon.mainhand with painting[painting/variant=$] 2 ; Alice use 8 81 9 north 0.5 0.5 0 ; tick 1 ; Alice hit last ; tick 1 ; cmd kill @e[type=!player]
+plot in hand and odd
+cmd fill 4 80 9 12 86 9 stone
+each painting[painting/variant={asset_id:"minecraft:earth",width:17,height:2}] painting[painting/variant={asset_id:"minecraft:earth",width:2}] painting[painting/variant="minecraft:nope"] painting[painting/variant={asset_id:"minecraft:earth",width:2,height:2},custom_name="Bert"] painting[entity_data={id:"minecraft:painting",variant:"minecraft:wind"}] painting[entity_data={id:"minecraft:painting",variant:{asset_id:"minecraft:earth",width:2,height:2}}] painting[entity_data={id:"minecraft:painting",variant:"minecraft:wind"},painting/variant="minecraft:kebab"] painting[entity_data={id:"minecraft:painting",variant:{asset_id:"minecraft:earth",width:16,height:16}}] painting[entity_data={id:"minecraft:painting",Invulnerable:1b,Tags:["a"]},painting/variant="minecraft:kebab"] | cmd item replace entity Alice weapon.mainhand with $ 2 ; Alice use 8 81 9 north 0.5 0.5 0 ; tick 1 ; Alice hit last ; tick 1 ; cmd kill @e[type=!player]
+plot copied by pick
+cmd fill 4 80 7 12 86 7 stone
+cmd summon painting 8 81 8 {facing:0b,block_pos:[I;8,81,8],variant:{asset_id:"minecraft:earth",width:2,height:2}}
+tick 1
+cmd setblock 8 81 7 air
+tick 105
+plot latecomer
+cmd fill 4 80 7 12 86 7 stone
+cmd summon painting 8 81 8 {facing:0b,block_pos:[I;8,81,8],variant:{asset_id:"minecraft:earth",width:2,height:2,title:"Mine"}}
+tick 1
+leave Bob
+tick 2
+join Bob
+tick 2
+cmd gamemode spectator Bob
+Bob hit e1
+Bob tap e1 0 0.2 0
+tick 1
+plot loaded
+each {} {variant:"minecraft:kebab"} {variant:"minecraft:nope"} {variant:{asset_id:"minecraft:earth",width:2,height:2}} {variant:{asset_id:"minecraft:earth",width:2,height:2,title:"Mine",author:{text:"Me",color:"red"}}} {variant:{asset_id:"minecraft:earth",width:0,height:2}} {variant:{asset_id:"minecraft:earth",width:17,height:2}} {facing:1b,variant:{asset_id:"minecraft:earth",width:4,height:4},block_pos:[I;8,80,8]} {facing:1b,variant:{asset_id:"minecraft:earth",width:4,height:4},block_pos:[I;28,80,8]} {facing:7b,variant:"minecraft:kebab"} {facing:-1b,variant:"minecraft:kebab"} | load painting $
+plot removed by blocks
+cmd fill 4 80 7 12 86 7 stone
+cmd summon painting 8 81 8 {facing:0b,block_pos:[I;8,81,8],variant:{asset_id:"minecraft:earth",width:2,height:2}}
+cmd setblock 9 82 8 torch
+tick 105
+cmd setblock 9 82 8 stone
+tick 105
+plot moved
+cmd fill 4 80 7 12 86 7 stone
+cmd summon painting 8 81 8 {facing:0b,block_pos:[I;8,81,8],variant:{asset_id:"minecraft:earth",width:2,height:2}}
+tick 2
+cmd tp @e[type=painting] 10.5 82.5 8.03125
+tick 2
+cmd tp @e[type=painting] 10.9 83 8.5
+tick 2
+cmd rotate @e[type=painting,limit=1] 90 0
+tick 2

@@ -26,6 +26,7 @@ use super::{
     Game, Player,
     effects::Living,
     explosion::{Explosion, Interaction},
+    fixtures::Force,
     mobs::{attack_charge, distance_squared, melee_attribute, scaled_damage},
     projectiles::HitSource,
 };
@@ -269,6 +270,11 @@ impl Game {
         }
     }
 
+    /// A player's hit that did nothing.
+    pub(super) fn dull_thud(&mut self, pos: [f64; 3]) {
+        self.entity_sound_from("minecraft:entity.player.attack.nodamage", pos, 1.0, 1.0, 7);
+    }
+
     pub(super) fn attack(&mut self, index: usize, id: i32) {
         let player = &mut self.players[index];
         if !player.can_attack()
@@ -282,7 +288,10 @@ impl Game {
             && let Some(slot) = self.entities.by_id(id)
             && matches!(
                 slot.pool(),
-                crate::entity::CRYSTALS | crate::entity::FRAMES | crate::entity::PAINTINGS
+                crate::entity::CRYSTALS
+                    | crate::entity::FRAMES
+                    | crate::entity::PAINTINGS
+                    | crate::entity::CUSHIONS
             )
             && let Some(bounds) = self.entities.bounds(slot)
             && player.reaches(bounds)
@@ -290,8 +299,15 @@ impl Game {
             player.update_attack_item(self.ticks);
             player.last_attack = Some(self.ticks);
             let attacker = player.entity_id;
-            if slot.pool() != crate::entity::CRYSTALS {
-                self.hit_wall_entity(slot, creative, false);
+            if slot.is_fixture() {
+                // An adventurer can empty a frame but not take a seat away.
+                let spared =
+                    slot.pool() == crate::entity::CUSHIONS && !player.game_mode.may_build();
+                let pos = player.position;
+                let blow = self.blow_by(Some(attacker), Force::Hit);
+                if spared || !self.knock(slot, blow) {
+                    self.dull_thud(pos);
+                }
             } else {
                 self.hit_crystal(slot, Some(attacker), creative);
             }
@@ -414,7 +430,7 @@ impl Game {
         self.swing(index, Hand::Main);
         let health = target.health(self);
         if !self.melee_hit(index, target, kind, damage, knockback, &weapon) {
-            self.entity_sound_from("minecraft:entity.player.attack.nodamage", pos, 1.0, 1.0, 7);
+            self.dull_thud(pos);
             return;
         }
         if knockback > 0.0 {

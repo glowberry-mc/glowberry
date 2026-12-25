@@ -149,8 +149,8 @@ impl Game {
         cause(&self.entities, &self.players, slot)
     }
 
-    /// An event that a mob answers for whoever's turn it is.
-    pub(super) fn mob_event(&mut self, slot: Slot, event: u16, at: [f64; 3]) {
+    /// An event that an entity answers for whoever's turn it is.
+    pub(crate) fn mob_event(&mut self, slot: Slot, event: u16, at: [f64; 3]) {
         // With nobody listening, a replay still wants to know.
         #[cfg(test)]
         if !self.world.listening()

@@ -177,6 +177,16 @@ impl Ray {
         (time > 0.0).then_some(time)
     }
 
+    /// Where this first meets one of a block's boxes.
+    pub(super) fn meets(&self, pos: BlockPos, boxes: &[Aabb]) -> Option<([f64; 3], Direction)> {
+        let corner = [pos.x, pos.y, pos.z].map(f64::from);
+        boxes
+            .iter()
+            .filter_map(|bounds| self.clip(corner, bounds))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(time, face)| (self.point(time), face))
+    }
+
     fn trace(
         &self,
         world: &block::BlockView<'_>,

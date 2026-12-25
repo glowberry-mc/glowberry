@@ -77,13 +77,19 @@ Use a fresh test world. Previously saved void chunks stay void. End cities, the 
 
 ## Mobs and entities
 
-Farm animals, villagers, cod, salmon, tropical fish, pufferfish, squid, glow squid, axolotls, tadpoles, zombies, frostbite, creepers, skeletons, strays, spiders, cave spiders, slimes, sulphur cubes, endermen, piglins, piglin brutes, zombified piglins, hoglins, zoglins, arrows, ice balls, End crystals, armour stands, displays, interactions, markers, falling blocks, dropped items and experience orbs load and save in each dimension's vanilla entity regions. Unsupported entities and passenger trees stay untouched in the world files for vanilla to load again.
+Farm animals, villagers, cod, salmon, tropical fish, pufferfish, squid, glow squid, axolotls, tadpoles, zombies, frostbite, creepers, skeletons, strays, spiders, cave spiders, slimes, sulphur cubes, endermen, piglins, piglin brutes, zombified piglins, hoglins, zoglins, arrows, ice balls, End crystals, item frames, paintings, cushions, armour stands, displays, interactions, markers, falling blocks, dropped items and experience orbs load and save in each dimension's vanilla entity regions. Unsupported entities and passenger trees stay untouched in the world files for vanilla to load again.
 
 Operators can use `/kill @e[type=pig]` to kill loaded pigs or `/kill @e[type=item]` to clear dropped items. **`/kill @e` includes players across all open dimensions.** Add a distance such as `distance=..16` to stay within 16 blocks in the current dimension. With `mob_drops` on, mobs drop their usual loot and can drop experience if a player hit them recently. Unsupported entities and passenger trees are outside the simulation and `/kill` leaves them alone.
 
 Use `/kill @e[type=#minecraft:undead]` for a type tag or `/kill @e[type=!player,type=!item]` to spare players and dropped items. The `name` filter uses the server's English names, such as `/kill @e[name="Primed TNT"]`. A dropped item's entity name takes precedence over the stack's `item_name`. Potions and tipped arrows take their names from their contents. An anvil rename does not change this filter.
 
 Every selector argument in vanilla works. `dx`, `dy` and `dz` pick what touches a box, such as `@e[x=0,y=64,z=0,dx=9,dy=4,dz=9]`, and `nbt` compares saved data, such as `@e[nbt={Tags:["door"]}]` or `@a[nbt=!{SelectedItem:{}}]`. A box or a `distance` limit only looks at the chunks it covers, and `nbt` is read last. `predicate` finds none, as predicates in data packs aren't read yet.
+
+### Cushions, paintings and item frames
+
+Lay a cushion of any colour on whatever you can point at from above, then right-click it to sit down and sneak to get up. Mobs only sit on one if a command puts them there. It breaks when it loses its support, when fire or lava reaches it and when anything hits it, and leaves its item behind. Paintings and frames hang as in vanilla, take their name and data from their item and lose their support the same way.
+
+Arrows, tridents, thrown items, fireballs and wind charges knock all three down. The first hit on a full frame only takes the item out. Players get the blame for what they shoot. A mob's shot does nothing to a painting, a cushion or an empty frame while `mob_griefing` is off. `Fixed` and `Invulnerable` work as they do in vanilla.
 
 ### Armour stands
 
@@ -170,7 +176,7 @@ Current redstone limits:
 - **`/fillbiome`.** Paints biomes block by block with an optional filter. Players see the new colours at once.
 - **`/place`.** Puts down a feature, a jigsaw pool, a structure or a template from the game, turned, mirrored, worn by an integrity and seed, or `strict`.
 - **Unloaded chunks.** An edit whose corners are loaded waits for the chunks between them while the game carries on, up to 512 chunks. Vanilla stops its tick for them. If a chunk under the edit can't be read from disk, the command says so and changes nothing.
-- **Current limits.** `/place` says so and changes nothing for desert wells, bonus chests, end cities, any structure in the End, and features written out in the command. Templates from data packs can't be placed yet. The camp cushions in abandoned camps are left out. The editors for structure, jigsaw and test blocks, saving structures and `/test` are missing.
+- **Current limits.** `/place` says so and changes nothing for desert wells, bonus chests, end cities, any structure in the End, and features written out in the command. Templates from data packs can't be placed yet. The editors for structure, jigsaw and test blocks, saving structures and `/test` are missing.
 
 ## Data and item commands
 

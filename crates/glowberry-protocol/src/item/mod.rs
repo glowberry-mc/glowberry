@@ -38,6 +38,10 @@ pub fn dye_id(colour: &str) -> Option<i32> {
         .map(|id| id as i32)
 }
 
+pub fn dye_name(id: u8) -> Option<&'static str> {
+    persistent::DYE_COLOURS.get(usize::from(id)).copied()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StackCodec {
     /// The usual clientbound format, with inline component payloads.

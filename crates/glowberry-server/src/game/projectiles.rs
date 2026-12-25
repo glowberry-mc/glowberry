@@ -10,7 +10,7 @@ use glowberry_protocol::{
 use smallvec::SmallVec;
 use uuid::Uuid;
 
-use super::{Game, Player, items::position_sync, ray::Ray};
+use super::{Game, Player, fixtures::Force, items::position_sync, ray::Ray};
 use crate::{
     enchantments::{self as enchanting, Context as EnchantContext},
     entity::{
@@ -74,6 +74,8 @@ enum Target {
     Mob(Slot),
     Crystal(Slot),
     Stand(Slot),
+    /// A frame, a painting or a cushion.
+    Fixture(Slot),
 }
 
 impl Game {
@@ -470,14 +472,18 @@ impl Game {
             if hit.is_some_and(|(_, _, best)| distance >= best) {
                 return;
             }
-            let time = path.entry(&bounds).or_else(|| {
-                if margin == 0.0 {
+            let inflated = Aabb {
+                min: bounds.min.map(|v| v - margin),
+                max: bounds.max.map(|v| v + margin),
+            };
+            // An arrow has to touch the body or have a clear way to it.
+            // A trident counts as soon as it is close enough.
+            let trident = matches!(arrow.kind, Kind::Trident { .. });
+            let first = if trident { &inflated } else { &bounds };
+            let time = path.entry(first).or_else(|| {
+                if margin == 0.0 || trident {
                     return None;
                 }
-                let inflated = Aabb {
-                    min: bounds.min.map(|v| v - margin),
-                    max: bounds.max.map(|v| v + margin),
-                };
                 let contact = path.entry(&inflated)?;
                 let centre =
                     std::array::from_fn(|axis| (bounds.min[axis] + bounds.max[axis]) * 0.5);
@@ -526,6 +532,11 @@ impl Game {
             {
                 let stand = self.entities.stand(slot);
                 consider(Target::Stand(slot), stand.id, stand.pos, bounds);
+            } else if slot.is_fixture()
+                && let Some(bounds) = self.entities.bounds(slot)
+            {
+                let (id, _, pos) = self.entities.identity(slot);
+                consider(Target::Fixture(slot), id, pos, bounds);
             }
         });
         let arrow = self.entities.arrow_mut(slot);
@@ -534,6 +545,13 @@ impl Game {
 
         if let Some((target, time, _)) = hit {
             arrow.pos = path.point(time);
+            if matches!(target, Target::Fixture(_)) {
+                let at = arrow.pos;
+                let flies_on = self.arrow_hit_entity(slot, target, owner);
+                let event = glowberry_data::game_event::PROJECTILE_LAND;
+                self.world.game_event(&self.rules, event, at, false, None);
+                return flies_on;
+            }
             self.world.game_event(
                 &self.rules,
                 glowberry_data::game_event::PROJECTILE_LAND,
@@ -620,6 +638,10 @@ impl Game {
             Target::Player(index) => (self.players[index].entity_id, "minecraft:player"),
             Target::Crystal(slot) => (self.entities.crystal(slot).id, crate::entity::crystal::NAME),
             Target::Stand(slot) => (self.entities.stand(slot).id, crate::entity::stand::NAME),
+            Target::Fixture(slot) => (
+                self.entities.identity(slot).0,
+                self.entities.saved_fields(slot).0,
+            ),
             Target::Mob(slot) => {
                 let mob = self.entities.mob(slot);
                 (mob.id, mob.type_id.name())
@@ -650,11 +672,11 @@ impl Game {
                     .enchantment_context(self)
                     .event
             }
-            Target::Crystal(slot) => {
-                let crystal = self.entities.crystal(slot);
+            Target::Crystal(slot) | Target::Fixture(slot) => {
+                let pos = self.entities.identity(slot).2;
                 enchanting::Event {
                     storm: self.world.storm_active(),
-                    sky: self.world.sees_sky(block_at(crystal.pos)),
+                    sky: self.world.sees_sky(block_at(pos)),
                     ..Default::default()
                 }
             }
@@ -730,6 +752,10 @@ impl Game {
             }
             Target::Crystal(victim) => self.hit_crystal(victim, owner.map(|(id, ..)| id), false),
             Target::Stand(victim) => self.damage_stand(victim, damage, kind, source),
+            Target::Fixture(victim) => {
+                let blow = self.blow_by(source.cause.map(|(id, _)| id), Force::Hit);
+                self.knock(victim, blow)
+            }
             Target::Mob(victim) => {
                 let mob = self.entities.mob_mut(victim);
                 let previous_fire = mob.fire;
@@ -778,7 +804,7 @@ impl Game {
                     Target::Stand(stand) => {
                         self.channel(slot, self.entities.stand(stand).pos, Some(context))
                     }
-                    Target::Crystal(_) => {}
+                    Target::Crystal(_) | Target::Fixture(_) => {}
                 }
             }
             self.entity_sound("minecraft:item.trident.hit", pos, 1.0, 1.0);
@@ -790,7 +816,7 @@ impl Game {
                 Target::Player(index) => Some(super::effects::Living::Player(index)),
                 Target::Mob(slot) => Some(super::effects::Living::Mob(slot)),
                 Target::Stand(slot) => Some(super::effects::Living::Stand(slot)),
-                Target::Crystal(_) => None,
+                Target::Crystal(_) | Target::Fixture(_) => None,
             };
             if let Some(living) = living {
                 if let Kind::Spectral { duration } = self.entities.arrow(slot).kind {

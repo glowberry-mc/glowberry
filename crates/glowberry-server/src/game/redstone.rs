@@ -10,7 +10,11 @@ use glowberry_data::{Aabb, property::Direction};
 use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
 use smallvec::SmallVec;
 
-use super::{GameMode, Player, projectiles::Shot};
+use super::{
+    GameMode, Player,
+    fixtures::{Blow, Force},
+    projectiles::Shot,
+};
 use crate::{
     block::{
         BlockWorld, DirectionExt, Dispense, EntityView, dispense_slot, dispenser::Launch,
@@ -475,7 +479,7 @@ impl super::Game {
         moving.append(&mut self.world.moving_blocks);
         self.world.moving_blocks = moving;
         for frame in frames {
-            self.hit_wall_entity(frame, false, true);
+            self.knock(frame, Blow::of(Force::Shove));
         }
         self.apply_effects(effects);
     }

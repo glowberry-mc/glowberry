@@ -1,0 +1,36 @@
+# Whether anyone sits down unasked, and what touching a cushion does.
+plot by themselves
+cmd gamemode survival Alice
+cmd gamemode survival Bob
+each pig villager zombie cat wolf chicken armor_stand | cmd kill @e[type=!player] ; cmd fill 7 80 7 9 81 7 glass ; cmd fill 7 80 9 9 81 9 glass ; cmd fill 7 80 8 7 81 8 glass ; cmd fill 9 80 8 9 81 8 glass ; Alice at 1.5 80 1.5 ; Bob at 1.5 80 1.5 ; cmd summon cushion 8.5 80 8.5 ; cmd summon $ 8.5 80 8.5 {Silent:1b,Tags:["it"]} ; tick 300
+plot overlapping
+Alice at 1.5 80 1.5
+Bob at 1.5 80 1.5
+cmd summon cushion 8.5 80 8.5
+each pig item minecart oak_boat | cmd summon $ 8.7 80 8.5 {NoAI:1b,Silent:1b,Item:{id:"stone"}} ; trace 6 ; cmd kill @e[type=$]
+plot landing
+Alice at 1.5 80 1.5
+Bob at 1.5 80 1.5
+cmd summon cushion 8.5 80 8.5
+cmd summon pig 8.5 90 8.5 {Silent:1b}
+trace 30
+cmd kill @e[type=pig]
+tick 21
+cmd kill @e[type=!player]
+cmd summon pig 8.5 90 8.5 {Silent:1b}
+trace 30
+plot items on top
+cmd summon cushion 8.5 80 8.5
+cmd summon item 8.5 81 8.5 {Item:{id:"stone"},PickupDelay:32767s}
+trace 12
+plot Alice walks over
+cmd summon cushion 8.5 80 8.5
+watch 8 80 8 8 80 8
+Alice at 8.5 80 7
+trace 1
+Alice move 8.5 80 7.6
+trace 1
+Alice move 8.5 80 8.2
+trace 1
+Alice move 8.5 80 8.5
+trace 1

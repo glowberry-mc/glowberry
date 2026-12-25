@@ -854,6 +854,11 @@ impl Game {
         if let Some(slot) = self.entities.by_id(parent) {
             self.dismounted(slot, cause);
             self.manned(slot, false);
+            if let Some(Vehicle::Cushion(slot)) = Vehicle::of(slot)
+                && !self.entities.removed(slot)
+            {
+                self.fixture_sound(slot, "get_up");
+            }
         }
         self.send_seats(parent);
     }
@@ -918,6 +923,16 @@ impl Game {
                 let prop = self.entities.prop(slot);
                 let [x, _, z] = prop.pos;
                 [x, prop.bounds().max[1], z]
+            }
+            Vehicle::Cushion(slot) => {
+                let cushion = self.entities.cushion(slot);
+                let [x, y, z] = cushion.pos;
+                let height = if cushion.removed {
+                    0.
+                } else {
+                    crate::entity::cushion::HEIGHT
+                };
+                [x, y + height, z]
             }
         };
         (at, None)

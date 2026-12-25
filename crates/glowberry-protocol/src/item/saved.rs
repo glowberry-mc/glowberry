@@ -452,7 +452,13 @@ fn component(ty: ComponentType, tag: &Tag) -> Option<Component> {
                     })?;
             Component::Other(ComponentValue::VarInt((pattern << 8 | shape) as i32))
         }
-        "dye" | "base_color" | "tropical_fish/base_color" | "tropical_fish/pattern_color" => {
+        "dye"
+        | "base_color"
+        | "tropical_fish/base_color"
+        | "tropical_fish/pattern_color"
+        | "sheep/color"
+        | "shulker/color"
+        | "cushion/color" => {
             Component::Other(ComponentValue::VarInt(super::dye_id(tag.as_str()?)?))
         }
         "charged_projectiles" | "bundle_contents" => Component::Other(ComponentValue::List(

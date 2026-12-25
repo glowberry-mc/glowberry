@@ -298,6 +298,7 @@ impl Game {
                 | crate::entity::FANGS
                 | crate::entity::FRAMES
                 | crate::entity::PAINTINGS
+                | crate::entity::CUSHIONS
                 | crate::entity::OMINOUS_ITEMS => {}
                 ARROWS => self.sync_arrow(slot, has_viewers),
                 FALLING_BLOCKS => self.sync_falling_block(slot, has_viewers),
@@ -412,7 +413,10 @@ fn visible(entities: &Entities, slot: Slot, player: &super::Player) -> bool {
                 && (x - player.position[0]).abs() <= range.min(256.0)
                 && (z - player.position[2]).abs() <= range.min(256.0)
         }
-        crate::entity::FRAMES | crate::entity::PAINTINGS | crate::entity::BOATS => {
+        crate::entity::FRAMES
+        | crate::entity::PAINTINGS
+        | crate::entity::CUSHIONS
+        | crate::entity::BOATS => {
             !entities.removed(slot)
                 && (x - player.position[0]).abs() <= range.min(160.)
                 && (z - player.position[2]).abs() <= range.min(160.)
@@ -486,6 +490,7 @@ pub(super) fn pairing_of(
             .collect(),
         crate::entity::PAINTINGS => super::paintings::pairing(entities.painting(slot)),
         crate::entity::FRAMES => super::frames::pairing(entities.frame(slot)),
+        crate::entity::CUSHIONS => super::cushions::pairing(entities.cushion(slot)),
         crate::entity::STANDS => super::stands::pairing(entities.stand(slot)),
         PROPS => super::props::pairing(entities.prop(slot)),
         CRYSTALS => super::crystals::pairing(entities.crystal(slot)),

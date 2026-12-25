@@ -1835,6 +1835,33 @@ GLOWBERRY_SELECTOR_TRACE="$ref/selectors.txt" cargo test -p glowberry-server --l
 The replay skips two `nbt` compounds that never end, where vanilla names a
 different mistake, and volumes so wide that vanilla's own search fails.
 
+## Cushions, paintings and frames
+
+The same `script` mode runs these plots:
+
+```sh
+ref=$(mktemp -d)
+tools/mob-probe/run.sh "$ref" script "$PWD"/tools/mob-probe/decor/*.txt
+GLOWBERRY_DECOR_TRACE="$ref" cargo test -p glowberry-server --lib decor_matches_vanilla
+```
+
+A run given a few scripts at a time can share the wait with others. Set
+`PROBE_DISCARD=1` to drop the world as soon as the scripts end. Lines
+starting with `Z` hold the statistics a step changed. Set
+`GLOWBERRY_DECOR_FAULTS` to a file for the full list of differences.
+
+| Script | Covers |
+| --- | --- |
+| `cushion-place`, `cushion-heights`, `cushion-fit`, `cushion-bowls`, `cushion-near` | Every colour, where one can lie and for how long, and what its item hands on |
+| `cushion-sit`, `cushion-walk` | Sitting down, getting up and changing seats |
+| `cushion-break`, `cushion-around` | Hits, damage types, blasts, fire, pistons, fluids, lightning and dispensers |
+| `cushion-data`, `painting-data` | Summoned, edited and loaded fields, whole and broken |
+| `frame-use`, `frame-break` | Six faces, rotations and comparators, game modes, lost supports and protection |
+| `shots-*` | Every projectile at each of them, by who fired it and under each game rule |
+
+Vanilla takes no painting variant written out in place of its name. Where it
+finds one, it keeps the variant it had or falls back on `minecraft:alban`.
+
 ## Wither
 
 Run `tools/mob-probe/run.sh "$ref" wither` in a fresh directory. Replay with

@@ -68,7 +68,8 @@ public final class Extract {
                  boolean lightOcclusionShape, boolean landPassable, boolean solid,
                  boolean conductor, boolean signalSource, boolean analogOutput, int pushReaction,
                  int instrument, boolean spawnGround, boolean spawnSpace,
-                 boolean spawnColumnBlocked, boolean suffocating, int mapColour, boolean sturdyTop) {}
+                 boolean spawnColumnBlocked, boolean suffocating, int mapColour, boolean sturdyTop,
+                 List<double[]> outline) {}
 
     // What a note block plays, in the order of the state property's values.
     record Instrument(String name, int sound, boolean tunable, boolean worksAbove) {}
@@ -175,9 +176,8 @@ public final class Extract {
             state.isRedstoneConductor(EmptyBlockGetter.INSTANCE, BlockPos.ZERO),
             state.isSuffocating(EmptyBlockGetter.INSTANCE, BlockPos.ZERO),
             state.getMapColor(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).id,
-            state.isFaceSturdy(EmptyBlockGetter.INSTANCE, BlockPos.ZERO, net.minecraft.core.Direction.UP));
-
-
+            state.isFaceSturdy(EmptyBlockGetter.INSTANCE, BlockPos.ZERO, net.minecraft.core.Direction.UP),
+            boxes(state.getShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO, CollisionContext.empty())));
     }
 
     private static List<double[]> boxes(VoxelShape shape) {

@@ -108,6 +108,7 @@ mod consume;
 mod copper;
 mod crafter;
 mod creeper;
+mod cushions;
 mod damage;
 mod data;
 mod datapacks;
@@ -220,6 +221,8 @@ async fn main() -> AppExit {
             "--displays-restart" => state.displays = Some(true),
             "--mannequin" => state.mannequin = Some(false),
             "--mannequin-restart" => state.mannequin = Some(true),
+            "--cushions" => state.cushions = Some(false),
+            "--cushions-restart" => state.cushions = Some(true),
             "--armour-stands" => state.armour_stands = Some(false),
             "--armour-stands-restart" => state.armour_stands = Some(true),
             "--decor" => state.decor = Some(false),
@@ -385,6 +388,7 @@ pub struct State {
     special_crafting: bool,
     far_mobs: Option<bool>,
     armour_stands: Option<bool>,
+    cushions: Option<bool>,
     data: Option<bool>,
     displays: Option<bool>,
     mannequin: Option<bool>,
@@ -810,6 +814,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if let Some(restart) = state.mannequin {
         return mannequins::handle(bot, event, restart).await;
+    }
+    if let Some(restart) = state.cushions {
+        return cushions::handle(bot, event, restart).await;
     }
     if let Some(restart) = state.armour_stands {
         return armour_stands::handle(bot, event, restart).await;

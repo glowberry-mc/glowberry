@@ -229,6 +229,10 @@ pub enum ItemAction {
     SpawnEgg,
     /// Applies the stack’s custom name to a mob.
     NameTag,
+    /// Hangs the entity with the item’s name on the clicked face.
+    Hang,
+    /// Lays a cushion where the click landed.
+    Cushion,
 }
 
 /// Placement and targeted item actions registered by item id.

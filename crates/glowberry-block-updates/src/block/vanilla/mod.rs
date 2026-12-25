@@ -643,9 +643,16 @@ pub fn forced_solid(name: &str) -> Option<bool> {
 
 /// Register targeted actions and resolve block items through their block mappings.
 pub fn item_placement(item: ItemId, block_count: usize) -> ItemPlacement {
-    // Name tags have no component that identifies their action.
-    if item.name() == "minecraft:name_tag" {
-        return ItemPlacement::Action(ItemAction::NameTag);
+    // These have no component that identifies their action.
+    match item.name() {
+        "minecraft:name_tag" => return ItemPlacement::Action(ItemAction::NameTag),
+        "minecraft:item_frame" | "minecraft:glow_item_frame" | "minecraft:painting" => {
+            return ItemPlacement::Action(ItemAction::Hang);
+        }
+        _ => {}
+    }
+    if item.default_component("minecraft:cushion/color").is_some() {
+        return ItemPlacement::Action(ItemAction::Cushion);
     }
     if item.default_component("minecraft:entity_data").is_some()
         && item

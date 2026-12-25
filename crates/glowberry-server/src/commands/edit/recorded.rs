@@ -121,14 +121,11 @@ fn seen(packets: &[(String, bytes::Bytes)]) -> Seen {
 fn settle(seen: &mut Seen) {
     let kind = |name| EntityTypeId::from_name(name).unwrap().0;
     let orb = kind("minecraft:experience_orb");
-    // Glowberry has none yet, so camps go without.
-    let cushion = format!("{} ", kind("minecraft:cushion"));
     for ((_, kind), rows) in seen.iter_mut() {
         rows.sort();
         match kind.as_str() {
             "data" => rows.retain(|row| !row.ends_with(" {}")),
             "entity" => {
-                rows.retain(|row| !row.starts_with(&cushion));
                 rows.dedup_by(|a, b| a == b && a.starts_with(&format!("{orb} ")));
             }
             _ => {}

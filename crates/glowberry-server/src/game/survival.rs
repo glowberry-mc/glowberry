@@ -21,7 +21,11 @@ use glowberry_protocol::{
 };
 
 use super::{
-    ChunkSender, Game, Player, View, effects::Living, projectiles::HitSource, redstone::Present,
+    ChunkSender, Game, Player, View,
+    effects::Living,
+    fixtures::{Blow, Force},
+    projectiles::HitSource,
+    redstone::Present,
     send_effects,
 };
 use crate::{
@@ -894,7 +898,7 @@ impl Game {
                 block::Effect::DropItem { pos, stack } => self.spawn_block_drop(pos, stack),
                 block::Effect::LiftEntities { area } => {
                     for frame in self.entities.lift_above(&area) {
-                        self.hit_wall_entity(frame, false, true);
+                        self.knock(frame, Blow::of(Force::Shove));
                     }
                     for player in &mut self.players {
                         if player.game_mode != GameMode::Spectator

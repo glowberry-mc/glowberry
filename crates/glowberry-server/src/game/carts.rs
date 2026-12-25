@@ -130,10 +130,11 @@ impl Game {
         match cart.kind {
             Kind::Rideable
                 if !player.sneaking
-                    && player.controls.vehicle == 0
                     && player.sleep.bed.is_none()
                     && self.entities.links.riders(id).next().is_none() =>
             {
+                // Out of whatever they were sitting in.
+                self.unseat(player.entity_id);
                 self.board_player(index, id);
                 self.send_seats(id);
                 let player = &mut self.players[index];

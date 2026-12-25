@@ -29,6 +29,17 @@ impl Variant {
             size: *painting_sizes().get(usize::from(id))?,
         })
     }
+
+    /// The one that takes the place of any there is no knowing.
+    pub fn first() -> Self {
+        Self::get(0).expect("a registry with paintings")
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        let name = name.strip_prefix("minecraft:").unwrap_or(name);
+        let id = variants().id_of(&format!("minecraft:{name}"))?;
+        Self::get(id.try_into().ok()?)
+    }
 }
 
 #[derive(Clone)]

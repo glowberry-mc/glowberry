@@ -1,10 +1,20 @@
-use super::{Game, GameMode, ItemStack, bows::hand_slot};
+use super::{
+    Game, GameMode,
+    advancements::Event,
+    bows::hand_slot,
+    fixtures::{Blow, Force, item_data},
+};
 use crate::{
-    block::relative,
-    entity::{FRAMES, Slot, frame::Frame},
+    block::{ItemAction, relative},
+    entity::{
+        FRAMES, Slot,
+        frame::Frame,
+        saved::{self, StoredEntity},
+    },
 };
 use bytes::Bytes;
-use glowberry_data::{EntityTypeId, ItemId, property::Direction};
+use glowberry_data::{EntityTypeId, game_event, property::Direction};
+use glowberry_nbt::Compound;
 use glowberry_protocol::{
     encode,
     packets::{
@@ -14,7 +24,7 @@ use glowberry_protocol::{
 };
 use smallvec::{SmallVec, smallvec};
 
-fn metadata(frame: &Frame) -> Bytes {
+pub(super) fn metadata(frame: &Frame) -> Bytes {
     encode(&play::SetEntityData {
         entity_id: frame.id,
         values: &[
@@ -34,12 +44,13 @@ fn metadata(frame: &Frame) -> Bytes {
 
 pub(super) fn pairing(frame: &Frame) -> SmallVec<[Bytes; 3]> {
     let [yaw, pitch] = frame.rotation();
+    let BlockPos { x, y, z } = frame.anchor;
     smallvec![
         encode(&play::AddEntity {
             entity_id: frame.id,
             uuid: uuid::Uuid::from_u128(frame.uuid),
             kind: i32::from(EntityTypeId::from_name(frame.name()).unwrap().0),
-            position: frame.position(),
+            position: [x, y, z].map(f64::from),
             yaw,
             pitch,
             head_yaw: yaw,
@@ -51,13 +62,12 @@ pub(super) fn pairing(frame: &Frame) -> SmallVec<[Bytes; 3]> {
 }
 
 impl Game {
-    fn frame_sound(&mut self, glow: bool, action: &str, pos: [f64; 3]) {
-        let kind = if glow {
-            "glow_item_frame"
-        } else {
-            "item_frame"
-        };
-        self.entity_sound_from(&format!("minecraft:entity.{kind}.{action}"), pos, 1., 1., 6);
+    /// A full frame sounds as if it had just been filled whenever a command
+    /// writes to it, whatever changed.
+    pub(super) fn frame_told(&mut self, slot: Slot) {
+        if !self.entities.frame(slot).item.is_empty() {
+            self.fixture_sound(slot, "add_item");
+        }
     }
 
     pub(super) fn place_wall_entity(
@@ -69,17 +79,16 @@ impl Game {
     ) -> bool {
         let player = &self.players[index];
         let held = player.inventory.slot(hand_slot(player, hand));
-        let glow = match held.item().name() {
-            crate::entity::painting::NAME => {
-                self.place_painting(index, support, face, hand, || {
-                    crate::rng::new().next_u64() as i64
-                });
-                return true;
-            }
-            "minecraft:item_frame" => false,
-            "minecraft:glow_item_frame" => true,
-            _ => return false,
-        };
+        if self.rules.item_action(held.item()) != Some(ItemAction::Hang) {
+            return false;
+        }
+        let kind = held.item().name();
+        if kind == crate::entity::painting::NAME {
+            self.place_painting(index, support, face, hand, || {
+                crate::rng::new().next_u64() as i64
+            });
+            return true;
+        }
         let anchor = relative(support, face);
         if !player.can_place(&self.world, support, held)
             || !(self.world.min_y()..=self.world.max_y()).contains(&anchor.y)
@@ -87,39 +96,47 @@ impl Game {
         {
             return true;
         }
-        let frame = Frame {
-            id: self.next_entity_id,
-            uuid: crate::host::uuid().as_u128(),
-            anchor,
-            face,
-            glow,
-            item: ItemStack::EMPTY,
-            turn: 0,
-            support_ticks: 0,
-            chance: 1.,
-            fixed: false,
-            invisible: false,
-            removed: false,
-            saved: Default::default(),
+        let held = held.clone();
+        let mut data = item_data(&held, kind);
+        if !data.contains("Facing") {
+            data.insert("Facing", direction_id(face) as i8);
+        }
+        let Some(StoredEntity::Frame(mut frame)) = self.hang(kind, anchor, data) else {
+            return true;
         };
-        if self.wall_entity_fits(frame.bounds(), face, None) != Some(true) {
+        self.players[index].statistics.used(held.item());
+        if self.wall_entity_fits(frame.bounds(), frame.face, None) != Some(true) {
             return true;
         }
+        frame.id = self.next_entity_id;
         self.next_entity_id += 1;
         let pos = frame.position();
-        self.world.game_event(
-            &self.rules,
-            glowberry_data::game_event::ENTITY_PLACE,
-            pos,
-            false,
-            None,
-        );
-        self.entities.add_frame(frame);
-        if !player.inventory.creative() {
+        let slot = self.entities.add_frame(frame);
+        self.frame_told(slot);
+        self.world
+            .game_event(&self.rules, game_event::ENTITY_PLACE, pos, false, None);
+        if !self.players[index].inventory.creative() {
             self.players[index].inventory.consume(hand == Hand::Off, 1)
         }
-        self.frame_sound(glow, "place", pos);
+        self.fixture_sound(slot, "place");
         true
+    }
+
+    /// Reads what an item describes as something that hangs in a cell.
+    pub(super) fn hang(
+        &self,
+        kind: &str,
+        anchor: BlockPos,
+        mut data: Compound,
+    ) -> Option<StoredEntity> {
+        let BlockPos { x, y, z } = anchor;
+        saved::summoned(
+            kind,
+            [x, y, z].map(|n| f64::from(n) + 0.5),
+            crate::host::uuid().as_u128(),
+            &mut data,
+            self.world.mob_registry(),
+        )
     }
 
     pub(super) fn use_frame(&mut self, index: usize, id: i32, hand: Hand) -> bool {
@@ -136,6 +153,7 @@ impl Game {
         {
             return true;
         }
+        let held = player.inventory.slot(hand_slot(player, hand)).clone();
         let action = if frame.item.is_empty() {
             let stack = player.inventory.slot(hand_slot(player, hand));
             if stack.is_empty() {
@@ -147,10 +165,10 @@ impl Game {
             }
             "add_item"
         } else {
-            frame.turn = (frame.turn + 1) & 7;
+            frame.turn = (frame.turn + 1) % 8;
             "rotate_item"
         };
-        let (glow, pos) = (frame.glow, frame.position());
+        let pos = frame.position();
         let packet = metadata(frame);
         self.broadcast_entity(id, packet);
         self.world.game_event(
@@ -160,54 +178,16 @@ impl Game {
             false,
             None,
         );
-        self.frame_sound(glow, action, pos);
-        true
-    }
-
-    /// Returns whether the hit did anything.
-    pub(super) fn hit_wall_entity(&mut self, slot: Slot, creative: bool, break_all: bool) -> bool {
-        if slot.pool() == crate::entity::PAINTINGS {
-            let breaks = creative || !self.entities.painting(slot).saved.invulnerable();
-            if breaks {
-                self.break_painting(slot, creative);
-            }
-            return breaks;
-        }
-        let frame = self.entities.frame_mut(slot);
-        if frame.removed || (!creative && frame.protected()) {
-            return false;
-        }
-        let pos = frame.position();
-        let id = frame.id;
-        let name = frame.name();
-        let glow = frame.glow;
-        self.world.maps().remove_frame(frame);
-        let item = std::mem::take(&mut frame.item);
-        let chance = frame.chance;
-        let broken = break_all || item.is_empty();
-        if broken {
-            frame.removed = true;
-        } else {
-            let packet = metadata(frame);
-            self.broadcast_entity(id, packet);
-        }
-        self.frame_sound(glow, if broken { "break" } else { "remove_item" }, pos);
-        if !creative
-            && self
-                .world
-                .game_rules()
-                .get_bool("minecraft:entity_drops", true)
-        {
-            if broken {
-                self.mob_drop(
-                    pos,
-                    ItemStack::new(ItemId::from_name(name).unwrap(), 1, None),
-                );
-            }
-            if !item.is_empty() && self.rng.next_f32() < chance {
-                self.mob_drop(pos, item);
-            }
-        }
+        self.fixture_sound(slot, action);
+        self.trigger(
+            index,
+            "minecraft:player_interacted_with_entity",
+            Event {
+                item: Some(&held),
+                mob: Some(slot),
+                ..Default::default()
+            },
+        );
         true
     }
 
@@ -219,7 +199,7 @@ impl Game {
         if !frame.fixed && super::paintings::support_due(&mut frame.support_ticks) {
             let (bounds, face) = (frame.bounds(), frame.face);
             if self.wall_entity_fits(bounds, face, Some(slot)) == Some(false) {
-                self.hit_wall_entity(slot, false, true);
+                self.knock(slot, Blow::of(Force::Drop));
                 return;
             }
         }

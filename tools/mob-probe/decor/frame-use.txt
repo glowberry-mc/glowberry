@@ -1,0 +1,68 @@
+# Item frames: every way round, what a click does and what they save.
+plot placed
+cmd gamemode survival Alice
+cmd gamemode survival Bob
+cmd setblock 8 82 8 stone
+each north south east west up down | cmd item replace entity Alice weapon.mainhand with item_frame 2 ; Alice use 8 82 8 $ 0.5 0.5 0.5 ; tick 2 ; Alice hit last ; tick 1 ; cmd kill @e[type=!player] ; cmd item replace entity Alice weapon.mainhand with glow_item_frame 2 ; Alice use 8 82 8 $ 0.5 0.5 0.5 ; tick 2 ; cmd kill @e[type=!player]
+plot placed on
+each stone_slab stone_slab[type=top] oak_stairs[facing=north] oak_stairs[facing=south] glass glass_pane[east=true,west=true] oak_leaves oak_fence repeater comparator chest[facing=north] hopper ladder[facing=north] snow[layers=1] snow[layers=8] soul_sand farmland honey_block slime_block barrier water oak_trapdoor oak_trapdoor[facing=south,open=true] enchanting_table lectern piston scaffolding cactus composter short_grass | cmd item replace entity Alice weapon.mainhand with item_frame 2 ; cmd setblock 8 81 8 $ strict ; Alice sneak true ; Alice use 8 81 8 north 0.5 0.5 0 ; cmd kill @e[type=!player] ; Alice use 8 81 8 up 0.5 1 0.5 ; Alice sneak false ; cmd kill @e[type=!player] ; cmd setblock 8 81 8 air strict
+plot turning
+cmd setblock 8 81 8 stone
+cmd summon item_frame 8 81 7 {Facing:2b,block_pos:[I;8,81,7]}
+cmd item replace entity Alice weapon.mainhand with diamond 3
+each 1 2 3 4 5 6 7 8 9 10 | Alice tap e1 0 0 0
+tick 2
+cmd item replace entity Alice weapon.mainhand with air
+Alice tap e1 0 0 0
+Alice tap e1 0 0 0 off
+Alice hit e1
+tick 1
+Alice tap e1 0 0 0
+Alice hit e1
+tick 1
+plot sneaking and off hand
+cmd setblock 8 81 8 stone
+cmd summon item_frame 8 81 7 {Facing:2b,block_pos:[I;8,81,7]}
+Alice sneak true
+cmd item replace entity Alice weapon.mainhand with diamond 3
+Alice tap e1 0 0 0
+Alice tap e1 0 0 0
+Alice sneak false
+Alice hit e1
+cmd item replace entity Alice weapon.mainhand with air
+cmd item replace entity Alice weapon.offhand with stick 3
+Alice tap e1 0 0 0
+Alice tap e1 0 0 0 off
+tick 2
+plot modes
+cmd setblock 8 81 8 stone
+each creative adventure spectator | cmd gamemode $ Alice ; cmd kill @e[type=!player] ; cmd summon item_frame 8 81 7 {Facing:2b,block_pos:[I;8,81,7]} ; cmd item replace entity Alice weapon.mainhand with diamond 3 ; Alice tap last 0 0 0 ; Alice tap last 0 0 0 ; tick 1 ; Alice hit last ; tick 1 ; Alice hit last ; tick 1
+each creative adventure spectator | cmd gamemode $ Alice ; cmd kill @e[type=!player] ; cmd item replace entity Alice weapon.mainhand with item_frame 3 ; Alice use 8 81 8 north 0.5 0.5 0 ; cmd item replace entity Alice weapon.mainhand with item_frame[can_place_on={blocks:"stone"}] 3 ; Alice use 8 81 8 north 0.5 0.5 0 ; cmd kill @e[type=!player]
+cmd gamemode survival Alice
+plot fields
+cmd setblock 8 81 8 stone
+each {} {Item:{id:"diamond"}} {Item:{id:"diamond",count:5}} {Item:{id:"diamond"},ItemRotation:3b} {ItemRotation:3b} {Item:{id:"diamond"},ItemRotation:9b} {Item:{id:"diamond"},ItemRotation:-1b} {Item:{id:"diamond"},ItemDropChance:0.0f} {Item:{id:"diamond"},ItemDropChance:2.5f} {ItemDropChance:0.5f} {Fixed:1b} {Fixed:1b,Item:{id:"diamond"}} {Invisible:1b} {Invisible:1b,Item:{id:"diamond"}} {Invulnerable:1b,Item:{id:"diamond"}} {Item:{id:"nope"}} {Item:{id:"air"}} {Facing:0b} {Facing:1b} {Facing:3b} {Facing:4b} {Facing:5b} {Facing:6b} {Facing:-1b} {Rotation:[45f,10f]} {CustomName:"Bert"} {Item:{id:"diamond",components:{"minecraft:custom_name":"Bert"}}} {Glowing:1b} {Silent:1b} {Tags:["a"]} {Fire:100s} | cmd summon item_frame 8 81 7 $ ; tick 2 ; Alice tap last 0 0 0 ; Alice hit last ; tick 1 ; Alice hit last ; tick 1 ; cmd kill @e[type=!player] ; tick 1 ; cmd kill @e[type=!player]
+plot fields in place
+cmd setblock 8 81 8 stone
+each {} {Item:{id:"diamond"}} {Item:{id:"diamond",count:5}} {Item:{id:"diamond"},ItemRotation:3b} {ItemRotation:3b} {Item:{id:"diamond"},ItemDropChance:0.0f} {Fixed:1b} {Fixed:1b,Item:{id:"diamond"}} {Invisible:1b} {Invisible:1b,Item:{id:"diamond"}} {Invulnerable:1b,Item:{id:"diamond"}} {CustomName:"Bert",Item:{id:"diamond",components:{"minecraft:custom_name":"Fred"}}} {Silent:1b} | cmd summon item_frame 8 81 7 {Facing:2b,block_pos:[I;8,81,7]} ; cmd data merge entity @e[type=item_frame,limit=1] $ ; tick 2 ; Alice tap last 0 0 0 ; Alice hit last ; tick 1 ; Alice hit last ; tick 1 ; cmd kill @e[type=!player] ; tick 1 ; cmd kill @e[type=!player]
+plot item data
+cmd setblock 8 81 8 stone
+each item_frame[custom_name="Bert"] item_frame[entity_data={id:"minecraft:item_frame",Invisible:1b}] item_frame[entity_data={id:"minecraft:item_frame",Fixed:1b,Item:{id:"diamond"},ItemRotation:2b}] item_frame[entity_data={id:"minecraft:glow_item_frame",Invisible:1b}] item_frame[entity_data={id:"minecraft:item_frame",Facing:1b,block_pos:[I;1,2,3]}] item_frame[entity_data={id:"minecraft:item_frame",Invulnerable:1b,Tags:["a"]}] glow_item_frame[entity_data={id:"minecraft:glow_item_frame",Invisible:1b}] | cmd item replace entity Alice weapon.mainhand with $ 2 ; Alice use 8 81 8 north 0.5 0.5 0 ; tick 1 ; Alice hit last ; tick 1 ; cmd kill @e[type=!player]
+plot edits and commands
+cmd setblock 8 81 8 stone
+cmd summon item_frame 8 81 7 {Facing:2b,block_pos:[I;8,81,7],Tags:["a"]}
+tick 2
+cmd item replace entity @e[tag=a,limit=1] contents with diamond 4
+tick 1
+cmd item replace entity @e[tag=a,limit=1] container.0 with emerald
+tick 1
+cmd item replace entity @e[tag=a,limit=1] contents with air
+tick 1
+cmd data merge entity @e[tag=a,limit=1] {Facing:3b}
+tick 2
+cmd data merge entity @e[tag=a,limit=1] {block_pos:[I;9,81,7]}
+tick 2
+cmd tp @e[tag=a] 8.5 82.5 7.9
+tick 2
+cmd rotate @e[tag=a,limit=1] 90 0
+tick 2

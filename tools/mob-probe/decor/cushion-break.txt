@@ -1,0 +1,60 @@
+# What breaks a cushion, and what comes off it.
+plot hits
+cmd gamemode survival Alice
+cmd gamemode survival Bob
+each survival creative adventure spectator | cmd kill @e[type=!player] ; cmd gamemode $ Alice ; cmd summon cushion 8.5 80 8.5 {color:"red"} ; tick 1 ; Alice hit last ; tick 1
+cmd gamemode survival Alice
+plot hits on an invulnerable one
+each survival creative | cmd kill @e[type=!player] ; cmd gamemode $ Alice ; cmd summon cushion 8.5 80 8.5 {Invulnerable:1b} ; tick 1 ; Alice hit last ; tick 1
+cmd gamemode survival Alice
+plot weapons
+each stick diamond_sword[enchantments={fire_aspect:2,knockback:2}] mace shears iron_axe | cmd kill @e[type=!player] ; cmd item replace entity Alice weapon.mainhand with $ ; cmd summon cushion 8.5 80 8.5 ; tick 30 ; Alice hit last ; tick 1
+plot too far
+cmd summon cushion 8.5 80 8.5
+Alice at 8.5 80 2.0
+Alice hit last
+plot no drops
+cmd gamerule entity_drops false
+cmd summon cushion 8.5 80 8.5
+Alice hit last
+tick 1
+cmd gamerule entity_drops true
+plot named
+cmd summon cushion 8.5 80 8.5 {CustomName:"Bert",color:"lime"}
+Alice hit last
+tick 1
+plot damage types
+each arrow bad_respawn_point cactus campfire cramming dragon_breath drown dry_out ender_pearl explosion fall falling_anvil falling_block falling_stalactite fireball fireworks fly_into_wall freeze generic generic_kill hot_floor in_fire in_wall indirect_magic lava lightning_bolt mace_smash magic mob_attack mob_attack_no_aggro mob_projectile on_fire out_of_world outside_border player_attack player_explosion sonic_boom spear spit stalagmite starve sting sweet_berry_bush thorns thrown trident unattributed_fireball wind_charge wither wither_skull | cmd kill @e[type=!player] ; cmd summon cushion 8.5 80 8.5 ; cmd damage @e[type=cushion,limit=1] 1 minecraft:$ ; tick 1
+plot damage by Alice
+each arrow explosion mob_attack player_attack thrown wind_charge | cmd kill @e[type=!player] ; cmd summon cushion 8.5 80 8.5 ; cmd damage @e[type=cushion,limit=1] 1 minecraft:$ by Alice ; tick 1
+plot damage to an invulnerable one
+each player_attack arrow explosion out_of_world generic_kill in_fire lava | cmd kill @e[type=!player] ; cmd summon cushion 8.5 80 8.5 {Invulnerable:1b} ; cmd damage @e[type=cushion,limit=1] 1 minecraft:$ ; tick 1
+plot no damage
+cmd summon cushion 8.5 80 8.5
+cmd damage @e[type=cushion,limit=1] 0
+tick 1
+plot damage without griefing
+cmd gamerule mob_griefing false
+each explosion mob_attack mob_projectile fireball arrow | cmd kill @e[type=!player] ; cmd summon cushion 8.5 80 8.5 ; cmd damage @e[type=cushion,limit=1] 1 minecraft:$ ; tick 1
+cmd summon pig 8.5 80 11.5 {NoAI:1b,Silent:1b}
+each mob_attack mob_projectile arrow | cmd kill @e[type=cushion] ; cmd summon cushion 8.5 80 8.5 ; cmd damage @e[type=cushion,limit=1] 1 minecraft:$ by @e[type=pig,limit=1] ; tick 1
+cmd gamerule mob_griefing true
+cmd summon pig 8.5 80 11.5 {NoAI:1b,Silent:1b}
+each mob_attack mob_projectile arrow | cmd kill @e[type=cushion] ; cmd summon cushion 8.5 80 8.5 ; cmd damage @e[type=cushion,limit=1] 1 minecraft:$ by @e[type=pig,limit=1] ; tick 1
+plot killing
+cmd summon cushion 8.5 80 8.5
+cmd kill @e[type=cushion]
+tick 2
+plot support
+each stone_slab stone_slab[type=top] oak_stairs snow[layers=1] snow[layers=8] white_carpet oak_fence cactus soul_sand short_grass water lava torch farmland dirt_path glass glass_pane oak_leaves chest hopper lectern cobweb powder_snow scaffolding[distance=0] stone_pressure_plate white_bed campfire cauldron composter anvil honey_block slime_block mud big_dripleaf cake barrier light oak_trapdoor oak_trapdoor[half=top] oak_trapdoor[open=true] piston[extended=true,facing=up] redstone_wire repeater moving_piston air | cmd kill @e[type=!player] ; cmd setblock 8 79 8 stone ; cmd summon cushion 8.5 80 8.5 ; cmd setblock 8 79 8 $ strict ; tick 105 ; cmd setblock 8 79 8 stone strict
+plot buried
+each water water[level=3] lava fire torch snow[layers=1] white_carpet stone_slab stone_slab[type=top] oak_fence cobweb stone powder_snow rail | cmd kill @e[type=!player] ; cmd summon cushion 8.5 80 8.5 ; cmd setblock 8 80 8 $ strict ; tick 105 ; cmd setblock 8 80 8 air strict
+plot when it looks
+each 1 2 3 | cmd summon cushion 8.5 80 8.5 ; tick $ ; cmd setblock 8 79 8 air ; tick 104 ; cmd setblock 8 79 8 stone ; cmd kill @e[type=!player]
+plot half on
+cmd setblock 8 79 8 air
+cmd summon cushion 8.9 80 8.5
+tick 105
+plot flying
+cmd summon cushion 8.5 82 8.5
+tick 105

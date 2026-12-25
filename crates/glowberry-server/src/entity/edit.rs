@@ -10,13 +10,14 @@ use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::item::ItemStack;
 
 use super::{
-    ARROWS, BOATS, BOBBERS, CARTS, CLOUDS, CRYSTALS, EYES, Entities, FALLING_BLOCKS, FANGS,
-    FIREBALLS, FRAMES, ICE_BALLS, ITEMS, LARGE_FIREBALLS, OMINOUS_ITEMS, ORBS, PAINTINGS, PROPS,
-    STANDS, Slot, TNT, WIND_CHARGES, attributes,
+    ARROWS, BOATS, BOBBERS, CARTS, CLOUDS, CRYSTALS, CUSHIONS, EYES, Entities, FALLING_BLOCKS,
+    FANGS, FIREBALLS, FRAMES, ICE_BALLS, ITEMS, LARGE_FIREBALLS, OMINOUS_ITEMS, ORBS, PAINTINGS,
+    PROPS, STANDS, Slot, TNT, WIND_CHARGES, attributes,
     mob::{
         Mob, MobRegistry,
         villager::{Places, Villager},
     },
+    painting::Variant,
     prop,
     riding::LeadTarget,
     saved::{self, StoredEntity},
@@ -79,11 +80,6 @@ impl Entities {
                 edited.insert(key, value.clone());
             }
         }
-        for key in ["facing", "Facing"] {
-            if before.contains(key) && !edited.contains(key) {
-                edited.insert(key, 0_i8);
-            }
-        }
         // Once lit it can't be put out.
         if before.bool("ignited") == Some(true) {
             edited.insert("ignited", true);
@@ -136,11 +132,16 @@ impl Entities {
         {
             before.insert("Pos", pos.clone());
         }
-        rehang(&mut edited, &before);
-        if slot.is_mob()
-            && let Some(name) = edited.str("variant")
-            && self.mob(slot).ty.variant_id(name, false).is_none()
-        {
+        let known = |name: &str| match slot.is_mob() {
+            true => self.mob(slot).ty.variant_id(name, false).is_some(),
+            false => slot.pool() != PAINTINGS || Variant::named(name).is_some(),
+        };
+        let unknown = match edited.get("variant") {
+            Some(Tag::String(name)) => !known(name),
+            Some(_) => slot.pool() == PAINTINGS,
+            None => false,
+        };
+        if unknown {
             match before.get("variant") {
                 Some(kept) => edited.insert("variant", kept.clone()),
                 None => edited.remove("variant"),
@@ -184,6 +185,7 @@ impl Entities {
             CLOUDS => self.cloud(slot).saved.no_gravity,
             CRYSTALS => self.crystal(slot).saved.no_gravity,
             FRAMES => self.frame(slot).saved.no_gravity,
+            CUSHIONS => self.cushion(slot).saved.no_gravity,
             FANGS => self.fangs(slot).saved.no_gravity,
             PAINTINGS => self.painting(slot).saved.no_gravity,
             OMINOUS_ITEMS => self.ominous_item(slot).saved.no_gravity,
@@ -317,6 +319,11 @@ impl Entities {
                 if changed("variant") {
                     live.variant = new.variant;
                 }
+                live.saved.take(&old.saved, &new.saved);
+            }
+            (StoredEntity::Cushion(old), StoredEntity::Cushion(new)) => {
+                let live = self.cushion_mut(slot);
+                take!(live, old, new; pos, block, rotation, velocity, colour, on_ground);
                 live.saved.take(&old.saved, &new.saved);
             }
             (StoredEntity::Frame(old), StoredEntity::Frame(new)) => {
@@ -502,32 +509,6 @@ fn salvage(before: &Compound, edited: &Compound, mobs: &MobRegistry) -> Compound
         }
     }
     kept
-}
-
-/// What hangs on a wall goes wherever its position says when the block it
-/// names is missing or too far from there.
-fn rehang(nbt: &mut Compound, before: &Compound) {
-    const REACH: f64 = 16.0;
-    if !before.contains("block_pos") {
-        return;
-    }
-    let pos = nbt.list("Pos").unwrap_or_default();
-    let at: Vec<f64> = pos
-        .iter()
-        .filter_map(Tag::as_double)
-        .map(f64::floor)
-        .collect();
-    let near = nbt.int_array("block_pos").is_some_and(|block| {
-        let gaps = at
-            .iter()
-            .zip(block)
-            .map(|(at, &block)| at - f64::from(block));
-        block.len() == 3 && gaps.map(|gap| gap * gap).sum::<f64>() < REACH * REACH
-    });
-    if !near {
-        let block: Vec<i32> = at.into_iter().map(|at| at as i32).collect();
-        nbt.insert("block_pos", Tag::int_array(block));
-    }
 }
 
 /// Puts the fields every entity has into the shape a save gives them.

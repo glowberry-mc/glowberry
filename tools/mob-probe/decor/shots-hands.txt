@@ -1,0 +1,142 @@
+# Shots, casts and throws from a hand.
+plot fishing
+cmd gamemode survival Alice
+cmd gamemode survival Bob
+cmd item replace entity Alice weapon.mainhand with fishing_rod
+cmd kill @e[type=!player]
+cmd fill 0 80 0 15 90 15 air
+cmd fill 6 80 7 10 83 7 stone
+cmd summon painting 8 81 8 {facing:0b,block_pos:[I;8,81,8],variant:"minecraft:kebab"}
+Alice at 8.5 80 11.5 180 0
+Alice air
+tick 12
+Alice air
+tick 3
+cmd kill @e[type=!player]
+cmd fill 0 80 0 15 90 15 air
+cmd fill 6 80 7 10 83 7 stone
+cmd summon glow_item_frame 8 81 8 {Facing:3b,block_pos:[I;8,81,8],Item:{id:"diamond"},ItemRotation:3b}
+Alice at 8.5 80 11.5 180 0
+Alice air
+tick 12
+Alice air
+tick 3
+cmd kill @e[type=!player]
+cmd fill 0 80 0 15 90 15 air
+cmd setblock 8 80 8 stone
+cmd summon cushion 8.5 81 8.5
+Alice at 8.5 80 11.5 180 7
+Alice air
+tick 12
+Alice air
+tick 3
+plot piercing arrows
+Bob at 1.5 80 14.5
+cmd kill @e[type=!player]
+cmd fill 0 80 0 15 90 15 air
+cmd fill 0 79 0 15 79 15 stone
+cmd kill @e[type=!player]
+cmd fill 6 80 7 10 83 7 stone
+cmd summon painting 8 81 8 {facing:0b,block_pos:[I;8,81,8],variant:"minecraft:kebab"}
+tick 1
+cmd summon arrow 8.5 81.5 11.5 {Motion:[0.0d,0.0d,-0.9d],NoGravity:1b,PierceLevel:3b,Fire:100s,pickup:1b}
+tick 7
+cmd kill @e[type=!player]
+cmd fill 0 80 0 15 90 15 air
+cmd fill 0 79 0 15 79 15 stone
+cmd kill @e[type=!player]
+cmd fill 6 80 7 10 83 7 stone
+cmd summon glow_item_frame 8 81 8 {Facing:3b,block_pos:[I;8,81,8],Item:{id:"diamond"},ItemRotation:3b}
+tick 1
+cmd summon arrow 8.5 81.5 11.5 {Motion:[0.0d,0.0d,-0.9d],NoGravity:1b,PierceLevel:3b,Fire:100s,pickup:1b}
+tick 7
+cmd kill @e[type=!player]
+cmd fill 0 80 0 15 90 15 air
+cmd fill 0 79 0 15 79 15 stone
+cmd kill @e[type=!player]
+cmd fill 6 80 7 10 83 7 stone
+cmd summon item_frame 8 81 8 {Facing:3b,block_pos:[I;8,81,8]}
+tick 1
+cmd summon arrow 8.5 81.5 11.5 {Motion:[0.0d,0.0d,-0.9d],NoGravity:1b,PierceLevel:3b,Fire:100s,pickup:1b}
+tick 7
+cmd kill @e[type=!player]
+cmd fill 0 80 0 15 90 15 air
+cmd fill 0 79 0 15 79 15 stone
+cmd kill @e[type=!player]
+cmd setblock 8 80 8 stone
+cmd summon cushion 8.5 81 8.5
+tick 1
+cmd summon arrow 8.5 81.15 11.5 {Motion:[0.0d,0.0d,-0.9d],NoGravity:1b,PierceLevel:3b,Fire:100s,pickup:1b}
+tick 7
+plot two at once
+cmd fill 6 80 7 10 83 7 stone
+cmd summon glow_item_frame 8 81 8 {Facing:3b,block_pos:[I;8,81,8],Item:{id:"diamond"},ItemRotation:3b}
+tick 1
+cmd summon arrow 8.5 81.5 11.5 {Motion:[0.0d,0.0d,-0.9d],NoGravity:1b}
+cmd summon arrow 8.5 81.6 11.8 {Motion:[0.0d,0.0d,-0.9d],NoGravity:1b}
+tick 7
+cmd summon arrow 8.5 81.5 11.5 {Motion:[0.0d,0.0d,-0.9d],NoGravity:1b}
+tick 6
+plot loaded crossbow
+cmd fill 6 80 7 10 83 7 stone
+cmd summon glow_item_frame 8 81 8 {Facing:3b,block_pos:[I;8,81,8],Item:{id:"diamond"},ItemRotation:3b}
+Alice at 8.5 80 11.5 180 0
+cmd item replace entity Alice weapon.mainhand with crossbow[charged_projectiles=[{id:"minecraft:firework_rocket"}]]
+Alice air
+tick 6
+cmd kill @e[type=!player]
+cmd summon glow_item_frame 8 81 8 {Facing:3b,block_pos:[I;8,81,8],Item:{id:"diamond"},ItemRotation:3b}
+cmd item replace entity Alice weapon.mainhand with crossbow[charged_projectiles=[{id:"minecraft:arrow"}]]
+Alice air
+tick 6
+plot thrown by hand
+cmd fill 6 80 7 10 83 7 stone
+Alice at 8.5 80 11.5 180 0
+cmd kill @e[type=!player]
+cmd fill 0 80 0 15 90 6 air
+cmd fill 6 80 7 10 83 7 stone
+cmd summon glow_item_frame 8 81 8 {Facing:3b,block_pos:[I;8,81,8],Item:{id:"diamond"},ItemRotation:3b}
+cmd item replace entity Alice weapon.mainhand with snowball 2
+Alice at 8.5 80 11.5 180 0
+Alice air
+tick 6
+cmd kill @e[type=!player]
+cmd fill 0 80 0 15 90 6 air
+cmd fill 6 80 7 10 83 7 stone
+cmd summon glow_item_frame 8 81 8 {Facing:3b,block_pos:[I;8,81,8],Item:{id:"diamond"},ItemRotation:3b}
+cmd item replace entity Alice weapon.mainhand with egg 2
+Alice at 8.5 80 11.5 180 0
+Alice air
+tick 6
+cmd kill @e[type=!player]
+cmd fill 0 80 0 15 90 6 air
+cmd fill 6 80 7 10 83 7 stone
+cmd summon glow_item_frame 8 81 8 {Facing:3b,block_pos:[I;8,81,8],Item:{id:"diamond"},ItemRotation:3b}
+cmd item replace entity Alice weapon.mainhand with ender_pearl 2
+Alice at 8.5 80 11.5 180 0
+Alice air
+tick 6
+cmd kill @e[type=!player]
+cmd fill 0 80 0 15 90 6 air
+cmd fill 6 80 7 10 83 7 stone
+cmd summon glow_item_frame 8 81 8 {Facing:3b,block_pos:[I;8,81,8],Item:{id:"diamond"},ItemRotation:3b}
+cmd item replace entity Alice weapon.mainhand with wind_charge 2
+Alice at 8.5 80 11.5 180 0
+Alice air
+tick 6
+cmd kill @e[type=!player]
+cmd fill 0 80 0 15 90 6 air
+cmd fill 6 80 7 10 83 7 stone
+cmd summon glow_item_frame 8 81 8 {Facing:3b,block_pos:[I;8,81,8],Item:{id:"diamond"},ItemRotation:3b}
+cmd item replace entity Alice weapon.mainhand with splash_potion 2
+Alice at 8.5 80 11.5 180 0
+Alice air
+tick 6
+cmd kill @e[type=!player]
+cmd fill 0 80 0 15 90 6 air
+cmd fill 6 80 7 10 83 7 stone
+cmd summon glow_item_frame 8 81 8 {Facing:3b,block_pos:[I;8,81,8],Item:{id:"diamond"},ItemRotation:3b}
+cmd item replace entity Alice weapon.mainhand with experience_bottle 2
+Alice at 8.5 80 11.5 180 0
+Alice air
+tick 6

@@ -13,7 +13,7 @@ use glowberry_protocol::{
     },
 };
 
-use super::{Game, projectiles::HitSource, ray::Ray};
+use super::{Game, fixtures::Force, projectiles::HitSource, ray::Ray};
 use crate::{
     block::{BlockView, BlockWorld, Effect, flags},
     block_entity::{BlockEntityData, StorageKind},
@@ -297,8 +297,9 @@ impl Game {
                     }
                     push(&mut orb.velocity, impact.impulse);
                 }
-                crate::entity::FRAMES | crate::entity::PAINTINGS if !wind => {
-                    self.hit_wall_entity(slot, false, true);
+                _ if slot.is_fixture() && !wind && affect_items => {
+                    let blow = self.blow_by(cause, Force::Shove);
+                    self.knock(slot, blow);
                 }
                 crate::entity::CRYSTALS if !wind => {
                     self.entities.crystal_mut(slot).destroy(false);

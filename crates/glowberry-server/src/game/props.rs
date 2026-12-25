@@ -151,7 +151,7 @@ impl Game {
             _ => true,
         };
         if heard {
-            self.entity_sound_from("minecraft:entity.player.attack.nodamage", pos, 1.0, 1.0, 7);
+            self.dull_thud(pos);
         }
         true
     }

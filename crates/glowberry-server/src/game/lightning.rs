@@ -13,7 +13,7 @@ use glowberry_protocol::{
 use glowberry_terrain::random::{Legacy, Rng};
 use smallvec::SmallVec;
 
-use super::{Game, redstone::Present};
+use super::{Game, fixtures::Force, redstone::Present};
 use crate::{
     block::{BlockWorld, Precipitation, burning_at, flags, relative, strike_rod},
     entity::{
@@ -305,6 +305,10 @@ impl Game {
                 }
                 _ if slot.is_mob() => {
                     self.strike_mob(slot, first);
+                }
+                _ if slot.is_fixture() => {
+                    let blow = self.blow_by(None, Force::Hit);
+                    self.knock(slot, blow);
                 }
                 _ => {}
             }
