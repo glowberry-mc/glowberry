@@ -525,7 +525,8 @@ fn relocate(value: &mut StoredEntity, target: [f64; 3], turn: f32, end: bool) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::entity_chunks::tests::{TestWorld, load, open_game};
+    use crate::game::entity_chunks::tests::{TestWorld, load, open_game, open_game_on_threads};
+    use crate::world::wait::Wait;
     use glowberry_nbt::{Compound, Tag};
     use uuid::Uuid;
 
@@ -869,7 +870,7 @@ mod tests {
     fn portal_tree_survives_saves_on_both_sides() {
         let dir =
             TestWorld(std::env::temp_dir().join(format!("glowberry-portals-{}", Uuid::new_v4())));
-        let mut game = open_game(&dir.0);
+        let mut game = open_game_on_threads(&dir.0);
         load(&mut game, ORIGIN);
         gate(&mut game, Axis::X);
         nether_fixture(&mut game);
@@ -893,7 +894,7 @@ mod tests {
         assert_eq!(game.crossings.len(), 1);
         game.save_and_flush();
         game.shutdown();
-        let mut game = open_game(&dir.0);
+        let mut game = open_game_on_threads(&dir.0);
         load(&mut game, ORIGIN);
         let cow = game.entities.find_mob_by_uuid(uuid).unwrap();
         let rider = game.entities.find_mob_by_uuid(pig).unwrap();
@@ -938,7 +939,7 @@ mod tests {
         game.close_idle_dimensions();
         assert!(!game.is_open(Dimension::Nether));
         game.shutdown();
-        let mut game = open_game(&dir.0);
+        let mut game = open_game_on_threads(&dir.0);
         load(&mut game, ORIGIN);
         assert!(game.entities.is_empty());
         game.enter(Dimension::Nether);
@@ -986,7 +987,6 @@ mod tests {
 
     #[test]
     fn recorded_portal_creation_in_a_cold_nether() {
-        use std::time::{Duration, Instant};
         let Ok(path) = std::env::var("GLOWBERRY_PORTAL_BLOCKS") else {
             return;
         };
@@ -1018,13 +1018,12 @@ mod tests {
             }
         }
         game.tick_entities();
-        let deadline = Instant::now() + Duration::from_secs(120);
+        let mut wait = Wait::new("the Nether exit");
         while !game.crossings.is_empty() {
-            assert!(Instant::now() < deadline, "waiting for the Nether exit");
+            wait.on_world(&game.world);
             game.run_crossings();
             game.world.tick();
             game.install_entities();
-            std::thread::sleep(Duration::from_millis(1));
         }
         assert_eq!(game.dimension(), Dimension::Nether);
         assert!(game.world.loaded(ORIGIN).is_some());

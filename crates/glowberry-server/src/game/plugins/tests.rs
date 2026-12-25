@@ -1,8 +1,5 @@
-use std::{
-    fs,
-    path::Path,
-    time::{Duration, Instant},
-};
+use crate::world::wait::Wait;
+use std::{fs, path::Path};
 
 use crate::net::{OutboundReceiver, play_channel};
 use bytes::Bytes;
@@ -226,11 +223,10 @@ fn reload(game: &mut Game, dir: &Path, name: &str) {
         .cloned();
     game.plugin_reload =
         Some(Reload::start(dir.to_owned(), name.to_owned(), player, engine).unwrap());
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let wait = Wait::new("the plugin to reload");
     while game.plugin_reload.is_some() {
-        assert!(Instant::now() < deadline, "waiting for plugin reload");
+        wait.on_thread();
         game.finish_plugin_reload();
-        std::thread::sleep(Duration::from_millis(1));
     }
 }
 

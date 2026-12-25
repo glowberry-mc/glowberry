@@ -1,3 +1,4 @@
+use crate::world::wait::Wait;
 use std::{
     collections::HashSet,
     time::{Duration, Instant},
@@ -432,6 +433,7 @@ fn path_recompute_matches_vanilla_probe() {
         level_type: LevelType::Flat,
         seed: Some(42),
         online_mode: false,
+        inline_io: true,
         ..Config::default()
     };
     let mut world = World::open(&config).unwrap();
@@ -440,10 +442,9 @@ fn path_recompute_matches_vanilla_probe() {
     for cx in -1..=3 {
         for cz in -1..=2 {
             let pos = ChunkPos { x: cx, z: cz };
-            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut wait = Wait::new("the plot");
             while world.chunk(pos).is_none() {
-                assert!(Instant::now() < deadline, "waiting for {pos:?}");
-                std::thread::sleep(Duration::from_millis(1));
+                wait.on_world(&world);
                 world.tick();
             }
         }

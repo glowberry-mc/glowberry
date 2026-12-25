@@ -1,4 +1,5 @@
 //! Cross the game thread and player file boundary with a result still on show.
+use crate::world::wait::Wait;
 use glowberry_data::{ItemId, block};
 use glowberry_protocol::{
     item::HashedStack,
@@ -57,15 +58,11 @@ fn reconnect(game: &mut Game) -> OutboundReceiver {
         client: ClientInformation::default(),
         out,
     });
-    let started = Instant::now();
+    let mut wait = Wait::new("the saved inventory");
     while game.players.is_empty() {
-        assert!(
-            started.elapsed() < Duration::from_secs(5),
-            "waiting for saved inventory"
-        );
+        wait.on_world(&game.world);
         game.world.tick();
         game.finish_joins();
-        std::thread::sleep(Duration::from_millis(1));
     }
     packets
 }

@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     config::{Config, LevelType},
-    world::{Dimension, chunk::LIGHT_HEIGHT},
+    world::{Dimension, chunk::LIGHT_HEIGHT, wait::Wait},
 };
 use glowberry_anvil::{ChunkData, Compression, RegionStorage};
 use glowberry_protocol::{Clientbound, item::ItemStack};
@@ -170,6 +170,7 @@ fn copies_share_pixels_but_each_viewer_gets_their_own_first_patch() {
         world: scratch.path().to_owned(),
         level_type: LevelType::Flat,
         generate_structures: false,
+        inline_io: true,
         ..Config::default()
     })
     .unwrap();
@@ -263,6 +264,7 @@ fn shipwreck_map_search_and_missing_destination() {
                 LevelType::Flat
             },
             generate_structures: enabled,
+            inline_io: true,
             ..Config::default()
         })
         .unwrap();
@@ -278,12 +280,11 @@ fn shipwreck_map_search_and_missing_destination() {
         world.set_block_entity(pos, BlockEntityData::Storage(chest));
         world.roll_container_loot(pos, 0.);
         assert_eq!(world.waiting_for_map(pos), enabled);
-        let start = std::time::Instant::now();
+        let mut wait = Wait::new("the map's destination");
         while world.waiting_for_map(pos) {
-            assert!(start.elapsed().as_secs() < 60);
+            wait.on_world(&world);
             world.tick();
             world.finish_map_chests();
-            std::thread::sleep(std::time::Duration::from_millis(1));
         }
         let chest = world.block_entity(pos).unwrap().as_storage().unwrap();
         let found = chest
@@ -352,10 +353,9 @@ fn one_landmark_search_leaves_the_workers_before_the_next_joins() {
     drop(first);
     assert!(look().is_none());
     drop(resume);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let wait = Wait::new("the first search to end");
     while look().is_none() {
-        assert!(std::time::Instant::now() < deadline);
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        wait.on_thread();
     }
 }
 
@@ -373,6 +373,7 @@ fn breaking_an_unopened_camp_chest_still_locates_its_map() {
         seed: Some(42),
         level_type: LevelType::Normal,
         generate_structures: true,
+        inline_io: true,
         ..Config::default()
     })
     .unwrap();
@@ -386,14 +387,13 @@ fn breaking_an_unopened_camp_chest_still_locates_its_map() {
             .with("LootTableSeed", 5_i64),
     ));
     assert!(world.broken_chest(pos, block::CHEST, chest).is_none());
-    let start = std::time::Instant::now();
+    let mut wait = Wait::new("the map's destination");
     let (at, storage) = loop {
-        assert!(start.elapsed().as_secs() < 60);
+        wait.on_world(&world);
         world.tick();
         if let Some(drop) = world.finish_map_chests().pop() {
             break drop;
         }
-        std::thread::sleep(std::time::Duration::from_millis(1));
     };
     assert_eq!(at, pos);
     let item = storage

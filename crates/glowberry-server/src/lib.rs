@@ -21,7 +21,7 @@ mod enchantments;
 mod entity;
 mod experience;
 mod game;
-#[cfg(feature = "embedded")]
+#[cfg(any(test, feature = "embedded"))]
 pub use game::embedded;
 #[cfg(feature = "block-updates")]
 pub use glowberry_block_updates as block_updates;
@@ -377,7 +377,7 @@ async fn shutdown_signal() {
 /// Resident set size, from `/proc/self/statm`. Linux only.
 #[cfg(target_os = "linux")]
 pub(crate) fn rss_bytes() -> Option<u64> {
-    #[cfg(feature = "embedded")]
+    #[cfg(any(test, feature = "embedded"))]
     if host::embedded() {
         return None;
     }

@@ -658,7 +658,7 @@ pub(super) fn stop_server(game: &mut Game) {
     for conn in conns {
         disconnect_player(game, conn, &reason);
     }
-    #[cfg(feature = "embedded")]
+    #[cfg(any(test, feature = "embedded"))]
     crate::host::stop();
     game.shared.shutdown.notify_one();
 }
@@ -805,6 +805,7 @@ mod tests {
         Joining,
         entity_chunks::tests::{TestWorld, open_game},
     };
+    use crate::world::wait::Wait;
 
     /// `/datapack list` answers with vanilla's two messages, naming a pack in
     /// the world's folder as vanilla does.
@@ -854,10 +855,9 @@ mod tests {
 
         execute(&mut game, 0, "datapack list");
         // A worker reads the folder, so the answer comes a few ticks later.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let wait = Wait::new("the list");
         while !game.later.is_empty() {
-            assert!(std::time::Instant::now() < deadline, "the list hangs");
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            wait.on_thread();
             game.tick();
         }
         let mut chat = Vec::new();

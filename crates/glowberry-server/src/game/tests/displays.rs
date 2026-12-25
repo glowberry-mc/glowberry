@@ -1341,8 +1341,6 @@ fn display_benchmark() {
     for (kind, nbt) in cases {
         let mut game = Replay::new().game;
         let empty = benchmark_phase(&mut game, |_, _| {});
-        // The IO thread frees what it loaded in its own time.
-        std::thread::sleep(std::time::Duration::from_secs(1));
         let before = heap_bytes();
         for i in 0..EACH {
             let at = [

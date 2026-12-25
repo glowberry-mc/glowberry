@@ -29,7 +29,7 @@ pub(crate) mod vibrations;
 pub use powers::{BeaconTick, ConduitTick};
 mod claims;
 mod dimension;
-#[cfg(feature = "embedded")]
+#[cfg(any(test, feature = "embedded"))]
 pub(crate) mod embedded;
 mod end_exit;
 pub(crate) mod forced;
@@ -66,6 +66,8 @@ pub(crate) mod scheduled;
 pub(crate) mod scoreboard;
 pub(crate) mod sequences;
 mod stopwatches;
+#[cfg(test)]
+pub(crate) mod wait;
 pub(crate) use glowberry_block_updates::sky;
 pub(crate) mod border;
 #[cfg(test)]
@@ -785,6 +787,8 @@ impl World {
             config.worldgen_threads,
             mobs.clone(),
             homes.clone(),
+            #[cfg(test)]
+            config.inline_io,
         );
         let state = LevelState {
             improved_carts: crate::packs::improved_carts(&level),
@@ -948,7 +952,7 @@ impl World {
             Dimension::End => Terrain::End(Arc::new(generation::End::new(state.seed))),
         };
         info!(dimension = dimension.id(), "opening a dimension");
-        #[cfg(feature = "embedded")]
+        #[cfg(any(test, feature = "embedded"))]
         if let Some(files) = self.io.files() {
             let mut world = Self::in_memory(
                 files,
@@ -975,6 +979,8 @@ impl World {
                 state.worldgen_threads,
                 self.mobs.clone(),
                 self.homes.in_dimension(dimension),
+                #[cfg(test)]
+                self.io.is_inline(),
             );
             let mut world = Self::empty(
                 dimension,
@@ -1491,9 +1497,18 @@ impl World {
     }
 
     fn install_chunks(&mut self, mut next: impl FnMut(&io::Io) -> Option<io::Loaded>) {
-        #[cfg(feature = "embedded")]
+        #[cfg(any(test, feature = "embedded"))]
         self.io.drive();
         let start = Instant::now();
+        let budget = LIGHT_BUDGET;
+        // Which chunks a test sees on a tick can't depend on how long the
+        // ones before them took to light.
+        #[cfg(test)]
+        let budget = if self.io.is_inline() {
+            Duration::MAX
+        } else {
+            budget
+        };
         loop {
             let mut entity_chunks = smallvec::SmallVec::<[_; LIGHT_BATCH_SIZE]>::new();
             let mut count = 0;
@@ -1689,7 +1704,7 @@ impl World {
                     self.entities_read.push((pos, entities));
                 }
             }
-            if count < LIGHT_BATCH_SIZE || start.elapsed() >= LIGHT_BUDGET {
+            if count < LIGHT_BATCH_SIZE || start.elapsed() >= budget {
                 break;
             }
         }
@@ -2847,7 +2862,13 @@ impl World {
     /// advancing game time.
     #[cfg(all(test, not(target_arch = "wasm32")))]
     pub(crate) fn wait_for_chunks(&mut self) {
+        let mut wait = wait::Wait::new("the chunks asked for");
         while self.waiting_chunks() != 0 {
+            if self.io.is_inline() {
+                wait.on_world(self);
+                self.tick_at(self.time);
+                continue;
+            }
             let mut first = self.io.wait_loaded();
             assert!(
                 first.is_some(),
@@ -2951,7 +2972,7 @@ impl World {
     /// level's files too. Until then the game stands still, as vanilla's
     /// does for `save-all flush`.
     pub fn flush_save(&mut self) -> std::sync::mpsc::Receiver<()> {
-        #[cfg(feature = "embedded")]
+        #[cfg(any(test, feature = "embedded"))]
         if self.io.is_inline() {
             while self.chunks.is_saving() {
                 self.continue_save();
@@ -3057,7 +3078,7 @@ impl World {
 
     /// Whether `dimension`, which is closed, was saved with forced chunks.
     pub fn has_forced_chunks(&self, dimension: Dimension) -> bool {
-        #[cfg(feature = "embedded")]
+        #[cfg(any(test, feature = "embedded"))]
         if let Some(files) = self.io.files() {
             return !Self::embedded_forced(&files, dimension).chunks().is_empty();
         }
@@ -3072,7 +3093,7 @@ impl World {
     /// Whether nothing here is loaded, on its way or forced to stay, so the
     /// dimension can be closed.
     pub fn is_idle(&self) -> bool {
-        #[cfg(feature = "embedded")]
+        #[cfg(any(test, feature = "embedded"))]
         if self.io.has_loans() {
             return false;
         }
@@ -3341,6 +3362,7 @@ mod tests {
             world: dir.clone(),
             level_type: LevelType::Flat,
             generate_structures: false,
+            inline_io: true,
             ..Config::default()
         };
         let mut world = World::open(&config).unwrap();
@@ -3460,13 +3482,11 @@ mod tests {
             world: dir.clone(),
             level_type: LevelType::Flat,
             generate_structures: false,
+            inline_io: true,
             ..Config::default()
         };
         let mut world = World::open(&config).unwrap();
-        while world.chunk(ChunkPos { x: 0, z: 0 }).is_none() {
-            std::thread::sleep(std::time::Duration::from_millis(5));
-            world.tick();
-        }
+        load_all(&mut world, &[ChunkPos { x: 0, z: 0 }]);
         let pos = BlockPos { x: 1, y: -60, z: 1 };
         let chest = BlockId::from_name("minecraft:chest")
             .unwrap()
@@ -3498,16 +3518,14 @@ mod tests {
             world: dir.clone(),
             level_type: LevelType::Flat,
             generate_structures: false,
+            inline_io: true,
             ..Config::default()
         };
         let mut world = World::open(&config).unwrap();
         let positions: Vec<_> = (-1..=1)
             .flat_map(|x| (-1..=1).map(move |z| ChunkPos { x, z }))
             .collect();
-        while positions.iter().any(|&p| world.chunk(p).is_none()) {
-            std::thread::sleep(std::time::Duration::from_millis(5));
-            world.tick();
-        }
+        load_all(&mut world, &positions);
         let center = world.chunk(ChunkPos { x: 0, z: 0 }).unwrap();
         assert!(center.light.is_lit());
         // One sparse layer for the section holding the surface, with no
@@ -3571,11 +3589,17 @@ mod tests {
     }
 
     /// Ticks until every chunk in `positions` has arrived.
+    #[track_caller]
     pub(super) fn load_all(world: &mut World, positions: &[ChunkPos]) {
-        let start = std::time::Instant::now();
-        while positions.iter().any(|&p| world.chunk(p).is_none()) {
-            assert!(start.elapsed().as_secs() < 600, "chunks never arrived");
-            std::thread::sleep(std::time::Duration::from_millis(5));
+        let mut wait = wait::Wait::new("the chunks");
+        // Ask for all of them before the first tick, not up to the first gap.
+        while positions
+            .iter()
+            .filter(|&&p| world.chunk(p).is_none())
+            .count()
+            > 0
+        {
+            wait.on_world(world);
             world.tick();
         }
     }
@@ -3829,10 +3853,7 @@ mod tests {
             for pos in positions(radius, spiral) {
                 world.chunk(pos);
             }
-            while world.waiting_chunks() > 0 {
-                world.tick();
-                std::thread::sleep(Duration::from_millis(1));
-            }
+            world.wait_for_chunks();
             for _ in 0..5 {
                 world.tick();
             }

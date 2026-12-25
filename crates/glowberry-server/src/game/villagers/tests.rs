@@ -1,4 +1,5 @@
 use crate::net::{OutboundReceiver, play_channel};
+use crate::world::wait::Wait;
 use glowberry_data::{
     ItemId, block,
     packets::play::clientbound,
@@ -18,7 +19,7 @@ use crate::{
     game::{
         Game,
         effects::Living,
-        entity_chunks::tests::{TestWorld, join_probe, load, open_game},
+        entity_chunks::tests::{TestWorld, join_probe, load, open_game, open_game_on_threads},
     },
     rng::Rng,
     world::chunk::ChunkPos,
@@ -31,8 +32,12 @@ const SPARE: BlockPos = BlockPos::new(9, -60, 9);
 const JOB_SITE: BlockPos = BlockPos::new(7, -60, 6);
 
 fn village() -> (TestWorld, Game) {
+    village_in(open_game)
+}
+
+fn village_in(open: fn(&std::path::Path) -> Game) -> (TestWorld, Game) {
     let dir = TestWorld(std::env::temp_dir().join(format!("glowberry-village-{}", Uuid::new_v4())));
-    let mut game = open_game(&dir.0);
+    let mut game = open(&dir.0);
     load(&mut game, CHUNK);
     game.world.set_day_time(1000);
     game.rng = Rng::seeded(42);
@@ -489,15 +494,11 @@ fn maps_match_vanilla_sequences() {
 }
 
 fn finish_draws(game: &mut Game) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(600);
+    let mut wait = Wait::new("a map search");
     while !game.trade_draws.is_empty() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "waiting for map search"
-        );
+        wait.on_world(&game.world);
         game.world.tick();
         game.finish_map_trades();
-        std::thread::sleep(std::time::Duration::from_millis(1));
     }
 }
 
@@ -733,7 +734,7 @@ fn a_cartographer_opens_one_complete_menu_when_the_search_finishes() {
 
 #[test]
 fn a_loading_destination_does_not_block_another_trade_sequence() {
-    let (_dir, mut game) = village();
+    let (_dir, mut game) = village_in(open_game_on_threads);
     let destination = ChunkPos { x: 9, z: 11 };
     assert!(game.world.chunk(destination).is_none());
     let first = summon(&mut game, FIRST, 0);
@@ -754,8 +755,9 @@ fn a_loading_destination_does_not_block_another_trade_sequence() {
             level,
         );
     }
-    // Hold back chunk installation. The mansion search can still finish.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    // Hold back chunk installation. The mansion search can still finish on
+    // the worldgen threads.
+    let wait = Wait::new("the mansion search");
     while game
         .entities
         .mob(second)
@@ -768,9 +770,8 @@ fn a_loading_destination_does_not_block_another_trade_sequence() {
             .iter()
             .any(|draw| draw.load_view().is_some())
     {
-        assert!(std::time::Instant::now() < deadline);
+        wait.on_thread();
         game.finish_map_trades();
-        std::thread::sleep(std::time::Duration::from_millis(1));
     }
     assert!(
         game.entities

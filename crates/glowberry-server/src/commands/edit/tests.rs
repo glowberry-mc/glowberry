@@ -1,18 +1,13 @@
 //! Edits checked without a recording to hand.
 
-use std::{
-    fs,
-    os::unix::fs::FileExt,
-    path::Path,
-    time::{Duration, Instant},
-};
+use std::{fs, os::unix::fs::FileExt, path::Path};
 
 use glowberry_data::block;
 use glowberry_features::Worldgen;
 use glowberry_protocol::packets::block::BlockPos;
 
 use super::super::{replay::Replay, *};
-use crate::world::chunk::ChunkPos;
+use crate::world::{chunk::ChunkPos, wait::Wait};
 
 fn open() -> Replay {
     let mut replay = Replay::open(tempfile::tempdir().unwrap(), "minecraft:flat");
@@ -150,11 +145,15 @@ fn flat() -> Replay {
     Replay::open(tempfile::tempdir().unwrap(), FLAT)
 }
 
+/// The same with real threads, for a test that holds the IO thread up.
+fn flat_on_threads() -> Replay {
+    Replay::open_on_threads(tempfile::tempdir().unwrap(), FLAT)
+}
+
 fn until(replay: &mut Replay, what: &str, mut done: impl FnMut(&mut Replay) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut wait = Wait::new(what);
     while !done(replay) {
-        assert!(Instant::now() < deadline, "{what}");
-        std::thread::sleep(Duration::from_millis(1));
+        wait.on_world(&replay.game.world);
         replay.tick();
     }
 }
@@ -192,12 +191,12 @@ fn clone_while_leaving(replay: &mut Replay, clone: &str, ticket: &str, x: i32) {
     }
     assert!(is_loaded(replay, x), "chunk {x} left a waiting edit");
     drop(paused);
-    until(replay, "the clone hangs", |r| r.game.later.is_empty());
+    until(replay, "an end to the clone", |r| r.game.later.is_empty());
 }
 
 #[test]
 fn a_waiting_clone_keeps_its_source() {
-    let mut replay = flat();
+    let mut replay = flat_on_threads();
     force(&mut replay, &["0 0 63 0", "320 0"]);
     replay.run("fill 0 -60 0 63 -60 0 gold_block");
     let clone = "clone 0 -60 0 63 -60 0 320 -60 0";
@@ -206,14 +205,12 @@ fn a_waiting_clone_keeps_its_source() {
     for x in [320, 350, 383] {
         assert!(is(&mut replay, &format!("block {x} -60 0 gold_block")));
     }
-    until(&mut replay, "the source is still held", |r| {
-        !is_loaded(r, 0)
-    });
+    until(&mut replay, "the source to be let go", |r| !is_loaded(r, 0));
 }
 
 #[test]
 fn a_waiting_move_keeps_its_destination() {
-    let mut replay = flat();
+    let mut replay = flat_on_threads();
     force(&mut replay, &["0 0", "160 0", "640 0 800 0"]);
     replay.run(&format!("setblock 0 -60 0 {CHEST}"));
     let clone = "clone 0 -60 0 160 -60 0 640 -60 0 replace move";
@@ -313,7 +310,9 @@ fn edits_let_go_when_a_chunk_turns_out_unreadable() {
         "fill -48 -60 0 80 -60 0 stone",
     ] {
         assert_eq!(count(&mut replay, command), 0, "{command}");
-        until(&mut replay, "a refused edit holds on", |r| !is_loaded(r, 1));
+        until(&mut replay, "a refused edit to let go", |r| {
+            !is_loaded(r, 1)
+        });
     }
     replay.run("forceload add 0 0 63 0");
     chests_survive(replay, good);
@@ -328,7 +327,7 @@ fn a_chunk_two_areas_share_is_read_once() {
     let moved = count(&mut replay, "clone 0 -61 0 4399 -61 0 0 -61 1 replace move");
     assert_eq!(moved, 4400);
     let gone = |r: &mut Replay| !is_loaded(r, 100);
-    until(&mut replay, "the row is still held", gone);
+    until(&mut replay, "the row to be let go", gone);
     let apart = "clone 0 -60 0 4399 -60 0 0 -60 32";
     let (replies, _) = replay.value(apart);
     assert_eq!(super::super::replay::plain(&replies[0]), super::TOO_FAR);

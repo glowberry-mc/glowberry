@@ -86,7 +86,7 @@ impl Section {
         }
     }
 
-    #[cfg(feature = "embedded")]
+    #[cfg(any(test, feature = "embedded"))]
     pub(super) fn write_job(&self, out: &mut Vec<u8>, biomes: bool) {
         out.put_u16(self.non_air);
         self.blocks.write_job(out);
@@ -97,7 +97,7 @@ impl Section {
         }
     }
 
-    #[cfg(feature = "embedded")]
+    #[cfg(any(test, feature = "embedded"))]
     pub(super) fn read_job(input: &mut &[u8], biomes: bool, validate: bool) -> Option<Self> {
         use bytes::Buf;
         // `non_air`, `fluids` and `random_blocks` are not checked against the

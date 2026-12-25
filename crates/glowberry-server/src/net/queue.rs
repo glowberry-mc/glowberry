@@ -225,7 +225,7 @@ impl OutboundReceiver {
         })
     }
 
-    #[cfg(feature = "embedded")]
+    #[cfg(any(test, feature = "embedded"))]
     pub(crate) fn drain(&self) -> Result<(Vec<Bytes>, bool), ()> {
         let mut out = self.0.outbound.lock().unwrap();
         if out.failed() {
@@ -289,7 +289,7 @@ mod tests {
             () = std::future::ready(()) => {}
         }
         drop(permit);
-        let _ = tokio::time::timeout(Duration::from_secs(1), waiting)
+        let _ = tokio::time::timeout(crate::world::wait::HANG, waiting)
             .await
             .expect("reader did not wake");
     }

@@ -140,7 +140,7 @@ impl PopulationLight {
         false
     }
 
-    #[cfg(feature = "embedded")]
+    #[cfg(any(test, feature = "embedded"))]
     pub(super) fn write(&self, out: &mut Vec<u8>) {
         use bytes::BufMut;
         for kind in 0..2 {
@@ -151,7 +151,7 @@ impl PopulationLight {
         }
     }
 
-    #[cfg(feature = "embedded")]
+    #[cfg(any(test, feature = "embedded"))]
     pub(super) fn read(input: &mut &[u8]) -> Option<Self> {
         use bytes::Buf;
         let mut out = Self::default();
@@ -543,10 +543,7 @@ mod tests {
             let mut world = World::open(&config).unwrap();
             let pos = ChunkPos { x: 4, z: -1 };
             world.chunk(pos);
-            while world.waiting_chunks() > 0 {
-                world.tick();
-                thread::sleep(Duration::from_millis(1));
-            }
+            world.wait_for_chunks();
             let entries: Vec<_> = world
                 .entity_reads()
                 .into_iter()
@@ -934,14 +931,11 @@ mod tests {
                 let mut world = World::open(&config).unwrap();
                 world.chunk(target);
                 let mut got = Vec::new();
-                while world.waiting_chunks() > 0 {
-                    world.tick();
-                    for (pos, read) in world.entity_reads() {
-                        if pos == target {
-                            got.extend(summaries(read.unwrap().entries));
-                        }
+                world.wait_for_chunks();
+                for (pos, read) in world.entity_reads() {
+                    if pos == target {
+                        got.extend(summaries(read.unwrap().entries));
                     }
-                    thread::sleep(Duration::from_millis(1));
                 }
                 assert!(
                     got.iter()
@@ -954,10 +948,7 @@ mod tests {
                         world.chunk(pos);
                     }
                 }
-                while world.waiting_chunks() > 0 {
-                    world.tick();
-                    thread::sleep(Duration::from_millis(1));
-                }
+                world.wait_for_chunks();
                 assert_eq!(
                     got,
                     summaries(world.generated_mobs(target)),
@@ -984,14 +975,11 @@ mod tests {
             // Reopening must not repopulate an already-populated chunk.
             let mut world = World::open(&config).unwrap();
             world.chunk(target);
-            while world.waiting_chunks() > 0 {
-                world.tick();
-                assert!(
-                    world.entity_reads().is_empty(),
-                    "threads={threads}: reopened chunk should not repopulate"
-                );
-                thread::sleep(Duration::from_millis(1));
-            }
+            world.wait_for_chunks();
+            assert!(
+                world.entity_reads().is_empty(),
+                "threads={threads}: reopened chunk should not repopulate"
+            );
             assert!(!first.is_empty());
             world.shutdown();
             std::fs::remove_dir_all(path).unwrap();

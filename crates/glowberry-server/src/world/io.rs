@@ -42,15 +42,17 @@ use crate::player_data::Statistics;
 use glowberry_anvil::{ChunkData, GameRules, LevelData, PlayerData, WeatherData, WorldClocks};
 #[cfg(not(target_arch = "wasm32"))]
 use glowberry_anvil::{Compression, Compressor};
-#[cfg(feature = "embedded")]
+#[cfg(any(test, feature = "embedded"))]
 mod inline;
-#[cfg(not(feature = "embedded"))]
+#[cfg(not(any(test, feature = "embedded")))]
 pub(super) use glowberry_anvil::RegionStorage;
 use glowberry_data::villagers::MapTarget;
 use glowberry_light::Height;
 use glowberry_protocol::packets::block::BlockPos;
-#[cfg(feature = "embedded")]
+#[cfg(any(test, feature = "embedded"))]
 pub(super) use inline::RegionStorage;
+#[cfg(test)]
+pub(super) use inline::work_done;
 use tracing::{debug, error};
 
 use crate::entity::mob::MobRegistry;
@@ -84,7 +86,7 @@ pub(super) fn write_region(
     return storage.write(pos.x, pos.z, bytes);
     #[cfg(not(target_arch = "wasm32"))]
     {
-        #[cfg(feature = "embedded")]
+        #[cfg(any(test, feature = "embedded"))]
         let RegionStorage::Disk(storage) = storage else {
             return storage.write(pos.x, pos.z, bytes);
         };
@@ -100,7 +102,7 @@ pub(super) fn write_region_with(
     pos: ChunkPos,
     bytes: &[u8],
 ) -> glowberry_anvil::Result<()> {
-    #[cfg(feature = "embedded")]
+    #[cfg(any(test, feature = "embedded"))]
     let RegionStorage::Disk(storage) = storage else {
         return storage.write(pos.x, pos.z, bytes);
     };
@@ -114,7 +116,7 @@ fn write_compressed_region(
     pos: ChunkPos,
     compressed: &[u8],
 ) -> glowberry_anvil::Result<()> {
-    #[cfg(feature = "embedded")]
+    #[cfg(any(test, feature = "embedded"))]
     let RegionStorage::Disk(storage) = storage else {
         unreachable!("compressed writes only run for disk storage");
     };
@@ -123,7 +125,7 @@ fn write_compressed_region(
 
 #[cfg(not(target_arch = "wasm32"))]
 fn disk_compression(storage: &RegionStorage) -> Option<Compression> {
-    #[cfg(feature = "embedded")]
+    #[cfg(any(test, feature = "embedded"))]
     let RegionStorage::Disk(storage) = storage else {
         return None;
     };
@@ -462,7 +464,7 @@ enum Driver {
     Benchmark,
     #[cfg(not(target_arch = "wasm32"))]
     Thread(JoinHandle<bool>),
-    #[cfg(feature = "embedded")]
+    #[cfg(any(test, feature = "embedded"))]
     Inline(Box<inline::Inline>),
 }
 
@@ -483,6 +485,7 @@ impl Io {
     /// Starts the IO thread, and with it `threads` worldgen threads if the
     /// terrain needs them.
     #[cfg(not(target_arch = "wasm32"))]
+    #[cfg_attr(test, expect(clippy::too_many_arguments))]
     pub fn start(
         world: PathBuf,
         dimension: Dimension,
@@ -491,7 +494,12 @@ impl Io {
         threads: usize,
         mobs: Arc<MobRegistry>,
         homes: Homes,
+        #[cfg(test)] inline: bool,
     ) -> Self {
+        #[cfg(test)]
+        if inline {
+            return Self::on_this_thread(world, dimension, terrain, seed, mobs, homes);
+        }
         let (requests, requests_rx) = channel();
         let (loaded_tx, loaded) = channel();
         let done = requests.clone();
@@ -546,6 +554,7 @@ impl Io {
     /// queued to write stay queued.
     #[cfg(test)]
     pub fn pause(&self) -> Sender<()> {
+        assert!(!self.is_inline(), "only an IO thread can be held up");
         let (paused, is_paused) = channel();
         let (resume, resumed) = channel();
         self.requests
@@ -584,7 +593,7 @@ impl Io {
     pub fn flush(&mut self) -> Receiver<()> {
         let (done, flushed) = channel();
         self.send(Request::Flush(done));
-        #[cfg(feature = "embedded")]
+        #[cfg(any(test, feature = "embedded"))]
         if let Some(driver) = self.inline() {
             driver.flush();
         }
@@ -633,7 +642,7 @@ impl Io {
                     false
                 })
             }
-            #[cfg(feature = "embedded")]
+            #[cfg(any(test, feature = "embedded"))]
             Driver::Inline(driver) => driver.finish(self.loaded, time),
         }
     }
@@ -991,7 +1000,7 @@ impl Worker {
             chunks.push((done.pos.x, done.pos.z, bytes.as_slice()));
         }
         let storage = &mut self.storage;
-        #[cfg(feature = "embedded")]
+        #[cfg(any(test, feature = "embedded"))]
         let RegionStorage::Disk(storage) = storage else {
             unreachable!("only disk saves use encoders");
         };
@@ -1047,13 +1056,13 @@ impl Worker {
 
     fn handle(&mut self, request: Request) {
         // Files held in memory can't fail to write.
-        #[cfg(feature = "embedded")]
+        #[cfg(any(test, feature = "embedded"))]
         if let Request::SavePlayer { data, .. } = &request
             && self.storage.memory().is_some()
         {
             self.entities.player_saved(data);
         }
-        #[cfg(feature = "embedded")]
+        #[cfg(any(test, feature = "embedded"))]
         let request = match self.storage.handle_file(request, &self.loaded) {
             Some(request) => request,
             None => return,
@@ -2113,6 +2122,7 @@ fn for_generation(mut chunk: Box<Chunk>, status: Status) -> Stored {
 
 #[cfg(test)]
 mod tests {
+    use crate::world::wait::HANG;
     use std::{fs, sync::Arc};
 
     use glowberry_data::block;
@@ -2289,7 +2299,7 @@ mod tests {
         worker.handle(Request::Load(pos));
         worker.advance();
         while worker.is_generating() {
-            worker.handle(requests.recv_timeout(Duration::from_secs(30)).unwrap());
+            worker.handle(requests.recv_timeout(HANG).unwrap());
             worker.advance();
         }
     }
@@ -2354,7 +2364,7 @@ mod tests {
         assert_eq!(worker.in_flight_writes, slots);
         // Hold the real completion back so the channel starts empty even
         // on a fast machine. Polling would return Empty before it arrives.
-        let completion = requests.recv_timeout(Duration::from_secs(30)).unwrap();
+        let completion = requests.recv_timeout(HANG).unwrap();
         let (sender, delayed) = channel();
         std::thread::scope(|scope| {
             scope.spawn(move || {
@@ -2409,7 +2419,7 @@ mod tests {
         // and the disappearing view together, as the IO thread would see them.
         let mut remaining = 9;
         let last = loop {
-            let request = requests.recv_timeout(Duration::from_secs(30)).unwrap();
+            let request = requests.recv_timeout(HANG).unwrap();
             if matches!(request, Request::Generated(Done::Decorated { .. })) {
                 remaining -= 1;
                 if remaining == 0 {
@@ -2423,7 +2433,7 @@ mod tests {
         worker.advance();
         worker.handle(Request::Views(Vec::new()));
         worker.advance();
-        let prelit = requests.recv_timeout(Duration::from_secs(30)).unwrap();
+        let prelit = requests.recv_timeout(HANG).unwrap();
         assert!(matches!(prelit, Request::Prelit(ORIGIN, ..)));
         worker.handle(prelit);
         worker.advance();
@@ -2542,14 +2552,14 @@ mod tests {
 
         worker.handle(Request::Load(ORIGIN));
         worker.advance();
-        let job = requests.recv_timeout(Duration::from_secs(30)).unwrap();
+        let job = requests.recv_timeout(HANG).unwrap();
         assert!(matches!(
             &job,
             Request::Generated(Done::Decorated { centre: ORIGIN, .. })
         ));
         worker.handle(job);
         worker.advance();
-        let prelit = requests.recv_timeout(Duration::from_secs(30)).unwrap();
+        let prelit = requests.recv_timeout(HANG).unwrap();
         assert!(matches!(prelit, Request::Prelit(ORIGIN, ..)));
         worker.handle(prelit);
         worker.advance();

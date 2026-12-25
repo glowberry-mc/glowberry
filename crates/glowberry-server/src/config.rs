@@ -83,6 +83,11 @@ pub struct Config {
     pub experimental_end: bool,
     /// Threads that generate terrain for chunks not on disk yet.
     pub worldgen_threads: usize,
+    /// Runs the world's IO and generation on the thread that ticks it, so a
+    /// test gets the same result however busy the machine is. The files are
+    /// still the ones in `world`.
+    #[cfg(test)]
+    pub inline_io: bool,
     /// The game mode new players start in, vanilla's `gamemode`.
     pub game_mode: GameMode,
     /// Apply the default mode on every login, vanilla’s `force-gamemode`.
@@ -317,7 +322,7 @@ impl Config {
     }
 
     /// No host environment, address lookup or CPU count probe.
-    #[cfg(feature = "embedded")]
+    #[cfg(any(test, feature = "embedded"))]
     pub fn local_defaults() -> Self {
         Self::read(&mut Properties::default(), |_| None, || 0).expect("valid server defaults")
     }
@@ -559,6 +564,8 @@ impl Config {
                 .map(|value| boolean("GLOWBERRY_EXPERIMENTAL_END", &value))
                 .transpose()?
                 .unwrap_or(false),
+            #[cfg(test)]
+            inline_io: false,
             worldgen_threads: match env_text("GLOWBERRY_WORLDGEN_THREADS") {
                 Some(value) => value
                     .parse()

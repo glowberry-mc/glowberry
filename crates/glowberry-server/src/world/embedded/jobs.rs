@@ -39,7 +39,7 @@ impl WorldgenJob {
         self.0
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "embedded"))]
     pub(crate) fn stage(&self) -> u8 {
         self.0[STAGE]
     }

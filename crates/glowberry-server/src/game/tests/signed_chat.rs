@@ -1,4 +1,5 @@
 use super::*;
+use crate::world::wait::Wait;
 use glowberry_data::packets::play::{clientbound as out, serverbound as input};
 use glowberry_protocol::{
     Reader, WriteExt,
@@ -285,19 +286,16 @@ fn filter_worker_preserves_sender_echo_and_hides_the_message_from_a_filtered_rea
         permit: alice.try_admit(300).unwrap(),
     });
     service.set_nonblocking(true).unwrap();
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let wait = Wait::new("the filter");
     let mut socket = loop {
         match service.accept() {
             Ok((stream, _)) => {
                 stream
-                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .set_read_timeout(Some(Duration::from_secs(600)))
                     .unwrap();
                 break BufReader::new(stream);
             }
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                assert!(std::time::Instant::now() < deadline);
-                std::thread::sleep(Duration::from_millis(1))
-            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => wait.on_thread(),
             Err(e) => panic!("{e}"),
         }
     };
@@ -325,9 +323,8 @@ fn filter_worker_preserves_sender_echo_and_hides_the_message_from_a_filtered_rea
         .unwrap();
 
     while game.players[0].chat_index == 0 {
-        assert!(std::time::Instant::now() < deadline);
+        wait.on_thread();
         game.filtered();
-        std::thread::sleep(Duration::from_millis(1));
     }
     next(&mut alice, out::PLAYER_CHAT);
     assert!(

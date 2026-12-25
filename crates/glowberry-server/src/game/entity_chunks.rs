@@ -458,6 +458,7 @@ pub(super) mod tests {
             item::NEVER_PICK_UP,
             mob::{MobHooks, MobRegistry, MobSounds, MobType},
         },
+        world::wait::Wait,
     };
 
     const ORIGIN: ChunkPos = ChunkPos { x: 0, z: 0 };
@@ -471,8 +472,15 @@ pub(super) mod tests {
         }
     }
 
+    /// A flat world whose IO runs as it ticks, over the files in `dir`.
     pub(in crate::game) fn open_game(dir: &Path) -> Game {
         open_game_with_mobs(dir, MobRegistry::vanilla(), true)
+    }
+
+    /// The same world with its real IO and worldgen threads, for a test
+    /// about saves, crashes or what order the threads do things in.
+    pub(in crate::game) fn open_game_on_threads(dir: &Path) -> Game {
+        open_as_configured(flat(dir, true), MobRegistry::vanilla())
     }
 
     pub(in crate::game) fn open_game_with_mobs(
@@ -480,18 +488,34 @@ pub(super) mod tests {
         mobs: MobRegistry,
         generate_structures: bool,
     ) -> Game {
-        let config = Config {
+        open_config(flat(dir, generate_structures), mobs)
+    }
+
+    fn flat(dir: &Path, generate_structures: bool) -> Config {
+        Config {
             world: dir.to_owned(),
             level_type: LevelType::Flat,
             generate_structures,
             seed: Some(42),
             online_mode: false,
             ..Config::default()
-        };
-        open_config(config, mobs)
+        }
     }
 
+    /// Any other world, with its IO running as it ticks.
     pub(in crate::game) fn open_config(config: Config, mobs: MobRegistry) -> Game {
+        let inline_io = true;
+        open_as_configured(
+            Config {
+                inline_io,
+                ..config
+            },
+            mobs,
+        )
+    }
+
+    /// With threads, unless the config says otherwise.
+    pub(in crate::game) fn open_as_configured(config: Config, mobs: MobRegistry) -> Game {
         let world = World::open_with_mobs(&config, mobs).unwrap();
         let shared = Arc::new(Shared {
             online: 0.into(),
@@ -505,11 +529,13 @@ pub(super) mod tests {
         game
     }
 
+    /// Ticks the world until `pos` and its entities are in.
+    #[track_caller]
     pub(in crate::game) fn load(game: &mut Game, pos: ChunkPos) {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let what = format!("{pos:?}");
+        let mut wait = Wait::new(&what);
         while game.world.chunk(pos).is_none() {
-            assert!(Instant::now() < deadline, "waiting for {pos:?}");
-            std::thread::sleep(Duration::from_millis(1));
+            wait.on_world(&game.world);
             game.world.tick();
             game.install_entities();
         }
@@ -650,7 +676,7 @@ pub(super) mod tests {
     fn save_all_flush_answers_once_its_save_is_on_disk() {
         let dir =
             TestWorld(std::env::temp_dir().join(format!("glowberry-flush-{}", Uuid::new_v4())));
-        let mut game = open_game(&dir.0);
+        let mut game = open_game_on_threads(&dir.0);
         // More chunks than a paced save hands over in a tick.
         let positions: Vec<_> = (0..12).map(|x| ChunkPos { x, z: 0 }).collect();
         for &pos in &positions {
@@ -684,7 +710,7 @@ pub(super) mod tests {
         game.shutdown_entities();
         game.world.shutdown();
 
-        let mut game = open_game(&killed.0);
+        let mut game = open_game_on_threads(&killed.0);
         for &pos in &positions {
             load(&mut game, pos);
             assert_eq!(game.world.block(glass(pos)), block::GLASS, "{pos:?}");
@@ -1475,7 +1501,7 @@ pub(super) mod tests {
         storage.write(1, 0, &existing.to_bytes().unwrap()).unwrap();
         storage.close_all();
 
-        let mut game = open_game(&dir.0);
+        let mut game = open_game_on_threads(&dir.0);
         load(&mut game, ORIGIN);
         game.spawn_item(
             [15.9, -58.0, 0.5],
@@ -1499,7 +1525,7 @@ pub(super) mod tests {
         assert!(game.entities.orb_slots().next().is_none());
         game.world.shutdown();
 
-        let mut game = open_game(&dir.0);
+        let mut game = open_game_on_threads(&dir.0);
         load(&mut game, ORIGIN);
         assert_eq!(game.entities.len(), 1);
         let orb_slot = game.entities.orb_slots().next().unwrap();
@@ -1532,7 +1558,7 @@ pub(super) mod tests {
         let dir = TestWorld(
             std::env::temp_dir().join(format!("glowberry-entity-clean-{}", Uuid::new_v4())),
         );
-        let mut game = open_game(&dir.0);
+        let mut game = open_game_on_threads(&dir.0);
         load(&mut game, ORIGIN);
         game.shutdown();
 
@@ -1543,7 +1569,7 @@ pub(super) mod tests {
         let mtime_before = fs::metadata(&region).unwrap().modified().unwrap();
         std::thread::sleep(Duration::from_millis(20));
 
-        let mut game = open_game(&dir.0);
+        let mut game = open_game_on_threads(&dir.0);
         load(&mut game, ORIGIN);
         game.spawn_item(
             [4.5, -59.0, 4.5],
@@ -1565,7 +1591,7 @@ pub(super) mod tests {
         );
         assert_eq!(fs::read(&region).unwrap(), bytes_before);
 
-        let mut reopened = open_game(&dir.0);
+        let mut reopened = open_game_on_threads(&dir.0);
         load(&mut reopened, ORIGIN);
         assert_eq!(reopened.entities.len(), 1);
         let slot = reopened.entities.slots().next().unwrap();

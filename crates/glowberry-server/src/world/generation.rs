@@ -1049,7 +1049,7 @@ impl Terrain {
         }))
     }
 
-    #[cfg(feature = "embedded")]
+    #[cfg(any(test, feature = "embedded"))]
     pub(super) fn worker_settings(&self) -> (i64, bool, Option<&FlatGenerator>) {
         match self {
             Self::Normal(g) => (g.seed, g.structures.is_some(), None),
@@ -1491,7 +1491,7 @@ impl Pool {
     }
 
     /// A threadless host takes the same next job a worker would claim.
-    #[cfg(feature = "embedded")]
+    #[cfg(any(test, feature = "embedded"))]
     pub(super) fn take(&self) -> Option<Job> {
         #[cfg(not(target_arch = "wasm32"))]
         debug_assert!(self.max_threads == 0);
@@ -1550,7 +1550,7 @@ impl Pool {
         self.submit(Job::EncodeSave(job), 0);
     }
 
-    #[cfg(feature = "embedded")]
+    #[cfg(any(test, feature = "embedded"))]
     pub(super) fn visit_pending(&self, mut visit: impl FnMut(&Job)) {
         self.jobs.dispatch(|state| {
             if let Some(jobs) = &state.jobs {
@@ -1749,7 +1749,7 @@ pub(super) fn prelight_region(
     centre_borders
 }
 
-#[cfg(feature = "embedded")]
+#[cfg(any(test, feature = "embedded"))]
 pub(super) fn prelight_region_chunks(
     region: &mut [Option<Chunk>; 9],
     borders: &[Option<glowberry_light::BorderFaces>; 9],
@@ -2339,6 +2339,7 @@ impl FeatureWorld for Region<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::world::wait::HANG;
 
     #[test]
     fn submission_during_retirement_replaces_the_last_worker() {
@@ -2362,7 +2363,7 @@ mod tests {
         let pos = ChunkPos { x: 1, z: 2 };
         pool.submit(Job::Terrain(pos, None), 0);
         // The retiring thread has not yet dropped its guard.
-        assert!(matches!(results.recv_timeout(Duration::from_secs(5)),
+        assert!(matches!(results.recv_timeout(HANG),
             Ok(Request::Generated(Done::Terrain(at, _))) if at == pos));
         drop(worker);
     }
@@ -2380,7 +2381,7 @@ mod tests {
         for x in 0..2 {
             pool.submit(Job::Terrain(ChunkPos { x, z: 0 }, None), 0);
         }
-        let result = results.recv_timeout(Duration::from_secs(5));
+        let result = results.recv_timeout(HANG);
         pool.jobs.pending.lock().unwrap().workers.idle_workers -= 1;
         drop(waiter);
         assert!(matches!(result, Ok(Request::Generated(Done::Terrain(..)))));

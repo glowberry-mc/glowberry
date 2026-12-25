@@ -1,4 +1,5 @@
 use super::*;
+use crate::world::wait::Wait;
 use crate::{
     game::entity_chunks::tests::{load, open_game},
     net::OutboundReceiver,
@@ -173,10 +174,9 @@ fn a_mob_moved_every_tick_is_never_shown_afresh() {
     let mut packets = watcher(&mut game);
     load(&mut game, ChunkPos { x: 0, z: 0 });
     summon(&mut game, "pig", "");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let mut wait = Wait::new("somebody to see the pig");
     while !kinds_sent(&mut packets).contains(&id::ADD_ENTITY) {
-        assert!(std::time::Instant::now() < deadline, "nobody saw the pig");
-        std::thread::sleep(std::time::Duration::from_millis(1));
+        wait.on_world(&game.world);
         game.players[0].chunks.batches_in_flight = 0;
         game.tick();
         game.enter(Dimension::Overworld);

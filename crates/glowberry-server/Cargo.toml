@@ -71,6 +71,7 @@ tracing-subscriber.workspace = true
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 
 [dev-dependencies]
+crc32fast = "1"
 flate2.workspace = true
 glowberry-bake = { workspace = true, features = ["dev-data"] }
 wasmtime = { version = "=51.0.1", default-features = false, features = ["cranelift"] }

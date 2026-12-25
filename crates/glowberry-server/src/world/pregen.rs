@@ -772,10 +772,7 @@ mod tests {
                 z: square.min_z,
             };
             world.chunk(at);
-            while world.waiting_chunks() > 0 {
-                world.tick();
-                thread::yield_now();
-            }
+            world.wait_for_chunks();
             let pos = BlockPos::new(at.x * 16, 0, at.z * 16);
             world.schedule_block_tick(pos, block::STONE.block(), 37);
             world.schedule_tick(Kind::Fluid, pos, block::WATER.data().fluid.kind().0, 19, 0);
@@ -879,10 +876,7 @@ mod tests {
         let mut world =
             World::open_with_packs(&config, MobRegistry::vanilla(), &root.join("mods")).unwrap();
         world.chunk(ChunkPos { x: 0, z: 0 });
-        while world.waiting_chunks() > 0 {
-            world.tick();
-            thread::yield_now();
-        }
+        world.wait_for_chunks();
         // The read succeeded. Block only the region file the save must create.
         let region = Dimension::Overworld.folder(&root).join("region");
         fs::create_dir_all(region.join("r.0.0.mca")).unwrap();

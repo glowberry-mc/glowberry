@@ -1,6 +1,7 @@
 //! Plays back what `tools/datapack-probe/functions.py` recorded on vanilla.
 //! `GLOWBERRY_FUNCTION_TRACE` names the folder with a recording of each mode.
 
+use crate::world::wait::Wait;
 use std::path::{Path, PathBuf};
 
 use glowberry_nbt::Tag;
@@ -376,10 +377,9 @@ fn the_same_schedule_twice_in_a_tick_is_one() {
 
 /// Runs until nothing waits.
 fn finish(game: &mut Game) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let mut wait = Wait::new("the functions");
     while !game.later.is_empty() {
-        assert!(std::time::Instant::now() < deadline);
-        std::thread::sleep(std::time::Duration::from_millis(1));
+        wait.on_world(&game.world);
         game.tick();
     }
 }

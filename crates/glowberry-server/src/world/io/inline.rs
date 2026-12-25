@@ -30,10 +30,6 @@ impl Io {
         mobs: Arc<MobRegistry>,
         homes: Homes,
     ) -> Self {
-        let (requests, inbox) = channel();
-        let (out, loaded) = channel();
-        let copies = Copies::default();
-        let generator = terrain.staged();
         let regions = |entities| RegionStorage::Memory {
             files: files.clone(),
             dimension,
@@ -41,18 +37,66 @@ impl Io {
         };
         let loans = files
             .external_worldgen()
-            .filter(|_| generator.is_some())
+            .filter(|_| terrain.staged().is_some())
             .map(|base| Box::new(Loans::new(dimension, &terrain, base)));
+        Self::driven(
+            #[cfg(not(target_arch = "wasm32"))]
+            PathBuf::new(),
+            dimension,
+            terrain,
+            seed,
+            regions(false),
+            EntityStorage::with_regions(regions(true), mobs, homes),
+            loans,
+        )
+    }
+
+    /// The files of a real world folder, read and written on this thread.
+    #[cfg(test)]
+    pub(super) fn on_this_thread(
+        world: PathBuf,
+        dimension: Dimension,
+        terrain: Terrain,
+        seed: i64,
+        mobs: Arc<MobRegistry>,
+        homes: Homes,
+    ) -> Self {
+        let folder = dimension.folder(&world);
+        let regions = folder.join("region");
+        Self::driven(
+            world,
+            dimension,
+            terrain,
+            seed,
+            RegionStorage::new(regions, Compression::default(), MAX_OPEN_REGIONS),
+            EntityStorage::new(&folder, mobs, homes),
+            None,
+        )
+    }
+
+    fn driven(
+        #[cfg(not(target_arch = "wasm32"))] world: PathBuf,
+        dimension: Dimension,
+        terrain: Terrain,
+        seed: i64,
+        regions: RegionStorage,
+        entities: EntityStorage,
+        loans: Option<Box<Loans>>,
+    ) -> Self {
+        let (requests, inbox) = channel();
+        let (out, loaded) = channel();
+        let copies = Copies::default();
+        let generator = terrain.staged();
         let mut generation = Generation::new(terrain, 0, requests.clone());
         if let Generation::Staged(pipeline) = &mut generation {
             pipeline.prelight = loans.is_some();
         }
         let worker = Worker::new(
             #[cfg(not(target_arch = "wasm32"))]
-            PathBuf::new(),
+            world,
             dimension,
-            regions(false),
-            EntityStorage::with_regions(regions(true), mobs, homes),
+            regions,
+            entities,
             generation,
             glowberry_terrain::zoom_seed(seed),
             copies.clone(),
@@ -84,7 +128,7 @@ impl Io {
     pub(in crate::world) fn files(&self) -> Option<Files> {
         match &self.driver {
             Driver::Inline(driver) => {
-                let (files, _) = driver.worker.storage.memory().expect("inline storage");
+                let (files, _) = driver.worker.storage.memory()?;
                 Some(files.clone())
             }
             #[cfg(not(target_arch = "wasm32"))]
@@ -240,12 +284,33 @@ impl Io {
             }
             driver.worker.write_next();
             driver.worker.advance();
+            #[cfg(test)]
+            count_work();
         }
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static WORK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The requests, jobs and writes this thread's worlds have been through, so
+/// a test can tell a slow wait from a hopeless one.
+#[cfg(test)]
+pub(in crate::world) fn work_done() -> u64 {
+    WORK.get()
+}
+
+#[cfg(test)]
+fn count_work() {
+    WORK.set(WORK.get() + 1);
+}
+
 impl Inline {
     fn run(&mut self, job: Job) {
+        #[cfg(test)]
+        count_work();
         let generator = self.generator.as_deref().expect("staged terrain");
         if let Job::MapWork(search) = job {
             if let Some(request) = search.run(generator) {
@@ -276,6 +341,8 @@ impl Inline {
             };
             self.worker.handle(request);
             self.worker.advance();
+            #[cfg(test)]
+            count_work();
         }
         if self.deferred.is_empty() {
             self.deferred = VecDeque::new();

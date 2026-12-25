@@ -22,7 +22,7 @@ use crate::{
     inventory::{HOTBAR, OFF_HAND},
     rng::Rng,
     vitals::Difficulty,
-    world::Dimension,
+    world::{Dimension, wait::Wait},
 };
 
 const START: [f64; 3] = [8.5, 100.0, 4.5];
@@ -585,9 +585,11 @@ fn in_flight_save_and_cleanup() {
 }
 
 fn load_chunk(game: &mut Game, pos: ChunkPos) {
+    let mut wait = Wait::new("the pearl's chunk");
     while game.world.chunk(pos).is_none() {
         game.world.wait_for_chunks();
         game.install_entities();
+        wait.on_world(&game.world);
     }
     game.world.finish_inventory_ticks();
 }

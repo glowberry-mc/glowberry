@@ -1,10 +1,7 @@
 //! Ordered replay of the block phase in tools/fire-probe.
+use crate::world::wait::Wait;
 use glowberry_block_updates::scheduled::TickStorage;
-use std::{
-    fmt::Write,
-    path::Path,
-    time::{Duration, Instant},
-};
+use std::{fmt::Write, path::Path};
 
 use glowberry_anvil::{Difficulty, RuleValue, gamerules::find_rule};
 use glowberry_data::{
@@ -64,12 +61,11 @@ fn reload(dir: &Path) -> Game {
     // Loading a chunk activates its relative delays. Keep time still
     // until both halves of the house are back.
     let clock = game.world.game_time();
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut wait = Wait::new("the plot");
     for x in -1..=2 {
         for z in -1..=1 {
             while game.world.chunk(ChunkPos { x, z }).is_none() {
-                assert!(Instant::now() < deadline);
-                std::thread::sleep(Duration::from_millis(1));
+                wait.on_world(&game.world);
                 game.world.tick_at(clock);
             }
         }

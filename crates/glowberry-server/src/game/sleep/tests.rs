@@ -1,8 +1,5 @@
-use std::{
-    path::PathBuf,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use crate::world::wait::Wait;
+use std::{path::PathBuf, sync::Arc};
 
 use glowberry_anvil::{RuleValue, gamerules::find_rule};
 use glowberry_data::{custom_stat as stat, stat_type::CUSTOM};
@@ -438,10 +435,9 @@ fn reconnect(dir: &TestWorld, uuid: Uuid) -> (Game, OutboundReceiver) {
     let mut game = new_game(dir);
     let (hello, packets) = joining(uuid, 1);
     game.begin_join(hello);
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut wait = Wait::new("the player");
     while game.online() == 0 {
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(1));
+        wait.on_world(&game.world);
         game.world.tick();
         game.finish_joins();
     }

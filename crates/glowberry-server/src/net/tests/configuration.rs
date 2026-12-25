@@ -417,7 +417,7 @@ async fn answer_and_join(
             () = game.run(inbox) => unreachable!("the network has gone"),
         }
     };
-    let answered = tokio::time::timeout(Duration::from_secs(30), answered).await;
+    let answered = tokio::time::timeout(HANG, answered).await;
     answered.expect("the game never answered")
 }
 
