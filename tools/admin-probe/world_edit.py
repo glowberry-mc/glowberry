@@ -379,6 +379,24 @@ def gaps(p):
           "place feature oak 415 -60 15", "place jigsaw village/plains/town_centers bottom 3 408 -60 8")
 
 
+@session()
+def overhangs(p):
+    """Layouts with a piece that writes past every box, into a chunk nobody loaded.
+
+    The last test of each is false if something got there. The village comes
+    with one more ring, since vanilla refuses it if `if loaded` would for a corner of its box."""
+    for command, box, (x, z), low, high, same in (
+            # Spruces at 10516 -60 -47 and 4768 -60 -1, then a portal whose middle is at 853 -5.
+            ("place structure village_taiga 10512 -60 0", (10480, -32, 10559, 47), (10512, -64), -60, -45, "10512 -30 -64"),
+            ("place jigsaw village/taiga/streets street 3 4800 -60 0", (4800, -16, 4815, 15), (4752, -16), -60, -45, "4752 -30 -16"),
+            ("place structure ruined_portal_desert 848 -60 0", (880, -16, 895, -1), (832, -16), -61, -61, "816 -61 -16")):
+        p.load(*box)
+        p.server.matches(f"if loaded {x} 0 {z}")
+        p.ask(command)
+        p.load(x, z, x, z)
+        p.server.matches(f"if blocks {x} {low} {z} {x + 15} {high} {z + 15} {same} all")
+
+
 def chunks(p, *wanted):
     """The biomes and the other keys of saved chunks."""
     region = next((p.server.work / "world").rglob("overworld/region/r.0.0.mca"))
@@ -564,7 +582,7 @@ def complete(p):
         print(line, body[:300])
 
 
-MODES = {"setblock": setblock, "fill": fill, "clone": clone, "dimensions": dimensions, "biomes": biomes, "gaps": gaps, "template": template,
+MODES = {"setblock": setblock, "fill": fill, "clone": clone, "dimensions": dimensions, "biomes": biomes, "gaps": gaps, "overhangs": overhangs, "template": template,
          "features-0": feature(0), "features-1": feature(1), "jigsaw": jigsaw, "complete": complete} | {
              f"structures-{n}": structure(n) for n in range(4)}
 

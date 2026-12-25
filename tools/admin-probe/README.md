@@ -116,6 +116,7 @@ Run `python3 tools/admin-probe/world_edit.py "$ref/<mode>" <mode>` in the reposi
 | `dimensions` | Clones into and out of the Nether, open and closed |
 | `biomes` | `/fillbiome` with and without a filter, its limits and the packets |
 | `gaps` | Edits whose corners are loaded and whose middle isn't |
+| `overhangs` | Layouts with a tree or a portal that reaches past every piece's box into a chunk nobody loaded |
 | `template`, `jigsaw` | `/place template` under every turn, mirror, integrity and seed, and `/place jigsaw` at several depths |
 | `features-0`, `features-1` | `/place feature` for one of each kind, twice on the ground and once in the air |
 | `structures-0` to `structures-3` | `/place structure` for all of them |

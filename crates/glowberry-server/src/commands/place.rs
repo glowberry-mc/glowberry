@@ -259,6 +259,13 @@ fn jigsaw(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Comm
     lay_out(game, source, ctx, plan, Placing { keys, id, pos })
 }
 
+impl From<Bounds> for Area {
+    fn from(Bounds { min, max }: Bounds) -> Self {
+        let [min, max] = [min, max].map(|[x, y, z]| BlockPos::new(x, y, z));
+        Self { min, max }
+    }
+}
+
 /// What a layout is for.
 #[derive(Clone)]
 struct Placing {
@@ -318,13 +325,14 @@ impl Place {
             let Some(pieces) = ready!(layouts::poll(layout)) else {
                 return Poll::Ready(self.placing.answer(game, source, false));
             };
-            let Bounds { min, max } = start::bounds(&pieces);
-            let area = Area {
-                min: BlockPos::new(min[0], min[1], min[2]),
-                max: BlockPos::new(max[0], max[1], max[2]),
-            };
+            let area = Area::from(start::bounds(&pieces));
+            // Only pieces in `area` are placed, but some write past it.
+            let overhangs = start::overhangs(&pieces).map(Area::from);
+            let areas: Vec<_> = std::iter::once(area)
+                .chain(overhangs)
+                .map(|area| (game.dimension(), area))
+                .collect();
             let placing = self.placing.clone();
-            let areas = [(game.dimension(), area)];
             self.stage = Stage::Build(Edit::new(game, &areas, move |game, source| {
                 build(game, pieces, area, placing.id.is_empty());
                 placing.answer(game, source, true)

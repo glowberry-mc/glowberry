@@ -178,6 +178,11 @@ impl Element {
         }
     }
 
+    fn places_feature(&self) -> bool {
+        let mut children = self.children.iter();
+        self.kind == FEATURE || children.any(|&child| bake::element(child).places_feature())
+    }
+
     fn asset_name(&self) -> &'static str {
         match self.asset {
             ElementAsset::Template(id) => id.name(),
@@ -686,6 +691,13 @@ pub struct JigsawPiece {
 }
 
 impl JigsawPiece {
+    /// Where a feature can write: to its own chunk and the ones around it, as
+    /// in decoration.
+    pub(crate) fn overhang(&self) -> Option<Bounds> {
+        let grows = bake::element(self.element).places_feature();
+        grows.then(|| Bounds::spanning(self.origin, self.origin).expanded(16))
+    }
+
     pub(crate) fn add_density(
         &self,
         bounds: Bounds,
