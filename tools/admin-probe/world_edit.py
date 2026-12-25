@@ -42,13 +42,10 @@ class Watcher(teleport.Viewer):
     def __init__(self, probe, name):
         super().__init__(probe, name)
         self.blocks = {}
-        self.chunks = 0
 
     def take(self, name, body):
         s = io.BytesIO(body)
-        if name == "chunk_batch_finished":
-            self.client.send("chunk_batch_received", struct.pack(">f", 64))
-        elif name == "block_update":
+        if name == "block_update":
             at = block_pos(unpack(s, "q")[0])
             self.blocks[at] = number(s)
         elif name == "section_blocks_update":
@@ -69,8 +66,6 @@ class Watcher(teleport.Viewer):
             self.rows.append(("event", event, *block_pos(at), value))
         elif name == "chunks_biomes":
             self.rows.append(("biomes", body.hex()))
-        elif name == "level_chunk_with_light":
-            self.chunks += 1
         elif name == "add_entity":
             number(s)
             s.read(16)
@@ -107,8 +102,7 @@ class Edit(Probe):
         client = super().join(name, at)
         # Without its settings a client only asks to see two chunks away.
         client.send("client_information", string("en_us") + struct.pack(">b", view) + bytes([0, 1, 0, 1, 0, 1, 0]))
-        viewer = self.viewers[-1]
-        while viewer.chunks < (view * 2 + 1) ** 2:
+        while len(client.chunks) < (view * 2 + 1) ** 2:
             self.server.idle(0.1)
             client.barrier()
         return client

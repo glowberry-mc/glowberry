@@ -61,9 +61,13 @@ impl Reins {
     }
 }
 
-/// In water it goes where the rider looks, up and down included. The
-/// shared ground movement covers dry land.
+/// In water it goes up and down as the rider looks, and forwards the way it
+/// has turned so far. The shared ground movement covers dry land.
 pub fn paddle(mob: &mut Mob, reins: &Reins) {
+    let reins = &Reins {
+        yaw: mob.yaw,
+        ..*reins
+    };
     let (sin, cos) = f64::from(reins.yaw).to_radians().sin_cos();
     let side = [cos * reins.sideways, 0., sin * reins.sideways];
     let look = reins.look();

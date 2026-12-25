@@ -1246,7 +1246,8 @@ impl Path {
         // An attack never turns back to the cell its route starts in.
         let starting =
             self.goal == Intent::Melee && self.cursor == 0 && mob.ty.hooks.flight.is_some();
-        if reached || ahead || starting {
+        let advanced = reached || ahead || starting;
+        if advanced {
             self.cursor += 1;
             self.node_timeout = 0;
             node = BlockPos::from_packed(*self.nodes.get(usize::from(self.cursor))?);
@@ -1257,10 +1258,17 @@ impl Path {
         }
 
         let speed = mob.speed() * speed;
+        let start = BlockPos::from_packed(self.nodes[0]);
         self.progress_ticks += 1;
-        if self.progress_ticks > 100 {
+        // Leaving the first cell of a route planned round an edit keeps the
+        // progress carried over from the old one.
+        let carried = self.cursor == 1 && self.progress_ticks > 1;
+        if advanced && !carried {
+            // Each node gets the full time to make headway in.
+            self.progress_ticks = 0;
+            self.checkpoint = relative_position(start, mob.pos);
+        } else if self.progress_ticks > 100 {
             let minimum = speed.min(speed * speed) * 25.0;
-            let start = BlockPos::from_packed(self.nodes[0]);
             let relative = relative_position(start, mob.pos);
             if distance_squared(relative.map(f64::from), self.checkpoint.map(f64::from))
                 < minimum * minimum

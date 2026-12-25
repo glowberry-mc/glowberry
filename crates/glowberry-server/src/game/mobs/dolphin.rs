@@ -5,7 +5,7 @@
 use super::*;
 use crate::{
     effects::{Effect, EffectId},
-    entity::mob::{TravelFluid, block_at},
+    entity::mob::{TravelFluid, block_at, navigation::Errand},
     game::{effects::Living, ray::Ray},
     world::{World, chunk::ChunkPos},
 };
@@ -24,7 +24,12 @@ const TOY_CHANCE: u32 = 60;
 const LEAP_CHANCE: u32 = 50;
 const RUNWAY: i32 = 6;
 const ARRIVED: f64 = 4.;
+/// On the way to a landmark the next waypoint is up to `LEG` away, within
+/// `COURSE` degrees of straight there and a block up or down. It picks another
+/// once it comes within `AHEAD`.
 const LEG: f64 = 16.;
+const COURSE: f64 = 22.5;
+const AHEAD: f64 = 12.;
 
 /// The way to a landmark. Only dolphins that have been fed have one.
 pub(crate) enum Guide {
@@ -379,34 +384,34 @@ impl Game {
             return self.stop_guiding(slot);
         }
         self.entities.guides.insert(id, Guide::Leading(landmark));
-        let leg = away.min(LEG);
-        let ahead = [pos[0] + dx / away * leg, pos[1], pos[2] + dz / away * leg];
-        // A shoal or an island in between needs a way round.
-        let clear = !Ray::between(pos, ahead).hits_collision(&self.world)
-            && physics::in_water(&self.world, ahead);
         let mob = self.entities.mob(slot);
-        if clear {
-            return Some(swim_to(&self.world, mob, ahead, 1.12));
-        }
-        if let Some(bound) = mob.path_target() {
-            let bound = [bound.x, bound.y, bound.z].map(|v| f64::from(v) + 0.5);
-            return Some(detour(bound));
+        if let Some(at) = mob.path_target()
+            && (!mob.goal_update()
+                || (f64::from(at.x) + 0.5 - pos[0]).hypot(f64::from(at.z) + 0.5 - pos[2]) >= AHEAD)
+        {
+            return Some(lead_to(at));
         }
         if !mob.goal_update() {
             return None;
         }
+        // A shoal or an island ahead can call for a wide turn.
         let bearing = dz.atan2(dx);
-        (0..10).find_map(|_| {
-            let turn = bearing + self.rng.between_f64(-60., 60.).to_radians();
-            let reach = self.rng.between_f64(4., LEG);
-            let at = [
-                pos[0] + turn.cos() * reach,
-                pos[1] + self.rng.between_f64(-4., 4.),
-                pos[2] + turn.sin() * reach,
-            ];
-            let open = self.world.block(block_at(at)) == block::WATER;
-            open.then(|| detour(at))
-        })
+        let at = [COURSE, 90.].into_iter().find_map(|spread| {
+            (0..10).find_map(|_| {
+                let turn = bearing + self.rng.between_f64(-spread, spread).to_radians();
+                let reach = LEG * self.rng.next_f64().sqrt();
+                let at = block_at([
+                    pos[0] + turn.cos() * reach,
+                    pos[1] + f64::from(self.rng.below(3)) - 1.,
+                    pos[2] + turn.sin() * reach,
+                ]);
+                (self.world.block(at) == block::WATER).then_some(at)
+            })
+        })?;
+        // It turns for the new waypoint at once, wherever the last leg was going.
+        let mob = self.entities.mob_mut(slot);
+        mob.set_off(&self.world, &mut self.pathfinder, at, Errand::Visit)
+            .then(|| lead_to(at))
     }
 
     fn stop_guiding(&mut self, slot: Slot) -> Option<Target> {
@@ -446,9 +451,9 @@ impl Game {
     }
 }
 
-fn detour(feet: [f64; 3]) -> Target {
+fn lead_to(at: BlockPos) -> Target {
     Target {
-        feet,
+        feet: [at.x, at.y, at.z].map(|v| f64::from(v) + 0.5),
         eyes: None,
         pursuit: Some(Pursuit::Visit {
             speed: 1.12,

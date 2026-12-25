@@ -443,6 +443,10 @@ settled state and queues the delayed replan for once the 20-tick cooldown has
 elapsed, matching vanilla's replan sequence. Set `GLOWBERRY_PATH_TRACE` to the
 resulting `mobs.txt` when running `path_recompute_matches_vanilla_probe`.
 
+An open door still blocks the pig, which gives up 101 ticks after it set off for
+the node behind it. Pigs at 0.6 to 1.5 times the usual speed gave up after as
+long, but one crawling at an eighth of it kept going.
+
 ## Village claims, work and trades
 
 Record each mode in a fresh directory outside the checkout. The worlds use
@@ -828,18 +832,21 @@ errors plus a margin for the known differences below. The total tolerance
 is capped at 0.28 blocks for school spacing and 0.5 blocks for idle leader
 displacement.
 
-* In two recordings, idle leaders moved about three blocks in 100 ticks,
-  within 0.12 blocks of vanilla on average for each species. In `roam`
-  the paths of lone cod, salmon and tropical fish were about half a block
-  shorter than in vanilla.
-* Fish swim directly away from a player in open water and turn along the
-  bank. With a stationary player, salmon leaders moved about 0.3 blocks
-  further than in vanilla. In `approach` the leader moved 0.5 to 0.7 blocks
-  less and followers finished about 0.4 blocks further from the player.
-  Average spacing differed by up to 0.2 blocks across the three trials.
+* Idle leaders moved about three blocks in 100 ticks, 0.15 to 0.3 blocks less
+  than in vanilla. In `roam` the paths of lone cod, salmon and tropical fish
+  were within 0.2 blocks of vanilla's and a pufferfish's within 0.4.
+* A startled fish darts to one of the eight compass points within about 90
+  degrees of straight away, a diagonal twice as often as an axis, and turns
+  along the bank. A leader keeps going for 100 ticks. A follower rejoins the
+  school after 8, even if that means swimming past the player. Vanilla's
+  followers plan a route to the leader every 20 ticks. Ours swim straight for
+  it and hold about 2.4 blocks off, so they finish up to 0.4 blocks closer to
+  the player. Average spacing differs by up to 0.2 blocks and the leader's
+  displacement by up to 0.35 across the three trials.
 * Squid travel about 0.35 blocks less along a wandering path, glow squid
   about 0.44, and both finish about 0.35 blocks farther from their
-  starting point after a hit.
+  starting point after a hit. Over three recordings that swim averaged 8.8
+  blocks against our 9.9, close enough to the limit for one of them to fail.
 * Roaming axolotls travel about 0.75 blocks less than in vanilla. After
   120 ticks on land an axolotl lured by a bucket gets about 0.1 blocks
   closer to the player.
@@ -993,6 +1000,7 @@ wild. The probe records its dimensions and attributes, then repeats the
 taming food until the saved owner or trust flag changes. It records each
 interaction separately, including the collar dye, body slot, sit order and
 love timer. A move of 18 blocks checks whether the companion catches up.
+An ocelot has no owner, so the same plot checks that it never teleports.
 The wolf takes a fractional hit in armour and sees a zombie hit its keeper.
 Two wild wolves test retaliation. The player holds cod and waits for the
 ocelot to approach. Check for `approached true` and a successful trust row.
@@ -1923,6 +1931,8 @@ GLOWBERRY_WILDLIFE_TRACE="$ref/traces" cargo test -p glowberry-server --lib -- \
   `dolphin-company` places a swimmer, a pod and a dropped toy nearby.
   `dolphin-anger` strikes one, alone or with a friend, then moves the attacker
   about, swims a bystander past it and counts who gets grace.
+  With the attacker still, a grudge ends once the dolphin has wandered off, so
+  those cases use 48 seeds. Ours lasts 50 to 90 ticks longer than vanilla's 220.
   `dolphin-treasure` follows a fed dolphin to an ocean ruin.
 - `nautiluses` records roaming, rams, taming, feeding, growth and time on deck.
   `nautilus-rides` drives a saddled one through each input, a dash and its rest.
@@ -1935,7 +1945,8 @@ GLOWBERRY_WILDLIFE_TRACE="$ref/traces" cargo test -p glowberry-server --lib -- \
 Roaming, digging and choice of target are random, so their replays compare
 means with an allowance of five standard errors, up to a cap. The digging one
 also compares the middle time, since most turtles lay within a few ticks of
-one another. Damage, food, drops, dash timing and riding speeds have to match
+one another. Java's first draws hardly change between nearby seeds, so the probe
+scrambles each seed before using it. Damage, food, drops, dash timing and riding speeds have to match
 exactly.
 
 `turtle-raid`, `dolphin-play` and `dolphin-grudge` were used for constants and
@@ -1951,7 +1962,8 @@ The diver starts eight blocks away in a covered pool. Both guardians
 start with a target so the trace separates charge time from target selection.
 It records base attributes, tick-by-tick beam visibility and health, beam
 damage across Easy, Normal and Hard with and without diamond armour,
-close-range targeting and line-of-sight aborts, spikes across difficulties
+close-range targeting and line-of-sight aborts (held in place, so that a
+stroll can't settle them), spikes across difficulties
 (stationary, moving, arrow and lethal hits), elder Mining Fatigue timing,
 range, silent flag, existing-effect thresholds and game modes, twelve ticks
 on land (height, vertical velocity, air supply and moving flag), player kill

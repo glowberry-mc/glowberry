@@ -202,8 +202,10 @@ fn companion_encounters_match_vanilla() {
                 let s = slot.unwrap();
                 let bird = game.entities.mob_mut(s);
                 bird.ticks = 120;
-                game.players[0].position = bird.pos;
                 let uuid = bird.uuid;
+                game.players[0].position = bird.pos;
+                // The probe keeps the player on the ground.
+                game.players[0].on_ground = true;
                 game.fly_parrot(s, None);
                 game.sweep_entities();
                 for (key, expected) in SHOULDERS.into_iter().zip([left, right]) {
@@ -221,6 +223,19 @@ fn companion_encounters_match_vanilla() {
                     reload_wolf(),
                     [kept == "true", equipped == "true", followed == "true"]
                 );
+            }
+            ["teleports", _, expected] => {
+                // Nobody owns an ocelot, so it only ever walks.
+                let s = slot.unwrap();
+                game.players[0].position = [26.5, 80., 8.5];
+                let mut leapt = false;
+                for _ in 0..200 {
+                    let from = game.entities.mob(s).pos;
+                    game.tick_mob(s, 0);
+                    leapt |= distance_squared(from, game.entities.mob(s).pos) > 4.;
+                }
+                assert_eq!(leapt, expected == "true", "{row}");
+                game.players[0].position = [8.5, 80., 8.5];
             }
             ["near", _, near] => {
                 let s = slot.unwrap();
@@ -626,6 +641,8 @@ fn companion_behaviour_matches_vanilla() {
                 let bird = game.entities.mob_mut(s);
                 tame(bird, keeper);
                 bird.ticks = 120;
+                // The probe keeps the player on the ground as well.
+                game.players[0].on_ground = true;
                 let perched = f[0] == "shoulder";
                 if perched {
                     assert!(game.fly_parrot(s, None));
@@ -729,6 +746,8 @@ fn companion_behaviour_matches_vanilla() {
                 let bird = game.entities.mob_mut(s);
                 tame(bird, keeper);
                 bird.ticks = 120;
+                // The probe keeps the player on the ground as well.
+                game.players[0].on_ground = true;
                 assert!(game.fly_parrot(s, None));
                 game.sweep_entities();
                 game.players[0].vitals.fall_distance = match case {

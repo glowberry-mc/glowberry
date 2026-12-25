@@ -7112,7 +7112,8 @@ public final class MobProbe {
             }
             server.setDifficulty(Difficulty.NORMAL, true);
 
-            // Check whether a guardian or elder acquires a player within 3 blocks.
+            // Check whether a guardian or elder acquires a player within 3 blocks. It is put
+            // back after each tick, since a stroll would take it out of that range.
             {
                 var closeMob = type.create(world, EntitySpawnReason.COMMAND);
                 closeMob.setPos(4.5, 80, 8.5);
@@ -7127,6 +7128,7 @@ public final class MobProbe {
                         acquired = true;
                         break;
                     }
+                    closeMob.setPos(4.5, 80, 8.5);
                 }
                 dump.printf("acquire_close %s %b%n", name, acquired);
                 closeMob.discard();
@@ -7152,6 +7154,7 @@ public final class MobProbe {
                         picked = twoMob.getTarget() == farPlayer ? "far" : "near";
                         break;
                     }
+                    twoMob.setPos(4.5, 80, 8.5);
                 }
                 dump.printf("acquire_two %s %s%n", name, picked);
                 twoMob.discard();
@@ -7170,6 +7173,8 @@ public final class MobProbe {
                     shooter.tickCount = tick;
                     shooter.tick();
                 }
+                // A stroll can carry it off before it takes aim.
+                shooter.setPos(4.5, 80, 8.5);
                 if (close) {
                     player.setPos(6.5, 80, 8.5);
                 } else {
@@ -10318,10 +10323,16 @@ public final class MobProbe {
             player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
             player.setPos(26.5, 80, 8.5);
             // Record the first arrival, before an idle stroll can move the animal away.
+            boolean leapt = false;
             for (int i = 0; i < 200 && !mob.isRemoved() && mob.distanceTo(player) >= 6; i++) {
+                var from = mob.position();
                 world.tickNonPassenger(mob);
+                leapt |= mob.position().distanceTo(from) > 2;
             }
-            dump.printf("near %s %s%n", name, mob.distanceTo(player) < 6 || mob.isRemoved());
+            // An ocelot has no owner to follow. A stroll can end anywhere, so record
+            // that it never teleports instead.
+            if (type == EntityTypes.OCELOT) dump.printf("teleports %s %s%n", name, leapt);
+            else dump.printf("near %s %s%n", name, mob.distanceTo(player) < 6 || mob.isRemoved());
             if (type == EntityTypes.PARROT) {
                 player.teleportTo(26.5, 80, 8.5);
                 for (int i = 0; i < 400 && !mob.isRemoved(); i++) {

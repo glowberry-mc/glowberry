@@ -14,7 +14,13 @@ fn pool() -> (TestWorld, Game) {
     let dir =
         TestWorld(std::env::temp_dir().join(format!("glowberry-pool-{}", uuid::Uuid::new_v4())));
     let mut game = open_game(&dir.0);
-    load(&mut game, ChunkPos { x: 0, z: 0 });
+    // Anything within a block of a chunk that isn't loaded counts as dry, so
+    // the water needs its neighbours.
+    for x in -1..=1 {
+        for z in -1..=1 {
+            load(&mut game, ChunkPos { x, z });
+        }
+    }
     game.world
         .set_difficulty(glowberry_anvil::Difficulty::Normal);
     game.rng = Rng::seeded(42);
@@ -389,9 +395,6 @@ fn swimming_beyond_the_initial_impulse_matches_vanilla() {
     let Some(reference) = trace() else { return };
     let (_dir, mut game) = pool();
     let _packets = player(&mut game);
-    for (x, z) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-        load(&mut game, ChunkPos { x, z });
-    }
     for edge in [-1, 16] {
         for i in 0..16 {
             for y in 78..=85 {
@@ -1318,6 +1321,13 @@ fn catching_a_leashed_axolotl_returns_the_lead() {
     assert_eq!(cases, 2);
 }
 
+/// Undoes a guardian's stroll, which could decide what it attacks.
+fn put_back(game: &mut Game, slot: Slot) {
+    let mob = game.entities.mob_mut(slot);
+    let from = std::mem::replace(&mut mob.pos, [4.5, 80., 8.5]);
+    game.entities.refile(slot, from);
+}
+
 #[test]
 fn guardian_attacks_match_vanilla() {
     let Some(path) = std::env::var_os("GLOWBERRY_GUARDIAN_TRACE") else {
@@ -1526,6 +1536,8 @@ fn guardian_attacks_match_vanilla() {
                             acquired = true;
                             break;
                         }
+                        // The blind spot is only three blocks across.
+                        put_back(&mut game, close_mob);
                     }
                     assert_eq!(acquired, fields[2] == "true", "{row}");
                     game.entities.mob_mut(close_mob).death_ticks = 20;
@@ -1556,6 +1568,7 @@ fn guardian_attacks_match_vanilla() {
                             picked = if t == far_id { "far" } else { "near" };
                             break;
                         }
+                        put_back(&mut g2, two_mob);
                     }
                     assert_eq!(picked, fields[2], "{row}");
                     g2.world.shutdown();
@@ -1591,6 +1604,7 @@ fn guardian_attacks_match_vanilla() {
                         for _ in 0..25 {
                             game.tick_mob(s, 0);
                         }
+                        put_back(&mut game, s);
                         if close {
                             game.players[0].position = [6.5, 80., 8.5];
                         } else {

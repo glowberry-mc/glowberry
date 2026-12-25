@@ -124,9 +124,11 @@ fn contact(game: &mut Game, f: &[&str], case: &str) {
     let mob = game.entities.mob_mut(slot);
     assert_eq!(f64::from(health - mob.health), number(4), "{case}");
     let first = mob.pos;
+    // Without AI it would stay where it is.
+    mob.no_ai = false;
     mob.vel = [0.2, 0.1, 0.2];
-    game.tick_entities();
-    let end = game.entities.mob(slot).pos;
+    mob.tick(&game.world, None, None, &mut game.rng);
+    let end = mob.pos;
     for axis in 0..3 {
         assert!(
             (end[axis] - first[axis] - number(5 + axis)).abs() < 1e-8,
