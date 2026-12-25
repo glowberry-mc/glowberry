@@ -481,7 +481,7 @@ allow-nether=true
                 time.sleep(1.5)
                 c.barrier()
                 cmd("execute in minecraft:the_end run setblock 0 100 0 minecraft:end_portal")
-                c.barrier()
+                # The credits can start before a barrier would be answered.
                 c.send_pos(0.5, 100.0, 0.5)
                 c.until_win()
 
