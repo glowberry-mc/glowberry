@@ -236,15 +236,7 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
             return ExitCode::FAILURE;
         }
     };
-    let shared = Arc::new(Shared {
-        config,
-        online: AtomicUsize::new(0),
-        session_id: Uuid::new_v4(),
-        admin: RwLock::new(admin),
-        shutdown: Notify::new(),
-    });
-
-    let launch_plan = match guest_launcher::resolve(&shared.config.world) {
+    let launch_plan = match guest_launcher::resolve(&config.world) {
         Ok(plan) => plan,
         Err(message) => {
             error!("{message}");
@@ -257,7 +249,7 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
     // registry whenever one is linked so clients see any replacements.
     let mut custom_transformers = linked.is_some();
     let mut world = match world::World::open_with_content(
-        &shared.config,
+        &config,
         entity::mob::MobRegistry::vanilla(),
         std::path::Path::new(packs::MODS_DIR),
         |resources| {
@@ -276,6 +268,16 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
     };
     registrations
         .install_events(Arc::get_mut(&mut world.block_rules).expect("rules are not yet shared"));
+    // Only a new world needed them, and they can be long.
+    config.generator_settings = String::new();
+    let shared = Arc::new(Shared {
+        config,
+        online: AtomicUsize::new(0),
+        session_id: Uuid::new_v4(),
+        admin: RwLock::new(admin),
+        shutdown: Notify::new(),
+    });
+
     // Building the terrain generator and finding spawn leave megabytes of
     // freed heap that chunks, allocated on other threads, never reuse.
     memory::trim();

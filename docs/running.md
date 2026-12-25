@@ -112,7 +112,9 @@ generator-settings={"biome":"minecraft:desert","layers":[{"block":"minecraft:bed
 
 Vanilla's rules for mistakes apply. An unknown block or a height outside 0 to 4064 leaves out that layer, an unknown biome becomes plains, and settings without a list of `layers` give the default world. The server logs a warning for each. It won't start if the setting isn't a JSON object.
 
-Start a new world with `--bonusChest` to place a chest of supplies near the spawn.
+Glowberry also limits a new superflat world to 1 MiB of settings, 4,064 layers and 256 structure sets. Beyond that it says which limit was passed and creates nothing. Vanilla has no limits here. Other world types and existing worlds ignore the setting.
+
+Start a new world with `--bonusChest` to place a chest of supplies near the spawn. It stays with the first spawn point, even if you move the spawn before anyone has been there.
 
 `hardcore=true` creates a hardcore world. Existing worlds keep the hardcore flag in `level.dat`. Hardcore worlds stay on Hard. After death, choosing to spectate switches the player to spectator mode and turns off `spectators_generate_chunks`.
 

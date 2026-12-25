@@ -389,8 +389,9 @@ impl World {
                     return Err("missing level.dat".into());
                 }
                 let seed = config.seed.expect("embedded seed");
-                let (generators, settings, spawn) = new_generators(config, seed);
+                let (generators, settings) = new_generators(config, seed)?;
                 files.write_data(SETTINGS, settings.data);
+                let spawn = generators.spawn();
                 let mut level = LevelData::new("world", VERSION_NAME, WORLD_VERSION, spawn);
                 level.set_game_type(config.game_mode as i32);
                 level.set_hardcore(config.hardcore);
@@ -413,7 +414,6 @@ impl World {
             sources,
             seed,
             structures,
-            bonus_chest,
         } = generators;
         Self::in_memory(
             files,
@@ -426,7 +426,7 @@ impl World {
         )
         .with_level(
             level,
-            (sources, seed, structures, bonus_chest),
+            (sources, seed, structures),
             game_rules,
             (clocks, weather),
             config.max_world_size,
@@ -436,7 +436,7 @@ impl World {
     fn with_level(
         mut self,
         level: LevelData,
-        (sources, seed, generate_structures, bonus_chest): (preset::Sources, i64, bool, bool),
+        (sources, seed, generate_structures): (preset::Sources, i64, bool),
         game_rules: GameRules,
         (clocks, weather): (WorldClocks, WeatherData),
         max_world_size: i32,
@@ -457,7 +457,7 @@ impl World {
             spawn,
             flat: sources[0].is_flat(),
             debug: sources[0] == Source::Debug,
-            bonus_chest,
+            bonus_chest: bonus_chest::planned(&level),
             others: preset::others(sources),
             generate_structures,
             #[cfg(not(target_arch = "wasm32"))]

@@ -29,7 +29,7 @@ pub(crate) mod vibrations;
 pub use powers::{BeaconTick, ConduitTick};
 mod bonus_chest;
 mod claims;
-mod debug;
+pub(crate) mod debug;
 mod dimension;
 #[cfg(any(test, feature = "embedded"))]
 pub(crate) mod embedded;
@@ -126,7 +126,7 @@ use glowberry_protocol::{
     },
 };
 pub use io::PlayerRead;
-use io::{Io, LevelFile, Request};
+use io::{Arrival, Io, LevelFile, Request};
 use preset::Source;
 use tracing::{error, info};
 
@@ -247,8 +247,8 @@ struct LevelState {
     flat: bool,
     /// Whether the overworld is the debug world.
     debug: bool,
-    /// The spawn chunk gets a chest of supplies when it is first made.
-    bonus_chest: bool,
+    /// The chunk that gets a chest of supplies when it is first made.
+    bonus_chest: Option<ChunkPos>,
     /// The generators of the Nether and the End if either has another than
     /// vanilla's usual one.
     others: Option<Box<[Source; 2]>>,
@@ -719,7 +719,6 @@ impl World {
             sources,
             seed,
             structures: generate_structures,
-            bonus_chest,
         } = made;
         if let Some(lists) = pack_lists {
             level.set_data_packs(&lists.enabled, &lists.disabled);
@@ -731,11 +730,7 @@ impl World {
             staged.set_peaceful(level.difficulty() == Difficulty::Peaceful);
         }
         // Only a level.dat edited by hand lacks a spawn.
-        let spawn = level.spawn().unwrap_or_else(|| Spawn {
-            pos: spawn::of(&terrain),
-            yaw: 0.0,
-            pitch: 0.0,
-        });
+        let spawn = level.spawn().unwrap_or_else(|| first_spawn(&terrain));
         let game_rules = match GameRules::read(dir) {
             Ok(Some(rules)) => rules,
             Ok(None) => GameRules::new(WORLD_VERSION),
@@ -799,7 +794,7 @@ impl World {
             spawn,
             flat: sources[0].is_flat(),
             debug: sources[0] == Source::Debug,
-            bonus_chest,
+            bonus_chest: bonus_chest::planned(&level),
             others: preset::others(sources),
             generate_structures,
             worldgen_threads: config.worldgen_threads,
@@ -901,7 +896,7 @@ impl World {
             spawn,
             flat: false,
             debug: false,
-            bonus_chest: false,
+            bonus_chest: None,
             others: None,
             generate_structures: structures,
             worldgen_threads: 0,
@@ -1136,8 +1131,6 @@ impl World {
     pub fn set_spawn(&mut self, spawn: Spawn) {
         let state = self.state_mut();
         state.spawn = spawn;
-        // The chest belongs to the first spawn only.
-        state.bonus_chest = false;
         state.level.set_spawn(spawn);
         self.save_level();
     }
@@ -1533,10 +1526,10 @@ impl World {
                         pos,
                         mut chunk,
                         entities,
-                        promote,
+                        arrival,
                     } => {
-                        if promote || !matches!(entities, Ok(None)) {
-                            entity_chunks.push((pos, entities, promote));
+                        if arrival != Arrival::Saved || !matches!(entities, Ok(None)) {
+                            entity_chunks.push((pos, entities, arrival));
                         }
                         if let Some(ticks) = &mut chunk.ticks {
                             ticks.activate(self.time);
@@ -1672,15 +1665,15 @@ impl World {
                     break;
                 }
             }
-            for &(pos, _, promote) in &entity_chunks {
-                if promote {
+            for &(pos, _, arrival) in &entity_chunks {
+                if arrival == Arrival::Decorated {
                     self.finish_generated_shapes(pos);
                 }
             }
             // The first pass also settles any edits from the previous tick.
             timing::LIGHT.measure(|| self.light.drain(&mut Loaded(&mut self.chunks)));
-            for (pos, mut entities, promote) in entity_chunks {
-                if promote {
+            for (pos, mut entities, arrival) in entity_chunks {
+                if arrival != Arrival::Saved {
                     if let Ok(read) = &mut entities {
                         let chunk = self.chunks.get_mut(&pos).unwrap();
                         let spawned = storage::has_spawned(chunk);
@@ -1715,10 +1708,7 @@ impl World {
                     }
                     storage::finish_generating(self.chunks.get_mut(&pos).unwrap());
                     if self.dimension == Dimension::Overworld
-                        && let state = self.state()
-                        && let [x, y, z] = state.spawn.pos
-                        && state.bonus_chest
-                        && pos == ChunkPos::of_block(BlockPos::new(x, y, z))
+                        && self.state().bonus_chest == Some(pos)
                     {
                         self.place_bonus_chest(pos);
                     }
@@ -3200,18 +3190,32 @@ fn lock(dir: &Path) -> Result<File, String> {
 /// `level.dat` always has them, then `level.dat` with the spawn.
 #[cfg(not(target_arch = "wasm32"))]
 fn create(dir: &Path, config: &Config) -> Result<(LevelData, Generators), String> {
-    // Vanilla chooses a seed across the full signed 64-bit range.
-    let seed = config
-        .seed
-        .unwrap_or_else(|| crate::host::entropy().expect("the OS has no random numbers") as i64);
-    let (generators, settings, spawn) = new_generators(config, seed);
-    settings
-        .write(dir)
-        .map_err(|e| format!("writing world_gen_settings.dat: {e}"))?;
+    let saved = read_settings(dir)?;
+    let resumed = saved.is_some();
+    let (generators, settings) = match saved {
+        // A start that was cut short. The world is already settled on these.
+        Some(saved) => saved,
+        None => {
+            // Vanilla chooses a seed across the full signed 64-bit range.
+            let seed = config.seed.unwrap_or_else(|| {
+                crate::host::entropy().expect("the OS has no random numbers") as i64
+            });
+            let (generators, settings) = new_generators(config, seed)?;
+            settings
+                .write(dir)
+                .map_err(|e| format!("writing world_gen_settings.dat: {e}"))?;
+            (generators, settings)
+        }
+    };
     let name = dir
         .file_name()
         .map_or("world".into(), |n| n.to_string_lossy());
+    let spawn = generators.spawn();
     let mut level = LevelData::new(&name, VERSION_NAME, WORLD_VERSION, spawn);
+    // Vanilla leaves the debug world without one.
+    if settings.data.bool("bonus_chest") == Some(true) && !generators.is_debug() {
+        bonus_chest::plan(&mut level, spawn);
+    }
     level.set_hardcore(config.hardcore);
     level.set_game_type(config.game_mode as i32);
     level.set_difficulty(config.difficulty);
@@ -3229,7 +3233,16 @@ fn create(dir: &Path, config: &Config) -> Result<(LevelData, Generators), String
     level
         .write(dir)
         .map_err(|e| format!("writing level.dat: {e}"))?;
-    info!(path = %dir.display(), kind = ?config.level_type, seed, "created a new world");
+    let seed = generators.seed;
+    if resumed {
+        tracing::warn!(
+            path = %dir.display(),
+            seed,
+            "finished creating a world with the generator settings it already had"
+        );
+    } else {
+        info!(path = %dir.display(), kind = ?config.level_type, seed, "created a new world");
+    }
     Ok((level, generators))
 }
 
@@ -3250,22 +3263,25 @@ struct Generators {
     sources: preset::Sources,
     seed: i64,
     structures: bool,
-    bonus_chest: bool,
 }
 
 impl Generators {
-    fn new(sources: preset::Sources, seed: i64, structures: bool, bonus_chest: bool) -> Self {
+    fn new(sources: preset::Sources, seed: i64, structures: bool) -> Self {
         Self {
             terrain: sources[0].terrain(Dimension::Overworld, seed, structures),
             sources,
             seed,
             structures,
-            bonus_chest,
         }
     }
 
     fn is_debug(&self) -> bool {
         self.sources[0] == Source::Debug
+    }
+
+    /// Where a new world with these puts its spawn.
+    fn spawn(&self) -> Spawn {
+        first_spawn(&self.terrain)
     }
 
     /// The generators an existing world was made with. Settings that ask for
@@ -3275,31 +3291,40 @@ impl Generators {
             .seed()
             .ok_or("world_gen_settings.dat has no seed")?;
         let sources = preset::saved(settings)?;
-        Ok(Self::new(
-            sources,
-            seed,
-            settings.generates_structures(),
-            settings.data.bool("bonus_chest").unwrap_or(false),
-        ))
+        Ok(Self::new(sources, seed, settings.generates_structures()))
     }
 }
 
-fn new_generators(config: &Config, seed: i64) -> (Generators, WorldGenSettings, Spawn) {
-    let sources = preset::chosen(config);
-    let mut settings = preset::settings(&sources, seed, config.generate_structures);
-    settings.data.insert("bonus_chest", config.bonus_chest);
-    let generators = Generators::new(
-        sources,
-        seed,
-        config.generate_structures,
-        config.bonus_chest,
-    );
-    let spawn = Spawn {
-        pos: spawn::of(&generators.terrain),
+fn first_spawn(terrain: &Terrain) -> Spawn {
+    Spawn {
+        pos: spawn::of(terrain),
         yaw: 0.0,
         pitch: 0.0,
-    };
-    (generators, settings, spawn)
+    }
+}
+
+/// The generators and settings the config asks for in a new world.
+fn new_generators(config: &Config, seed: i64) -> Result<(Generators, WorldGenSettings), String> {
+    let sources = preset::chosen(config)?;
+    let mut settings = preset::settings(&sources, seed, config.generate_structures);
+    settings.data.insert("bonus_chest", config.bonus_chest);
+    Ok((
+        Generators::new(sources, seed, config.generate_structures),
+        settings,
+    ))
+}
+
+/// The generators and settings saved in `dir`, if it has any.
+#[cfg(not(target_arch = "wasm32"))]
+fn read_settings(dir: &Path) -> Result<Option<(Generators, WorldGenSettings)>, String> {
+    WorldGenSettings::read(dir)
+        .map_err(|e| format!("reading world_gen_settings.dat: {e}"))?
+        .map(|settings| {
+            let generators = Generators::saved(&settings)
+                .map_err(|e| format!("can't open {}: {e}", dir.display()))?;
+            Ok((generators, settings))
+        })
+        .transpose()
 }
 
 /// The generators of the world in `dir`. One without
@@ -3307,22 +3332,16 @@ fn new_generators(config: &Config, seed: i64) -> (Generators, WorldGenSettings, 
 /// is classic flat.
 #[cfg(not(target_arch = "wasm32"))]
 fn existing_generators(dir: &Path) -> Result<Generators, String> {
-    match WorldGenSettings::read(dir) {
-        Ok(Some(settings)) => {
-            Generators::saved(&settings).map_err(|e| format!("can't open {}: {e}", dir.display()))
-        }
-        Ok(None) => {
-            let flat = flat::FlatGenerator::classic();
-            Ok(Generators {
-                terrain: Terrain::Quick(generation::Quick::Flat(flat.clone())),
-                sources: [Source::Flat(flat), Source::OWN, Source::OWN],
-                seed: 0,
-                structures: true,
-                bonus_chest: false,
-            })
-        }
-        Err(e) => Err(format!("reading world_gen_settings.dat: {e}")),
+    if let Some((generators, _)) = read_settings(dir)? {
+        return Ok(generators);
     }
+    let flat = flat::FlatGenerator::classic();
+    Ok(Generators {
+        terrain: Terrain::Quick(generation::Quick::Flat(flat.clone())),
+        sources: [Source::Flat(flat), Source::OWN, Source::OWN],
+        seed: 0,
+        structures: true,
+    })
 }
 
 /// Generate the portal room containing the spawner, without loading the
@@ -3820,6 +3839,31 @@ mod tests {
         assert_eq!(settings.seed(), Some(7));
         let generator = settings.overworld().unwrap();
         assert_eq!(generator.str("type"), Some("minecraft:flat"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A server killed between writing the generator settings and `level.dat`
+    /// goes on with the world it began.
+    #[test]
+    fn a_cut_short_creation_keeps_its_generator() {
+        let dir = temp_world("cut-short");
+        let config = |level_type, seed| Config {
+            world: dir.clone(),
+            level_type,
+            seed: Some(seed),
+            inline_io: true,
+            ..Config::default()
+        };
+        World::open(&config(LevelType::Debug, 901))
+            .unwrap()
+            .shutdown();
+        for file in ["level.dat", "level.dat_old"] {
+            let _ = fs::remove_file(dir.join(file));
+        }
+        let world = World::open(&config(LevelType::Flat, 777)).unwrap();
+        assert!(world.is_debug());
+        assert_eq!(world.state().seed, 901);
+        world.shutdown();
         fs::remove_dir_all(&dir).unwrap();
     }
 

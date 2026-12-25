@@ -96,6 +96,7 @@ pub(super) fn stand_still(rules: &mut GameRules, clocks: &mut WorldClocks) {
 
 #[derive(Clone, Debug)]
 pub struct DebugGenerator {
+    dimension: Dimension,
     height: Height,
     pub(super) biome: u16,
     /// Unlike a flat world, the debug world keeps the dimension's own.
@@ -106,6 +107,7 @@ impl DebugGenerator {
     pub(super) fn new(dimension: Dimension) -> Self {
         let biomes = SyncedRegistry::get("minecraft:worldgen/biome").expect("vanilla has biomes");
         Self {
+            dimension,
             height: dimension.height(),
             biome: biomes
                 .id_of("minecraft:plains")
@@ -129,7 +131,7 @@ impl DebugGenerator {
         }
         chunk.fill_biome(self.biome);
         chunk.prime_heightmaps([true; 4]);
-        for entity in entities_at(pos) {
+        for entity in entities_at(self.dimension, pos) {
             storage::add_proto_entity(&mut chunk, entity);
         }
         chunk
@@ -138,7 +140,7 @@ impl DebugGenerator {
 
 /// The state shown in a column: one in every odd column from the origin on,
 /// by id, in rows along z.
-fn state_at(x: i32, z: i32) -> BlockState {
+pub(crate) fn state_at(x: i32, z: i32) -> BlockState {
     if x <= 0 || z <= 0 || x % 2 == 0 || z % 2 == 0 {
         return BlockState::AIR;
     }
@@ -155,7 +157,7 @@ fn state_at(x: i32, z: i32) -> BlockState {
 
 /// The entities shown in a chunk: one type every eight blocks away from the
 /// origin, by id, in rows towards negative z.
-fn entities_at(chunk: ChunkPos) -> impl Iterator<Item = Compound> {
+fn entities_at(dimension: Dimension, chunk: ChunkPos) -> impl Iterator<Item = Compound> {
     let types = StaticRegistry::get("minecraft:entity_type").expect("vanilla has entities");
     let count = types.entries.len();
     let side = (count as f64).sqrt().ceil() as i32;
@@ -168,7 +170,7 @@ fn entities_at(chunk: ChunkPos) -> impl Iterator<Item = Compound> {
             let id = (row * side + place) as usize;
             Some((row, place, id, *types.entries.get(id)?))
         })
-        .flat_map(|(row, place, id, name)| {
+        .flat_map(move |(row, place, id, name)| {
             let path = name.trim_start_matches("minecraft:");
             let ages: &[bool] = match path {
                 _ if NEVER_SAVED.contains(&path) => &[],
@@ -177,15 +179,24 @@ fn entities_at(chunk: ChunkPos) -> impl Iterator<Item = Compound> {
             };
             let mob = category(EntityTypeId(id as u16)).is_some() || UNCOUNTED_MOBS.contains(&path);
             let at = [-APART * (row + 1), GRID, -APART * (place + 1)];
-            ages.iter()
-                .map(move |&young| entity(name, path, at, mob, young))
+            ages.iter().map(move |&young| {
+                let uuid = uuid(dimension, id, young);
+                let words = [96, 64, 32, 0].map(|shift| (uuid >> shift) as i32);
+                entity(name, path, at, mob, young).with("UUID", Tag::int_array(words.to_vec()))
+            })
         })
+}
+
+/// The same each time, so an entity that reached the disk before its chunk
+/// did isn't there twice after a crash.
+pub(crate) fn uuid(dimension: Dimension, id: usize, young: bool) -> u128 {
+    // The two bits a random UUID always has.
+    const RANDOM: u128 = 4 << 76 | 1 << 63;
+    (dimension as u128) << 96 | RANDOM | (id as u128) << 1 | u128::from(young)
 }
 
 fn entity(name: &str, path: &str, [x, y, z]: [i32; 3], mob: bool, young: bool) -> Compound {
     let mut at = [x, if young { y + YOUNG } else { y }, z].map(f64::from);
-    let uuid = crate::host::uuid().as_u128();
-    let words = [96, 64, 32, 0].map(|shift| (uuid >> shift) as i32);
     let mut nbt = Compound::new()
         .with("id", name)
         .with("Invulnerable", true)
@@ -193,8 +204,8 @@ fn entity(name: &str, path: &str, [x, y, z]: [i32; 3], mob: bool, young: bool) -
             "CustomName",
             Compound::new().with("translate", format!("entity.minecraft.{path}")),
         )
-        .with("Rotation", Tag::list(vec![Tag::Float(0.0); 2]))
-        .with("UUID", Tag::int_array(words.to_vec()));
+        .with("Motion", Tag::list(vec![Tag::Double(0.0); 3]))
+        .with("Rotation", Tag::list(vec![Tag::Float(0.0); 2]));
     if mob {
         nbt.insert("NoAI", true);
     }
@@ -241,7 +252,7 @@ mod tests {
 
         let all: Vec<_> = (-8..0)
             .flat_map(|x| (-8..0).map(move |z| ChunkPos { x, z }))
-            .flat_map(entities_at)
+            .flat_map(|pos| entities_at(Dimension::Overworld, pos))
             .collect();
         assert_eq!(all.len(), 194);
         for (name, at) in [
