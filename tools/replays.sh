@@ -1,0 +1,414 @@
+#!/usr/bin/env bash
+# Runs every replay of a vanilla recording, to notice the ones that no longer match.
+# The replays only run with their environment variables set, so CI doesn't see them.
+#
+#   tools/replays.sh list                       every replay, its probe and its variables
+#   tools/replays.sh record <folder> [name...]  record vanilla into <folder>/<name>
+#   tools/replays.sh run <folder> [name...]     replay what the folder has
+#
+# A name can be a pattern, such as 'redstone-*'. JOBS (3) sets how many run at once and
+# PROFILE=release picks the build. Keep the folder outside the checkout: recordings hold
+# Mojang's output. Everything a replay or a probe printed goes in <folder>/logs.
+# `run` prints "passed", "failed" or "no recording" for each and fails if any did.
+# The probes' READMEs say what each recording holds and how close a replay has to come.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export repo="$PWD"
+
+# add <name> <probe> <variables> <tests>
+# $D is the recording's own folder. Tests are filters for the server's library tests;
+# "-p <package>" first picks another package and "drive <script>" runs that script
+# against the server binary instead.
+names=()
+declare -A probe vars tests
+add() {
+    names+=("$1")
+    probe[$1]=$2 vars[$1]=$3 tests[$1]=$4
+}
+# Most of the mob probe's modes write mobs.txt and feed one variable.
+mob() { add "$1" "tools/mob-probe/run.sh \$D ${4:-$1}" "$2=\$D/mobs.txt" "$3"; }
+# Modes recorded side by side in one folder, by scripts that take a folder and a mode.
+modes() { echo "for m in $2; do $1 \$D/\$m \$m; done"; }
+scoreboard='tools/run-java.sh tools/scoreboard-probe/ScoreboardProbe.java'
+storage='tools/run-java.sh tools/storage-probe/StorageProbe.java'
+velocity='tools/run-java.sh tools/velocity-probe'
+explosion='tools/run-java.sh tools/explosion-probe/ExplosionProbe.java'
+
+# Blocks, fluids and plants
+add farm 'tools/farm-probe/run.sh $D' 'GLOWBERRY_FARM_TRACE=$D/farm.txt' matches_vanilla_farm_trace
+add growth 'tools/farm-probe/run.sh $D growth' 'GLOWBERRY_GROWTH_TRACE=$D/growth.txt' matches_vanilla_growth_trace
+add trees 'tools/farm-probe/run.sh $D trees' 'GLOWBERRY_TREE_TRACE=$D/trees.txt' matches_vanilla_tree_trace
+add spread 'tools/farm-probe/run.sh $D spread' 'GLOWBERRY_SPREAD_TRACE=$D/spread.txt' matches_vanilla_spread_trace
+add natural 'tools/farm-probe/run.sh $D natural' 'GLOWBERRY_NATURAL_TRACE=$D/natural.txt' matches_vanilla_natural_trace
+add transform 'tools/farm-probe/run.sh $D transform' 'GLOWBERRY_TRANSFORM_TRACE=$D/transform.txt' matches_vanilla_transform_trace
+add transform-pack 'tools/farm-probe/run.sh $D transform-pack; cp -as "$(realpath data/generated)" $D/generated; cp --remove-destination tools/farm-probe/axe.json $D/generated/data/minecraft/block_transformer/axe.json' \
+    'GLOWBERRY_DATA_DIR=$D/generated GLOWBERRY_TRANSFORM_TRACE=$D/transform-pack.txt' matches_vanilla_transform_trace
+add copper 'tools/farm-probe/run.sh $D copper' 'GLOWBERRY_COPPER_TRACE=$D/copper.txt' matches_vanilla_copper_trace
+add sniffer-eggs 'tools/farm-probe/run.sh $D sniffer-eggs' 'GLOWBERRY_SNIFFER_EGG_TRACE=$D/sniffer-eggs.txt' matches_vanilla_sniffer_egg_trace
+add dried-ghasts 'tools/farm-probe/run.sh $D dried-ghasts' 'GLOWBERRY_DRIED_GHAST_TRACE=$D/dried-ghasts.txt' matches_vanilla_dried_ghast_trace
+add block-support 'tools/block-support-probe/run.sh $D' 'GLOWBERRY_BLOCK_SUPPORT_TRACE=$D/vanilla.txt' matches_vanilla_block_support_trace
+add blocks 'tools/block-probe/run.sh $D' 'GLOWBERRY_VANILLA_DUMP=$D GLOWBERRY_SPECIAL_BLOCKS=$D/encounters.txt' \
+    'families_match_vanilla wall_posts_match_vanilla tall_breaks_match_vanilla special_blocks_match_vanilla --include-ignored'
+add fluids 'tools/fluid-probe/run.sh $D' 'GLOWBERRY_FLUID_TRACE=$D/vanilla.txt GLOWBERRY_BOTTLE_TRACE=$D/bottles.txt' 'matches_vanilla_fluid bottles_match_vanilla'
+add surface 'tools/run-java.sh tools/fluid-probe/SurfaceProbe.java $D' 'GLOWBERRY_SURFACE_TRACE=$D/surface.txt' matches_vanilla_surface_trace
+add streams 'tools/run-java.sh tools/fluid-probe/StreamProbe.java $D all' 'GLOWBERRY_STREAM_TRACE=$D/streams.txt' streams_match_vanilla
+add gravity 'tools/gravity-probe/run.sh $D' 'GLOWBERRY_GRAVITY_TRACE=$D/vanilla.txt' vanilla_gravity_and_decay
+add fire 'tools/fire-probe/run.sh $D' 'GLOWBERRY_FIRE_TRACE=$D/fire.txt' matches_vanilla_fire_trace
+add storm 'tools/fire-probe/run.sh $D storm' 'GLOWBERRY_STORM_TRACE=$D/fire.txt' matches_vanilla_storm_trace
+add light 'tools/light-harness/run.sh $D' 'GLOWBERRY_LIGHT_REF=$D' '-p glowberry-light'
+
+# Redstone: the usual layouts, then the ones kept in files of their own
+add redstone 'tools/redstone-probe/run.sh $D' 'GLOWBERRY_REDSTONE_TRACE=$D/vanilla.txt' redstone_traces
+for plot in shelves playlist song-end sparse place double chains long-chain repower creative hoppers pistons \
+    bridge posreset order comparator hopperclock reinsert pots reload sculk-reload wither commands edits; do
+    add "redstone-$plot" "tools/redstone-probe/run.sh \$D \$repo/tools/redstone-probe/$plot.txt" \
+        "GLOWBERRY_REDSTONE_LAYOUTS=\$repo/tools/redstone-probe/$plot.txt GLOWBERRY_REDSTONE_TRACE=\$D/vanilla.txt" matches_vanilla_redstone_traces
+done
+add redstone-faces 'python3 tools/redstone-probe/transfers.py > $D/faces.txt; tools/redstone-probe/run.sh $D/faces $D/faces.txt' \
+    'GLOWBERRY_REDSTONE_LAYOUTS=$D/faces.txt GLOWBERRY_REDSTONE_TRACE=$D/faces/vanilla.txt' matches_vanilla_redstone_traces
+
+# Menus, storage and items
+add storage "$storage \$D" 'GLOWBERRY_STORAGE_PROBE=$D/vanilla.tsv' storage_matches_vanilla
+add boat-storage "$storage \$D boats" 'GLOWBERRY_BOAT_STORAGE=$D/vanilla.tsv' chest_boat_hopper_matches_vanilla
+add bundles "$storage \$D bundles" 'GLOWBERRY_BUNDLE_TRACE=$D/vanilla.tsv' bundles_match_vanilla
+add beacon "$storage \$D beacon" 'GLOWBERRY_BEACON_TRACE=$D/vanilla.tsv' beacon
+add jukebox "$storage \$D jukebox" 'GLOWBERRY_JUKEBOX_TRACE=$D/vanilla.tsv' jukebox_listeners_match
+add brew "$storage \$D brew \$repo/data/generated/data/minecraft/structure/igloo/bottom.nbt" 'GLOWBERRY_BREW_TRACE=$D/vanilla.tsv' stand_totals_match_vanilla
+add crafter-menu "$storage \$D crafter" 'GLOWBERRY_CRAFTER_MENU=$D/vanilla.tsv' crafter_menu_matches_vanilla
+add archaeology "GLOWBERRY_PROBE_WORK=\$D/structures tools/structure-probe/places.sh \$D ruin_warm_large_8; $storage \$D/brush archaeology \$D/place/ruin_warm_large_8.txt; $storage \$D/extra archextra; $storage \$D/pots potproj; $storage \$D/potdrops potdrops" \
+    'GLOWBERRY_BRUSH_TRACE=$D/brush/vanilla.tsv GLOWBERRY_BRUSH_EXTRA=$D/extra/vanilla.tsv GLOWBERRY_POT_TRACE=$D/pots/vanilla.tsv GLOWBERRY_POT_DROPS_TRACE=$D/potdrops/vanilla.tsv' tests::archaeology
+add workstations 'tools/run-java.sh tools/workstation-probe/WorkstationProbe.java $D' \
+    'GLOWBERRY_WORKSTATION_PROBE=$D/vanilla.tsv GLOWBERRY_CRAFTING_PROBE=$D/crafting.tsv' 'workstation_outcomes_match_vanilla special_crafting_matches_vanilla'
+add enchantments 'tools/run-java.sh tools/enchantment-probe/EnchantmentProbe.java $D' 'GLOWBERRY_ENCHANTMENT_PROBE=$D/vanilla.tsv' enchantment_outcomes_match_vanilla
+add enchantment-effects 'tools/run-java.sh tools/enchantment-probe/EnchantmentProbe.java $D effects' 'GLOWBERRY_ENCHANTMENT_EFFECTS=$D/vanilla.tsv' registered_enchantment_effects_match_vanilla
+add loot 'tools/run-java.sh tools/loot-probe/LootProbe.java $D' 'GLOWBERRY_LOOT_TRACE=$D' replay_vanilla_loot
+add maps 'tools/map-probe/run.sh $D' 'GLOWBERRY_MAP_PROBE=$D' maps::
+add writing 'tools/run-java.sh tools/writing-probe/WritingProbe.java $D' 'GLOWBERRY_WRITING_PROBE=$D/vanilla.tsv' writing_matches_vanilla
+
+# Players, vehicles and things that fly
+flags='level-seed=42\ngenerate-structures=false\nonline-mode=false\n'
+player() { echo "printf '$1' > \$D/server.properties; $velocity/PlayerProbe.java \$D $2"; }
+for flight in false true; do
+    add "player-flight-$flight" "$(player "${flags}allow-flight=$flight\\n" '')" 'GLOWBERRY_PLAYER_TRACE=$D/players.txt' player_packets_and_flight_match_vanilla
+done
+add jumps "$(player "$flags" jumps)" 'GLOWBERRY_JUMP_TRACE=$D/players.txt' jumps_match_vanilla
+add hunger "$(player "$flags" hunger)" 'GLOWBERRY_HUNGER_TRACE=$D/players.txt' hunger_matches_vanilla
+flags='online-mode=false\nenforce-secure-profile=false\nview-distance=2\nsimulation-distance=2\n'
+add statistics "$(player "$flags" stats)" 'GLOWBERRY_STATS_TRACE=$D/players.txt' statistics_match_vanilla
+add statistics-actions "$(player "$flags" actions)" 'GLOWBERRY_STATS_ACTIONS=$D/players.txt' action_statistics_match_vanilla
+add throws 'tools/velocity-probe/record-throws.sh $D' 'GLOWBERRY_THROW_TRACE=$D' game::fireballs
+add projectiles 'tools/velocity-probe/record-projectiles.sh $D' 'GLOWBERRY_PROJECTILE_TRACE=$D' game::bows
+add fishing "$velocity/FishingProbe.java \$D" 'GLOWBERRY_FISH_TRACE=$D/fishing.txt' game::fishing
+add carts "$velocity/CartProbe.java \$D" 'GLOWBERRY_CART_TRACE=$D/carts.txt' game::carts
+add boats "$velocity/BoatProbe.java \$D" 'GLOWBERRY_BOAT_TRACE=$D/boats.txt' game::boats
+add respawn-blasts "$explosion \$D" 'GLOWBERRY_BLAST_TRACE=$D/respawn-blasts.txt' respawn_blasts_match_vanilla
+add end-fight "$explosion \$D end active" 'GLOWBERRY_END_PROBE=$D' 'crystal_matches_vanilla active_exit_matches_vanilla'
+add charged "$explosion \$D charged" 'GLOWBERRY_CHARGED_TRACE=$D/charged.txt' charged_matches_vanilla
+add wither-blasts "$explosion \$D wither" 'GLOWBERRY_WITHER_BLASTS=$D/wither.txt' wither_blasts_match_vanilla
+add sleep 'tools/spawn-probe/run.sh respawn $D' 'GLOWBERRY_RESPAWN_TRACE=$D' game::sleep
+add sleep-clock "$scoreboard \$D sleep-clock" 'GLOWBERRY_SLEEP_CLOCK_TRACE=$D/vanilla.tsv' skipping_the_night_matches_vanilla_clock
+
+# Mobs
+mob nether-mobs GLOWBERRY_NETHER_MOB_PROBE nether_mob_nbt_matches_vanilla_probe
+vars[nether-mobs]='GLOWBERRY_NETHER_MOB_PROBE=$D'
+mob ghast GLOWBERRY_GHAST_PROBE ghast_nbt_matches_vanilla_probe
+vars[ghast]='GLOWBERRY_GHAST_PROBE=$D'
+mob strider GLOWBERRY_STRIDER_PROBE strider_nbt_matches_vanilla_probe
+vars[strider]='GLOWBERRY_STRIDER_PROBE=$D'
+mob riding GLOWBERRY_RIDING_TRACE riding_matches_vanilla
+vars[riding]='GLOWBERRY_RIDING_TRACE=$D'
+mob peaceful GLOWBERRY_PEACEFUL_TRACE peaceful_matches_vanilla_trace
+mob suffocation GLOWBERRY_SUFFOCATION_TRACE suffocation_matches_vanilla_trace
+mob stray-conversion GLOWBERRY_STRAY_TRACE stray_conversion_matches_vanilla
+mob bounce GLOWBERRY_BOUNCE_TRACE bounces_match_vanilla
+mob path GLOWBERRY_PATH_TRACE path_recompute_matches_vanilla_probe
+mob potions GLOWBERRY_POTION_TRACE potions_match_vanilla
+mob combat GLOWBERRY_COMBAT_TRACE replay_vanilla_combat
+mob damage GLOWBERRY_DAMAGE_TRACE replay_vanilla_damage
+mob effects GLOWBERRY_EFFECT_TRACE game::effects
+mob effects-reactions GLOWBERRY_REACTION_TRACE removal_and_launch_match_vanilla
+mob boat-seats GLOWBERRY_BOAT_SEATS boat_seats_match_vanilla boats
+mob bees GLOWBERRY_BEE_TRACE mobs::bees
+mob bee-farms GLOWBERRY_BEE_FARMS matches_vanilla_bee_farms
+mob bee-stings GLOWBERRY_BEE_STINGS matches_vanilla_sting_delays
+mob copper-golems GLOWBERRY_COPPER_GOLEM_TRACE matches_vanilla_copper_golem_trace copper
+mob copper-reach GLOWBERRY_COPPER_REACH_TRACE matches_vanilla_copper_reach_trace
+mob aquatic GLOWBERRY_AQUATIC_TRACE mobs::aquatic
+mob zombie-variants GLOWBERRY_ZOMBIE_VARIANTS zombie_variants
+mob variant-groups GLOWBERRY_VARIANT_GROUPS 'zombie_variants variant_spawns'
+mob companions GLOWBERRY_COMPANION_TRACE companion_encounters_match_vanilla
+for mode in companionBehaviour companionDetails catPlots tamePack skelFamily; do
+    mob "companions-$mode" GLOWBERRY_COMPANION_BEHAVIOUR companion_behaviour_matches_vanilla "$mode"
+done
+mob farm-animals GLOWBERRY_FARM_ANIMALS farm_animals_match_vanilla
+mob special GLOWBERRY_SPECIAL_TRACE special_mobs_match_vanilla
+mob hearts GLOWBERRY_HEART_TRACE heart_encounters_match_vanilla
+mob illagers GLOWBERRY_ILLAGER_TRACE game::mobs::illager
+mob mounts GLOWBERRY_MOUNT_TRACE mounts_match_vanilla
+mob camel-idle GLOWBERRY_CAMEL_IDLE idle_mounts_match_vanilla
+mob village-mobs GLOWBERRY_VILLAGE_MOBS_TRACE mobs::village
+mob portals GLOWBERRY_PORTAL_TRACE recorded_portal_arrivals
+mob portal-review GLOWBERRY_PORTAL_REVIEW 'only_root_contact_can_take_a_rider_through pig_enters_the_end_and_returns'
+mob leash-long GLOWBERRY_PORTAL_LEASH portal_leads_expire_in_the_destination
+add portal-blocks 'tools/block-probe/run.sh $D portals' 'GLOWBERRY_PORTAL_BLOCKS=$D/mobs.txt' recorded_portal_creation_in_a_cold_nether
+mob bats GLOWBERRY_BAT_TRACE game::mobs::bat
+mob bat-flight GLOWBERRY_BAT_FLIGHT bat_flight_matches_vanilla
+mob rabbits GLOWBERRY_RABBIT_TRACE rabbit_plots_match_vanilla
+mob rabbit-gardens GLOWBERRY_RABBIT_GARDENS rabbit_gardens_match_vanilla
+add rabbit-farms 'for m in spectator creative; do tools/mob-probe/run.sh $D/$m rabbit-gardens $m; done' 'GLOWBERRY_RABBIT_FARMS=$D' rabbit_farms_match_vanilla
+mob attributes GLOWBERRY_MOB_BASES mob_bases_match_vanilla
+mob utility GLOWBERRY_UTILITY_TRACE utility_matches_vanilla
+mob paintings GLOWBERRY_PAINTING_TRACE paintings_match_vanilla
+mob wither GLOWBERRY_WITHER_TRACE wither_matches_vanilla
+mob guardians GLOWBERRY_GUARDIAN_TRACE guardian_attacks_match_vanilla
+mob guardian-review GLOWBERRY_GUARDIAN_REVIEW_TRACE guardian_review
+mob guardian-boxed GLOWBERRY_GUARDIAN_BOXED_TRACE guardian_boxed_matches_vanilla
+mob zombie-doors GLOWBERRY_ZOMBIE_DOORS_TRACE zombie_doors_match_vanilla_probe
+mob mob-pickup GLOWBERRY_MOB_PICKUP_TRACE mob_pickup_matches_vanilla_probe
+mob creeper-drops GLOWBERRY_CREEPER_DROPS_TRACE creeper_drops_match_vanilla_probe
+mob push GLOWBERRY_PUSH_TRACE replay_vanilla_push
+add raids 'tools/mob-probe/run.sh $D raids' 'GLOWBERRY_RAID_TRACE=$D' game::raids
+# Plots on the spawn probe's runner write a file named after the plots.
+plots() { add "$1" "tools/mob-probe/run.sh \$D $2" "$3=\$D/$1.txt" "$4"; }
+plots allays allays GLOWBERRY_ALLAY_TRACE matches_vanilla_allay_trace
+plots allay-idle 'allays allay-idle' GLOWBERRY_ALLAY_IDLE_TRACE idle_allays_drift_like_vanilla
+plots allay-deliveries 'allays allay-deliveries' GLOWBERRY_ALLAY_DELIVERIES deliveries_take_as_long_as_vanillas
+plots sniffers sniffers GLOWBERRY_SNIFFER_TRACE matches_vanilla_sniffer_trace
+plots sniffer-habits 'sniffers sniffer-habits' GLOWBERRY_SNIFFER_HABITS sniffers_keep_vanilla_habits
+plots happy-ghasts happy-ghasts GLOWBERRY_HAPPY_GHAST_TRACE matches_vanilla_happy_ghast_trace
+plots happy-ghast-idle 'happy-ghasts happy-ghast-idle' GLOWBERRY_HAPPY_GHAST_IDLE idle_happy_ghasts_drift_like_vanilla
+plots gear 'happy-ghasts gear' GLOWBERRY_GEAR_TRACE gear_matches_vanilla
+plots mount-jumps 'happy-ghasts mount-jumps' GLOWBERRY_MOUNT_JUMPS mount_jumps_match_vanilla
+# Scripts, one recording for each file in a folder
+script() { add "$1" "tools/mob-probe/run.sh \$D script \$repo/tools/mob-probe/$1/*.txt" "$2=\$D" "$1_match_vanilla"; }
+script stands GLOWBERRY_STAND_TRACE
+script cubes GLOWBERRY_CUBE_TRACE
+script springs GLOWBERRY_SPRING_TRACE
+script displays GLOWBERRY_DISPLAY_TRACE
+script mannequins GLOWBERRY_MANNEQUIN_TRACE
+script selectors GLOWBERRY_SELECTOR_TRACE
+vars[selectors]='GLOWBERRY_SELECTOR_TRACE=$D/selectors.txt'
+script decor GLOWBERRY_DECOR_TRACE
+tests[decor]=decor_matches_vanilla
+# The wildlife replays read each mode's recording from one folder.
+add wildlife 'mkdir -p $D/traces; for m in frogs frog-hunt frog-breed frog-leaps frog-pool turtles turtle-eggs turtle-home turtle-sea turtle-homing dolphins dolphin-company dolphin-anger nautiluses nautilus-rides zombie-nautiluses undead-shells sea-life-feeding; do tools/mob-probe/run.sh $D/$m $m; cp $D/$m/mobs.txt $D/traces/$m.txt; done; MOB_PROBE_BIOME=minecraft:ocean tools/mob-probe/run.sh $D/dolphin-treasure dolphin-treasure; cp $D/dolphin-treasure/mobs.txt $D/traces/' \
+    'GLOWBERRY_WILDLIFE_TRACE=$D/traces' 'mobs::frog mobs::turtle mobs::eggs mobs::dolphin mobs::nautilus'
+probe[wildlife]+='dolphin-treasure.txt'
+
+# Villages and trades
+mob village GLOWBERRY_VILLAGE_TRACE village_day_across_save_and_return
+vars[village]='GLOWBERRY_VILLAGE_TRACE=$D'
+mob village-work GLOWBERRY_VILLAGE_WORK compost_levels_follow_the_vanilla_distribution
+mob villager-restock GLOWBERRY_RESTOCK_TRACE restock_replays_every_vanilla_tick
+mob trade-progress GLOWBERRY_TRADE_PROGRESS a_discounted_trade_levels_the_farmer
+vars[trade-progress]='GLOWBERRY_TRADE_PROGRESS=$D'
+add trades "$(modes tools/mob-probe/run.sh 'trades trade-normal trade-maps trade-repeat')" \
+    'GLOWBERRY_TRADE_TRACE=$D/trades GLOWBERRY_TRADE_MAPS=$D/trade-normal GLOWBERRY_TRADE_FLAT=$D/trade-maps GLOWBERRY_TRADE_REPEAT=$D/trade-repeat' match_vanilla_sequences
+
+# Spawning
+spawn() { add "$1" "tools/spawn-probe/run.sh $1 > \$D/spawns.txt" "$2=\$D/spawns.txt" "$3"; }
+spawn slimes GLOWBERRY_SLIME_TRACE slime_placement_matches_vanilla_probe
+spawn jockeys GLOWBERRY_JOCKEY_TRACE jockey_rates_match_vanilla
+spawn bee-spawns GLOWBERRY_BEE_SPAWNS mobs::bees
+spawn water-spawns GLOWBERRY_WATER_SPAWNS aquatic_packs_and_placements_match_vanilla
+spawn variant-spawns GLOWBERRY_VARIANT_SPAWNS variant_spawns
+spawn farm-spawns GLOWBERRY_FARM_SPAWNS farm_animals_spawn_like_vanilla
+spawn companion-spawns GLOWBERRY_COMPANION_SPAWNS companion_spawns_match_vanilla
+spawn patrols GLOWBERRY_PATROL_TRACE illager_patrols_match_vanilla
+spawn mount-spawns GLOWBERRY_MOUNT_SPAWNS mount_groups_match_vanilla
+spawn trader-spawns GLOWBERRY_TRADER_TRACE replay_trader
+spawn phantoms GLOWBERRY_PHANTOM_TRACE phantom_spawns_match_vanilla
+spawn bat-spawns GLOWBERRY_BAT_SPAWNS bat_spawns_match_vanilla
+spawn rabbit-spawns GLOWBERRY_RABBIT_SPAWNS rabbit_spawns
+spawn guardian-spawns GLOWBERRY_GUARDIAN_SPAWNS guardian_placement
+add bat-plots 'for m in bat-dark bat-floor bat-night3; do tools/mob-probe/run.sh $D/$m $m; done; cat $D/bat-*/mobs.txt > $D/plots.txt' 'GLOWBERRY_BAT_PLOTS=$D/plots.txt' bat_plots_match_vanilla
+add surface-scan 'tools/spawn-probe/run.sh surface-scan $D' 'GLOWBERRY_SPAWN_SCAN=$D/spawn-chunks.txt' spiral_covers_the_square_once
+add flooded-scan 'tools/spawn-probe/run.sh surface-scan $D flooded' 'GLOWBERRY_SPAWN_NOISE_SCAN=$D/spawn.txt' all_water_spawn_matches_vanilla
+add spawner-cart 'tools/spawn-probe/run.sh cart $D' 'GLOWBERRY_SPAWNER_CART_TRACE=$D/spawner-cart.txt' spawner_cart_matches_vanilla
+add egg-spawners 'tools/spawn-probe/run.sh egg-spawners $D' 'GLOWBERRY_EGG_SPAWNERS=$D/mobs.txt' egg_spawners_match_vanilla
+add animal-light 'tools/spawn-probe/run.sh animal-light $D' 'GLOWBERRY_ANIMAL_LIGHT_TRACE=$D/animal-light.txt' 'animal_spawner_light animal_population_light'
+add categories 'tools/spawn-probe/run.sh categories $D' 'GLOWBERRY_CATEGORY_TRACE=$D/categories.txt' 'categories_match_vanilla ordinary_spawners_match_vanilla spawner_trials_match_vanilla'
+add spawn-draws 'tools/mob-probe/run.sh $D natural 1 0 1 10 placement' 'GLOWBERRY_AMBIENT_TRACE=$D/mobs.txt' aborted_ambient_packs_match_vanilla
+add spawn-passes 'tools/mob-probe/run.sh $D natural 1 0 1 10 passes' 'GLOWBERRY_PASS_TRACE=$D/mobs.txt' 'live_passes_match_vanilla live_setup_matches_vanilla'
+add spawn-setup 'GLOWBERRY_REGIONAL_SETUP=1 tools/mob-probe/run.sh $D natural 1 0 1 10 passes' 'GLOWBERRY_PASS_TRACE=$D/mobs.txt' live_setup_matches_vanilla
+add spawn-caps 'for s in 160 224; do tools/mob-probe/run.sh $D/$s natural 2 $s 1 10 caps; done; cat $D/{160,224}/mobs.txt > $D/caps.txt' 'GLOWBERRY_CAP_TRACE=$D/caps.txt' cap_layouts_match_vanilla
+add despawning 'tools/mob-probe/run.sh $D natural 1 0 1 10 despawn' 'GLOWBERRY_DESPAWN_TRACE=$D/mobs.txt' idle_rolls_match_vanilla
+add population 'tools/mob-probe/run.sh $D flat plains 1 -3 legacy $(seq 1 256)' 'GLOWBERRY_MOB_TRACE=$D/mobs.txt' population_matches_vanilla_probe
+add population-normal 'tools/mob-probe/run.sh $D normal 42 -8 -8 8 8' 'GLOWBERRY_MOB_TRACE=$D/mobs.txt' animal_population_real_worldgen_matches_vanilla
+add trials 'tools/spawn-probe/run.sh trials $D' 'GLOWBERRY_TRIAL_TRACE=$D/trials.txt' trials_match_vanilla
+add vaults 'tools/spawn-probe/run.sh vaults $D' 'GLOWBERRY_VAULT_TRACE=$D/vaults.txt' vaults_match_vanilla
+add ominous 'tools/spawn-probe/run.sh ominous $D' 'GLOWBERRY_OMINOUS_TRACE=$D/ominous.txt' releases_match_vanilla
+add breezes 'tools/spawn-probe/run.sh breezes $D' 'GLOWBERRY_BREEZE_TRACE=$D/breezes.txt' breezes_match_vanilla
+add wardens 'tools/spawn-probe/run.sh wardens $D' 'GLOWBERRY_SHRIEKER_TRACE=$D/shriekers.txt GLOWBERRY_WARDEN_TRACE=$D/wardens.txt' 'shriekers_match_vanilla wardens_match_vanilla'
+add catalysts 'tools/spawn-probe/run.sh catalysts $D' 'GLOWBERRY_CATALYST_TRACE=$D/catalysts.txt' deaths_match_vanilla
+add sculk-spread 'tools/spawn-probe/run.sh sculk-spread $D' 'GLOWBERRY_SCULK_TRACE=$D/sculk-spread.txt' spreading_matches_vanilla
+add monument 'tools/structure-probe/places.sh $D monument_basin_1; tools/spawn-probe/run.sh monument $D/bounds > $D/bounds.txt; cat $D/place/monument_basin_1.txt $D/bounds.txt > $D/monument.txt' \
+    'GLOWBERRY_MONUMENT_TRACE=$D/monument.txt' guardian_bounds
+
+# Commands, chat and administration
+admin() { add "$1" "$(modes "python3 tools/admin-probe/$2" "$4"); $scoreboard \$D/tree $5" "$3=\$D" "$6"; }
+admin locations locations.py GLOWBERRY_LOCATE_TRACE 'force locate worlds poi complete surfaces heights spacing teams refusals edges dead far' locations 'commands::replay world::locate world::poi'
+admin world-edits world_edit.py GLOWBERRY_WORLD_EDIT_TRACE 'setblock fill clone dimensions biomes gaps overhangs template jigsaw features-0 features-1 structures-0 structures-1 structures-2 structures-3 complete' edits edit::recorded
+admin tick tick.py GLOWBERRY_TICK_TRACE 'replies frozen living more edges travel floating stopwatch random diagnostics' ticks commands::tick
+probe[tick]=${probe[tick]/\/tree /\/trees }
+add teleports "$(modes 'python3 tools/admin-probe/teleport.py' 'forms mobs flying placed others riders players leads sleepers crossings turns views many far')" 'GLOWBERRY_TELEPORT_TRACE=$D' teleport::recorded
+add lists 'python3 tools/admin-probe/lists.py $D' 'GLOWBERRY_LIST_TRACE=$D' damaged_lists_match_vanilla
+add anger 'python3 tools/admin-probe/anger.py $D' 'GLOWBERRY_ANGER_TRACE=$D/universal-anger.json GLOWBERRY_PACK_ALERT_TRACE=$D/pack-alerts.json' replays_vanilla_recording
+add game-modes 'python3 tools/admin-probe/modes.py $D' 'GLOWBERRY_MODE_TRACE=$D' 'drive tools/admin-probe/modes.py'
+add game-rules 'python3 tools/admin-probe/gamerules.py $D' 'GLOWBERRY_GAMERULE_TRACE=$D' 'drive tools/admin-probe/gamerules.py'
+add tick-end 'python3 tools/admin-probe/tick_end.py $D' 'GLOWBERRY_TICK_END_TRACE=$D' 'drive tools/admin-probe/tick_end.py'
+add remote 'python3 tools/remote-probe/remote.py $D' 'GLOWBERRY_REMOTE_TRACE=$D' 'drive tools/remote-probe/remote.py'
+add chat 'tools/run-java.sh tools/chat-probe/ChatProbe.java $D' 'GLOWBERRY_CHAT_PROBE=$D/vanilla.tsv' signed_chat
+add advancements 'tools/advancement-probe/run.sh $D' 'GLOWBERRY_ADVANCEMENT_PROBE=$D' game::advancements
+add scoreboard "$scoreboard \$D" 'GLOWBERRY_SCOREBOARD_WORLD=$D/worlds/scoreboard' scoreboard
+add execute "$scoreboard \$D execute" 'GLOWBERRY_EXECUTE_TRACE=$D/vanilla.tsv' execute_
+add border "$scoreboard \$D border; $scoreboard \$D/extra border-extra; $scoreboard \$D/shots border-shots" \
+    'GLOWBERRY_BORDER_TRACE=$D GLOWBERRY_BORDER_EXTRA=$D/extra/extra.tsv GLOWBERRY_BORDER_SHOTS=$D/shots/shots.tsv' border
+add time-data "$scoreboard \$D time-data" 'GLOWBERRY_TIME_DATA_TRACE=$D/vanilla.tsv' time_and_data_get_match_vanilla
+add time-clocks "$scoreboard \$D time-clocks; $scoreboard \$D time-clocks-restart" 'GLOWBERRY_TIME_CLOCKS_TRACE=$D' time_clocks_match_vanilla
+add tags 'tools/datapack-probe/run.sh $D' 'GLOWBERRY_DATAPACK_PROBE=$D' '-p glowberry-protocol update_tags_match_vanilla'
+add functions "$(modes 'python3 tools/datapack-probe/functions.py' 'run macros limits depth forks ticks loading levels high_levels bad_levels contexts queues pending long overflow_calls overflow_lines overflow_tags overflow_ifs'); $scoreboard \$D/trees functions" \
+    'GLOWBERRY_FUNCTION_TRACE=$D' functions::tests
+add data "$(modes 'python3 tools/datapack-probe/data_commands.py' 'paths edits sources literals deep_values deep_joins deep_paths targets clients blocks entities0 entities1 entities2 entities3 compute compute_edges completions clear slots0 slots1 slots2 block_slots items dressed saddled carried air restart comparators0 comparators1 comparators2 comparators3'); $scoreboard \$D/trees data" \
+    'GLOWBERRY_DATA_TRACE=$D' data::recorded
+add entity-commands "$(modes 'python3 tools/datapack-probe/entity_commands.py' 'attributes attribute_ranges attribute_bases0 attribute_bases1 attribute_bases2 attribute_sent attribute_clients attribute_lives damage damage_kinds0 damage_kinds1 damage_kinds2 damage_types0 damage_types1 damage_types2 damage_players damage_rules deaths deadly ride ride_kinds0 ride_kinds1 ride_turns ride_facing rotate enchant swing swing_turns compute_command compute_invalid same_block completions saves stacks0 stacks1 stacks2 lowered0 lowered1 lowered2'); $scoreboard \$D/trees entities" \
+    'GLOWBERRY_ENTITY_COMMAND_TRACE=$D' entity_replay
+add reloads "$(modes 'python3 tools/datapack-probe/reload.py' 'tags reload broken packs menus joins found scan')" 'GLOWBERRY_RELOAD_TRACE=$D' datapacks::tests
+
+# Chunks
+add chunk-packets 'tools/chunk-probe/run.sh $D 42 -3 -3 3 3' 'GLOWBERRY_CHUNK_PACKETS=$D' biome_containers_match_vanilla_chunk_packets
+add chunk-upgrade 'tools/chunk-probe/upgrade.sh $D' 'GLOWBERRY_UPGRADE_WORLD=$D' upgraded_vanilla_world_matches_resaved
+
+# World generation. The feature and structure probes' READMEs have more dumps to add by hand.
+add worldgen 'for d in "" "nether all" "end all"; do tools/worldgen-harness/run.sh $D $d; done' 'GLOWBERRY_WORLDGEN_REF=$D' '-p glowberry-terrain'
+strip="sed 's/^\[[^]]*\] \[[^]]*\]: \[STDOUT\]: //'"
+add features "for c in seeds order mth ellipsoids reach simplex states; do tools/feature-probe/run.sh \$c | $strip > \$D/\$c.txt; done; mkdir -p \$D/places; for f in \$repo/tools/feature-probe/places/*.txt; do tools/feature-probe/run.sh places \$f | $strip > \$D/places/\$(basename \$f .txt).out; done" \
+    'GLOWBERRY_FEATURE_PROBE=$D' '-p glowberry-features seeds_dump order_matches ellipsoids_match reach_matches shapes_match noise:: trig:: places_match'
+add structures "tools/structure-probe/places.sh \$D; tools/structure-probe/run.sh rotations | $strip > \$D/rotations.txt; tools/structure-probe/run.sh rings minecraft:strongholds 42 | $strip > \$D/rings.txt" \
+    'GLOWBERRY_STRUCTURE_PROBE=$D' '-p glowberry-structures places_match rings_match states_match'
+
+for kind in 'presets settings glowberry-server preset::tests::settings' 'preset-spawns spawns glowberry-server preset::tests::spawns' \
+    'preset-features settings glowberry-features flat_features' 'preset-rings settings glowberry-structures rings'; do
+    read -r name mode package test <<< "$kind"
+    add "$name" "tools/preset-probe/run.sh \$D $mode" 'GLOWBERRY_PRESET_PROBE=$D' "-p $package $test"
+done
+
+usage() { sed -n '2,/^set/{/^set/d;s/^# \{0,1\}//;p}' "$0"; exit 2; }
+command="${1:-}"
+[[ $command == list || ($command == @(record|run) && $# -ge 2) ]] || usage
+
+# A replay that nobody listed here would go unnoticed again. These read a whole world or something hand made,
+# narrow a run down or, for the admin probe, need a bot to record.
+elsewhere='GLOWBERRY_ADMIN_PROBE GLOWBERRY_CARVED_WORLD GLOWBERRY_CHAT_TEST_CERTIFICATE GLOWBERRY_COLUMN
+    GLOWBERRY_DECORATED_WORLD GLOWBERRY_END_ORDER GLOWBERRY_WORLD
+    GLOWBERRY_GROUND_TRACE GLOWBERRY_PROBE GLOWBERRY_UPGRADE_REF GLOWBERRY_VANILLA_PLAYER GLOWBERRY_VANILLA_WORLD'
+unlisted="$(comm -23 \
+    <(grep -rhoE '"GLOWBERRY_[A-Z_]+((TRACE|PROBE|SPAWNS|PLOTS|REF|DUMP|SCAN)"|"\)( else|\?|\.map))' crates --include=*.rs |
+        grep -oE 'GLOWBERRY_[A-Z_]+' | sort -u) \
+    <(printf '%s\n' "${vars[@]}" $elsewhere | grep -oE 'GLOWBERRY_[A-Z_]+' | sort -u))"
+[ -z "$unlisted" ] || echo "not in $0:" $unlisted >&2
+
+if [ "$command" = list ]; then
+    for name in "${names[@]}"; do
+        printf '%s\n    %s\n    %s\n    %s\n' "$name" "${probe[$name]}" "${vars[$name]}" "${tests[$name]}"
+    done
+    exit
+fi
+
+export folder="$(realpath -m "$2")"
+shift 2
+case "$folder/" in "$repo"/*) echo "Keep recordings outside the checkout." >&2; exit 2 ;; esac
+# The commands above split on spaces.
+[[ $folder$repo != *[[:space:]]* ]] || { echo "Neither the folder nor the checkout can have a space in its path." >&2; exit 2; }
+mkdir -p "$folder/logs"
+chosen=()
+for name in "${names[@]}"; do
+    for pattern in "${@:-*}"; do
+        # shellcheck disable=SC2053
+        if [[ $name == $pattern ]]; then chosen+=("$name"); break; fi
+    done
+done
+[ ${#chosen[@]} != 0 ] || { echo "No such replay: $*" >&2; exit 2; }
+
+export jobs="${JOBS:-3}"
+# Runs a function for each chosen name, several at once, and fails if one did.
+each() {
+    export -f "$1"
+    for name in "${chosen[@]}"; do
+        printf '%s\0%s\0%s\0%s\0' "$name" "${probe[$name]}" "${vars[$name]}" "${tests[$name]}"
+    done | xargs -0 -n 4 -P "$jobs" bash -c "$1"' "$@"' _
+}
+
+if [ "$command" = record ]; then
+    record() {
+        [ ! -e "$folder/$1" ] || { echo "kept          $1"; return; }
+        # Half a recording must not look like a whole one, so it only moves into place at the end.
+        export D="$folder/unfinished/$1"
+        rm -rf "$D" && mkdir -p "$D"
+        if nice -n 15 bash -euo pipefail -c "$2" > "$folder/logs/$1.record.log" 2>&1; then
+            mv "$D" "$folder/$1"
+            echo "recorded      $1 (${SECONDS}s)"
+        else
+            echo "failed        $1 (${SECONDS}s, see logs/$1.record.log)"
+            return 1
+        fi
+    }
+    each record
+    exit
+fi
+
+# Build once, then run the test programs themselves, so replays don't wait for each other's
+# builds and a source file saved meanwhile can't change what runs.
+packages=() server=
+for name in "${chosen[@]}"; do
+    [ -e "$folder/$name" ] || continue
+    case "${tests[$name]}" in
+        -p*) read -r _ package _ <<< "${tests[$name]}"; packages+=("$package") ;;
+        drive*) server=1 ;;
+        *) packages+=(glowberry-server) ;;
+    esac
+done
+[ -z "$server" ] || cargo build --locked ${PROFILE:+--profile "$PROFILE"} -p glowberry-server
+export programs="$folder/logs/programs" target="${CARGO_TARGET_DIR:-$repo/target}/${PROFILE:-debug}"
+: > "$programs"
+for package in $(printf '%s\n' "${packages[@]}" | sort -u); do
+    only=()
+    [ "$package" != glowberry-server ] || only=(--lib)
+    cargo test --locked ${PROFILE:+--profile "$PROFILE"} -p "$package" "${only[@]}" --no-run --message-format=json |
+        python3 -c 'import json, sys
+for line in sys.stdin:
+    made = json.loads(line)
+    if made.get("executable") and made["profile"]["test"]:
+        print(sys.argv[1], made["executable"])' "$package" >> "$programs"
+done
+
+run() {
+    if [ ! -e "$folder/$1" ]; then echo "no recording  $1"; return; fi
+    export D="$folder/$1"
+    local log="$folder/logs/$1.log" package=glowberry-server status=0 why=
+    local -a set filters
+    eval "set=($3)"
+    read -ra filters <<< "$4"
+    if [ "${filters[0]}" = drive ]; then
+        env "${set[@]}" nice -n 15 python3 "${filters[1]}" "$target/glowberry" > "$log" 2>&1 || status=1
+    else
+        if [ "${filters[0]}" = -p ]; then package="${filters[1]}" filters=("${filters[@]:2}"); fi
+        : > "$log"
+        while read -r _ program; do
+            (cd "$repo/crates/$package" && env GLOWBERRY_DATA_DIR="$repo/data/generated" "${set[@]}" \
+                nice -n 15 timeout 3600 "$program" "${filters[@]}" --nocapture --test-threads 2) >> "$log" 2>&1 || status=1
+        done < <(grep "^$package " "$programs")
+        # A filter that matches nothing passes too.
+        [ $status != 0 ] || grep -q '^test result: .* [1-9][0-9]* passed' "$log" || status=1 why='ran no tests'
+    fi
+    if [ $status = 0 ]; then echo "passed        $1 (${SECONDS}s)"; return; fi
+    : "${why:=$(sed -n '/^failures:$/,$s/^    //p' "$log" | sort -u | tr '\n' ' ')}"
+    # Its own recording may be what's wrong: the probe can have changed since.
+    local recorded changed
+    recorded=$(stat -L -c %Y "$D")
+    changed=$(git log -1 --format=%ct -- $(grep -oE 'tools/[a-z-]+' <<< "$2" | sort -u))
+    [ "$recorded" -ge "${changed:-0}" ] || why+=' (the recording is older than its probe)'
+    echo "failed        $1 (${SECONDS}s, see logs/$1.log): $why"
+    return 1
+}
+each run
