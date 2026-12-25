@@ -87,7 +87,7 @@ Run `tools/azbot/run-e2e.sh locations <server> <bot>` as an operator in survival
 
 ## Teleports
 
-Run `python3 tools/admin-probe/teleport.py "$ref/<mode>" <mode>` in the repository root for each mode below, with a fresh `$ref` outside the checkout. This accepts the Minecraft EULA for temporary offline servers on loopback. Modes can run side by side. The world is frozen, so each row shows what the command did before anything ticked. Two clients watch.
+Run `python3 tools/admin-probe/teleport.py "$ref/<mode>" <mode>` in the repository root for each mode below, with a fresh `$ref` outside the checkout. This accepts the Minecraft EULA for temporary offline servers on loopback. Modes can run side by side. The world is frozen, so each row shows what the command did before anything ticked. Two clients watch. Vanilla only shows a client the entities in chunks it has sent and waits for each batch to be acknowledged, so both answer every batch and the script starts once their chunks are in.
 
 | Mode | What it records |
 | --- | --- |

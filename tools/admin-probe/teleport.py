@@ -160,6 +160,11 @@ class Probe:
         self.do(f"tp {name} {at} 0 0")
         self.server.idle(1.5)
         client.barrier()
+        # A client that hasn't sent its settings sees two chunks away.
+        x, _, z = (int(float(n) // 16) for n in at.split())
+        while not client.chunks.issuperset((x + i, z + j) for i in range(-2, 3) for j in range(-2, 3)):
+            self.server.idle(0.1)
+            client.barrier()
         return client
 
     def freeze(self):

@@ -499,7 +499,7 @@ fn path_recompute_matches_vanilla_probe() {
             [9.55, 80.00, 8.50],
             false,
             false,
-            false,
+            true,
         ),
         (
             "shortcut_wall",
@@ -801,10 +801,13 @@ fn path_recompute_matches_vanilla_probe() {
                 _ => {}
             }
             tick_world(&mut world);
-            if mob.advance_path(&world, &mut finder, &mut rng) {
-                recompute_ticks.push(t);
+            let mut step = None;
+            if mob.health > 0. {
+                if mob.advance_path(&world, &mut finder, &mut rng) {
+                    recompute_ticks.push(t);
+                }
+                step = mob.follow_path(&world, 1.0);
             }
-            let step = mob.follow_path(&world, 1.0);
             let result = mob.tick(&world, None, step, &mut rng);
             // The pig near_lava dies on its third burn.
             if t >= unhurt_until
@@ -987,6 +990,11 @@ fn same_tick_multiple_relevant_edits_queue_delayed_replan() {
     assert_eq!(mob.nav_replan_at, 151);
     assert_eq!(mob.pending_replan(), None);
     assert_eq!(mob.path.as_ref().unwrap().progress_ticks, 37);
+
+    // Stepping out of the new route's first cell doesn't start the clock again.
+    mob.follow_path(&map, 1.0);
+    let path = mob.path.as_ref().unwrap();
+    assert_eq!((path.cursor, path.progress_ticks), (1, 38));
 }
 
 #[test]

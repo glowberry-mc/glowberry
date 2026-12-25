@@ -51,6 +51,7 @@ class Client:
         self.pos = (0.0, 0.0, 0.0)
         self.rot = (0.0, 0.0)
         self.last_tp_id = None
+        self.chunks = set()
 
         self.send("intention", var(version["protocol_version"]) + string("localhost")
                   + struct.pack(">HB", port, 2))
@@ -146,6 +147,14 @@ class Client:
         body = raw[buf.tell():]
         if name == "keep_alive":
             self.send(name, body)
+        elif name == "level_chunk_with_light":
+            self.chunks.add(struct.unpack(">ii", body[:8]))
+        elif name == "chunk_batch_finished":
+            # Until it hears back, vanilla sends no more chunks and hides what is in the rest.
+            try:
+                self.send("chunk_batch_received", struct.pack(">f", 64))
+            except ConnectionError:
+                pass  # It was kicked, and the reason is still to be read.
         elif name == "player_position":
             tp_id = number(buf)
             x, y, z = struct.unpack(">ddd", buf.read(24))

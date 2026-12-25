@@ -59,19 +59,20 @@ impl Game {
                 .filter(|p| hostile::attackable(p))
                 .map(|p| (distance_squared(mob.pos, p.position), p.position))
                 .min_by(|a, b| a.0.total_cmp(&b.0));
-            if let Some(near) = vanilla::aquatic::avoid_player(mob, nearest, &mut self.rng) {
+            if let Some([dx, dz]) = vanilla::aquatic::avoid_player(mob, nearest, &mut self.rng) {
                 let [x, y, z] = mob.pos;
-                let mut aim = [2. * x - near[0], y, 2. * z - near[2]];
+                let mut aim = [x + dx, y, z + dz];
                 // Turn along the bank rather than running aground. Only a
                 // blocked line to open water needs a path search.
-                let dx = x - near[0];
-                let dz = z - near[2];
-                let length = dx.hypot(dz).max(0.01);
+                let length = dx.hypot(dz);
                 if !physics::in_water(&self.world, [x + dx / length, y, z]) {
                     aim[0] = x;
                 }
                 if !physics::in_water(&self.world, [x, y, z + dz / length]) {
                     aim[2] = z;
+                }
+                if (aim[0] - x).hypot(aim[2] - z) < 0.5 {
+                    vanilla::aquatic::stop_dash(mob);
                 }
                 let pursuit = if physics::in_water(&self.world, aim)
                     && Ray::between(mob.pos, aim).hits_collision(&self.world)

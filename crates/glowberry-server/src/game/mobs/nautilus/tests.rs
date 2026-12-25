@@ -194,7 +194,12 @@ fn a_rider_steers_and_dashes_as_in_vanilla() {
         tame(&mut game, slot);
         let saddle = farm_stack("saddle", 1);
         game.entities.mob_mut(slot).equip_loot("saddle", &saddle);
-        let id = game.entities.mob(slot).id;
+        // Each tick halves the turn left to its rider's heading. It starts at
+        // whatever angle it spawned with, which takes a while to wear off.
+        let turned = lines[0][5].parse::<f32>().unwrap();
+        let mob = game.entities.mob_mut(slot);
+        mob.yaw = turned - ((-90. - turned + 180.).rem_euclid(360.) - 180.);
+        let id = mob.id;
         game.board_player(0, id);
         let mut dashes = 0;
         for f in lines.iter().take(100) {

@@ -409,7 +409,7 @@ fn a_grudge_lasts_as_long_as_in_vanilla() {
         // leaves its attacker behind. The gifts still have to agree.
         if how != "bystander" {
             let still = how.ends_with("still");
-            let limit = if still { 170. } else { 5. };
+            let limit = if still { 130. } else { 5. };
             cross.compare(&format!("ticks cross, {how}"), 3., limit);
         }
         gifts.compare(&format!("gifts to the bystander, {how}"), 2., 10.);

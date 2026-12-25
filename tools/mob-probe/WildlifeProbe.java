@@ -74,6 +74,8 @@ final class WildlifeProbe {
             case "zombie-nautiluses" -> zombieNautiluses();
             default -> throw new IllegalArgumentException(mode);
         }
+        // Its connection is made up, so a closing server would fail to disconnect it.
+        world.getServer().getPlayerList().remove(player);
     }
 
     static void command(String line) {
@@ -81,10 +83,11 @@ final class WildlifeProbe {
         server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), line);
     }
 
+    /** Java's first few draws hardly change between nearby seeds, so the seed is scrambled first. */
     static <T extends Mob> T spawn(EntityType<T> type, double x, double y, double z, long seed) {
         var mob = type.create(world, EntitySpawnReason.COMMAND);
         mob.setPos(x, y, z);
-        mob.getRandom().setSeed(seed);
+        mob.getRandom().setSeed(new java.util.SplittableRandom(seed).nextLong());
         if (!world.addFreshEntity(mob)) throw new IllegalStateException("Could not add " + mob);
         return mob;
     }
@@ -251,7 +254,8 @@ final class WildlifeProbe {
         frogArena("stone");
         player.setPos(8.5, 88, 8.5);
         for (String prey : List.of("slime1", "slime2", "magma1", "slime1-far", "slime1-free", "slime1-wall", "slime1-wet")) {
-            for (int seed = 0; seed < 32; seed++) {
+            // The replay times these meals, and a croak or stroll first spreads them widely.
+            for (int seed = 0; seed < (prey.equals("slime1") ? 128 : 32); seed++) {
                 settle(1000 + seed);
                 if (prey.endsWith("wall")) command("fill 10 80 -14 10 82 29 glass");
                 if (prey.endsWith("wet")) command("setblock 12 80 8 water");
@@ -937,7 +941,7 @@ final class WildlifeProbe {
         deepSea();
         world.getServer().setDifficulty(net.minecraft.world.Difficulty.NORMAL, true);
         for (int t = 0; t < 80; t++) { tick(); player.doTick(); }
-        for (String how : List.of("still", "swim", "pod-swim", "pod-still", "bystander", "far20", "creative", "peaceful")) for (int seed = 0; seed < 12; seed++) {
+        for (String how : List.of("still", "swim", "pod-swim", "pod-still", "bystander", "far20", "creative", "peaceful")) for (int seed = 0; seed < (how.endsWith("still") ? 48 : 12); seed++) {
             settle(8950 + seed);
             var other = new Listener().join(world, "Bystander");
             other.setNoGravity(true);
@@ -1256,6 +1260,8 @@ final class WildlifeProbe {
             nautilus.hurtServer(world, nautilus.damageSources().playerAttack(player), 1);
             for (int t = 1; t <= 300; t++) {
                 float health = player.getHealth();
+                // Drowning would swallow some of the hits.
+                player.setAirSupply(player.getMaxAirSupply());
                 tick();
                 player.doTick();
                 var heard = sounds();
@@ -1395,7 +1401,7 @@ final class WildlifeProbe {
         }
         for (var wall : List.of("7 66 88 7 82 216", "104 66 88 104 82 216", "7 66 216 104 82 216")) command("fill " + wall + " glass");
         var tag = net.minecraft.tags.StructureTags.DOLPHIN_LOCATED;
-        for (int[] from : new int[][]{{48, 100}, {30, 60}, {48, 200}}) for (int seed = 0; seed < 6; seed++) {
+        for (int[] from : new int[][]{{48, 100}, {30, 60}, {48, 200}}) for (int seed = 0; seed < (from[1] == 100 ? 32 : 6); seed++) {
             settle(8800 + seed);
             for (var entity : world.getEntities((Entity) null, new AABB(-100, -70, -100, 216, 140, 316), e -> e != player)) entity.discard();
             var dolphin = spawn(EntityTypes.DOLPHIN, from[0] + 0.5, 74, from[1] + 0.5, seed * 123L);

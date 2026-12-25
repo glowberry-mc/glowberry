@@ -143,7 +143,7 @@ pub const FISH: Swimmer = Swimmer {
     amphibious: false,
     growth: Growth::Fixed,
     tracking_range: 64.,
-    stroll: 30,
+    stroll: 20,
     land_pace: |speed| speed * 0.075,
     stroke: 0.048,
     breath: Breath::Water,
@@ -530,28 +530,46 @@ pub fn from_bucket(mob: &Mob) -> bool {
     mob.state[0] != 0
 }
 
-/// Leaders keep their escape heading beyond the detection radius. A
-/// follower makes a short dash before it can go back to the school.
+/// How far to dart on each axis, if a player startled it. It sets off for one
+/// of the eight compass points roughly away from them and keeps to it, a
+/// leader even beyond the detection radius. A follower makes a short dash
+/// before it can go back to the school.
 pub fn avoid_player(
     mob: &mut Mob,
     nearest: Option<(f64, [f64; 3])>,
     rng: &mut Rng,
-) -> Option<[f64; 3]> {
-    let [_, _, _, time, regroup] = &mut mob.goals.0;
+) -> Option<[f64; 2]> {
+    let [x, _, z] = mob.pos;
+    let [_, _, _, time, compass] = &mut mob.goals.0;
     let Some((distance, near)) = nearest.filter(|(distance, _)| *distance < 256.) else {
         *time = 0;
         return None;
     };
     if *time == 0 && distance < 64. {
         *time = 100;
-        *regroup = if mob.goal_target == 0 {
-            6 + rng.below(14) as u8
+        let away = (z - near[2]).atan2(x - near[0]).to_degrees();
+        let quarters = (away + rng.between_f64(-90., 90.)) / 90.;
+        // A route from block to block starts on a diagonal unless it is
+        // nearly straight along an axis.
+        let straight = (quarters - quarters.round()).abs() < 1. / 6.;
+        let heading = if straight {
+            quarters.round() * 2.
         } else {
-            93
+            quarters.floor() * 2. + 1.
         };
+        *compass = heading.rem_euclid(8.) as u8;
     }
     *time = time.saturating_sub(1);
-    (*time > *regroup || distance < 1.).then_some(near)
+    let regroup = if mob.goal_target == 0 { 0 } else { 93 };
+    (*time > regroup).then(|| {
+        let (sin, cos) = (f64::from(*compass) * 45.).to_radians().sin_cos();
+        [cos, sin].map(|v| v * distance.sqrt().max(1.))
+    })
+}
+
+/// Ends a dash, so that whoever is still too close starts another.
+pub fn stop_dash(mob: &mut Mob) {
+    mob.goals.0[3] = 0;
 }
 
 pub fn playing_dead(mob: &Mob) -> bool {

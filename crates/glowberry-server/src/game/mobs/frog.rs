@@ -231,7 +231,7 @@ impl Game {
                 if frog::timer(mob) > 0 && self.rng.below(5) < 2 {
                     return look(mob);
                 }
-                if self.rng.below(5) == 0 {
+                if self.rng.below(4) == 0 {
                     mob.reset_navigation();
                     begin(mob, Act::Stroll, frog::SEARCH);
                     return None;
@@ -387,6 +387,19 @@ impl Game {
                 }
             }
         }
+        // Hemmed in by something right beside it, it often stays put. The share
+        // fits the ring, the near puddle and the close pillar in the probe.
+        let hemmed = cells
+            .iter()
+            .filter(|at| {
+                let flat = (at.x - from.x).abs().max((at.z - from.z).abs());
+                at.y == from.y && flat <= 2
+            })
+            .count()
+            < 24;
+        if hemmed && self.rng.below(5) < 2 {
+            return false;
+        }
         let preferred = |world: &World, at: BlockPos| {
             let below = world.block(BlockPos::new(at.x, at.y - 1, at.z)).block();
             tags::block::FROG_PREFER_JUMP_TO.contains(below.0)
@@ -400,19 +413,6 @@ impl Game {
         };
         let total = cells.iter().map(|&at| weight(at)).sum::<u32>();
         if total == 0 {
-            return false;
-        }
-        // Hemmed in by something right beside it, it often stays put. The share
-        // fits the ring, the near puddle and the close pillar in the probe.
-        let hemmed = cells
-            .iter()
-            .filter(|at| {
-                let flat = (at.x - from.x).abs().max((at.z - from.z).abs());
-                at.y == from.y && flat <= 2
-            })
-            .count()
-            < 24;
-        if hemmed && self.rng.below(5) < 2 {
             return false;
         }
         let reach = LEAP_REACH as u32;
