@@ -44,6 +44,12 @@ impl Notices {
         self.0.as_ref().map(|channel| channel.sender.subscribe())
     }
 
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub fn are_heard(&self) -> bool {
+        let channel = self.0.as_ref();
+        channel.is_some_and(|channel| channel.sender.receiver_count() > 0)
+    }
+
     pub fn send(&self, notice: &str) {
         self.publish(notice, || None);
     }
@@ -55,7 +61,7 @@ impl Notices {
 
     fn publish(&self, notice: &str, detail: impl FnOnce() -> Option<Value>) {
         if let Some(channel) = &self.0
-            && channel.sender.receiver_count() > 0
+            && self.are_heard()
         {
             let mut message = json!({
                 "jsonrpc": "2.0",

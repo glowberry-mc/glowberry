@@ -27,8 +27,6 @@ pub(crate) enum Action {
     Call(Handler),
     /// As `Call`, once the players it names have been looked up.
     CallWithProfiles(Handler),
-    /// Vanilla has it, but Glowberry has nothing for it to act on yet.
-    Unsupported,
     /// Sent to clients, never called by them.
     Notice,
 }
@@ -169,19 +167,6 @@ const fn call_with_profiles(
         param: Some(param),
         result: Some(result),
         action: Action::CallWithProfiles(handler),
-    }
-}
-
-const fn unsupported(
-    name: &'static str,
-    param: Option<(&'static str, Shape)>,
-    result: (&'static str, Shape),
-) -> Method {
-    Method {
-        name,
-        param,
-        result: Some(result),
-        action: Action::Unsupported,
     }
 }
 
@@ -522,21 +507,43 @@ pub(crate) static METHODS: &[Method] = {
                 Ok(max.into())
             },
         ),
-        unsupported(
+        get(
             "serversettings/pause_when_empty_seconds",
-            None,
             ("seconds", Int),
+            |game, _| Ok(game.shared.config.pause_when_empty_seconds.get().into()),
         ),
-        unsupported(
+        call(
             "serversettings/pause_when_empty_seconds/set",
-            Some(("seconds", Int)),
             ("seconds", Int),
+            ("seconds", Int),
+            |game, value| {
+                set(
+                    game,
+                    "pause-when-empty-seconds",
+                    |c| &c.pause_when_empty_seconds,
+                    int(value),
+                );
+                Ok(value.clone())
+            },
         ),
-        unsupported("serversettings/player_idle_timeout", None, ("seconds", Int)),
-        unsupported(
-            "serversettings/player_idle_timeout/set",
-            Some(("seconds", Int)),
+        get(
+            "serversettings/player_idle_timeout",
             ("seconds", Int),
+            |game, _| Ok(game.shared.config.player_idle_timeout.get().into()),
+        ),
+        call(
+            "serversettings/player_idle_timeout/set",
+            ("seconds", Int),
+            ("seconds", Int),
+            |game, value| {
+                set(
+                    game,
+                    "player-idle-timeout",
+                    |c| &c.player_idle_timeout,
+                    int(value),
+                );
+                Ok(value.clone())
+            },
         ),
         get(
             "serversettings/allow_flight",
@@ -700,27 +707,59 @@ pub(crate) static METHODS: &[Method] = {
                 Ok(level.into())
             },
         ),
-        unsupported("serversettings/hide_online_players", None, ("hidden", Bool)),
-        unsupported(
-            "serversettings/hide_online_players/set",
-            Some(("hide", Bool)),
+        get(
+            "serversettings/hide_online_players",
             ("hidden", Bool),
+            |game, _| Ok(game.shared.config.hide_online_players.get().into()),
         ),
-        unsupported("serversettings/status_replies", None, ("enabled", Bool)),
-        unsupported(
-            "serversettings/status_replies/set",
-            Some(("enable", Bool)),
+        call(
+            "serversettings/hide_online_players/set",
+            ("hide", Bool),
+            ("hidden", Bool),
+            |game, hide| {
+                set(
+                    game,
+                    "hide-online-players",
+                    |c| &c.hide_online_players,
+                    *hide == true,
+                );
+                Ok(hide.clone())
+            },
+        ),
+        get(
+            "serversettings/status_replies",
             ("enabled", Bool),
+            |game, _| Ok(game.shared.config.status_replies.get().into()),
         ),
-        unsupported(
+        call(
+            "serversettings/status_replies/set",
+            ("enable", Bool),
+            ("enabled", Bool),
+            |game, enable| {
+                set(
+                    game,
+                    "enable-status",
+                    |c| &c.status_replies,
+                    *enable == true,
+                );
+                Ok(enable.clone())
+            },
+        ),
+        get(
             "serversettings/entity_broadcast_range",
-            None,
             ("percentage_points", Int),
+            |game, _| Ok(game.shared.config.entity_broadcast_range.get().into()),
         ),
-        unsupported(
+        call(
             "serversettings/entity_broadcast_range/set",
-            Some(("percentage_points", Int)),
             ("percentage_points", Int),
+            ("percentage_points", Int),
+            |game, value| {
+                let range = crate::config::broadcast_range(int(value));
+                let key = "entity-broadcast-range-percentage";
+                set(game, key, |c| &c.entity_broadcast_range, range);
+                Ok(range.into())
+            },
         ),
         get("gamerules", ("gamerules", List(&RULE)), |game, _| {
             let rules = game.world.game_rules();
@@ -794,7 +833,7 @@ fn save(game: &Game, key: &str, value: impl Display) {
 }
 
 /// Changes a setting now and for later runs.
-fn set<T: Clone + Display>(
+pub(super) fn set<T: Clone + Display>(
     game: &Game,
     key: &str,
     setting: fn(&crate::config::Config) -> &Live<T>,

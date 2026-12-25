@@ -7,14 +7,14 @@ use std::{sync::Arc, time::Duration};
 use serde_json::{Map, Value, json};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
-    sync::{broadcast, mpsc, oneshot},
+    sync::{broadcast, oneshot},
     time::{Instant, sleep, sleep_until, timeout_at},
 };
 use tokio_rustls::TlsAcceptor;
 use tracing::{info, warn};
 
 use super::{
-    FAILED_LOGIN_DELAY, LOGIN_TIMEOUT, MESSAGE_TIMEOUT, Peer, Request, Stop,
+    Asking, FAILED_LOGIN_DELAY, LOGIN_TIMEOUT, MESSAGE_TIMEOUT, Peer, Request, Stop,
     gate::Login,
     http::{self, Access},
     stopped,
@@ -46,7 +46,7 @@ pub(super) struct Api {
     pub access: Access,
     pub tls: Option<TlsAcceptor>,
     pub notices: Notices,
-    pub requests: mpsc::Sender<Request>,
+    pub requests: Asking,
     /// Where profiles come from in online mode.
     pub session_server: String,
 }
@@ -114,6 +114,8 @@ async fn serve(
     drop(login);
     // Subscribe first, so that nothing goes missing after the client is let in.
     let mut notices = api.notices.subscribe()?;
+    // A paused game only sends its heartbeat while someone listens.
+    api.requests.wake()?;
     write(&mut stream, response.as_bytes()).await?;
     info!("management client connected from {ip}");
     let result = talk(&mut stream, decoder, &mut notices, stop, api).await;
@@ -323,7 +325,7 @@ impl Api {
                 profiles,
                 reply,
             };
-            self.requests.send(request).await.ok()?;
+            self.requests.send(request).await?;
             match outcome.await.ok()? {
                 Outcome::Done(results) => return Some(results),
                 Outcome::Unknown(again, players) => {
@@ -412,10 +414,6 @@ fn find(name: &str, bare: &str) -> Result<&'static Method, Problem> {
     match method.action {
         Action::Call(_) | Action::CallWithProfiles(_) => Ok(method),
         Action::Notice => Err(unknown()),
-        Action::Unsupported => Err(Problem::new(
-            METHOD_NOT_FOUND,
-            format!("Glowberry does not support {name} yet"),
-        )),
     }
 }
 
@@ -450,16 +448,11 @@ fn param(method: &Method, params: Option<Value>) -> Result<Value, Problem> {
     }
 }
 
-/// An OpenRPC description of the methods that work.
+/// An OpenRPC description of every method.
 fn discover() -> Value {
-    describe(|method| !matches!(method.action, Action::Unsupported))
-}
-
-fn describe(include: impl Fn(&Method) -> bool) -> Value {
     let mut schemas = Map::new();
     let methods: Vec<_> = METHODS
         .iter()
-        .filter(|method| include(method))
         .map(|method| {
             let params = method.param.iter().map(|(name, shape)| {
                 json!({ "name": name, "required": true, "schema": shape.describe(&mut schemas) })
@@ -507,7 +500,7 @@ mod tests {
         for method in vanilla["methods"].as_array_mut().unwrap() {
             method.as_object_mut().unwrap().remove("description");
         }
-        let ours = describe(|_| true);
+        let ours = discover();
         for key in ["openrpc", "info", "components"] {
             assert_eq!(ours[key], vanilla[key]);
         }
@@ -533,7 +526,11 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let stop = watch::Sender::new(false);
-        let (requests, mut queue) = mpsc::channel(1);
+        let (sender, mut queue) = tokio::sync::mpsc::channel(1);
+        let requests = Asking {
+            queue: sender,
+            events: None,
+        };
         let notices = Notices::new();
         let api = Arc::new(Api {
             access: Access {
@@ -702,10 +699,6 @@ mod tests {
             (
                 Some(-32601),
                 json!({ "id": 1, "method": "notification/server/saved" }),
-            ),
-            (
-                Some(-32601),
-                json!({ "id": 1, "method": "serversettings/status_replies" }),
             ),
             (Some(-32602), json!({ "id": 1, "method": list })),
             (

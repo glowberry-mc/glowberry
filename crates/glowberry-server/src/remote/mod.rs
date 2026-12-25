@@ -22,8 +22,13 @@ use tokio::{
 };
 use tracing::{info, warn};
 
-use crate::{Shared, config::Config, net::DISCONNECT_TIMEOUT};
-use crate::{game::management::Profile, notices::Notices};
+use crate::{
+    Shared,
+    config::Config,
+    game::{Event, management::Profile},
+    net::DISCONNECT_TIMEOUT,
+    notices::Notices,
+};
 use gate::{Gate, Login};
 pub(crate) use management::{Call, Outcome};
 
@@ -59,8 +64,30 @@ pub(crate) type Requests = mpsc::Receiver<Request>;
 /// Turns true when the server stops.
 type Stop = watch::Receiver<bool>;
 
+/// Hands requests to the game thread, which may be asleep in a pause.
+#[derive(Clone)]
+struct Asking {
+    queue: mpsc::Sender<Request>,
+    events: Option<std::sync::mpsc::Sender<Event>>,
+}
+
+impl Asking {
+    /// `None` once the game has stopped.
+    async fn send(&self, request: Request) -> Option<()> {
+        self.queue.send(request).await.ok()?;
+        self.wake()
+    }
+
+    fn wake(&self) -> Option<()> {
+        match &self.events {
+            Some(events) => events.send(Event::Wake).ok(),
+            None => Some(()),
+        }
+    }
+}
+
 pub(crate) struct Services {
-    requests: mpsc::Sender<Request>,
+    requests: Asking,
     stop: watch::Sender<bool>,
     management: Option<Arc<management::Api>>,
     /// Off unless the management server is on.
@@ -70,11 +97,18 @@ pub(crate) struct Services {
 impl Services {
     /// `None` when every service is off. Fails when the management server is
     /// on without what it needs to be safe.
-    pub fn new(config: &Config) -> Result<Option<(Self, Requests)>, String> {
+    pub fn new(
+        config: &Config,
+        events: &std::sync::mpsc::Sender<Event>,
+    ) -> Result<Option<(Self, Requests)>, String> {
         if config.rcon.is_none() && config.query_port.is_none() && config.management.is_none() {
             return Ok(None);
         }
-        let (requests, receiver) = mpsc::channel(QUEUE);
+        let (queue, receiver) = mpsc::channel(QUEUE);
+        let requests = Asking {
+            queue,
+            events: Some(events.clone()),
+        };
         let mut notices = Notices::default();
         let management = match &config.management {
             None => None,

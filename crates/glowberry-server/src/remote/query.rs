@@ -12,13 +12,9 @@ use std::{
 };
 
 use ring::{hmac, rand};
-use tokio::{
-    net::UdpSocket,
-    sync::{mpsc, oneshot},
-    time::Instant,
-};
+use tokio::{net::UdpSocket, sync::oneshot, time::Instant};
 
-use super::Request;
+use super::{Asking, Request};
 use crate::{Shared, net::charge};
 
 const MAGIC: [u8; 2] = [0xfe, 0xfd];
@@ -39,13 +35,13 @@ const REPLY_BURST: Duration = Duration::from_secs(1);
 pub(super) struct Query {
     socket: UdpSocket,
     shared: Arc<Shared>,
-    requests: mpsc::Sender<Request>,
+    requests: Asking,
     tokens: Tokens,
     full: Option<(Instant, Vec<u8>)>,
 }
 
 impl Query {
-    pub fn new(socket: UdpSocket, shared: Arc<Shared>, requests: mpsc::Sender<Request>) -> Self {
+    pub fn new(socket: UdpSocket, shared: Arc<Shared>, requests: Asking) -> Self {
         Self {
             socket,
             shared,
@@ -123,7 +119,7 @@ impl Query {
         let fresh = |(made, _): &(Instant, _)| now < *made + STATUS_LIFETIME;
         if !self.full.as_ref().is_some_and(fresh) {
             let (reply, players) = oneshot::channel();
-            self.requests.send(Request::Players(reply)).await.ok()?;
+            self.requests.send(Request::Players(reply)).await?;
             let players = players.await.ok()?;
             self.full = Some((now, self.build(&players)));
         }

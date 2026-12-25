@@ -26,8 +26,8 @@ use azalea::{
 use eyre::{Result, bail, ensure};
 
 /// A connection in play, with the registries its packets refer to.
-struct Play {
-    conn: Connection<ClientboundGamePacket, ServerboundGamePacket>,
+pub(super) struct Play {
+    pub conn: Connection<ClientboundGamePacket, ServerboundGamePacket>,
     registries: RegistryHolder,
 }
 
@@ -54,8 +54,11 @@ pub async fn run(name: &str, address: &str) -> AppExit {
     }
 }
 
+/// What the server set up by run-e2e.sh asks of a client.
+const ASKS: &[&str] = &["links", "conduct", "pack"];
+
 async fn visits(name: &str, address: &str) -> Result<()> {
-    let refused = join(name, address, ClientIntention::Login, Action::Declined).await?;
+    let refused = join(name, address, ClientIntention::Login, Action::Declined, ASKS).await?;
     let Err(reason) = refused else {
         bail!("joined without the required pack");
     };
@@ -66,7 +69,7 @@ async fn visits(name: &str, address: &str) -> Result<()> {
     println!("Refused without the pack: {reason}");
 
     let accept = Action::SuccessfullyLoaded;
-    let mut play = join(name, address, ClientIntention::Login, accept)
+    let mut play = join(name, address, ClientIntention::Login, accept, ASKS)
         .await?
         .map_err(|reason| eyre::eyre!("refused with the pack: {reason}"))?;
     let (host, port) = address.rsplit_once(':').unwrap();
@@ -79,7 +82,7 @@ async fn visits(name: &str, address: &str) -> Result<()> {
     drop(play);
 
     let address = format!("{host}:{port}");
-    join(name, &address, ClientIntention::Transfer, accept)
+    join(name, &address, ClientIntention::Transfer, accept, ASKS)
         .await?
         .map_err(|reason| eyre::eyre!("refused after the transfer: {reason}"))?;
     println!("Joined again after the transfer");
@@ -88,11 +91,12 @@ async fn visits(name: &str, address: &str) -> Result<()> {
 
 /// Logs in and answers up to play. The inner error is the server's reason for
 /// turning the client away.
-async fn join(
+pub(super) async fn join(
     name: &str,
     address: &str,
     intention: ClientIntention,
     pack: Action,
+    asks: &[&str],
 ) -> Result<Result<Play, String>> {
     let address = address.parse()?;
     let mut conn = Connection::new(&address).await?;
@@ -168,7 +172,7 @@ async fn join(
             }
             ClientboundConfigPacket::Disconnect(p) => return Ok(Err(p.reason.to_string())),
             ClientboundConfigPacket::FinishConfiguration(_) => {
-                ensure!(asked == ["links", "conduct", "pack"], "asked {asked:?}");
+                ensure!(asked == asks, "asked {asked:?}");
                 conn.write(Default::default(), ServerboundFinishConfiguration)
                     .await?;
                 break;
@@ -200,7 +204,7 @@ async fn until_transfer(play: &mut Play) -> Result<ClientboundTransfer> {
 }
 
 impl Play {
-    async fn next(&mut self) -> Result<ClientboundGamePacket> {
+    pub async fn next(&mut self) -> Result<ClientboundGamePacket> {
         Ok(self.conn.read((&self.registries).into()).await?)
     }
 }

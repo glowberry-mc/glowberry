@@ -43,7 +43,7 @@ pub(super) struct Parked {
     changes: Changes,
     bolts: Vec<super::lightning::Bolt>,
     pathfinder: SearchScratch,
-    views_changed: bool,
+    pub(super) views_changed: bool,
     /// The tick it was last seen with a player or a chunk.
     last_used: u64,
 }
@@ -93,12 +93,13 @@ impl Game {
                 }
                 let world = self.world.open_dimension(dimension);
                 world.difficulty_changed(self.world.difficulty());
+                let update_limit = self.shared.config.max_chained_neighbour_updates;
                 self.parked.push(Parked {
                     entities: Entities::new(world.mob_registry()),
                     world,
                     players: Vec::new(),
                     entity_chunks: HashMap::new(),
-                    changes: Changes::default(),
+                    changes: Changes::with_update_limit(update_limit),
                     bolts: Vec::new(),
                     pathfinder: SearchScratch::default(),
                     views_changed: false,
@@ -204,6 +205,24 @@ impl Game {
         self.all_players().count()
     }
 
+    /// Tells the network side who is playing.
+    pub(super) fn publish_players(&self) {
+        let online = &self.shared.online;
+        online.store(self.online(), std::sync::atomic::Ordering::Relaxed);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let listed = self.all_players().map(|p| {
+                let listed = p.client.listed;
+                listed.then(|| (p.uuid, p.name.as_str().into()))
+            });
+            *self
+                .shared
+                .listed
+                .write()
+                .expect("player list lock poisoned") = listed.collect();
+        }
+    }
+
     /// Sends a packet to the players in one dimension.
     pub(super) fn broadcast_in<P: Clientbound>(&self, dimension: Dimension, packet: &P) {
         let players = if self.dimension() == dimension {
@@ -266,10 +285,14 @@ impl Game {
         }
     }
 
-    /// Closes the dimensions, other than the overworld, that have been
-    /// empty for a while: an empty dimension should cost nothing. Their
-    /// last writes finish on a thread of their own.
     pub(super) fn close_idle_dimensions(&mut self) {
+        self.close_dimensions_empty_for(CLOSE_AFTER_TICKS);
+    }
+
+    /// Closes the dimensions, other than the overworld, that have been
+    /// empty for `wait` ticks: an empty dimension should cost nothing. Their
+    /// last writes finish on a thread of their own.
+    pub(super) fn close_dimensions_empty_for(&mut self, wait: u64) {
         #[cfg(not(target_arch = "wasm32"))]
         self.closing.retain(|(_, thread)| !thread.is_finished());
         let ticks = self.ticks;
@@ -277,7 +300,7 @@ impl Game {
         while index < self.parked.len() {
             let parked = &mut self.parked[index];
             let dimension = parked.world.dimension();
-            if !parked.players.is_empty()
+            let in_use = !parked.players.is_empty()
                 || !parked.world.is_idle()
                 || !parked.entities.is_empty()
                 // Removals to write, or copies that have to wait for another
@@ -285,11 +308,11 @@ impl Game {
                 || !parked.entity_chunks.is_empty()
                 || !parked.world.homes().is_settled()
                 || dimension == Dimension::Overworld
-                || self.later.iter().any(|command| command.is_in(dimension))
-            {
+                || self.later.iter().any(|command| command.is_in(dimension));
+            if in_use {
                 parked.last_used = ticks;
             }
-            if ticks - parked.last_used < CLOSE_AFTER_TICKS {
+            if in_use || ticks - parked.last_used < wait {
                 index += 1;
                 continue;
             }

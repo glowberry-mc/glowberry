@@ -5,15 +5,12 @@ use glowberry_data::{
     property::{BOTTOM, DISTANCE, FACING, OPEN},
     tags,
 };
-use glowberry_protocol::{
-    Text,
-    packets::{
-        block::BlockPos,
-        play::{self, EntityPose, GameMode, MovePlayer},
-    },
+use glowberry_protocol::packets::{
+    block::BlockPos,
+    play::{self, EntityPose, GameMode, MovePlayer},
 };
 
-use super::{Game, Player, survival::Stance};
+use super::{Game, Player, kick, survival::Stance};
 use crate::{
     block,
     entity::{
@@ -22,6 +19,7 @@ use crate::{
         physics::{self, Terrain},
         projectile::{length_squared, touches_fluid, touches_water},
     },
+    host::Instant,
     inventory,
     vitals::DamageKind,
     world::{
@@ -29,6 +27,8 @@ use crate::{
         chunk::{Chunk, ChunkPos},
     },
 };
+
+const INVALID_MOVEMENT: &str = "multiplayer.disconnect.invalid_player_movement";
 
 /// Most moves, including the support and clearance checks, stay in one chunk.
 struct Nearby<'a> {
@@ -558,11 +558,7 @@ impl Game {
         // client tick, cleared only by client_tick_end.
         if player.motion.flags & POSITION_RECEIVED != 0 {
             let conn = player.conn;
-            player.send(&play::Disconnect(&Text::translate(
-                "multiplayer.disconnect.invalid_player_movement",
-                [],
-            )));
-            self.leave(conn, None);
+            self.leave(conn, Some(kick(INVALID_MOVEMENT)));
             return false;
         }
         player.motion.flags |= POSITION_RECEIVED;
@@ -582,7 +578,7 @@ impl Game {
                 .is_some_and(|p| p.iter().any(|v| !v.is_finite() || v.abs() > 3.0e7))
         {
             let conn = player.conn;
-            self.leave(conn, Some("Invalid move player packet received"));
+            self.leave(conn, Some(kick(INVALID_MOVEMENT)));
             return;
         }
         if player.controls.vehicle != 0 {
@@ -620,6 +616,7 @@ impl Game {
                 return;
             }
             player.position = position;
+            player.last_active = Instant::now();
         }
         if let Some([yaw, pitch]) = movement.rotation {
             player.yaw = yaw;

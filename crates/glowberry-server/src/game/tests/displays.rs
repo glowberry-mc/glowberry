@@ -9,7 +9,7 @@ use super::{
 use crate::{
     entity::{
         ITEMS, PROPS, Slot,
-        prop::{Kind, NAMES, forget},
+        prop::{Kind, NAMES, Prop, flag, forget},
         saved::StoredEntity,
     },
     game::commands::{console, probe_block, probe_run, probe_tag},
@@ -205,6 +205,12 @@ fn is_prop(kind: &str) -> bool {
     NAMES
         .iter()
         .any(|name| name.strip_prefix("minecraft:") == Some(kind))
+}
+
+/// The recording's players had no chunks to go by.
+fn in_view(prop: &Prop, player: &Player) -> bool {
+    let away = |axis: usize| (prop.pos[axis] - player.position[axis]).powi(2);
+    !prop.is(flag::REMOVED) && !prop.is_marker() && away(0) + away(2) <= 160_f64.powi(2)
 }
 
 impl Replay {
@@ -612,9 +618,7 @@ impl Replay {
         for slot in self.props() {
             let prop = self.game.entities.prop(slot);
             for player in &mut self.game.players {
-                if crate::game::props::visible(prop, player, 160.0)
-                    && player.tracking.insert(prop.id)
-                {
+                if in_view(prop, player) && player.tracking.insert(prop.id) {
                     for packet in crate::game::props::pairing(prop) {
                         player.send_bytes(packet);
                     }
@@ -628,9 +632,7 @@ impl Replay {
         for slot in self.props() {
             let prop = self.game.entities.prop(slot);
             for player in &mut self.game.players {
-                if !crate::game::props::visible(prop, player, 160.0)
-                    && player.tracking.remove(&prop.id)
-                {
+                if !in_view(prop, player) && player.tracking.remove(&prop.id) {
                     player.send(&play::RemoveEntities(&[prop.id]));
                 }
             }

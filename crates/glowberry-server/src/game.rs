@@ -6,7 +6,6 @@ use std::{
     net::IpAddr,
     sync::{
         Arc,
-        atomic::Ordering,
         mpsc::{Receiver, TryRecvError},
     },
     time::{Duration, SystemTime},
@@ -130,6 +129,8 @@ mod movement;
 mod ominous;
 mod orbs;
 mod pace;
+#[cfg(not(target_arch = "wasm32"))]
+mod pause;
 mod pearls;
 #[cfg(feature = "plugins")]
 mod plugins;
@@ -185,6 +186,9 @@ pub enum Event {
     Leave {
         conn: ConnId,
     },
+    /// Something waits in another queue, in case the game thread sleeps.
+    #[cfg(not(target_arch = "wasm32"))]
+    Wake,
 }
 
 pub struct Joining {
@@ -212,13 +216,24 @@ const MAX_BATCHES_IN_FLIGHT: u32 = 10;
 const AUTOSAVE_SECONDS: f64 = 300.0;
 const STATUS_INTERVAL: Duration = Duration::from_secs(60);
 
+/// Why a player is disconnected, by its translation key.
+fn kick(key: &'static str) -> Text {
+    Text::translate(key, [])
+}
+
 /// What the network tasks send the game thread.
 #[cfg(not(target_arch = "wasm32"))]
 pub struct Inbox {
     pub events: Receiver<Event>,
     /// `None` when every remote service is off.
     pub remote: Option<crate::remote::Requests>,
+    /// Lets the console wake the game thread. Weak, since stdin may stay
+    /// open forever and must not keep the event channel alive with it.
+    pub bell: std::sync::Weak<std::sync::mpsc::Sender<Event>>,
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+use crate::watchdog::Watched;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run(
@@ -249,9 +264,8 @@ pub fn run(
     #[cfg(feature = "plugins")]
     game.load_plugins();
     commands::functions::load(&mut game);
-    // Stdin may stay open forever. Its sender must not keep the network
-    // event channel alive during shutdown.
     let (lines, console) = std::sync::mpsc::sync_channel(32);
+    let bell = inbox.bell.clone();
     std::thread::Builder::new()
         .name("console".into())
         .spawn(move || {
@@ -259,12 +273,18 @@ pub fn run(
                 if lines.send(line).is_err() {
                     break;
                 }
+                if let Some(events) = bell.upgrade() {
+                    let _ = events.send(Event::Wake);
+                }
             }
         })
         .expect("starting console");
     let _ = started.send(());
     drop(started);
-    if let Err(cause) = catch_unwind(AssertUnwindSafe(|| run_loop(&mut game, inbox, console))) {
+    let ended = catch_unwind(AssertUnwindSafe(|| run_loop(&mut game, inbox, console)));
+    // The last save takes as long as it takes.
+    game.watch(Watched::rest);
+    if let Err(cause) = ended {
         let _ = failure.send(true);
         // A tick can unwind halfway through moving a player or changing
         // blocks. Only finish snapshots taken before the interruption.
@@ -276,8 +296,12 @@ pub fn run(
 
 #[cfg(not(target_arch = "wasm32"))]
 fn run_loop(game: &mut Game, inbox: Inbox, console: Receiver<String>) {
-    let Inbox { events, mut remote } = inbox;
+    let Inbox {
+        events, mut remote, ..
+    } = inbox;
     use std::time::Instant;
+    // Only now that everything has loaded.
+    game.watched = game.shared.config.max_tick_time.map(Watched::new);
     let mut next_tick = Instant::now();
     // Time spent on packets and other events since the last tick, which
     // counts towards the next one as it would in vanilla.
@@ -285,6 +309,7 @@ fn run_loop(game: &mut Game, inbox: Inbox, console: Receiver<String>) {
     loop {
         let now = Instant::now();
         if now >= next_tick {
+            game.watch(Watched::begin);
             if !game.handle_queued(&events) {
                 return;
             }
@@ -305,6 +330,7 @@ fn run_loop(game: &mut Game, inbox: Inbox, console: Receiver<String>) {
                 commands::remote::poll(game, requests);
             }
             let began_tick = Instant::now();
+            game.consider_pause();
             game.tick();
             game.record_tick(now.elapsed() + std::mem::take(&mut handling));
             let interval = game.pace.interval();
@@ -313,6 +339,15 @@ fn run_loop(game: &mut Game, inbox: Inbox, console: Receiver<String>) {
             if next_tick < began_tick {
                 next_tick = began_tick + interval;
             }
+            if let Some(time) = game.rest() {
+                game.watch(Watched::rest);
+                if !handle_next(game, &events, time, &mut handling) {
+                    return;
+                }
+                next_tick = Instant::now();
+                continue;
+            }
+            game.watch(Watched::end);
             while game.waits_for_clients(began_tick.elapsed()) {
                 if !handle_next(game, &events, Duration::from_millis(1), &mut handling) {
                     return;
@@ -337,10 +372,17 @@ fn handle_next(
     handling: &mut Duration,
 ) -> bool {
     use std::sync::mpsc::RecvTimeoutError;
-    match events.recv_timeout(wait) {
+    let event = if wait == Duration::MAX {
+        events.recv().map_err(RecvTimeoutError::from)
+    } else {
+        events.recv_timeout(wait)
+    };
+    match event {
         Ok(event) => {
             let began = std::time::Instant::now();
+            game.watch(Watched::begin);
             game.handle(event);
+            game.watch(Watched::end);
             *handling += began.elapsed();
             true
         }
@@ -383,6 +425,11 @@ pub(crate) struct Game {
     /// The last minute of tick times, for the status line.
     tick_times: stats::TickTimes,
     pace: pace::Pace,
+    #[cfg(not(target_arch = "wasm32"))]
+    pause: pause::Pause,
+    /// Told when the game thread is at work, if `max-tick-time` is on.
+    #[cfg(not(target_arch = "wasm32"))]
+    watched: Option<Watched>,
     status_at: Instant,
     /// When management clients were last sent the server's state.
     #[cfg(not(target_arch = "wasm32"))]
@@ -484,6 +531,8 @@ pub(crate) struct Player {
     statistics: player_data::Statistics,
     beacon: scoreboard::Beacon,
     keep_alive_sent: Instant,
+    /// When the player last did something, for `player-idle-timeout`.
+    last_active: Instant,
     keep_alive_pending: Option<i64>,
     command_spam: i32,
     chat_spam: i32,
@@ -866,6 +915,7 @@ impl Game {
             .expect("vanilla has the chat chat type") as i32;
         let entities = Entities::new(world.mob_registry());
         let rules = world.block_rules.clone();
+        let update_limit = shared.config.max_chained_neighbour_updates;
         Self {
             #[cfg(not(target_arch = "wasm32"))]
             filter: filter::Worker::new(&shared.config),
@@ -881,6 +931,10 @@ impl Game {
             shared,
             // Vanilla freezes the debug world each time it starts.
             pace: pace::Pace::new(world.is_debug()),
+            #[cfg(not(target_arch = "wasm32"))]
+            pause: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            watched: None,
             world,
             players: Vec::new(),
             views_changed: false,
@@ -917,7 +971,7 @@ impl Game {
             plugin_reload: None,
             guest: None,
             rules,
-            changes: Changes::default(),
+            changes: Changes::with_update_limit(update_limit),
             autosave: true,
             next_autosave: (AUTOSAVE_SECONDS * f64::from(pace::NORMAL)) as u64,
             entities,
@@ -957,6 +1011,11 @@ impl Game {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn watch(&mut self, what: fn(&mut Watched)) {
+        self.watched.as_mut().map(what);
+    }
+
     /// Bound this pass so active connections cannot keep the next tick out.
     /// Returns false once the last sender has gone away.
     fn handle_queued(&mut self, events: &Receiver<Event>) -> bool {
@@ -972,6 +1031,8 @@ impl Game {
 
     fn handle(&mut self, event: Event) {
         match event {
+            #[cfg(not(target_arch = "wasm32"))]
+            Event::Wake => {}
             Event::Join(joining) => self.begin_join(joining),
             Event::Leave { conn } => {
                 self.joining.retain(|j| j.conn != conn);
@@ -1046,7 +1107,7 @@ impl Game {
             .find(|p| p.uuid == joining.uuid)
             .map(|p| p.conn);
         if let Some(old) = old {
-            self.leave(old, Some("You logged in from another location"));
+            self.leave(old, Some(kick("multiplayer.disconnect.duplicate_login")));
         }
         // Dropping a waiting connection's queue closes it.
         self.joining.retain(|j| j.uuid != joining.uuid);
@@ -1222,6 +1283,7 @@ impl Game {
             statistics,
             beacon: Default::default(),
             keep_alive_sent: Instant::now(),
+            last_active: Instant::now(),
             keep_alive_pending: None,
             command_spam: 0,
             chat_spam: 0,
@@ -1406,7 +1468,7 @@ impl Game {
         self.watch_player(index);
         self.restore_vehicle(index);
         self.tick_advancements(index, true);
-        self.shared.online.store(self.online(), Ordering::Relaxed);
+        self.publish_players();
         if !guest_join
             .is_some_and(|(conn, uuid, name)| self.guest_player_join(conn, uuid, &name, first_join))
         {
@@ -1690,7 +1752,7 @@ impl Game {
     }
 
     /// Removes a player. With a reason, they are kicked with that message.
-    fn leave(&mut self, conn: ConnId, kick_reason: Option<&str>) {
+    fn leave(&mut self, conn: ConnId, kick_reason: Option<Text>) {
         let Some(index) = self.locate(conn) else {
             return;
         };
@@ -1705,7 +1767,7 @@ impl Game {
         self.flush_scores();
         let mut player = self.remove_player(index, was_sleeping);
         if let Some(reason) = kick_reason {
-            player.send(&play::Disconnect(&Text::plain(reason.to_owned())));
+            player.send(&play::Disconnect(&reason));
         }
         // From here the file is the only home of a mount that leaves too.
         if let Some(root) = Self::player_tree(&self.entities, &player) {
@@ -1728,7 +1790,7 @@ impl Game {
         self.notices.send_with("players/left", || {
             notices::player(player.uuid, &player.name)
         });
-        self.shared.online.store(self.online(), Ordering::Relaxed);
+        self.publish_players();
         self.broadcast(&play::PlayerInfoRemove(&[player.uuid]));
         self.broadcast(&play::RemoveEntities(&[player.entity_id]));
         let message = Text::translate(
@@ -2070,6 +2132,9 @@ impl Game {
             _ => {}
         }
         let player = &mut self.players[index];
+        if packet.is_activity() {
+            player.last_active = Instant::now();
+        }
         if player.credits_pending {
             match packet {
                 play::Serverbound::ClientCommand(play::ClientCommand::Respawn) => {
@@ -2096,7 +2161,7 @@ impl Game {
                     player.keep_alive_pending = None;
                 } else {
                     let conn = player.conn;
-                    self.leave(conn, Some("Invalid keepalive reply"));
+                    self.leave(conn, Some(Text::plain("Invalid keepalive reply")));
                 }
             }
             play::Serverbound::ChunkBatchReceived { chunks_per_tick } => {
@@ -2116,6 +2181,9 @@ impl Game {
                 let center = self.players[index].view.center;
                 let view = self.view_for(center, info.view_distance);
                 self.set_view(index, view);
+                if info.listed != old.listed {
+                    self.publish_players();
+                }
             }
             play::Serverbound::Chat(input) => {
                 self.chat_input(index, &input.text, false, Some(&input))
@@ -2504,7 +2572,7 @@ impl Game {
         let player = &mut self.players[index];
         if sequence < 0 {
             let conn = player.conn;
-            self.leave(conn, Some("Network Protocol Error"));
+            self.leave(conn, Some(Text::plain("Network Protocol Error")));
             return;
         }
         player.ack = Some(player.ack.map_or(sequence, |ack| ack.max(sequence)));
@@ -2548,7 +2616,7 @@ impl Game {
         let (min_y, max_y) = (self.world.min_y(), self.world.max_y());
         let hit = packet.hit;
         let pos = hit.pos;
-        let Some(player) = self.players.get(index) else {
+        let Some(player) = self.players.get_mut(index) else {
             return;
         };
         if !player.actor().can_reach(pos) {
@@ -2560,6 +2628,8 @@ impl Game {
             warn!(name = %player.name, ?location, ?pos, "rejected a click too far from its block");
             return;
         }
+        player.last_active = Instant::now();
+        let player = &*player;
         let too_high = || build_limit_message("build.tooHigh", max_y);
         let mut messages = Vec::new();
         let mut effects_out = Vec::new();
@@ -2798,6 +2868,13 @@ impl Game {
         // Vanilla flushes block changes before player use. A stroke appears
         // in the next batch, whereas scheduled decay appears in this one.
         let batch = std::mem::take(&mut self.changes.chunks);
+        if let Some(pos) = self.changes.take_dropped() {
+            warn!(
+                "one block change set off more than max-chained-neighbor-updates allows. Skipped \
+                 the rest, starting at {}, {}, {}",
+                pos.x, pos.y, pos.z
+            );
+        }
         for pos in self.world.brush_previews.drain(..) {
             self.changes.record(pos, true);
         }
@@ -3253,19 +3330,25 @@ impl Game {
 
         let now = Instant::now();
         let mut timed_out = Vec::new();
+        let idle = u64::try_from(self.shared.config.player_idle_timeout.get()).unwrap_or(0);
+        let idle = Duration::from_secs(idle * 60);
         for player in &mut self.players {
             player.command_spam = (player.command_spam - 1).max(0);
             player.chat_spam = (player.chat_spam - 1).max(0);
             player.creative_drop_spam = player.creative_drop_spam.saturating_sub(1);
             if player.floating_too_long(self.shared.config.allow_flight.get()) {
-                timed_out.push((player.conn, "Flying is not enabled on this server"));
+                timed_out.push((player.conn, "multiplayer.disconnect.flying"));
+                continue;
+            }
+            if !idle.is_zero() && now - player.last_active > idle {
+                timed_out.push((player.conn, "multiplayer.disconnect.idling"));
                 continue;
             }
             if now - player.keep_alive_sent < KEEP_ALIVE_INTERVAL {
                 continue;
             }
             if player.keep_alive_pending.is_some() {
-                timed_out.push((player.conn, "Timed out"));
+                timed_out.push((player.conn, "disconnect.timeout"));
             } else {
                 let id = (now - self.started).as_millis() as i64;
                 player.keep_alive_pending = Some(id);
@@ -3274,7 +3357,7 @@ impl Game {
             }
         }
         for (conn, reason) in timed_out {
-            self.leave(conn, Some(reason));
+            self.leave(conn, Some(kick(reason)));
         }
 
         if self.ticks.is_multiple_of(20) {
@@ -3290,6 +3373,8 @@ impl Game {
     /// and the level's files are handed over now; the chunks follow a few
     /// a tick, each as it stands now (see `world/chunks.rs`).
     pub(crate) fn save(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.saved_in_pause();
         self.notices.send("server/saving");
         self.saving = true;
         let here = self.dimension();
@@ -3318,8 +3403,13 @@ impl Game {
     /// its server thread until the writes are through. The autosave and a
     /// plain `save-all` never wait like this.
     pub(crate) fn save_and_flush(&mut self) {
+        // However long the disk takes, it isn't a hung tick.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.watch(Watched::end);
         self.save();
         self.flush_dimensions();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.watch(Watched::begin);
         self.drop_left_copies();
     }
 
@@ -3552,6 +3642,8 @@ pub(crate) mod tests {
     mod paintings;
     mod scoreboard;
     mod selectors;
+    #[cfg(not(target_arch = "wasm32"))]
+    mod settings;
     #[cfg(not(target_arch = "wasm32"))]
     mod signed_chat;
     mod springs;

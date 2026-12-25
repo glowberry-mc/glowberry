@@ -30,7 +30,7 @@ use crate::{
     block::{Placing, UseResult},
     enchantments,
     entity::{
-        CARTS, Entities, STANDS, Slot,
+        CARTS, STANDS, Slot,
         cart::Kind,
         current::Immersion,
         intersects,
@@ -974,12 +974,4 @@ impl Game {
             self.broadcast_entity(id, body);
         }
     }
-}
-
-pub(super) fn visible(entities: &Entities, slot: Slot, player: &super::Player, range: f64) -> bool {
-    let stand = entities.stand(slot);
-    let range = range.min(160.0);
-    !stand.removed()
-        && (stand.pos[0] - player.position[0]).abs() <= range
-        && (stand.pos[2] - player.position[2]).abs() <= range
 }

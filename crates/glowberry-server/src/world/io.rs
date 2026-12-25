@@ -524,7 +524,7 @@ impl Io {
                 let worker = Worker::new(
                     world,
                     dimension,
-                    RegionStorage::new(regions, Compression::default(), MAX_OPEN_REGIONS),
+                    RegionStorage::new(regions, homes.regions, MAX_OPEN_REGIONS),
                     EntityStorage::new(&folder, mobs, homes),
                     Generation::new(terrain, threads, done),
                     zoom_seed,
@@ -876,6 +876,7 @@ impl Worker {
                     }
                     self.failed |= !self.entities.retry();
                     self.flush_writes(&requests);
+                    self.sync_regions();
                     let _ = done.send(());
                     continue;
                 }
@@ -961,6 +962,17 @@ impl Worker {
             };
             if let Generation::Staged(pipeline) = &self.generation {
                 pipeline.submit_save(job);
+            }
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    /// Waits for writes that `sync-chunk-writes=false` let through.
+    fn sync_regions(&mut self) {
+        for result in [self.storage.sync(), self.entities.sync()] {
+            if let Err(error) = result {
+                tracing::error!(%error, "could not wait for chunks to reach the disk");
+                self.failed = true;
             }
         }
     }
@@ -1341,6 +1353,8 @@ impl Worker {
                 while !self.order.is_empty() {
                     self.write_next();
                 }
+                #[cfg(not(target_arch = "wasm32"))]
+                self.sync_regions();
                 // The game thread may have stopped waiting.
                 let _ = done.send(());
             }

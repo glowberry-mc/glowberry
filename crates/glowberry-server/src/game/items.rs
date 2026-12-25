@@ -24,7 +24,6 @@ use crate::{
 };
 
 /// Items are tracked to players within 6 chunks, as in vanilla.
-const TRACKING_RANGE: f64 = 96.0;
 /// Positions closer than this to what viewers have aren't worth sending.
 pub(super) const MIN_MOVE_SQ: f64 = 7.629_394_5e-6;
 
@@ -226,6 +225,7 @@ impl Game {
 
     /// Pair newly visible entities once, then broadcast their changes.
     pub(super) fn sync_entities(&mut self) {
+        let percentage = self.shared.config.entity_broadcast_range.get();
         for player in &mut self.players {
             let mut gone = Vec::new();
             let entities = &self.entities;
@@ -233,11 +233,11 @@ impl Game {
             for &id in &player_view.tracking {
                 if !entities
                     .by_id(id)
-                    .is_some_and(|slot| visible(entities, slot, player_view))
+                    .is_some_and(|slot| visible(entities, slot, player_view, percentage))
                     && !entities
                         .links
                         .knot(id)
-                        .is_some_and(|k| super::leads::knot_visible(k, player_view))
+                        .is_some_and(|k| super::leads::knot_visible(k, player_view, percentage))
                 {
                     gone.push(id);
                 }
@@ -251,7 +251,7 @@ impl Game {
             }
         }
 
-        self.sync_knots();
+        self.sync_knots(percentage);
         for index in 0..self.entities.len() {
             let slot = self.entities.at(index);
             if slot.pool() == PROPS && self.entities.prop(slot).is_marker() {
@@ -265,7 +265,8 @@ impl Game {
             for player in &mut self.players {
                 if player.tracking.contains(&id) {
                     has_viewers = true;
-                } else if visible(entities, slot, player) && player.out.can_send_bulk() {
+                } else if visible(entities, slot, player, percentage) && player.out.can_send_bulk()
+                {
                     has_viewers = true;
                     player.tracking.insert(id);
                     if slot.is_mob() && entities.mob(slot).ty.hooks.boss_bar.is_some() {
@@ -391,66 +392,68 @@ impl Game {
     }
 }
 
-fn visible(entities: &Entities, slot: Slot, player: &super::Player) -> bool {
-    let range = f64::from((player.view.radius - 1) * 16);
-    let (_, _, [x, _, z]) = entities.identity(slot);
-    if !player.chunks.sent.contains(&ChunkPos::containing(x, z)) {
+/// How far away players hear of each kind of entity, in blocks, before
+/// `entity-broadcast-range-percentage`. `None` for what is never shown.
+fn tracking_range(entities: &Entities, slot: Slot) -> Option<f64> {
+    use crate::entity::*;
+    Some(match slot.pool() {
+        ITEMS | ORBS | FANGS => 96.,
+        ARROWS | FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES | BOBBERS | EYES => 64.,
+        CRYSTALS => 256.,
+        CARTS | OMINOUS_ITEMS => 128.,
+        FALLING_BLOCKS | FRAMES | PAINTINGS | CUSHIONS | BOATS | TNT | CLOUDS | STANDS => 160.,
+        PROPS if entities.prop(slot).is_marker() => return None,
+        PROPS => 160.,
+        _ => entities.mob(slot).ty.tracking_range,
+    })
+}
+
+/// How far a vehicle is heard of for the sake of whoever is on it, at any
+/// height. Players count for the most.
+fn riders_range(entities: &Entities, vehicle: i32) -> f64 {
+    let ranges = entities.links.riders(vehicle).map(|id| {
+        let own = match entities.by_id(id) {
+            Some(slot) => tracking_range(entities, slot).unwrap_or(0.),
+            None => 512.,
+        };
+        own.max(riders_range(entities, id))
+    });
+    ranges.fold(0., f64::max)
+}
+
+/// Whether something heard of from this far away reaches a player, at
+/// `entity-broadcast-range-percentage` and within their view.
+pub(super) fn in_range(
+    player: &super::Player,
+    [x, _, z]: [f64; 3],
+    range: f64,
+    percentage: u16,
+) -> bool {
+    let range = (range * f64::from(percentage) / 100.).floor();
+    let range = range.min(f64::from(player.view.radius * 16));
+    let [px, _, pz] = player.position;
+    (x - px).powi(2) + (z - pz).powi(2) <= range.powi(2)
+}
+
+/// Whether a player should have this entity: in a chunk they have, inside
+/// their view and near enough for its kind or a rider's. A display's own
+/// view range is for the client to go by.
+pub(super) fn visible(
+    entities: &Entities,
+    slot: Slot,
+    player: &super::Player,
+    percentage: u16,
+) -> bool {
+    let (id, _, pos) = entities.identity(slot);
+    let [x, _, z] = pos;
+    if !player.chunks.sent.contains(&ChunkPos::containing(x, z)) || entities.removed(slot) {
         return false;
     }
-    match slot.pool() {
-        ITEMS => {
-            let [px, _, pz] = player.position;
-            !entities.item(slot).removed
-                && (x - px).powi(2) + (z - pz).powi(2) <= range.min(TRACKING_RANGE).powi(2)
-        }
-        ORBS => entities.orb(slot).count > 0 && entities.orb(slot).visible(player),
-        ARROWS => super::projectiles::visible(entities.arrow(slot), player, range),
-        FALLING_BLOCKS => {
-            super::falling_blocks::visible(entities.falling_block(slot), player, range)
-        }
-        CRYSTALS => {
-            !entities.removed(slot)
-                && (x - player.position[0]).abs() <= range.min(256.0)
-                && (z - player.position[2]).abs() <= range.min(256.0)
-        }
-        crate::entity::FRAMES
-        | crate::entity::PAINTINGS
-        | crate::entity::CUSHIONS
-        | crate::entity::BOATS => {
-            !entities.removed(slot)
-                && (x - player.position[0]).abs() <= range.min(160.)
-                && (z - player.position[2]).abs() <= range.min(160.)
-        }
-        crate::entity::CARTS => {
-            !entities.removed(slot)
-                && (x - player.position[0]).abs() <= range.min(128.)
-                && (z - player.position[2]).abs() <= range.min(128.)
-        }
-        TNT => super::tnt::visible(entities.tnt(slot), player, range),
-        FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => {
-            super::fireballs::visible(entities.fireball(slot), player, range)
-        }
-        CLOUDS => {
-            let cloud = entities.cloud(slot);
-            !cloud.removed
-                && (cloud.pos[0] - player.position[0]).abs() <= range.min(160.0)
-                && (cloud.pos[2] - player.position[2]).abs() <= range.min(160.0)
-        }
-        BOBBERS => super::fishing::visible(entities.bobber(slot), player, range),
-        crate::entity::FANGS => {
-            let f = entities.fangs(slot);
-            !entities.removed(slot)
-                && (f.pos[0] - player.position[0]).abs() <= range.min(96.)
-                && (f.pos[2] - player.position[2]).abs() <= range.min(96.)
-        }
-        crate::entity::OMINOUS_ITEMS => {
-            super::ominous::visible(entities.ominous_item(slot), player, range)
-        }
-        EYES => super::eyes::visible(entities.eye(slot), player, range),
-        crate::entity::STANDS => super::stands::visible(entities, slot, player, range),
-        PROPS => super::props::visible(entities.prop(slot), player, range),
-        _ => entities.mob(slot).visible_from(player.position, range),
-    }
+    tracking_range(entities, slot).is_some_and(|range| {
+        in_range(player, pos, range, percentage)
+            || entities.links.any_riders()
+                && in_range(player, pos, riders_range(entities, id), percentage)
+    })
 }
 
 /// What a player needs when an entity comes into view.

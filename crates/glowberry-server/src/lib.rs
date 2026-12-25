@@ -45,6 +45,8 @@ mod recipe_book;
 mod remote;
 mod rng;
 mod vitals;
+#[cfg(not(target_arch = "wasm32"))]
+mod watchdog;
 mod world;
 
 use std::{
@@ -69,6 +71,12 @@ pub(crate) struct Shared {
     pub config: Config,
     /// Players in the play phase, for the server list.
     pub online: AtomicUsize,
+    /// Those players, for the names a server list shows.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub listed: RwLock<Vec<net::Listed>>,
+    /// The icon a server list shows, as a `data:` address.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub icon: Option<Box<str>>,
     /// Identifies this server run to clients.
     #[cfg(not(target_arch = "wasm32"))]
     pub session_id: Uuid,
@@ -211,8 +219,9 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
             tracing::warn!("No player certificate keys available, secure chat is disabled");
         }
     }
+    let (events, receiver) = std::sync::mpsc::channel();
     // Before the world opens, since a mistake in the settings ends here.
-    let (services, remote) = match remote::Services::new(&config) {
+    let (services, remote) = match remote::Services::new(&config, &events) {
         Ok(services) => services.unzip(),
         Err(message) => {
             error!("{message}");
@@ -270,9 +279,13 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
         .install_events(Arc::get_mut(&mut world.block_rules).expect("rules are not yet shared"));
     // Only a new world needed them, and they can be long.
     config.generator_settings = String::new();
+    config.initial_enabled_packs = Vec::new();
+    config.initial_disabled_packs = Vec::new();
     let shared = Arc::new(Shared {
+        icon: net::icon(&config.world),
         config,
         online: AtomicUsize::new(0),
+        listed: RwLock::default(),
         session_id: Uuid::new_v4(),
         admin: RwLock::new(admin),
         shutdown: Notify::new(),
@@ -282,9 +295,10 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
     // freed heap that chunks, allocated on other threads, never reuse.
     memory::trim();
 
-    let (events, receiver) = std::sync::mpsc::channel();
+    let bell = Arc::new(events.clone());
     let improved_carts = world.cart_speed_limit().is_some();
     let game_shared = shared.clone();
+    let weak_bell = Arc::downgrade(&bell);
     let guest_payloads = matches!(launch_plan, guest_launcher::LaunchPlan::Tier1 { .. });
     // A guest owns thread-local state. Wait for that thread to finish
     // initialisation before accepting connections to a modded server.
@@ -299,6 +313,7 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
                 game::Inbox {
                     events: receiver,
                     remote,
+                    bell: weak_bell,
                 },
                 world,
                 registrations.after_break,
@@ -353,6 +368,7 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
     // Dropping the runtime drops every connection and with them the last
     // event senders, which tells the game thread to save and stop.
     drop(runtime);
+    drop(bell);
     if game.join().is_err() {
         // The panic hook already reported the cause and location.
         return ExitCode::FAILURE;

@@ -7,6 +7,7 @@ use std::{
     net::{Ipv4Addr, SocketAddr},
     ops::Range,
     path::PathBuf,
+    time::Duration,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
@@ -16,7 +17,7 @@ use std::{
     path::Path,
 };
 
-use glowberry_anvil::Difficulty;
+use glowberry_anvil::{Compression, Difficulty};
 use glowberry_protocol::packets::play::GameMode;
 use serde::{Deserialize, de::IgnoredAny};
 
@@ -28,6 +29,19 @@ pub struct Config {
     pub motd: Live<String>,
     pub contact: Option<String>,
     pub max_players: Live<usize>,
+    /// Answer server lists at all.
+    pub status_replies: Live<bool>,
+    /// Answer pings from clients older than the current protocol.
+    pub legacy_status: bool,
+    /// Leave names out of the server list.
+    pub hide_online_players: Live<bool>,
+    /// Name players' addresses in the log.
+    pub log_ips: bool,
+    /// Ask the session server whether a player authenticated from the
+    /// address they connect from.
+    pub prevent_proxy_connections: bool,
+    /// Packets a second before a client is disconnected. Zero has no limit.
+    pub rate_limit: u32,
     /// New connections per source address before throttling. Zero disables it.
     pub connection_burst: u32,
     /// Chunks around each player that are sent to the client.
@@ -52,6 +66,19 @@ pub struct Config {
     pub text_filtering_config: String,
     pub text_filtering_version: i32,
     pub allow_flight: Live<bool>,
+    /// Minutes without a sign of life before a player is disconnected. Zero
+    /// or less never does.
+    pub player_idle_timeout: Live<i32>,
+    /// Seconds without a player before the world stands still. Zero or less
+    /// never does.
+    pub pause_when_empty_seconds: Live<i32>,
+    /// The longest a tick may take in milliseconds before the watchdog ends
+    /// the server. `None` runs no watchdog.
+    pub max_tick_time: Option<Duration>,
+    /// Neighbour updates one block change may set off. Negative has no limit.
+    pub max_chained_neighbour_updates: i32,
+    /// How far away players see entities, as a percentage of the usual.
+    pub entity_broadcast_range: Live<u16>,
     pub whitelist_enabled: bool,
     pub enforce_whitelist: Live<bool>,
     pub broadcast_console_to_ops: bool,
@@ -103,6 +130,13 @@ pub struct Config {
     pub force_game_mode: Live<bool>,
     /// Enable `hardcore` when creating a world. Existing worlds keep their setting.
     pub hardcore: bool,
+    /// How chunks are compressed as they are saved. Reading takes any kind.
+    pub region_compression: Compression,
+    /// Wait for each chunk to reach the disk.
+    pub sync_chunk_writes: bool,
+    /// Data packs a new world starts with, and those it starts without.
+    pub initial_enabled_packs: Vec<String>,
+    pub initial_disabled_packs: Vec<String>,
     /// Shows tick time, chunk generation and memory under the player list,
     /// for watching a test server. Vanilla has no such thing.
     pub tab_stats: bool,
@@ -518,6 +552,14 @@ impl Config {
                 .try_into()
                 .map(usize::into)
                 .map_err(|_| "max-players must be at least 0")?,
+            status_replies: flag(file, "enable-status", true)?.into(),
+            legacy_status: flag(file, "enable-legacy-status", true)?,
+            hide_online_players: flag(file, "hide-online-players", false)?.into(),
+            log_ips: flag(file, "log-ips", true)?,
+            prevent_proxy_connections: flag(file, "prevent-proxy-connections", false)?,
+            rate_limit: number::<i32>(file, "rate-limit", "0")?
+                .max(0)
+                .cast_unsigned(),
             connection_burst,
             view_distance: view_distance.into(),
             simulation_distance: distance_in_chunks(
@@ -566,6 +608,19 @@ impl Config {
                 &file.take("text-filtering-version", "0"),
             )?,
             allow_flight: allow_flight.into(),
+            player_idle_timeout: number::<i32>(file, "player-idle-timeout", "0")?.into(),
+            pause_when_empty_seconds: number::<i32>(file, "pause-when-empty-seconds", "60")?.into(),
+            max_tick_time: match number::<i64>(file, "max-tick-time", "60000")? {
+                ..=0 => None,
+                millis => Some(Duration::from_millis(millis.cast_unsigned())),
+            },
+            max_chained_neighbour_updates: number(file, "max-chained-neighbor-updates", "1000000")?,
+            entity_broadcast_range: broadcast_range(number(
+                file,
+                "entity-broadcast-range-percentage",
+                "100",
+            )?)
+            .into(),
             enforce_whitelist: enforce_whitelist.into(),
             broadcast_console_to_ops,
             rcon,
@@ -613,6 +668,12 @@ impl Config {
             game_mode: parse_game_mode(&game_mode),
             force_game_mode: force_game_mode.into(),
             hardcore,
+            region_compression: region_compression(
+                &file.take("region-file-compression", "deflate"),
+            ),
+            sync_chunk_writes: flag(file, "sync-chunk-writes", true)?,
+            initial_enabled_packs: pack_list(&file.take("initial-enabled-packs", "vanilla")),
+            initial_disabled_packs: pack_list(&file.take("initial-disabled-packs", "")),
             tab_stats: env_text("GLOWBERRY_TAB_STATS")
                 .map(|value| boolean("GLOWBERRY_TAB_STATS", &value))
                 .transpose()?
@@ -679,6 +740,44 @@ where
     T::Err: std::fmt::Display,
 {
     value.trim().parse().map_err(|e| format!("{key}: {e}"))
+}
+
+fn number<T: std::str::FromStr>(
+    file: &mut Properties,
+    key: &str,
+    default: &str,
+) -> Result<T, String>
+where
+    T::Err: std::fmt::Display,
+{
+    parse(key, &file.take(key, default))
+}
+
+fn flag(file: &mut Properties, key: &str, default: bool) -> Result<bool, String> {
+    boolean(key, &file.take(key, if default { "true" } else { "false" }))
+}
+
+/// Vanilla takes the nearest percentage it allows.
+pub fn broadcast_range(percentage: i32) -> u16 {
+    percentage.clamp(10, 1000) as u16
+}
+
+/// As in vanilla, a scheme it doesn't know is reported and deflate used.
+fn region_compression(name: &str) -> Compression {
+    Compression::from_name(name.trim()).unwrap_or_else(|| {
+        tracing::error!(
+            "invalid region-file-compression {name:?}, using deflate: it can be deflate, lz4 or none"
+        );
+        Compression::Deflate
+    })
+}
+
+fn pack_list(names: &str) -> Vec<String> {
+    let names = names.split(',').map(str::trim);
+    names
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 fn distance_in_chunks(key: &str, value: &str) -> Result<u8, String> {
@@ -960,6 +1059,52 @@ mod tests {
         assert!(!original.contains("experimental-end"));
         Config::load_at(&path, true, |_| None).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    }
+
+    #[test]
+    fn values_are_trimmed_limited_and_refused_by_name() {
+        let dir = TestDir::new();
+        let path = dir.0.join(FILE);
+        let load = |text: &str| {
+            fs::write(&path, text).unwrap();
+            Config::load_at(&path, false, |_| None)
+        };
+        let config = load("").unwrap();
+        assert!(config.status_replies.get() && config.legacy_status && config.log_ips);
+        assert!(config.sync_chunk_writes && !config.prevent_proxy_connections);
+        assert_eq!(config.max_tick_time, Some(Duration::from_secs(60)));
+        assert_eq!(config.pause_when_empty_seconds.get(), 60);
+        assert_eq!(config.player_idle_timeout.get(), 0);
+        assert_eq!(config.max_chained_neighbour_updates, 1_000_000);
+        assert_eq!(config.entity_broadcast_range.get(), 100);
+        assert_eq!(config.region_compression, Compression::Deflate);
+
+        let config = load(concat!(
+            "max-tick-time= -1 \n",
+            "pause-when-empty-seconds=-5\n",
+            "entity-broadcast-range-percentage=5\n",
+            "region-file-compression=lz4 \n",
+            "initial-enabled-packs=vanilla, file/a ,,\n",
+        ))
+        .unwrap();
+        assert_eq!(config.max_tick_time, None);
+        assert_eq!(config.pause_when_empty_seconds.get(), -5);
+        assert_eq!(config.entity_broadcast_range.get(), 10);
+        assert_eq!(config.region_compression, Compression::Lz4);
+        assert_eq!(config.initial_enabled_packs, ["vanilla", "file/a"]);
+        let odd = load("region-file-compression=zstd\n").unwrap();
+        assert_eq!(odd.region_compression, Compression::Deflate);
+
+        for key in [
+            "enable-status",
+            "rate-limit",
+            "player-idle-timeout",
+            "max-tick-time",
+            "entity-broadcast-range-percentage",
+        ] {
+            let error = load(&format!("{key}=nonsense\n")).err().unwrap();
+            assert!(error.contains(key), "{error}");
+        }
     }
 
     #[test]

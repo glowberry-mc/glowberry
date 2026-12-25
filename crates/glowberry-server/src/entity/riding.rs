@@ -154,6 +154,10 @@ impl Links {
         self.seats[self.seats_of(vehicle)].iter().map(|&(_, id)| id)
     }
 
+    pub fn any_riders(&self) -> bool {
+        !self.seats.is_empty()
+    }
+
     pub fn lead(&self, mob: i32) -> Option<usize> {
         self.leads.binary_search_by_key(&mob, |link| link.mob).ok()
     }

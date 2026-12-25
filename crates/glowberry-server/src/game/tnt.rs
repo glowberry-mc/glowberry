@@ -12,7 +12,7 @@ use glowberry_protocol::{
 use uuid::Uuid;
 
 use super::{
-    Game, Player,
+    Game,
     explosion::{Explosion, Interaction, Source},
     items::position_sync,
 };
@@ -112,12 +112,6 @@ impl Game {
             );
         }
     }
-}
-
-pub(super) fn visible(entity: &PrimedTnt, player: &Player, range: f64) -> bool {
-    let [x, _, z] = entity.pos;
-    let [px, _, pz] = player.position;
-    !entity.removed && (x - px).abs() <= range.min(160.0) && (z - pz).abs() <= range.min(160.0)
 }
 
 pub(super) fn pairing(entity: &PrimedTnt) -> [Bytes; 2] {

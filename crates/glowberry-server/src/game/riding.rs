@@ -14,6 +14,7 @@ use crate::entity::{
     riding::{Drive, Exit, Steering, Vehicle, put_on_saddle},
     saved::{EntityTree, read_uuid, uuid_words},
 };
+use crate::host::Instant;
 use crate::inventory;
 use crate::vitals::Landing;
 use crate::world::vibrations::Cause;
@@ -125,6 +126,17 @@ fn jump_velocity(mob: &Mob, power: f64) -> f64 {
 
 pub(super) fn contact_push(from: [f64; 3], to: [f64; 3]) -> Option<[f64; 2]> {
     super::push::push_delta(from, to)
+}
+
+impl Player {
+    /// The client moved its vehicle, so the server no longer drives it.
+    /// Steering one counts as being there, sitting in one doesn't.
+    pub(super) fn reported_vehicle(&mut self, delta: [f64; 3]) {
+        self.controls.reported = true;
+        if delta != [0.; 3] {
+            self.last_active = Instant::now();
+        }
+    }
 }
 
 impl Game {
@@ -730,7 +742,7 @@ impl Game {
             });
             return;
         }
-        self.players[index].controls.reported = true;
+        self.players[index].reported_vehicle(delta);
         let mob = self.entities.mob_mut(slot);
         // It is as wet as its last turn left it.
         let around = Immersion::of(&self.world, mob.bbox());

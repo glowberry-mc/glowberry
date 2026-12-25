@@ -60,16 +60,6 @@ pub(super) fn pairing(prop: &Prop) -> SmallVec<[Bytes; 3]> {
     packets
 }
 
-/// Whether a player is sent it. A display's own view range is for the client
-/// to go by.
-pub(super) fn visible(prop: &Prop, player: &Player, range: f64) -> bool {
-    let range = range.min(160.0);
-    !prop.is(flag::REMOVED)
-        && !prop.is_marker()
-        && (prop.pos[0] - player.position[0]).abs() <= range
-        && (prop.pos[2] - player.position[2]).abs() <= range
-}
-
 impl Game {
     /// Puts one in the world, once what it says has been worked out. Text
     /// that makes no sense shows nothing, and is kept for whoever can read it.

@@ -47,6 +47,12 @@ impl World {
             .filter_map(|c| c.search.load_view())
     }
 
+    /// Whether loot is still waiting for a map's destination.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn awaits_chest_maps(&self) -> bool {
+        self.dimension == Dimension::Overworld && !self.state().maps.chests.is_empty()
+    }
+
     fn chest_maps(&self, pos: BlockPos) -> ChestMaps {
         let biome = SyncedRegistry::get("minecraft:worldgen/biome")
             .and_then(|registry| {

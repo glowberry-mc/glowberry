@@ -11,7 +11,7 @@ use std::{
 use super::io::write_region;
 use super::{entity_homes::Homes, io::RegionStorage, timing};
 #[cfg(not(target_arch = "wasm32"))]
-use glowberry_anvil::{Compression, Compressor};
+use glowberry_anvil::Compressor;
 use glowberry_anvil::{EntityChunk, PlayerData};
 use glowberry_data::{VERSION_NAME, WORLD_VERSION, spawns::Counts};
 use glowberry_nbt::{Compound, Tag};
@@ -191,7 +191,7 @@ impl EntityStorage {
     /// Entity regions under a dimension's folder.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn new(dimension: &Path, mobs: Arc<MobRegistry>, homes: Homes) -> Self {
-        let regions = RegionStorage::new(dimension.join("entities"), Compression::default(), 4);
+        let regions = RegionStorage::new(dimension.join("entities"), homes.regions, 4);
         Self::with_regions(regions, mobs, homes)
     }
 
@@ -203,7 +203,7 @@ impl EntityStorage {
         Self {
             regions,
             #[cfg(not(target_arch = "wasm32"))]
-            compressor: Compressor::new(Compression::default()),
+            compressor: Compressor::new(homes.regions.compression),
             mobs,
             homes,
             hidden: HashMap::new(),
@@ -334,6 +334,11 @@ impl EntityStorage {
     /// as stored once nothing here is unwritten.
     pub fn reached(&mut self, save: u64) {
         self.handled = save;
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn sync(&mut self) -> glowberry_anvil::Result<()> {
+        self.regions.sync()
     }
 
     /// Tries what failed again.

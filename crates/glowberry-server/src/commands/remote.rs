@@ -50,11 +50,24 @@ pub(in crate::game) fn poll(game: &mut Game, requests: &mut crate::remote::Reque
     }
 }
 
+/// How long until the next report to management clients, if ever.
+#[cfg(not(target_arch = "wasm32"))]
+fn next_report(game: &Game) -> Option<std::time::Duration> {
+    let interval = game.shared.config.status_heartbeat_interval.get();
+    let interval = std::time::Duration::from_secs(interval.into());
+    (!interval.is_zero()).then(|| interval.saturating_sub(game.heartbeat_at.elapsed()))
+}
+
+/// As [`next_report`], but `None` too while no client is there to read it.
+#[cfg(not(target_arch = "wasm32"))]
+pub(in crate::game) fn wanted_report(game: &Game) -> Option<std::time::Duration> {
+    next_report(game).filter(|_| game.notices.are_heard())
+}
+
 /// Sends management clients the notices that no single change sets off.
 #[cfg(not(target_arch = "wasm32"))]
 fn report(game: &mut Game) {
-    let interval = u64::from(game.shared.config.status_heartbeat_interval.get());
-    if interval > 0 && game.heartbeat_at.elapsed().as_secs() >= interval {
+    if next_report(game).is_some_and(|wait| wait.is_zero()) {
         game.heartbeat_at = crate::host::Instant::now();
         game.notices
             .send_with("server/status", || super::management::status(game));
@@ -79,6 +92,7 @@ fn manage(
 ) -> crate::remote::Outcome {
     use super::management::{Action, unknown_profiles};
     use crate::remote::Outcome;
+    game.note_command();
     game.enter(Dimension::Overworld);
     if let Some(found) = looked_up {
         for profile in found {
@@ -94,7 +108,7 @@ fn manage(
     }
     let run = |call: &crate::remote::Call| match call.method.action {
         Action::Call(run) | Action::CallWithProfiles(run) => run(game, &call.param),
-        Action::Unsupported | Action::Notice => unreachable!("refused before it got here"),
+        Action::Notice => unreachable!("refused before it got here"),
     };
     Outcome::Done(calls.iter().map(run).collect())
 }
@@ -106,6 +120,7 @@ fn run(game: &mut Game, line: &str, reply: oneshot::Sender<String>) {
         text: String::new(),
     };
     *game.capture.get_mut() = Some(Rc::new(RefCell::new(replies)));
+    game.note_command();
     game.enter(Dimension::Overworld);
     let input = line.strip_prefix('/').unwrap_or(line);
     dispatch(game, Sender::Console, input, 4);

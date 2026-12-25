@@ -5,12 +5,14 @@ use std::time::Duration;
 
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
-    sync::{mpsc, oneshot},
+    sync::oneshot,
     time::{Instant, sleep, timeout, timeout_at},
 };
 use tracing::{info, warn};
 
-use super::{FAILED_LOGIN_DELAY, LOGIN_TIMEOUT, MESSAGE_TIMEOUT, Peer, Request, stopped, write};
+use super::{
+    Asking, FAILED_LOGIN_DELAY, LOGIN_TIMEOUT, MESSAGE_TIMEOUT, Peer, Request, stopped, write,
+};
 use crate::config::Secret;
 
 /// The largest content vanilla takes, which leaves its length out.
@@ -35,12 +37,12 @@ struct Packet {
     body: Vec<u8>,
 }
 
-pub(super) async fn session(peer: Peer, password: Secret, requests: mpsc::Sender<Request>) {
+pub(super) async fn session(peer: Peer, password: Secret, requests: Asking) {
     let _ = serve(peer, &password, &requests).await;
 }
 
 /// `None` when the connection should close, whatever the reason.
-async fn serve(peer: Peer, password: &Secret, requests: &mpsc::Sender<Request>) -> Option<()> {
+async fn serve(peer: Peer, password: &Secret, requests: &Asking) -> Option<()> {
     let Peer {
         mut stream,
         login,
@@ -87,7 +89,7 @@ async fn serve(peer: Peer, password: &Secret, requests: &mpsc::Sender<Request>) 
             COMMAND => {
                 let line = String::from_utf8_lossy(&body).into_owned();
                 let (reply, output) = oneshot::channel();
-                requests.send(Request::Command { line, reply }).await.ok()?;
+                requests.send(Request::Command { line, reply }).await?;
                 // The game thread always answers or drops the request, and a
                 // stopping server still sends the answer to `stop`.
                 respond(&mut stream, id, RESPONSE, &output.await.ok()?).await?;
@@ -172,7 +174,11 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let stop = watch::Sender::new(false);
-        let (requests, mut queue) = mpsc::channel(1);
+        let (sender, mut queue) = tokio::sync::mpsc::channel(1);
+        let requests = Asking {
+            queue: sender,
+            events: None,
+        };
         accept(listener, stop.subscribe(), move |peer| {
             session(peer, Secret::from("swordfish".to_owned()), requests.clone())
         });

@@ -418,12 +418,6 @@ fn hookable(player: &Player) -> bool {
     !player.vitals.is_dead() && player.game_mode != GameMode::Spectator
 }
 
-pub(super) fn visible(hook: &Bobber, player: &Player, range: f64) -> bool {
-    let [x, _, z] = hook.pos;
-    let [px, _, pz] = player.position;
-    !hook.removed && (x - px).abs() <= range.min(64.0) && (z - pz).abs() <= range.min(64.0)
-}
-
 fn metadata(hook: &Bobber) -> Bytes {
     encode(&play::SetEntityData {
         entity_id: hook.id,
