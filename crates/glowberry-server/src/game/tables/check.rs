@@ -346,8 +346,9 @@ impl Node {
     fn test(&mut self, test: LootCondition, depth: u16) {
         self.deepest = self.deepest.max(depth);
         match test {
-            LootCondition::Named(name, _) => {
-                self.refs.push((Kind::Predicate, name.into(), depth));
+            LootCondition::Named(named) => {
+                self.refs
+                    .push((Kind::Predicate, named.name().into(), depth));
             }
             LootCondition::AnyOf(terms) | LootCondition::AllOf(terms) => self.tests(terms, depth),
             LootCondition::Inverted(term) => self.test(term.term(), depth + 1),

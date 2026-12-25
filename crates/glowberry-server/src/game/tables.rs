@@ -191,7 +191,6 @@ pub(crate) struct Scene<'a> {
     pub stock: Option<&'a Context<'a>>,
     /// Set by the one test that fails a whole command.
     pub failed: Cell<bool>,
-    _allowance: Allowance,
 }
 
 impl<'a> Scene<'a> {
@@ -211,7 +210,6 @@ impl<'a> Scene<'a> {
             maps: None,
             stock: None,
             failed: Cell::new(false),
-            _allowance: Allowance::new(),
         }
     }
 
@@ -234,7 +232,7 @@ impl<'a> Scene<'a> {
 
     /// Whether a test passes, for a caller that can't reach the level's
     /// randoms.
-    pub fn passes(&self, test: &Test) -> bool {
+    pub fn passes(&self, test: &Test) -> Result<bool, Stopped> {
         // A copy, as one roll can lead to another.
         let mut rng = CHANCE.with_borrow(Clone::clone);
         let passes = self.roll(&mut rng, |roll| test.passes(roll));
@@ -243,7 +241,17 @@ impl<'a> Scene<'a> {
     }
 
     /// Runs `with` on this and a stream of randoms.
-    pub fn roll<T>(&self, rng: &mut dyn LootRandom, with: impl FnOnce(&mut Roll<'_>) -> T) -> T {
+    pub fn roll<T>(
+        &self,
+        rng: &mut dyn LootRandom,
+        with: impl FnOnce(&mut Roll<'_>) -> T,
+    ) -> Result<T, Stopped> {
+        limited(|| self.join(rng, with))
+    }
+
+    /// The same as part of a roll that has begun, which finds out itself
+    /// whether it was stopped.
+    pub fn join<T>(&self, rng: &mut dyn LootRandom, with: impl FnOnce(&mut Roll<'_>) -> T) -> T {
         with(&mut Roll { scene: self, rng })
     }
 }
@@ -256,7 +264,7 @@ pub(crate) struct Roll<'a> {
 
 impl Roll<'_> {
     /// Counts work done. Once a roll has done too much everything in it
-    /// stops, tests fail and no more items come.
+    /// fails, and `limited` throws away what came of it.
     fn spend(&self, steps: u32) -> bool {
         spend(steps)
     }
@@ -272,12 +280,12 @@ impl EnchantRandom for Roll<'_> {
 }
 impl LootRandom for Roll<'_> {}
 
-/// How much one roll can do, and all of them in a tick. The last is only
-/// ever used up by packs that try to, so then each still gets enough for an
-/// ordinary drop.
+/// How much one roll can do, and all of them in a tick. Vanilla's baked
+/// tables count nothing, so they still work when a tick has none left.
 const PER_ROLL: u32 = 200_000;
 const PER_TICK: u32 = 1_000_000;
-const AT_LEAST: u32 = 500;
+/// How many bytes of a definition can be gone through in one step.
+const STEP: usize = 64;
 /// The most stacks one roll can come to.
 const STACKS: u32 = 8_192;
 
@@ -302,6 +310,7 @@ struct Budget {
     given: u32,
     left: u32,
     stacks: u32,
+    stopped: bool,
 }
 
 impl Budget {
@@ -310,19 +319,36 @@ impl Budget {
         given: 0,
         left: 0,
         stacks: 0,
+        stopped: false,
     };
 }
 
-/// Held by every scene. Those inside another share what it was given.
+/// A roll asked for too much. What it came to so far means nothing: no item
+/// or container may be changed by it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Stopped;
+
+/// Runs a whole roll within what is left of the tick's steps. One inside
+/// another shares what that was given, and stops it too.
+pub(crate) fn limited<T>(roll: impl FnOnce() -> T) -> Result<T, Stopped> {
+    let _allowance = Allowance::new();
+    let result = roll();
+    if NOW.get().stopped {
+        return Err(Stopped);
+    }
+    Ok(result)
+}
+
 struct Allowance(());
 
 impl Allowance {
     fn new() -> Self {
         let mut now = NOW.get();
         if now.open == 0 {
-            now.given = TICK.get().clamp(AT_LEAST, PER_ROLL);
+            now.given = TICK.get().min(PER_ROLL);
             now.left = now.given;
             now.stacks = STACKS;
+            now.stopped = false;
         }
         now.open += 1;
         NOW.set(now);
@@ -345,39 +371,64 @@ impl Drop for Allowance {
 fn spend(steps: u32) -> bool {
     let mut now = NOW.get();
     let left = now.left.checked_sub(steps);
-    let packs = Some(glowberry_data::swaps());
-    if left.is_none() && WARNED.replace(packs) != packs {
-        tracing::warn!(
-            steps = now.given,
-            "a data pack's loot table, predicate or item modifier was stopped: it asked for too much"
-        );
-    }
     now.left = left.unwrap_or(0);
+    charge(now, left.is_some())
+}
+
+/// Notes what has been used, and that the roll is over if it was too much.
+fn charge(mut now: Budget, enough: bool) -> bool {
+    debug_assert!(now.open > 0, "only a roll has steps to spend");
+    if !enough && !now.stopped {
+        now.stopped = true;
+        // The rest of it has nothing to go on with.
+        now.left = 0;
+        now.stacks = 0;
+        let packs = Some(glowberry_data::swaps());
+        if WARNED.replace(packs) != packs {
+            tracing::warn!(
+                "a data pack's loot table, predicate or item modifier was stopped: it asked for too much"
+            );
+        }
+    }
     NOW.set(now);
-    left.is_some()
+    enough
 }
 
 /// Counts what it takes to read or write this much saved data, so that a pack
 /// can't pile up big items or go through a big entity over and over.
 fn spend_data(saved: &Compound) -> bool {
-    fn bytes(tag: &Tag) -> usize {
-        match tag {
-            Tag::String(text) => 8 + text.len(),
-            Tag::ByteArray(all) => 8 + all.len(),
-            Tag::IntArray(all) => 8 + 4 * all.len(),
-            Tag::LongArray(all) => 8 + 8 * all.len(),
-            Tag::List(all) => 8 + all.iter().map(bytes).sum::<usize>(),
-            Tag::Compound(all) => fields(all),
-            _ => 8,
-        }
+    spend(20 + steps(fields(saved) / 8))
+}
+
+/// Counts what it takes to look for `wanted` bytes of data among all of
+/// `actual`. Lists are compared each with each.
+fn spend_search(wanted: usize, actual: &Tag) -> bool {
+    let actual = bytes(actual);
+    spend(1 + steps(actual / STEP + wanted.saturating_mul(actual) / (STEP * STEP)))
+}
+
+fn steps(count: usize) -> u32 {
+    u32::try_from(count).unwrap_or(u32::MAX - 20)
+}
+
+/// About how much room some data takes up.
+fn bytes(tag: &Tag) -> usize {
+    match tag {
+        Tag::String(text) => 8 + text.len(),
+        Tag::ByteArray(all) => 8 + all.len(),
+        Tag::IntArray(all) => 8 + 4 * all.len(),
+        Tag::LongArray(all) => 8 + 8 * all.len(),
+        Tag::List(all) => 8 + all.iter().map(bytes).sum::<usize>(),
+        Tag::Compound(all) => fields(all),
+        _ => 8,
     }
-    fn fields(all: &Compound) -> usize {
-        8 + all
-            .iter()
-            .map(|(name, tag)| 8 + name.len() + bytes(tag))
-            .sum::<usize>()
-    }
-    spend(20 + u32::try_from(fields(saved) / 8).unwrap_or(u32::MAX))
+}
+
+fn fields(all: &Compound) -> usize {
+    let fields = all.iter();
+    8 + fields
+        .map(|(name, tag)| 8 + name.len() + bytes(tag))
+        .sum::<usize>()
 }
 
 /// Counts one stack that comes of a roll.
@@ -385,8 +436,7 @@ pub(crate) fn spend_stack() -> bool {
     let mut now = NOW.get();
     let left = now.stacks.checked_sub(1);
     now.stacks = left.unwrap_or(0);
-    NOW.set(now);
-    left.is_some()
+    charge(now, left.is_some())
 }
 
 /// One of the kinds of file.

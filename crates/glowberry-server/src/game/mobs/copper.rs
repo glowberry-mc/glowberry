@@ -550,7 +550,11 @@ impl Game {
                 };
             }
         } else if near {
-            chest.unpack(&mut self.world);
+            if !chest.unpack(&mut self.world) {
+                self.remember_chest(slot, pos);
+                self.stop_sorting(slot);
+                return None;
+            }
             let first = self.world.open_inventories.open(primary);
             let second = secondary.map(|pos| self.world.open_inventories.open(pos));
             let kind = StorageKind::for_block(state.block()).unwrap();

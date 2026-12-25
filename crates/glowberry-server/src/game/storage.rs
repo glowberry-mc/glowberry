@@ -252,12 +252,15 @@ impl Game {
                         );
                     }
                     let opener = &self.players[index];
-                    self.world.roll_container_loot(
+                    let ready = self.world.roll_container_loot(
                         at,
                         opener.luck(),
                         Some(opener.entity_id),
                         Cast::around(&self.players, &self.entities),
                     );
+                    if !ready {
+                        return;
+                    }
                     if self.world.waiting_for_map(at) {
                         self.players[index].waiting_chest = Some(pos);
                         return;

@@ -1426,6 +1426,7 @@ impl Game {
                             .and_then(|saved| saved.long("DeathLootTableSeed"))
                             .unwrap_or(0),
                     )
+                    .unwrap_or_else(loot::Stock::take)
                 };
                 let carried = if victim == vanilla::enderman::NAME
                     && let Some(state) = vanilla::enderman::carried(mob)

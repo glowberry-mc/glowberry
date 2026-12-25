@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use super::{
     Cast, Point, Roll, Scene, Who,
-    conditions::LocationTest,
+    conditions::{LocationTest, contains},
     decode::{
         Bounds, Decoded, Decoder, Map, Names, Needs, choice, entry, flag, identifier, integer,
         list, plain, shown, text, unknown_type,
@@ -25,7 +25,7 @@ use crate::{
         saved::{EntityTree, StoredEntity},
         stand,
     },
-    game::{Game, commands::slots, storage::lock},
+    game::{Game, commands::slots},
     player_data::Statistics,
 };
 
@@ -300,7 +300,7 @@ fn ask(decoder: &mut Decoder, key: &str, tag: &Tag) -> Decoded<Ask> {
             boxed(move |who, roll| {
                 let saved = roll.spend(200).then(|| who.nbt(roll.scene)).flatten();
                 let saved = saved.filter(super::spend_data);
-                saved.is_some_and(|saved| lock::subset(&wanted, &Tag::compound(saved)))
+                saved.is_some_and(|saved| contains(&Tag::compound(saved), &wanted))
             })
         }
         "flags" => flags(tag),

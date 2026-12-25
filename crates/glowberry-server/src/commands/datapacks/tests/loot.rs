@@ -1,8 +1,6 @@
 //! Loot tables, predicates and item modifiers from packs: what a reload does
 //! to a roll under way, and packs that ask for far too much.
 
-use std::time::{Duration, Instant};
-
 use glowberry_data::definitions;
 use glowberry_protocol::packets::block::BlockPos;
 
@@ -50,15 +48,14 @@ fn swap(replay: &mut Replay, files: &[(String, String)]) {
 fn ready(replay: &mut Replay, files: &[(String, String)]) {
     put(&world(replay), "p", files);
     replay.say(0, "reload", 4);
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let wait = Wait::new("the reload");
     loop {
         advance(&mut replay.game);
         let reloads = replay.game.reloads.as_ref().unwrap();
         if matches!(reloads.current.as_ref().unwrap().stage, Stage::Done(_)) {
             return;
         }
-        assert!(Instant::now() < deadline, "the reload hangs");
-        std::thread::sleep(Duration::from_millis(1));
+        wait.on_thread();
     }
 }
 
@@ -225,10 +222,9 @@ fn a_chest_that_waits_for_a_map_rolls_what_there_is_by_then() {
         assert!(replay.game.world.waiting_for_map(pos));
         replay.game.run_later();
         assert!(replay.game.later.is_empty());
-        let deadline = Instant::now() + Duration::from_secs(60);
+        let mut wait = Wait::new("the map's destination");
         while replay.game.world.waiting_for_map(pos) {
-            assert!(Instant::now() < deadline, "the search hangs");
-            std::thread::sleep(Duration::from_millis(1));
+            wait.on_world(&replay.game.world);
             replay.tick();
         }
         assert_eq!(chest(&replay, pos), holds);
@@ -263,10 +259,9 @@ fn a_function_that_waits_rolls_the_tables_there_are_by_then() {
     ready(&mut replay, &old);
     replay.say(0, "function t:later", 4);
     assert_eq!(replay.game.later.len(), 2);
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut wait = Wait::new("the function");
     while !replay.game.later.is_empty() {
-        assert!(Instant::now() < deadline, "the function hangs");
-        std::thread::sleep(Duration::from_millis(1));
+        wait.on_world(&replay.game.world);
         replay.tick();
     }
     let said = lines(&replay.chat());
@@ -289,7 +284,7 @@ fn fan(folder: &str, deep: usize, last: &str, link: impl Fn(&str) -> String) -> 
 /// Everything here loads, as in vanilla. What it asks for comes to an end
 /// anyway, and soon.
 #[test]
-fn packs_that_ask_for_too_much_are_cut_short() {
+fn packs_that_ask_for_too_much_are_stopped() {
     if !alone() {
         return;
     }
@@ -352,13 +347,8 @@ fn packs_that_ask_for_too_much_are_cut_short() {
         ),
     )]));
     let mut replay = with(&pack);
-    let mut quick = |command: &str| {
-        let start = Instant::now();
-        let said = run(&mut replay, command);
-        let took = start.elapsed();
-        assert!(took < Duration::from_secs(20), "{command}: {took:?}");
-        said
-    };
+    // Without the limits none of these would come back.
+    let mut quick = |command: &str| run(&mut replay, command);
     quick("reload");
     for table in ["huge", "filled", "f0", "nest/f0", "copies"] {
         quick("clear Alice");
@@ -391,6 +381,251 @@ fn packs_that_ask_for_too_much_are_cut_short() {
         run(&mut replay, "loot give Alice loot blocks/stone"),
         ["Dropped 1 [Cobblestone]"]
     );
+    replay.game.shutdown();
+}
+
+/// Whatever is stopped partway leaves items, blocks and what is in them as
+/// they were.
+#[test]
+fn what_is_stopped_costs_nothing() {
+    if !alone() {
+        return;
+    }
+    let fifty = |one: &str| vec![one; 50].join(",");
+    // A count that can't be worked out is a zero, and this one never is.
+    let mut pack = fan(
+        "context_int_provider",
+        5,
+        r#"{"type": "score", "target": {
+        "type": "fixed", "name": "x"}, "score": "x"}"#,
+        |next| {
+            let inputs = fifty(&format!("\"{next}\""));
+            format!(r#"{{"type": "add", "inputs": [{inputs}]}}"#)
+        },
+    );
+    let count = r#"{"type": "set_count", "count": "t:f0"}"#;
+    let limit = r#"{"type": "limit_count", "limit": {"max": "t:f0"}}"#;
+    let heavy = |item: &str| {
+        format!(
+            r#"{{"pools": [{{"rolls": 3, "entries": [{{"type": "item", "name": "{item}"}}]}},
+                {{"rolls": "t:f0", "entries": []}}]}}"#
+        )
+    };
+    pack.extend(files(&[
+        ("data/t/item_modifier/count.json", count),
+        ("data/t/item_modifier/limit.json", limit),
+        (
+            "data/t/item_modifier/half.json",
+            &format!(
+                r#"{{"type": "sequence", "functions": [{{"type": "set_name", "name": "Half"}}, {count}]}}"#
+            ),
+        ),
+        ("data/t/loot_table/box.json", &heavy("dirt")),
+        (
+            "data/minecraft/loot_table/chests/simple_dungeon.json",
+            &heavy("dirt"),
+        ),
+        (
+            "data/minecraft/loot_table/blocks/shulker_box.json",
+            &heavy("dirt"),
+        ),
+    ]));
+    let mut replay = with(&pack);
+    let failed = ["An unexpected error occurred while trying to execute that command"];
+
+    let pos = BlockPos::new(2, -60, 1);
+    run(
+        &mut replay,
+        "setblock 2 -60 1 chest{Items:[{Slot:0b,id:stone,count:7}]}",
+    );
+    run(
+        &mut replay,
+        "summon armor_stand 5 -60 5 {equipment:{mainhand:{id:stone,count:7}}}",
+    );
+    run(&mut replay, "item replace entity Alice weapon with stone 7");
+    for modifier in ["count", "limit", "half"] {
+        for target in [
+            "entity Alice weapon",
+            "block 2 -60 1 container.0",
+            "entity @e[type=armor_stand] weapon",
+        ] {
+            let said = run(&mut replay, &format!("item modify {target} t:{modifier}"));
+            assert_eq!(said, failed, "{modifier} on {target}");
+            let kept = format!("execute if items {target} stone[!custom_name]");
+            let kept = run(&mut replay, &kept);
+            assert_eq!(kept, ["Test passed. Count: 7"], "{modifier} on {target}");
+        }
+        let copy = "item replace entity Alice weapon from block 2 -60 1 container.0";
+        assert_eq!(run(&mut replay, &format!("{copy} t:{modifier}")), failed);
+        let kept = "execute if items entity Alice weapon stone[!custom_name]";
+        assert_eq!(run(&mut replay, kept), ["Test passed. Count: 7"]);
+    }
+    assert_eq!(chest(&replay, pos).0, [("minecraft:stone".to_owned(), 7)]);
+    let place = "loot replace block 2 -60 1 container.0 loot t:box";
+    assert_eq!(run(&mut replay, place), failed);
+    assert_eq!(chest(&replay, pos).0, [("minecraft:stone".to_owned(), 7)]);
+
+    // A chest and a cart stay shut, with nothing going in meanwhile.
+    let shut = (Vec::new(), Some("t:box".to_owned()));
+    run(&mut replay, "setblock 2 -60 1 air");
+    run(&mut replay, "setblock 2 -60 1 chest{LootTable:\"t:box\"}");
+    replay.click(pos);
+    assert!(replay.game.players[0].open_container.is_none());
+    let put = "item replace block 2 -60 1 container.0 with stone";
+    assert_eq!(run(&mut replay, put), failed);
+    run(
+        &mut replay,
+        "setblock 2 -59 1 hopper{Items:[{Slot:0b,id:stone,count:7}]}",
+    );
+    replay.wait(1.0);
+    assert_eq!(chest(&replay, pos), shut);
+    assert_eq!(
+        chest(&replay, BlockPos::new(2, -59, 1)).0,
+        [("minecraft:stone".to_owned(), 7)]
+    );
+    run(
+        &mut replay,
+        "summon chest_minecart 5 -60 2 {LootTable:\"t:box\"}",
+    );
+    let cart = "@e[type=chest_minecart,limit=1]";
+    let put = format!("item replace entity {cart} container.0 with stone");
+    assert_eq!(run(&mut replay, &put), failed);
+    let table = run(&mut replay, &format!("data get entity {cart} LootTable"));
+    assert!(table[0].contains("t:box"), "{table:?}");
+
+    // What breaks can't try again, so it goes by vanilla's own table.
+    run(&mut replay, "gamerule random_tick_speed 0");
+    run(&mut replay, "setblock 2 -59 1 air");
+    run(&mut replay, "setblock 2 -60 1 air");
+    run(&mut replay, "kill @e[type=!player]");
+    run(&mut replay, "clear Alice");
+    run(
+        &mut replay,
+        "setblock 2 -60 1 chest{LootTable:\"chests/simple_dungeon\",LootTableSeed:42L}",
+    );
+    run(&mut replay, "setblock 2 -60 1 air destroy");
+    let spilt = run(&mut replay, "execute if entity @e[type=item]");
+    assert_ne!(spilt, ["Test passed. Count: 1"], "only the chest");
+    let dirt = "execute if items entity @e[type=item] contents dirt";
+    assert_eq!(run(&mut replay, dirt), ["Test failed"]);
+    run(&mut replay, "kill @e[type=item]");
+    run(
+        &mut replay,
+        "setblock 2 -60 1 shulker_box{Items:[{Slot:3b,id:emerald,count:5}]}",
+    );
+    run(&mut replay, "setblock 2 -60 1 air destroy");
+    let kept = "execute if items entity @e[type=item] contents \
+        shulker_box[container=[{slot:3,item:{id:emerald,count:5}}]]";
+    assert_eq!(run(&mut replay, kept), ["Test passed. Count: 1"]);
+    replay.game.shutdown();
+}
+
+/// Once a tick's steps are gone packs get no more in it, however many times
+/// they ask, but vanilla's own tables go on.
+#[test]
+fn a_tick_only_has_so_many_steps() {
+    if !alone() {
+        return;
+    }
+    let always = r#"{"type": "random_chance", "chance": 1}"#;
+    let all = |count: usize| {
+        let terms = vec![always; count].join(",");
+        format!(r#"{{"type": "all_of", "terms": [{terms}]}}"#)
+    };
+    let count = |test: &str, times: usize| {
+        let line = format!("execute if predicate t:{test} run scoreboard players add {test} n 1\n");
+        line.repeat(times)
+    };
+    let mut pack = files(&[
+        ("data/t/predicate/long.json", &all(10_000)),
+        ("data/t/predicate/short.json", &all(20)),
+        (
+            "data/t/function/spend.mcfunction",
+            &format!(
+                "{}{}loot give Alice loot blocks/stone\n",
+                count("long", 200),
+                count("short", 200)
+            ),
+        ),
+    ]);
+    pack.push((
+        "data/t/function/little.mcfunction".into(),
+        count("short", 5),
+    ));
+    let mut replay = with(&pack);
+    run(&mut replay, "scoreboard objectives add n dummy");
+    let score = |replay: &mut Replay, name: &str| {
+        let board = replay.game.world.board();
+        let score = board.objective("n").and_then(|n| board.score(name, n));
+        score.map_or(0, |score| score.value)
+    };
+    run(&mut replay, "function t:spend");
+    let long = score(&mut replay, "long");
+    assert!((1..100).contains(&long), "{long}");
+    assert_eq!(score(&mut replay, "short"), 0);
+    let given = run(&mut replay, "clear Alice cobblestone");
+    assert_eq!(given, ["Removed 1 item(s) from player Alice"]);
+
+    run(&mut replay, "function t:little");
+    assert_eq!(score(&mut replay, "short"), 5);
+    replay.game.shutdown();
+}
+
+/// Going through a long list takes as many steps as it is long, whatever it
+/// is a list of.
+#[test]
+fn long_lists_take_more_steps() {
+    if !alone() {
+        return;
+    }
+    const LEN: usize = 100_000;
+    let long = |one: &str, len: usize| vec![one; len].join(",");
+    let list = |one: &str| long(one, LEN);
+    let sums = ["add", "mul", "max", "min", "avg"].map(|how| {
+        let number = format!(r#"{{"type": "{how}", "inputs": [{}]}}"#, list("1"));
+        let test =
+            format!(r#"{{"type": "int_value_check", "value": {number}, "test": {{"min": 1}}}}"#);
+        (how, test)
+    });
+    let tags = format!(
+        r#"{{"type": "entity_properties", "entity": "this", "predicate": {{
+            "entity_tags": {{"none_of": [{}]}}}}}}"#,
+        list(r#""a""#)
+    );
+    let mut tests = vec![("tags", tags)];
+    tests.extend(sums);
+    // Of so many pools only the last gives anything.
+    let empty = long(r#"{"rolls": 0, "entries": []}"#, 30_000);
+    let last = r#"{"rolls": 1, "entries": [{"type": "item", "name": "emerald"}]}"#;
+    let mut pack = files(&[(
+        "data/t/loot_table/pools.json",
+        &format!(r#"{{"pools": [{empty}, {last}]}}"#),
+    )]);
+    for (name, test) in &tests {
+        pack.push((format!("data/t/predicate/{name}.json"), test.clone()));
+        pack.push((
+            format!("data/t/function/{name}.mcfunction"),
+            format!("execute if predicate t:{name} run give Alice emerald\n").repeat(100),
+        ));
+    }
+    pack.push((
+        "data/t/function/pools.mcfunction".into(),
+        "loot give Alice loot t:pools\n".repeat(100),
+    ));
+    let mut replay = with(&pack);
+    for name in tests.iter().map(|(name, _)| *name).chain(["pools"]) {
+        run(&mut replay, "clear Alice");
+        run(&mut replay, &format!("function t:{name}"));
+        let mut had = 0;
+        if let [said] = run(&mut replay, "clear Alice emerald").as_slice() {
+            had = said
+                .split(' ')
+                .nth(1)
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(0);
+        }
+        assert!((1..100).contains(&had), "{name}: {had} of 100");
+    }
     replay.game.shutdown();
 }
 

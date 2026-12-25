@@ -190,7 +190,10 @@ fn modify(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
     for (dimension, holder) in targets {
         let to = dimension.unwrap_or(home);
         game.enter(to);
-        holder.unpack(game);
+        if let Err(error) = holder.unpack(game) {
+            game.enter(home);
+            return Err(error);
+        }
         let mut stacks = holder.read(game, numbers);
         if stacks.is_empty() {
             continue;
@@ -270,7 +273,10 @@ fn spread(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<Text
     let (mut total, mut changed, mut missing) = (0, Vec::new(), true);
     for (dimension, holder) in targets {
         game.enter(dimension.unwrap_or(home));
-        holder.unpack(game);
+        if let Err(error) = holder.unpack(game) {
+            game.enter(home);
+            return Err(error);
+        }
         let slots = holder.read(game, numbers);
         missing &= slots.is_empty();
         let mut stacks: Vec<_> = if context.has_literal("fill") {
@@ -379,7 +385,10 @@ fn sources(
     let mut stacks = Vec::new();
     for (dimension, holder) in holders {
         game.enter(dimension.unwrap_or(home));
-        holder.unpack(game);
+        if let Err(error) = holder.unpack(game) {
+            game.enter(home);
+            return Err(error);
+        }
         stacks.extend(
             holder
                 .read(game, numbers)

@@ -124,7 +124,7 @@ impl Pool {
     }
 
     fn roll(&self, roll: &mut Roll<'_>, out: &mut Out<'_>) {
-        if !clear(&self.test, roll) {
+        if !roll.spend(1) || !clear(&self.test, roll) {
             return;
         }
         let luck = roll.scene.luck;
@@ -317,7 +317,7 @@ fn make((leaf, item): Candidate<'_>, roll: &mut Roll<'_>, out: &mut Out<'_>) {
 
 /// What only the block knows: a pot's sides, or a shulker box's insides.
 fn held(name: &str, roll: &Roll<'_>) -> Vec<ItemStack> {
-    let Some(block) = roll.scene.block else {
+    let Some(block) = roll.scene.block.filter(|block| super::spend_data(block)) else {
         return Vec::new();
     };
     let read = |tag: &Compound| ItemStack::from_nbt(tag).ok();

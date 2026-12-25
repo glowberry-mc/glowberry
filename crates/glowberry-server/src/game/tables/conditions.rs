@@ -24,7 +24,11 @@ use crate::{
     world::{Dimension, chunk::ChunkPos},
 };
 
-pub(crate) struct Test(Box<dyn Fn(&mut Roll<'_>) -> bool>);
+pub(crate) struct Test {
+    /// The steps it takes, besides those of the tests in it.
+    steps: u32,
+    ask: Box<dyn Fn(&mut Roll<'_>) -> bool>,
+}
 
 pub(super) type Tests = Box<[Test]>;
 
@@ -38,13 +42,17 @@ impl Definition for Test {
         }
         let map = Map::of(tag)?;
         let id = map.kind()?;
-        decoder.nest(|decoder| decoder.asking(|decoder| read(decoder, &id, map)))
+        let (mut test, steps) = decoder.weigh(tag, |decoder| {
+            decoder.nest(|decoder| decoder.asking(|decoder| read(decoder, &id, map)))
+        })?;
+        test.steps = steps;
+        Ok(test)
     }
 }
 
 impl Test {
     pub fn passes(&self, roll: &mut Roll<'_>) -> bool {
-        roll.spend(1) && (self.0)(roll)
+        roll.spend(self.steps) && (self.ask)(roll)
     }
 
     /// The `condition` of a pool, an entry or a modifier.
@@ -59,7 +67,10 @@ pub(super) fn clear(test: &Option<Test>, roll: &mut Roll<'_>) -> bool {
 }
 
 fn on(test: impl Fn(&mut Roll<'_>) -> bool + 'static) -> Decoded<Test> {
-    Ok(Test(Box::new(test)))
+    Ok(Test {
+        steps: 1,
+        ask: Box::new(test),
+    })
 }
 
 fn terms(decoder: &mut Decoder, map: Map<'_>) -> Decoded<Tests> {
@@ -538,11 +549,19 @@ fn block(
         return false;
     };
     let saved = entity.data.save_nbt(pos, scene.world.game_time());
+    if !super::spend_data(&saved) {
+        return false;
+    }
     let passes = components.passes(|id| loot::block_component(state, &saved, id), None);
     passes
         && nbt
             .as_ref()
-            .is_none_or(|wanted| lock::subset(wanted, &Tag::compound(saved)))
+            .is_none_or(|wanted| contains(&Tag::compound(saved), wanted))
+}
+
+/// Whether saved data has all that a test wants of it.
+pub(super) fn contains(saved: &Tag, wanted: &Tag) -> bool {
+    super::spend_search(super::bytes(wanted), saved) && lock::subset(wanted, saved)
 }
 
 fn structures(tag: &Tag) -> Decoded<Vec<&'static str>> {

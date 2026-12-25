@@ -15,7 +15,9 @@ pub(in crate::block) fn craft(level: &mut BlockWorld<'_>, pos: BlockPos, state: 
     let Some(world) = level.world_mut() else {
         return;
     };
-    world.roll_container_loot(pos, 0.0, None, Default::default());
+    if !world.roll_container_loot(pos, 0.0, None, Default::default()) {
+        return;
+    }
     let Some(storage) = world.block_entity(pos).and_then(|e| e.as_storage()) else {
         return;
     };
@@ -71,10 +73,8 @@ pub(in crate::block) fn craft(level: &mut BlockWorld<'_>, pos: BlockPos, state: 
     world.wake_inventory_at(pos);
     level.set_block(pos, state.with(CRAFTING, true).unwrap(), flags::SEND);
     let rules = level.rules;
-    let target = Container::at(level.world().unwrap(), rules, relative(pos, facing));
-    if let Some(target) = target {
-        target.unpack(level.world_mut().unwrap());
-    }
+    let target = Container::at(level.world().unwrap(), rules, relative(pos, facing))
+        .filter(|target| target.unpack(level.world_mut().unwrap()));
     #[cfg(test)]
     if level.world().unwrap().trace.is_some() {
         level.world_mut().unwrap().block_random = glowberry_terrain::random::Legacy::new(42);

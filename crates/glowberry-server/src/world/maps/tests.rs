@@ -278,7 +278,7 @@ fn shipwreck_map_search_and_missing_destination() {
                 .with("LootTableSeed", 42_i64),
         ));
         world.set_block_entity(pos, BlockEntityData::Storage(chest));
-        world.roll_container_loot(pos, 0., None, Default::default());
+        assert!(world.roll_container_loot(pos, 0., None, Default::default()));
         assert_eq!(world.waiting_for_map(pos), enabled);
         let mut wait = Wait::new("the map's destination");
         while world.waiting_for_map(pos) {

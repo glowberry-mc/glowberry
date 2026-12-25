@@ -142,7 +142,7 @@ fn roll(
             }),
             0,
         );
-        return Ok((id, stacks));
+        return Ok((id, stacks.map_err(stopped)?));
     }
     let origin = world::resolve_block_pos(game, source, c, "origin");
     if let Some(pos) = origin {
@@ -168,7 +168,8 @@ fn roll(
                     tool,
                     luck,
                     Stage::when(|| Stage::new(cast)),
-                ),
+                )
+                .map_err(stopped)?,
             ));
         }
     }
@@ -185,7 +186,7 @@ fn roll(
     let Some(id) = &table.name else {
         return Ok((
             String::new(),
-            loot::inline_roll(&mut game.world, table.get(), stage),
+            loot::inline_roll(&mut game.world, table.get(), stage).map_err(stopped)?,
         ));
     };
     let pos =
@@ -198,8 +199,13 @@ fn roll(
         .copied();
     Ok((
         id.clone(),
-        loot::command_roll(&mut game.world, id, tool, biome, 0., Some(stage)),
+        loot::command_roll(&mut game.world, id, tool, biome, 0., Some(stage)).map_err(stopped)?,
     ))
+}
+
+/// Nothing is given or put anywhere when the table was stopped.
+fn stopped<T>(_: T) -> CommandError {
+    CommandError::new("command.failed")
 }
 
 fn slot_id(name: &str) -> Result<usize, CommandError> {
@@ -259,7 +265,7 @@ fn run(game: &mut Game, source: Sender, c: &Context<'_>) -> Result<(), CommandEr
             .map(|(i, slot)| (slot, stacks.get(i).cloned().unwrap_or_default()))
     };
     if let Some(container) = dest {
-        container.unpack(&mut game.world);
+        Holder::Block(container).unpack(game)?;
         if let Some(first) = first {
             let mut stacks: Vec<_> = replacements(first, container.rules.slot_count).collect();
             Holder::Block(container).write(game, &mut stacks);

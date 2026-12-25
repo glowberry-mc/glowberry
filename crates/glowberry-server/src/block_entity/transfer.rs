@@ -78,7 +78,9 @@ pub struct ContainerRules {
     pub can_pull: fn(Direction, usize, &ItemStack) -> bool,
     pub items: fn(&World, BlockPos) -> &[ItemStack],
     pub set: fn(&mut World, BlockPos, usize, ItemStack) -> bool,
-    pub unpack: Option<fn(&mut World, BlockPos)>,
+    /// Rolls what loot is still to come, and says whether the slots can be
+    /// used, as `World::roll_container_loot` does.
+    pub unpack: Option<fn(&mut World, BlockPos) -> bool>,
     pub pair: bool,
     /// Whether comparators find out when a command puts this in a slot. For
     /// some blocks they don't until something else has them look.
@@ -298,13 +300,13 @@ impl Container {
         }
     }
 
-    pub fn unpack(self, world: &mut World) {
-        if let Some(unpack) = self.rules.unpack {
-            unpack(world, self.first);
-            if let Some(second) = self.second {
-                unpack(world, second);
-            }
-        }
+    /// Has the loot in it rolled, and says whether its slots can be used.
+    #[must_use]
+    pub fn unpack(self, world: &mut World) -> bool {
+        self.rules.unpack.is_none_or(|unpack| {
+            let first = unpack(world, self.first);
+            self.second.is_none_or(|second| unpack(world, second)) && first
+        })
     }
 
     pub fn slots(self, face: Direction) -> &'static [usize] {

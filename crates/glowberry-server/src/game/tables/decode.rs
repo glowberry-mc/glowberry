@@ -75,6 +75,8 @@ pub(crate) struct Decoder {
     pub(super) needs: Needs,
     depth: u16,
     pub(super) deepest: u16,
+    /// The bytes of the parts that `weigh` has been through.
+    weighed: usize,
 }
 
 impl Decoder {
@@ -88,6 +90,21 @@ impl Decoder {
         let read = read(self);
         self.depth -= 1;
         read
+    }
+
+    /// Reads a part and says how many steps each use of it takes, going by
+    /// its size. The parts in it that are weighed themselves don't count.
+    pub(super) fn weigh<T>(
+        &mut self,
+        tag: &Tag,
+        read: impl FnOnce(&mut Self) -> Decoded<T>,
+    ) -> Decoded<(T, u32)> {
+        let before = self.weighed;
+        let read = read(self)?;
+        let whole = super::bytes(tag);
+        let own = whole.saturating_sub(self.weighed - before);
+        self.weighed = before + whole;
+        Ok((read, 1 + super::steps(own / super::STEP)))
     }
 
     pub(super) fn need(&mut self, needs: Needs) {

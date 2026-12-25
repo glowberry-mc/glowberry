@@ -226,11 +226,11 @@ impl Game {
         let table = config.display.as_deref().unwrap_or(&config.table);
         let random = &mut self.spawning.random;
         let stage = Stage::beside(pos);
-        let items = crate::loot::seeded_roll(&self.world, table, 0., random, stage);
-        let shown = if items.is_empty() {
-            return;
-        } else {
-            saved(&items[random.below(items.len() as i32) as usize])
+        let shown = match crate::loot::seeded_roll(&self.world, table, 0., random, stage) {
+            Ok(items) if !items.is_empty() => {
+                saved(&items[random.below(items.len() as i32) as usize])
+            }
+            _ => return,
         };
         self.vault_part(pos, "shared_data")
             .insert("display_item", shown);
@@ -340,7 +340,7 @@ impl Game {
         mut paid: Vec<u128>,
     ) {
         let luck = self.players[index].luck();
-        let mut items = crate::loot::command_roll(
+        let items = crate::loot::command_roll(
             &mut self.world,
             &config.table,
             &ItemStack::EMPTY,
@@ -357,6 +357,10 @@ impl Game {
                     })
             }),
         );
+        // Whoever gets nothing keeps the key.
+        let Ok(mut items) = items else {
+            return;
+        };
         items.retain(|stack| !stack.is_empty());
         if items.is_empty() {
             return;

@@ -222,7 +222,10 @@ impl LootRecord for ConditionRecord {
         };
         match self.kind {
             Self::SURVIVES_EXPLOSION => LootCondition::SurvivesExplosion,
-            Self::NAMED => LootCondition::Named(image.str(self.name), terms()),
+            Self::NAMED => LootCondition::Named(NamedCondition {
+                name: self.name,
+                stock: terms(),
+            }),
             Self::ANY_OF => LootCondition::AnyOf(terms()),
             Self::ALL_OF => LootCondition::AllOf(terms()),
             Self::INVERTED => LootCondition::Inverted(InvertedCondition(terms())),

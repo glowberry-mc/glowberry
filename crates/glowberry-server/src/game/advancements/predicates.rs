@@ -352,7 +352,7 @@ impl<'a> Check<'a> {
         let mut scene = Scene::new(&game.world, cast, subject.position);
         scene.tool = self.event.item;
         scene.state = self.event.state;
-        scene.passes(&test)
+        scene.passes(&test) == Ok(true)
     }
 
     fn general_properties(&self, key: &str, test: impl Into<Tag>, subject: Subject<'_>) -> bool {
@@ -528,7 +528,11 @@ impl Event<'_> {
             index,
             event: self,
         };
-        test.is_none_or(|c| c.iter().all(|(k, v)| check.field(k, v)))
+        // All as one roll, so that one part being stopped fails it whole.
+        let passes = tables::limited(|| {
+            test.is_none_or(|test| test.iter().all(|(key, value)| check.field(key, value)))
+        });
+        passes == Ok(true)
     }
 }
 

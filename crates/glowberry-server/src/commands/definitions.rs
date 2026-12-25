@@ -12,7 +12,7 @@ use crate::{
     entity::Entities,
     game::{
         dimensions::Parked,
-        tables::{self, Cast, Definition, Roll, Scene, Who},
+        tables::{self, Cast, Definition, Roll, Scene, Stopped, Who},
     },
 };
 
@@ -100,7 +100,7 @@ pub(super) fn cast<'a>(
 }
 
 /// Asks something of a definition for a command, with the level's randoms.
-/// `this` is the network id of who it is about, `block` what a block saves.
+/// One that is stopped fails the command and draws none. `this` is the network id of who it is about, `block` what a block saves.
 pub(super) fn ask<T>(
     game: &mut Game,
     this: Option<i32>,
@@ -115,18 +115,18 @@ pub(super) fn ask<T>(
     let mut scene = Scene::new(&game.world, cast, origin);
     scene.block = block;
     set(&mut scene);
-    let answer = scene.roll(&mut rng, ask);
-    let failed = scene.failed.get();
-    drop(scene);
+    let failed = || CommandError::new("command.failed");
+    let answer = scene.roll(&mut rng, ask).map_err(|Stopped| failed())?;
+    let ruined = scene.failed.get();
     game.world.rng = rng;
-    if failed {
-        return Err(CommandError::new("command.failed"));
+    if ruined {
+        return Err(failed());
     }
     Ok(answer)
 }
 
 /// Whether a selector's predicate lets somebody through, asked where they
-/// are. One that doesn't exist lets nobody, `inverted` or not.
+/// are. One that doesn't exist or is stopped lets nobody, `inverted` or not.
 pub(super) fn picks(game: &Game, name: &str, who: Who<'_>, inverted: bool) -> bool {
     let Some(test) = tables::find::<tables::Test>(name) else {
         return false;
@@ -142,5 +142,5 @@ pub(super) fn picks(game: &Game, name: &str, who: Who<'_>, inverted: bool) -> bo
     };
     let mut scene = Scene::new(world, Cast::around(players, pool).by(who), who.position());
     scene.level = &game.world;
-    scene.passes(&test) != inverted
+    scene.passes(&test).is_ok_and(|passes| passes != inverted)
 }
