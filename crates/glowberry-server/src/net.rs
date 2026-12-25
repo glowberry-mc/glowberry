@@ -1204,6 +1204,7 @@ async fn read_play(
 mod tests {
     mod configuration;
     mod panic;
+    use crate::world::wait::HANG;
     use std::{
         io::{BufRead, BufReader, Write},
         sync::atomic::AtomicUsize,
@@ -1791,7 +1792,7 @@ mod tests {
         }
         client.flush().await;
         assert_eq!(
-            tokio::time::timeout(Duration::from_secs(10), client.recv())
+            tokio::time::timeout(HANG, client.recv())
                 .await
                 .expect("sustained flood did not close the connection")
                 .0,
@@ -1838,7 +1839,7 @@ mod tests {
             .await
         });
         let mut queued = Vec::new();
-        tokio::time::timeout(Duration::from_secs(3), async {
+        tokio::time::timeout(HANG, async {
             while queued.len() < PACKET_BURST as usize {
                 queued.extend(events.try_iter());
                 tokio::time::sleep(Duration::from_millis(5)).await;
@@ -1849,7 +1850,7 @@ mod tests {
         assert_eq!(queued.len(), PACKET_BURST as usize);
         assert!(!task.is_finished());
         queued.clear();
-        tokio::time::timeout(Duration::from_secs(3), async {
+        tokio::time::timeout(HANG, async {
             let mut received = PACKET_BURST;
             while received < 300 {
                 match events.try_recv() {

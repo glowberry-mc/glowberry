@@ -1,3 +1,4 @@
+use crate::world::wait::Wait;
 use bytes::BytesMut;
 use glowberry_data::{BlockId, ItemId, block, property::FACING, tags};
 use glowberry_protocol::{
@@ -1036,10 +1037,9 @@ fn crafter_requests_a_late_map_and_retries_on_the_next_pulse() {
     assert!(game.world.storage_slot(output, 0).is_empty());
     power_crafter(&mut game, block::AIR);
     // Only poll the cache here. A lookup that requests the map would mask a missed request.
-    let start = std::time::Instant::now();
+    let mut wait = Wait::new("the map's header");
     while game.world.cached_map_extension(source).is_none() {
-        assert!(start.elapsed().as_secs() < 5, "map header never arrived");
-        std::thread::sleep(std::time::Duration::from_millis(1));
+        wait.on_world(&game.world);
         game.world.tick();
     }
     power_crafter(&mut game, block::REDSTONE_BLOCK);

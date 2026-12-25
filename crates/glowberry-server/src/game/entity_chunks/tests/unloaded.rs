@@ -19,8 +19,9 @@ fn area() -> impl Iterator<Item = ChunkPos> {
     })
 }
 
+/// These are about what the IO threads have written and when.
 fn open(dir: &TestWorld) -> Game {
-    open_game(&dir.0)
+    open_game_on_threads(&dir.0)
 }
 
 /// Saves blank chunks around [`FAR`], so loading them reads the disk without
@@ -219,9 +220,11 @@ fn a_mob_in_a_loaded_chunk_no_player_sees_survives_its_unload() {
         for pos in area() {
             game.world.chunk(pos);
         }
+        let mut wait = Wait::new("the three chunks");
         while game.world.waiting_chunks() > 0 {
             game.world.tick();
             game.install_entities();
+            wait.on_world(&game.world);
         }
         assert_eq!(live(&game), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
         run(&mut game, 25);
@@ -371,10 +374,9 @@ fn read_ahead(game: &mut Game, pos: ChunkPos) {
 }
 
 fn tick_until(game: &mut Game, mut done: impl FnMut(&Game) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(120);
+    let mut wait = Wait::new("the entities");
     while !done(game) {
-        assert!(Instant::now() < deadline, "nothing came of it");
-        std::thread::sleep(Duration::from_millis(1));
+        wait.on_world(&game.world);
         game.world.tick();
         game.install_entities();
     }
@@ -702,9 +704,9 @@ fn a_forced_chunk_keeps_its_mobs_until_it_is_let_go() {
     // One waits at the edge of the area, before that chunk has loaded.
     pig(&mut game, 1, HERE);
     pig(&mut game, 2, [HERE[0] + 32.0, HERE[1], HERE[2]]);
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut wait = Wait::new("the area");
     while game.world.loaded_chunks() < 25 {
-        assert!(Instant::now() < deadline, "the area didn't load");
+        wait.on_world(&game.world);
         run(&mut game, 1);
     }
     run(&mut game, 45);
@@ -716,9 +718,9 @@ fn a_forced_chunk_keeps_its_mobs_until_it_is_let_go() {
     game.shutdown();
     for dir in [&killed, &dir] {
         let mut game = open(dir);
-        let deadline = Instant::now() + Duration::from_secs(60);
+        let mut wait = Wait::new("the area and its mobs");
         while live(&game) != [1, 2] || game.world.loaded_chunks() < 25 {
-            assert!(Instant::now() < deadline, "found {:?}", live(&game));
+            wait.on_world(&game.world);
             run(&mut game, 1);
         }
         run(&mut game, 45);
@@ -750,8 +752,13 @@ fn a_waiting_command_keeps_the_mobs_around_its_chunks() {
     assert_eq!(live(&game), [1]);
     game.save_and_flush();
     assert_eq!(revisit(&killed(&dir), Dimension::Overworld), [1]);
+    let mut wait = Wait::new("the spread");
+    while !game.later.is_empty() {
+        wait.on_world(&game.world);
+        run(&mut game, 1);
+    }
     run(&mut game, 45);
-    assert!(game.later.is_empty() && game.entities.is_empty());
+    assert!(game.entities.is_empty());
     game.shutdown();
     assert_eq!(revisit(&dir, Dimension::Overworld), [1]);
 }

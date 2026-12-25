@@ -84,7 +84,7 @@ mod death_protection;
 mod dimensions;
 mod edits;
 pub(crate) mod effects;
-#[cfg(feature = "embedded")]
+#[cfg(any(test, feature = "embedded"))]
 pub mod embedded;
 mod enchantment_effects;
 mod entity_chunks;
@@ -3298,7 +3298,7 @@ impl Game {
         }
         self.enter(here);
         for flushed in flushed {
-            #[cfg(feature = "embedded")]
+            #[cfg(any(test, feature = "embedded"))]
             if self.world.is_embedded() {
                 flushed
                     .try_recv()

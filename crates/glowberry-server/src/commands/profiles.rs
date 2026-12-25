@@ -359,6 +359,7 @@ pub(in crate::game) fn poll(game: &mut Game) {
 mod tests {
     use super::*;
     use crate::game::entity_chunks::tests::open_game;
+    use crate::world::wait::Wait;
     use std::{
         io::{BufRead, BufReader, Write},
         net::TcpListener,
@@ -434,11 +435,10 @@ mod tests {
             console(&mut game, command);
         }
         assert!(!game.shared.admin.read().unwrap().has_operators());
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let wait = Wait::new("the profiles");
         while !game.profiles.pending.is_empty() {
+            wait.on_thread();
             poll(&mut game);
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(2));
         }
         let admin = game.shared.admin.read().unwrap();
         assert_eq!(admin.op_names(), ["Alice"]);

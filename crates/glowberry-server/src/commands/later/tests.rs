@@ -1,11 +1,9 @@
-use std::{
-    path::Path,
-    time::{Duration, Instant},
-};
+use crate::world::wait::Wait;
+use std::path::Path;
 
 use super::*;
 use crate::{
-    game::entity_chunks::tests::{load, open_game},
+    game::entity_chunks::tests::{load, open_game, open_game_on_threads},
     net::OutboundReceiver,
     world::chunk::ChunkPos,
 };
@@ -54,10 +52,9 @@ fn post(entity_id: Option<i32>) -> voice::Post {
 }
 
 fn finish(game: &mut Game, mut check: impl FnMut(&Game)) {
-    let deadline = Instant::now() + Duration::from_secs(120);
+    let mut wait = Wait::new("a command");
     while !game.later.is_empty() {
-        assert!(Instant::now() < deadline, "a command hangs");
-        std::thread::sleep(Duration::from_millis(1));
+        wait.on_world(&game.world);
         game.tick();
         game.enter(Dimension::Overworld);
         check(game);
@@ -181,7 +178,7 @@ fn spreads_stay_in_the_world() {
 #[test]
 fn forks_and_carts_cannot_pile_up_searches() {
     let dir = tempfile::tempdir().unwrap();
-    let mut game = open_game(dir.path());
+    let mut game = open_game_on_threads(dir.path());
     let mut packets = join(&mut game, 1, "Alice");
     pigs(&mut game, 40);
     chat(&mut packets);

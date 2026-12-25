@@ -26,6 +26,7 @@ use super::{
     portals::Portals,
     scheduled::Kind,
     tests::{load_all, temp_world},
+    wait::Wait,
 };
 use crate::{
     block_entity::{
@@ -60,11 +61,11 @@ fn there(pos: ChunkPos) -> BlockPos {
     BlockPos::new(pos.x * 16 + 9, -50, 9)
 }
 
+#[track_caller]
 fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
-    let start = Instant::now();
+    let wait = Wait::new(what);
     while !done() {
-        assert!(start.elapsed() < Duration::from_secs(60), "{what}");
-        std::thread::sleep(Duration::from_millis(2));
+        wait.on_thread();
     }
 }
 
@@ -228,7 +229,7 @@ fn a_stalled_io_thread_never_holds_the_game_up() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-#[cfg(feature = "embedded")]
+#[cfg(any(test, feature = "embedded"))]
 #[test]
 fn embedded_flush_pumps_copies_past_the_byte_limit() {
     use super::embedded::Files;

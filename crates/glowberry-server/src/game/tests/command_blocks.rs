@@ -1,4 +1,5 @@
 use super::*;
+use crate::world::wait::Wait;
 use glowberry_data::block;
 use glowberry_protocol::packets::block::{BlockHit, CommandMode, SetCommandBlock};
 
@@ -192,9 +193,9 @@ fn a_chain_waits_for_its_command() {
     assert_eq!(game.posts.len(), 1);
     assert_eq!(game.world.block(above), block::AIR);
     let started = game.world.game_time();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    let mut wait = Wait::new("the chain");
     while !game.posts.is_empty() {
-        assert!(std::time::Instant::now() < deadline, "the chain hangs");
+        wait.on_world(&game.world);
         game.tick();
     }
     assert_eq!(game.world.block(above), block::STONE);
@@ -211,11 +212,10 @@ fn a_chain_loads_the_chunks_it_reaches() {
     board(&mut game, "scoreboard objectives add n dummy");
     board(&mut game, "forceload add 992 0 1055 0");
     let run = |game: &mut Game, done: &dyn Fn(&Game) -> bool| {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let mut wait = Wait::new("the chunks");
         while !done(game) {
-            assert!(std::time::Instant::now() < deadline, "it hangs");
+            wait.on_world(&game.world);
             game.tick();
-            std::thread::sleep(std::time::Duration::from_millis(1));
         }
     };
     let far = ChunkPos::of_block(BlockPos::new(1050, -60, 2));
@@ -426,9 +426,9 @@ fn a_replaced_block_takes_no_result() {
     board(&mut game, &format!("setblock 2 -60 5 {new}"));
     board(&mut game, &format!("setblock 2 -60 8 {new}"));
     board(&mut game, "data merge block 2 -60 11 {CustomName:\"kept\"}");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    let mut wait = Wait::new("the chains");
     while !game.posts.is_empty() {
-        assert!(std::time::Instant::now() < deadline, "the chains hang");
+        wait.on_world(&game.world);
         game.tick();
     }
     assert!(game.world.running_commands.is_empty());

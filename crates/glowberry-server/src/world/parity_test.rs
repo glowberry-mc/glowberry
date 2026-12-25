@@ -20,13 +20,13 @@ fn terrain_matches_across_worker_counts() {
     use std::{
         hash::{DefaultHasher, Hash, Hasher},
         sync::{Arc, mpsc::channel},
-        time::Duration,
     };
 
     use super::{
         generation::{Done, Job, Pool},
         io::Request,
         pipeline::around,
+        wait::HANG,
     };
 
     let spawn = ChunkPos { x: -2, z: 0 };
@@ -38,8 +38,7 @@ fn terrain_matches_across_worker_counts() {
         }
         let mut hashes = HashMap::new();
         for _ in around(spawn, 1) {
-            let Request::Generated(Done::Terrain(pos, chunk)) =
-                results.recv_timeout(Duration::from_secs(60)).unwrap()
+            let Request::Generated(Done::Terrain(pos, chunk)) = results.recv_timeout(HANG).unwrap()
             else {
                 panic!("expected a terrain job");
             };

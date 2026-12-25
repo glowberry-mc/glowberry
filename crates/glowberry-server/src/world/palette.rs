@@ -35,7 +35,7 @@ pub trait Entry: Copy + Eq {
     /// The width of a global id, used past [`MAX_LOCAL_BITS`].
     fn global_bits() -> u8;
     /// One past the highest valid global id.
-    #[cfg(feature = "embedded")]
+    #[cfg(any(test, feature = "embedded"))]
     fn id_count() -> usize;
     fn id(self) -> u16;
     fn from_id(id: u16) -> Self;
@@ -49,7 +49,7 @@ impl Entry for BlockState {
         GLOBAL_BITS
     }
 
-    #[cfg(feature = "embedded")]
+    #[cfg(any(test, feature = "embedded"))]
     fn id_count() -> usize {
         BLOCK_STATE_COUNT as usize
     }
@@ -79,7 +79,7 @@ impl Entry for u16 {
         ceil_log2(*BIOME_COUNT)
     }
 
-    #[cfg(feature = "embedded")]
+    #[cfg(any(test, feature = "embedded"))]
     fn id_count() -> usize {
         *BIOME_COUNT
     }
@@ -346,10 +346,10 @@ pub enum Container<T> {
     Packed(Box<Packed<T>>),
 }
 
-#[cfg(feature = "embedded")]
+#[cfg(any(test, feature = "embedded"))]
 struct Swar<const B: u32>;
 
-#[cfg(feature = "embedded")]
+#[cfg(any(test, feature = "embedded"))]
 impl<const B: u32> Swar<B> {
     const PER_WORD: usize = 64 / B as usize;
     const FULL_WORDS: usize = ENTRIES / Self::PER_WORD;
@@ -409,7 +409,7 @@ impl<const B: u32> Swar<B> {
     }
 }
 
-#[cfg(feature = "embedded")]
+#[cfg(any(test, feature = "embedded"))]
 fn indices_in_bounds(bits: u8, words: &[u64], limit: usize) -> bool {
     let limit = limit as u64;
     match bits {
@@ -433,7 +433,7 @@ fn indices_in_bounds(bits: u8, words: &[u64], limit: usize) -> bool {
     }
 }
 
-#[cfg(feature = "embedded")]
+#[cfg(any(test, feature = "embedded"))]
 impl<T: Entry> Container<T> {
     pub(super) fn write_job(&self, out: &mut Vec<u8>) {
         match self {
@@ -1869,7 +1869,7 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "embedded")]
+    #[cfg(any(test, feature = "embedded"))]
     #[test]
     fn swar_index_scan_matches_scalar_across_all_widths() {
         for bits in 1u8..=16 {

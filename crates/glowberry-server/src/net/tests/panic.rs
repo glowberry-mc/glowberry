@@ -129,7 +129,7 @@ fn check_shutdown(trigger: &str, cause: &str) {
             }
             positions
         };
-        tokio::time::timeout(Duration::from_secs(120), run)
+        tokio::time::timeout(HANG, run)
             .await
             .unwrap_or_else(|_| panic!("{}", fs::read_to_string(&log).unwrap()))
     });
@@ -143,16 +143,13 @@ fn check_shutdown(trigger: &str, cause: &str) {
         .unwrap_or_else(|| panic!("{output}"));
     let mut world = World::open(&Config {
         world: path,
+        inline_io: true,
         ..Config::default()
     })
     .unwrap();
-    let start = Instant::now();
     for pos in positions {
-        while world.chunk(ChunkPos::of_block(pos)).is_none() {
-            assert!(start.elapsed() < Duration::from_secs(10));
-            thread::sleep(Duration::from_millis(5));
-            world.tick();
-        }
+        world.chunk(ChunkPos::of_block(pos));
+        world.wait_for_chunks();
         assert_eq!(
             world.block(pos),
             glowberry_data::block::DIAMOND_BLOCK,

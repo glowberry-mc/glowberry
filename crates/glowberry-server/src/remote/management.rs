@@ -486,6 +486,7 @@ fn describe(include: impl Fn(&Method) -> bool) -> Value {
 
 #[cfg(test)]
 mod tests {
+    use crate::world::wait::HANG;
     use std::net::SocketAddr;
 
     use tokio::{
@@ -628,7 +629,7 @@ mod tests {
             assert_eq!(frame(&mut silent).await, Some((9, Vec::new())));
             assert_eq!(frame(&mut silent).await, None);
         };
-        timeout(Duration::from_secs(20), dropped).await.unwrap();
+        timeout(HANG, dropped).await.unwrap();
     }
 
     #[tokio::test]
@@ -677,9 +678,7 @@ mod tests {
         stop.send_replace(true);
         let (kind, content) = frame(&mut stream).await.unwrap();
         assert_eq!((kind, &content[..2]), (8, &1001u16.to_be_bytes()[..]));
-        timeout(Duration::from_secs(5), stop.closed())
-            .await
-            .unwrap();
+        timeout(HANG, stop.closed()).await.unwrap();
     }
 
     /// One reply per request, worked out without a game to run calls.

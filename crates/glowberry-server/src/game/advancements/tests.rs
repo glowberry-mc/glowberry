@@ -1,7 +1,10 @@
 use super::*;
+use crate::world::wait::Wait;
 use crate::{
     entity::mob::{MobRegistry, vanilla::COW},
-    game::entity_chunks::tests::{join_probe, open_game, open_game_with_mobs},
+    game::entity_chunks::tests::{
+        join_probe, open_game, open_game_on_threads, open_game_with_mobs,
+    },
 };
 use serde_json::{Value, json};
 
@@ -601,9 +604,8 @@ fn vanilla_recording() {
 
 #[test]
 fn disconnect_queues_progress_before_the_next_login() {
-    use std::time::{Duration, Instant};
     let dir = tempfile::tempdir().unwrap();
-    let mut game = open_game(dir.path());
+    let mut game = open_game_on_threads(dir.path());
     let _first = join_probe(&mut game, [0.5, -60., 0.5]);
     let player = &mut game.players[0];
     let uuid = player.uuid;
@@ -627,10 +629,9 @@ fn disconnect_queues_progress_before_the_next_login() {
         client: Default::default(),
         out,
     });
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut wait = Wait::new("the player's file");
     while game.players.is_empty() {
-        assert!(Instant::now() < deadline, "waiting for player IO");
-        std::thread::sleep(Duration::from_millis(1));
+        wait.on_world(&game.world);
         game.world.tick();
         game.finish_joins();
     }

@@ -1,6 +1,7 @@
 //! Replays `tools/redstone-probe/layouts.txt` and compares every tick with
 //! the trace the probe recorded from vanilla.
 
+use crate::world::wait::Wait;
 use std::{collections::BTreeMap, fmt::Write, fs, path::Path};
 
 use glowberry_anvil::{RuleValue, gamerules::find_rule};
@@ -1110,10 +1111,9 @@ fn run(layouts: &[Layout<'_>]) -> String {
                 }
                 // Loading delivers the chunk during the first tick. Finish that
                 // tick before advancing the clock or we lose a cooldown tick.
-                let start = std::time::Instant::now();
+                let mut wait = Wait::new("the layout's chunk");
                 while game.world.chunk(target).is_none() {
-                    assert!(start.elapsed().as_secs() < 10);
-                    std::thread::sleep(std::time::Duration::from_millis(1));
+                    wait.on_world(&game.world);
                     game.world.tick();
                     game.install_entities();
                 }

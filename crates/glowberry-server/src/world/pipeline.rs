@@ -240,7 +240,7 @@ impl Pipeline {
         !self.wanted.is_empty() || self.jobs > 0 || !self.prelighting.is_empty()
     }
 
-    #[cfg(feature = "embedded")]
+    #[cfg(any(test, feature = "embedded"))]
     pub(super) fn take_job(&self) -> Option<Job> {
         self.pool.take()
     }
@@ -256,7 +256,7 @@ impl Pipeline {
     }
 
     /// Snapshot queued loans as well as chunks still in their slots.
-    #[cfg(feature = "embedded")]
+    #[cfg(any(test, feature = "embedded"))]
     pub(super) fn visit_partials(&self, mut save: impl FnMut(ChunkPos, &Chunk, Stage)) {
         for (&pos, slot) in &self.slots {
             if let Some(chunk) = &slot.chunk {
@@ -713,6 +713,7 @@ impl Pipeline {
 
 #[cfg(test)]
 mod tests {
+    use crate::world::wait::HANG;
     use std::sync::{Arc, mpsc::channel};
 
     use super::*;
@@ -836,8 +837,7 @@ mod tests {
         }
         pipeline.want(ORIGIN, Stored::Absent);
         pipeline.pump(&mut |_| Stored::Full);
-        let Request::Generated(done) = results.recv_timeout(Duration::from_secs(30)).unwrap()
-        else {
+        let Request::Generated(done) = results.recv_timeout(HANG).unwrap() else {
             panic!("worker should return its decoration");
         };
         pipeline.abandon();

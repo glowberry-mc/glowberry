@@ -1,6 +1,7 @@
 //! Plays back what `tools/datapack-probe/reload.py` recorded on vanilla.
 //! `GLOWBERRY_RELOAD_TRACE` names the folder with a recording of each mode.
 
+use crate::world::wait::Wait;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -168,10 +169,9 @@ impl Player {
 
     fn finish(&mut self) {
         let replay = self.open.as_mut().unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        let wait = Wait::new("a reload");
         while replay.game.reloads.is_some() || !replay.game.later.is_empty() {
-            assert!(std::time::Instant::now() < deadline, "a reload hangs");
-            std::thread::sleep(std::time::Duration::from_millis(20));
+            wait.on_thread();
             replay.tick();
         }
     }

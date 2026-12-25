@@ -1,10 +1,10 @@
 //! A world folder owned entirely by the host. Only the IO workers see the
 //! working copy. The host can export a checkpoint or take the final save.
 
-#[cfg(test)]
+#[cfg(all(test, feature = "embedded"))]
 pub(crate) use super::storage::save_bytes;
 use super::*;
-#[cfg(test)]
+#[cfg(all(test, feature = "embedded"))]
 pub(crate) use jobs::HEADER;
 pub(super) mod jobs;
 mod transfer;

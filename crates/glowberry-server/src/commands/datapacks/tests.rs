@@ -1,6 +1,7 @@
 //! `/reload` and `/datapack` against packs written here. The tables they swap
 //! belong to the process, so each test that loads any runs in its own.
 
+use crate::world::wait::Wait;
 use std::path::Path;
 
 use glowberry_data::{
@@ -83,9 +84,13 @@ fn put(world: &Path, name: &str, files: &[(String, String)]) {
 
 /// A world with the pack `p` in its first version, and Alice in it.
 fn open() -> Replay {
+    open_in(Replay::open)
+}
+
+fn open_in(open: fn(tempfile::TempDir, &str) -> Replay) -> Replay {
     let dir = tempfile::tempdir().unwrap();
     put(dir.path(), "p", &version(1));
-    let mut replay = Replay::open(dir, CONFIG);
+    let mut replay = open(dir, CONFIG);
     replay.seen = Some(Vec::new());
     replay.join("Alice");
     replay.arrive();
@@ -463,7 +468,7 @@ fn a_reload_gets_along_with_everything_else_going_on() {
     if !alone() {
         return;
     }
-    let mut replay = open();
+    let mut replay = open_in(Replay::open_on_threads);
     let world = world(&replay);
     // Two at once, with chunks on their way in, a save under way and a
     // second player joining before either is done.
@@ -477,8 +482,9 @@ fn a_reload_gets_along_with_everything_else_going_on() {
     replay.chat();
     replay.wait(0.1);
     replay.arrive();
+    let wait = Wait::new("the reloads");
     while replay.game.reloads.is_some() {
-        std::thread::sleep(std::time::Duration::from_millis(1));
+        wait.on_thread();
         replay.tick();
     }
     replay.wait(0.2);
@@ -527,8 +533,9 @@ fn a_reload_gets_along_with_everything_else_going_on() {
     put(&world, "p", &version(2));
     replay.say(0, "reload", 4);
     replay.leave("Alice");
+    let wait = Wait::new("the reloads");
     while replay.game.reloads.is_some() {
-        std::thread::sleep(std::time::Duration::from_millis(1));
+        wait.on_thread();
         replay.tick();
     }
     assert!(has("t:only_2", "stick"));

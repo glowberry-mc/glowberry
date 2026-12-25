@@ -5,21 +5,21 @@
 use std::time::SystemTime;
 use uuid::Uuid;
 
-#[cfg(not(feature = "embedded"))]
+#[cfg(not(any(test, feature = "embedded")))]
 pub use getrandom::u64 as entropy;
-#[cfg(not(feature = "embedded"))]
+#[cfg(not(any(test, feature = "embedded")))]
 pub use std::time::Instant;
 
-#[cfg(feature = "embedded")]
+#[cfg(any(test, feature = "embedded"))]
 pub use local::*;
 
-#[cfg(all(feature = "plugins", not(feature = "embedded")))]
+#[cfg(all(feature = "plugins", not(any(test, feature = "embedded"))))]
 pub const fn embedded() -> bool {
     false
 }
 
 pub fn system_time() -> SystemTime {
-    #[cfg(feature = "embedded")]
+    #[cfg(any(test, feature = "embedded"))]
     if let Some(now) = local::now() {
         return SystemTime::UNIX_EPOCH + now;
     }
@@ -30,7 +30,7 @@ pub fn system_time() -> SystemTime {
 }
 
 pub fn uuid() -> Uuid {
-    #[cfg(feature = "embedded")]
+    #[cfg(any(test, feature = "embedded"))]
     if let Some(bytes) = local::random_uuid() {
         return uuid::Builder::from_random_bytes(bytes).into_uuid();
     }
@@ -40,7 +40,7 @@ pub fn uuid() -> Uuid {
     panic!("embedded UUID requested outside a host call")
 }
 
-#[cfg(feature = "embedded")]
+#[cfg(any(test, feature = "embedded"))]
 mod local {
     use std::{cell::RefCell, ops::Sub, rc::Rc, time::Duration};
 

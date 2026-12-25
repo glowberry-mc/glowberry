@@ -2,6 +2,7 @@
 //! one row at a time, and compares every reply. `GLOWBERRY_LOCATE_TRACE`
 //! names the folder with a recording of each mode.
 
+use crate::world::wait::Wait;
 use std::collections::HashMap;
 
 use glowberry_data::packets::play::clientbound as id;
@@ -14,7 +15,8 @@ use glowberry_protocol::{
 
 use super::*;
 use crate::config::{Config, LevelType};
-use crate::game::entity_chunks::tests::open_config;
+use crate::entity::mob::MobRegistry;
+use crate::game::entity_chunks::tests::{open_as_configured, open_config};
 use crate::net::OutboundReceiver;
 
 pub(super) fn trace(mode: &str) -> Option<String> {
@@ -101,6 +103,19 @@ pub(super) struct Replay {
 impl Replay {
     /// Opens a world with the properties the recording's server had.
     pub(super) fn open(dir: tempfile::TempDir, properties: &str) -> Self {
+        Self::open_in(dir, properties, open_config)
+    }
+
+    /// The same with the world's real threads.
+    pub(super) fn open_on_threads(dir: tempfile::TempDir, properties: &str) -> Self {
+        Self::open_in(dir, properties, open_as_configured)
+    }
+
+    fn open_in(
+        dir: tempfile::TempDir,
+        properties: &str,
+        open: fn(Config, MobRegistry) -> Game,
+    ) -> Self {
         let level_type = match properties.contains("minecraft:flat") {
             true => LevelType::Flat,
             false => LevelType::Normal,
@@ -116,7 +131,7 @@ impl Replay {
             ..Config::default()
         };
         Self {
-            game: open_config(config, crate::entity::mob::MobRegistry::vanilla()),
+            game: open(config, MobRegistry::vanilla()),
             players: Vec::new(),
             heard: Vec::new(),
             view: 2,
@@ -153,8 +168,9 @@ impl Replay {
         let (joining, packets) = self.joining(name);
         let conn = joining.conn;
         self.game.begin_join(joining);
+        let mut wait = Wait::new("the player's file");
         while self.game.locate(conn).is_none() {
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            wait.on_world(&self.game.world);
             self.tick();
         }
         self.welcome(name, packets);
@@ -249,13 +265,12 @@ impl Replay {
         self.game.enter(Dimension::Overworld);
     }
 
-    /// Lets the world run on. Its workers need real time to load chunks in,
-    /// which isn't counted.
+    /// Lets the world run on once its chunks are in. Loading them isn't
+    /// counted.
     pub(super) fn wait(&mut self, seconds: f64) {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let mut wait = Wait::new("the chunks");
         while !self.settled() {
-            assert!(std::time::Instant::now() < deadline, "chunks didn't load");
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            wait.on_world(&self.game.world);
             self.tick();
         }
         for _ in 0..(seconds * 20.) as u32 {
@@ -265,7 +280,7 @@ impl Replay {
 
     /// Lets the chunks around everyone load. Vanilla's `/tp` waits for them.
     pub(super) fn arrive(&mut self) {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let mut wait = Wait::new("the chunks around everyone");
         loop {
             self.tick();
             let game = &self.game;
@@ -284,8 +299,7 @@ impl Replay {
             if here {
                 return;
             }
-            assert!(std::time::Instant::now() < deadline, "chunks didn't load");
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            wait.on_world(&self.game.world);
         }
     }
 
@@ -366,10 +380,10 @@ impl Replay {
         };
         let source = alice.map_or(Sender::Console, Sender::Player);
         dispatch(&mut self.game, source, command, 4);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        // A list of packs or a profile comes from a thread of its own.
+        let wait = Wait::new(command);
         while !self.game.later.is_empty() {
-            assert!(std::time::Instant::now() < deadline, "{command} hangs");
-            std::thread::sleep(std::time::Duration::from_millis(1));
+            wait.on_thread();
             self.tick();
         }
         self.game.enter(Dimension::Overworld);

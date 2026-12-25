@@ -5,7 +5,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     path::PathBuf,
-    time::{Duration, Instant},
 };
 
 use glowberry_data::{EntityTypeId, packets::play::clientbound as id};
@@ -19,7 +18,7 @@ use super::super::{
     replay::{Replay, completions, component, hex, json, trees},
     *,
 };
-use crate::world::{chunk::ChunkPos, packet_test::container};
+use crate::world::{chunk::ChunkPos, packet_test::container, wait::Wait};
 
 fn trace(mode: &str) -> Option<String> {
     let dir = PathBuf::from(std::env::var_os("GLOWBERRY_WORLD_EDIT_TRACE")?);
@@ -243,7 +242,7 @@ fn told(row: &[&str]) -> Vec<String> {
 /// Waits for a corner to corner load and for every client to have it all.
 pub(super) fn load(replay: &mut Replay, dimension: Dimension, corners: [i32; 4]) {
     let [x1, z1, x2, z2] = corners.map(|n| n >> 4);
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut wait = Wait::new("the area");
     loop {
         replay.tick();
         let mut players = replay.game.players.iter();
@@ -257,8 +256,7 @@ pub(super) fn load(replay: &mut Replay, dimension: Dimension, corners: [i32; 4])
         if loaded && clients {
             break;
         }
-        assert!(Instant::now() < deadline, "chunks didn't load");
-        std::thread::sleep(Duration::from_millis(2));
+        wait.on_world(&replay.game.world);
     }
     for _ in 0..20 {
         replay.tick();

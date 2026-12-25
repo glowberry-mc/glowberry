@@ -432,5 +432,5 @@ fn reply_base(entropy_seed: u64, now: Duration) -> u64 {
     RandomState::new().hash_one((entropy_seed, instance, now.as_nanos()))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "embedded"))]
 mod tests;

@@ -155,6 +155,7 @@ async fn respond(stream: &mut tokio::net::TcpStream, id: i32, kind: i32, text: &
 
 #[cfg(test)]
 mod tests {
+    use crate::world::wait::HANG;
     use std::net::SocketAddr;
 
     use tokio::{
@@ -280,8 +281,6 @@ mod tests {
         let mut client = login(address).await;
         stop.send_replace(true);
         assert_eq!(client.read(&mut [0]).await.unwrap(), 0);
-        timeout(Duration::from_secs(5), stop.closed())
-            .await
-            .unwrap();
+        timeout(HANG, stop.closed()).await.unwrap();
     }
 }

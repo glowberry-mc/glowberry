@@ -1,5 +1,5 @@
 use super::super::{
-    entity_chunks::tests::{join_probe, load, open_game},
+    entity_chunks::tests::{join_probe, load, open_game, open_game_on_threads},
     *,
 };
 use crate::entity::{arrow::Arrow, fireball::Fireball, item::DroppedItem, projectile::Thrown};
@@ -228,7 +228,7 @@ fn border_save_leaves_static_and_unreadable_files_alone() {
     let end = file(Dimension::End);
     fs::create_dir_all(end.parent().unwrap()).unwrap();
     fs::write(&end, b"broken").unwrap();
-    let mut game = open_game(dir.path());
+    let mut game = open_game_on_threads(dir.path());
     game.save_and_flush();
     fs::File::open(&nether)
         .unwrap()
@@ -321,7 +321,7 @@ fn border_shots_match_vanilla() {
 #[test]
 fn failed_border_write_retries_on_next_save() {
     let dir = tempfile::tempdir().unwrap();
-    let mut game = open_game(dir.path());
+    let mut game = open_game_on_threads(dir.path());
     let path = Dimension::Overworld
         .folder(dir.path())
         .join("data/minecraft/world_border.dat");
@@ -331,7 +331,10 @@ fn failed_border_write_retries_on_next_save() {
     std::fs::remove_dir(&path).unwrap();
     game.save_and_flush();
     drop(game);
-    assert_eq!(open_game(dir.path()).world.border().packet.size, 80.);
+    assert_eq!(
+        open_game_on_threads(dir.path()).world.border().packet.size,
+        80.
+    );
 }
 
 #[test]
@@ -341,7 +344,7 @@ fn border_restarts_from_last_completed_save() {
         let p = game.world.border().packet;
         (game.world.game_time(), p.size, p.target, p.ticks, p.center)
     };
-    let mut game = open_game(dir.path());
+    let mut game = open_game_on_threads(dir.path());
     commands::console(&mut game, "worldborder set 60");
     commands::console(&mut game, "worldborder set 10 5s");
     let t0 = game.world.game_time();
@@ -350,7 +353,7 @@ fn border_restarts_from_last_completed_save() {
     let saved = state(&game);
     game.world.tick_at(t0 + 27);
     drop(game);
-    let mut game = open_game(dir.path());
+    let mut game = open_game_on_threads(dir.path());
     assert_eq!(state(&game), saved, "first restart");
     assert_eq!(saved.3, 80);
     // No command since load: the moving border must still be rewritten.
@@ -360,7 +363,7 @@ fn border_restarts_from_last_completed_save() {
     let saved = state(&game);
     game.world.tick_at(t1 + 35);
     drop(game);
-    let mut game = open_game(dir.path());
+    let mut game = open_game_on_threads(dir.path());
     assert_eq!(state(&game), saved, "second restart");
     assert_eq!(saved.3, 50);
     // Finish the lerp, save, restart.
@@ -368,7 +371,7 @@ fn border_restarts_from_last_completed_save() {
     game.world.tick_at(t2 + 60);
     game.save_and_flush();
     drop(game);
-    let mut game = open_game(dir.path());
+    let mut game = open_game_on_threads(dir.path());
     let s = state(&game);
     assert_eq!((s.1, s.3), (10., 0), "third restart");
     // A plain save after a static change, then a crash.
@@ -379,7 +382,7 @@ fn border_restarts_from_last_completed_save() {
     commands::console(&mut game, "worldborder damage amount 3");
     game.save_and_flush();
     drop(game);
-    let game = open_game(dir.path());
+    let game = open_game_on_threads(dir.path());
     assert_eq!(state(&game).4, [5., -5.], "fourth restart");
     assert_eq!(game.world.border().damage, 3.);
 }
