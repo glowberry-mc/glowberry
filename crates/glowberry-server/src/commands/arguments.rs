@@ -16,7 +16,7 @@ use super::{
     locate, snbt, suggestion,
 };
 use crate::{
-    entity::{Entities, Slot},
+    entity::{Entities, Slot, Window},
     game::{effects::Living, storage::lock::subset},
     world::{World, chunk::ChunkPos},
 };
@@ -535,7 +535,20 @@ const OPTIONS: [&str; 21] = [
     "predicate",
 ];
 
+/// What a search is gathered into, and whether the order makes a difference.
+trait Gather<T>: FromIterator<T> {
+    const ORDERED: bool;
+}
+
+impl<T> Gather<T> for Vec<T> {
+    const ORDERED: bool = true;
+}
+
 struct Count(usize);
+
+impl Gather<Target> for Count {
+    const ORDERED: bool = false;
+}
 
 impl FromIterator<Target> for Count {
     fn from_iter<I: IntoIterator<Item = Target>>(targets: I) -> Self {
@@ -628,7 +641,7 @@ impl Selector {
         self.collect_entities::<Count>(game, source).0
     }
 
-    fn collect_entities<C: FromIterator<Target>>(&self, game: &Game, source: Origin<'_>) -> C {
+    fn collect_entities<C: Gather<Target>>(&self, game: &Game, source: Origin<'_>) -> C {
         // An explicit origin or distance (even 0..) limits the search to this dimension.
         let local = matches!(self, Self::Query(q) if q.distance.is_some()
             || q.origin.iter().any(Option::is_some)
@@ -651,31 +664,39 @@ impl Selector {
             Origin::Arriving(id) => Some(id),
             _ => None,
         };
+        let present = move |id| arriving != Some(id);
         let selectable = move |world: &World, entities: &Entities, slot: Slot| {
             let (id, _, [x, _, z]) = entities.identity(slot);
-            arriving != Some(id) && world.loaded(ChunkPos::containing(x, z)).is_some()
+            present(id) && world.loaded(ChunkPos::containing(x, z)).is_some()
         };
         if let Self::Query(query) = self
             && !query.only_players
             && let Some(area) = query.area(source)
         {
-            // Everybody in a section comes out together, players among them.
-            let dim = game.dimension();
+            // Everybody in a section comes out together, players among them. A
+            // section is in one chunk, so that is only looked up once.
+            let (dim, pool) = (game.dimension(), &game.entities);
             let mut found: Vec<_> = players
                 .map(|(target, player)| {
-                    let key = Entities::section_rank(player.position);
-                    (key, target, Found::Player(player))
+                    let rank = Entities::section_rank(player.position);
+                    (rank, Some((target, Found::Player(player))), &[][..])
                 })
                 .collect();
-            for slot in game.entities.slots_in(&area) {
-                if !game.entities.removed(slot) && selectable(&game.world, &game.entities, slot) {
-                    let key = Entities::section_rank(game.entities.identity(slot).2);
-                    let target = Target::Entity(dim, slot);
-                    found.push((key, target, Found::Entity(&game.entities, slot)));
+            for (rank, chunk, slots) in pool.sections_near(&area) {
+                if game.world.loaded(chunk).is_some() {
+                    found.push((rank, None, slots));
                 }
             }
-            found.sort_by_key(|&(key, ..)| key);
-            let found = found.into_iter().map(|(_, target, found)| (target, found));
+            if C::ORDERED {
+                found.sort_by_key(|&(rank, ..)| rank);
+            }
+            let found = found.into_iter().flat_map(|(_, player, slots)| {
+                let entities = slots
+                    .iter()
+                    .filter(|&&slot| !pool.removed(slot) && present(pool.identity(slot).0))
+                    .map(move |&slot| (Target::Entity(dim, slot), Found::Entity(pool, slot)));
+                player.into_iter().chain(entities)
+            });
             return query.pick(game, source, found);
         }
         let entities = game
@@ -692,7 +713,7 @@ impl Selector {
     }
 
     /// Each command supplies just the kinds of target it can act on.
-    fn resolve<'a, T, C: FromIterator<T>>(
+    fn resolve<'a, T, C: Gather<T>>(
         &self,
         game: &Game,
         source: Origin<'_>,
@@ -957,7 +978,7 @@ impl Query {
         std::array::from_fn(|i| self.origin[i].unwrap_or(position[i]))
     }
 
-    fn select<'a, T, C: FromIterator<T>>(
+    fn select<'a, T, C: Gather<T>>(
         &self,
         game: &Game,
         source: Origin<'_>,
@@ -977,7 +998,7 @@ impl Query {
     }
 
     /// Keeps whatever passes every test, in the order and number asked for.
-    fn pick<'a, T, C: FromIterator<T>>(
+    fn pick<'a, T, C: Gather<T>>(
         &self,
         game: &Game,
         source: Origin<'_>,
@@ -1020,6 +1041,12 @@ impl Query {
         };
         let matches_type = |kind: &str| self.types.iter().all(|filter| filter.matches(kind));
         let volume = self.filters.as_ref().and_then(|f| f.volume(origin));
+        // Players alone, or `@s`, don't go through sections.
+        let window = (!self.only_players && !self.source_only)
+            .then(|| self.area(source))
+            .flatten()
+            .map(|area| Window::around(&area));
+        let near = |position| window.is_none_or(|window| window.holds(position));
         let candidates = found.filter_map(|(target, found)| {
             let dist = match found {
                 Found::Player(player) => {
@@ -1030,6 +1057,7 @@ impl Query {
                     }
                     let dist = distance(player.position);
                     let passes = in_reach(dist)
+                        && near(player.position)
                         && matches_type("minecraft:player")
                         && matches_holder(&player.name)
                         && matches_tags(player.data.as_ref().map(|d| &d.data))
@@ -1049,6 +1077,7 @@ impl Query {
                     let dist = distance(pool.identity(slot).2);
                     let holder = || Uuid::from_u128(pool.identity(slot).1).to_string();
                     let passes = in_reach(dist)
+                        && near(pool.identity(slot).2)
                         && (self.types.is_empty() || matches_type(pool.description(slot).0))
                         && (self.tags.is_empty() || matches_tags(pool.saved_fields(slot).1))
                         && ((self.team.is_none() && self.scores.is_empty())
@@ -1077,7 +1106,7 @@ impl Query {
                 .map(|(target, ..)| target)
                 .collect()
         };
-        if matches!(self.order, Order::Arbitrary) {
+        if !C::ORDERED || matches!(self.order, Order::Arbitrary) {
             return first(&mut { candidates });
         }
         let mut candidates: Vec<_> = candidates.collect();
