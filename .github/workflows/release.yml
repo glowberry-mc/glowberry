@@ -20,12 +20,12 @@ permissions:
 jobs:
   # Generate the vanilla reports used by the built-in tables before compiling.
   linux-x86_64:
-    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}
+    # Not `ubuntu-latest`: from 26.04 its system libraries need an x86-64-v3 CPU,
+    # and the portable package is linked against them and tested on an older one.
+    runs-on: ubuntu-24.04
     strategy:
       matrix:
         cpu: [x86-64, x86-64-v3]
-    env:
-      RUSTUP_TOOLCHAIN: '1.100.1'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -45,7 +45,7 @@ jobs:
           fi
 
       - name: Install Rust toolchain
-        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target x86_64-unknown-linux-gnu
+        run: rustup toolchain install --profile minimal --target x86_64-unknown-linux-gnu
 
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
