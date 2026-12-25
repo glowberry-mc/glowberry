@@ -13,6 +13,7 @@ use glowberry_protocol::{
 };
 
 use super::{Actor, Behaviour, BlockWorld, ItemPlacement, UseResult, flags, has, relative, set};
+use crate::game::tables::Stage;
 use crate::{
     block::{DirectionExt, Effect, HeldItemChange, horizontal_facing},
     block_entity::BlockEntityData,
@@ -391,6 +392,7 @@ pub(super) fn harvest(
             luck: 0.0,
             explosion_radius: None,
             block_at: &|at| world.block(at),
+            stage: Stage::block(world, None),
         },
         &mut rng,
     );

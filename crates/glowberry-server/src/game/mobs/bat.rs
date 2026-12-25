@@ -346,7 +346,13 @@ mod tests {
                 mob.ty.tracking_range,
                 16. * stats[6].parse::<f64>().unwrap()
             );
-            let used = loot::interact(&mut game.world, mob, ItemStack::EMPTY.item(), &mut game.rng);
+            let used = loot::interact(
+                &mut game.world,
+                mob,
+                ItemStack::EMPTY.item(),
+                &mut game.rng,
+                None,
+            );
             assert_eq!(used.is_some(), stats[7] == "true");
             for tick in 0..5 {
                 let row = lines.next().unwrap();

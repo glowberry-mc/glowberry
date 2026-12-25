@@ -27,7 +27,9 @@ impl ComponentType {
     /// Newly generated components can omit default fields. Saved stacks instead
     /// keep the original spelling so a load and save round trip is lossless.
     pub fn canonical_nbt(self, tag: &Tag) -> Option<Tag> {
-        component_value(self, &component(self, tag)?)?.to_nbt()
+        let value = component(self, tag)?;
+        self.check(&value).ok()?;
+        component_value(self, &value)?.to_nbt()
     }
 }
 
@@ -542,6 +544,9 @@ fn explosion(tag: &Tag) -> Option<ComponentValue> {
     use ComponentValue as V;
     let saved = tag.as_compound()?;
     let colours = |key| {
+        if let Some(values) = saved.get(key).and_then(Tag::as_int_array) {
+            return Some(V::List(values.iter().copied().map(V::Int).collect()));
+        }
         let values = saved
             .list(key)
             .unwrap_or_default()
@@ -732,13 +737,17 @@ fn optional(
 }
 
 fn filterable(tag: &Tag, rich: bool) -> Option<ComponentValue> {
-    let data = tag.as_compound()?;
     let read = |value: &Tag| {
         if rich {
             Some(ComponentValue::Nbt(value.clone()))
         } else {
             string(value)
         }
+    };
+    // Text on its own is short for text with nothing filtered.
+    let Some(data) = tag.as_compound().filter(|data| data.contains("raw")) else {
+        let bare = [read(tag)?, ComponentValue::Optional(None)];
+        return Some(ComponentValue::Record(bare.into()));
     };
     Some(ComponentValue::Record(
         [read(data.get("raw")?)?, optional(data, "filtered", read)?].into(),

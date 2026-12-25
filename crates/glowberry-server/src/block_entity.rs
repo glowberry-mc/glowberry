@@ -309,7 +309,7 @@ impl StorageBlockEntity {
         &self,
         context: &crate::loot::Breaking<'_>,
         rng: &mut impl crate::loot::LootRandom,
-        maps: &mut crate::loot::ChestMaps,
+        maps: &crate::loot::ChestMaps,
     ) -> Option<[ItemStack; STORAGE_SLOTS]> {
         let extra = self.extra.as_deref()?;
         let table = extra.str("LootTable")?;
@@ -395,7 +395,7 @@ impl StorageBlockEntity {
         {
             let extra = self.extra.get_or_insert_with(Default::default);
             extra.insert("LootTable", table);
-            if let Some(seed) = loot.long("seed") {
+            if let Some(seed) = loot.long("seed").filter(|&seed| seed != 0) {
                 extra.insert("LootTableSeed", seed);
             }
         }
@@ -808,6 +808,8 @@ fn parse_storage(kind: StorageKind, nbt: Compound) -> StorageBlockEntity {
     }
     for (key, tag) in nbt {
         match &*key {
+            // As good as none, and vanilla doesn't write it either.
+            "LootTableSeed" if tag.as_long() == Some(0) => {}
             "id" | "x" | "y" | "z" => {}
             "Items" if !unrolled => load_items(Some(tag), &mut storage.items),
             "Items" => {}
@@ -1396,10 +1398,11 @@ mod tests {
             luck: 0.0,
             explosion_radius: None,
             block_at: &|_| glowberry_data::block::AIR,
+            stage: None,
         };
         let mut fallback = crate::rng::Rng::seeded(1);
         let rolled = storage
-            .roll_loot(&context, &mut fallback, &mut Default::default())
+            .roll_loot(&context, &mut fallback, &Default::default())
             .unwrap();
         storage.store_rolled_loot(rolled);
 
@@ -1448,7 +1451,7 @@ mod tests {
         );
         assert!(
             storage
-                .roll_loot(&context, &mut fallback, &mut Default::default())
+                .roll_loot(&context, &mut fallback, &Default::default())
                 .is_none()
         );
     }

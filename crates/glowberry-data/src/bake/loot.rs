@@ -208,6 +208,7 @@ impl ConditionRecord {
     const FROG: u8 = 25;
     const LIGHTNING: u8 = 26;
     const FIREBALL: u8 = 27;
+    const NAMED: u8 = 28;
 }
 
 impl LootRecord for ConditionRecord {
@@ -221,6 +222,7 @@ impl LootRecord for ConditionRecord {
         };
         match self.kind {
             Self::SURVIVES_EXPLOSION => LootCondition::SurvivesExplosion,
+            Self::NAMED => LootCondition::Named(image.str(self.name), terms()),
             Self::ANY_OF => LootCondition::AnyOf(terms()),
             Self::ALL_OF => LootCondition::AllOf(terms()),
             Self::INVERTED => LootCondition::Inverted(InvertedCondition(terms())),
@@ -716,7 +718,14 @@ impl Baker<'_> {
     fn condition(&mut self, condition: &Value) -> Result<ConditionRecord, Error> {
         if let Some(name) = condition.as_str() {
             if let Some(predicate) = self.predicates.get(name).cloned() {
-                return self.condition(&predicate);
+                // A data pack can put another predicate under the name.
+                let term = self.condition(&predicate)?;
+                return Ok(ConditionRecord {
+                    kind: ConditionRecord::NAMED,
+                    name: self.text(name),
+                    terms: self.out.slice_shared(&[term]),
+                    ..ConditionRecord::zeroed()
+                });
             }
             self.unsupported.insert(format!("predicate {name}"));
             return Ok(ConditionRecord::zeroed());

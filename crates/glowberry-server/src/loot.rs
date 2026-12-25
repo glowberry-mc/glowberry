@@ -1,18 +1,28 @@
 //! Roll the baked table tree with a single random stream, including nested entries.
 
-use crate::world::World;
+use crate::{
+    block::{BlockWorld, Effect},
+    block_entity::{BlockEntityData, StorageKind},
+    game::tables::{self, Scene, Stack, Stage, Table},
+    world::World,
+};
 use glowberry_nbt::Tag;
 use glowberry_terrain::random::Xoroshiro;
-use std::sync::Arc;
+use std::{
+    cell::{Cell, RefCell},
+    sync::Arc,
+};
 
 use glowberry_bake::View;
 use glowberry_data::{
     BlockState, ItemId, SyncedRegistry,
+    definitions::{self, Kind},
     loot::{
         BlockMatch, BonusFormula, ConditionRecord, EntryRecord, FunctionRecord, ItemSet,
         LootCondition, LootEntry, LootFunctionKind, LootList, LootNumber, LootPool, LootRecord,
         LootTable, ToolMatch, named_table,
     },
+    villagers::MapTarget,
 };
 use glowberry_features::random::CarverRandom;
 use glowberry_nbt::Compound;
@@ -45,26 +55,139 @@ pub(crate) trait LootRandom: EnchantRandom {
 impl LootRandom for Rng {}
 impl LootRandom for Xoroshiro {}
 
+/// Lets what is generic over the stream take whichever it was handed.
+impl EnchantRandom for &mut dyn LootRandom {
+    fn below(&mut self, bound: u32) -> u32 {
+        (**self).below(bound)
+    }
+    fn fraction(&mut self) -> f32 {
+        (**self).fraction()
+    }
+}
+impl LootRandom for &mut dyn LootRandom {}
+
+/// What a pack's table can look at, with the world it is in.
+pub(crate) type Staged<'a> = Option<(&'a World, Stage<'a>)>;
+
 /// Keep a tentative stream until any pending map search has completed.
 pub(crate) enum Draw {
-    Named(Xoroshiro, [i64; 2]),
+    /// With its state before, and its name if that isn't the table's.
+    Named(Xoroshiro, [i64; 2], Option<Box<str>>),
     Level(Rng),
+}
+
+/// Whether packs replace or hide the table of a full name.
+fn replaced(id: &str) -> bool {
+    definitions::any() && definitions::replaced(Kind::LootTable, id)
+}
+
+fn block_table(block: glowberry_data::BlockId) -> SmallVec<[u8; 64]> {
+    let (namespace, path) = block.name().split_once(':').unwrap();
+    let mut id = SmallVec::new();
+    id.extend_from_slice(namespace.as_bytes());
+    id.extend_from_slice(b":blocks/");
+    id.extend_from_slice(path.as_bytes());
+    id
+}
+
+/// Whether a pack says what breaking the block drops. Vanilla's own tables
+/// leave some of it to the game, such as filling a dropped shulker box.
+pub(crate) fn block_replaced(state: BlockState) -> bool {
+    definitions::any()
+        && state.block().loot_owner().is_some_and(|owner| {
+            definitions::replaced(
+                Kind::LootTable,
+                std::str::from_utf8(&block_table(owner)).unwrap(),
+            )
+        })
+}
+
+/// All that the block at `pos` keeps, for a pack's table to look at after it
+/// has gone.
+pub(crate) fn saved_block(world: &World, pos: BlockPos) -> Option<Compound> {
+    if !definitions::any() {
+        return None;
+    }
+    let entity = world.block_entity(pos)?;
+    Some(entity.data.save_nbt(pos, world.game_time()))
+}
+
+/// Drops what a block leaves while it is still there, for tables that ask
+/// about it or copy what it is called.
+pub(crate) fn shed(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
+    let Some(owner) = state.block().loot_owner() else {
+        return;
+    };
+    let Some(world) = level.world_mut() else {
+        return;
+    };
+    if !world.game_rules().get_bool("minecraft:block_drops", true) {
+        return;
+    }
+    let saved = saved_block(world, pos);
+    let mut drops = block_sequence(world, owner, |world, rng| {
+        block_drops(
+            &Breaking {
+                state,
+                pos,
+                tool: &ItemStack::EMPTY,
+                metadata: world.block_entity(pos).and_then(|be| be.metadata()),
+                breaker: false,
+                luck: 0.,
+                explosion_radius: None,
+                block_at: &|at| world.block(at),
+                stage: Stage::block(world, saved.as_ref()),
+            },
+            rng,
+        )
+    });
+    if let Some(BlockEntityData::Storage(storage)) = world.block_entity(pos).map(|be| &be.data)
+        && storage.kind == StorageKind::ShulkerBox
+        && !block_replaced(state)
+    {
+        for stack in &mut drops {
+            *stack = storage.pack_shulker(std::mem::take(stack));
+        }
+    }
+    let drops = drops.into_iter();
+    level
+        .effects
+        .extend(drops.map(|stack| Effect::DropItem { pos, stack }));
 }
 
 impl Draw {
     pub fn new(world: &World, id: &str) -> Self {
+        if definitions::any()
+            && let Some(table) = tables::replacement(id)
+        {
+            return Self::of(world, table.and_then(|table| table.sequence.clone()));
+        }
         if glowberry_data::loot::uses_sequence(id) {
             let rng = world.sequence(id);
             let before = rng.state();
-            Self::Named(rng, before)
+            Self::Named(rng, before, None)
         } else {
             Self::Level(world.rng.clone())
         }
     }
 
+    /// The stream of a sequence, or else the level's own.
+    fn of(world: &World, sequence: Option<Box<str>>) -> Self {
+        match sequence {
+            Some(name) => {
+                let rng = world.sequence(&name);
+                let before = rng.state();
+                Self::Named(rng, before, Some(name))
+            }
+            None => Self::Level(world.rng.clone()),
+        }
+    }
+
     pub fn commit(self, world: &mut World, id: &str) {
         match self {
-            Self::Named(rng, before) if rng.state() != before => world.store_sequence(id, rng),
+            Self::Named(rng, before, name) if rng.state() != before => {
+                world.store_sequence(name.as_deref().unwrap_or(id), rng);
+            }
             Self::Named(..) => {}
             Self::Level(rng) => world.rng = rng,
         }
@@ -74,13 +197,13 @@ impl Draw {
 impl EnchantRandom for Draw {
     fn below(&mut self, bound: u32) -> u32 {
         match self {
-            Self::Named(rng, _) => rng.below(bound),
+            Self::Named(rng, ..) => rng.below(bound),
             Self::Level(rng) => rng.below(bound),
         }
     }
     fn fraction(&mut self) -> f32 {
         match self {
-            Self::Named(rng, _) => rng.fraction(),
+            Self::Named(rng, ..) => rng.fraction(),
             Self::Level(rng) => rng.fraction(),
         }
     }
@@ -103,11 +226,7 @@ pub(crate) fn block_sequence<T>(
     owner: glowberry_data::BlockId,
     roll: impl FnOnce(&World, &mut Draw) -> T,
 ) -> T {
-    let (namespace, path) = owner.name().split_once(':').unwrap();
-    let mut id = SmallVec::<[u8; 64]>::new();
-    id.extend_from_slice(namespace.as_bytes());
-    id.extend_from_slice(b":blocks/");
-    id.extend_from_slice(path.as_bytes());
+    let id = block_table(owner);
     sequence(world, std::str::from_utf8(&id).unwrap(), roll)
 }
 
@@ -137,6 +256,8 @@ pub struct Breaking<'a> {
     pub explosion_radius: Option<f32>,
     /// Reads nearby blocks for `location_check`.
     pub block_at: &'a dyn Fn(BlockPos) -> BlockState,
+    /// What a pack's table can look at besides. `None` without packs.
+    pub(crate) stage: Staged<'a>,
 }
 
 /// What breaking the block drops, split into stacks no bigger than the item
@@ -150,7 +271,12 @@ pub fn block_drops(context: &Breaking<'_>, rng: &mut impl LootRandom) -> Vec<Ite
 /// What a block an enderman was carrying drops when it dies: its loot
 /// with the silk touch diamond axe vanilla's `enderman_loot_drop` provider
 /// enchants.
-pub fn carried_block_drops(state: BlockState, pos: BlockPos, rng: &mut Rng) -> Vec<ItemStack> {
+pub(crate) fn carried_block_drops(
+    state: BlockState,
+    pos: BlockPos,
+    stage: Staged<'_>,
+    rng: &mut Rng,
+) -> Vec<ItemStack> {
     let enchantment = SyncedRegistry::get("minecraft:enchantment")
         .and_then(|registry| registry.id_of("minecraft:silk_touch"))
         .map(|id| Enchantment {
@@ -177,6 +303,7 @@ pub fn carried_block_drops(state: BlockState, pos: BlockPos, rng: &mut Rng) -> V
             luck: 0.0,
             explosion_radius: None,
             block_at: &air,
+            stage,
         },
         rng,
     )
@@ -187,10 +314,13 @@ pub fn for_block_drop(
     rng: &mut impl LootRandom,
     mut drop: impl FnMut(ItemStack),
 ) {
-    if let Some(table) = context.state.block().loot_table() {
-        roll_table(table, &Context::block(context), rng, &mut |stack| {
-            split(stack, &mut drop)
-        });
+    if block_replaced(context.state) {
+        let id = block_table(context.state.block().loot_owner().expect("it has a table"));
+        let id = std::str::from_utf8(&id).unwrap();
+        roll_named(id, &Context::block(context), rng, &mut drop);
+    } else if let Some(table) = context.state.block().loot_table() {
+        let context = Context::block(context);
+        roll_table(table, &context, rng, &mut |stack| split(stack, &mut drop));
     }
 }
 
@@ -200,11 +330,8 @@ pub fn interaction_drops(
     rng: &mut impl LootRandom,
 ) -> SmallVec<[ItemStack; 2]> {
     let mut drops = SmallVec::new();
-    if let Some(table) = named_table(table) {
-        roll_table(table, &Context::block(context), rng, &mut |stack| {
-            split(stack, &mut |item| drops.push(item))
-        });
-    }
+    let context = Context::block(context);
+    roll_named(table, &context, rng, &mut |stack| drops.push(stack));
     drops
 }
 
@@ -214,9 +341,37 @@ pub struct ChestMaps {
     pub biome: Option<&'static str>,
     /// The sequence can move on during a search, and the roll with it, so
     /// an answer only counts for the target it was found for.
-    pub answers: Vec<(glowberry_data::villagers::MapTarget, Option<Compound>)>,
-    pub waiting: Option<glowberry_data::villagers::MapTarget>,
+    pub answers: Vec<(MapTarget, Option<Compound>)>,
+    pub waiting: Cell<Option<MapTarget>>,
     pub search: bool,
+    /// The answers this roll has used, as each is for one map.
+    pub used: RefCell<Vec<usize>>,
+}
+
+/// The most maps one container is filled with. Each takes a search and
+/// another roll.
+const MAPS: usize = 32;
+
+impl ChestMaps {
+    /// What makes a map of the next place like this, if it has been found.
+    /// Otherwise asks for a search, and what is rolled then doesn't count.
+    pub fn answer(&self, target: MapTarget) -> Option<&Compound> {
+        let mut used = self.used.borrow_mut();
+        let mut fresh = self.answers.iter().enumerate();
+        let found = fresh.find(|(i, (sought, _))| *sought == target && !used.contains(i));
+        match found {
+            Some((i, (_, answer))) => {
+                used.push(i);
+                answer.as_ref()
+            }
+            None => {
+                if self.search && self.answers.len() < MAPS && self.waiting.get().is_none() {
+                    self.waiting.set(Some(target));
+                }
+                None
+            }
+        }
+    }
 }
 
 /// Fills free slots using the loot seed and vanilla's stack splitting and slot order.
@@ -226,11 +381,8 @@ pub fn fill_container(
     context: &Breaking<'_>,
     fallback: &mut impl LootRandom,
     items: &mut [ItemStack],
-    maps: &mut ChestMaps,
+    maps: &ChestMaps,
 ) {
-    let Some(table) = named_table(table) else {
-        return;
-    };
     if seed == 0 {
         fill(table, context, fallback, items, maps);
     } else {
@@ -240,6 +392,7 @@ pub fn fill_container(
 
 #[derive(Default, Clone, Copy)]
 pub(crate) struct Killer {
+    pub looting: u8,
     pub skeleton: bool,
     pub frog: Option<&'static str>,
     pub fireball: bool,
@@ -256,17 +409,19 @@ enum Origin<'a> {
     Mob {
         victim: &'a Mob,
         vehicle: Option<&'static str>,
-        looting: u8,
         killer: Killer,
     },
     Reward,
 }
 
-struct Context<'a> {
+pub(crate) struct Context<'a> {
     tool: &'a ItemStack,
     luck: f32,
     origin: Origin<'a>,
     biome: Option<&'static str>,
+    stage: Staged<'a>,
+    /// Only a container being filled has them.
+    maps: Option<&'a ChestMaps>,
 }
 
 impl<'a> Context<'a> {
@@ -276,7 +431,54 @@ impl<'a> Context<'a> {
             luck: block.luck,
             origin: Origin::Block(block),
             biome: None,
+            stage: block.stage,
+            maps: None,
         }
+    }
+
+    fn of(stage: Staged<'a>, luck: f32) -> Self {
+        Self {
+            tool: &ItemStack::EMPTY,
+            luck,
+            biome: None,
+            origin: Origin::Reward,
+            stage,
+            maps: None,
+        }
+    }
+
+    /// Sets the scene for something from a pack. Without a stage there is
+    /// nothing it could look at.
+    fn scene<T>(&self, play: impl FnOnce(&Scene<'_>) -> T) -> Option<T> {
+        let Some((world, stage)) = self.stage else {
+            debug_assert!(false, "a table from a pack needs a stage");
+            return None;
+        };
+        let block = match self.origin {
+            Origin::Block(block) if self.maps.is_none() => Some(block),
+            _ => None,
+        };
+        let origin = stage.origin.unwrap_or(match self.origin {
+            Origin::Block(block) => {
+                [block.pos.x, block.pos.y, block.pos.z].map(|c| f64::from(c) + 0.5)
+            }
+            Origin::Mob { victim, .. } => victim.pos,
+            Origin::Fishing { .. } | Origin::Reward => [0.0; 3],
+        });
+        let mut scene = Scene::new(world, stage.cast, origin);
+        scene.tool = stage.tool.or(block.map(|block| block.tool));
+        scene.state = block.map(|block| block.state);
+        scene.block = stage.block.or(block.and_then(|block| block.metadata));
+        scene.block_at = block.map(|block| block.block_at);
+        scene.explosion = self.explosion_radius();
+        scene.luck = self.luck;
+        scene.open = match self.origin {
+            Origin::Fishing { open } => Some(open),
+            _ => None,
+        };
+        scene.maps = self.maps;
+        scene.stock = Some(self);
+        Some(play(&scene))
     }
 
     fn explosion_radius(&self) -> Option<f32> {
@@ -301,9 +503,9 @@ pub fn fishing(
         .entries[usize::from(biome)];
     let context = Context {
         tool: rod,
-        luck,
         origin: Origin::Fishing { open },
         biome: Some(biome),
+        ..Context::of(None, luck)
     };
     let mut stacks = SmallVec::new();
     roll_table(table, &context, &mut CarverRandom::new(seed), &mut |drop| {
@@ -318,6 +520,7 @@ pub(crate) fn catch(
     luck: f32,
     open: bool,
     biome: u16,
+    stage: Option<Stage<'_>>,
 ) -> Vec<ItemStack> {
     let biome = SyncedRegistry::get("minecraft:worldgen/biome")
         .unwrap()
@@ -325,11 +528,12 @@ pub(crate) fn catch(
     named_roll(
         world,
         "minecraft:gameplay/fishing",
-        &Context {
+        stage,
+        Context {
             tool: rod,
-            luck,
             biome: Some(biome),
             origin: Origin::Fishing { open },
+            ..Context::of(None, luck)
         },
     )
 }
@@ -339,11 +543,13 @@ pub(crate) fn mine(
     pos: BlockPos,
     tool: &ItemStack,
     luck: f32,
+    stage: Option<Stage<'_>>,
 ) -> Vec<ItemStack> {
     let state = world.block(pos);
     let Some(id) = state.block().loot_owner() else {
         return Vec::new();
     };
+    let saved = saved_block(world, pos);
     block_sequence(world, id, |world, rng| {
         let entity = world.block_entity(pos);
         let context = Breaking {
@@ -355,11 +561,18 @@ pub(crate) fn mine(
             luck,
             explosion_radius: None,
             block_at: &|at| world.block(at),
+            stage: stage.map(|stage| {
+                let block = saved.as_ref();
+                (world, Stage { block, ..stage })
+            }),
         };
-        let mut stacks = block_drops(&context, rng);
-        if let Some(storage) = entity
-            .and_then(|e| e.as_storage())
-            .filter(|s| s.kind == crate::block_entity::StorageKind::ShulkerBox)
+        // An empty one still counts when a command places them.
+        let mut stacks = Vec::new();
+        for_block_drop(&context, rng, |stack| stacks.push(stack));
+        if !block_replaced(state)
+            && let Some(storage) = entity
+                .and_then(|e| e.as_storage())
+                .filter(|s| s.kind == crate::block_entity::StorageKind::ShulkerBox)
         {
             for stack in &mut stacks {
                 *stack = storage.pack_shulker(stack.clone());
@@ -376,47 +589,20 @@ fn shuffle<T>(values: &mut [T], rng: &mut impl LootRandom) {
 }
 
 fn fill(
-    table: LootTable,
+    table: &str,
     context: &Breaking<'_>,
     rng: &mut impl LootRandom,
     items: &mut [ItemStack],
-    maps: &mut ChestMaps,
+    maps: &ChestMaps,
 ) {
     let mut rolled = Vec::new();
     let mut context = Context::block(context);
     context.biome = maps.biome;
-    let mut answers: Vec<_> = maps.answers.iter().collect();
-    roll_table(table, &context, rng, &mut |drop| {
-        if let Some(target) = drop.map {
-            let answer = answers.iter().position(|(sought, _)| *sought == target);
-            match answer.map(|index| &answers.remove(index).1) {
-                Some(Some(components)) => {
-                    let mut components = components.clone();
-                    if let Some(name) = drop.name {
-                        components.insert(
-                            "minecraft:item_name",
-                            Compound::new().with("translate", name),
-                        );
-                    }
-                    let tag = Compound::new()
-                        .with("id", drop.item.name())
-                        .with("components", components);
-                    if let Ok(stack) = ItemStack::from_nbt(&tag) {
-                        rolled.push(stack);
-                    }
-                    return;
-                }
-                None if maps.search => {
-                    maps.waiting.get_or_insert(target);
-                    return;
-                }
-                _ if drop.discard_unlocated => return,
-                _ => {}
-            }
-        }
-        split(drop, &mut |stack| rolled.push(stack))
-    });
-    if maps.waiting.is_some() {
+    maps.used.borrow_mut().clear();
+    context.maps = Some(maps);
+    roll_named(table, &context, rng, &mut |stack| rolled.push(stack));
+    rolled.retain(|stack| !stack.is_empty());
+    if maps.waiting.get().is_some() {
         return;
     }
 
@@ -457,10 +643,12 @@ struct Drop {
     enchantments: Option<Box<[Enchantment]>>,
     damage: Option<i32>,
     potion: Option<&'static str>,
-    map: Option<glowberry_data::villagers::MapTarget>,
+    map: Option<MapTarget>,
     name: Option<&'static str>,
     discard_unlocated: bool,
     components: Compound,
+    /// What a pack's table already made of it. All else goes on top.
+    base: Option<Arc<ComponentPatch>>,
 }
 
 impl Drop {
@@ -476,11 +664,67 @@ impl Drop {
             name: None,
             discard_unlocated: false,
             components: Compound::new(),
+            base: None,
+        }
+    }
+
+    fn made(stack: &Stack) -> Self {
+        let one = stack.one();
+        Self {
+            count: stack.count(),
+            damage: one.integer_component("minecraft:damage", None),
+            base: one.patch().cloned(),
+            ..Self::new(one.item())
         }
     }
 }
 
+/// Finishes what a baked table gives. A map is only good once its place has
+/// been found.
+fn settle(drop: Drop, maps: Option<&ChestMaps>, out: &mut impl FnMut(ItemStack)) {
+    if let Some(target) = drop.map {
+        if let Some(components) = maps.and_then(|maps| maps.answer(target)) {
+            let mut components = components.clone();
+            if let Some(name) = drop.name {
+                let name = Compound::new().with("translate", name);
+                components.insert("minecraft:item_name", name);
+            }
+            let tag = Compound::new()
+                .with("id", drop.item.name())
+                .with("components", components);
+            if let Ok(stack) = ItemStack::from_nbt(&tag) {
+                out(stack);
+            }
+            return;
+        }
+        if drop.discard_unlocated || maps.is_some_and(|maps| maps.waiting.get().is_some()) {
+            return;
+        }
+    }
+    split(drop, out);
+}
+
 fn split(drop: Drop, out: &mut impl FnMut(ItemStack)) {
+    let base = drop.base.is_some();
+    let (item, count, patch) = finish(drop);
+    let max = match base {
+        false => item.max_stack_size(),
+        true => ItemStack::new(item, 1, patch.clone()).max_stack_size(),
+    };
+    let max = i64::from(max.max(1));
+    let mut left = count;
+    while left > 0 && (!base || tables::spend_stack()) {
+        let count = left.min(max);
+        let stack = ItemStack::new(item, count as i32, patch.as_ref().map(Arc::clone));
+        if !stack.is_empty() {
+            out(stack);
+        }
+        left -= count;
+    }
+}
+
+/// The item, how many, and all their components.
+fn finish(drop: Drop) -> (ItemId, i64, Option<Arc<ComponentPatch>>) {
     let state = drop.block_state.map(|properties| {
         let kind = ComponentType::from_name("minecraft:block_state").unwrap();
         (kind, Some(Component::BlockState(properties.into())))
@@ -515,15 +759,21 @@ fn split(drop: Drop, out: &mut impl FnMut(ItemStack)) {
             Some(Component::Integer(damage)),
         )
     });
-    let patch = ComponentPatch::from_changes(
-        state
-            .into_iter()
-            .chain(enchantment)
-            .chain(potion)
-            .chain(damage),
-    )
-    .ok()
-    .flatten();
+    let changes = state
+        .into_iter()
+        .chain(enchantment)
+        .chain(potion)
+        .chain(damage);
+    let patch = match drop.base {
+        None => ComponentPatch::from_changes(changes).ok().flatten(),
+        base => {
+            let made = ItemStack::new(drop.item, 1, base);
+            let made = changes.fold(made, |stack, (kind, value)| {
+                stack.with_component(kind, value)
+            });
+            made.patch().cloned()
+        }
+    };
     let patch = if drop.components.is_empty() {
         patch
     } else {
@@ -553,15 +803,77 @@ fn split(drop: Drop, out: &mut impl FnMut(ItemStack)) {
             .ok()
             .and_then(|stack| stack.patch().cloned())
     };
-    let max = i64::from(drop.item.max_stack_size().max(1));
-    let mut left = drop.count;
-    while left > 0 {
-        let count = left.min(max);
-        let stack = ItemStack::new(drop.item, count as i32, patch.as_ref().map(Arc::clone));
-        if !stack.is_empty() {
-            out(stack);
+    (drop.item, drop.count, patch)
+}
+
+/// Rolls the table of this name, wherever it comes from. Only one from a
+/// pack can give empty stacks.
+fn roll_named<R: LootRandom>(
+    id: &str,
+    context: &Context<'_>,
+    rng: &mut R,
+    out: &mut impl FnMut(ItemStack),
+) {
+    if definitions::any()
+        && let Some(table) = tables::replacement(id)
+    {
+        if let Some(table) = table {
+            roll_pack(&table, context, rng, out);
         }
-        left -= count;
+        return;
+    }
+    if let Some(table) = named_table(id) {
+        roll_table(table, context, rng, &mut |drop| {
+            settle(drop, context.maps, out)
+        });
+    }
+}
+
+fn roll_pack(
+    table: &Table,
+    context: &Context<'_>,
+    rng: &mut dyn LootRandom,
+    out: &mut dyn FnMut(ItemStack),
+) {
+    context.scene(|scene| {
+        scene.roll(rng, |roll| {
+            table.roll(roll, &mut |stack, _| stack.split(out));
+        });
+    });
+}
+
+/// Rolls one of the baked tables for a pack's that names it.
+pub(crate) fn nested(id: &str, roll: &mut tables::Roll<'_>, out: &mut tables::Out<'_>) {
+    let Some(table) = named_table(id) else {
+        return;
+    };
+    let scene = roll.scene;
+    let bare;
+    let context = match scene.stock {
+        Some(context) => context,
+        None => {
+            bare = Context::of(Some((scene.world, scene.stage())), scene.luck);
+            &bare
+        }
+    };
+    let apply = &mut |drop: Drop, rng: &mut dyn LootRandom| {
+        let (map, dropped) = (drop.map, drop.discard_unlocated);
+        let located = map.and_then(|target| context.maps?.answer(target));
+        let (item, count, patch) = finish(drop);
+        let mut stack = Stack::of(item, count, patch);
+        match (map, located) {
+            (Some(_), Some(components)) => stack.add(components),
+            (Some(_), None) if dropped => return,
+            _ => {}
+        }
+        scene.roll(rng, |roll| out(stack, roll));
+    };
+    let mut apply_table = |mut drop: Drop, mut rng: &mut dyn LootRandom| {
+        modify(&mut drop, table.modifiers, context, &mut rng);
+        apply(drop, rng);
+    };
+    for pool in table.pools.iter() {
+        roll_pool(pool, context, roll, &mut apply_table);
     }
 }
 
@@ -571,8 +883,8 @@ fn roll_table<R: LootRandom>(
     rng: &mut R,
     out: &mut dyn FnMut(Drop),
 ) {
-    let mut apply_table = |mut drop: Drop, rng: &mut R| {
-        modify(&mut drop, table.modifiers, context, rng);
+    let mut apply_table = |mut drop: Drop, mut rng: &mut dyn LootRandom| {
+        modify(&mut drop, table.modifiers, context, &mut rng);
         out(drop);
     };
     for pool in table.pools.iter() {
@@ -584,7 +896,7 @@ fn roll_pool<R: LootRandom>(
     pool: LootPool,
     context: &Context<'_>,
     rng: &mut R,
-    out: &mut dyn FnMut(Drop, &mut R),
+    out: &mut dyn FnMut(Drop, &mut dyn LootRandom),
 ) {
     if !all(pool.conditions, context, rng) {
         return;
@@ -642,12 +954,25 @@ fn roll_pool<R: LootRandom>(
                 modifiers,
                 ..
             } => {
-                if let Some(table) = inline.or_else(|| name.and_then(named_table)) {
+                if let Some(id) = name.filter(|id| replaced(id)) {
+                    if let Some(table) = tables::find::<Table>(id) {
+                        context.scene(|scene| {
+                            scene.roll(rng, |roll| {
+                                table.roll(roll, &mut |stack, roll| {
+                                    let mut drop = Drop::made(&stack);
+                                    modify(&mut drop, modifiers, context, roll);
+                                    modify(&mut drop, pool.modifiers, context, roll);
+                                    out(drop, roll);
+                                });
+                            });
+                        });
+                    }
+                } else if let Some(table) = inline.or_else(|| name.and_then(named_table)) {
                     for nested_pool in table.pools.iter() {
-                        roll_pool(nested_pool, context, rng, &mut |mut drop, rng| {
-                            modify(&mut drop, table.modifiers, context, rng);
-                            modify(&mut drop, modifiers, context, rng);
-                            modify(&mut drop, pool.modifiers, context, rng);
+                        roll_pool(nested_pool, context, rng, &mut |mut drop, mut rng| {
+                            modify(&mut drop, table.modifiers, context, &mut rng);
+                            modify(&mut drop, modifiers, context, &mut rng);
+                            modify(&mut drop, pool.modifiers, context, &mut rng);
                             out(drop, rng);
                         });
                     }
@@ -796,19 +1121,28 @@ fn test<R: LootRandom>(condition: LootCondition, context: &Context<'_>, rng: &mu
             base,
             step,
         } => {
-            let Origin::Mob { looting, .. } = context.origin else {
+            let Origin::Mob { killer, .. } = context.origin else {
                 return false;
             };
             rng.fraction()
-                < if looting == 0 {
+                < if killer.looting == 0 {
                     unenchanted
                 } else {
-                    base + step * f32::from(looting - 1)
+                    base + step * f32::from(killer.looting - 1)
                 }
         }
         LootCondition::SurvivesExplosion => context
             .explosion_radius()
             .is_none_or(|radius| rng.fraction() <= radius.recip()),
+        LootCondition::Named(name, stock) => {
+            if !definitions::any() || !definitions::replaced(Kind::Predicate, name) {
+                return all(stock, context, rng);
+            }
+            let test = tables::find::<tables::Test>(name);
+            let passes = test
+                .and_then(|test| context.scene(|scene| scene.roll(rng, |roll| test.passes(roll))));
+            passes == Some(true)
+        }
         LootCondition::AnyOf(terms) => terms.iter().any(|c| test(c, context, rng)),
         LootCondition::AllOf(terms) => all(terms, context, rng),
         LootCondition::Inverted(term) => !test(term.term(), context, rng),
@@ -897,11 +1231,11 @@ fn modify<R: LootRandom>(
         }
         match function.kind {
             LootFunctionKind::LootingIncrease(count, limit) => {
-                if let Origin::Mob { looting, .. } = context.origin
-                    && looting > 0
+                if let Origin::Mob { killer, .. } = context.origin
+                    && killer.looting > 0
                 {
                     drop.count = (drop.count
-                        + (float(count, rng) * f32::from(looting)).round() as i64)
+                        + (float(count, rng) * f32::from(killer.looting)).round() as i64)
                         .min(limit);
                 }
             }
@@ -909,6 +1243,7 @@ fn modify<R: LootRandom>(
                 use glowberry_data::recipes::{CookingKind, find_cooking_recipe};
                 if let Some(recipe) = find_cooking_recipe(CookingKind::Smelting, drop.item) {
                     drop.item = recipe.result;
+                    drop.base = None;
                     drop.count *= i64::from(recipe.count);
                 }
             }
@@ -1070,18 +1405,11 @@ fn modify<R: LootRandom>(
                     && let Some(nbt) = b.metadata
                 {
                     for key in fields.iter() {
-                        let field = match key {
-                            "minecraft:custom_name" => name_field(b.state),
-                            "minecraft:banner_patterns" => "patterns",
-                            "minecraft:pot_decorations" => "sherds",
-                            _ => key.strip_prefix("minecraft:").unwrap_or(key),
-                        };
-                        if let Some(value) = nbt
-                            .compound("components")
-                            .and_then(|c| c.get(key))
-                            .or_else(|| nbt.get(field))
+                        // What a shulker box holds is packed once it has dropped.
+                        if key != "minecraft:container"
+                            && let Some(value) = block_component(b.state, nbt, key)
                         {
-                            drop.components.insert(key, value.clone());
+                            drop.components.insert(key, value);
                         }
                     }
                 }
@@ -1090,7 +1418,12 @@ fn modify<R: LootRandom>(
     }
 }
 
-fn bonus<R: LootRandom>(formula: BonusFormula, count: i64, level: i64, rng: &mut R) -> i64 {
+pub(crate) fn bonus<R: LootRandom>(
+    formula: BonusFormula,
+    count: i64,
+    level: i64,
+    rng: &mut R,
+) -> i64 {
     match formula {
         BonusFormula::OreDrops if level > 0 => {
             // A random multiplier from 1 to level + 1, with 1 twice as likely.
@@ -1139,7 +1472,15 @@ pub fn death_drops(
     rng: &mut Rng,
 ) -> impl Iterator<Item = ItemStack> + use<> {
     let id = mob_table(mob);
-    let context = mob_context(mob, vehicle, looting, Killer::default(), &ItemStack::EMPTY);
+    let context = mob_context(
+        mob,
+        vehicle,
+        Killer {
+            looting,
+            ..Default::default()
+        },
+        &ItemStack::EMPTY,
+    );
     let mut drops = Vec::new();
     if !mob.leaves_nothing()
         && let Some(table) = named_table(&id)
@@ -1151,7 +1492,16 @@ pub fn death_drops(
     drops.into_iter()
 }
 
+/// The table a mob was given in place of its kind's, which needn't exist.
+pub(crate) fn own_table(mob: &Mob) -> Option<String> {
+    let name = mob.extra.as_deref()?.str("DeathLootTable")?;
+    Some(tables::identifier(name).ok()?.into_owned())
+}
+
 pub(crate) fn mob_table(mob: &Mob) -> String {
+    if let Some(name) = own_table(mob) {
+        return name;
+    }
     if let Some(name) = mob.ty.hooks.loot_table {
         return name.into();
     }
@@ -1162,53 +1512,58 @@ pub(crate) fn mob_table(mob: &Mob) -> String {
 fn mob_context<'a>(
     mob: &'a Mob,
     vehicle: Option<&'static str>,
-    looting: u8,
     killer: Killer,
     tool: &'a ItemStack,
 ) -> Context<'a> {
     Context {
         tool,
-        luck: killer.luck,
-        biome: None,
         origin: Origin::Mob {
             victim: mob,
             vehicle,
-            looting,
             killer,
         },
+        ..Context::of(None, killer.luck)
     }
 }
 
-fn named_roll(world: &mut World, id: &str, context: &Context<'_>) -> Vec<ItemStack> {
+fn named_roll(
+    world: &mut World,
+    id: &str,
+    stage: Option<Stage<'_>>,
+    context: Context<'_>,
+) -> Vec<ItemStack> {
     let mut drops = Vec::new();
-    if let Some(table) = named_table(id) {
-        sequence(world, id, |_, rng| {
-            roll_table(table, context, rng, &mut |d| {
-                if !d.discard_unlocated {
-                    split(d, &mut |stack| drops.push(stack));
-                }
-            })
-        });
-    }
+    sequence(world, id, |world, rng| {
+        let stage = stage.map(|stage| (world, stage));
+        let context = Context { stage, ..context };
+        roll_named(id, &context, rng, &mut |stack| drops.push(stack));
+    });
     drops
 }
 
+/// What a mob drops, by the seed it was given for that if there is one.
+/// Commands ask without it, and of the young too.
 pub(crate) fn kill(
     world: &mut World,
     mob: &Mob,
     vehicle: Option<&'static str>,
-    looting: u8,
     killer: Killer,
     tool: &ItemStack,
+    stage: Option<Stage<'_>>,
+    seed: i64,
 ) -> Vec<ItemStack> {
-    if mob.leaves_nothing() {
-        return Vec::new();
+    let id = mob_table(mob);
+    let context = mob_context(mob, vehicle, killer, tool);
+    if seed == 0 {
+        return named_roll(world, &id, stage, context);
     }
-    named_roll(
-        world,
-        &mob_table(mob),
-        &mob_context(mob, vehicle, looting, killer, tool),
-    )
+    let mut drops = Vec::new();
+    let stage = stage.map(|stage| (&*world, stage));
+    let context = Context { stage, ..context };
+    roll_named(&id, &context, &mut CarverRandom::new(seed), &mut |stack| {
+        drops.push(stack)
+    });
+    drops
 }
 
 pub(crate) trait InteractionRandom: EnchantRandom {
@@ -1217,15 +1572,46 @@ pub(crate) trait InteractionRandom: EnchantRandom {
 
 impl<R: LootRandom> InteractionRandom for R {
     fn shear(&mut self, mob: &Mob) -> SmallVec<[ItemStack; 5]> {
-        let id = shearing_id(mob).expect("a shearable mob has a table");
-        let table = named_table(id).expect("registered shearing table");
-        let context = mob_context(mob, None, 0, Killer::default(), &ItemStack::EMPTY);
-        let mut stacks = SmallVec::new();
-        roll_table(table, &context, self, &mut |d| {
-            split(d, &mut |stack| stacks.push(stack))
-        });
-        stacks
+        shear(mob, None, self)
     }
+}
+
+/// The randoms of an interaction with whoever is behind it, for the table of
+/// a pack to look at.
+struct Shearing<'a> {
+    rng: &'a mut Draw,
+    world: &'a World,
+    stage: Option<Stage<'a>>,
+}
+
+impl EnchantRandom for Shearing<'_> {
+    fn below(&mut self, bound: u32) -> u32 {
+        self.rng.below(bound)
+    }
+    fn fraction(&mut self) -> f32 {
+        self.rng.fraction()
+    }
+}
+
+impl InteractionRandom for Shearing<'_> {
+    fn shear(&mut self, mob: &Mob) -> SmallVec<[ItemStack; 5]> {
+        let stage = self.stage.map(|stage| {
+            let cast = stage.cast.by(tables::Who::Mob(mob));
+            (self.world, Stage { cast, ..stage })
+        });
+        shear(mob, stage, self.rng)
+    }
+}
+
+fn shear(mob: &Mob, stage: Staged<'_>, rng: &mut impl LootRandom) -> SmallVec<[ItemStack; 5]> {
+    let id = shearing_id(mob).expect("a shearable mob has a table");
+    let context = Context {
+        stage,
+        ..mob_context(mob, None, Killer::default(), &ItemStack::EMPTY)
+    };
+    let mut stacks = SmallVec::new();
+    roll_named(id, &context, rng, &mut |stack| stacks.push(stack));
+    stacks
 }
 
 fn shearing_id(mob: &Mob) -> Option<&'static str> {
@@ -1242,86 +1628,92 @@ pub(crate) fn interact(
     mob: &mut Mob,
     item: ItemId,
     rng: &mut Rng,
+    stage: Option<Stage<'_>>,
 ) -> Option<crate::entity::mob::MobInteraction> {
     let interact = mob.ty.hooks.interact?;
     if item.name() == "minecraft:shears"
         && let Some(id) = shearing_id(mob)
     {
-        sequence(world, id, |_, rng| interact(mob, item, rng))
+        sequence(world, id, |world, rng| {
+            interact(mob, item, &mut Shearing { rng, world, stage })
+        })
     } else {
         interact(mob, item, rng)
     }
 }
 
-pub(crate) fn entity_roll(world: &mut World, id: &str, mob: &Mob) -> Vec<ItemStack> {
+pub(crate) fn entity_roll(
+    world: &mut World,
+    id: &str,
+    mob: &Mob,
+    stage: Option<Stage<'_>>,
+) -> Vec<ItemStack> {
     named_roll(
         world,
         id,
-        &mob_context(mob, None, 0, Killer::default(), &ItemStack::EMPTY),
+        stage,
+        mob_context(mob, None, Killer::default(), &ItemStack::EMPTY),
     )
 }
 
 /// Archaeology and trial chamber pots both draw one stack from a saved table.
-pub(crate) fn single_stack(world: &mut World, id: &str, seed: i64, luck: f32) -> ItemStack {
-    if seed == 0 {
-        return command_roll(world, id, &ItemStack::EMPTY, None, luck)
-            .into_iter()
-            .next()
-            .unwrap_or_default();
-    }
-    let mut result = ItemStack::EMPTY;
-    if let Some(table) = named_table(id) {
-        let context = Context {
-            tool: &ItemStack::EMPTY,
-            luck,
-            biome: None,
-            origin: Origin::Reward,
-        };
-        roll_table(table, &context, &mut CarverRandom::new(seed), &mut |drop| {
-            split(drop, &mut |stack| {
-                if result.is_empty() {
-                    result = stack
-                }
-            });
-        });
-    }
-    result
+pub(crate) fn single_stack(
+    world: &mut World,
+    id: &str,
+    seed: i64,
+    luck: f32,
+    stage: Option<Stage<'_>>,
+) -> ItemStack {
+    let mut stacks = if seed == 0 {
+        command_roll(world, id, &ItemStack::EMPTY, None, luck, stage)
+    } else {
+        let random = &mut CarverRandom::new(seed);
+        seeded_roll(world, id, luck, random, stage)
+    };
+    stacks.retain(|stack| !stack.is_empty());
+    stacks.into_iter().next().unwrap_or_default()
 }
 
 /// A roll from the given random, leaving the named sequences alone.
-pub(crate) fn random_roll(id: &str, random: &mut CarverRandom) -> Vec<ItemStack> {
+pub(crate) fn seeded_roll(
+    world: &World,
+    id: &str,
+    luck: f32,
+    random: &mut CarverRandom,
+    stage: Option<Stage<'_>>,
+) -> Vec<ItemStack> {
     let mut stacks = Vec::new();
-    if let Some(table) = named_table(id) {
-        let context = Context {
-            tool: &ItemStack::EMPTY,
-            luck: 0.,
-            biome: None,
-            origin: Origin::Reward,
-        };
-        roll_table(table, &context, random, &mut |drop| {
-            split(drop, &mut |stack| stacks.push(stack));
-        });
-    }
+    let context = Context::of(stage.map(|stage| (world, stage)), luck);
+    roll_named(id, &context, random, &mut |stack| stacks.push(stack));
     stacks
 }
 
+/// Only what a pack's table gives can hold empty stacks, which still take a
+/// slot when a command places them.
 pub(crate) fn command_roll(
     world: &mut World,
     id: &str,
     tool: &ItemStack,
     biome: Option<&'static str>,
     luck: f32,
+    stage: Option<Stage<'_>>,
 ) -> Vec<ItemStack> {
-    named_roll(
-        world,
-        id,
-        &Context {
-            tool,
-            luck,
-            biome,
-            origin: Origin::Reward,
-        },
-    )
+    let context = Context {
+        tool,
+        biome,
+        ..Context::of(None, luck)
+    };
+    named_roll(world, id, stage, context)
+}
+
+/// A table that a command writes out, which can still name its randoms.
+pub(crate) fn inline_roll(world: &mut World, table: &Table, stage: Stage<'_>) -> Vec<ItemStack> {
+    let mut rng = Draw::of(world, table.sequence.clone());
+    let mut stacks = Vec::new();
+    let context = Context::of(Some((world, stage)), 0.0);
+    roll_pack(table, &context, &mut rng, &mut |stack| stacks.push(stack));
+    rng.commit(world, "");
+    stacks
 }
 
 /// What a mob is worth, whoever killed it.
@@ -1507,6 +1899,7 @@ mod tests {
             luck: 0.0,
             explosion_radius: None,
             block_at: &air,
+            stage: None,
         };
         block_drops(&context, rng)
             .iter()
@@ -1758,6 +2151,7 @@ fn replay_vanilla_loot() {
             luck: if player { 2. } else { 0. },
             explosion_radius: (trial == 1).then_some(3.),
             block_at: &|_| glowberry_data::block::AIR,
+            stage: None,
         };
         let victim = if id.contains(":charged_creeper/") {
             &zombie
@@ -1770,8 +2164,8 @@ fn replay_vanilla_loot() {
             mob_context(
                 victim,
                 None,
-                if trial == 2 { 3 } else { 0 },
                 Killer {
+                    looting: if trial == 2 { 3 } else { 0 },
                     player,
                     luck: block.luck,
                     ..Default::default()
@@ -1881,6 +2275,7 @@ fn replay_vanilla_loot_entities() {
             _ => None,
         };
         let killer = Killer {
+            looting: if case.ends_with("loot3") { 3 } else { 0 },
             skeleton: case == "creeper_by_skeleton",
             fireball: case == "ghast_fireball",
             player: case.ends_with("loot3")
@@ -1900,12 +2295,12 @@ fn replay_vanilla_loot_entities() {
                 origin: Origin::Fishing {
                     open: open == "true",
                 },
+                ..Context::of(None, 0.)
             }
         } else {
             mob_context(
                 &victim,
                 vehicle,
-                if case.ends_with("loot3") { 3 } else { 0 },
                 killer,
                 if case == "pig_fire_aspect" {
                     &fire
@@ -1957,10 +2352,11 @@ fn replay_vanilla_loot_fill() {
                 luck: 0.,
                 explosion_radius: None,
                 block_at: &|_| glowberry_data::block::AIR,
+                stage: None,
             },
             &mut Rng::seeded(0),
             &mut items,
-            &mut ChestMaps::default(),
+            &ChestMaps::default(),
         );
         recording::check_slots(&items, fields, row);
     }
@@ -1984,6 +2380,7 @@ fn an_answer_only_fills_the_map_it_was_sought_for() {
                 luck: 0.,
                 explosion_radius: None,
                 block_at: &|_| glowberry_data::block::AIR,
+                stage: None,
             },
             &mut Rng::seeded(0),
             &mut items,
@@ -2002,7 +2399,7 @@ fn an_answer_only_fills_the_map_it_was_sought_for() {
             ..Default::default()
         };
         fill(seed, &mut maps);
-        Some((seed, maps.waiting?))
+        Some((seed, maps.waiting.get()?))
     });
     let (_, first) = seeds.next().unwrap();
     let (seed, second) = seeds.find(|&(_, target)| target != first).unwrap();
@@ -2013,7 +2410,32 @@ fn an_answer_only_fills_the_map_it_was_sought_for() {
         maps.answers.push((target, Some(map)));
     }
     assert!(fill(seed, &mut maps));
-    assert_eq!(maps.waiting, None);
+    assert_eq!(maps.waiting.get(), None);
+}
+
+/// What a block entity's saved fields say of a component.
+pub(crate) fn block_component(state: BlockState, saved: &Compound, id: &str) -> Option<Tag> {
+    let own = saved.compound("components").and_then(|own| own.get(id));
+    if own.is_some() {
+        return own.cloned();
+    }
+    let field = match id {
+        "minecraft:custom_name" => name_field(state),
+        "minecraft:banner_patterns" => "patterns",
+        "minecraft:pot_decorations" => "sherds",
+        "minecraft:container" => {
+            let items = saved.list("Items")?.iter().filter_map(|item| {
+                let mut item = item.as_compound()?.clone();
+                let slot = item.remove("Slot")?.as_int()?;
+                Some(Tag::from(
+                    Compound::new().with("slot", slot).with("item", item),
+                ))
+            });
+            return Some(items.collect::<Vec<_>>().into());
+        }
+        _ => id.strip_prefix("minecraft:").unwrap_or(id),
+    };
+    saved.get(field).cloned()
 }
 
 /// Where a block entity keeps the name `copy_components` reads: skulls under

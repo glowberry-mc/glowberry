@@ -5,12 +5,16 @@
 use crate::world::wait::Wait;
 use std::collections::HashMap;
 
-use glowberry_data::packets::play::clientbound as id;
+use glowberry_data::{packets::play::clientbound as id, property::Direction};
 use glowberry_nbt::Tag;
 use glowberry_protocol::{
     Reader,
     nbt::{Limits, read_network_slice},
-    packets::config::ClientInformation,
+    packets::{
+        block::{BlockHit, BlockPos, Hand, UseItemOn},
+        config::ClientInformation,
+        play,
+    },
 };
 
 use super::*;
@@ -369,6 +373,21 @@ impl Replay {
         self.settle();
         let index = self.game.locate(1).unwrap();
         self.game.apply_packet(index, packet);
+    }
+
+    /// Alice uses whatever she holds on the west side of a block.
+    pub(super) fn click(&mut self, pos: BlockPos) {
+        self.act(play::Serverbound::UseItemOn(UseItemOn {
+            hand: Hand::Main,
+            sequence: 1,
+            hit: BlockHit {
+                pos,
+                face: Direction::West,
+                cursor: [0., 0.5, 0.5],
+                inside: false,
+                world_border: false,
+            },
+        }));
     }
 
     pub(super) fn run(&mut self, command: &str) -> Vec<Tag> {

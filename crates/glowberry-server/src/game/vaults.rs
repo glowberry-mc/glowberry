@@ -20,6 +20,7 @@ use super::{
     bows::hand_slot,
     trials::{block_of, distance_squared, ids, set_ids},
 };
+use crate::game::tables::{Cast, Stage, Who};
 use crate::{block::UseResult, block_entity::TickerKind};
 
 const INTERVAL: i64 = 20;
@@ -224,7 +225,8 @@ impl Game {
         }
         let table = config.display.as_deref().unwrap_or(&config.table);
         let random = &mut self.spawning.random;
-        let items = crate::loot::random_roll(table, random);
+        let stage = Stage::beside(pos);
+        let items = crate::loot::seeded_roll(&self.world, table, 0., random, stage);
         let shown = if items.is_empty() {
             return;
         } else {
@@ -338,13 +340,24 @@ impl Game {
         mut paid: Vec<u128>,
     ) {
         let luck = self.players[index].luck();
-        let items = crate::loot::command_roll(
+        let mut items = crate::loot::command_roll(
             &mut self.world,
             &config.table,
             &ItemStack::EMPTY,
             None,
             luck,
+            Stage::when(|| {
+                let player = &self.players[index];
+                let cast = Cast::around(&self.players, &self.entities);
+                Stage::new(cast.by(Who::Player(player)))
+                    .at(super::survival::block_centre(pos))
+                    .with(match hand {
+                        Hand::Off => player.inventory.off_hand(),
+                        Hand::Main => player.inventory.main_hand(),
+                    })
+            }),
         );
+        items.retain(|stack| !stack.is_empty());
         if items.is_empty() {
             return;
         }

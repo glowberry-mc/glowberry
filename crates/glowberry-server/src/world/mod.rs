@@ -702,8 +702,10 @@ impl World {
         open(loaded.transformers)?;
         let functions = loaded.functions;
         // The commands these can name tags in aren't there to check yet.
-        let (tables, ()) = glowberry_data::reload::prepare(loaded.layers, loaded.below, || Ok(()))
-            .map_err(|e| format!("can't load the data packs: {e}"))?;
+        let (tables, ()) = glowberry_data::reload::prepare(loaded.layers, loaded.below, || {
+            crate::game::tables::check()
+        })
+        .map_err(|e| format!("can't load the data packs: {e}"))?;
         if !tables.is_current() {
             tables.install();
             crate::memory::trim();
@@ -1251,7 +1253,6 @@ impl World {
         self.has_weather() && self.state().weather.raining
     }
 
-    #[cfg(test)]
     pub fn is_thundering(&self) -> bool {
         self.has_weather() && self.state().weather.thundering
     }
@@ -2389,7 +2390,7 @@ impl World {
                 // Player breaks and explosions take their contents before
                 // this point. A plain replacement still returns the food.
                 if let Some(BlockEntityData::Display(d)) = removed {
-                    for stack in d.into_items(self) {
+                    for stack in d.into_items(pos, self) {
                         drop_item(stack);
                     }
                 } else if let Some(BlockEntityData::Campfire(fire)) = removed {

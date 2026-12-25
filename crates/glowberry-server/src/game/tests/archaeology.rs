@@ -354,6 +354,7 @@ fn archaeology_seeds_match_vanilla() {
             &format!("minecraft:archaeology/{table}"),
             seed.parse().unwrap(),
             0.,
+            None,
         );
         assert!(
             crate::inventory::same_stack(&got, &wanted),

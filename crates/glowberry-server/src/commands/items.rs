@@ -1,5 +1,5 @@
 //! `/clear` and `/item`. Built to the datapack probe's `clear`, `slots`,
-//! `block_slots` and `items` recordings.
+//! `block_slots`, `items` and `modify` recordings.
 use super::*;
 use crate::inventory;
 use arguments::Target;
@@ -38,13 +38,17 @@ pub(super) fn register(commands: &mut Dispatcher) {
                 .executes(put)
                 .then(count("count", 1, Some(99)).executes(put));
             let from = holders(B::literal("from"), "source", "sourceSlots", |slots| {
-                slots.executes(put)
+                let modifier = B::argument("modifier", A::LootModifier).executes(put);
+                slots.executes(put).then(modifier)
             });
             slots.then(from).then(B::literal("with").then(with))
         };
         item = item.then(holders(B::literal(name), "target", "slots", ways));
     }
-    commands.register(item);
+    let modify = holders(B::literal("modify"), "target", "slots", |slots| {
+        slots.then(B::argument("modifier", A::LootModifier).executes(modify))
+    });
+    commands.register(item.then(modify));
 }
 
 /// Whatever has slots, a name for them, and what comes `then`.
@@ -146,6 +150,100 @@ fn take(player: &mut Player, matches: impl Fn(&ItemStack) -> bool, limit: Option
         *player.cursor() = left;
     }
     found
+}
+
+/// Applies the item modifier of a command to stacks, one after the other.
+fn modified(
+    game: &mut Game,
+    source: Sender,
+    context: &Context<'_>,
+    stacks: &mut dyn Iterator<Item = &mut ItemStack>,
+) -> Result<(), CommandError> {
+    let Some(Argument::Modifier(changes)) = context.get("modifier") else {
+        return Ok(());
+    };
+    let origin = source.origin(game);
+    let (this, origin) = (origin.actor(), origin.position());
+    definitions::ask(
+        game,
+        this,
+        origin,
+        None,
+        |_| {},
+        |roll| {
+            for stack in stacks {
+                let mut changed = tables::Stack::new(stack);
+                changes.apply(&mut changed, roll);
+                *stack = changed.whole();
+            }
+        },
+    )
+}
+
+/// `/item modify`.
+fn modify(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+    let home = game.dimension();
+    let not_a_container = "commands.item.target.not_a_container";
+    let targets = holders_of(game, source, context, "target", not_a_container)?;
+    let (name, numbers) = context.slots("slots");
+    let (mut total, mut changed) = (0, Vec::new());
+    for (dimension, holder) in targets {
+        let to = dimension.unwrap_or(home);
+        game.enter(to);
+        holder.unpack(game);
+        let mut stacks = holder.read(game, numbers);
+        if stacks.is_empty() {
+            continue;
+        }
+        // Whoever runs it is found from where they are.
+        game.enter(home);
+        let done = modified(
+            game,
+            source,
+            context,
+            &mut stacks.iter_mut().map(|(_, s)| s),
+        );
+        game.enter(to);
+        if let Err(error) = done {
+            game.enter(home);
+            return Err(error);
+        }
+        holder.write(game, &mut stacks);
+        if !stacks.is_empty() {
+            total += stacks.len() as i32;
+            changed.push((to, holder));
+        }
+    }
+    let text = match changed.as_slice() {
+        [] => Err(CommandError::with_args(
+            "commands.item.target.no_such_slot",
+            [name.to_owned().into()],
+            None,
+        )),
+        &[(_, Holder::Block(container))] => {
+            let (pos, _) = container.positions();
+            Ok(Text::translate(
+                "commands.item.block.modify.success",
+                [total.into(), pos.x.into(), pos.y.into(), pos.z.into()],
+            ))
+        }
+        &[(dimension, holder)] => {
+            game.enter(dimension);
+            let name = holder.name(game);
+            Ok(Text::translate(
+                "commands.item.entity.modify.success.single",
+                [total.into(), name.into()],
+            ))
+        }
+        many => Ok(Text::translate(
+            "commands.item.entity.modify.success.multiple",
+            [(many.len() as i32).into()],
+        )),
+    };
+    game.enter(home);
+    context.result.set(Some(total));
+    feedback(game, source, text?);
+    Ok(())
 }
 
 /// What `/item` puts in the slots, and how it spreads it.
@@ -297,6 +395,7 @@ fn sources(
             None,
         ));
     }
+    modified(game, source, context, &mut stacks.iter_mut())?;
     Ok(stacks)
 }
 

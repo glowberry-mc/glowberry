@@ -6,7 +6,10 @@
 
 use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 
-use crate::bake::{AdvancementViews, RecipeViews};
+use crate::{
+    bake::{AdvancementViews, RecipeViews},
+    definitions::Definitions,
+};
 
 /// Everything a reload replaces. One in use is `'static`. One still being
 /// prepared borrows its tags.
@@ -15,12 +18,16 @@ pub(crate) struct Generation<'a> {
     /// `None` while the stock image's own sections serve.
     pub recipes: Option<&'static RecipeViews>,
     pub advancements: Option<&'static AdvancementViews>,
+    /// What packs say about loot tables, predicates, item modifiers and
+    /// number providers. `None` while they say nothing.
+    pub definitions: Option<&'static Definitions<'static>>,
 }
 
 pub(crate) static BAKED: Generation<'static> = Generation {
     tags: crate::TAGS,
     recipes: None,
     advancements: None,
+    definitions: None,
 };
 
 static CURRENT: AtomicPtr<Generation<'static>> = AtomicPtr::new((&raw const BAKED).cast_mut());

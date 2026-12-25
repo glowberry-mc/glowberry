@@ -16,6 +16,7 @@ use super::{
     Game,
     spawning::{current_shade, monster_light, monster_light_rule},
 };
+use crate::game::tables::Stage;
 use crate::{
     block::Effect,
     block_entity::TickerKind,
@@ -385,8 +386,11 @@ impl Game {
         if let Some(gear) = data.compound("equipment")
             && let Some(table) = gear.str("loot_table")
         {
+            let stage = Stage::mob(&self.players, &self.entities, slot);
+            let mob = self.entities.mob(slot);
+            let stacks = crate::loot::entity_roll(&mut self.world, table, mob, stage);
             let mob = self.entities.mob_mut(slot);
-            for stack in crate::loot::entity_roll(&mut self.world, table, mob) {
+            for stack in stacks {
                 use glowberry_data::EquipmentSlot;
                 let name = match crate::inventory::equipment_slot(&stack) {
                     Some(EquipmentSlot::Head) => "head",

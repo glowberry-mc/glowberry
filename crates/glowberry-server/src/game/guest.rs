@@ -36,6 +36,7 @@ use tracing::{error, info, warn};
 use uuid::Uuid;
 
 use super::{ConnId, Game};
+use crate::game::tables::Stage;
 use crate::{
     block::flags,
     entity::item::BLOCK_DROP_DELAY,
@@ -941,6 +942,7 @@ unsafe extern "C" fn cb_get_block_drops(
             })
             .unwrap_or_default();
         let pos = BlockPos::new(x, y, z);
+        let saved = loot::saved_block(&game.world, pos);
         let drops = state.block().loot_owner().map_or_else(Vec::new, |id| {
             loot::block_sequence(&mut game.world, id, |world, rng| {
                 loot::block_drops(
@@ -953,6 +955,7 @@ unsafe extern "C" fn cb_get_block_drops(
                         luck: 0.,
                         explosion_radius: None,
                         block_at: &|at| world.block(at),
+                        stage: Stage::block(world, saved.as_ref()),
                     },
                     rng,
                 )

@@ -555,7 +555,7 @@ fn append(first: Tag, tail: Vec<Tag>) -> Tag {
 
 /// The resolved value can already have siblings, such as the individual
 /// names in a selector or the coloured tokens of an NBT value.
-fn decorate(value: Tag, mut fields: Compound) -> Tag {
+pub(in crate::game) fn decorate(value: Tag, mut fields: Compound) -> Tag {
     if fields.is_empty() {
         return value;
     }

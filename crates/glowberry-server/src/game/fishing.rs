@@ -13,6 +13,7 @@ use glowberry_protocol::{
 use uuid::Uuid;
 
 use super::{Game, Player, effects::Living, items::position_sync, ray::Ray};
+use crate::game::tables::{Cast, Stage, Who};
 use crate::{
     block::Precipitation,
     enchantments,
@@ -135,6 +136,12 @@ impl Game {
                 hook.luck + player.luck(),
                 hook.open,
                 biome,
+                Stage::when(|| {
+                    let cast = Cast::around(&self.players, &self.entities);
+                    Stage::new(cast.by(Who::Slot(&self.entities, slot)))
+                        .at(pos)
+                        .with(player.inventory.slot(hand_slot))
+                }),
             );
             let distance = length_squared([x - pos[0], y - pos[1], z - pos[2]]).sqrt();
             pull[1] += 0.08 * distance.sqrt();

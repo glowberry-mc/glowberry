@@ -9,6 +9,7 @@ pub(crate) mod nether;
 mod neutral;
 pub(super) mod utility;
 use crate::enchantments::{self as enchanting, Context as EnchantContext};
+use crate::game::tables::{Cast, Stage, Who};
 use glowberry_data::enchantments::ValueKind;
 pub(super) mod hostile;
 pub(super) use hostile::mob_damage;
@@ -837,7 +838,8 @@ impl Game {
             };
             if mob.health > 0.0 && allowed {
                 let (pos, silent) = (mob.pos, mob.flags.silent());
-                for stack in loot::entity_roll(&mut self.world, drop.table, mob) {
+                let stage = Stage::mob(&self.players, &self.entities, slot);
+                for stack in loot::entity_roll(&mut self.world, drop.table, mob, stage) {
                     self.mob_drop(pos, stack);
                 }
                 if let Some(sound) = drop.sound.filter(|_| !silent) {
@@ -1384,6 +1386,7 @@ impl Game {
                     .filter(|s| s.is_mob())
                     .map(|s| self.entities.mob(s));
                 let killer = loot::Killer {
+                    looting,
                     skeleton: attacker
                         .is_some_and(|mob| tags::entity_type::SKELETONS.contains(mob.type_id.0)),
                     frog: attacker
@@ -1397,20 +1400,41 @@ impl Game {
                         .and_then(|(id, _)| self.players.iter().find(|p| p.entity_id == id))
                         .map_or(0., |p| p.luck()),
                 };
-                let drops = loot::kill(
-                    &mut self.world,
-                    mob,
-                    vehicle,
-                    looting,
-                    killer,
-                    weapon.as_ref().unwrap_or(&ItemStack::EMPTY),
-                );
+                let drops = if mob.leaves_nothing() {
+                    Vec::new()
+                } else {
+                    loot::kill(
+                        &mut self.world,
+                        mob,
+                        vehicle,
+                        killer,
+                        weapon.as_ref().unwrap_or(&ItemStack::EMPTY),
+                        Stage::when(|| {
+                            let cast = Cast::around(&self.players, &self.entities);
+                            let cause = attack.cause.and_then(|(id, _)| cast.find(id));
+                            let direct = attack.direct.and_then(|id| cast.find(id)).or(cause);
+                            Stage::new(Cast {
+                                attacker: cause.or(direct),
+                                direct,
+                                hunter: cause.filter(|who| matches!(who, Who::Player(_))),
+                                damage: Some(kind),
+                                ..cast.by(Who::Slot(&self.entities, slot))
+                            })
+                        }),
+                        mob.extra
+                            .as_deref()
+                            .and_then(|saved| saved.long("DeathLootTableSeed"))
+                            .unwrap_or(0),
+                    )
+                };
                 let carried = if victim == vanilla::enderman::NAME
                     && let Some(state) = vanilla::enderman::carried(mob)
                 {
+                    let carrier = Stage::mob(&self.players, &self.entities, slot);
                     loot::carried_block_drops(
                         state,
                         crate::entity::mob::block_at(pos),
+                        carrier.map(|stage| (&self.world, stage)),
                         &mut self.rng,
                     )
                 } else {
@@ -1620,9 +1644,18 @@ impl Game {
             self.exchange_bucket(index, hand, stack);
             return;
         }
+        // The mob is having its turn, so nobody else in the pool can be asked about.
+        let stage = Stage::when(|| {
+            Stage::new(Cast {
+                user: Some(Who::Player(&self.players[index])),
+                players: &self.players,
+                ..Cast::default()
+            })
+            .with(tool)
+        });
         let mob = self.entities.mob_mut(slot);
         let Some(interaction) =
-            crate::loot::interact(&mut self.world, mob, tool.item(), &mut self.rng)
+            crate::loot::interact(&mut self.world, mob, tool.item(), &mut self.rng, stage)
         else {
             if !tool.is_empty() {
                 self.feed_mob(index, slot, hand == Hand::Off, tool.item());

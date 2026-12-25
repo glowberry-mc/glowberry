@@ -112,7 +112,7 @@ const STORAGE: ContainerRules = ContainerRules {
             .map_or(&[], |storage| &storage.items[..storage.kind.slots()])
     },
     set: set_storage,
-    unpack: Some(|world, pos| world.roll_container_loot(pos, 0.0)),
+    unpack: Some(|world, pos| world.roll_container_loot(pos, 0.0, None, Default::default())),
     ..ContainerRules::OPAQUE
 };
 static CHEST: ContainerRules = ContainerRules {

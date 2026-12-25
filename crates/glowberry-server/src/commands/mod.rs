@@ -11,8 +11,9 @@ mod chain;
 mod client;
 mod compute;
 mod damage;
-mod data;
+pub(super) mod data;
 pub(super) mod datapacks;
+mod definitions;
 mod edit;
 mod effects;
 mod enchant;
@@ -46,7 +47,7 @@ mod ride;
 mod rotate;
 mod run;
 mod scoreboard;
-mod slots;
+pub(super) mod slots;
 pub(super) mod snbt;
 mod spread;
 mod stopwatch;
@@ -62,13 +63,14 @@ mod world;
 mod writing;
 pub(super) use arguments::Origin;
 pub(crate) use arguments::json_to_nbt;
+pub(super) use arguments::normalise_id;
 pub(super) use vanilla::change_game_mode;
 pub(crate) use writing::tidy_text;
-pub(super) use writing::{resolve_book, resolve_words};
+pub(super) use writing::{decorate, resolve_book, resolve_words};
 
-use std::{borrow::Cow, sync::Arc};
+use std::{borrow::Cow, rc::Rc, sync::Arc};
 
-use glowberry_data::BlockState;
+use glowberry_data::{BlockState, definitions::Kind};
 use glowberry_protocol::{
     Text, encode,
     item::ItemStack,
@@ -80,7 +82,7 @@ use glowberry_protocol::{
 };
 use uuid::Uuid;
 
-use super::{ConnId, Game, Player, play};
+use super::{ConnId, Game, Player, play, tables};
 use crate::{Shared, world::Dimension};
 
 #[cfg(feature = "plugins")]
@@ -94,6 +96,13 @@ pub(super) fn saved_compound(snbt: &str) -> Option<glowberry_nbt::Compound> {
     let mut reader = Cursor::new(snbt, 0);
     let value = snbt::parse_compound(&mut reader).ok()?;
     reader.rest().trim().is_empty().then_some(value)
+}
+
+/// An NBT path with nothing after it.
+pub(super) fn whole_path(text: &str) -> Option<std::rc::Rc<path::Path>> {
+    let mut reader = Cursor::new(text, 0);
+    let path = path::Path::parse(&mut reader).ok()?;
+    reader.rest().is_empty().then_some(path)
 }
 
 #[cfg(test)]
@@ -855,6 +864,23 @@ pub(super) fn complete(game: &mut Game, source: usize, id: i32, input: &str) {
                         .map(suggestion),
                 );
             }
+            NodeKind::Argument(_, CommandArgument::LootTable(_)) => {
+                suggestions.extend(definitions::suggest(Kind::LootTable, prefix));
+            }
+            NodeKind::Argument(_, CommandArgument::LootModifier) => {
+                suggestions.extend(definitions::suggest(Kind::ItemModifier, prefix));
+            }
+            NodeKind::Argument(_, CommandArgument::LootPredicate) => {
+                suggestions.extend(definitions::suggest(Kind::Predicate, prefix));
+            }
+            NodeKind::Argument(_, CommandArgument::Provider { float, .. }) => {
+                let kind = if *float {
+                    Kind::FloatProvider
+                } else {
+                    Kind::IntProvider
+                };
+                suggestions.extend(definitions::suggest(kind, prefix));
+            }
             NodeKind::Argument(name, CommandArgument::ResourceId)
                 if name == "id" && parsed.context.get("attribute").is_some() =>
             {
@@ -1480,8 +1506,12 @@ enum Argument<'a> {
     ItemPredicate(item_test::ItemTest),
     /// The name of some slots, and their numbers.
     Slots(&'a str, Vec<usize>),
-    /// A number to work out, and whether it is a float.
-    Provider(Box<compute::Provider>, bool),
+    Table(definitions::Given<tables::Table>),
+    Predicate(Rc<tables::Test>),
+    Modifier(Rc<tables::Changes>),
+    /// Numbers to work out.
+    IntProvider(definitions::Given<tables::Number<i32>>),
+    FloatProvider(definitions::Given<tables::Number<f32>>),
     NbtPath(std::rc::Rc<path::Path>),
     NbtCompound(glowberry_nbt::Compound),
     NbtTag(glowberry_nbt::Tag),
@@ -1633,22 +1663,16 @@ fn parse_arg<'a>(
             Argument::Double(n)
         }
         CommandArgument::NbtPath => Argument::NbtPath(path::Path::parse(reader)?),
-        CommandArgument::LootPredicate if reader.peek() == Some('{') => {
-            Argument::NbtCompound(snbt::parse_compound(reader)?)
+        CommandArgument::LootTable(context) => {
+            Argument::Table(definitions::Given::parse(reader, context)?)
+        }
+        CommandArgument::LootModifier => {
+            let given = definitions::Given::parse(reader, "minecraft:command_modifier")?;
+            Argument::Modifier(given.whole())
         }
         CommandArgument::LootPredicate => {
-            let id = arguments::normalise_id(arguments::parse_resource_location(reader)?);
-            if !filters::SHIPPED_PREDICATES.contains(&id.as_ref()) {
-                return Err(CommandError::with_args(
-                    "argument.resource_or_id.no_such_element",
-                    [
-                        id.into_owned().into(),
-                        "minecraft:predicate".to_owned().into(),
-                    ],
-                    Some(reader.pos),
-                ));
-            }
-            Argument::String(id)
+            let given = definitions::Given::parse(reader, "minecraft:command_predicate")?;
+            Argument::Predicate(given.whole())
         }
         CommandArgument::Function => Argument::String(arguments::parse_function(reader)?.into()),
         CommandArgument::Heightmap => {
@@ -1662,9 +1686,10 @@ fn parse_arg<'a>(
         CommandArgument::ItemPredicate => {
             Argument::ItemPredicate(item_test::ItemTest::parse(reader)?)
         }
-        CommandArgument::Provider { float, .. } => {
-            Argument::Provider(Box::new(compute::Provider::parse(reader, float)?), float)
-        }
+        CommandArgument::Provider { float, context } => match float {
+            true => Argument::FloatProvider(definitions::Given::parse(reader, context)?),
+            false => Argument::IntProvider(definitions::Given::parse(reader, context)?),
+        },
         CommandArgument::SlotSource => slots::parse(reader)?,
         CommandArgument::Style => Argument::NbtCompound(snbt::parse_compound(reader)?),
         CommandArgument::ScoreHolder { .. }

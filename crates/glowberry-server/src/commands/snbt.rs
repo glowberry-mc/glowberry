@@ -461,7 +461,7 @@ pub(super) fn quoted(text: &str) -> (&'static str, String) {
 
 /// Text on one line that reads back as `tag`, with its fields in order, or
 /// `None` past about `limit` bytes.
-pub(super) fn write(tag: &Tag, limit: usize) -> Option<String> {
+pub(in crate::game) fn write(tag: &Tag, limit: usize) -> Option<String> {
     fn plain(key: &str) -> bool {
         key.starts_with(|ch: char| ch.is_ascii_alphabetic() || matches!(ch, '.' | '_'))
             && key

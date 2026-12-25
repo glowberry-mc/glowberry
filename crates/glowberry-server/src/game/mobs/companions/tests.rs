@@ -615,6 +615,7 @@ fn companion_behaviour_matches_vanilla() {
                         &mut game.world,
                         "minecraft:gameplay/cat_morning_gift",
                         game.entities.mob(s),
+                        None,
                     );
                     assert_eq!(drops.len(), 1);
                     found.insert(drops[0].item().name());

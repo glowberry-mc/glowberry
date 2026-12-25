@@ -9,6 +9,7 @@ pub mod advancements;
 pub mod archetypes;
 mod book;
 pub mod brewing;
+pub(crate) mod definitions;
 pub(crate) mod gameplay;
 pub(crate) mod loot;
 mod nbt;
@@ -119,6 +120,8 @@ pub struct DataRoot {
     /// The files a reload bakes the two above from again, and every tag file
     /// of a synced registry, deflated. Only read when a pack changes some.
     pub(crate) sources: Section<Span<u8>>,
+    /// Vanilla's predicates and number providers.
+    pub(crate) definitions: Section<Span<definitions::Stock>>,
     compost: Span<f32>,
     pub(crate) loot: Section<loot::LootRoot>,
     enchantments: Section<gameplay::enchantments::Root>,
@@ -169,6 +172,7 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
     let (recipes, learnable) = bake_recipes(&capture, files, out)?;
     let advancements = bake_advancements(&capture, &learnable, out)?;
     let sources = out.try_section(|out| bake_sources(capture, out))?;
+    let definitions = out.try_section(|out| definitions::bake(source, out))?;
     let (trades, trade_values) = out.try_section_pair(|records, values| {
         Ok((
             gameplay::villagers::bake_trades(source, records, values)?,
@@ -202,6 +206,7 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
         recipes,
         advancements,
         sources,
+        definitions,
         enchantments,
         enchantment_values,
         trades,

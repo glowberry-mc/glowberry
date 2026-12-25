@@ -158,6 +158,7 @@ mod statistics;
 mod stats;
 mod storage;
 pub(crate) mod survival;
+pub(crate) mod tables;
 mod teleport;
 mod tnt;
 mod trials;
@@ -1783,18 +1784,13 @@ impl Game {
         };
     }
 
-    /// Encodes a player's live NBT for `data get entity` and `execute if data`,
-    /// using the same encoder as `save_player` plus `SelectedItem`.
-    pub(crate) fn snapshot_player(&self, conn: ConnId) -> Option<glowberry_nbt::Compound> {
-        let (dimension, player, entities) =
-            self.entity_sets()
-                .find_map(|(dimension, players, entities)| {
-                    let player = players.iter().find(|p| p.conn == conn)?;
-                    Some((dimension, player, entities))
-                })?;
-        let uuid = player.uuid.as_u128();
-        let mut data =
-            (player.data.clone()).unwrap_or_else(|| PlayerData::new(uuid, WORLD_VERSION));
+    /// A player's file as it would be saved, but for what they ride and threw,
+    /// with `SelectedItem`.
+    fn player_fields(dimension: Dimension, player: &Player) -> PlayerData {
+        let mut data = player
+            .data
+            .clone()
+            .unwrap_or_else(|| PlayerData::new(player.uuid.as_u128(), WORLD_VERSION));
         Self::encode_player_fields(dimension, player, &mut data);
         player.sleep.save(&mut data);
         if let Some(item) = player.inventory.main_hand().to_nbt(|_| {}) {
@@ -1807,7 +1803,20 @@ impl Game {
         } else {
             data.data.remove("SelectedItem");
         }
-        self.save_pearls(uuid, &mut data);
+        data
+    }
+
+    /// Encodes a player's live NBT for `data get entity` and `execute if data`,
+    /// using the same encoder as `save_player` plus `SelectedItem`.
+    pub(crate) fn snapshot_player(&self, conn: ConnId) -> Option<glowberry_nbt::Compound> {
+        let (dimension, player, entities) =
+            self.entity_sets()
+                .find_map(|(dimension, players, entities)| {
+                    let player = players.iter().find(|p| p.conn == conn)?;
+                    Some((dimension, player, entities))
+                })?;
+        let mut data = Self::player_fields(dimension, player);
+        self.save_pearls(player.uuid.as_u128(), &mut data);
         if let Some((_, tree)) = Self::save_vehicle(entities, player) {
             data.data.insert("RootVehicle", tree);
         }
@@ -2926,6 +2935,7 @@ impl Game {
             self.finish_plugin_reload();
         }
         self.ticks += 1;
+        tables::refill();
         if self.guest.is_some() {
             self.guest_tick_start();
         }
@@ -3006,7 +3016,8 @@ impl Game {
         let still = self.pace.is_still();
         self.install_entities();
         self.finish_map_trades();
-        for (pos, storage) in self.world.finish_map_chests() {
+        let cast = tables::Cast::around(&self.players, &self.entities);
+        for (pos, storage) in self.world.finish_map_chests(cast) {
             for stack in storage.into_items() {
                 self.spawn_block_drop(pos, stack);
             }

@@ -1,7 +1,7 @@
 //! Survival on the game thread: game modes, digging blocks over time,
 //! drops and tool wear, damage, hunger, death and respawning.
 
-use glowberry_block_updates::{block::Policy as _, scheduled::TickStorage};
+use glowberry_block_updates::scheduled::TickStorage;
 use glowberry_data::{
     BlockState, DeathMessage, EntityTypeId, MiningModifiers, destroy_progress_with_attributes,
     property::Direction, tags,
@@ -27,6 +27,7 @@ use super::{
     projectiles::HitSource,
     send_effects,
 };
+use crate::game::tables::{Cast, Stage, Who};
 use crate::{
     block::{self, Actor, BlockWorld},
     block_entity::{BlockEntityData, StorageKind},
@@ -534,21 +535,21 @@ impl Game {
         if state.data().is_air() {
             return false;
         }
-        // A shulker box takes its contents along, as when a piston breaks it.
-        let boxed = match self.world.piston_drop(pos, state) {
-            Some(block::Effect::Drops { .. }) => None,
-            packed => Some(packed),
-        };
-        let contents = self.world.remove_block_entity(pos);
         let mut level = blocks!(self);
+        // Its table can ask about what it holds, so that goes first. A
+        // shulker box takes its contents along.
+        loot::shed(&mut level, pos, state);
+        let contents = level
+            .world_mut()
+            .and_then(|world| world.remove_block_entity(pos))
+            .filter(|data| {
+                !matches!(data, BlockEntityData::Storage(held) if held.kind == StorageKind::ShulkerBox)
+            });
         level.break_unsupported(pos);
         let mut effects = level.effects;
-        if let Some(packed) = boxed {
-            effects.retain(
-                |effect| !matches!(effect, block::Effect::Drops { pos: at, .. } if *at == pos),
-            );
-            effects.extend(packed);
-        } else if let Some(contents) = contents {
+        effects
+            .retain(|effect| !matches!(effect, block::Effect::Drops { pos: at, .. } if *at == pos));
+        if let Some(contents) = contents {
             self.drop_removed_block_entity(pos, state, contents);
         }
         self.apply_effects(effects);
@@ -580,7 +581,7 @@ impl Game {
             }
             BlockEntityData::Lectern(desk) => self.spawn_block_drop(pos, desk.book),
             BlockEntityData::Display(d) => {
-                for stack in d.into_items(&mut self.world) {
+                for stack in d.into_items(pos, &mut self.world) {
                     self.spawn_block_drop(pos, stack);
                 }
             }
@@ -658,6 +659,7 @@ impl Game {
         // Breaking the block removes its block entity, so take it first to
         // drop what it holds, and put it back if the block stays.
         let metadata = world.block_entity(pos).and_then(|e| e.metadata()).cloned();
+        let saved = loot::saved_block(world, pos);
         let block_entity = world.remove_block_entity(pos);
         let mut level = BlockWorld::new(world, rules, changes)
             .with_entities(super::Present { entities, players });
@@ -732,6 +734,13 @@ impl Game {
                 self.spawn_block_drop(pos, stack);
                 return broke;
             }
+            let stage = Stage::when(|| {
+                let cast = Cast::around(&self.players, &self.entities);
+                Stage {
+                    block: saved.as_ref(),
+                    ..Stage::new(cast.by(Who::Player(&self.players[index])))
+                }
+            });
             let drops = state.block().loot_owner().map_or_else(Vec::new, |id| {
                 loot::block_sequence(&mut self.world, id, |world, rng| {
                     loot::block_drops(
@@ -744,6 +753,7 @@ impl Game {
                             luck,
                             explosion_radius: None,
                             block_at: &|at| world.block(at),
+                            stage: stage.map(|stage| (world, stage)),
                         },
                         rng,
                     )
@@ -751,8 +761,8 @@ impl Game {
             });
             for stack in drops {
                 let stack = match &shulker {
-                    Some(storage) => storage.pack_shulker(stack),
-                    None => stack,
+                    Some(storage) if !loot::block_replaced(state) => storage.pack_shulker(stack),
+                    _ => stack,
                 };
                 self.spawn_block_drop(pos, stack);
             }
@@ -936,6 +946,7 @@ impl Game {
                                     luck: 0.0,
                                     explosion_radius: None,
                                     block_at: &|at| world.block(at),
+                                    stage: Stage::block(world, None),
                                 },
                                 rng,
                             )
@@ -2183,7 +2194,7 @@ impl Game {
     }
 }
 
-fn block_centre(pos: BlockPos) -> [f64; 3] {
+pub(super) fn block_centre(pos: BlockPos) -> [f64; 3] {
     [pos.x, pos.y, pos.z].map(|v| f64::from(v) + 0.5)
 }
 

@@ -1,6 +1,7 @@
 use super::*;
 use crate::effects::{Effect, EffectId};
 use crate::game::effects::Living;
+use crate::game::tables::Stage;
 use Companion::{Cat, Ocelot, Parrot, Wolf};
 use std::sync::Arc;
 use vanilla::companions::*;
@@ -586,6 +587,7 @@ impl Game {
                 &mut self.world,
                 "minecraft:gameplay/cat_morning_gift",
                 self.entities.mob(slot),
+                Stage::mob(&self.players, &self.entities, slot),
             ) {
                 self.mob_drop(pos, stack);
             }

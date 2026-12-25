@@ -4,7 +4,8 @@ use crate::{
     block::display,
     block_entity::transfer::Container,
     entity::{
-        ARROWS, BOATS, CARTS, FIREBALLS, FRAMES, ITEMS, LARGE_FIREBALLS, PROPS, STANDS, Slot,
+        ARROWS, BOATS, CARTS, Entities, FIREBALLS, FRAMES, ITEMS, LARGE_FIREBALLS, PROPS, STANDS,
+        Slot,
         mob::{Mob, vanilla::mounts},
         prop::Kind,
         stand::{self, Stand},
@@ -48,7 +49,7 @@ const RANGES: [(&str, usize, usize); 9] = [
 ];
 
 /// The slots a name covers, in the order they are used.
-pub(super) fn numbers(name: &str) -> Option<Vec<usize>> {
+pub(in crate::game) fn numbers(name: &str) -> Option<Vec<usize>> {
     if let Some(prefix) = name.strip_suffix('*') {
         if prefix == "armor." {
             return Some(vec![HEAD, 102, 101, FEET, BODY]);
@@ -59,7 +60,7 @@ pub(super) fn numbers(name: &str) -> Option<Vec<usize>> {
     number(name).map(|slot| vec![slot])
 }
 
-pub(super) fn number(name: &str) -> Option<usize> {
+pub(in crate::game) fn number(name: &str) -> Option<usize> {
     Some(match name {
         "contents" => 0,
         "player.cursor" | "horse.chest" => CURSOR,
@@ -144,7 +145,7 @@ impl Holder {
         match self {
             Self::Block(container) => container.unpack(&mut game.world),
             Self::Entity(slot) if matches!(slot.pool(), BOATS | CARTS) => {
-                game.unpack_vehicle(slot, 0.);
+                game.unpack_vehicle(slot, None);
             }
             _ => {}
         }
@@ -157,37 +158,10 @@ impl Holder {
                 (i < container.rules.slot_count).then(|| container.get(&game.world, i).clone())
             }),
             Self::Player(conn) => {
-                let Some(player) = game.all_players().find(|p| p.conn == conn) else {
-                    return Vec::new();
-                };
-                list(slots, |i| player_slot(player, i))
+                let player = game.all_players().find(|p| p.conn == conn);
+                player.map_or_else(Vec::new, |player| of_player(player, slots))
             }
-            Self::Entity(slot) => {
-                let pool = &game.entities;
-                match slot.pool() {
-                    BOATS | CARTS => {
-                        let cargo = pool.cargo(slot);
-                        let size = cargo.kind.map_or(0, |kind| kind.slots());
-                        list(slots, |i| {
-                            (i < size)
-                                .then(|| cargo.items.as_ref().map(|s| s[i].clone()))
-                                .map(Option::unwrap_or_default)
-                        })
-                    }
-                    STANDS => list(slots, |i| stand_slot(pool.stand(slot), i)),
-                    _ if slot.is_mob() => mob_slots(pool.mob(slot), slots),
-                    _ => {
-                        let Some(key) = only_slot(game, slot).filter(|_| slots.contains(&0)) else {
-                            return Vec::new();
-                        };
-                        let data = game.entities.snapshot_data(slot).unwrap_or_default();
-                        let stack = data
-                            .compound(key)
-                            .and_then(|stack| ItemStack::from_nbt(stack).ok());
-                        vec![(0, stack.unwrap_or_default())]
-                    }
-                }
-            }
+            Self::Entity(slot) => of_entity(&game.entities, slot, slots),
         }
     }
 
@@ -241,7 +215,7 @@ impl Holder {
 
     /// The rest take a stack as they would take on edited data.
     fn rewrite(self, game: &mut Game, slot: Slot, stacks: &mut Vec<(usize, ItemStack)>) {
-        let key = only_slot(game, slot);
+        let key = only_slot(&game.entities, slot);
         if slot.is_mob() {
             let mob = game.entities.mob(slot);
             stacks.retain(|(i, stack)| match *i {
@@ -355,13 +329,49 @@ fn list(
     slots.iter().filter_map(|&i| Some((i, get(i)?))).collect()
 }
 
+/// Those of `slots` a player has, with what is in them.
+pub(in crate::game) fn of_player(player: &Player, slots: &[usize]) -> Vec<(usize, ItemStack)> {
+    list(slots, |i| player_slot(player, i))
+}
+
+/// The same for any other entity.
+pub(in crate::game) fn of_entity(
+    pool: &Entities,
+    slot: Slot,
+    slots: &[usize],
+) -> Vec<(usize, ItemStack)> {
+    match slot.pool() {
+        BOATS | CARTS => {
+            let cargo = pool.cargo(slot);
+            let size = cargo.kind.map_or(0, |kind| kind.slots());
+            list(slots, |i| {
+                (i < size)
+                    .then(|| cargo.items.as_ref().map(|s| s[i].clone()))
+                    .map(Option::unwrap_or_default)
+            })
+        }
+        STANDS => list(slots, |i| stand_slot(pool.stand(slot), i)),
+        _ if slot.is_mob() => of_mob(pool.mob(slot), slots),
+        _ => {
+            let Some(key) = only_slot(pool, slot).filter(|_| slots.contains(&0)) else {
+                return Vec::new();
+            };
+            let data = pool.snapshot_data(slot).unwrap_or_default();
+            let stack = data
+                .compound(key)
+                .and_then(|stack| ItemStack::from_nbt(stack).ok());
+            vec![(0, stack.unwrap_or_default())]
+        }
+    }
+}
+
 /// Where the one stack an entity is made of is saved.
-fn only_slot(game: &Game, slot: Slot) -> Option<&'static str> {
+fn only_slot(pool: &Entities, slot: Slot) -> Option<&'static str> {
     match slot.pool() {
         ITEMS | FRAMES => Some("Item"),
-        FIREBALLS | LARGE_FIREBALLS => game.entities.fireball(slot).holds_item().then_some("Item"),
+        FIREBALLS | LARGE_FIREBALLS => pool.fireball(slot).holds_item().then_some("Item"),
         ARROWS => Some("item"),
-        PROPS => game.entities.prop(slot).stack().map(|_| "item"),
+        PROPS => pool.prop(slot).stack().map(|_| "item"),
         _ => None,
     }
 }
@@ -441,7 +451,7 @@ fn stand_slot(stand: &Stand, slot: usize) -> Option<ItemStack> {
     })
 }
 
-fn mob_slots(mob: &Mob, slots: &[usize]) -> Vec<(usize, ItemStack)> {
+pub(in crate::game) fn of_mob(mob: &Mob, slots: &[usize]) -> Vec<(usize, ItemStack)> {
     let mount = mob.ty.hooks.mount;
     let pack = (slots.iter().any(|&i| i >= PACK) && mounts::columns(mob) > 0)
         .then(|| mounts::Menu::read(mob));

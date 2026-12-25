@@ -1077,6 +1077,7 @@ fn plant_columns_break_one_segment_per_tick() {
                     luck: 0.0,
                     explosion_radius: None,
                     block_at: &|at| level.block(at),
+                    stage: None,
                 },
                 &mut random,
             );

@@ -278,13 +278,13 @@ fn shipwreck_map_search_and_missing_destination() {
                 .with("LootTableSeed", 42_i64),
         ));
         world.set_block_entity(pos, BlockEntityData::Storage(chest));
-        world.roll_container_loot(pos, 0.);
+        world.roll_container_loot(pos, 0., None, Default::default());
         assert_eq!(world.waiting_for_map(pos), enabled);
         let mut wait = Wait::new("the map's destination");
         while world.waiting_for_map(pos) {
             wait.on_world(&world);
             world.tick();
-            world.finish_map_chests();
+            world.finish_map_chests(Default::default());
         }
         let chest = world.block_entity(pos).unwrap().as_storage().unwrap();
         let found = chest
@@ -391,7 +391,7 @@ fn breaking_an_unopened_camp_chest_still_locates_its_map() {
     let (at, storage) = loop {
         wait.on_world(&world);
         world.tick();
-        if let Some(drop) = world.finish_map_chests().pop() {
+        if let Some(drop) = world.finish_map_chests(Default::default()).pop() {
             break drop;
         }
     };

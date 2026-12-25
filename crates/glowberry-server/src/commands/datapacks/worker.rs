@@ -134,7 +134,10 @@ impl Work {
             ..
         } = loaded;
         // Commands can name tags the packs add.
-        let functions = || Ok(Library::load(&functions, &self.dispatcher, self.level));
+        let functions = || {
+            tables::check()?;
+            Ok(Library::load(&functions, &self.dispatcher, self.level))
+        };
         let (tables, functions) =
             reload::prepare(layers, below, functions).map_err(|error| error.to_string())?;
         Ok(Fresh {
