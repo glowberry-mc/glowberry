@@ -155,15 +155,22 @@ fn select_players(
     source: Sender,
     context: &Context<'_>,
     name: &str,
-) -> Result<Vec<usize>, CommandError> {
+) -> Result<Vec<ConnId>, CommandError> {
     let Some(Argument::Entity(selector, _)) = context.get(name) else {
         unreachable!()
     };
-    let targets = selector.select(game, source);
+    let mut targets = selector.select_players(game, source);
     if targets.is_empty() {
         return Err(CommandError::new("argument.entity.notfound.player"));
     }
+    context.result.set(Some(targets.len() as i32));
+    targets.sort_unstable();
     Ok(targets)
+}
+
+fn readers<'a>(game: &'a Game, targets: &'a [ConnId]) -> impl Iterator<Item = &'a Player> {
+    game.all_players()
+        .filter(|p| targets.binary_search(&p.conn).is_ok())
 }
 
 fn tellraw(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
@@ -171,7 +178,7 @@ fn tellraw(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(),
     let Some(Argument::Component(text)) = context.get("message") else {
         unreachable!()
     };
-    writing::tell(game, source, &targets, text, |text| {
+    writing::tell(game, source, readers(game, &targets), text, |text| {
         encode(&play::SystemChat {
             text,
             overlay: false,
@@ -183,15 +190,13 @@ fn tellraw(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(),
 fn title_feedback(
     game: &Game,
     source: Sender,
-    targets: &[usize],
+    targets: &[ConnId],
     single: &'static str,
     multiple: &'static str,
 ) {
     let response = if targets.len() == 1 {
-        Text::translate(
-            single,
-            [display_name(game.world.board(), &game.players[targets[0]]).into()],
-        )
+        let player = readers(game, targets).next().unwrap();
+        Text::translate(single, [display_name(game.world.board(), player).into()])
     } else {
         Text::translate(multiple, [(targets.len() as i32).into()])
     };
@@ -201,8 +206,8 @@ fn title_feedback(
 fn title_clear(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
     let targets = select_players(game, source, context, "targets")?;
     let packet = encode(&ClearTitles { reset: false });
-    for &index in &targets {
-        game.players[index].send_bytes(packet.clone());
+    for player in readers(game, &targets) {
+        player.send_bytes(packet.clone());
     }
     title_feedback(
         game,
@@ -217,8 +222,8 @@ fn title_clear(game: &mut Game, source: Sender, context: &Context<'_>) -> Result
 fn title_reset(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
     let targets = select_players(game, source, context, "targets")?;
     let packet = encode(&ClearTitles { reset: true });
-    for &index in &targets {
-        game.players[index].send_bytes(packet.clone());
+    for player in readers(game, &targets) {
+        player.send_bytes(packet.clone());
     }
     title_feedback(
         game,
@@ -255,7 +260,7 @@ fn title_show(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<
             "commands.title.show.title.multiple",
         )
     };
-    writing::tell(game, source, &targets, text, show);
+    writing::tell(game, source, readers(game, &targets), text, show);
     title_feedback(game, source, &targets, single, multiple);
     Ok(())
 }
@@ -276,8 +281,8 @@ fn title_times(game: &mut Game, source: Sender, context: &Context<'_>) -> Result
         stay,
         fade_out,
     });
-    for &index in &targets {
-        game.players[index].send_bytes(packet.clone());
+    for player in readers(game, &targets) {
+        player.send_bytes(packet.clone());
     }
     title_feedback(
         game,
@@ -326,8 +331,12 @@ fn playsound(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(
 
     let mut heard = 0usize;
     let mut single_target = None;
-    for &index in &targets {
-        let player = &game.players[index];
+    // The selector can find players anywhere, but sound only travels in this dimension.
+    for player in game
+        .players
+        .iter()
+        .filter(|p| targets.binary_search(&p.conn).is_ok())
+    {
         let dx = pos[0] - player.position[0];
         let dy = pos[1] - player.position[1];
         let dz = pos[2] - player.position[2];
@@ -356,17 +365,18 @@ fn playsound(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(
             seed,
         });
         heard += 1;
-        single_target = Some(index);
+        single_target = Some(player);
     }
     if heard == 0 {
         return Err(CommandError::new("commands.playsound.failed"));
     }
+    context.result.set(Some(heard as i32));
     let response = if heard == 1 {
         Text::translate(
             "commands.playsound.success.single",
             [
                 sound_id.into(),
-                display_name(game.world.board(), &game.players[single_target.unwrap()]).into(),
+                display_name(game.world.board(), single_target.unwrap()).into(),
             ],
         )
     } else {
@@ -397,8 +407,8 @@ fn stopsound(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(
         source: sound_source,
         sound: sound_id.as_deref(),
     });
-    for &index in &targets {
-        game.players[index].send_bytes(packet.clone());
+    for player in readers(game, &targets) {
+        player.send_bytes(packet.clone());
     }
     let response = match (sound_source, sound_id) {
         (Some(src), Some(sound)) => Text::translate(
@@ -444,11 +454,10 @@ fn particle(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<()
         _ => 0,
     };
     let force = context.has_literal("force");
-    let viewers: Vec<usize> = if context.get("viewers").is_some() {
-        select_players(game, source, context, "viewers")?
-    } else {
-        (0..game.players.len()).collect()
-    };
+    let viewers = context
+        .get("viewers")
+        .map(|_| select_players(game, source, context, "viewers"))
+        .transpose()?;
     let max_dist = if force { 512.0 } else { 32.0 };
     let packet = encode(&LevelParticles {
         particle_id: *particle_id,
@@ -462,8 +471,13 @@ fn particle(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<()
     });
 
     let mut sent = 0usize;
-    for index in viewers {
-        let player = &game.players[index];
+    for player in &game.players {
+        if viewers
+            .as_ref()
+            .is_some_and(|ids| ids.binary_search(&player.conn).is_err())
+        {
+            continue;
+        }
         let dist_sq: f64 = (0..3).map(|i| (pos[i] - player.position[i]).powi(2)).sum();
         if dist_sq <= max_dist * max_dist {
             player.send_bytes(packet.clone());
@@ -473,6 +487,7 @@ fn particle(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<()
     if sent == 0 {
         return Err(CommandError::new("commands.particle.failed"));
     }
+    context.result.set(Some(sent as i32));
     feedback(
         game,
         source,
@@ -480,3 +495,6 @@ fn particle(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<()
     );
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

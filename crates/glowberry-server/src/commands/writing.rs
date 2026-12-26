@@ -126,19 +126,19 @@ pub(crate) fn tidy_text(tag: &Tag) -> Option<Tag> {
 
 /// Sends each of `targets` what `text` comes to, in the packet `encode`
 /// makes of it. Text that can't be worked out is left as it is.
-pub(super) fn tell(
-    game: &mut Game,
+pub(super) fn tell<'a>(
+    game: &Game,
     sender: Sender,
-    targets: &[usize],
+    targets: impl Iterator<Item = &'a Player>,
     text: &Text,
     encode: impl Fn(&Text) -> bytes::Bytes,
 ) {
     let mut last = None;
-    for &index in targets {
+    for player in targets {
         let packet = last.take().unwrap_or_else(|| {
             let mut resolver = Resolver::new(game, sender.origin(game));
             resolver.lenient = true;
-            resolver.reader = Some(&game.players[index].name);
+            resolver.reader = Some(&player.name);
             let mut filled = text.to_nbt();
             let packet = match resolver.text(&mut filled) {
                 Ok(()) => encode(&Text::from_nbt(filled)),
@@ -146,7 +146,7 @@ pub(super) fn tell(
             };
             (packet, resolver.personal)
         });
-        game.players[index].send_bytes(packet.0.clone());
+        player.send_bytes(packet.0.clone());
         // Most text says the same to everybody.
         last = Some(packet).filter(|(_, personal)| !personal);
     }
