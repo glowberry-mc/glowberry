@@ -86,6 +86,7 @@ public final class ScoreboardProbe {
     }
 
     private final PrintWriter out;
+    private boolean audiences;
     private final ServerLevel world;
     private final RegistryFriendlyByteBuf buffer;
     private final boolean recordSetTime;
@@ -130,6 +131,22 @@ public final class ScoreboardProbe {
             @Override public void flushChannel() {}
             @Override public boolean isConnected() { return true; }
             @Override public void send(Packet<?> packet, io.netty.channel.ChannelFutureListener listener, boolean flush) {
+                if (audiences) {
+                    var text = switch (packet) {
+                        case ClientboundSystemChatPacket p -> p.content().getString();
+                        case ClientboundSetTitleTextPacket p -> p.text().getString();
+                        case ClientboundSetSubtitleTextPacket p -> p.text().getString();
+                        case ClientboundSetActionBarTextPacket p -> p.text().getString();
+                        case ClientboundClearTitlesPacket p -> Boolean.toString(p.shouldResetTimes());
+                        case ClientboundSetTitlesAnimationPacket p -> "";
+                        case ClientboundStopSoundPacket p -> "";
+                        case ClientboundSoundPacket p -> "";
+                        case ClientboundLevelParticlesPacket p -> "";
+                        default -> null;
+                    };
+                    if (text != null) out.println("saw\t" + name + "\t" + packet.type().id().getPath() + "\t" + text);
+                    return;
+                }
                 buffer.clear();
                 if (packet instanceof ClientboundInitializeBorderPacket value) ClientboundInitializeBorderPacket.STREAM_CODEC.encode(buffer, value);
                 if (packet instanceof ClientboundSetBorderCenterPacket value) ClientboundSetBorderCenterPacket.STREAM_CODEC.encode(buffer, value);
@@ -1453,6 +1470,50 @@ public final class ScoreboardProbe {
         server.getPlayerList().remove(alice);
     }
 
+    private void audiences(CommandSourceStack console, ServerPlayer alice, ServerPlayer witness) {
+        var commands = world.getServer().getCommands();
+        var silent = console.withSuppressedOutput();
+        commands.performPrefixedCommand(silent, "execute in the_nether run tp witness 0.5 140 2.5");
+        if (witness.level() == world) throw new AssertionError("witness stayed in the overworld");
+        commands.performPrefixedCommand(silent, "scoreboard objectives add points dummy");
+        commands.performPrefixedCommand(silent, "scoreboard players set alice points 11");
+        commands.performPrefixedCommand(silent, "scoreboard players set witness points 22");
+        audiences = true;
+        var text = " [{selector:'@s'},'/',{score:{name:'*',objective:'points'}}]";
+        for (var sender : List.of(console, console.withEntity(alice).withPosition(alice.position()))) {
+            var source = sender
+                .withCallback((ok, value) -> out.println("result\t" + ok + "\t" + value));
+            for (var command : List.of(
+                    "tellraw @a" + text, "title @a title" + text, "title @a subtitle" + text,
+                    "title @a actionbar" + text, "title @a times 1 2 3", "title @a clear", "title @a reset",
+                    "title witness clear", "title @a[distance=0..] clear", "title @a[x=0,y=140,z=2,dx=1] clear",
+                    "stopsound @a", "playsound test:bell master @a 0 140 2",
+                    "playsound test:bell master witness 0 140 2 1 1 1",
+                    "particle flame 0 140 2 0 0 0 0 1 normal @a",
+                    "particle flame 0 140 2 0 0 0 0 1 force witness",
+                    "effect give @s :speed", "effect clear @s :speed")) {
+                out.println("send\t" + (sender == console ? "console" : "alice") + "\t" + command);
+                commands.performPrefixedCommand(source, command);
+            }
+        }
+        audiences = false;
+    }
+
+    private void helmet(CommandSourceStack source, ServerPlayer alice, ServerPlayer witness, String wearer) {
+        var server = world.getServer();
+        var entry = server.getAdvancements().get(net.minecraft.resources.Identifier.parse("test:helmet"));
+        if (entry == null) throw new AssertionError("helmet pack missing");
+        var commands = server.getCommands();
+        commands.performPrefixedCommand(source, "gamerule keep_inventory true");
+        commands.performPrefixedCommand(source, "item replace entity " + wearer + " armor.head with iron_helmet");
+        commands.performPrefixedCommand(source, "damage witness 100 player_attack by alice");
+        if (witness.isAlive()) throw new AssertionError("witness survived");
+        var progress = alice.getAdvancements().getOrStartProgress(entry);
+        for (var key : List.of("hurt", "kill", "source", "blow")) {
+            out.println("criterion\t" + wearer + "\t" + key + "\t" + progress.getCriterion(key).isDone());
+        }
+    }
+
     private void run(String mode) throws Exception {
         if (mode.equals("sleep-clock")) {
             sleepClock();
@@ -1478,6 +1539,14 @@ public final class ScoreboardProbe {
             public boolean acceptsFailure() { return true; }
             public boolean shouldInformAdmins() { return false; }
         };
+        if (mode.equals("audiences") || mode.startsWith("helmet-")) {
+            var console = server.createCommandSourceStack().withSource(sink);
+            if (mode.equals("audiences")) audiences(console, alice, bob);
+            else helmet(console, alice, bob, mode.substring(7));
+            server.getPlayerList().remove(bob);
+            server.getPlayerList().remove(alice);
+            return;
+        }
         var source = server.createCommandSourceStack().withSource(sink).withEntity(alice);
         alice.setNoGravity(true);
         bob.setNoGravity(true);
