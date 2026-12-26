@@ -1747,6 +1747,8 @@ impl Entities {
             CARTS => self.cart_mut(slot).sync.impulse = true,
             BOATS => self.boat_mut(slot).sync.impulse = true,
             STANDS => self.stand_mut(slot).set(stand::Flags::URGENT, true),
+            FRAMES => self.frame_mut(slot).velocity = [0.; 3],
+            PAINTINGS => self.painting_mut(slot).velocity = [0.; 3],
             CRYSTALS => self.crystal_mut(slot).velocity = [0.; 3],
             EYES => self.eye_mut(slot).velocity = [0.; 3],
             _ if slot.is_mob() => {

@@ -209,7 +209,7 @@ public class FishingProbe {
             world.setBlock(pos, Blocks.STONE.defaultBlockState(), 2);
         for (var pos : BlockPos.betweenClosed(6, 99, 4, 12, 99, 7))
             world.setBlock(pos, Blocks.STONE.defaultBlockState(), 2);
-        for (double gap : new double[]{0.25, 0.6, 1.1}) {
+        for (double gap : new double[]{0.0, 0.125, 0.25, 0.6, 1.1}) {
             var trial = cast(world, player, rod);
             trial.setPos(8.5, 102, 8 - gap);
             trial.setDeltaMovement(0.2, -0.15, 1);

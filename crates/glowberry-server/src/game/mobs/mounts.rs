@@ -159,7 +159,7 @@ impl Game {
             if (!tame && !held.is_empty())
                 || player.sneaking
                 || player.sleep.bed.is_some()
-                || player.controls.vehicle != 0
+                || player.controls.vehicle == id
                 || self.entities.links.riders(id).count() > usize::from(kind.camel())
             {
                 return true;

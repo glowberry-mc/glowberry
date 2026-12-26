@@ -86,7 +86,7 @@ impl Game {
                 self.open_vehicle(index, slot);
             }
         } else if player.controls.vehicle != id && player.sleep.bed.is_none() {
-            self.climb_aboard(index, id);
+            self.board_vehicle(index, slot, hand);
         }
     }
 
