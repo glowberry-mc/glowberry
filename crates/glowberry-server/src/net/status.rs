@@ -7,7 +7,7 @@ use base64::prelude::*;
 use bytes::{BufMut, Bytes, BytesMut};
 use glowberry_data::{PROTOCOL_VERSION, VERSION_NAME};
 use glowberry_protocol::{DecodeError, packets::status};
-use serde_json::{Value, json};
+use serde::Serialize;
 use uuid::Uuid;
 
 use super::{Conn, ConnError};
@@ -73,7 +73,7 @@ pub(super) async fn reply(conn: &mut Conn, shared: &Shared) -> Result<(), ConnEr
         match status::Serverbound::decode(&conn.read().await?)? {
             status::Serverbound::StatusRequest if !sent_status => {
                 sent_status = true;
-                let json = describe(shared).to_string();
+                let json = describe(shared);
                 conn.send(&status::StatusResponse(&json)).await?;
             }
             status::Serverbound::StatusRequest => {
@@ -87,47 +87,106 @@ pub(super) async fn reply(conn: &mut Conn, shared: &Shared) -> Result<(), ConnEr
     }
 }
 
-fn describe(shared: &Shared) -> Value {
+fn describe(shared: &Shared) -> String {
+    // Keep the field order of the sorted JSON maps on the wire.
+    #[derive(Serialize)]
+    struct Status<'a> {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        contact: Option<&'a str>,
+        description: String,
+        #[serde(
+            rename = "enforcesSecureChat",
+            skip_serializing_if = "std::ops::Not::not"
+        )]
+        secure: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        favicon: Option<&'a str>,
+        players: Players,
+        version: Version,
+    }
+
+    #[derive(Serialize)]
+    struct Version {
+        name: &'static str,
+        protocol: i32,
+    }
+
+    #[derive(Serialize)]
+    struct Players {
+        max: usize,
+        online: usize,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        sample: Vec<Player>,
+    }
+
     let config = &shared.config;
-    let mut players = json!({
-        "max": config.max_players.get(),
-        "online": shared.online.load(Ordering::Relaxed),
-    });
+    let max = config.max_players.get();
+    let online = shared.online.load(Ordering::Relaxed);
     let listed = shared.listed.read().expect("player list lock poisoned");
-    if !config.hide_online_players.get() && !listed.is_empty() {
-        players["sample"] = sample(&listed);
-    }
+    let sample = if config.hide_online_players.get() {
+        Vec::new()
+    } else {
+        sample(&listed)
+    };
     drop(listed);
-    let mut status = json!({
-        "version": { "name": VERSION_NAME, "protocol": PROTOCOL_VERSION },
-        "players": players,
-        "description": config.motd.get(),
-    });
-    if config.secure_chat() {
-        status["enforcesSecureChat"] = true.into();
-    }
-    if let Some(contact) = &config.contact {
-        status["contact"] = contact.as_str().into();
-    }
-    if let Some(icon) = &shared.icon {
-        status["favicon"] = (&**icon).into();
-    }
-    status
+
+    let status = Status {
+        contact: config.contact.as_deref(),
+        description: config.motd.get(),
+        secure: config.secure_chat(),
+        favicon: shared.icon.as_deref(),
+        players: Players {
+            max,
+            online,
+            sample,
+        },
+        version: Version {
+            name: VERSION_NAME,
+            protocol: PROTOCOL_VERSION,
+        },
+    };
+    // Allow for the fixed fields and typical player entries. Escaping can grow it.
+    let mut json = Vec::with_capacity(
+        160 + status.description.len()
+            + status.contact.map_or(0, str::len)
+            + status.favicon.map_or(0, str::len)
+            + 80 * status.players.sample.len(),
+    );
+    serde_json::to_writer(&mut json, &status).expect("status serialises");
+    String::from_utf8(json).expect("JSON is UTF-8")
+}
+
+#[derive(Serialize)]
+struct Player {
+    id: String,
+    name: Box<str>,
 }
 
 /// Up to twelve players, picked and ordered at random each time.
-fn sample(players: &[Listed]) -> Value {
-    let mut left: Vec<&Listed> = players.iter().collect();
-    let mut picked = Vec::new();
-    while picked.len() < SAMPLE && !left.is_empty() {
+fn sample(players: &[Listed]) -> Vec<Player> {
+    let mut swaps = [0; SAMPLE];
+    let count = SAMPLE.min(players.len());
+    let mut picked = Vec::with_capacity(count);
+    for i in 0..count {
         let roll = getrandom::u32().unwrap_or_default() as usize;
-        let (id, name) = match left.swap_remove(roll % left.len()) {
-            Some((id, name)) => (*id, &**name),
-            None => (Uuid::nil(), "Anonymous Player"),
-        };
-        picked.push(json!({ "id": id.to_string(), "name": name }));
+        let mut index = roll % (players.len() - i);
+        swaps[i] = index;
+        // Each earlier swap_remove filled its slot from the then last slot.
+        // Trace those moves backwards to find the original player.
+        for (step, &slot) in swaps[..i].iter().enumerate().rev() {
+            if index == slot {
+                index = players.len() - 1 - step;
+            }
+        }
+        let (id, name) = players[index]
+            .clone()
+            .unwrap_or_else(|| (Uuid::nil(), "Anonymous Player".into()));
+        picked.push(Player {
+            id: id.to_string(),
+            name,
+        });
     }
-    picked.into()
+    picked
 }
 
 /// The answer to a ping from an old client, if that is what these first bytes
