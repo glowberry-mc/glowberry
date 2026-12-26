@@ -276,3 +276,67 @@ fn mob_movement_trace() {
         }
     }
 }
+
+#[test]
+fn queued_mob_movement_keeps_each_body_in_order_across_ticks() {
+    use glowberry_protocol::{encode, packets::play};
+
+    let dir = TestWorld(
+        std::env::temp_dir().join(format!("glowberry-movement-{}", uuid::Uuid::new_v4())),
+    );
+    let mut game = open_game(&dir.0);
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    let mut out = join_probe(&mut game, START);
+    let entity_id = game.next_entity_id;
+    game.summon("minecraft:cow", START, Compound::new())
+        .unwrap();
+    let slot = game.entities.by_id(entity_id).unwrap();
+    game.players[0].tracking.insert(entity_id);
+    game.sync_mob(slot, false);
+    while out.try_recv().is_ok() {}
+
+    let mob = game.entities.mob_mut(slot);
+    mob.sync.angles = [0; 3];
+    mob.pos[0] += 0.25;
+    mob.yaw = 45.;
+    mob.pitch = 10.;
+    mob.head_yaw = 90.;
+    mob.vel = [0.25, 0., 0.];
+    mob.sync.mark_urgent();
+    let on_ground = mob.on_ground;
+    let movement = encode(&play::MoveEntityPosRot {
+        entity_id,
+        delta: play::PositionDelta::Linear([1024, 0, 0]),
+        yaw: mob.yaw,
+        pitch: mob.pitch,
+        on_ground,
+    });
+    let head = encode(&play::RotateHead {
+        entity_id,
+        head_yaw: mob.head_yaw,
+    });
+    let motion = encode(&play::SetEntityMotion {
+        entity_id,
+        velocity: mob.vel,
+    });
+    game.sync_mob(slot, true);
+
+    let mob = game.entities.mob_mut(slot);
+    mob.ticks += 1;
+    mob.on_ground = !on_ground;
+    mob.sync.mark_urgent();
+    let absolute = encode(&play::EntityPositionSync {
+        entity_id,
+        path: play::PositionPath::Linear(mob.pos),
+        yaw: mob.yaw,
+        pitch: mob.pitch,
+        head_yaw: mob.head_yaw,
+        on_ground: mob.on_ground,
+    });
+    game.sync_mob(slot, true);
+    for expected in [movement, head, motion.clone(), absolute, motion] {
+        assert_eq!(out.try_recv().unwrap(), expected);
+    }
+    assert!(out.try_recv().is_err());
+    game.world.shutdown();
+}
