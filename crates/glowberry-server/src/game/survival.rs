@@ -1604,7 +1604,7 @@ impl Game {
             let hit = if helmet_hit { hit * 0.75 } else { hit };
             let mut armour = vitals::armour_fraction(hit, defence[0], defence[1]);
             if armour > 0.0
-                && let Some(weapon) = &weapon
+                && let Some(weapon) = weapon.as_ref().or(attack.enchanted_weapon)
             {
                 armour = enchanting::modify(
                     weapon,

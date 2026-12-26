@@ -2023,6 +2023,7 @@ public final class MobProbe {
                     case "jockeys" -> jockeys(server.overworld());
                     case "projectiles" -> projectiles(server.overworld());
                     case "combat" -> combat(server.overworld());
+                    case "weapons" -> weapons(server.overworld());
                     case "effects" -> effects(server.overworld());
                     case "effects-reactions" -> effectReactions(server.overworld());
                     case "attributes" -> attributes(server.overworld());
@@ -2797,6 +2798,126 @@ public final class MobProbe {
             server.getPlayerList().remove(player);
         }
         server.getPlayerList().remove(attacker);
+    }
+
+    static void weapons(ServerLevel world) throws Exception {
+        var server = world.getServer();
+        world.getGameRules().set(GameRules.SPAWN_MOBS, false, server);
+        server.setDifficulty(Difficulty.NORMAL, true);
+        forceArea(world, 0);
+        var client = new CombatClient();
+        var player = client.join(world, "Target");
+        player.getAttribute(Attributes.MAX_HEALTH).setBaseValue(100);
+        player.setNoGravity(true);
+        var enchants = world.registryAccess().lookupOrThrow(Registries.ENCHANTMENT);
+        for (var pair : List.of("zombie iron_sword", "fox iron_sword", "vindicator iron_axe",
+                "piglin golden_sword", "drowned trident", "zombie mace", "skeleton bow", "pillager crossbow",
+                "drowned throw", "player iron_sword")) {
+            var names = pair.split(" ");
+            var weapon = names[1];
+            boolean ranged = List.of("throw", "bow", "crossbow").contains(weapon);
+            var trials = switch (weapon) {
+                case "mace" -> "breach:4 density:5 wind_burst:3";
+                case "throw" -> "impaling:5 loyalty:3";
+                case "bow" -> "power:5 punch:2 flame:1";
+                case "crossbow" -> "piercing:4 multishot:1 power:5 punch:2 flame:1";
+                default -> "sharpness:5 smite:5 bane_of_arthropods:5 impaling:5 knockback:2 fire_aspect:2 sweeping_edge:3";
+            };
+            for (var trial : trials.split(" ")) {
+                String enchant = trial.split(":")[0];
+                int max = Integer.parseInt(trial.split(":")[1]);
+                for (var kind : List.of("player", "pig", "armor_stand", "zombie", "spider", "squid", "kill")) {
+                    if (kind.equals("kill") && !enchant.equals("fire_aspect")) continue;
+                    if (names[0].equals("player") && !kind.equals("kill")) continue;
+                    if (kind.equals("zombie") && !enchant.equals("smite")) continue;
+                    if (kind.equals("spider") && !enchant.equals("bane_of_arthropods")) continue;
+                    if (kind.equals("squid") && !enchant.equals("impaling")) continue;
+                    for (int level : max == 1 ? new int[]{0,1} : new int[]{0,1,max}) {
+                        var hand = new ItemStack(BuiltInRegistries.ITEM.getValue(
+                            Identifier.parse(weapon.equals("throw") ? "trident" : weapon)));
+                        if (level > 0) hand.enchant(enchants.getOrThrow(ResourceKey.create(
+                            Registries.ENCHANTMENT, Identifier.parse(enchant))), level);
+                        var target = kind.equals("player") ? player : (net.minecraft.world.entity.LivingEntity)
+                            BuiltInRegistries.ENTITY_TYPE.getValue(Identifier.parse(kind.equals("kill") ? "pig" : kind))
+                                .create(world, EntitySpawnReason.COMMAND);
+                        target.setPos(8, 100, 8);
+                        target.setNoGravity(true);
+                        if (target instanceof Mob mob) mob.setNoAi(true);
+                        if (target != player) world.addFreshEntity(target);
+                        target.setItemSlot(EquipmentSlot.CHEST, enchant.equals("breach")
+                            ? new ItemStack(Items.DIAMOND_CHESTPLATE) : ItemStack.EMPTY);
+                        target.clearFire();
+                        if (target == player) {
+                            for (int i = 0; i < 25; i++) {
+                                player.tick();
+                                player.doTick();
+                            }
+                        } else {
+                            player.setPos(2, 100, 2);
+                            if (target instanceof Mob) target.getAttribute(Attributes.MAX_HEALTH).setBaseValue(100);
+                            target.tick();
+                        }
+                        target.setPos(8, 100, 8);
+                        target.setOnGround(true);
+                        target.setDeltaMovement(Vec3.ZERO);
+                        target.setInvulnerableTime(0);
+                        target.setHealth(kind.equals("kill") ? 1 : target.getMaxHealth());
+                        float before = target.getHealth();
+                        var attacker = names[0].equals("player") ? player : placeMob(world,
+                            (Mob) BuiltInRegistries.ENTITY_TYPE.getValue(Identifier.parse(names[0]))
+                                .create(world, EntitySpawnReason.COMMAND), 8, 100, 5);
+                        if (attacker instanceof Mob mob) mob.setNoAi(true);
+                        attacker.setItemSlot(EquipmentSlot.MAINHAND, hand);
+                        attacker.tick();
+                        if (attacker == player) for (int i = 0; i < 25; i++) player.doTick();
+                        attacker.setPos(8, 100, 5);
+                        attacker.setYRot(90);
+                        attacker.fallDistance = weapon.equals("mace") && !enchant.equals("breach") ? 5 : 0;
+                        attacker.setDeltaMovement(0.25, 0, 0);
+                        client.drain();
+                        int count = 0, pierce = 0;
+                        double base = 0;
+                        if (ranged) {
+                            if (weapon.equals("crossbow")) {
+                                attacker.startUsingItem(InteractionHand.MAIN_HAND);
+                                for (int i = 0; i < 30; i++) attacker.tick();
+                                attacker.releaseUsingItem();
+                            }
+                            switch (attacker) {
+                                case net.minecraft.world.entity.monster.skeleton.Skeleton s -> s.performRangedAttack(target, 1f);
+                                case net.minecraft.world.entity.monster.illager.Pillager p -> p.performRangedAttack(target, 1f);
+                                case net.minecraft.world.entity.monster.zombie.Drowned d -> d.performRangedAttack(target, 1f);
+                                default -> throw new AssertionError(pair);
+                            }
+                            var shots = world.getEntities(attacker, attacker.getBoundingBox().inflate(5),
+                                e -> e instanceof net.minecraft.world.entity.projectile.Projectile);
+                            count = shots.size();
+                            if (count == 0) throw new AssertionError(pair);
+                            var shot = shots.getFirst();
+                            var saved = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, world.registryAccess());
+                            shot.saveWithoutId(saved);
+                            // Skeletons roll a fresh damage value for each arrow.
+                            base = saved.buildResult().getDoubleOr("damage", 0);
+                            pierce = saved.buildResult().getByteOr("PierceLevel", (byte)0);
+                            // Fix the impact speed and angle independently of the shooter's aim.
+                            shot.setPos(8, 100.35, 7);
+                            shot.setDeltaMovement(0, 0, 1.5);
+                            shot.tick();
+                            shots.forEach(Entity::discard);
+                        } else if (attacker instanceof Mob mob) mob.doHurtTarget(world, target);
+                        else player.attack(target);
+                        var slow = target.getEffect(MobEffects.SLOWNESS);
+                        dump.printf("%s %s %s %d %s %s %s %s %d %d %d %s %d %s %d%n", pair, kind, enchant, level,
+                            before, target.getHealth(), vector(target.getDeltaMovement()), vector(attacker.getDeltaMovement()),
+                            Math.max(0, target.getRemainingFireTicks()), slow == null ? -1 : slow.getAmplifier(),
+                            slow == null ? 0 : slow.getDuration(), target.isRemoved(), count, base, pierce);
+                        if (attacker != player) attacker.discard();
+                        if (target != player) target.discard();
+                    }
+                }
+            }
+        }
+        server.getPlayerList().remove(player);
     }
 
     static void combat(ServerLevel world) throws Exception {

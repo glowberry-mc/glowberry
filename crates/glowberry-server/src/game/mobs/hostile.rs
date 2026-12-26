@@ -1,12 +1,13 @@
 //! Hostile goals on the game thread, before navigation and movement.
 
 use glowberry_anvil::Difficulty;
-use glowberry_data::{Aabb, block};
+use glowberry_data::{Aabb, block, enchantments::ValueKind};
 use glowberry_protocol::packets::play::GameMode;
 
 use super::{Game, Mob, Player, Pursuit, Slot, Target, distance_squared, melee_attribute};
 use crate::{
     effects::{Effect, EffectId},
+    enchantments::{self, Context, MAIN},
     entity::{
         Entities,
         mob::{
@@ -15,7 +16,8 @@ use crate::{
         },
         physics,
     },
-    game::{effects::Living, projectiles::HitSource, ray::Ray},
+    game::{combat, effects::Living, projectiles::HitSource, ray::Ray},
+    vitals::DamageKind,
 };
 
 impl Game {
@@ -611,7 +613,7 @@ impl Game {
             2048.0,
         );
         let source = (mob.id, mob.pos);
-        let damage = (damage + mob.effects.attack_modifier()).max(0.0);
+        let mut damage = (damage + mob.effects.attack_modifier()).max(0.0);
         let difficulty = self.world.difficulty();
         let hit_effect = mob.ty.hooks.hit_effect.and_then(|effect| {
             effect(
@@ -623,62 +625,71 @@ impl Game {
                     )),
             )
         });
-        let hurt = match victim {
-            Living::Player(index) => {
-                let mut hit = super::HitSource::melee(Some(source));
-                hit.thrust = shove.map(|shove| shove.direction);
-                hit.melee_knockback = shove.map_or_else(
-                    || {
-                        let own = mob.registered_attribute("minecraft:attack_knockback");
-                        own.unwrap_or_default() * 0.5
-                    },
-                    |shove| shove.strength,
-                );
-                self.hurt_with_source(index, mob.ty.hooks.melee_kind, damage, hit)
-            }
-            Living::Mob(slot) => self.damage_mob(
-                slot,
-                damage,
-                mob.ty.hooks.melee_kind.registry_name(),
-                Some(source),
-                crate::loot::enchantment_level(&weapon, "minecraft:looting"),
-                false,
-            ),
-            Living::Stand(slot) => self.damage_stand(
-                slot,
-                damage,
-                mob.ty.hooks.melee_kind,
-                HitSource {
-                    cause: Some(source),
-                    ..Default::default()
-                },
-            ),
+        let mut hit = HitSource::melee(Some(source));
+        let fall = mob.fall as f32;
+        let smash = combat::smashes(&weapon, fall);
+        let kind = if smash {
+            DamageKind::MaceSmash
+        } else {
+            mob.ty.hooks.melee_kind
         };
-        if hurt && let Some(shove) = shove {
-            let strength = shove.strength * victim.resistance_scale(self);
-            match victim {
-                Living::Player(_) => {}
-                Living::Mob(slot) => {
-                    let mob = self.entities.mob_mut(slot);
-                    mob.knockback(shove.direction, strength, &mut self.rng);
-                }
-                Living::Stand(slot) => {
-                    self.entities
-                        .stand_mut(slot)
-                        .knockback(shove.direction, strength);
-                }
+        let enchanted = !enchantments::list(&weapon, false).is_empty();
+        let context = enchanted.then(|| Context {
+            attacker: Some(mob.type_id.name()),
+            direct: Some(mob.type_id.name()),
+            damage: Some(kind.registry_name()),
+            ..victim.enchantment_context(self)
+        });
+        if let Some(context) = context {
+            hit.enchanted_weapon = Some(&weapon);
+            damage = enchantments::modify(&weapon, MAIN, ValueKind::Damage, damage, context, None);
+        }
+        if smash {
+            damage += combat::smash_damage(&weapon, fall, context.unwrap_or_default());
+        }
+        if let Some(shove) = shove {
+            hit.thrust = Some(shove.direction);
+            hit.melee_knockback = shove.strength;
+        } else if enchanted || matches!(victim, Living::Player(_)) {
+            let own = mob
+                .registered_attribute("minecraft:attack_knockback")
+                .unwrap_or_default();
+            hit.melee_knockback = context.map_or(own, |context| {
+                f64::from(enchantments::modify(
+                    &weapon,
+                    MAIN,
+                    ValueKind::Knockback,
+                    own as f32,
+                    context,
+                    None,
+                ))
+            }) * 0.5;
+            if hit.melee_knockback > 0. {
+                let (sin, cos) = f64::from(mob.yaw).to_radians().sin_cos();
+                hit.thrust = Some([-sin, cos]);
             }
         }
-        if hurt
-            && let Some((name, duration)) = hit_effect
+        if !self.apply_melee_hit(victim, kind, damage, hit, &weapon) {
+            return false;
+        }
+        if shove.is_none() && hit.melee_knockback > 0. {
+            let attacker = self.entities.mob_mut(slot);
+            attacker.vel[0] *= 0.6;
+            attacker.vel[2] *= 0.6;
+        }
+        if let Some((name, duration)) = hit_effect
             && let Some(id) = EffectId::named(name)
         {
             self.add_effect(victim, Effect::new(id, duration, 0, true));
         }
-        if hurt {
-            self.sear(victim, &weapon);
+        if smash {
+            self.smash(Living::Mob(slot), victim, victim.bounds(self), fall);
         }
-        hurt
+        if let Some(context) = context {
+            self.wind_burst(&weapon, source.1, fall);
+            self.weapon_effects(victim, &weapon, context, true);
+        }
+        true
     }
 }
 

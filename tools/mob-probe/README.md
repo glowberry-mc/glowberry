@@ -634,6 +634,24 @@ dose until the cloud disappears. Clearing the pig's effects after each tick
 makes the reapplication delay visible. A final run ignites a poisoned
 creeper and measures its cloud and the dose received by a fresh pig.
 
+## Mob weapons
+
+Run `tools/replays.sh record "$ref" weapons` and `tools/replays.sh run "$ref" weapons`
+with a directory outside the checkout. The replay reads
+`GLOWBERRY_WEAPON_TRACE` from the resulting `weapons/mobs.txt`.
+
+Zombies, foxes, vindicators, piglins and drowned hit a survival player, a
+pig, an armour stand and the targets of Smite, Bane and Impaling. The
+probe turns the attacker sideways to separate Knockback from the initial
+push. It checks Breach against a diamond chestplate, Density and Wind Burst
+after a five block fall, and fire on a dying pig hit by a mob or a player.
+The replay checks Slowness duration against the range for its level.
+
+Skeletons, pillagers and drowned fire at the same targets. Each shot hits
+at a fixed speed and angle. The replay uses the skeleton's recorded damage
+roll and checks the damage after enchantments, motion, fire, shot count
+and piercing level.
+
 ## Player combat
 
 Record combat on 26.4 with two survival players and a pig or zombie in a

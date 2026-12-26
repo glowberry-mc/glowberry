@@ -1048,8 +1048,8 @@ pub struct Scoop {
 }
 
 /// A blow on its way to a mob that answers with its own push.
-pub(crate) struct Blow {
-    pub source: crate::game::HitSource,
+pub(crate) struct Blow<'a> {
+    pub source: crate::game::HitSource<'a>,
     pub damage: f32,
     /// The second push of a sprinting hit or Knockback, or zero.
     pub extra: f64,

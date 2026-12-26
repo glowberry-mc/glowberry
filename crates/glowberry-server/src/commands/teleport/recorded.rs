@@ -12,9 +12,6 @@ use super::*;
 /// What Glowberry can't summon or select yet.
 const MISSING: [&str; 5] = ["crystal", "eye", "shulker", "lightning", "knot"];
 
-/// A command cart on something else runs nothing here, whatever it is over.
-const PASSENGERS: [&str; 2] = ["mount leaves", "cart leaves its mount"];
-
 /// A cart in the Nether sends something to the overworld.
 const LATE: [&str; 2] = ["the_nether sends one home", "the_nether cart goes home"];
 
@@ -393,9 +390,7 @@ fn replay(mode: &str) -> Vec<String> {
         match row[0] {
             "layout" => skipping = false,
             "do" | "command" => {
-                skipping = missing(row[1])
-                    || MISSING.contains(&&*layout)
-                    || PASSENGERS.contains(&&*layout);
+                skipping = missing(row[1]) || MISSING.contains(&&*layout);
             }
             _ => {}
         }

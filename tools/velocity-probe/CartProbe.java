@@ -116,6 +116,7 @@ public class CartProbe {
             loot.discard();
         }
         commands(world, out);
+        passengers(world, player, out);
         for (String kind : List.of("minecart", "chest_minecart", "hopper_minecart", "furnace_minecart",
                 "tnt_minecart", "command_block_minecart", "spawner_minecart")) {
             var cart = summon(world, kind, "4.5 100 8.5");
@@ -239,6 +240,61 @@ public class CartProbe {
                 cart.discard();
             }
         }
+    }
+
+    static void passengers(ServerLevel world, ServerPlayer player, PrintWriter out) {
+        world.getGameRules().set(GameRules.SPAWN_MOBS, false, world.getServer());
+        var mark = new BlockPos(6, 100, 8);
+        for (String plot : List.of("stack", "player", "mob", "kill_self", "kill_mount", "tp_self",
+                "tp_mount", "furnace", "hopper", "tnt", "spawner")) {
+            var base = summon(world, "command_block_minecart",
+                "4.5 100 8.5 {Tags:[base],Command:'setblock 6 100 8 stone'}");
+            String order = switch (plot) {
+                case "kill_self" -> "kill @s";
+                case "kill_mount" -> "kill @e[tag=base]";
+                case "tp_self" -> "tp @s 10 100 8";
+                case "tp_mount" -> "tp @e[tag=base] 10 100 8";
+                default -> "execute if block 6 100 8 stone run setblock 6 100 8 gold_block";
+            };
+            String type = switch (plot) {
+                case "furnace", "hopper", "tnt", "spawner" -> plot + "_minecart";
+                default -> "command_block_minecart";
+            };
+            var cart = summon(world, type, "4.5 100 8.5 {Fuel:30s,Delay:30s,Command:'" + order + "'}");
+            if (!cart.startRiding(base, true, false)) throw new AssertionError(plot);
+            Entity top = switch (plot) {
+                case "player" -> player;
+                case "mob" -> summon(world, "pig", "4.5 100 8.5 {NoAI:1b}");
+                case "stack" -> summon(world, type, "4.5 100 8.5 {Command:'execute if block 6 100 8 gold_block run setblock 6 100 8 diamond_block'}");
+                default -> null;
+            };
+            if (top != null && !top.startRiding(cart, true, false)) throw new AssertionError(plot);
+            for (int tick = 1; tick <= 8; tick++) {
+                world.setBlock(mark, Blocks.AIR.defaultBlockState(), 18);
+                world.tick(() -> true);
+                var saved = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, world.registryAccess());
+                cart.saveWithoutId(saved);
+                var tag = saved.buildResult();
+                int work = switch (plot) {
+                    case "furnace" -> tag.getShortOr("Fuel", (short)-1);
+                    case "hopper" -> tag.getBooleanOr("Enabled", true) ? 1 : 0;
+                    case "tnt" -> tag.getIntOr("fuse", -1);
+                    case "spawner" -> tag.getShortOr("Delay", (short)-1);
+                    default -> 0;
+                };
+                out.printf("passenger %s %d %s %s %s %b %b %d %d%n", plot, tick,
+                    BuiltInRegistries.BLOCK.getKey(world.getBlockState(mark).getBlock()).getPath(),
+                    base.isRemoved() ? "-" : base.getX(), cart.isRemoved() ? "-" : cart.getX(),
+                    cart.isPassenger(), top != null && top.isPassenger(), work, cart.tickCount);
+            }
+            player.stopRiding();
+            player.setPos(8.5, 100, 4.5);
+            if (top != null && top != player) top.discard();
+            cart.discard();
+            base.discard();
+            clearItems(world);
+        }
+        world.setBlock(mark, Blocks.AIR.defaultBlockState(), 18);
     }
 
     static void falls(ServerLevel world, PrintWriter out, boolean improved) {

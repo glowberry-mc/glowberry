@@ -41,7 +41,9 @@ pub(super) struct Shot {
 }
 
 #[derive(Clone, Copy, Default)]
-pub(crate) struct HitSource {
+pub(crate) struct HitSource<'a> {
+    /// Borrow the mob's attacking stack through mitigation, before retaliation can change it.
+    pub enchanted_weapon: Option<&'a ItemStack>,
     pub cause: Option<(i32, [f64; 3])>,
     pub direct: Option<i32>,
     pub direction: Option<[f64; 2]>,
@@ -57,7 +59,7 @@ pub(crate) struct HitSource {
     pub ordered: bool,
 }
 
-impl HitSource {
+impl HitSource<'_> {
     /// What a victim is knocked away from, and a shield has to face.
     pub fn origin(&self) -> Option<[f64; 3]> {
         self.position.or(self.cause.map(|(_, at)| at))
@@ -777,7 +779,22 @@ impl Game {
                 landed
             }
             Target::Crystal(victim) => self.hit_crystal(victim, owner.map(|(id, ..)| id), false),
-            Target::Stand(victim) => self.damage_stand(victim, damage, kind, source),
+            Target::Stand(victim) => {
+                let landed = self.damage_stand(victim, damage, kind, source);
+                if landed {
+                    let stand = self.entities.stand_mut(victim);
+                    if burning {
+                        stand.ignite(100);
+                    }
+                    if push != [0.; 3] {
+                        let scale = stand.knockback_scale();
+                        if scale > 0. {
+                            stand.push([push[0] * scale, push[1], push[2] * scale]);
+                        }
+                    }
+                }
+                landed
+            }
             Target::Fixture(victim) => {
                 let blow = self.blow_by(source.cause.map(|(id, _)| id), Force::Hit);
                 self.knock(victim, blow)

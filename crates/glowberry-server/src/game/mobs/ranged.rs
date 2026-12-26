@@ -272,7 +272,7 @@ impl Game {
         target
     }
 
-    fn shoot_mob_arrow(
+    pub(in crate::game) fn shoot_mob_arrow(
         &mut self,
         slot: Slot,
         player: Living,
