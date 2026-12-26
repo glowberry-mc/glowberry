@@ -378,12 +378,16 @@ impl Game {
     ) -> Option<Target> {
         let mob = self.entities.mob(slot);
         let range = mob.follow_range();
+        let looks = super::company::looks(mob);
+        if mob.goal_target == 0 && !looks {
+            return None;
+        }
         let mut victim = self.living_by_id(mob.goal_target).filter(|&foe| {
             foe.health(self) > 0.
                 && !matches!(foe, Living::Player(i) if !attackable(&self.players[i]))
                 && distance_squared(mob.pos, self.melee_target(foe).0.feet) <= range * range
         });
-        if victim.is_none() && super::company::looks(mob) {
+        if victim.is_none() && looks {
             let area = Aabb {
                 min: mob.pos.map(|v| v - range),
                 max: mob.pos.map(|v| v + range),
@@ -723,7 +727,7 @@ impl Game {
             }
             // It sets its heart on the gold afresh for as long as it sees it.
             if memory(mob, ADMIRES).is_none() {
-                remember(mob, ADMIRES, true, Some(119)).insert(SINCE, since);
+                remember(mob, ADMIRES, true, Some(120)).insert(SINCE, since);
             }
         } else {
             self.covet(slot).insert(SINCE, now);
@@ -791,7 +795,7 @@ impl Game {
             set_mood(mob, None);
         }
         mob.reset_navigation();
-        remember(mob, ADMIRES, true, Some(119))
+        remember(mob, ADMIRES, true, Some(120))
     }
 
     fn admire_piglin_item(&mut self, slot: Slot, taken: ItemStack) {

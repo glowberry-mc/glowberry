@@ -173,15 +173,25 @@ struct Spell {
 
 fn spells<'a>(story: &'a Story, who: &str, until: i64) -> Vec<(&'a str, Spell)> {
     let told = story.get(who).map_or(&[][..], Vec::as_slice);
-    let mut spells = Vec::new();
+    let mut spells: Vec<(&str, Spell)> = Vec::new();
     for (at, (from, what)) in told.iter().enumerate() {
         if what != "idles" {
             let end = told.get(at + 1).map(|(end, _)| *end);
+            // Vanilla sometimes clears and reacquires the same target one tick apart.
+            let mut start = *from;
+            if what.starts_with("fights ")
+                && at >= 2
+                && told[at - 1].1 == "idles"
+                && told[at - 1].0 + 1 == *from
+                && told[at - 2].1 == *what
+            {
+                start = spells.pop().unwrap().1.from;
+            }
             spells.push((
-                what.as_str(),
+                what,
                 Spell {
-                    from: *from,
-                    lasts: end.unwrap_or(until) - from,
+                    from: start,
+                    lasts: end.unwrap_or(until) - start,
                     ends: end.is_some(),
                 },
             ));
@@ -233,7 +243,30 @@ fn differs(ours: &Story, theirs: &Story, until: i64, pace: Pace) -> Vec<String> 
             && mine
                 .iter()
                 .zip(&other)
-                .all(|(&(what, a), &(want, b))| what == want && alike(what, a, b, pace));
+                .enumerate()
+                .all(|(i, (&(what, mut a), &(want, mut b)))| {
+                    // A fight can resume as soon as a randomly timed fright ends.
+                    if i > 0 && what.starts_with("fights ") && mine[i - 1].0.starts_with("flees ") {
+                        let (ours, theirs) = (mine[i - 1].1, other[i - 1].1);
+                        a.from -= ours.from + ours.lasts;
+                        b.from -= theirs.from + theirs.lasts;
+                    }
+                    // A piglin that had to walk for gold can resume a fight
+                    // only once it puts the gold away.
+                    if pace == Pace::Free && what.starts_with("fights ") {
+                        let gold = format!("{who} gold");
+                        let delay = |story: &Story, from: i64| {
+                            let end = spells(story, &gold, until)
+                                .into_iter()
+                                .map(|(_, s)| s.from + s.lasts)
+                                .rfind(|&end| end <= from);
+                            from - end.unwrap_or_default()
+                        };
+                        a.from = delay(ours, a.from);
+                        b.from = delay(theirs, b.from);
+                    }
+                    what == want && alike(what, a, b, pace)
+                });
         let line = format!("  {who}: got {mine:?}, want {other:?}");
         if !same && !wrong.contains(&line) {
             wrong.push(line);
@@ -259,6 +292,7 @@ fn piglins_match_vanilla() {
     let only = std::env::var("GLOWBERRY_PIGLIN_CASE").unwrap_or_default();
     let (_dir, mut watch) = Watch::open();
     let (mut cases, mut wrong) = (0, Vec::new());
+    let mut samples = BTreeMap::<&str, [i64; 4]>::new();
     for case in trace.split("\ncase ").skip(1) {
         let (head, body) = case.split_once('\n').unwrap();
         let (name, start) = head.split_once(' ').unwrap();
@@ -280,7 +314,7 @@ fn piglins_match_vanilla() {
             })
             .max()
             .unwrap();
-        // Some plots only tell who comes to the feast.
+        // Some plots only report the feast or the gold.
         let feast = !plot
             .actions
             .iter()
@@ -312,7 +346,7 @@ fn piglins_match_vanilla() {
             let mut theirs = told(body, ticks);
             if feast {
                 for (_, mood) in ours.values_mut().chain(theirs.values_mut()).flatten() {
-                    if !["feasts", "dances"].contains(&mood.as_str()) {
+                    if !["feasts", "dances", "admires"].contains(&mood.as_str()) {
                         *mood = "idles".into();
                     }
                 }
@@ -325,6 +359,51 @@ fn piglins_match_vanilla() {
                     }
                 }
             }
+            if let Some((group, _)) = name.split_once("_sample_") {
+                // A look has a random phase. Count each seed once, even if a
+                // separate fright or fight needs another go.
+                if goes == 0 {
+                    let sample =
+                        |story: &Story| spells(story, "E0 gold", ticks).first().map(|s| s.1);
+                    let [count, missed, start, length] = samples.entry(group).or_default();
+                    if let (Some(a), Some(b)) = (sample(&ours), sample(&theirs)) {
+                        *count += 1;
+                        *start += a.from - b.from;
+                        if a.ends || b.ends {
+                            *length += a.lasts - b.lasts;
+                        }
+                    } else {
+                        // A stroll can take it away before it sees the item.
+                        *missed += 1;
+                    }
+                }
+            } else if ours.get("E0 gold") != theirs.get("E0 gold") {
+                // It can spot an item during its one tick pickup delay.
+                let delayed = plot
+                    .actions
+                    .iter()
+                    .any(|(_, _, line)| line.contains("PickupDelay:1s"));
+                let same_pickup = match (
+                    spells(&ours, "E0 gold", ticks).as_slice(),
+                    spells(&theirs, "E0 gold", ticks).as_slice(),
+                ) {
+                    ([(_, a)], [(_, b)]) => {
+                        delayed
+                            && a.ends
+                            && b.ends
+                            && (a.from - b.from).abs() <= 1
+                            && a.from + a.lasts == b.from + b.lasts
+                    }
+                    _ => false,
+                };
+                if !same_pickup {
+                    differ.push(format!(
+                        "gold: got {:?}, want {:?}",
+                        ours.get("E0 gold"),
+                        theirs.get("E0 gold")
+                    ));
+                }
+            }
             goes += 1;
             if differ.is_empty() || goes == GOES {
                 break differ;
@@ -335,6 +414,22 @@ fn piglins_match_vanilla() {
             wrong.push(format!("{name}\n{}", differ.join("\n")));
         }
         cases += 1;
+    }
+    // Four ticks covers the sampling error of 32 looks spread over 20 ticks.
+    // The walk to the gold varies too, so allow eight ticks on the duration.
+    for (group, [count, missed, start, length]) in samples {
+        if count + missed < 32 && !only.is_empty() {
+            continue;
+        }
+        if missed > 3 || count + missed != 32 {
+            wrong.push(format!("{group}: {count} timed, {missed} missed"));
+        } else if start.abs() > 4 * count || length.abs() > 8 * count {
+            wrong.push(format!(
+                "{group}: mean difference over {count} seeds, start {:+.2}, duration {:+.2}",
+                start as f64 / count as f64,
+                length as f64 / count as f64
+            ));
+        }
     }
     assert!(cases > 0);
     assert!(
@@ -363,6 +458,20 @@ fn a_hit_piglin_calls_the_others_through_a_wall() {
             "{who}: {story:?}"
         );
     }
+}
+
+#[test]
+fn a_piglin_admires_the_ingot_for_120_ticks() {
+    let (_dir, mut watch) = Watch::open();
+    let plot = plots(PLOTS)
+        .into_iter()
+        .find(|p| p.name == "admire_clock")
+        .unwrap();
+    let story = play(&mut watch, &plot, 0, 145);
+    assert_eq!(
+        story["E0 gold"],
+        [(20, "admires".into()), (140, "idles".into())]
+    );
 }
 
 #[test]
