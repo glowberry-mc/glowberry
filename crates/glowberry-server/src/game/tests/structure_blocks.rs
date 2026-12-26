@@ -352,6 +352,8 @@ fn a_structure_of_nothing_but_entities_places_them() {
     let (_dir, mut game, mut packets) = joined_game();
     near(&mut game);
     stand(&mut game, 2, GameMode::Creative);
+    // A slime would count as one of the structure's.
+    board(&mut game, "gamerule spawn_mobs false");
     board(&mut game, "fill 4 -60 4 5 -60 5 structure_void");
     board(&mut game, "summon marker 5.5 -59.5 4.5");
     board(&mut game, "setblock 2 -60 2 structure_block");
