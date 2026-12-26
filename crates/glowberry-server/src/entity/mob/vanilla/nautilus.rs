@@ -12,7 +12,6 @@ pub const GRUDGE: u8 = 1;
 /// Under way at them.
 pub const RAMMING: u8 = 1 << 1;
 
-const THRUST: f64 = 0.0106;
 const BUOYANCY: f64 = 0.005;
 const DASH_REST: u8 = 40;
 const DASH_TICKS: u8 = 6;
@@ -129,7 +128,7 @@ fn swim(mob: &mut Mob, step: Option<Step>, wet: bool, _: &mut Rng) -> bool {
         mob.yaw = approach_angle(mob.yaw, heading(x, z), 10.);
         mob.head_yaw = mob.yaw;
     }
-    let thrust = step.speed * THRUST;
+    let thrust = step.speed * aquatic::species(mob).stroke;
     for (vel, toward) in mob.vel.iter_mut().zip([x, y, z]) {
         *vel += thrust * toward / distance;
     }
@@ -163,7 +162,8 @@ pub fn eating_sound(mob: &Mob) -> &'static str {
     }
 }
 
-static SHELL: aquatic::Swimmer = aquatic::Swimmer {
+const SHELL: aquatic::Swimmer = aquatic::Swimmer {
+    stroke: 0.0106,
     breath: Breath::Water,
     goal: SwimGoal::Roam,
     school: None,
@@ -185,6 +185,16 @@ static SHELL: aquatic::Swimmer = aquatic::Swimmer {
     steer: Some(swim),
     drift: Some(|_, mob, _| mob.vel = mob.vel.map(|v| v * 0.9)),
     ..FISH
+};
+
+// The undead share the stroke and drag, but can breathe on land too.
+pub(super) static UNDEAD: aquatic::Swimmer = aquatic::Swimmer {
+    breath: Breath::Air,
+    growth: aquatic::Growth::Fixed,
+    spawn: None,
+    resents: None,
+    stroke: 0.011,
+    ..SHELL
 };
 
 pub(super) static NAUTILUS: MobType = MobType {

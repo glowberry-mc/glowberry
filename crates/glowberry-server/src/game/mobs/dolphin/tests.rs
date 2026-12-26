@@ -154,6 +154,63 @@ fn it_dries_out_on_deck_but_not_in_the_rain() {
 }
 
 #[test]
+fn shore_dolphins_join_swimmers_and_renew_grace_in_a_pod() {
+    let Some(text) = super::super::aquatic::tests::shore() else {
+        return;
+    };
+    let (_dir, mut game) = sea();
+    let _packets = join_probe(&mut game, [8.5, 74., 17.5]);
+    game.players[0].motion.start_swimming();
+    let grace = EffectId::named("minecraft:dolphins_grace").unwrap();
+    for count in ["1", "3"] {
+        let mut gifts = Sample::default();
+        let mut approach = Sample::default();
+        for ((number, _), rows) in group(&text, "company", 2) {
+            if number != count {
+                continue;
+            }
+            let start = [8.5, 74., 8.5];
+            let lead = dolphin(&mut game, start, Compound::new());
+            game.entities.mob_mut(lead).yaw = 0.;
+            let mut pod = vec![lead];
+            if count == "3" {
+                for x in [7.5, 9.5] {
+                    pod.push(
+                        game.summon("minecraft:dolphin", [x, 74., 10.5], Compound::new())
+                            .unwrap(),
+                    );
+                }
+            }
+            let mut given = 0.;
+            for t in 1..=400 {
+                for &slot in &pod {
+                    run(&mut game, slot);
+                }
+                if t == 10 {
+                    let at = rows.iter().find(|r| r[3] == "10").unwrap();
+                    approach.record(
+                        flat(start, game.entities.mob(lead).pos),
+                        flat(start, xyz(at[4])),
+                    );
+                }
+                let effects = &mut game.players[0].effects;
+                if let Some(effect) = effects.iter().find(|e| e.id == grace) {
+                    assert_eq!(effect.duration, 100);
+                    given += 1.;
+                }
+                effects.clear(None);
+            }
+            gifts.record(
+                given,
+                rows.iter().filter(|r| r[6].starts_with("100/")).count() as f64,
+            );
+        }
+        approach.compare("first ten ticks towards a swimmer", 0.35, 0.5);
+        gifts.compare("ticks granting grace", 2., 10.);
+    }
+}
+
+#[test]
 fn swimmers_get_grace_as_often_as_vanilla() {
     let Some(text) = recording("dolphin-company") else {
         return;
@@ -405,13 +462,8 @@ fn a_grudge_lasts_as_long_as_in_vanilla() {
             cross.record(ours[0], theirs(3));
             gifts.record(ours[1], theirs(7));
         }
-        // Ours follows a bystander more slowly than vanilla's, which soon
-        // leaves its attacker behind. The gifts still have to agree.
-        if how != "bystander" {
-            let still = how.ends_with("still");
-            let limit = if still { 130. } else { 5. };
-            cross.compare(&format!("ticks cross, {how}"), 3., limit);
-        }
+        let limit = if how.ends_with("still") { 130. } else { 5. };
+        cross.compare(&format!("ticks cross, {how}"), 3., limit);
         gifts.compare(&format!("gifts to the bystander, {how}"), 2., 10.);
     }
 }

@@ -113,7 +113,7 @@ pub struct Swimmer {
     pub stroll: u32,
     /// Turns its walking speed into the one it manages on shore.
     pub land_pace: fn(f64) -> f64,
-    /// Acceleration of an amphibian in water at speed 1.
+    /// Acceleration in water at speed 1.
     pub stroke: f64,
     /// How hard water pushes it up.
     pub lift: f64,
@@ -509,7 +509,7 @@ pub const fn definition(
     }
 }
 
-fn species(mob: &Mob) -> &'static Swimmer {
+pub(super) fn species(mob: &Mob) -> &'static Swimmer {
     mob.ty.hooks.swimmer.expect("registered swimmer")
 }
 

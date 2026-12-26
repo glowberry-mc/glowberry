@@ -193,7 +193,7 @@ final class WildlifeProbe {
                 var shell = shellOf(type, 8.5, 74, "wild", seed);
                 shell.setYRot(0);
                 for (int t = 1; t <= 40; t++) {
-                    shell.getNavigation().moveTo(8.5, 74, 26.5, 1.);
+                    shell.getNavigation().moveTo(8.5, 74, 20.5, 1.);
                     tick();
                     if (t <= 3 || t % 10 == 0) dump.printf("pace %s %d %d %s %s %s%n", name(shell), seed, t,
                         MobProbe.vector(shell.position()), MobProbe.vector(shell.getDeltaMovement()), shell.getSpeed());

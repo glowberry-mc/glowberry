@@ -170,7 +170,10 @@ impl Game {
             let loose = self.rng.below(if away > HOP { 2 } else { 4 }) == 0;
             let spread: f64 = if loose { 90. } else { 18. };
             let turn = bearing + self.rng.between_f64(-spread, spread).to_radians();
-            let [x, z] = [pos[0] + turn.cos() * HOP, pos[2] + turn.sin() * HOP];
+            // The probe finds short hops even far offshore. Sample the area
+            // of the sector, leaving half a block for the destination cell.
+            let reach = (HOP - 0.5) * self.rng.next_f64().sqrt();
+            let [x, z] = [pos[0] + turn.cos() * reach, pos[2] + turn.sin() * reach];
             let y = pos[1] + self.rng.between(-3, 3) as f64;
             let aim = block_at([x, y, z]);
             let leg = [0, 1, -1, 2, -2, 3, -3]
