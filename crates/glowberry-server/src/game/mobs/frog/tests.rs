@@ -366,6 +366,40 @@ fn idle_and_panicking_frogs_match_vanilla() {
     fled.compare("blocks fled in 140 ticks", 0.5, 4.);
 }
 
+fn fill_pool(game: &mut Game) {
+    for x in -4..=20 {
+        for z in -4..=20 {
+            for y in 76..80 {
+                game.world.set_block(BlockPos::new(x, y, z), block::WATER);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_frog_paddles_more_gently_on_a_swim_than_in_pursuit() {
+    let (_dir, mut game) = arena();
+    fill_pool(&mut game);
+    let slot = fresh(&mut game, [8.5, 77.2, 8.5]);
+    for _ in 0..100 {
+        run(&mut game, slot);
+        let mob = game.entities.mob(slot);
+        if let Some(at) = mob.path_target()
+            && game.world.block(at).data().fluid.is_water()
+        {
+            let step = Step {
+                point: mob.pos,
+                speed: 1.,
+            };
+            assert_eq!(game.frog_step(slot, Some(step)).unwrap().speed, 0.75);
+            begin(game.entities.mob_mut(slot), Act::Idle, 0);
+            assert_eq!(game.frog_step(slot, Some(step)).unwrap().speed, 1.);
+            return;
+        }
+    }
+    panic!("no swimming route");
+}
+
 #[test]
 fn hunting_and_swimming_frogs_match_vanilla() {
     let (Some(hunts), Some(pool)) = (recording("frog-hunt"), recording("frog-pool")) else {
@@ -394,44 +428,81 @@ fn hunting_and_swimming_frogs_match_vanilla() {
     }
     meal.compare("ticks to a meal", 4., 40.);
 
-    for x in -4..=20 {
-        for z in -4..=20 {
-            for y in 76..80 {
-                game.world.set_block(BlockPos::new(x, y, z), block::WATER);
+    fill_pool(&mut game);
+    #[derive(Default)]
+    struct Swim {
+        wet: u32,
+        first: Option<u32>,
+        last: Option<[f64; 3]>,
+        distance: f64,
+        height: f64,
+        legs: u32,
+    }
+
+    impl Swim {
+        fn sample(&mut self, t: u32, at: [f64; 3], wet: bool, grounded: bool) {
+            if wet {
+                self.wet += 1;
+                self.height += at[1];
+                if let Some(last) = self.last.replace(at) {
+                    self.distance += flat(last, at);
+                    self.legs += 1;
+                }
+            } else {
+                self.last = None;
+                if grounded {
+                    self.first.get_or_insert(t);
+                }
             }
         }
     }
-    let mut seeds = BTreeMap::<u32, (f64, f64, f64)>::new();
+
+    let mut seeds = BTreeMap::<u32, Swim>::new();
     for line in pool.lines() {
         let f: Vec<_> = line.split(' ').collect();
-        let (seed, t): (u32, f64) = (f[1].parse().unwrap(), f[2].parse().unwrap());
-        let entry = seeds.entry(seed).or_insert((0., 0., 600.));
-        entry.1 += 1.;
-        if f[4] == "true" {
-            entry.0 += 1.;
-        } else if f[5] == "true" {
-            entry.2 = entry.2.min(t);
-        }
+        let seed = f[1].parse().unwrap();
+        seeds.entry(seed).or_default().sample(
+            f[2].parse().unwrap(),
+            xyz(f[3]),
+            f[4] == "true",
+            f[5] == "true",
+        );
     }
     let mut wet = Sample::default();
     let mut ashore = Sample::default();
-    for (soaked, samples, first) in seeds.into_values() {
+    let mut stride = Sample::default();
+    let mut height = Sample::default();
+    for theirs in seeds.into_values() {
         let slot = fresh(&mut game, [8.5, 77.2, 8.5]);
-        let (mut ours, mut out) = (0., 600_f64);
+        let mut ours = Swim::default();
         for t in 1..=600_u32 {
             run(&mut game, slot);
             if t % 10 == 0 {
                 let frog = game.entities.mob(slot);
-                if frog.travel_fluid(&game.world).is_some() {
-                    ours += 1.;
-                } else if frog.on_ground {
-                    out = out.min(f64::from(t));
-                }
+                ours.sample(
+                    t,
+                    frog.pos,
+                    frog.travel_fluid(&game.world).is_some(),
+                    frog.on_ground,
+                );
             }
         }
-        wet.record(ours / samples, soaked / samples);
-        ashore.record(out, first);
+        wet.record(f64::from(ours.wet) / 60., f64::from(theirs.wet) / 60.);
+        ashore.record(
+            f64::from(ours.first.unwrap_or(600)),
+            f64::from(theirs.first.unwrap_or(600)),
+        );
+        stride.record(
+            ours.distance / f64::from(ours.legs),
+            theirs.distance / f64::from(theirs.legs),
+        );
+        height.record(
+            ours.height / f64::from(ours.wet),
+            theirs.height / f64::from(theirs.wet),
+        );
     }
+    stride.compare("blocks swum in ten ticks", 0., 0.1);
+    height.compare("height while swimming", 0., 0.15);
     ashore.compare("ticks to leave the water", 20., 120.);
     wet.compare("share of time in water", 0.03, 0.2);
 }

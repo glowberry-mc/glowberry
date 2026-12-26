@@ -172,7 +172,7 @@ impl Navigation for Water {
         }
         [
             f64::from(at.x) + 0.5,
-            f64::from(at.y) + 0.25,
+            f64::from(at.y) + if self.settles { 0. } else { 0.25 },
             f64::from(at.z) + 0.5,
         ]
     }
@@ -359,7 +359,14 @@ impl Swimmer {
         false
     }
 
-    pub fn drift(&self, terrain: &dyn Terrain, mob: &mut Mob, rng: &mut Rng, from: [f64; 3], target: Option<&Target>) {
+    pub fn drift(
+        &self,
+        terrain: &dyn Terrain,
+        mob: &mut Mob,
+        rng: &mut Rng,
+        from: [f64; 3],
+        target: Option<&Target>,
+    ) {
         if let Some(custom) = self.drift {
             custom(terrain, mob, rng);
             return;

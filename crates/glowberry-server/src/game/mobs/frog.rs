@@ -372,12 +372,19 @@ impl Game {
             return step;
         }
         if act(mob) != Act::Crouch {
-            if let Some(step) = step
-                && mob.travel_fluid(&self.world).is_none()
-            {
+            let mut step = step?;
+            if mob.travel_fluid(&self.world).is_none() {
                 wander::face(mob, &step);
+            } else if act(mob) == Act::Stroll
+                && mob
+                    .path_target()
+                    .is_some_and(|at| self.world.block(at).data().fluid.is_water())
+            {
+                // One water stroll covers the probe's slow paddles and full
+                // strokes. Use their mean thrust until heading for the bank.
+                step.speed *= 0.75;
             }
-            return step;
+            return Some(step);
         }
         if frog::count_down(mob) > 0 {
             return None;
