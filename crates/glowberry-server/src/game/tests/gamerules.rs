@@ -1175,6 +1175,39 @@ fn universal_anger_rates_match_vanilla() {
     arena.shutdown();
 }
 
+#[test]
+fn iron_golem_switches_from_a_zombie_to_its_attacker() {
+    let mut arena = AngerArena::open();
+    let game = arena.game();
+    game.players[0].position = [1.5, -60., 2.5];
+    game.players[0].game_mode = GameMode::Survival;
+    game.players[0].awaiting_teleport = None;
+    let golem = game
+        .summon("minecraft:iron_golem", [3.5, -60., 2.5], Compound::new())
+        .unwrap();
+    let zombie = game
+        .summon(
+            "minecraft:zombie",
+            [11.5, -60., 2.5],
+            Compound::new().with("NoAI", true),
+        )
+        .unwrap();
+    game.tick();
+    let id = game.entities.mob(golem).id;
+    let prey = game.entities.mob(zombie).id;
+    assert_eq!(game.entities.mob(golem).goal_target, prey);
+    game.players[0].tracking.insert(id);
+    game.handle_packet(0, play::Serverbound::Attack(id));
+    assert_eq!(game.entities.mob(golem).goal_target, prey);
+    game.tick();
+    game.tick();
+    assert_eq!(
+        game.entities.mob(golem).goal_target,
+        game.players[0].entity_id
+    );
+    arena.shutdown();
+}
+
 /// Settled iron golems keep main's 10-tick scan for villager reputation and
 /// hostile targets (never slowed by the 1-in-5 `universal_anger` roll).
 #[test]
