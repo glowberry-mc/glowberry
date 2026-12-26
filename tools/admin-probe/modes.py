@@ -425,7 +425,8 @@ force-gamemode={str(forced).lower()}
                     time.sleep(.1)
             else:
                 raise TimeoutError("startup")
-            sync("op Alice", "defaultgamemode adventure")
+            # Slimes spawn near here by day and can hit Alice off the ground.
+            sync("op Alice", "defaultgamemode adventure", "gamerule spawn_mobs false")
             if forced:
                 adventure(client, sync, reconnect)
             client.send("lock_difficulty", b"\1")
