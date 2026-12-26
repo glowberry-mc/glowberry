@@ -265,6 +265,21 @@ It expands implicit light values and compares positions within the build
 height. The block entity and tick rows count chunks whose saved lists differ.
 Block entities are compared by position. Pending ticks retain list order.
 
+### Scheduled ticks
+
+The `generated-ticks` replay compares the block and fluid queues in all
+81 chunks at radius 4 on seed `-7201781277196754223`, without structures.
+Two vanilla runs agreed on every entry and its position in the list.
+
+The water at (9, 45, -62) has two marks. Keeping just the first made a
+bubble column without a block tick. Keeping both scheduled a check five
+ticks later. Removing both marks at (20, 83, -32) left water. Each new
+bubble wakes water beside it before the blocks below and above. Water spreading over gravel at
+(50, 86, -57) and (51, 86, -57) schedules two-tick gravity checks.
+
+To record and replay the sample, run `tools/replays.sh record <folder> generated-ticks`
+and `tools/replays.sh run <folder> generated-ticks`.
+
 ### Growth across chunk edges
 
 The `edge-growth` replay records marked glow lichen and sculk veins at chunk

@@ -761,6 +761,46 @@ mod tests {
     use glowberry_block_updates::scheduled::TickStorage;
 
     #[test]
+    fn generated_tick_queues_match_vanilla() {
+        let Some(dir) = std::env::var_os("GLOWBERRY_GENERATED_TICKS") else {
+            return;
+        };
+        let dir = Path::new(&dir);
+        let root = tempfile::tempdir().unwrap();
+        let mut world = World::open(&Config {
+            world: root.path().to_owned(),
+            seed: Some(-7201781277196754223),
+            generate_structures: false,
+            inline_io: true,
+            ..Config::default()
+        })
+        .unwrap();
+        let centre = ChunkPos { x: 0, z: 0 };
+        let positions = (-6..=6).flat_map(|z| (-6..=6).map(move |x| ChunkPos { x, z }));
+        let order = read_order(&dir.join("decoration-order.txt"), positions.clone()).unwrap();
+        generate_in_order(&mut world, positions, order).unwrap();
+
+        let mut regions = glowberry_anvil::RegionStorage::new(
+            dir.join("world/dimensions/minecraft/overworld/region"),
+            glowberry_anvil::Compression::default(),
+            4,
+        );
+        // One ring for shape updates and one for their neighbours.
+        for pos in around(centre, 4) {
+            let bytes = regions.read(pos.x, pos.z).unwrap().unwrap();
+            let expected = storage::read_data(&bytes).unwrap();
+            let actual = storage::save(pos, &world.chunks[&pos], world.time);
+            for key in ["block_ticks", "fluid_ticks"] {
+                assert_eq!(
+                    actual.extra.list(key).unwrap_or_default(),
+                    expected.extra.list(key).unwrap_or_default(),
+                    "{key} at {pos:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_delayed_first_row_holds_back_the_window() {
         let square = Square::new(Dimension::Overworld, 0, 0, 80);
         let mut waiting = HashSet::from([ChunkPos { x: 4, z: -5 }, ChunkPos { x: -5, z: 1 }]);
