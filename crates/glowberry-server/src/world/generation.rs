@@ -30,7 +30,7 @@ use std::{
     cmp::{Ordering, Reverse},
     collections::{BinaryHeap, VecDeque},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{self, AtomicBool},
         mpsc::Sender,
     },
@@ -290,8 +290,7 @@ pub struct Overworld {
     /// What a worker elsewhere is told to build.
     #[cfg(any(test, feature = "embedded"))]
     preset: Preset,
-    carvers: Carvers,
-    features: Features,
+    stages: OnceLock<OverworldFeatures>,
     /// `None` in a world made without structures.
     structures: Option<Structures>,
     level_randoms: LevelRandoms,
@@ -299,6 +298,11 @@ pub struct Overworld {
     /// Whether the world is on peaceful difficulty, which the game thread
     /// keeps up to date: a structure's hostile mobs stay away then.
     peaceful: AtomicBool,
+}
+
+struct OverworldFeatures {
+    carvers: Carvers,
+    features: Features,
 }
 
 /// The ground as structure starts ask about it, before it is generated.
@@ -493,33 +497,37 @@ impl Overworld {
     }
 
     pub fn with_preset(seed: i64, generate_structures: bool, preset: Preset) -> Self {
-        let (carvers, features, structures): (_, _, fn(i64, Preset) -> Structures) =
-            match preset.biome {
-                None => (
-                    Carvers::overworld(),
-                    Features::overworld(seed),
-                    |seed, _| Structures::overworld(seed),
-                ),
-                Some(biome) => {
-                    let worldgen = glowberry_features::Worldgen::load();
-                    (
-                        worldgen.single_biome_carvers(biome),
-                        worldgen.single_biome_features(seed, biome),
-                        |seed, preset| Structures::single_biome(seed, preset.biome.unwrap()),
-                    )
-                }
-            };
         Self {
             generator: Generator::with_preset(seed, preset),
             #[cfg(any(test, feature = "embedded"))]
             preset,
-            carvers,
-            features,
-            structures: generate_structures.then(|| structures(seed, preset)),
+            stages: OnceLock::new(),
+            structures: generate_structures.then(|| match preset.biome {
+                Some(biome) => Structures::single_biome(seed, biome),
+                None => Structures::overworld(seed),
+            }),
             level_randoms: LevelRandoms::new(seed),
             seed,
             peaceful: AtomicBool::new(false),
         }
+    }
+
+    // A saved world may never need either stage. The first job can be
+    // decoration of saved terrain, so both stages share the same parse.
+    fn stages(&self) -> &OverworldFeatures {
+        self.stages.get_or_init(|| {
+            let data = glowberry_features::Worldgen::load();
+            match self.generator.single_biome() {
+                Some(biome) => OverworldFeatures {
+                    carvers: data.single_biome_carvers(biome),
+                    features: data.single_biome_features(self.seed, biome),
+                },
+                None => OverworldFeatures {
+                    carvers: data.overworld_carvers(),
+                    features: data.overworld_features(self.seed),
+                },
+            }
+        })
     }
 
     pub fn set_peaceful(&self, peaceful: bool) {
@@ -540,6 +548,8 @@ impl Overworld {
 
     /// The chunk at `pos` with its terrain carved, ready to decorate.
     pub fn terrain(&self, scratch: &mut Scratch, pos: ChunkPos) -> Chunk {
+        // Finish parsing before workers fill their terrain scratch.
+        let carvers = &self.stages().carvers;
         let density = timing::STARTS.measure(|| {
             self.structures.as_ref().and_then(|structures| {
                 let terrain = Estimated::with_scratch(&self.generator, scratch);
@@ -554,10 +564,8 @@ impl Overworld {
                 density.as_ref(),
                 |chunk, carving| {
                     let terrain = &mut CarvedTerrain { chunk, carving };
-                    timing::CARVING.measure(|| {
-                        self.carvers
-                            .carve(self.seed, (pos.x, pos.z), OVERWORLD, terrain)
-                    });
+                    timing::CARVING
+                        .measure(|| carvers.carve(self.seed, (pos.x, pos.z), OVERWORLD, terrain));
                 },
             );
             let mut chunk = convert(&generated, Height::OVERWORLD);
@@ -606,7 +614,12 @@ impl Overworld {
             peaceful: self.peaceful.load(atomic::Ordering::Relaxed),
         };
         let terrain = Estimated::with_scratch(&self.generator, scratch);
-        decorate(&self.features, self.structures.as_ref(), &terrain, level)
+        decorate(
+            &self.stages().features,
+            self.structures.as_ref(),
+            &terrain,
+            level,
+        )
     }
 }
 
