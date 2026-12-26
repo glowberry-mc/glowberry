@@ -805,6 +805,7 @@ const MAP_TRADES: &str = "minecraft:trade_set/cartographer/level_2";
 
 /// A cartographer whose offers wait for a map search.
 fn searching(game: &mut Game) -> Slot {
+    let queued = game.trade_draws.len();
     let slot = summon(game, FIRST, 0);
     let mob = game.entities.mob_mut(slot);
     let trader = mob.id;
@@ -814,7 +815,7 @@ fn searching(game: &mut Game) -> Slot {
     v.settle_kind("minecraft:desert");
     v.level = 2;
     v.add_level_offers(&mut game.world, &mut game.trade_draws, trader, JOB_SITE, 2);
-    assert_eq!(game.trade_draws.len(), 1);
+    assert_eq!(game.trade_draws.len(), queued + 1);
     slot
 }
 
@@ -827,6 +828,55 @@ fn standing(game: &Game) -> Vec<(String, [i64; 2])> {
         .collect();
     all.sort();
     all
+}
+
+#[test]
+fn closing_the_nether_releases_a_queued_trade_without_spending_its_roll() {
+    use crate::world::Dimension;
+
+    let (_dir, mut game) = village();
+    let before = game.world.sequence(MAP_TRADES).state();
+    let first = searching(&mut game);
+    // Only the overworld searches, but the Nether shares its sequence.
+    game.enter(Dimension::Nether);
+    game.world.add_test_chunk(CHUNK, 0);
+    game.world
+        .set_block(BlockPos::new(6, 63, 6), block::BEDROCK);
+    let waiting = searching(&mut game);
+    move_to(&mut game, waiting, [6.5, 64., 6.5]);
+    game.unload_chunks();
+    game.world.tick();
+    game.enter(Dimension::Overworld);
+    let last = searching(&mut game);
+    game.close_dimensions_empty_for(0);
+    assert!(!game.is_open(Dimension::Nether));
+    assert_eq!(game.world.sequence(MAP_TRADES).state(), before);
+    finish_draws(&mut game);
+    for slot in [first, last] {
+        let v = game.entities.mob(slot).villager().unwrap();
+        assert_eq!(v.offers.as_ref().unwrap().len(), 2);
+    }
+
+    // The same two trades without the interruption must leave the same roll.
+    let (_dir, mut uninterrupted) = village();
+    searching(&mut uninterrupted);
+    searching(&mut uninterrupted);
+    finish_draws(&mut uninterrupted);
+    let after = uninterrupted.world.sequence(MAP_TRADES).state();
+    assert_eq!(game.world.sequence(MAP_TRADES).state(), after);
+
+    let _packets = join_probe(&mut game, SECOND);
+    game.change_dimension(0, Dimension::Nether, [8., 64., 6.5], None, false);
+    load(&mut game, CHUNK);
+    let slot = game.entities.mob_slots().next().unwrap();
+    assert!(game.entities.mob(slot).villager().unwrap().offers.is_none());
+    assert!(game.use_villager(0, slot, true));
+    assert!(game.players[0].open_container.is_some());
+    let resumed = game.world.sequence(MAP_TRADES).state();
+    assert_ne!(resumed, after);
+    game.close_open_container(0, false);
+    assert!(game.use_villager(0, slot, true));
+    assert_eq!(game.world.sequence(MAP_TRADES).state(), resumed);
 }
 
 #[test]

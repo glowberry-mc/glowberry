@@ -317,6 +317,9 @@ impl Game {
                 continue;
             }
             let parked = self.parked.swap_remove(index);
+            // No more ticks here to discard unloaded traders. Their saved
+            // offers can resume without spending a roll in the meantime.
+            self.trade_draws.retain(|draw| draw.dimension != dimension);
             info!(dimension = dimension.id(), "closing an empty dimension");
             #[cfg(any(test, feature = "embedded"))]
             if parked.world.is_embedded() {
