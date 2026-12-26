@@ -124,8 +124,12 @@ impl Game {
             }
             let next = std::array::from_fn(|i| shot.pos[i] + shot.velocity[i]);
             let side = guide.direction;
-            guide.remaining = guide.remaining.saturating_sub(1);
-            if guide.remaining == 0
+            // A saved zero has no timer, but an obstacle can still turn the shot.
+            let timed = guide.remaining > 0;
+            if timed {
+                guide.remaining -= 1;
+            }
+            if timed && guide.remaining == 0
                 || side.is_some_and(|d| {
                     next[axis(d)].floor() == to[axis(d)].floor()
                         || !self

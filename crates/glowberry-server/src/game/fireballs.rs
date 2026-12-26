@@ -470,7 +470,9 @@ impl Game {
                 let stand = self.entities.stand(other);
                 let victim = Struck::Living(Living::Stand(other), 0);
                 consider(victim, stand.uuid, stand.pos, stand.bounds());
-            } else if (other.is_fixture() || spares_objects && other.is_object())
+            } else if (other.is_fixture()
+                || spares_objects && other.is_object()
+                || thrown.is_some_and(|kind| !kind.is_wind()) && self.entities.is_guided(other))
                 && let Some(bounds) = self.entities.bounds(other)
             {
                 let (_, uuid, pos) = self.entities.identity(other);
@@ -527,7 +529,11 @@ impl Game {
                     .game_event(&self.rules, event, path.point(time), false, None);
             }
         } else if let Some((Struck::Thing(target), time, _)) = hit {
-            fireball.pos = path.point(time);
+            self.entities.fireball_mut(slot).pos = if spit && self.entities.is_guided(target) {
+                end
+            } else {
+                path.point(time)
+            };
             self.strike_with(slot, target, before);
         } else if let Some((Struck::Living(victim, part), time, _)) = hit {
             fireball.pos = if guided { end } else { path.point(time) };
@@ -636,7 +642,9 @@ impl Game {
             Some(Thrown::Spit) => owner.is_none(),
             _ => ball.spares_objects(),
         };
-        if !harmless {
+        if !harmless && self.entities.is_guided(target) {
+            self.break_guided(target, true);
+        } else if !harmless {
             // Without an owner, only a fireball answers for itself.
             let own = kind.is_none() && !matches!(blast, Some(Blast::Skull { .. }));
             let blow = self.blow_by(owner.or(own.then_some(ball.id)), Force::Hit);

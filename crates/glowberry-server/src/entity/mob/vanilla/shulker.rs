@@ -2,7 +2,9 @@
 //! hold the actual opening and the time left to watch or shoot.
 use super::*;
 use crate::block::{DirectionExt, table_sin};
+use crate::entity::attributes::{self, Change};
 use glowberry_data::property::Direction;
+use glowberry_protocol::packets::play::AttributeModifier;
 use hostile::{Despawn, Hostile, PlayerTargeting};
 
 pub const NAME: &str = "minecraft:shulker";
@@ -18,11 +20,94 @@ pub const FACES: [Direction; 6] = [
 /// A fresh summon only gets its armour the first time it shuts itself.
 const ARMOURED: u8 = 128;
 
+// The spare bits of the face remember which default bases vanilla has saved.
+const FACE: u8 = 7;
+const SPEED: u8 = 8;
+const ARMOUR: u8 = 16;
+const COVERED: &str = "minecraft:covered";
+
+pub fn side(mob: &Mob) -> u8 {
+    mob.state[0] & FACE
+}
+
+pub fn attach(mob: &mut Mob, next: u8) {
+    mob.sync.dirty |= side(mob) != next;
+    mob.state[0] = (mob.state[0] & !FACE) | next;
+}
+
 pub fn face(mob: &Mob) -> Direction {
-    FACES[usize::from(mob.state[0])]
+    FACES[usize::from(side(mob))]
+}
+
+fn read_attributes(mob: &mut Mob, attributes: &mut Tag) {
+    let Tag::List(entries) = attributes else {
+        return;
+    };
+    let mut entries_vec = std::mem::take(entries).into_vec();
+    entries_vec.retain_mut(|tag| {
+        let Some(attr) = tag.as_compound_mut() else {
+            return true;
+        };
+        let (flag, base) = match attr.str("id") {
+            Some("minecraft:movement_speed") => (SPEED, 0.7),
+            Some("minecraft:armor") => {
+                if let Some(Tag::List(modifiers)) = attr.get_mut("modifiers") {
+                    let mut kept = std::mem::take(modifiers).into_vec();
+                    kept.retain(|m| {
+                        let covered = m.as_compound().and_then(|m| m.str("id")) == Some(COVERED);
+                        if covered {
+                            mob.state[3] |= ARMOURED;
+                        }
+                        !covered
+                    });
+                    if kept.is_empty() {
+                        attr.remove("modifiers");
+                    } else {
+                        *modifiers = kept.into_boxed_slice();
+                    }
+                }
+                (ARMOUR, 0.)
+            }
+            _ => return true,
+        };
+        mob.state[0] |= flag;
+        attr.len() != 2 || attr.double("base") != Some(base)
+    });
+    *entries = entries_vec.into_boxed_slice();
+}
+
+fn write_attributes(mob: &Mob, nbt: &mut Compound) {
+    for (flag, id, base) in [
+        (SPEED, "minecraft:movement_speed", 0.7),
+        (ARMOUR, "minecraft:armor", 0.),
+    ] {
+        if mob.state[0] & flag != 0
+            && attributes::entry(Some(nbt), id).is_none()
+            && let Some(Tag::List(list)) = nbt.get_mut("attributes")
+        {
+            let mut entries = std::mem::take(list).into_vec();
+            entries.push(Tag::compound(
+                Compound::new().with("id", id).with("base", base),
+            ));
+            *list = entries.into_boxed_slice();
+        }
+    }
+    if mob.state[3] & ARMOURED != 0 {
+        attributes::change(
+            nbt,
+            "minecraft:armor",
+            0.,
+            Change::Add(AttributeModifier {
+                id: COVERED,
+                amount: 20.,
+                operation: 0,
+            }),
+        );
+    }
 }
 
 pub fn peek(mob: &mut Mob, level: u8) {
+    mob.state[0] |= ARMOUR;
     mob.state[1] = level;
     mob.state[3] = (mob.state[3] & !ARMOURED) | if level == 0 { ARMOURED } else { 0 };
     mob.sync.dirty = true;
@@ -36,6 +121,9 @@ pub fn opening(mob: &Mob) -> f64 {
 }
 
 pub fn animate(mob: &mut Mob) -> f64 {
+    if !mob.no_ai {
+        mob.state[0] |= SPEED;
+    }
     let now = mob.state[3] & !ARMOURED;
     let wanted = (mob.state[1] as i8).clamp(0, 100) as u8;
     if now == wanted {
@@ -110,7 +198,12 @@ pub(super) static SHULKER: MobType = MobType {
         ..MobSounds::HUSHED
     },
     hooks: MobHooks {
-        anchored: Some(&Anchor { bounds, snap }),
+        anchored: Some(&Anchor {
+            bounds,
+            snap,
+            read_attributes,
+            write_attributes,
+        }),
         egg_colour: Some("minecraft:shulker/color"),
         holds_station: true,
         pushable: false,
@@ -122,7 +215,7 @@ pub(super) static SHULKER: MobType = MobType {
                 buoyant: false,
                 modifiers: &[glowberry_data::archetypes::AttributeModifier {
                     attribute: "minecraft:armor",
-                    id: "minecraft:covered",
+                    id: COVERED,
                     amount: 20.,
                     operation: 0,
                 }],
@@ -151,9 +244,9 @@ pub(super) static SHULKER: MobType = MobType {
             true
         }),
         write_fields: Some(|mob, nbt| {
-            for (key, value) in ["AttachFace", "Peek", "Color"].into_iter().zip(mob.state) {
-                nbt.insert(key, value as i8);
-            }
+            nbt.insert("AttachFace", side(mob) as i8);
+            nbt.insert("Peek", mob.state[1] as i8);
+            nbt.insert("Color", mob.state[2] as i8);
         }),
         goal: Some(crate::game::mobs::shulker::watch),
         after_move: Some(crate::game::mobs::shulker::settle),

@@ -13,6 +13,7 @@ use super::{
     ARROWS, BOATS, BOBBERS, CARTS, CLOUDS, CRYSTALS, CUSHIONS, EYES, Entities, FALLING_BLOCKS,
     FANGS, FIREBALLS, FRAMES, ICE_BALLS, ITEMS, LARGE_FIREBALLS, OMINOUS_ITEMS, ORBS, PAINTINGS,
     PROPS, STANDS, Slot, TNT, WIND_CHARGES, attributes,
+    fireball::Payload,
     mob::{
         Mob, MobRegistry,
         villager::{Places, Villager},
@@ -297,8 +298,16 @@ impl Entities {
             }
             (StoredEntity::Fireball(old), StoredEntity::Fireball(new)) => {
                 let live = self.fireball_mut(slot);
-                take!(live, old, new; portal_cooldown, owner, pos, velocity, rotation, payload,
+                take!(live, old, new; portal_cooldown, owner, pos, velocity, rotation,
                     left_owner, has_been_shot, no_gravity, on_ground);
+                // The viewer's movement base and the next send are not saved fields.
+                if let (Payload::Guided(current), Payload::Guided(before), Payload::Guided(after)) =
+                    (&mut live.payload, &old.payload, &new.payload)
+                {
+                    take!(current, before, after; target, direction, remaining, course);
+                } else if old.payload != new.payload {
+                    live.payload = new.payload;
+                }
                 merge(&mut live.extra, &old.extra, &new.extra);
             }
             (StoredEntity::Cloud(old), StoredEntity::Cloud(new)) => {

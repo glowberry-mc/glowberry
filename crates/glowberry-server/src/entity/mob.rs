@@ -739,6 +739,8 @@ pub struct Parts {
 }
 
 pub struct Anchor {
+    pub read_attributes: fn(&mut Mob, &mut Tag),
+    pub write_attributes: fn(&Mob, &mut Compound),
     pub bounds: fn(&Mob) -> Aabb,
     pub snap: fn([f64; 3]) -> [f64; 3],
 }

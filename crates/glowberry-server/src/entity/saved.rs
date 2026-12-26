@@ -515,9 +515,12 @@ struct Base {
 
 impl Base {
     fn read(nbt: &Compound) -> Option<Self> {
-        let pos = doubles(nbt, "Pos")?;
+        let mut pos = doubles(nbt, "Pos")?;
         if !pos.into_iter().all(f64::is_finite) {
             return None;
+        }
+        for (value, limit) in pos.iter_mut().zip(FARTHEST) {
+            *value = value.clamp(-limit, limit);
         }
         let velocity = doubles(nbt, "Motion")
             .or_else(|| {
@@ -2098,10 +2101,13 @@ fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
             extra.insert(key, value.clone());
         }
     }
-    if let Some(attributes) = nbt.get("attributes").map(attributes::in_full)
-        && !inline_attributes(&mut mob, &attributes)
-    {
-        extra.insert("attributes", attributes.into_owned());
+    if let Some(mut attributes) = nbt.get("attributes").map(attributes::in_full) {
+        if let Some(anchor) = ty.hooks().anchored {
+            (anchor.read_attributes)(&mut mob, attributes.to_mut());
+        }
+        if !inline_attributes(&mut mob, &attributes) {
+            extra.insert("attributes", attributes.into_owned());
+        }
     }
     // Size and other type-specific fields can determine the health limit.
     mob.extra = (!extra.is_empty()).then(|| Arc::new(extra));
@@ -2200,6 +2206,9 @@ fn write_mob(mob: Mob) -> Compound {
     }
     if let Some(merge) = mob.ty.hooks.write_memories {
         merge(&mob, &mut nbt);
+    }
+    if let Some(anchor) = mob.ty.hooks.anchored {
+        (anchor.write_attributes)(&mob, &mut nbt);
     }
     // Build ordinary attribute lists only when saving. Preserve custom bases and modifiers.
     let scaled = mob.ty.hooks.scaled_attributes;
@@ -2385,6 +2394,61 @@ mod tests {
     use glowberry_anvil::{EntityChunk, RegionFile, entities::overworld_folder};
 
     use super::*;
+
+    #[test]
+    fn shulker_armour_round_trips_without_stacking_or_allocating_a_side_record() {
+        use crate::entity::mob::vanilla::shulker;
+        let registry = MobRegistry::vanilla();
+        let mut shell = Mob::new(
+            crate::entity::mob::test_type(shulker::NAME),
+            16,
+            [0.5, 100., 0.5],
+        );
+        shell.follow_bonus = 0.03;
+        for peek in [0, 30, 0] {
+            shulker::peek(&mut shell, peek);
+            shulker::animate(&mut shell);
+            let expected = if peek == 0 { 20. } else { 0. };
+            let saved = write_mob(shell);
+            let armor = attributes::entry(Some(&saved), "minecraft:armor").unwrap();
+            assert_eq!(armor.double("base"), Some(0.));
+            let modifiers = attributes::modifiers(Some(armor)).collect::<Vec<_>>();
+            assert_eq!(modifiers.len(), usize::from(peek == 0));
+            if peek == 0 {
+                assert_eq!(modifiers[0].id, "minecraft:covered");
+                assert_eq!(modifiers[0].amount, 20.);
+                assert_eq!(modifiers[0].operation, 0);
+            }
+            let Some(StoredEntity::Mob(loaded)) = StoredEntity::read_single(&saved, &registry)
+            else {
+                panic!("expected shulker");
+            };
+            assert!(loaded.data.is_none() && loaded.extra.is_none());
+            assert_eq!(
+                loaded.registered_attribute("minecraft:armor"),
+                Some(expected)
+            );
+            assert_eq!(write_mob(loaded.clone()), saved);
+            shell = loaded;
+        }
+    }
+
+    #[test]
+    fn extreme_saved_positions_are_clamped_before_block_lookups() {
+        let registry = MobRegistry::vanilla();
+        for name in [
+            "minecraft:shulker",
+            "minecraft:shulker_bullet",
+            "minecraft:pig",
+        ] {
+            for y in [1e20, -1e20] {
+                let pos = [4.5, y, 4.5];
+                let entity = summoned(name, pos, 16, &mut Compound::new(), &registry).unwrap();
+                let saved = entity.into_nbt().unwrap();
+                assert_eq!(doubles(&saved, "Pos").unwrap()[1], y.signum() * 20_000_000.);
+            }
+        }
+    }
 
     #[test]
     fn spawn_flags_round_trip_without_extra_nbt() {

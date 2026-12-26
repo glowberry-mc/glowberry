@@ -569,22 +569,6 @@ impl Game {
 
         if let Some((target, time, _)) = hit {
             arrow.pos = path.point(time);
-            if let Target::Fixture(other) = target
-                && other.pool() == crate::entity::LARGE_FIREBALLS
-            {
-                let at = arrow.pos;
-                arrow.removed = true;
-                self.break_guided(other, true);
-                self.arrow_hit_sound(slot);
-                self.world.game_event(
-                    &self.rules,
-                    glowberry_data::game_event::PROJECTILE_LAND,
-                    at,
-                    false,
-                    None,
-                );
-                return false;
-            }
             if matches!(target, Target::Fixture(_)) {
                 let at = arrow.pos;
                 let flies_on = self.arrow_hit_entity(slot, target, owner);
@@ -810,6 +794,10 @@ impl Game {
                     }
                 }
                 landed
+            }
+            Target::Fixture(victim) if self.entities.is_guided(victim) => {
+                self.break_guided(victim, true);
+                true
             }
             Target::Fixture(victim) => {
                 let blow = self.blow_by(source.cause.map(|(id, _)| id), Force::Hit);

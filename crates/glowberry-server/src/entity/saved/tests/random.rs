@@ -184,6 +184,8 @@ fn settles(mobs: &MobRegistry, kind: &str, key: &str) -> bool {
         "Count" | "DragonPhase" | "PuffState" | "RabbitType" | "Strength" | "Variant" => true,
         // Each shares a counter with the countdown that comes after it.
         "FreezingTime" | "InWaterTime" => true,
+        // Even before its first tick a shulker saves zero motion.
+        "Motion" if kind == "minecraft:shulker" => true,
         // Those that hang on a block are placed by it. Others never rest.
         "Motion" | "OnGround" | "Pos" | "Rotation" => mobs.names().all(|mob| mob != kind),
         _ => match kind {

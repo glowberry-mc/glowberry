@@ -78,7 +78,7 @@ fn relocate(game: &mut Game, slot: Slot) -> bool {
         }
         let mob = game.entities.mob_mut(slot);
         mob.pos = shulker::snap(min);
-        mob.state[0] = side;
+        shulker::attach(mob, side);
         close(game, slot);
         game.entities.refile(slot, before);
         game.world.set_solid(id, Some(body));
@@ -161,7 +161,7 @@ pub(crate) fn watch(game: &mut Game, slot: Slot, _: Option<Target>) -> Option<Ta
             let body = mob.bbox();
             let from = std::array::from_fn(|i| (body.min[i] + body.max[i]) * 0.5);
             let owner = (mob.id, mob.uuid.as_u128());
-            let axis = mob.state[0] / 2;
+            let axis = shulker::side(mob) / 2;
             game.fire_guided(owner, from, uuid, axis);
             sound = Some("minecraft:entity.shulker.shoot");
         }
@@ -194,13 +194,12 @@ pub(crate) fn settle(game: &mut Game, slot: Slot) {
         return;
     }
     if mob.vehicle != 0 {
-        mob.sync.dirty |= mob.state[0] != 0;
-        mob.state[0] = 0;
+        shulker::attach(mob, 0);
     } else {
         let before = mob.pos;
         let pos = shulker::snap(before);
         let at = block_at(pos);
-        let side = mob.state[0];
+        let side = shulker::side(mob);
         if before != pos {
             mob.pos = pos;
             game.entities.refile(slot, before);
@@ -208,8 +207,7 @@ pub(crate) fn settle(game: &mut Game, slot: Slot) {
         if !can_attach(game, at, side) {
             if let Some(new) = attach(game, at) {
                 let mob = game.entities.mob_mut(slot);
-                mob.state[0] = new;
-                mob.sync.dirty = true;
+                shulker::attach(mob, new);
             } else {
                 relocate(game, slot);
             }
@@ -229,14 +227,27 @@ pub(crate) fn settle(game: &mut Game, slot: Slot) {
                 area.max[i] = body.min[i] - d;
             }
         }
+        let root = game.entities.root(slot);
         game.entities.displace(&area, |entities, other, bounds| {
-            if other == slot || other.is_mob() && entities.mob(other).ty.hooks.anchored.is_some() {
+            if other.pool() == crate::entity::CLOUDS
+                || entities.is_guided(other)
+                || other.pool() == crate::entity::ARROWS && entities.arrow(other).kind.returning()
+                || other.is_mob() && entities.mob(other).ty.hooks.anchored.is_some()
+                || entities.root(other) == root
+            {
                 return None;
             }
             Some(physics::collide(&game.world, bounds, delta).delta)
         });
         for player in &mut game.players {
-            if player.game_mode == GameMode::Spectator || !intersects(&area, &player.hitbox()) {
+            if player.game_mode == GameMode::Spectator
+                || !intersects(&area, &player.hitbox())
+                || player.controls.vehicle != 0
+                    && game
+                        .entities
+                        .by_id(player.controls.vehicle)
+                        .is_some_and(|seat| game.entities.root(seat) == root)
+            {
                 continue;
             }
             let moved = physics::collide(&game.world, &player.hitbox(), delta).delta;
@@ -283,12 +294,13 @@ impl Game {
             return true;
         }
         let (at, colour, kind) = (mob.pos, mob.state[2], mob.type_id);
+        let body = mob.bbox();
         if !relocate(self, slot) {
             return true;
         }
         let area = Aabb {
-            min: at.map(|v| v - 8.),
-            max: at.map(|v| v + 8.),
+            min: body.min.map(|v| v - 8.),
+            max: body.max.map(|v| v + 8.),
         };
         let mut neighbours = 0;
         self.entities.visit_sections(&area, |other| {

@@ -2098,21 +2098,33 @@ runs. UUIDs and individual random choices can differ.
 
 The shelf records support changes, the moving bounds, a pig on the lid,
 passengers, idle and combat peeks, arrows, dyes and a coloured egg. A fresh
-summon has zero armour. After closing on its own it has 20. Red dye passes
-through even on the uncoloured shell (colour 16). Compare totals over the
-256 trials for relocation, copies, shell drops and experience.
+summon has zero armour. Closing adds the saved `minecraft:covered` modifier
+for 20 armour. Opening removes it. Even before its first tick a shulker
+saves zero motion. Red dye passes through even on the uncoloured shell
+(colour 16). Both eggs start facing south.
+
+The lid skips its own vehicle and fellow riders, bullets and clouds. A
+player on another boat or at zero health still moves. Compare totals over
+256 trials for relocation, copies, shell drops and experience. The `limit`
+rows place five neighbours above a fully open lid for 64 hits per height.
+At Y 109 they prevent copies. At Y 110 they are outside the search.
 
 The firing lane records a fixed course, a falling shot, a stationary shot,
 shield use and hits on a mob, a player and a block. A hit costs four health
 and gives 200 ticks of Levitation. A raised shield takes five wear instead.
 Both the bullet and the arrow disappear when one shoots down the other.
+A trident survives and Loyalty starts its return on the next tick. Eggs,
+snowballs, ice balls, pearls and llama spit break a bullet. Bottles and
+potions shatter against it without breaking it.
 The tracker follows a bullet within eight chunks and sends updates every
 three ticks. The `portals` plot also takes one through a quarter turn into
 the Nether, where its portal cooldown starts at two ticks.
 
 The bottle plots vary the particles, owner, wait, radius, reach and game
 mode. The owner must resolve to a dragon. Each use subtracts 0.5 from the
-radius down to zero and emits `fluid_pickup` at the player. The platform
+radius down to zero and emits `fluid_pickup` at the player. The last fields
+show the neutral sound and whether `player_interacted_with_entity` matched
+a glass bottle and an area effect cloud. The platform
 plot checks a blue shulker box with three apples in slot two. The apples
 stay inside the dropped box.
 

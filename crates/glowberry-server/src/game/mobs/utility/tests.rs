@@ -286,6 +286,25 @@ fn fixture() -> (TestWorld, Game) {
 }
 
 #[test]
+fn a_coloured_shulker_egg_keeps_the_same_heading_as_a_plain_one() {
+    let (_dir, mut game) = fixture();
+    crate::game::commands::console(&mut game, "gamerule spawn_mobs false");
+    for (x, item, colour) in [
+        (7, "shulker_spawn_egg", 16),
+        (8, "shulker_spawn_egg[shulker/color=red]", 14),
+    ] {
+        let pos = BlockPos::new(x, 80, 8);
+        game.world.set_block(pos, blocks::STONE);
+        assert!(game.apply_egg(&probe_item(item), pos, Some(Direction::Up), blocks::STONE));
+        let shell = game.entities.mob(game.entities.at((x - 7) as usize));
+        assert_eq!(
+            (shell.yaw, shell.head_yaw, shell.state[2]),
+            (0., 0., colour)
+        );
+    }
+}
+
+#[test]
 fn registered_egg_respects_reach_and_spectator_mode() {
     let (_dir, mut game) = fixture();
     let stack = probe_item("stick[entity_data={id:'minecraft:cow'}]");
