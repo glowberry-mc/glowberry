@@ -266,6 +266,31 @@ mod tests {
     }
 
     #[test]
+    fn rejected_pull_reads_the_remaining_slots_again() {
+        let (_dir, mut game) = test_game();
+        let pos = BlockPos::new(4, 0, 4);
+        let other = relative(pos, Direction::East);
+        let chest = block::CHEST.with(FACING, Direction::North).unwrap();
+        place(&mut game, pos, chest.with_str("type", "left").unwrap());
+        place(&mut game, other, chest.with_str("type", "right").unwrap());
+        game.world.remove_block_entity(other);
+        let source = Container::at(&game.world, &game.rules, pos).unwrap();
+        assert!(source.set(&mut game.world, 27, stack("stone", 1)));
+        let dirt = stack("dirt", 2);
+        let moved =
+            super::super::vehicle_storage::pull_one(&mut game.world, source, |world, one| {
+                if one.item() == dirt.item() {
+                    return true;
+                }
+                assert!(source.set(world, 53, dirt.clone()));
+                false
+            });
+        assert!(moved);
+        assert_eq!(source.get(&game.world, 27).count(), 1);
+        assert_eq!(source.get(&game.world, 53).count(), 1);
+    }
+
+    #[test]
     fn double_chest_feeds_a_shulker_in_slot_order_without_nesting_boxes() {
         let (_dir, mut game) = test_game();
         let hopper = BlockPos::new(4, 0, 4);

@@ -340,11 +340,8 @@ pub(super) fn pull_one(
     source: Container,
     mut insert: impl FnMut(&mut World, &ItemStack) -> bool,
 ) -> bool {
-    for &slot in source.slots(Direction::Down) {
-        let stack = source.get(world, slot);
-        if stack.is_empty() || !source.can_pull(Direction::Down, slot, stack) {
-            continue;
-        }
+    let mut slots = source.slots(Direction::Down);
+    while let Some((slot, stack)) = source.next_pull(world, &mut slots) {
         let one = stack.with_count(1);
         let rest = stack.with_count(stack.count() - 1);
         if insert(world, &one) {
