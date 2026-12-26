@@ -248,8 +248,9 @@ pub(super) struct GenerationData {
     /// Maximum stored value across `heightmaps[1]` (`OCEAN_FLOOR_WG`).
     pub max_ocean_floor: u16,
     pub post_processing: Vec<LocalPos>,
-    /// Supporting blocks outside this chunk, kept until the shape pass.
-    pub edge_support: Vec<BlockPos>,
+    /// Answers from neighbours until the shape pass. No entry means the
+    /// wall was unavailable, distinct from a known missing support.
+    pub edge_support: Vec<(BlockPos, bool)>,
     /// Each section's biome per 4 by 4 by 4 cell, in YZX order, for a save
     /// before the chunk is finished: vanilla zooms a neighbour's edge from
     /// them. `None` for a chunk read back without them.

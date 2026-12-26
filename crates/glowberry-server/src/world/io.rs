@@ -1557,10 +1557,8 @@ impl Worker {
                     };
                     let centre = region[4].as_mut().unwrap();
                     if let Some(entry) = pending.get(&wall).filter(|entry| entry.stage.is_none()) {
-                        centre.remember_support(pos, |other, face| {
-                            ChunkPos::of_block(other) == wall
-                                && entry.chunk.supports_face(other, face)
-                        });
+                        centre
+                            .remember_support(pos, |other| (other == wall).then_some(&entry.chunk));
                     } else if !pipeline.handed_off(wall)
                         && let Err(error) = remember_saved_wall(storage, centre, pos, wall)
                     {
@@ -2180,7 +2178,7 @@ fn remember_saved_wall(
 ) -> Result<(), String> {
     let mut requests = smallvec::SmallVec::<[_; 4]>::new();
     centre.unresolved_faces(at, |other, face| {
-        if ChunkPos::of_block(other) == wall {
+        if ChunkPos::of_block(other) == wall && !requests.contains(&(other, face)) {
             requests.push((other, face));
         }
     });
@@ -2191,24 +2189,24 @@ fn remember_saved_wall(
         return Ok(());
     };
     let support = &mut centre.generation.as_mut().unwrap().edge_support;
-    for section in storage::read_data(&bytes)?.sections {
-        let mut wanted = requests
-            .iter()
-            .filter(|(pos, _)| pos.y >> 4 == i32::from(section.y))
-            .peekable();
-        if wanted.peek().is_none() {
-            continue;
-        }
-        let blocks = storage::load_blocks(section.block_states)?;
-        for &(pos, face) in wanted {
+    let mut sections = storage::read_data(&bytes)?.sections;
+    requests.sort_unstable_by_key(|(pos, _)| pos.y >> 4);
+    for group in requests.chunk_by(|a, b| a.0.y >> 4 == b.0.y >> 4) {
+        // A section omitted from a saved chunk is known to be air.
+        let section = sections
+            .iter_mut()
+            .find(|s| i32::from(s.y) == group[0].0.y >> 4);
+        let blocks = storage::load_blocks(section.and_then(|s| s.block_states.take()))?;
+        for &(pos, face) in group {
             let index = super::palette::section_index(
                 (pos.x & 15) as usize,
                 (pos.y & 15) as usize,
                 (pos.z & 15) as usize,
             );
-            if glowberry_features::block::supports_on(blocks.get(index), face) {
-                support.push(pos);
-            }
+            support.push((
+                pos,
+                glowberry_features::block::supports_on(blocks.get(index), face),
+            ));
         }
     }
     Ok(())
@@ -2900,6 +2898,40 @@ mod tests {
             disk_chunk(&mut worker.storage, ORIGIN).into_nbt(),
             original.into_nbt()
         );
+    }
+
+    #[test]
+    fn saved_wall_answers_each_marked_face_once() {
+        use crate::block_entity::LocalPos;
+
+        let world = TestWorld::new();
+        let mut regions = world.storage();
+        let east = ChunkPos { x: 1, z: 0 };
+        let mut wall = Chunk::empty();
+        wall.set_block(0, 35, 4, block::STONE);
+        let mut saved = storage::save(east, &wall, 0);
+        saved.sections.retain(|s| s.y != 3);
+        regions.write(1, 0, &saved.to_bytes().unwrap()).unwrap();
+
+        let mut centre = Chunk::empty();
+        centre.freeze_worldgen_heightmaps();
+        let lichen = block::GLOW_LICHEN.with_str("east", "true").unwrap();
+        for y in [35, 51] {
+            centre.set_block(15, y, 4, lichen);
+            let mark = LocalPos::from_block(BlockPos::new(15, y, 4)).unwrap();
+            centre
+                .generation
+                .as_mut()
+                .unwrap()
+                .post_processing
+                .extend([mark; 2]);
+        }
+
+        remember_saved_wall(&mut regions, &mut centre, ORIGIN, east).unwrap();
+        let answers = &centre.generation.as_ref().unwrap().edge_support;
+        assert_eq!(answers.len(), 2);
+        assert!(answers.contains(&(BlockPos::new(16, 35, 4), true)));
+        assert!(answers.contains(&(BlockPos::new(16, 51, 4), false)));
     }
 
     #[test]
