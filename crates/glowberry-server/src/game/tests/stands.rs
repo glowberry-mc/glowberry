@@ -1180,6 +1180,34 @@ fn gear(replay: &Replay, slot: Slot) -> Vec<&'static str> {
 }
 
 #[test]
+fn both_slimes_from_an_oozing_stand_land_on_the_fifth_tick() {
+    let mut replay = Replay::new();
+    for step in [
+        "plot release",
+        r#"cmd summon armor_stand 8.5 80 8.5 {active_effects:[{id:"minecraft:oozing",duration:200}]}"#,
+        "tick 2",
+        "cmd kill @e[type=armor_stand]",
+        "drop",
+        "tick 5",
+    ] {
+        replay.step(step);
+    }
+    let mut landings: Vec<_> = replay
+        .said
+        .iter()
+        .filter(|s| s.contains(" hit_ground "))
+        .collect();
+    landings.sort_unstable();
+    assert_eq!(
+        landings,
+        [
+            "V 5 hit_ground 7.50000,80.00000,8.50000",
+            "V 5 hit_ground 9.50000,80.00000,8.50000"
+        ]
+    );
+}
+
+#[test]
 fn a_stand_can_be_placed_dressed_and_knocked_over() {
     let mut replay = Replay::new();
     for line in [
