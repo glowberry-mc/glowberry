@@ -70,6 +70,7 @@ public class PlayerProbe {
                     else if (args.length > 0 && args[0].equals("stats")) statistics(server.overworld(), out);
                     else if (args.length > 0 && args[0].equals("actions")) actions(server.overworld(), out);
                     else if (args.length > 0 && args[0].equals("jumps")) jumps(server.overworld(), out);
+                    else if (args.length > 0 && args[0].equals("edges")) edges(server.overworld(), out);
                     else record(server.overworld(), out);
                     if (out.checkError()) throw new IllegalStateException("Writing players.txt");
                 }
@@ -176,6 +177,43 @@ public class PlayerProbe {
         void move(double y, double z, boolean ground) {
             player.connection.handleMovePlayer(new ServerboundMovePlayerPacket.Pos(8.5, y, z, ground, false));
             player.connection.handleClientTickEnd(ServerboundClientTickEndPacket.INSTANCE);
+        }
+    }
+
+    static void edges(ServerLevel world, PrintWriter out) {
+        var client = new Client(world, "Driver");
+        var p = client.player;
+        for (boolean riding : new boolean[]{false, true}) {
+            for (int axis = 0; axis < 3; axis++) for (int sign : new int[]{-1, 1}) {
+                double[] at = {8, 180, 8};
+                at[axis] = sign * (axis == 1 ? 19999999 : 29999999);
+                p.setPos(at[0], at[1], at[2]);
+                p.setOldPosAndRot();
+                Entity body = p;
+                if (riding) {
+                    body = EntityTypes.OAK_BOAT.create(world, EntitySpawnReason.COMMAND);
+                    body.setPos(p.position());
+                    world.addFreshEntity(body);
+                    if (!p.startRiding(body, true, false)) throw new IllegalStateException("seat");
+                }
+                client.ack();
+                p.connection.tick();
+                at[axis] = sign * 40000000.;
+                if (riding) {
+                    p.connection.handleMoveVehicle(new ServerboundMoveVehiclePacket(
+                        net.minecraft.core.PositionAndRotation.of(new Vec3(at[0], at[1], at[2]), 0, 0), false));
+                } else {
+                    p.connection.handleMovePlayer(new ServerboundMovePlayerPacket.Pos(at[0], at[1], at[2], false, false));
+                    p.connection.handleClientTickEnd(ServerboundClientTickEndPacket.INSTANCE);
+                }
+                out.printf(Locale.ROOT, "%s %d %d %.3f %.3f %.3f %b%n", riding ? "boat" : "foot",
+                    axis, sign, body.getX(), body.getY(), body.getZ(), client.kicked);
+                if (riding) {
+                    p.stopRiding();
+                    body.discard();
+                }
+                client.ack();
+            }
         }
     }
 

@@ -93,6 +93,7 @@ player() { echo "printf '$1' > \$D/server.properties; $velocity/PlayerProbe.java
 for flight in false true; do
     add "player-flight-$flight" "$(player "${flags}allow-flight=$flight\\n" '')" 'GLOWBERRY_PLAYER_TRACE=$D/players.txt' player_packets_and_flight_match_vanilla
 done
+add movement-edges "$(player "$flags" edges)" 'GLOWBERRY_MOVEMENT_EDGES_TRACE=$D/players.txt' movement_edges
 add jumps "$(player "$flags" jumps)" 'GLOWBERRY_JUMP_TRACE=$D/players.txt' jumps_match_vanilla
 add hunger "$(player "$flags" hunger)" 'GLOWBERRY_HUNGER_TRACE=$D/players.txt' hunger_matches_vanilla
 flags='online-mode=false\nenforce-secure-profile=false\nview-distance=2\nsimulation-distance=2\n'

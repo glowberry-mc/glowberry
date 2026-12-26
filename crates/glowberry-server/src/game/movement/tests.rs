@@ -81,6 +81,82 @@ fn report(game: &mut Game, y: f64, z: f64, on_ground: bool) {
 }
 
 #[test]
+fn movement_edges_clamp_before_speed_and_collision_checks() {
+    use bytes::BufMut;
+    use glowberry_data::packets::play::serverbound;
+    use glowberry_protocol::WriteExt;
+    use std::fmt::Write;
+
+    let mut trace = String::new();
+    for riding in [false, true] {
+        for (axis, limit) in [30_000_000., 20_000_000., 30_000_000.]
+            .into_iter()
+            .enumerate()
+        {
+            for sign in [-1, 1] {
+                let (_dir, mut game) = fixture();
+                let mut edge = [8., 180., 8.];
+                edge[axis] = f64::from(sign) * limit;
+                let mut start = edge;
+                start[axis] -= f64::from(sign);
+                for pos in [start, edge] {
+                    load(&mut game, ChunkPos::containing(pos[0], pos[2]));
+                }
+                game.players[0].position = start;
+                let boat = riding.then(|| {
+                    let slot = game
+                        .summon("minecraft:oak_boat", start, Compound::new())
+                        .unwrap();
+                    game.interact_boat(0, slot, Hand::Main);
+                    slot
+                });
+                game.players[0].awaiting_teleport = None;
+                game.players[0].last_tick_position = game.players[0].position;
+                let packet = |coordinate| {
+                    let mut body = Vec::new();
+                    body.put_varint(if riding {
+                        serverbound::MOVE_VEHICLE
+                    } else {
+                        serverbound::MOVE_PLAYER_POS
+                    });
+                    let mut report = start;
+                    report[axis] = coordinate;
+                    for value in report {
+                        body.put_f64(value);
+                    }
+                    if riding {
+                        body.put_u64(0);
+                    }
+                    body.put_u8(0);
+                    play::Serverbound::decode(&body)
+                };
+                for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+                    assert!(packet(invalid).is_err());
+                }
+                game.handle_packet(0, packet(f64::from(sign) * 40_000_000.).unwrap());
+                let position = boat.map_or(game.players[0].position, |slot| {
+                    game.entities.boat(slot).pos
+                });
+                let mode = if riding { "boat" } else { "foot" };
+                assert_eq!(position, edge, "{mode} {axis} {sign}");
+                game.tick_dimension();
+                let [x, y, z] = position;
+                writeln!(
+                    trace,
+                    "{mode} {axis} {sign} {x:.3} {y:.3} {z:.3} {}",
+                    game.players.is_empty()
+                )
+                .unwrap();
+                game.shutdown();
+            }
+        }
+    }
+    if let Some(path) = std::env::var_os("GLOWBERRY_MOVEMENT_EDGES_TRACE") {
+        assert_eq!(trace, std::fs::read_to_string(path).unwrap());
+    }
+}
+
+#[test]
 fn hover_timeout_and_flight_permission_are_independent() {
     let (_dir, mut game) = fixture();
     report(&mut game, 100.01, 8.5, false);
