@@ -355,6 +355,29 @@ fn blob_enclosed(outer: &Blob, inner: &Blob) -> bool {
     dx * dx + dy * dy + dz * dz <= dr * dr
 }
 
+/// Along the vein, a ball that sticks out past the previous candidate
+/// usually reaches further towards the next ball. Try it instead, then
+/// repeat from the other end. Rounding can only cost us an opportunity
+/// to prune: every removal still passes the full containment check.
+fn prune_enclosed(blobs: &mut [Blob]) {
+    fn sweep<'a>(balls: impl Iterator<Item = &'a mut Blob>) {
+        let mut outer: Option<&Blob> = None;
+        for ball in balls {
+            if ball.radius < 0.0 {
+                continue;
+            }
+            if outer.is_some_and(|candidate| blob_enclosed(candidate, ball)) {
+                ball.radius = -1.0;
+            } else {
+                outer = Some(ball);
+            }
+        }
+    }
+
+    sweep(blobs.iter_mut());
+    sweep(blobs.iter_mut().rev());
+}
+
 impl Ore {
     pub fn parse(json: &Value) -> Self {
         let targets: Box<[(Rule, BlockState)]> = json["targets"]
@@ -470,21 +493,8 @@ impl Ore {
                 radius: (swell * (random.next_f64() * girth) + 1.0) / 2.0,
             };
         }
-        // Drop balls strictly enclosed in another ball. Since `blob_enclosed`
-        // requires `outer.radius > inner.radius + 1e-5`, enclosure is acyclic
-        // and transitive, so marking enclosed balls in place is exact.
         if COLUMNS {
-            for i in 0..blobs.len() {
-                let outer = blobs[i];
-                if outer.radius < 0.0 {
-                    continue;
-                }
-                for (j, inner) in blobs.iter_mut().enumerate() {
-                    if j != i && inner.radius >= 0.0 && blob_enclosed(&outer, inner) {
-                        inner.radius = -1.0;
-                    }
-                }
-            }
+            prune_enclosed(blobs);
         }
         let active: &[Blob] = blobs;
 
@@ -750,6 +760,37 @@ mod tests {
                 _ => 5,
             };
             assert_eq!(ore.ball_reach(), expected, "size {size}");
+        }
+    }
+
+    #[test]
+    fn pruning_preserves_blocks_at_the_edge_of_a_vein() {
+        let blocks = |balls: &[Blob]| {
+            let mut cells = std::collections::BTreeSet::new();
+            let mut squares = Default::default();
+            for ball in balls.iter().filter(|ball| ball.radius > 0.0) {
+                ball.mark(&mut squares, |cell| {
+                    cells.insert(cell);
+                });
+            }
+            cells
+        };
+        // A large modded ball, a chain of smaller ones and two end
+        // balls that barely reach the next block centre.
+        for x in [i32::MIN + 32, 0, i32::MAX - 32] {
+            let mut balls: Vec<_> = (-40..=40)
+                .map(|i: i32| Blob {
+                    centre: [f64::from(x) + 0.5 + f64::from(i) / 4.0, -63.5, 0.5],
+                    radius: match i.abs() {
+                        0 => 11.0,
+                        40 => 1.0_f64.next_up(),
+                        _ => 1.0,
+                    },
+                })
+                .collect();
+            let expected = blocks(&balls);
+            prune_enclosed(&mut balls);
+            assert_eq!(blocks(&balls), expected);
         }
     }
 
