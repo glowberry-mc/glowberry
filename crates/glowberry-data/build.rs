@@ -93,6 +93,12 @@ fn main() {
         ids["minecraft:particle_type"]["minecraft:entity_effect"]
     )
     .unwrap();
+    writeln!(
+        out,
+        "pub const DRAGON_BREATH_PARTICLE: i32 = {};",
+        ids["minecraft:particle_type"]["minecraft:dragon_breath"]
+    )
+    .unwrap();
     let data_root = data_dir.join("data/minecraft");
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
     let synced_path = data_dir.join("glowberry/synced_registries.json");

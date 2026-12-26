@@ -103,6 +103,9 @@ add carts "$velocity/CartProbe.java \$D" 'GLOWBERRY_CART_TRACE=$D/carts.txt' gam
 add boats "$velocity/BoatProbe.java \$D" 'GLOWBERRY_BOAT_TRACE=$D/boats.txt' game::boats
 add respawn-blasts "$explosion \$D" 'GLOWBERRY_BLAST_TRACE=$D/respawn-blasts.txt' respawn_blasts_match_vanilla
 add end-fight "$explosion \$D end active" 'GLOWBERRY_END_PROBE=$D' 'crystal_matches_vanilla active_exit_matches_vanilla'
+add dragon-flight 'tools/dragon-probe/run.sh $D flight' 'GLOWBERRY_DRAGON_TRACE=$D' vanilla::dragon
+add dragon-fight 'tools/dragon-probe/run.sh $D fight' 'GLOWBERRY_FIGHT_TRACE=$D' \
+    'game::dragon_fight mobs::dragon crystals_go_where portals::gateways'
 add charged "$explosion \$D charged" 'GLOWBERRY_CHARGED_TRACE=$D/charged.txt' charged_matches_vanilla
 add wither-blasts "$explosion \$D wither" 'GLOWBERRY_WITHER_BLASTS=$D/wither.txt' wither_blasts_match_vanilla
 add sleep 'tools/spawn-probe/run.sh respawn $D' 'GLOWBERRY_RESPAWN_TRACE=$D' game::sleep

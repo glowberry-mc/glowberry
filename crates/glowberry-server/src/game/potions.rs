@@ -183,10 +183,12 @@ impl Game {
         }
     }
 
-    fn spawn_cloud(&mut self, mut cloud: Cloud) {
-        cloud.id = self.next_entity_id;
+    pub(super) fn spawn_cloud(&mut self, mut cloud: Cloud) -> i32 {
+        let id = self.next_entity_id;
+        cloud.id = id;
         self.next_entity_id += 1;
         self.entities.add_cloud(cloud);
+        id
     }
 
     pub(super) fn creeper_cloud(&mut self, slot: Slot) {
@@ -265,13 +267,18 @@ pub(super) fn pairing(cloud: &Cloud) -> [Bytes; 2] {
         data: 0,
         velocity: [0.0; 3],
     });
-    let colour = potion::colour(&cloud.contents).unwrap_or(potion::WATER_COLOUR) as u32;
+    let particle = if cloud.breath {
+        EntityData::BreathParticle(1.)
+    } else {
+        let colour = potion::colour(&cloud.contents).unwrap_or(potion::WATER_COLOUR);
+        EntityData::EffectParticle(colour as u32)
+    };
     let data = encode(&play::SetEntityData {
         entity_id: cloud.id,
         values: &[
             (play::CLOUD_RADIUS, EntityData::Float(cloud.radius)),
             (play::CLOUD_WAITING, EntityData::Bool(cloud.waiting())),
-            (play::CLOUD_PARTICLE, EntityData::EffectParticle(colour)),
+            (play::CLOUD_PARTICLE, particle),
         ],
     });
     [add, data]

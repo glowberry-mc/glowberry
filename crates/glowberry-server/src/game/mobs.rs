@@ -22,6 +22,7 @@ mod creaking;
 mod cube;
 mod dolphin;
 mod doors;
+mod dragon;
 mod eggs;
 mod enderman;
 mod farm;
@@ -483,6 +484,9 @@ impl Game {
         if mob.death_ticks >= 20 || !self.world.has_entity_chunk(ChunkPos::containing(x, z)) {
             return;
         }
+        if let Some(turn) = mob.ty.hooks.turn {
+            return turn(self, slot);
+        }
         let lifeless = mob.ty.hooks.lifeless;
         let started = (mob.pos, mob.vel);
         if lifeless && mob.undisturbed(&self.world) {
@@ -909,8 +913,8 @@ impl Game {
         looting: u8,
         bypass: bool,
     ) -> bool {
-        if self.entities.mob(slot).ty.hooks.attack == Some(crate::entity::mob::AttackGoal::Gaze) {
-            return self.hurt_enderman(slot, amount, source, attack, looting, bypass);
+        if let Some(suffer) = self.entities.mob(slot).ty.hooks.suffer {
+            return suffer(self, slot, amount, source, attack, looting, bypass);
         }
         if self.world.raids.list.is_empty() || self.entities.mob(slot).health <= 0. {
             return self.hurt_mob_from(slot, amount, source, attack, looting, bypass);

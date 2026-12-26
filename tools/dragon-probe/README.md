@@ -1,0 +1,52 @@
+# Dragon probe
+
+Our own Java, run against the 26.4 server as a black box, for the ender dragon,
+its fight, End crystals placed by hand, the dragon egg and End gateways. Each
+mode boots a world with seed 42 on one thread, with no socket, and writes
+`<mode>.txt` in its work directory. A comment above each mode in
+`DragonProbe.java` says what it is for and what it takes.
+
+```sh
+tools/run-java.sh tools/dragon-probe/DragonProbe.java <directory> <mode> [arguments]
+```
+
+`run.sh` records what the replays read, each mode in a folder of its own.
+Keep the folders outside the checkout.
+
+```sh
+tools/dragon-probe/run.sh <directory>/flight flight
+tools/dragon-probe/run.sh <directory>/fight fight
+GLOWBERRY_DRAGON_TRACE=<directory>/flight cargo test -p glowberry-server --lib vanilla::dragon
+GLOWBERRY_FIGHT_TRACE=<directory>/fight cargo test -p glowberry-server --lib -- \
+    game::dragon_fight mobs::dragon crystals_go_where portals::gateways
+```
+
+`tools/replays.sh` has both, as `dragon-flight` and `dragon-fight`.
+
+## What has to match
+
+- **Flight.** Every waypoint, the way between each two and the nearest one to a
+  spread of places match exactly. So do the flight between random choices, the
+  turn of the neck and tail and the eight parts' boxes. The choices themselves are
+  compared by how often each comes up.
+- **Fight.** The bar, a kill, the respawn and two more kills match event for
+  event, block for block and tick for tick, with the experience, the gateway and
+  the egg. Fires lit by the four blasts are left out, as they are down to chance.
+- **Damage.** What each kind of damage does to each part in each phase, the
+  wings' push, the head's bite and what losing a crystal costs. The push allows
+  for a dragon in flight drifting up to 0.04 blocks to either side in a tick.
+- **Respawn.** One crystal goes at each of ten moments. Four worlds that vanilla
+  saved partway through a respawn carry on to the tick, and so do its dragons in
+  the air, on the perch and halfway through their death.
+- **Crystals and the egg.** Where a crystal can go, by hand and from a dispenser,
+  and where 60 seeded clicks send the egg.
+- **Gateways.** Where each kind of visitor ends up and when, what a gateway
+  saves and how long it rests after each one. A test without a recording holds
+  five exits of the `exits` mode.
+
+## Reading the other way
+
+`halt` saves a world in the middle of a fight and `resume` carries on with it.
+To check that vanilla takes over from Glowberry, put a Glowberry world in
+`<directory>/worlds/halt` and run `resume 700` there. Try one with the dragon in
+the air, one with it dying and one with a respawn under way.

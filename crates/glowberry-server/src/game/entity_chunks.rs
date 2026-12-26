@@ -16,7 +16,7 @@ use super::{
 use crate::{
     entity::{Entities, Slot, saved::StoredEntity},
     world::{
-        Dimension, EXIT_CHUNKS, View, World,
+        Dimension, Fight, View, World,
         chunk::ChunkPos,
         entity_storage::{EntityRead, EntityWrite, WriteMode},
         forced::Forced,
@@ -44,7 +44,7 @@ impl EntityChunkState {
 /// ones it handed to the disk.
 struct Holds {
     dimension: Dimension,
-    end_exit: bool,
+    arena: bool,
     crossings: Vec<Crossing>,
     travels: Vec<Travel>,
     commands: Vec<View>,
@@ -58,7 +58,7 @@ impl Holds {
             || self.commands.iter().any(|view| view.contains(pos))
             || entities.held_by_pearl(pos)
             || entities.exit_views().any(|view| view.contains(pos))
-            || (self.end_exit && EXIT_CHUNKS.contains(&pos))
+            || (self.arena && Fight::arena().contains(pos))
             || self.crossings.iter().any(|t| t.holds(self.dimension, pos))
             || self.travels.iter().any(|t| t.holds(self.dimension, pos))
     }
@@ -150,9 +150,9 @@ impl Game {
         }
     }
 
-    /// Whether the End keeps the chunks its exit portal will stand in.
-    pub(super) fn holds_end_exit(&self) -> bool {
-        self.world.needs_end_exit() && !self.players.is_empty()
+    /// Whether the End keeps the chunks its dragon fight takes in.
+    pub(super) fn holds_arena(&self) -> bool {
+        self.world.fight.as_ref().is_some_and(|it| it.holds_arena())
     }
 
     pub(super) fn install_entity(&mut self, entry: StoredEntity, id: i32) -> Slot {
@@ -236,6 +236,8 @@ impl Game {
                 }
                 self.prepare_loaded_bastion_mob(&mut mob);
                 mob.id = id;
+                let parts = mob.ty.hooks.parts.map_or(0, |parts| parts.count);
+                self.next_entity_id = self.next_entity_id.max(id + 1 + i32::from(parts));
                 self.entities.add_mob(mob, self.world.mob_registry())
             }
             StoredEntity::Tree(tree) => self.install_tree(*tree, id),
@@ -294,7 +296,7 @@ impl Game {
         let commands = self.later.iter().flat_map(|c| c.views(dimension));
         let holds = Holds {
             dimension,
-            end_exit: self.holds_end_exit(),
+            arena: self.holds_arena(),
             commands: commands.collect(),
             crossings: std::mem::take(&mut self.crossings),
             travels: std::mem::take(&mut self.travels),

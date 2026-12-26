@@ -283,7 +283,7 @@ impl Game {
     }
 
     /// Whether anything but a spectator is in a box.
-    fn occupied(&self, bounds: &Aabb) -> bool {
+    pub(super) fn occupied(&self, bounds: &Aabb) -> bool {
         if self
             .players
             .iter()
@@ -299,6 +299,7 @@ impl Game {
                     .bounds(slot)
                     .is_some_and(|other| intersects(bounds, &other));
         });
+        self.entities.visit_parts(bounds, |_, _, _| found = true);
         found
     }
 

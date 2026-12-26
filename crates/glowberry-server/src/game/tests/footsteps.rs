@@ -271,7 +271,10 @@ impl Replay {
         mob.on_ground = ground;
         let delta = std::array::from_fn(|i| to[i] - before[i]);
         let due = mob.to_step;
-        let tread = mob.tread(&game.world, delta, &around);
+        // A body with a turn of its own takes no strides.
+        let strides = mob.ty.hooks.turn.is_none();
+        let tread = strides.then(|| mob.tread(&game.world, delta, &around));
+        let tread = tread.flatten();
         let [x, y, z]: [f64; 3] = delta;
         let level = [x.hypot(z), x.hypot(y).hypot(z)]
             .iter()

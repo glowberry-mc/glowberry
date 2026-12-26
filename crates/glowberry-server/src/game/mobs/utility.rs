@@ -111,7 +111,9 @@ impl Game {
                 }
                 self.add_bred_mob(child);
             }
-            Some(ItemAction::Hang | ItemAction::Cushion) | None => return false,
+            Some(ItemAction::Hang | ItemAction::Cushion | ItemAction::Crystal) | None => {
+                return false;
+            }
         }
         self.spend_utility(index, hand);
         true

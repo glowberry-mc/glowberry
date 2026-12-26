@@ -196,6 +196,9 @@ impl Budget {
             BlockEntityData::Catalyst(catalyst) => catalyst
                 .extra()
                 .map_or(Ok(()), |extra| self.fields(extra, 0)),
+            BlockEntityData::Gateway(gateway) => gateway
+                .extra()
+                .map_or(Ok(()), |extra| self.fields(extra, 0)),
             BlockEntityData::Spring(spring) => {
                 spring.extra().map_or(Ok(()), |extra| self.fields(extra, 0))
             }

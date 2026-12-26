@@ -168,6 +168,7 @@ impl Game {
                 self.melee_hit(
                     index,
                     victim,
+                    0,
                     DamageKind::Spear,
                     damage,
                     if push { 0.4 } else { 0. },
@@ -198,7 +199,7 @@ impl Game {
             if landed || push || eject {
                 contact += 1;
                 if landed {
-                    self.after_attack(index, victim, &weapon, health);
+                    self.after_attack(index, victim, true, &weapon, health);
                 } else {
                     self.damage_held_item(
                         index,

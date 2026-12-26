@@ -262,6 +262,8 @@ pub struct Entities {
     props: Pool<prop::Prop>,
     cushions: Pool<cushion::Cushion>,
     mobs: Vec<Pool<Mob>>,
+    /// The mobs whose bodies have parts, by id, with how many each has.
+    jointed: Vec<(i32, u8)>,
     pub links: riding::Links,
     /// Victim id to attacker id and victim tick. Only mobs hit in this session need an entry.
     pub(crate) attackers: HashMap<i32, (i32, u32)>,
@@ -311,6 +313,32 @@ impl Entities {
 
     pub fn by_id(&self, id: i32) -> Option<Slot> {
         self.by_id.get(&id).copied()
+    }
+
+    /// The mob one of whose parts has this id, with the number of the part.
+    /// Parts count from one.
+    pub fn by_part(&self, id: i32) -> Option<(Slot, u8)> {
+        self.jointed.iter().find_map(|&(owner, count)| {
+            let part = u8::try_from(id.checked_sub(owner)?).ok()?;
+            let slot = (1..=count).contains(&part).then(|| self.by_id(owner))?;
+            Some((slot?, part))
+        })
+    }
+
+    /// Every part of a living body near `area`, wherever the rest of it is.
+    pub fn visit_parts(&self, area: &Aabb, mut visit: impl FnMut(Slot, u8, Aabb)) {
+        for &(id, _) in &self.jointed {
+            let slot = self.by_id(id).expect("a live jointed mob");
+            let mob = self.mob(slot);
+            let Some(parts) = mob.ty.hooks.parts.filter(|_| mob.health > 0.) else {
+                continue;
+            };
+            for (part, bounds) in (1..).zip((parts.boxes)(mob)) {
+                if intersects(area, bounds) {
+                    visit(slot, part, *bounds);
+                }
+            }
+        }
     }
 
     pub fn item(&self, slot: Slot) -> &DroppedItem {
@@ -770,6 +798,9 @@ impl Entities {
         self.restore_lead(id, &mut entity.extra);
         // A saved endpoint is only attached once its holder resolves.
         entity.flags.set_leashed(false);
+        if let Some(parts) = entity.ty.hooks.parts {
+            self.jointed.push((id, parts.count));
+        }
         let slot = self.mobs[pool - FIRST_MOB].add(pool, entity);
         self.insert(slot, id, pos)
     }
@@ -1257,6 +1288,7 @@ impl Entities {
             self.by_id.remove(&id);
             self.refitted.remove(&id);
             if slot.is_mob() {
+                self.jointed.retain(|&(jointed, _)| jointed != id);
                 self.attackers.remove(&id);
                 self.neutral_pending.remove(&id);
                 self.door_breaks.remove(&id);
@@ -1386,6 +1418,12 @@ impl Entities {
         if let Some(velocity) = self.velocity_mut(slot) {
             velocity[axis] = speed;
         }
+    }
+
+    /// How fast an entity is going, or nothing for one that can't be sped up.
+    pub(crate) fn velocity(&mut self, slot: Slot) -> [f64; 3] {
+        self.velocity_mut(slot)
+            .map_or([0.; 3], |velocity| *velocity)
     }
 
     /// The speed of anything that has one and can be sped up. A display keeps

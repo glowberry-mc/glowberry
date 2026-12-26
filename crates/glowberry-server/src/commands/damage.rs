@@ -162,7 +162,13 @@ impl Game {
                 self.knock(slot, blow)
             }
             CRYSTALS if fire => false,
-            CRYSTALS if blast => self.entities.crystal_mut(slot).destroy(creative),
+            CRYSTALS if blast => {
+                let gone = self.entities.crystal_mut(slot).destroy(creative);
+                if gone {
+                    self.crystal_lost(slot, hit.cause.map(|(id, _)| id));
+                }
+                gone
+            }
             CRYSTALS => self.hit_crystal(slot, hit.cause.map(|(id, _)| id), creative),
             _ => false,
         }

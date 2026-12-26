@@ -28,6 +28,7 @@ static OPENS: AtomicU32 = AtomicU32::new(0);
 static CREDITS: AtomicU32 = AtomicU32::new(0);
 static EYES: AtomicU32 = AtomicU32::new(0);
 static CRYSTAL: AtomicBool = AtomicBool::new(false);
+static DRAGON: AtomicBool = AtomicBool::new(false);
 static SHATTERED: AtomicBool = AtomicBool::new(false);
 static DROPPED: AtomicBool = AtomicBool::new(false);
 static ARRIVAL: Mutex<Option<Vec3>> = Mutex::new(None);
@@ -61,6 +62,7 @@ pub(super) async fn handle(bot: Client, event: Event, check_eye: bool) -> eyre::
                 EntityKind::EndCrystal if entity.position == Vec3::new(33.5, 77.0, -24.5) => {
                     CRYSTAL.store(true, Relaxed);
                 }
+                EntityKind::EnderDragon => DRAGON.store(true, Relaxed),
                 EntityKind::EyeOfEnder => {
                     EYES.fetch_add(1, Relaxed);
                 }
@@ -87,11 +89,11 @@ pub(super) async fn handle(bot: Client, event: Event, check_eye: bool) -> eyre::
     Ok(())
 }
 
-fn dimension(bot: &Client) -> eyre::Result<String> {
+pub(super) fn dimension(bot: &Client) -> eyre::Result<String> {
     Ok(bot.component::<WorldName>()?.to_string())
 }
 
-fn block(bot: &Client, pos: BlockPos) -> eyre::Result<Option<BlockKind>> {
+pub(super) fn block(bot: &Client, pos: BlockPos) -> eyre::Result<Option<BlockKind>> {
     Ok(bot
         .world()?
         .read()
@@ -99,7 +101,7 @@ fn block(bot: &Client, pos: BlockPos) -> eyre::Result<Option<BlockKind>> {
         .map(BlockKind::from))
 }
 
-async fn wait(
+pub(super) async fn wait(
     bot: &Client,
     message: &str,
     mut condition: impl FnMut() -> eyre::Result<bool>,
@@ -275,12 +277,13 @@ async fn check_end(bot: &Client, check_eye: bool) -> eyre::Result<()> {
         // Bring the origin into the bot's small view, then find the
         // fountain from the received chunks before stepping into it.
         CRYSTAL.store(false, Relaxed);
+        // The dragon leaves a creative player alone.
+        bot.write_command_packet("gamemode creative @s");
         bot.write_command_packet("tp @s 5.5 68 0.5");
         let mut exit = None;
         wait(bot, "No generated exit on the central island", || {
             for y in 32..96 {
-                if block(bot, BlockPos::new(2, y, 0))? == Some(BlockKind::EndPortal)
-                    && block(bot, BlockPos::new(0, y + 3, 0))? == Some(BlockKind::Bedrock)
+                if block(bot, BlockPos::new(0, y + 3, 0))? == Some(BlockKind::Bedrock)
                     && block(bot, BlockPos::new(3, y, 0))? == Some(BlockKind::Bedrock)
                     && block(bot, BlockPos::new(5, y - 2, 0))? == Some(BlockKind::EndStone)
                 {
@@ -297,8 +300,22 @@ async fn check_end(bot: &Client, check_eye: bool) -> eyre::Result<()> {
         })
         .await?;
         let y = exit.unwrap();
+        let is_open = || Ok(block(bot, BlockPos::new(2, y, 0))? == Some(BlockKind::EndPortal));
+        if trip == 0 {
+            eyre::ensure!(!is_open()?, "The exit was open before the dragon died");
+            wait(
+                bot,
+                "No dragon over the island",
+                || Ok(DRAGON.load(Relaxed)),
+            )
+            .await?;
+            bot.write_command_packet(
+                "damage @e[type=ender_dragon,limit=1] 5000 player_attack by @s",
+            );
+        }
+        wait(bot, "The exit did not open", is_open).await?;
         println!(
-            "[{}] saw the spike crystal and found the generated exit at 2 {y} 0",
+            "[{}] saw the spike crystal and found the open exit at 2 {y} 0",
             bot.username()
         );
         bot.write_command_packet(&format!("tp @s 2.5 {} 0.5", y + 1));

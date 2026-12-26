@@ -337,10 +337,15 @@ impl Player {
         });
     }
 
-    pub(super) fn add_motion(&mut self, impulse: [f64; 3]) {
+    /// Pushes the server's idea of the player without telling the client.
+    pub(super) fn nudge(&mut self, impulse: [f64; 3]) {
         for (v, dv) in self.motion.velocity.iter_mut().zip(impulse) {
             *v += dv as f32;
         }
+    }
+
+    pub(super) fn add_motion(&mut self, impulse: [f64; 3]) {
+        self.nudge(impulse);
         self.send(&play::AddEntityMotion {
             entity_id: self.entity_id,
             impulse,

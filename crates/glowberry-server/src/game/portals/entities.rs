@@ -1,6 +1,8 @@
 //! Contact is detected during movement. Keep the tree in its original pools
 //! until the destination is ready so a save always sees one complete tree.
-use super::{Axis, BlockPos, ChunkPos, Dimension, Game, load_exit, portal, scaled_exit};
+use super::{
+    Axis, BlockPos, ChunkPos, Dimension, Game, gateways::Route, load_exit, portal, scaled_exit,
+};
 use crate::entity::{
     self, Slot,
     riding::{LeadTarget, Vehicle},
@@ -11,7 +13,9 @@ use glowberry_data::{Aabb, BlockState, block, property::AXIS};
 use smallvec::SmallVec;
 
 pub(in crate::game) fn pane(state: BlockState, pos: BlockPos) -> Option<Aabb> {
-    let (axis, low, high) = if state == block::END_PORTAL {
+    let (axis, low, high) = if state == block::END_GATEWAY {
+        (1, 0., 1.)
+    } else if state == block::END_PORTAL {
         (1, 6. / 16., 12. / 16.)
     } else if portal::is_portal(state) {
         (
@@ -41,9 +45,16 @@ pub(in crate::game) struct Crossing {
     from: Dimension,
     source: ChunkPos,
     to: Dimension,
-    gate: Option<portal::Gate>,
+    way: Way,
     held: [ChunkPos; 2],
     delay: u8,
+}
+
+/// What a crossing goes through.
+enum Way {
+    Nether(portal::Gate),
+    End,
+    Gateway(Route),
 }
 
 impl entity::Entities {
@@ -185,6 +196,16 @@ impl Game {
     pub(in crate::game) fn entity_portal(&mut self, slot: Slot, entry: Option<BlockPos>) -> bool {
         let timer = update_cooldown(&mut self.entities, slot, |t| t.saturating_sub(1));
         let Some(entry) = entry else { return false };
+        let is_gateway = self.world.block(entry) == block::END_GATEWAY;
+        if is_gateway
+            && (self.entities.parent(slot).is_some()
+                || !self
+                    .entities
+                    .bounds(slot)
+                    .is_some_and(|body| self.wake_gateway(entry, &body)))
+        {
+            return false;
+        }
         if timer > 0 {
             let ticks = duration(&self.entities, slot);
             update_cooldown(&mut self.entities, slot, |_| ticks);
@@ -194,7 +215,9 @@ impl Game {
             return false;
         }
         let from = self.dimension();
-        let (to, gate) = if self.world.block(entry) == block::END_PORTAL {
+        let (to, way) = if is_gateway {
+            (from, Way::Gateway(Route::new(entry)))
+        } else if self.world.block(entry) == block::END_PORTAL {
             if !self.shared.config.experimental_end {
                 return false;
             }
@@ -204,7 +227,7 @@ impl Game {
                 } else {
                     Dimension::End
                 },
-                None,
+                Way::End,
             )
         } else {
             let to = if from == Dimension::Nether {
@@ -215,7 +238,7 @@ impl Game {
             let Some(gate) = portal::Gate::around(|p| self.world.block(p), entry) else {
                 return false;
             };
-            (to, Some(gate))
+            (to, Way::Nether(gate))
         };
         let (id, _, [x, _, z]) = self.entities.identity(slot);
         let source = ChunkPos::containing(x, z);
@@ -225,7 +248,7 @@ impl Game {
             from,
             source,
             to,
-            gate,
+            way,
             held: [source; 2],
             // Counted at the end of each tick, this one included.
             delay: if at_once { 1 } else { 2 },
@@ -283,7 +306,13 @@ impl Game {
             return false;
         }
         self.enter(trip.to);
-        let (target, turn) = if let Some(gate) = trip.gate {
+        let (target, turn) = if let Way::Gateway(route) = &mut trip.way {
+            match self.follow_gateway(route, &mut trip.held) {
+                Err(()) => return true,
+                Ok(None) => return false,
+                Ok(Some(target)) => (target, 0.),
+            }
+        } else if let Way::Nether(gate) = trip.way {
             let exit = scaled_exit(pos, trip.from, trip.to, self.world.border());
             let other = match self.exit_gate(exit, gate.axis, &mut trip.held) {
                 Err(()) => return true,
@@ -337,8 +366,35 @@ impl Game {
         {
             return false;
         }
-        self.transfer_tree(trip.id, trip.from, trip.to, target, Some(turn));
+        if matches!(trip.way, Way::Gateway(_)) {
+            self.leave_gateway(root, target);
+        } else {
+            self.transfer_tree(trip.id, trip.from, trip.to, target, Some(turn));
+        }
         false
+    }
+
+    /// Takes a tree through a gateway, which keeps its speed.
+    fn leave_gateway(&mut self, root: Slot, target: [f64; 3]) {
+        let velocity = self.entities.velocity(root);
+        self.entities.put(root, target);
+        for (axis, speed) in velocity.into_iter().enumerate() {
+            self.entities.set_velocity(root, axis, speed);
+        }
+        let ticks = duration(&self.entities, root);
+        update_cooldown(&mut self.entities, root, |_| ticks);
+        self.settle_entity(root, None);
+        self.keep_exit(target);
+        self.views_changed |= root.pool() == entity::PEARLS;
+    }
+
+    /// Keeps the chunks round an exit loaded for a while.
+    fn keep_exit(&mut self, target: [f64; 3]) {
+        let center = ChunkPos::containing(target[0], target[2]);
+        self.entities.hold_exit(center, self.ticks);
+        for pos in (View { center, radius: 1 }).chunks() {
+            self.world.chunk(pos);
+        }
     }
 
     /// `portal` is how far a portal turns what it carries. Its exit chunks
@@ -426,12 +482,8 @@ impl Game {
         }
         self.untrack_entities(&gone);
         self.enter(to);
-        let center = ChunkPos::containing(target[0], target[2]);
         if portal.is_some() {
-            self.entities.hold_exit(center, self.ticks);
-            for pos in (View { center, radius: 1 }).chunks() {
-                self.world.chunk(pos);
-            }
+            self.keep_exit(target);
         }
         let mut seats = SmallVec::<[(i32, Slot); 4]>::new();
         for (value, id, parent) in moving {

@@ -175,7 +175,7 @@ impl Files {
             LevelFile::SavedData(path, data) => self.write_data(path, data),
             LevelFile::CommandStorage(path, data) => self.write_data(&path, data),
             LevelFile::Trader(data) => self.write_data(super::trader::FILE, data),
-            LevelFile::EndFight(data) => self.write_data(end_exit::FILE, *data),
+            LevelFile::EndFight(data) => self.write_data(dragon_fight::FILE, *data),
             LevelFile::Maps(save) => {
                 let dir = maps::DIRECTORY;
                 for id in save.first..=save.last {
@@ -606,11 +606,9 @@ impl World {
             .flatten()
             .map(|data| raids::Raids::decode(&data))
             .unwrap_or_default();
-        let exit = if dimension == Dimension::End {
-            end_exit::Exit::load(files.data(end_exit::FILE))
-        } else {
-            end_exit::Exit::IDLE
-        };
+        let fight = (dimension == Dimension::End)
+            .then(|| Fight::load(files.data(dragon_fight::FILE), seed))
+            .flatten();
         let io = Io::in_memory(files, dimension, terrain, seed, mobs.clone(), homes.clone());
         let mut world = Self::empty(
             dimension,
@@ -626,7 +624,7 @@ impl World {
         world.raids = raids;
         world.lodestones = lodestones;
         world.forced = forced;
-        world.end_exit = exit;
+        world.fight = fight;
         world.overworld = overworld;
         world.staged = staged;
         world.sea_level = sea_level;

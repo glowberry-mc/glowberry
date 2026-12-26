@@ -1,0 +1,313 @@
+//! What the End remembers of its dragon: whether there is one, how far a
+//! respawn has got and where the fountain stands. `game/dragon_fight.rs` acts
+//! on it. The End alone keeps this record, and drops it when it closes.
+
+use glowberry_nbt::{Compound, Tag};
+use glowberry_protocol::packets::block::BlockPos;
+use glowberry_terrain::random::{Legacy, Rng};
+
+use super::{ChunkPos, LevelFile, Request, World, block};
+use crate::entity::saved::{read_uuid, uuid_words};
+
+pub(super) const FILE: &str = "dimensions/minecraft/the_end/data/minecraft/ender_dragon_fight.dat";
+/// How many chunks either side of the middle one the fight takes in.
+const ARENA: i32 = 8;
+/// How many gateways a world's kills can open.
+const GATEWAYS: i32 = 20;
+
+/// How far four placed crystals have got in bringing the dragon back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Stage {
+    /// The crystals have only just been put down.
+    Start,
+    Preparing,
+    /// The spikes are rebuilt one after another.
+    Pillars,
+    Dragon,
+}
+
+impl Stage {
+    const NAMES: [(Self, &str); 4] = [
+        (Self::Start, "start"),
+        (Self::Preparing, "preparing_to_summon_pillars"),
+        (Self::Pillars, "summoning_pillars"),
+        (Self::Dragon, "summoning_dragon"),
+    ];
+}
+
+/// The part that is saved.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Record {
+    /// Nobody has looked over the island yet.
+    pub unseen: bool,
+    pub killed: bool,
+    pub killed_before: bool,
+    /// The dragon's UUID, or zero.
+    pub dragon: u128,
+    /// The middle of the fountain, level with its rim.
+    pub exit: Option<BlockPos>,
+    /// Which gateways are still to open. The last goes first.
+    pub gateways: Vec<u8>,
+    pub stage: Option<Stage>,
+    pub time: i32,
+    /// The crystals on the rim, kept even after they have gone.
+    pub crystals: Vec<u128>,
+    unknown: Compound,
+}
+
+impl Record {
+    fn new(seed: i64) -> Self {
+        let mut random = Legacy::new(seed);
+        let mut gateways: Vec<_> = (0..GATEWAYS as u8).collect();
+        for end in (1..gateways.len()).rev() {
+            gateways.swap(end, random.next_int_below(end as i32 + 1) as usize);
+        }
+        Self {
+            unseen: true,
+            killed: false,
+            killed_before: false,
+            dragon: 0,
+            exit: None,
+            gateways,
+            stage: None,
+            time: 0,
+            crystals: Vec::new(),
+            unknown: Compound::new(),
+        }
+    }
+
+    fn read(mut data: Compound, seed: i64) -> Self {
+        let new = Self::new(seed);
+        let flag = |key, usual| data.bool(key).unwrap_or(usual);
+        let record = Self {
+            unseen: flag("needs_state_scanning", true),
+            killed: flag("dragon_killed", false),
+            killed_before: flag("previously_killed", false),
+            dragon: read_uuid(&data, "dragon_uuid").unwrap_or(0),
+            exit: data
+                .int_array("exit_portal_location")
+                .and_then(|at| <[i32; 3]>::try_from(at).ok())
+                .map(|[x, y, z]| BlockPos::new(x, y, z)),
+            gateways: data.list("gateways").map_or(new.gateways, |list| {
+                list.iter()
+                    .filter_map(|tag| u8::try_from(tag.as_int()?).ok())
+                    .filter(|&gate| i32::from(gate) < GATEWAYS)
+                    .collect()
+            }),
+            stage: data.str("respawn_stage").and_then(|name| {
+                let known = Stage::NAMES.iter().find(|(_, it)| *it == name);
+                known.map(|&(stage, _)| stage)
+            }),
+            time: data.int("respawn_time").unwrap_or(0),
+            crystals: data.list("respawn_crystals").map_or(Vec::new(), |list| {
+                let uuid = |tag: &Tag| {
+                    let holder = Compound::new().with("uuid", tag.clone());
+                    read_uuid(&holder, "uuid")
+                };
+                list.iter().filter_map(uuid).collect()
+            }),
+            unknown: Compound::new(),
+        };
+        for key in [
+            "needs_state_scanning",
+            "dragon_killed",
+            "previously_killed",
+            "dragon_uuid",
+            "exit_portal_location",
+            "gateways",
+            "respawn_stage",
+            "respawn_time",
+            "respawn_crystals",
+        ] {
+            data.remove(key);
+        }
+        Self {
+            unknown: data,
+            ..record
+        }
+    }
+
+    pub(crate) fn write(&self) -> Compound {
+        let mut data = self.unknown.clone();
+        data.insert("needs_state_scanning", self.unseen);
+        data.insert("dragon_killed", self.killed);
+        data.insert("previously_killed", self.killed_before);
+        data.insert("respawn_time", self.time);
+        let gateways: Vec<_> = self
+            .gateways
+            .iter()
+            .map(|&it| Tag::Int(it.into()))
+            .collect();
+        data.insert("gateways", gateways);
+        if self.dragon != 0 {
+            data.insert("dragon_uuid", Tag::int_array(uuid_words(self.dragon)));
+        }
+        if let Some(BlockPos { x, y, z }) = self.exit {
+            data.insert("exit_portal_location", Tag::int_array(vec![x, y, z]));
+        }
+        if let Some(stage) = self.stage {
+            let (_, name) = Stage::NAMES.iter().find(|(it, _)| *it == stage).unwrap();
+            data.insert("respawn_stage", *name);
+        }
+        if !self.crystals.is_empty() {
+            let uuids = self.crystals.iter();
+            let uuids: Vec<_> = uuids.map(|&it| Tag::int_array(uuid_words(it))).collect();
+            data.insert("respawn_crystals", uuids);
+        }
+        data
+    }
+}
+
+pub(crate) struct Fight {
+    pub record: Record,
+    saved: Option<Record>,
+    /// Ticks since the End opened.
+    pub ticks: u32,
+    /// Who is near enough to see the bar, whether or not there is one.
+    pub viewers: Vec<i32>,
+    pub bar: uuid::Uuid,
+    pub shown: bool,
+    pub progress: f32,
+    /// The dragon's own name, if it has one.
+    pub title: Option<Tag>,
+    /// Whether the arena is held, and whether every chunk of it is in.
+    pub held: bool,
+    pub settled: bool,
+    /// Ticks since its dragon was last about.
+    pub missing: u32,
+    /// Crystals over the spikes when they were last counted, and the ticks
+    /// since then.
+    pub crystals: u32,
+    pub counted: u32,
+}
+
+impl Fight {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn open(world: &std::path::Path, seed: i64) -> Option<Box<Self>> {
+        let saved = glowberry_anvil::world_state::read_saved_data(&world.join(FILE))
+            .map_err(|error| error.to_string())
+            .and_then(|file| match file {
+                Some((_, version)) if version != glowberry_data::WORLD_VERSION => {
+                    Err(format!("unsupported data version {version}"))
+                }
+                _ => Ok(file.map(|(data, _)| data)),
+            });
+        Self::load(saved, seed)
+    }
+
+    /// `None` leaves the End without a fight, as when its file can't be read.
+    pub(super) fn load(saved: Result<Option<Compound>, String>, seed: i64) -> Option<Box<Self>> {
+        let saved = saved
+            .inspect_err(|error| {
+                tracing::warn!("leaving the dragon fight alone, cannot read {FILE}: {error}");
+            })
+            .ok()?
+            .map(|data| Record::read(data, seed));
+        Some(Box::new(Self {
+            record: saved.clone().unwrap_or_else(|| Record::new(seed)),
+            saved,
+            ticks: 0,
+            viewers: Vec::new(),
+            bar: crate::host::uuid(),
+            shown: false,
+            progress: 1.,
+            title: None,
+            held: false,
+            settled: false,
+            missing: 0,
+            crystals: 0,
+            counted: 0,
+        }))
+    }
+
+    /// Whether its chunks stay loaded, which goes on after the dragon's death.
+    pub(crate) fn holds_arena(&self) -> bool {
+        !self.viewers.is_empty()
+    }
+
+    pub(crate) fn arena() -> super::View {
+        super::View {
+            center: ChunkPos { x: 0, z: 0 },
+            radius: ARENA,
+        }
+    }
+}
+
+impl World {
+    /// Asks for whatever is missing of the arena. True once it is all in.
+    pub(crate) fn load_arena(&mut self) -> bool {
+        let mut ready = true;
+        for x in -ARENA..=ARENA {
+            for z in -ARENA..=ARENA {
+                let pos = ChunkPos { x, z };
+                ready &= self.chunk(pos).is_some() && self.has_entity_chunk(pos);
+            }
+        }
+        ready
+    }
+
+    /// The height of a portal block that somebody could leave through.
+    pub(crate) fn open_exit(&self) -> Option<i32> {
+        (-ARENA..=ARENA)
+            .flat_map(|x| (-ARENA..=ARENA).map(move |z| ChunkPos { x, z }))
+            .filter_map(|pos| Some((pos, self.loaded(pos)?)))
+            .flat_map(|(pos, chunk)| {
+                let entities = chunk.block_entities.iter();
+                entities.map(move |entity| entity.pos.world_pos(pos))
+            })
+            .find(|&at| self.block(at) == block::END_PORTAL)
+            .map(|at| at.y)
+    }
+
+    pub(super) fn save_fight(&mut self) {
+        let Some(fight) = &mut self.fight else {
+            return;
+        };
+        if fight.saved.as_ref() != Some(&fight.record) {
+            fight.saved = Some(fight.record.clone());
+            let data = Box::new(fight.record.write());
+            self.io.send(Request::File(LevelFile::EndFight(data)));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_record_survives_a_save() {
+        let mut record = Record::new(42);
+        assert_eq!(Record::read(record.write(), 7), record);
+        record.unseen = false;
+        record.killed = true;
+        record.killed_before = true;
+        record.dragon = 0x1234_5678_9abc_def0_1234_5678_9abc_def0;
+        record.exit = Some(BlockPos::new(0, 61, 0));
+        record.gateways.pop();
+        record.stage = Some(Stage::Pillars);
+        record.time = 17;
+        record.crystals = vec![1, u128::MAX, 3, 4];
+        record.unknown.insert("later", 1);
+        assert_eq!(Record::read(record.write(), 7), record);
+    }
+
+    #[test]
+    fn a_found_exit_saves_as_in_vanilla() {
+        let Ok(dir) = std::env::var("GLOWBERRY_END_PROBE") else {
+            return;
+        };
+        let path = std::path::Path::new(&dir)
+            .join("worlds/explosion")
+            .join(FILE);
+        let (expected, version) = glowberry_anvil::world_state::read_saved_data(&path)
+            .unwrap()
+            .unwrap();
+        assert_eq!(version, glowberry_data::WORLD_VERSION);
+        let mut record = Record::new(0);
+        record.unseen = false;
+        record.killed = true;
+        record.killed_before = true;
+        assert_eq!(record.write(), expected);
+    }
+}

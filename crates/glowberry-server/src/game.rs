@@ -48,7 +48,7 @@ use crate::{
     rng::Rng,
     vitals::Vitals,
     world::{
-        Dimension, FastSet, View, World,
+        Dimension, FastSet, Fight, View, World,
         chunk::{ChunkPacket, ChunkPos},
         vibrations::Cause,
     },
@@ -94,6 +94,7 @@ mod crystals;
 mod cushions;
 mod death_protection;
 mod dimensions;
+mod dragon_fight;
 mod edits;
 pub(crate) mod effects;
 #[cfg(any(test, feature = "embedded"))]
@@ -2808,6 +2809,7 @@ impl Game {
         if pass {
             if self.place_wall_entity(index, pos, hit.face, packet.hand)
                 || self.place_cushion(index, hit, packet.hand)
+                || self.place_crystal(index, pos, packet.hand)
                 || self.place_stand(index, hit, packet.hand)
             {
                 return;
@@ -3065,9 +3067,6 @@ impl Game {
                 } else {
                     self.world.tick_at(time);
                 }
-                if self.world.needs_end_exit() && !self.players.is_empty() {
-                    self.prepare_end_exit();
-                }
             }
             self.tick_dimension();
             if self.guest.is_some() {
@@ -3170,6 +3169,7 @@ impl Game {
         if still {
             self.tick_player_mounts();
         } else {
+            self.tick_fight();
             self.tick_entities();
             self.tick_lightning();
         }
@@ -3299,7 +3299,7 @@ impl Game {
         self.entities
             .portal_exits
             .retain(|&(_, expires)| expires > self.ticks);
-        let hold_exit = self.holds_end_exit();
+        let hold_arena = self.holds_arena();
         // Only one dolphin's search is out at a time.
         let guide = self.entities.guides.values().find_map(Guide::load_view);
         if self.entities.guide_view != guide {
@@ -3329,12 +3329,9 @@ impl Game {
                 .chain(self.later.iter().flat_map(|c| c.views(self.dimension())))
                 .chain(guide)
                 .chain(self.world.chest_views());
-            // Keep outstanding fountain requests through player view changes.
-            let exit = hold_exit.then_some(View {
-                center: ChunkPos { x: 0, z: 0 },
-                radius: 1,
-            });
-            let mut views: Vec<_> = views.chain(exit).collect();
+            // Keep the arena's outstanding requests through player view changes.
+            let arena = hold_arena.then(Fight::arena);
+            let mut views: Vec<_> = views.chain(arena).collect();
             if changed {
                 self.world.forced.refresh(&views);
             }

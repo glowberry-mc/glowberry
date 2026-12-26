@@ -15,9 +15,10 @@ the old one.
 Run `tools/azbot/run-end.sh --end <server> <bot>` from the repository root
 to check both trips through an End portal. The [End test](src/end.rs)
 checks the obsidian platform, End stone, a crystal on its spike and the
-generated fountain. It enters the exit and acknowledges the credits. The
-second trip skips them. Use `--end-eye` to check a thrown eye on a normal
-world as well.
+closed fountain. It kills the dragon with a command, enters the exit it opens
+and acknowledges the credits. The second trip skips them. Use `--end-eye` to check a thrown eye on a normal
+world as well. The [dragon test](src/dragon.rs) stays for the fight: the bar, a
+crystal, the kill and what it leaves, then a gateway both ways after a restart.
 
 In the [hopper test](src/hopper.rs), the bot builds a smelting line. Hoppers
 feed raw iron and coal into a furnace. The test fails if an iron ingot never

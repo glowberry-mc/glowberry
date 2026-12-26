@@ -51,6 +51,8 @@ pub(crate) struct HitSource {
     pub thrust: Option<[f64; 2]>,
     /// Where it came from, if that isn't where whoever did it stands.
     pub position: Option<[f64; 3]>,
+    /// The part of the body it struck, from one, or zero for the whole.
+    pub part: u8,
     /// From a command, which can hit a mob without hurting it.
     pub ordered: bool,
 }
@@ -73,11 +75,18 @@ impl HitSource {
 #[derive(Clone, Copy)]
 enum Target {
     Player(usize),
-    Mob(Slot),
+    /// With the part of its body that was hit.
+    Mob(Slot, u8),
     Crystal(Slot),
     Stand(Slot),
     /// A frame, a painting or a cushion.
     Fixture(Slot),
+}
+
+/// The middle of the bottom of a box, where whatever has it stands.
+pub(super) fn foot(bounds: &Aabb) -> [f64; 3] {
+    let middle = |axis: usize| (bounds.min[axis] + bounds.max[axis]) / 2.;
+    [middle(0), bounds.min[1], middle(2)]
 }
 
 impl Game {
@@ -520,8 +529,12 @@ impl Game {
         self.entities.visit_sections(&area, |slot| {
             if Entities::is_mob(slot) {
                 let mob = self.entities.mob(slot);
-                if mob.health > 0.0 && mob.death_ticks < 20 && !(skip_owner && mob.id == owner_id) {
-                    consider(Target::Mob(slot), mob.id, mob.pos, mob.bbox());
+                if mob.health > 0.0
+                    && mob.death_ticks < 20
+                    && mob.ty.hooks.parts.is_none()
+                    && !(skip_owner && mob.id == owner_id)
+                {
+                    consider(Target::Mob(slot, 0), mob.id, mob.pos, mob.bbox());
                 }
             } else if slot.pool() == crate::entity::CRYSTALS
                 && let Some(bounds) = self.entities.bounds(slot)
@@ -539,6 +552,13 @@ impl Game {
             {
                 let (id, _, pos) = self.entities.identity(slot);
                 consider(Target::Fixture(slot), id, pos, bounds);
+            }
+        });
+        self.entities.visit_parts(&area, |slot, part, bounds| {
+            let id = self.entities.mob(slot).id;
+            if !(skip_owner && id == owner_id) {
+                let pos = foot(&bounds);
+                consider(Target::Mob(slot, part), id + i32::from(part), pos, bounds);
             }
         });
         let arrow = self.entities.arrow_mut(slot);
@@ -561,7 +581,7 @@ impl Game {
                 false,
                 None,
             );
-            if let Target::Mob(mob) = target
+            if let Target::Mob(mob, _) = target
                 && self.deflects(super::effects::Living::Mob(mob))
             {
                 let spin = 170. + self.rng.next_f32() * 20.;
@@ -644,9 +664,9 @@ impl Game {
                 self.entities.identity(slot).0,
                 self.entities.saved_fields(slot).0,
             ),
-            Target::Mob(slot) => {
+            Target::Mob(slot, part) => {
                 let mob = self.entities.mob(slot);
-                (mob.id, mob.type_id.name())
+                (mob.id + i32::from(part), mob.type_id.name())
             }
         };
         let attacker = owner.and_then(|(id, _, _, player)| {
@@ -664,7 +684,7 @@ impl Game {
                     .enchantment_context(self)
                     .event
             }
-            Target::Mob(slot) => {
+            Target::Mob(slot, _) => {
                 super::effects::Living::Mob(slot)
                     .enchantment_context(self)
                     .event
@@ -731,6 +751,10 @@ impl Game {
             direct: Some(id),
             direction: Some([x, z]),
             push,
+            part: match target {
+                Target::Mob(_, part) => part,
+                _ => 0,
+            },
             ..HitSource::default()
         };
         let damage = arrow.damage(context, &mut self.rng);
@@ -758,7 +782,11 @@ impl Game {
                 let blow = self.blow_by(source.cause.map(|(id, _)| id), Force::Hit);
                 self.knock(victim, blow)
             }
-            Target::Mob(victim) => {
+            // A part takes the damage and nothing else that comes with an arrow.
+            Target::Mob(victim, 1..) => {
+                self.damage_mob_from(victim, damage, kind.registry_name(), source, 0, false)
+            }
+            Target::Mob(victim, 0) => {
                 let mob = self.entities.mob_mut(victim);
                 let previous_fire = mob.fire;
                 if burning {
@@ -800,7 +828,7 @@ impl Game {
                     Target::Player(i) => {
                         self.channel(slot, self.players[i].position, Some(context))
                     }
-                    Target::Mob(mob) => {
+                    Target::Mob(mob, _) => {
                         self.channel(slot, self.entities.mob(mob).pos, Some(context))
                     }
                     Target::Stand(stand) => {
@@ -816,7 +844,7 @@ impl Game {
             let ammunition = self.entities.arrow(slot).stack.clone();
             let living = match target {
                 Target::Player(index) => Some(super::effects::Living::Player(index)),
-                Target::Mob(slot) => Some(super::effects::Living::Mob(slot)),
+                Target::Mob(slot, _) => Some(super::effects::Living::Mob(slot)),
                 Target::Stand(slot) => Some(super::effects::Living::Stand(slot)),
                 Target::Crystal(_) | Target::Fixture(_) => None,
             };

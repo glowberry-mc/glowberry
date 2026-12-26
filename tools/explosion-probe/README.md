@@ -31,7 +31,7 @@ Use fresh directories outside the checkout for both runs.
 
 ```sh
 tools/run-java.sh tools/explosion-probe/ExplosionProbe.java "$ref/fight" end active
-GLOWBERRY_END_PROBE="$ref/fight" cargo test -p glowberry-server --lib -- game::crystals world::end_exit game::portals::end
+GLOWBERRY_END_PROBE="$ref/fight" cargo test -p glowberry-server --lib -- game::crystals world::dragon_fight game::portals::end
 tools/run-java.sh tools/explosion-probe/ExplosionProbe.java "$ref/torch" end torch
 ```
 

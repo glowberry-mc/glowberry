@@ -23,6 +23,7 @@ pub mod bench;
 pub(crate) mod catalysts;
 pub mod chunk;
 mod chunks;
+pub(crate) mod gateways;
 mod powers;
 pub(crate) mod springs;
 pub(crate) mod vibrations;
@@ -31,11 +32,11 @@ mod bonus_chest;
 mod claims;
 pub(crate) mod debug;
 mod dimension;
+mod dragon_fight;
 #[cfg(any(test, feature = "embedded"))]
 pub(crate) mod embedded;
-mod end_exit;
 pub(crate) mod forced;
-pub(crate) use end_exit::EXIT_CHUNKS;
+pub(crate) use dragon_fight::{Fight, Stage};
 pub(crate) mod entity_homes;
 pub(crate) mod entity_storage;
 pub mod flat;
@@ -308,6 +309,7 @@ pub enum InventoryTick {
     Sculk,
     Beacon(BeaconTick),
     Conduit(ConduitTick),
+    Gateway,
     Idle,
 }
 
@@ -632,7 +634,8 @@ pub struct World {
     pub(crate) forced: forced::Forced,
     pub(crate) claims: claims::Claims,
     pub(crate) raids: raids::Raids,
-    end_exit: end_exit::Exit,
+    /// The End's dragon, where there is an End to have one.
+    pub(crate) fight: Option<Box<Fight>>,
     /// Only non-empty entity chunks and read errors need a game-thread reply.
     entities_read: Vec<(ChunkPos, Result<Box<EntityRead>, ()>)>,
     /// `None` while the game thread is working in another dimension.
@@ -1028,7 +1031,7 @@ impl World {
             world.lodestones = lodestones::Lodestones::read(&self.dir, dimension);
             world.forced = forced::Forced::read(&self.dir, dimension);
             if dimension == Dimension::End {
-                world.end_exit = end_exit::Exit::read(&self.dir);
+                world.fight = Fight::open(&self.dir, state.seed);
             }
             world.staged = staged;
             world.sea_level = sea_level;
@@ -1104,7 +1107,7 @@ impl World {
             raids: Default::default(),
             lodestones: Default::default(),
             forced: Default::default(),
-            end_exit: end_exit::Exit::IDLE,
+            fight: None,
             entities_read: Vec::new(),
             state: None,
         }
@@ -2353,7 +2356,10 @@ impl World {
                             local,
                             BlockEntityData::Jigsaw(Box::new(structure::Jigsaw::new())),
                         ),
-                        "minecraft:brushable_block" | "minecraft:beacon" | "minecraft:conduit" => {
+                        "minecraft:brushable_block"
+                        | "minecraft:beacon"
+                        | "minecraft:conduit"
+                        | gateways::ID => {
                             let data = glowberry_nbt::Compound::new()
                                 .with("id", kind.name())
                                 .with("x", pos.x)
@@ -2419,6 +2425,7 @@ impl World {
                     self.inventory_tickers.push(ticker);
                 } else if state == block::BEACON
                     || state.block() == block::CONDUIT.block()
+                    || state == block::END_GATEWAY
                     || (state.block() == block::JUKEBOX.block()
                         && state.get(HAS_RECORD) == Some(true))
                 {
@@ -2726,6 +2733,13 @@ impl World {
         let hopper = match &entry.data {
             BlockEntityData::Sensor(_) => return Some(InventoryTick::Sensor),
             BlockEntityData::Catalyst(_) => return Some(InventoryTick::Sculk),
+            BlockEntityData::Gateway(gateway) => {
+                return Some(if gateway.tick() {
+                    InventoryTick::Gateway
+                } else {
+                    InventoryTick::Idle
+                });
+            }
             BlockEntityData::Display(d) if d.contents.playing() => {
                 use crate::block_entity::display::Contents;
                 let Contents::Disc {
@@ -3059,7 +3073,7 @@ impl World {
     /// Queue the dimension's changed landmark files in save order. The
     /// End's fight state travels with its own chunks, even on shutdown.
     fn save_landmarks(&mut self) {
-        self.save_end_exit();
+        self.save_fight();
         if let Some(data) = self.lodestones.snapshot() {
             self.io
                 .send(Request::SaveDimensionData(lodestones::FILE, data));

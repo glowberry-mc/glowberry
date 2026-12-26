@@ -67,17 +67,22 @@ Light an obsidian frame (from 2x3 up to 21 a side) with flint and steel or a fir
 
 Fill all twelve inward-facing frames of a stronghold portal with eyes of ender to open it. Throw an eye in the overworld to see which way to go: it flies towards the nearest stronghold in a normal world with structures enabled, then drops or shatters.
 
-With `GLOWBERRY_EXPERIMENTAL_END=true`, stepping into the portal takes you to the obsidian arrival platform in the End. An exit portal returns you to your respawn point and shows the credits on your first trip back. Like the Nether, the End opens on demand.
+With `GLOWBERRY_EXPERIMENTAL_END=true`, stepping into the portal takes you to the obsidian arrival platform in the End. Like the Nether, the End opens on demand.
 
-Each of the ten obsidian spikes on the central island has a crystal. Iron cages protect two of them. Hitting a crystal or shooting it with an arrow sets off an explosion. A blast can break nearby crystals without triggering more explosions. Beyond the void ring are the outer islands, chorus plants and return gateways.
+- **The dragon.** It waits over the central island on your first visit, with its bar and music for everyone within 192 blocks. It circles, charges, spits fireballs that leave harmful breath behind, and lands on the fountain to breathe at whoever is near. Its wings throw you, its head bites and it flies through most blocks while `mob_griefing` is on. Its head takes full damage and the rest of it about a quarter. Arrows do nothing to it while it sits.
+- **Crystals.** Each of the ten obsidian spikes has one, two of them behind iron bars. The dragon heals from the nearest. Any hit sets off an explosion, and breaking the one it is feeding on hurts the dragon.
+- **Its death.** The dragon burns away over ten seconds and drops 12,000 points of experience the first time and 500 after that. The exit opens, an egg appears on it once per world and one of twenty gateways opens round the island. The exit takes you to your respawn point, after the credits the first time.
+- **Another round.** Put an End crystal on each side of the open exit to bring the dragon back and rebuild the spikes. Crystals go on obsidian and bedrock, by hand only, as in vanilla.
+- **Gateways.** Players, mobs, items, pearls, boats and whoever rides them can go out to the islands and back. The first trip through a gateway finds an island a thousand blocks out, or makes a small one, without holding up the game.
+- **Leaving.** The fight waits while nobody is there. It carries on after a restart, even halfway through a death or a respawn, and moves both ways between Glowberry and vanilla.
 
-The exit opens on your first visit so you can get home without fighting the dragon. Removing it is permanent, even across restarts. **Once the exit opens, vanilla treats the save as a previous dragon kill.** Vanilla will not spawn the first dragon or award an egg, and neither will Glowberry once the dragon fight arrives.
+Beyond the void ring are the outer islands, chorus plants and return gateways. End cities and shulkers are still to come.
 
-Use a fresh test world. Previously saved void chunks stay void. End cities, the dragon fight, placing crystals to respawn the dragon, central gateways and gateway travel are still to come. Only direct attacks, arrows and explosions damage crystals so far.
+Use a fresh test world. Previously saved void chunks stay void. A world that an older Glowberry opened the End in counts as one where the dragon is already dead, as it does in vanilla: respawn it with four crystals.
 
 ## Mobs and entities
 
-Farm animals, villagers, cod, salmon, tropical fish, pufferfish, squid, glow squid, axolotls, tadpoles, zombies, frostbite, creepers, skeletons, strays, spiders, cave spiders, slimes, sulphur cubes, endermen, piglins, piglin brutes, zombified piglins, hoglins, zoglins, arrows, ice balls, End crystals, item frames, paintings, cushions, armour stands, displays, interactions, markers, falling blocks, dropped items and experience orbs load and save in each dimension's vanilla entity regions. Unsupported entities and passenger trees stay untouched in the world files for vanilla to load again.
+Farm animals, villagers, cod, salmon, tropical fish, pufferfish, squid, glow squid, axolotls, tadpoles, zombies, frostbite, creepers, skeletons, strays, spiders, cave spiders, slimes, sulphur cubes, endermen, ender dragons, piglins, piglin brutes, zombified piglins, hoglins, zoglins, arrows, ice balls, End crystals, item frames, paintings, cushions, armour stands, displays, interactions, markers, falling blocks, dropped items and experience orbs load and save in each dimension's vanilla entity regions. Unsupported entities and passenger trees stay untouched in the world files for vanilla to load again.
 
 Operators can use `/kill @e[type=pig]` to kill loaded pigs or `/kill @e[type=item]` to clear dropped items. **`/kill @e` includes players across all open dimensions.** Add a distance such as `distance=..16` to stay within 16 blocks in the current dimension. With `mob_drops` on, mobs drop their usual loot and can drop experience if a player hit them recently. Unsupported entities and passenger trees are outside the simulation and `/kill` leaves them alone.
 

@@ -260,9 +260,9 @@ impl LevelFile {
                 ),
             ),
             Self::EndFight(data) => (
-                super::end_exit::FILE,
+                super::dragon_fight::FILE,
                 glowberry_anvil::world_state::write_saved_data(
-                    &world.join(super::end_exit::FILE),
+                    &world.join(super::dragon_fight::FILE),
                     data,
                     glowberry_data::WORLD_VERSION,
                 ),

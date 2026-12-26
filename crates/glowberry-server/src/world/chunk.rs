@@ -33,7 +33,9 @@ pub struct Section {
 }
 
 fn is_portal(state: BlockState) -> bool {
-    state == block::END_PORTAL || state.block() == block::NETHER_PORTAL.block()
+    state == block::END_PORTAL
+        || state == block::END_GATEWAY
+        || state.block() == block::NETHER_PORTAL.block()
 }
 
 impl Section {
@@ -271,6 +273,10 @@ pub struct Chunk {
 }
 
 impl Chunk {
+    pub fn is_bare(&self) -> bool {
+        self.sections.iter().all(|section| section.non_air == 0)
+    }
+
     pub fn has_portals(&self, low: i32, high: i32) -> bool {
         let bottom = self.min_y() >> 4;
         (low..=high).any(|y| {

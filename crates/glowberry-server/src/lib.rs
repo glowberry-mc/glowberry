@@ -186,9 +186,7 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
     config.bonus_chest = std::env::args_os().any(|arg| arg == "--bonusChest");
     if config.experimental_end {
         world::enable_experimental_end();
-        warn!(
-            "Experimental End enabled. The exit opens without a dragon fight. Saved void chunks stay void."
-        );
+        warn!("Experimental End enabled. End cities never start. Saved void chunks stay void.");
     }
     if pregen {
         if let Err(message) = content::open(eula, None, linked.as_ref(), None) {

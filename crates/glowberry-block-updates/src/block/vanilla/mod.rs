@@ -650,6 +650,7 @@ pub fn item_placement(item: ItemId, block_count: usize) -> ItemPlacement {
         "minecraft:item_frame" | "minecraft:glow_item_frame" | "minecraft:painting" => {
             return ItemPlacement::Action(ItemAction::Hang);
         }
+        "minecraft:end_crystal" => return ItemPlacement::Action(ItemAction::Crystal),
         _ => {}
     }
     if item.default_component("minecraft:cushion/color").is_some() {

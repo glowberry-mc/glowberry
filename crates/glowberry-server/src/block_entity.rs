@@ -9,6 +9,7 @@
 
 use crate::world::{
     catalysts::{self, Catalyst},
+    gateways::{self, Gateway},
     springs::{self, Spring},
 };
 use std::{
@@ -144,7 +145,7 @@ impl StorageKind {
 
 /// Unsaved tick state. Atomic so the IO worker can share a chunk snapshot
 /// while the game thread advances a timer without a copy or dirty mark.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct TickScratch(std::sync::atomic::AtomicU16);
 
 impl TickScratch {
@@ -585,6 +586,7 @@ pub enum BlockEntityData {
     Sensor(crate::world::vibrations::Sensor),
     Catalyst(Catalyst),
     Spring(Spring),
+    Gateway(Box<Gateway>),
     Moving(MovingBlock),
     EndPortal,
     Sign(Box<Sign>),
@@ -608,6 +610,7 @@ impl BlockEntityData {
             Self::Sensor(sensor) => sensor.extra(),
             Self::Catalyst(catalyst) => catalyst.extra(),
             Self::Spring(spring) => spring.extra(),
+            Self::Gateway(gateway) => gateway.extra(),
             Self::Beacon(beacon) => beacon.extra.as_deref(),
             Self::Conduit(nbt, _) | Self::Unmodelled(nbt) => Some(nbt),
             _ => None,
@@ -675,14 +678,7 @@ impl BlockEntityData {
                 }
                 ("minecraft:skull", update)
             }
-            // A client draws a gateway's beam from its data.
-            Self::Unmodelled(nbt) if nbt.str("id") == Some("minecraft:end_gateway") => {
-                let mut update = (**nbt).clone();
-                for key in ["id", "x", "y", "z", "keepPacked", "components"] {
-                    update.remove(key);
-                }
-                ("minecraft:end_gateway", update)
-            }
+            Self::Gateway(gateway) => (gateways::ID, gateway.show(Compound::new())),
             Self::Structure(block) => (structure::STRUCTURE, block.write(Compound::new())),
             Self::Jigsaw(block) => (structure::JIGSAW, block.write(Compound::new())),
             Self::Test(block) => (structure::TEST, block.write(Compound::new())),
@@ -709,6 +705,7 @@ impl BlockEntityData {
                 | Self::Sensor(_)
                 | Self::Beacon(..)
                 | Self::Conduit(..)
+                | Self::Gateway(_)
                 | Self::Campfire(_)
                 | Self::Storage(StorageBlockEntity {
                     kind: StorageKind::Hopper | StorageKind::BrewingStand | StorageKind::Crafter,
@@ -769,6 +766,8 @@ impl BlockEntityData {
             Self::Catalyst(Catalyst::load(*nbt))
         } else if id == springs::ID {
             Self::Spring(Spring::load(*nbt))
+        } else if id == gateways::ID {
+            Self::Gateway(Box::new(Gateway::load(*nbt)))
         } else if id == COMPARATOR_ID {
             Self::Comparator(nbt.int("OutputSignal").unwrap_or(0).clamp(0, 15) as u8)
         } else if id == MOVING_ID
@@ -1025,6 +1024,7 @@ impl BlockEntityData {
             Self::Sensor(sensor) => sensor.save(base(sensor.id())),
             Self::Catalyst(catalyst) => catalyst.save(base(catalysts::ID)),
             Self::Spring(spring) => spring.save(base(springs::ID), time),
+            Self::Gateway(gateway) => gateway.save(base(gateways::ID)),
             Self::Comparator(output) => {
                 base(COMPARATOR_ID).with("OutputSignal", i32::from(*output))
             }
@@ -1105,6 +1105,9 @@ pub fn write_chunk_block_entities(block_entities: &[BlockEntity], out: &mut Byte
                 .map(|id| id as i32),
             BlockEntityData::Spring(_) => StaticRegistry::get("minecraft:block_entity_type")
                 .and_then(|r| r.id_of(springs::ID))
+                .map(|id| id as i32),
+            BlockEntityData::Gateway(_) => StaticRegistry::get("minecraft:block_entity_type")
+                .and_then(|r| r.id_of(gateways::ID))
                 .map(|id| id as i32),
             BlockEntityData::Comparator(_) => StaticRegistry::get("minecraft:block_entity_type")
                 .and_then(|r| r.id_of(COMPARATOR_ID))

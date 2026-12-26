@@ -64,6 +64,7 @@ mod world;
 mod writing;
 pub(super) use arguments::Origin;
 pub(crate) use arguments::{json_to_nbt, normalise_id};
+pub(super) use place::draw;
 pub(super) use vanilla::change_game_mode;
 pub(crate) use writing::tidy_text;
 pub(super) use writing::{decorate, resolve_book, resolve_words};
