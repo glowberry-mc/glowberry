@@ -315,21 +315,48 @@ pub fn worlds(left: &Path, right: &Path, square: Square) -> Result<Report> {
             }
             let ours = entities(&mut entity_chunks[0], (cx, cz), &boxes)?;
             let theirs = entities(&mut entity_chunks[1], (cx, cz), &boxes)?;
-            let all: BTreeSet<&String> = ours.iter().chain(&theirs).collect();
-            for entity in all {
-                let differs = !ours.contains(entity) || !theirs.contains(entity);
-                result.entities.record(differs);
-                if differs {
-                    let side = if ours.contains(entity) {
-                        "left"
-                    } else {
-                        "right"
-                    };
-                    example(format!("entity only on the {side}: {entity}"));
-                }
-            }
+            compare_entities(&ours, &theirs, &mut result.entities, &mut example);
         }
         report.shared.push(result);
     }
     Ok(report)
+}
+
+fn compare_entities(
+    ours: &[String],
+    theirs: &[String],
+    counts: &mut Match,
+    mut example: impl FnMut(String),
+) {
+    // The two lists are sorted, so each match consumes exactly one copy.
+    let mut right = theirs.iter().peekable();
+    for entity in ours {
+        while let Some(extra) = right.next_if(|other| *other < entity) {
+            counts.record(true);
+            example(format!("entity only on the right: {extra}"));
+        }
+        let missing = right.next_if_eq(&entity).is_none();
+        counts.record(missing);
+        if missing {
+            example(format!("entity only on the left: {entity}"));
+        }
+    }
+    for extra in right {
+        counts.record(true);
+        example(format!("entity only on the right: {extra}"));
+    }
+}
+
+#[test]
+fn repeated_entities_count_once_per_copy() {
+    let left = ["a", "a", "b", "c", "c"].map(String::from);
+    let right = ["a", "b", "b", "c", "c"].map(String::from);
+    let mut counts = Match::default();
+    let mut examples = Vec::new();
+    compare_entities(&left, &right, &mut counts, |line| examples.push(line));
+    assert_eq!((counts.total, counts.mismatches), (6, 2));
+    assert_eq!(
+        examples,
+        ["entity only on the left: a", "entity only on the right: b"]
+    );
 }
