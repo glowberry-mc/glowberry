@@ -698,6 +698,32 @@ public final class FireProbe {
         }
     }
 
+    static void weather(ServerLevel level) throws Exception {
+        var cycle = ServerLevel.class.getDeclaredMethod("advanceWeatherCycle");
+        cycle.setAccessible(true);
+        var data = level.getWeatherData();
+        data.setClearWeatherTime(0);
+        level.getGameRules().set(GameRules.ADVANCE_WEATHER, true, level.getServer());
+        for (boolean thunder : List.of(false, true)) {
+            for (boolean active : List.of(false, true)) {
+                int low = Integer.MAX_VALUE, high = 0;
+                level.getRandom().setSeed(42);
+                data.setRaining(active);
+                data.setThundering(active);
+                // Force just one timer to draw on each step.
+                for (int i = 0; i < 3000000; i++) {
+                    data.setRainTime(thunder ? 2 : 0);
+                    data.setThunderTime(thunder ? 0 : 2);
+                    cycle.invoke(level);
+                    int ticks = thunder ? data.getThunderTime() : data.getRainTime();
+                    low = Math.min(low, ticks);
+                    high = Math.max(high, ticks);
+                }
+                out.printf("%s %b %d %d%n", thunder ? "thunder" : "rain", active, low, high);
+            }
+        }
+    }
+
     static void storms(GameTestServer server) throws Exception {
         ready(server.overworld());
         for (int limit : new int[]{0, 1, 4, 8}) surface("snowy_plains", true, limit);
@@ -729,6 +755,7 @@ public final class FireProbe {
                 out = new PrintWriter(stream);
                 if (args[0].equals("plots")) plots(server);
                 else if (args[0].equals("storm")) storms(server);
+                else if (args[0].equals("weather")) weather(server.overworld());
                 else {
                     ready(server.overworld());
                     if (!world.getBlockState(P).is(Blocks.FIRE)) throw new IllegalStateException("Fire not restored");

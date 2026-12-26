@@ -44,6 +44,12 @@ ticks with `tools/azbot/run-e2e.sh fire <server> <bot>`.
 
 ## Storms
 
+The `weather` replay samples three million draws per timer and state from
+seed 42. Each step resets one timer to zero and keeps the other running.
+The minimum and maximum in `fire.txt` include both endpoints. Run
+`tools/replays.sh record <directory> weather` and then
+`tools/replays.sh run <directory> weather`.
+
 Use a separate fresh directory for storm plots.
 
 ```sh

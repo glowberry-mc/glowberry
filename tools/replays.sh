@@ -55,6 +55,7 @@ add streams 'tools/run-java.sh tools/fluid-probe/StreamProbe.java $D all' 'GLOWB
 add rivers 'tools/run-java.sh tools/fluid-probe/RiverProbe.java $D all' 'GLOWBERRY_RIVER_TRACE=$D/rivers.txt' rivers_match_vanilla
 add gravity 'tools/gravity-probe/run.sh $D' 'GLOWBERRY_GRAVITY_TRACE=$D/vanilla.txt' vanilla_gravity_and_decay
 add fire 'tools/fire-probe/run.sh $D' 'GLOWBERRY_FIRE_TRACE=$D/fire.txt' matches_vanilla_fire_trace
+add weather 'tools/run-java.sh tools/fire-probe/FireProbe.java $D weather' 'GLOWBERRY_WEATHER_TRACE=$D/fire.txt' weather_intervals
 add storm 'tools/fire-probe/run.sh $D storm' 'GLOWBERRY_STORM_TRACE=$D/fire.txt' matches_vanilla_storm_trace
 add light 'tools/light-harness/run.sh $D' 'GLOWBERRY_LIGHT_REF=$D' '-p glowberry-light'
 
