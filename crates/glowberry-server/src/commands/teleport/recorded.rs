@@ -447,8 +447,7 @@ fn replay_lines(mode: &str, text: &str) -> Vec<String> {
             }
             "layout" => layout = row[1].to_owned(),
             "do" => {
-                // Vanilla's villager takes the bed as it goes back to sleep.
-                let line = &*row[1].replace("part=head,", "part=head,occupied=true,");
+                let line = row[1];
                 match line.strip_prefix("ride Bob mount @e[tag=") {
                     Some(rest) => trace.ride(rest.split_once(',').unwrap().0),
                     None => {
