@@ -826,6 +826,29 @@ impl Navigation for Ground {
         distance(from, to)
     }
 
+    fn place_blocked(
+        &self,
+        view: &mut View<'_>,
+        mob: &Mob,
+        start: BlockPos,
+        target: BlockPos,
+    ) -> bool {
+        // Sinking can waive the landing cost, swimming adds vertical edges
+        // and a wet evaluator can use different prices altogether.
+        if !self.float || self.afloat.is_some() || self.wet.is_some() {
+            return false;
+        }
+        // Otherwise every landing (including jumps and drops) charges the
+        // destination surface. Only a stranded mob can take a negative edge,
+        // so one starting on an allowed surface can never become stranded.
+        let mut blocked = |at| self.price(self.surface(view, mob, at)) < 0.0;
+        blocked(target)
+            && DIRECTIONS_3D
+                .into_iter()
+                .all(|face| blocked(relative(target, face)))
+            && !blocked(start)
+    }
+
     fn edges(&self, view: &mut View<'_>, mob: &Mob, from: BlockPos) -> Edges {
         if let Some(wet) = self.wet
             && physics::in_water(view.terrain, mob.pos)
