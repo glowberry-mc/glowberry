@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 bytemuck.workspace = true
+flate2.workspace = true
 glowberry-bake.workspace = true
 glowberry-data.workspace = true
 glowberry-features.workspace = true

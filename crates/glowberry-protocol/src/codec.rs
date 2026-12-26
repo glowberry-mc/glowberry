@@ -207,6 +207,18 @@ impl<'a> Reader<'a> {
         Err(DecodeError::VarIntTooLong)
     }
 
+    pub fn varlong(&mut self) -> Result<i64, DecodeError> {
+        let mut value = 0u64;
+        for i in 0..10 {
+            let byte = self.u8()?;
+            value |= u64::from(byte & 0x7F) << (7 * i);
+            if byte & 0x80 == 0 {
+                return Ok(value as i64);
+            }
+        }
+        Err(DecodeError::VarIntTooLong)
+    }
+
     pub(crate) fn finish(&self) -> Result<(), DecodeError> {
         if self.buf.is_empty() {
             Ok(())
@@ -293,6 +305,16 @@ mod tests {
                 assert!((read - value).abs() <= scale * 1.0e-4, "{read} {value}");
             }
         }
+    }
+
+    #[test]
+    fn varlongs_round_trip() {
+        for value in [0, 1, 127, 128, i64::MAX, -1, i64::MIN] {
+            let mut buf = Vec::new();
+            buf.put_varlong(value);
+            assert_eq!(Reader::new(&buf).varlong().unwrap(), value);
+        }
+        assert!(Reader::new(&[0x80; 11]).varlong().is_err());
     }
 
     #[test]

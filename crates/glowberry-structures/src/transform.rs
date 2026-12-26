@@ -49,6 +49,18 @@ fn flip_compass(direction: &'static str, mirror: Mirror) -> &'static str {
     }
 }
 
+/// Where something on a wall faces once its template is laid, both counted
+/// clockwise from south. These are turned before they are flipped, the other
+/// way round from blocks.
+pub fn hanging(facing: u8, mirror: Mirror, rotation: Rotation) -> u8 {
+    let turned = (facing % 4 + rotation as u8) % 4;
+    match mirror {
+        Mirror::None => turned,
+        Mirror::LeftRight => (6 - turned) % 4,
+        Mirror::FrontBack => (4 - turned) % 4,
+    }
+}
+
 impl Rotation {
     pub const ALL: [Self; 4] = [Self::None, Self::Quarter, Self::Half, Self::ThreeQuarters];
 
@@ -329,6 +341,23 @@ mod tests {
 
     /// The pivot rule against boxes vanilla saved for igloo pieces: the top,
     /// 7 by 8, turned about 3, 5.
+    #[test]
+    fn hanging_things_turn_before_they_flip() {
+        // From `structure_blocks.py creatures`: south, west, north and east.
+        for (mirror, rotation, faces) in [
+            (Mirror::None, Rotation::Quarter, [1, 2, 3, 0]),
+            (Mirror::None, Rotation::ThreeQuarters, [3, 0, 1, 2]),
+            (Mirror::LeftRight, Rotation::None, [2, 1, 0, 3]),
+            (Mirror::LeftRight, Rotation::Quarter, [1, 0, 3, 2]),
+            (Mirror::FrontBack, Rotation::None, [0, 3, 2, 1]),
+            (Mirror::FrontBack, Rotation::Quarter, [3, 2, 1, 0]),
+            (Mirror::FrontBack, Rotation::Half, [2, 1, 0, 3]),
+        ] {
+            let turned = [0, 1, 2, 3].map(|facing| hanging(facing, mirror, rotation));
+            assert_eq!(turned, faces, "{mirror:?} {rotation:?}");
+        }
+    }
+
     #[test]
     fn positions_turn_about_a_pivot() {
         let corners = |rotation: Rotation| {

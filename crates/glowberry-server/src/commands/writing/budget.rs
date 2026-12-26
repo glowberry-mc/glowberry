@@ -174,6 +174,12 @@ impl Budget {
             BlockEntityData::Command(block) => {
                 self.fields(&block.save(glowberry_nbt::Compound::new()), 0)
             }
+            BlockEntityData::Structure(block) => {
+                self.fields(&block.save(glowberry_nbt::Compound::new()), 0)
+            }
+            BlockEntityData::Jigsaw(block) => {
+                self.fields(&block.save(glowberry_nbt::Compound::new()), 0)
+            }
             BlockEntityData::Beacon(beacon) => beacon
                 .extra
                 .as_ref()

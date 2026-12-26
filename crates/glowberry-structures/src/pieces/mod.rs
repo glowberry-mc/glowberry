@@ -100,7 +100,7 @@ pub fn place(
             let turned = (&*placed, *mirror);
             ruined_portal::place(world, random, clip, &piece.bounds, turned, *ground, look);
         }
-        PieceKind::Jigsaw(layout) => jigsaw::place(layout, world, random, clip, base),
+        PieceKind::Jigsaw(layout) => jigsaw::place(layout, world, random, clip, base, false),
         PieceKind::Stronghold(layout) => {
             stronghold::place(layout, world, random, clip, piece.bounds)
         }

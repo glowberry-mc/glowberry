@@ -693,6 +693,14 @@ impl Game {
             (_, None) => {}
         }
         self.apply_effects(effects);
+        if broke.is_none()
+            && !operator
+            && self.players[index].game_mode == GameMode::Creative
+            && self.rules.needs_operator(self.world.block(pos))
+        {
+            // The client took it away, data and all.
+            self.edit_blocks(|level| level.sync_block_entity(pos));
+        }
         let (state, removed) = broke?;
         if removed && super::mobs::nether::piglin_guarded(state.block()) {
             self.anger_piglins_near_player(index, false);
@@ -998,6 +1006,10 @@ impl Game {
                 block::Effect::Command { pos } => {
                     send_effects(&self.players, &mut self.rng, rest.drain(..));
                     self.run_command_block(pos);
+                }
+                block::Effect::Structure { pos } => {
+                    send_effects(&self.players, &mut self.rng, rest.drain(..));
+                    super::commands::structures::pulse(self, pos);
                 }
                 block::Effect::CopperGolem { pos } => self.build_copper_golem(pos),
                 block::Effect::BuildWither { pos } => self.build_wither(pos),

@@ -34,6 +34,13 @@ pub trait BlockEntities {
     }
     /// Store it through the save barrier. Do not notify comparators here.
     fn set_command_switch(&mut self, _pos: BlockPos, _switch: CommandSwitch) {}
+    /// Whether the structure block at `pos` had power when a neighbour last
+    /// changed. None without one, or in a host that keeps no data for them.
+    fn power_latch(&self, _pos: BlockPos) -> Option<bool> {
+        None
+    }
+    /// Store it through the save barrier.
+    fn set_power_latch(&mut self, _pos: BlockPos, _powered: bool) {}
     /// The spring at `pos` has settled over heat: its wait starts afresh. Nothing
     /// to do in a host whose springs keep no time.
     fn restart_spring(&mut self, _pos: BlockPos) {}

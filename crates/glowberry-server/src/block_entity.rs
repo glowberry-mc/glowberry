@@ -35,6 +35,7 @@ pub mod display;
 mod edit;
 pub mod furnace;
 mod hive;
+pub mod structure;
 pub use edit::tidy;
 pub use glowberry_block_updates::{DIRECTION_IDS, MovingBlock, scheduled::LocalPos};
 pub use hive::Hive;
@@ -589,6 +590,8 @@ pub enum BlockEntityData {
     Sign(Box<Sign>),
     Lectern(Box<Lectern>),
     Command(Box<command::CommandBlock>),
+    Structure(Box<structure::StructureBlock>),
+    Jigsaw(Box<structure::Jigsaw>),
     /// Any block entity type Glowberry doesn't model yet, preserved losslessly.
     Unmodelled(Box<Compound>),
 }
@@ -671,13 +674,16 @@ impl BlockEntityData {
                 }
                 ("minecraft:skull", update)
             }
-            Self::Unmodelled(nbt) if let Some(id) = sent_whole(nbt) => {
+            // A client draws a gateway's beam from its data.
+            Self::Unmodelled(nbt) if nbt.str("id") == Some("minecraft:end_gateway") => {
                 let mut update = (**nbt).clone();
                 for key in ["id", "x", "y", "z", "keepPacked", "components"] {
                     update.remove(key);
                 }
-                (id, update)
+                ("minecraft:end_gateway", update)
             }
+            Self::Structure(block) => (structure::STRUCTURE, block.write(Compound::new())),
+            Self::Jigsaw(block) => (structure::JIGSAW, block.write(Compound::new())),
             Self::Beacon(beacon) => (
                 "minecraft:beacon",
                 beacon.write(Compound::new(), beacon.level()),
@@ -742,6 +748,10 @@ impl BlockEntityData {
             Self::Unmodelled(nbt)
         } else if id == command::ID {
             Self::Command(Box::new(command::CommandBlock::load(*nbt)))
+        } else if id == structure::STRUCTURE {
+            Self::Structure(Box::new(structure::StructureBlock::load(&nbt)))
+        } else if id == structure::JIGSAW {
+            Self::Jigsaw(Box::new(structure::Jigsaw::load(&nbt)))
         } else if id == "minecraft:lectern" {
             Self::Lectern(Box::new(Lectern::load(*nbt)))
         } else if matches!(
@@ -1022,6 +1032,8 @@ impl BlockEntityData {
             Self::Sign(sign) => sign.save(base(sign.id())),
             Self::Lectern(desk) => desk.save(base("minecraft:lectern")),
             Self::Command(block) => block.save(base(command::ID)),
+            Self::Structure(block) => block.save(base(structure::STRUCTURE)),
+            Self::Jigsaw(block) => block.save(base(structure::JIGSAW)),
             Self::EndPortal => base("minecraft:end_portal"),
             Self::Hive(hive) => hive.snapshot(time),
             Self::Beacon(beacon) => {
@@ -1104,6 +1116,12 @@ pub fn write_chunk_block_entities(block_entities: &[BlockEntity], out: &mut Byte
             BlockEntityData::Command(_) => StaticRegistry::get("minecraft:block_entity_type")
                 .and_then(|r| r.id_of(command::ID))
                 .map(|id| id as i32),
+            BlockEntityData::Structure(_) => StaticRegistry::get("minecraft:block_entity_type")
+                .and_then(|r| r.id_of(structure::STRUCTURE))
+                .map(|id| id as i32),
+            BlockEntityData::Jigsaw(_) => StaticRegistry::get("minecraft:block_entity_type")
+                .and_then(|r| r.id_of(structure::JIGSAW))
+                .map(|id| id as i32),
             BlockEntityData::Hive(_) => StaticRegistry::get("minecraft:block_entity_type")
                 .and_then(|r| r.id_of("minecraft:beehive"))
                 .map(|id| id as i32),
@@ -1152,18 +1170,6 @@ pub fn write_chunk_block_entities(block_entities: &[BlockEntity], out: &mut Byte
             out.put_u8(0);
         }
     }
-}
-
-/// Block entities a client gets all of: the ones it opens an editor on, and
-/// gateways for their beam.
-fn sent_whole(nbt: &Compound) -> Option<&'static str> {
-    [
-        "minecraft:jigsaw",
-        "minecraft:structure_block",
-        "minecraft:end_gateway",
-    ]
-    .into_iter()
-    .find(|id| nbt.str("id") == Some(id))
 }
 
 /// Blocks whose saved NBT is their whole state and which act on every tick.

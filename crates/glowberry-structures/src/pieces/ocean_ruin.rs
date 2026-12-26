@@ -200,6 +200,7 @@ pub fn place(
         clip,
         known_shape: false,
         whole: false,
+        keep_jigsaws: false,
         palette: None,
         keep_water: true,
     };

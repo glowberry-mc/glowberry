@@ -1286,7 +1286,7 @@ pub(super) fn read_id<'a>(reader: &mut Cursor<'a>) -> Result<&'a str, CommandErr
     Ok(id)
 }
 
-pub(in crate::game) fn normalise_id(raw: &str) -> std::borrow::Cow<'_, str> {
+pub(crate) fn normalise_id(raw: &str) -> std::borrow::Cow<'_, str> {
     match raw.split_once(':') {
         Some(("", path)) => std::borrow::Cow::Owned(format!("minecraft:{path}")),
         Some(_) => std::borrow::Cow::Borrowed(raw),

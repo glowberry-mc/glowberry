@@ -69,6 +69,7 @@ pub(crate) mod scheduled;
 pub(crate) mod scoreboard;
 pub(crate) mod sequences;
 mod stopwatches;
+pub(crate) mod structures;
 #[cfg(test)]
 pub(crate) mod wait;
 pub(crate) use glowberry_block_updates::sky;
@@ -135,6 +136,7 @@ use crate::{
         BlockEntityData, LocalPos, StorageBlockEntity, StorageKind, TickerKind,
         command::CommandBlock,
         furnace::{FurnaceKind, Tick as FurnaceTick},
+        structure::{self, StructureBlock},
         transfer::{HopperContents, hopper_facing},
     },
     config::Config,
@@ -275,6 +277,7 @@ struct LevelState {
     /// Player files read since the game thread last asked.
     players_read: Vec<PlayerRead>,
     maps: Maps,
+    structures: structures::Shelf,
     sequences: glowberry_nbt::Compound,
     sequences_changed: bool,
     save_sequences: bool,
@@ -645,6 +648,11 @@ impl World {
         &mut self.state_mut().maps
     }
 
+    /// The structures players have saved.
+    pub(crate) fn structures(&mut self) -> &mut structures::Shelf {
+        &mut self.state_mut().structures
+    }
+
     /// Opens the world folder `config.world`, creating a world of
     /// `config.level_type` if there is none there.
     #[cfg(not(target_arch = "wasm32"))]
@@ -847,6 +855,7 @@ impl World {
                     .map(|saved| saved.map(|(data, _)| data)),
             ),
             maps: Maps::new(last_map, io.requests()),
+            structures: structures::Shelf::new(io.requests()),
             files: io.requests(),
             _lock: Some(lock),
             level,
@@ -937,6 +946,7 @@ impl World {
             held_sequences: Default::default(),
             stopwatches: Default::default(),
             maps: Maps::new(-1, io.requests()),
+            structures: structures::Shelf::new(io.requests()),
             files: io.requests(),
             _lock: None,
             level,
@@ -2328,6 +2338,17 @@ impl World {
                             local,
                             BlockEntityData::Command(Box::new(CommandBlock::new(state.block()))),
                         ),
+                        structure::STRUCTURE => {
+                            let mode = structure::mode(state);
+                            chunk.set_block_entity(
+                                local,
+                                BlockEntityData::Structure(Box::new(StructureBlock::new(mode))),
+                            );
+                        }
+                        structure::JIGSAW => chunk.set_block_entity(
+                            local,
+                            BlockEntityData::Jigsaw(Box::new(structure::Jigsaw::new())),
+                        ),
                         "minecraft:brushable_block" | "minecraft:beacon" | "minecraft:conduit" => {
                             let data = glowberry_nbt::Compound::new()
                                 .with("id", kind.name())
@@ -2466,6 +2487,8 @@ impl World {
             hive.activate(self.inventory_clock());
         } else if let BlockEntityData::Display(d) = &mut data {
             d.contents.activate(self.inventory_clock());
+        } else if let BlockEntityData::Jigsaw(jigsaw) = &mut data {
+            jigsaw.settle(self.block(pos));
         }
         if let Some(chunk) = self.chunks.get_mut(&ChunkPos::of_block(pos)) {
             if data.ticks_in_order() {

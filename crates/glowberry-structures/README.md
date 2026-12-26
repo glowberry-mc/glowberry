@@ -65,6 +65,10 @@ checking them against vanilla.
 - **Templates are read on demand.** The structures image indexes templates
   by id and size. It reads connectors for jigsaw starts and blocks, palettes
   and NBT for placement, keeping each checked section for reuse.
+- **Saved structures share the template code.** `saved.rs` reads and writes
+  the `.nbt` files of structure blocks and turns one into a template. It
+  bounds the unpacked file, the size, the palettes, the blocks and the
+  entities before it allocates for them, so a damaged file is refused.
 - **A template settles into the world as vanilla's does.** Blocks that can
   hold water take it from the sea they are set in, then from each other.
   Each block is told about its neighbours and the terrain beside it is told

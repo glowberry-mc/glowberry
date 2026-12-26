@@ -30,6 +30,7 @@ pub(super) enum Job {
     Packs(u32),
     Edit(edit::Edit),
     Place(place::Place),
+    Structures(structures::Work),
 }
 
 impl Job {
@@ -46,6 +47,7 @@ impl Job {
             Self::Packs(id) => datapacks::poll(game, source, *id),
             Self::Edit(edit) => edit.poll(game, source, reads),
             Self::Place(place) => place.poll(game, source, reads),
+            Self::Structures(work) => work.poll(game, source, reads),
         }
     }
 
@@ -55,7 +57,9 @@ impl Job {
             Self::Load(_) | Self::Packs(_) => 0,
             Self::Locate(search) => search.reading(),
             Self::Spread(spread) => spread.reading(),
-            Self::Edit(_) | Self::Place(_) => self.edit().map_or(0, edit::Edit::reading),
+            Self::Edit(_) | Self::Place(_) | Self::Structures(_) => {
+                self.edit().map_or(0, edit::Edit::reading)
+            }
         }
     }
 
@@ -64,6 +68,7 @@ impl Job {
         match self {
             Self::Edit(edit) => Some(edit),
             Self::Place(place) => place.edit(),
+            Self::Structures(work) => work.edit(),
             _ => None,
         }
     }
@@ -102,7 +107,7 @@ impl Later {
             Job::Packs(_) => (None, None),
             Job::Locate(search) => (search.load_view(), None),
             Job::Spread(spread) => (None, Some(spread.views())),
-            Job::Edit(_) | Job::Place(_) => (None, None),
+            Job::Edit(_) | Job::Place(_) | Job::Structures(_) => (None, None),
         };
         // An edit can reach into other dimensions.
         let edit = self.held.job.edit().map(|edit| edit.views(dimension));
@@ -168,6 +173,33 @@ pub(super) fn queue(game: &mut Game, source: chain::Source, ctx: &Context<'_>, i
             then: None,
         };
         hold(game, held);
+    }
+}
+
+/// Runs a job that no command line asked for, and has what is left wait. It
+/// runs even without [`room`] for that, so one that can't take back what it
+/// does before it waits has to ask first.
+pub(super) fn begin(game: &mut Game, source: chain::Source, mut job: Job) {
+    let room = room(game);
+    let mut reads = room.as_ref().map_or(0, |()| reads_left(&game.later));
+    let sender = Sender::Branch(source);
+    let failed = match (job.poll(game, sender, &mut reads), room) {
+        (Poll::Ready(outcome), _) => outcome.err(),
+        (Poll::Pending, Err(full)) => Some(full),
+        (Poll::Pending, Ok(())) => {
+            let held = Held {
+                source,
+                input: String::new(),
+                quiet: false,
+                stores: None,
+                job,
+                then: None,
+            };
+            return hold(game, held);
+        }
+    };
+    if let Some(error) = failed {
+        error.send(game, sender, "");
     }
 }
 

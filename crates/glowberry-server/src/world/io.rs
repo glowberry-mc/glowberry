@@ -159,6 +159,7 @@ pub enum Request {
     CheckLodestone(BlockPos),
     FindPoints(poi::Batch),
     MapWork(maps::Work),
+    Structures(super::structures::Errand),
     InspectMap(Box<maps::Locate>, ChunkPos),
     MapReference(Box<maps::Candidate>, MapTarget, Sender<maps::Reference>),
     /// The dimension's portal blocks, as `portals.dat` should hold them.
@@ -1282,6 +1283,8 @@ impl Worker {
                 }
             }
             #[cfg(not(target_arch = "wasm32"))]
+            Request::Structures(errand) => errand.run(&*self.world),
+            #[cfg(not(target_arch = "wasm32"))]
             Request::LoadMap(id) => {
                 let _ = self
                     .loaded
@@ -1326,6 +1329,7 @@ impl Worker {
             #[cfg(target_arch = "wasm32")]
             Request::File(_)
             | Request::LoadMap(_)
+            | Request::Structures(_)
             | Request::RemoveMapFrame(..)
             | Request::SaveDimensionData(..)
             | Request::SavePortals(_)

@@ -180,20 +180,20 @@ impl Game {
         let roll = tag.is_none();
         let literal = command && !roll;
         let mut nbt = tag.unwrap_or_default();
-        let entry = saved::summoned(
-            kind,
-            pos,
-            crate::host::uuid().as_u128(),
-            &mut nbt,
-            self.world.mob_registry(),
-        )
-        .ok_or(SummonError::InvalidData)?;
+        let new = crate::host::uuid().as_u128();
+        let entry = saved::summoned(kind, pos, new, &mut nbt, self.world.mob_registry())
+            .ok_or(SummonError::InvalidData)?;
         if let StoredEntity::Tree(tree) = &entry {
             if !self.tree_uuids_available(tree) {
                 return Err(SummonError::DuplicateUuid);
             }
-        } else if !self.uuid_available(entry.uuid().ok_or(SummonError::InvalidData)?) {
-            return Err(SummonError::DuplicateUuid);
+        } else {
+            // Looking through everything for one just made up would only make
+            // a structure full of entities slow to load.
+            let uuid = entry.uuid().ok_or(SummonError::InvalidData)?;
+            if uuid != new && !self.uuid_available(uuid) {
+                return Err(SummonError::DuplicateUuid);
+            }
         }
         let id = self.next_entity_id;
         self.next_entity_id += 1;

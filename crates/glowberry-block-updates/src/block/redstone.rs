@@ -191,7 +191,7 @@ impl<W: Host> BlockWorld<'_, W> {
             (self.behaviour(state).scheduled_tick)(self, pos, state);
             let interaction = match self.effects.last() {
                 Some(Effect::Dispense { item, .. }) => W::pause(item),
-                Some(Effect::Command { .. }) => true,
+                Some(Effect::Command { .. } | Effect::Structure { .. }) => true,
                 _ => false,
             };
             if interaction {

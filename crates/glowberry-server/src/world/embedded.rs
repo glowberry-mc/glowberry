@@ -92,6 +92,18 @@ impl Files {
         Ok(files)
     }
 
+    pub(super) fn file(&self, path: &str) -> Option<Vec<u8>> {
+        self.store().files.get(path).cloned()
+    }
+
+    pub(super) fn set_file(&self, path: &str, bytes: Vec<u8>) {
+        self.store().files.insert(path.to_owned(), bytes);
+    }
+
+    pub(super) fn paths(&self) -> Vec<String> {
+        self.store().files.keys().cloned().collect()
+    }
+
     fn root(&self, path: &str) -> Result<Option<Compound>, String> {
         let store = self.store();
         let Some(bytes) = store.files.get(path) else {
@@ -473,6 +485,7 @@ impl World {
             clocks_extra,
             overworld_clock_id,
             weather,
+            structures: structures::Shelf::new(self.io.requests()),
             storage: {
                 let files = self.io.files().expect("inline IO");
                 let names: Vec<_> = files

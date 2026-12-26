@@ -30,6 +30,7 @@ impl Game {
     /// Sends everybody what a reload can change, whether or not it did, as
     /// vanilla does. The advancements follow on each player's next tick.
     pub(super) fn resend_tables(&mut self) {
+        self.world.structures().reload();
         let tables = [encode(&play::UpdateTags), encode(&UpdateRecipes)];
         for player in self.all_players_mut() {
             for packet in &tables {

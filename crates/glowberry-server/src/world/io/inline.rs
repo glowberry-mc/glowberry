@@ -484,6 +484,7 @@ impl RegionStorage {
                     files.save_level(file);
                 }
             }
+            Request::Structures(errand) => errand.run(files),
             Request::LoadMap(id) => {
                 let _ = loaded.send(Loaded::Map(id, files.map_file(id)));
             }

@@ -157,6 +157,14 @@ impl BlockEntities for World {
             block.orders.successes = switch.successes;
         }
     }
+    fn power_latch(&self, pos: BlockPos) -> Option<bool> {
+        Some(self.structure_block(pos)?.powered)
+    }
+    fn set_power_latch(&mut self, pos: BlockPos, powered: bool) {
+        if let Some(block) = self.structure_block_mut(pos) {
+            block.powered = powered;
+        }
+    }
     fn restart_spring(&mut self, pos: BlockPos) {
         self.restart_spring_clock(pos);
     }

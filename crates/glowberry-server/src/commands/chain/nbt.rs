@@ -133,8 +133,11 @@ impl Address {
             Self::Block(_, pos) => {
                 world::store_data(game, *pos, data, &before);
                 // Only the block itself, even when it is half of a chest.
-                game.edit_blocks(|level| redstone::notify_comparators(level, *pos));
-                game.send_block_entity(*pos);
+                game.edit_blocks(|level| {
+                    redstone::notify_comparators(level, *pos);
+                    // With the state, which can follow the data.
+                    level.sync_block_entity(*pos);
+                });
             }
             Self::Entity(_, id) => {
                 let slot = game.entities.by_id(*id).ok_or_else(gone)?;

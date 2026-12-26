@@ -11,8 +11,8 @@ use crate::{
     nbt::{Compound, Tag},
     packets::{
         block::{
-            BlockPos, Hand, PickItemFromBlock, PickItemFromEntity, PlayerAction, PlayerInput,
-            SetCommandBlock, UseItem, UseItemOn,
+            BlockPos, Hand, JigsawGenerate, PickItemFromBlock, PickItemFromEntity, PlayerAction,
+            PlayerInput, SetCommandBlock, SetJigsawBlock, SetStructureBlock, UseItem, UseItemOn,
         },
         common::{PackAnswer, Payload, read_click, read_cookie, read_payload},
         config::{ClientInformation, MainHand},
@@ -50,6 +50,9 @@ pub enum Serverbound {
     ClientInformation(ClientInformation),
     SetCreativeModeSlot(SetCreativeModeSlot),
     SetCommandBlock(SetCommandBlock),
+    SetStructureBlock(Box<SetStructureBlock>),
+    SetJigsawBlock(Box<SetJigsawBlock>),
+    JigsawGenerate(JigsawGenerate),
     SetCommandMinecart {
         entity: i32,
         command: String,
@@ -261,6 +264,13 @@ impl Serverbound {
                 Self::ClientInformation(ClientInformation::read(&mut r)?)
             }
             serverbound::SET_COMMAND_BLOCK => Self::SetCommandBlock(SetCommandBlock::read(&mut r)?),
+            serverbound::SET_STRUCTURE_BLOCK => {
+                Self::SetStructureBlock(Box::new(SetStructureBlock::read(&mut r)?))
+            }
+            serverbound::SET_JIGSAW_BLOCK => {
+                Self::SetJigsawBlock(Box::new(SetJigsawBlock::read(&mut r)?))
+            }
+            serverbound::JIGSAW_GENERATE => Self::JigsawGenerate(JigsawGenerate::read(&mut r)?),
             serverbound::SET_COMMAND_MINECART => Self::SetCommandMinecart {
                 entity: r.varint()?,
                 command: r.string(32767)?.to_owned(),
