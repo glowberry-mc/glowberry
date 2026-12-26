@@ -221,6 +221,30 @@ fn stranded_and_laying_turtles_match_vanilla() {
 }
 
 #[test]
+fn shore_hops_home_vary_in_length_even_far_out_at_sea() {
+    let Some(text) = super::super::aquatic::tests::shore() else {
+        return;
+    };
+    let (_dir, mut game) = super::super::dolphin::tests::sea();
+    let start = [8.5, 74., 8.5];
+    for ((away, _), rows) in super::super::dolphin::tests::group(&text, "hop", 1) {
+        let home = [8 + away.parse::<i32>().unwrap(), 74, 8];
+        let mut lengths = Sample::default();
+        let mut short = Sample::default();
+        for row in rows {
+            let slot = turtle(&mut game, start, home, true);
+            let aim = game.turtle_goal(slot, None).unwrap().feet;
+            let ours = flat(start, aim);
+            let theirs = flat([8., 74., 8.], xyz(row[3]));
+            lengths.record(ours, theirs);
+            short.record(f64::from(ours < 8.), f64::from(theirs < 8.));
+        }
+        lengths.compare("hop home", 0., 1.);
+        short.compare("share under eight blocks", 0., 0.1);
+    }
+}
+
+#[test]
 fn far_turtles_turn_for_home_as_often_as_vanilla() {
     let Some(text) = recording("turtle-homing") else {
         return;

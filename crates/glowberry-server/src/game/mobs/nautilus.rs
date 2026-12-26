@@ -11,7 +11,6 @@ use crate::{
     game::effects::Living,
 };
 use glowberry_data::ItemId;
-use std::sync::Arc;
 use vanilla::{
     companions, mounts,
     nautilus::{self, GRUDGE, RAMMING, Reins, has, set},
@@ -220,20 +219,13 @@ impl Game {
         let mob = self.entities.mob_mut(slot);
         let player = &self.players[index];
         let (item, off) = (held.item(), hand == Hand::Off);
+        // Even an empty hand or a refused item prevents despawning.
+        mob.persist();
         if !mounts::tame(mob) {
             // A young one only grows on fish, which the shared path sees to.
-            let young = mob.can_grow() && mob.ty.breeding.is_some();
-            let wanted = if young {
-                tags::item::NAUTILUS_FOOD
-            } else {
-                tags::item::NAUTILUS_TAMING_ITEMS
-            };
-            if !wanted.contains(item.0) {
-                return false;
-            }
-            Arc::make_mut(mob.extra.get_or_insert_with(Default::default))
-                .insert("PersistenceRequired", true);
-            if young {
+            if (mob.can_grow() && mob.ty.breeding.is_some())
+                || !tags::item::NAUTILUS_TAMING_ITEMS.contains(item.0)
+            {
                 return false;
             }
             let (id, uuid) = (mob.id, player.uuid);
