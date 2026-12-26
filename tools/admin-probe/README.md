@@ -97,6 +97,10 @@ Run `python3 tools/admin-probe/teleport.py "$ref/<mode>" <mode>` in the reposito
 | `leads`, `sleepers` | Leads pulled apart and a villager taken out of bed |
 | `crossings`, `views`, `far` | Other dimensions, what viewers are sent and chunks nobody has loaded |
 | `many` | Several targets at once, and functions that move a mob every tick |
+| `carts` | A command cart that moves or kills others, itself or everyone, with a fuse on each to count its turns |
+| `cart_trips` | What goes and comes back in one command, and carts that act on the other dimension |
+| `cart_riders`, `cart_seats` | A cart with riders, on a mount or with a player in it |
+| `cart_order` | Who comes after whom in the tick list afterwards |
 
 Then replay the lot:
 

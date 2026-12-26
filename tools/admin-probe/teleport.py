@@ -775,10 +775,174 @@ def far(p):
     time.sleep(3)
 
 
+CROSS = ("execute in minecraft:the_nether run tp @e[tag={0}] 12.5 104 4.5\n"
+         "execute in minecraft:overworld run tp @e[tag={0}] {1}\n")
+CART_FUNCTIONS = {f"probe/function/{name}_and_back.mcfunction": CROSS.format(name, at) for name, at in (
+    ("early", "8.5 -59 4.5"), ("late", "8.5 -59 8.5"), ("cart", "4.5 -60 4.5"), ("b", "4.5 -60 8.5"))} | {
+    "probe/function/swap.mcfunction": "execute in minecraft:the_nether run tp @s 12.5 104 4.5\n"
+    "summon command_block_minecart 4.5 -60 4.5 {Tags:[fresh]}\nsummon tnt 8.5 -59 12.5 {Tags:[fresh],fuse:500}\n"}
+FUSE = ("Pos", "fuse")
+ORDERS = ("Pos", "SuccessCount", "LastExecution", "LastOutput")
+AWAY = "12.5 104 4.5"
+
+
+class Carts(Plots):
+    """A command cart on a rail with TNT before and after it in the list. A fuse counts the turns its TNT has had."""
+
+    def __init__(self, p):
+        super().__init__(p)
+        p.do(f"{NETHER}fill 4 105 4 12 106 12 air")
+        # They would be taken for a command's reply.
+        p.do("gamerule show_advancement_messages false")
+
+    def rail(self, dimension, x, y, z, power="grass_block"):
+        at = f"execute in minecraft:{dimension} run setblock {x}"
+        self.p.do(f"{at} {y} {z} air")
+        self.p.do(f"{at} {y - 1} {z} {power}")
+        self.p.do(f"{at} {y} {z} activator_rail")
+
+    def cart(self, name, command, at="4.5 -60 4.5", dimension="overworld", extra=""):
+        nbt = f'Command:"{command}"' + (f",{extra}" if extra else "")
+        self.p.summon(name, "command_block_minecart", at, nbt, dimension)
+        self.at[name] = f"@e[tag={name},limit=1]"
+
+    def tnt(self, name, at, dimension="overworld"):
+        self.p.summon(name, "tnt", at, "NoGravity:1b,fuse:500", dimension)
+
+    def fire(self, watched, where="4 -61 4", dimension="overworld", ticks=2):
+        """Powers the rail, so that the cart runs its command on the next tick."""
+        p = self.p
+        p.step(5)
+        prefix = NETHER if dimension == "the_nether" else ""
+        p.tp(f"{prefix}setblock {where} redstone_block")
+        for _ in range(ticks):
+            p.step(1)
+            for name, keys in watched.items():
+                p.state(name, keys=[key for key in keys if not key.startswith("Last")])
+                if "LastExecution" in keys:
+                    self.last(name)
+
+    def last(self, name):
+        """How long ago a cart ran, and whether it has kept anything it was told."""
+        def ask(line):
+            return text(self.p.server.run(line)[0])
+        ran, said = (self.p.shown(ask(f"data get entity {self.at[name]} {key}")) for key in ("LastExecution", "LastOutput"))
+        now = int(flatten(ask("time query gametime")["with"][-1]))
+        self.p.row("state", name, "LastExecution", ran if ran == "-" else int(ran.rstrip("L")) - now)
+        self.p.row("state", name, "LastOutput", said if said == "-" else "set")
+
+    def run(self, label, command, extra="", dimension="overworld", watched=(), **more):
+        self.layout(label)
+        self.rail("overworld", 4, -60, 4)
+        self.rail("the_nether", 8, 104, 8)
+        self.tnt("early", "8.5 -59 4.5")
+        self.tnt("nether_early", "4.5 104 12.5", "the_nether")
+        self.cart("cart", command, *(("8.5 104 8.5", "the_nether") if dimension == "the_nether" else ()), extra=extra)
+        self.tnt("late", "8.5 -59 8.5")
+        self.tnt("later", "8.5 -59 12.5")
+        self.tnt("nether_late", "8.5 104 12.5", "the_nether")
+        everyone = {name: FUSE for name in ("early", "late", "later", "nether_early", "nether_late")} | {"cart": ORDERS}
+        where = "8 103 8" if dimension == "the_nether" else "4 -61 4"
+        self.fire(everyone | dict(watched), where, dimension, **more)
+
+
+@session(functions=CART_FUNCTIONS)
+def carts(p):
+    """What a command cart does to the entities that have ticked and those still to."""
+    run = Carts(p).run
+    run("early leaves", f"{NETHER}tp @e[tag=early] {AWAY}")
+    run("late leaves", f"{NETHER}tp @e[tag=late] {AWAY}")
+    run("all leave", f"{NETHER}tp @e[type=tnt] {AWAY}")
+    run("everything leaves", f"{NETHER}tp @e[type=!player] {AWAY}")
+    run("early goes and comes back", "function probe:early_and_back", ticks=6)
+    run("late goes and comes back", "function probe:late_and_back", ticks=6)
+    run("everything ends", "kill @e[type=tnt]")
+    run("one arrives", "summon tnt 12.5 -59 12.5 {Tags:[fresh],NoGravity:1b,fuse:500}", watched={"fresh": FUSE})
+
+
+@session(functions=CART_FUNCTIONS)
+def cart_trips(p):
+    """A cart that sends itself away, and one in the Nether, which ticks after the overworld."""
+    run = Carts(p).run
+    run("the cart leaves", f"{NETHER}tp @s {AWAY}")
+    run("the cart leaves for a powered rail in the_nether", f"{NETHER}tp @s 8.5 104 8.5", ticks=8)
+    run("cart goes and comes back", "function probe:cart_and_back", ticks=6)
+    run("another cart takes its place", "function probe:swap", watched={"fresh": FUSE})
+    home = "execute in minecraft:overworld run tp"
+    run("the_nether sends one home", f"{home} @e[tag=nether_late] 12.5 -59 12.5", dimension="the_nether")
+    run("the_nether calls one that has ticked", f"{NETHER}tp @e[tag=early] {AWAY}", dimension="the_nether")
+    run("the_nether cart goes home", f"{home} @s 12.5 -60 12.5", dimension="the_nether")
+
+
+def aboard(cases):
+    """A cart with a calf on it that has a chick on its back. Their ages count their turns."""
+    @session(functions=CART_FUNCTIONS)
+    def run(p):
+        plots = Carts(p)
+        young = "NoAI:1b,Age:-500"
+        for label, command in cases.items():
+            top = plots.rider("top", "chicken").replace("NoAI:1b", young)
+            rider = plots.rider("rider", "cow", top).replace("NoAI:1b,Pass", f"{young},Pass")
+            plots.run(label, command, extra=f"Passengers:[{rider}]",
+                      watched={"rider": ("Pos", "Age"), "top": ("Pos", "Age")}, ticks=6 if "back" in label else 2)
+    return run
+
+
+@session(functions=CART_FUNCTIONS)
+def cart_order(p):
+    """Which carts still get their turn, in which order from then on, and players and mounts that leave."""
+    plots = Carts(p)
+    log = "data modify storage probe:log order append value '{}'"
+    for label, command in (("a leaves for the_nether", f"{NETHER}tp @e[tag=a] 8.5 104 8.5"),
+                           ("b leaves for the_nether", f"{NETHER}tp @e[tag=b] 8.5 104 8.5"),
+                           ("b keeps going and coming back", "function probe:b_and_back"), ("nobody leaves", log.format("m"))):
+        plots.layout(label)
+        p.do("data modify storage probe:log order set value []")
+        plots.rail("the_nether", 8, 104, 8, "redstone_block")
+        for name, x, z in (("a", 4, 4), ("mover", 8, 4), ("b", 4, 8), ("c", 8, 8)):
+            plots.rail("overworld", x, -60, z)
+            plots.cart(name, command if name == "mover" else log.format(name), f"{x}.5 -60 {z}.5")
+        p.step(5)
+        p.tp("fill 3 -61 3 9 -61 9 redstone_block")
+        for _ in range(3):
+            p.step(4)
+            p.tp("data get storage probe:log order")
+        p.do("fill 3 -61 3 9 -61 9 grass_block")
+    for label, command in (("mount leaves", f"{NETHER}tp @e[tag=mount] {AWAY}"),
+                           ("cart leaves its mount", f"{NETHER}tp @s {AWAY}")):
+        plots.layout(label)
+        plots.rail("overworld", 4, -60, 4)
+        rider = plots.rider("cart", "command_block_minecart").replace("NoAI:1b", f'Command:"{command}"')
+        plots.add("mount", "interaction", "4.5 -60.1 4.5", f"width:0.1f,height:0.1f,Passengers:[{rider}]")
+        plots.tnt("late", "8.5 -59 8.5")
+        plots.fire({"cart": ORDERS, "mount": ("Pos",), "late": FUSE})
+    for label, command in (("Bob rides into the_nether", f"{NETHER}tp @s {AWAY}"),
+                           ("Bob is sent to the_nether", f"{NETHER}tp Bob {AWAY}")):
+        plots.layout(label)
+        plots.rail("overworld", 4, -60, 4)
+        plots.tnt("early", "8.5 -59 4.5")
+        plots.cart("cart", command)
+        plots.tnt("late", "8.5 -59 8.5")
+        p.do(f"ride Bob mount {plots.at['cart']}")
+        plots.fire({"early": FUSE, "late": FUSE, "cart": ORDERS}, ticks=1)
+        p.server.idle(1)
+        p.state("Bob", keys=("Pos",))
+        p.do("tp Bob 2.5 -60 9.5 0 0")
+        p.server.idle(1)
+
+
 MODES = {"forms": forms, "mobs": kinds(0, 6), "flying": kinds(6, 16), "placed": kinds(16, 25),
          "others": kinds(25, None), "riders": riders, "players": players, "leads": leads, "sleepers": sleepers,
          "crossings": crossings, "turns": turns,
-         "views": views, "many": many, "far": far}
+         "views": views, "many": many, "far": far, "carts": carts, "cart_trips": cart_trips,
+         "cart_riders": aboard({"the cart leaves with its rider": f"{NETHER}tp @s {AWAY}",
+                                "its rider leaves": f"{NETHER}tp @e[tag=rider] {AWAY}",
+                                "its rider's rider leaves": f"{NETHER}tp @e[tag=top] {AWAY}",
+                                "picked apart": f"{NETHER}tp @e[tag=!early,type=!tnt,type=!player] {AWAY}"}),
+         "cart_seats": aboard({"the cart ends itself": "kill @s", "its rider ends": "kill @e[tag=rider]",
+                               "its rider gets off": "ride @e[tag=rider,limit=1] dismount",
+                               "riders come back": "function probe:cart_and_back"}),
+         "cart_order": cart_order}
 
 if __name__ == "__main__":
     target = Path(sys.argv[1]).resolve()

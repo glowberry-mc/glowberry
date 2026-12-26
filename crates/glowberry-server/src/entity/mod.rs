@@ -232,6 +232,12 @@ impl<T> Pool<T> {
     }
 }
 
+/// How far through `order` a pass has got, and where it stops.
+struct Pass {
+    next: usize,
+    end: usize,
+}
+
 #[derive(Default)]
 pub struct Entities {
     items: Pool<DroppedItem>,
@@ -276,6 +282,9 @@ pub struct Entities {
     pub(crate) waypoints: Vec<(i32, u128, crate::game::scoreboard::Beacon)>,
     pub portal_exits: Vec<(ChunkPos, u64)>,
     order: Vec<Slot>,
+    pass: Option<Pass>,
+    /// Slots to free once the pass is over. Whoever has one can still look.
+    gone: Vec<Slot>,
     sections: HashMap<SectionKey, Vec<Slot>>,
     by_id: HashMap<i32, Slot, BuildHasherDefault<ChunkHasher>>,
 }
@@ -603,6 +612,7 @@ impl Entities {
             .iter()
             .enumerate()
             .filter_map(move |(index, entry)| Some((Slot::new(pool, index), entry.as_ref()?)))
+            .filter(|(_, mob)| mob.death_ticks < 20)
     }
 
     pub fn mob_slots(&self) -> impl Iterator<Item = Slot> + '_ {
@@ -1178,8 +1188,8 @@ impl Entities {
         }
     }
 
-    /// Marks an entity that isn't a mob for the next sweep. It stops counting
-    /// at once but keeps its place, so whoever goes through the list can.
+    /// Marks an entity for the next sweep, a mob as if it had been killed. It
+    /// stops counting at once.
     pub fn discard(&mut self, slot: Slot) {
         match slot.pool() {
             ITEMS => self.item_mut(slot).removed = true,
@@ -1203,7 +1213,11 @@ impl Entities {
             STANDS => self.stand_mut(slot).set(stand::Flags::REMOVED, true),
             PROPS => self.prop_mut(slot).set(prop::flag::REMOVED, true),
             FANGS => self.fangs_mut(slot).warmup = -23,
-            _ => unreachable!("mobs die instead"),
+            _ => {
+                let mob = self.mob_mut(slot);
+                mob.health = 0.;
+                mob.death_ticks = 20;
+            }
         }
     }
 
@@ -1212,7 +1226,8 @@ impl Entities {
     }
 
     /// Removes matching entities without disturbing the order of survivors.
-    pub fn remove_where(&mut self, mut remove: impl FnMut(&mut Self, Slot) -> bool) -> Vec<i32> {
+    /// Safe during a pass.
+    pub fn remove_where(&mut self, mut remove: impl FnMut(&Self, Slot) -> bool) -> Vec<i32> {
         let mut gone = Vec::new();
         // Decide and snapshot before removing anything. A passenger can
         // precede its vehicle in tick order or sit across a chunk edge.
@@ -1248,35 +1263,82 @@ impl Entities {
                 self.egg_raids.remove(&id);
                 self.guides.remove(&id);
             }
-            match slot.pool() {
-                ITEMS => self.items.remove(slot),
-                ORBS => self.orbs.remove(slot),
-                ARROWS => self.arrows.remove(slot),
-                FALLING_BLOCKS => self.falling_blocks.remove(slot),
-                TNT => self.tnt.remove(slot),
-                FIREBALLS => self.fireballs.remove(slot),
-                LARGE_FIREBALLS => self.large_fireballs.remove(slot),
-                pool @ ICE_BALLS..=WIND_CHARGES => self.thrown[pool - ICE_BALLS].remove(slot),
-                CARTS => self.carts.remove(slot),
-                BOATS => self.boats.remove(slot),
-                CLOUDS => self.clouds.remove(slot),
-                BOBBERS => self.bobbers.remove(slot),
-                PAINTINGS => self.paintings.remove(slot),
-                FRAMES => self.frames.remove(slot),
-                CRYSTALS => self.crystals.remove(slot),
-                EYES => self.eyes.remove(slot),
-                OMINOUS_ITEMS => self.ominous_items.remove(slot),
-                STANDS => self.stands.remove(slot),
-                PROPS => self.props.remove(slot),
-                CUSHIONS => self.cushions.remove(slot),
-                FANGS => self.fangs.remove(slot),
-                pool => self.mobs[pool - FIRST_MOB].remove(slot),
+            if let Some(pass) = &mut self.pass {
+                pass.next -= usize::from(kept < pass.next);
+                pass.end -= usize::from(kept < pass.end);
+                self.discard(slot);
+                self.gone.push(slot);
+            } else {
+                self.free(slot);
             }
             pending.next();
         }
         self.order.truncate(kept);
         self.prune_links(&mut gone);
         gone
+    }
+
+    /// Lets something else have the slot.
+    fn free(&mut self, slot: Slot) {
+        match slot.pool() {
+            ITEMS => self.items.remove(slot),
+            ORBS => self.orbs.remove(slot),
+            ARROWS => self.arrows.remove(slot),
+            FALLING_BLOCKS => self.falling_blocks.remove(slot),
+            TNT => self.tnt.remove(slot),
+            FIREBALLS => self.fireballs.remove(slot),
+            LARGE_FIREBALLS => self.large_fireballs.remove(slot),
+            pool @ ICE_BALLS..=WIND_CHARGES => self.thrown[pool - ICE_BALLS].remove(slot),
+            CARTS => self.carts.remove(slot),
+            BOATS => self.boats.remove(slot),
+            CLOUDS => self.clouds.remove(slot),
+            BOBBERS => self.bobbers.remove(slot),
+            PAINTINGS => self.paintings.remove(slot),
+            FRAMES => self.frames.remove(slot),
+            CRYSTALS => self.crystals.remove(slot),
+            EYES => self.eyes.remove(slot),
+            OMINOUS_ITEMS => self.ominous_items.remove(slot),
+            STANDS => self.stands.remove(slot),
+            PROPS => self.props.remove(slot),
+            CUSHIONS => self.cushions.remove(slot),
+            FANGS => self.fangs.remove(slot),
+            pool => self.mobs[pool - FIRST_MOB].remove(slot),
+        }
+    }
+
+    /// Starts giving everyone in the list a turn. Until [`Self::end_pass`] the
+    /// list can change in any way: nobody left loses their turn, whoever joins
+    /// waits for the next pass and a slot stays good, but
+    /// [`removed`](Self::removed), after its entity has gone.
+    pub fn begin_pass(&mut self) {
+        assert!(self.pass.is_none(), "one pass at a time");
+        self.pass = Some(Pass {
+            next: 0,
+            end: self.order.len(),
+        });
+    }
+
+    /// Whose turn it is, if there is anybody left in the pass.
+    pub fn next_turn(&mut self) -> Option<Slot> {
+        let pass = self.pass.as_mut()?;
+        if pass.next == pass.end {
+            return None;
+        }
+        pass.next += 1;
+        Some(self.order[pass.next - 1])
+    }
+
+    pub fn end_pass(&mut self) {
+        self.pass = None;
+        for slot in std::mem::take(&mut self.gone) {
+            self.free(slot);
+        }
+    }
+
+    /// Whether an entity left the list during this pass. Something new can
+    /// have its id by now, if it went away and came back.
+    pub fn has_left(&self, slot: Slot) -> bool {
+        self.gone.contains(&slot)
     }
 
     /// Moves an entity to the section list for where it now is.
@@ -1851,6 +1913,9 @@ pub fn stacks_merge(a: &ItemStack, b: &ItemStack) -> bool {
             _ => false,
         }
 }
+
+#[cfg(test)]
+mod turns;
 
 #[cfg(test)]
 mod tests {

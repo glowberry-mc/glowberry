@@ -285,18 +285,11 @@ fn kill(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Co
                 game.world.maps().remove_frame(game.entities.frame(slot));
             }
             game.views_changed |= slot.pool() == crate::entity::PEARLS;
-            if game.entity_pass == Some(dimension) {
-                // A cart gave the command on its turn in the list, which has
-                // to stay as it is. The sweep at the end takes them out.
-                game.entities.discard(slot);
-            }
         }
-        if game.entity_pass != Some(dimension) {
-            let gone = game
-                .entities
-                .remove_where(|_, slot| discard.contains(&(dimension, slot)));
-            game.untrack_entities(&gone);
-        }
+        let gone = game
+            .entities
+            .remove_where(|_, slot| discard.contains(&(dimension, slot)));
+        game.untrack_entities(&gone);
     }
     {
         game.enter(home);
