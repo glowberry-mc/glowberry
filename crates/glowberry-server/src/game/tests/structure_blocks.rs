@@ -552,6 +552,25 @@ fn test_block_edits_require_a_builder_and_keep_the_input_latch() {
 }
 
 #[test]
+fn a_start_test_block_gives_power_and_ignores_it() {
+    use glowberry_data::property::LIT;
+    let (_dir, mut game, _packets) = joined_game();
+    entity_chunks::tests::load(&mut game, ChunkPos::of_block(POS));
+    let lamp = BlockPos::new(3, -60, 2);
+    for powered in [false, true] {
+        // A lamp only looks for power when a neighbour changes, so it goes first.
+        board(&mut game, "setblock 3 -60 2 redstone_lamp");
+        let place =
+            format!("setblock 2 -60 2 test_block[mode=start]{{mode:\"start\",powered:{powered}}}");
+        board(&mut game, &place);
+        assert_eq!(game.world.block(lamp).get(LIT), Some(powered));
+        board(&mut game, "setblock 2 -60 3 redstone_block");
+        assert_eq!(data(&game, POS).bool("powered"), Some(powered));
+        board(&mut game, "fill 2 -60 2 3 -60 3 air");
+    }
+}
+
+#[test]
 fn debug_queries_check_permission_each_time_and_only_reply_to_known_entities() {
     use glowberry_protocol::Reader;
     use play::QueryTarget;
