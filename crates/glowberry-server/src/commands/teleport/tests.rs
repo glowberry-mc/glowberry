@@ -66,6 +66,40 @@ fn slots(game: &Game) -> Vec<crate::entity::Slot> {
 }
 
 #[test]
+fn stationary_entities_move_on_tracking_updates_without_a_teleport() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = open_game(dir.path());
+    let mut packets = watcher(&mut game);
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    console(&mut game, "gamerule spawn_mobs false");
+    console(&mut game, "summon evoker_fangs 7 165 5 {Warmup:50}");
+    console(
+        &mut game,
+        "summon ominous_item_spawner 9 165 5 {spawn_item_after_ticks:50L,item:{id:stone,count:1}}",
+    );
+    let mut wait = Wait::new("both stationary entities in view");
+    while game.players[0].tracking.len() < 2 {
+        wait.on_world(&game.world);
+        game.players[0].chunks.batches_in_flight = 0;
+        game.tick();
+        game.enter(Dimension::Overworld);
+        kinds_sent(&mut packets);
+    }
+    console(&mut game, "tp @e[type=!player] 8 166 8");
+    let mut updates = 0;
+    for _ in 0..3 {
+        game.sync_entities();
+        let sent = kinds_sent(&mut packets);
+        assert!(!sent.contains(&id::TELEPORT_ENTITY));
+        updates += sent
+            .iter()
+            .filter(|&&p| p == id::ENTITY_POSITION_SYNC)
+            .count();
+    }
+    assert_eq!(updates, 2);
+}
+
+#[test]
 fn every_kind_moves_and_crosses() {
     let dir = tempfile::tempdir().unwrap();
     let mut game = open_game(dir.path());

@@ -1,6 +1,8 @@
 //! Moving entities on command, to anywhere in any dimension.
 use super::{Dimension, Game, commands::wrap_degrees, encode, play};
-use crate::entity::{BOATS, CARTS, FRAMES, PEARLS, PROPS, STANDS, Slot, riding::Vehicle};
+use crate::entity::{
+    BOATS, CARTS, FANGS, FRAMES, OMINOUS_ITEMS, PEARLS, PROPS, STANDS, Slot, riding::Vehicle,
+};
 use smallvec::SmallVec;
 
 impl Game {
@@ -60,11 +62,15 @@ impl Game {
         self.show_put(slot);
     }
 
-    /// Mobs, armour stands, displays and vehicles glide to a new place on
-    /// screen, so their usual updates do. The rest have to be told to go there at once, and some
-    /// only ever send a position when they appear.
+    /// Interpolated entities show the move on their next tracking update.
+    /// The others need an immediate teleport.
     pub(super) fn show_put(&mut self, slot: Slot) {
-        if !slot.is_mob() && !matches!(slot.pool(), BOATS | CARTS | STANDS | PROPS) {
+        if !slot.is_mob()
+            && !matches!(
+                slot.pool(),
+                BOATS | CARTS | STANDS | PROPS | FANGS | OMINOUS_ITEMS
+            )
+        {
             let id = self.entities.identity(slot).0;
             let packet = self.put_packet(slot);
             self.broadcast_entity(id, packet);

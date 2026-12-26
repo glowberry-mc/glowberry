@@ -17,6 +17,8 @@ pub struct OminousItem {
     pub delay: i64,
     pub age: i64,
     pub removed: bool,
+    pub on_ground: bool,
+    pub sync: super::StationarySync,
     pub saved: SavedFields,
 }
 
@@ -30,6 +32,8 @@ impl OminousItem {
             delay,
             age: 0,
             removed: false,
+            on_ground: false,
+            sync: Default::default(),
             saved: SavedFields::default(),
         }
     }

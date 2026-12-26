@@ -336,6 +336,7 @@ impl StoredEntity {
             crystal::NAME => read_crystal(nbt, base).map(Self::Crystal),
             "minecraft:evoker_fangs" if base.velocity == [0.; 3] => {
                 Some(Self::Fangs(super::Fangs {
+                    sync: Default::default(),
                     id: 0,
                     uuid: base.uuid,
                     pos: base.pos,
@@ -1531,6 +1532,7 @@ fn read_ominous_item(nbt: &Compound, base: Base) -> Option<OminousItem> {
         .ok()?;
     let delay = nbt.long("spawn_item_after_ticks").unwrap_or(0);
     Some(OminousItem {
+        on_ground: base.on_ground,
         saved: SavedFields::read(nbt, &["item", "spawn_item_after_ticks"], None),
         ..OminousItem::new(base.uuid, base.pos, stack, delay)
     })
@@ -1542,7 +1544,7 @@ fn write_ominous_item(entity: OminousItem) -> Compound {
         pos: entity.pos,
         velocity: [0.; 3],
         rotation: [0.; 2],
-        on_ground: false,
+        on_ground: entity.on_ground,
     }
     .write(ominous::NAME, entity.saved);
     nbt.remove("Health");

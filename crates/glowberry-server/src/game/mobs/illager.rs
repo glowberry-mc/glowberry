@@ -363,6 +363,7 @@ impl Game {
                 }
                 let height = boxes(y).iter().map(|b| b.max[1]).fold(0., f64::max);
                 self.entities.add_fangs(Fangs {
+                    sync: Default::default(),
                     id: self.next_entity_id,
                     uuid: crate::host::uuid().as_u128(),
                     pos: [x, y as f64 + height, z],
