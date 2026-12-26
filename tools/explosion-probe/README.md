@@ -11,7 +11,7 @@ Run it with Java 25 and the server jar from `cargo xtask datagen`.
 ```sh
 work="$(mktemp -d /tmp/glowberry-explosion-probe.XXXXXX)"
 tools/run-java.sh tools/explosion-probe/ExplosionProbe.java "$work"
-GLOWBERRY_BLAST_TRACE="$work/respawn-blasts.txt" cargo test -p glowberry-server respawn_blasts_match_vanilla
+GLOWBERRY_BLAST_TRACE="$work/respawn-blasts.txt" cargo test -p glowberry-server --lib respawn_blasts_match_vanilla
 ```
 
 The probe also uses ordinary and straw beds in the Nether and End, and
@@ -55,7 +55,7 @@ Three landings measure the fall damage after a burst.
 ```sh
 work="$(mktemp -d)"
 tools/run-java.sh tools/explosion-probe/ExplosionProbe.java "$work" wind
-GLOWBERRY_THROW_TRACE="$work" cargo test -p glowberry-server wind_motion_and_landings_match_vanilla
+GLOWBERRY_THROW_TRACE="$work" cargo test -p glowberry-server --lib wind_motion_and_landings_match_vanilla
 ```
 
 The replay checks the block count with the probe's seed and compares the

@@ -35,7 +35,7 @@ Run from the repository root with Java 25 and the server files from
 ```sh
 work="$(mktemp -d)"
 tools/run-java.sh tools/writing-probe/WritingProbe.java "$work"
-GLOWBERRY_WRITING_PROBE="$work/vanilla.tsv" cargo test -p glowberry-server writing_matches_vanilla
+GLOWBERRY_WRITING_PROBE="$work/vanilla.tsv" cargo test -p glowberry-server --lib writing_matches_vanilla
 ```
 
 The Rust test sends the recorded edits through the packet handlers and

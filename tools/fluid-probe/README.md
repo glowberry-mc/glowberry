@@ -92,7 +92,7 @@ an Adventure player filling a glass bottle from a water source.
 ```sh
 work="$(mktemp -d)"
 tools/fluid-probe/run.sh "$work"
-GLOWBERRY_BOTTLE_TRACE="$work/bottles.txt" cargo test -p glowberry-server bottles_match_vanilla
+GLOWBERRY_BOTTLE_TRACE="$work/bottles.txt" cargo test -p glowberry-server --lib bottles_match_vanilla
 ```
 
 ## Aquatic buckets

@@ -6,8 +6,8 @@ a fresh directory and point the Rust comparison at the resulting file.
 ```sh
 probe=$(mktemp -d)
 tools/run-java.sh tools/workstation-probe/WorkstationProbe.java "$probe"
-GLOWBERRY_WORKSTATION_PROBE="$probe/vanilla.tsv" cargo test -p glowberry-server workstation_outcomes_match_vanilla
-GLOWBERRY_CRAFTING_PROBE="$probe/crafting.tsv" cargo test -p glowberry-server special_crafting_matches_vanilla
+GLOWBERRY_WORKSTATION_PROBE="$probe/vanilla.tsv" cargo test -p glowberry-server --lib workstation_outcomes_match_vanilla
+GLOWBERRY_CRAFTING_PROBE="$probe/crafting.tsv" cargo test -p glowberry-server --lib special_crafting_matches_vanilla
 ```
 
 The probe starts vanilla's game test server without a network listener.
