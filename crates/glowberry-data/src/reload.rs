@@ -9,6 +9,8 @@
 //! new. Until nothing more can go wrong it is only [`Staged`], which owns all
 //! it has built, so a set that fails takes no memory and no tag indices.
 
+mod trades;
+
 use std::{
     borrow::Cow,
     cell::RefCell,
@@ -246,6 +248,8 @@ struct Staged {
     recipes_changed: bool,
     advancements: Option<Records<AdvancementRoot, AdvancementViews>>,
     definitions: Option<Named>,
+    trades: Option<Cow<'static, crate::villagers::Book>>,
+    trades_changed: bool,
     /// The same tables from an earlier reload.
     known: Option<&'static Generation<'static>>,
     /// What [`Kept::bytes`] comes to with all of this.
@@ -266,7 +270,11 @@ impl Staged {
         std::iter::once(baked)
             .chain(kept.generations.iter().copied())
             .find(|known| {
-                same(known.recipes, recipes)
+                (match (&self.trades, known.trades) {
+                    (None, None) => true,
+                    (Some(Cow::Borrowed(a)), Some(b)) => std::ptr::eq(*a, b),
+                    _ => false,
+                }) && same(known.recipes, recipes)
                     && same(known.advancements, self.advancements.as_ref())
                     && match (known.definitions, &self.definitions) {
                         (None, None) => true,
@@ -320,6 +328,10 @@ impl Staged {
             tags,
             recipes: recipes.filter(|_| self.recipes_changed),
             advancements,
+            trades: self.trades.map(|book| match book {
+                Cow::Borrowed(known) => known,
+                Cow::Owned(book) => Box::leak(Box::new(book)),
+            }),
             definitions,
         }));
         kept.generations.push(next);
@@ -390,16 +402,53 @@ pub fn prepare<T>(
     stock: usize,
     check: impl FnOnce() -> Result<T, Error>,
 ) -> Result<(Prepared, T), Error> {
+    build(layers, stock, check, false).map(|(tables, result, _)| (tables, result))
+}
+
+/// A running world keeps the trade registries it started with. Only
+/// their tags reload. The last result says whether to request a restart.
+pub fn prepare_reload<T>(
+    layers: Vec<Layer>,
+    stock: usize,
+    check: impl FnOnce() -> Result<T, Error>,
+) -> Result<(Prepared, T, bool), Error> {
+    build(layers, stock, check, true)
+}
+
+/// Check even trades that no set happens to use.
+pub fn check_trades(mut check: impl FnMut(&str, &str) -> Result<(), String>) -> Result<(), String> {
+    PREVIEW.with_borrow(|preview| {
+        if let Some(book) = preview.as_ref().and_then(|staged| staged.trades.as_deref()) {
+            for file in book.files.iter() {
+                if file.path.split('/').nth(2) == Some("villager_trade")
+                    && let Some(text) = &file.text
+                {
+                    check(&file.path, text).map_err(|why| format!("{}: {why}", file.path))?;
+                }
+            }
+        }
+        Ok(())
+    })
+}
+
+fn build<T>(
+    layers: Vec<Layer>,
+    stock: usize,
+    check: impl FnOnce() -> Result<T, Error>,
+    running: bool,
+) -> Result<(Prepared, T, bool), Error> {
     let mut kept = kept();
-    let staged = Box::new(stage(&layers, stock, &kept)?);
+    let staged = Box::new(stage(&layers, stock, &kept, running)?);
     drop(layers);
     let (staged, checked) = preview(staged, check);
     let checked = checked?;
-    Ok((Prepared(staged.keep(&mut kept)), checked))
+    let restart = staged.trades_changed;
+    Ok((Prepared(staged.keep(&mut kept)), checked, restart))
 }
 
-fn stage(layers: &[Layer], stock: usize, kept: &Kept) -> Result<Staged, Error> {
-    if kept.names.iter().all(Vec::is_empty)
+fn stage(layers: &[Layer], stock: usize, kept: &Kept, running: bool) -> Result<Staged, Error> {
+    if (!running || generation::current().trades.is_none())
+        && kept.names.iter().all(Vec::is_empty)
         && layers
             .iter()
             .all(|layer| layer.files.is_empty() && layer.hides.is_none())
@@ -410,6 +459,8 @@ fn stage(layers: &[Layer], stock: usize, kept: &Kept) -> Result<Staged, Error> {
             recipes_changed: false,
             advancements: None,
             definitions: None,
+            trades: None,
+            trades_changed: false,
             known: Some(&BAKED),
             bytes: kept.bytes,
         });
@@ -427,6 +478,7 @@ fn stage(layers: &[Layer], stock: usize, kept: &Kept) -> Result<Staged, Error> {
         tags: std::array::from_fn(|at| tables[at].view()),
         recipes: None,
         advancements: None,
+        trades: None,
         definitions: None,
     };
     let definitions = named(below, above, kept, &mut bytes)?;
@@ -446,6 +498,15 @@ fn stage(layers: &[Layer], stock: usize, kept: &Kept) -> Result<Staged, Error> {
         }
         !brewing
     });
+    let (trades, trades_changed) = trades::prepare(
+        &stock_files,
+        &files,
+        below,
+        above,
+        running,
+        kept,
+        &mut bytes,
+    )?;
     for (path, (bytes, pack)) in &files {
         if let Some(pack) = pack {
             check(path, bytes)
@@ -607,6 +668,8 @@ fn stage(layers: &[Layer], stock: usize, kept: &Kept) -> Result<Staged, Error> {
         recipes_changed,
         advancements,
         definitions,
+        trades,
+        trades_changed,
         known: None,
         bytes,
     };
@@ -1058,6 +1121,18 @@ fn resolve(
             .or_else(|| synced.and_then(|r| r.id_of(name)))
             .and_then(|id| u16::try_from(id).ok())
     };
+    let strict =
+        synced.is_some() && crate::registries::is_open(&crate::bake::registry_dir(registry));
+    resolve_ids(registry, stack, id_of, strict, usize::MAX)
+}
+
+fn resolve_ids(
+    registry: &str,
+    stack: &BTreeMap<String, Vec<Entry<'_>>>,
+    id_of: impl Fn(&str) -> Option<u16>,
+    strict: bool,
+    mut work: usize,
+) -> Result<Vec<(String, Members)>, Error> {
     let index: HashMap<&str, usize> = stack.keys().map(String::as_str).zip(0..).collect();
     let entries: Vec<_> = stack.values().collect();
     let names: Vec<_> = stack.keys().collect();
@@ -1106,6 +1181,12 @@ fn resolve(
                         .and_then(|&at| done[at].as_ref())
                     {
                         Some(ids) => {
+                            work = work.checked_sub(ids.len()).ok_or_else(|| {
+                                Error::new(format!(
+                                    "{}: too many nested tag entries",
+                                    bake::tag_dir(registry) + "/" + names[tag]
+                                ))
+                            })?;
                             for &id in ids {
                                 add(id, &mut members);
                             }
@@ -1138,9 +1219,7 @@ fn resolve(
                         format!("{mark}{} (from {})", entry.id, entry.pack)
                     })
                     .collect();
-                if synced.is_some()
-                    && crate::registries::is_open(&crate::bake::registry_dir(registry))
-                {
+                if strict {
                     let path =
                         glowberry_bake::resource_path(&crate::bake::tag_dir(registry), names[tag]);
                     return Err(Error::new(format!("{path}: missing {}", list.join(", "))));
@@ -1372,7 +1451,7 @@ mod tests {
         assert_eq!(holding(), before);
 
         // Room for each part in turn but not for the next.
-        let staged = stage(&good(), 0, &kept()).unwrap();
+        let staged = stage(&good(), 0, &kept(), false).unwrap();
         let Some(Records::New(_, recipes)) = &staged.recipes else {
             panic!("the recipes are new")
         };

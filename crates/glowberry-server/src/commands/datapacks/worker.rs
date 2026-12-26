@@ -140,19 +140,20 @@ impl Work {
             tables::check()?;
             Ok(Library::load(&functions, &self.dispatcher, self.level))
         };
-        let (tables, functions) = reload::prepare(layers, below, functions).map_err(|error| {
-            if restart {
-                format!("{error}. Restart the server to load changed registry entries.")
-            } else {
-                error.to_string()
-            }
-        })?;
+        let (tables, functions, trades_changed) = reload::prepare_reload(layers, below, functions)
+            .map_err(|error| {
+                if restart {
+                    format!("{error}. Restart the server to load changed registry entries.")
+                } else {
+                    error.to_string()
+                }
+            })?;
         Ok(Fresh {
             tables,
             functions,
             packs: selection.packs(),
             lists: selection.lists(),
-            restart,
+            restart: restart || trades_changed,
         })
     }
 }

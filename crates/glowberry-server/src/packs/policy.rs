@@ -37,10 +37,10 @@ pub fn verdict(kind: Kind<'_>, namespace: &str, baked: bool) -> Verdict {
         // Generating vanilla terrain into a world made with other terrain
         // leaves seams that never go away, so this is never just a warning.
         Kind::Element(kind) if changes_world_generation(kind, namespace) => Verdict::Refuse,
-        Kind::Element("recipe" | "advancement") => Verdict::Apply,
+        Kind::Element("recipe" | "advancement" | "villager_trade" | "trade_set") => Verdict::Apply,
         Kind::Element(kind) if Definition::of_dir(kind).is_some() => Verdict::Apply,
         Kind::Element(_) if baked => UNAPPLIED_OVERRIDE,
-        // Inert without the system that reads it, such as a trade nobody offers.
+        // Inert without the system that reads it, such as a custom clock.
         Kind::Element(_) => Verdict::Count,
         Kind::Legacy(_) | Kind::Other => Verdict::Count,
     }
@@ -147,6 +147,8 @@ pub fn applied(filter: &Filter) -> bool {
                 "function",
                 "tags",
                 "block_transformer",
+                "villager_trade",
+                "trade_set",
             ]
             .into_iter()
             .chain(Definition::ALL.map(Definition::dir))
