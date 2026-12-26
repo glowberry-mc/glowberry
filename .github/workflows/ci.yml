@@ -96,6 +96,59 @@ jobs:
             --invert glowberry-server --depth 0 --format '{f}' | grep -Fx 'default,plugins'
           cargo clippy --locked --workspace --all-targets -- -D warnings
 
+      - name: Record vanilla loot
+        run: tools/run-java.sh tools/loot-probe/LootProbe.java "$RUNNER_TEMP/loot"
+
+      - name: Run tests
+        # The integration tests already build the server. Use the same source
+        # settings as the release workflow so the scan covers mod build inputs.
+        env:
+          GLOWBERRY_LOOT_TRACE: ${{ runner.temp }}/loot
+          GLOWBERRY_BUILD_SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}.git
+          GLOWBERRY_BUILD_SOURCE_REV: ${{ github.sha }}
+        run: cargo test --locked --workspace
+
+      - name: Compare game modes with vanilla
+        run: |
+          python3 tools/admin-probe/modes.py "$RUNNER_TEMP/modes"
+          GLOWBERRY_MODE_TRACE="$RUNNER_TEMP/modes" python3 tools/admin-probe/modes.py target/debug/glowberry
+
+      - name: Compare game rules with vanilla
+        run: |
+          python3 tools/admin-probe/gamerules.py "$RUNNER_TEMP/gamerules"
+          GLOWBERRY_GAMERULE_TRACE="$RUNNER_TEMP/gamerules" python3 tools/admin-probe/gamerules.py target/debug/glowberry
+
+      - name: Compare remote administration with vanilla
+        run: |
+          python3 tools/remote-probe/remote.py "$RUNNER_TEMP/remote"
+          GLOWBERRY_REMOTE_TRACE="$RUNNER_TEMP/remote" python3 tools/remote-probe/remote.py target/debug/glowberry
+
+      - name: Check the server for embedded generator output
+        run: python3 .github/scripts/check-release-data.py target/debug/glowberry
+
+  # Keep the standalone and embedded builds off the native tests' critical path.
+  platforms:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-8vcpu-ubuntu-2404' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install --profile minimal --component clippy,rustfmt --target wasm32-unknown-unknown
+
+      - name: Cache Cargo downloads
+        uses: actions/cache@v5
+        with: *cargo-cache
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Generate vanilla data
+        run: cargo xtask datagen
+
       - name: Check the standalone block simulator
         run: |
           cargo clippy --locked -p glowberry-block-updates -p glowberry-server --no-default-features --all-targets -- -D warnings
@@ -138,36 +191,6 @@ jobs:
           cargo clippy --locked --manifest-path tools/glowberry-plugc/Cargo.toml --all-targets -- -D warnings
           cargo build --locked --target wasm32-unknown-unknown -p glowberry-rtp
           cargo check --locked -p glowberry-server --no-default-features
-
-      - name: Record vanilla loot
-        run: tools/run-java.sh tools/loot-probe/LootProbe.java "$RUNNER_TEMP/loot"
-
-      - name: Run tests
-        # The integration tests already build the server. Use the same source
-        # settings as the release workflow so the scan covers mod build inputs.
-        env:
-          GLOWBERRY_LOOT_TRACE: ${{ runner.temp }}/loot
-          GLOWBERRY_BUILD_SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}.git
-          GLOWBERRY_BUILD_SOURCE_REV: ${{ github.sha }}
-        run: cargo test --locked --workspace
-
-      - name: Compare game modes with vanilla
-        run: |
-          python3 tools/admin-probe/modes.py "$RUNNER_TEMP/modes"
-          GLOWBERRY_MODE_TRACE="$RUNNER_TEMP/modes" python3 tools/admin-probe/modes.py target/debug/glowberry
-
-      - name: Compare game rules with vanilla
-        run: |
-          python3 tools/admin-probe/gamerules.py "$RUNNER_TEMP/gamerules"
-          GLOWBERRY_GAMERULE_TRACE="$RUNNER_TEMP/gamerules" python3 tools/admin-probe/gamerules.py target/debug/glowberry
-
-      - name: Compare remote administration with vanilla
-        run: |
-          python3 tools/remote-probe/remote.py "$RUNNER_TEMP/remote"
-          GLOWBERRY_REMOTE_TRACE="$RUNNER_TEMP/remote" python3 tools/remote-probe/remote.py target/debug/glowberry
-
-      - name: Check the server for embedded generator output
-        run: python3 .github/scripts/check-release-data.py target/debug/glowberry
 
   # Pushes to main only run the checks: the pull request already ran the rest
   # on the same code, and main's cache keeps the Cargo downloads warm for PRs.
@@ -256,14 +279,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Runners bill each job by the minute, rounded up, and most modes take
-        # well under one, so the modes run in turn across five shards balanced
-        # on their measured times (about 85 seconds each).
+        # Balance by elapsed time. Brewing and guardian each take over a minute.
         shard:
           - village-mobs raid villager-breed end portal-entities gravity piston-entities craft stats advancements loot special-crafting maps decor cushions timber slime fire storm warden goat-fox
-          - fortress skeleton hostiles end-eye villager village breed path throw projectiles fish aquatic guardian utility brew combat damage glide execute functions client-config happy-ghast
-          - spawning piglin hopper crafter storage copper wither zombie zombie-variants creeper mob bucket sulphur-cube sleep bees effects enchant-effects chat scoreboard admin remote tick mannequin structure-blocks
-          - dragon enderman nether survival walk-seed-42 plants strider ride companions wildlife minecart boat recipe workstations beacon signs interact consume border trials locations far-mobs sulphur-spring world-edit
+          - fortress skeleton hostiles end-eye villager village breed path throw projectiles fish aquatic utility combat damage glide execute functions client-config happy-ghast
+          - spawning piglin hopper crafter storage copper wither zombie zombie-variants creeper mob bucket sulphur-cube sleep bees effects enchant-effects chat scoreboard admin remote tick mannequin structure-blocks brew
+          - dragon enderman nether survival walk-seed-42 plants strider ride companions wildlife minecart boat recipe workstations beacon signs interact consume border trials locations far-mobs sulphur-spring world-edit guardian
           - special-mobs brush shelves smelt bundles mounts spider redstone sculk walk-flat sea-life ghast illagers cauldron farm farm-animals allay-sniffer transform adventure growth trees spread natural armour-stands command-blocks displays data datapacks settings
     steps:
       - uses: actions/checkout@v4
@@ -302,39 +323,20 @@ jobs:
             exit 1
           fi
 
-  # Fork workflows can restore caches saved on the default branch, so drop
-  # the test binaries once every bot mode has passed. A failed run keeps
-  # them so its failed jobs can be rerun; the cache expires within a week.
-  # On Blacksmith the cache lives in Blacksmith's store rather than GitHub's,
-  # so a missing entry here is expected and only noted.
-  drop-binaries:
-    name: Drop test binaries
-    needs: e2e
-    if: ${{ success() }}
+  gate:
+    name: CI passed
+    needs: [changes, check, platforms, build, e2e, docs]
+    if: ${{ !cancelled() }}
     runs-on: ${{ vars.CI_RUNNER || 'blacksmith-2vcpu-ubuntu-2404' }}
     permissions:
       actions: write
-    steps:
-      - name: Delete the run's binary cache
-        env:
-          GH_TOKEN: ${{ github.token }}
-          KEY: e2e-binaries-${{ github.run_id }}
-        run: |
-          if ! gh cache delete "$KEY" --repo "$GITHUB_REPOSITORY"; then
-            echo "::notice::No GitHub cache entry $KEY to delete"
-          fi
-
-  gate:
-    name: CI passed
-    needs: [changes, check, build, e2e, docs]
-    if: ${{ !cancelled() }}
-    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-2vcpu-ubuntu-2404' }}
     steps:
       - name: Require all checks and bot modes to pass
         env:
           CHANGES_RESULT: ${{ needs.changes.result }}
           CODE: ${{ needs.changes.outputs.code }}
           CHECK_RESULT: ${{ needs.check.result }}
+          PLATFORMS_RESULT: ${{ needs.platforms.result }}
           BUILD_RESULT: ${{ needs.build.result }}
           E2E_RESULT: ${{ needs.e2e.result }}
           DOCS_RESULT: ${{ needs.docs.result }}
@@ -343,6 +345,7 @@ jobs:
           test "$CHANGES_RESULT" = success
           if [[ $CODE == true ]]; then
             test "$CHECK_RESULT" = success
+            test "$PLATFORMS_RESULT" = success
             # Stays red so an experiment can't be merged without its bot run.
             if [[ $EXPERIMENT == true ]]; then
               echo "::error::Experiment: checks passed, the build and bot modes were skipped"
@@ -355,6 +358,17 @@ jobs:
           fi
           if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
             test "$DOCS_RESULT" = success
+          fi
+
+      # Reuse the gate runner for cleanup. Failed shards need the cache for retries.
+      - name: Delete the run's binary cache
+        if: ${{ !cancelled() && needs.e2e.result == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY: e2e-binaries-${{ github.run_id }}
+        run: |
+          if ! gh cache delete "$KEY" --repo "$GITHUB_REPOSITORY"; then
+            echo "::notice::No GitHub cache entry $KEY to delete"
           fi
 
   docs:

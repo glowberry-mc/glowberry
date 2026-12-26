@@ -45,3 +45,14 @@ all = { level = "warn", priority = -1 }
 
 [profile.release]
 debug = "line-tables-only"
+
+# The lighting and generation tests build real worlds. Optimise the hot loops
+# while keeping debug assertions and overflow checks in the test profile.
+[profile.test.package.glowberry-terrain]
+opt-level = 1
+
+[profile.test.package.glowberry-light]
+opt-level = 1
+
+[profile.test.package.glowberry-features]
+opt-level = 1

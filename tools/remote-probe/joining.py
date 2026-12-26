@@ -70,9 +70,15 @@ class Joining:
         self.socket.close()
 
     def send(self, name, body=b""):
-        frame = var(packets[self.phase]["serverbound"]["minecraft:" + name]["protocol_id"]) + body
+        self.send_batch([(name, body)])
+
+    def send_batch(self, replies):
+        frames = bytearray()
+        for name, body in replies:
+            frame = var(packets[self.phase]["serverbound"]["minecraft:" + name]["protocol_id"]) + body
+            frames.extend(var(len(frame)) + frame)
         try:
-            self.socket.sendall(var(len(frame)) + frame)
+            self.socket.sendall(frames)
         except ConnectionError:
             pass  # The reply says why.
 
@@ -104,8 +110,10 @@ class Joining:
                 seen.append([name, body.decode("latin-1")])
             if name in FINAL or name == "finish_configuration" and not refused:
                 return seen
-            for packet in answers.get(name, ()):
-                self.send(*packet)
+            # Keep duplicate answers together so vanilla sees both before
+            # switching to the next phase of configuration.
+            if replies := answers.get(name):
+                self.send_batch(replies)
 
     def play(self, name="player_position"):
         """Reads on in play to the next packet of this name."""

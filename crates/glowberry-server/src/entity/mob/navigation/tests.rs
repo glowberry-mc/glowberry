@@ -337,12 +337,11 @@ fn exhausted_ground_search_benchmark() {
     );
 }
 
-#[test]
-fn path_layout_stays_compact() {
-    assert_eq!(std::mem::size_of::<Path>(), 56);
+const _: () = {
+    assert!(size_of::<Path>() <= 56);
     #[cfg(target_pointer_width = "64")]
-    assert_eq!(std::mem::size_of::<Mob>(), 280);
-}
+    assert!(size_of::<Mob>() <= 280);
+};
 
 #[derive(Debug)]
 struct ProbeResult {

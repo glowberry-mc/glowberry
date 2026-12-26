@@ -12,6 +12,8 @@ use crate::{
     },
 };
 
+const _: () = assert!(size_of::<ItemStack>() <= 16);
+
 fn hex(value: &str) -> Vec<u8> {
     value
         .as_bytes()
@@ -151,7 +153,6 @@ fn stack_stream_codecs_match_vanilla_26_4() {
             assert_eq!(out, hex(wire), "{name} {codec:?}");
         }
     }
-    assert_eq!(std::mem::size_of::<ItemStack>(), 16);
 
     let mut out = Vec::new();
     assert!(

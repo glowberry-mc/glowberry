@@ -266,12 +266,13 @@ impl Statistics {
 mod tests {
     use super::*;
 
+    const _: () = assert!(size_of::<Counter>() <= 8);
+
     #[test]
     fn sparse_counters_send_absolute_changes_once() {
         use glowberry_data::custom_stat::JUMP;
         let mut stats = Statistics::default();
         assert_eq!(stats.entries.capacity(), 0);
-        assert_eq!(size_of::<Counter>(), 8);
         stats.add(family::CUSTOM, JUMP, i32::MAX - 2);
         assert_eq!(stats.take_changes()[0].value, i32::MAX - 2);
         stats.add(family::CUSTOM, JUMP, 7);

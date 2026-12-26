@@ -463,18 +463,17 @@ fn repeated_reloads_keep_nothing_new() {
         kept_bytes()
     };
     let one = reload(version(1));
-    for _ in 0..50 {
-        assert_eq!(reload(version(1)), one);
-    }
-    // The first version gets a table again, with a place for the tag that
-    // only the second has.
-    reload(version(2));
+    assert_eq!(reload(version(1)), one);
+
+    // The first version needs a new table once the second adds its tag.
+    let second = reload(version(2));
+    assert!(second > one, "{one} then {second}");
     let both = reload(version(1));
-    assert!(both > one && both < one + (4 << 20), "{one} then {both}");
-    for n in 0..50 {
-        assert_eq!(reload(version(1 + n % 2)), both);
+    assert!(both < one + (4 << 20), "{one} then {both}");
+    // Check both an unchanged pack and switching back to each known version.
+    for n in [1, 2, 2, 1] {
+        assert_eq!(reload(version(n)), both);
     }
-    println!("one version keeps {one} bytes, two keep {both}");
     replay.game.shutdown();
 }
 

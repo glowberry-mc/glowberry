@@ -319,10 +319,14 @@ def adventure(client, sync, reconnect):
             dig_sign("respawn_floor")
 
             clear_hands()
-            sync("tp Alice 41.5 -60 39.5 0 82", "give Alice ender_pearl")
+            # A pearl teleports to its position before the impact tick. At
+            # 78 degrees even the full spread leaves it above the floor but
+            # within one gravity step of it after the first tick.
+            pitch = 78
+            sync(f"tp Alice 41.5 -60 39.5 0 {pitch}", "give Alice ender_pearl")
             client.barrier()
             seq += 1
-            client.send("use_item", b"\0" + var(seq) + struct.pack(">ff", 0, 82))
+            client.send("use_item", b"\0" + var(seq) + struct.pack(">ff", 0, pitch))
             client.until("player_position")
             sync("kill @e[type=endermite]", "give Alice stick")
             dig_sign("pearl_floor")

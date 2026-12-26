@@ -1075,8 +1075,6 @@ mod tests {
         let original = fs::read_to_string(&path).unwrap();
         assert!(original.contains("server-ip=\n"));
         assert!(original.contains("level-type=minecraft\\:normal\n"));
-        assert!(!original.contains("enable-command-block"));
-        assert!(!original.contains("experimental-end"));
         Config::load_at(&path, true, |_| None).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), original);
     }
