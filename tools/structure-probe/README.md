@@ -47,6 +47,19 @@ second line, which the replay test reads. `PROBE_DEPTH` and `PROBE_SEA`
 give the flat generator another depth or sea level, to see whether a start
 follows them. Save Nether starts as `starts/nether_<seed>.txt`.
 
+With `PROBE_DIMENSION=the_end`, the probe uses the End islands and their
+biomes. Save the results as `starts/end_<seed>.txt`. The placement group
+`end_` covers towers, ships, loot and shulkers on Normal and Peaceful.
+Use `draws` for the order of branch choices, including rejected bridges.
+
+```sh
+mkdir -p "$ref/starts"
+PROBE_DIMENSION=the_end tools/structure-probe/run.sh starts 42 -256 -256 255 255 all pieces | sed 's/^.*\[STDOUT\]: //' > "$ref/starts/end_42.txt"
+PROBE_DIMENSION=the_end tools/structure-probe/run.sh draws minecraft:end_city 1..100 0 0 'end_stone*65' > "$ref/draws.txt"
+tools/structure-probe/places.sh "$ref" end_
+GLOWBERRY_STRUCTURE_PROBE="$ref" GLOWBERRY_STRUCTURE_ONLY=end nice -n 15 cargo test -p glowberry-structures --test starts --test place
+```
+
 `place` and `decorate` run on a fake level: the same column of blocks
 everywhere (`bedrock,stone*126,dirt*2,grass_block`, bottom up from y -64),
 one biome (`PROBE_BIOME`, plains by default), and a flat generator over that

@@ -25,6 +25,13 @@ place() {
         | grep -E '^(run|dimension|tag|nbt|chunk|tag after|nbt after|final|block entity|start) ' > "$out/$1.txt" || echo "$1: nothing dumped" >&2 &
 }
 
+# End cities with several ship orientations, including a peaceful crew.
+for spec in '6 0 0 normal' '18 0 0 peaceful' '7 1 -1 normal' '32 2 1 normal' '15 -2 2 normal'; do
+    read -r seed x z difficulty <<< "$spec"
+    PROBE_CHUNK="$x $z" PROBE_DIMENSION=the_end PROBE_DIFFICULTY="$difficulty" \
+        place "end_$seed" minecraft:end_city "$seed" 'end_stone*65' minecraft:end_highlands
+done
+
 for seed in 1 2 3 4 5 6; do
     place "igloo_flat_$seed" minecraft:igloo "$seed" "$flat" minecraft:snowy_plains
     place "hut_flat_$seed" minecraft:swamp_hut "$seed" "$flat" minecraft:swamp
