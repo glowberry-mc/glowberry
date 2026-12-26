@@ -89,6 +89,9 @@ const PLAY_RATE_GRACE: Duration = Duration::from_secs(5);
 
 const COMPLETION_COST: Duration = Duration::from_millis(50);
 const COMPLETION_BURST: Duration = Duration::from_secs(2);
+// Either query can copy a whole inventory, including nested containers.
+const QUERY_COST: Duration = Duration::from_millis(100);
+const QUERY_BURST: Duration = Duration::from_secs(2);
 const BYTE_COST_NS: u64 = 477; // about 2 MiB per second
 const MAX_CONFIG_PACKETS: usize = 64;
 /// Session lookups at once. Vanilla starts a thread per login with no cap; a
@@ -1181,6 +1184,7 @@ async fn read_play(
     let mut packets = Instant::now();
     let mut bytes = packets;
     let mut completions = packets;
+    let mut queries = packets;
     let mut overloaded_since = None;
     let mut limit = RateLimit::new(handling.rate_limit, packets);
     let packet_burst = PACKET_COST * PACKET_BURST;
@@ -1231,6 +1235,9 @@ async fn read_play(
             _ => {}
         }
         let allowed = match &packet {
+            play::Serverbound::TagQuery { .. } => {
+                charge(&mut queries, now, QUERY_COST, QUERY_BURST)
+            }
             play::Serverbound::CommandSuggestion { .. } => {
                 charge(&mut completions, now, COMPLETION_COST, COMPLETION_BURST)
             }
@@ -1921,6 +1928,51 @@ mod tests {
             Event::Leave { conn: 1 }
         ));
         assert!(events.try_recv().is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn both_debug_queries_share_a_burst_separate_from_suggestions() {
+        use glowberry_data::packets::play::serverbound as ids;
+
+        let mut burst = BytesMut::new();
+        let mut encoder = FrameEncoder::default();
+        for id in [
+            ids::COMMAND_SUGGESTION,
+            ids::ENTITY_TAG_QUERY,
+            ids::BLOCK_ENTITY_TAG_QUERY,
+        ]
+        .into_iter()
+        .cycle()
+        .take(32)
+        {
+            let mut body = BytesMut::new();
+            body.put_varint(id);
+            body.put_varint(1);
+            if id == ids::BLOCK_ENTITY_TAG_QUERY {
+                body.put_i64(0);
+            } else {
+                body.put_varint(0);
+            }
+            encoder.encode(&body, &mut burst);
+        }
+        let (_out, queue) = queue::play_channel();
+        let (send, events) = std::sync::mpsc::channel();
+        let result = read_play(
+            &mut &burst[..],
+            &mut BytesMut::new(),
+            &mut FrameDecoder::default(),
+            1,
+            &send,
+            &queue,
+            PlayHandling {
+                guest_payloads: false,
+                pack_required: false,
+                rate_limit: 0,
+            },
+        )
+        .await;
+        assert!(matches!(result, Err(ConnError::RateLimited)));
+        assert_eq!(events.try_iter().count(), 31);
     }
 
     #[tokio::test]
