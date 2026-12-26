@@ -5,6 +5,7 @@ use glowberry_data::{
     Aabb, BlockState,
     property::{Axis, Direction},
 };
+use smallvec::{SmallVec, smallvec};
 
 use super::DirectionExt;
 
@@ -98,23 +99,18 @@ pub fn seals_face(from: BlockState, to: BlockState, direction: Direction) -> boo
     } else {
         [near, far]
     };
-    let touched = [from, to]
-        .into_iter()
-        .zip(samples)
-        .flat_map(|(state, sample)| {
-            state
-                .data()
-                .collision
-                .boxes()
-                .iter()
-                .filter(move |b| b.min[axis] <= sample && sample < b.max[axis])
-        });
-    let mut partial = Vec::new();
-    for b in touched {
-        if b.min[u] <= near && b.min[v] <= near && b.max[u] >= far && b.max[v] >= far {
-            return true;
+    // Keep common partial faces inline during fluid searches. More complex
+    // shapes, such as cauldrons, can still spill to the heap.
+    let mut partial = SmallVec::<[Rect; 4]>::new();
+    for (state, sample) in [from, to].into_iter().zip(samples) {
+        for b in state.data().collision.boxes() {
+            if b.min[axis] <= sample && sample < b.max[axis] {
+                if b.min[u] <= near && b.min[v] <= near && b.max[u] >= far && b.max[v] >= far {
+                    return true;
+                }
+                partial.push([b.min[u], b.min[v], b.max[u], b.max[v]]);
+            }
         }
-        partial.push([b.min[u], b.min[v], b.max[u], b.max[v]]);
     }
     partial.len() > 1 && covers(&partial, &[[0.0, 0.0, 1.0, 1.0]])
 }
@@ -123,8 +119,8 @@ pub fn seals_face(from: BlockState, to: BlockState, direction: Direction) -> boo
 pub fn covers(shape: &[Rect], test: &[Rect]) -> bool {
     test.iter().all(|t| {
         // Split the test rectangle on every shape edge inside it, then check each cell's centre.
-        let mut us = vec![t[0], t[2]];
-        let mut vs = vec![t[1], t[3]];
+        let mut us: SmallVec<[f64; 8]> = smallvec![t[0], t[2]];
+        let mut vs: SmallVec<[f64; 8]> = smallvec![t[1], t[3]];
         for s in shape {
             us.extend([s[0], s[2]].into_iter().filter(|&c| c > t[0] && c < t[2]));
             vs.extend([s[1], s[3]].into_iter().filter(|&c| c > t[1] && c < t[3]));
@@ -214,4 +210,23 @@ pub fn is_full_block(boxes: &[Aabb]) -> bool {
             })
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glowberry_data::{
+        block::{CAULDRON, OAK_SLAB},
+        property::{SLAB_TYPE, SlabLayer},
+    };
+
+    #[test]
+    fn fluid_needs_an_opening_through_both_faces() {
+        let top = OAK_SLAB.with(SLAB_TYPE, SlabLayer::Top).unwrap();
+        assert!(seals_face(OAK_SLAB, top, Direction::East));
+        assert!(!seals_face(OAK_SLAB, OAK_SLAB, Direction::East));
+
+        // The upper cauldron's feet leave gaps inside the lower one's rim.
+        assert!(!seals_face(CAULDRON, CAULDRON, Direction::Up));
+    }
 }
