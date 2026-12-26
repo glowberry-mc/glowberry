@@ -980,7 +980,7 @@ impl Game {
             .cause
             .and_then(|(id, _)| self.players.iter().find(|p| p.entity_id == id));
         // Credit a player for their projectiles independently of which item hit.
-        let player_attack = melee || ((arrow || thrown) && attacker.is_some());
+        let player_attack = (melee || arrow || thrown) && attacker.is_some();
         let shot = attack
             .direct
             .and_then(|id| self.entities.by_id(id))
@@ -1161,6 +1161,7 @@ impl Game {
             let armour = crate::vitals::armour_fraction(damage, defence[0], defence[1]);
             let armour = weapon
                 .as_ref()
+                .or(attack.enchanted_weapon)
                 .filter(|_| uses_armour)
                 .map_or(armour, |weapon| {
                     enchanting::modify(

@@ -307,6 +307,233 @@ fn packets(
 }
 
 #[test]
+fn a_zombies_enchanted_sword_slows_and_pushes_a_spider() {
+    let (_dir, mut game, _clients) = arena();
+    let zombie = game
+        .summon("minecraft:zombie", [8., 100., 5.], Compound::new())
+        .unwrap();
+    let spider = game
+        .summon("minecraft:spider", [8., 100., 8.], Compound::new())
+        .unwrap();
+    let sword = ItemStack::from_nbt(&crate::game::commands::saved_compound(
+        "{id:'minecraft:iron_sword',components:{'minecraft:enchantments':{'minecraft:bane_of_arthropods':2,'minecraft:knockback':2}}}"
+    ).unwrap()).unwrap();
+    let attacker = game.entities.mob_mut(zombie);
+    attacker.set_equipment("mainhand", &sword, None);
+    attacker.yaw = 90.;
+    assert!(game.strike_living(zombie, Living::Mob(spider), 3.));
+    let victim = game.entities.mob(spider);
+    assert_eq!(victim.health, 3.);
+    assert_eq!(victim.effects.level("minecraft:slowness"), 4);
+    assert!((victim.vel[0] + 1.).abs() < 1e-6);
+    game.world.shutdown();
+}
+
+#[test]
+fn fire_aspect_lights_a_dying_mob() {
+    let (_dir, mut game, _clients) = arena();
+    let pig = game
+        .summon("minecraft:pig", [8., 100., 5.], Compound::new())
+        .unwrap();
+    game.entities.mob_mut(pig).health = 1.;
+    let sword = crate::game::bows::tests::enchanted("iron_sword", "fire_aspect", 2);
+    game.players[0].inventory.set_slot(36, sword);
+    game.players[0].update_attack_item(0);
+    let id = game.entities.mob(pig).id;
+    game.players[0].tracking.insert(id);
+    game.attack(0, id);
+    let victim = game.entities.mob(pig);
+    assert_eq!((victim.health, victim.fire), (0., 160));
+    game.world.shutdown();
+}
+
+#[test]
+fn replay_vanilla_weapons() {
+    let Some(path) = std::env::var_os("GLOWBERRY_WEAPON_TRACE") else {
+        return;
+    };
+    let (_dir, mut game, mut clients) = arena();
+    game.world
+        .set_game_rule(find_rule("spawn_mobs").unwrap(), RuleValue::Bool(false));
+    game.world
+        .set_game_rule(find_rule("mob_drops").unwrap(), RuleValue::Bool(false));
+    // The first mace hit must be outside a stand's initial double hit window.
+    for _ in 0..10 {
+        game.world.tick();
+    }
+    let feet = [8., 100., 8.];
+    let origin = [8., 100., 5.];
+    game.change_attribute(
+        Living::Player(1),
+        "minecraft:max_health",
+        attributes::Change::Base(100.),
+    );
+    let trace = std::fs::read_to_string(path).unwrap();
+    assert_eq!(trace.lines().count(), 489);
+    for line in trace.lines() {
+        let [
+            who,
+            tool,
+            kind,
+            enchant,
+            level,
+            hp,
+            after,
+            motion,
+            recoil,
+            fire,
+            slow,
+            duration,
+            removed,
+            count,
+            base,
+            pierce,
+        ] = line
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+        let check = |actual: [f64; 3], expected: &str| {
+            for (v, e) in actual.into_iter().zip(vector(expected)) {
+                assert!((v - e).abs() < 0.00002, "{line}: got {actual:?}");
+            }
+        };
+        game.entities.remove_where(|_, _| true);
+        for (i, client) in clients.iter_mut().enumerate() {
+            while client.try_recv().is_ok() {}
+            let player = &mut game.players[i];
+            player.position = [2., 100., 2.];
+            player.vitals.invulnerable_ticks = 0;
+            player.projectile_fire = 0;
+            player.motion = Default::default();
+        }
+        let tool_name = if tool == "throw" { "trident" } else { tool };
+        let weapon = if level == "0" {
+            item(tool_name)
+        } else {
+            crate::game::bows::tests::enchanted(tool_name, enchant, level.parse().unwrap())
+        };
+        let initial = hp.parse::<f32>().unwrap();
+        let chest = if enchant == "breach" {
+            item("diamond_chestplate")
+        } else {
+            ItemStack::EMPTY
+        };
+        let target = match kind {
+            "player" => {
+                let player = &mut game.players[1];
+                player.position = feet;
+                player.vitals.health = initial;
+                player.inventory.set_slot(6, chest);
+                Living::Player(1)
+            }
+            "armor_stand" => Living::Stand(
+                game.summon("minecraft:armor_stand", feet, Compound::new())
+                    .unwrap(),
+            ),
+            _ => {
+                let name = if kind == "kill" { "pig" } else { kind };
+                let slot = game
+                    .summon(&format!("minecraft:{name}"), feet, Compound::new())
+                    .unwrap();
+                let mob = game.entities.mob_mut(slot);
+                mob.set_attribute("minecraft:max_health", 100.);
+                mob.health = initial;
+                mob.on_ground = true;
+                if !chest.is_empty() {
+                    mob.set_equipment("chest", &chest, None);
+                }
+                Living::Mob(slot)
+            }
+        };
+        if who == "player" {
+            let player = &mut game.players[0];
+            player.position = origin;
+            player.inventory.set_slot(36, weapon);
+            player.last_attack = None;
+            player.update_attack_item(0);
+            let id = target.id(&game);
+            game.players[0].tracking.insert(id);
+            game.attack(0, id);
+        } else {
+            let slot = game
+                .summon(&format!("minecraft:{who}"), origin, Compound::new())
+                .unwrap();
+            let mob = game.entities.mob_mut(slot);
+            mob.set_equipment("mainhand", &weapon, None);
+            mob.yaw = 90.;
+            mob.vel = [0.25, 0., 0.];
+            if tool == "mace" && enchant != "breach" {
+                mob.fall = 5.;
+            }
+            if count == "0" {
+                let damage = mob.registered_attribute("minecraft:attack_damage").unwrap();
+                game.strike_living(slot, target, damage as f32);
+            } else {
+                let ranged = mob.ty.hostile.as_ref().unwrap().ranged.as_ref().unwrap();
+                game.shoot_mob_arrow(slot, target, ranged, Hand::Main, feet);
+                let shots: Vec<_> = game
+                    .entities
+                    .all_slots()
+                    .filter(|s| s.pool() == crate::entity::ARROWS)
+                    .collect();
+                assert_eq!(shots.len(), count.parse::<usize>().unwrap(), "{line}");
+                let shot = game.entities.arrow_mut(shots[0]);
+                assert_eq!(shot.pierce, pierce.parse::<u8>().unwrap(), "{line}");
+                if tool == "bow" {
+                    shot.base_damage = base.parse().unwrap();
+                }
+                shot.pos = [8., 100.35, 7.];
+                shot.velocity = [0., 0., 1.5];
+                game.tick_arrow(shots[0]);
+            }
+            check(game.entities.mob(slot).vel, recoil);
+        }
+        let (health, velocity, ticks, effects) = match target {
+            Living::Player(i) => {
+                let p = &game.players[i];
+                (
+                    p.vitals.health,
+                    p.motion.velocity(),
+                    p.projectile_fire,
+                    &p.effects,
+                )
+            }
+            Living::Mob(s) => {
+                let m = game.entities.mob(s);
+                (m.health, m.vel, m.fire, &m.effects)
+            }
+            Living::Stand(s) => {
+                let stand = game.entities.stand(s);
+                assert_eq!(stand.removed(), removed == "true", "{line}");
+                (stand.health, stand.vel, stand.fire, &stand.effects)
+            }
+        };
+        assert!(
+            (health - after.parse::<f32>().unwrap()).abs() < 0.00002,
+            "{line}: got {health}"
+        );
+        check(velocity, motion);
+        assert_eq!(ticks.max(0), fire.parse::<i16>().unwrap(), "{line}");
+        assert_eq!(
+            i32::from(effects.level("minecraft:slowness")),
+            slow.parse::<i32>().unwrap() + 1,
+            "{line}"
+        );
+        if slow != "-1" {
+            let limit = 20 + 10 * level.parse::<i32>().unwrap();
+            for ticks in [
+                duration.parse().unwrap(),
+                effects.iter().next().unwrap().duration,
+            ] {
+                assert!((30..=limit).contains(&ticks), "{line}: {ticks}");
+            }
+        }
+    }
+    game.world.shutdown();
+}
+
+#[test]
 fn replay_vanilla_combat() {
     let Some(path) = std::env::var_os("GLOWBERRY_COMBAT_TRACE") else {
         return;

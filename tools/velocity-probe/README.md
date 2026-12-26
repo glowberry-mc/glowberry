@@ -245,6 +245,13 @@ a loot pool to mineshaft chests. The replay checks eight seeds by slot,
 item and count. It also checks the first activation of summoned and
 loaded command carts with `allow_op_features` absent, false or true.
 
+The `passenger` rows follow stacks on a powered activator rail for eight
+ticks. Each command can see the block the cart below it just placed.
+A player or pig rides the middle cart in two plots. Others kill or move
+the cart or its mount. A cart that comes off before its own place in the
+tick list gets another turn there. The last four plots check furnace fuel,
+hopper activation, the TNT fuse and the spawner delay.
+
 ## Boats and rafts
 
 Run the recorder with Java 25 in a fresh directory outside Git.

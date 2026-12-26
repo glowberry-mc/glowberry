@@ -224,6 +224,8 @@ fn command_cart_obeys_the_game_rule() {
 fn a_command_cart_can_kill_anything_but_players() {
     let dir = world();
     let mut game = open_game(&dir.0);
+    game.world
+        .set_game_rule(find_rule("spawn_mobs").unwrap(), RuleValue::Bool(false));
     load(&mut game, ORIGIN);
     let rail = BlockPos::new(4, 100, 8);
     game.world
@@ -249,6 +251,147 @@ fn a_command_cart_can_kill_anything_but_players() {
     }
     assert_eq!(game.entities.len(), 1);
     game.world.shutdown();
+}
+
+fn cart_stack(game: &mut Game, plot: &str) -> (i32, i32) {
+    let pos = [4.5, 100., 8.5];
+    let base = game
+        .summon(
+            Kind::Command.name(),
+            pos,
+            saved_compound("{Tags:['base'],Command:'setblock 6 100 8 stone'}").unwrap(),
+        )
+        .unwrap();
+    let order = match plot {
+        "kill_self" => "kill @s",
+        "kill_mount" => "kill @e[tag=base]",
+        "tp_self" => "tp @s 10 100 8",
+        "tp_mount" => "tp @e[tag=base] 10 100 8",
+        _ => "execute if block 6 100 8 stone run setblock 6 100 8 gold_block",
+    };
+    let kind = match plot {
+        "furnace" => Kind::Furnace,
+        "tnt" => Kind::Tnt,
+        "hopper" => Kind::Hopper,
+        "spawner" => Kind::Spawner,
+        _ => Kind::Command,
+    };
+    let cart = game
+        .summon(
+            kind.name(),
+            pos,
+            Compound::new()
+                .with("Command", order)
+                .with("Fuel", 30_i16)
+                .with("Delay", 30_i16),
+        )
+        .unwrap();
+    game.entities.mount(base, cart);
+    let id = game.entities.cart(cart).id;
+    match plot {
+        "player" => game.board_player(0, id),
+        "mob" | "stack" => {
+            let top =
+                if plot == "mob" {
+                    game.summon("minecraft:pig", pos, Compound::new().with("NoAI", true))
+                } else {
+                    game.summon(kind.name(), pos, Compound::new().with("Command",
+                    "execute if block 6 100 8 gold_block run setblock 6 100 8 diamond_block"))
+                }
+                .unwrap();
+            game.entities.mount(cart, top);
+        }
+        _ => {}
+    }
+    (game.entities.cart(base).id, id)
+}
+
+fn powered_rail(game: &mut Game) {
+    game.world
+        .set_game_rule(find_rule("spawn_mobs").unwrap(), RuleValue::Bool(false));
+    load(game, ORIGIN);
+    game.world
+        .set_block(BlockPos::new(4, 99, 8), block::REDSTONE_BLOCK);
+    game.world.set_block(
+        BlockPos::new(4, 100, 8),
+        state("activator_rail[powered=true,shape=east_west]"),
+    );
+}
+
+#[test]
+fn passenger_commands_see_their_mounts_work() {
+    let dir = world();
+    let mut game = open_game(&dir.0);
+    powered_rail(&mut game);
+    cart_stack(&mut game, "stack");
+    for _ in 0..4 {
+        game.world.tick();
+        game.tick_entities();
+    }
+    assert_eq!(
+        game.world.block(BlockPos::new(6, 100, 8)),
+        block::DIAMOND_BLOCK
+    );
+    game.world.shutdown();
+}
+
+#[test]
+fn passenger_carts_match_vanilla() {
+    let Ok(path) = std::env::var("GLOWBERRY_CART_TRACE") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let mark = BlockPos::new(6, 100, 8);
+    let rows: Vec<_> = trace
+        .lines()
+        .filter_map(|l| l.strip_prefix("passenger "))
+        .collect();
+    assert_eq!(rows.len(), 11 * 8);
+    for plot in rows.as_chunks::<8>().0 {
+        let dir = world();
+        let mut game = open_game(&dir.0);
+        powered_rail(&mut game);
+        let _out = join_probe(&mut game, [8.5, 100., 4.5]);
+        let (base, cart) = cart_stack(&mut game, plot[0].split_whitespace().next().unwrap());
+        for line in plot {
+            let [_, _, block, x, rider_x, seated, occupied, work, age] = line
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .try_into()
+                .unwrap();
+            game.world.set_block(mark, block::AIR);
+            game.world.tick();
+            game.tick_entities();
+            game.sweep_entities();
+            assert_eq!(game.world.block(mark), state(block), "{line}");
+            for (id, expected) in [(base, x), (cart, rider_x)] {
+                let actual = game
+                    .entities
+                    .by_id(id)
+                    .map(|s| game.entities.cart(s).pos[0]);
+                assert_eq!(actual, expected.parse::<f64>().ok(), "{line}");
+            }
+            if let Some(slot) = game.entities.by_id(cart) {
+                let c = game.entities.cart(slot);
+                assert_eq!(c.age, age.parse::<u32>().unwrap(), "{line}");
+                assert_eq!(c.vehicle == base, seated == "true", "{line}");
+                assert_eq!(
+                    game.entities.links.riders(cart).next().is_some(),
+                    occupied == "true",
+                    "{line}"
+                );
+                let done = match c.kind {
+                    Kind::Tnt => c.fuse,
+                    Kind::Furnace => i32::from(c.fuel),
+                    Kind::Hopper => i32::from(c.enabled),
+                    Kind::Spawner => i32::from(c.data().unwrap().short("Delay").unwrap()),
+                    _ => 0,
+                };
+                assert_eq!(done, work.parse::<i32>().unwrap(), "{line}");
+            }
+        }
+        game.world.shutdown();
+    }
 }
 
 #[test]
@@ -457,6 +600,8 @@ fn spawner_cart_matches_vanilla() {
     let dir = world();
     let mut game = open_game(&dir.0);
     load(&mut game, ORIGIN);
+    game.world
+        .set_game_rule(find_rule("spawn_mobs").unwrap(), RuleValue::Bool(false));
     let _out = join_probe(&mut game, [8.5, 160., 5.]);
     game.world.set_block(BlockPos::new(8, 159, 8), block::STONE);
     game.world.set_block(BlockPos::new(8, 160, 8), block::RAIL);

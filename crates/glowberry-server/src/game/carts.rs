@@ -274,7 +274,6 @@ impl Game {
         let cart = self.entities.cart(slot);
         let (id, before, kind) = (cart.id, cart.pos, cart.kind);
         if cart.removed
-            || cart.vehicle != 0
             || !self
                 .world
                 .has_entity_chunk(ChunkPos::containing(before[0], before[2]))
@@ -315,6 +314,10 @@ impl Game {
         cart.sync.dirty |= cart.hurt_ticks > 0 || cart.hurt > 0.;
         cart.hurt_ticks = cart.hurt_ticks.saturating_sub(1);
         cart.hurt = (cart.hurt - 1.).max(0.);
+        // A passenger still travels over the rail before its mount seats it again.
+        if cart.vehicle != 0 {
+            cart.velocity = [0.; 3];
+        }
         let speed = cart.velocity[0].hypot(cart.velocity[2]);
         let push = rider
             .filter(|_| speed < 0.1)
