@@ -442,7 +442,7 @@ impl Game {
             Err(refused) => return refused,
         };
         let id = self.entities.mob(slot).id;
-        self.spawner_flames(pos, at);
+        self.spawner_flames(pos, at, self.entity_cause(slot));
         self.broadcast_entity(
             id,
             encode(&play::EntityEvent {
@@ -453,7 +453,7 @@ impl Game {
         Attempt::Spawned
     }
 
-    fn spawner_flames(&mut self, pos: BlockPos, at: [f64; 3]) {
+    fn spawner_flames(&mut self, pos: BlockPos, at: [f64; 3], cause: crate::world::vibrations::Cause) {
         self.apply_effects([Effect::Event {
             except: None,
             event: LevelEvent {
@@ -465,7 +465,7 @@ impl Game {
         }]);
         let at = at.map(|axis| axis.floor() + 0.5);
         self.world
-            .game_event(&self.rules, game_event::ENTITY_PLACE, at, false, None);
+            .caused_event(&self.rules, game_event::ENTITY_PLACE, at, false, cause);
     }
 
     /// How many of a kind are near a spawner.
@@ -552,7 +552,7 @@ impl Game {
             return refused;
         }
         self.spawning.random = random;
-        self.spawner_flames(pos, at);
+        self.spawner_flames(pos, at, Default::default());
         Attempt::Spawned
     }
 
