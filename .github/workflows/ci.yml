@@ -86,9 +86,7 @@ jobs:
         run: |
           data=data/datagen-work
           classpath="$(find "$data/versions" -name 'server-*.jar' -print -quit):$(find "$data/libraries" -name '*.jar' | sort | paste -sd :)"
-          for source in tools/*/*.java; do
-            javac -nowarn -cp "$classpath" -sourcepath "$(dirname "$source")" -d "target/tools-check/$(basename "$source" .java)" "$source"
-          done
+          java .github/scripts/CheckProbes.java "$classpath" tools/*/*.java
 
       - name: Check the server's default features and run Clippy
         run: |
