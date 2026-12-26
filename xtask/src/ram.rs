@@ -100,7 +100,7 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
 
     let target = root.join("target");
     build(&root, &target, &["-p", "glowberry-server"])?;
-    let bot_target = target.join("azbot-ram");
+    let bot_target = root.join("tools/azbot/target");
     if scenarios.iter().any(|&count| count != 0) {
         build(&root.join("tools/azbot"), &bot_target, &[])?;
     }
