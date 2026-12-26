@@ -62,7 +62,7 @@ pub fn begin(
     let highest = terrain.top_y() - below_top;
     let mut y = lowest + random.below(highest - lowest + 1);
     let column = terrain.column(x, z);
-    let bottom = terrain.min_y();
+    let bottom = terrain.column_bottom();
     let at = |y: i32| {
         usize::try_from(y - bottom)
             .ok()
