@@ -28,13 +28,22 @@
 
 use std::sync::OnceLock;
 
+mod tree;
+
+use tree::{Bounds, Built, CHILDREN, DIMENSIONS};
+
 mod table {
     include!(concat!(env!("OUT_DIR"), "/biome_parameters.rs"));
+    include!(concat!(env!("OUT_DIR"), "/biome_parameters.ranks.rs"));
 }
 
 /// The Nether's parameter list: five biomes over temperature and humidity.
 pub mod nether {
     include!(concat!(env!("OUT_DIR"), "/nether_biome_parameters.rs"));
+    include!(concat!(
+        env!("OUT_DIR"),
+        "/nether_biome_parameters.ranks.rs"
+    ));
 }
 
 pub use table::NAMES;
@@ -50,52 +59,7 @@ pub fn quantise(v: f32) -> i64 {
     (v * 10000.0) as i64
 }
 
-const DIMENSIONS: usize = 7;
-const CHILDREN: usize = 19;
-
-/// A box over the six climate dimensions and the offset.
-#[derive(Clone, Copy, Debug)]
-struct Bounds {
-    min: [i16; DIMENSIONS],
-    max: [i16; DIMENSIONS],
-}
-
 impl Bounds {
-    fn of(entry: &[i16; 14]) -> Self {
-        let mut b = Bounds {
-            min: [0; DIMENSIONS],
-            max: [0; DIMENSIONS],
-        };
-        for d in 0..6 {
-            b.min[d] = entry[d * 2];
-            // Parameter ranges exclude their upper endpoint, including point ranges.
-            b.max[d] = entry[d * 2 + 1]
-                .checked_sub(1)
-                .expect("biome parameter upper bound fits in i16");
-        }
-        b.min[6] = entry[12];
-        b.max[6] = entry[12];
-        b
-    }
-
-    fn union(self, other: Self) -> Self {
-        Bounds {
-            min: std::array::from_fn(|d| self.min[d].min(other.min[d])),
-            max: std::array::from_fn(|d| self.max[d].max(other.max[d])),
-        }
-    }
-
-    /// Twice the centre in dimension `d`, which keeps it whole.
-    fn centre(&self, d: usize) -> i32 {
-        i32::from(self.min[d]) + i32::from(self.max[d])
-    }
-
-    fn extent(&self) -> i64 {
-        (0..DIMENSIONS)
-            .map(|d| i64::from(self.max[d]) - i64::from(self.min[d]))
-            .sum()
-    }
-
     /// The squared distance from a target whose offset is zero.
     #[inline(always)]
     fn distance(&self, target: &[i64; DIMENSIONS]) -> i64 {
@@ -297,11 +261,6 @@ impl ColumnClimate {
     }
 }
 
-/// The centres from dimension `d` onwards, wrapping, for sorting.
-fn centres_from(b: &Bounds, d: usize, f: impl Fn(i32) -> i32) -> [i32; DIMENSIONS] {
-    std::array::from_fn(|i| f(b.centre((d + i) % DIMENSIONS)))
-}
-
 /// A tree node. Children sit together at `nodes[first..first + count]`; a
 /// node with no children is the entry `first`.
 #[derive(Clone, Copy, Debug)]
@@ -325,40 +284,31 @@ pub struct BiomeSearch {
     index: Index,
 }
 
-// The column index also answers single-point queries. Once it has the
-// tree's traversal ranks for ties there is no need to retain both trees.
+// The column index uses traversal ranks computed at build time for ties.
+// Only tables with too many depth bands need the full tree at run time.
 enum Index {
     Tree(Box<[Node]>),
     Columns(ColumnIndex),
-}
-
-/// A node while building, before the tree is laid out flat.
-enum Built {
-    Entry(u16),
-    Inner(Bounds, Vec<Built>),
 }
 
 impl BiomeSearch {
     /// The overworld's.
     pub fn get() -> &'static Self {
         static SEARCH: OnceLock<BiomeSearch> = OnceLock::new();
-        SEARCH.get_or_init(|| Self::build(table::ENTRIES))
+        SEARCH.get_or_init(|| Self::build(table::ENTRIES, table::RANKS))
     }
 
     /// The Nether's. Its entries index [`nether::NAMES`].
     pub fn nether() -> &'static Self {
         static SEARCH: OnceLock<BiomeSearch> = OnceLock::new();
-        SEARCH.get_or_init(|| Self::build(nether::ENTRIES))
+        SEARCH.get_or_init(|| Self::build(nether::ENTRIES, nether::RANKS))
     }
 
-    fn build(table: &'static [[i16; 14]]) -> Self {
+    fn build(table: &'static [[i16; 14]], tree_rank: &[u16]) -> Self {
         let entries: Vec<Bounds> = table.iter().map(Bounds::of).collect();
-        let nodes = Self::tree(&entries);
-        let mut tree_rank = vec![0u16; entries.len()];
-        Self::assign_ranks(&nodes, 0, &mut tree_rank, &mut 0);
-        let index = match ColumnIndex::build(&entries, &tree_rank) {
+        let index = match ColumnIndex::build(&entries, tree_rank) {
             Some(columns) => Index::Columns(columns),
-            None => Index::Tree(nodes),
+            None => Index::Tree(Self::tree(&entries)),
         };
         Self {
             entries: table,
@@ -367,11 +317,10 @@ impl BiomeSearch {
     }
 
     fn tree(entries: &[Bounds]) -> Box<[Node]> {
-        let all: Vec<u16> = (0..entries.len() as u16).collect();
-        let root = Self::group(entries, all);
+        let root = Built::new(entries);
         // Lay the tree out breadth first so each node's children are adjacent.
         let mut nodes = vec![Node {
-            bounds: Self::bounds_of(entries, &root),
+            bounds: root.bounds(entries),
             first: 0,
             count: 0,
         }];
@@ -383,9 +332,10 @@ impl BiomeSearch {
                     nodes[at].first = nodes.len() as u16;
                     nodes[at].count = children.len() as u8;
                     for child in children {
+                        let bounds = child.bounds(entries);
                         queue.push_back((nodes.len(), child));
                         nodes.push(Node {
-                            bounds: Self::bounds_of(entries, &queue.back().unwrap().1),
+                            bounds,
                             first: 0,
                             count: 0,
                         });
@@ -394,18 +344,6 @@ impl BiomeSearch {
             }
         }
         nodes.into()
-    }
-
-    fn assign_ranks(nodes: &[Node], node: usize, ranks: &mut [u16], next: &mut u16) {
-        let n = nodes[node];
-        if n.count == 0 {
-            ranks[usize::from(n.first)] = *next;
-            *next += 1;
-            return;
-        }
-        for child in usize::from(n.first)..usize::from(n.first) + usize::from(n.count) {
-            Self::assign_ranks(nodes, child, ranks, next);
-        }
     }
 
     /// Pre-solves the five non-depth dimensions for a column, when the table's
@@ -422,53 +360,6 @@ impl BiomeSearch {
     /// The index into the list's names of an entry's biome.
     pub fn entry_biome(&self, entry: u16) -> usize {
         self.entries[usize::from(entry)][13] as usize
-    }
-
-    fn bounds_of(entries: &[Bounds], built: &Built) -> Bounds {
-        match built {
-            Built::Entry(e) => entries[usize::from(*e)],
-            Built::Inner(b, _) => *b,
-        }
-    }
-
-    /// Builds the subtree over `list` in vanilla's order.
-    fn group(entries: &[Bounds], mut list: Vec<u16>) -> Built {
-        let bounds = |list: &[u16]| {
-            list.iter()
-                .map(|&e| entries[usize::from(e)])
-                .reduce(Bounds::union)
-                .unwrap()
-        };
-        if list.len() == 1 {
-            return Built::Entry(list[0]);
-        }
-        if list.len() <= CHILDREN {
-            list.sort_by_key(|&e| {
-                let b = &entries[usize::from(e)];
-                (0..DIMENSIONS).map(|d| b.centre(d).abs()).sum::<i32>()
-            });
-            return Built::Inner(bounds(&list), list.into_iter().map(Built::Entry).collect());
-        }
-        let mut size = 1;
-        while size * CHILDREN < list.len() {
-            size *= CHILDREN;
-        }
-        let mut best: Option<(i64, usize, Vec<u16>)> = None;
-        for d in 0..DIMENSIONS {
-            let mut sorted = list.clone();
-            sorted.sort_by_key(|&e| centres_from(&entries[usize::from(e)], d, |c| c));
-            let cost = sorted.chunks(size).map(|c| bounds(c).extent()).sum();
-            if best.as_ref().is_none_or(|b| cost < b.0) {
-                best = Some((cost, d, sorted));
-            }
-        }
-        let (_, d, sorted) = best.unwrap();
-        let mut children: Vec<Built> = sorted
-            .chunks(size)
-            .map(|c| Self::group(entries, c.to_vec()))
-            .collect();
-        children.sort_by_cached_key(|c| centres_from(&Self::bounds_of(entries, c), d, i32::abs));
-        Built::Inner(bounds(&list), children)
     }
 
     /// The index of the nearest entry in the parameter table. `last` is the
