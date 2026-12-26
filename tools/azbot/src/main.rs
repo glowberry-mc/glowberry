@@ -158,6 +158,7 @@ mod sculk;
 mod sea_life;
 mod settings;
 mod shelves;
+mod shulkers;
 mod signs;
 mod skeleton;
 mod sleep;
@@ -261,6 +262,7 @@ async fn main() -> AppExit {
             "--shelves" => state.shelves = true,
             "--aquatic" => state.aquatic = true,
             "--sulphur-cube" => state.sulphur_cube = true,
+            "--shulkers" => state.shulkers = true,
             "--dragon" => state.dragon = Some(false),
             "--dragon-restart" => state.dragon = Some(true),
             "--sulphur-spring" => state.sulphur_spring = true,
@@ -435,6 +437,7 @@ pub struct State {
     sulphur_cube: bool,
     /// Whether the server has restarted since the fight.
     dragon: Option<bool>,
+    shulkers: bool,
     sulphur_spring: bool,
     guardian: bool,
     sea_life: bool,
@@ -801,6 +804,9 @@ async fn dispatch(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.sulphur_cube {
         return sulphur_cube::handle(bot, event).await;
+    }
+    if state.shulkers {
+        return shulkers::handle(bot, event).await;
     }
     if let Some(restarted) = state.dragon {
         return dragon::handle(bot, event, restarted).await;
