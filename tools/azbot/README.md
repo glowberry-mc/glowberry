@@ -87,3 +87,13 @@ environment. Local source edits use Cargo directly. Concurrent builds of
 one key share a lock. Remove `glowberry/azbot` under your user cache
 directory when finished with old builds. Use the ordinary Cargo command
 above for custom targets or a clean verification build.
+
+### Reusing a release build for review
+
+After data generation, run `server=$(tools/build-local.py --server)` on
+Linux and pass `"$server"` to the bot runner. This opt-in cache is for
+trusted local worktrees. It checks the exact commit, generated file names
+and contents, Cargo configuration, compiler and build environment. Dirty
+trees use a normal Cargo build. Use an absolute path when overriding
+`GLOWBERRY_DATA_DIR`. Remove the `glowberry/server` directory in your
+user cache to discard old server builds.
