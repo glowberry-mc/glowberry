@@ -163,7 +163,7 @@ pub(in crate::game) fn registry(kind: Kind) -> &'static str {
 
 /// JSON as the tags a command would write. Unlike `commands::json_to_nbt`
 /// this leaves mixed lists alone.
-fn tag(value: &serde_json::Value) -> Tag {
+pub(super) fn tag(value: &serde_json::Value) -> Tag {
     use serde_json::Value;
     match value {
         Value::Array(items) => Tag::list(items.iter().map(tag).collect::<Box<[_]>>()),

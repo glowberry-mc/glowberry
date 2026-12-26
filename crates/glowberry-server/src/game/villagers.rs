@@ -69,9 +69,13 @@ impl Game {
         let trader = mob.id;
         if wandering && mob.data.is_none() {
             let mut v = Villager::new();
-            v.wandering_offers(&mut self.world, origin, trader);
+            v.wandering_offers(&mut self.world, origin, mob);
+            if v.offers.is_none() {
+                return true;
+            }
             mob.data = Some(Box::new(v));
         }
+        let subject = mob.trade_subject(false);
         let villager = mob.data_mut::<Villager>().expect("villager data");
         if villager.offers.is_none() {
             villager.add_level_offers(
@@ -80,6 +84,7 @@ impl Game {
                 trader,
                 origin,
                 villager.level,
+                subject.as_deref(),
             );
             if let Some(draw) = self
                 .trade_draws
@@ -97,6 +102,7 @@ impl Game {
                 trader,
                 origin,
                 villager.level + 1,
+                subject.as_deref(),
             );
         }
         if villager.offers.as_ref().is_none_or(Vec::is_empty) {
@@ -170,7 +176,7 @@ impl Game {
                 .iter()
                 .take(index)
                 .any(|earlier| earlier.blocks(draw))
-                || !self.trade_draws[index].advance(&mut self.world)
+                || !self.trade_draws[index].advance(&mut self.world, Some(self.entities.mob(slot)))
             {
                 index += 1;
                 continue;
@@ -352,12 +358,15 @@ impl Game {
         let levelled =
             villager.can_level_up() && !self.trade_draws.iter().any(|draw| draw.trader == trader);
         if levelled {
+            let subject = mob.trade_subject(true);
+            let villager = mob.data_mut::<Villager>().expect("villager data");
             villager.add_level_offers(
                 &mut self.world,
                 &mut self.trade_draws,
                 trader,
                 crate::entity::mob::block_at(pos),
                 villager.level + 1,
+                subject.as_deref(),
             );
             orb += 5;
         }

@@ -154,6 +154,9 @@ impl<'a> Who<'a> {
                 if mob.type_id.name() != kind {
                     return None;
                 }
+                if !sound && let Some(villager) = mob.villager() {
+                    return Some(Tag::string(villager.kind_name()));
+                }
                 let own = mob.extra.as_ref().and_then(|data| data.get(field));
                 let known = mob
                     .ty

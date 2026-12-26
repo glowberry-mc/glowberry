@@ -593,6 +593,7 @@ impl Game {
         if now < villager.brain.next_work.max(WORK_INTERVAL) || self.rng.below(2) != 0 {
             return;
         }
+        let subject = self.entities.mob(slot).trade_subject(false);
         let villager = self
             .entities
             .mob_mut(slot)
@@ -609,6 +610,7 @@ impl Game {
                 trader,
                 origin,
                 v.level,
+                subject.as_deref(),
             )
         });
         if offers_updated

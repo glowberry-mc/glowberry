@@ -582,6 +582,7 @@ fn compare_offers(variable: &str, seed: i64, cartographer: Option<&str>, expecte
                     trader,
                     JOB_SITE,
                     level,
+                    None,
                 );
                 finish_draws(&mut game);
                 let name = format!("{job}-{level}-{draw}");
@@ -661,7 +662,8 @@ fn restock_generates_missing_offers_before_applying_demand() {
                 &mut game.trade_draws,
                 trader,
                 JOB_SITE,
-                v.level
+                v.level,
+                None
             )),
             missed > 0
         );
@@ -783,6 +785,7 @@ fn a_loading_destination_does_not_block_another_trade_sequence() {
             trader,
             JOB_SITE,
             level,
+            None,
         );
     }
     // Hold back chunk installation. The mansion search can still finish on
@@ -844,7 +847,14 @@ fn searching(game: &mut Game) -> Slot {
     v.finalized = false;
     v.settle_kind("minecraft:desert");
     v.level = 2;
-    v.add_level_offers(&mut game.world, &mut game.trade_draws, trader, JOB_SITE, 2);
+    v.add_level_offers(
+        &mut game.world,
+        &mut game.trade_draws,
+        trader,
+        JOB_SITE,
+        2,
+        None,
+    );
     assert_eq!(game.trade_draws.len(), queued + 1);
     slot
 }
