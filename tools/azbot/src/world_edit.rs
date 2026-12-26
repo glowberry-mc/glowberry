@@ -4,18 +4,19 @@
 use super::buckets::{wait_for, wait_for_spawn};
 use azalea::{
     BlockPos,
+    buf::AzBufVar,
+    core::position::ChunkPos,
     prelude::*,
     protocol::packets::game::ClientboundGamePacket as Packet,
     registry::builtin::{BlockKind, ItemKind},
 };
-use std::sync::{
-    Mutex,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    io::Cursor,
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 static STARTED: AtomicBool = AtomicBool::new(false);
-/// The sections of every chunk whose biomes were sent again.
-static PAINTED: Mutex<Vec<Vec<u8>>> = Mutex::new(Vec::new());
+static PAINTED: AtomicBool = AtomicBool::new(false);
 
 pub(super) async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
     match event {
@@ -33,9 +34,22 @@ pub(super) async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
         Event::Chat(message) => println!("{}", message.message()),
         Event::Packet(packet) => {
             if let Packet::ChunksBiomes(packet) = &*packet {
-                let chunks = packet.chunk_biome_data.iter();
-                let mut painted = PAINTED.lock().unwrap();
-                painted.extend(chunks.map(|chunk| chunk.buffer.to_vec()));
+                for chunk in &packet.chunk_biome_data {
+                    // A uniform bottom section starts with zero bits and one registry id.
+                    if chunk.pos == ChunkPos::new(0, 0)
+                        && let [0, rest @ ..] = chunk.buffer.as_slice()
+                    {
+                        let biome =
+                            u32::azalea_read_var(Default::default(), &mut Cursor::new(rest))?;
+                        let desert = bot.world()?.read().registries.identifier_to_protocol_id(
+                            "minecraft:worldgen/biome",
+                            "minecraft:desert".into(),
+                        );
+                        if desert == Some(biome) {
+                            PAINTED.store(true, Ordering::Relaxed);
+                        }
+                    }
+                }
             }
         }
         _ => {}
@@ -83,10 +97,8 @@ async fn run(bot: &Client) -> eyre::Result<()> {
     sees(bot, BlockKind::Sand, &sand).await?;
 
     bot.write_command_packet("fillbiome 0 -64 0 15 -49 15 desert");
-    wait_for(bot, "no new biomes", || {
-        // The lowest section holds one biome, so its container has no bits.
-        let painted = PAINTED.lock().unwrap();
-        Ok(painted.iter().any(|sections| sections.first() == Some(&0)))
+    wait_for(bot, "no desert in the chunk update", || {
+        Ok(PAINTED.load(Ordering::Relaxed))
     })
     .await?;
     bot.write_command_packet("execute if biome 8 -60 8 desert run give @s sand");
