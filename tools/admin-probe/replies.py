@@ -44,16 +44,43 @@ CASES = {
         "tellraw @s {translate:hi,with:hello}",
         "tellraw @s {player:42}",
     ],
+    "effects": [
+        "effect give @s speed 60",
+        "effect give @s speed 10",
+        "effect give @s #probe:two",
+        "effect clear @s #probe:two",
+        "effect clear @s speed",
+        "effect give @s #probe:two",
+        "effect clear @s",
+        "effect clear @s",
+        "effect give @e[tag=pair] #probe:two 60",
+        "effect give @e[tag=pair] #probe:two 10",
+        "effect clear @e[tag=pair] #probe:two",
+        "effect clear @e[tag=pair] #probe:two",
+        "effect give @e[tag=pair] speed",
+        "effect clear @e[tag=pair] speed",
+        "effect give @e[tag=pair] #probe:two",
+        "effect clear @e[tag=pair]",
+    ],
 }
 
 
 def record(work, mode, binary):
+    if mode == "effects":
+        pack = work / "server/world/datapacks/probe"
+        tags = pack / "data/probe/tags/mob_effect"
+        tags.mkdir(parents=True)
+        (pack / "pack.mcmeta").write_text('{"pack":{"description":"","min_format":[120,0],"max_format":1000}}')
+        (tags / "two.json").write_text('{"values":["minecraft:luck","minecraft:speed"]}')
     server = Server(work / "server", io.StringIO(), binary, **FLAT)
     try:
         server.join()
         server.do("gamemode creative")
         server.do("tp @s 0 -60 0")
         server.idle(2)
+        if mode == "effects":
+            for x in (2, 3):
+                server.do(f"summon pig {x} -60 2 {{NoAI:1b,Tags:[pair]}}")
         return [[cmd, [text(body) for body in server.run(cmd)]] for cmd in CASES[mode]]
     finally:
         server.stop()
