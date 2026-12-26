@@ -268,11 +268,14 @@ impl Mob {
         stack: &glowberry_protocol::item::ItemStack,
         chance: Option<f32>,
     ) {
+        // A pack's equipment table can roll an empty stack.
+        let Some(stack) = stack.to_nbt(|_| {}) else {
+            return;
+        };
         if name == "feet" {
             self.sync.flags |= super::MobSync::BOOTS_CHANGED;
         }
         let extra = std::sync::Arc::make_mut(self.extra.get_or_insert_with(Default::default));
-        let stack = stack.to_nbt(|_| {}).unwrap();
         let chance = chance.map(|chance| ("drop_chances", glowberry_nbt::Tag::from(chance)));
         for (map, value) in [("equipment", stack.into())].into_iter().chain(chance) {
             if extra.compound(map).is_none() {
