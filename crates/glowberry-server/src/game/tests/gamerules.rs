@@ -1613,6 +1613,17 @@ fn sitting_tamed_wolf_stands_up_and_alerts_pack_on_stranger_hit() {
         }
     }
 
+    // An alerted sitter keeps its pose even after binding the attacker.
+    let sitting = Compound::new()
+        .with("Owner", owner_tag())
+        .with("Sitting", true);
+    let got = arena.pack_alert_ticks_with("wolf", true, false, sitting.clone(), sitting);
+    assert_eq!(got.m2_target, got.m1_target);
+    assert_eq!(got.m2_anger, got.m1_anger + 1);
+    let game = arena.game();
+    let mate = game.entities.mob(game.entities.at(0));
+    assert_ne!(mate.state[0] & SIT, 0);
+
     // Verify the wolf stands up on tick 0 (at the hit itself, before any tick).
     let (m1_id, m2_id) = {
         let game = arena.game();
@@ -1693,6 +1704,34 @@ fn sitting_tamed_wolf_stands_up_and_alerts_pack_on_stranger_hit() {
         }
     }
     let _ = m2_id;
+    arena.shutdown();
+}
+
+#[test]
+fn a_creative_hit_makes_a_wolf_stand_without_retaliating() {
+    let mut arena = AngerArena::open();
+    let game = arena.game();
+    game.players[0].position = [1.5, -60., 2.5];
+    game.players[0].game_mode = GameMode::Creative;
+    game.players[0].awaiting_teleport = None;
+    let owner = crate::entity::saved::uuid_words(game.players[1].uuid.as_u128());
+    let wolf = game
+        .summon(
+            "minecraft:wolf",
+            [3.5, -60., 2.5],
+            Compound::new().with("Owner", owner).with("Sitting", true),
+        )
+        .unwrap();
+    let id = game.entities.mob(wolf).id;
+    let sit = crate::entity::mob::vanilla::companions::SIT;
+    assert_ne!(game.entities.mob(wolf).state[0] & sit, 0);
+    game.players[0].tracking.insert(id);
+    game.handle_packet(0, play::Serverbound::Attack(id));
+    assert_eq!(game.entities.mob(wolf).state[0] & sit, 0);
+    game.tick();
+    game.tick();
+    assert_eq!(game.entities.mob(wolf).goal_target, 0);
+    assert!(crate::entity::mob::anger(game.entities.mob(wolf)).is_none());
     arena.shutdown();
 }
 
