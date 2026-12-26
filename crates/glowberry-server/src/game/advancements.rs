@@ -11,10 +11,7 @@ use crate::game::tables::{self, Cast, Stage, Who};
 use glowberry_data::{ItemId, advancements as tree, recipe_book::book_recipe_at};
 use glowberry_protocol::{
     Text, encode,
-    packets::{
-        advancements::{Display, SelectAdvancementsTab, UpdateAdvancements},
-        play::SystemChat,
-    },
+    packets::advancements::{Display, SelectAdvancementsTab, UpdateAdvancements},
 };
 pub(super) use predicates::{Event, block, in_sight, properties};
 use smallvec::SmallVec;
@@ -312,10 +309,7 @@ impl Game {
                     display_name(i).into(),
                 ],
             );
-            self.broadcast(&SystemChat {
-                text: &text,
-                overlay: false,
-            });
+            self.announce(&text);
         }
         if let Some(function) = entry.function() {
             commands::functions::reward(self, index, function);

@@ -14,6 +14,13 @@ Run `python3 tools/admin-probe/lists.py "$ref"` with a fresh absolute directory 
 
 Vanilla silently drops an entry with no name or a bad UUID. Any other bad entry stops the read there and loses the rest of the list. A stock server then refuses to start if it was reading a ban list, but carries on with what it has for the other two and writes over the file on the next change. If a file can't be opened, it starts with an empty list even for bans. Glowberry's own rules are in [Console and operators](../../docs/running.md#console-and-operators). It also takes a comma after the last entry.
 
+## Join announcements and difficulty
+
+Run `tools/replays.sh record "$ref" joins` and `tools/replays.sh run "$ref" joins`.
+Two clients compare the join announcement with position, tab list and spawn packets.
+The probe also compares repeated difficulty commands from a player and the console,
+public announcements and the absence of private or suppressed messages in the log.
+
 ## Game modes
 
 Run `python3 tools/admin-probe/modes.py "$ref"` in the repository root with a fresh directory outside the checkout. This accepts the Minecraft EULA for two temporary offline servers on loopback. Set `GLOWBERRY_SERVER_JAR` to select another bundled jar. Replay both recordings with `GLOWBERRY_MODE_TRACE="$ref" python3 tools/admin-probe/modes.py target/debug/glowberry`.

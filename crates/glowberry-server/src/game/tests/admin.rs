@@ -9,6 +9,106 @@ fn messages(rx: &mut OutboundReceiver, id: i32) -> Vec<bytes::Bytes> {
 }
 
 #[test]
+fn unchanged_difficulty_uses_the_translated_name() {
+    let (dir, mut game, mut alice) = joined_game();
+    let path = dir.0.join("console.log");
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(std::fs::File::create(&path).unwrap())
+        .finish();
+    commands::console(&mut game, "op alice");
+    tracing::subscriber::with_default(subscriber, || {
+        for name in ["Peaceful", "Easy", "Normal", "Hard"] {
+            let mode = name.to_lowercase();
+            let line = format!("difficulty {mode}");
+            commands::console(&mut game, &line);
+            commands::console(&mut game, &line);
+            while alice.try_recv().is_ok() {}
+            game.handle_packet(0, play::Serverbound::ChatCommand(line));
+            let packets = messages(&mut alice, out::SYSTEM_CHAT);
+            let reply = String::from_utf8_lossy(&packets[0]);
+            assert!(reply.contains("commands.difficulty.failure"));
+            assert!(
+                reply.contains(&format!("options.difficulty.{mode}")),
+                "{reply}"
+            );
+            assert!(
+                std::fs::read_to_string(&path)
+                    .unwrap()
+                    .contains(&format!("already set to {name}"))
+            );
+        }
+    });
+    game.shutdown();
+}
+
+#[test]
+fn public_announcements_reach_the_log_once() {
+    let (dir, mut game, _alice) = joined_game();
+    let path = dir.0.join("console.log");
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(std::fs::File::create(&path).unwrap())
+        .finish();
+    tracing::subscriber::with_default(subscriber, || {
+        let _bob = join_reader(&mut game, 2, "bob");
+        commands::console(&mut game, r#"tellraw bob "PrivateMarker""#);
+        commands::console(&mut game, "advancement grant bob only story/mine_stone");
+        commands::console(&mut game, "kill bob");
+        game.leave(2, None);
+    });
+    let log = std::fs::read_to_string(path).unwrap();
+    for line in [
+        "bob joined the game",
+        "bob has made the advancement [Stone Age]",
+        "bob was killed",
+        "bob left the game",
+    ] {
+        assert_eq!(
+            log.matches(&format!("System chat: {line}")).count(),
+            1,
+            "{log}"
+        );
+    }
+    assert!(!log.contains("PrivateMarker"));
+    game.shutdown();
+}
+
+#[test]
+fn join_announcement_precedes_the_new_tab_entry_for_observers() {
+    let (_dir, mut game, mut alice) = joined_game();
+    while alice.try_recv().is_ok() {}
+    let mut bob = join_reader(&mut game, 2, "bob");
+    let arrival = |rx: &mut OutboundReceiver| {
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|packet| {
+                let id = Reader::new(&packet).varint().unwrap();
+                (matches!(
+                    id,
+                    out::PLAYER_INFO_UPDATE | out::PLAYER_POSITION | out::ADD_ENTITY
+                ) || id == out::SYSTEM_CHAT
+                    && String::from_utf8_lossy(&packet).contains("multiplayer.player.joined"))
+                .then_some(id)
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        arrival(&mut alice),
+        [out::SYSTEM_CHAT, out::PLAYER_INFO_UPDATE, out::ADD_ENTITY]
+    );
+    assert_eq!(
+        arrival(&mut bob),
+        [
+            out::PLAYER_POSITION,
+            out::PLAYER_INFO_UPDATE,
+            out::PLAYER_INFO_UPDATE,
+            out::ADD_ENTITY
+        ]
+    );
+    game.shutdown();
+}
+
+#[test]
 fn console_grant_logs_the_advancement_title() {
     let (dir, mut game, _alice) = joined_game();
     let path = dir.0.join("console.log");
