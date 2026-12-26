@@ -112,6 +112,10 @@ impl super::Game {
     /// Presses the idle pressure plates that players and entities stand in,
     /// and the slack tripwire they touch.
     pub(super) fn step_on_plates(&mut self) {
+        if !self.world.has_step_triggers(&self.rules) {
+            self.world.blame(Cause::default());
+            return;
+        }
         // In a frozen world only the players and what they are on.
         let still = self.pace.is_still().then(|| self.player_mounts());
         let view = Present {
@@ -143,12 +147,15 @@ impl super::Game {
             ))
         });
         for (bounds, grounded, cause) in players.chain(entities) {
-            if let Some(world) = level.world_mut() {
-                world.blame(cause);
-            }
             let span = |axis: usize| {
                 (bounds.min[axis] + 1e-5).floor() as i32..=(bounds.max[axis] - 1e-5).floor() as i32
             };
+            if let Some(world) = level.world_mut() {
+                if !world.has_step_triggers_in(&self.rules, span(0), span(2)) {
+                    continue;
+                }
+                world.blame(cause);
+            }
             // A plate is felt in the block the feet are in, a tripwire in
             // any block the body reaches.
             let feet = bounds.min[1].floor() as i32;
