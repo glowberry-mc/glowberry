@@ -1296,6 +1296,14 @@ mod tests {
                 if let Some(rest) = line.strip_prefix("state\t") {
                     let fields: Vec<_> = rest.split('\t').collect();
                     let label = fields[0];
+                    // Detectors read the sky every 20th tick of the game time.
+                    let expected_time: i64 =
+                        fields[1].strip_prefix("game=").unwrap().parse().unwrap();
+                    assert_eq!(
+                        game.world.game_time() % 20,
+                        expected_time % 20,
+                        "game time out of step at {label}"
+                    );
                     let expected_sky: u8 = fields[2].strip_prefix("sky=").unwrap().parse().unwrap();
                     let expected_normal: u8 =
                         fields[3].strip_prefix("normal=").unwrap().parse().unwrap();
@@ -1434,6 +1442,13 @@ mod tests {
         game.world.shutdown();
 
         let (mut game, mut rx) = open_and_join(&dir.0);
+        // The probe's test server starts its game time again, ours carries on.
+        let restarted = restart_trace
+            .lines()
+            .find_map(|line| line.strip_prefix("state\trestarted\tgame="))
+            .and_then(|rest| rest.split('\t').next())
+            .expect("restart state in trace");
+        game.world.tick_at(restarted.parse().unwrap());
         replay_phase(&mut game, &mut rx, &restart_trace, true);
         game.world.shutdown();
     }
