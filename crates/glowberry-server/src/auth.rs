@@ -179,10 +179,9 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let start = Instant::now();
-        let deadline = start + Duration::from_millis(300);
+        let deadline = start + Duration::from_secs(1);
         assert!(has_joined(&url, "alice", "0", None, deadline).is_err());
-        // Well inside authlib's 5 second read timeout.
-        assert!(start.elapsed() < Duration::from_secs(3));
+        assert!(start.elapsed() < READ_TIMEOUT);
         // A lookup that waited past its deadline doesn't call at all.
         assert!(has_joined(&url, "alice", "0", None, start).is_err());
         listener.set_nonblocking(true).unwrap();

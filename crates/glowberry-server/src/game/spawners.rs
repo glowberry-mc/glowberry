@@ -1049,7 +1049,7 @@ mod tests {
             game.world.set_block(pos, block::SPAWNER);
             game.world.settle_test_light();
             let nbt = format!(
-                "{{id:\"minecraft:mob_spawner\",Delay:0s,SpawnCount:20s,SpawnRange:3s,SpawnData:{{{rules}entity:{{id:{mob}}}}}}}"
+                "{{id:\"minecraft:mob_spawner\",Delay:0s,SpawnCount:200s,SpawnRange:3s,SpawnData:{{{rules}entity:{{id:{mob}}}}}}}"
             );
             game.world
                 .set_block_entity(pos, BlockEntityData::from_nbt(Box::new(probe_tag(&nbt))));

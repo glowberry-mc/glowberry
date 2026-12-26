@@ -1568,6 +1568,8 @@ pub fn section_index(x: usize, y: usize, z: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
+    mod random;
+
     use super::*;
 
     #[test]

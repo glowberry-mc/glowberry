@@ -199,13 +199,17 @@ fn forks_and_carts_cannot_pile_up_searches() {
     assert_eq!(chat(&mut packets), [FULL]);
     let reading = |game: &Game| -> usize { game.later.iter().map(|c| c.held.job.reading()).sum() };
     assert_eq!(reading(&game), READS);
-    finish(&mut game, |game| assert!(reading(game) <= READS));
+    // Their client reads as they go: a busy machine takes long enough to fill
+    // its queue and get it dropped.
+    let mut said = Vec::new();
+    finish(&mut game, |game| {
+        assert!(reading(game) <= READS);
+        said.extend(chat(&mut packets));
+    });
     // They all got their turn, and there is room again.
-    let said = chat(&mut packets);
     assert!(said.is_empty(), "a fork's failures are quiet: {said:?}");
     run(&mut game, 1, search);
-    finish(&mut game, |_| {});
-    let said = chat(&mut packets);
+    finish(&mut game, |_| said.extend(chat(&mut packets)));
     assert_eq!(said.len(), 1, "{said:?}");
     game.shutdown();
 }

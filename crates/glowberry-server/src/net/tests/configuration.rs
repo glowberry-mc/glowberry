@@ -205,13 +205,13 @@ async fn answers_out_of_turn_and_oversized_ones_disconnect() {
 #[tokio::test]
 async fn a_question_waits_only_for_clients_that_stay_in_touch() {
     let mut logins = asking(false, false);
-    logins.keep_alive = Duration::from_millis(50);
     logins.question = logins.keep_alive * 6;
     for replies in [false, true] {
         let (mut client, server) = start(offline(), logins.clone()).await;
         client.question().await;
         let mut checks = 0;
         let reason = loop {
+            skip(logins.keep_alive).await;
             let (id, payload) = client.next().await;
             if id != ids::KEEP_ALIVE {
                 break id;
@@ -229,7 +229,7 @@ async fn a_question_waits_only_for_clients_that_stay_in_touch() {
         ));
         if replies {
             // The sixth would go out as the time runs out.
-            assert!((2..=5).contains(&checks), "{checks}");
+            assert_eq!(checks, 5);
         } else {
             assert_eq!(checks, 1);
         }
@@ -239,23 +239,25 @@ async fn a_question_waits_only_for_clients_that_stay_in_touch() {
 #[tokio::test]
 async fn ordinary_steps_share_a_budget_that_stops_for_questions() {
     let mut logins = asking(false, false);
-    logins.configuration = Duration::from_secs(2);
+    logins.keep_alive = logins.question;
     let (mut client, server) = start(offline(), logins.clone()).await;
     client.log_in(2).await;
     client.flush().await;
-    tokio::time::sleep(logins.configuration / 2).await;
+    while client.next().await.0 != ids::SELECT_KNOWN_PACKS {}
+    skip(logins.configuration / 2).await;
     client.select_core_pack();
     client.flush().await;
     while client.next().await.0 != ids::RESOURCE_PACK_PUSH {}
     // Longer than the whole budget.
-    tokio::time::sleep(logins.configuration * 5 / 4).await;
+    skip(logins.configuration * 5 / 4).await;
     client.answer_pack(LOADED);
     client.flush().await;
     assert_eq!(client.next().await.0, ids::FINISH_CONFIGURATION);
     // Half of it went before the question.
     let finishing = Instant::now();
+    skip(logins.configuration * 3 / 4).await;
     assert_eq!(client.next().await.0, ids::DISCONNECT);
-    assert!(finishing.elapsed() < logins.configuration * 3 / 4);
+    assert!(finishing.elapsed() < logins.configuration);
     assert!(matches!(server.await.unwrap(), Err(ConnError::TimedOut)));
 }
 
@@ -305,7 +307,7 @@ async fn a_question_frees_the_pending_slot_until_the_client_goes() {
     ];
     let ip = "192.0.2.1".parse().unwrap();
     let mut logins = asking(true, false);
-    logins.question = Duration::from_secs(1);
+    logins.keep_alive = logins.question;
     let asked = logins.asked.clone().unwrap();
     let pending = Arc::new(Semaphore::new(1));
     for (name, way) in ways {
@@ -315,6 +317,9 @@ async fn a_question_frees_the_pending_slot_until_the_client_goes() {
         assert_eq!(asked.taken(ip), (1, 1), "{name}");
         way(&mut client);
         client.flush().await;
+        if name == "says nothing" {
+            skip(logins.question).await;
+        }
         assert_eq!(server.await.unwrap().is_ok(), name == "answers");
         assert_eq!(asked.taken(ip), (0, 0), "{name}");
     }

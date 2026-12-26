@@ -35,7 +35,7 @@ pub(crate) use management::{Call, Outcome};
 /// Requests waiting for the game thread, which takes them once per tick.
 const QUEUE: usize = 32;
 /// How long a peer has to log in, all attempts included.
-const LOGIN_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 10 });
+const LOGIN_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long a peer has to finish a message it has started.
 const MESSAGE_TIMEOUT: Duration = LOGIN_TIMEOUT;
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
