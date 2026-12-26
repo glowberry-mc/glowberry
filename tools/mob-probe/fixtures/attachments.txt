@@ -1,0 +1,20 @@
+each lever stone_button | plot removing $ ; cmd setblock 8 80 8 stone ; cmd setblock 8 80 7 $[facing=north,face=wall,powered=true] ; cmd setblock 8 80 9 redstone_lamp[lit=true] strict ; watch 8 80 9 8 80 9 ; cmd setblock 8 80 7 air ; trace 5
+plot moving stone
+cmd setblock 6 80 8 piston[facing=east]
+cmd setblock 7 80 8 stone
+watch 8 80 8 8 80 8
+cmd setblock 5 80 8 redstone_block
+trace 4
+plot bell
+cmd setblock 8 80 8 bell
+cmd item replace entity Alice weapon.mainhand with stone 4
+watch 8 81 8 8 81 8
+Alice use 8 80 8 up 0.5 1 0.5
+watch 8 80 7 8 80 7
+Alice use 8 80 8 north 0.5 0.9 0
+plot bell rim
+cmd setblock 8 80 8 bell
+cmd item replace entity Alice weapon.mainhand with stone 4
+watch 8 80 7 8 80 7
+Alice use 8 80 8 north 0.5 0.8 0
+Alice use 8 80 8 north 0.5 0.8125 0

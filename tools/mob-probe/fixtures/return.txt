@@ -1,0 +1,1 @@
+each 0b 1b | plot loyalty $ ; Bob at 1.5 80 1.5 ; cmd setblock 8 81 10 stone ; cmd summon trident 8.5 81.5 7.5 {Motion:[0.0d,0.0d,0.9d],NoGravity:1b,Owner:[I;0,0,0,1],pickup:$,item:{id:"minecraft:trident",components:{"minecraft:enchantments":{"minecraft:loyalty":3}}}} ; trace 24

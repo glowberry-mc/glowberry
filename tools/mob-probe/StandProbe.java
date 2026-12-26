@@ -352,6 +352,7 @@ final class StandProbe {
                 player.connection.handleUseItemOn(new ServerboundUseItemOnPacket(hand,
                     new BlockHitResult(at, Direction.byName(words[5]), pos, false), ++sequence));
             }
+            case "line" -> player.fishing.setDeltaMovement(number(words, 2), number(words, 3), number(words, 4));
             case "air" -> player.connection.handleUseItem(new ServerboundUseItemPacket(hand, ++sequence, player.getYRot(), player.getXRot()));
             case "tap" -> player.connection.handleInteract(new ServerboundInteractPacket(id(words[2]), hand,
                 new Vec3(number(words, 3), number(words, 4), number(words, 5)), player.isShiftKeyDown()));

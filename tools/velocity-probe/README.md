@@ -208,6 +208,12 @@ the experience orb. Separate casts check hooking a pig and a dropped
 item, the line's distance limit, reeling in over land and the lifetime
 of a hook held against the ground.
 
+The `impact` rows follow three glancing casts at a stone wall for 16 ticks.
+They give the initial gap, tick, position, velocity and ground contact.
+The shortest cast reaches the wall on tick three and the floor on tick 16.
+The [fixture plots](../mob-probe/README.md#fixture-interactions) cover what
+the hook pulls and what sculk hears when the angler reels it in.
+
 The loot replay uses the actual hook during a bite in open and shallow
 water, in plains and jungle biomes. It gives the fishing table 2,048 seeds
 at each of three luck values and checks the item, stack size, damage,
