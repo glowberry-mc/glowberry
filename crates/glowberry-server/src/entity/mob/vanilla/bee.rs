@@ -75,6 +75,7 @@ pub(super) static BEE: MobType = MobType {
             ..NeutralAnger::DEFAULT
         }),
         flight: Some(FlightGoal::Pollinate),
+        wingbeat: Some(|mob, _| mob.ticks.is_multiple_of(2).then_some(Tread::Flap(None))),
         melee_kind: DamageKind::Sting,
         metadata: Some(|mob, values| {
             values.push((
