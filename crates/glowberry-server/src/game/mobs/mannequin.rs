@@ -14,8 +14,6 @@ pub(crate) fn live(game: &mut Game, slot: Slot, target: Option<Target>) -> Optio
     let mob = game.entities.mob(slot);
     let (pos, vel, silent) = (mob.pos, mob.vel, mob.flags.silent());
     let wet = Immersion::still(&game.world, mob.bbox()).water().is_some();
-    let gliding = mannequin::gliding(mob);
-    let second = mob.ticks % 20;
     let asleep = mannequin::bed(mob).is_none_or(|[x, y, z]| {
         let bed = game.world.block(BlockPos::new(x, y, z)).block();
         tags::block::BEDS.contains(bed.0)
@@ -41,12 +39,6 @@ pub(crate) fn live(game: &mut Game, slot: Slot, target: Option<Target>) -> Optio
             values,
         });
         game.broadcast_entity(id, packet);
-    }
-    if gliding && second % 10 == 9 {
-        game.mob_event(slot, game_event::ELYTRA_GLIDE, pos);
-        if second == 19 {
-            game.wear_mob_armour(slot, 4, "chest", 1);
-        }
     }
     target
 }
