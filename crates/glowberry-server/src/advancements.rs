@@ -31,8 +31,14 @@ impl Bits {
         }
     }
     pub fn ones(&self) -> impl Iterator<Item = u16> + '_ {
-        self.0.iter().enumerate().flat_map(|(i, &value)| {
-            let mut word = value;
+        Self::indices(self.0.iter().copied())
+    }
+    pub fn difference(&self, other: &Self) -> impl Iterator<Item = u16> {
+        debug_assert_eq!(self.0.len(), other.0.len());
+        Self::indices(self.0.iter().zip(&other.0).map(|(a, b)| a & !b))
+    }
+    fn indices(words: impl Iterator<Item = u64>) -> impl Iterator<Item = u16> {
+        words.enumerate().flat_map(|(i, mut word)| {
             std::iter::from_fn(move || {
                 if word == 0 {
                     return None;
