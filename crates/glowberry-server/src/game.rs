@@ -512,6 +512,8 @@ pub(crate) struct Player {
     on_ground: bool,
     /// Moved since the last tick, so others need an update.
     moved: bool,
+    idle_report: bool,
+    last_idle: Option<movement::IdleSync>,
     /// True for play-time teleports, whose accept clears `on_ground` (unlike the
     /// initial login sync, which keeps the saved flag).
     teleport_clears_ground: bool,
@@ -640,6 +642,7 @@ impl Player {
             pitch,
             relative_flags,
         });
+        self.last_idle = None;
         self.awaiting_teleport = Some(self.last_teleport_id);
         self.teleport_clears_ground = true;
     }
@@ -1267,6 +1270,8 @@ impl Game {
                 .and_then(|data| data.data.bool("OnGround"))
                 .unwrap_or(false),
             moved: false,
+            idle_report: false,
+            last_idle: None,
             teleport_clears_ground: false,
             view: self.view_for(center, joining.client.view_distance),
             chunks: ChunkSender::new(),
@@ -3222,7 +3227,7 @@ impl Game {
 
         // Others see movement once per tick, however many packets arrived.
         for i in 0..self.players.len() {
-            if !std::mem::take(&mut self.players[i].moved) {
+            if !self.players[i].needs_position_sync(self.ticks) {
                 continue;
             }
             let player = &self.players[i];

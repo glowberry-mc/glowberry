@@ -2309,3 +2309,63 @@ fn jumps_cost_what_vanilla_charges() {
     }
     game.shutdown();
 }
+
+#[test]
+fn peers_skip_only_repeated_grounded_positions() {
+    use glowberry_data::packets::play::clientbound::ENTITY_POSITION_SYNC;
+    use glowberry_protocol::{Reader, encode};
+
+    let (_dir, mut game) = fixture();
+    game.world.set_block(FLOOR, blocks::STONE);
+    game.players[0].on_ground = true;
+    let mut observer = join_probe(&mut game, [5., 100., 5.]);
+    let mut check = |game: &mut Game, sent: bool| {
+        game.tick();
+        let p = &game.players[0];
+        let expected = encode(&play::EntityPositionSync {
+            entity_id: p.entity_id,
+            path: play::PositionPath::Linear(p.position),
+            yaw: p.yaw,
+            pitch: p.pitch,
+            head_yaw: p.yaw,
+            on_ground: p.on_ground,
+        });
+        let mut updates = std::iter::from_fn(|| observer.try_recv().ok()).filter(|packet| {
+            let mut reader = Reader::new(packet);
+            reader.varint().ok() == Some(ENTITY_POSITION_SYNC)
+                && reader.varint().ok() == Some(p.entity_id)
+        });
+        assert_eq!(updates.next(), sent.then_some(expected));
+        assert!(updates.next().is_none());
+    };
+
+    report(&mut game, 100., 8.5, true);
+    check(&mut game, true);
+    report(&mut game, 100., 8.5, true);
+    check(&mut game, false);
+    game.ticks += 398;
+    report(&mut game, 100., 8.5, true);
+    check(&mut game, true);
+
+    // A use-item packet can turn the head after the position report.
+    report(&mut game, 100., 8.5, true);
+    game.players[0].yaw = 32.;
+    check(&mut game, true);
+    report(&mut game, 100., 8.5, true);
+    check(&mut game, false);
+    let _newcomer = join_probe(&mut game, [3., 100., 3.]);
+    report(&mut game, 100., 8.5, true);
+    check(&mut game, true);
+
+    game.players[0].set_motion([0.1, 0., 0.]);
+    report(&mut game, 100., 8.5, true);
+    check(&mut game, true);
+    report(&mut game, 100., 8.5, false);
+    check(&mut game, true);
+    report(&mut game, 100., 8.5, true);
+    check(&mut game, true);
+    report(&mut game, 100., 8.75, true);
+    report(&mut game, 100., 8.75, true);
+    check(&mut game, true);
+    game.shutdown();
+}

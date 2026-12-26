@@ -431,6 +431,7 @@ impl Game {
             player.known_movement = [0.0; 3];
         }
         player.moved = false;
+        player.idle_report = false;
         let mut flags = if keep_velocity {
             play::PlayerPosition::KEEP_VELOCITY
         } else {
@@ -476,6 +477,10 @@ impl Game {
     pub(super) fn add_player(&mut self, player: Player) -> usize {
         let active = player.game_mode != play::GameMode::Spectator;
         self.players.push(player);
+        // Spawn packs angles and omits ground. The first report must reach the new peers.
+        for player in &mut self.players {
+            player.last_idle = None;
+        }
         if active {
             self.sleep_progress(false);
         }
