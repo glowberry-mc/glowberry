@@ -10,7 +10,7 @@ run the probe and the focused comparison from the repository root.
 ```sh
 probe=$(mktemp -d /tmp/glowberry-enchantment.XXXXXX)
 tools/run-java.sh tools/enchantment-probe/EnchantmentProbe.java "$probe"
-GLOWBERRY_ENCHANTMENT_PROBE="$probe/vanilla.tsv" cargo test -p glowberry-server enchantment_outcomes_match_vanilla
+GLOWBERRY_ENCHANTMENT_PROBE="$probe/vanilla.tsv" cargo test -p glowberry-server --lib enchantment_outcomes_match_vanilla
 ```
 
 The dump contains 240 offer rows, including the clue and full enchantment

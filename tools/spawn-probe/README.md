@@ -12,7 +12,7 @@ tools/spawn-probe/run.sh surface-scan /tmp/spawn-flooded flooded
 tools/spawn-probe/run.sh placements minecraft:piglin minecraft:zombified_piglin minecraft:hoglin
 tools/spawn-probe/run.sh placements minecraft:ghast minecraft:strider
 tools/spawn-probe/run.sh slimes > /tmp/slimes.txt
-GLOWBERRY_SLIME_TRACE=/tmp/slimes.txt cargo test -p glowberry-server slime_placement_matches_vanilla_probe
+GLOWBERRY_SLIME_TRACE=/tmp/slimes.txt cargo test -p glowberry-server --lib slime_placement_matches_vanilla_probe
 tools/spawn-probe/run.sh score 0,0 100,0 -0.12 0.5
                                          # the score of points under a climate
                                          # of continentalness -0.12, weirdness 0.5
@@ -72,7 +72,7 @@ server without a network listener and uses server players in survival mode.
 ```sh
 work="$(mktemp -d)"
 tools/spawn-probe/run.sh respawn "$work"
-GLOWBERRY_RESPAWN_TRACE="$work" cargo test -p glowberry-server game::sleep
+GLOWBERRY_RESPAWN_TRACE="$work" cargo test -p glowberry-server --lib game::sleep
 ```
 
 `bind.txt` records the saved rotation and forced flag on use. `respawn.txt`
@@ -120,12 +120,12 @@ work="$(mktemp -d)"
 tools/spawn-probe/run.sh pearls "$work"
 tools/spawn-probe/run.sh throw-spawns > "$work/spawns.txt"
 export GLOWBERRY_THROW_TRACE="$work"
-cargo test -p glowberry-server pearl_lifecycle_matches_vanilla
-cargo test -p glowberry-server fast_pearl_crosses_unloaded_chunks
-cargo test -p glowberry-server distant_pearls_keep_flying_until_the_owner_logs_out
-cargo test -p glowberry-server cross_dimension_endermite_matches_vanilla
-cargo test -p glowberry-server in_flight_save_and_cleanup
-cargo test -p glowberry-server special_spawns_match_vanilla
+cargo test -p glowberry-server --lib pearl_lifecycle_matches_vanilla
+cargo test -p glowberry-server --lib fast_pearl_crosses_unloaded_chunks
+cargo test -p glowberry-server --lib distant_pearls_keep_flying_until_the_owner_logs_out
+cargo test -p glowberry-server --lib cross_dimension_endermite_matches_vanilla
+cargo test -p glowberry-server --lib in_flight_save_and_cleanup
+cargo test -p glowberry-server --lib special_spawns_match_vanilla
 ```
 
 The special spawn pass samples 16,384 landings per item. It counts single

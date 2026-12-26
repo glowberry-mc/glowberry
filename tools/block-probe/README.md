@@ -9,9 +9,9 @@ and both halves after the full break.
 
 ```sh
 tools/block-probe/run.sh /tmp/block-ref
-GLOWBERRY_VANILLA_DUMP=/tmp/block-ref cargo test -p glowberry-server block::tests::families_match_vanilla -- --ignored
-GLOWBERRY_VANILLA_DUMP=/tmp/block-ref cargo test -p glowberry-server block::tests::wall_posts_match_vanilla -- --ignored
-GLOWBERRY_VANILLA_DUMP=/tmp/block-ref cargo test -p glowberry-server block::tests::tall_breaks_match_vanilla -- --ignored
+GLOWBERRY_VANILLA_DUMP=/tmp/block-ref cargo test -p glowberry-server --lib block::tests::families_match_vanilla -- --ignored
+GLOWBERRY_VANILLA_DUMP=/tmp/block-ref cargo test -p glowberry-server --lib block::tests::wall_posts_match_vanilla -- --ignored
+GLOWBERRY_VANILLA_DUMP=/tmp/block-ref cargo test -p glowberry-server --lib block::tests::tall_breaks_match_vanilla -- --ignored
 ```
 
 It needs Java 25 and the server jar from `cargo xtask datagen`, either in

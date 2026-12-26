@@ -14,7 +14,7 @@ Run `cargo xtask datagen` first, then use a fresh directory under `/tmp`.
 ```sh
 work="$(mktemp -d)"
 tools/movement-probe/run.sh "$work"
-cargo test -p glowberry-server mob_movement_trace -- --ignored --nocapture > "$work/glowberry.txt"
+cargo test -p glowberry-server --lib mob_movement_trace -- --ignored --nocapture > "$work/glowberry.txt"
 ```
 
 `vanilla.txt` and `glowberry.txt` record the position and velocity after each

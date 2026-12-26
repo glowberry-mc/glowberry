@@ -6,7 +6,7 @@ Run from the repository root with Java 25 and the server jar downloaded by
 ```sh
 work="$(mktemp -d)"
 tools/run-java.sh tools/storage-probe/StorageProbe.java "$work"
-GLOWBERRY_STORAGE_PROBE="$work/vanilla.tsv" cargo test -p glowberry-server storage_matches_vanilla
+GLOWBERRY_STORAGE_PROBE="$work/vanilla.tsv" cargo test -p glowberry-server --lib storage_matches_vanilla
 ```
 
 For each copper pairing the player places the second chest by hand. The

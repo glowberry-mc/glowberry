@@ -116,7 +116,7 @@ the Rust sample length from 120 passes.
 tools/mob-probe/run.sh "$(mktemp -d)" natural 1 0 120 10 sample-night
 tools/mob-probe/run.sh "$(mktemp -d)" natural 1 0 120 10 sample-day
 MOB_PROBE_BIOME=minecraft:snowy_plains tools/mob-probe/run.sh "$(mktemp -d)" natural 1 0 120 10 sample-night
-cargo test -p glowberry-server natural_distribution_sample -- --ignored --nocapture
+cargo test -p glowberry-server --lib natural_distribution_sample -- --ignored --nocapture
 ```
 
 ### Observations from 26.3
@@ -267,7 +267,7 @@ mobs remain outside this cycle.
 ```sh
 probe="$(mktemp -d)"
 tools/mob-probe/run.sh "$probe" peaceful
-GLOWBERRY_PEACEFUL_TRACE="$probe/mobs.txt" cargo test -p glowberry-server peaceful_matches_vanilla_trace
+GLOWBERRY_PEACEFUL_TRACE="$probe/mobs.txt" cargo test -p glowberry-server --lib peaceful_matches_vanilla_trace
 ```
 
 Each case starts with health, food and saturation. Each tick records the
@@ -291,7 +291,7 @@ any damage on that tick. The probe disables natural healing.
 ```sh
 probe="$(mktemp -d)"
 tools/mob-probe/run.sh "$probe" suffocation
-GLOWBERRY_SUFFOCATION_TRACE="$probe/mobs.txt" cargo test -p glowberry-server suffocation_matches_vanilla_trace
+GLOWBERRY_SUFFOCATION_TRACE="$probe/mobs.txt" cargo test -p glowberry-server --lib suffocation_matches_vanilla_trace
 ```
 
 Vanilla takes 1 HP on the first trapped tick and every 10 ticks thereafter.
@@ -601,7 +601,7 @@ mace before impact. Run from the repository root.
 ```sh
 work="$(mktemp -d)"
 tools/mob-probe/run.sh "$work" impacts
-GLOWBERRY_THROW_TRACE="$work" cargo test -p glowberry-server impacts_match_vanilla
+GLOWBERRY_THROW_TRACE="$work" cargo test -p glowberry-server --lib impacts_match_vanilla
 ```
 
 The [spawn probe](../spawn-probe/README.md#pearls-and-special-spawns) uses
@@ -612,7 +612,7 @@ the same fixture to count chicks, endermites and experience.
 ```sh
 work="$(mktemp -d)"
 tools/mob-probe/run.sh "$work" potions
-GLOWBERRY_POTION_TRACE="$work/mobs.txt" cargo test -p glowberry-server potions_match_vanilla
+GLOWBERRY_POTION_TRACE="$work/mobs.txt" cargo test -p glowberry-server --lib potions_match_vanilla
 ```
 
 The probe tries every ingredient accepted by the stand menu with every
