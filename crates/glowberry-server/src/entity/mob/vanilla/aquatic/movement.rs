@@ -158,12 +158,30 @@ impl Navigation for Water {
         if self.amphibious {
             return self.ground.edges(view, mob, from);
         }
-        DIRECTIONS_3D
-            .into_iter()
-            .map(|face| relative(from, face))
-            .filter(|&next| open(view, next))
-            .map(|next| (next, 0.0))
-            .collect()
+        let mut edges = Edges::new();
+        let free = DIRECTIONS_3D.map(|face| {
+            let side = relative(from, face);
+            let clear = open(view, side);
+            if clear {
+                edges.push((side, 0.));
+            }
+            clear
+        });
+        // Only horizontal turns can cut a corner. Both adjoining faces
+        // must be clear, even for a fish narrower than half a block.
+        let [_, _, north, south, west, east] = free;
+        for (dx, dz, clear) in [
+            (1, -1, north && east),
+            (1, 1, east && south),
+            (-1, 1, south && west),
+            (-1, -1, west && north),
+        ] {
+            let corner = BlockPos::new(from.x + dx, from.y, from.z + dz);
+            if clear && open(view, corner) {
+                edges.push((corner, 0.));
+            }
+        }
+        edges
     }
 
     fn waypoint(&self, terrain: &dyn Terrain, mob: &Mob, at: BlockPos) -> [f64; 3] {
@@ -254,10 +272,7 @@ impl Navigation for Water {
                 }
             }
         }
-        // Try ten samples first as usual; if none are open, keep looking up to
-        // 64. This fitted fallback makes up for fish that only step through
-        // six faces, while vanilla's also step diagonally.
-        for attempt in 0..64 {
+        for _ in 0..10 {
             let pos = BlockPos::new(
                 at.x + rng.between(-far, far) as i32,
                 at.y + rng.between(-deep, deep) as i32,
@@ -268,9 +283,6 @@ impl Navigation for Water {
                 if self.first {
                     break;
                 }
-            }
-            if attempt >= 9 && !points.is_empty() {
-                break;
             }
         }
         points

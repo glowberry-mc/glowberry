@@ -1976,7 +1976,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = WildlifeProbe.MODES.contains(args[0]) || List.of("script", "push", "guardian-boxed", "guardian-review", "guardians", "guardian-spawns", "wither", "paintings", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "wildlife-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "zombie-doors", "mob-pickup", "creeper-drops", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
+            boolean live = WildlifeProbe.MODES.contains(args[0]) || List.of("script", "push", "guardian-boxed", "guardian-review", "guardians", "guardian-spawns", "wither", "paintings", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "wildlife-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "zombie-doors", "mob-pickup", "creeper-drops", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "swimming", "winter-data",
                 "shulkers", "noai-push", "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
@@ -2081,6 +2081,7 @@ public final class MobProbe {
                     case "companionBehaviour" -> companionBehaviour(server.overworld());
                     case "companionDetails" -> companionDetails(server.overworld());
                     case "zombie-variants" -> zombieVariants(server.overworld());
+                    case "swimming" -> swimming(server.overworld());
                     case "variant-groups" -> variantGroups(server.overworld());
                     case "illagers" -> illagers(server.overworld());
                     case "patrols" -> patrols(server.overworld());
@@ -6587,6 +6588,10 @@ public final class MobProbe {
             }
             pig.setPos(2.5, y, 8.5);
             pig.setDeltaMovement(Vec3.ZERO);
+            pig.setYRot(0);
+            pig.setYHeadRot(0);
+            pig.setYBodyRot(0);
+            pig.getRandom().setSeed(42);
             pig.setOnGround(true);
             var nav = pig.getNavigation();
             boolean moved = nav.moveTo(14.5, y, 8.5, 1.0);
@@ -10480,6 +10485,88 @@ public final class MobProbe {
 
     static void platform(ServerLevel world, int x0, int z0, int x1, int z1, int y) {
         for (var at : BlockPos.betweenClosed(x0, y, z0, x1, y, z1)) world.setBlock(at, Blocks.STONE.defaultBlockState(), Block.UPDATE_CLIENTS);
+    }
+
+    static void swimming(ServerLevel world) throws Exception {
+        var server = world.getServer();
+        server.setDifficulty(Difficulty.NORMAL, true);
+        world.getGameRules().set(GameRules.SPAWN_MOBS, false, server);
+        forceArea(world, 3);
+        var source = server.createCommandSourceStack().withSuppressedOutput();
+        var player = new CombatClient().join(world, "Target");
+        player.setGameMode(GameType.SPECTATOR);
+        platform(world, -24, -24, 24, 24, 59);
+        for (var at : BlockPos.betweenClosed(-24, 60, -24, 24, 70, 24)) {
+            var block = at.getY() >= 63 ? Blocks.AIR : at.getX() < 0 ? Blocks.STONE : Blocks.WATER;
+            world.setBlock(at, block.defaultBlockState(), Block.UPDATE_CLIENTS);
+        }
+        var walker = EntityTypes.DROWNED.create(world, EntitySpawnReason.COMMAND);
+        walker.setPos(-8.5, 63, 0.5);
+        world.tickNonPassenger(walker);
+        dump.printf("land %b%n", walker.onGround());
+        player.teleportTo(-3.5, 63, 0.5);
+        for (int depth : new int[]{3, 1}) {
+            if (depth == 1) platform(world, 0, -24, 24, 24, 61);
+            for (String sky : List.of("day", "night", "storm")) {
+                server.getCommands().performPrefixedCommand(source, "time set " + (sky.equals("night") ? "midnight" : "noon"));
+                server.getCommands().performPrefixedCommand(source, "weather " + (sky.equals("storm") ? "thunder" : "clear"));
+                for (int w = 0; w < 400; w++) world.tick(() -> true);
+                world.environmentAttributes().invalidateTickCache();
+                for (boolean chase : new boolean[]{false, true}) {
+                    player.setGameMode(chase ? GameType.SURVIVAL : GameType.SPECTATOR);
+                    for (double x : new double[]{3.5, 9.5}) {
+                        var ticks = new ArrayList<Integer>();
+                        for (int i = 0; i < 64; i++) {
+                            var mob = EntityTypes.DROWNED.create(world, EntitySpawnReason.COMMAND);
+                            mob.setPos(x, 62, 0.5);
+                            mob.getRandom().setSeed(i * 123L);
+                            for (int t = 1; t <= 400; t++) {
+                                world.tickNonPassenger(mob);
+                                if (mob.getX() < 0) { ticks.add(t); break; }
+                            }
+                        }
+                        java.util.Collections.sort(ticks);
+                        dump.printf("bank %d %s %b %.1f %d %d%n", depth, sky, chase, x, ticks.size(),
+                            ticks.isEmpty() ? 0 : ticks.get(ticks.size() / 2));
+                        dump.flush();
+                    }
+                }
+            }
+        }
+        server.getPlayerList().remove(player);
+        platform(world, -2, -2, 4, 2, 99);
+        world.setBlock(new BlockPos(1, 100, 0), Blocks.STONE_SLAB.defaultBlockState(), Block.UPDATE_CLIENTS);
+        world.setBlock(new BlockPos(2, 100, 0), Blocks.STONE.defaultBlockState(), Block.UPDATE_CLIENTS);
+        var horse = EntityTypes.HORSE.create(world, EntitySpawnReason.COMMAND);
+        horse.setPos(0.25, 100, 0.5);
+        horse.setOnGround(true);
+        horse.move(net.minecraft.world.entity.MoverType.SELF, new Vec3(1.5, -0.08, 0));
+        dump.printf("step %s%n", vector(horse.position()));
+        for (var at : BlockPos.betweenClosed(-12, 110, -12, 12, 130, 12)) {
+            world.setBlock(at, Blocks.WATER.defaultBlockState(), Block.UPDATE_CLIENTS);
+        }
+        for (var type : List.of(EntityTypes.COD, EntityTypes.TADPOLE, EntityTypes.AXOLOTL)) {
+            for (int i = 0; i < 256; i++) {
+                var mob = type.create(world, EntitySpawnReason.COMMAND);
+                mob.setPos(0.5, 120, 0.5);
+                mob.getRandom().setSeed(i * 123L);
+                for (int t = 1; t <= 400; t++) {
+                    world.tickNonPassenger(mob);
+                    var path = mob.getNavigation().getPath();
+                    if (path == null) continue;
+                    int diagonal = 0;
+                    for (int j = 1; j < path.getNodeCount(); j++) {
+                        var delta = path.getNodePos(j).subtract(path.getNodePos(j - 1));
+                        if (delta.getX() != 0 && delta.getZ() != 0) diagonal++;
+                    }
+                    int gap = path.getNodePos(path.getNodeCount() - 1).distManhattan(path.getTarget());
+                    var to = path.getTarget().subtract(path.getNodePos(0));
+                    dump.printf("idle %s %d %d %d %d %d %d %d%n", BuiltInRegistries.ENTITY_TYPE.getKey(type).getPath(),
+                        t, path.getNodeCount() - 1, diagonal, gap, to.getX(), to.getY(), to.getZ());
+                    break;
+                }
+            }
+        }
     }
 
     static void variantGroups(ServerLevel world) throws Exception {
