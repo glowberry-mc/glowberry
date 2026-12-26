@@ -644,6 +644,31 @@ pub fn forced_solid(name: &str) -> Option<bool> {
 
 /// Register targeted actions and resolve block items through their block mappings.
 pub fn item_placement(item: ItemId, block_count: usize) -> ItemPlacement {
+    placement(item, |block| {
+        (0..block_count as u16).map(BlockId).find(|&other| {
+            other != block && other.name().contains("wall_") && other.as_item() == item
+        })
+    })
+}
+
+/// Keep the first distinct wall form in registry order, as in `item_placement`.
+pub(super) fn item_placements(blocks: &[&str], items: &mut [ItemPlacement]) {
+    let mut walls = vec![None; items.len()];
+    for (index, name) in blocks.iter().enumerate() {
+        if name.contains("wall_") {
+            let block = BlockId(index as u16);
+            let item = block.as_item();
+            if item.placed_block() != Some(block) {
+                walls[usize::from(item.0)].get_or_insert(block);
+            }
+        }
+    }
+    for (index, slot) in items.iter_mut().enumerate() {
+        *slot = placement(ItemId(index as u16), |_| walls[index]);
+    }
+}
+
+fn placement(item: ItemId, wall_for: impl FnOnce(BlockId) -> Option<BlockId>) -> ItemPlacement {
     // These have no component that identifies their action.
     match item.name() {
         "minecraft:name_tag" => return ItemPlacement::Action(ItemAction::NameTag),
@@ -681,11 +706,7 @@ pub fn item_placement(item: ItemId, block_count: usize) -> ItemPlacement {
         "lily_pad" | "frogspawn" => return ItemPlacement::OnWater(block),
         _ => {}
     }
-    // A second block that drops this item is the wall form of a standing block.
-    let wall = (0..block_count as u16)
-        .map(BlockId)
-        .find(|&other| other != block && other.name().contains("wall_") && other.as_item() == item);
-    if let Some(wall) = wall {
+    if let Some(wall) = wall_for(block) {
         let attachment = if name.ends_with("_hanging_sign") {
             Direction::Up
         } else {
@@ -706,5 +727,19 @@ pub fn item_placement(item: ItemId, block_count: usize) -> ItemPlacement {
 pub fn schedule_water<W: Host>(level: &mut BlockWorld<'_, W>, change: NeighbourChange) {
     if change.state.get(WATERLOGGED) == Some(true) {
         level.schedule_fluid(change.pos, glowberry_data::FluidId::WATER, 5);
+    }
+}
+
+#[test]
+fn bulk_placements_match_individual_lookups() {
+    use glowberry_data::StaticRegistry;
+
+    let blocks = StaticRegistry::get("minecraft:block").unwrap().entries;
+    let items = StaticRegistry::get("minecraft:item").unwrap().entries;
+    let mut placements = vec![ItemPlacement::None; items.len()];
+    item_placements(blocks, &mut placements);
+    for (index, actual) in placements.into_iter().enumerate() {
+        let expected = item_placement(ItemId(index as u16), blocks.len());
+        assert_eq!(actual, expected, "{}", items[index]);
     }
 }
