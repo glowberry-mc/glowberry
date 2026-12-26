@@ -291,7 +291,7 @@ struct LevelState {
     files: Sender<Request>,
     /// Held for as long as the world is open.
     #[cfg(not(target_arch = "wasm32"))]
-    _lock: Option<File>,
+    _lock: Option<SessionLock>,
 }
 
 pub enum InventoryTick {
@@ -754,10 +754,12 @@ impl World {
         }
         // Only a level.dat edited by hand lacks a spawn.
         let spawn = level.spawn().unwrap_or_else(|| first_spawn(&terrain));
+        let mut unreadable = Vec::new();
         let game_rules = match GameRules::read(dir) {
             Ok(Some(rules)) => rules,
             Ok(None) => GameRules::new(WORLD_VERSION),
             Err(e) => {
+                unreadable.push("data/minecraft/game_rules.dat");
                 tracing::warn!("can't read game_rules.dat ({e}); using defaults");
                 GameRules::new(WORLD_VERSION)
             }
@@ -766,6 +768,7 @@ impl World {
             Ok(Some(clocks)) => clocks,
             Ok(None) => WorldClocks::new(WORLD_VERSION),
             Err(e) => {
+                unreadable.push("data/minecraft/world_clocks.dat");
                 tracing::warn!("can't read world_clocks.dat ({e}); starting at 0");
                 WorldClocks::new(WORLD_VERSION)
             }
@@ -778,6 +781,7 @@ impl World {
             Ok(Some(weather)) => weather,
             Ok(None) => WeatherData::new(WORLD_VERSION),
             Err(e) => {
+                unreadable.push("data/minecraft/weather.dat");
                 tracing::warn!("can't read weather.dat ({e}); starting clear");
                 WeatherData::new(WORLD_VERSION)
             }
@@ -815,6 +819,9 @@ impl World {
             #[cfg(test)]
             config.inline_io,
         );
+        for file in unreadable {
+            io.send(Request::Protect(file));
+        }
         let state = LevelState {
             improved_carts: crate::packs::improved_carts(&level),
             seed,
@@ -881,12 +888,11 @@ impl World {
             io,
             mobs,
             Arc::new(crate::block::Rules::vanilla()),
-            portals::Portals::read(dir, dimension),
+            Default::default(),
             homes,
         );
-        world.claims = claims::Claims::read(dir, dimension);
+        world.read_landmarks();
         world.raids = raids::Raids::read(dir, dimension);
-        world.lodestones = lodestones::Lodestones::read(dir, dimension);
         world.forced = forced::Forced::read(dir, dimension);
         world.overworld = overworld;
         world.sea_level = sea_level;
@@ -1023,12 +1029,11 @@ impl World {
                 io,
                 self.mobs.clone(),
                 self.block_rules.clone(),
-                portals::Portals::read(&self.dir, dimension),
+                Default::default(),
                 self.homes.in_dimension(dimension),
             );
-            world.claims = claims::Claims::read(&self.dir, dimension);
+            world.read_landmarks();
             world.raids = raids::Raids::read(&self.dir, dimension);
-            world.lodestones = lodestones::Lodestones::read(&self.dir, dimension);
             world.forced = forced::Forced::read(&self.dir, dimension);
             if dimension == Dimension::End {
                 world.fight = Fight::open(&self.dir, state.seed);
@@ -1890,6 +1895,13 @@ impl World {
         std::mem::take(&mut self.state_mut().players_read)
     }
 
+    pub fn deferred_players(&self) -> impl Iterator<Item = &PlayerData> {
+        self.state()
+            .players_read
+            .iter()
+            .filter_map(|read| read.data.as_ref().ok()?.as_ref())
+    }
+
     /// Retry the join next tick without reading the file again.
     pub fn defer_join(&mut self, read: PlayerRead) {
         self.state_mut().players_read.push(read);
@@ -1964,6 +1976,12 @@ impl World {
     /// What the IO threads of every dimension know about stored entities.
     pub fn homes(&self) -> &Homes {
         &self.homes
+    }
+
+    pub fn probe_entities(&self, pos: ChunkPos) -> std::sync::mpsc::Receiver<bool> {
+        let (reply, result) = std::sync::mpsc::channel();
+        self.io.send(Request::ProbeEntities(pos, reply));
+        result
     }
 
     /// Holds the IO thread up until the returned sender is dropped.
@@ -3070,6 +3088,14 @@ impl World {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn read_landmarks(&mut self) {
+        let protect = |file| self.io.send(Request::Protect(file));
+        self.portals = portals::Portals::read(&self.dir, self.dimension, protect);
+        self.claims = claims::Claims::read(&self.dir, self.dimension, protect);
+        self.lodestones = lodestones::Lodestones::read(&self.dir, self.dimension, protect);
+    }
+
     /// Queue the dimension's changed landmark files in save order. The
     /// End's fight state travels with its own chunks, even on shutdown.
     fn save_landmarks(&mut self) {
@@ -3218,12 +3244,25 @@ fn random_range(min: i32, max: i32) -> i32 {
     min + rand as i32
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+struct SessionLock(File);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for SessionLock {
+    fn drop(&mut self) {
+        // A forked child may still have the same open file until exec.
+        if let Err(error) = self.0.unlock() {
+            tracing::warn!(%error,"could not release session.lock");
+        }
+    }
+}
+
 /// Takes `session.lock` so a second Glowberry can't open the same world.
 ///
 /// This doesn't keep vanilla out: Java takes POSIX record locks and std takes
 /// `flock` locks, which Linux keeps apart.
 #[cfg(not(target_arch = "wasm32"))]
-fn lock(dir: &Path) -> Result<File, String> {
+fn lock(dir: &Path) -> Result<SessionLock, String> {
     let path = dir.join("session.lock");
     let mut file = OpenOptions::new()
         .create(true)
@@ -3237,7 +3276,7 @@ fn lock(dir: &Path) -> Result<File, String> {
     file.write_all("\u{2603}".as_bytes())
         .and_then(|()| file.set_len(3))
         .map_err(|e| format!("writing {}: {e}", path.display()))?;
-    Ok(file)
+    Ok(SessionLock(file))
 }
 
 /// Creates a world in `dir`: its generator settings first, so a world with a

@@ -2038,16 +2038,21 @@ impl Game {
         let arrived = self.dimension() != dimension;
         let index = if arrived {
             let player = self.take_player(index, dimension);
-            self.add_player(player)
+            // A respawn changes the client's dimension before its overlays.
+            self.players.push(player);
+            self.players.len() - 1
         } else {
             index
         };
         let spawn_info = self.spawn_info(index);
-        let player = &mut self.players[index];
-        player.send(&play::Respawn {
+        self.players[index].send(&play::Respawn {
             spawn: spawn_info,
             data_to_keep: 0,
         });
+        if arrived && self.players[index].game_mode != GameMode::Spectator {
+            self.sleep_progress(false);
+        }
+        let player = &mut self.players[index];
         player.send(&play::ChangeDifficulty {
             difficulty: self.world.difficulty() as u8,
             locked: self.world.difficulty_locked(),

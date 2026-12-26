@@ -1147,3 +1147,72 @@ fn skipping_the_night_matches_vanilla_clock() {
     assert!(offset.is_some(), "no ticks recorded");
     game.shutdown();
 }
+
+fn saved_sleeper() -> (TestWorld, Uuid) {
+    let (dir, mut game, _packets) = plot();
+    game.world.set_day_time(18000);
+    game.use_respawn_block(0, SITE);
+    let id = game.players[0].uuid;
+    assert_eq!(game.players[0].sleep.bed, Some(SITE));
+    game.save_and_flush();
+    game.world.shutdown();
+    (dir, id)
+}
+
+#[test]
+fn a_full_server_leaves_the_rejected_sleepers_bed_occupied() {
+    let (dir, id) = saved_sleeper();
+    let mut game = new_game(&dir);
+    game.shared.config.max_players.set(1);
+    let (hello, _packets) = joining(id, 2);
+    game.begin_join(hello);
+    let _other = join(&mut game);
+    let mut wait = Wait::new("admission decision");
+    while !game.joining.is_empty() {
+        wait.on_world(&game.world);
+        game.world.tick();
+        game.finish_joins();
+    }
+    assert_eq!(game.online(), 1);
+    assert_eq!(game.world.block(SITE).get(OCCUPIED), Some(true));
+    game.shutdown();
+}
+
+#[test]
+fn a_sleeping_join_holds_the_exit_through_an_unload() {
+    let (dir, id) = saved_sleeper();
+    let mut game = open_game(&dir.0);
+    let (hello, _packets) = joining(id, 1);
+    game.begin_join(hello);
+    let mut wait = Wait::new("bed exit");
+    while !game.world.is_loading(CHUNK) {
+        wait.on_world(&game.world);
+        game.world.tick();
+        game.finish_joins();
+    }
+    load(&mut game, CHUNK);
+    game.unload_chunks();
+    assert!(game.world.loaded(CHUNK).is_some());
+    game.finish_joins();
+    assert_eq!(game.online(), 1);
+    assert_eq!(game.world.block(SITE).get(OCCUPIED), Some(false));
+    game.shutdown();
+}
+
+#[test]
+fn a_cross_dimension_respawn_precedes_sleep_progress() {
+    use glowberry_data::packets::play::clientbound as ids;
+    let (_dir, mut game, _sleeper) = plot();
+    let mut packets = join(&mut game);
+    game.world.set_day_time(18000);
+    game.use_respawn_block(0, SITE);
+    game.change_dimension(1, Dimension::Nether, HERE, None, false);
+    while packets.try_recv().is_ok() {}
+    game.finish_respawn(0, Dimension::Overworld, HERE, [0.; 2]);
+    let order: Vec<_> = std::iter::from_fn(|| packets.try_recv().ok())
+        .map(|body| glowberry_protocol::Reader::new(&body).varint().unwrap())
+        .filter(|&id| id == ids::RESPAWN || id == ids::SYSTEM_CHAT)
+        .collect();
+    assert_eq!(order, [ids::RESPAWN, ids::SYSTEM_CHAT]);
+    game.shutdown();
+}

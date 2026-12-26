@@ -904,17 +904,25 @@ impl Properties {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn save(&self, path: &Path) -> Result<(), String> {
-        // Opening follows symlinks and keeps the mode of an existing file.
-        let mut options = fs::OpenOptions::new();
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        options
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(path)
-            .and_then(|mut file| file.write_all(self.original.as_bytes()))
-            .map_err(|e| format!("writing {}: {e}", path.display()))
+        let write = || -> io::Result<()> {
+            // Replace the target even for a chain of relative links.
+            let target = match fs::symlink_metadata(path) {
+                Ok(_) => path.canonicalize()?,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => path.to_owned(),
+                Err(e) => return Err(e),
+            };
+            crate::files::check_writable(&target)?;
+            let mut temp =
+                tempfile::NamedTempFile::new_in(target.parent().unwrap_or(Path::new(".")))?;
+            temp.write_all(self.original.as_bytes())?;
+            if let Ok(metadata) = target.metadata() {
+                temp.as_file().set_permissions(metadata.permissions())?;
+            }
+            temp.as_file().sync_all()?;
+            temp.persist(target)?;
+            Ok(())
+        };
+        write().map_err(|e| format!("writing {}: {e}", path.display()))
     }
 }
 
@@ -1161,6 +1169,7 @@ mod tests {
         );
         fs::write(&target, original).unwrap();
         fs::set_permissions(&target, fs::Permissions::from_mode(0o640)).unwrap();
+        let previous = fs::File::open(&target).unwrap();
         symlink("managed.properties", &path).unwrap();
         let config = Config::load_at(&path, true, |_| None).unwrap();
         assert_eq!(config.motd.get(), " leading\n🍒berries");
@@ -1177,6 +1186,7 @@ mod tests {
             fs::metadata(&target).unwrap().permissions().mode() & 0o777,
             0o640
         );
+        assert_eq!(std::io::read_to_string(previous).unwrap(), original);
         let rewritten = fs::read_to_string(&target).unwrap();
         assert!(rewritten.starts_with(&original.replace("difficulty=normal", "difficulty=hard")));
         let entries = Properties::parse(&rewritten).unwrap();

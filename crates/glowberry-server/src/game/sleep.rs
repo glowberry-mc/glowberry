@@ -355,6 +355,20 @@ impl Game {
         self.free_bed(head, rotation)
     }
 
+    /// The two-block exit search never reaches beyond neighbouring chunks.
+    /// The deferred file owns this view until admission or disconnect.
+    pub(super) fn sleeping_joins(&self) -> impl Iterator<Item = crate::world::View> {
+        let overworld = self.dimension() == Dimension::Overworld;
+        self.world
+            .deferred_players()
+            .filter(move |_| overworld)
+            .filter_map(Sleep::saved_bed)
+            .map(|head| crate::world::View {
+                center: crate::world::chunk::ChunkPos::of_block(head),
+                radius: 1,
+            })
+    }
+
     /// A hard stop can leave a sleeper on disk. Wait for the bed and its
     /// exits before sending the first position, even across a chunk edge.
     pub(super) fn wake_on_login(&mut self, data: &mut PlayerData) -> bool {

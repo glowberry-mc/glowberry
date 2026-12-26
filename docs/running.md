@@ -177,7 +177,7 @@ Use `op alice` to grant the configured level and `deop alice` to revoke it. Exis
 
 Use `whitelist add alice`, `whitelist list` and `whitelist remove alice`, or edit `whitelist.json` and run `whitelist reload`. With `enforce-whitelist=true` and the whitelist on, enabling or reloading the list, removing a name or revoking operator access disconnects everyone missing from the list, including operators. An unlisted operator can still log back in. Bans in `banned-players.json` and `banned-ips.json` apply to operators too. Use `banlist`, `pardon alice` and `pardon-ip 192.0.2.1` to inspect or remove them.
 
-An entry the server can't use in any of these four files is ignored and logged with its position. It keeps its place in the file for you to correct. The server won't start if it can't read `banned-players.json` or `banned-ips.json` at all, since that would lift every ban. If `ops.json` or `whitelist.json` can't be read, that list starts empty, so an enabled whitelist lets only operators in. The first change keeps the old file beside the new one as `ops.json.unreadable-1` or `whitelist.json.unreadable-1`. A failed `whitelist reload` keeps the list already in use.
+An entry the server can't use in any of these four files is ignored and logged with its position. It keeps its place in the file for you to correct. The server won't start if it can't read `banned-players.json` or `banned-ips.json` at all, since that would lift every ban. If `ops.json` or `whitelist.json` can't be read, that list starts empty, so an enabled whitelist lets only operators in. The first change keeps the old file beside the new one as `ops.json.unreadable-1` or `whitelist.json.unreadable-1`. A failed `whitelist reload` keeps the list already in use, even if the file has gone. Changes to read-only lists last only in memory.
 
 At level 2 or above, use `fetchprofile name alice`, `fetchprofile id <uuid>` or `fetchprofile entity @p`. Online lookups run in the background. Even in offline mode, vanilla asks Mojang first for name lookups such as `fetchprofile name`, `op`, `whitelist add` and `ban`. It uses the premium UUID when available. Glowberry always derives the offline UUID locally in offline mode, matching the UUID the player will log in with. A UUID alone needs a known profile in offline mode.
 
@@ -208,7 +208,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
 openssl pkcs12 -export -inkey key.pem -in cert.pem -out management.p12
 ```
 
-Settings changed through the API are saved to `server.properties`. `rpc.discover` lists the methods.
+Settings changed through the API are saved to `server.properties`. Glowberry writes a temporary file beside the target and replaces it in one rename, following any symbolic link. `rpc.discover` lists the methods.
 
 ## Worlds and saves
 
@@ -217,6 +217,8 @@ Glowberry stores worlds in vanilla's 26.4 Anvil layout. It opens worlds saved by
 `region-file-compression` picks how chunks are written: `deflate`, `lz4` for less work and bigger files, or `none`. Glowberry reads all of them, along with gzip, so it can change at any time. A chunk keeps its old form until it is next saved. Any other name is logged and `deflate` used.
 
 `sync-chunk-writes=true` waits for the disk at each step of a write. With `false` a save is easier on a slow disk. The writes keep their order, so a crash or a kill of the server still loses nothing that was written. A power cut or a crash of the whole machine can lose or damage chunks from the last minute or so, and can lose or double an entity that crossed between two of them. `save-all flush` and stopping the server still wait for the disk either way.
+
+If Glowberry cannot read game rules, clocks, weather, portals, claims or lodestones, the first save that would replace the file keeps a copy beside it with a numbered suffix such as `.unreadable-1`. If the copy fails, the original stays in place.
 
 Worlds from older versions cannot be opened yet. Vanilla's own upgrade leaves every finished chunk waiting for its biomes to be worked out again, which Glowberry does not do yet. It shows those chunks empty and never saves over them.
 

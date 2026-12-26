@@ -22,6 +22,8 @@ mod effects;
 mod enchantments;
 mod entity;
 mod experience;
+#[cfg(not(target_arch = "wasm32"))]
+mod files;
 mod game;
 #[cfg(any(test, feature = "embedded"))]
 pub use game::embedded;

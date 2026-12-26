@@ -149,10 +149,13 @@ pub enum Request {
     /// A save or an unload: every UUID that is still about and the pass's
     /// number, then the writes, then the end.
     BeginEntities(Vec<u128>, u64),
+    ProbeEntities(ChunkPos, Sender<bool>),
     SaveEntities(ChunkPos, Box<EntityWrite>),
     EndEntities,
     /// Every entity and player write of this full save has been sent.
     EntitiesSaved(u64),
+    #[cfg(not(target_arch = "wasm32"))]
+    Protect(&'static str),
     File(LevelFile),
     LoadMap(i32),
     RemoveMapFrame(i32, BlockPos),
@@ -747,6 +750,8 @@ struct Worker {
     /// At most one failed border snapshot per dimension, retried on the next save.
     #[cfg(not(target_arch = "wasm32"))]
     retry_borders: Vec<LevelFile>,
+    #[cfg(not(target_arch = "wasm32"))]
+    unreadable: Vec<&'static str>,
     /// Whether a player's file has failed to write since the last full save.
     players_failed: bool,
     /// Sticky through flush and shutdown, including writes of unloaded chunks.
@@ -801,6 +806,8 @@ impl Worker {
             written: 0,
             #[cfg(not(target_arch = "wasm32"))]
             retry_borders: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            unreadable: Vec::new(),
             players_failed: false,
             failed: false,
             loaded,
@@ -1085,7 +1092,42 @@ impl Worker {
                 .is_some_and(|entry| entry.copy.is_some())
     }
 
+    /// The same queue receives the read failure before any replacement.
+    /// A failed copy leaves the guard armed for the next write.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn may_replace(&mut self, request: &Request) -> bool {
+        if self.unreadable.is_empty() {
+            return true;
+        }
+        let (file, level) = match request {
+            Request::File(LevelFile::GameRules(_)) => ("data/minecraft/game_rules.dat", true),
+            Request::File(LevelFile::Clocks(_)) => ("data/minecraft/world_clocks.dat", true),
+            Request::File(LevelFile::Weather(_)) => ("data/minecraft/weather.dat", true),
+            Request::SaveDimensionData(file, _) => (*file, false),
+            Request::SavePortals(_) => (super::portals::FILE, false),
+            _ => return true,
+        };
+        let Some(index) = self.unreadable.iter().position(|&path| path == file) else {
+            return true;
+        };
+        let path = if level {
+            self.world.join(file)
+        } else {
+            self.dimension.folder(&self.world).join(file)
+        };
+        if !crate::files::keep_copy(&path) {
+            return false;
+        }
+        self.unreadable.swap_remove(index);
+        true
+    }
+
     fn handle(&mut self, request: Request) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.may_replace(&request) {
+            self.failed = true;
+            return;
+        }
         // Files held in memory can't fail to write.
         #[cfg(any(test, feature = "embedded"))]
         if let Request::SavePlayer { data, .. } = &request
@@ -1231,6 +1273,9 @@ impl Worker {
             Request::SaveEntities(pos, write) => {
                 self.failed |= !self.entities.save(pos, *write);
             }
+            Request::ProbeEntities(pos, reply) => {
+                let _ = reply.send(self.entities.readable(pos));
+            }
             Request::BeginEntities(live, pass) => self.entities.begin(live, pass),
             Request::EndEntities => self.failed |= !self.entities.end(),
             Request::EntitiesSaved(save) => {
@@ -1240,6 +1285,8 @@ impl Worker {
                 }
                 self.failed |= !self.entities.retry();
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            Request::Protect(file) => self.unreadable.push(file),
             #[cfg(not(target_arch = "wasm32"))]
             Request::File(file) => {
                 if matches!(file, LevelFile::Level(_)) {

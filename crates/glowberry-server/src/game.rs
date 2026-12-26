@@ -1121,6 +1121,11 @@ impl Game {
             let Some(index) = self.joining.iter().position(|j| j.conn == read.conn) else {
                 continue;
             };
+            // Admission can change while the file or exit chunks load.
+            if !self.admits(&self.joining[index]) {
+                self.joining.swap_remove(index);
+                continue;
+            }
             if let Ok(Some(data)) = &mut read.data
                 && !self.wake_on_login(data)
             {
@@ -1166,7 +1171,9 @@ impl Game {
 
     #[cfg(test)]
     fn join(&mut self, joining: Joining, read: Result<Option<PlayerData>, String>) {
-        self.join_with_stats(joining, read, Default::default(), Default::default());
+        if self.admits(&joining) {
+            self.join_with_stats(joining, read, Default::default(), Default::default());
+        }
     }
 
     fn join_with_stats(
@@ -1176,11 +1183,6 @@ impl Game {
         statistics: player_data::Statistics,
         advancements: crate::advancements::Saved,
     ) {
-        // Several players may have been let in before any had loaded.
-        if !self.admits(&joining) {
-            return;
-        }
-
         let first_join = matches!(read, Ok(None));
         let data = Self::player_data(&joining.name, joining.uuid, read);
         let mut restored = data
@@ -3327,6 +3329,7 @@ impl Game {
                 .chain(self.entities.exit_views())
                 .chain(maps)
                 .chain(self.later.iter().flat_map(|c| c.views(self.dimension())))
+                .chain(self.sleeping_joins())
                 .chain(guide)
                 .chain(self.world.chest_views());
             // Keep the fight's outstanding requests through player view changes.
