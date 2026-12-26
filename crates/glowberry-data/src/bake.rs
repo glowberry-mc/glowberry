@@ -116,10 +116,8 @@ pub struct DataRoot {
     pub damage: Span<Damage>,
     pub paintings: Span<[u8; 2]>,
     pub timelines: Span<Timeline>,
-    /// Every synced registry entry's contents as network NBT, for clients
-    /// without vanilla's data pack: the entries of [`SyncedRegistry::all`] in
-    /// order, one registry after another.
-    pub registry_nbt: Span<Span<u8>>,
+    /// One section per registry in [`SyncedRegistry::all`] order.
+    registry_nbt: Span<Section<RegistryNbt>>,
     /// Tags of packs that entries name: a registry, a tag and the file that
     /// names it.
     pub registry_tags: Span<[Str; 3]>,
@@ -198,25 +196,22 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
     let trial_spawners = out.try_section(|out| bake_trial_spawners(source, out))?;
     let archetypes = out.try_section(|out| archetypes::bake(source, out))?;
     let names = out.try_section(|out| bake_names(source, out))?;
+    let registries = bake_registries(source, &mut reader, out)?;
     out.begin_index();
-    let mut damage = Vec::new();
-    let mut paintings = Vec::new();
-    let mut timelines = Vec::new();
-    let registry_nbt = registry_nbt(
-        source,
-        &mut reader,
-        out,
-        &mut damage,
-        &mut paintings,
-        &mut timelines,
-    )?;
+    let registry_nbt = out.slice(&registries.sections);
+    let paintings = out.slice(&registries.paintings);
+    let damage: Vec<_> = registries
+        .damage
+        .iter()
+        .map(|json| damage_type(json, out))
+        .collect();
+    let timelines = bake_timelines(registries.timelines, out)?;
     let registry_tags: Vec<_> = reader
         .tags
         .iter()
         .map(|names| names.each_ref().map(|name| out.str(name)))
         .collect();
     let registry_tags = out.slice(&registry_tags);
-    let paintings = out.slice(&paintings);
     let damage = out.slice(&damage);
     let timelines = out.slice(&timelines);
     let compost = recipes::compost(source, out)?;
@@ -550,128 +545,155 @@ fn try_entries(source: &dyn Source) -> Result<std::collections::BTreeSet<[String
     gameplay::enchantments::bake(source, &mut reader, out, &mut Writer::new())?;
     gameplay::spawning::Sections::bake(source, &mut reader, out)?;
     voices::bake(source, &mut reader, out)?;
-    let (mut damage, mut paintings, mut timelines) = (Vec::new(), Vec::new(), Vec::new());
-    registry_nbt(
-        source,
-        &mut reader,
-        out,
-        &mut damage,
-        &mut paintings,
-        &mut timelines,
-    )?;
+    let registries = bake_registries(source, &mut reader, out)?;
+    out.begin_index();
+    bake_timelines(registries.timelines, out)?;
     Ok(reader.tags)
 }
 
-fn registry_nbt(
+type RegistryNbt = Span<Span<u8>>;
+
+pub(crate) fn entry_nbt(registry: usize, index: usize) -> &'static [u8] {
+    static REGISTRIES: [OnceLock<View<RegistryNbt>>; crate::SYNCED_REGISTRIES.len()] =
+        [const { OnceLock::new() }; crate::SYNCED_REGISTRIES.len()];
+    let view = *REGISTRIES[registry].get_or_init(|| {
+        let data = content();
+        data.image()
+            .section(data.slice(data.registry_nbt)[registry])
+    });
+    view.slice(view.slice(*view)[index])
+}
+
+/// Strings and marker lists need offsets in the resident index. Keep their
+/// source records until all the deferred sections have been written.
+#[derive(Default)]
+struct Registries {
+    sections: Vec<Section<RegistryNbt>>,
+    paintings: Vec<[u8; 2]>,
+    damage: Vec<Value>,
+    timelines: Vec<(&'static str, Value)>,
+}
+
+fn bake_registries(
     source: &dyn Source,
     reader: &mut entries::Reader,
     out: &mut Writer,
-    damage: &mut Vec<Damage>,
-    paintings: &mut Vec<[u8; 2]>,
-    timelines: &mut Vec<Timeline>,
-) -> Result<Span<Span<u8>>, Error> {
-    let clocks = SyncedRegistry::get("minecraft:world_clock")
-        .ok_or_else(|| Error::new("missing minecraft:world_clock registry"))?;
-    let mut spans = Vec::new();
+) -> Result<Registries, Error> {
+    let mut data = Registries::default();
     let mut nbt = Vec::new();
     for registry in SyncedRegistry::all() {
         let kind = registry_dir(registry.name);
-        let mut added = 0;
-        for (id, entry) in registry.entries.iter().enumerate() {
-            let mut json = entries::read(reader, source, registry.name, entry)?;
-            if kind == "painting_variant" {
-                // Read as a number from 1 to 16.
-                let side = |key: &str| json[key].as_u64().unwrap_or(1) as u8;
-                paintings.push([side("width"), side("height")]);
-            }
-            if kind == "timeline" {
-                let invalid = || Error::new(format!("invalid timeline {entry}"));
-                let clock_name = json["clock"].as_str().ok_or_else(invalid)?;
-                let clock = clocks.id_of(clock_name).ok_or_else(invalid)?;
-                let period_ticks = match json.get("period_ticks") {
-                    None => 0,
-                    Some(v) => {
-                        u32::try_from(v.as_u64().ok_or_else(invalid)?).map_err(|_| invalid())?
-                    }
+        let section = out.try_section(|out| {
+            let mut added = 0;
+            let mut spans = Vec::with_capacity(registry.entries.len());
+            for (id, &entry) in registry.entries.iter().enumerate() {
+                let mut json = entries::read(reader, source, registry.name, entry)?;
+                entries::for_client(&mut json);
+                nbt.clear();
+                let write = if entries::is_open(&kind) {
+                    nbt::write_floats
+                } else {
+                    nbt::write_root
                 };
-                let mut markers = Vec::new();
-                if let Some(obj) = json.get("time_markers").and_then(Value::as_object) {
-                    let mut pairs: Vec<_> = obj.iter().collect();
-                    pairs.sort_unstable_by_key(|&(k, _)| k.as_str());
-                    for (marker_id, val) in pairs {
-                        let (ticks, show_in_commands) = if let Some(n) = val.as_u64() {
-                            (u32::try_from(n).map_err(|_| invalid())?, 0u8)
-                        } else if let Some(obj) = val.as_object() {
-                            let n = obj
-                                .get("ticks")
-                                .and_then(Value::as_u64)
-                                .ok_or_else(invalid)?;
-                            let show = obj
-                                .get("show_in_commands")
-                                .and_then(Value::as_bool)
-                                .unwrap_or(false);
-                            (u32::try_from(n).map_err(|_| invalid())?, u8::from(show))
-                        } else {
-                            return Err(invalid());
-                        };
-                        markers.push(TimeMarker {
-                            id: out.str(marker_id),
-                            ticks,
-                            show_in_commands,
-                            padding: [0; 3],
-                        });
-                    }
+                write(&json, &mut nbt).ok_or_else(|| {
+                    Error::new(format!(
+                        "{}: invalid network NBT",
+                        glowberry_bake::resource_path(&kind, entry)
+                    ))
+                })?;
+                if !registry.is_vanilla(id) {
+                    // The name has a VarInt length and the NBT a presence flag.
+                    let length_bytes = 1 + entry.len().ilog2() as usize / 7;
+                    added += length_bytes + entry.len() + 1 + nbt.len();
                 }
-                let markers = out.slice(&markers);
-                timelines.push(Timeline {
-                    clock,
-                    period_ticks,
-                    markers,
-                });
+                if added > MAX_ADDED {
+                    return Err(Error::new(format!(
+                        "the data packs' {kind} files come to more than a client can be sent"
+                    )));
+                }
+                spans.push(out.slice(&nbt));
+                match kind.as_str() {
+                    "painting_variant" => {
+                        // Read as a number from 1 to 16.
+                        let side = |key: &str| json[key].as_u64().unwrap_or(1) as u8;
+                        data.paintings.push([side("width"), side("height")]);
+                    }
+                    "damage_type" => data.damage.push(json),
+                    "timeline" => data.timelines.push((entry, json)),
+                    _ => {}
+                }
             }
-            if kind == "damage_type" {
-                // Each word has been checked, and a usual one is left out.
-                let index = |words: &[&str], key: &str| {
-                    let word = json[key].as_str().unwrap_or(words[0]);
-                    words.iter().position(|&known| known == word).unwrap_or(0)
-                };
-                damage.push(Damage {
-                    exhaustion: json["exhaustion"].as_f64().unwrap_or(0.0) as f32,
-                    message: out.str(json["message_id"].as_str().unwrap_or_default()),
-                    variant: DEATH_MESSAGE_KINDS[index(&DEATH_MESSAGES, "death_message_type")]
-                        as u8,
-                    scaling: SCALING_KINDS[index(&SCALINGS, "scaling")] as u8,
-                    effect: index(&HURT_EFFECTS, "effects") as u8,
-                    padding: 0,
-                });
-            }
-            entries::for_client(&mut json);
-            nbt.clear();
-            let write = if entries::is_open(&kind) {
-                nbt::write_floats
-            } else {
-                nbt::write_root
-            };
-            write(&json, &mut nbt).ok_or_else(|| {
-                Error::new(format!(
-                    "{}: invalid network NBT",
-                    glowberry_bake::resource_path(&kind, entry)
-                ))
-            })?;
-            if !registry.is_vanilla(id) {
-                // The name has a VarInt length and the NBT a presence flag.
-                let length_bytes = 1 + entry.len().ilog2() as usize / 7;
-                added += length_bytes + entry.len() + 1 + nbt.len();
-            }
-            if added > MAX_ADDED {
-                return Err(Error::new(format!(
-                    "the data packs' {kind} files come to more than a client can be sent"
-                )));
-            }
-            spans.push(out.slice(&nbt));
-        }
+            Ok(out.slice(&spans))
+        })?;
+        data.sections.push(section);
     }
-    Ok(out.slice(&spans))
+    Ok(data)
+}
+
+fn damage_type(json: &Value, out: &mut Writer) -> Damage {
+    // Each word has been checked, and a usual one is left out.
+    let index = |words: &[&str], key: &str| {
+        let word = json[key].as_str().unwrap_or(words[0]);
+        words.iter().position(|&known| known == word).unwrap_or(0)
+    };
+    Damage {
+        exhaustion: json["exhaustion"].as_f64().unwrap_or(0.0) as f32,
+        message: out.str(json["message_id"].as_str().unwrap_or_default()),
+        variant: DEATH_MESSAGE_KINDS[index(&DEATH_MESSAGES, "death_message_type")] as u8,
+        scaling: SCALING_KINDS[index(&SCALINGS, "scaling")] as u8,
+        effect: index(&HURT_EFFECTS, "effects") as u8,
+        padding: 0,
+    }
+}
+
+fn bake_timelines(entries: Vec<(&str, Value)>, out: &mut Writer) -> Result<Vec<Timeline>, Error> {
+    let clocks = SyncedRegistry::get("minecraft:world_clock")
+        .ok_or_else(|| Error::new("missing minecraft:world_clock registry"))?;
+    let mut timelines = Vec::with_capacity(entries.len());
+    for (entry, json) in entries {
+        let invalid = || Error::new(format!("invalid timeline {entry}"));
+        let clock_name = json["clock"].as_str().ok_or_else(invalid)?;
+        let clock = clocks.id_of(clock_name).ok_or_else(invalid)?;
+        let period_ticks = match json.get("period_ticks") {
+            None => 0,
+            Some(v) => u32::try_from(v.as_u64().ok_or_else(invalid)?).map_err(|_| invalid())?,
+        };
+        let mut markers = Vec::new();
+        if let Some(obj) = json.get("time_markers").and_then(Value::as_object) {
+            let mut pairs: Vec<_> = obj.iter().collect();
+            pairs.sort_unstable_by_key(|&(k, _)| k.as_str());
+            for (marker_id, val) in pairs {
+                let (ticks, show_in_commands) = if let Some(n) = val.as_u64() {
+                    (u32::try_from(n).map_err(|_| invalid())?, 0u8)
+                } else if let Some(obj) = val.as_object() {
+                    let n = obj
+                        .get("ticks")
+                        .and_then(Value::as_u64)
+                        .ok_or_else(invalid)?;
+                    let show = obj
+                        .get("show_in_commands")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    (u32::try_from(n).map_err(|_| invalid())?, u8::from(show))
+                } else {
+                    return Err(invalid());
+                };
+                markers.push(TimeMarker {
+                    id: out.str(marker_id),
+                    ticks,
+                    show_in_commands,
+                    padding: [0; 3],
+                });
+            }
+        }
+        let markers = out.slice(&markers);
+        timelines.push(Timeline {
+            clock,
+            period_ticks,
+            markers,
+        });
+    }
+    Ok(timelines)
 }
 
 /// The folder a registry's entries live in under each namespace: its path
@@ -707,14 +729,7 @@ fn registry_budget_includes_the_name_length_and_presence_flag() {
             overlay: MemorySource::new(files),
         };
         crate::registries::trial::run(ids.iter().map(|id| ("damage_type", id.as_str())), || {
-            registry_nbt(
-                &source,
-                &mut entries::Reader::default(),
-                &mut Writer::new(),
-                &mut vec![],
-                &mut vec![],
-                &mut vec![],
-            )
+            bake_registries(&source, &mut entries::Reader::default(), &mut Writer::new())
         })
         .unwrap()
     };

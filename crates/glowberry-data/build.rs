@@ -536,14 +536,12 @@ fn gen_static_registries(out: &mut String, registries: &Value) -> IdMaps {
 /// clients without vanilla's data pack, are baked into the data image.
 fn gen_synced_registries(out: &mut String, data_root: &Path, registries: &[String]) -> IdMaps {
     let mut maps = IdMaps::new();
-    // Where each registry's entries start in the image's one table of them.
-    let mut first = 0;
     out.push_str(
         "/// Data-driven registries sent to the client during configuration, in vanilla's order.\n\
                   /// Entries are sorted, so an entry's id is its index.\n\
                   pub(crate) static SYNCED_REGISTRIES: &[crate::SyncedRegistry] = &[\n",
     );
-    for name in registries {
+    for (index, name) in registries.iter().enumerate() {
         let dir = data_root.join(name.strip_prefix("minecraft:").unwrap());
         let mut entries = Vec::new();
         if dir.exists() {
@@ -553,11 +551,10 @@ fn gen_synced_registries(out: &mut String, data_root: &Path, registries: &[Strin
         entries.sort();
         writeln!(
             out,
-            "crate::SyncedRegistry {{ name: {name:?}, entries: &{entries:?}, stock: {}, first: {first}, replaced: &[] }},",
+            "crate::SyncedRegistry {{ name: {name:?}, entries: &{entries:?}, stock: {}, index: {index}, replaced: &[] }},",
             entries.len()
         )
         .unwrap();
-        first += entries.len();
         maps.insert(
             name.clone(),
             entries

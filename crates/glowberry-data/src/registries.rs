@@ -19,8 +19,8 @@ pub struct SyncedRegistry {
     /// How many of them this build has, sorted. Those of packs follow, sorted
     /// by path and then by namespace, as vanilla sorts all of them.
     pub(crate) stock: usize,
-    /// Where its entries start in the data image's table of entry contents.
-    pub(crate) first: usize,
+    /// Position in the synced registry list and the image's section directory.
+    pub(crate) index: usize,
     /// Stock entries that packs have files of their own for, ascending.
     pub(crate) replaced: &'static [u16],
 }
@@ -74,8 +74,7 @@ impl SyncedRegistry {
             "{} has no entry {index}",
             self.name
         );
-        let content = bake::content();
-        content.slice(content.slice(content.registry_nbt)[self.first + index])
+        bake::entry_nbt(self.index, index)
     }
 
     /// What an entry of a pack sounds like, for the registries of animals'
@@ -168,7 +167,6 @@ fn extended<'a>(
             Err(_) => added[index].push(id),
         }
     }
-    let mut first = 0;
     let mut extended = Vec::with_capacity(SYNCED_REGISTRIES.len());
     for ((stock, mut new), mut replaced) in SYNCED_REGISTRIES.iter().zip(added).zip(replaced) {
         new.sort_unstable_by_key(|id| order(id));
@@ -197,10 +195,9 @@ fn extended<'a>(
                 all.leak()
             },
             stock: stock.entries.len(),
-            first,
+            index: stock.index,
             replaced: replaced.leak(),
         });
-        first += count;
     }
     Ok(Some(extended))
 }
@@ -264,7 +261,7 @@ mod tests {
             name: "test",
             entries: &["minecraft:b", "minecraft:c", "z:a", "a:b", "z:b", "a:b/c"],
             stock: 2,
-            first: 0,
+            index: 0,
             replaced: &[1],
         };
         let mut added = registry.entries[2..].to_vec();
