@@ -91,6 +91,16 @@ pub struct Fireball {
 }
 
 impl Fireball {
+    /// Viewers know where a guided shot is now.
+    pub fn mark_sent(&mut self) {
+        if let Payload::Guided(guide) = &mut self.payload {
+            guide.sent = self.pos;
+            guide.angles = self
+                .rotation
+                .map(glowberry_protocol::packets::play::pack_angle);
+        }
+    }
+
     pub fn thrown(&self) -> Option<Thrown> {
         match self.payload {
             Payload::Item { kind, .. } => Some(kind),

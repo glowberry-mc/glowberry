@@ -1188,10 +1188,11 @@ impl Game {
             return;
         }
         let id = fireball.id;
+        if !viewers {
+            fireball.mark_sent();
+        }
         let position = if let fireball::Payload::Guided(guide) = &mut fireball.payload {
             if !viewers {
-                guide.sent = fireball.pos;
-                guide.angles = fireball.rotation.map(play::pack_angle);
                 guide.delay = 0;
                 return;
             }

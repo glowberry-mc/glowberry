@@ -492,3 +492,67 @@ fn editing_the_timer_keeps_the_last_bullet_update_and_zero_stays_zero() {
     assert_eq!(guide.remaining, 0);
     assert_eq!(guide.direction, Some(5));
 }
+
+#[test]
+fn a_bullet_put_elsewhere_takes_its_next_step_from_there() {
+    use crate::entity::fireball::Payload;
+    let (_dir, mut game) = shelf();
+    let (_, slot) = lane(&mut game);
+    game.sync_fireball(slot, true);
+    for (command, to) in [
+        ("tp @e[type=shulker_bullet] 6.5 100.5 4.5", 6.5),
+        (
+            "data merge entity @e[type=shulker_bullet,limit=1] {Pos:[8.5d,100.5d,4.5d]}",
+            8.5,
+        ),
+    ] {
+        commands::console(&mut game, command);
+        let ball = game.entities.fireball(slot);
+        let Payload::Guided(guide) = &ball.payload else {
+            panic!()
+        };
+        assert_eq!(ball.pos, [to, 100.5, 4.5]);
+        assert_eq!(guide.sent, ball.pos);
+    }
+}
+
+#[test]
+fn closing_replaces_a_modifier_made_by_command() {
+    let (_dir, mut game) = shelf();
+    let data = commands::probe_tag("{Peek:100b,NoAI:1b}");
+    let slot = game.summon(shulker::NAME, CENTRE, data).unwrap();
+    let armour = |game: &Game| {
+        game.entities
+            .mob(slot)
+            .registered_attribute("minecraft:armor")
+    };
+    for _ in 0..20 {
+        shulker::animate(game.entities.mob_mut(slot));
+    }
+    let open = game.entities.mob(slot).bbox();
+    let entity = "@e[type=shulker,limit=1]";
+    let modify = |value: &str| format!("attribute {entity} minecraft:armor modifier {value}");
+    commands::console(&mut game, &modify("add minecraft:covered 5 add_value"));
+    assert_eq!(armour(&game), Some(5.));
+    // An edit of something else leaves the odd figure alone.
+    commands::console(
+        &mut game,
+        &format!("data merge entity {entity} {{Color:3b}}"),
+    );
+    assert_eq!(armour(&game), Some(5.));
+    shulker::peek(game.entities.mob_mut(slot), 0);
+    assert_eq!(armour(&game), Some(20.));
+    shulker::peek(game.entities.mob_mut(slot), 100);
+    assert_eq!(armour(&game), Some(0.));
+
+    // Armour given to an open shell doesn't move its lid.
+    commands::console(
+        &mut game,
+        &format!(
+            "data merge entity {entity} {{attributes:[{{id:\"minecraft:armor\",base:0.0d,modifiers:[{{id:\"minecraft:covered\",amount:20.0d,operation:\"add_value\"}}]}}]}}"
+        ),
+    );
+    assert_eq!(armour(&game), Some(20.));
+    let now = game.entities.mob(slot).bbox();
+    assert_eq!((now.min, now.max), (open.min, open.max));
+}
