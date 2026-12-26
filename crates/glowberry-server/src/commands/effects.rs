@@ -86,11 +86,7 @@ fn effect(context: &Context<'_>) -> Result<Option<EffectId>, CommandError> {
     let Some(Argument::String(name)) = context.get("effect") else {
         return Ok(None);
     };
-    let full = if name.contains(':') {
-        Cow::Borrowed(name.as_ref())
-    } else {
-        Cow::Owned(format!("minecraft:{name}"))
-    };
+    let full = arguments::normalise_id(name);
     EffectId::named(&full).map(Some).ok_or_else(|| {
         CommandError::with_args(
             "argument.resource.not_found",
@@ -201,4 +197,26 @@ fn clear(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), C
     };
     feedback(game, source, message);
     Ok(())
+}
+
+#[test]
+fn empty_effect_namespace_means_minecraft() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = crate::game::entity_chunks::tests::open_game(dir.path());
+    let _packets = crate::game::entity_chunks::tests::join_probe(&mut game, [0., 80., 0.]);
+    for (action, present) in [("give", true), ("clear", false)] {
+        dispatch(
+            &mut game,
+            Sender::Player(0),
+            &format!("effect {action} @s :speed"),
+            4,
+        );
+        assert_eq!(
+            game.players[0]
+                .effects
+                .iter()
+                .any(|e| e.id.name() == "minecraft:speed"),
+            present
+        );
+    }
 }
