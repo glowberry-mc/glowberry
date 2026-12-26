@@ -151,6 +151,7 @@ final class WildlifeProbe {
             }
         }
         turns();
+        beached();
         deepSea();
         shellPace();
         hops();
@@ -159,8 +160,8 @@ final class WildlifeProbe {
 
     // Approach a right angle from the west, then test the same cell as a destination.
     static void turns() {
-        for (var type : List.of(EntityTypes.HORSE, EntityTypes.CAMEL, EntityTypes.COW)) {
-            for (boolean corner : new boolean[]{false, true}) for (double offset : new double[]{-0.9, -0.8, -0.7, -0.6, -0.45, -0.3, -0.1, 0, 0.3, 0.5, 0.6, 0.7, 0.8, 0.9}) {
+        for (var type : List.of(EntityTypes.HORSE, EntityTypes.CAMEL, EntityTypes.COW, EntityTypes.CHICKEN)) {
+            for (boolean corner : new boolean[]{false, true}) for (double offset : new double[]{-0.9, -0.8, -0.7, -0.6, -0.55000002, -0.55000001, -0.55, -0.54999999, -0.45, -0.3, -0.1, 0, 0.3, 0.5, 0.6, 0.7, 0.8, 0.9}) {
                 settle(1);
                 var mob = spawn(type, 3.5, 80, 8.5, 1);
                 mob.setOnGround(true);
@@ -175,6 +176,37 @@ final class WildlifeProbe {
                 dump.printf("turn %s %b %s %b%n", name(mob), corner, offset, path.getNextNodeIndex() > 0);
             }
         }
+    }
+
+    static void beached() {
+        command("time set 18000");
+        command("fill -14 77 -14 5 79 29 water");
+        for (String how : List.of("idle", "walk", "ridden")) for (int seed = 0; seed < 24; seed++) {
+            settle(mix(seed));
+            player.setPos(8.5, 80, 18.5);
+            var shell = shellOf(EntityTypes.ZOMBIE_NAUTILUS, 8.5, 80, "wild", seed);
+            shell.setOnGround(true);
+            shell.setYRot(0);
+            var rider = how.equals("ridden") ? spawn(EntityTypes.DROWNED, 8.5, 81, 8.5, mix(seed)) : null;
+            if (rider != null) {
+                if (!rider.startRiding(shell, true, false)) throw new IllegalStateException("drowned seat");
+                rider.setTarget(player);
+            }
+            double far = 0;
+            int routes = 0, chasing = 0;
+            for (int t = 1; t <= 400; t++) {
+                if (how.equals("walk")) shell.getNavigation().moveTo(8.5, 80, 18.5, 1.);
+                tick();
+                far = Math.max(far, Math.hypot(shell.getX() - 8.5, shell.getZ() - 8.5));
+                if (!shell.getNavigation().isDone()) routes++;
+                if (rider != null && rider.getTarget() == player && rider.getVehicle() == shell) chasing++;
+                if (t == 1 || t == 10 || t == 40 || t == 400)
+                    dump.printf("beached %s %d %d %s %s %d %d %s%n", how, seed, t,
+                        MobProbe.vector(shell.position()), far, routes, chasing, bound(shell));
+            }
+        }
+        player.setPos(8.5, 88, 8.5);
+        command("fill -14 77 -14 5 79 29 stone");
     }
 
     static void shellPace() throws Exception {
