@@ -1988,11 +1988,15 @@ impl Game {
     }
 
     pub(super) fn broadcast_clock(&self, clock_id: u32) {
+        self.broadcast_clock_at(clock_id, self.world.game_time());
+    }
+
+    fn broadcast_clock_at(&self, clock_id: u32, game_time: i64) {
         let clock = self.world.clock(clock_id);
         let rate = clock.effective_rate(self.world.game_rules().advance_time());
         let entry = [(clock_id as i32, clock.total_ticks, clock.partial_tick, rate)];
         self.broadcast(&play::SetTime {
-            game_time: self.world.game_time(),
+            game_time,
             clocks: &entry,
         });
     }
@@ -2101,12 +2105,6 @@ impl Game {
     }
 
     fn apply_time_weather(&self, step: crate::world::TimeWeatherStep) {
-        if step.sync_time {
-            self.broadcast(&play::SetTime {
-                game_time: self.world.game_time(),
-                clocks: &[],
-            });
-        }
         use play::GameEventKind::{RainLevelChange, StartRaining, StopRaining, ThunderLevelChange};
         let send =
             |kind, param| self.broadcast_in(Dimension::Overworld, &play::GameEvent { kind, param });
@@ -3077,10 +3075,20 @@ impl Game {
         self.enter(Dimension::Overworld);
         self.advance_pace();
         let still = self.pace.is_still();
+        if !still {
+            commands::functions::tick(self);
+        }
+        // The time goes out on the server's own count, even in a freeze, after the
+        // tick functions and before the game time advances.
+        if self.ticks.is_multiple_of(20) {
+            self.broadcast(&play::SetTime {
+                game_time: self.world.game_time(),
+                clocks: &[],
+            });
+        }
         if still {
             self.world.stand_still();
         } else {
-            commands::functions::tick(self);
             self.world.tick();
         }
         let time = self.world.game_time();
@@ -3165,12 +3173,8 @@ impl Game {
         }
         if self.dimension() == Dimension::Overworld {
             // Vanilla skips the night after the clocks and weather advance.
-            // A frozen world still does, and still tells clients the time.
             let step = if still {
-                crate::world::TimeWeatherStep {
-                    sync_time: self.ticks.is_multiple_of(20),
-                    ..Default::default()
-                }
+                crate::world::TimeWeatherStep::default()
             } else {
                 self.world.step_time_and_weather()
             };

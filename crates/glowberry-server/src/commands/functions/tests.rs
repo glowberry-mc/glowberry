@@ -375,6 +375,56 @@ fn the_same_schedule_twice_in_a_tick_is_one() {
     game.shutdown();
 }
 
+/// Vanilla sends the time after the tick functions and before the level's own
+/// tick, every 20 ticks of the server, which a freeze doesn't hold up.
+#[test]
+fn the_time_goes_out_between_tick_and_scheduled_functions() {
+    use glowberry_data::packets::play::clientbound as id;
+    let (_dir, mut game) = world(&[
+        (
+            "data/minecraft/tags/function/tick.json",
+            r#"{"values":["t:tick"]}"#,
+        ),
+        (
+            "data/t/function/tick.mcfunction",
+            "tellraw @a \"tick\"\nschedule function t:late 1t",
+        ),
+        ("data/t/function/late.mcfunction", "tellraw @a \"late\""),
+    ]);
+    let mut packets = alice(&mut game);
+    let mut kinds = |game: &mut Game| {
+        while packets.try_recv().is_ok() {}
+        game.tick();
+        std::iter::from_fn(|| packets.try_recv().ok())
+            .filter_map(|body| {
+                let mut r = glowberry_protocol::Reader::new(&body);
+                match r.varint().unwrap() {
+                    id::SYSTEM_CHAT => Some(None),
+                    id::SET_TIME => Some(Some(r.i64().unwrap())),
+                    _ => None,
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    kinds(&mut game);
+    // Put the two counters out of step.
+    console(&mut game, "tick freeze");
+    for _ in 0..7 {
+        kinds(&mut game);
+    }
+    console(&mut game, "tick unfreeze");
+    for _ in 0..20 {
+        let before = game.world.game_time();
+        let sent = kinds(&mut game);
+        if game.ticks.is_multiple_of(20) {
+            assert_eq!(sent, [None, Some(before), None]);
+        } else {
+            assert_eq!(sent, [None, None]);
+        }
+    }
+    game.shutdown();
+}
+
 /// Runs until nothing waits.
 fn finish(game: &mut Game) {
     let mut wait = Wait::new("the functions");

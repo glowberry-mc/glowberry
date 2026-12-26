@@ -507,7 +507,9 @@ impl Game {
             let remaining = 24_000 - current.rem_euclid(24_000);
             self.world
                 .set_clock_ticks(clock_id, current.saturating_add(remaining));
-            self.broadcast_clock(clock_id);
+            // The wake packet pairs the new clock with the game time at tick start.
+            let start = self.world.game_time() - i64::from(!self.pace.is_still());
+            self.broadcast_clock_at(clock_id, start);
         }
         for index in 0..self.players.len() {
             if self.players[index].sleep.ticks >= DEEP_SLEEP {
