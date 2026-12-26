@@ -111,6 +111,10 @@ pub struct Swimmer {
     pub tracking_range: f64,
     /// Idle roam denominator per goal update.
     pub stroll: u32,
+    /// Picks a first destination on the second tick, before ordinary strolls.
+    pub early_stroll: bool,
+    /// How many blocks short a stroll can finish.
+    pub stroll_reach: u32,
     /// Turns its walking speed into the one it manages on shore.
     pub land_pace: fn(f64) -> f64,
     /// Acceleration in water at speed 1.
@@ -151,6 +155,8 @@ pub const FISH: Swimmer = Swimmer {
     growth: Growth::Fixed,
     tracking_range: 64.,
     stroll: 20,
+    early_stroll: false,
+    stroll_reach: 0,
     land_pace: |speed| speed * 0.075,
     stroke: 0.025,
     lift: 0.005,
@@ -210,11 +216,15 @@ macro_rules! swimmer {
 }
 
 pub(super) fn register(registry: &mut MobRegistry) {
+    const SHOAL: Swimmer = Swimmer {
+        stroll_reach: 1,
+        ..FISH
+    };
     static COD: MobType = swimmer!(
         &Swimmer {
             flop: Some("minecraft:entity.cod.flop"),
             bucket: fish_bucket("minecraft:cod_bucket", "minecraft:entity.cod.ambient"),
-            ..FISH
+            ..SHOAL
         },
         "cod",
         fish!("cod"),
@@ -230,7 +240,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
             cluster: 5,
             flop: Some("minecraft:entity.salmon.flop"),
             bucket: fish_bucket("minecraft:salmon_bucket", "minecraft:entity.salmon.ambient"),
-            ..FISH
+            ..SHOAL
         },
         "salmon",
         fish!("salmon"),
@@ -251,7 +261,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
                 && ((-13..=0).contains(&c.relative_y)
                     || tags::worldgen_biome::ALLOWS_TROPICAL_FISH_SPAWNS_AT_ANY_HEIGHT
                         .contains((c.biome)()))),
-            ..FISH
+            ..SHOAL
         },
         "tropical_fish",
         fish!("tropical_fish"),
@@ -266,7 +276,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
             school: None,
             flop: Some("minecraft:entity.puffer_fish.flop"),
             bucket: fish_bucket("minecraft:pufferfish_bucket", ""),
-            ..FISH
+            ..SHOAL
         },
         "pufferfish",
         fish!("puffer_fish"),
@@ -304,6 +314,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
             growth: Growth::Ageable,
             tracking_range: 160.,
             stroll: 4,
+            early_stroll: true,
             appearance: Colour,
             spawn: Some(|c| tags::block::AXOLOTLS_SPAWNABLE_ON.contains(c.blocks[0].block().0)),
             bucket: Some(Bucket {
@@ -340,6 +351,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
             adult: Some(("minecraft:frog", 24_000, "minecraft:entity.tadpole.grow_up")),
             tracking_range: 160.,
             stroll: 12,
+            early_stroll: true,
             school: None,
             spawn: None,
             flop: Some("minecraft:entity.tadpole.flop"),

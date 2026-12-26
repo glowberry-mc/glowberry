@@ -143,6 +143,7 @@ mob bee-farms GLOWBERRY_BEE_FARMS matches_vanilla_bee_farms
 mob bee-stings GLOWBERRY_BEE_STINGS matches_vanilla_sting_delays
 mob copper-golems GLOWBERRY_COPPER_GOLEM_TRACE matches_vanilla_copper_golem_trace copper
 mob copper-reach GLOWBERRY_COPPER_REACH_TRACE matches_vanilla_copper_reach_trace
+mob swimming GLOWBERRY_SWIMMING_TRACE swimming_routes_match_vanilla
 mob aquatic GLOWBERRY_AQUATIC_TRACE mobs::aquatic
 mob zombie-variants GLOWBERRY_ZOMBIE_VARIANTS zombie_variants
 mob variant-groups GLOWBERRY_VARIANT_GROUPS 'zombie_variants variant_spawns'

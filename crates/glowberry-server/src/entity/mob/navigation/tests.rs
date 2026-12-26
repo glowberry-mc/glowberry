@@ -249,6 +249,120 @@ fn blocked_places_agree_with_a_full_search_even_when_stranded() {
 }
 
 #[test]
+fn swimming_routes_match_vanilla() {
+    let Some(file) = std::env::var_os("GLOWBERRY_SWIMMING_TRACE") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(file).unwrap();
+    let mut pool = Layout::default();
+    for x in -12..=12 {
+        for z in -12..=12 {
+            for y in 110..=130 {
+                pool.set(x, y, z, block::WATER);
+            }
+        }
+    }
+    let mut finder = SearchScratch::default();
+    let mut rng = Rng::seeded(42);
+    let centre = [0.5, 120., 0.5];
+    let fish = Mob::new(test_type("cod"), 1, centre);
+    let mut steps = [0; 2];
+    let mut turns = [0; 2];
+    let mut short = [0_i32; 2];
+    let mut paths = 0;
+    for row in trace
+        .lines()
+        .filter_map(|line| line.strip_prefix("idle cod "))
+    {
+        let [_, length, diagonal, gap, x, y, z] = row
+            .split_whitespace()
+            .map(|v| v.parse::<i32>().unwrap())
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+        let target = BlockPos::new(x, 120 + y, z);
+        let path = finder.find(&pool, &fish, Intent::Stroll, Some(target), &mut rng);
+        let mut last = block_at(centre);
+        if let Some(path) = path {
+            for &node in &path.nodes[1..] {
+                let next = BlockPos::from_packed(node);
+                steps[0] += 1;
+                turns[0] += i32::from(next.x != last.x && next.z != last.z);
+                last = next;
+            }
+        }
+        steps[1] += length;
+        turns[1] += diagonal;
+        short[0] += i32::from(manhattan(last, target) > 1);
+        short[1] += i32::from(gap > 1);
+        paths += 1;
+    }
+    assert!(paths >= 200);
+    let [ours, theirs] = [0, 1].map(|i| f64::from(turns[i]) / f64::from(steps[i]));
+    eprintln!("cod: diagonal fractions {ours} {theirs}, short {short:?} of {paths}");
+    assert!((ours - theirs).abs() < 0.03);
+    assert!((short[0] - short[1]).abs() <= 5);
+    assert!(finder.most_expanded < 256);
+    for name in ["tadpole", "axolotl"] {
+        let prefix = format!("idle {name} ");
+        let mut recorded = vec![];
+        let mut actual = vec![];
+        for (id, row) in trace
+            .lines()
+            .filter_map(|line| line.strip_prefix(&prefix))
+            .enumerate()
+        {
+            recorded.push(
+                row.split_whitespace()
+                    .next()
+                    .unwrap()
+                    .parse::<u32>()
+                    .unwrap(),
+            );
+            let mut mob = Mob::new(test_type(name), id as u128, centre);
+            mob.id = id as i32;
+            for t in 1..=400 {
+                let step = mob.navigate(&pool, &mut finder, None, &mut rng);
+                if mob.has_path() {
+                    actual.push(t);
+                    break;
+                }
+                mob.tick(&pool, None, step, &mut rng);
+            }
+        }
+        assert_eq!(recorded.len(), 256);
+        assert_eq!(actual.len(), recorded.len());
+        recorded.sort_unstable();
+        actual.sort_unstable();
+        assert_eq!(actual[128], recorded[128], "{name}");
+    }
+}
+
+#[test]
+fn water_routes_turn_only_between_open_faces() {
+    let mut pool = Layout::default();
+    for x in 0..3 {
+        for z in 0..3 {
+            for y in Y - 1..=Y + 1 {
+                pool.set(x, y, z, block::WATER);
+            }
+        }
+    }
+    let fish = Mob::new(test_type("cod"), 1, [1.5, f64::from(Y), 1.5]);
+    let mut finder = SearchScratch::default();
+    let start = BlockPos::new(1, Y, 1);
+    let end = BlockPos::new(2, Y, 2);
+    assert_eq!(route_for(&fish, &mut finder, &pool, end, 0), [start, end]);
+    pool.set(1, Y, 2, block::STONE);
+    assert_eq!(
+        route_for(&fish, &mut finder, &pool, end, 0),
+        [start, BlockPos::new(2, Y, 1), end]
+    );
+    let up = BlockPos::new(2, Y + 1, 1);
+    assert_eq!(route_for(&fish, &mut finder, &pool, up, 0).len(), 3);
+}
+
+#[test]
 fn pigs_plan_for_steps_and_three_block_drops() {
     let mut finder = SearchScratch::default();
     let mut map = Layout::platform();

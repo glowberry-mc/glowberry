@@ -465,10 +465,12 @@ impl SearchScratch {
                 Some(pos) if flying_melee || distance(start, pos) >= range => Some(0),
                 Some(_) => mob.ty.hooks.partial_visits.then_some(0),
             }
-        } else if goal == Intent::Stroll && mob.ty.hooks.swimmer.is_some() {
+        } else if goal == Intent::Stroll
+            && let Some(swimmer) = mob.ty.hooks.swimmer
+        {
             // Vanilla swimmers follow a partial stroll route towards a target
             // behind a wall or beyond the path budget.
-            Some(0)
+            Some(swimmer.stroll_reach)
         } else if goal == Intent::Visit
             // A nest is a visit to the cell above the eggs.
             && (mob.ty.hooks.adjacent_visits || mob.ty.hooks.raids_eggs)
@@ -1081,7 +1083,11 @@ impl Mob {
             self.nav_state.set_pending_goal(None);
         }
         let recomputed = self.advance_path(terrain, finder, rng);
-        let update = self.goal_update();
+        let first_swim = goal == Intent::Stroll
+            && self.ticks == 1
+            && self.ty.hooks.swimmer.is_some_and(|kind| kind.early_stroll)
+            && self.nav_state.wet();
+        let update = first_swim || self.goal_update();
         let should_search = if recomputed || !update || self.nav_delay != 0 {
             false
         } else if let Some(path) = &self.path {
@@ -1096,6 +1102,7 @@ impl Mob {
             }
             false
         } else if goal != Intent::Stroll
+            || first_swim
             || self.ty.hooks.forced_stroll.is_some_and(|take| take(self))
         {
             true
