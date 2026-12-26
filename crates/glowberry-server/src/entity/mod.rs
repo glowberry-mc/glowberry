@@ -1200,6 +1200,8 @@ impl Entities {
             CRYSTALS => self.crystal_mut(slot).removed = true,
             EYES => self.eye_mut(slot).ticks = u8::MAX,
             OMINOUS_ITEMS => self.ominous_item_mut(slot).removed = true,
+            STANDS => self.stand_mut(slot).set(stand::Flags::REMOVED, true),
+            PROPS => self.prop_mut(slot).set(prop::flag::REMOVED, true),
             FANGS => self.fangs_mut(slot).warmup = -23,
             _ => unreachable!("mobs die instead"),
         }
