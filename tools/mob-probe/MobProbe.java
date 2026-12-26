@@ -1741,7 +1741,7 @@ public final class MobProbe {
                 "execute in the_nether run fill 1 100 1 1 102 2 nether_portal[axis=z]"))
             server.getCommands().performPrefixedCommand(source, command);
         for (String kind : List.of("pig {NoAI:1b}", "item {Item:{id:stone,count:1}}", "experience_orb {}",
-                "oak_boat {}", "minecart {}", "arrow {}", "snowball {}", "ender_pearl {}",
+                "oak_boat {}", "minecart {}", "arrow {}", "snowball {}", "ender_pearl {}", "shulker_bullet {}",
                 "falling_block {BlockState:\"minecraft:sand\",Time:1}", "tnt {}",
                 "cow {NoAI:1b,Passengers:[{id:pig,NoAI:1b}]}")) {
             String[] parts = kind.split(" ", 2);
@@ -1977,7 +1977,7 @@ public final class MobProbe {
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
             boolean live = WildlifeProbe.MODES.contains(args[0]) || List.of("script", "push", "guardian-boxed", "guardian-review", "guardians", "guardian-spawns", "wither", "paintings", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "wildlife-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "zombie-doors", "mob-pickup", "creeper-drops", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
-                "noai-push", "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
+                "shulkers", "noai-push", "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
             boolean fixture = live || netherMobs || List.of("rules", "ghast", "strider").contains(args[0]);
@@ -1997,6 +1997,7 @@ public final class MobProbe {
             try (var file = new PrintWriter(Files.newBufferedWriter(Path.of(args[0].equals("aquatic-reload") ? "reload.txt" : "mobs.txt")))) {
                 dump = file;
                 switch (args[0]) {
+                    case "shulkers" -> ShellProbe.run(server.overworld());
                     case "script" -> StandProbe.run(server.overworld(), List.of(args).subList(1, args.length));
                     case "push" -> push(server.overworld());
                     case "noai-push" -> noAiPush(server.overworld());
