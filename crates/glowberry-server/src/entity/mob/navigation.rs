@@ -683,13 +683,13 @@ impl Mob {
 
     /// Whether it is near enough to a waypoint sideways.
     fn over_waypoint(&self, point: [f64; 3]) -> bool {
-        let width = self.dimensions()[0];
-        let tolerance = if width > 0.75 {
-            // The half width of a cow falls just short of 0.45 in vanilla.
-            f64::from(width as f32) / 2.0
+        // Both the width and the subtraction round before comparing positions.
+        let width = self.dimensions()[0] as f32;
+        let tolerance = f64::from(if width > 0.75 {
+            width / 2.0
         } else {
             0.75 - width / 2.0
-        };
+        });
         (self.pos[0] - point[0]).abs() < tolerance && (self.pos[2] - point[2]).abs() < tolerance
     }
 

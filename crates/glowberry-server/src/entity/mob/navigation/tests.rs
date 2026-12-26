@@ -374,7 +374,7 @@ fn shore_turns_at_the_cell_centre_even_when_aiming_beyond_it() {
         assert_eq!(path.cursor > 0, passed == "true", "{line}");
         checked += 1;
     }
-    assert_eq!(checked, 84);
+    assert_eq!(checked, 144);
 }
 
 #[test]
@@ -1731,7 +1731,13 @@ fn amphibious_mobs_plan_from_mid_air_over_land_and_water() {
     let mut finder = SearchScratch::default();
     let mut rng = Rng::seeded(42);
 
-    for kind in ["drowned", "axolotl", "zombie_nautilus"] {
+    for kind in ["nautilus", "zombie_nautilus"] {
+        let airborne = Mob::new(test_type(kind), 1, [4.5, f64::from(Y + 4), 8.5]);
+        assert!(!airborne.ty.navigation.can_plan(&land, &airborne), "{kind}");
+        assert!(!airborne.ty.navigation.can_plan(&pool, &airborne), "{kind}");
+    }
+
+    for kind in ["drowned", "axolotl"] {
         let airborne = Mob::new(test_type(kind), 1, [4.5, f64::from(Y + 4), 8.5]);
         assert!(airborne.ty.navigation.can_plan(&land, &airborne), "{kind}");
         let route = finder

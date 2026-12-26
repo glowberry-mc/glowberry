@@ -447,7 +447,7 @@ pub(super) static NAUTILUS: MobType = MobType {
         follows_rider: true,
         ..nautilus::riding(None)
     },
-    navigation: &aquatic::AMPHIBIOUS,
+    navigation: &aquatic::OPEN_SEA,
     food: Some(tags::item::NAUTILUS_FOOD),
     appearance: Some(Variant {
         registry: "minecraft:zombie_nautilus_variant",

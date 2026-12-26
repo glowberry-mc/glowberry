@@ -2082,9 +2082,14 @@ For a direct run, point `GLOWBERRY_SHORE_TRACE` at the resulting
 
 The probe uses each of the three foal eggs on an adult and measures the
 young. It times the first fire on a stationary zombie horse, with and without
-equipment. A separate plot moves a horse, camel or cow across a right angle
+equipment. A separate plot moves a horse, camel, cow or chicken across a right angle
 and the last cell of a route. The distance is measured from the cell centre,
 even for a mob aiming half a block beyond it.
+
+On dry ground beside water the probe watches a zombie nautilus for 400
+ticks, idle, given a destination on land or carrying a drowned targeting
+a player on shore. It counts ticks with a route and records the furthest
+distance travelled over 24 seeds per case.
 
 In open water it records the first 40 ticks of a riderless nautilus on a
 straight course and checks persistence after each offer to a fresh mob.
