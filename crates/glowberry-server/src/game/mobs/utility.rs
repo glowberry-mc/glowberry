@@ -230,7 +230,7 @@ impl Game {
         } else {
             data.remove("UUID");
             data.remove("Passengers");
-            if !data.contains("Rotation") {
+            if ty.hooks().anchored.is_none() && !data.contains("Rotation") {
                 data.insert("Rotation", vec![Tag::Float(yaw), Tag::Float(0.)]);
             }
             let Ok(slot) = self.summon(kind.name(), at, data) else {

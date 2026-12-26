@@ -99,7 +99,18 @@ impl Game {
                 let cloud = self.entities.cloud_mut(slot);
                 cloud.radius = (cloud.radius - 0.5).max(0.);
                 let pos = player.position;
-                self.entity_sound_from(sound, pos, 1., 1., PLAYER_SOUNDS);
+                let cloud_id = cloud.id;
+                let bottle = held.clone();
+                self.entity_sound(sound, pos, 1., 1.);
+                self.trigger(
+                    index,
+                    "minecraft:player_interacted_with_entity",
+                    super::advancements::Event {
+                        item: Some(&bottle),
+                        source_id: Some(cloud_id),
+                        ..Default::default()
+                    },
+                );
                 self.world.game_event(
                     &self.rules,
                     glowberry_data::game_event::FLUID_PICKUP,
@@ -452,7 +463,11 @@ mod tests {
         let mist = game.entities.cloud_mut(slot);
         mist.breath = false;
         mist.owner = id;
+        game.world.trace = Some(Vec::new());
         assert_eq!(fill(&mut game), "minecraft:dragon_breath");
+        assert!(game.world.trace.as_ref().unwrap().iter().any(|entry|
+            matches!(entry, crate::world::Traced::Criterion(_, name) if name.as_ref() == "minecraft:player_interacted_with_entity")
+        ));
         assert_eq!(game.entities.cloud(slot).radius, 2.5);
         game.players[0].inventory.set_creative_mode(true);
         game.players[0].game_mode = GameMode::Creative;

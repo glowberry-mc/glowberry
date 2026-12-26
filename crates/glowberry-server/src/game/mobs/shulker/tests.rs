@@ -328,3 +328,167 @@ fn vanilla_lid_and_flight() {
     }
     assert_eq!(count, [24, 36, 16]);
 }
+
+#[test]
+fn closed_shell_bounces_an_arrow() {
+    let (_dir, mut game) = shelf();
+    let shell = game.summon(shulker::NAME, CENTRE, Compound::new()).unwrap();
+    let arrow = game
+        .summon("minecraft:arrow", [3.5, 100.5, 4.5], Compound::new())
+        .unwrap();
+    game.entities.arrow_mut(arrow).velocity = [1., 0., 0.];
+    game.tick_arrow(arrow);
+    assert_eq!(game.entities.mob(shell).health, 30.);
+    assert!(game.entities.arrow(arrow).velocity[0] < 0. && !game.entities.removed(arrow));
+}
+
+#[test]
+fn copies_require_an_open_shell_and_count_neighbours_from_the_lid() {
+    let (_dir, mut game) = shelf();
+    let mut try_hit = |seed, peek, height| {
+        game.entities.remove_where(|_, _| true);
+        game.world.solid_bodies.clear();
+        let shell = game
+            .summon(shulker::NAME, CENTRE, Compound::new().with("Peek", peek))
+            .unwrap();
+        for _ in 0..20 {
+            settle(&mut game, shell);
+        }
+        for x in 2..7 {
+            game.summon(
+                shulker::NAME,
+                [f64::from(x), height, 5.],
+                Compound::new().with("NoAI", true),
+            )
+            .unwrap();
+        }
+        let bullet = game
+            .summon(BULLET_NAME, [3.9, 100.5, 4.5], Compound::new())
+            .unwrap();
+        game.entities.fireball_mut(bullet).velocity = [0.4, 0., 0.];
+        game.rng = crate::rng::Rng::seeded(seed);
+        game.tick_fireball(bullet);
+        let parent = game.entities.mob(shell);
+        assert_eq!(parent.health, 26.);
+        (parent.pos != CENTRE, game.entities.mob_slots().count())
+    };
+    // Repeat a successful hit with just the lid or the crowd changed.
+    let seed = (0..64)
+        .find(|&seed| try_hit(seed, 100i8, 110.) == (true, 7))
+        .unwrap();
+    assert_eq!(try_hit(seed, 100i8, 109.), (true, 6));
+    assert_eq!(try_hit(seed, 0i8, 110.), (false, 6));
+}
+
+#[test]
+fn a_lid_leaves_its_fellow_rider_and_a_floating_bullet_in_place() {
+    let (_dir, mut game) = shelf();
+    let boat = game
+        .summon("minecraft:oak_boat", CENTRE, Compound::new())
+        .unwrap();
+    let shell = game
+        .summon(shulker::NAME, CENTRE, Compound::new().with("Peek", 100i8))
+        .unwrap();
+    game.entities.mount(boat, shell);
+    let above = [4.5, 101., 4.5];
+    let bullet = game.summon(BULLET_NAME, above, Compound::new()).unwrap();
+    let cloud = game
+        .summon(crate::entity::cloud::NAME, above, Compound::new())
+        .unwrap();
+    let _rx = crate::game::entity_chunks::tests::join_probe(&mut game, above);
+    let player = &mut game.players[0];
+    player.controls.vehicle = game.entities.boat(boat).id;
+    player.awaiting_teleport = None;
+    game.entities
+        .links
+        .board_player(player.controls.vehicle, player.entity_id, true);
+    for _ in 0..20 {
+        settle(&mut game, shell);
+    }
+    assert_eq!(game.players[0].position, above);
+    assert!(game.players[0].awaiting_teleport.is_none());
+    assert_eq!(game.entities.fireball(bullet).pos, above);
+    assert_eq!(game.entities.cloud(cloud).pos, above);
+}
+
+#[test]
+fn tridents_hit_a_bullet_and_start_returning_only_with_loyalty() {
+    use crate::entity::arrow::Kind;
+    let (_dir, mut game) = shelf();
+    let _rx = crate::game::entity_chunks::tests::join_probe(&mut game, [12.5, 100., 4.5]);
+    for loyalty in [0, 3] {
+        let bullet = game
+            .summon(BULLET_NAME, [5.5, 101., 5.5], Compound::new())
+            .unwrap();
+        let slot = game
+            .summon("minecraft:trident", [4.5, 101.15, 5.5], Compound::new())
+            .unwrap();
+        let arrow = game.entities.arrow_mut(slot);
+        arrow.kind = Kind::Trident {
+            loyalty,
+            dealt: false,
+            returning: false,
+        };
+        arrow.owner = game.players[0].uuid.as_u128();
+        arrow.velocity = [1., 0., 0.];
+        game.tick_arrow(slot);
+        let arrow = game.entities.arrow(slot);
+        assert!(game.entities.removed(bullet) && !arrow.removed);
+        assert_eq!(arrow.pos[0], 5.34375);
+        assert!(matches!(
+            arrow.kind,
+            Kind::Trident {
+                dealt: true,
+                returning: false,
+                ..
+            }
+        ));
+        assert!(arrow.velocity[0] < 0.);
+        game.tick_arrow(slot);
+        assert_eq!(game.entities.arrow(slot).kind.returning(), loyalty > 0);
+        game.entities.remove_where(|_, _| true);
+    }
+}
+
+#[test]
+fn snowballs_and_eggs_break_bullets_but_a_bottle_only_shatters() {
+    let (_dir, mut game) = shelf();
+    for (name, hit) in [
+        ("minecraft:snowball", true),
+        ("minecraft:egg", true),
+        ("minecraft:experience_bottle", false),
+    ] {
+        let bullet = game
+            .summon(BULLET_NAME, [5.5, 101., 5.5], Compound::new())
+            .unwrap();
+        let thrown = game
+            .summon(name, [4.5, 101.15, 5.5], Compound::new())
+            .unwrap();
+        game.entities.fireball_mut(thrown).velocity = [1., 0., 0.];
+        game.tick_fireball(thrown);
+        assert!(game.entities.removed(thrown), "{name}");
+        assert_eq!(game.entities.removed(bullet), hit, "{name}");
+        game.entities.remove_where(|_, _| true);
+    }
+}
+
+#[test]
+fn editing_the_timer_keeps_the_last_bullet_update_and_zero_stays_zero() {
+    use crate::entity::fireball::Payload;
+    let (_dir, mut game) = shelf();
+    let (_, slot) = lane(&mut game);
+    game.sync_fireball(slot, true);
+    game.tick_fireball(slot);
+    commands::console(
+        &mut game,
+        "data merge entity @e[type=shulker_bullet,limit=1] {Steps:0}",
+    );
+    game.tick_fireball(slot);
+    let Payload::Guided(guide) = &game.entities.fireball(slot).payload else {
+        panic!()
+    };
+    assert_eq!(guide.sent, [4.5, 100.5, 4.5]);
+    assert_eq!(guide.delay, 2);
+    assert_eq!(guide.remaining, 0);
+    assert_eq!(guide.direction, Some(5));
+}
