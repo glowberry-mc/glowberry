@@ -411,7 +411,7 @@ mod tests {
                         let shot = game.entities.at(i);
                         if shot.pool() == LARGE_FIREBALLS {
                             let Some(crate::entity::fireball::Blast::Skull { blue }) =
-                                game.entities.fireball(shot).blast
+                                game.entities.fireball(shot).blast()
                             else {
                                 panic!("expected skull")
                             };

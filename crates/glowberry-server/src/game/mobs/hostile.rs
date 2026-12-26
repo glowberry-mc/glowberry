@@ -164,7 +164,9 @@ impl Game {
             return self.zoglin_goal(slot, hostile.melee.as_ref()?);
         }
         if hostile.targeting.search_interval == 0 {
-            self.entities.mob_mut(slot).goal_target = 0;
+            if self.entities.mob(slot).ty.hooks.goal.is_none() {
+                self.entities.mob_mut(slot).goal_target = 0;
+            }
             return None;
         }
         if self.entities.mob(slot).ty.hooks.attack == Some(AttackGoal::Gaze) {

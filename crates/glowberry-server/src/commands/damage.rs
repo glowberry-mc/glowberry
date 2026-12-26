@@ -148,6 +148,10 @@ impl Game {
                 }
                 gone.is_some()
             }
+            _ if self.entities.is_guided(slot) => {
+                self.break_guided(slot, true);
+                true
+            }
             BOATS => self.hurt_boat(slot, amount, creative),
             CARTS => self.hurt_cart(slot, amount, creative, blast || fire),
             _ if slot.is_fixture() => {

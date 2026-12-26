@@ -51,6 +51,7 @@ mod rabbit;
 mod ranged;
 #[cfg(test)]
 mod replay;
+pub(crate) mod shulker;
 mod silverfish;
 mod sniffer;
 #[cfg(test)]
@@ -485,7 +486,10 @@ impl Game {
         if let Some(before) = before
             && !self.entities.removed(slot)
         {
-            self.tick_moving_portal(slot, before);
+            let crossing = self.tick_moving_portal(slot, before);
+            if !crossing && self.entities.is_guided(slot) {
+                self.turn_guided(slot);
+            }
         }
         // Seat an entity rider after its own tick so it pushes from where it
         // was before the vehicle moved, then position its own riders below.
@@ -778,6 +782,7 @@ impl Game {
         let target = if grazing { None } else { target };
         let mob = self.entities.mob_mut(slot);
         let step = if grazing
+            || hooks.anchored.is_some()
             || flight.is_some()
             || lifeless
             || mob.vehicle != 0
