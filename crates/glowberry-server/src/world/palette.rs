@@ -346,10 +346,8 @@ pub enum Container<T> {
     Packed(Box<Packed<T>>),
 }
 
-#[cfg(any(test, feature = "embedded"))]
 struct Swar<const B: u32>;
 
-#[cfg(any(test, feature = "embedded"))]
 impl<const B: u32> Swar<B> {
     const PER_WORD: usize = 64 / B as usize;
     const FULL_WORDS: usize = ENTRIES / Self::PER_WORD;
@@ -409,7 +407,6 @@ impl<const B: u32> Swar<B> {
     }
 }
 
-#[cfg(any(test, feature = "embedded"))]
 fn indices_in_bounds(bits: u8, words: &[u64], limit: usize) -> bool {
     let limit = limit as u64;
     match bits {
@@ -1531,6 +1528,11 @@ fn check_indices(
     if len >= 1 << bits {
         return Ok(());
     }
+    // Only full sections fit the packed scan. On failure, find the first
+    // offending index in storage order, just as for the 64 noise biome cells.
+    if entries == ENTRIES && len > 0 && indices_in_bounds(bits, words, len) {
+        return Ok(());
+    }
     match (0..entries)
         .map(|i| unpack(words, bits, i))
         .find(|&v| v >= len)
@@ -1685,7 +1687,7 @@ mod tests {
     #[test]
     fn rejects_values_past_the_palette() {
         let mut words = vec![0u64; 256].into_boxed_slice();
-        words[100] = 3 << 8;
+        words[100] = (3 << 8) | (15 << 12);
         let result = Blocks::from_disk(DiskContainer {
             palette: vec![BlockState(1), BlockState(2), BlockState(3)],
             data: Some(words),
@@ -1699,6 +1701,23 @@ mod tests {
             data: Some(vec![0; 255].into_boxed_slice()),
         });
         assert!(matches!(short, Err(DiskError::Length { got: 255, .. })));
+    }
+
+    #[test]
+    fn validates_the_last_noise_biome_cell() {
+        let mut cells = [0; 64];
+        cells[1] = 1;
+        cells[63] = 2;
+        let mut disk = cells_to_disk(&cells);
+        disk.data.as_mut().unwrap()[1] |= 3 << 62;
+        assert!(matches!(
+            cells_from_disk(disk),
+            Err(DiskError::PaletteIndex {
+                index: 3,
+                len: 3,
+                ..
+            })
+        ));
     }
 
     #[test]
