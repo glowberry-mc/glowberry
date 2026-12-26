@@ -170,16 +170,15 @@ impl Game {
         }
         if let Some(bed) = villager.sleeping {
             let state = self.world.block(bed);
-            if activity == Activity::Rest
-                && Kind::Bed.matches(state)
-                && state.get(OCCUPIED) == Some(true)
-            {
-                // A displaced sleeper walks home without freeing the bed.
-                if crate::entity::mob::block_at(pos) == bed {
-                    self.end_courtship(slot);
-                    return Some(hold);
-                }
-            } else {
+            let resting = activity == Activity::Rest && Kind::Bed.matches(state);
+            let here = crate::entity::mob::block_at(pos) == bed;
+            if resting && here && state.get(OCCUPIED) == Some(true) {
+                self.end_courtship(slot);
+                return Some(hold);
+            }
+            // A loaded sleeper can take a free bed below, or walk back
+            // still asleep if the bed was already occupied.
+            if !resting || villager.brain.went_to_bed {
                 self.wake_villager(slot, now);
             }
         }
@@ -656,6 +655,7 @@ impl Game {
         let mob = self.entities.mob_mut(slot);
         if let Some(villager) = mob.villager_mut() {
             villager.sleeping = Some(bed);
+            villager.brain.went_to_bed = true;
             villager.memories.last_slept = Some(now);
         }
     }
@@ -669,6 +669,7 @@ impl Game {
         let Some(bed) = villager.sleeping.take() else {
             return;
         };
+        villager.brain.went_to_bed = false;
         villager.memories.last_woken = Some(now);
         let before = mob.pos;
         let facing = [mob.yaw, mob.pitch];

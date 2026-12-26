@@ -84,29 +84,33 @@ fn bed(game: &mut Game, head: BlockPos, occupied: bool) {
 }
 
 #[test]
-fn a_displaced_sleeper_walks_home_asleep() {
-    let (_dir, mut game) = village();
-    game.world.set_day_time(18000);
-    bed(&mut game, SPARE, true);
-    let nbt = Compound::new().with("sleeping_pos", vec![SPARE.x, SPARE.y, SPARE.z]);
-    let slot = game
-        .summon("minecraft:villager", [9.5, -59.4375, 9.5], nbt)
-        .unwrap();
-    game.entities
-        .mob_mut(slot)
-        .villager_mut()
-        .unwrap()
-        .memories
-        .home = Some(place(SPARE));
-    game.tick_entities();
-    move_to(&mut game, slot, [13.5, -60., 9.5]);
-    for _ in 0..10 {
+fn a_displaced_sleeper_walks_home_asleep_only_if_the_bed_was_occupied() {
+    for occupied in [true, false] {
+        let (_dir, mut game) = village();
+        game.world.set_day_time(18000);
+        bed(&mut game, SPARE, occupied);
+        let nbt = Compound::new().with("sleeping_pos", vec![SPARE.x, SPARE.y, SPARE.z]);
+        let slot = game
+            .summon("minecraft:villager", [9.5, -59.4375, 9.5], nbt)
+            .unwrap();
+        game.entities
+            .mob_mut(slot)
+            .villager_mut()
+            .unwrap()
+            .memories
+            .home = Some(place(SPARE));
         game.tick_entities();
+        move_to(&mut game, slot, [13.5, -60., 9.5]);
+        for _ in 0..10 {
+            game.tick_entities();
+        }
+        let mob = game.entities.mob(slot);
+        assert_eq!(mob.villager().unwrap().sleeping, occupied.then_some(SPARE));
+        assert_eq!(game.world.block(SPARE).get(OCCUPIED), Some(occupied));
+        if occupied {
+            assert!((11.5..13.5).contains(&mob.pos[0]), "{:?}", mob.pos);
+        }
     }
-    let mob = game.entities.mob(slot);
-    assert_eq!(mob.villager().unwrap().sleeping, Some(SPARE));
-    assert_eq!(game.world.block(SPARE).get(OCCUPIED), Some(true));
-    assert!((11.5..13.5).contains(&mob.pos[0]), "{:?}", mob.pos);
 }
 
 fn move_to(game: &mut Game, slot: Slot, pos: [f64; 3]) {

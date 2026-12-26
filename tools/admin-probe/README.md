@@ -115,7 +115,7 @@ Then replay the lot:
 GLOWBERRY_TELEPORT_TRACE="$ref" cargo test -p glowberry-server --lib teleport::recorded
 ```
 
-The replay skips the kinds Glowberry can't summon or select yet. [recorded.rs](../../crates/glowberry-server/src/commands/teleport/recorded.rs) lists those and every other known difference with its reason. A villager summoned into a bed that is already marked occupied never falls asleep of its own accord, so vanilla lets it walk away asleep. Glowberry gets it up beside the bed, as vanilla does with one that went to bed itself.
+The replay skips the kinds Glowberry can't summon or select yet. [recorded.rs](../../crates/glowberry-server/src/commands/teleport/recorded.rs) lists those and every other known difference with its reason. A villager summoned asleep into an occupied bed walks back asleep after a teleport. One that took a free bed gets up beside it instead.
 
 ## World edits
 
