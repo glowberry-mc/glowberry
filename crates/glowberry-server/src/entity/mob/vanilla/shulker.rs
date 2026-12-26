@@ -17,14 +17,14 @@ pub const FACES: [Direction; 6] = [
     Direction::East,
 ];
 
-/// A fresh summon only gets its armour the first time it shuts itself.
-const ARMOURED: u8 = 128;
-
 // The spare bits of the face remember which default bases vanilla has saved.
 const FACE: u8 = 7;
 const SPEED: u8 = 8;
 const ARMOUR: u8 = 16;
+/// A fresh summon only gets its armour the first time it shuts itself.
+const ARMOURED: u8 = 32;
 const COVERED: &str = "minecraft:covered";
+const COVER: f64 = 20.;
 
 pub fn side(mob: &Mob) -> u8 {
     mob.state[0] & FACE
@@ -54,9 +54,14 @@ fn read_attributes(mob: &mut Mob, attributes: &mut Tag) {
                 if let Some(Tag::List(modifiers)) = attr.get_mut("modifiers") {
                     let mut kept = std::mem::take(modifiers).into_vec();
                     kept.retain(|m| {
-                        let covered = m.as_compound().and_then(|m| m.str("id")) == Some(COVERED);
+                        // One a command made with other figures stays as it is.
+                        let covered = m.as_compound().is_some_and(|m| {
+                            m.str("id") == Some(COVERED)
+                                && m.double("amount") == Some(COVER)
+                                && m.str("operation") == Some("add_value")
+                        });
                         if covered {
-                            mob.state[3] |= ARMOURED;
+                            mob.state[0] |= ARMOURED;
                         }
                         !covered
                     });
@@ -92,14 +97,14 @@ fn write_attributes(mob: &Mob, nbt: &mut Compound) {
             *list = entries.into_boxed_slice();
         }
     }
-    if mob.state[3] & ARMOURED != 0 {
+    if mob.state[0] & ARMOURED != 0 {
         attributes::change(
             nbt,
             "minecraft:armor",
             0.,
             Change::Add(AttributeModifier {
                 id: COVERED,
-                amount: 20.,
+                amount: COVER,
                 operation: 0,
             }),
         );
@@ -107,15 +112,18 @@ fn write_attributes(mob: &Mob, nbt: &mut Compound) {
 }
 
 pub fn peek(mob: &mut Mob, level: u8) {
-    mob.state[0] |= ARMOUR;
+    let armour = attributes::entry(mob.extra.as_deref(), "minecraft:armor");
+    if attributes::modifiers(armour).any(|modifier| modifier.id == COVERED) {
+        mob.change_attribute("minecraft:armor", Change::Remove(COVERED));
+    }
+    mob.state[0] = (mob.state[0] & !ARMOURED) | ARMOUR | if level == 0 { ARMOURED } else { 0 };
     mob.state[1] = level;
-    mob.state[3] = (mob.state[3] & !ARMOURED) | if level == 0 { ARMOURED } else { 0 };
     mob.sync.dirty = true;
 }
 
 pub fn opening(mob: &Mob) -> f64 {
     // The shell rounds to the nearest step in the sine table.
-    let progress = f64::from(mob.state[3] & !ARMOURED) / 100.;
+    let progress = f64::from(mob.state[3]) / 100.;
     let phase = (progress + 0.5) * std::f64::consts::PI + std::f64::consts::PI / 65536.;
     f64::from(0.5 - table_sin(phase) * 0.5)
 }
@@ -124,13 +132,13 @@ pub fn animate(mob: &mut Mob) -> f64 {
     if !mob.no_ai {
         mob.state[0] |= SPEED;
     }
-    let now = mob.state[3] & !ARMOURED;
+    let now = mob.state[3];
     let wanted = (mob.state[1] as i8).clamp(0, 100) as u8;
     if now == wanted {
         return 0.;
     }
     let old = opening(mob);
-    mob.state[3] = (mob.state[3] & ARMOURED) | wanted.clamp(now.saturating_sub(5), now + 5);
+    mob.state[3] = wanted.clamp(now.saturating_sub(5), now + 5);
     opening(mob) - old
 }
 
@@ -211,12 +219,12 @@ pub(super) static SHULKER: MobType = MobType {
         launch: Some(|_, _, _| true),
         immune: Some(|mob, _, arrow| arrow && mob.state[1] == 0),
         ballast: Some(|mob| {
-            (mob.state[3] & ARMOURED != 0).then_some(Ballast {
+            (mob.state[0] & ARMOURED != 0).then_some(Ballast {
                 buoyant: false,
                 modifiers: &[glowberry_data::archetypes::AttributeModifier {
                     attribute: "minecraft:armor",
                     id: COVERED,
-                    amount: 20.,
+                    amount: COVER,
                     operation: 0,
                 }],
             })
