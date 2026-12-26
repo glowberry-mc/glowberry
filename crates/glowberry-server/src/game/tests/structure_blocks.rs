@@ -405,7 +405,12 @@ fn a_structure_with_too_many_entities_says_so() {
 
     // Nor is one saved that couldn't be loaded again.
     for _ in 0..4097 {
-        board(&mut game, "summon marker 4.5 -59.5 4.5");
+        game.summon(
+            "minecraft:marker",
+            [4.5, -59.5, 4.5],
+            glowberry_nbt::Compound::new(),
+        )
+        .unwrap();
     }
     let mut save = edit(StructureAction::Save, StructureMode::Save, "flock");
     save.ignore_entities = false;
