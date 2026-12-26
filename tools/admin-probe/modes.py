@@ -319,10 +319,13 @@ def adventure(client, sync, reconnect):
             dig_sign("respawn_floor")
 
             clear_hands()
-            sync("tp Alice 41.5 -60 39.5 0 82", "give Alice ender_pearl")
+            # The pearl puts her where it was the tick before it hit the floor.
+            # Any steeper and its random spread can take it there within a tick,
+            # which leaves her at throwing height instead.
+            sync("tp Alice 41.5 -60 39.5 0 77.75", "give Alice ender_pearl")
             client.barrier()
             seq += 1
-            client.send("use_item", b"\0" + var(seq) + struct.pack(">ff", 0, 82))
+            client.send("use_item", b"\0" + var(seq) + struct.pack(">ff", 0, 77.75))
             client.until("player_position")
             sync("kill @e[type=endermite]", "give Alice stick")
             dig_sign("pearl_floor")
