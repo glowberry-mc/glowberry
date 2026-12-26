@@ -26,6 +26,27 @@ impl BlockState {
     }
 }
 
+// Resolve typed IDs against the generated table at compile time. String
+// equality isn't const, so compare the full registry names byte by byte.
+const fn fixed_registry(name: &str) -> &'static StaticRegistry {
+    let mut registries = crate::STATIC_REGISTRIES;
+    while let [registry, rest @ ..] = registries {
+        registries = rest;
+        let candidate = registry.name.as_bytes();
+        if candidate.len() != name.len() {
+            continue;
+        }
+        let mut i = 0;
+        while i < candidate.len() && candidate[i] == name.as_bytes()[i] {
+            i += 1;
+        }
+        if i == candidate.len() {
+            return registry;
+        }
+    }
+    panic!("missing built-in registry")
+}
+
 macro_rules! registry_id {
     ($ty:ident, $registry:literal) => {
         #[derive(
@@ -44,8 +65,10 @@ macro_rules! registry_id {
         pub struct $ty(pub u16);
 
         impl $ty {
+            const REGISTRY: &'static StaticRegistry = fixed_registry($registry);
+
             pub fn from_name(name: &str) -> Option<Self> {
-                let registry = StaticRegistry::get($registry).unwrap();
+                let registry = Self::REGISTRY;
                 let id = if name.contains(':') {
                     registry.id_of(name)?
                 } else {
@@ -64,7 +87,7 @@ macro_rules! registry_id {
             }
 
             pub fn name(self) -> &'static str {
-                StaticRegistry::get($registry).unwrap().entries[usize::from(self.0)]
+                Self::REGISTRY.entries[usize::from(self.0)]
             }
         }
     };
@@ -670,6 +693,30 @@ impl ShapeId {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typed_ids_match_every_registry_entry() {
+        macro_rules! check {
+            ($ty:ident, $name:literal) => {
+                let registry = StaticRegistry::get($name).unwrap();
+                for (index, &name) in registry.entries.iter().enumerate() {
+                    let id = $ty(u16::try_from(index).unwrap());
+                    assert_eq!(id.name(), name);
+                    assert_eq!($ty::from_name(name), Some(id));
+                    if let Some(path) = name.strip_prefix("minecraft:") {
+                        assert_eq!($ty::from_name(path), Some(id));
+                    }
+                }
+            };
+        }
+        check!(BlockId, "minecraft:block");
+        check!(ItemId, "minecraft:item");
+        check!(EntityTypeId, "minecraft:entity_type");
+        check!(FluidId, "minecraft:fluid");
+        check!(BlockEntityTypeId, "minecraft:block_entity_type");
+        check!(SoundEventId, "minecraft:sound_event");
+        assert_eq!(EntityTypeId::from_name("other:villager"), None);
+    }
 
     #[test]
     fn global_state_table_stays_compact() {
