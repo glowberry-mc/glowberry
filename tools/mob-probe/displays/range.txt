@@ -9,4 +9,7 @@ tick 2
 each 40 90 120 150 168 169 172 180 200 240 | Alice at $ 80 8.5 ; tick 3
 each 180 169 168 150 | Alice at $ 80 8.5 ; tick 3
 each 168 169 | Alice at $ 80 170 ; tick 3
+# Return before shrinking the view, while the clients still have the plot chunk.
+Alice at 8.5 80 5.5
+tick 3
 view 2

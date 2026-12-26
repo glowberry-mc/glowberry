@@ -260,12 +260,17 @@ fn effects_match_vanilla() {
                     .summon(
                         "minecraft:pig",
                         [12.5, 100., 12.5],
-                        Compound::new().with("NoGravity", true).with("NoAI", true),
+                        Compound::new().with("NoGravity", true),
                     )
                     .unwrap();
                 if row[2] == "true" {
                     game.add_effect(Living::Mob(slot), dose(name, 100, 0));
                 }
+                // Enter the medium before applying the probe's impulse.
+                game.entities
+                    .mob_mut(slot)
+                    .set_attribute("minecraft:movement_speed", 0.);
+                game.tick_mob(slot, 0);
                 game.entities.mob_mut(slot).vel = [0.1, 0.1, 0.];
                 game.tick_entities();
                 let mob = game.entities.mob(slot);
@@ -285,6 +290,7 @@ fn effects_match_vanilla() {
                     );
                     assert_eq!(mob.vel[1], 0.);
                 }
+                game.entities.remove_where(|_, other| other == slot);
                 game.world.set_block(at, block::AIR);
             }
             "immune" => {

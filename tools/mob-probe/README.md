@@ -900,9 +900,9 @@ displacement.
   the player. Average spacing differs by up to 0.2 blocks and the leader's
   displacement by up to 0.35 across the three trials.
 * Squid travel about 0.35 blocks less along a wandering path, glow squid
-  about 0.44, and both finish about 0.35 blocks farther from their
-  starting point after a hit. Over three recordings that swim averaged 8.8
-  blocks against our 9.9, close enough to the limit for one of them to fail.
+  about 0.44. After a hit both aim away from the attacker again on each
+  stroke and level off near the surface. The escape path averaged 8.8
+  blocks over 64 seeds, within 0.2 blocks of both vanilla recordings.
 * Roaming axolotls travel about 0.75 blocks less than in vanilla. After
   120 ticks on land an axolotl lured by a bucket gets about 0.1 blocks
   closer to the player.
@@ -2037,7 +2037,10 @@ GLOWBERRY_WILDLIFE_TRACE="$ref/traces" cargo test -p glowberry-server --lib -- \
 ```
 
 - `frogs`, `frog-leaps` and `frog-pool` record idle travel, chosen leaps and
-  swimming. `frog-hunt` times the tongue and the drops of a slime and all three
+  swimming. Compare mean height and horizontal distance per ten ticks in
+  water over 48 seeds. Glowberry uses one pace for water strolls where
+  vanilla mixes slow paddles and full strokes.
+  `frog-hunt` times the tongue and the drops of a slime and all three
   colours of magma cube. `frog-breed` follows a carrier to the water and a
   clutch through to tadpoles.
 - `turtles` and `turtle-sea` record pace on sand and in water, digging and the

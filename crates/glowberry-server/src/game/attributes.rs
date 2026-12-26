@@ -215,9 +215,8 @@ impl Player {
         })
     }
 
-    /// Whether a player can touch an entity. They get three more blocks for
-    /// what has moved since their client saw it.
-    pub(super) fn reaches(&self, bounds: Aabb) -> bool {
+    /// Three extra blocks allow for movement since the client saw the entity.
+    pub(super) fn entity_reach(&self) -> f64 {
         let range = self.tuned("minecraft:entity_interaction_range", || {
             if self.game_mode == GameMode::Creative {
                 5.
@@ -225,7 +224,11 @@ impl Player {
                 3.
             }
         });
-        distance_to_box(self.actor().eye_position(), bounds) < (range + 3.).powi(2)
+        range + 3.
+    }
+
+    pub(super) fn reaches(&self, bounds: Aabb) -> bool {
+        distance_to_box(self.actor().eye_position(), bounds) < self.entity_reach().powi(2)
     }
 
     pub(super) fn scale(&self) -> f32 {

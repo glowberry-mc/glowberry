@@ -266,6 +266,8 @@ public final class TrialProbe {
             player.connection.chunkSender.sendNextChunks(player);
             player.connection.chunkSender.onChunkBatchReceivedByClient(64);
             player.doTick();
+            // A driver's last reported step must not carry on into later dismounts.
+            if (tied) player.connection.handleClientTickEnd(ServerboundClientTickEndPacket.INSTANCE);
         }
     }
 

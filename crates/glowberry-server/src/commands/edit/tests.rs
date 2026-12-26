@@ -28,6 +28,23 @@ fn is(replay: &mut Replay, test: &str) -> bool {
 }
 
 #[test]
+fn a_mirrored_template_keeps_the_whole_turn_in_a_mobs_rotation() {
+    let mut replay = open();
+    replay.run("gamerule spawn_mobs false");
+    assert_eq!(
+        count(
+            &mut replay,
+            "place template village/plains/villagers/unemployed 20 -60 20 counterclockwise_90 left_right"
+        ),
+        1
+    );
+    assert!(is(
+        &mut replay,
+        "entity @e[type=villager,nbt={Rotation:[401.17838f,0f]}]"
+    ));
+}
+
+#[test]
 fn setblock_sets_occupancy_on_both_halves_of_a_bed() {
     let mut replay = open();
     replay.run("setblock 4 -60 4 red_bed[part=foot,facing=south]");

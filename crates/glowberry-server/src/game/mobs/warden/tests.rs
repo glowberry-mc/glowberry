@@ -770,6 +770,11 @@ fn replay(script: &str, trace: &str) -> (usize, usize) {
                 rows.push(row);
             }
         }
+        // The ridden plot ends with a player still on the pig.
+        for index in 0..watch.replay.game.players.len() {
+            watch.replay.game.dismount(index);
+            watch.replay.game.players[index].awaiting_teleport = None;
+        }
         clear_plot(&mut watch.replay, plot.site);
         for player in &mut watch.game().players {
             player.sneaking = false;
@@ -972,6 +977,28 @@ fn it_lets_go_of_someone_it_cannot_reach() {
     let mind = mind(game.entities.mob(slot));
     assert!((76..ANGRY).contains(&mind.anger(player)));
     assert_eq!(mind.act, Act::Idle);
+}
+
+#[test]
+fn a_spawner_does_not_alert_a_warden_to_another_warden() {
+    let (_dir, mut replay) = open_replay();
+    let game = &mut replay.game;
+    console(game, "gamerule spawn_mobs false");
+    console(game, "difficulty normal");
+    game.players[0].position = [8.5, 160., 20.5];
+    console(game, "summon warden 6.5 160 8.5");
+    let slot = game.entities.mob_slots().next().unwrap();
+    game.world.tick();
+    game.tick_dimension();
+    console(
+        game,
+        r#"setblock 8 160 8 spawner{SpawnData:{entity:{id:"minecraft:warden",Pos:[10.5d,160d,8.5d]},custom_spawn_rules:{}},SpawnCount:1,Delay:0}"#,
+    );
+    game.tick_spawner(BlockPos::new(8, 160, 8), None);
+    assert_eq!(game.entities.mob_slots().count(), 2);
+    game.world.tick();
+    let uuid = game.entities.mob(slot).uuid.as_u128();
+    assert!(game.world.take_heard(uuid).is_none());
 }
 
 #[test]

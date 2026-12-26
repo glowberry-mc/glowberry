@@ -2561,7 +2561,7 @@ impl Mob {
             if self.health > 0.0 {
                 if let Some(kind) = swimmer.filter(|kind| kind.jet) {
                     if wet {
-                        kind.drift(terrain, self, rng);
+                        kind.drift(terrain, self, rng, [x, y, z], target);
                     } else {
                         self.vel = [0., (self.vel[1] - 0.08) * f64::from(0.98_f32), 0.];
                     }
@@ -2873,7 +2873,7 @@ impl Mob {
             && !self.no_ai
             && let Some(kind) = swimmer
         {
-            kind.drift(terrain, self, rng);
+            kind.drift(terrain, self, rng, [x, y, z], target);
             1.0
         } else if let Some(TravelFluid::Lava { shallow }) = fluid {
             // Near the surface a mob retains more of its vertical speed.

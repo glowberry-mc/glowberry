@@ -3,7 +3,10 @@ use std::collections::HashMap;
 use super::*;
 use crate::{
     entity::{
-        mob::{MobRegistry, test_type, vanilla::storm},
+        mob::{
+            MobRegistry, test_type,
+            vanilla::{cube, storm},
+        },
         physics::tests::Grid,
         riding::{Post, seat},
         saved::{StoredEntity, uuid_words},
@@ -767,6 +770,15 @@ fn rider_stays_on_dying_chicken_until_removal() {
     game.shutdown();
 }
 
+/// The probe stops walking but keeps gravity and travel active.
+fn drop_mob(game: &mut Game, name: &str, pos: [f64; 3], data: Compound) -> Slot {
+    let slot = game.summon(name, pos, data).unwrap();
+    game.entities
+        .mob_mut(slot)
+        .set_attribute("minecraft:movement_speed", 0.);
+    slot
+}
+
 fn replay_turns(game: &mut Game, trace: &str) {
     game.world.set_day_time(18000);
     let start = [8.5, 100., 8.5];
@@ -839,13 +851,7 @@ fn replay_turns(game: &mut Game, trace: &str) {
                     if when == "before" {
                         game.add_experience_orb(orb, 1);
                     }
-                    let slot = game
-                        .summon(
-                            "minecraft:pig",
-                            [8.5, 112., 8.5],
-                            Compound::new().with("NoAI", true),
-                        )
-                        .unwrap();
+                    let slot = drop_mob(game, "minecraft:pig", [8.5, 112., 8.5], Compound::new());
                     game.board_player(0, game.entities.identity(slot).0);
                     if when == "after" {
                         game.add_experience_orb(orb, 1);
@@ -890,7 +896,12 @@ fn replay_turns(game: &mut Game, trace: &str) {
                     seated == "true",
                     "{line}"
                 );
-                assert!(game.players[0].awaiting_teleport.is_none(), "{line}");
+                // Removal sends the rider a position correction on dismount.
+                assert_eq!(
+                    game.players[0].awaiting_teleport.take().is_some(),
+                    removed == "true",
+                    "{line}"
+                );
                 close(game.players[0].position, at);
             }
             ["landing", surface, rider, height, mount_hp, rider_hp, y] => {
@@ -904,9 +915,7 @@ fn replay_turns(game: &mut Game, trace: &str) {
                 };
                 game.world.set_block(floor, block);
                 let pos = [8.5, 100. + height.parse::<f64>().unwrap(), 8.5];
-                let pig = game
-                    .summon("minecraft:pig", pos, Compound::new().with("NoAI", true))
-                    .unwrap();
+                let pig = drop_mob(game, "minecraft:pig", pos, Compound::new());
                 game.players[0].vitals = Default::default();
                 let child = if rider == "player" {
                     game.board_player(0, game.entities.identity(pig).0);
@@ -1871,18 +1880,21 @@ fn bounces_match_vanilla() {
             "ridden" | "carpet" | "snow" | "slow_falling" => "pig",
             _ => kind,
         };
-        let mut data = Compound::new().with("NoAI", true);
+        let mut data = Compound::new();
         if kind == "slime" {
             data.insert("Size", 3);
             data.insert("Health", 16_f32);
         }
-        let slot = game
-            .summon(
-                &format!("minecraft:{name}"),
-                [8.5, 100. + height, 8.5],
-                data,
-            )
-            .unwrap();
+        let slot = drop_mob(
+            &mut game,
+            &format!("minecraft:{name}"),
+            [8.5, 100. + height, 8.5],
+            data,
+        );
+        if kind == "slime" {
+            // The probe removes the jump goal for the duration of the fall.
+            cube::set_jump_delay(game.entities.mob_mut(slot), u8::MAX);
+        }
         if kind == "slow_falling" {
             use crate::effects::{Effect, EffectId};
             let mob = game.entities.mob_mut(slot);

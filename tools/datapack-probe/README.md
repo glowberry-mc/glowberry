@@ -173,7 +173,7 @@ for mode in attributes attribute_ranges attribute_bases0 attribute_bases1 attrib
   python3 tools/datapack-probe/entity_commands.py "$ref/$mode" "$mode"
 done
 tools/run-java.sh tools/scoreboard-probe/ScoreboardProbe.java "$ref/trees" entities
-GLOWBERRY_DATA_TRACE="$ref" GLOWBERRY_ENTITY_COMMAND_TRACE="$ref" \
+GLOWBERRY_ENTITY_COMMAND_TRACE="$ref" \
   cargo test -p glowberry-server --lib -- data::recorded entity_replay
 ```
 

@@ -42,8 +42,17 @@ impl Game {
             mob.state[1] -= 1;
             mob.sync.dirty = true;
         }
-        if self.entities.mob(slot).no_ai {
+        let mob = self.entities.mob(slot);
+        if mob.no_ai {
             return None;
+        }
+        if kind.jet && mob.panicking() {
+            let source = self.living_by_id(mob.goal_target)?;
+            return Some(Target {
+                feet: source.position(self),
+                eyes: None,
+                pursuit: None,
+            });
         }
         if kind.appearance == Appearance::Inflation {
             self.inflate(slot);
@@ -451,7 +460,7 @@ impl Game {
         mob.yaw = heading(x - source[0], z - source[2]);
         let horizontal = (x - source[0]).hypot(z - source[2]);
         mob.pitch = -(y - source[1]).atan2(horizontal).to_degrees() as f32;
-        mob.state[4] = (horizontal.hypot(y - source[1]) * 15.).min(100.).round() as u8;
+        mob.goal_target = attacker;
         let silent = mob.flags.silent();
         let sound = if glow {
             "minecraft:entity.glow_squid.squirt"

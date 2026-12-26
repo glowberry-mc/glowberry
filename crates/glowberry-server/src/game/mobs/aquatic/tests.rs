@@ -395,6 +395,29 @@ fn schools_keep_vanilla_spacing_across_seeds() {
 }
 
 #[test]
+fn a_squid_aims_each_escape_stroke_from_its_current_position() {
+    let (_dir, mut game) = pool();
+    let _packets = player(&mut game);
+    game.players[0].position = [6.5, 79., 8.5];
+    let slot = summon(&mut game, "squid");
+    game.tick_mob(slot, 0);
+    let player = &game.players[0];
+    let source = (player.entity_id, player.position);
+    game.damage_mob(slot, 1., "minecraft:player_attack", Some(source), 0, false);
+    game.entities.mob_mut(slot).vel = [0.; 3];
+    for _ in 0..30 {
+        game.tick_mob(slot, 0);
+        if game.entities.mob(slot).vel[0] > 0. {
+            break;
+        }
+    }
+    for speed in [0.3, 0.3, 0.345, 0.39] {
+        assert!(distance_squared(game.entities.mob(slot).vel, [speed, speed / 2., 0.]) < 1e-10);
+        game.tick_mob(slot, 0);
+    }
+}
+
+#[test]
 fn swimming_beyond_the_initial_impulse_matches_vanilla() {
     let Some(reference) = trace() else { return };
     let (_dir, mut game) = pool();
