@@ -179,6 +179,19 @@ fn what_a_paused_tick_finishes_is_seen_to_before_the_rest() {
     console(&mut game, "fill 1 100 1 40 100 1 glowstone");
     assert_eq!(game.later.len(), 1);
     assert_ne!(settle(&mut game), Duration::MAX, "nothing would save it");
+    assert_eq!(game.world.loaded_chunks(), 0);
+
+    // The deferred fill's light survives unload. The next edit can still
+    // take it away after the pause released the lighting scratch.
+    for x in 0..=2 {
+        load(&mut game, ChunkPos { x, z: 0 });
+    }
+    let above = BlockPos::new(24, 101, 1);
+    assert_eq!(game.world.block_light(above), 14);
+    console(&mut game, "fill 1 100 1 40 100 1 air");
+    settle(&mut game);
+    load(&mut game, ChunkPos { x: 1, z: 0 });
+    assert_eq!(game.world.block_light(above), 0);
 
     // With its last chunk let go the Nether has nothing to stay open for.
     let nether = "execute in the_nether run forceload";
