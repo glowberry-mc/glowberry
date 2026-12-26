@@ -17,15 +17,17 @@ const LEVEL: u8 = 2;
 /// that has to wait keeps hold of this until it has finished.
 pub(in crate::game) struct Voice {
     name: Text,
+    cart: Option<i32>,
     track: bool,
     successes: Cell<i32>,
     output: RefCell<Option<glowberry_nbt::Tag>>,
 }
 
 impl Voice {
-    fn new(name: Text, track: bool) -> Rc<Self> {
+    fn new(name: Text, cart: Option<i32>, track: bool) -> Rc<Self> {
         Rc::new(Self {
             name,
+            cart,
             track,
             successes: Cell::new(0),
             output: RefCell::new(None),
@@ -56,6 +58,12 @@ impl Voice {
 
     pub(in crate::game) fn successes(&self) -> i32 {
         self.successes.get()
+    }
+
+    /// What the cart with this id has been told so far, if this is its voice.
+    pub(in crate::game) fn told(&self, cart: i32) -> Option<glowberry_nbt::Tag> {
+        let own = self.cart == Some(cart);
+        own.then(|| self.output.borrow().clone()).flatten()
     }
 
     pub(in crate::game) fn take_output(&self) -> Option<glowberry_nbt::Tag> {
@@ -94,7 +102,7 @@ pub(in crate::game) fn perform(game: &mut Game, post: Post, command: &str) -> Rc
     if let Some(trace) = &mut game.world.trace {
         trace.push(crate::world::Traced::Command(post.pos, command.into()));
     }
-    let voice = Voice::new(post.name, post.track);
+    let voice = Voice::new(post.name, post.entity_id, post.track);
     game.voice = Some(Rc::clone(&voice));
     let source = Sender::Branch(chain::Source::at_post(
         game,
@@ -120,7 +128,7 @@ pub(in crate::game) fn perform(game: &mut Game, post: Post, command: &str) -> Rc
 /// too much is waiting already.
 pub(in crate::game) fn wait_for_chunk(game: &mut Game, pos: ChunkPos) -> Option<Rc<Voice>> {
     later::room(game).ok()?;
-    let voice = Voice::new(Text::default(), false);
+    let voice = Voice::new(Text::default(), None, false);
     game.voice = Some(Rc::clone(&voice));
     let held = later::Held {
         source: chain::Source::at_post(game, [0.; 3], [0.; 2], None),

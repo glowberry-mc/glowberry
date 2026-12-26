@@ -489,8 +489,6 @@ pub(crate) struct Game {
     /// Per-tick cache of `minecraft:max_entity_cramming`, populated while
     /// ticking entities and players so each turn avoids a rule lookup by name.
     cramming_limit: Option<i32>,
-    /// The dimension whose entities are having their turns.
-    entity_pass: Option<Dimension>,
 }
 
 pub(crate) struct Player {
@@ -987,7 +985,6 @@ impl Game {
             orb_entity_type,
             entity_chunks: HashMap::new(),
             cramming_limit: None,
-            entity_pass: None,
         }
     }
 

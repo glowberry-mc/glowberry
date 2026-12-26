@@ -83,6 +83,9 @@ pub struct Cart {
     pub steps: Vec<CartStep>,
 }
 
+/// The ticks between a cart's commands, and before the first.
+pub const COMMAND_DELAY: u8 = 4;
+
 impl Cart {
     pub fn new(kind: Kind, uuid: u128, pos: [f64; 3]) -> Self {
         Self {
@@ -105,7 +108,7 @@ impl Cart {
             hurt: 0.,
             hurt_ticks: 0,
             hurt_reversed: false,
-            command_delay: 4,
+            command_delay: COMMAND_DELAY,
             flipped: false,
             first: true,
             age: 0,

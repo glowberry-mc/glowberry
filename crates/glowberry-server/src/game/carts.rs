@@ -32,6 +32,8 @@ use uuid::Uuid;
 #[cfg(test)]
 mod tests;
 mod tracking;
+#[cfg(test)]
+mod turns;
 pub(super) use tracking::{orders, pairing};
 
 /// The entity event that lights a TNT cart's fuse on the client.
@@ -427,7 +429,7 @@ impl Game {
         let name = commands::entity_display_name(self.world.board(), &self.entities, slot);
         let track = orders.track;
         let cart = self.entities.cart_mut(slot);
-        cart.command_delay = 4;
+        cart.command_delay = crate::entity::cart::COMMAND_DELAY;
         orders.write(cart.data_mut());
         if let Start::Run(command) = start {
             let post = voice::Post {
@@ -438,7 +440,9 @@ impl Game {
                 entity_id: Some(id),
             };
             let voice = voice::perform(self, post, &command);
-            if voice.is_waiting() {
+            if self.entities.removed(slot) {
+                // One that has crossed over starts afresh, like any other.
+            } else if voice.is_waiting() {
                 self.hold_cart(id, now, voice);
             } else {
                 self.finish_cart_command(id, now, &voice);
