@@ -136,8 +136,15 @@ def outcome(server, answers=None, refused=False, first=(), **options):
 
 def refused(server, cases):
     """Cases that end in a disconnect."""
-    return {name: outcome(server, answers, True, first)[-1]
-            for name, (answers, first) in cases.items()}
+    def last(answers, first):
+        # Vanilla sometimes hangs up before its reason has gone out.
+        for _ in range(5 if server.vanilla else 1):
+            seen = outcome(server, answers, True, first)[-1]
+            if seen[0] != "closed":
+                break
+        return seen
+
+    return {name: last(*case) for name, case in cases.items()}
 
 
 def malformed(server, cases):
