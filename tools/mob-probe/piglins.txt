@@ -574,12 +574,25 @@ case hunt_dance_% 120 %
 
 # What they say as their mood changes
 
-each gold_ingot golden_sword gold_nugget
-case voice_admire_alone_% 400
+each 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31
+case voice_admire_alone_gold_ingot_sample_% 400
 0 fresh
-0 watch activity
+0 watch activity admiring_item!
 0 cmd summon piglin 2.5 160 2.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
-40 cmd summon item 2.5 160 3.5 {Item:{id:%,count:1}}
+40 cmd summon item 2.5 160 3.5 {Item:{id:gold_ingot,count:1}}
+
+each 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31
+case voice_admire_alone_golden_sword_sample_% 400
+0 fresh
+0 watch activity admiring_item!
+0 cmd summon piglin 2.5 160 2.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+40 cmd summon item 2.5 160 3.5 {Item:{id:golden_sword,count:1}}
+
+case voice_admire_alone_gold_nugget 400
+0 fresh
+0 watch activity admiring_item!
+0 cmd summon piglin 2.5 160 2.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+40 cmd summon item 2.5 160 3.5 {Item:{id:gold_nugget,count:1}}
 
 each piglin piglin_brute hoglin zoglin zombified_piglin
 case voice_calm_% 700
@@ -638,13 +651,28 @@ case walled_hoglin 160
 45 cmd damage @e[tag=victim,limit=1] 1 player_attack by P0
 
 # What a piglin says as it picks up gold, with somebody to hear it
-each gold_ingot golden_sword gold_nugget
-case voice_admire_% 300
+each 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31
+case voice_admire_gold_ingot_sample_% 300
 0 fresh
-0 watch activity
+0 watch activity admiring_item!
 0 at 0 6.5 160 2.5
 0 cmd summon piglin 2.5 160 2.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
-40 cmd summon item 2.5 160 3.5 {Item:{id:%,count:1}}
+40 cmd summon item 2.5 160 3.5 {Item:{id:gold_ingot,count:1}}
+
+each 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31
+case voice_admire_golden_sword_sample_% 300
+0 fresh
+0 watch activity admiring_item!
+0 at 0 6.5 160 2.5
+0 cmd summon piglin 2.5 160 2.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+40 cmd summon item 2.5 160 3.5 {Item:{id:golden_sword,count:1}}
+
+case voice_admire_gold_nugget 300
+0 fresh
+0 watch activity admiring_item!
+0 at 0 6.5 160 2.5
+0 cmd summon piglin 2.5 160 2.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
+40 cmd summon item 2.5 160 3.5 {Item:{id:gold_nugget,count:1}}
 
 each 7 12 15 18
 case fear_reach_% 60
@@ -947,7 +975,8 @@ case admire_fear_still 300
 20 cmd summon item 8.5 160 8.5 {Item:{id:gold_ingot,count:1},PickupDelay:1s}
 50 cmd summon zombified_piglin 11.5 160 8.5 {IsBaby:0b,attributes:[{id:movement_speed,base:0}]}
 
-case flee_gold_still 200
+each 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31
+case flee_gold_still_sample_% 200
 0 fresh
 0 watch activity attack_target avoid_target! celebrate_location! dancing! admiring_item!
 0 cmd summon piglin 8.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
@@ -961,14 +990,16 @@ case flee_gold_feet_still 260
 0 cmd summon zombified_piglin 11.5 160 8.5 {IsBaby:0b,attributes:[{id:movement_speed,base:0}]}
 60 cmd execute at @e[type=piglin] run summon item ~ ~ ~ {Item:{id:gold_ingot,count:1},PickupDelay:0s}
 
-case flee_young_gold_still 200
+each 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31
+case flee_young_gold_still_sample_% 200
 0 fresh
 0 watch activity attack_target avoid_target! celebrate_location! dancing! admiring_item!
 0 cmd summon piglin 8.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],IsBaby:1b}
 0 cmd summon zombified_piglin 11.5 160 8.5 {IsBaby:0b,attributes:[{id:movement_speed,base:0}]}
 50 cmd summon item 5.5 160 8.5 {Item:{id:gold_ingot,count:1},PickupDelay:0s}
 
-case gold_first_still 200
+each 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31
+case gold_first_still_sample_% 200
 0 fresh
 0 watch activity attack_target avoid_target! celebrate_location! dancing! admiring_item!
 0 cmd summon piglin 8.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
@@ -1011,7 +1042,8 @@ case angry_gold 260
 0 at 0 13.5 160 8.5
 60 cmd summon item 8.5 160 8.5 {Item:{id:gold_ingot,count:1},PickupDelay:0s}
 
-case angry_gold_far 260
+each 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31
+case angry_gold_far_sample_% 260
 0 fresh
 0 watch activity attack_target avoid_target! celebrate_location! dancing! admiring_item!
 0 cmd summon piglin 8.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}
@@ -1029,7 +1061,8 @@ case blow_gold 260
 45 cmd damage @e[tag=victim,limit=1] 1 player_attack by P0
 47 cmd summon item 4.5 160 8.5 {Item:{id:gold_ingot,count:1},PickupDelay:0s}
 
-case gold_gone 200
+each 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31
+case gold_gone_sample_% 200
 0 fresh
 0 watch activity attack_target avoid_target! celebrate_location! dancing! admiring_item!
 0 cmd summon piglin -0.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
@@ -1038,7 +1071,8 @@ case gold_gone 200
 150 mode 0 survival
 150 at 0 -8.5 160 8.5
 
-case gold_still 240
+each 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31
+case gold_still_sample_% 240
 0 fresh
 0 watch activity attack_target avoid_target! celebrate_location! dancing! admiring_item!
 0 mode 0 survival
@@ -1047,7 +1081,8 @@ case gold_still 240
 40 cmd summon item 3.5 160 8.5 {Item:{id:gold_ingot,count:1},PickupDelay:0s,Tags:[gold]}
 
 # It gives up on gold it can't get to.
-case gold_sulk 400
+each 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31
+case gold_sulk_sample_% 400
 0 fresh
 0 watch activity attack_target avoid_target! celebrate_location! dancing! admiring_item!
 0 cmd summon piglin -0.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
