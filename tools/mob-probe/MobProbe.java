@@ -2805,19 +2805,23 @@ public final class MobProbe {
         world.getGameRules().set(GameRules.SPAWN_MOBS, false, server);
         server.setDifficulty(Difficulty.NORMAL, true);
         forceArea(world, 0);
+        // Zombies would catch fire by day.
+        cmd(world, "time set midnight");
         var client = new CombatClient();
         var player = client.join(world, "Target");
         player.getAttribute(Attributes.MAX_HEALTH).setBaseValue(100);
         player.setNoGravity(true);
         var enchants = world.registryAccess().lookupOrThrow(Registries.ENCHANTMENT);
         for (var pair : List.of("zombie iron_sword", "fox iron_sword", "vindicator iron_axe",
-                "piglin golden_sword", "drowned trident", "zombie mace", "skeleton bow", "pillager crossbow",
+                "piglin golden_sword", "drowned trident", "zombie mace", "zombie smash", "ravager air", "skeleton bow", "pillager crossbow",
                 "drowned throw", "player iron_sword")) {
             var names = pair.split(" ");
             var weapon = names[1];
             boolean ranged = List.of("throw", "bow", "crossbow").contains(weapon);
             var trials = switch (weapon) {
                 case "mace" -> "breach:4 density:5 wind_burst:3";
+                case "smash" -> "breach:4";
+                case "air" -> "none:0";
                 case "throw" -> "impaling:5 loyalty:3";
                 case "bow" -> "power:5 punch:2 flame:1";
                 case "crossbow" -> "piercing:4 multishot:1 power:5 punch:2 flame:1";
@@ -2832,9 +2836,13 @@ public final class MobProbe {
                     if (kind.equals("zombie") && !enchant.equals("smite")) continue;
                     if (kind.equals("spider") && !enchant.equals("bane_of_arthropods")) continue;
                     if (kind.equals("squid") && !enchant.equals("impaling")) continue;
-                    for (int level : max == 1 ? new int[]{0,1} : new int[]{0,1,max}) {
+                    for (int level : max == 0 ? new int[]{0} : max == 1 ? new int[]{0,1} : new int[]{0,1,max}) {
                         var hand = new ItemStack(BuiltInRegistries.ITEM.getValue(
-                            Identifier.parse(weapon.equals("throw") ? "trident" : weapon)));
+                            Identifier.parse(switch (weapon) {
+                                case "throw" -> "trident";
+                                case "smash" -> "mace";
+                                default -> weapon;
+                            })));
                         if (level > 0) hand.enchant(enchants.getOrThrow(ResourceKey.create(
                             Registries.ENCHANTMENT, Identifier.parse(enchant))), level);
                         var target = kind.equals("player") ? player : (net.minecraft.world.entity.LivingEntity)
@@ -2872,7 +2880,7 @@ public final class MobProbe {
                         if (attacker == player) for (int i = 0; i < 25; i++) player.doTick();
                         attacker.setPos(8, 100, 5);
                         attacker.setYRot(90);
-                        attacker.fallDistance = weapon.equals("mace") && !enchant.equals("breach") ? 5 : 0;
+                        attacker.fallDistance = weapon.equals("smash") || weapon.equals("mace") && !enchant.equals("breach") ? 5 : 0;
                         attacker.setDeltaMovement(0.25, 0, 0);
                         client.drain();
                         int count = 0, pierce = 0;
