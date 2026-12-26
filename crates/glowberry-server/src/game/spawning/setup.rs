@@ -355,7 +355,11 @@ impl Group {
                 self.animal(mob, index, rng);
             }
             _ if let Some(litter) = mob.ty.hooks.natural_litter => {
-                litter(mob, biome, &mut self.coat, rng)
+                litter(mob, biome, &mut self.coat, rng);
+                // A spawner's mob is read from data, which says it picks up nothing.
+                if self.from_spawner {
+                    mob.flags.set_pickup(false);
+                }
             }
             "minecraft:parrot" => mob.variant = rng.below(5) as u8,
             "minecraft:wolf" => {

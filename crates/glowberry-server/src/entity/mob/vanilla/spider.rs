@@ -36,6 +36,9 @@ const HOOKS: MobHooks = MobHooks {
     metadata: Some(|mob, values| {
         values.push((16, EntityData::Byte(u8::from(mob.flags.climbing()))));
     }),
+    avoids: Some((6., |mob| {
+        mob.type_id.name() == armadillo::NAME && armadillo::shell(mob) == armadillo::Shell::Open
+    })),
     climbs_walls: true,
     ignores_webs: true,
     shy_in_light: true,

@@ -236,6 +236,7 @@ pub enum Attribute {
     SpawnReinforcements,
     StepHeight,
     TemptRange,
+    SafeFallDistance,
 }
 
 pub struct MobType {
@@ -564,6 +565,8 @@ type RiddenHook = fn(&mut crate::game::Game, super::Slot, bool);
 type TouchHook = fn(&mut crate::game::Game, super::Slot, crate::game::effects::Living);
 type StepHook =
     fn(&mut crate::game::Game, super::Slot, Option<navigation::Step>) -> Option<navigation::Step>;
+type StungHook = fn(&mut crate::game::Game, super::Slot, DamageKind);
+type Threat = fn(&Mob) -> bool;
 type LitterHook<R> = fn(&mut Mob, u16, &mut Option<u8>, &mut R);
 
 pub struct BossBar {
@@ -770,7 +773,8 @@ pub struct MobHooks {
     /// How many stacks it carries besides what it wears.
     pub pockets: usize,
     pub(crate) item_use: Option<ItemUse>,
-    pub avoids: Option<(f64, &'static [vanilla::companions::Companion])>,
+    /// Who it runs from, and from how far away.
+    pub avoids: Option<(f64, Threat)>,
     /// Whom a wild one hunts.
     pub prey: Option<fn(&Mob, &crate::world::World) -> bool>,
     /// Attribute bases derived from inline state unless explicitly overridden.
@@ -815,6 +819,11 @@ pub struct MobHooks {
     pub no_young: bool,
     /// Shows when it goes for somebody, though it isn't hostile.
     pub snarls: bool,
+    /// Won't take its food from anyone while this holds.
+    pub refuses_food: Option<fn(&Mob) -> bool>,
+    /// Whether it can go through with it once it has found a partner. Asked
+    /// of a pair that isn't courting yet.
+    pub(crate) ready_to_breed: Option<fn(&mut crate::game::Game, super::Slot) -> bool>,
     /// Won't follow its food about.
     pub untempted: bool,
     /// The equipment slot that keeps the sun off a mob that burns in it.
@@ -885,6 +894,11 @@ pub struct MobHooks {
     pub ballast: Option<fn(&Mob) -> Option<Ballast>>,
     /// Damage that lands without harming it. It still sees who dealt it.
     pub shrugs_off: Option<fn(&Mob, DamageKind) -> bool>,
+    /// Softens damage on its way in, before armour. Returns what is left of it.
+    pub braced: Option<fn(&Mob, f32) -> f32>,
+    /// Runs once a hit has counted and it has lived through it, before anybody
+    /// hears of it.
+    pub(crate) stung: Option<StungHook>,
     /// Takes a blow's push over from the ordinary knockback. Returns whether it did.
     pub(crate) launch: Option<LaunchHook>,
     /// A bucket that picks it up, for a mob that isn't a swimmer.
@@ -963,6 +977,14 @@ pub struct MobHooks {
     pub treetops: bool,
     /// Where it is content to appear, if not where most of its sort are.
     pub comfort: Option<Comfort>,
+    /// What it spawns on in place of its usual ground, in the biomes of the
+    /// second tag.
+    pub other_ground: Option<(TagKey, TagKey)>,
+    /// Whether it is in the middle of something that not even a fright gets it
+    /// out of.
+    pub holds_still: Option<fn(&Mob) -> bool>,
+    /// Blocks it can spawn inside where others can't.
+    pub spawns_in: Option<TagKey>,
     /// The odds that each later member of a spawned group is a baby.
     pub young_chance: f32,
     /// Later members of a group draw for young, though none ever is.
@@ -1184,6 +1206,8 @@ impl MobHooks {
         clutch: None,
         no_young: false,
         snarls: false,
+        refuses_food: None,
+        ready_to_breed: None,
         untempted: false,
         sunshade: "head",
         fall_cushion: 0.,
@@ -1221,6 +1245,8 @@ impl MobHooks {
         edited: None,
         ballast: None,
         shrugs_off: None,
+        braced: None,
+        stung: None,
         launch: None,
         kindled: None,
         dispensed: None,
@@ -1258,6 +1284,9 @@ impl MobHooks {
         beach: false,
         treetops: false,
         comfort: None,
+        other_ground: None,
+        holds_still: None,
+        spawns_in: None,
         young_chance: 0.05,
         idle_young_roll: false,
         retaliation: None,
@@ -2306,7 +2335,7 @@ impl Mob {
         if !self.panicking() {
             self.reset_navigation();
         }
-        self.panic_ticks = self.ty.hooks.panic_ticks;
+        self.frighten(self.ty.hooks.panic_ticks);
     }
 
     pub fn goal_update(&self) -> bool {

@@ -1357,6 +1357,14 @@ impl World {
         self.chunks.refresh_recipes();
     }
 
+    /// Ends a storm at once, without the usual fade.
+    #[cfg(test)]
+    pub fn clear_skies(&mut self) {
+        self.set_weather(0, 0, false, false);
+        let state = self.state_mut();
+        (state.rain_level, state.thunder_level) = (0., 0.);
+    }
+
     #[cfg(test)]
     pub fn set_rain_level(&mut self, level: f32) {
         self.state_mut().rain_level = level;

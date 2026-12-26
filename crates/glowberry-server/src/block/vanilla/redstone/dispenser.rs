@@ -72,6 +72,8 @@ pub(crate) use registry::{Launch, launch};
 pub enum Target {
     Equip,
     Shear,
+    /// A mob with a shell to brush.
+    Brush,
     Spawn,
     /// A mob that takes in whole blocks.
     Swallow,
@@ -320,6 +322,8 @@ impl Pulse {
             self.wear(level, stack, 1, Feedback::Ignite);
         } else if matches!(target, Target::Shear) {
             self.wear(level, stack, 1, Feedback::Click);
+        } else if matches!(target, Target::Brush) {
+            self.wear(level, stack, 16, Feedback::Click);
         } else {
             self.consume(level, Feedback::Click);
         }
@@ -513,6 +517,7 @@ impl Pulse {
                         continue;
                     }
                 }
+                Action::Brush => return target(level, Target::Brush),
                 Action::Equip => return target(level, Target::Equip),
                 Action::Wither => {
                     use crate::block::{HORIZONTAL, wither};

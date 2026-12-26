@@ -248,7 +248,11 @@ fn parent_love(parent: &Mob) -> Option<u128> {
 }
 
 pub(super) static FOX: MobType = MobType {
-    attributes: &[(Attribute::AttackDamage, 2.)],
+    attributes: &[
+        (Attribute::AttackDamage, 2.),
+        (Attribute::SafeFallDistance, 5.),
+        TEMPT_RANGE,
+    ],
     translation: "entity.minecraft.fox",
     max_health: 10.,
     width: 0.6_f32 as f64,
@@ -302,7 +306,6 @@ pub(super) static FOX: MobType = MobType {
         untempted: true,
         ignores_bushes: true,
         spawns_anywhere: true,
-        fall_cushion: 2.,
         paddles_from: Some(0.25),
         flees_from: Some(tags::damage_type::PANIC_CAUSES),
         panic_ticks: 40,

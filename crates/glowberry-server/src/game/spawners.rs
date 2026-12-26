@@ -1264,10 +1264,7 @@ mod tests {
                 "entity:{}",
                 "player",
                 "dragon",
-                " armadillo",
                 " creaking",
-                " panda",
-                " polar_bear",
                 " shulker",
                 // Ours keeps the bow it would have by default.
                 "{id:skeleton,NoAI",

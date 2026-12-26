@@ -206,7 +206,7 @@ impl Game {
         true
     }
 
-    fn dispenser_sound(
+    pub(in crate::game) fn dispenser_sound(
         &mut self,
         pos: [f64; 3],
         sound: Option<SoundEventId>,

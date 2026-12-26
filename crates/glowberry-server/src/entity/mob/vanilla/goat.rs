@@ -64,9 +64,15 @@ pub fn act(mob: &Mob) -> Act {
 }
 
 pub fn begin(mob: &mut Mob, act: Act, ticks: u8) {
+    let before = stretched(mob);
     mob.state[0] = (mob.state[0] & !ACT) | act as u8;
     mob.state[1] = ticks;
-    mob.sync.dirty = true;
+    mob.sync.dirty |= stretched(mob) != before;
+}
+
+/// Whether others see it stretched out in a leap, all they see of what it does.
+fn stretched(mob: &Mob) -> bool {
+    matches!(act(mob), Act::Leap | Act::Landed) && timer(mob) == 0
 }
 
 /// Ticks left of what it is doing, or gone since a ram began.
@@ -220,9 +226,9 @@ pub(super) static GOAT: MobType = MobType {
             }
         }),
         metadata: Some(|mob, values| {
-            let pose = match act(mob) {
-                Act::Leap | Act::Landed if timer(mob) == 0 => EntityPose::LongJumping,
-                _ => EntityPose::Standing,
+            let pose = match stretched(mob) {
+                true => EntityPose::LongJumping,
+                false => EntityPose::Standing,
             };
             values.extend([
                 (ENTITY_POSE, EntityData::Pose(pose)),

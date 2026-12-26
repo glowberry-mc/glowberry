@@ -1,0 +1,229 @@
+# How polar bears pass the time and how soon they pick somebody, a crowd at once with
+# the world's random left alone, for TrialProbe.
+
+case free 6000
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd gamerule advance_time false
+0 cmd gamerule advance_weather false
+0 lean
+0 seed loose
+0 mode 0 creative
+0 at 0 17.5 182 17.5
+0 at 1 8.5 190 8.5
+0 at 2 8.5 190 8.5
+0 at 3 8.5 190 8.5
+0 cmd fill -10 159 -10 40 159 40 stone
+0 cmd fill -6 160 -6 34 162 -6 glass
+0 cmd fill -6 160 34 34 162 34 glass
+0 cmd fill -6 160 -6 -6 162 34 glass
+0 cmd fill 34 160 -6 34 162 34 glass
+0 herd polar_bear 6 5 160 {}
+
+case foxes_0 120
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd gamerule advance_time false
+0 cmd gamerule advance_weather false
+0 lean
+0 seed loose
+0 mode 0 creative
+0 at 0 17.5 182 17.5
+0 at 1 8.5 190 8.5
+0 at 2 8.5 190 8.5
+0 at 3 8.5 190 8.5
+0 cmd fill -10 159 -10 28 159 28 stone
+0 cmd fill -6 160 -6 22 162 -6 glass
+0 cmd fill -6 160 22 22 162 22 glass
+0 cmd fill -6 160 -6 -6 162 22 glass
+0 cmd fill 22 160 -6 22 162 22 glass
+0 herd polar_bear 6 3 160 {Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+0 cmd summon fox 2.0 160 2.0 {NoAI:1b,PersistenceRequired:1b,Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+0 cmd summon fox 2.0 160 8.0 {NoAI:1b,PersistenceRequired:1b,Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+0 cmd summon fox 2.0 160 14.0 {NoAI:1b,PersistenceRequired:1b,Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+0 cmd summon fox 8.0 160 2.0 {NoAI:1b,PersistenceRequired:1b,Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+0 cmd summon fox 8.0 160 8.0 {NoAI:1b,PersistenceRequired:1b,Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+0 cmd summon fox 8.0 160 14.0 {NoAI:1b,PersistenceRequired:1b,Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+0 cmd summon fox 14.0 160 2.0 {NoAI:1b,PersistenceRequired:1b,Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+0 cmd summon fox 14.0 160 8.0 {NoAI:1b,PersistenceRequired:1b,Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+0 cmd summon fox 14.0 160 14.0 {NoAI:1b,PersistenceRequired:1b,Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+
+case foxes_1 120
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd gamerule advance_time false
+0 cmd gamerule advance_weather false
+0 lean
+0 seed loose
+0 mode 0 creative
+0 at 0 17.5 182 17.5
+0 at 1 8.5 190 8.5
+0 at 2 8.5 190 8.5
+0 at 3 8.5 190 8.5
+0 cmd fill -10 159 -10 28 159 28 stone
+0 cmd fill -6 160 -6 22 162 -6 glass
+0 cmd fill -6 160 22 22 162 22 glass
+0 cmd fill -6 160 -6 -6 162 22 glass
+0 cmd fill 22 160 -6 22 162 22 glass
+0 herd polar_bear 6 3 160 {Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+0 cmd summon fox 2.0 160 2.0 {NoAI:1b,PersistenceRequired:1b,Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+0 cmd summon fox 2.0 160 8.0 {NoAI:1b,PersistenceRequired:1b,Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+0 cmd summon fox 2.0 160 14.0 {NoAI:1b,PersistenceRequired:1b,Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+0 cmd summon fox 8.0 160 2.0 {NoAI:1b,PersistenceRequired:1b,Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+0 cmd summon fox 8.0 160 8.0 {NoAI:1b,PersistenceRequired:1b,Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+0 cmd summon fox 8.0 160 14.0 {NoAI:1b,PersistenceRequired:1b,Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+0 cmd summon fox 14.0 160 2.0 {NoAI:1b,PersistenceRequired:1b,Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+0 cmd summon fox 14.0 160 8.0 {NoAI:1b,PersistenceRequired:1b,Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+0 cmd summon fox 14.0 160 14.0 {NoAI:1b,PersistenceRequired:1b,Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+
+case foxes_2 120
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd gamerule advance_time false
+0 cmd gamerule advance_weather false
+0 lean
+0 seed loose
+0 mode 0 creative
+0 at 0 17.5 182 17.5
+0 at 1 8.5 190 8.5
+0 at 2 8.5 190 8.5
+0 at 3 8.5 190 8.5
+0 cmd fill -10 159 -10 28 159 28 stone
+0 cmd fill -6 160 -6 22 162 -6 glass
+0 cmd fill -6 160 22 22 162 22 glass
+0 cmd fill -6 160 -6 -6 162 22 glass
+0 cmd fill 22 160 -6 22 162 22 glass
+0 herd polar_bear 6 3 160 {Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+0 cmd summon fox 2.0 160 2.0 {NoAI:1b,PersistenceRequired:1b,Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+0 cmd summon fox 2.0 160 8.0 {NoAI:1b,PersistenceRequired:1b,Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+0 cmd summon fox 2.0 160 14.0 {NoAI:1b,PersistenceRequired:1b,Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+0 cmd summon fox 8.0 160 2.0 {NoAI:1b,PersistenceRequired:1b,Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+0 cmd summon fox 8.0 160 8.0 {NoAI:1b,PersistenceRequired:1b,Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+0 cmd summon fox 8.0 160 14.0 {NoAI:1b,PersistenceRequired:1b,Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+0 cmd summon fox 14.0 160 2.0 {NoAI:1b,PersistenceRequired:1b,Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+0 cmd summon fox 14.0 160 8.0 {NoAI:1b,PersistenceRequired:1b,Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+0 cmd summon fox 14.0 160 14.0 {NoAI:1b,PersistenceRequired:1b,Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+
+case foxes_3 120
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd gamerule advance_time false
+0 cmd gamerule advance_weather false
+0 lean
+0 seed loose
+0 mode 0 creative
+0 at 0 17.5 182 17.5
+0 at 1 8.5 190 8.5
+0 at 2 8.5 190 8.5
+0 at 3 8.5 190 8.5
+0 cmd fill -10 159 -10 28 159 28 stone
+0 cmd fill -6 160 -6 22 162 -6 glass
+0 cmd fill -6 160 22 22 162 22 glass
+0 cmd fill -6 160 -6 -6 162 22 glass
+0 cmd fill 22 160 -6 22 162 22 glass
+0 herd polar_bear 6 3 160 {Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+0 cmd summon fox 2.0 160 2.0 {NoAI:1b,PersistenceRequired:1b,Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+0 cmd summon fox 2.0 160 8.0 {NoAI:1b,PersistenceRequired:1b,Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+0 cmd summon fox 2.0 160 14.0 {NoAI:1b,PersistenceRequired:1b,Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+0 cmd summon fox 8.0 160 2.0 {NoAI:1b,PersistenceRequired:1b,Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+0 cmd summon fox 8.0 160 8.0 {NoAI:1b,PersistenceRequired:1b,Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+0 cmd summon fox 8.0 160 14.0 {NoAI:1b,PersistenceRequired:1b,Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+0 cmd summon fox 14.0 160 2.0 {NoAI:1b,PersistenceRequired:1b,Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+0 cmd summon fox 14.0 160 8.0 {NoAI:1b,PersistenceRequired:1b,Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+0 cmd summon fox 14.0 160 14.0 {NoAI:1b,PersistenceRequired:1b,Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+
+case cubs_0 120
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd gamerule advance_time false
+0 cmd gamerule advance_weather false
+0 lean
+0 seed loose
+0 mode 0 creative
+0 at 0 17.5 182 17.5
+0 at 1 8.5 190 8.5
+0 at 2 8.5 190 8.5
+0 at 3 8.5 190 8.5
+0 cmd fill -10 159 -10 28 159 28 stone
+0 cmd fill -6 160 -6 22 162 -6 glass
+0 cmd fill -6 160 22 22 162 22 glass
+0 cmd fill -6 160 -6 -6 162 22 glass
+0 cmd fill 22 160 -6 22 162 22 glass
+0 herd polar_bear 6 3 160 {Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+0 cmd summon polar_bear 8.5 160 10.5 {Age:-24000,NoAI:1b}
+0 mode 0 survival
+0 cmd effect give P0 resistance infinite 255
+0 at 0 8.5 162.5 8.5
+0 cmd setblock 8 161 8 stone
+
+case cubs_1 120
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd gamerule advance_time false
+0 cmd gamerule advance_weather false
+0 lean
+0 seed loose
+0 mode 0 creative
+0 at 0 17.5 182 17.5
+0 at 1 8.5 190 8.5
+0 at 2 8.5 190 8.5
+0 at 3 8.5 190 8.5
+0 cmd fill -10 159 -10 28 159 28 stone
+0 cmd fill -6 160 -6 22 162 -6 glass
+0 cmd fill -6 160 22 22 162 22 glass
+0 cmd fill -6 160 -6 -6 162 22 glass
+0 cmd fill 22 160 -6 22 162 22 glass
+0 herd polar_bear 6 3 160 {Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+0 cmd summon polar_bear 8.5 160 10.5 {Age:-24000,NoAI:1b}
+0 mode 0 survival
+0 cmd effect give P0 resistance infinite 255
+0 at 0 8.5 162.5 8.5
+0 cmd setblock 8 161 8 stone
+
+case cubs_2 120
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd gamerule advance_time false
+0 cmd gamerule advance_weather false
+0 lean
+0 seed loose
+0 mode 0 creative
+0 at 0 17.5 182 17.5
+0 at 1 8.5 190 8.5
+0 at 2 8.5 190 8.5
+0 at 3 8.5 190 8.5
+0 cmd fill -10 159 -10 28 159 28 stone
+0 cmd fill -6 160 -6 22 162 -6 glass
+0 cmd fill -6 160 22 22 162 22 glass
+0 cmd fill -6 160 -6 -6 162 22 glass
+0 cmd fill 22 160 -6 22 162 22 glass
+0 herd polar_bear 6 3 160 {Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+0 cmd summon polar_bear 8.5 160 10.5 {Age:-24000,NoAI:1b}
+0 mode 0 survival
+0 cmd effect give P0 resistance infinite 255
+0 at 0 8.5 162.5 8.5
+0 cmd setblock 8 161 8 stone
+
+case cubs_3 120
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd gamerule advance_time false
+0 cmd gamerule advance_weather false
+0 lean
+0 seed loose
+0 mode 0 creative
+0 at 0 17.5 182 17.5
+0 at 1 8.5 190 8.5
+0 at 2 8.5 190 8.5
+0 at 3 8.5 190 8.5
+0 cmd fill -10 159 -10 28 159 28 stone
+0 cmd fill -6 160 -6 22 162 -6 glass
+0 cmd fill -6 160 22 22 162 22 glass
+0 cmd fill -6 160 -6 -6 162 22 glass
+0 cmd fill 22 160 -6 22 162 22 glass
+0 herd polar_bear 6 3 160 {Health:1000f,attributes:[{id:movement_speed,base:0.0},{id:max_health,base:1000.0}]}
+0 cmd summon polar_bear 8.5 160 10.5 {Age:-24000,NoAI:1b}
+0 mode 0 survival
+0 cmd effect give P0 resistance infinite 255
+0 at 0 8.5 162.5 8.5
+0 cmd setblock 8 161 8 stone

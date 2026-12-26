@@ -55,10 +55,10 @@ pub(super) static CREEPER: MobType = MobType {
         ..MobSounds::BLOCK
     },
     hooks: MobHooks {
-        avoids: Some((
-            6.,
-            &[companions::Companion::Cat, companions::Companion::Ocelot],
-        )),
+        avoids: Some((6., |mob| {
+            use companions::Companion::{Cat, Ocelot};
+            matches!(mob.ty.hooks.companion(), Some(Cat | Ocelot))
+        })),
         metadata: Some(metadata),
         read_field: Some(read),
         write_fields: Some(write),

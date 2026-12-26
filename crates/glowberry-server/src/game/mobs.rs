@@ -15,6 +15,7 @@ use crate::game::tables::{Cast, Stage, Who};
 use glowberry_data::enchantments::ValueKind;
 pub(super) mod hostile;
 pub(super) use hostile::mob_damage;
+pub(crate) mod armadillo;
 pub(super) mod bees;
 mod blaze;
 pub(crate) mod breeze;
@@ -27,6 +28,7 @@ mod dragon;
 mod eggs;
 mod enderman;
 mod farm;
+mod feud;
 pub(crate) mod fox;
 mod frog;
 mod frostbite;
@@ -41,8 +43,10 @@ mod leap;
 pub(crate) mod mannequin;
 mod mounts;
 mod nautilus;
+pub(crate) mod panda;
 mod phantom;
 pub(super) mod pickup;
+pub(crate) mod polar_bear;
 mod rabbit;
 mod ranged;
 #[cfg(test)]
@@ -1005,6 +1009,7 @@ impl Game {
             }
             return attack.cause.is_some();
         }
+        let amount = (mob.ty.hooks.braced).map_or(amount, |braced| braced(mob, amount));
         let arrow = matches!(source, "minecraft:arrow" | "minecraft:trident");
         let melee = enchanting::damage_tag(source, tags::damage_type::IS_PLAYER_ATTACK);
         let thrown = matches!(
@@ -1278,12 +1283,8 @@ impl Game {
         {
             mob.flee();
         }
-        // A blast pushes with its own impulse, so only direct hits knock back here.
-        if hurt.animate
-            && !kind.has(tags::damage_type::NO_KNOCKBACK)
-            && !self.launch_mob(slot, &blow)
-        {
-            self.knock_mob(slot, &attack);
+        if let Some(stung) = mob.ty.hooks.stung.filter(|_| !hurt.killed) {
+            stung(self, slot, kind);
         }
         let resented = !kind.has(tags::damage_type::NO_ANGER);
         if let Some((attacker, _)) = attack.cause {
@@ -1294,6 +1295,13 @@ impl Game {
             if let Some(struck) = self.entities.mob(slot).ty.hooks.struck {
                 struck(self, slot, attacker, attack.direct == Some(attacker));
             }
+        }
+        // A blast pushes with its own impulse, so only direct hits knock back here.
+        if hurt.animate
+            && !kind.has(tags::damage_type::NO_KNOCKBACK)
+            && !self.launch_mob(slot, &blow)
+        {
+            self.knock_mob(slot, &attack);
         }
         let armoured = absorbed > 0. && self.wear_wolf_armour(slot, absorbed.ceil() as u16);
         if hurt.animate {

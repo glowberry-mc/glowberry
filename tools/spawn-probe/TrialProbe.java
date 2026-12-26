@@ -51,7 +51,8 @@ import net.minecraft.world.phys.Vec3;
 /**
  * Runs the scripted plots in a file beside this one on whole vanilla ticks and records
  * what two or more players see, the saved block entity and the mobs and items
- * that appear. The world's random source is reseeded before every tick.
+ * that appear. The world's random source is reseeded before every tick. Set
+ * PROBE_SALT to a number for other rolls than the usual ones.
  */
 public final class TrialProbe {
     /** The block under test, at 8 160 8 unless the case names another place. */
@@ -71,6 +72,7 @@ public final class TrialProbe {
     static final Map<UUID, String> owners = new HashMap<>();
     static int mobs;
     static int drawn;
+    static final long SALT = Long.parseLong(System.getenv().getOrDefault("PROBE_SALT", "0"));
     static boolean noted, tracking, minding, seeded, charting, loose, lean, tied, hearing, listening, routing;
     static LegacyRandomSource random;
     static int beat;
@@ -260,7 +262,7 @@ public final class TrialProbe {
             if (!players.get(i).isDeadOrDying()) players.get(i).setHealth(20);
         }
         // A whole tick's draws then follow from its number alone.
-        if (seeded) random.setSeed(beat * 104729L + 31);
+        if (seeded) random.setSeed(beat * 104729L + 31 + SALT);
         world.tick(() -> true);
         for (var player : players) {
             player.connection.chunkSender.sendNextChunks(player);
@@ -361,7 +363,7 @@ public final class TrialProbe {
         var dead = new ArrayList<String>();
         Beat.add(world, () -> {
             lost(world, dead::add);
-            if (!seeded && !loose) random.setSeed(now[0] * 104729L + 31);
+            if (!seeded && !loose) random.setSeed(now[0] * 104729L + 31 + SALT);
         });
         Beat sampler = null;
         names.keySet().removeIf(id -> id.getMostSignificantBits() != 0);
@@ -698,6 +700,7 @@ public final class TrialProbe {
             // Runs the block's pending ticks now, however long they had left.
             case "ripen" -> world.getBlockState(SITE).tick(world, SITE, random);
             case "sneak" -> players.get(Integer.parseInt(f[0])).setShiftKeyDown(Boolean.parseBoolean(f[1]));
+            case "sprint" -> players.get(Integer.parseInt(f[0])).setSprinting(Boolean.parseBoolean(f[1]));
             // emit <x> <y> <z> <event> [player or mob]
             case "emit" -> {
                 var who = f.length < 5 ? null : entity(world, f[4]);
@@ -712,6 +715,7 @@ public final class TrialProbe {
                 for (var player : players) {
                     warn(player, 0, 0, 0);
                     player.setShiftKeyDown(false);
+                    player.setSprinting(false);
                     player.getAdvancements().revoke(avoided(world), "avoid_vibration");
                     for (var name : DELIVERIES) player.getAdvancements().revoke(advancement(world, "husbandry/" + name), name);
                     player.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.KNOCKBACK_RESISTANCE).setBaseValue(0);
@@ -775,7 +779,7 @@ public final class TrialProbe {
             case "aim" -> players.get(Integer.parseInt(f[0])).forceSetRotation(Float.parseFloat(f[1]), false, Float.parseFloat(f[2]), false);
             // punch <player> <entity type>
             case "punch" -> {
-                for (var entity : entities(world)) if (EntityType.getKey(entity.getType()).getPath().equals(f[1]))
+                for (var entity : entities(world)) if (EntityType.getKey(entity.getType()).getPath().equals(f[1]) || f[1].equals(names.get(entity.getUUID())))
                     players.get(Integer.parseInt(f[0])).connection.handleAttack(new ServerboundAttackPacket(entity.getId()));
             }
             case "discard" -> {
@@ -1007,7 +1011,7 @@ public final class TrialProbe {
         if (minding && !told.containsKey("at " + name)) {
             // What a mob does every so often is counted from its network id.
             lines.add("id " + name + " " + entity.getId());
-            if (!loose && entity instanceof Mob mob) mob.getRandom().setSeed(beat * 7919L + 17);
+            if (!loose && entity instanceof Mob mob) mob.getRandom().setSeed(beat * 7919L + 17 + SALT);
         }
         var where = EntityType.getKey(entity.getType()).getPath() + " " + entity.getX() + " " + entity.getY() + " " + entity.getZ()
             + " " + v.x + " " + v.y + " " + v.z + " " + entity.getYRot() + " " + entity.getXRot() + " " + entity.getYHeadRot()

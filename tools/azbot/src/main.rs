@@ -15,7 +15,8 @@
 //! With `--bees` it checks pollination, hive comparators, smoke and harvesting.
 //! With `--farm-animals` it checks milk, stew, dyeing, shearing and grazing.
 //! With `--allay-sniffer` an allay runs errands, dances and is copied.
-//! With `--goat-fox` a goat rams it and a fox carries off an emerald.
+//! With `--goat-fox` a goat rams it, a fox carries off an emerald, an armadillo
+//! gives up a scute and a panda sits down to eat.
 //! With `--happy-ghast` it raises a ghastling from a dried ghast and rides it.
 //! With `--farm` it tills and waters a plot, grows wheat and composts seeds.
 //! With `--transform` it checks tool transformations, honeycomb and wear.

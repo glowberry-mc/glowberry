@@ -23,7 +23,7 @@ fi
 if [[ ${1:-} == sniffers ]]; then
     exec "$here/../run-java.sh" "$here/../spawn-probe/TrialProbe.java" "$work" "$here/${2:-sniffers}.txt"
 fi
-if [[ ${1:-} == goats || ${1:-} == foxes ]]; then
+if [[ ${1:-} == goats || ${1:-} == foxes || ${1:-} == armadillos || ${1:-} == pandas || ${1:-} == polar-bears ]]; then
     exec "$here/../run-java.sh" "$here/../spawn-probe/TrialProbe.java" "$work" "$here/${2:-$1}.txt"
 fi
 if [[ ${1:-} == happy-ghasts ]]; then

@@ -813,3 +813,23 @@ fn check_inheritance(game: &mut Game, kind: &str, nbt: &str) {
     }
     panic!("unreachable child {nbt}");
 }
+
+#[test]
+fn a_creeper_looks_out_for_cats_only_when_it_makes_up_its_mind() {
+    let (_dir, mut watch) = super::super::replay::staged(
+        "case flee 12
+        0 cmd summon cat 8.5 160 8.5 {NoAI:1b}
+        0 cmd summon creeper 10.5 160 8.5 {}",
+    );
+    let [cat, slot] = ["E0", "E1"].map(|name| watch.find(name));
+    let game = &mut watch.replay.game;
+    assert!(game.entities.mob(slot).visiting().is_some());
+    game.entities.mob_mut(cat).pos[0] = 60.;
+    let mob = game.entities.mob_mut(slot);
+    mob.ticks += u32::from(mob.goal_update());
+    // It runs on in between, and then sees that the cat has gone.
+    assert!(game.companion_goal(slot, None).is_some());
+    game.entities.mob_mut(slot).ticks += 1;
+    assert!(game.companion_goal(slot, None).is_none());
+    watch.replay.game.world.shutdown();
+}

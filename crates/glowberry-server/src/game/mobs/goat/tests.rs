@@ -7,12 +7,11 @@ use super::*;
 use crate::{
     entity::{ITEMS, saved::StoredEntity},
     game::{
-        entity_chunks::tests::TestWorld,
         mobs::{
             allay::tests::{Watch, parsed},
-            replay::{Beliefs, Case, cases, differences, look_on, recorded, seen},
+            replay::{Beliefs, Case, cases, differences, look_on, recorded, seen, staged},
         },
-        trials::tests::{canonical, plots},
+        trials::tests::canonical,
     },
 };
 
@@ -228,16 +227,6 @@ fn matches_vanilla_goat_trace() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// Plays the first plot of a script to its end.
-fn staged(script: &str) -> (TestWorld, Watch) {
-    let (dir, mut watch) = Watch::open();
-    watch.replay.game.players[0].spawn_protection = 0;
-    let plot = &plots(script)[0];
-    let last = plot.name.parse().unwrap();
-    watch.play(plot, last, |_| {});
-    (dir, watch)
-}
-
 const READY: &str = r#"Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:5},"minecraft:long_jump_cooling_down":{value:4000}}}"#;
 
 #[test]
@@ -321,4 +310,33 @@ fn kids_take_after_a_parent_and_have_both_horns() {
     assert_eq!(screams([goat::SCREAMS; 2]), 1000);
     assert!((450..=570).contains(&screams([goat::SCREAMS, 0])));
     assert!((5..=40).contains(&screams([0; 2])));
+}
+
+#[test]
+fn a_goat_that_greets_somebody_has_nothing_new_to_show() {
+    let (_dir, mut watch) = staged("case 2 2\n0 cmd summon goat 8.5 160 8.5 {}");
+    let slot = watch.find("E0");
+    let game = &mut watch.replay.game;
+    let friend = Target {
+        feet: [8.5, 160., 16.5],
+        eyes: Some(161.62),
+        pursuit: None,
+    };
+    begin(game.entities.mob_mut(slot), Act::Greet, 50);
+    game.entities.mob_mut(slot).sync.dirty = false;
+    game.goat_idles(slot, Some(friend));
+    let mob = game.entities.mob_mut(slot);
+    assert_eq!((act(mob), timer(mob)), (Act::Greet, 49));
+    assert!(!mob.sync.dirty);
+    // Only a leap changes how it looks.
+    for (next, ticks, news) in [
+        (Act::Leap, 1, false),
+        (Act::Leap, 0, true),
+        (Act::Idle, 0, true),
+    ] {
+        mob.sync.dirty = false;
+        begin(mob, next, ticks);
+        assert_eq!(mob.sync.dirty, news, "{next:?} {ticks}");
+    }
+    watch.replay.game.world.shutdown();
 }

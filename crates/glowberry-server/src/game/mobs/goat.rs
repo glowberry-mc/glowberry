@@ -16,12 +16,11 @@ use glowberry_protocol::item::{Component, ComponentType, ComponentValue};
 use hostile::Shove;
 use leap::Leap;
 use vanilla::goat::{self, Act, act, begin, count_down, noise, set_leap_rest, set_ram_rest, timer};
-use wander::{face, walk};
+use wander::{MEETING, face, walk};
 
 #[cfg(test)]
 mod tests;
 
-const STROLL: [i64; 2] = [10, 7];
 const CROUCH: u8 = 40;
 const LEAP_REACH: i32 = 5;
 
@@ -129,43 +128,17 @@ impl Game {
 
     /// Strolls, goes up to somebody nearby or stands about for a bit.
     fn goat_idles(&mut self, slot: Slot, onlooker: Option<Target>) -> Option<Target> {
-        let mob = self.entities.mob_mut(slot);
-        if act(mob) == Act::Greet {
-            let near = onlooker.filter(|t| distance_squared(mob.pos, t.feet) > 9.);
-            if let Some(friend) = near.filter(|_| count_down(mob) > 0) {
-                return Some(Target {
-                    pursuit: Some(Pursuit::Visit {
-                        speed: 1.,
-                        close: 3.,
-                    }),
-                    ..friend
-                });
-            }
-            begin(mob, Act::Idle, 0);
-        }
-        if timer(mob) > 0 {
-            count_down(mob);
-        } else {
-            let whims = if onlooker.is_some() { 3 } else { 2 };
-            let whim = self.rng.below(whims);
-            let strolls = whim == 0 && !self.entities.mob(slot).has_path();
-            let place = strolls.then(|| self.stroll_place(slot, STROLL)).flatten();
-            let mob = self.entities.mob_mut(slot);
-            if let Some(to) = place {
-                self.sets_off(slot, to, Errand::Amble);
-            } else if whim == 2 && !mob.has_path() {
-                begin(mob, Act::Greet, 100);
-            } else {
-                goat::set_timer(mob, 30 + self.rng.below(31) as u8);
-            }
-        }
         let mob = self.entities.mob(slot);
-        let mut target = walk(mob, 1.);
-        if let Some(friend) = onlooker.filter(|_| !mob.has_path()) {
-            target = Target {
-                pursuit: target.pursuit,
-                ..friend
-            };
+        let clock = timer(mob) + if act(mob) == Act::Greet { MEETING } else { 0 };
+        let (target, clock) = self.mills_about(slot, onlooker, clock);
+        let mob = self.entities.mob_mut(slot);
+        if clock > MEETING {
+            begin(mob, Act::Greet, clock - MEETING);
+        } else {
+            if act(mob) == Act::Greet {
+                begin(mob, Act::Idle, 0);
+            }
+            goat::set_timer(mob, clock);
         }
         Some(target)
     }

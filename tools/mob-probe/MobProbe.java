@@ -8080,8 +8080,8 @@ public final class MobProbe {
 
     static void wildlifeSpawns(ServerLevel world) throws Exception {
         var floors = List.of(Blocks.GRASS_BLOCK, Blocks.SNOW, Blocks.SNOW_BLOCK, Blocks.POWDER_SNOW, Blocks.STONE, Blocks.PACKED_ICE, Blocks.GRAVEL,
-            Blocks.PODZOL, Blocks.COARSE_DIRT, Blocks.DIRT, Blocks.MYCELIUM, Blocks.MOSS_BLOCK, Blocks.SAND, Blocks.RED_SAND, Blocks.TERRACOTTA);
-        for (var type : List.of(EntityTypes.GOAT, EntityTypes.FOX, EntityTypes.ARMADILLO)) {
+            Blocks.PODZOL, Blocks.COARSE_DIRT, Blocks.DIRT, Blocks.MYCELIUM, Blocks.MOSS_BLOCK, Blocks.SAND, Blocks.RED_SAND, Blocks.TERRACOTTA, Blocks.ICE, Blocks.BLUE_ICE);
+        for (var type : List.of(EntityTypes.GOAT, EntityTypes.FOX, EntityTypes.ARMADILLO, EntityTypes.PANDA, EntityTypes.POLAR_BEAR)) {
             dump.printf("mob %s%n", BuiltInRegistries.ENTITY_TYPE.getKey(type));
             var point = new BlockPos(8, 80, 8);
             world.setBlock(point.below(), Blocks.GRASS_BLOCK.defaultBlockState(), 2);
@@ -8095,8 +8095,19 @@ public final class MobProbe {
                     world.setBlock(point.above(up), Blocks.AIR.defaultBlockState(), 18);
                 }
             groups(world, type, floors, tag -> type == EntityTypes.GOAT ? "" + tag.getBooleanOr("IsScreamingGoat", false)
+                : type == EntityTypes.PANDA ? tag.getStringOr("MainGene", "-") + ":" + tag.getStringOr("HiddenGene", "-") + ":" + tag.getFloatOr("Health", 0)
+                    + ":" + bases(tag)
                 : tag.getStringOr("Type", "-") + ":" + tag.getCompoundOrEmpty("equipment").getCompoundOrEmpty("mainhand").getStringOr("id", ""));
         }
+    }
+
+    /** The attribute bases a mob saves, in the order it saves them. */
+    static String bases(CompoundTag tag) {
+        var bases = new StringBuilder();
+        for (var entry : tag.getListOrEmpty("attributes"))
+            bases.append(((CompoundTag) entry).getStringOr("id", "").replace("minecraft:", "")).append('=')
+                .append(((CompoundTag) entry).getDoubleOr("base", 0)).append(';');
+        return bases.toString();
     }
 
     /** Where a mob may spawn, its packs in every biome and 32 of its largest groups in each. */
@@ -8117,10 +8128,18 @@ public final class MobProbe {
             return SpawnPlacements.isSpawnPositionOk(type, level, point)
                 && SpawnPlacements.checkSpawnRules(type, level, EntitySpawnReason.NATURAL, point, RandomSource.create(42));
         };
-        for (var floor : floors) {
-            world.setBlockAndUpdate(point.below(), floor.defaultBlockState());
-            for (int light : new int[]{0, 8, 9, 15})
-                dump.printf("floor %s %d %b%n", BuiltInRegistries.BLOCK.getKey(floor), light, allowed.test(light));
+        // Bears take ice for ground in some biomes.
+        for (String biome : type == EntityTypes.POLAR_BEAR ? List.of("snowy_plains", "ice_spikes", "frozen_ocean", "deep_frozen_ocean") : List.of("")) {
+            if (!biome.isEmpty()) {
+                world.getServer().getCommands().performPrefixedCommand(world.getServer().createCommandSourceStack().withSuppressedOutput(),
+                    "fillbiome 0 76 0 15 83 15 " + biome);
+                dump.printf("in minecraft:%s%n", biome);
+            }
+            for (var floor : floors) {
+                world.setBlockAndUpdate(point.below(), floor.defaultBlockState());
+                for (int light : new int[]{0, 8, 9, 15})
+                    dump.printf("floor %s %d %b%n", BuiltInRegistries.BLOCK.getKey(floor), light, allowed.test(light));
+            }
         }
         for (var biome : world.registryAccess().lookupOrThrow(Registries.BIOME).listElements().toList()) {
             var attr = biome.value().getAttributes().get(net.minecraft.world.attribute.EnvironmentAttributes.NATURAL_MOB_SPAWNS);

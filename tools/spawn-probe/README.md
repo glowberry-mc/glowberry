@@ -500,7 +500,7 @@ the others are babies with its coat. They still draw their own coat rolls.
 Sand, grass, snow blocks and stone are tested at light 0, 8, 9 and 15.
 The replay checks sky and block light separately.
 
-## Goats and foxes
+## Goats, foxes, armadillos, pandas and polar bears
 
 ```sh
 tools/spawn-probe/run.sh wildlife-spawns > "$ref/wildlife-spawns.txt"
@@ -509,7 +509,9 @@ GLOWBERRY_WILDLIFE_SPAWNS="$ref/wildlife-spawns.txt" cargo test -p glowberry-ser
 
 This records every biome's packs, groups and floors the way `rabbit-spawns`
 does. Each member adds what sets it apart: whether a goat screams, a fox's coat
-and what it has in its mouth. The third and later foxes of a group are young.
+and what it has in its mouth, a panda's two genes. The third and later foxes of a
+group are young, and so is every polar bear but the first. Polar bears take the
+grass of cold plains and only the ice of frozen oceans.
 
 ## Spawn eggs
 

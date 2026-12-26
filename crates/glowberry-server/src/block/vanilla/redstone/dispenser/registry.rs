@@ -24,6 +24,7 @@ pub(super) enum Action<'a> {
     Bottle,
     Mud,
     Shear,
+    Brush,
     Grow,
     Equip,
     Swallow,
@@ -65,7 +66,8 @@ impl<'a> Action<'a> {
             ),
             "charge_respawn_anchor" => Self::Charge,
             "equip_sulfur_cube" => Self::Swallow,
-            "brush_armadillo" | "equip_chest" => Self::Unavailable,
+            "brush_armadillo" => Self::Brush,
+            "equip_chest" => Self::Unavailable,
             "spawn_wither_from_wither_skeleton_skull" => Self::Wither,
             _ => return None,
         })
@@ -124,7 +126,7 @@ pub(super) fn actions(stack: &ItemStack) -> impl Iterator<Item = Action<'_>> {
     };
     // A failed target leaves the world unchanged. Trying it again cannot
     // help, and inline lists must not nest an unbounded number of callbacks.
-    let mut tried = [false; 5];
+    let mut tried = [false; 6];
     list.and_then(Tag::as_list)
         .unwrap_or_default()
         .iter()
@@ -136,6 +138,7 @@ pub(super) fn actions(stack: &ItemStack) -> impl Iterator<Item = Action<'_>> {
                 Action::Shear => 2,
                 Action::Swallow => 3,
                 Action::Ignite => 4,
+                Action::Brush => 5,
                 _ => return true,
             };
             !std::mem::replace(&mut tried[index], true)
