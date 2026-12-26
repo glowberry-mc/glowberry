@@ -300,20 +300,23 @@ impl Saved {
     fn document(&self) -> Vec<u8> {
         let tree = self.tree;
         let mut doc = self.extra.as_deref().cloned().unwrap_or_else(|| json!({}));
+        // A known advancement may have only unknown criteria left after a revoke.
+        for (id, value) in doc.as_object_mut().unwrap() {
+            if let Some(i) = tree.find(id) {
+                value["done"] = self.done(i).into();
+            }
+        }
         doc["DataVersion"] = WORLD_VERSION.into();
-        let mut at = 0;
-        for i in 0..tree.count() as u16 {
+        let mut earned = self.earned.ones().enumerate().peekable();
+        while let Some(&(_, first)) = earned.peek() {
+            let i = tree.advancement_for_criterion(first);
             let entry = tree.get(i);
-            let mut any = false;
-            for c in entry.criteria().filter(|&c| self.has(c)) {
-                doc[entry.id()]["criteria"][tree.criterion_name(c)] =
-                    self.dates.get(at).format().into();
-                at += 1;
-                any = true;
+            let progress = &mut doc[entry.id()];
+            let end = entry.criteria().end;
+            while let Some((at, c)) = earned.next_if(|&(_, c)| c < end) {
+                progress["criteria"][tree.criterion_name(c)] = self.dates.get(at).format().into();
             }
-            if any || doc.get(entry.id()).is_some() {
-                doc[entry.id()]["done"] = self.done(i).into();
-            }
+            progress["done"] = self.done(i).into();
         }
         serde_json::to_vec_pretty(&doc).unwrap()
     }
@@ -355,6 +358,29 @@ impl Saved {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn revoking_known_progress_keeps_unknown_criteria_and_advancements() {
+        let id = "minecraft:story/root";
+        let date = "2025-01-01 00:00:00 -0330";
+        let mut doc = json!({
+            "DataVersion": WORLD_VERSION,
+            (id): {"criteria": {"crafting_table": date, "other": date}, "done": true},
+            "example:missing": {"criteria": {"other": date}, "done": true},
+        });
+        let bytes = serde_json::to_vec_pretty(&doc).unwrap();
+        let mut saved = Saved::decode(Ok(Some(&bytes)));
+        assert_eq!(saved.encode().unwrap(), bytes);
+
+        let root = saved.tree.get(saved.tree.find(id).unwrap());
+        assert!(saved.set(root.criteria().start, None));
+        doc[id]["criteria"] = json!({"other": date});
+        doc[id]["done"] = false.into();
+        assert_eq!(
+            saved.encode().unwrap(),
+            serde_json::to_vec_pretty(&doc).unwrap()
+        );
+    }
 
     #[test]
     fn date_indices_widen_and_shrink_across_revocations() {
