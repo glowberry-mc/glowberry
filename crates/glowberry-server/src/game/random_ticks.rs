@@ -24,22 +24,56 @@ impl Game {
             return;
         }
 
+        self.for_each_random_tick_chunk(|game, pos| game.random_tick_chunk(pos, speed));
+    }
+
+    fn for_each_random_tick_chunk(&mut self, mut tick: impl FnMut(&mut Self, ChunkPos)) {
         let radius = i32::from(self.shared.config.simulation_distance.get()).min(8);
+        let mut nearby = Vec::new();
         for index in 0..self.players.len() {
-            if self.players[index].game_mode == GameMode::Spectator {
+            let player = &self.players[index];
+            if player.game_mode == GameMode::Spectator {
                 continue;
             }
-            let centre = self.players[index].view.center;
+            let centre = player.view.center;
+            if self.players[..index].last().is_some_and(|prev| {
+                prev.game_mode != GameMode::Spectator
+                    && prev.view.center == centre
+                    && prev.position[0] == player.position[0]
+                    && prev.position[2] == player.position[2]
+            }) {
+                continue;
+            }
+            // Only intersecting view squares can share a chunk. Random ticks can
+            // lift players but don't move their view centres. Find overlaps lazily
+            // so a crowd at spawn usually needs just one earlier player.
+            nearby.clear();
+            let mut earlier = (0..index).rev();
             for x in centre.x - radius..=centre.x + radius {
-                for z in centre.z - radius..=centre.z + radius {
+                'chunks: for z in centre.z - radius..=centre.z + radius {
                     let pos = ChunkPos { x, z };
-                    if random_ticks_here(&self.players[index], pos, radius)
-                        && !self.players[..index]
+                    if !random_ticks_here(&self.players[index], pos, radius)
+                        || nearby
                             .iter()
-                            .any(|player| random_ticks_here(player, pos, radius))
+                            .any(|&i| random_ticks_here(&self.players[i], pos, radius))
                     {
-                        self.random_tick_chunk(pos, speed);
+                        continue;
                     }
+                    for i in earlier.by_ref() {
+                        let player = &self.players[i];
+                        let prev = player.view.center;
+                        if prev.x.abs_diff(centre.x) > (2 * radius) as u32
+                            || prev.z.abs_diff(centre.z) > (2 * radius) as u32
+                            || player.game_mode == GameMode::Spectator
+                        {
+                            continue;
+                        }
+                        nearby.push(i);
+                        if random_ticks_here(player, pos, radius) {
+                            continue 'chunks;
+                        }
+                    }
+                    tick(self, pos);
                 }
             }
         }
@@ -48,7 +82,7 @@ impl Game {
             if !self.players.iter().any(|player| {
                 player.game_mode != GameMode::Spectator && random_ticks_here(player, pos, radius)
             }) {
-                self.random_tick_chunk(pos, speed);
+                tick(self, pos);
             }
         }
     }
@@ -187,4 +221,48 @@ fn random_ticks_here(player: &Player, pos: ChunkPos, radius: i32) -> bool {
         && pos.z.abs_diff(centre.z) <= radius as u32
         && (x - f64::from(pos.x * 16 + 8)).powi(2) + (z - f64::from(pos.z * 16 + 8)).powi(2)
             < 128.0_f64.powi(2)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::entity_chunks::tests::{TestWorld, join_probe, open_game};
+
+    #[test]
+    fn overlapping_views_tick_each_chunk_in_first_player_order() {
+        let dir = TestWorld(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
+        let mut game = open_game(&dir.0);
+        let centres = [0, 0, -8, 8, 40, 0, 0, 1, 1];
+        for x in centres {
+            join_probe(&mut game, [f64::from(x * 16) + 0.5, 64., 8.]);
+            let player = game.players.last_mut().unwrap();
+            player.view.center = ChunkPos { x, z: 0 };
+            player.game_mode = GameMode::Survival;
+        }
+        game.players[0].game_mode = GameMode::Spectator;
+        game.players[6].position[0] = 15.5;
+        game.world.forced.set(ChunkPos { x: 0, z: 0 }, true);
+        game.world.forced.set(ChunkPos { x: 60, z: 0 }, true);
+
+        for radius in [4, 8] {
+            game.shared.config.simulation_distance.set(radius as u8);
+            let mut expected = Vec::new();
+            let mut seen = std::collections::HashSet::new();
+            for player in &game.players {
+                let centre = player.view.center;
+                for x in centre.x - radius..=centre.x + radius {
+                    for z in centre.z - radius..=centre.z + radius {
+                        let pos = ChunkPos { x, z };
+                        if random_ticks_here(player, pos, radius) && seen.insert(pos) {
+                            expected.push(pos);
+                        }
+                    }
+                }
+            }
+            expected.push(ChunkPos { x: 60, z: 0 });
+            let mut actual = Vec::new();
+            game.for_each_random_tick_chunk(|_, pos| actual.push(pos));
+            assert_eq!(actual, expected);
+        }
+    }
 }
