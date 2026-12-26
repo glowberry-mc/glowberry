@@ -319,8 +319,8 @@ add worldgen 'for d in "" "nether all" "end all"; do tools/worldgen-harness/run.
 strip="sed 's/^\[[^]]*\] \[[^]]*\]: \[STDOUT\]: //'"
 add features "for c in seeds order mth ellipsoids reach simplex states; do tools/feature-probe/run.sh \$c | $strip > \$D/\$c.txt; done; mkdir -p \$D/places; for f in \$repo/tools/feature-probe/places/*.txt; do tools/feature-probe/run.sh places \$f | $strip > \$D/places/\$(basename \$f .txt).out; done" \
     'GLOWBERRY_FEATURE_PROBE=$D' '-p glowberry-features seeds_dump order_matches ellipsoids_match reach_matches shapes_match noise:: trig:: places_match'
-add end-starts "mkdir -p \$D/starts; PROBE_DIMENSION=the_end tools/structure-probe/run.sh starts 42 -256 -256 255 255 all pieces | $strip > \$D/starts/end_42.txt" \
-    'GLOWBERRY_STRUCTURE_PROBE=$D GLOWBERRY_STRUCTURE_ONLY=end_city' '-p glowberry-structures starts_match'
+add end-cities "mkdir -p \$D/starts \$D/place; export PROBE_DIMENSION=the_end PROBE_BIOME=minecraft:end_highlands GLOWBERRY_PROBE_WORK=\$D/work; tools/structure-probe/run.sh starts 42 -256 -256 255 255 all pieces | $strip > \$D/starts/end_42.txt; tools/structure-probe/run.sh place minecraft:end_city 1..512 3 5 'end_stone*65' none | $strip > \$D/place/end_city.txt" \
+    'GLOWBERRY_STRUCTURE_PROBE=$D GLOWBERRY_STRUCTURE_ONLY=end_city' '-p glowberry-structures starts_match places_match'
 add structures "tools/structure-probe/places.sh \$D; tools/structure-probe/run.sh rotations | $strip > \$D/rotations.txt; tools/structure-probe/run.sh rings minecraft:strongholds 42 | $strip > \$D/rings.txt" \
     'GLOWBERRY_STRUCTURE_PROBE=$D' '-p glowberry-structures places_match rings_match states_match'
 

@@ -28,6 +28,9 @@ static OPENS: AtomicU32 = AtomicU32::new(0);
 static CREDITS: AtomicU32 = AtomicU32::new(0);
 static EYES: AtomicU32 = AtomicU32::new(0);
 static CRYSTAL: AtomicBool = AtomicBool::new(false);
+static SENTRY: AtomicBool = AtomicBool::new(false);
+static FRAME: AtomicBool = AtomicBool::new(false);
+static CITY: AtomicBool = AtomicBool::new(false);
 static DRAGON: AtomicBool = AtomicBool::new(false);
 static SHATTERED: AtomicBool = AtomicBool::new(false);
 static DROPPED: AtomicBool = AtomicBool::new(false);
@@ -46,6 +49,14 @@ pub(super) async fn handle(bot: Client, event: Event, check_eye: bool) -> eyre::
             ClientboundGamePacket::GameEvent(event) if event.event == EventType::WinGame => {
                 CREDITS.fetch_add(1, Relaxed);
             }
+            ClientboundGamePacket::UpdateAdvancements(update) => {
+                if update.progress.iter().any(|(id, criteria)| {
+                    id.to_string() == "minecraft:end/find_end_city"
+                        && criteria.values().any(|c| c.date.is_some())
+                }) {
+                    CITY.store(true, Relaxed);
+                }
+            }
             ClientboundGamePacket::LevelEvent(event) => match event.event_type {
                 1503 => {
                     FILLS.fetch_add(1, Relaxed);
@@ -62,6 +73,8 @@ pub(super) async fn handle(bot: Client, event: Event, check_eye: bool) -> eyre::
                 EntityKind::EndCrystal if entity.position == Vec3::new(33.5, 77.0, -24.5) => {
                     CRYSTAL.store(true, Relaxed);
                 }
+                EntityKind::Shulker => SENTRY.store(true, Relaxed),
+                EntityKind::ItemFrame => FRAME.store(true, Relaxed),
                 EntityKind::EnderDragon => DRAGON.store(true, Relaxed),
                 EntityKind::EyeOfEnder => {
                     EYES.fetch_add(1, Relaxed);
@@ -279,6 +292,24 @@ async fn check_end(bot: &Client, check_eye: bool) -> eyre::Result<()> {
         CRYSTAL.store(false, Relaxed);
         // The dragon leaves a creative player alone.
         bot.write_command_packet("gamemode creative @s");
+        if trip == 0 && !check_eye {
+            // The seed 42 city at chunk (3, -115) has a westbound ship.
+            bot.write_command_packet("tp @s 12.5 130 -1831.5");
+            wait(bot, "Missing city ship, frame or shulker", || {
+                Ok(SENTRY.load(Relaxed)
+                    && FRAME.load(Relaxed)
+                    && block(bot, BlockPos::new(28, 131, -1832))? == Some(BlockKind::BrewingStand))
+            })
+            .await?;
+            wait(bot, "Missing End city advancement", || {
+                Ok(CITY.load(Relaxed))
+            })
+            .await?;
+            println!(
+                "[{}] visited the ship and earned the End city advancement",
+                bot.username()
+            );
+        }
         bot.write_command_packet("tp @s 5.5 68 0.5");
         let mut exit = None;
         wait(bot, "No generated exit on the central island", || {

@@ -15,7 +15,9 @@ the old one.
 Run `tools/azbot/run-end.sh --end <server> <bot>` from the repository root
 to check both trips through an End portal. The [End test](src/end.rs)
 checks the obsidian platform, End stone, a crystal on its spike and the
-closed fountain. It kills the dragon with a command, enters the exit it opens
+closed fountain. In `--end` it visits a ship, checks the brewing stand, item
+frame and shulker, and earns the End city advancement. It kills the dragon
+with a command, enters the exit it opens
 and acknowledges the credits. The second trip skips them. Use `--end-eye` to check a thrown eye on a normal
 world as well. The [dragon test](src/dragon.rs) stays for the fight: the bar, a
 crystal, the kill and what it leaves, then a gateway both ways after a restart.

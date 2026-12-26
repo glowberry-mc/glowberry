@@ -85,7 +85,7 @@ players, so the dragon fight never puts down an exit fountain.
 The [End bot](../tools/azbot/README.md) checks the live exit and a crystal
 on both trips. The [explosion probe](../tools/explosion-probe/README.md#end-crystals-and-the-exit)
 records the saved fight state, crystal packets and blast.
-Leave structures off for terrain parity. Glowberry does not start End cities.
+For a city and its ship, run `cargo xtask worlddiff --dimension the_end --structures --seed 42 --center 3,-115 --radius 3`.
 
 On 2026-12-14 the four recorded-order commands above matched all
 65,536,000 block states and block biomes across 1,000 chunks. The four

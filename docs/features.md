@@ -78,9 +78,9 @@ With `GLOWBERRY_EXPERIMENTAL_END=true`, stepping into the portal takes you to th
 
 Use a glass bottle near a cloud left by the dragon to collect dragon's breath. Each bottle takes half a block off its radius. In Creative you keep the empty bottle too.
 
-Shulkers from spawn eggs or `/summon` cling to floors, walls and ceilings. You can stand on a shell, and its opening lid can push you. A closed shell stops arrows. Shoot down its homing bullets or block them with a shield to avoid Levitation. A bullet that hits an open shulker can leave a second one behind when it teleports. Shulkers survive Peaceful, but their bullets disappear.
+Shulkers from cities, spawn eggs or `/summon` cling to floors, walls and ceilings. You can stand on a shell, and its opening lid can push you. A closed shell stops arrows. Shoot down its homing bullets or block them with a shield to avoid Levitation. A bullet that hits an open shulker can leave a second one behind when it teleports. Shulkers survive Peaceful, but their bullets disappear.
 
-Beyond the void ring are the outer islands, chorus plants and return gateways. End cities are still to come.
+Beyond the void ring are the outer islands, chorus plants and return gateways. Use `/locate structure minecraft:end_city` to find a city in the End highlands or midlands. Shulkers guard its towers and treasure. Some cities have a ship with a dragon head on the bow, healing potions and an elytra in an item frame. Enter a city or its ship to earn The City at the End of the Game.
 
 Use a fresh test world. Previously saved void chunks stay void. A world that an older Glowberry opened the End in counts as one where the dragon is already dead, as it does in vanilla: respawn it with four crystals.
 
@@ -199,7 +199,7 @@ Current redstone limits:
 - **Test blocks.** Operators in creative can place and edit start, log, fail and accept blocks. They keep their messages and power through a restart. Log blocks write to the server log when power arrives.
 - **Debug queries.** Operators in creative can inspect entity and block entity data in loaded chunks. Replies over 1 MiB are dropped.
 - **Unloaded chunks.** An edit whose corners are loaded waits for the chunks between them while the game carries on, up to 512 chunks. Vanilla stops its tick for them. If a chunk under the edit can't be read from disk, the command says so and changes nothing.
-- **Current limits.** `/place` says so and changes nothing for desert wells, bonus chests, end cities, any structure in the End, and features written out in the command. Templates from data packs can't be placed yet. Test instance blocks and `/test` are missing. Fail and accept blocks record their input but have no test to report it to.
+- **Current limits.** `/place` says so and changes nothing for desert wells, bonus chests and features written out in the command. In the End, `/place structure` supports only End cities. Templates from data packs can't be placed yet. Test instance blocks and `/test` are missing. Fail and accept blocks record their input but have no test to report it to.
 - **Saved structures.** Reading or writing a file takes a tick or more, where vanilla stops until the disk is done. A structure holds up to 1,048,576 blocks and its file up to 64 MiB once unpacked. One saved by an older Minecraft version isn't upgraded, so blocks renamed since then come out as air. Size detection only finds corners in loaded chunks. A structure that only redstone saved lives in memory, as in vanilla, but at most about 2 MiB of them are kept.
 
 ## Data and item commands
