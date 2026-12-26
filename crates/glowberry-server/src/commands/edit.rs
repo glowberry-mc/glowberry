@@ -442,6 +442,7 @@ fn put(
     pos: BlockPos,
     state: BlockState,
     data: Option<&Compound>,
+    occupied: Option<bool>,
     flags: u32,
 ) -> bool {
     let changed = act(game, Some(pos), |level| {
@@ -454,6 +455,10 @@ fn put(
         } else {
             shaped
         };
+        // Only an omitted occupancy takes its value from the other half.
+        let state = occupied
+            .and_then(|value| state.with(glowberry_data::property::OCCUPIED, value))
+            .unwrap_or(state);
         level.set_block(pos, state, flags)
     });
     changed | data.is_some_and(|data| load(game, pos, data))
@@ -470,14 +475,14 @@ fn announce(game: &mut Game, pos: BlockPos) {
     });
 }
 
-fn block_argument(ctx: &Context<'_>) -> (BlockState, Option<Box<Compound>>) {
+fn block_argument(ctx: &Context<'_>) -> arguments::BlockInput {
     match ctx.get("block") {
-        Some(Argument::BlockState(state, data)) => {
-            let mut data = data.clone();
-            if let Some(data) = &mut data {
+        Some(Argument::BlockState(block)) => {
+            let mut block = block.clone();
+            if let Some(data) = &mut block.data {
                 arguments::item_names(data);
             }
-            (*state, data)
+            block
         }
         _ => unreachable!(),
     }
@@ -485,7 +490,7 @@ fn block_argument(ctx: &Context<'_>) -> (BlockState, Option<Box<Compound>>) {
 
 fn setblock(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
     let pos = resolve_block_pos(game, source, ctx, "pos").expect("pos argument");
-    let (state, data) = block_argument(ctx);
+    let block = block_argument(ctx);
     check_pos_loaded(game, pos)?;
     if game.world.failed_to_load(ChunkPos::of_block(pos)) {
         return Err(CommandError::new(UNREADABLE));
@@ -500,7 +505,15 @@ fn setblock(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Co
     }
     let strict = ctx.has_literal("strict");
     let flags = if strict { flags::STRICT } else { flags::SEND };
-    if !put(game, pos, state, data.as_deref(), flags) && !destroy {
+    if !put(
+        game,
+        pos,
+        block.state,
+        block.data.as_deref(),
+        block.occupied,
+        flags,
+    ) && !destroy
+    {
         return Err(failed());
     }
     if !strict {
@@ -529,6 +542,7 @@ struct Fill {
     area: Area,
     state: BlockState,
     data: Option<Box<Compound>>,
+    occupied: Option<bool>,
     pick: Pick,
     inside: Inside,
     destroy: bool,
@@ -542,11 +556,12 @@ fn fill(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Comman
     check_pos_loaded(game, to)?;
     let area = Area::new(from, to);
     check_volume(game, &area, "commands.fill.toobig")?;
-    let (state, data) = block_argument(ctx);
+    let block = block_argument(ctx);
     let work = Fill {
         area,
-        state,
-        data,
+        state: block.state,
+        data: block.data,
+        occupied: block.occupied,
         pick: if ctx.has_literal("keep") {
             Pick::Air
         } else {
@@ -593,7 +608,7 @@ impl Fill {
                 false => (self.state, self.data.as_deref()),
             };
             let broke = self.destroy && game.demolish(pos);
-            if put(game, pos, state, data, flags) || broke {
+            if put(game, pos, state, data, self.occupied, flags) || broke {
                 count += 1;
                 if !self.strict {
                     unheard.set(index);

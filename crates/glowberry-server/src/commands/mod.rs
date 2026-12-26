@@ -71,7 +71,9 @@ pub(super) use writing::{decorate, resolve_book, resolve_words};
 
 use std::{borrow::Cow, rc::Rc, sync::Arc};
 
-use glowberry_data::{BlockState, definitions::Kind};
+#[cfg(test)]
+use glowberry_data::BlockState;
+use glowberry_data::definitions::Kind;
 use glowberry_protocol::{
     Text, encode,
     item::ItemStack,
@@ -119,10 +121,10 @@ pub(super) fn probe_tag(snbt: &str) -> glowberry_nbt::Compound {
 }
 
 #[cfg(test)]
-pub(super) fn probe_block(text: &str) -> glowberry_data::BlockState {
+pub(super) fn probe_block(text: &str) -> BlockState {
     arguments::parse_block_state(&mut Cursor::new(text, 0))
         .unwrap_or_else(|e| panic!("{} in {text}", e.key))
-        .0
+        .state
 }
 
 #[cfg(test)]
@@ -1543,7 +1545,7 @@ enum Argument<'a> {
     Horizontal(Coordinates<2>),
     /// A block column. The height is always relative.
     Column(Coordinates<3>),
-    BlockState(BlockState, Option<Box<glowberry_nbt::Compound>>),
+    BlockState(arguments::BlockInput),
     BlockPredicate(BlockPredicate),
     Particle(i32, String),
     Eyes(bool),
@@ -1825,10 +1827,7 @@ fn parse_arg<'a>(
             Argument::Position(Coordinates::parse(reader, auto_center)?)
         }
         CommandArgument::Rotation => Argument::Rotation(Coordinates::parse(reader, false)?),
-        CommandArgument::BlockState => {
-            let (state, nbt) = arguments::parse_block_state(reader)?;
-            Argument::BlockState(state, nbt)
-        }
+        CommandArgument::BlockState => Argument::BlockState(arguments::parse_block_state(reader)?),
         CommandArgument::BlockPredicate => Argument::BlockPredicate(BlockPredicate::parse(reader)?),
         CommandArgument::ResourceOrTag(registry) => {
             let tag = reader.eat('#');
