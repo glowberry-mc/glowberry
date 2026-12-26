@@ -3341,9 +3341,12 @@ impl Game {
             self.world.set_views(views);
         }
         self.world.request_forced();
+        // No chunk changes between players. Release our references before unloading.
+        let mut shared = Vec::new();
         for i in 0..self.players.len() {
-            self.send_chunks(i);
+            self.send_chunks(i, &mut shared);
         }
+        drop(shared);
 
         let now = Instant::now();
         let mut timed_out = Vec::new();
@@ -3470,7 +3473,8 @@ impl Game {
 
     /// Sends the next batch of chunks if the client is keeping up. Chunks
     /// still loading wait for a later tick; the nearest ready ones go first.
-    fn send_chunks(&mut self, index: usize) {
+    fn send_chunks(&mut self, index: usize, shared: &mut Vec<(ChunkPos, Bytes)>) {
+        let more_players = index + 1 < self.players.len();
         let player = &mut self.players[index];
         let Player { chunks, out, .. } = player;
         if chunks.pending.is_empty()
@@ -3489,7 +3493,16 @@ impl Game {
                 if batch_size == 0 {
                     out.send(encode(&play::ChunkBatchStart));
                 }
-                out.send(encode(&ChunkPacket { pos, chunk }));
+                if let Some((_, body)) = shared.iter().find(|(at, _)| *at == pos) {
+                    out.send(body.clone());
+                } else {
+                    let body = encode(&ChunkPacket { pos, chunk });
+                    // Bound both the search and the bytes held for disjoint views.
+                    if more_players && shared.len() < 32 && body.len() <= 128 * 1024 {
+                        shared.push((pos, body.clone()));
+                    }
+                    out.send(body);
+                }
                 chunks.pending.remove(i);
                 chunks.sent.insert(pos);
                 batch_size += 1;
@@ -3803,6 +3816,61 @@ pub(crate) mod tests {
         game.finish_dimension_tick();
         drop_stack(&mut game);
         assert_eq!(game.entities.len(), 76);
+    }
+
+    #[test]
+    fn chunk_batches_share_only_this_ticks_data_and_respect_backpressure() {
+        let (_dir, mut game, mut alice) = joined_game();
+        let mut bob = join_reader(&mut game, 2, "bob");
+        let mut slow = join_reader(&mut game, 3, "slow");
+        drop(join_reader(&mut game, 4, "gone"));
+        let pos = game.players[0].view.center;
+        entity_chunks::tests::load(&mut game, pos);
+        for player in &mut game.players {
+            player.chunks.chunks_per_tick = 1.0;
+        }
+        game.players[2].out.send(Bytes::from(vec![0; 1024 * 1024]));
+
+        let first_chunk = |reader: &mut OutboundReceiver| {
+            let mut packets = std::iter::from_fn(|| reader.try_recv().ok());
+            let start = encode(&play::ChunkBatchStart);
+            packets.find(|p| *p == start).unwrap();
+            let body = packets.next().unwrap();
+            assert_eq!(
+                packets.next().unwrap(),
+                encode(&play::ChunkBatchFinished { batch_size: 1 })
+            );
+            body
+        };
+        game.finish_dimension_tick();
+        let a = first_chunk(&mut alice);
+        let b = first_chunk(&mut bob);
+        assert_eq!(
+            a,
+            encode(&ChunkPacket {
+                pos,
+                chunk: game.world.chunk(pos).unwrap()
+            })
+        );
+        assert_eq!(a.as_ptr(), b.as_ptr());
+        assert!(game.players[2].chunks.sent.is_empty());
+        assert!(game.players[3].chunks.sent.is_empty());
+
+        while slow.try_recv().is_ok() {}
+        game.world.set_block(
+            BlockPos::new(pos.x * 16, 100, pos.z * 16),
+            glowberry_data::block::STONE,
+        );
+        game.finish_dimension_tick();
+        let c = first_chunk(&mut slow);
+        assert_ne!(a, c);
+        assert_eq!(
+            c,
+            encode(&ChunkPacket {
+                pos,
+                chunk: game.world.chunk(pos).unwrap()
+            })
+        );
     }
 
     #[test]
