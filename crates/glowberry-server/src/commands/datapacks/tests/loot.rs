@@ -93,6 +93,30 @@ fn emerald() -> Files {
 }
 
 #[test]
+fn spawner_skips_empty_equipment_rolls() {
+    if !alone() {
+        return;
+    }
+    let gear = r#"{"pools":[
+        {"rolls":1,"entries":[{"type":"item","name":"diamond"}]},
+        {"rolls":1,"entries":[{"type":"item","name":"stick","modifier":{"type":"set_count","count":0}}]}
+    ]}"#;
+    let mut replay = with(&files(&[("data/t/loot_table/gear.json", gear)]));
+    run(
+        &mut replay,
+        r#"setblock 3 -60 4 spawner{Delay:0s,SpawnCount:1s,SpawnData:{entity:{id:"minecraft:pig",NoAI:1b,Pos:[3.5d,-60.0d,2.5d]},equipment:{loot_table:"t:gear"},custom_spawn_rules:{}}}"#,
+    );
+    replay.wait(0.2);
+    let entities = &replay.game.entities;
+    let pig = entities
+        .mob_slots()
+        .map(|slot| entities.mob(slot))
+        .find(|mob| mob.pos == [3.5, -60., 2.5])
+        .expect("spawner pig");
+    assert_eq!(pig.equipment("mainhand").item().name(), "minecraft:diamond");
+}
+
+#[test]
 fn chests_roll_the_tables_in_use_when_they_open() {
     if !alone() {
         return;
