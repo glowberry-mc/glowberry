@@ -575,3 +575,87 @@ fn a_result_on_show_is_paid_for_after_a_reload() {
     assert_eq!(grid[0].count(), 4);
     replay.game.shutdown();
 }
+
+#[test]
+fn bad_cooking_recipes_name_the_pack_and_file() {
+    if !alone() {
+        return;
+    }
+    let mut replay = open();
+    for (result, time) in [
+        (r#""minecraft:missing""#, 200_u64),
+        (r#"{"id":"minecraft:missing"}"#, 200),
+        (r#"{"id":"minecraft:glass","count":256}"#, 200),
+        (r#""minecraft:glass""#, 2_147_483_648),
+    ] {
+        let recipe = format!(
+            r#"{{"type":"minecraft:smelting","ingredient":"minecraft:sand",
+            "result":{result},"cookingtime":{time}}}"#
+        );
+        put(
+            &world(&replay),
+            "p",
+            &[("data/t/recipe/glass.json".into(), recipe)],
+        );
+        let replies = run(&mut replay, "reload");
+        assert!(
+            replies
+                .iter()
+                .any(|s| s.contains("file/p") && s.contains("data/t/recipe/glass.json")),
+            "{replies:?}"
+        );
+    }
+}
+
+#[test]
+fn attack_criteria_match_vanilla() {
+    if !alone() {
+        return;
+    }
+    let trace = std::env::var_os("GLOWBERRY_HELMET_TRACE");
+    for wearer in ["alice", "witness"] {
+        let dir = tempfile::tempdir().unwrap();
+        let helmet = include_str!("../../../../../tools/scoreboard-probe/helmet.json");
+        put(
+            dir.path(),
+            "p",
+            &[("data/test/advancement/helmet.json".into(), helmet.into())],
+        );
+        let mut replay = Replay::open(dir, CONFIG);
+        replay.join("alice");
+        replay.join("witness");
+        replay.arrive();
+        replay.wait(3.5);
+        replay.say(0, "gamerule keep_inventory true", 4);
+        replay.say(
+            0,
+            &format!("item replace entity {wearer} armor.head with iron_helmet"),
+            4,
+        );
+        replay.say(0, "damage witness 100 player_attack by alice", 4);
+        assert!(replay.game.players[1].vitals.is_dead());
+        let progress = &replay.game.players[0].progress;
+        let entry = tree::get(tree::find("test:helmet").unwrap());
+        let recording = trace.as_ref().map(|path| {
+            std::fs::read_to_string(Path::new(path).join(wearer).join("vanilla.tsv")).unwrap()
+        });
+        let target = wearer == "witness";
+        for (key, expected) in [
+            ("hurt", target),
+            ("kill", target),
+            ("source", !target),
+            ("blow", !target),
+        ] {
+            let id = entry
+                .criteria()
+                .find(|&c| tree::criterion_name(c) == key)
+                .unwrap();
+            let met = progress.met(id);
+            assert_eq!(met, expected, "{wearer} {key}");
+            if let Some(trace) = &recording {
+                let row = format!("criterion\t{wearer}\t{key}\t{met}");
+                assert!(trace.lines().any(|line| line == row), "{row}");
+            }
+        }
+    }
+}
