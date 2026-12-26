@@ -61,11 +61,7 @@ pub(super) static WITHER_SKELETON: MobType = MobType {
     hooks: MobHooks {
         avoids: skeleton::SKELETON.hooks.avoids,
         disliked_weapons: Some(tags::item::WITHER_SKELETON_DISLIKED_WEAPONS),
-        summoned: Some(|mob, nbt, _| {
-            if !nbt.contains("equipment") {
-                arm(mob);
-            }
-        }),
+        spawn_gear: Some(|mob, _| arm(mob)),
         generated: Some(|mob, _, _, _| arm(mob)),
         fire_immune: true,
 

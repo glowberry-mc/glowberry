@@ -217,7 +217,7 @@ impl Game {
         let mut entry = entry;
         match &mut entry {
             StoredEntity::Mob(mob) => {
-                self.prepare_summon(mob, &nbt, literal);
+                self.prepare_summon(mob, &nbt, literal, roll);
                 if roll && mob.ty.appearance.is_some() {
                     self.world.with_spot(pos.map(|v| v.floor() as i32), |spot| {
                         mob.settle_look(spot, |count| self.rng.below(count));
@@ -270,7 +270,7 @@ impl Game {
 
     fn prepare_summon_tree(&mut self, tree: &mut saved::EntityTree, nbt: &Compound, literal: bool) {
         if let StoredEntity::Mob(mob) = &mut tree.entity {
-            self.prepare_summon(mob, nbt, literal);
+            self.prepare_summon(mob, nbt, literal, false);
         }
         // The decoder has checked every child and kept the original order.
         for (child, tag) in tree
@@ -283,7 +283,7 @@ impl Game {
     }
 
     /// A `literal` summon has a command's data, taken as it stands.
-    fn prepare_summon(&mut self, mob: &mut Mob, nbt: &Compound, literal: bool) {
+    fn prepare_summon(&mut self, mob: &mut Mob, nbt: &Compound, literal: bool, roll: bool) {
         let pos = mob.pos;
         if !literal
             && let Some(AttackGoal::Hop(hop)) = mob.ty.hooks.attack
@@ -301,6 +301,19 @@ impl Game {
                 if let Some(health) = nbt.float("Health") {
                     mob.health = health.clamp(0., mob.max_health());
                 }
+            }
+        }
+        if !literal
+            && !nbt.contains("equipment")
+            && let Some(equip) = mob.ty.hooks.spawn_gear
+        {
+            if roll && let Some(generate) = mob.ty.hooks.generated {
+                let biome = self.world.biome(pos.map(|v| v.floor() as i32));
+                let mut rng =
+                    glowberry_features::random::FeatureRandom::new(self.rng.next_u64() as i64);
+                generate(mob, biome, self.world.difficulty(), &mut rng);
+            } else {
+                equip(mob, &mut self.rng);
             }
         }
         if let Some(summoned) = mob.ty.hooks.summoned {

@@ -71,7 +71,7 @@ pub(super) const SKELETON: MobType = MobType {
     hooks: MobHooks {
         avoids: Some((6., &[companions::Companion::Wolf])),
         preferred_weapons: Some(tags::item::SKELETON_PREFERRED_WEAPONS),
-        summoned: Some(equip_bow),
+        spawn_gear: Some(|mob, _| equip_default_bow(mob)),
         generated: Some(|mob, _, _, _| equip_default_bow(mob)),
         ..MobHooks::DEFAULT
     },
@@ -164,12 +164,6 @@ pub(super) static STRAY: MobType = MobType {
     sounds: &sounds!("stray"),
     ..SKELETON
 };
-
-fn equip_bow(mob: &mut Mob, nbt: &Compound, _: &mut Rng) {
-    if !nbt.contains("equipment") {
-        equip_default_bow(mob);
-    }
-}
 
 fn equip_default_bow(mob: &mut Mob) {
     static DEFAULT: OnceLock<Arc<Compound>> = OnceLock::new();

@@ -514,14 +514,14 @@ impl Game {
         drop_strangers(&mut entity);
         // Counted before it and its riders join the ones that are near.
         let crowd = *crowd.get_or_insert_with(|| self.spawner_crowd(pos, settings, kind));
-        let mut placed = self.summon(name, at, entity.clone());
+        let mut placed = self.summon_command(name, at, Some(entity.clone()));
         let twin = matches!(placed, Err(SummonError::DuplicateUuid));
         if placed.is_err() {
             // A twin still has to fit before anybody asks who it is, and what
             // can't carry its riders here goes without them.
             entity.remove("UUID");
             entity.remove("Passengers");
-            placed = self.summon(name, at, entity);
+            placed = self.summon_command(name, at, Some(entity));
         }
         // Nothing is left of an item without a stack, though it still counts.
         let area = placed.as_ref().map_or_else(
@@ -625,7 +625,7 @@ impl Game {
         } else {
             entity.insert("Rotation", vec![Tag::Float(yaw), Tag::Float(0.0)]);
             drop_strangers(&mut entity);
-            let Ok(slot) = self.summon(ty.id().name(), at, entity) else {
+            let Ok(slot) = self.summon_command(ty.id().name(), at, Some(entity)) else {
                 return Err(Attempt::Crowded);
             };
             slot
@@ -1191,6 +1191,52 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_spawner_seats_a_pig_on_primed_tnt_and_leaves_a_tagged_skeleton_unarmed() {
+        use crate::block_entity::BlockEntityData;
+        use crate::game::{
+            commands::{console, probe_tag},
+            entity_chunks::tests::{TestWorld, join_probe, load, open_game},
+        };
+        let dir = TestWorld(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
+        let mut game = open_game(&dir.0);
+        let pos = BlockPos::new(8, 160, 8);
+        load(&mut game, ChunkPos::of_block(pos));
+        join_probe(&mut game, [8.5, 160., 5.]);
+        console(&mut game, "gamerule spawn_mobs false");
+        game.world
+            .set_difficulty(glowberry_anvil::Difficulty::Normal);
+        game.world.set_block(pos, block::SPAWNER);
+        for kind in [
+            "tnt,fuse:80s,Passengers:[{id:pig,NoAI:1b}]",
+            "skeleton,NoAI:1b",
+        ] {
+            let nbt = format!(
+                r#"{{id:"minecraft:mob_spawner",Delay:0s,SpawnCount:1s,SpawnData:{{custom_spawn_rules:{{}},entity:{{id:{kind},Pos:[8.5d,162d,8.5d]}}}}}}"#
+            );
+            game.world
+                .set_block_entity(pos, BlockEntityData::from_nbt(Box::new(probe_tag(&nbt))));
+            game.tick_spawners();
+            let slot = game.entities.mob_slots().next().expect("spawned mob");
+            if kind.starts_with("tnt") {
+                let root = game.entities.root(slot);
+                assert_eq!(root.pool(), crate::entity::TNT);
+                assert_eq!(
+                    game.entities.snapshot_tree(root).unwrap().passengers.len(),
+                    1
+                );
+                game.tick_entities();
+                assert_eq!(
+                    game.entities.mob(slot).pos[1],
+                    game.entities.tnt(root).bounds().max[1]
+                );
+            } else {
+                assert!(game.entities.mob(slot).equipment("mainhand").is_empty());
+            }
+            game.entities.remove_where(|_, _| true);
+        }
+    }
+
     /// Ordinary spawners with settings of every sort, a tick at a time.
     #[test]
     fn odd_spawners_match_vanilla() {
@@ -1209,6 +1255,7 @@ mod tests {
         let only = std::env::var("GLOWBERRY_SPAWNER_CASE").unwrap_or_default();
         let dir = TestWorld(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
         let mut game = open_game(&dir.0);
+        console(&mut game, "gamerule spawn_mobs false");
         let pos = BlockPos::new(8, 160, 8);
         for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
             load(&mut game, ChunkPos { x, z });
@@ -1264,12 +1311,8 @@ mod tests {
                 " panda",
                 " polar_bear",
                 " shulker",
-                // Ours keeps the bow it would have by default.
-                "{id:skeleton,NoAI",
                 // Vanilla makes an item of nothing, which is gone at once.
                 "{id:item}",
-                // Nothing rides TNT here.
-                "{id:tnt,fuse:80s,Passengers",
             ];
             if !name.contains(&*only) || missing.iter().any(|kind| name.contains(kind)) {
                 continue;

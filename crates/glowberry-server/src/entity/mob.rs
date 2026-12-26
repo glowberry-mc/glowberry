@@ -796,6 +796,8 @@ pub struct MobHooks {
     pub write_fields: Option<fn(&Mob, &mut Compound)>,
     /// Merges live memories into the brain once unmodelled fields are back.
     pub write_memories: Option<fn(&Mob, &mut Compound)>,
+    /// Equipment supplied only when the spawn includes initial setup.
+    pub spawn_gear: Option<fn(&mut Mob, &mut Rng)>,
     pub summoned: Option<fn(&mut Mob, &Compound, &mut Rng)>,
     pub generated: Option<fn(&mut Mob, u16, glowberry_anvil::Difficulty, &mut FeatureRandom)>,
     /// Runs after age advances. Any drop is applied after movement and damage.
@@ -1177,6 +1179,7 @@ impl MobHooks {
         read_field: None,
         write_fields: None,
         write_memories: None,
+        spawn_gear: None,
         summoned: None,
         generated: None,
         tick: None,

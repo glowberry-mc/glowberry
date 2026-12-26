@@ -341,3 +341,84 @@ fn registered_egg_respects_reach_and_spectator_mode() {
         "minecraft:cow"
     );
 }
+
+/// Unlike an egg, even an empty compound skips the command's initial gear.
+fn armed(game: &mut Game, kind: &str, data: &str) -> bool {
+    game.entities.remove_where(|_, _| true);
+    let slot = if data == "egg" {
+        let hand = hand_slot(&game.players[0], Hand::Main);
+        game.players[0].game_mode = GameMode::Creative;
+        let egg = probe_item("skeleton_spawn_egg[entity_data={id:'minecraft:skeleton',NoAI:1b}]");
+        game.players[0].inventory.set_slot(hand, egg);
+        let at = BlockPos::new(8, 80, 8);
+        game.world.set_block(at, blocks::STONE);
+        game.use_egg(0, Hand::Main, at, Some(Direction::Up));
+        game.entities.mob_slots().next().unwrap()
+    } else {
+        let nbt = (data != "plain").then(|| probe_tag(data));
+        game.summon_command(&format!("minecraft:{kind}"), [8.5, 81., 8.5], nbt)
+            .unwrap()
+    };
+    let mob = game.entities.mob(slot);
+    let hand = mob.equipment("mainhand");
+    if data.contains("stick") {
+        assert_eq!(hand.item().name(), "minecraft:stick");
+    }
+    !hand.is_empty()
+}
+
+#[test]
+fn only_plain_summons_get_default_weapons() {
+    let (_dir, mut game) = fixture();
+    crate::game::commands::console(&mut game, "gamerule spawn_mobs false");
+    for kind in [
+        "skeleton",
+        "stray",
+        "parched",
+        "bogged",
+        "wither_skeleton",
+        "piglin_brute",
+        "zombified_piglin",
+        "vindicator",
+        "pillager",
+        "illusioner",
+        "vex",
+    ] {
+        assert!(armed(&mut game, kind, "plain"), "{kind}");
+        assert!(!armed(&mut game, kind, "{}"), "{kind}");
+        assert!(!armed(&mut game, kind, "{NoAI:1b}"), "{kind}");
+    }
+    assert!(armed(&mut game, "skeleton", "egg"));
+}
+
+#[test]
+fn starting_weapons_match_vanilla() {
+    let Some(dir) = std::env::var_os("GLOWBERRY_STEP_TRACE") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(std::path::Path::new(&dir).join("weapons.txt")).unwrap();
+    let (_dir, mut game) = fixture();
+    crate::game::commands::console(&mut game, "gamerule spawn_mobs false");
+    let mut rows = 0;
+    for line in trace.lines().filter_map(|line| line.strip_prefix("hand ")) {
+        let mut fields = line.split_whitespace();
+        let kind = fields.next().unwrap();
+        let data = fields.next().unwrap();
+        let want: i32 = fields.next().unwrap().parse().unwrap();
+        let tries: i32 = fields.next().unwrap().parse().unwrap();
+        let got = (0..tries).filter(|_| armed(&mut game, kind, data)).count() as i32;
+        if want == 0 || want == tries {
+            assert_eq!(got, want, "{line}");
+        } else {
+            // The two counts have independent age and equipment rolls.
+            let p = f64::from(want + got) / (2. * f64::from(tries));
+            let spread = (2. * f64::from(tries) * p * (1. - p)).sqrt();
+            assert!(
+                f64::from((got - want).abs()) <= 5. * spread,
+                "{line}: {got}"
+            );
+        }
+        rows += 1;
+    }
+    assert!(rows > 0);
+}
