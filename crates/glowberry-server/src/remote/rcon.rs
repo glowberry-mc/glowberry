@@ -157,7 +157,7 @@ async fn respond(stream: &mut tokio::net::TcpStream, id: i32, kind: i32, text: &
 
 #[cfg(test)]
 mod tests {
-    use crate::world::wait::HANG;
+    use crate::world::wait::{HANG, skip};
     use std::net::SocketAddr;
 
     use tokio::{
@@ -275,8 +275,10 @@ mod tests {
         slow.write_all(&packet(2, COMMAND, b"list")[..7])
             .await
             .unwrap();
+        skip(LOGIN_TIMEOUT.max(MESSAGE_TIMEOUT)).await;
         for stream in [&mut silent, &mut slow] {
-            assert_eq!(stream.read(&mut [0]).await.unwrap_or(0), 0);
+            let read = timeout(HANG, stream.read(&mut [0])).await.unwrap();
+            assert_eq!(read.unwrap_or(0), 0);
         }
     }
 

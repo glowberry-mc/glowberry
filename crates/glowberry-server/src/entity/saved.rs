@@ -2277,6 +2277,8 @@ pub(crate) fn uuid_words(uuid: u128) -> Vec<i32> {
 
 #[cfg(test)]
 mod tests {
+    mod random;
+
     use std::{fs, path::Path};
 
     use glowberry_anvil::{EntityChunk, RegionFile, entities::overworld_folder};

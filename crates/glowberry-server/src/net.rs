@@ -1258,7 +1258,7 @@ mod tests {
     mod configuration;
     mod panic;
     mod status;
-    use crate::world::wait::HANG;
+    use crate::world::wait::{HANG, skip};
     use std::{
         io::{BufRead, BufReader, Write},
         sync::atomic::AtomicUsize,
@@ -1691,8 +1691,13 @@ mod tests {
         // Connections land in the backlog and are never answered.
         let session_server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", session_server.local_addr().unwrap());
-        let (mut client, server) = start(shared(&url), logins(1, Duration::from_secs(1))).await;
+        let logins = logins(1, HANG);
+        let (mut client, server) = start(shared(&url), logins.clone()).await;
         handshake(&mut client, false).await;
+        while logins.lookups.available_permits() > 0 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        skip(HANG).await;
         let reason = translated("multiplayer.disconnect.slow_login");
         assert_eq!(client.disconnected().await, reason);
         assert!(matches!(server.await.unwrap(), Err(ConnError::TimedOut)));
@@ -1702,7 +1707,7 @@ mod tests {
     async fn queued_lookups_leave_with_their_client() {
         let session_server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", session_server.local_addr().unwrap());
-        let logins = logins(1, Duration::from_secs(10));
+        let logins = logins(1, HANG);
 
         // The first login takes the only lookup and hangs on the session server.
         let (mut first, first_server) = start(shared(&url), logins.clone()).await;
@@ -1715,7 +1720,7 @@ mod tests {
         let (mut second, second_server) = start(shared(&url), logins.clone()).await;
         handshake(&mut second, false).await;
         drop(second);
-        let left = tokio::time::timeout(Duration::from_secs(5), second_server).await;
+        let left = tokio::time::timeout(HANG, second_server).await;
         assert!(matches!(left, Ok(Ok(Err(ConnError::Closed)))));
 
         // Once the first lookup ends, nothing else reaches the session server.
@@ -1731,8 +1736,13 @@ mod tests {
 
     #[tokio::test]
     async fn the_login_timer_stops_at_the_acknowledgement() {
-        let timeout = Duration::from_millis(300);
-        let (mut client, server) = start(offline(), logins(1, timeout)).await;
+        use glowberry_data::packets::configuration::clientbound as config;
+        let timeout = HANG;
+        let logins = Logins {
+            configuration: timeout * 3,
+            ..logins(1, timeout)
+        };
+        let (mut client, server) = start(offline(), logins).await;
         client.begin(PROTOCOL_VERSION, 2, "alice").await;
         let threshold = client.compression_threshold().await;
         let (id, payload) = client.recv().await;
@@ -1741,7 +1751,8 @@ mod tests {
         client.acknowledge_login(threshold);
         client.flush().await;
 
-        tokio::time::sleep(timeout * 2).await;
+        while client.recv().await.0 != config::SELECT_KNOWN_PACKS {}
+        skip(timeout * 2).await;
         client.select_core_pack();
         client.send(config_ids::FINISH_CONFIGURATION, |_| {});
         client.flush().await;

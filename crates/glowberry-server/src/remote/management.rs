@@ -32,7 +32,7 @@ const MAX_BATCH: usize = 64;
 /// How long all the profile lookups behind one message can take.
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(20);
 /// A quiet client gets a ping, and has as long again to answer.
-const PING_INTERVAL: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
+const PING_INTERVAL: Duration = Duration::from_secs(30);
 
 /// The version of the API that vanilla's schema gives.
 const API_VERSION: &str = "3.1.0";
@@ -479,7 +479,7 @@ fn discover() -> Value {
 
 #[cfg(test)]
 mod tests {
-    use crate::world::wait::HANG;
+    use crate::world::wait::{HANG, skip};
     use std::net::SocketAddr;
 
     use tokio::{
@@ -620,13 +620,17 @@ mod tests {
         let mut slow = connect(address).await;
         slow.write_all(&masked(0x81, b"[]")[..7]).await.unwrap();
         let mut silent = connect(address).await;
+        skip(LOGIN_TIMEOUT.max(MESSAGE_TIMEOUT)).await;
         let dropped = async {
             assert_eq!(half_open.read(&mut [0]).await.unwrap_or(0), 0);
             assert_eq!(frame(&mut slow).await, None);
-            assert_eq!(frame(&mut silent).await, Some((9, Vec::new())));
-            assert_eq!(frame(&mut silent).await, None);
         };
         timeout(HANG, dropped).await.unwrap();
+        skip(PING_INTERVAL).await;
+        let ping = timeout(HANG, frame(&mut silent)).await.unwrap();
+        assert_eq!(ping, Some((9, Vec::new())));
+        skip(PING_INTERVAL).await;
+        assert_eq!(timeout(HANG, frame(&mut silent)).await.unwrap(), None);
     }
 
     #[tokio::test]
@@ -635,11 +639,10 @@ mod tests {
         let mut stream = connect(address).await;
         // Pings alone keep a session open for as long as they come.
         let ping = masked_control(0x89);
-        let start = Instant::now();
-        while start.elapsed() < MESSAGE_TIMEOUT + Duration::from_secs(1) {
+        for _ in 0..4 {
             stream.write_all(&ping).await.unwrap();
             assert_eq!(frame(&mut stream).await, Some((10, Vec::new())));
-            sleep(Duration::from_millis(200)).await;
+            skip(PING_INTERVAL / 2).await;
         }
         let started = Instant::now();
         stream.write_all(&masked(0x01, b"[")).await.unwrap();
@@ -648,7 +651,7 @@ mod tests {
                 break;
             }
             assert!(started.elapsed() < MESSAGE_TIMEOUT * 2, "still open");
-            sleep(Duration::from_millis(200)).await;
+            skip(MESSAGE_TIMEOUT / 4).await;
         }
         assert!(started.elapsed() >= MESSAGE_TIMEOUT);
     }

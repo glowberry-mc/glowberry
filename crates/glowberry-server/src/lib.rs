@@ -7,6 +7,8 @@ mod auth;
 mod block;
 mod block_entity;
 mod books;
+#[cfg(test)]
+mod checks;
 #[cfg(not(target_arch = "wasm32"))]
 mod compiled_mods;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]

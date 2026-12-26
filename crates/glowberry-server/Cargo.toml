@@ -74,6 +74,8 @@ ureq = { version = "3", default-features = false, features = ["rustls-no-provide
 crc32fast = "1"
 flate2.workspace = true
 glowberry-bake = { workspace = true, features = ["dev-data"] }
+# Lets network tests move the clock their timeouts run on.
+tokio = { workspace = true, features = ["test-util"] }
 wasmtime = { version = "=51.0.1", default-features = false, features = ["cranelift"] }
 wat = "1"
 

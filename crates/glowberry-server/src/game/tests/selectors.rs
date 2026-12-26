@@ -1,5 +1,7 @@
 //! What each selector argument picks out, against the recording of
 //! `tools/mob-probe/selectors`.
+mod random;
+
 use super::mannequins::Replay;
 use crate::{game::commands::probe_select, rng::Rng};
 

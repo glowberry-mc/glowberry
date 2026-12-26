@@ -71,6 +71,8 @@ impl TickStorage for World {
 }
 #[cfg(test)]
 mod tests {
+    mod random;
+
     use glowberry_data::block;
 
     use super::super::chunk::Chunk;

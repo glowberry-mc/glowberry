@@ -232,6 +232,7 @@ mod tests {
     use std::{io::BufRead, net::TcpListener, thread};
 
     use super::*;
+    use crate::world::wait::HANG;
 
     #[test]
     fn removes_only_stale_download_files() {
@@ -264,7 +265,7 @@ mod tests {
         let path = dir.path().join("server.jar");
         let agent = ureq::Agent::config_builder()
             .proxy(None)
-            .timeout_global(Some(Duration::from_secs(5)))
+            .timeout_global(Some(HANG))
             .build()
             .new_agent();
         for (body, length, failure) in [
@@ -277,9 +278,7 @@ mod tests {
             let url = format!("http://{}", listener.local_addr().unwrap());
             let server = thread::spawn(move || {
                 let (mut stream, _) = listener.accept().unwrap();
-                stream
-                    .set_read_timeout(Some(Duration::from_secs(5)))
-                    .unwrap();
+                stream.set_read_timeout(Some(HANG)).unwrap();
                 let mut reader = io::BufReader::new(&mut stream);
                 let mut line = String::new();
                 loop {
