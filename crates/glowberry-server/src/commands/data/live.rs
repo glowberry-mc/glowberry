@@ -279,6 +279,30 @@ fn riders_keep_their_seats_and_follow_their_mount() {
 }
 
 #[test]
+fn a_chest_reads_nested_command_stacks_and_drops_unknown_fields() {
+    let mut replay = flat();
+    replay.run("setblock 4 -60 4 chest");
+    let pos = BlockPos::new(4, -60, 4);
+    let empty = replay.game.world.block_data(pos).unwrap();
+    assert_eq!(empty.list("Items").unwrap().len(), 0);
+    assert!(empty.compound("components").unwrap().is_empty());
+    replay.run("data merge block 4 -60 4 {Lock:'x',unknown:1,Items:[{Slot:1b,id:bundle,count:1,components:{bundle_contents:[{id:stone,count:1}]}}]}");
+    let data = replay.game.world.block_data(pos).unwrap();
+    assert!(!data.contains("Lock") && !data.contains("unknown"));
+    let bundle = data.list("Items").unwrap()[0].as_compound().unwrap();
+    assert_eq!(bundle.str("id"), Some("minecraft:bundle"));
+    assert_eq!(bundle.int("count"), Some(1));
+    let contents = bundle
+        .compound("components")
+        .unwrap()
+        .list("minecraft:bundle_contents")
+        .unwrap();
+    let stone = contents[0].as_compound().unwrap();
+    assert_eq!(stone.str("id"), Some("minecraft:stone"));
+    assert!(!stone.contains("count"));
+}
+
+#[test]
 fn a_block_is_only_unsaved_once_something_changed() {
     let mut replay = flat();
     replay.run("setblock 4 -60 4 chest{Items:[{Slot:0b,id:\"stone\",count:5}]}");

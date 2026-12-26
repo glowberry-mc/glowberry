@@ -60,6 +60,23 @@ impl BlockEntityData {
 /// it survive. What it already held `before` stays, even if nothing here
 /// knows what it is.
 pub fn tidy(nbt: &mut Compound, before: &Compound) {
+    if before
+        .str("id")
+        .and_then(StorageKind::from_id)
+        .is_some_and(StorageKind::is_chest)
+    {
+        // Keep foreign data from disk, but a command cannot add arbitrary
+        // fields to a chest. The lock predicate uses a lower-case key.
+        *nbt = std::mem::take(nbt)
+            .into_iter()
+            .filter(|(key, value)| {
+                matches!(
+                    &**key,
+                    "Items" | "components" | "CustomName" | "lock" | "LootTable" | "LootTableSeed"
+                ) || before.get(key) == Some(value)
+            })
+            .collect();
+    }
     let empty = |nbt: &Compound, key: &str| nbt.list(key).is_some_and(<[Tag]>::is_empty);
     let item = |tag: &Tag| {
         tag.as_compound()

@@ -114,12 +114,15 @@ impl Address {
             tag: &mut data,
             changed: &mut false,
         })?;
-        let Tag::Compound(data) = data else {
+        let Tag::Compound(mut data) = data else {
             unreachable!("nothing replaces the whole of it")
         };
         if changed == 0 {
             return Ok(0);
         }
+        // Only the finished edit says which compounds are stacks. Storage
+        // keeps the literal tags and never comes through here.
+        arguments::item_names(&mut data);
         match self {
             Self::Block(_, pos) => {
                 world::store_data(game, *pos, data, &before);
