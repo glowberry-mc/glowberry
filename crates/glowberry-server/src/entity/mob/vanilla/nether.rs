@@ -100,11 +100,7 @@ pub(super) static ZOMBIFIED_PIGLIN: MobType = MobType {
             nbt.insert("InWaterTime", -1_i32);
             nbt.insert("anger_end_time", -1_i64);
         }),
-        summoned: Some(|mob, nbt, _| {
-            if !nbt.contains("equipment") {
-                equip_zombified(mob);
-            }
-        }),
+        spawn_gear: Some(|mob, _| equip_zombified(mob)),
         generated: Some(|mob, _, _, random| {
             if random.next_f32() < 0.05 {
                 equip_spear(mob);
@@ -461,8 +457,8 @@ pub(super) const PIGLIN_TYPE: MobType = MobType {
         equipment_pickup: EquipmentPickup::Piglin,
         preferred_weapons: Some(tags::item::PIGLIN_PREFERRED_WEAPONS),
         generated: Some(generated_piglin),
-        summoned: Some(|mob, nbt, rng| {
-            if mob.age >= 0 && !nbt.contains("equipment") {
+        spawn_gear: Some(|mob, rng| {
+            if mob.age >= 0 {
                 equip_piglin(mob, rng.below(2) == 0);
             }
         }),
@@ -655,11 +651,7 @@ pub(super) static BRUTE_TYPE: MobType = MobType {
         write_fields: Some(write_conversion),
         picks_up_loot: true,
         equipment_pickup: EquipmentPickup::None,
-        summoned: Some(|mob, nbt, _| {
-            if !nbt.contains("equipment") {
-                equip_brute(mob);
-            }
-        }),
+        spawn_gear: Some(|mob, _| equip_brute(mob)),
         ..MobHooks::DEFAULT
     },
     ..PIGLIN_TYPE

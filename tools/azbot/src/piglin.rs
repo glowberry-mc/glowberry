@@ -97,7 +97,9 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     menu.close();
     bot.write_command_packet("give @s gold_ingot 1");
     select(bot, "minecraft:gold_ingot").await?;
-    bot.write_command_packet("summon piglin 4.5 129 7.5");
+    bot.write_command_packet(
+        "summon piglin 4.5 129 7.5 {IsBaby:0b,equipment:{mainhand:{id:golden_sword}}}",
+    );
     wait_for(bot, "no piglin tracked", || {
         Ok(bot
             .nearest_entity_by::<(), With<Piglin>>(|_| true)?

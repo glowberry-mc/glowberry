@@ -982,6 +982,10 @@ impl Game {
                 let [x, _, z] = prop.pos;
                 [x, prop.bounds().max[1], z]
             }
+            Vehicle::Tnt(slot) => {
+                let tnt = self.entities.tnt(slot);
+                [tnt.pos[0], tnt.bounds().max[1], tnt.pos[2]]
+            }
             Vehicle::Cushion(slot) => {
                 let cushion = self.entities.cushion(slot);
                 let [x, y, z] = cushion.pos;
@@ -1021,11 +1025,10 @@ impl Game {
             self.send_seats(vehicle);
             return true;
         }
-        let Some(slot) = self
-            .entities
-            .by_id(id)
-            .filter(|&slot| Vehicle::of(slot).is_some() && self.entities.stacks(mount, slot))
-        else {
+        let Some(slot) = self.entities.by_id(id).filter(|&slot| {
+            matches!(Vehicle::of(slot), Some(v) if !matches!(v, Vehicle::Tnt(_)))
+                && self.entities.stacks(mount, slot)
+        }) else {
             return false;
         };
         // A portal it touched has lost it.
