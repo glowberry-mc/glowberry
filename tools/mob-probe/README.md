@@ -2074,6 +2074,26 @@ have no replay. Natural packs are in the
 `tools/azbot/run-e2e.sh sea-life <server> <bot>` for a tadpole growing up, a
 hatching clutch, the dolphin's grace and a nautilus ride.
 
+### Shore
+
+Run `tools/replays.sh record "$ref" shore` and `tools/replays.sh run "$ref" shore`.
+For a direct run, point `GLOWBERRY_SHORE_TRACE` at the resulting
+`shore/mobs.txt` and filter the server library tests by `shore_`.
+
+The probe uses each of the three foal eggs on an adult and measures the
+young. It times the first fire on a stationary zombie horse, with and without
+equipment. A separate plot moves a horse, camel or cow across a right angle
+and the last cell of a route. The distance is measured from the cell centre,
+even for a mob aiming half a block beyond it.
+
+In open water it records the first 40 ticks of a riderless nautilus on a
+straight course and checks persistence after each offer to a fresh mob.
+Turtles carrying eggs choose their first destination 12 or 64 blocks from
+home. A dolphin faces a swimmer nine blocks away, alone or with two others.
+The test player clears the effect each tick so every renewal is visible.
+Compare the first ten ticks of travel and the number of ticks granting grace
+over 400 ticks, averaged across 64 seeds.
+
 ## Guardians
 
 Run `tools/mob-probe/run.sh "$ref/diver" guardians` in a fresh directory.
