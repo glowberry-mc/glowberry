@@ -857,7 +857,9 @@ impl Relighter {
         for &[x, z] in &loads {
             self.add_area(world, x, z);
         }
-        for &[x, _, z] in &edits {
+        let runs = edits.chunk_by(|&a, &b| same_chunk(a, b));
+        for run in runs.clone() {
+            let [x, _, z] = run[0];
             self.add_area(world, x >> 4, z >> 4);
         }
         for &[x, z] in &self.area {
@@ -867,8 +869,13 @@ impl Relighter {
         }
 
         self.seed_loads(world, &loads);
-        for &pos in &edits {
-            self.seed_edit(world, pos);
+        for run in runs {
+            // Every edit sees the final blocks. Only the first edit in a
+            // column can move its sky boundary, but every voxel still seeds.
+            let mut scanned = [0u16; 16];
+            for &pos in run {
+                self.seed_edit(world, pos, &mut scanned);
+            }
         }
 
         for channel in Channel::BOTH {
@@ -1190,7 +1197,12 @@ impl Relighter {
         }
     }
 
-    fn seed_edit<W: LightWorld>(&mut self, world: &mut W, [x, y, z]: [i32; 3]) {
+    fn seed_edit<W: LightWorld>(
+        &mut self,
+        world: &mut W,
+        [x, y, z]: [i32; 3],
+        scanned: &mut [u16; 16],
+    ) {
         let height = self.height;
         let (cx, cz) = (x >> 4, z >> 4);
         let (lx, lz) = ((x & 15) as usize, (z & 15) as usize);
@@ -1230,7 +1242,31 @@ impl Relighter {
             }
         }
 
-        // The column's open-sky top.
+        if scanned[lz] & (1 << lx) == 0 {
+            scanned[lz] |= 1 << lx;
+            self.seed_column(world, x, z);
+        }
+
+        // The voxel itself.
+        for channel in Channel::BOTH {
+            let pos = [x, y, z];
+            let Some(voxel) = probe(world, height, channel, pos) else {
+                return;
+            };
+            self.set_level(world, channel, pos, voxel.base);
+            // Even from 0: the neighbours are queued to spread into it again.
+            self.removals[channel as usize].push(Entry::new(pos, voxel.level));
+            if voxel.base > 0 {
+                self.spreads[channel as usize][usize::from(voxel.base)]
+                    .push(Entry::new(pos, voxel.base));
+            }
+        }
+    }
+
+    fn seed_column<W: LightWorld>(&mut self, world: &mut W, x: i32, z: i32) {
+        let height = self.height;
+        let (cx, cz) = (x >> 4, z >> 4);
+        let (lx, lz) = ((x & 15) as usize, (z & 15) as usize);
         let Some(chunk) = world.chunk(cx, cz) else {
             return;
         };
@@ -1249,21 +1285,6 @@ impl Relighter {
             } else {
                 self.set_level(world, Channel::Sky, pos, 15);
                 self.spreads[Channel::Sky as usize][15].push(Entry::new(pos, 15));
-            }
-        }
-
-        // The voxel itself.
-        for channel in Channel::BOTH {
-            let pos = [x, y, z];
-            let Some(voxel) = probe(world, height, channel, pos) else {
-                return;
-            };
-            self.set_level(world, channel, pos, voxel.base);
-            // Even from 0: the neighbours are queued to spread into it again.
-            self.removals[channel as usize].push(Entry::new(pos, voxel.level));
-            if voxel.base > 0 {
-                self.spreads[channel as usize][usize::from(voxel.base)]
-                    .push(Entry::new(pos, voxel.base));
             }
         }
     }

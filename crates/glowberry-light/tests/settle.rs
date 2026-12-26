@@ -177,11 +177,15 @@ fn prelit_chunks_match_fresh_light_including_pre_drain_edits() {
 
     // Simulate finish_generated_shapes editing blocks right before drain().
     let mut final_blocks = blocks;
+    // An out-of-bounds notification must not consume the column's first edit.
+    prelit.engine.block_changed(8, 64, 8);
     let pre_edits = [
         (8, 52, 8, state("air")),
         (0, 20, 0, state("water")),
+        (8, 46, 8, state("glowstone")),
         (15, 25, 15, state("glowstone")),
         (16, 25, 15, state("stone")),
+        (16, 44, 15, state("oak_slab[type=bottom]")),
         (-1, 10, 5, state("oak_slab[type=top]")),
     ];
     for &(x, y, z, st) in &pre_edits {
