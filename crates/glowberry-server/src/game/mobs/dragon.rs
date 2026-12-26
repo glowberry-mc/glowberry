@@ -538,7 +538,8 @@ impl Game {
 
     fn fade_dragon(&mut self, slot: Slot) {
         let dragon = self.dragon_mut(slot);
-        dragon.fading += 1;
+        // Commands and files can hold any number.
+        dragon.fading = dragon.fading.saturating_add(1);
         let fading = dragon.fading;
         let mob = self.entities.mob(slot);
         let at = block_at(mob.pos);
@@ -555,7 +556,7 @@ impl Game {
         dragon.arrange(&pose);
         let cloud = std::mem::take(&mut dragon.cloud);
         self.clear_breath(cloud);
-        if fading == FADE {
+        if fading >= FADE {
             self.dragon_pays(slot, 0.2);
             self.dragon_fell(slot);
             self.entities.mob_mut(slot).death_ticks = 20;

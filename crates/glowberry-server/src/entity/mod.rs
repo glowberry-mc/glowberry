@@ -145,6 +145,11 @@ impl Slot {
         matches!(self.pool(), FRAMES | PAINTINGS | CUSHIONS)
     }
 
+    /// Whether it stands in a projectile's way without being alive.
+    pub fn is_object(self) -> bool {
+        matches!(self.pool(), CRYSTALS | BOATS | CARTS | FALLING_BLOCKS | TNT)
+    }
+
     fn index(self) -> usize {
         (self.0 & 0xff_ffff) as usize
     }

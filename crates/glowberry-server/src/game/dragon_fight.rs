@@ -26,11 +26,13 @@ use super::{
 use crate::{
     block::flags,
     entity::{CRYSTALS, Slot, intersects, mob::vanilla::dragon},
-    world::{Fight, Stage, chunk::ChunkPos},
+    world::{Aftermath, Fight, Stage, chunk::ChunkPos, gateway_at},
 };
 
 /// Where a dragon appears and the crystals' beams meet.
 const SUMMIT: BlockPos = BlockPos::new(0, 128, 0);
+/// The chunk at the middle of the island.
+const MIDDLE: ChunkPos = ChunkPos { x: 0, z: 0 };
 /// How near to it somebody has to be to take part.
 const REACH: f64 = 192.;
 /// Ticks between looks for who that is.
@@ -58,10 +60,11 @@ impl Game {
             self.gather_fighters();
         }
         self.show_bar(!self.battle().record.killed);
+        self.leave_aftermath();
         self.drive_fight();
         let fight = self.battle_mut();
-        let holds = fight.holds_arena();
-        fight.settled &= holds;
+        let holds = fight.holds();
+        fight.settled &= !fight.viewers.is_empty();
         if std::mem::replace(&mut fight.held, holds) != holds {
             self.views_changed = true;
         }
@@ -71,12 +74,12 @@ impl Game {
         self.world.fight.as_ref().unwrap()
     }
 
-    fn battle_mut(&mut self) -> &mut Fight {
+    pub(super) fn battle_mut(&mut self) -> &mut Fight {
         self.world.fight.as_mut().unwrap()
     }
 
     fn drive_fight(&mut self) {
-        if !self.battle().holds_arena() {
+        if self.battle().viewers.is_empty() {
             return;
         }
         if !self.battle().settled {
@@ -269,39 +272,83 @@ impl Game {
         }
         self.show_dragon(slot);
         self.show_bar(false);
-        self.build_exit(true);
-        if let Some(gateway) = self.battle_mut().record.gateways.pop() {
-            self.open_gateway(gateway);
-        }
         let record = &mut self.battle_mut().record;
         record.killed = true;
-        if !std::mem::replace(&mut record.killed_before, true) {
-            let origin = self.world.loaded(ChunkPos { x: 0, z: 0 });
-            let y = origin.map_or(0, |chunk| chunk.height(2, 0, 0));
-            self.edit_blocks(|level| {
-                level.set_block(BlockPos::new(0, y, 0), block::DRAGON_EGG, flags::DEFAULT)
-            });
+        record.aftermath = Some(Aftermath::Exit);
+        self.leave_aftermath();
+    }
+
+    /// Puts down as much of the aftermath as there are chunks for. The rest
+    /// has another go each tick, whoever is still about.
+    fn leave_aftermath(&mut self) {
+        while let Some(part) = self.battle().record.aftermath {
+            let Some(view) = self.battle().aftermath_view() else {
+                // Every gateway is open already.
+                self.battle_mut().record.aftermath = None;
+                return;
+            };
+            if self.battle().barred || !self.world.load_view(view) {
+                return;
+            }
+            if view.chunks().any(|pos| self.world.failed_to_load(pos)) {
+                tracing::warn!(
+                    "what the dragon leaves has to wait: a chunk it goes into can't be read"
+                );
+                self.battle_mut().barred = true;
+                return;
+            }
+            let next = match part {
+                Aftermath::Exit => {
+                    self.build_exit(true);
+                    if self.battle().record.killed_before {
+                        Some(Aftermath::Gateway)
+                    } else {
+                        Some(Aftermath::Egg)
+                    }
+                }
+                Aftermath::Egg => {
+                    self.lay_egg();
+                    self.battle_mut().record.killed_before = true;
+                    Some(Aftermath::Gateway)
+                }
+                Aftermath::Gateway => {
+                    if let Some(gateway) = self.battle_mut().record.gateways.pop() {
+                        self.open_gateway(gateway);
+                    }
+                    None
+                }
+            };
+            self.battle_mut().record.aftermath = next;
         }
     }
 
+    fn lay_egg(&mut self) {
+        let middle = self.world.loaded(MIDDLE).expect("its view is in");
+        let at = BlockPos::new(0, middle.height(2, 0, 0), 0);
+        self.edit_blocks(|level| level.set_block(at, block::DRAGON_EGG, flags::DEFAULT));
+    }
+
     fn open_gateway(&mut self, gateway: u8) {
-        let angle = 2. * (f64::from(gateway) * std::f64::consts::PI / 20. - std::f64::consts::PI);
-        let [x, z] = [angle.cos(), angle.sin()].map(|v| (96. * v).floor() as i32);
-        let at = BlockPos::new(x, 75, z);
+        let at = gateway_at(gateway);
         self.dragon_event(GATEWAY_OPENS, at, 0);
         commands::draw(self, false, |canvas, _| {
             end::gateway(canvas, [at.x, at.y, at.z], None, false)
         });
     }
 
-    /// Where the exit stands, or would.
-    fn way_out(&mut self) -> BlockPos {
+    /// Where the exit stands, or would. Nobody can tell before the middle of
+    /// the island has loaded.
+    fn way_out(&mut self) -> Option<BlockPos> {
         if let Some(exit) = self.battle().record.exit {
-            return exit;
+            return Some(exit);
         }
+        let middle = self.world.loaded(MIDDLE)?;
+        if self.world.failed_to_load(MIDDLE) {
+            return None;
+        }
+        let top = middle.height(3, 0, 0);
         let y = self.world.open_exit().unwrap_or_else(|| {
-            let origin = self.world.loaded(ChunkPos { x: 0, z: 0 });
-            let mut y = origin.map_or(0, |chunk| chunk.height(3, 0, 0)) - 1;
+            let mut y = top - 1;
             while y > 63 && self.world.block(BlockPos::new(0, y, 0)) == block::BEDROCK {
                 y -= 1;
             }
@@ -309,11 +356,13 @@ impl Game {
         });
         let exit = BlockPos::new(0, y, 0);
         self.battle_mut().record.exit = Some(exit);
-        exit
+        Some(exit)
     }
 
     fn build_exit(&mut self, active: bool) {
-        let BlockPos { x, y, z } = self.way_out();
+        let Some(BlockPos { x, y, z }) = self.way_out() else {
+            return;
+        };
         self.edit_blocks(|level| {
             end::podium([x, y, z], active, |[x, y, z], state| {
                 let at = BlockPos::new(x, y, z);
@@ -390,10 +439,13 @@ impl Game {
         let Some(fight) = &self.world.fight else {
             return;
         };
-        if !fight.record.killed || fight.record.stage.is_some() {
+        let record = &fight.record;
+        if !record.killed || record.stage.is_some() || record.aftermath.is_some() {
             return;
         }
-        let exit = self.way_out();
+        let Some(exit) = self.way_out() else {
+            return;
+        };
         let mut four = Vec::with_capacity(4);
         for [dx, dz] in [[0, -3], [3, 0], [0, 3], [-3, 0]] {
             let min = [exit.x + dx, exit.y + 1, exit.z + dz].map(f64::from);

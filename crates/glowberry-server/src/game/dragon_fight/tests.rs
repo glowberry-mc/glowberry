@@ -20,7 +20,7 @@ use crate::{
         entity_chunks::tests::{TestWorld, join_probe, open_game},
     },
     net::OutboundReceiver,
-    world::Dimension,
+    world::{Dimension, wait::Wait},
 };
 
 pub(in crate::game) fn test_world() -> TestWorld {
@@ -48,6 +48,8 @@ pub(in crate::game) fn stand(game: &mut Game, pos: [f64; 3]) {
 pub(in crate::game) fn step(game: &mut Game) {
     for player in game.all_players_mut() {
         player.vitals.health = 20.;
+        // Nobody answers these, and a long replay outlasts the time allowed.
+        player.keep_alive_pending = None;
     }
     game.tick();
     game.enter(Dimension::End);
@@ -664,6 +666,113 @@ fn an_empty_end_keeps_its_dragon() {
     assert_eq!(game.battle().record.dragon, uuid);
     let health = game.entities.mob(dragon).health;
     assert!((77. ..100.).contains(&health), "{health}");
+    game.shutdown();
+}
+
+/// Kills the dragon from so far out that the island itself has unloaded.
+fn fall_far_out(game: &mut Game) {
+    let dragon = arrive(game);
+    let mut wait = Wait::new("the island to unload");
+    while game.world.loaded(MIDDLE).is_some() {
+        wait.on_world(&game.world);
+        stand(game, [210.5, 120., 0.5]);
+        hold(game, dragon, [200.5, 120., 0.5]);
+        step(game);
+    }
+    game.damage_mob(dragon, f32::MAX, "minecraft:generic_kill", None, 0, true);
+    let record = &game.battle().record;
+    assert!(record.killed && !record.killed_before);
+    assert_eq!(record.aftermath, Some(Aftermath::Exit));
+    assert_eq!(record.gateways.len(), 20);
+}
+
+/// Steps until nothing is left to put down, and then until its chunks have
+/// been let go.
+fn wait_for_aftermath(game: &mut Game) {
+    let mut wait = Wait::new("what the dragon leaves");
+    while game.battle().record.aftermath.is_some() || game.world.loaded(MIDDLE).is_some() {
+        wait.on_world(&game.world);
+        stand(game, [210.5, 120., 0.5]);
+        step(game);
+    }
+}
+
+/// Goes and looks: one open exit at this height, one egg and one gateway.
+fn check_aftermath(game: &mut Game, y: i32) {
+    let mut wait = Wait::new("the arena");
+    while !game.battle().settled {
+        wait.on_world(&game.world);
+        stand(game, [100.5, 49., 0.5]);
+        step(game);
+    }
+    let record = &game.battle().record;
+    assert!(record.killed && record.killed_before);
+    assert_eq!(record.aftermath, None);
+    assert_eq!(record.exit, Some(BlockPos::new(0, y, 0)));
+    assert_eq!(record.gateways.len(), 19);
+    let there = |at: BlockPos| game.world.block(at);
+    assert_eq!(there(BlockPos::new(1, y, 0)), block::END_PORTAL);
+    let eggs = (0..256).filter(|&y| there(BlockPos::new(0, y, 0)) == block::DRAGON_EGG);
+    assert_eq!(eggs.collect::<Vec<_>>(), [y + 4]);
+    let gates = (0..20).filter(|&it| there(gateway_at(it)) == block::END_GATEWAY);
+    let gates: Vec<u8> = gates.collect();
+    assert_eq!(gates.len(), 1);
+    assert!(!record.gateways.contains(&gates[0]));
+}
+
+/// What a dragon leaves waits for the chunks it goes into, and comes once.
+#[test]
+fn a_death_far_out_leaves_its_exit_later() {
+    let dir = test_world();
+    let (mut game, _packets) = visit(&dir, 4);
+    fall_far_out(&mut game);
+    wait_for_aftermath(&mut game);
+    check_aftermath(&mut game, 61);
+    game.shutdown();
+    // Nothing comes a second time.
+    let (mut game, _packets) = visit(&dir, 4);
+    check_aftermath(&mut game, 61);
+    game.shutdown();
+}
+
+#[test]
+fn an_aftermath_outlives_a_restart() {
+    let dir = test_world();
+    let (mut game, _packets) = visit(&dir, 4);
+    fall_far_out(&mut game);
+    game.shutdown();
+    let (mut game, _packets) = visit(&dir, 4);
+    assert_eq!(game.battle().record.aftermath, Some(Aftermath::Exit));
+    wait_for_aftermath(&mut game);
+    check_aftermath(&mut game, 61);
+    game.shutdown();
+}
+
+/// The End stays open for as long as it takes and no longer, even when it has
+/// to work out where the exit goes.
+#[test]
+fn an_aftermath_keeps_an_empty_end_open() {
+    let dir = test_world();
+    let (mut game, _packets) = visit(&dir, 4);
+    fall_far_out(&mut game);
+    // Nobody can tell where the exit stands from here.
+    let fight = game.battle_mut();
+    fight.record.exit = None;
+    fight.record.aftermath = None;
+    game.crystal_placed();
+    assert_eq!(game.battle().record.exit, None);
+    game.battle_mut().record.aftermath = Some(Aftermath::Exit);
+    game.change_dimension(0, Dimension::Overworld, [0.5, 90., 0.5], [0.; 2], false);
+    let mut waited = 0;
+    while game.is_open(Dimension::End) {
+        game.tick();
+        game.enter(Dimension::Overworld);
+        waited += 1;
+        assert!(waited < 2000);
+    }
+    game.change_dimension(0, Dimension::End, [100.5, 49., 0.5], [0.; 2], false);
+    // Its frame still stands at 61, and a lone pillar is all it goes by.
+    check_aftermath(&mut game, 63);
     game.shutdown();
 }
 

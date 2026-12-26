@@ -79,7 +79,12 @@ impl entity::Entities {
 impl Crossing {
     pub(in crate::game) fn holds(&self, dimension: Dimension, pos: ChunkPos) -> bool {
         let [low, high] = self.held;
-        (dimension == self.from && pos == self.source)
+        // Somebody touching a gateway can be in the chunk next to it.
+        let gate = match &self.way {
+            Way::Gateway(route) => route.source(),
+            Way::Nether(_) | Way::End => self.source,
+        };
+        (dimension == self.from && [self.source, gate].contains(&pos))
             || (dimension == self.to
                 && (low.x..=high.x).contains(&pos.x)
                 && (low.z..=high.z).contains(&pos.z))

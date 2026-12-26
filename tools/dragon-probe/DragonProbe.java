@@ -2182,6 +2182,7 @@ public final class DragonProbe {
         ball.discard();
     }
 
+    /** balls: where a dragon's fireball bursts and its breath gathers, near and on top of all sorts of things. */
     static void balls(String[] args) throws Exception {
         boot("balls", 42);
         var player = join(0, GameType.CREATIVE, new Vec3(100.5, 49, 0.5));
@@ -2211,11 +2212,14 @@ public final class DragonProbe {
             a.discard();
             b.discard();
         }
-        for (var kind : new String[] {"pig", "armor_stand", "ender_dragon", "end_crystal", "oak_boat"}) {
+        for (var kind : "pig armor_stand ender_dragon oak_boat oak_chest_boat minecart tnt_minecart falling_block tnt end_crystal interaction block_display experience_orb arrow snowball".split(" ")) {
+            // A crystal lights a fire, which would eat the next boat.
+            inEnd("fill -12 150 -12 12 155 12 air");
             var one = thing(kind, new Vec3(0.2, 150, 0.4));
+            one.setNoGravity(true);
             step();
             drop("on " + kind, nobody, above.add(0, 6, 0));
-            say("  health " + (one instanceof net.minecraft.world.entity.LivingEntity l ? l.getHealth() : 0) + " " + one.isRemoved());
+            say("  health " + (one instanceof net.minecraft.world.entity.LivingEntity l ? l.getHealth() : one instanceof net.minecraft.world.entity.vehicle.VehicleEntity v ? v.getDamage() : 0) + " " + one.isRemoved());
             one.discard();
         }
         var owner = loose(new Vec3(0.5, 150, 0.5));

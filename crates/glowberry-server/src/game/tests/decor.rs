@@ -55,8 +55,8 @@ const CRITERIA: [&str; 3] = [
     "player_hurt_entity",
     "player_killed_entity",
 ];
-/// Glowberry has neither of these yet.
-const MISSING: [&str; 2] = ["cmd summon dragon_fireball", "cmd summon shulker_bullet"];
+/// Glowberry doesn't have this yet.
+const MISSING: &str = "cmd summon shulker_bullet";
 /// Commands whose results are another matter: the console clears up with some
 /// and the rest are about mobs that stand in for shooters.
 const UNCOUNTED: [&str; 10] = [
@@ -991,7 +991,7 @@ impl Replay {
         let mut ours = std::mem::take(&mut self.seen);
         let mut faults = Vec::new();
         self.check_counts(lines, &mut faults);
-        self.absent |= MISSING.iter().any(|start| step.starts_with(start));
+        self.absent |= step.starts_with(MISSING);
         if self.absent {
             self.absent = !step.starts_with("cmd kill @e[type=!player]");
             return;

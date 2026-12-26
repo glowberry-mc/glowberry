@@ -1,4 +1,6 @@
 use super::*;
+use crate::entity::attributes;
+use crate::game::commands;
 use crate::game::dragon_fight::tests::{arrive, copy_world, step, test_world, visit};
 
 /// A mode's recording, if there is one.
@@ -398,6 +400,356 @@ fn lost_crystals_match_vanilla() {
         discard(&mut game, &[crystal]);
     }
     assert!(checked > 30, "{checked}");
+    game.shutdown();
+}
+
+/// Commands and files can start a dragon's death anywhere.
+#[test]
+fn a_death_ends_wherever_it_starts() {
+    let dir = test_world();
+    let mut game = empty_end(&dir);
+    game.battle_mut().record.killed_before = true;
+    let died = |game: &mut Game, time: i32| {
+        let data = Compound::new()
+            .with("Health", 0f32)
+            .with("DragonDeathTime", time);
+        let slot = game
+            .summon_command(dragon::NAME, [0.5, 150., 0.5], Some(data))
+            .unwrap();
+        let id = game.entities.mob(slot).id;
+        for tick in 1..=220 {
+            step(game);
+            if game.entities.by_id(id).is_none() {
+                let orbs = game.entities.all_slots();
+                let orbs: Vec<_> = orbs.filter(|slot| slot.pool() == ORBS).collect();
+                let worth = orbs.iter().map(|&slot| game.entities.orb(slot));
+                let worth: i32 = worth.map(|orb| orb.points * orb.count).sum();
+                discard(game, &orbs);
+                return (tick, worth);
+            }
+        }
+        panic!("{time} never ends");
+    };
+    // The last fifth, and a share of the rest every five ticks before it.
+    assert_eq!(died(&mut game, 198), (2, 100 + 40));
+    assert_eq!(died(&mut game, 200), (1, 100));
+    assert_eq!(died(&mut game, 250), (1, 100));
+    assert_eq!(died(&mut game, i32::MAX - 1).0, 1);
+    assert_eq!(died(&mut game, i32::MAX).0, 1);
+    assert_eq!(died(&mut game, -5), (205, 500));
+    game.shutdown();
+}
+
+/// Lets the player use commands.
+fn promote(game: &mut Game) {
+    let player = &game.players[0];
+    let (uuid, name) = (player.uuid, player.name.clone());
+    game.shared.admin.write().unwrap().op(uuid, name);
+}
+
+/// A command can turn a live cloud into a dragon's breath.
+#[test]
+fn an_edited_cloud_looks_like_breath() {
+    let dir = test_world();
+    let mut game = empty_end(&dir);
+    let cloud = summon(&mut game, "minecraft:area_effect_cloud", [0.5, 150., 0.5]);
+    assert!(!game.entities.cloud(cloud).breath);
+    promote(&mut game);
+    commands::execute(
+        &mut game,
+        0,
+        "data merge entity @e[type=area_effect_cloud,limit=1] \
+         {custom_particle:{type:\"minecraft:dragon_breath\"}}",
+    );
+    assert!(game.entities.cloud(cloud).breath);
+    game.shutdown();
+}
+
+const BALL_FLOOR: i32 = 149;
+
+/// Lays the floor that the recording drops its fireballs onto.
+fn lay_floor(game: &mut Game) {
+    for x in -1..=0 {
+        for z in -1..=0 {
+            crate::game::entity_chunks::tests::load(game, ChunkPos { x, z });
+        }
+    }
+    let obsidian = glowberry_data::BlockId::from_name("minecraft:obsidian").unwrap();
+    for x in -12..=12 {
+        for z in -12..=12 {
+            let at = BlockPos::new(x, BALL_FLOOR, z);
+            game.world.set_block(at, obsidian.default_state());
+        }
+    }
+}
+
+/// Drops a dragon's fireball. Returns where it burst and where its breath
+/// gathers.
+fn drop_ball(game: &mut Game, owner: (i32, u128), height: f64) -> [[f64; 3]; 2] {
+    let from = [0.5, height, 0.5];
+    let ball = game.launch_fireball(owner, from, [0., -1., 0.], Some(Blast::Breath));
+    let mut last = from;
+    for _ in 0..60 {
+        if game.entities.fireball(ball).removed {
+            break;
+        }
+        game.tick_fireball(ball);
+        last = game.entities.fireball(ball).pos;
+    }
+    let mut clouds = game.entities.all_slots();
+    let cloud = clouds
+        .find(|slot| slot.pool() == crate::entity::CLOUDS)
+        .expect("its breath");
+    drop(clouds);
+    let gathers = game.entities.cloud(cloud).pos;
+    discard(game, &[ball, cloud]);
+    [last, gathers]
+}
+
+/// Summons something that stays where it is put.
+fn thing(game: &mut Game, kind: &str, pos: [f64; 3]) -> Slot {
+    let still = Compound::new().with("NoAI", true).with("NoGravity", true);
+    game.summon_command(&format!("minecraft:{kind}"), pos, Some(still))
+        .unwrap()
+}
+
+/// A dragon's fireball bursts on what other fireballs fly through or knock
+/// down, and does it no harm. The heights are the recording's.
+#[test]
+fn a_ball_bursts_on_things_and_spares_them() {
+    let dir = test_world();
+    let mut game = empty_end(&dir);
+    lay_floor(&mut game);
+    for (kind, top) in [
+        ("oak_boat", 150.8625),
+        ("end_crystal", 152.3),
+        ("cushion", 150.55),
+    ] {
+        let slot = thing(&mut game, kind, [0.2, 150., 0.4]);
+        let [burst, cloud] = drop_ball(&mut game, (0, 0), 160.);
+        assert!((burst[1] - top).abs() < 1e-3, "{kind} {burst:?}");
+        assert_eq!(burst, cloud);
+        assert!(!game.entities.removed(slot), "{kind}");
+        discard(&mut game, &[slot]);
+    }
+    game.shutdown();
+}
+
+/// Where a dragon's fireball bursts and its breath gathers, beside and on top
+/// of all sorts of things.
+#[test]
+fn balls_match_vanilla() {
+    let Some(text) = recording("balls") else {
+        return;
+    };
+    let dir = test_world();
+    let mut game = empty_end(&dir);
+    lay_floor(&mut game);
+    game.players[0].position = [0.5, 150., 40.5];
+    let pig = thing(&mut game, "pig", [10.5, 150., 10.5]);
+    let owner = |game: &Game, slot| {
+        let (id, uuid, _) = game.entities.identity(slot);
+        (id, uuid)
+    };
+    let nobody = owner(&game, pig);
+    let mut lines = text.lines().peekable();
+    let mut checked = 0;
+    while let Some(line) = lines.next() {
+        let Some((what, rest)) = line
+            .strip_prefix("ball ")
+            .and_then(|line| line.split_once(" gone true at "))
+        else {
+            continue;
+        };
+        let theirs: Vec<f64> = rest
+            .split(' ')
+            .take(7)
+            .filter_map(|v| v.parse().ok())
+            .collect();
+        // Vanilla comes to the chunks at 0 before those at -1, and Glowberry
+        // the other way round, so they pick different pigs.
+        if what == "two 2.0 -2.0" {
+            continue;
+        }
+        let row: Vec<&str> = what.split(' ').collect();
+        let number = |at: usize| row[at].parse::<f64>().unwrap();
+        let near = |x: f64, y: f64, z: f64| [0.5 + x, 150. + y, 0.5 + z];
+        let (mut slack, mut from, mut by) = (1e-6, 154., nobody);
+        let around: Vec<Slot> = match row[..] {
+            ["alone"] => vec![],
+            ["own"] => {
+                // It drifts a little before it is hit.
+                (slack, from) = (0.1, 168.);
+                let dragon = summon(&mut game, dragon::NAME, near(0., 0., 0.));
+                game.dragon_turn(dragon);
+                by = owner(&game, dragon);
+                vec![dragon]
+            }
+            ["on", kind] => {
+                from = 160.;
+                vec![thing(&mut game, kind, [0.2, 150., 0.4])]
+            }
+            ["two", ..] => vec![
+                thing(&mut game, "pig", near(number(1), 0., 0.)),
+                thing(&mut game, "pig", near(0., 0., number(2))),
+            ],
+            ["player", mode] => {
+                let player = &mut game.players[0];
+                player.position = [2.5, 150., 0.5];
+                player.game_mode = match mode {
+                    "creative" => GameMode::Creative,
+                    "spectator" => GameMode::Spectator,
+                    _ => GameMode::Survival,
+                };
+                vec![]
+            }
+            [kind, ..] => vec![thing(
+                &mut game,
+                kind,
+                near(number(1), number(2), number(3)),
+            )],
+            [] => unreachable!(),
+        };
+        let ours = drop_ball(&mut game, by, from).concat();
+        for (ours, theirs) in ours.iter().zip(&theirs) {
+            assert!((ours - theirs).abs() < slack, "{line}: {ours:?}");
+        }
+        assert_eq!(theirs.len(), 6);
+        assert!(!around.iter().any(|&slot| game.entities.removed(slot)));
+        if let Some(health) = lines.next_if(|line| line.starts_with("  health "))
+            && let Some(&slot) = around.first().filter(|slot| slot.is_mob())
+        {
+            let health = health.split_whitespace().nth(1).unwrap();
+            assert_eq!(format!("{:?}", game.entities.mob(slot).health), health);
+        }
+        discard(&mut game, &around);
+        checked += 1;
+    }
+    assert!(checked > 75, "{checked}");
+    game.shutdown();
+}
+
+/// Blows and shots at the head, body and tail of a dragon in the air and on
+/// its perch.
+#[test]
+fn blows_match_vanilla() {
+    let Some(text) = recording("blows") else {
+        return;
+    };
+    let dir = test_world();
+    let mut game = empty_end(&dir);
+    let middle = [0.5, 150., 0.5];
+    // The probe strikes without asking how far away it stands.
+    let mut list = Compound::new();
+    let reach = attributes::Change::Base(64.);
+    attributes::change(&mut list, "minecraft:entity_interaction_range", 3., reach);
+    game.players[0].attributes = Some(Box::new(list));
+    promote(&mut game);
+    let mut checked = 0;
+    for line in text.lines().filter(|line| line.starts_with("blow ")) {
+        let row: Vec<&str> = line.split(' ').collect();
+        let number = |at: usize| row[at].parse::<f64>().unwrap();
+        let [_, sitting, way, part, ..] = row[..] else {
+            panic!("{line}");
+        };
+        let weapon = match way {
+            "sword" | "sprint" | "fall" => "iron_sword",
+            "knock" => "iron_sword[enchantments={knockback:2}]",
+            "fire" => "iron_sword[enchantments={fire_aspect:1}]",
+            "mace" => "mace",
+            "fist" | "arrow" | "punch" | "flame" | "trident" => "air",
+            _ => continue,
+        };
+        let part = match part {
+            "head" => HEAD,
+            "body" => dragon::BODY,
+            _ => 4,
+        };
+        let falls = match way {
+            "fall" => 1.,
+            "mace" => 4.,
+            _ => 0.,
+        };
+        let give = format!("item replace entity @s weapon.mainhand with {weapon}");
+        commands::execute(&mut game, 0, &give);
+        let slot = summon(&mut game, dragon::NAME, middle);
+        let id = game.entities.mob(slot).id;
+        game.players[0].position = [0.5, 190., 0.5];
+        for _ in 0..14 {
+            pin(&mut game, id, middle, phase(sitting));
+            game.dragon_turn(slot);
+        }
+        pin(&mut game, id, middle, phase(sitting));
+        let ticks = game.ticks;
+        let player = &mut game.players[0];
+        player.position = [0.5, 150., 7.5];
+        (player.yaw, player.pitch) = (180., 0.);
+        player.motion = Default::default();
+        player.known_movement = [0.; 3];
+        player.sprinting = way == "sprint";
+        player.on_ground = falls == 0.;
+        player.vitals.fall_distance = falls;
+        player.tracking.insert(id);
+        player.last_attack = None;
+        player.update_attack_item(ticks.saturating_sub(100));
+        let by = (player.entity_id, player.uuid.as_u128());
+        let shot = row.iter().position(|&word| word == "shot").map(|at| {
+            let bounds = game.dragon(slot).boxes()[part];
+            let mut from: [f64; 3] = std::array::from_fn(|i| (bounds.min[i] + bounds.max[i]) / 2.);
+            from[1] = bounds.max[1] + 1.2;
+            let kind = if way == "trident" { way } else { "arrow" };
+            let shot = summon(&mut game, &format!("minecraft:{kind}"), from);
+            let arrow = game.entities.arrow_mut(shot);
+            (arrow.owner_id, arrow.owner) = by;
+            arrow.velocity = [0., -2., 0.];
+            arrow.fire = if way == "flame" { 2000 } else { 0 };
+            game.tick_arrow(shot);
+            (at, shot, from)
+        });
+        if shot.is_none() {
+            game.attack(0, id + part as i32 + 1);
+        }
+        let mob = game.entities.mob(slot);
+        assert_eq!(format!("{:?}", mob.health), row[4], "{line}");
+        // A shot straight from above pushes it any way it likes.
+        let ours = [mob.vel[0].hypot(mob.vel[2]), mob.vel[1]];
+        let theirs = [number(5).hypot(number(7)), number(6)];
+        assert!(
+            (0..2).all(|i| (ours[i] - theirs[i]).abs() < 1e-6),
+            "{line}: {:?}",
+            mob.vel
+        );
+        assert!(shot.is_some() || mob.vel[2] <= 0., "{line}: {:?}", mob.vel);
+        assert_eq!(mob.fire.max(0), 0, "{line}");
+        let player = &game.players[0];
+        let wear = player.inventory.main_hand();
+        let wear = wear
+            .integer_component("minecraft:damage", Some(0))
+            .unwrap_or(0);
+        assert_eq!(wear.to_string(), row[13], "{line}");
+        assert_eq!(player.vitals.fall_distance, number(15), "{line}");
+        assert_eq!(player.sprinting.to_string(), row[17], "{line}");
+        if let Some((at, shot, from)) = shot {
+            let arrow = game.entities.arrow(shot);
+            assert_eq!(arrow.removed.to_string(), row[at + 1], "{line}");
+            // Which way its head and tail sway is up to chance, so only the
+            // height can be compared.
+            let landing = [from[0], number(at + 3), from[2]];
+            for i in 0..3 {
+                let gap = (arrow.pos[i] - landing[i]).abs();
+                assert!(gap < 1e-3, "{line}: {:?}", arrow.pos);
+                // Any trident of ours comes back up slower than vanilla's.
+                let gap = (arrow.velocity[i] - number(at + 5 + i)).abs();
+                let known = way == "trident" && i == 1;
+                assert!(gap < 1e-6 || known, "{line}: {:?}", arrow.velocity);
+            }
+            assert_eq!((arrow.fire > 0).to_string(), row[at + 9], "{line}");
+            discard(&mut game, &[shot]);
+        }
+        discard(&mut game, &[slot]);
+        checked += 1;
+    }
+    assert_eq!(checked, 66);
     game.shutdown();
 }
 

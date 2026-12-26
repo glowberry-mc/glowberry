@@ -370,6 +370,29 @@ fn a_gateway_keeps_what_it_was_given() {
     assert!(!gateway.tick());
 }
 
+/// Somebody can reach into a gateway from the chunk next to it, and it has to
+/// be there when they set off.
+#[test]
+fn a_crossing_holds_its_gateway() {
+    let dir = test_world();
+    let mut game = island(&dir);
+    let gate = BlockPos::new(32, 120, 5);
+    put_gate(&mut game, gate, None, false);
+    drop(&mut game, "pig", [31.8, 120.1, 5.5]);
+    for _ in 0..5 {
+        step(&mut game);
+        if !game.crossings.is_empty() {
+            break;
+        }
+    }
+    let crossing = &game.crossings[0];
+    for x in [1, 2] {
+        assert!(crossing.holds(Dimension::End, ChunkPos { x, z: 0 }), "{x}");
+    }
+    assert!(!crossing.holds(Dimension::End, ChunkPos { x: 3, z: 0 }));
+    game.shutdown();
+}
+
 /// Speed and passengers come along, and nothing gets in while it rests.
 #[test]
 fn a_gateway_carries_speed_and_passengers() {

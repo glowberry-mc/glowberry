@@ -16,7 +16,7 @@ use super::{
 use crate::{
     entity::{Entities, Slot, saved::StoredEntity},
     world::{
-        Dimension, Fight, View, World,
+        Dimension, View, World,
         chunk::ChunkPos,
         entity_storage::{EntityRead, EntityWrite, WriteMode},
         forced::Forced,
@@ -44,7 +44,7 @@ impl EntityChunkState {
 /// ones it handed to the disk.
 struct Holds {
     dimension: Dimension,
-    arena: bool,
+    fight: Option<View>,
     crossings: Vec<Crossing>,
     travels: Vec<Travel>,
     commands: Vec<View>,
@@ -58,7 +58,7 @@ impl Holds {
             || self.commands.iter().any(|view| view.contains(pos))
             || entities.held_by_pearl(pos)
             || entities.exit_views().any(|view| view.contains(pos))
-            || (self.arena && Fight::arena().contains(pos))
+            || self.fight.is_some_and(|view| view.contains(pos))
             || self.crossings.iter().any(|t| t.holds(self.dimension, pos))
             || self.travels.iter().any(|t| t.holds(self.dimension, pos))
     }
@@ -150,9 +150,9 @@ impl Game {
         }
     }
 
-    /// Whether the End keeps the chunks its dragon fight takes in.
-    pub(super) fn holds_arena(&self) -> bool {
-        self.world.fight.as_ref().is_some_and(|it| it.holds_arena())
+    /// The chunks that the End keeps for its dragon fight.
+    pub(super) fn fight_view(&self) -> Option<View> {
+        self.world.fight.as_ref()?.holds()
     }
 
     pub(super) fn install_entity(&mut self, entry: StoredEntity, id: i32) -> Slot {
@@ -296,7 +296,7 @@ impl Game {
         let commands = self.later.iter().flat_map(|c| c.views(dimension));
         let holds = Holds {
             dimension,
-            arena: self.holds_arena(),
+            fight: self.fight_view(),
             commands: commands.collect(),
             crossings: std::mem::take(&mut self.crossings),
             travels: std::mem::take(&mut self.travels),

@@ -36,7 +36,7 @@ mod dragon_fight;
 #[cfg(any(test, feature = "embedded"))]
 pub(crate) mod embedded;
 pub(crate) mod forced;
-pub(crate) use dragon_fight::{Fight, Stage};
+pub(crate) use dragon_fight::{Aftermath, Fight, Stage, gateway_at};
 pub(crate) mod entity_homes;
 pub(crate) mod entity_storage;
 pub mod flat;
