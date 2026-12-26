@@ -14,7 +14,11 @@ use Direction::{East, North, South, West};
 use Mirror::None as Unflipped;
 use Rotation::{Half, None as Unturned, Quarter, ThreeQuarters};
 
-pub(super) fn build(origin: [i32; 3], rotation: Rotation, random: &mut CarverRandom) -> Vec<Piece> {
+pub(in crate::pieces) fn build(
+    origin: [i32; 3],
+    rotation: Rotation,
+    random: &mut CarverRandom,
+) -> Vec<Piece> {
     let plan = Plan::draw(random);
     let mut building = Building {
         pieces: Vec::new(),

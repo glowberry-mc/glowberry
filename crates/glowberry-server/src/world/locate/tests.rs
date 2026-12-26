@@ -75,7 +75,7 @@ fn biomes_match_vanilla() {
     let (overworld, nether, end) = (
         Overworld::new(42, true),
         Nether::new(42, true),
-        End::new(42),
+        End::new(42, true),
     );
     let registry = SyncedRegistry::get(BIOMES).unwrap();
     let next = AtomicUsize::new(0);

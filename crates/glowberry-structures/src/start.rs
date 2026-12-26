@@ -199,6 +199,11 @@ pub enum PieceKind {
         placed: Placed,
         mirror: Mirror,
     },
+    EndCity {
+        placed: Placed,
+        overwrite: bool,
+        group: i32,
+    },
     NetherFossil(Placed),
 }
 
@@ -279,6 +284,22 @@ impl Piece {
             PieceKind::Fortress(piece) => piece.nbt(tag),
             PieceKind::Mineshaft(piece) => piece.nbt(tag),
             PieceKind::Monument(face) => tag.with("id", "minecraft:omb").with("O", *face as i32),
+            PieceKind::EndCity {
+                placed,
+                overwrite,
+                group,
+            } => placed
+                .write(tag)
+                .with(
+                    "Template",
+                    placed
+                        .template
+                        .name()
+                        .trim_start_matches("minecraft:end_city/"),
+                )
+                .with("OW", *overwrite)
+                .with("GD", *group)
+                .with("id", "minecraft:ecp"),
             PieceKind::Mansion { placed, mirror } => placed
                 .write(tag)
                 .with(
@@ -429,6 +450,27 @@ impl Piece {
                 }
             }
             "minecraft:omb" => PieceKind::Monument(Facing::from_saved(tag.int("O")?)?),
+            "minecraft:ecp" => {
+                let name = tag.str("Template")?;
+                let origin = [tag.int("TPX")?, tag.int("TPY")?, tag.int("TPZ")?];
+                if name.len() > 64 || origin.iter().any(|coord| coord.unsigned_abs() > 34_000_000) {
+                    return None;
+                }
+                let template = template::find(&format!("minecraft:end_city/{name}"))?;
+                let rotation = Rotation::from_name(tag.str("Rot")?)?;
+                if template.get().bounds(origin, rotation, [0; 2]) != bounds {
+                    return None;
+                }
+                PieceKind::EndCity {
+                    placed: Placed {
+                        template,
+                        origin,
+                        rotation,
+                    },
+                    group: tag.int("GD")?,
+                    overwrite: tag.bool("OW")?,
+                }
+            }
             "minecraft:wmp" => PieceKind::Mansion {
                 placed: Placed {
                     template: template::find(&format!(
@@ -636,8 +678,16 @@ impl Start {
             return None;
         }
         let structure = bake::find_structure(id)?;
-        let pieces: Option<Vec<Piece>> = tag
-            .list("Children")?
+        let children = tag.list("Children")?;
+        if matches!(bake::structure(structure).kind(), Kind::EndCity)
+            && (children.len() > pieces::end_city::LIMIT
+                || children.iter().any(|child| {
+                    child.as_compound().and_then(|piece| piece.str("id")) != Some("minecraft:ecp")
+                }))
+        {
+            return None;
+        }
+        let pieces: Option<Vec<Piece>> = children
             .iter()
             .map(|piece| Piece::from_nbt(piece.as_compound()?))
             .collect();

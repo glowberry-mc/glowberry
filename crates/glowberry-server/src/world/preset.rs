@@ -223,7 +223,9 @@ impl Source {
             (Self::Noise(_), Dimension::Nether) => {
                 Terrain::Nether(Arc::new(Nether::new(seed, structures)))
             }
-            (Self::Noise(_), Dimension::End) => Terrain::End(Arc::new(generation::End::new(seed))),
+            (Self::Noise(_), Dimension::End) => {
+                Terrain::End(Arc::new(generation::End::new(seed, structures)))
+            }
         }
     }
 }
