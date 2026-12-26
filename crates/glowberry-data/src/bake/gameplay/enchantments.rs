@@ -118,6 +118,7 @@ struct EffectRecord {
     predicate: Predicate,
     sounds: Span<Str>,
     amounts: Span<AmountRecord>,
+    providers: Span<FloatProvider>,
     name: Str,
     id: Str,
     kind: u8,
@@ -145,6 +146,42 @@ impl EffectRecord {
     const SOUND: u8 = 15;
     const LIGHTNING: u8 = 16;
     const LUNGE: u8 = 17;
+}
+
+/// A sound or particle parameter sampled each time the effect fires.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub struct FloatProvider {
+    min: f32,
+    max: f32,
+    mean: f32,
+    deviation: f32,
+    kind: u32,
+}
+
+impl FloatProvider {
+    const CONSTANT: u32 = 0;
+    const UNIFORM: u32 = 1;
+    const NORMAL: u32 = 2;
+    const TRAPEZOID: u32 = 3;
+
+    pub fn sample(self, mut draw: impl FnMut() -> f32) -> f32 {
+        let span = self.max - self.min;
+        match self.kind {
+            Self::CONSTANT => self.min,
+            Self::UNIFORM => self.min + draw() * span,
+            Self::NORMAL => {
+                let radius = (-2. * (1. - draw()).ln()).sqrt();
+                let z = radius * (std::f32::consts::TAU * draw()).cos();
+                (self.mean + self.deviation * z).clamp(self.min, self.max)
+            }
+            Self::TRAPEZOID => {
+                let slope = (span - self.deviation) * 0.5;
+                self.min + draw() * (span - slope) + draw() * slope
+            }
+            _ => unreachable!("invalid baked float provider"),
+        }
+    }
 }
 
 pub(crate) struct Definitions {
@@ -322,6 +359,12 @@ impl Decoder<'_> {
 
     fn effect(&mut self, raw: &EffectRecord) -> Effect {
         let amounts = self.amounts(raw.amounts);
+        let providers = || {
+            self.values
+                .slice(raw.providers)
+                .try_into()
+                .expect("two float providers")
+        };
         let sounds = self
             .names
             .get(raw.sounds, self.data.slice(raw.sounds), |name| {
@@ -339,23 +382,19 @@ impl Decoder<'_> {
             ),
             EffectRecord::PARTICLE => Action::TickParticle(
                 self.values.str(raw.name),
-                amounts.try_into().expect("four particle parameters"),
+                [amounts[0].value(1), amounts[1].value(1)],
+                providers(),
             ),
-            EffectRecord::SOUND => Action::TickSound(
-                self.values.str(raw.name),
-                amounts[0].value(1),
-                amounts[1].value(1),
-                amounts[2].value(1),
-            ),
+            EffectRecord::SOUND => Action::TickSound(self.values.str(raw.name), providers()),
             EffectRecord::LIGHTNING => Action::Lightning {
                 block: raw.arg != 0,
                 sound: self.values.str(raw.name),
-                volume: amounts[0].value(1),
-                pitch: amounts[1].value(1),
+                playback: providers(),
             },
             EffectRecord::LUNGE => Action::Lunge {
-                amounts: amounts.try_into().expect("five jab parameters"),
+                amounts: amounts.try_into().expect("three jab parameters"),
                 sounds,
+                playback: providers(),
             },
             EffectRecord::VALUE => Action::Value(
                 VALUE_KINDS[usize::from(raw.arg)].1,
@@ -1355,6 +1394,7 @@ impl Baker<'_> {
         self.only(component, entry, fields)?;
         let value_kind = VALUE_KINDS.iter().position(|(name, _)| *name == component);
         let mut raw = EffectRecord::zeroed();
+        let mut parameters = Vec::new();
         let amounts;
         if let Some(value_kind) = value_kind {
             let Some(op) = OPERATIONS.iter().position(|(name, _, _)| *name == kind) else {
@@ -1403,28 +1443,17 @@ impl Baker<'_> {
                         )));
                     }
                     raw.name = self.entry("minecraft:particle_type", &particle["type"])?;
-                    (
-                        EffectRecord::PARTICLE,
-                        vec![height, drift, rise, &effect["speed"]],
-                    )
+                    parameters.push(self.scalar(height, "offset")?);
+                    parameters.push(self.scalar(drift, "movement_scale")?);
+                    let base = self.provider(rise, "base", None)?;
+                    let speed = self.provider(&effect["speed"], "speed", None)?;
+                    raw.providers = self.values.slice_shared(&[base, speed]);
+                    (EffectRecord::PARTICLE, Vec::new())
                 }
                 ("minecraft:tick", "minecraft:play_sound") => {
-                    let pitch = &effect["pitch"];
-                    self.only(kind, effect, &["type", "sound", "volume", "pitch"])?;
+                    raw.providers = self.played(effect)?;
                     raw.name = self.entry(SOUND, &effect["sound"])?;
-                    let [min, max] = if pitch.is_number() {
-                        [pitch, pitch]
-                    } else {
-                        let [min, max] = ["min_inclusive", "max_exclusive"].map(|key| &pitch[key]);
-                        self.shape(
-                            "a pitch",
-                            pitch,
-                            &["min_inclusive", "max_exclusive"],
-                            &json!({"type": "minecraft:uniform"}),
-                        )?;
-                        [min, max]
-                    };
-                    (EffectRecord::SOUND, vec![&effect["volume"], min, max])
+                    (EffectRecord::SOUND, Vec::new())
                 }
                 ("minecraft:hit_block" | "minecraft:post_attack", "minecraft:all_of")
                     if hits_victim || component == "minecraft:hit_block" =>
@@ -1439,13 +1468,10 @@ impl Baker<'_> {
                         "entity": "minecraft:lightning_bolt",
                     });
                     self.shape("summoning", summon, &[], &bolt)?;
-                    self.played(sound)?;
+                    raw.providers = self.played(sound)?;
                     raw.arg = u8::from(component == "minecraft:hit_block");
                     raw.name = self.entry(SOUND, &sound["sound"])?;
-                    (
-                        EffectRecord::LIGHTNING,
-                        vec![&sound["volume"], &sound["pitch"]],
-                    )
+                    (EffectRecord::LIGHTNING, Vec::new())
                 }
                 ("minecraft:post_piercing_attack", "minecraft:all_of") => {
                     self.only(kind, effect, &["type", "effects"])?;
@@ -1468,20 +1494,14 @@ impl Baker<'_> {
                             "direction": [0.0, 0.0, 1.0],
                         }),
                     )?;
-                    self.played(sound)?;
+                    raw.providers = self.played(sound)?;
                     raw.sounds = self.sounds(match &sound["sound"] {
                         Value::Array(sounds) => sounds.iter(),
                         one => std::slice::from_ref(one).iter(),
                     })?;
                     (
                         EffectRecord::LUNGE,
-                        vec![
-                            &wear["amount"],
-                            &food["amount"],
-                            &push["magnitude"],
-                            &sound["volume"],
-                            &sound["pitch"],
-                        ],
+                        vec![&wear["amount"], &food["amount"], &push["magnitude"]],
                     )
                 }
                 ("minecraft:attributes", _) => {
@@ -1521,6 +1541,7 @@ impl Baker<'_> {
                     let requirement = &entry["requirements"];
                     let fall = "minecraft:movement";
                     let min = &requirement["predicate"][fall]["fall_distance"]["min"];
+                    parameters.push(self.scalar(min, "fall_distance.min")?);
                     self.shape(
                         "the condition of an explosion",
                         requirement,
@@ -1536,7 +1557,7 @@ impl Baker<'_> {
                     )?;
                     (
                         EffectRecord::WIND_BURST,
-                        vec![min, &effect["radius"], &effect["knockback_multiplier"]],
+                        vec![&effect["radius"], &effect["knockback_multiplier"]],
                     )
                 }
                 ("minecraft:post_attack", "minecraft:ignite") if hits_victim => {
@@ -1637,21 +1658,86 @@ impl Baker<'_> {
             };
             self.spend_action(raw.kind)?;
         }
-        let amounts = amounts
-            .iter()
-            .map(|amount| self.amount(amount))
-            .collect::<Result<Vec<_>, _>>()?;
-        raw.amounts = self.out.slice_shared(&amounts);
+        for amount in amounts {
+            parameters.push(self.amount(amount)?);
+        }
+        raw.amounts = self.out.slice_shared(&parameters);
         if raw.kind != EffectRecord::WIND_BURST {
             raw.predicate = self.predicate(&entry["requirements"], Inputs::for_effect(&raw))?;
         }
         Ok(raw)
     }
 
-    /// Checks a sound that goes with another effect.
-    fn played(&self, sound: &Value) -> Result<(), Error> {
+    // The wire value can exceed f32. Keep the gameplay copy finite as for level values.
+    fn scalar(&mut self, value: &Value, field: &str) -> Result<AmountRecord, Error> {
+        self.spend()?;
+        let number =
+            entries::number(value).map_err(|e| self.file.invalid(format!("{field}: {e}")))?;
+        let mut raw = AmountRecord::zeroed();
+        raw.values[0] = number as f32;
+        Ok(raw)
+    }
+
+    fn played(&mut self, sound: &Value) -> Result<Span<FloatProvider>, Error> {
         let played = json!({"type": "minecraft:play_sound"});
-        self.shape("a sound", sound, &["sound", "volume", "pitch"], &played)
+        self.shape("a sound", sound, &["sound", "volume", "pitch"], &played)?;
+        let volume = self.provider(&sound["volume"], "volume", Some(10.))?;
+        let pitch = self.provider(&sound["pitch"], "pitch", Some(2.))?;
+        Ok(self.values.slice_shared(&[volume, pitch]))
+    }
+
+    fn provider(
+        &mut self,
+        value: &Value,
+        field: &str,
+        limit: Option<f32>,
+    ) -> Result<FloatProvider, Error> {
+        self.spend()?;
+        let file = self.file;
+        let number = |key: &str| {
+            entries::number(&value[key])
+                .map(|n| n as f32)
+                .map_err(|e| file.invalid(format!("{field}.{key}: {e}")))
+        };
+        let mut raw = FloatProvider::zeroed();
+        match value["type"].as_str() {
+            None if value.is_number() => raw.min = value.as_f64().unwrap() as f32,
+            Some("minecraft:constant") => raw.min = number("value")?,
+            Some("minecraft:uniform") => {
+                raw.kind = FloatProvider::UNIFORM;
+                raw.min = number("min_inclusive")?;
+                raw.max = number("max_exclusive")?;
+                if raw.min >= raw.max {
+                    return Err(file.invalid(format!("empty uniform range for {field}")));
+                }
+            }
+            Some("minecraft:clamped_normal") => {
+                raw.kind = FloatProvider::NORMAL;
+                raw.min = number("min")?;
+                raw.max = number("max")?;
+                raw.mean = number("mean")?;
+                raw.deviation = number("deviation")?;
+            }
+            Some("minecraft:trapezoid") => {
+                raw.kind = FloatProvider::TRAPEZOID;
+                raw.min = number("min")?;
+                raw.max = number("max")?;
+                raw.deviation = number("plateau")?;
+                if raw.deviation > raw.max - raw.min {
+                    return Err(file.invalid(format!("plateau exceeds the range for {field}")));
+                }
+            }
+            _ => return Err(file.invalid(format!("expected a float provider for {field}"))),
+        }
+        if raw.kind == FloatProvider::CONSTANT {
+            raw.max = raw.min;
+        }
+        if raw.min > raw.max || limit.is_some_and(|max| raw.min < 0.00001 || raw.max > max) {
+            return Err(file.invalid(format!("invalid range for {field}")));
+        }
+        raw.min = raw.min.clamp(f32::MIN, f32::MAX);
+        raw.max = raw.max.clamp(f32::MIN, f32::MAX);
+        Ok(raw)
     }
 
     /// Counts an effect that does something in the world.
@@ -1751,4 +1837,146 @@ fn condition_inputs_and_shapes_are_checked_before_publication() {
         .effects(&mut effects, "minecraft:location_changed", &attribute)
         .unwrap();
     assert_eq!(effects[0].kind, EffectRecord::LOCATION_ATTRIBUTE);
+}
+
+#[cfg(test)]
+fn check_effect(component: &str, entry: &Value, spent: &mut Spent) -> Result<(), Error> {
+    Baker {
+        file: &File::resource("enchantment", "test:effect"),
+        location_groups: &mut 0,
+        spent,
+        reader: &mut Reader::default(),
+        out: &mut Writer::new(),
+        values: &mut Writer::new(),
+    }
+    .effect(component, entry)
+    .map(|_| ())
+}
+
+#[test]
+fn sound_provider_bounds_match_vanilla() {
+    let uniform = |min: f32, max: f32| json!({"type":"minecraft:uniform","min_inclusive":min,"max_exclusive":max});
+    for (key, max) in [("volume", 10f32), ("pitch", 2f32)] {
+        let min = 0.00001f32;
+        for (value, valid) in [
+            (json!(min.next_down()), false),
+            (json!(min), true),
+            (json!(max), true),
+            (json!(max.next_up()), false),
+            (uniform(min, max), true),
+            (uniform(1., 1.), false),
+            (uniform(2., 1.), false),
+            (uniform(0., 1.), false),
+            (
+                json!({"type":"minecraft:trapezoid","min":1,"max":2,"plateau":2}),
+                false,
+            ),
+            (
+                json!({"type":"minecraft:clamped_normal","min":2,"max":1,"mean":1,"deviation":1}),
+                false,
+            ),
+            (uniform(1., max.next_up()), false),
+            (
+                json!({"type":"minecraft:linear","base":1,"per_level_above_first":0}),
+                false,
+            ),
+            (json!({"type":"minecraft:constant","value":1}), true),
+            (
+                json!({"type":"minecraft:trapezoid","min":1,"max":2,"plateau":1}),
+                true,
+            ),
+            (
+                json!({"type":"minecraft:clamped_normal","min":1,"max":2,"mean":1,"deviation":0.1}),
+                true,
+            ),
+        ] {
+            let mut entry = json!({"effect":{"type":"minecraft:play_sound","sound":"minecraft:particle.soul_escape","volume":1,"pitch":1}});
+            entry["effect"][key] = value;
+            assert_eq!(
+                check_effect("minecraft:tick", &entry, &mut Spent::default()).is_ok(),
+                valid,
+                "{entry}"
+            );
+        }
+    }
+}
+
+#[test]
+fn particle_and_fall_fields_accept_only_their_own_number_types() {
+    for (name, component, path, provider) in [
+        (
+            "soul_speed",
+            "minecraft:tick",
+            "/effect/vertical_position/offset",
+            false,
+        ),
+        (
+            "soul_speed",
+            "minecraft:tick",
+            "/effect/horizontal_velocity/movement_scale",
+            false,
+        ),
+        (
+            "soul_speed",
+            "minecraft:tick",
+            "/effect/vertical_velocity/base",
+            true,
+        ),
+        ("soul_speed", "minecraft:tick", "/effect/speed", true),
+        (
+            "wind_burst",
+            "minecraft:post_attack",
+            "/requirements/predicate/minecraft:movement/fall_distance/min",
+            false,
+        ),
+    ] {
+        let doc = File::resource("enchantment", name)
+            .read(&crate::tests::files())
+            .unwrap();
+        let mut entry = doc["effects"][component][0].clone();
+        for (value, valid) in [
+            (json!(-1), true),
+            (json!(1e40), true),
+            (
+                json!({"type":"minecraft:linear","base":1,"per_level_above_first":1}),
+                false,
+            ),
+            (
+                json!({"type":"minecraft:uniform","min_inclusive":0,"max_exclusive":1}),
+                provider,
+            ),
+        ] {
+            *entry.pointer_mut(path).unwrap() = value;
+            assert_eq!(
+                check_effect(component, &entry, &mut Spent::default()).is_ok(),
+                valid,
+                "{path}: {entry}"
+            );
+        }
+    }
+}
+
+#[test]
+fn enchantments_share_step_action_and_blast_limits() {
+    let mut spent = Spent {
+        steps: 16_382,
+        ..Default::default()
+    };
+    let change = json!({"effect":{"type":"minecraft:add","value":1}});
+    check_effect("minecraft:damage", &change, &mut spent).unwrap();
+    assert!(check_effect("minecraft:damage", &change, &mut spent).is_err());
+    for (name, component, count) in [
+        ("flame", "minecraft:projectile_spawned", 256),
+        ("wind_burst", "minecraft:post_attack", 8),
+    ] {
+        let doc = File::resource("enchantment", name)
+            .read(&crate::tests::files())
+            .unwrap();
+        let entry = &doc["effects"][component][0];
+        let mut spent = Spent::default();
+        for _ in 0..count {
+            check_effect(component, entry, &mut spent).unwrap();
+        }
+        assert!(check_effect(component, entry, &mut spent).is_err());
+    }
 }

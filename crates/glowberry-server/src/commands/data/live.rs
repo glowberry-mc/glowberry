@@ -115,6 +115,27 @@ fn wanted(kind: &str) -> &'static str {
 }
 
 #[test]
+fn editing_a_mob_keeps_its_voice_until_given_another_known_one() {
+    let mut replay = flat();
+    replay.run(r#"summon pig 0 -60 0 {UUID:[I;0,0,0,17],sound_variant:"minecraft:mini"}"#);
+    let slot = find(&replay.game, 17)[0];
+    for (voice, expected) in [
+        (None, "minecraft:mini"),
+        (Some("test:missing"), "minecraft:mini"),
+        (Some("minecraft:big"), "minecraft:big"),
+    ] {
+        let mut data = replay.game.entities.snapshot_data(slot).unwrap();
+        data.remove("sound_variant");
+        if let Some(voice) = voice {
+            data.insert("sound_variant", voice);
+        }
+        assert!(replay.game.edit_entity(slot, data));
+        let saved = replay.game.entities.snapshot_data(slot).unwrap();
+        assert_eq!(saved.str("sound_variant"), Some(expected));
+    }
+}
+
+#[test]
 fn no_value_breaks_an_entity_or_what_is_beside_it() {
     let mut replay = flat();
     replay.frozen = true;

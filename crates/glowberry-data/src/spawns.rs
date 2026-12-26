@@ -298,4 +298,21 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn moonlight_adds_the_black_cat_at_the_lower_bound() {
+        let registry = "minecraft:cat_variant";
+        let cats = SyncedRegistry::get(registry).unwrap();
+        for (moon, eligible) in [(0.899, false), (0.9, true), (1., true)] {
+            let spot = Spot {
+                moon,
+                ..Spot::of(0)
+            };
+            let first = pick_variant(registry, &spot, |_| 0).unwrap();
+            assert_eq!(
+                cats.entries[usize::from(first)] == "minecraft:all_black",
+                eligible
+            );
+        }
+    }
 }

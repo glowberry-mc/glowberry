@@ -305,22 +305,51 @@ pub(super) fn for_client(entry: &mut Value) {
     }
 }
 
-// A level-based amount is a float even when the pack spells it as an integer.
+// Whole numbers in float fields and lists still go out as floats. Block offsets
+// stay integer arrays and impulse vectors use doubles in the NBT writer.
 fn effect_numbers(value: &mut Value) {
     match value {
         Value::Array(list) => list.iter_mut().for_each(effect_numbers),
         Value::Object(map) => {
+            let float_bounds = matches!(
+                map.get("type")
+                    .and_then(Value::as_str)
+                    .map(|id| id.strip_prefix("minecraft:").unwrap_or(id)),
+                Some("trapezoid" | "clamped_normal")
+            );
             for (key, child) in map {
-                if matches!(
-                    key.as_str(),
-                    "base"
-                        | "per_level_above_first"
-                        | "amount"
-                        | "duration"
-                        | "factor"
-                        | "value"
-                        | "added"
-                ) && let Some(n) = child.as_f64()
+                if matches!(key.as_str(), "values" | "coordinate_scale" | "direction")
+                    && let Some(list) = child.as_array_mut()
+                {
+                    for item in list {
+                        if let Some(number) = item.as_f64() {
+                            *item = number.into();
+                        } else {
+                            effect_numbers(item);
+                        }
+                    }
+                } else if (float_bounds && matches!(key.as_str(), "min" | "max")
+                    || matches!(
+                        key.as_str(),
+                        "base"
+                            | "pitch"
+                            | "volume"
+                            | "speed"
+                            | "movement_scale"
+                            | "offset"
+                            | "min_inclusive"
+                            | "max_exclusive"
+                            | "mean"
+                            | "deviation"
+                            | "plateau"
+                            | "per_level_above_first"
+                            | "amount"
+                            | "duration"
+                            | "factor"
+                            | "value"
+                            | "added"
+                    ))
+                    && let Some(n) = child.as_f64()
                 {
                     *child = n.into();
                 } else {
@@ -452,7 +481,7 @@ fn short(value: &Value) -> String {
     text
 }
 
-fn number(value: &Value) -> Result<f64, String> {
+pub(super) fn number(value: &Value) -> Result<f64, String> {
     let number = value
         .as_f64()
         .ok_or_else(|| format!("expected a number, got {}", short(value)))?;
@@ -494,7 +523,8 @@ pub(super) fn full_id(value: &Value) -> Result<String, String> {
     let wrong = || format!("expected an id, got {}", short(value));
     let id = value.as_str().ok_or_else(wrong)?;
     let (namespace, path) = match id.split_once(':') {
-        None | Some(("", _)) => ("minecraft", id.trim_start_matches(':')),
+        None => ("minecraft", id),
+        Some(("", path)) => ("minecraft", path),
         Some(parts) => parts,
     };
     let plain = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.-".contains(&b);
@@ -588,5 +618,20 @@ mod tests {
         let shout = json!({"translation_key": "x", "parameters": [], "style": {"color": "odd"}});
         let error = problem("chat_type", json!({"chat": shout, "narration": shout}));
         assert!(error.contains(": chat.style.color: "), "{error}");
+    }
+
+    #[test]
+    fn only_one_namespace_separator_is_allowed() {
+        assert_eq!(full_id(&json!(":foo")).unwrap(), "minecraft:foo");
+        assert!(full_id(&json!("::foo")).is_err());
+    }
+
+    #[test]
+    fn whole_lookup_values_go_out_as_floats() {
+        let mut entry = json!({"effects":{"test":{"type":"minecraft:lookup","values":[1,2]}}});
+        for_client(&mut entry);
+        let mut bytes = Vec::new();
+        crate::bake::nbt::write_floats(&entry["effects"]["test"]["values"], &mut bytes).unwrap();
+        assert_eq!(bytes, [9, 5, 0, 0, 0, 2, 63, 128, 0, 0, 64, 0, 0, 0]);
     }
 }

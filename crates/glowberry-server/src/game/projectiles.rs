@@ -270,19 +270,18 @@ impl Game {
                 ..Default::default()
             }
         });
-        let Some((sound, volume, pitch)) =
+        let Some((sound, playback)) =
             crate::enchantments::effects(&trident.stack, crate::enchantments::ANY).find_map(
                 |(level, effect)| {
                     if let glowberry_data::enchantments::Action::Lightning {
                         block: on_block,
                         sound,
-                        volume,
-                        pitch,
+                        playback,
                     } = effect.action
                         && block == on_block
                         && context.matches(effect.condition, level, &mut None)
                     {
-                        Some((sound, volume, pitch))
+                        Some((sound, playback))
                     } else {
                         None
                     }
@@ -297,6 +296,7 @@ impl Game {
             .find(|p| p.uuid.as_u128() == trident.owner)
             .map(|p| p.entity_id);
         self.strike(position, false, owner);
+        let [volume, pitch] = playback.map(|p| p.sample(|| self.rng.next_f32()));
         self.entity_sound(sound, position, volume, pitch);
     }
 

@@ -127,7 +127,12 @@ fn style_fields(reader: &mut Reader, fields: &Map<String, Value>) -> Read {
                 .map(Value::from),
             "shadow_color" => match value.as_array() {
                 Some(parts) if parts.len() == 4 && parts.iter().all(Value::is_number) => {
-                    Some(value.clone())
+                    // Vanilla packs RGBA fractions into ARGB before sending the style.
+                    let [r, g, b, a] = std::array::from_fn(|i| {
+                        let channel = parts[i].as_f64().unwrap() as f32;
+                        (channel * 255.).floor() as i32 as u8
+                    });
+                    Some(i32::from_be_bytes([a, r, g, b]).into())
                 }
                 None if value.as_i64().is_some_and(|n| i32::try_from(n).is_ok()) => {
                     Some(value.clone())
@@ -217,16 +222,80 @@ pub(super) fn is_command(command: &str) -> bool {
 }
 
 fn is_url(url: &str) -> bool {
-    let Some((scheme, rest)) = url.split_once("://") else {
+    let Some((scheme, rest)) = url.split_once(':') else {
         return false;
     };
-    // A client reads it as a URI, which leaves out more than spaces.
-    let plain = |b: u8| b.is_ascii_alphanumeric() || b"-._~:/?#@!$&'()*+,;=%".contains(&b);
-    ["http", "https"]
+    if !["http", "https"]
         .iter()
-        .any(|known| scheme.eq_ignore_ascii_case(known))
-        && !rest.is_empty()
-        && rest.bytes().all(plain)
+        .any(|s| scheme.eq_ignore_ascii_case(s))
+    {
+        return false;
+    }
+    // Java accepts opaque URIs and registry authorities as well as host names.
+    let (body, fragment) = rest.split_once('#').unwrap_or((rest, ""));
+    if body.is_empty() || !uri_part(fragment, true) {
+        return false;
+    }
+    if !body.starts_with('/') {
+        return uri_part(body, true);
+    }
+    let (path, query) = body.split_once('?').unwrap_or((body, ""));
+    let path = if let Some(after) = path.strip_prefix("//") {
+        let end = after.find('/').unwrap_or(after.len());
+        if rest == "//" || !authority(&after[..end]) {
+            return false;
+        }
+        &after[end..]
+    } else {
+        path
+    };
+    uri_part(path, false) && uri_part(query, true)
+}
+
+fn uri_part(part: &str, brackets: bool) -> bool {
+    let mut chars = part.chars();
+    while let Some(c) = chars.next() {
+        if c == '%' {
+            if !(0..2).all(|_| chars.next().is_some_and(|c| c.is_ascii_hexdigit())) {
+                return false;
+            }
+        } else if !(c.is_ascii_alphanumeric()
+            || "-._~:/?@!$&'()*+,;=".contains(c)
+            || brackets && "[]".contains(c)
+            || !c.is_ascii() && !c.is_control() && !c.is_whitespace())
+        {
+            return false;
+        }
+    }
+    true
+}
+
+fn authority(part: &str) -> bool {
+    if !part.contains('[') {
+        return uri_part(part, false);
+    }
+    let (user, host) = part.split_once('@').unwrap_or(("", part));
+    let Some((address, port)) = host.strip_prefix('[').and_then(|s| s.split_once(']')) else {
+        return false;
+    };
+    let ip = if let Some((ip, scope)) = address.split_once('%') {
+        if scope.is_empty()
+            || !scope
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_.".contains(&b))
+        {
+            return false;
+        }
+        ip
+    } else {
+        address
+    };
+    uri_part(user, false)
+        && ip.parse::<std::net::Ipv6Addr>().is_ok()
+        && (port.is_empty()
+            || port.strip_prefix(':').is_some_and(|s| {
+                s.is_empty() || s.bytes().all(|b| b.is_ascii_digit()) && s.parse::<i32>().is_ok()
+            }))
 }
 
 fn hover(reader: &mut Reader, value: &Value) -> Read {
@@ -267,4 +336,44 @@ pub(super) fn item(value: &Value) -> Result<Map<String, Value>, String> {
         read.insert("count".to_owned(), (count as i64).into());
     }
     Ok(read)
+}
+
+#[test]
+fn open_url_matches_vanilla() {
+    for (url, accepted) in [
+        ("https://%ZZ", false),
+        ("https://a%", false),
+        ("https://example.com#a#b", false),
+        ("https://[bad", false),
+        ("https://[::1]:bad", false),
+        ("http://a/b[c]", false),
+        ("https://", false),
+        ("ftp://a", false),
+        ("https://a b", false),
+        ("https://example.com/a%20b", true),
+        ("http://[::1]:80/a", true),
+        ("http://[::1%eth0]", true),
+        ("http://a?b[c]", true),
+        ("https://é.com/あ", true),
+        ("http://a:bad", true),
+        ("HTTP://A", true),
+        ("http:x", true),
+        ("https:/foo", true),
+    ] {
+        assert_eq!(is_url(url), accepted, "{url}");
+    }
+}
+
+#[test]
+fn shadow_colours_are_packed_as_argb() {
+    for (channels, expected) in [
+        ([1., 0., 1., 1.], -65281),
+        ([0.5, 0., 0., 0.5], 2139029504),
+        ([0., 0., -0.01, 0.], 253),
+        ([1e40, 0., 0., 0.], 16711680),
+    ] {
+        let value = serde_json::json!({"shadow_color": channels});
+        let read = style(&mut Reader::default(), &value).unwrap();
+        assert_eq!(read["shadow_color"], expected);
+    }
 }

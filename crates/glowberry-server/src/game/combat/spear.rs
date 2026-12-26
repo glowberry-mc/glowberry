@@ -24,10 +24,15 @@ impl Game {
 
     fn lunge(&mut self, index: usize, weapon: &ItemStack) {
         for (level, effect) in enchantments::effects(weapon, MAIN) {
-            let Action::Lunge { amounts, sounds } = effect.action else {
+            let Action::Lunge {
+                amounts,
+                sounds,
+                playback,
+            } = effect.action
+            else {
                 continue;
             };
-            let [wear, exhaustion, impulse, volume, pitch] = *amounts;
+            let [wear, exhaustion, impulse] = *amounts;
             let context = Living::Player(index).enchantment_context(self);
             if !context.matches(effect.condition, level, &mut Some(&mut self.rng)) {
                 continue;
@@ -40,11 +45,12 @@ impl Game {
             player.add_motion([x * force, 0., z * force]);
             let pos = player.position;
             self.damage_held_item(index, false, wear.value(level) as u16);
+            let [volume, pitch] = playback.map(|p| p.sample(|| self.rng.next_f32()));
             self.entity_sound_from(
                 enchantments::level_sound(sounds, level),
                 pos,
-                volume.value(level),
-                pitch.value(level),
+                volume,
+                pitch,
                 7,
             );
         }

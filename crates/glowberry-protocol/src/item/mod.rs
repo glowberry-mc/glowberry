@@ -122,6 +122,10 @@ impl ItemStack {
             }
             removed.extend(patch.removed.iter().copied().filter(|ty| *ty != kind));
             kept = patch.kept.clone();
+            if !kept.is_empty() {
+                kept.remove(kind.name());
+                kept.remove(&format!("!{}", kind.name()));
+            }
         }
         if let Some(value) = value {
             added.push((kind, value));
