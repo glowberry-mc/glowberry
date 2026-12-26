@@ -444,6 +444,11 @@ Rules that can't be read count as none. Vanilla reads `Delay` as a short and
 the other numbers as ints, and saves them all as shorts. Leave `SpawnRange`
 small in new cases, because vanilla generates every chunk a mob is tried in.
 
+The `things` plot checks a pig riding primed TNT. Both start at the spawner's
+chosen position. The first turn puts the pig on top. A skeleton specified
+by id alone gets a bow. Adding `NoAI` leaves its hands empty. The [equipment
+plots](../mob-probe/README.md#steps-and-falls) compare commands and eggs.
+
 ### Aborted attempts
 
 The `aborts` mode of the mob probe also puts each category on ground, in
