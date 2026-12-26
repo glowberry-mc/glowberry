@@ -385,18 +385,26 @@ impl Container {
         world.container_changes.extend(self.second);
     }
 
-    pub fn full(self, world: &World, face: Direction) -> bool {
+    fn contents<'a>(self, world: &'a World) -> impl Fn(usize) -> &'a ItemStack + Copy {
         let first = (self.rules.items)(world, self.first);
         let second = self
             .second
             .map_or(&[][..], |pos| (self.rules.items)(world, pos));
-        self.slots(face).iter().all(|&slot| {
-            let stack = if self.second.is_some() && slot >= self.rules.slot_count {
+        move |slot| {
+            if self.second.is_some() && slot >= self.rules.slot_count {
                 second.get(slot - self.rules.slot_count)
             } else {
                 first.get(slot)
-            };
-            stack.is_some_and(|stack| !stack.is_empty() && stack.count() >= max_size(stack))
+            }
+            .unwrap_or(&ItemStack::EMPTY)
+        }
+    }
+
+    pub fn full(self, world: &World, face: Direction) -> bool {
+        let get = self.contents(world);
+        self.slots(face).iter().all(|&slot| {
+            let stack = get(slot);
+            !stack.is_empty() && stack.count() >= max_size(stack)
         })
     }
 
@@ -448,20 +456,24 @@ impl Container {
             return added;
         }
         let mut remaining = incoming.count();
-        let slots = self.slots(face);
-        for &slot in slots {
-            let current = self.get(world, slot);
-            if !(current.is_empty() || same_kind(current, incoming))
-                || !(self.rules.accepts)(face, slot, current, incoming)
-            {
-                continue;
-            }
-            let limit = max_size(incoming).min((self.rules.limit)(slot));
-            let room = limit - current.count();
-            let added = remaining.min(room);
-            if added <= 0 {
-                continue;
-            }
+        let mut slots = self.slots(face).iter();
+        // Even a rejected write can change the inventory. Keep only the
+        // remaining face slots between attempts.
+        while !slots.as_slice().is_empty() {
+            let get = self.contents(world);
+            let Some((slot, current, added)) = slots.find_map(|&slot| {
+                let current = get(slot);
+                if !(current.is_empty() || same_kind(current, incoming))
+                    || !(self.rules.accepts)(face, slot, current, incoming)
+                {
+                    return None;
+                }
+                let limit = max_size(incoming).min((self.rules.limit)(slot));
+                let added = remaining.min(limit - current.count());
+                (added > 0).then_some((slot, current, added))
+            }) else {
+                break;
+            };
             let stack = incoming.with_count(current.count() + added);
             let empty_hopper = std::ptr::eq(self.rules, &HOPPER)
                 && current.is_empty()
