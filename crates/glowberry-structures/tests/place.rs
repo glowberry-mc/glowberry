@@ -5,7 +5,8 @@
 //! Chests must match in loot table and seed. Other block entities are
 //! checked for where they are and what they are: vanilla rewrites their
 //! data as it loads it, Glowberry keeps the template's. Entities are checked
-//! for kind, place, block and rotation; their identities are random. A ruin's
+//! for kind, place, block and rotation. Identities and shulker yaw are random.
+//! Cities also check the banners, potions, elytra and sentry data. A ruin's
 //! drowned is also checked for what the level's random gave it: its hand,
 //! its age, what it holds and what it rides. Ticks are checked for where
 //! they are and what they are for. A swamp hut's
@@ -369,6 +370,28 @@ fn entity_summary(nbt: &Compound, kind: Kind) -> String {
         "minecraft:drowned" | "minecraft:zombie_nautilus" | "minecraft:chicken" => {
             mob_summary(nbt, true)
         }
+        "minecraft:shulker" => {
+            // Each sentry has its own unseeded yaw.
+            return format!(
+                "{id} {:?} {:?} {:?} {:?} {:?} {}",
+                nbt.list("Pos"),
+                nbt.float("Health"),
+                nbt.byte("AttachFace"),
+                nbt.byte("Color"),
+                nbt.byte("Peek"),
+                mob_summary(nbt, true)
+            );
+        }
+        "minecraft:item_frame" if matches!(kind, Kind::EndCity) => {
+            format!(
+                "{:?} {:?} {:?} {:?}",
+                nbt.byte("Facing"),
+                nbt.compound("Item")
+                    .map(|item| (item.str("id"), item.int("count"))),
+                nbt.byte("ItemRotation"),
+                nbt.float("ItemDropChance")
+            )
+        }
         "minecraft:chest_minecart" => {
             format!("{:?} {:?}", nbt.str("LootTable"), nbt.long("LootTableSeed"))
         }
@@ -432,7 +455,7 @@ fn mob_summary(nbt: &Compound, persistence: bool) -> String {
 }
 
 /// What of a block entity must match.
-fn block_entity_summary(nbt: &Compound) -> (String, Compound) {
+fn block_entity_summary(nbt: &Compound, kind: Kind) -> (String, Compound) {
     let id = nbt.str("id").unwrap_or("?");
     let loot = format!(
         "{id} {:?} {:?}",
@@ -440,6 +463,8 @@ fn block_entity_summary(nbt: &Compound) -> (String, Compound) {
         nbt.long("LootTableSeed")
     );
     let keys: &[&str] = match id {
+        "minecraft:banner" if matches!(kind, Kind::EndCity) => &["patterns"],
+        "minecraft:brewing_stand" if matches!(kind, Kind::EndCity) => &["Items"],
         "minecraft:trial_spawner" => &["normal_config", "ominous_config"],
         "minecraft:vault" => &["config"],
         "minecraft:decorated_pot" => &["sherds"],
@@ -468,11 +493,7 @@ fn block_entity_summary(nbt: &Compound) -> (String, Compound) {
 fn replay(name: &str, text: &str) -> Vec<String> {
     let mut lines = text.lines();
     // run <structure> <seed> <cx> <cz> | <terrain> | <biome>
-    let header = lines
-        .next()
-        .unwrap()
-        .strip_prefix("run ")
-        .expect("a run line");
+    let header = lines.next().unwrap();
     let mut parts = header.split(" | ");
     let fields: Vec<&str> = parts.next().unwrap().split(' ').collect();
     let (terrain, biome) = (parts.next().unwrap(), parts.next().unwrap());
@@ -493,6 +514,12 @@ fn replay(name: &str, text: &str) -> Vec<String> {
     // A dump of the Nether says so on its second line.
     if lines.next_if_eq(&"dimension the_nether").is_some() {
         world.heights = NETHER;
+    }
+    if lines.next_if_eq(&"dimension the_end").is_some() {
+        world.heights = Heights {
+            sea_level: 0,
+            ..NETHER
+        };
     }
     world.peaceful = parts.next() == Some("peaceful");
     world.brightness = parts.next().map_or(0, |value| value.parse().unwrap());
@@ -523,6 +550,7 @@ fn replay(name: &str, text: &str) -> Vec<String> {
                         | Kind::Mineshaft { .. }
                         | Kind::Monument
                         | Kind::Mansion
+                        | Kind::EndCity
                         | Kind::NetherFossil { .. }
                 ) {
                     let mut random = CarverRandom::default();
@@ -572,7 +600,7 @@ fn replay(name: &str, text: &str) -> Vec<String> {
                 blocks.insert(pos(1), fields[4].to_owned());
             }
             "block" if fields[1] == "entity" => {
-                block_entities.insert(pos(2), block_entity_summary(&unhex(fields[5])));
+                block_entities.insert(pos(2), block_entity_summary(&unhex(fields[5]), kind));
             }
             _ => {}
         }
@@ -602,7 +630,7 @@ fn replay(name: &str, text: &str) -> Vec<String> {
     let ours: BTreeMap<_, _> = world
         .block_entities
         .iter()
-        .map(|(&pos, nbt)| (pos, block_entity_summary(nbt)))
+        .map(|(&pos, nbt)| (pos, block_entity_summary(nbt, kind)))
         .collect();
     if ours != block_entities {
         wrong.push(format!(
@@ -663,8 +691,12 @@ fn places_match_vanilla() {
         if only.as_deref().is_some_and(|only| !name.contains(only)) {
             continue;
         }
-        wrong.extend(replay(&name, &std::fs::read_to_string(&path).unwrap()));
-        replayed += 1;
+        let text = std::fs::read_to_string(&path).unwrap();
+        let runs = text.strip_prefix("run ").expect("a run line");
+        for run in runs.split("\nrun ") {
+            wrong.extend(replay(&name, run));
+            replayed += 1;
+        }
     }
     eprintln!("{replayed} placements replayed");
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
@@ -769,4 +801,69 @@ fn spawned_mobs_match_vanilla() {
     }
     eprintln!("{spawned} mobs spawned");
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Seed 42 has a ship three chunks west of the start. Check the search,
+/// command layout and a single chunk placed from the saved pieces.
+#[test]
+fn end_city_ship() {
+    use glowberry_data::villagers::MapTarget;
+    use glowberry_structures::{Structures, command::Plan};
+
+    const CITY: &str = "minecraft:end_city";
+    let terrain = glowberry_terrain::End::new(42);
+    let cities = Structures::end(42);
+    let target = MapTarget {
+        structures: &[CITY],
+        radius: 1,
+        decoration: "",
+        zoom: 0,
+        skip_known: false,
+    };
+    assert_eq!(
+        cities.exploration_candidate(&terrain, (3, -115), target, &mut 0),
+        Some((3, -115))
+    );
+    let starts = cities.touching(&terrain, (0, -115));
+    let [start] = starts.as_slice() else {
+        panic!("expected the ship")
+    };
+    assert_eq!(start.chunk, (3, -115));
+    assert_eq!(start.pieces.len(), 88);
+    let plan = Plan::structure(CITY, start.chunk).unwrap();
+    assert_eq!(plan.lay_out(&terrain, 42).unwrap(), start.pieces);
+
+    let mut saved = Start::from_nbt(CITY, &start.nbt()).unwrap();
+    let mut world = Layered::new("end_stone*65", "minecraft:end_highlands", 42);
+    world.heights = Heights {
+        sea_level: 0,
+        ..NETHER
+    };
+    saved.place(
+        &mut world,
+        &mut FeatureRandom::default(),
+        &Bounds::of_chunk((0, -115)),
+    );
+    let frame = world
+        .entities
+        .iter()
+        .find(|e| e.str("id") == Some("minecraft:item_frame"))
+        .unwrap();
+    assert_eq!(
+        frame.int_array("block_pos"),
+        Some([10, 129, -1832].as_slice())
+    );
+    assert_eq!(
+        frame.compound("Item").unwrap().str("id"),
+        Some("minecraft:elytra")
+    );
+    assert!(
+        world
+            .entities
+            .iter()
+            .any(|e| e.str("id") == Some("minecraft:shulker"))
+    );
+    let mut damaged = start.pieces[0].nbt();
+    damaged.insert("TPX", i32::MAX);
+    assert!(glowberry_structures::Piece::from_nbt(&damaged).is_none());
 }

@@ -3,8 +3,8 @@
 //! pieces as `tools/structure-probe starts` dumped.
 //!
 //! Skips unless `GLOWBERRY_STRUCTURE_PROBE` points at a directory holding
-//! `starts/<seed>.txt`, or `starts/nether_<seed>.txt` for the Nether. Each
-//! begins with a line `area <x1> <z1> <x2> <z2> [structures]`: the chunks
+//! `starts/<seed>.txt`, with `nether_` or `end_` before the seed for the other
+//! dimensions. Each begins with `area <x1> <z1> <x2> <z2> [structures]`, the chunks
 //! it covers and, if not all, the structures it was asked for.
 
 use std::collections::BTreeMap;
@@ -143,7 +143,8 @@ fn starts_match_vanilla() {
     for path in files {
         let stem = path.file_stem().unwrap().to_str().unwrap();
         let nether = stem.strip_prefix("nether_");
-        let seed: i64 = nether.unwrap_or(stem).parse().unwrap();
+        let end = stem.strip_prefix("end_");
+        let seed: i64 = nether.or(end).unwrap_or(stem).parse().unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         let area: Vec<&str> = text
             .lines()
@@ -165,7 +166,10 @@ fn starts_match_vanilla() {
         // what its thread looked up last. A start that turns on such a
         // cell is left out of the count.
         let mut tied: Box<dyn Fn(&Compound) -> bool> = Box::new(|_| false);
-        let ours = if nether.is_some() {
+        let ours = if end.is_some() {
+            let structures = Structures::end(seed).keeping(wanted);
+            found(&structures, &glowberry_terrain::End::new(seed), corners)
+        } else if nether.is_some() {
             let generator = std::rc::Rc::new(glowberry_terrain::Nether::new(seed));
             let structures = Structures::nether_with_unbuilt(seed).keeping(wanted);
             let ours = found(&structures, &EstimatedNether(&generator), corners);

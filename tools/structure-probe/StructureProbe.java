@@ -370,7 +370,7 @@ public final class StructureProbe {
          .withBiomeAndLayers(layers, java.util.Optional.empty(), fake.biome);
       // The estimate a start asks for follows the boxes of other columns too.
       return new net.minecraft.world.level.levelgen.FlatLevelSource(settings) {
-         // What the Nether's own generator answers, so a start measures the same world.
+         // Use each dimension's depth and sea level even on layered terrain.
          // `PROBE_DEPTH` and `PROBE_SEA` change them, to show what a start takes from each.
          @Override public int getMinY() { return BOTTOM; }
          @Override public int getGenDepth() { return END || NETHER ? Integer.parseInt(System.getenv().getOrDefault("PROBE_DEPTH", "128")) : super.getGenDepth(); }
