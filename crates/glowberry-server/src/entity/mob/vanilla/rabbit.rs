@@ -93,7 +93,6 @@ pub(super) static RABBIT: MobType = MobType {
     hooks: MobHooks {
         goal: Some(crate::game::Game::rabbit_goal),
         prepare_step: Some(crate::game::Game::rabbit_jump),
-        summon_variant: Some(|biome, rng| coat(biome, rng.below(100) as i32)),
         generated_litter: Some(litter),
         natural_litter: Some(litter),
         adjacent_visits: true,

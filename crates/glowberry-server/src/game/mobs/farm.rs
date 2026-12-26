@@ -25,9 +25,9 @@ impl Game {
             );
         }
         match action {
-            Action::Milk => {
+            Action::Milk(sound) => {
                 let pos = player.position;
-                let sound = SoundEventId::from_name("minecraft:entity.cow.milk").unwrap();
+                let sound = SoundEventId::from_name(sound).unwrap();
                 self.broadcast_entity_sound(pos, 16., Some(index), |seed| {
                     encode(&Sound {
                         sound,

@@ -23,6 +23,9 @@ fi
 if [[ ${1:-} == sniffers ]]; then
     exec "$here/../run-java.sh" "$here/../spawn-probe/TrialProbe.java" "$work" "$here/${2:-sniffers}.txt"
 fi
+if [[ ${1:-} == goats ]]; then
+    exec "$here/../run-java.sh" "$here/../spawn-probe/TrialProbe.java" "$work" "$here/${2:-goats}.txt"
+fi
 if [[ ${1:-} == happy-ghasts ]]; then
     exec "$here/../run-java.sh" "$here/../spawn-probe/TrialProbe.java" "$work" "$here/${2:-happy-ghasts}.txt"
 fi

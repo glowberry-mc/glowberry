@@ -550,10 +550,10 @@ pub(super) mod tests {
 
     #[test]
     fn registered_mob_can_be_summoned_and_reloaded() {
-        const TYPE: &str = "minecraft:goat";
+        const TYPE: &str = "minecraft:polar_bear";
         static TEST_MOB: MobType = MobType {
             attributes: &[],
-            translation: "entity.minecraft.goat",
+            translation: "entity.minecraft.polar_bear",
             max_health: 12.0,
             width: 0.9,
             height: 1.3,
@@ -576,10 +576,10 @@ pub(super) mod tests {
             voice: None,
             initial_state: [0; 5],
             sounds: &MobSounds {
-                ambient: "minecraft:entity.goat.ambient",
-                hurt: "minecraft:entity.goat.hurt",
-                death: "minecraft:entity.goat.death",
-                step: "minecraft:entity.goat.step",
+                ambient: "minecraft:entity.polar_bear.ambient",
+                hurt: "minecraft:entity.polar_bear.hurt",
+                death: "minecraft:entity.polar_bear.death",
+                step: "minecraft:entity.polar_bear.step",
                 ..MobSounds::OWN
             },
             hooks: MobHooks {
@@ -634,7 +634,7 @@ pub(super) mod tests {
         super::super::commands::execute(
             &mut game,
             0,
-            r#"summon goat 0.5 -60 0.5 {NoAI:1b,"test:mark":19b}"#,
+            r#"summon polar_bear 0.5 -60 0.5 {NoAI:1b,"test:mark":19b}"#,
         );
         let slot = game
             .entities

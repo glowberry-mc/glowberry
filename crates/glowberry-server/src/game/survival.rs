@@ -1713,7 +1713,7 @@ impl Game {
                 self.combat_sound_except(index, sound);
             }
         }
-        let thrust = facing.or_else(|| {
+        let thrust = attack.thrust.or(facing).or_else(|| {
             let slot = self.entities.by_id(attack.cause?.0)?;
             let yaw = f64::from(self.entities.rotation(slot)[0]).to_radians();
             Some([-yaw.sin(), yaw.cos()])

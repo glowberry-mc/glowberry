@@ -599,9 +599,10 @@ impl Game {
         }
     }
 
-    fn after_attack(&mut self, index: usize, target: Living, weapon: &ItemStack, previous: f32) {
-        let context = target.melee_context(self);
-        let flame = (enchantments::burn_seconds(weapon, context) * 20.0) as i16;
+    /// Fire Aspect on whatever `target` was just hit with.
+    pub(super) fn sear(&mut self, target: Living, weapon: &ItemStack) {
+        let flame = enchantments::burn_seconds(weapon, target.melee_context(self));
+        let flame = (flame * 20.0) as i16;
         if flame > 0 && target.health(self) > 0.0 {
             match target {
                 Living::Player(i) => self.set_player_alight(i, flame),
@@ -609,6 +610,11 @@ impl Game {
                 Living::Stand(slot) => self.entities.stand_mut(slot).ignite(flame),
             }
         }
+    }
+
+    fn after_attack(&mut self, index: usize, target: Living, weapon: &ItemStack, previous: f32) {
+        self.sear(target, weapon);
+        let context = target.melee_context(self);
         for effect in enchantments::inflicted(weapon, context, &mut self.rng) {
             self.add_effect(target, effect);
         }

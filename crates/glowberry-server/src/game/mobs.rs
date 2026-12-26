@@ -30,9 +30,11 @@ mod frostbite;
 #[cfg(test)]
 mod gear_tests;
 mod ghast;
+pub(crate) mod goat;
 mod guardian;
 pub(crate) mod happy_ghast;
 pub(super) mod illager;
+mod leap;
 pub(crate) mod mannequin;
 mod mounts;
 mod nautilus;
@@ -40,6 +42,8 @@ mod phantom;
 pub(super) mod pickup;
 mod rabbit;
 mod ranged;
+#[cfg(test)]
+mod replay;
 mod silverfish;
 mod sniffer;
 #[cfg(test)]
@@ -50,6 +54,7 @@ mod turtle;
 #[cfg(test)]
 mod variants;
 mod village;
+mod wander;
 pub(crate) mod warden;
 mod witch;
 mod wither;
@@ -210,9 +215,11 @@ impl Game {
         match &mut entry {
             StoredEntity::Mob(mob) => {
                 self.prepare_summon(mob, &nbt, literal);
-                if roll && let Some(variant) = mob.ty.hooks.summon_variant {
+                if roll && let Some(litter) = mob.ty.hooks.generated_litter {
                     let biome = self.world.biome(pos.map(|v| v.floor() as i32));
-                    mob.variant = variant(biome, &mut self.rng);
+                    let mut random =
+                        glowberry_features::random::FeatureRandom::new(self.rng.next_u64() as i64);
+                    litter(mob, biome, &mut None, &mut random);
                 }
                 if roll && mob.ty.hooks.mount.is_some() {
                     let mut random =
@@ -1224,9 +1231,12 @@ impl Game {
         {
             self.knock_mob(slot, &attack);
         }
+        let resented = !kind.has(tags::damage_type::NO_ANGER);
         if let Some((attacker, _)) = attack.cause {
-            let tick = self.entities.mob(slot).ticks;
-            self.entities.attackers.insert(id, (attacker, tick));
+            if resented {
+                let tick = self.entities.mob(slot).ticks;
+                self.entities.attackers.insert(id, (attacker, tick));
+            }
             if let Some(struck) = self.entities.mob(slot).ty.hooks.struck {
                 struck(self, slot, attacker, attack.direct == Some(attacker));
             }
@@ -1372,6 +1382,9 @@ impl Game {
                         .and_then(|(id, _)| self.players.iter().find(|p| p.entity_id == id))
                         .map_or(0., |p| p.luck()),
                 };
+                // A bite or a blow cooks the meat as a player's would.
+                let own = attacker.filter(|_| attack.direct == attack.cause.map(|(id, _)| id));
+                let tool = weapon.or_else(|| own.map(|mob| mob.equipment("mainhand")));
                 let drops = if mob.leaves_nothing() {
                     Vec::new()
                 } else {
@@ -1380,7 +1393,7 @@ impl Game {
                         mob,
                         vehicle,
                         killer,
-                        weapon.as_ref().unwrap_or(&ItemStack::EMPTY),
+                        tool.as_ref().unwrap_or(&ItemStack::EMPTY),
                         Stage::when(|| {
                             let cast = Cast::around(&self.players, &self.entities);
                             let cause = attack.cause.and_then(|(id, _)| cast.find(id));
@@ -1475,6 +1488,7 @@ impl Game {
             }
         } else {
             if !hurt.killed
+                && resented
                 && company::is_social(self.entities.mob(slot))
                 && let Some(foe) = attack
                     .cause

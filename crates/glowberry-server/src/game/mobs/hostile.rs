@@ -589,6 +589,17 @@ impl Game {
 
     /// A mob's blow with whatever it holds, at `base` damage bare-handed.
     pub(in crate::game) fn strike_living(&mut self, slot: Slot, victim: Living, base: f32) -> bool {
+        self.shove_living(slot, victim, base, None)
+    }
+
+    /// A blow that can come with a push of its own on top of the usual one.
+    pub(in crate::game) fn shove_living(
+        &mut self,
+        slot: Slot,
+        victim: Living,
+        base: f32,
+        shove: Option<Shove>,
+    ) -> bool {
         let mob = self.entities.mob(slot);
         let weapon = mob.equipment("mainhand");
         let base = mob.attribute("minecraft:attack_damage", f64::from(base));
@@ -615,10 +626,14 @@ impl Game {
         let hurt = match victim {
             Living::Player(index) => {
                 let mut hit = super::HitSource::melee(Some(source));
-                hit.melee_knockback = 0.5
-                    * mob
-                        .registered_attribute("minecraft:attack_knockback")
-                        .unwrap_or_default();
+                hit.thrust = shove.map(|shove| shove.direction);
+                hit.melee_knockback = shove.map_or_else(
+                    || {
+                        let own = mob.registered_attribute("minecraft:attack_knockback");
+                        own.unwrap_or_default() * 0.5
+                    },
+                    |shove| shove.strength,
+                );
                 self.hurt_with_source(index, mob.ty.hooks.melee_kind, damage, hit)
             }
             Living::Mob(slot) => self.damage_mob(
@@ -626,7 +641,7 @@ impl Game {
                 damage,
                 mob.ty.hooks.melee_kind.registry_name(),
                 Some(source),
-                0,
+                crate::loot::enchantment_level(&weapon, "minecraft:looting"),
                 false,
             ),
             Living::Stand(slot) => self.damage_stand(
@@ -639,14 +654,39 @@ impl Game {
                 },
             ),
         };
+        if hurt && let Some(shove) = shove {
+            let strength = shove.strength * victim.resistance_scale(self);
+            match victim {
+                Living::Player(_) => {}
+                Living::Mob(slot) => {
+                    let mob = self.entities.mob_mut(slot);
+                    mob.knockback(shove.direction, strength, &mut self.rng);
+                }
+                Living::Stand(slot) => {
+                    self.entities
+                        .stand_mut(slot)
+                        .knockback(shove.direction, strength);
+                }
+            }
+        }
         if hurt
             && let Some((name, duration)) = hit_effect
             && let Some(id) = EffectId::named(name)
         {
             self.add_effect(victim, Effect::new(id, duration, 0, true));
         }
+        if hurt {
+            self.sear(victim, &weapon);
+        }
         hurt
     }
+}
+
+/// A push along the ground, by a unit vector.
+#[derive(Clone, Copy)]
+pub(in crate::game) struct Shove {
+    pub direction: [f64; 2],
+    pub strength: f64,
 }
 
 pub(super) fn mob_eyes(mob: &Mob) -> [f64; 3] {

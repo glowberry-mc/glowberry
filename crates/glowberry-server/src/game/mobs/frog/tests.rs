@@ -209,11 +209,13 @@ fn falls_and_leaps_match_vanilla() {
                 (-4..=4).any(|dz| {
                     let cell = BlockPos::new(at.x + dx, at.y + dy, at.z + dz);
                     [65, 70, 75, 80].into_iter().any(|degrees| {
-                        launch(from, cell, degrees).is_some_and(|v| {
-                            // The recording is taken after the first step's gravity.
-                            let v = [v[0], v[1] - GRAVITY, v[2]];
-                            (0..3).all(|i| (v[i] - velocity[i]).abs() < 2e-4)
-                        })
+                        leap::Leap { to: cell, degrees }
+                            .launch(from)
+                            .is_some_and(|v| {
+                                // The recording is taken after the first step's gravity.
+                                let v = [v[0], v[1] - 0.08, v[2]];
+                                (0..3).all(|i| (v[i] - velocity[i]).abs() < 2e-4)
+                            })
                     })
                 })
             })

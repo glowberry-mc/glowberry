@@ -1,0 +1,495 @@
+# Goats, for TrialProbe. The plots are copied from the spawn probe's site, so
+# player 0 is 00000000-0000-0000-0000-000000000001. A wall goes up while a goat
+# is on its way, because it only charges over clear ground. A cage keeps it from
+# strolling off before its rest is over.
+
+# Who gets rammed, how hard and how it looks
+
+case ram 80
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 watch activity walk_target
+0 mode 0 survival
+0 at 0 8.5 160 15.5
+0 at 1 8.5 165 1.5
+0 cmd fill 7 160 7 9 162 9 glass hollow
+0 cmd summon goat 8.5 160 8.5 {Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:25},"minecraft:long_jump_cooling_down":{value:4000}}}}
+40 save
+50 save
+25 cmd fill 7 160 7 9 162 9 air
+
+each IsScreamingGoat:1b Age:-24000 attributes:[{id:movement_speed,base:0.25}] attributes:[{id:attack_damage,base:7}]
+case ram_% 80
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 watch activity walk_target
+0 mode 0 survival
+0 at 0 8.5 160 15.5
+0 at 1 8.5 165 1.5
+0 cmd fill 7 160 7 9 162 9 glass hollow
+0 cmd summon goat 8.5 160 8.5 {%,Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:25},"minecraft:long_jump_cooling_down":{value:4000}}}}
+25 cmd fill 7 160 7 9 162 9 air
+
+each speed slowness
+case ram_% 90
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 watch activity walk_target
+0 mode 0 survival
+0 at 0 8.5 160 15.5
+0 at 1 8.5 165 1.5
+0 cmd fill 7 160 7 9 162 9 glass hollow
+0 cmd summon goat 8.5 160 8.5 {Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:25},"minecraft:long_jump_cooling_down":{value:4000}}}}
+1 cmd effect give @e[type=goat] %
+25 cmd fill 7 160 7 9 162 9 air
+
+case ram_braced 80
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 watch activity walk_target
+0 mode 0 survival
+0 at 0 8.5 160 15.5
+0 at 1 8.5 165 1.5
+0 cmd fill 7 160 7 9 162 9 glass hollow
+0 cmd attribute P0 knockback_resistance base set 0.5
+0 cmd summon goat 8.5 160 8.5 {Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:25},"minecraft:long_jump_cooling_down":{value:4000}}}}
+79 cmd attribute P0 knockback_resistance base reset
+25 cmd fill 7 160 7 9 162 9 air
+
+case ram_shield 80
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 watch activity walk_target
+0 mode 0 survival
+0 at 0 8.5 160 15.5
+0 at 1 8.5 165 1.5
+0 cmd fill 7 160 7 9 162 9 glass hollow
+0 hold 0 shield
+5 aim 0 180 0
+30 throw 0
+0 cmd summon goat 8.5 160 8.5 {Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:25},"minecraft:long_jump_cooling_down":{value:4000}}}}
+25 cmd fill 7 160 7 9 162 9 air
+
+each pig armor_stand mannequin
+case ram_% 80
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 watch activity walk_target
+0 mode 0 creative
+0 at 0 8.5 163 2.5
+0 at 1 8.5 165 1.5
+0 cmd fill 7 160 7 9 162 9 glass hollow
+0 cmd summon % 8.5 160 15.5 {NoAI:1b}
+0 cmd summon goat 8.5 160 8.5 {Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:25},"minecraft:long_jump_cooling_down":{value:4000}}}}
+25 cmd fill 7 160 7 9 162 9 air
+
+case nearest 80
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 watch activity walk_target
+0 mode 0 survival
+0 at 0 8.5 160 17.5
+0 at 1 8.5 165 1.5
+0 cmd fill 7 160 7 9 162 9 glass hollow
+0 cmd summon pig 8.5 160 3.5 {NoAI:1b}
+0 cmd summon goat 8.5 160 8.5 {Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:25},"minecraft:long_jump_cooling_down":{value:4000}}}}
+25 cmd fill 7 160 7 9 162 9 air
+
+case across 80
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 watch activity walk_target
+0 mode 0 survival
+0 at 0 8.5 160 15.5
+0 at 1 8.5 165 1.5
+0 cmd fill 7 160 7 9 162 9 glass hollow
+49 cmd summon pig 8.5 160 13.5 {NoAI:1b}
+0 cmd summon goat 8.5 160 8.5 {Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:25},"minecraft:long_jump_cooling_down":{value:4000}}}}
+25 cmd fill 7 160 7 9 162 9 air
+
+each goat ghast
+case spared_% 40
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 watch activity walk_target
+0 mode 0 creative
+0 at 0 8.5 163 2.5
+0 at 1 8.5 165 1.5
+0 cmd fill 7 160 7 9 162 9 glass hollow
+0 cmd summon % 8.5 160 15.5 {NoAI:1b}
+0 cmd summon goat 8.5 160 8.5 {Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:25},"minecraft:long_jump_cooling_down":{value:4000}}}}
+25 cmd fill 7 160 7 9 162 9 air
+
+# Horns against walls
+
+each stone oak_log packed_ice iron_ore
+case wall_% 70
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 watch activity walk_target
+0 mode 0 survival
+0 at 0 8.5 160 15.5
+0 at 1 8.5 165 1.5
+0 cmd fill 7 160 7 9 162 9 glass hollow
+49 cmd fill -16 160 13 32 163 13 %
+0 cmd summon goat 8.5 160 8.5 {HasRightHorn:0b,Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:25},"minecraft:long_jump_cooling_down":{value:4000}}}}
+25 cmd fill 7 160 7 9 162 9 air
+
+each dirt glass
+case soft_% 90
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 watch activity walk_target
+0 mode 0 survival
+0 at 0 8.5 160 15.5
+0 at 1 8.5 165 1.5
+0 cmd fill 7 160 7 9 162 9 glass hollow
+30 cmd fill -16 160 13 32 163 13 %
+0 cmd summon goat 8.5 160 8.5 {HasRightHorn:0b,Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:25},"minecraft:long_jump_cooling_down":{value:4000}}}}
+25 cmd fill 7 160 7 9 162 9 air
+
+each HasLeftHorn:0b HasLeftHorn:0b,HasRightHorn:0b Age:-24000,HasLeftHorn:0b IsScreamingGoat:1b,HasLeftHorn:0b
+case horns_% 70
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 watch activity walk_target
+0 mode 0 survival
+0 at 0 8.5 160 15.5
+0 at 1 8.5 165 1.5
+0 cmd fill 7 160 7 9 162 9 glass hollow
+49 cmd fill -16 160 13 32 163 13 stone
+0 cmd summon goat 8.5 160 8.5 {%,Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:25},"minecraft:long_jump_cooling_down":{value:4000}}}}
+25 cmd fill 7 160 7 9 162 9 air
+
+case no_drops 70
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 watch activity walk_target
+0 mode 0 survival
+0 at 0 8.5 160 15.5
+0 at 1 8.5 165 1.5
+0 cmd fill 7 160 7 9 162 9 glass hollow
+0 cmd gamerule mob_drops false
+49 cmd fill -16 160 13 32 163 13 stone
+0 cmd summon goat 8.5 160 8.5 {HasLeftHorn:0b,Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:25},"minecraft:long_jump_cooling_down":{value:4000}}}}
+69 cmd gamerule mob_drops true
+25 cmd fill 7 160 7 9 162 9 air
+
+case wall_low 70
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 watch activity walk_target
+0 mode 0 survival
+0 at 0 8.5 160 15.5
+0 at 1 8.5 165 1.5
+0 cmd fill 7 160 7 9 162 9 glass hollow
+49 cmd fill -16 160 13 32 160 13 stone
+0 cmd summon goat 8.5 160 8.5 {HasLeftHorn:0b,Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:25},"minecraft:long_jump_cooling_down":{value:4000}}}}
+25 cmd fill 7 160 7 9 162 9 air
+
+case wall_high 70
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 watch activity walk_target
+0 mode 0 survival
+0 at 0 8.5 160 15.5
+0 at 1 8.5 165 1.5
+0 cmd fill 7 160 7 9 162 9 glass hollow
+49 cmd fill -16 161 13 32 161 13 stone
+0 cmd summon goat 8.5 160 8.5 {HasLeftHorn:0b,Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:25},"minecraft:long_jump_cooling_down":{value:4000}}}}
+25 cmd fill 7 160 7 9 162 9 air
+
+# Things that get in the way of it
+
+case sidestep 90
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 watch activity walk_target
+0 mode 0 survival
+0 at 0 8.5 160 15.5
+0 at 1 8.5 165 1.5
+0 cmd fill 7 160 7 9 162 9 glass hollow
+50 at 0 12.5 160 15.5
+0 cmd summon goat 8.5 160 8.5 {Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:25},"minecraft:long_jump_cooling_down":{value:4000}}}}
+25 cmd fill 7 160 7 9 162 9 air
+
+case moves 110
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 watch activity walk_target
+0 mode 0 survival
+0 at 0 8.5 160 15.5
+0 at 1 8.5 165 1.5
+0 cmd fill 7 160 7 9 162 9 glass hollow
+36 at 0 10.5 160 15.5
+0 cmd summon goat 8.5 160 8.5 {Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:25},"minecraft:long_jump_cooling_down":{value:4000}}}}
+25 cmd fill 7 160 7 9 162 9 air
+
+case vanishes 80
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 watch activity walk_target
+0 mode 0 survival
+0 at 0 8.5 160 15.5
+0 at 1 8.5 165 1.5
+0 cmd fill 7 160 7 9 162 9 glass hollow
+50 mode 0 creative
+0 cmd summon goat 8.5 160 8.5 {Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:25},"minecraft:long_jump_cooling_down":{value:4000}}}}
+25 cmd fill 7 160 7 9 162 9 air
+
+case far 40
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 watch activity walk_target
+0 mode 0 survival
+0 at 0 8.5 160 25.5
+0 at 1 8.5 165 1.5
+0 cmd fill 7 160 7 9 162 9 glass hollow
+0 cmd summon goat 8.5 160 8.5 {Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:25},"minecraft:long_jump_cooling_down":{value:4000}}}}
+25 cmd fill 7 160 7 9 162 9 air
+
+case creative 40
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 watch activity walk_target
+0 mode 0 creative
+0 at 0 8.5 160 15.5
+0 at 1 8.5 165 1.5
+0 cmd fill 7 160 7 9 162 9 glass hollow
+0 cmd summon goat 8.5 160 8.5 {Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:25},"minecraft:long_jump_cooling_down":{value:4000}}}}
+25 cmd fill 7 160 7 9 162 9 air
+
+case raised 40
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 watch activity walk_target
+0 mode 0 survival
+0 at 0 8.5 161 15.5
+0 at 1 8.5 165 1.5
+0 cmd fill 7 160 7 9 162 9 glass hollow
+0 cmd fill 6 160 14 10 160 17 stone
+0 cmd summon goat 8.5 160 8.5 {IsScreamingGoat:1b,Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:25},"minecraft:long_jump_cooling_down":{value:4000}}}}
+25 cmd fill 7 160 7 9 162 9 air
+
+each glass farmland soul_sand smooth_stone_slab oak_leaves
+case floor_% 80
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 watch activity walk_target
+0 mode 0 survival
+0 at 0 8.5 160 15.5
+0 at 1 8.5 165 1.5
+0 cmd fill 7 160 7 9 162 9 glass hollow
+0 cmd fill 0 159 0 16 159 16 %
+0 cmd summon goat 8.5 160 8.5 {Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:25},"minecraft:long_jump_cooling_down":{value:4000}}}}
+25 cmd fill 7 160 7 9 162 9 air
+
+case food 50
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 watch activity walk_target
+0 mode 0 survival
+0 at 0 8.5 160 15.5
+0 at 1 8.5 165 1.5
+0 cmd fill 7 160 7 9 162 9 glass hollow
+0 hold 0 wheat
+0 cmd summon goat 8.5 160 8.5 {Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:25},"minecraft:long_jump_cooling_down":{value:4000}}}}
+25 cmd fill 7 160 7 9 162 9 air
+
+case food_late 80
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 watch activity walk_target
+0 mode 0 survival
+0 at 0 8.5 160 15.5
+0 at 1 8.5 165 1.5
+0 cmd fill 7 160 7 9 162 9 glass hollow
+36 hold 0 wheat
+0 cmd summon goat 8.5 160 8.5 {Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:25},"minecraft:long_jump_cooling_down":{value:4000}}}}
+25 cmd fill 7 160 7 9 162 9 air
+
+case hit 130
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 watch activity walk_target
+0 mode 0 survival
+0 at 0 8.5 160 15.5
+0 at 1 8.5 165 1.5
+0 cmd fill 7 160 7 9 162 9 glass hollow
+36 punch 0 goat
+0 cmd summon goat 8.5 160 8.5 {Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:25},"minecraft:long_jump_cooling_down":{value:4000}}}}
+25 cmd fill 7 160 7 9 162 9 air
+
+case hit_charge 110
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 watch activity walk_target
+0 mode 0 survival
+0 at 0 8.5 160 15.5
+0 at 1 8.5 165 1.5
+0 cmd fill 7 160 7 9 162 9 glass hollow
+49 punch 0 goat
+0 cmd summon goat 8.5 160 8.5 {Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:25},"minecraft:long_jump_cooling_down":{value:4000}}}}
+25 cmd fill 7 160 7 9 162 9 air
+
+case boat 170
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 watch activity walk_target
+0 mode 0 survival
+0 at 0 8.5 160 15.5
+0 at 1 8.5 165 1.5
+0 cmd summon oak_boat 8.5 160 8.5 {Passengers:[{id:goat,Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:25},"minecraft:long_jump_cooling_down":{value:4000}}}}]}
+
+# Leaps
+
+case leap 90
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 watch activity walk_target
+0 mode 0 survival
+0 at 0 8.5 163 2.5
+0 at 1 8.5 165 1.5
+0 cmd fill -16 159 -16 32 159 32 air
+0 cmd setblock 8 159 8 stone
+0 cmd fill 11 159 8 12 159 9 stone
+0 cmd summon goat 8.5 160 8.5 {attributes:[{id:movement_speed,base:0}],Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:6000},"minecraft:long_jump_cooling_down":{value:10}}}}
+20 save
+51 save
+
+case leap_scream 70
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 watch activity walk_target
+0 mode 0 survival
+0 at 0 8.5 163 2.5
+0 at 1 8.5 165 1.5
+0 cmd fill -16 159 -16 32 159 32 air
+0 cmd setblock 8 159 8 stone
+0 cmd fill 11 159 8 12 159 9 stone
+0 cmd summon goat 8.5 160 8.5 {attributes:[{id:movement_speed,base:0}],IsScreamingGoat:1b,Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:6000},"minecraft:long_jump_cooling_down":{value:10}}}}
+
+case leap_nowhere 30
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 watch activity walk_target
+0 mode 0 survival
+0 at 0 8.5 163 2.5
+0 at 1 8.5 165 1.5
+0 cmd fill -16 159 -16 32 159 32 air
+0 cmd setblock 8 159 8 stone
+0 cmd summon goat 8.5 160 8.5 {attributes:[{id:movement_speed,base:0}],Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:6000},"minecraft:long_jump_cooling_down":{value:10}}}}
+
+case leap_hit 40
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 watch activity walk_target
+0 mode 0 survival
+0 at 0 8.5 160 10
+0 at 1 8.5 165 1.5
+0 cmd fill -16 159 -16 32 159 32 air
+0 cmd setblock 8 159 8 stone
+0 cmd fill 11 159 8 12 159 9 stone
+30 punch 0 goat
+0 cmd summon goat 8.5 160 8.5 {attributes:[{id:movement_speed,base:0}],Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:6000},"minecraft:long_jump_cooling_down":{value:10}}}}
+
+case leap_wet 30
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 watch activity walk_target
+0 mode 0 survival
+0 at 0 8.5 163 2.5
+0 at 1 8.5 165 1.5
+0 cmd fill 7 160 7 9 163 9 glass hollow
+0 cmd setblock 8 160 8 water
+0 cmd summon goat 8.5 160 8.5 {attributes:[{id:movement_speed,base:0}],Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:6000},"minecraft:long_jump_cooling_down":{value:10}}}}
+
+# Buckets, wheat, falls and saves
+
+each IsScreamingGoat:0b IsScreamingGoat:1b Age:-2000
+case milk_% 20
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 watch activity walk_target
+0 mode 0 survival
+0 at 0 8.5 160 10
+0 at 1 8.5 165 1.5
+5 hold 0 bucket 3
+6 interact 0 E0
+0 cmd summon goat 8.5 160 8.5 {attributes:[{id:movement_speed,base:0}],%,Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:6000},"minecraft:long_jump_cooling_down":{value:4000}}}}
+
+each IsScreamingGoat:0b IsScreamingGoat:1b Age:-2000
+case feed_% 40
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 watch activity walk_target
+0 mode 0 survival
+0 at 0 8.5 160 10
+0 at 1 8.5 165 1.5
+5 hold 0 wheat 4
+6 interact 0 E0
+16 interact 0 E0
+0 cmd summon goat 8.5 160 8.5 {attributes:[{id:movement_speed,base:0}],%,Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:6000},"minecraft:long_jump_cooling_down":{value:4000}}}}
+
+each 173 174 176 180
+case fall_% 40
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 watch activity walk_target
+0 mode 0 survival
+0 at 0 8.5 163 2.5
+0 at 1 8.5 165 1.5
+0 cmd summon goat 8.5 % 8.5 {attributes:[{id:movement_speed,base:0}],Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:6000},"minecraft:long_jump_cooling_down":{value:4000}}}}
+
+each IsScreamingGoat:0b IsScreamingGoat:1b
+case die_% 10
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 watch activity walk_target
+0 mode 0 survival
+0 at 0 8.5 160 10
+0 at 1 8.5 165 1.5
+0 cmd summon goat 8.5 160 8.5 {attributes:[{id:movement_speed,base:0}],%,Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:6000},"minecraft:long_jump_cooling_down":{value:4000}}}}
+5 kill
+
+# What stands in the way of a charge. It runs through other goats and ghasts
+
+each goat ghast pig
+case way_% 100
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 watch activity walk_target
+0 mode 0 survival
+0 at 0 8.5 160 15.5
+0 at 1 8.5 165 1.5
+0 cmd fill 7 160 7 9 162 9 glass hollow
+0 cmd summon goat 8.5 160 8.5 {Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:25},"minecraft:long_jump_cooling_down":{value:4000}}}}
+40 cmd summon % 8.5 160 11.5 {NoAI:1b}
+25 cmd fill 7 160 7 9 162 9 air
+
+# Moved to its victim just as it is about to charge
+
+case same_player 110
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 watch activity walk_target
+0 mode 0 survival
+0 at 0 8.5 160 15.5
+0 at 1 8.5 165 1.5
+0 cmd fill 7 160 7 9 162 9 glass hollow
+0 cmd summon goat 8.5 160 8.5 {Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:25},"minecraft:long_jump_cooling_down":{value:4000}}}}
+25 cmd fill 7 160 7 9 162 9 air
+47 shove E0 8.5 160 15.2
+
+case same_pig 110
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 watch activity walk_target
+0 mode 0 creative
+0 at 0 8.5 163 2.5
+0 at 1 8.5 165 1.5
+0 cmd fill 7 160 7 9 162 9 glass hollow
+0 cmd summon goat 8.5 160 8.5 {Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:25},"minecraft:long_jump_cooling_down":{value:4000}}}}
+0 cmd summon pig 8.5 160 15.5 {NoAI:1b}
+25 cmd fill 7 160 7 9 162 9 air
+47 shove E0 8.5 160 15.2

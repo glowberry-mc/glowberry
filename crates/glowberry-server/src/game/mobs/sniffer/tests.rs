@@ -310,7 +310,7 @@ impl Stage {
                 begin(game.entities.mob_mut(slot), Act::Search, 0);
                 if z > 9 {
                     let to = BlockPos::new(x, y, z);
-                    game.sniffer_sets_off(slot, to, Errand::Visit);
+                    game.sets_off(slot, to, Errand::Visit);
                 }
             }
         }
@@ -891,7 +891,7 @@ fn a_leashed_sniffer_strolls_by_its_post() {
     let slot = watch.find("E0");
     let game = &mut watch.replay.game;
     let places = (0..500)
-        .filter_map(|_| game.sniffer_place(slot, STROLL))
+        .filter_map(|_| game.stroll_place(slot, STROLL))
         .collect::<Vec<_>>();
     assert!(places.len() > 10);
     for at in places {

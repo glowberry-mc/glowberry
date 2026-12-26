@@ -782,9 +782,8 @@ pub struct MobHooks {
     /// How far it goes between steps, when they don't come at every whole
     /// stride of its travels.
     pub stride: Option<f32>,
-    /// Choose a default appearance for a summon in this biome.
-    pub summon_variant: Option<fn(u16, &mut Rng) -> u8>,
-    /// Initialise a litter member on the chunk population stream.
+    /// Initialise a litter member on the chunk population stream, or one
+    /// summoned without any data.
     pub generated_litter: Option<LitterHook<FeatureRandom>>,
     /// Initialise a litter member on the natural spawn stream.
     pub natural_litter: Option<LitterHook<glowberry_features::random::CarverRandom>>,
@@ -1090,7 +1089,6 @@ impl MobHooks {
         eating_volume: 1.,
         goal: None,
         prepare_step: None,
-        summon_variant: None,
         generated_litter: None,
         natural_litter: None,
         first_waits: None,
@@ -2037,6 +2035,15 @@ impl Mob {
     /// Counts a turn of panic for a mob that steers itself.
     pub(crate) fn calm(&mut self) {
         self.panic_ticks = self.panic_ticks.saturating_sub(1);
+    }
+
+    /// Sets a fright aside, for one that sees something through first.
+    pub(crate) fn take_fright(&mut self) -> u8 {
+        std::mem::take(&mut self.panic_ticks)
+    }
+
+    pub(crate) fn frighten(&mut self, ticks: u8) {
+        self.panic_ticks = self.panic_ticks.max(ticks);
     }
 
     #[cfg(test)]

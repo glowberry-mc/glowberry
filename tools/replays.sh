@@ -175,6 +175,7 @@ plots allay-idle 'allays allay-idle' GLOWBERRY_ALLAY_IDLE_TRACE idle_allays_drif
 plots allay-deliveries 'allays allay-deliveries' GLOWBERRY_ALLAY_DELIVERIES deliveries_take_as_long_as_vanillas
 plots sniffers sniffers GLOWBERRY_SNIFFER_TRACE matches_vanilla_sniffer_trace
 plots sniffer-habits 'sniffers sniffer-habits' GLOWBERRY_SNIFFER_HABITS sniffers_keep_vanilla_habits
+plots goats goats GLOWBERRY_GOAT_TRACE matches_vanilla_goat_trace
 plots happy-ghasts happy-ghasts GLOWBERRY_HAPPY_GHAST_TRACE matches_vanilla_happy_ghast_trace
 plots happy-ghast-idle 'happy-ghasts happy-ghast-idle' GLOWBERRY_HAPPY_GHAST_IDLE idle_happy_ghasts_drift_like_vanilla
 plots gear 'happy-ghasts gear' GLOWBERRY_GEAR_TRACE gear_matches_vanilla

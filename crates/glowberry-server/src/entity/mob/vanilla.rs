@@ -62,6 +62,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
     registry.register(bee::NAME, &bee::BEE);
     registry.register(allay::NAME, &allay::ALLAY);
     registry.register(sniffer::NAME, &sniffer::SNIFFER);
+    registry.register(goat::NAME, &goat::GOAT);
     registry.register(happy_ghast::NAME, &happy_ghast::HAPPY_GHAST);
     registry.register(mannequin::NAME, &mannequin::MANNEQUIN);
     illager::register(registry);
@@ -110,6 +111,7 @@ pub(crate) mod farm;
 pub(crate) mod frog;
 pub(crate) mod frostbite;
 pub(crate) mod ghast;
+pub(crate) mod goat;
 pub(crate) mod guardian;
 pub(crate) mod happy_ghast;
 pub(crate) mod illager;
@@ -267,7 +269,7 @@ pub(crate) const COW: MobType = MobType {
                 (19, EntityData::CowSound(mob.voice)),
             ]);
         }),
-        item_use: Some(ItemUse::Farm(farm::milk)),
+        item_use: Some(ItemUse::Farm(farm::milk_cow)),
         sound: Some(cow_sound),
         voice_volume: 0.4,
         ..MobHooks::DEFAULT
