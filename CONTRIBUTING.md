@@ -39,6 +39,11 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
+Development and test builds keep file and line numbers for backtraces. For
+local variables and type information in a debugger, use
+`CARGO_PROFILE_DEV_DEBUG=full cargo build` or
+`CARGO_PROFILE_TEST_DEBUG=full cargo test`.
+
 ## Iterating on server tests
 
 Run related library tests together from the same worktree. For example,
