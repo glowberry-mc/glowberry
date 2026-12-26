@@ -74,9 +74,6 @@ impl Pending {
             if self.stalled_since.is_some() && !self.over_limit() {
                 self.stalled_since = None;
             }
-            if self.packets.is_empty() && self.packets.capacity() > OUTBOUND_PACKETS {
-                self.packets = VecDeque::new();
-            }
         }
         Ok(body)
     }
@@ -194,6 +191,11 @@ impl OutboundReceiver {
                 if out.sender_closed {
                     return Ok(None);
                 }
+                // Reuse the batch allocation through the socket write. Once
+                // idle, leave room for small bursts without keeping join peaks.
+                if out.packets.capacity() > 32 {
+                    out.packets.shrink_to(16);
+                }
             }
             self.0.wake_writer.notified().await;
         }
@@ -292,6 +294,25 @@ mod tests {
         let _ = tokio::time::timeout(crate::world::wait::HANG, waiting)
             .await
             .expect("reader did not wake");
+    }
+
+    #[tokio::test]
+    async fn idle_writer_releases_join_capacity_and_reuses_small_bursts() {
+        let (send, receive) = play_channel();
+        let capacity = || send.queue.outbound.lock().unwrap().packets.capacity();
+        for (count, retained) in [(256, 16), (24, 32)] {
+            for _ in 0..count {
+                send.send(Bytes::from_static(b"update"));
+            }
+            while receive.pop().unwrap().is_some() {}
+            assert!(capacity() >= count);
+            tokio::select! {
+                biased;
+                _ = receive.recv() => panic!("empty channel should wait"),
+                () = std::future::ready(()) => {}
+            }
+            assert_eq!(capacity(), retained);
+        }
     }
 
     #[test]
