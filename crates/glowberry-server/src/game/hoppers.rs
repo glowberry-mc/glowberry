@@ -328,6 +328,61 @@ mod tests {
     }
 
     #[test]
+    fn insert_fills_a_partial_stack_then_creates_the_missing_chest_half() {
+        let (_dir, mut game) = test_game();
+        let left = BlockPos::new(4, 0, 4);
+        let right = relative(left, Direction::East);
+        let chest = block::CHEST.with(FACING, Direction::North).unwrap();
+        place(&mut game, left, chest.with_str("type", "left").unwrap());
+        place(&mut game, right, chest.with_str("type", "right").unwrap());
+        game.world.remove_block_entity(left);
+        let target = Container::at(&game.world, &game.rules, left).unwrap();
+        for slot in 0..26 {
+            assert!(target.set(&mut game.world, slot, stack("stone", 63)));
+        }
+        assert!(target.set(&mut game.world, 26, stack("iron_ingot", 63)));
+        let iron = stack("iron_ingot", 3);
+        assert_eq!(
+            target.insert(&mut game.world, Direction::Up, &iron, None),
+            3
+        );
+        assert_eq!(target.get(&game.world, 26).count(), 64);
+        assert_eq!(target.get(&game.world, 27).count(), 2);
+    }
+
+    #[test]
+    fn rejected_insert_rechecks_the_next_slot_in_face_order() {
+        use crate::block_entity::transfer::ContainerRules;
+
+        static RULES: ContainerRules = ContainerRules {
+            slot_count: 5,
+            face_slots: Some(|_| &[3, 1, 0]),
+            items: |world, pos| (Container::hopper(pos).rules.items)(world, pos),
+            set: |world, pos, slot, item| {
+                let hopper = Container::hopper(pos);
+                if slot == 3 {
+                    assert!(hopper.set(world, 1, stack("stone", 64)));
+                    return false;
+                }
+                hopper.set(world, slot, item)
+            },
+            ..ContainerRules::OPAQUE
+        };
+        let (_dir, mut game) = test_game();
+        let pos = BlockPos::new(4, 0, 4);
+        place(&mut game, pos, hopper(Direction::Down));
+        let mut target = Container::hopper(pos);
+        target.rules = &RULES;
+        let iron = stack("iron_ingot", 1);
+        assert_eq!(
+            target.insert(&mut game.world, Direction::Up, &iron, None),
+            1
+        );
+        assert_eq!(target.get(&game.world, 1).count(), 64);
+        assert_eq!(target.get(&game.world, 0).item(), iron.item());
+    }
+
+    #[test]
     fn furnace_sides_accept_fuel_and_pull_result_before_empty_bucket() {
         let (_dir, mut game) = test_game();
         let pos = BlockPos::new(4, 1, 4);
