@@ -2333,21 +2333,26 @@ fn courting_pack_mate_is_alerted_when_hit() {
     arena.shutdown();
 }
 
-/// Under `universal_anger = true`, a mate that ticks before the victim starts
-/// its unbound anger immediately at the alert without setting a one-tick target
-/// before anger activates, so rebind scans begin on the very next goal update
-/// (vanilla: 0/18 target without anger, earliest bind at t2). The bind rate
-/// is below vanilla's 8/18 by t3 and 12/18 by t6, and the rate and earliest
-/// bind vary between runs, so only loose bounds are asserted here; see #244.
+/// The first scan is on tick 2 or 3, then every other tick. In two vanilla
+/// runs of 1,152 trials, 19% bound by tick 3 and 40% to 41% by tick 6.
 #[test]
 fn universal_anger_mate_first_starts_unbound_at_alert() {
+    const REPS: usize = 384;
+    const MOBS: [&str; 3] = ["wolf", "zombified_piglin", "bee"];
+    const TRIALS: usize = REPS * MOBS.len();
     let mut arena = AngerArena::open();
+    // Random block ticks draw from the same stream for every loaded chunk.
+    arena
+        .game()
+        .world
+        .set_game_rule(find_rule("random_tick_speed").unwrap(), RuleValue::Int(0));
     let mut bound_by_t3 = 0usize;
     let mut bound_by_t6 = 0usize;
     let mut earliest = None;
     let mut target_without_anger = 0usize;
-    for mob in ["wolf", "zombified_piglin", "bee"] {
-        let stats = arena.mate_first_universal_anger(mob, 6);
+    for mob in MOBS {
+        let stats = arena.mate_first_universal_anger(mob, REPS);
+        eprintln!("{mob} over {REPS} seeds: {stats:?}");
         bound_by_t3 += stats.bound_by_t3;
         bound_by_t6 += stats.bound_by_t6;
         if let Some(t) = stats.earliest_bind {
@@ -2359,13 +2364,14 @@ fn universal_anger_mate_first_starts_unbound_at_alert() {
         target_without_anger, 0,
         "universal_anger mate must never show a target before anger starts"
     );
+    assert_eq!(earliest, Some(2));
     assert!(
-        bound_by_t6 > 0,
-        "expected some mates to bind by t6 under universal_anger (got {bound_by_t3}/18 by t3, {bound_by_t6}/18 by t6)"
+        (TRIALS / 6..=TRIALS / 4).contains(&bound_by_t3),
+        "{bound_by_t3}/{TRIALS} mates bound by tick 3"
     );
     assert!(
-        matches!(earliest, Some(2 | 3)),
-        "expected earliest mate bind at t2 or t3 under universal_anger (got {earliest:?})"
+        (TRIALS / 3..=TRIALS / 2).contains(&bound_by_t6),
+        "{bound_by_t6}/{TRIALS} mates bound by tick 6"
     );
     arena.shutdown();
 }
