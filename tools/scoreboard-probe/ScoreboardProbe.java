@@ -1479,7 +1479,7 @@ public final class ScoreboardProbe {
         commands.performPrefixedCommand(silent, "scoreboard players set alice points 11");
         commands.performPrefixedCommand(silent, "scoreboard players set witness points 22");
         audiences = true;
-        var text = " [{selector:'@s'},'/',{score:{name:'*',objective:'points'}}]";
+        var text = " [{\"selector\":\"@s\"},{\"text\":\"/\"},{\"score\":{\"name\":\"*\",\"objective\":\"points\"}}]";
         for (var sender : List.of(console, console.withEntity(alice).withPosition(alice.position()))) {
             var source = sender
                 .withCallback((ok, value) -> out.println("result\t" + ok + "\t" + value));
