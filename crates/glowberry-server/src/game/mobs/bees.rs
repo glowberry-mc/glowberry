@@ -4,7 +4,8 @@
 mod hive;
 #[cfg(test)]
 mod tests;
-pub(in crate::game) use hive::hive_data;
+#[cfg(test)]
+use hive::hive_data;
 
 use super::{Game, Mob, Pursuit, Slot, StoredEntity, Target, distance_squared, hostile, nearest};
 use crate::{

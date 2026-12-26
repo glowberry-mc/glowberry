@@ -1,0 +1,93 @@
+plot placed
+watch 8 80 8 8 80 8
+builder Alice
+cmd gamemode creative Alice
+cmd gamemode creative Bob
+each Alice Bob | place $ {id:oak_sign,components:{"minecraft:block_entity_data":{id:"minecraft:sign",is_waxed:1b,front_text:{messages:["Hi","","",""]}}}}
+each Alice Bob | place $ {id:spawner,components:{"minecraft:block_entity_data":{id:"minecraft:mob_spawner",Delay:87s,SpawnData:{entity:{id:"minecraft:pig"}}}}}
+each Alice Bob | place $ {id:chest,components:{"minecraft:block_entity_data":{id:"minecraft:chest",Items:[{Slot:1b,id:stone}],CustomName:"Raw",foo:1}}}
+each Alice Bob | place $ {id:oak_sign,components:{"minecraft:block_entity_data":{id:"minecraft:sign",allow_op_features:1b,is_waxed:1b,front_text:{messages:["hello","","",""]}}}}
+place Alice {id:oak_sign,components:{"minecraft:block_entity_data":{id:"minecraft:sign",front_text:{messages:["text","","",""]}}}}
+place Alice {id:oak_sign,components:{"minecraft:block_entity_data":{id:"minecraft:chest",is_waxed:1b}}}
+each Alice Bob | place $ {id:hopper,components:{"minecraft:block_entity_data":{id:hopper,TransferCooldown:50,CustomName:"Name",lock:{items:"minecraft:stone"},LootTable:"minecraft:chests/simple_dungeon",LootTableSeed:1L}}}
+each chest trapped_chest barrel dispenser dropper shulker_box | place Alice {id:$,components:{"minecraft:block_entity_data":{id:$,CustomName:"Raw",Items:[{Slot:1b,id:diamond}],LootTable:"minecraft:chests/simple_dungeon",lock:{items:"minecraft:stone"}},"minecraft:custom_name":"Held","minecraft:container":[{slot:2,item:{id:stick}}]}}
+each furnace blast_furnace smoker | place Bob {id:$,components:{"minecraft:block_entity_data":{id:$,lit_time_remaining:8s,cooking_time_spent:3s,Items:[{Slot:0b,id:stone}]},"minecraft:container":[{slot:1,item:{id:coal}}]}}
+each Alice Bob | place $ {id:brewing_stand,components:{"minecraft:block_entity_data":{id:brewing_stand,Fuel:5b,BrewTime:22s,Items:[{Slot:0b,id:stone}]}}}
+each Alice Bob | place $ {id:crafter,components:{"minecraft:block_entity_data":{id:crafter,disabled_slots:[I;0,2],triggered:1b,crafting_ticks_remaining:4}}}
+each Alice Bob | place $ {id:campfire,components:{"minecraft:block_entity_data":{id:campfire,Items:[{Slot:0b,id:stone}],CookingTimes:[I;1,2,3,4]}}}
+each Alice Bob | place $ {id:beehive,components:{"minecraft:block_entity_data":{id:beehive,flower_pos:[I;2,3,4],bees:[{entity_data:{id:bee},ticks_in_hive:5,min_ticks_in_hive:10}]}}}
+each Alice Bob | place $ {id:beacon,components:{"minecraft:block_entity_data":{id:beacon,Levels:3,primary_effect:speed,CustomName:"Raw"}}}
+each Alice Bob | place $ {id:conduit,components:{"minecraft:block_entity_data":{id:conduit,Target:[I;1,2,3,4]}}}
+each Alice Bob | place $ {id:comparator,components:{"minecraft:block_entity_data":{id:comparator,OutputSignal:9}}}
+each Alice Bob | place $ {id:lectern,components:{"minecraft:block_entity_data":{id:lectern,allow_op_features:1b,Book:{id:writable_book},Page:2}}}
+each Alice Bob | place $ {id:jukebox,components:{"minecraft:block_entity_data":{id:jukebox,RecordItem:{id:music_disc_cat},ticks_since_song_started:2L}}}
+each chiseled_bookshelf oak_shelf | place Alice {id:$,components:{"minecraft:block_entity_data":{id:chiseled_bookshelf,last_interacted_slot:3,Items:[{Slot:0b,id:book}]},"minecraft:container":[{slot:1,item:{id:book}}]}}
+each Alice Bob | place $ {id:decorated_pot,components:{"minecraft:block_entity_data":{id:decorated_pot,item:{id:stone},sherds:{front:brick}}}}
+each Alice Bob | place $ {id:suspicious_sand,components:{"minecraft:block_entity_data":{id:brushable_block,item:{id:diamond}}}}
+each Alice Bob | place $ {id:white_banner,components:{"minecraft:block_entity_data":{id:banner,patterns:[{color:red,pattern:"minecraft:stripe_top"}],CustomName:"Raw"}}}
+each Alice Bob | place $ {id:player_head,components:{"minecraft:block_entity_data":{id:skull,profile:"Fred",note_block_sound:"minecraft:test",custom_name:"Raw"}}}
+each Alice Bob | place $ {id:enchanting_table,components:{"minecraft:block_entity_data":{id:enchanting_table,CustomName:"Raw"}}}
+each Alice Bob | place $ {id:sculk_sensor,components:{"minecraft:block_entity_data":{id:sculk_sensor,last_vibration_frequency:7}}}
+each sculk_catalyst sculk_shrieker calibrated_sculk_sensor potent_sulfur copper_golem_statue ender_chest | place Alice {id:$,components:{"minecraft:block_entity_data":{id:$,last_vibration_frequency:7,warning_level:2,CustomName:"Raw",cooldown:7,extra:1}}}
+each Alice Bob | place $ {id:trial_spawner,components:{"minecraft:block_entity_data":{id:trial_spawner,next_mob_spawns_at:55L,spawn_data:{entity:{id:cow}}}}}
+each Alice Bob | place $ {id:vault,components:{"minecraft:block_entity_data":{id:vault,server_data:{state_updating_resumes_at:33L}}}}
+each Alice Bob | place $ {id:command_block,components:{"minecraft:block_entity_data":{id:command_block,Command:"say probe"}}}
+each Alice Bob | place $ {id:structure_block,components:{"minecraft:block_entity_data":{id:structure_block,name:"probe:test",author:"other"}}}
+each Alice Bob | place $ {id:jigsaw,components:{"minecraft:block_entity_data":{id:jigsaw,name:"probe:test"}}}
+place Alice {id:spawner,components:{"minecraft:block_entity_data":{id:mob_spawner,Delay:2147483647,SpawnCount:2147483647,SpawnRange:-42,SpawnData:"bad",SpawnPotentials:[{}]}}}
+each Alice Bob | place $ {id:oak_sign,components:{"minecraft:sign_text_front":{messages:["Welcome","","",""],color:red,has_glowing_text:1b},"minecraft:sign_text_back":{messages:["Back","","",""]},"minecraft:waxed":{}}}
+place Bob {id:oak_sign,components:{"minecraft:sign_text_front":{messages:["Front","","",""]}}}
+place Bob {id:oak_sign,components:{"minecraft:sign_text_back":{messages:["Back","","",""]}}}
+place Bob {id:oak_sign,components:{"minecraft:waxed":{}}}
+place Bob {id:oak_sign,components:{"minecraft:sign_text_front":{messages:[{text:"Run",click_event:{action:run_command,command:"/say hello"}},"","",""]},"minecraft:block_entity_data":{id:sign,allow_op_features:1b}}}
+place Alice {id:player_head,components:{"minecraft:profile":{name:"Alex"},"minecraft:note_block_sound":"minecraft:test","minecraft:custom_name":"Alex"}}
+place Bob {id:white_banner,components:{"minecraft:banner_patterns":[{pattern:"minecraft:stripe_top",color:red}],"minecraft:custom_name":"Held"}}
+place Bob {id:shulker_box,components:{"minecraft:block_entity_data":{id:shulker_box,LootTable:"minecraft:chests/simple_dungeon",LootTableSeed:4L},"minecraft:container_loot":{loot_table:"minecraft:chests/abandoned_mineshaft",seed:5L}}}
+place Bob {id:shulker_box,components:{"minecraft:block_entity_data":{id:shulker_box,LootTable:"minecraft:chests/simple_dungeon",LootTableSeed:4L}}}
+place Bob {id:oak_shelf,components:{"minecraft:block_entity_data":{id:shelf,align_items_to_bottom:1b}}}
+place Bob {id:campfire,components:{"minecraft:container":[{slot:2,item:{id:porkchop}}]}}
+place Bob {id:jukebox,components:{"minecraft:container":[{slot:0,item:{id:music_disc_cat}}]}}
+place Bob {id:chest,components:{"minecraft:block_entity_data":{id:hopper,TransferCooldown:50,LootTable:"minecraft:test"}}}
+place Bob {id:chest,components:{"minecraft:custom_data":{hi:1},"minecraft:block_entity_data":{id:chest,components:{"minecraft:custom_data":{nested:1}}}}}
+place Bob {id:hopper,components:{"minecraft:block_entity_data":{id:hopper,TransferCooldown:"bad",x:999,Command:"bad"}}}
+place Bob {id:potent_sulfur,components:{"minecraft:block_entity_data":{id:potent_sulfur,countdown:12}}}
+place Bob {id:lectern,components:{"minecraft:block_entity_data":{id:lectern,Book:{id:book}}}}
+each Alice Bob | place $ {id:beehive,components:{"minecraft:bees":[{entity_data:{id:bee},ticks_in_hive:5,min_ticks_in_hive:10}]}}
+place Bob {id:bell,components:{"minecraft:block_entity_data":{id:bell,foo:1}}}
+place Bob {id:creaking_heart,components:{"minecraft:block_entity_data":{id:creaking_heart,foo:1}}}
+place Bob {id:daylight_detector,components:{"minecraft:block_entity_data":{id:daylight_detector,foo:1}}}
+place Bob {id:copper_golem_statue,components:{"minecraft:custom_name":"Tom"}}
+place Alice {id:lectern,components:{"minecraft:block_entity_data":{id:lectern,Book:{id:stone}}}}
+place Alice {id:chest,components:{"minecraft:block_entity_data":{id:chest,LootTable:"minecraft:chests/simple_dungeon",LootTableSeed:5L},"minecraft:container":[{slot:0,item:{id:stone}}]}}
+place Bob {id:hopper,components:{"minecraft:block_entity_data":{id:hopper,TransferCooldown:2147483647,x:-1000,z:20000000}}}
+place Bob {id:furnace,components:{"minecraft:block_entity_data":{id:furnace,cooking_time_spent:2147483647,lit_time_remaining:2,cooking_total_time:1},"minecraft:container":[{slot:0,item:{id:iron_ore}}]}}
+place Bob {id:chest,components:{"minecraft:block_entity_data":{id:chest,LootTable:4,LootTableSeed:23L}}}
+place Bob {id:crafter,components:{"minecraft:block_entity_data":{id:crafter,disabled_slots:[I;-1,2,23,2147483647],triggered:"wrong"}}}
+place Bob {id:campfire,components:{"minecraft:block_entity_data":{id:campfire,CookingTimes:[I;1],CookingTotalTimes:[I;1,2,3,4,5]}}}
+place Bob {id:beacon,components:{"minecraft:block_entity_data":{id:beacon,primary_effect:"minecraft:invalid",secondary_effect:5}}}
+place Bob {id:conduit,components:{"minecraft:block_entity_data":{id:conduit,Target:[I;1,2,3]}}}
+place Bob {id:trial_spawner,components:{"minecraft:block_entity_data":{id:trial_spawner,spawn_data:{entity:{id:command_block_minecart,Command:"say unsafe"}}}}}
+place Alice {id:spawner,components:{"minecraft:block_entity_data":{id:chest,SpawnCount:20,SpawnData:{entity:{id:pig}}}}}
+place Alice {id:spawner,components:{"minecraft:block_entity_data":{id:mob_spawner,SpawnData:{entity:{id:pig}},SpawnPotentials:[{weight:3,data:{entity:{id:cow}}}]}}}
+place Bob {id:chest,components:{"minecraft:lock":{items:"minecraft:diamond"},"minecraft:custom_name":"Locked"}}
+place Bob {id:oak_sign,components:{"minecraft:block_entity_data":{id:sign,allow_op_features:1b},"minecraft:sign_text_front":{messages:["Hi","","",""]},"minecraft:waxed":{}}}
+cmd gamemode survival Alice
+place Alice {id:spawner,components:{"minecraft:block_entity_data":{id:mob_spawner,Delay:77s}}}
+place Alice {id:oak_sign,components:{"minecraft:block_entity_data":{id:sign,is_waxed:1b}}}
+plot dispenser
+watch 8 80 8 8 80 8
+cmd setblock 8 80 9 dispenser[facing=north]{Items:[{Slot:0b,id:shulker_box,components:{"minecraft:block_entity_data":{id:shulker_box,Items:[{Slot:0b,id:stone}],CustomName:"Raw"},"minecraft:container":[{slot:2,item:{id:diamond}}]}}]}
+cmd setblock 8 80 10 redstone_block
+tick 6
+plot loot
+watch 8 80 8 8 80 8
+cmd setblock 8 80 9 dispenser[facing=north]{Items:[{Slot:0b,id:shulker_box,components:{"minecraft:block_entity_data":{id:shulker_box,LootTable:"minecraft:chests/simple_dungeon",Command:"say unsafe"}}}]}
+cmd setblock 8 80 10 redstone_block
+tick 6
+plot hanging
+watch 8 80 8 8 80 8
+cmd gamemode creative Alice
+cmd setblock 8 81 8 stone
+cmd item replace entity Alice weapon.mainhand with oak_hanging_sign[sign_text_front={messages:["Hey","","",""]},waxed={},block_entity_data={id:hanging_sign,allow_op_features:1b}]
+Alice use 8 81 8 down 0.5 0 0.5
+tick 1

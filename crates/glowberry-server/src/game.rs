@@ -153,7 +153,7 @@ mod riding;
 mod shriekers;
 mod sleep;
 mod spawners;
-pub(crate) use spawners::spawner_defaults;
+pub(crate) use spawners::{placed_spawner, spawner_defaults};
 mod spawning;
 mod springs;
 mod stands;
@@ -2806,8 +2806,9 @@ impl Game {
             } else {
                 self.players[index].inventory.consume(off_hand, 1);
             }
-            self.place_container(at, placed_stack.as_ref());
-            self.furnish_structure_block(index, at, placed_stack.as_ref());
+            let stack = placed_stack.as_ref().filter(|s| block::placed::safe(s));
+            self.furnish_block(at, stack, operator);
+            self.furnish_structure_block(index, at, stack);
         }
         self.apply_effects(effects_out);
         if let Some(pos) = placed

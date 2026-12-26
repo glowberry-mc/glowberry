@@ -111,6 +111,42 @@ fn weighted(entry: &Tag) -> Option<(i32, &Compound)> {
     (weight >= 0 && data.compound("entity").is_some()).then_some((weight, data))
 }
 
+/// Use the saved widths for an item's settings before its first tick.
+pub(crate) fn placed_spawner(raw: &Compound, nbt: &mut Compound) {
+    for (key, default) in DEFAULTS {
+        nbt.insert(key, raw.get(key).and_then(Tag::as_short).unwrap_or(default));
+    }
+    fn qualify(data: &mut Compound) {
+        if let Some(entity) = data.compound_mut("entity")
+            && let Some(id) = entity.str("id")
+        {
+            entity.insert("id", super::normalise_id(id).into_owned());
+        }
+    }
+    if let Some(data) = nbt
+        .compound_mut("SpawnData")
+        .filter(|d| d.compound("entity").is_some())
+    {
+        qualify(data);
+    } else {
+        nbt.remove("SpawnData");
+    }
+    if nbt
+        .list("SpawnPotentials")
+        .is_none_or(|entries| entries.iter().any(|e| weighted(e).is_none()))
+    {
+        nbt.remove("SpawnPotentials");
+    } else if let Some(Tag::List(entries)) = nbt.get_mut("SpawnPotentials") {
+        for entry in entries.iter_mut() {
+            if let Tag::Compound(entry) = entry
+                && let Some(data) = entry.compound_mut("data")
+            {
+                qualify(data);
+            }
+        }
+    }
+}
+
 /// Fills in every setting that `nbt` leaves out.
 pub(crate) fn spawner_defaults(nbt: &mut Compound) {
     for (key, default) in DEFAULTS {

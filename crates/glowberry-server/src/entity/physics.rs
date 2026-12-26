@@ -200,6 +200,10 @@ pub trait Terrain {
         crate::block::LandingRule::Normal
     }
 
+    fn acts_inside(&self, _state: BlockState) -> bool {
+        false
+    }
+
     /// Whether a block's whole underside is solid, leaving a pair of eyes no
     /// air above the source beneath it.
     fn seals_below(&self, state: BlockState) -> bool {
@@ -310,6 +314,10 @@ pub trait Terrain {
 impl Terrain for crate::world::World {
     fn landing_rule(&self, state: BlockState) -> crate::block::LandingRule {
         self.block_rules.landing(state)
+    }
+
+    fn acts_inside(&self, state: BlockState) -> bool {
+        self.block_rules.behaviour(state).interior_effect.is_some()
     }
 
     fn seals_below(&self, state: BlockState) -> bool {

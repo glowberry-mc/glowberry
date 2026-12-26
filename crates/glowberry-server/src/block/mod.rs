@@ -39,6 +39,7 @@ pub use behaviour::{LandingRule, Rules};
 pub use engine::{
     ItemAction, ItemPlacement, NeighbourChange, Precipitation, ProjectileHit, ProjectileKind,
 };
+pub(crate) use vanilla::placed;
 pub(crate) use vanilla::{
     bee_growth, brushable, composter, copper, display, hive, interactions, lectern,
 };

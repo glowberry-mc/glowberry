@@ -301,6 +301,23 @@ fn component(ty: ComponentType, tag: &Tag) -> Option<Component> {
                 V::List(pages)
             })
         }
+        "sign_text_front" | "sign_text_back" => {
+            use ComponentValue as V;
+            let face = tag.as_compound()?;
+            let lines = |value: &Tag| {
+                let lines = value.as_list()?;
+                (lines.len() == 4).then(|| V::Record(lines.iter().cloned().map(V::Nbt).collect()))
+            };
+            Component::Other(V::Record(
+                [
+                    lines(face.get("messages")?)?,
+                    optional(face, "filtered_messages", lines)?,
+                    V::VarInt(super::dye_id(face.str("color").unwrap_or("black"))?),
+                    V::Bool(face.bool("has_glowing_text").unwrap_or(false)),
+                ]
+                .into(),
+            ))
+        }
         "custom_name" | "item_name" => Component::Text(tag.clone()),
         "recipes"
         | "debug_stick_state"

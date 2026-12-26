@@ -132,6 +132,7 @@ impl<W: Host> InsideEffect<W> {
 pub enum InsideAction<W: Host> {
     Damage(glowberry_data::DamageKind, f32),
     BerryBush { prickly: bool },
+    Wither,
     Extinguish(fn(&mut BlockWorld<'_, W>, BlockPos)),
     Lava,
 }

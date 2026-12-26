@@ -56,7 +56,7 @@ impl Mob {
             return None;
         }
         let blocks = fold_blocks(world, self.bbox(), |state, inside| {
-            inside && acts_inside(state)
+            inside && (acts_inside(state) || world.acts_inside(state))
                 || acts_underfoot(state)
                 || state.block() == block::BRITTLE_ICE.block()
         })?;

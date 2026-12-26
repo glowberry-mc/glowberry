@@ -267,7 +267,7 @@ impl Furnace {
                 }
                 if self.burn > 0 {
                     change.changed = true;
-                    self.progress += 1;
+                    self.progress = self.progress.saturating_add(1);
                     if self.progress >= self.duration {
                         self.finish_recipe(recipe, result);
                     }

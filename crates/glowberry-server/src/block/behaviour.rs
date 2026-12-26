@@ -54,6 +54,7 @@ impl LandingRule {
 }
 
 pub struct Rules {
+    pub(crate) placement: Box<[Option<vanilla::placed::Placement>]>,
     pub(crate) listeners: Vec<(BlockId, Vec<crate::world::vibrations::Listener>)>,
     pub(crate) frequencies: Box<[u8]>,
     /// Blocks that take in the experience of a death nearby.
@@ -83,6 +84,7 @@ impl std::ops::DerefMut for Rules {
 impl Rules {
     pub fn new() -> Self {
         Self {
+            placement: Box::default(),
             listeners: Vec::new(),
             frequencies: vec![
                 0;

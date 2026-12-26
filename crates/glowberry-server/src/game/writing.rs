@@ -283,9 +283,25 @@ impl Game {
         let (id, tag) = match &self.world.block_entity(pos)?.data {
             BlockEntityData::Sign(sign) => (sign.id(), sign.update()),
             BlockEntityData::Brush(b) => (crate::block::brushable::ID, b.update()),
-            BlockEntityData::Display(d) => (d.contents.id(), d.update()),
+            BlockEntityData::Display(d) => {
+                use crate::block_entity::display::Contents;
+                if matches!(d.contents, Contents::Books { .. } | Contents::Disc { .. }) {
+                    return None;
+                }
+                (d.contents.id(), d.update())
+            }
             BlockEntityData::Campfire(fire) => (crate::block_entity::campfire::ID, fire.update()),
-            data => data.power_update()?,
+            data => {
+                let (id, mut tag) = data.power_update()?;
+                use glowberry_data::property::{TRIAL_SPAWNER_STATE, TrialPhase};
+                if let Tag::Compound(fields) = &mut tag
+                    && fields.contains("next_mob_spawns_at")
+                    && self.world.block(pos).get(TRIAL_SPAWNER_STATE) != Some(TrialPhase::Active)
+                {
+                    fields.remove("next_mob_spawns_at");
+                }
+                (id, tag)
+            }
         };
         let kind = StaticRegistry::get("minecraft:block_entity_type")
             .unwrap()
