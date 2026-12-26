@@ -418,7 +418,9 @@ impl Game {
         let Some(ty) = self.world.mob_registry().get(type_id) else {
             return self.spawner_thing(pos, settings, entity, type_id, crowd);
         };
-        let at = self.spawner_point(pos, spread, entity);
+        let Some(at) = self.spawner_point(pos, spread, entity) else {
+            return Attempt::Blocked;
+        };
         let (width, height) = ty.dimensions();
         let radius = f64::from(width) * 0.5;
         let area = Aabb {
@@ -502,7 +504,9 @@ impl Game {
         let Some(name) = self.summonable_name(kind.name()) else {
             return Attempt::Crowded;
         };
-        let at = self.spawner_point(pos, f64::from(settings.spawn_range), entity);
+        let Some(at) = self.spawner_point(pos, f64::from(settings.spawn_range), entity) else {
+            return Attempt::Blocked;
+        };
         let mut random = self.spawning.random.clone();
         let yaw = random.next_f32() * 360.;
         let mut entity = entity.clone();
@@ -559,12 +563,12 @@ impl Game {
         pos: BlockPos,
         spread: f64,
         entity: &Compound,
-    ) -> [f64; 3] {
+    ) -> Option<[f64; 3]> {
         let named = entity.list("Pos").and_then(|list| match list {
             [x, y, z] => Some([x.as_double()?, y.as_double()?, z.as_double()?]),
             _ => None,
         });
-        named.unwrap_or_else(|| {
+        let point = named.unwrap_or_else(|| {
             let x = f64::from(pos.x)
                 + (self.spawning.random.next_f64() - self.spawning.random.next_f64()) * spread
                 + 0.5;
@@ -573,7 +577,12 @@ impl Game {
                 + (self.spawning.random.next_f64() - self.spawning.random.next_f64()) * spread
                 + 0.5;
             [x, y, z]
-        })
+        });
+        // Keep invalid positions away from collision and section arithmetic.
+        point
+            .iter()
+            .all(|v| v.abs() <= 30_000_000.)
+            .then_some(point)
     }
 
     /// Places the mob a spawner's `data` describes and dresses it from the

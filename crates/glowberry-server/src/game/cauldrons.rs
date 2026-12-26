@@ -290,7 +290,7 @@ impl Game {
         let fire_immune = mob.ty.hooks.fire_immune;
         let bush = contact.bush && !mob.ty.hooks.ignores_bushes;
         self.entity_portal(slot, contact.portal);
-        if contact.wither {
+        if contact.wither && !self.entities.mob(slot).flags.invulnerable() {
             self.rose_contact(Living::Mob(slot));
         }
         if bush {
@@ -339,7 +339,12 @@ impl Game {
             .world
             .stationary_contact(stand.bounds(), Contact::Lava { burning });
         self.entity_portal(slot, contact.portal);
-        if contact.wither {
+        if contact.wither
+            && !self
+                .entities
+                .stand(slot)
+                .is(crate::entity::stand::Flags::INVULNERABLE)
+        {
             self.rose_contact(Living::Stand(slot));
         }
         for &(kind, amount) in &contact.damage {

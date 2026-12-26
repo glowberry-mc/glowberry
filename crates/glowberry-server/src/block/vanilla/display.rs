@@ -423,6 +423,12 @@ pub static JUKEBOX: Behaviour = Behaviour {
 };
 
 pub static SHELF: Behaviour = Behaviour {
+    comparator_output: |level, pos, _| match level.world().and_then(|w| read(w, pos)) {
+        Some(Contents::Shelf(items)) => items.iter().enumerate().fold(0, |mask, (slot, item)| {
+            mask | (u8::from(!item.is_empty()) << slot)
+        }),
+        _ => 0,
+    },
     interact_item: click,
     placement: |p, id| {
         let face = if p.face().is_horizontal() {

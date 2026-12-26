@@ -4,7 +4,7 @@
 use glowberry_data::{BlockEntityTypeId, BlockState, property::TRIGGERED};
 use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::{
-    item::{Component, ItemStack, public_data},
+    item::{Component, ComponentValue, ItemStack, public_data},
     packets::block::BlockPos,
 };
 
@@ -144,6 +144,7 @@ impl Placement {
         stack: &ItemStack,
         builder: bool,
     ) -> Option<BlockEntityData> {
+        stack.patch()?;
         let ty = state.block().data().block_entity_type()?;
         let mut nbt = Compound::new()
             .with("id", ty.name())
@@ -165,9 +166,6 @@ impl Placement {
             .unwrap_or_default();
         parts.remove("minecraft:block_entity_data");
         parts.remove("minecraft:block_state");
-        if !fits(&parts) {
-            return None;
-        }
         if let Self::Storage(StorageKind::BrewingStand) = self {
             nbt.insert("total_fuel", 0);
             nbt.insert("total_brew_time", 0);
@@ -327,9 +325,8 @@ impl Placement {
             nbt.insert("components", parts);
         }
         block_entity::tidy(&mut nbt, &empty);
-        if !builder {
+        if !builder && matches!(self, Self::Sign) {
             nbt = public_data(nbt).into_compound()?;
-            remove_commands(&mut nbt);
         }
         Some(BlockEntityData::from_nbt(Box::new(nbt)))
     }
@@ -359,23 +356,6 @@ fn take(parts: &mut Compound, nbt: &mut Compound, part: &str, key: &str) {
     }
 }
 
-fn remove_commands(data: &mut Compound) {
-    fn clean(tag: &mut Tag) {
-        match tag {
-            Tag::Compound(fields) => remove_commands(fields),
-            Tag::List(list) => list.iter_mut().for_each(clean),
-            _ => {}
-        }
-    }
-    if data
-        .compound("click_event")
-        .is_some_and(|event| event.str("action") == Some("run_command"))
-    {
-        data.remove("click_event");
-    }
-    data.iter_mut().for_each(|(_, tag)| clean(tag));
-}
-
 fn raw_data(stack: &ItemStack, ty: BlockEntityTypeId) -> Option<&Compound> {
     if let Some(Some(Component::EntityData(raw))) =
         crate::enchantments::component(stack, "minecraft:block_entity_data")
@@ -390,50 +370,95 @@ fn raw_data(stack: &ItemStack, ty: BlockEntityTypeId) -> Option<&Compound> {
     (normalise_id(saved.str("id")?) == ty.name()).then_some(saved)
 }
 
-/// Stay well below the network NBT limit when a client repeats placement.
-/// Count the in-memory tags too, so long lists of tiny values are bounded.
+/// Check borrowed patch values before producing their persistent NBT. Containers
+/// have their own stack and nesting limits in the decoder. These are the items
+/// that must survive a placement, even when their combined size exceeds 64 KiB.
 pub(crate) fn safe(stack: &ItemStack) -> bool {
-    match crate::enchantments::component(stack, "minecraft:block_entity_data") {
-        Some(Some(Component::EntityData(data))) => fits(data.data.as_compound()),
-        _ => stack
-            .patch()
-            .and_then(|p| p.kept().compound("minecraft:block_entity_data"))
-            .is_none_or(fits),
+    let Some(patch) = stack.patch() else {
+        return true;
+    };
+    let mut left = 64 * 1024;
+    patch.kept().iter().all(|(key, tag)| {
+        key == "minecraft:container"
+            || (spend(&mut left, key.len() + 32) && value(tag, 16, &mut left))
+    }) && patch
+        .added()
+        .iter()
+        .all(|(ty, part)| ty.name() == "minecraft:container" || component(part, 16, &mut left))
+}
+
+fn component(part: &Component, depth: u8, left: &mut usize) -> bool {
+    if depth == 0 || !spend(left, size_of::<Component>()) {
+        return false;
+    }
+    match part {
+        Component::CustomData(data) => fields(data.as_compound(), depth, left),
+        Component::EntityData(data) => fields(data.data.as_compound(), depth, left),
+        Component::Text(tag) => value(tag, depth, left),
+        Component::Lore(lines) => lines.iter().all(|v| value(v, depth, left)),
+        Component::Other(v) => other(v, depth, left),
+        Component::BlockState(props) => props
+            .iter()
+            .all(|p| spend(left, p.name.len() + p.value.len())),
+        Component::Enchantments(levels) => spend(left, size_of_val(&**levels)),
+        Component::Integer(_) | Component::Container(_) => true,
     }
 }
 
-fn fits(data: &Compound) -> bool {
-    fn fields(data: &Compound, depth: u8, left: &mut usize) -> bool {
-        data.iter()
-            .all(|(key, tag)| spend(left, key.len() + 32) && value(tag, depth, left))
+fn other(v: &ComponentValue, depth: u8, left: &mut usize) -> bool {
+    use ComponentValue as V;
+    if depth == 0 || !spend(left, size_of::<ComponentValue>()) {
+        return false;
     }
-    fn spend(left: &mut usize, n: usize) -> bool {
-        if n > *left {
-            return false;
+    match v {
+        V::Nbt(tag) => value(tag, depth, left),
+        V::String(s) | V::RegistryTag(s) => spend(left, s.len()),
+        V::Record(list) | V::List(list) | V::RegistryList(list) => {
+            list.iter().all(|v| other(v, depth - 1, left))
         }
-        *left -= n;
-        true
+        V::Optional(Some(inner)) => other(inner, depth - 1, left),
+        V::Component(inner) => component(inner, depth - 1, left),
+        V::Stack(stack) => stack.patch().is_none_or(|p| {
+            fields(p.kept(), depth - 1, left)
+                && p.added().iter().all(|(_, v)| component(v, depth - 1, left))
+        }),
+        _ => true,
     }
-    fn value(tag: &Tag, depth: u8, left: &mut usize) -> bool {
-        if depth == 0 || !spend(left, size_of::<Tag>()) {
-            return false;
-        }
-        match tag {
-            Tag::Compound(data) => fields(data, depth - 1, left),
-            Tag::List(list) => list.iter().all(|v| value(v, depth - 1, left)),
-            Tag::String(text) => spend(left, text.len()),
-            Tag::IntArray(a) => spend(left, a.len() * 4),
-            Tag::LongArray(a) => spend(left, a.len() * 8),
-            Tag::ByteArray(a) => spend(left, a.len()),
-            _ => true,
-        }
+}
+
+fn fields(data: &Compound, depth: u8, left: &mut usize) -> bool {
+    data.iter()
+        .all(|(key, tag)| spend(left, key.len() + 32) && value(tag, depth, left))
+}
+
+fn spend(left: &mut usize, n: usize) -> bool {
+    if n > *left {
+        return false;
     }
-    let mut left = 64 * 1024;
-    fields(data, 16, &mut left)
+    *left -= n;
+    true
+}
+
+fn value(tag: &Tag, depth: u8, left: &mut usize) -> bool {
+    if depth == 0 || !spend(left, size_of::<Tag>()) {
+        return false;
+    }
+    match tag {
+        Tag::Compound(data) => fields(data, depth - 1, left),
+        Tag::List(list) => list.iter().all(|v| value(v, depth - 1, left)),
+        Tag::String(text) => spend(left, text.len()),
+        Tag::IntArray(a) => spend(left, a.len() * 4),
+        Tag::LongArray(a) => spend(left, a.len() * 8),
+        Tag::ByteArray(a) => spend(left, a.len()),
+        _ => true,
+    }
 }
 
 #[cfg(test)]
 pub(crate) fn unpack_shulker(stack: &ItemStack) -> block_entity::StorageBlockEntity {
+    if stack.patch().is_none() {
+        return block_entity::StorageBlockEntity::new(StorageKind::ShulkerBox);
+    }
     let Some(BlockEntityData::Storage(storage)) = Placement::Storage(StorageKind::ShulkerBox).read(
         glowberry_data::block::SHULKER_BOX,
         BlockPos::new(0, 0, 0),

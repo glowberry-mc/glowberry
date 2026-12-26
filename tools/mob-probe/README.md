@@ -2215,6 +2215,12 @@ The `I` rows are the wire stacks, including patches that would be lost
 by turning them into command arguments. Two dispensers place shulker boxes
 with items or pending loot. The last sign hangs from the ceiling.
 
+In `placing.txt`, a Wither rose touches an invulnerable cow and armour stand.
+The other plots watch the placer's first block update and a comparator
+reading the new block. Each occupied shelf slot adds its own bit. The
+reader schedules on placement and changes two ticks later. A comparator
+placed with a saved signal only drives the reader when powered.
+
 The `gaps.txt` plots exercise dust connections, Wither on contact, a fall
 down the side of honey, the first tick of summoned projectiles, End crystals
 and a fishing hook cast at an armour stand. The hook's speed and the slide

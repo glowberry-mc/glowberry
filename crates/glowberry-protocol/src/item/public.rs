@@ -96,11 +96,15 @@ fn replace<T: Clone>(values: &[T], change: impl Fn(&T) -> Option<T>) -> Option<B
     Some(values)
 }
 
+fn command_click(tag: &Tag) -> bool {
+    tag.as_compound().and_then(|c| c.str("action")) == Some("run_command")
+}
+
 fn tells(tag: &Tag) -> bool {
     match tag {
-        Tag::Compound(data) => data
-            .iter()
-            .any(|(key, value)| PRIVATE.contains(&key) || tells(value)),
+        Tag::Compound(data) => data.iter().any(|(key, value)| {
+            PRIVATE.contains(&key) || (key == "click_event" && command_click(value)) || tells(value)
+        }),
         Tag::List(values) => values.iter().any(tells),
         _ => false,
     }
@@ -109,6 +113,9 @@ fn tells(tag: &Tag) -> bool {
 fn hide(tag: &mut Tag) {
     match tag {
         Tag::Compound(data) => {
+            if data.get("click_event").is_some_and(command_click) {
+                data.remove("click_event");
+            }
             for key in PRIVATE {
                 data.remove(key);
             }

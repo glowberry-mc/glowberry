@@ -544,6 +544,9 @@ impl Pulse {
                     return self.release(level, Dispense::Finish(self.slot, Completion::Placed));
                 }
                 Action::Place => {
+                    if one.patch().is_some() && !crate::block::placed::safe(&one) {
+                        return self.finish(level, Feedback::Full);
+                    }
                     let min = [front.x, front.y, front.z].map(f64::from);
                     let area = glowberry_data::Aabb {
                         min,
@@ -576,7 +579,7 @@ impl Pulse {
                         continue;
                     }
                     if let Some(kind) = crate::block_entity::StorageKind::for_block(id) {
-                        let data = if one.patch().is_some() && crate::block::placed::safe(&one) {
+                        let data = if one.patch().is_some() {
                             crate::block::placed::Placement::Storage(kind)
                                 .read(placed, front, &one, false)
                         } else {

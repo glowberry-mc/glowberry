@@ -121,7 +121,7 @@ impl Game {
             // so the looks count on from it.
             now >= next
                 && (!resting
-                    || (now - next) % INTERVAL == 0
+                    || now.abs_diff(next).is_multiple_of(INTERVAL as u64)
                     || self
                         .world
                         .ticker_nbt_quietly(pos, TickerKind::Vault)
@@ -137,7 +137,7 @@ impl Game {
                     // has to be right when something else saves it.
                     let noted = self.world.ticker_nbt_quietly(pos, TickerKind::Vault);
                     if let Some(nbt) = noted {
-                        part(nbt, "server_data").insert(NEXT_UPDATE, now + INTERVAL);
+                        part(nbt, "server_data").insert(NEXT_UPDATE, now.saturating_add(INTERVAL));
                     }
                     return;
                 }
@@ -149,7 +149,7 @@ impl Game {
             VaultPhase::Ejecting => self.eject_vault_item(pos, state),
         }
         self.vault_part(pos, "server_data")
-            .insert(NEXT_UPDATE, now + INTERVAL);
+            .insert(NEXT_UPDATE, now.saturating_add(INTERVAL));
     }
 
     fn set_vault(&mut self, pos: BlockPos, state: BlockState, phase: VaultPhase) {
@@ -264,7 +264,7 @@ impl Game {
             self.eject_upwards(pos, stack);
         }
         self.trial_event(EJECTED, pos, 0);
-        let progress = if total == 1 {
+        let progress = if total <= 1 {
             1.
         } else {
             1. - left as f32 / (total - 1) as f32
@@ -323,7 +323,7 @@ impl Game {
     fn refuse(&mut self, pos: BlockPos, sound: &str) {
         let now = self.world.game_time();
         self.vault_refusals
-            .retain(|(_, at)| (0..REFUSAL_INTERVAL).contains(&(now - at)));
+            .retain(|(_, at)| (0..REFUSAL_INTERVAL).contains(&now.saturating_sub(*at)));
         if !self.vault_refusals.iter().any(|(at, _)| *at == pos) {
             self.vault_refusals.push((pos, now));
             self.vault_sound(pos, sound, 1.);
@@ -379,7 +379,7 @@ impl Game {
             .map(|stack| Tag::compound(saved(stack)))
             .collect();
         let shown = items.last().cloned().expect("some loot");
-        let resumes = self.world.game_time() + UNLOCK_DELAY;
+        let resumes = self.world.game_time().saturating_add(UNLOCK_DELAY);
         let data = self.vault_part(pos, "server_data");
         set_ids(data, "rewarded_players", &paid);
         data.insert("total_ejections_needed", items.len() as i32);
