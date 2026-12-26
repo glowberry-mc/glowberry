@@ -322,6 +322,8 @@ add chunk-packets 'tools/chunk-probe/run.sh $D 42 -3 -3 3 3' 'GLOWBERRY_CHUNK_PA
 add chunk-upgrade 'tools/chunk-probe/upgrade.sh $D' 'GLOWBERRY_UPGRADE_WORLD=$D' upgraded_vanilla_world_matches_resaved
 
 # World generation. The feature and structure probes' READMEs have more dumps to add by hand.
+add generated-ticks 'printf "level-seed=-7201781277196754223\ngenerate-structures=false\n" > "$D/server.properties"; echo eula=true > "$D/eula.txt"; tools/run-java.sh tools/worlddiff-probe/WorldDiffProbe.java "$D" -6 -6 6 6' \
+    'GLOWBERRY_GENERATED_TICKS=$D' generated_tick_queues_match_vanilla
 add edge-growth 'for seed in 7 31337; do dir=$D/$seed; mkdir "$dir"; printf "level-seed=%s\ngenerate-structures=false\n" "$seed" > "$dir/server.properties"; echo eula=true > "$dir/eula.txt"; PROBE_EDGE_GROWTH=1 tools/run-java.sh tools/worlddiff-probe/WorldDiffProbe.java "$dir" -4 -4 4 4; done' \
     'GLOWBERRY_EDGE_GROWTH_TRACE=$D' edge_growth_matches_vanilla
 add worldgen 'for d in "" "nether all" "end all"; do tools/worldgen-harness/run.sh $D $d; done' 'GLOWBERRY_WORLDGEN_REF=$D' '-p glowberry-terrain'

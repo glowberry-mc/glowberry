@@ -52,7 +52,6 @@ fn fall_if_unsupported<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, st
 
 impl<W: Host> Behaviour<W> {
     pub const GRAVITY: Self = Behaviour {
-        generation: Some(&Behaviour::DEFAULT),
         on_write: |level, pos, state, old| {
             if state.block() != old.block() {
                 level.schedule_tick(pos, 2);

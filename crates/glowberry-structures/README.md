@@ -197,7 +197,9 @@ second.
 - A template tells the terrain beside it that it has changed, and
   `shape.rs` knows what water, lava, sand, gravel, stairs, wooden fences,
   gates, walls, panes, leaves, grass and doors make of that. Other blocks
-  beside a template keep their states.
+  beside a template keep their states. Templates and trees use the same
+  leaf check. A neighbour one step nearer a log already accounts for the
+  leaf's distance, so that face schedules no tick.
 - The witch, the cat, the villager, the zombie villager and the drowned
   are saved as vanilla saves them and stay encoded until Glowberry has
   those mobs. Unsupported village and outpost mobs are kept in the same way.

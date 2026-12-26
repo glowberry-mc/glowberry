@@ -144,7 +144,6 @@ impl World {
         let rules = Arc::clone(&self.block_rules);
         let flows = self.flows();
         let updates = self.chunks.get_mut(&at).unwrap().take_generation_updates();
-        let bases: smallvec::SmallVec<[_; 8]> = self.chunks[&at].bubble_bases(&rules).collect();
         let mut changes = Changes::default();
         for local in updates {
             let pos = local.world_pos(at);
@@ -153,6 +152,24 @@ impl World {
             if !fluid.is_empty() {
                 let mut level = BlockWorld::for_generation(self, &rules, &mut changes);
                 super::fluid::tick(&mut level, pos, fluid.kind().0, flows);
+                // An aquifer and a magma block can mark the same source.
+                // The first visit builds the column. The next sees bubbles
+                // and asks for a check of the block beneath them.
+                if state == block::WATER {
+                    let below = level.block(relative(pos, Direction::Down));
+                    if rules.bubble_base(below).is_some() {
+                        (crate::block::Behaviour::COLUMN_WATER.scheduled_tick)(
+                            &mut level, pos, state,
+                        );
+                    }
+                } else if state.block() == block::BUBBLE_COLUMN.block() {
+                    level.reshaped(NeighbourChange {
+                        pos,
+                        state,
+                        direction: Direction::Down,
+                        neighbour: level.block(relative(pos, Direction::Down)),
+                    });
+                }
                 let effects = level.effects;
                 self.schedule_generation_effects(effects);
                 let kind = state.block();
@@ -253,16 +270,6 @@ impl World {
                     self.schedule_generation_effects(effects);
                 }
             }
-        }
-        for (x, y, z) in bases {
-            let pos = BlockPos::new(at.x * 16 + x as i32, y + 1, at.z * 16 + z as i32);
-            if self.block(pos) != block::WATER {
-                continue;
-            }
-            let mut level = BlockWorld::for_generation(self, &rules, &mut changes);
-            (crate::block::Behaviour::COLUMN_WATER.scheduled_tick)(&mut level, pos, block::WATER);
-            let effects = level.effects;
-            self.schedule_generation_effects(effects);
         }
     }
 
@@ -2305,6 +2312,12 @@ impl FeatureWorld for Region<'_> {
                 } else if !chunk.block_entities.is_empty() {
                     let pos = LocalPos::from_block(BlockPos::new(x, y, z)).unwrap();
                     chunk.remove_block_entity(pos);
+                }
+                // This includes seagrass a neighbouring feature already planted.
+                if matches!(state, block::MAGMA_BLOCK | block::SOUL_SAND)
+                    && self.block(x, y + 1, z).data().fluid.is_water()
+                {
+                    self.mark_post_processing(x, y + 1, z);
                 }
             }
         }

@@ -539,29 +539,6 @@ impl Chunk {
         }
     }
 
-    pub(super) fn bubble_bases<'a>(
-        &'a self,
-        rules: &'a crate::block::Rules,
-    ) -> impl Iterator<Item = (usize, i32, usize)> + 'a {
-        self.sections
-            .iter()
-            .enumerate()
-            .filter(|(_, section)| {
-                section
-                    .blocks
-                    .any_state(|state| rules.bubble_base(state).is_some())
-            })
-            .flat_map(move |(section, _)| {
-                let bottom = self.min_y() + (section as i32) * 16;
-                (0..4096).filter_map(move |index| {
-                    let (x, y, z) = (index & 15, bottom + (index >> 8) as i32, (index >> 4) & 15);
-                    (rules.bubble_base(self.block(x, y, z)).is_some()
-                        && self.block(x, y + 1, z) == block::WATER)
-                        .then_some((x, y, z))
-                })
-            })
-    }
-
     pub fn random_block_sections(&self) -> u32 {
         self.sections
             .iter()

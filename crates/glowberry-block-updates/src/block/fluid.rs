@@ -108,7 +108,15 @@ pub fn changed<W: Host>(world: &mut W, pos: BlockPos, old: BlockState, new: Bloc
     {
         world.schedule_fluid(pos, new);
     }
-    for direction in NOTIFY_ORDER {
+    // A rising column changes shapes without sending block notifications.
+    // Queue the water in the bubble below before the source above it.
+    let column = new.block() == block::BUBBLE_COLUMN.block();
+    let order = if column {
+        super::NEIGHBOUR_ORDER
+    } else {
+        NOTIFY_ORDER
+    };
+    for direction in order {
         let neighbour = relative(pos, direction);
         let state = world.block(neighbour);
         // A sponge drains before notifying its neighbours. Its wet
@@ -116,7 +124,9 @@ pub fn changed<W: Host>(world: &mut W, pos: BlockPos, old: BlockState, new: Bloc
         // schedule their own water from the shape update if they survive.
         if state.data().fluid.is_water()
             && (new == block::SPONGE
-                || (state.block() != block::WATER.block() && state.get(WATERLOGGED).is_none()))
+                || (state.block() != block::WATER.block()
+                    && !(column && state.block() == block::BUBBLE_COLUMN.block())
+                    && state.get(WATERLOGGED).is_none()))
         {
             continue;
         }
