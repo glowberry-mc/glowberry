@@ -681,3 +681,17 @@ unloaded chunk waits for it, where vanilla loads the chunk. When several
 catalysts hold charge, they take turns in the order they were charged, where
 vanilla uses the order they were placed. The `two_chunks` plot isn't replayed
 for that reason.
+
+## Entity tracking and command loads
+
+Run `tools/run-java.sh tools/spawn-probe/EntityProbe.java "$ref"` with a fresh
+directory for each recording. In `entities.txt`, each server/client pair lists
+the distances at which a spectator saw each kind appear. Both view limits
+include their last block. A snowball stops at 64 even with both views larger.
+
+The following plots record chest edits, camel seats, two villagers loaded
+asleep, gliding and stationary mobs, primed TNT and projectiles. One villager
+finds a free bed and the other an occupied one. Both are moved on tick four.
+The last plot moves fangs and an ominous item repeatedly to show which ticks
+send position updates. Compare the repeated values with the ordinary Rust
+tests and the [teleport recordings](../admin-probe/README.md).
