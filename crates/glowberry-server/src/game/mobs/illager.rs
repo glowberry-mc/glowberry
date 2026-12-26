@@ -609,14 +609,15 @@ fn strong_push(dx: f64, dz: f64) -> [f64; 3] {
 }
 
 pub(in crate::game) fn pair_fangs(f: &Fangs) -> Bytes {
+    let shown = f.sync.shown(f.now());
     encode(&play::AddEntity {
         entity_id: f.id,
         uuid: uuid::Uuid::from_u128(f.uuid),
         kind: i32::from(EntityTypeId::from_name("minecraft:evoker_fangs").unwrap().0),
-        position: f.pos,
-        yaw: f.yaw,
+        position: shown.pos,
+        yaw: shown.yaw,
         pitch: 0.,
-        head_yaw: f.yaw,
+        head_yaw: shown.yaw,
         data: 0,
         velocity: [0.; 3],
     })

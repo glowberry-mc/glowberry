@@ -220,8 +220,8 @@ pub(super) fn store_data(
     {
         data.remove("CustomName");
     }
-    crate::block_entity::tidy(&mut data, before);
     data.insert("id", kind.name());
+    crate::block_entity::tidy(&mut data, before);
     data.insert("x", pos.x);
     data.insert("y", pos.y);
     data.insert("z", pos.z);

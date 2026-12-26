@@ -187,20 +187,35 @@ pub const PROPS: usize = STANDS + 1;
 pub const CUSHIONS: usize = PROPS + 1;
 pub const FIRST_MOB: usize = CUSHIONS + 1;
 
-/// Stationary entities only need a previous position while a command move
+/// Where viewers last saw an entity that only commands move.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shown {
+    pub pos: [f64; 3],
+    pub yaw: f32,
+    pub on_ground: bool,
+}
+
+/// Stationary entities only need what viewers saw while a command's change
 /// is waiting for their next tracking update.
 #[derive(Clone, Default)]
 pub struct StationarySync {
     delay: u8,
-    before: Option<Box<([f64; 3], bool)>>,
+    before: Option<Box<Shown>>,
 }
 
 impl StationarySync {
-    fn moving(&mut self, pos: [f64; 3], ground: bool) {
-        self.before.get_or_insert_with(|| Box::new((pos, ground)));
+    /// To call with what viewers see now, before changing it.
+    fn changing(&mut self, now: Shown) {
+        self.before.get_or_insert_with(|| Box::new(now));
     }
 
-    pub fn update(&mut self, interval: u8) -> Option<([f64; 3], bool)> {
+    /// What to show a new viewer of an entity that is now at `now`. The next
+    /// update moves everybody on from there.
+    pub fn shown(&self, now: Shown) -> Shown {
+        self.before.as_deref().copied().unwrap_or(now)
+    }
+
+    pub fn update(&mut self, interval: u8) -> Option<Shown> {
         if self.delay > 0 {
             self.delay -= 1;
             return None;
@@ -221,6 +236,16 @@ pub struct Fangs {
     pub warmup: i32,
     pub on_ground: bool,
     pub saved: saved::SavedFields,
+}
+
+impl Fangs {
+    pub fn now(&self) -> Shown {
+        Shown {
+            pos: self.pos,
+            yaw: self.yaw,
+            on_ground: self.on_ground,
+        }
+    }
 }
 
 struct Pool<T> {
@@ -1618,7 +1643,11 @@ impl Entities {
             CUSHIONS => self.cushion_mut(slot).rotation = rotation,
             CRYSTALS => self.crystal_mut(slot).rotation = rotation,
             EYES => self.eye_mut(slot).rotation = rotation,
-            FANGS => self.fangs_mut(slot).yaw = rotation[0],
+            FANGS => {
+                let f = self.fangs_mut(slot);
+                f.sync.changing(f.now());
+                f.yaw = rotation[0];
+            }
             FRAMES => self.frame_mut(slot).rotation = rotation,
             PAINTINGS => self.painting_mut(slot).rotation = rotation,
             CLOUDS | BOBBERS | OMINOUS_ITEMS => {}
@@ -1671,12 +1700,12 @@ impl Entities {
             EYES => self.eye_mut(slot).pos = to,
             FANGS => {
                 let f = self.fangs_mut(slot);
-                f.sync.moving(before, f.on_ground);
+                f.sync.changing(f.now());
                 f.pos = to;
             }
             OMINOUS_ITEMS => {
                 let item = self.ominous_item_mut(slot);
-                item.sync.moving(before, item.on_ground);
+                item.sync.changing(item.now());
                 item.pos = to;
             }
             _ => *self.position_mut(slot).expect("an entity that moves") = to,

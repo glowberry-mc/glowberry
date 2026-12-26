@@ -2667,6 +2667,9 @@ impl Mob {
         {
             self.clear_small_motion();
         }
+        // Wings carry it the way it faces, whatever it or its rider wants.
+        let soars = fluid.is_none() && self.gliding();
+        let glided = [self.vel[0], self.vel[2]];
         let mut stroke = false;
         if let Some(super::riding::Drive::Input {
             forward,
@@ -2702,6 +2705,9 @@ impl Mob {
                 )
             };
         }
+        if soars {
+            [self.vel[0], self.vel[2]] = glided;
+        }
         let gravity = match self.ty.hooks.lifeless {
             true => self.attribute("minecraft:gravity", 0.08),
             false => 0.08,
@@ -2723,9 +2729,8 @@ impl Mob {
             }
             self.vel[1] = self.vel[1].max(-0.15);
         }
-        let soars = fluid.is_none() && self.gliding();
         if soars {
-            self.glide(gravity);
+            self.glide(if self.flags.no_gravity() { 0. } else { gravity });
         }
         let b = self.bbox();
         let snow_walker =
@@ -3269,7 +3274,8 @@ impl Mob {
             self.pitch += (pitch - self.pitch).clamp(-turn, turn);
         } else {
             self.head_yaw = approach_angle(self.head_yaw, self.yaw, 10.0);
-            self.pitch *= 0.8;
+            // A glide follows the pitch, so it has to be level at once.
+            self.pitch *= if self.gliding() { 0. } else { 0.8 };
         }
         stroke
     }

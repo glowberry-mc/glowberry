@@ -60,7 +60,7 @@ impl BlockEntityData {
 /// it survive. What it already held `before` stays, even if nothing here
 /// knows what it is.
 pub fn tidy(nbt: &mut Compound, before: &Compound) {
-    if before
+    if nbt
         .str("id")
         .and_then(StorageKind::from_id)
         .is_some_and(StorageKind::is_chest)
@@ -72,7 +72,12 @@ pub fn tidy(nbt: &mut Compound, before: &Compound) {
             .filter(|(key, value)| {
                 matches!(
                     &**key,
-                    "Items" | "components" | "CustomName" | "lock" | "LootTable" | "LootTableSeed"
+                    "id" | "Items"
+                        | "components"
+                        | "CustomName"
+                        | "lock"
+                        | "LootTable"
+                        | "LootTableSeed"
                 ) || before.get(key) == Some(value)
             })
             .collect();

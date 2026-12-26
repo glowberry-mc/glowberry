@@ -100,6 +100,99 @@ fn stationary_entities_move_on_tracking_updates_without_a_teleport() {
 }
 
 #[test]
+fn a_late_viewer_of_moved_fangs_starts_where_the_others_saw_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = open_game(dir.path());
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    console(&mut game, "gamerule spawn_mobs false");
+    console(&mut game, "summon evoker_fangs 7.5 165 5.5 {Warmup:50}");
+    let slot = slots(&game)[0];
+    let old = game.entities.fangs(slot).now();
+    console(&mut game, "tp @e[type=evoker_fangs] 8.5 166 8.5 90 0");
+    let fangs = game.entities.fangs(slot);
+    assert_eq!(fangs.sync.shown(fangs.now()), old);
+
+    // Nothing of that is left to send on the other side.
+    console(
+        &mut game,
+        "execute in the_nether run tp @e[type=evoker_fangs] 8.5 100 8.5",
+    );
+    game.enter(Dimension::Nether);
+    let slot = slots(&game)[0];
+    let fangs = game.entities.fangs(slot);
+    assert_eq!(fangs.sync.shown(fangs.now()).pos, [8.5, 100., 8.5]);
+}
+
+#[test]
+fn fangs_show_a_turn_on_the_spot() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = open_game(dir.path());
+    let mut packets = watcher(&mut game);
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    console(&mut game, "gamerule spawn_mobs false");
+    console(
+        &mut game,
+        "summon evoker_fangs 7.5 165 5.5 {Warmup:50,OnGround:1b}",
+    );
+    let mut wait = Wait::new("the fangs in view");
+    while game.players[0].tracking.is_empty() {
+        wait.on_world(&game.world);
+        game.players[0].chunks.batches_in_flight = 0;
+        game.tick();
+        game.enter(Dimension::Overworld);
+    }
+    for turn in [
+        "data merge entity @e[type=evoker_fangs,limit=1] {Rotation:[45f,0f]}",
+        "data merge entity @e[type=evoker_fangs,limit=1] {Rotation:[10f,0f]}",
+    ] {
+        kinds_sent(&mut packets);
+        console(&mut game, turn);
+        for _ in 0..2 {
+            game.sync_entities();
+        }
+        let sent = kinds_sent(&mut packets);
+        assert_eq!(
+            sent.iter().filter(|&&p| p == id::MOVE_ENTITY_ROT).count(),
+            1
+        );
+    }
+}
+
+/// Vanilla's cows, whichever way they were told to look.
+#[test]
+fn a_glider_with_a_will_levels_out_and_does_not_walk_on_air() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = open_game(dir.path());
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    console(&mut game, "gamerule spawn_mobs false");
+    for (x, data) in [
+        (2, "Rotation:[0f,30f]"),
+        (5, "Rotation:[0f,-30f]"),
+        (8, "NoGravity:1b"),
+    ] {
+        console(
+            &mut game,
+            &format!(
+                "summon cow {x}.5 190 4.5 {{FallFlying:1b,equipment:{{chest:{{id:elytra}}}},{data}}}"
+            ),
+        );
+    }
+    let cows = slots(&game);
+    for _ in 0..6 {
+        game.tick_entities();
+    }
+    for &slot in &cows[..2] {
+        let mob = game.entities.mob(slot);
+        assert_eq!(mob.pitch, 0.);
+        let recorded = [0., -0.07911496222691929, 0.028627673379502894];
+        for (ours, theirs) in mob.vel.into_iter().zip(recorded) {
+            assert!((ours - theirs).abs() < 1e-7, "{:?}", mob.vel);
+        }
+    }
+    assert_eq!(game.entities.mob(cows[2]).pos, [8.5, 190., 4.5]);
+}
+
+#[test]
 fn gliding_needs_wings_and_the_flag_and_survives_a_teleport() {
     let dir = tempfile::tempdir().unwrap();
     let mut game = open_game(dir.path());

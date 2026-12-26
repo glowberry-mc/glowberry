@@ -105,7 +105,7 @@ pub(super) fn pairing(entity: &OminousItem) -> [Bytes; 2] {
         entity_id: entity.id,
         uuid: Uuid::from_u128(entity.uuid),
         kind: i32::from(EntityTypeId::from_name(ominous::NAME).unwrap().0),
-        position: entity.pos,
+        position: entity.sync.shown(entity.now()).pos,
         yaw: 0.,
         pitch: 0.,
         head_yaw: 0.,

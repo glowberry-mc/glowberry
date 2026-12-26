@@ -562,8 +562,14 @@ fn relocate(value: &mut StoredEntity, target: [f64; 3], turn: f32, end: bool) ->
             return place(&mut e.pos, target);
         }
         StoredEntity::Cloud(e) => return place(&mut e.pos, target),
-        StoredEntity::OminousItem(e) => return place(&mut e.pos, target),
-        StoredEntity::Fangs(e) => return place(&mut e.pos, target),
+        StoredEntity::OminousItem(e) => {
+            e.sync = Default::default();
+            return place(&mut e.pos, target);
+        }
+        StoredEntity::Fangs(e) => {
+            e.sync = Default::default();
+            return place(&mut e.pos, target);
+        }
         StoredEntity::Frame(e) => return place(&mut e.anchor, entity::mob::block_at(target)),
         StoredEntity::Painting(e) => return place(&mut e.anchor, entity::mob::block_at(target)),
         StoredEntity::Cushion(e) => {
