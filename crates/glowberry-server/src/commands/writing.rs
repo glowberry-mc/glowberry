@@ -165,6 +165,32 @@ pub(super) fn command_text(tag: &mut Tag) -> Result<(), String> {
             Tag::Compound(fields) => fields,
             _ => return Err(invalid(tag)),
         };
+        // A stated type picks the content, and any other kind's is dropped.
+        if let Some(kind) = fields.get("type") {
+            const KINDS: [(&str, &[&str]); 7] = [
+                ("text", &["text"]),
+                ("translatable", &["translate"]),
+                ("keybind", &["keybind"]),
+                ("score", &["score"]),
+                ("selector", &["selector"]),
+                ("nbt", &["nbt"]),
+                ("object", &["sprite", "player"]),
+            ];
+            let kind = kind.as_str().ok_or("Not a string")?;
+            let (name, keys) = *KINDS
+                .iter()
+                .find(|(name, _)| *name == kind)
+                .ok_or_else(|| format!("Unknown element id: {kind}"))?;
+            if keys.iter().all(|key| fields.get(key).is_none()) {
+                return Err(format!("No key {} in MapLike[{}]", keys[0], shown(tag)));
+            }
+            fields.remove("type");
+            for (_, keys) in KINDS.iter().filter(|(other, _)| *other != name) {
+                for key in *keys {
+                    fields.remove(key);
+                }
+            }
+        }
         let selector = |pattern: &str| {
             let mut input = Cursor::new(pattern, 0);
             Selector::parse(&mut input, true, false, false).is_ok() && input.rest().is_empty()
