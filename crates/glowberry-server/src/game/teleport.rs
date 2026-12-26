@@ -62,6 +62,29 @@ impl Game {
         self.show_put(slot);
     }
 
+    pub(super) fn sync_stationary(&mut self, slot: Slot, has_viewers: bool) {
+        let before = if slot.pool() == FANGS {
+            self.entities.fangs_mut(slot).sync.update(2)
+        } else {
+            self.entities.ominous_item_mut(slot).sync.update(3)
+        };
+        if has_viewers && let Some((from, ground)) = before {
+            let (id, _, pos) = self.entities.identity(slot);
+            let [yaw, pitch] = self.entities.rotation(slot);
+            let landed = self.entities.on_ground(slot);
+            if let Some(body) = super::items::step_packet(
+                id,
+                [from, pos],
+                [yaw, pitch, 0.],
+                false,
+                landed,
+                ground != landed,
+            ) {
+                self.broadcast_entity(id, body);
+            }
+        }
+    }
+
     /// Interpolated entities show the move on their next tracking update.
     /// The others need an immediate teleport.
     pub(super) fn show_put(&mut self, slot: Slot) {
