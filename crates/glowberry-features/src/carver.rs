@@ -177,6 +177,14 @@ fn swell(step: i32, length: i32, thickness: f32) -> f64 {
 }
 
 impl<F> Target<'_, F> {
+    /// Bound the swell before looking up the sine. Leave one extra column
+    /// for the zero-radius case in `ellipsoid`, even for custom multipliers.
+    fn outside(&self, at: &Heading, thickness: f32, multiplier: f64) -> bool {
+        let limit = 9.0 + (1.5 + f64::from(thickness.abs())) * multiplier.abs();
+        let misses = |pos: f64, chunk: i32| (pos - f64::from(chunk * 16 + 8)).abs() > limit;
+        misses(at.x, self.chunk.0) || misses(at.z, self.chunk.1)
+    }
+
     /// Whether a walk at `at` could still carve anything in this chunk
     /// with `steps_left` steps to go and swelling to at most `thickness`.
     ///
@@ -340,7 +348,6 @@ impl CaveWalk {
         let sheer = random.below(6) == 0;
         let mut drift = Drift::default();
         for step in first..self.length {
-            let radius = swell(step, self.length, thickness);
             at.advance();
             at.pitch *= if sheer { 0.92 } else { 0.7 };
             at.pitch += drift.pitch * 0.1;
@@ -367,6 +374,10 @@ impl CaveWalk {
             if !target.within_reach(&at, self.length - step, thickness) {
                 return;
             }
+            if target.outside(&at, thickness, self.horizontal) {
+                continue;
+            }
+            let radius = swell(step, self.length, thickness);
             ellipsoid(
                 target,
                 [at.x, at.y, at.z],
@@ -432,12 +443,8 @@ impl Canyon {
         }
         let mut drift = Drift::default();
         for step in 0..length {
-            let radius = swell(step, length, thickness);
-            let mut vertical = radius * y_scale;
-            let horizontal = radius * f64::from(self.horizontal_factor.sample(random));
-            let middle = 1.0 - (0.5 - step as f32 / length as f32).abs() * 2.0;
-            let factor = self.vertical_default + self.vertical_centre * middle;
-            vertical *= f64::from(factor) * f64::from(random.next_f32() * 0.25 + 0.75);
+            let multiplier = f64::from(self.horizontal_factor.sample(random));
+            let jitter = f64::from(random.next_f32() * 0.25 + 0.75);
             at.advance();
             at.pitch *= 0.7;
             at.pitch += drift.pitch * 0.05;
@@ -451,6 +458,15 @@ impl Canyon {
             if !target.within_reach(&at, length - step, thickness) {
                 return;
             }
+            if target.outside(&at, thickness, multiplier) {
+                continue;
+            }
+            let radius = swell(step, length, thickness);
+            let mut vertical = radius * y_scale;
+            let horizontal = radius * multiplier;
+            let middle = 1.0 - (0.5 - step as f32 / length as f32).abs() * 2.0;
+            let factor = self.vertical_default + self.vertical_centre * middle;
+            vertical *= f64::from(factor) * jitter;
             let min_y = target.bounds.min_y;
             let skip = |dx: f64, dy: f64, dz: f64, y: i32| {
                 let width = widths[(y - min_y - 1) as usize];
@@ -578,6 +594,34 @@ mod tests {
             .chain(column(8, 8))
             .collect();
         assert_eq!(got, expected);
+    }
+
+    #[test]
+    fn zero_radius_tunnel_reaches_back_across_chunk_edge() {
+        let walk = CaveWalk {
+            horizontal: 0.0,
+            vertical: 1.0,
+            floor: -1.0,
+            length: WALK,
+        };
+        // The last step centres on (16.5, 8.5), so the west column is
+        // still offered in this chunk even though the radius is zero.
+        let at = Heading {
+            x: 15.5,
+            y: 64.0,
+            z: 8.5,
+            yaw: 0.0,
+            pitch: 0.0,
+        };
+        let mut got = Vec::new();
+        let mut target = Target {
+            chunk: (0, 0),
+            bounds: OVERWORLD,
+            top: OVERWORLD.max_y,
+            carve: &mut |x, y, z| got.push((x, y, z)),
+        };
+        walk.tunnel(1, at, 0.0, WALK - 1, 1.0, &mut target);
+        assert_eq!(got, [(15, 66, 8), (15, 65, 8), (15, 64, 8)]);
     }
 
     #[test]
