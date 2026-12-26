@@ -54,11 +54,27 @@ fn landing(world: &World, at: BlockPos) -> bool {
 
 /// The dry cell and the water beside it where it can leave its eggs.
 fn nursery(world: &World, from: BlockPos) -> Option<BlockPos> {
+    const RANGE: i32 = 8;
+    const HEIGHT: i32 = 2;
+
+    // Water is one block below a landing and one block to its side.
+    // Unloaded chunks read as void air.
+    let chunks = |v: i32| (v - RANGE - 1) >> 4..=(v + RANGE + 1) >> 4;
+    if !chunks(from.x).any(|x| {
+        chunks(from.z).any(|z| {
+            world
+                .loaded(ChunkPos { x, z })
+                .is_some_and(|chunk| chunk.holds_fluid(from.y - HEIGHT - 1, from.y + HEIGHT - 1))
+        })
+    }) {
+        return None;
+    }
+
     let mut best = None;
     let mut nearest = i32::MAX;
-    for dx in -8_i32..=8 {
-        for dz in -8_i32..=8 {
-            for dy in -2_i32..=2 {
+    for dx in -RANGE..=RANGE {
+        for dz in -RANGE..=RANGE {
+            for dy in -HEIGHT..=HEIGHT {
                 let distance = dx * dx + dy * dy + dz * dz;
                 let at = BlockPos::new(from.x + dx, from.y + dy, from.z + dz);
                 if distance < nearest && landing(world, at) && spawning_water(world, at).is_some() {
@@ -482,6 +498,24 @@ impl Game {
 fn persist(mob: &mut Mob) {
     Arc::make_mut(mob.extra.get_or_insert_with(Default::default))
         .insert("PersistenceRequired", true);
+}
+
+#[test]
+fn nursery_checks_water_beyond_the_outermost_landings() {
+    let (_dir, mut game) = tests::arena();
+    let world = &mut game.world;
+    let from = BlockPos::new(8, 82, 8);
+    assert_eq!(nursery(world, from), None);
+    world.set_block(BlockPos::new(-1, 79, 8), block::WATER);
+    assert_eq!(nursery(world, from), Some(BlockPos::new(0, 80, 8)));
+
+    world.set_block(BlockPos::new(-1, 79, 8), block::STONE);
+    world.set_block(BlockPos::new(8, 80, 15), block::STONE);
+    world.set_block(BlockPos::new(8, 80, 16), block::WATER);
+    assert_eq!(
+        nursery(world, BlockPos::new(8, 79, 7)),
+        Some(BlockPos::new(8, 81, 15))
+    );
 }
 
 #[cfg(test)]
