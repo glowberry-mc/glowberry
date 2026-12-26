@@ -33,10 +33,15 @@ fn public_stack(stack: &ItemStack) -> Option<ItemStack> {
     let patch = stack.patch.as_deref()?;
     let added = replace(&patch.added, |(kind, value)| {
         Some((*kind, public_component(value)?))
-    })?;
+    });
+    // Saved data with no protocol value never reaches a client in an item,
+    // so nobody else gets it here either.
+    if added.is_none() && patch.kept.is_empty() {
+        return None;
+    }
     Some(ItemStack {
         patch: Some(Arc::new(ComponentPatch {
-            added,
+            added: added.unwrap_or_else(|| patch.added.clone()),
             removed: patch.removed.clone(),
             kept: Compound::new(),
             block_predicates: None,
@@ -47,6 +52,9 @@ fn public_stack(stack: &ItemStack) -> Option<ItemStack> {
 
 fn public_component(component: &Component) -> Option<Component> {
     Some(match component {
+        Component::Text(text) => Component::Text(public_tag(text)?),
+        Component::Lore(lines) => Component::Lore(replace(lines, public_tag)?),
+        Component::CustomData(data) => Component::CustomData(CompoundData(public_tag(&data.0)?)),
         Component::EntityData(entity) => Component::EntityData(EntityData {
             kind: entity.kind,
             data: CompoundData(public_tag(&entity.data.0)?),
