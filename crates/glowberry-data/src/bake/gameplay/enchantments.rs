@@ -167,20 +167,22 @@ impl FloatProvider {
 
     pub fn sample(self, mut draw: impl FnMut() -> f32) -> f32 {
         let span = self.max - self.min;
-        match self.kind {
+        let value = match self.kind {
             Self::CONSTANT => self.min,
             Self::UNIFORM => self.min + draw() * span,
             Self::NORMAL => {
                 let radius = (-2. * (1. - draw()).ln()).sqrt();
                 let z = radius * (std::f32::consts::TAU * draw()).cos();
-                (self.mean + self.deviation * z).clamp(self.min, self.max)
+                self.mean + self.deviation * z
             }
             Self::TRAPEZOID => {
                 let slope = (span - self.deviation) * 0.5;
                 self.min + draw() * (span - slope) + draw() * slope
             }
             _ => unreachable!("invalid baked float provider"),
-        }
+        };
+        // A pack's numbers can overflow above. `max` also turns NaN into the minimum.
+        value.max(self.min).min(self.max)
     }
 }
 
@@ -1897,6 +1899,29 @@ fn sound_provider_bounds_match_vanilla() {
                 valid,
                 "{entry}"
             );
+        }
+    }
+}
+
+#[test]
+fn extreme_providers_stay_in_range() {
+    for (kind, min, max, mean, deviation) in [
+        (FloatProvider::UNIFORM, f32::MIN, f32::MAX, 0., 0.),
+        (FloatProvider::TRAPEZOID, f32::MIN, f32::MAX, 0., 0.),
+        (FloatProvider::TRAPEZOID, 1., 2., 0., -5.),
+        (FloatProvider::TRAPEZOID, 1., 2., 0., f32::NEG_INFINITY),
+        (FloatProvider::NORMAL, 1., 2., f32::INFINITY, f32::INFINITY),
+    ] {
+        let provider = FloatProvider {
+            min,
+            max,
+            mean,
+            deviation,
+            kind,
+        };
+        for draw in [0., 0.25, 0.5, 1f32.next_down()] {
+            let value = provider.sample(|| draw);
+            assert!((min..=max).contains(&value), "{provider:?} {draw}: {value}");
         }
     }
 }

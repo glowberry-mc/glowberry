@@ -123,8 +123,7 @@ impl ItemStack {
             removed.extend(patch.removed.iter().copied().filter(|ty| *ty != kind));
             kept = patch.kept.clone();
             if !kept.is_empty() {
-                kept.remove(kind.name());
-                kept.remove(&format!("!{}", kind.name()));
+                kind.forget(&mut kept);
             }
         }
         if let Some(value) = value {
@@ -252,6 +251,16 @@ impl ComponentType {
 
     pub fn name(self) -> &'static str {
         registry_entries("minecraft:data_component_type").unwrap()[usize::from(self.0)]
+    }
+
+    /// Takes this component out of saved components, set or removed, with or
+    /// without vanilla's namespace.
+    pub fn forget(self, components: &mut Compound) {
+        let name = self.name();
+        for name in [name, name.trim_start_matches("minecraft:")] {
+            components.remove(name);
+            components.remove(&format!("!{name}"));
+        }
     }
 
     fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
