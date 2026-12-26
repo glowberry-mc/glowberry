@@ -237,8 +237,8 @@ impl State {
 
 struct Stage {
     watch: Watch,
-    /// Who was riding when the last tick began.
-    seated: [bool; 4],
+    /// The vehicle each player was riding when the last tick began.
+    seated: [i32; 4],
     asked: Vec<String>,
     /// Weather of its own would get in the way.
     rain: f32,
@@ -251,7 +251,7 @@ impl Stage {
         let (dir, watch) = Watch::open();
         let stage = Self {
             watch,
-            seated: [false; 4],
+            seated: [0; 4],
             asked: Vec::new(),
             rain: 0.,
             ridden: [None; 2],
@@ -267,7 +267,7 @@ impl Stage {
         self.watch.begin(plot, start);
         self.rain = 0.;
         self.ridden = [None; 2];
-        self.seated = [false; 4];
+        self.seated = [0; 4];
     }
 
     fn act_all(&mut self, plot: &Plot, tick: i64) {
@@ -380,7 +380,17 @@ impl Stage {
                 let entities = &self.watch.replay.game.entities;
                 let pos = entities.identity(slot).2;
                 let at = self.watch.replay.game.players[index()].position;
-                let far = distance_squared(pos, at) > 49.;
+                // The probe can reach past the normal interaction range, but
+                // cannot attach a lead that would already be stretched too far.
+                let distance = distance_squared(pos, at);
+                let held = self.watch.replay.game.players[index()]
+                    .inventory
+                    .main_hand();
+                let far = distance > 49.
+                    && (held.item().name() != "minecraft:lead"
+                        || entities
+                            .leash(slot)
+                            .is_none_or(|lead| distance <= lead.snap.powi(2)));
                 if far {
                     self.watch.replay.game.players[index()].position = pos;
                 }
@@ -436,10 +446,20 @@ impl Stage {
                 continue;
             }
             let rides = player.controls.vehicle != 0;
-            if self.seated[index] && !rides {
+            if self.seated[index] != 0 && !rides {
+                // Our rider steps off before the ghast moves. Carry the
+                // landing point along with the probe's last step too.
+                if let Some(slot) = game.entities.by_id(self.seated[index]) {
+                    let (_, uuid, before) = game.entities.identity(slot);
+                    if let Some(place) = PLACES.with_borrow(|places| places.get(&uuid).copied()) {
+                        for axis in 0..3 {
+                            player.position[axis] += place[axis] - before[axis];
+                        }
+                    }
+                }
                 self.watch.spots[index] = player.position;
             }
-            self.seated[index] = rides;
+            self.seated[index] = player.controls.vehicle;
             if !rides {
                 player.position = self.watch.spots[index];
                 player.vitals.health = 20.;
@@ -640,7 +660,6 @@ impl Stage {
             let at: [f64; 3] = std::array::from_fn(|i| f[i + 1].parse().unwrap());
             let index = f[0].parse::<usize>().unwrap();
             let position = self.watch.replay.game.players[index].position;
-            // Vanilla's rider steps off after the ghast's turn, ours before.
             if distance_squared(position, at) > 0.5_f64.powi(2) {
                 compare("landed", format!("{position:?}"), row.into());
             }
@@ -1202,6 +1221,29 @@ fn riders_sit_round_the_edge_and_step_off_on_top() {
     game.world.tick();
     game.tick_dimension();
     assert_eq!(game.world.solid_bodies.capacity(), 0);
+}
+
+#[test]
+fn a_probe_click_cannot_attach_a_lead_past_its_breaking_distance() {
+    let (_dir, mut stage) = Stage::open();
+    let script = "case leads 6
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 8.5 160 32.5
+0 hold 0 lead 5
+0 cmd summon happy_ghast 8.5 160 8.5 {NoAI:1b}
+2 interact 0 E0
+3 at 0 8.5 160 20.5
+4 interact 0 E0
+";
+    play(&mut stage, script, 6, |stage, tick| {
+        let player = &stage.watch.replay.game.players[0];
+        assert_eq!(
+            player.inventory.main_hand().count(),
+            if tick < 4 { 5 } else { 4 }
+        );
+    });
 }
 
 #[test]
