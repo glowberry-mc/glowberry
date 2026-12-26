@@ -598,7 +598,8 @@ pub(crate) struct Player {
     /// Ticks left in which a newly spawned player can't be hurt.
     spawn_protection: u32,
     digging: survival::Digging,
-    /// Entities this player's client knows of.
+    /// Players are outside the entity pool and have their own visibility pass.
+    peers: FastSet<i32>,
     tracking: FastSet<i32>,
     bossbars: Vec<(i32, Uuid)>,
     /// The latest block change sequence to acknowledge next tick.
@@ -828,6 +829,9 @@ impl Player {
 /// how many chunks per tick it can take, and acknowledges each batch.
 struct ChunkSender {
     sent: FastSet<ChunkPos>,
+    /// Last horizontal position, view radius and broadcast percentage checked
+    /// against this set of chunks. Invalidate on delivery and view changes.
+    peer_view: Option<([f64; 2], i32, u16)>,
     /// Waiting to be sent, nearest last so `pop` takes the nearest.
     pending: Vec<ChunkPos>,
     batches_in_flight: u32,
@@ -839,11 +843,17 @@ impl ChunkSender {
         let mut sender = Self {
             sent: FastSet::default(),
             pending: view.chunks().collect(),
+            peer_view: None,
             batches_in_flight: 0,
             chunks_per_tick: 9.0,
         };
         sender.sort_pending(view);
         sender
+    }
+
+    fn sent_chunk(&mut self, index: usize) {
+        self.sent.insert(self.pending.remove(index));
+        self.peer_view = None;
     }
 
     /// Whether the client has this chunk but not all eight around it.
@@ -863,6 +873,7 @@ impl ChunkSender {
 
     /// Queues whatever `view` adds and returns chunks the client should forget.
     fn update(&mut self, previous: View, view: View) -> Vec<ChunkPos> {
+        self.peer_view = None;
         let forget: Vec<_> = self
             .sent
             .iter()
@@ -1352,6 +1363,7 @@ impl Game {
             sent_vitals: None,
             spawn_protection: 60,
             digging: survival::Digging::default(),
+            peers: FastSet::default(),
             tracking: FastSet::default(),
             bossbars: Vec::new(),
             ack: None,
@@ -1447,7 +1459,6 @@ impl Game {
                 player.send_bytes(bar.add());
             }
         }
-        self.pair_with_others(&player);
         // Vanilla syncs a player's own entity data to them too: their skin
         // layers in third person come from it.
         if let Some(data) = player.pairing_data() {
@@ -1810,7 +1821,6 @@ impl Game {
         });
         self.publish_players();
         self.broadcast(&play::PlayerInfoRemove(&[player.uuid]));
-        self.broadcast(&play::RemoveEntities(&[player.entity_id]));
         let message = Text::translate(
             "multiplayer.player.left",
             [commands::display_name(self.world.board(), &player).into()],
@@ -2199,7 +2209,8 @@ impl Game {
             play::Serverbound::ClientInformation(info) => {
                 let old = std::mem::replace(&mut player.client, info);
                 if let Some(data) = player.entity_data_since(&old) {
-                    self.players.iter().for_each(|p| p.send_bytes(data.clone()));
+                    let id = player.entity_id;
+                    self.broadcast_player(id, data);
                 }
                 let center = self.players[index].view.center;
                 let view = self.view_for(center, info.view_distance);
@@ -3234,25 +3245,7 @@ impl Game {
             self.tick_block_entities();
         }
 
-        // Others see movement once per tick, however many packets arrived.
-        for i in 0..self.players.len() {
-            if !self.players[i].needs_position_sync(self.ticks) {
-                continue;
-            }
-            let player = &self.players[i];
-            let position = encode(&play::EntityPositionSync {
-                entity_id: player.entity_id,
-                path: play::PositionPath::Linear(player.position),
-                yaw: player.yaw,
-                pitch: player.pitch,
-                head_yaw: player.yaw,
-                on_ground: player.on_ground,
-            });
-            for other in self.players.iter().filter(|p| p.conn != player.conn) {
-                other.send_bytes(position.clone());
-            }
-        }
-
+        self.sync_peers();
         self.release_sign_editors();
         self.send_block_changes();
         // Validate and sync open containers before syncing player inventories.
@@ -3529,8 +3522,7 @@ impl Game {
                     }
                     out.send(body);
                 }
-                chunks.pending.remove(i);
-                chunks.sent.insert(pos);
+                chunks.sent_chunk(i);
                 batch_size += 1;
             }
         }
@@ -3697,6 +3689,7 @@ pub(crate) mod tests {
     mod gamerules;
     mod mannequins;
     mod paintings;
+    mod peers;
     mod rivers;
     mod scoreboard;
     mod selectors;

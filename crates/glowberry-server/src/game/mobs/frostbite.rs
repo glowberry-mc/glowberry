@@ -309,6 +309,8 @@ mod tests {
         let (observer_out, mut observer_packets) = crate::net::play_channel();
         game.players[0].out = subject_out;
         game.players[1].out = observer_out;
+        game.players[1].chunks.sent.insert(ChunkPos { x: 0, z: 0 });
+        game.sync_peers();
         let id = game.players[0].entity_id;
         game.world.set_block(block_at(subject), block::POWDER_SNOW);
         game.tick_player_effects(0);
