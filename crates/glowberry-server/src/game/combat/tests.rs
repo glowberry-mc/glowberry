@@ -329,6 +329,29 @@ fn a_zombies_enchanted_sword_slows_and_pushes_a_spider() {
 }
 
 #[test]
+fn an_unarmed_ravager_adds_knockback_along_its_heading() {
+    let (_dir, mut game, _clients) = arena();
+    let ravager = game
+        .summon("minecraft:ravager", [8., 100., 5.], Compound::new())
+        .unwrap();
+    let pig = game
+        .summon("minecraft:pig", [8., 100., 8.], Compound::new())
+        .unwrap();
+    game.entities.mob_mut(pig).on_ground = true;
+    // Face across the initial push so the two impulses are distinct.
+    let attacker = game.entities.mob_mut(ravager);
+    attacker.yaw = 90.;
+    attacker.vel = [0.25, 0., 0.];
+    assert!(game.strike_living(ravager, Living::Mob(pig), 12.));
+    let [x, y, z] = game.entities.mob(pig).vel;
+    assert!((x + 0.75).abs() < 1e-6);
+    assert!((y - 0.4).abs() < 1e-6);
+    assert!((z - 0.2).abs() < 1e-6);
+    assert!((game.entities.mob(ravager).vel[0] - 0.15).abs() < 1e-6);
+    game.world.shutdown();
+}
+
+#[test]
 fn fire_aspect_lights_a_dying_mob() {
     let (_dir, mut game, _clients) = arena();
     let pig = game
@@ -368,7 +391,7 @@ fn replay_vanilla_weapons() {
         attributes::Change::Base(100.),
     );
     let trace = std::fs::read_to_string(path).unwrap();
-    assert_eq!(trace.lines().count(), 489);
+    assert_eq!(trace.lines().count(), 501);
     for line in trace.lines() {
         let [
             who,
@@ -406,8 +429,14 @@ fn replay_vanilla_weapons() {
             player.projectile_fire = 0;
             player.motion = Default::default();
         }
-        let tool_name = if tool == "throw" { "trident" } else { tool };
-        let weapon = if level == "0" {
+        let tool_name = match tool {
+            "throw" => "trident",
+            "smash" => "mace",
+            _ => tool,
+        };
+        let weapon = if tool == "air" {
+            ItemStack::EMPTY
+        } else if level == "0" {
             item(tool_name)
         } else {
             crate::game::bows::tests::enchanted(tool_name, enchant, level.parse().unwrap())
@@ -462,7 +491,7 @@ fn replay_vanilla_weapons() {
             mob.set_equipment("mainhand", &weapon, None);
             mob.yaw = 90.;
             mob.vel = [0.25, 0., 0.];
-            if tool == "mace" && enchant != "breach" {
+            if tool == "smash" || tool == "mace" && enchant != "breach" {
                 mob.fall = 5.;
             }
             if count == "0" {

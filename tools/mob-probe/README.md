@@ -667,8 +667,10 @@ with a directory outside the checkout. The replay reads
 Zombies, foxes, vindicators, piglins and drowned hit a survival player, a
 pig, an armour stand and the targets of Smite, Bane and Impaling. The
 probe turns the attacker sideways to separate Knockback from the initial
-push. It checks Breach against a diamond chestplate, Density and Wind Burst
-after a five block fall, and fire on a dying pig hit by a mob or a player.
+push. It checks Breach against a diamond chestplate, with and without a five
+block fall, Density and Wind Burst after the same fall, and fire on a dying pig
+hit by a mob or a player. An unarmed ravager shows the knockback a mob has of
+its own.
 The replay checks Slowness duration against the range for its level.
 
 Skeletons, pillagers and drowned fire at the same targets. Each shot hits

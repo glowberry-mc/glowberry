@@ -658,7 +658,7 @@ impl Game {
         if let Some(shove) = shove {
             hit.thrust = Some(shove.direction);
             hit.melee_knockback = shove.strength;
-        } else if enchanted || matches!(victim, Living::Player(_)) {
+        } else {
             let own = mob
                 .registered_attribute("minecraft:attack_knockback")
                 .unwrap_or_default();
