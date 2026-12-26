@@ -38,30 +38,46 @@ fn is_portal(state: BlockState) -> bool {
 
 impl Section {
     pub fn new(blocks: Blocks, biomes: Biomes) -> Self {
-        let mut section = Self {
-            blocks,
+        let mut section = Self::uncounted(biomes);
+        blocks.count(|state, count| section.count_state(state, count));
+        section.blocks = blocks;
+        section
+    }
+
+    pub(super) fn layered(layers: &[BlockState; 16], biome: u16) -> Self {
+        let mut section = Self::uncounted(Biomes::Uniform(biome));
+        section.blocks = Blocks::from_layers(layers);
+        for &state in layers {
+            section.count_state(state, 256);
+        }
+        section
+    }
+
+    fn uncounted(biomes: Biomes) -> Self {
+        Self {
+            blocks: Blocks::Uniform(BlockState::AIR),
             biomes,
             non_air: 0,
             fluids: 0,
             random_blocks: 0,
             portals: 0,
-        };
-        section.blocks.count(|state, count| {
-            let data = state.data();
-            if is_portal(state) {
-                section.portals += count;
+        }
+    }
+
+    fn count_state(&mut self, state: BlockState, count: u16) {
+        let data = state.data();
+        if is_portal(state) {
+            self.portals += count;
+        }
+        if data.takes_random_ticks() {
+            self.random_blocks += count;
+        }
+        if !data.is_air() {
+            self.non_air += count;
+            if !data.fluid.is_empty() {
+                self.fluids += count;
             }
-            if data.takes_random_ticks() {
-                section.random_blocks += count;
-            }
-            if !data.is_air() {
-                section.non_air += count;
-                if !data.fluid.is_empty() {
-                    section.fluids += count;
-                }
-            }
-        });
-        section
+        }
     }
 
     /// A generated section, from its block states and its block biomes.
@@ -186,6 +202,29 @@ fn heightmap_matches(state: BlockState) -> [bool; 4] {
 pub struct Heightmap(pub [u64; HEIGHTMAP_WORDS]);
 
 impl Heightmap {
+    /// Every column of flat terrain has the same four heights.
+    pub(super) fn flat(column: &[BlockState]) -> [Self; 4] {
+        let mut heights = [0; 4];
+        for (y, &state) in column.iter().enumerate() {
+            for (height, matches) in heights.iter_mut().zip(heightmap_matches(state)) {
+                if matches {
+                    *height = (y + 1) as u16;
+                }
+            }
+        }
+        heights.map(|height| {
+            let mut word = 0;
+            for _ in 0..HEIGHTS_PER_WORD {
+                word = (word << HEIGHT_BITS) | u64::from(height);
+            }
+            let mut words = [word; HEIGHTMAP_WORDS];
+            // The final word has fewer columns. Leave the padding clear.
+            let padding = HEIGHTMAP_WORDS * HEIGHTS_PER_WORD - 256;
+            words[HEIGHTMAP_WORDS - 1] >>= padding * HEIGHT_BITS as usize;
+            Self(words)
+        })
+    }
+
     #[inline]
     fn set(&mut self, x: usize, z: usize, height: u16) {
         let i = z * 16 + x;
@@ -288,14 +327,7 @@ impl Chunk {
 
     /// An empty chunk of a dimension with this extent.
     pub fn empty_in(height: Height) -> Self {
-        let section = || Section {
-            blocks: Blocks::Uniform(BlockState::AIR),
-            biomes: Biomes::Uniform(0),
-            non_air: 0,
-            fluids: 0,
-            random_blocks: 0,
-            portals: 0,
-        };
+        let section = || Section::uncounted(Biomes::Uniform(0));
         Self {
             sections: (0..height.sections).map(|_| section()).collect(),
             heightmaps: std::array::from_fn(|_| Heightmap([0; HEIGHTMAP_WORDS])),
@@ -1244,6 +1276,63 @@ mod tests {
     use glowberry_data::block;
 
     use super::*;
+
+    #[test]
+    fn flat_layers_match_individual_writes() {
+        use crate::world::flat::FlatGenerator;
+
+        // With the initial air entry the first section grows to five bits.
+        let layers = [
+            block::BEDROCK,
+            block::STONE,
+            block::DIRT,
+            block::GRASS_BLOCK,
+            block::SAND,
+            block::GRAVEL,
+            block::COBBLESTONE,
+            block::OBSIDIAN,
+            block::GLASS,
+            block::CLAY,
+            block::OAK_LOG,
+            block::OAK_PLANKS,
+            block::IRON_BLOCK,
+            block::GOLD_BLOCK,
+            block::DIAMOND_BLOCK,
+            block::DEEPSLATE,
+            block::AIR,
+            block::WATER,
+            block::OAK_LEAVES,
+            block::SHORT_GRASS,
+        ]
+        .map(|state| (state, 1));
+        let flat = FlatGenerator::plain("minecraft:desert", &layers, LIGHT_HEIGHT);
+        let mut actual = flat.generate();
+        let mut expected = Chunk::empty();
+        expected.fill_biome(flat.biome);
+        for (y, (state, _)) in (MIN_Y..).zip(layers) {
+            if state.data().is_motion_blocking() {
+                for x in 0..16 {
+                    for z in 0..16 {
+                        expected.set_block(x, y, z, state);
+                    }
+                }
+            }
+        }
+        expected.prime_heightmaps([true; 4]);
+        assert_eq!(actual.heightmaps, expected.heightmaps);
+        assert_eq!(actual.dirty, expected.dirty);
+        let bytes = |section: &Section| {
+            let mut out = Vec::new();
+            section.write_job(&mut out, true);
+            out
+        };
+        for (a, b) in actual.sections.iter().zip(&expected.sections) {
+            assert_eq!(a.portals, b.portals);
+            assert_eq!(bytes(a), bytes(b));
+        }
+        actual.set_block(0, MIN_Y, 0, block::AIR);
+        assert_eq!(flat.generate().block(0, MIN_Y, 0), block::BEDROCK);
+    }
 
     #[test]
     fn column_writes_match_single_blocks_across_section_and_palette_boundaries() {

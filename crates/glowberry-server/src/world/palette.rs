@@ -1307,6 +1307,23 @@ impl<T: Entry> Container<T> {
 }
 
 impl Blocks {
+    /// A mixed flat section. Keep air first as when filling an empty section.
+    pub(super) fn from_layers(layers: &[BlockState; 16]) -> Self {
+        let mut packed = Packed::new(4, vec![BlockState::AIR]);
+        for (y, &state) in layers.iter().enumerate() {
+            let value = packed.value_for(state);
+            if packed.bits == 4 {
+                packed.words[y * 16..][..16].fill(value * 0x1111_1111_1111_1111);
+            } else {
+                // Sixteen different non-air layers plus air need five bits.
+                for index in y * 256..(y + 1) * 256 {
+                    packed.set_raw(index, value);
+                }
+            }
+        }
+        Self::Packed(Box::new(packed))
+    }
+
     /// Packs a whole section of state ids and counts its non-air, fluid and
     /// randomly ticking blocks in one pass, avoiding a temporary heap vector
     /// and a second unpack pass.
