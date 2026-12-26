@@ -21,6 +21,7 @@ unimplemented are discarded after framing and rate checks.
 | Pending connections | 64 total, four per source IP, across handshake, status, login, configuration and player load. The per-IP cap exempts loopback and is disabled when `connection-burst=0` |
 | Connection rate per source IP | Eight initially, then one slot refills every two seconds. Set `connection-burst` in `server.properties` or override it with `GLOWBERRY_CONNECTION_BURST`. Zero disables both per-IP limits. Loopback is exempt. The table stores up to 4,096 active addresses |
 | Play packet rate | 160 packets per second with a burst allowance of 256, and about 2 MiB per second of packet bodies with an 8 MiB burst allowance |
+| Debug data queries | 10 per second per connection with a burst of 20, shared by block entity and entity queries |
 | Chat, command and completion rate | Chat and commands have independent limits. Each defaults to a threshold of ten seconds. Operators are exempt from both. 20 completion requests per second with a burst of 40 |
 | `rate-limit` | Off by default. Once a player's packets, averaged over a few seconds, pass it, they are disconnected. It comes on top of the play packet rate above, which it can't raise |
 | Play queue to the game | Up to 256 waiting or executing packets. Larger packets use more of the 4 MiB accounting budget. The reader waits for space |
