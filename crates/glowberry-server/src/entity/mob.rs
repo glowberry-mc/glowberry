@@ -3212,6 +3212,8 @@ impl Mob {
     #[cfg(test)]
     pub(crate) fn keep_paddling(&mut self) {
         self.ticks = 2 + (self.id as u32 & 1);
+        // The probe explicitly orders a jump every tick, even for a sinker.
+        self.nav_state.jump(false);
         self.nav_state.paddle(true, true);
     }
 

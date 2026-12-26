@@ -612,7 +612,7 @@ fn replay(trace: &str) -> (usize, Mismatches) {
                 let rows: Vec<_> =
                     std::iter::from_fn(|| lines.next_if(|line| line.starts_with("tick ")))
                         .collect();
-                if skip(scene, kind, orders).is_some() {
+                if skip(scene, kind).is_some() {
                     continue;
                 }
                 game.entities.remove_where(|_, _| true);
@@ -842,7 +842,7 @@ fn settled(slot: Slot, row: &[&str]) -> bool {
 }
 
 /// What the replay leaves out, and why.
-fn skip(scene: &str, kind: &str, orders: Orders) -> Option<&'static str> {
+fn skip(scene: &str, kind: &str) -> Option<&'static str> {
     let own_rules = [
         "bat", "bee", "blaze", "drowned", "parrot", "phantom", "rabbit", "vex", "wither",
     ];
@@ -850,8 +850,6 @@ fn skip(scene: &str, kind: &str, orders: Orders) -> Option<&'static str> {
         Some("paddles at random")
     } else if scene.starts_with("types_") && own_rules.contains(&kind) {
         Some("has movement of its own, with a recording of its own")
-    } else if orders.jump && kind == "zombie" && scene.contains("lava") {
-        Some("told to jump twice in a row, which none does by itself")
     } else {
         None
     }

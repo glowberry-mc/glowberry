@@ -343,8 +343,13 @@ impl Boat {
             if self.airborne {
                 // First contact in the splash trace leaves the keel 0.4615
                 // blocks below the upper face of the water cell.
-                self.pos[1] = surface.ceil() - 0.4615;
-                self.velocity[1] = 0.;
+                // If the hull would overlap a low ceiling, keep falling instead.
+                let y = surface.ceil() - 0.4615;
+                let hull = physics::shifted(&self.bounds(), 1, y - self.pos[1]);
+                if !physics::is_stuck(world, &hull) {
+                    self.pos[1] = y;
+                    self.velocity[1] = 0.;
+                }
                 self.airborne = false;
                 return around;
             }
