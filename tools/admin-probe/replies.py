@@ -17,6 +17,33 @@ CASES = {
         "setblock 4 -60 4 red_bed[part=foot,facing=south]",
         "execute if block 4 -60 5 red_bed[occupied=false]",
     ],
+    "text": [
+        'tellraw @s {"text":"hi","color":"gold"}',
+        "tellraw @s {text:hi}",
+        "tellraw @s hi",
+        "tellraw @s [hello,{text:' world',bold:1b}]",
+        "tellraw @s {text:hi,extra:[there]}",
+        "tellraw @s {bad",
+        "tellraw @s {text:}",
+        'tellraw @s {text:"unclosed',
+        "tellraw @s {text:hi",
+        "tellraw @s {text:hi,color:bogus}",
+        "tellraw @s []",
+        "tellraw @s {}",
+        "tellraw @s 42",
+        "tellraw @s [hi,1]",
+        "tellraw @s hi there",
+        "tellraw @s {text:hi,click_event:{action:bad}}",
+        "tellraw @s {text:hi,hover_event:{action:show_text}}",
+        "tellraw @s {text:hi,click_event:{action:change_page,page:0}}",
+        "tellraw @s {text:hi,font:INVALID}",
+        "tellraw @s {text:hi,font:myfont}",
+        "tellraw @s {text:hi,extra:[{text:b,color:bad}]}",
+        "tellraw @s {text:hi,extra:[42]}",
+        "tellraw @s {text:hi,shadow_color:no}",
+        "tellraw @s {translate:hi,with:hello}",
+        "tellraw @s {player:42}",
+    ],
 }
 
 
@@ -32,12 +59,24 @@ def record(work, mode, binary):
         server.stop()
 
 
+def components(value):
+    # Mixed NBT lists wrap bare text in an unnamed field.
+    if isinstance(value, list):
+        return [components(item) for item in value]
+    if isinstance(value, dict):
+        if len(value) == 1 and ("" in value or "text" in value):
+            return next(iter(value.values()))
+        return {key: components(item) for key, item in value.items()}
+    return value
+
+
 if __name__ == "__main__":
     if trace := os.getenv("GLOWBERRY_REPLY_TRACE"):
         path = Path(trace)
         with tempfile.TemporaryDirectory() as temp:
             actual = record(Path(temp), path.stem, str(Path(sys.argv[1]).resolve()))
-        expected = json.loads(path.read_text())
+        actual = components(actual)
+        expected = components(json.loads(path.read_text()))
         for want, got in zip(expected, actual, strict=True):
             if want != got:
                 print("vanilla", want, "\nglowberry", got)

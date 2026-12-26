@@ -1565,34 +1565,46 @@ impl BlockPredicate {
 
 pub(super) fn parse_component(reader: &mut Cursor<'_>) -> Result<Text, CommandError> {
     let start = reader.pos;
-    let rest = reader.rest();
-    if rest.is_empty() {
-        return Err(CommandError::with_args(
-            "argument.component.invalid",
-            ["expected component".to_owned().into()],
-            Some(start),
-        ));
-    }
-    let mut stream = serde_json::Deserializer::from_str(rest).into_iter::<serde_json::Value>();
-    let value = match stream.next() {
-        Some(Ok(value)) => value,
-        Some(Err(err)) => {
-            return Err(CommandError::with_args(
-                "argument.component.invalid",
-                [err.to_string().into()],
-                Some(start),
-            ));
+    let mut tag = snbt::parse(reader).map_err(|mut error| {
+        // The component argument reports the first alternative at the
+        // furthest cursor, including a possible operation after a word.
+        match error.key {
+            "parsing.quote.expected.end" => error.key = "snbt.parser.invalid_string_contents",
+            "parsing.quote.escape" => {
+                error.key = "argument.literal.incorrect";
+                error.args = vec!["b".into()];
+            }
+            "argument.literal.incorrect"
+                if matches!(error.args.as_slice(),
+                [super::TranslationArg::String(s)] if matches!(s.as_ref(), "}" | "]")) =>
+            {
+                let end = reader.input[start..reader.pos].trim_end();
+                let word = end.rsplit([':', '[', ',', ' ']).next().unwrap_or_default();
+                let expected = if word.parse::<i64>().is_ok() {
+                    "."
+                } else if end.ends_with(['"', '\'', '}', ']', ')'])
+                    || word.starts_with(|c: char| c.is_ascii_digit())
+                {
+                    ","
+                } else {
+                    "("
+                };
+                error.args = vec![expected.into()];
+            }
+            "snbt.parser.expected_unquoted_string"
+                if reader.input[start..reader.pos].ends_with('[') =>
+            {
+                error.key = "argument.literal.incorrect";
+                error.args = vec!["B".into()];
+            }
+            _ => {}
         }
-        None => {
-            return Err(CommandError::with_args(
-                "argument.component.invalid",
-                ["expected component".to_owned().into()],
-                Some(start),
-            ));
-        }
-    };
-    reader.pos += stream.byte_offset();
-    Ok(Text::from_nbt(json_to_nbt(&value)))
+        error
+    })?;
+    super::writing::command_text(&mut tag).map_err(|message| {
+        CommandError::with_args("argument.component.invalid", [message.into()], Some(start))
+    })?;
+    Ok(Text::from_nbt(tag))
 }
 
 pub(crate) fn json_to_nbt(value: &serde_json::Value) -> Tag {
@@ -1986,6 +1998,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn component_errors_point_to_the_bad_syntax_or_the_whole_value() {
+        for (input, key, offset) in [
+            ("{text:}", "snbt.parser.expected_unquoted_string", 6),
+            ("{bad", "argument.literal.incorrect", 4),
+            ("{text:'oops", "snbt.parser.invalid_string_contents", 11),
+            ("[]", "argument.component.invalid", 0),
+            ("{text:42}", "argument.component.invalid", 0),
+            ("[hi,1]", "argument.component.invalid", 0),
+        ] {
+            let line = format!("tellraw @s {input}");
+            let start = line.len() - input.len();
+            let err = parse_component(&mut Cursor::new(&line, start))
+                .err()
+                .unwrap();
+            assert_eq!(
+                (err.key, err.cursor),
+                (key, Some(start + offset)),
+                "{input}"
+            );
+        }
+    }
+
+    #[test]
+    fn text_lists_obey_the_component_depth_limit() {
+        for depth in [63, 64] {
+            let line = format!("{}hi{}", "[".repeat(depth), "]".repeat(depth));
+            assert_eq!(
+                parse_component(&mut Cursor::new(&line, 0)).is_ok(),
+                depth < 64
+            );
+        }
+    }
+
+    #[test]
     fn deeply_nested_snbt_is_rejected() {
         let nested = format!("{}0{}", "{key:".repeat(512), "}".repeat(512));
         assert!(snbt::parse_compound(&mut Cursor::new(&nested, 0)).is_err());
@@ -2174,7 +2220,7 @@ mod tests {
                 .err()
                 .unwrap()
                 .key,
-            "argument.component.invalid"
+            "argument.literal.incorrect"
         );
 
         let (id, name) = parse_particle(&mut Cursor::new("flame", 0)).ok().unwrap();

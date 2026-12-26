@@ -128,12 +128,7 @@ impl<'a> Cursor<'a> {
     }
     fn component(&mut self) -> ResultOf<Tag> {
         self.skip_whitespace();
-        let value = match self.peek() {
-            Some('\'' | '"') => Tag::string(self.string()?),
-            Some('{') => Tag::compound(snbt::parse_compound(self)?),
-            Some(_) => Tag::string(self.token()),
-            None => return Err(syntax()),
-        };
+        let value = arguments::parse_component(self)?.to_nbt();
         self.end()?;
         Ok(value)
     }

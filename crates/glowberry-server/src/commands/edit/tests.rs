@@ -45,6 +45,22 @@ fn setblock_sets_occupancy_on_both_halves_of_a_bed() {
 }
 
 #[test]
+fn a_command_block_sends_snbt_text_to_its_viewer() {
+    let mut replay = open();
+    replay.run(
+        r#"setblock 4 -60 4 command_block{Command:"tellraw @a [hi,{text:' there',bold:1b}]"}"#,
+    );
+    replay.run("setblock 4 -60 5 redstone_block");
+    replay.tick();
+    assert!(
+        replay
+            .chat()
+            .iter()
+            .any(|tag| replay::plain(tag) == "hi there")
+    );
+}
+
+#[test]
 fn only_a_strict_fill_leaves_sand_hanging() {
     let mut replay = open();
     assert_eq!(count(&mut replay, "fill 4 -50 4 6 -50 6 sand strict"), 9);
