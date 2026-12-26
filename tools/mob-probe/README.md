@@ -2124,6 +2124,13 @@ off ledges and into water, driven by the client and by the server.
 
 ## Entity pushing
 
+The `noai-push` replay isolates one push from a player, pig, occupied
+chest boat or occupied moving cart. Each line records the source's x,
+the pig's x velocity, then its x and velocity after one tick without AI
+and one with AI restored. A bat fills the seat without pushing. Run
+`tools/replays.sh record <directory> noai-push` and then
+`tools/replays.sh run <directory> noai-push`.
+
 Run `tools/mob-probe/run.sh <fresh-directory> push` and set
 `GLOWBERRY_PUSH_TRACE` to its `mobs.txt`:
 

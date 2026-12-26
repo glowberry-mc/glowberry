@@ -172,6 +172,7 @@ mob zombie-doors GLOWBERRY_ZOMBIE_DOORS_TRACE zombie_doors_match_vanilla_probe
 mob mob-pickup GLOWBERRY_MOB_PICKUP_TRACE mob_pickup_matches_vanilla_probe
 mob creeper-drops GLOWBERRY_CREEPER_DROPS_TRACE creeper_drops_match_vanilla_probe
 mob push GLOWBERRY_PUSH_TRACE replay_vanilla_push
+mob noai-push GLOWBERRY_NOAI_PUSH_TRACE no_ai_pushes
 add raids 'tools/mob-probe/run.sh $D raids' 'GLOWBERRY_RAID_TRACE=$D' game::raids
 # Plots on the spawn probe's runner write a file named after the plots.
 plots() { add "$1" "tools/mob-probe/run.sh \$D $2" "$3=\$D/$1.txt" "$4"; }

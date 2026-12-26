@@ -309,29 +309,10 @@ fn replay_vanilla_push() {
             }
             game.tick_entities();
             let (sa, sb) = (a.unwrap(), b.unwrap());
-            // For NoAI mobs, Glowberry keeps push velocity at zero while positions match vanilla.
-            match name {
-                "noai_both" => {
-                    assert_vec_close(game.entities.mob(sa).pos, parse_vec(f[4]), 1e-6, line);
-                    assert_vec_close(game.entities.mob(sb).pos, parse_vec(f[7]), 1e-6, line);
-                }
-                "noai_first" => {
-                    assert_vec_close(game.entities.mob(sa).pos, parse_vec(f[4]), 1e-6, line);
-                    assert_vec_close(game.entities.mob(sb).pos, parse_vec(f[7]), 1e-6, line);
-                    assert_vec_close(game.entities.mob(sb).vel, parse_vec(f[8]), 1e-6, line);
-                }
-                "noai_second" => {
-                    assert_vec_close(game.entities.mob(sa).pos, parse_vec(f[4]), 1e-6, line);
-                    assert_vec_close(game.entities.mob(sa).vel, parse_vec(f[5]), 1e-6, line);
-                    assert_vec_close(game.entities.mob(sb).pos, parse_vec(f[7]), 1e-6, line);
-                }
-                _ => {
-                    assert_vec_close(game.entities.mob(sa).pos, parse_vec(f[4]), 1e-6, line);
-                    assert_vec_close(game.entities.mob(sa).vel, parse_vec(f[5]), 1e-6, line);
-                    assert_vec_close(game.entities.mob(sb).pos, parse_vec(f[7]), 1e-6, line);
-                    assert_vec_close(game.entities.mob(sb).vel, parse_vec(f[8]), 1e-6, line);
-                }
-            }
+            assert_vec_close(game.entities.mob(sa).pos, parse_vec(f[4]), 1e-6, line);
+            assert_vec_close(game.entities.mob(sa).vel, parse_vec(f[5]), 1e-6, line);
+            assert_vec_close(game.entities.mob(sb).pos, parse_vec(f[7]), 1e-6, line);
+            assert_vec_close(game.entities.mob(sb).vel, parse_vec(f[8]), 1e-6, line);
             checked += 1;
         }
     }
@@ -2855,6 +2836,77 @@ fn replay_vanilla_push() {
         checked, total_lines,
         "replay must cover every line of the vanilla push recording"
     );
+    game.world.shutdown();
+}
+
+#[test]
+fn no_ai_pushes_move_the_mob_only_when_ai_resumes() {
+    let (_dir, mut game) = fresh_game();
+    let at = [8., 100., 8.];
+    let _out = join_probe(&mut game, at);
+    game.players[0].game_mode = GameMode::Survival;
+    let trace = std::env::var_os("GLOWBERRY_NOAI_PUSH_TRACE")
+        .map(|path| std::fs::read_to_string(path).unwrap());
+    for kind in ["player", "pig", "boat", "cart"] {
+        clear_entities(&mut game);
+        let target = spawn_mob(&mut game, "pig", [8.6, 100., 8.], true, false, false, true);
+        // Like the probe, exclude walking when AI resumes.
+        game.entities
+            .mob_mut(target)
+            .set_attribute("minecraft:movement_speed", 0.);
+        match kind {
+            "player" => game.push_player_entities(0),
+            "pig" => {
+                let pig = spawn_mob(&mut game, "pig", at, false, true, false, true);
+                game.tick_mob(pig, 0);
+            }
+            _ => {
+                let vehicle = if kind == "boat" {
+                    "minecraft:oak_chest_boat"
+                } else {
+                    "minecraft:minecart"
+                };
+                let slot = game.summon(vehicle, at, Compound::new()).unwrap();
+                // A bat occupies the seat without adding a push of its own.
+                let bat = spawn_mob(&mut game, "bat", at, true, true, false, true);
+                game.entities.mount(slot, bat);
+                if kind == "boat" {
+                    game.tick_boat(slot);
+                } else {
+                    game.entities.cart_mut(slot).velocity[0] = 0.3;
+                    game.tick_cart(slot);
+                }
+            }
+        }
+        let impulse = game.entities.mob(target).vel[0];
+        game.players[0].position = [2., 100., 2.];
+        game.entities.remove_where(|_, slot| slot != target);
+        game.tick_mob(target, 0);
+        let pig = game.entities.mob_mut(target);
+        let idle = [pig.pos[0], pig.vel[0]];
+        pig.no_ai = false;
+        game.tick_mob(target, 0);
+        let pig = game.entities.mob(target);
+        let actual = [impulse, idle[0], idle[1], pig.pos[0], pig.vel[0]];
+        let expected = if let Some(trace) = &trace {
+            let line = trace.lines().find(|line| line.starts_with(kind)).unwrap();
+            let mut fields = line.split_whitespace().skip(2);
+            std::array::from_fn(|_| fields.next().unwrap().parse::<f64>().unwrap())
+        } else {
+            let (dx, vx) = if kind == "cart" {
+                (0.027386128283, 0.014952827780)
+            } else {
+                (0.038729834039, 0.021146491842)
+            };
+            [dx, 8.6, dx, 8.6 + dx, vx]
+        };
+        for (got, want) in actual.into_iter().zip(expected) {
+            assert!(
+                (got - want).abs() < 1e-8,
+                "{kind}: {actual:?} vs {expected:?}"
+            );
+        }
+    }
     game.world.shutdown();
 }
 
