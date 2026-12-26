@@ -11,8 +11,9 @@ use crate::{
     nbt::{Compound, Tag},
     packets::{
         block::{
-            BlockPos, Hand, JigsawGenerate, PickItemFromBlock, PickItemFromEntity, PlayerAction,
-            PlayerInput, SetCommandBlock, SetJigsawBlock, SetStructureBlock, UseItem, UseItemOn,
+            self, BlockPos, Hand, JigsawGenerate, PickItemFromBlock, PickItemFromEntity,
+            PlayerAction, PlayerInput, SetCommandBlock, SetJigsawBlock, SetStructureBlock, UseItem,
+            UseItemOn,
         },
         common::{PackAnswer, Payload, read_click, read_cookie, read_payload},
         config::{ClientInformation, MainHand},
@@ -52,6 +53,7 @@ pub enum Serverbound {
     SetCommandBlock(SetCommandBlock),
     SetStructureBlock(Box<SetStructureBlock>),
     SetJigsawBlock(Box<SetJigsawBlock>),
+    TestInstance(Box<block::InstanceEdit>),
     SetTestBlock {
         pos: BlockPos,
         mode: glowberry_data::property::TestBlockAction,
@@ -275,6 +277,9 @@ impl Serverbound {
             serverbound::SET_COMMAND_BLOCK => Self::SetCommandBlock(SetCommandBlock::read(&mut r)?),
             serverbound::SET_STRUCTURE_BLOCK => {
                 Self::SetStructureBlock(Box::new(SetStructureBlock::read(&mut r)?))
+            }
+            serverbound::TEST_INSTANCE_BLOCK_ACTION => {
+                Self::TestInstance(Box::new(block::InstanceEdit::read(&mut r)?))
             }
             serverbound::SET_TEST_BLOCK => {
                 use glowberry_data::property::TestBlockAction::*;

@@ -50,6 +50,7 @@ families! {
     Structure => STRUCTURE,
     Jigsaw => JIGSAW,
     Test => TEST,
+    TestInstance => TEST_INSTANCE,
     Piston => PISTON,
     Observer => OBSERVER,
     Kelp => GROWING_COLUMN,
@@ -232,6 +233,7 @@ pub fn family(name: &str, block: BlockId) -> Option<Family> {
         "structure_block" => Family::Structure,
         "jigsaw" => Family::Jigsaw,
         "test_block" => Family::Test,
+        "test_instance_block" => Family::TestInstance,
         "piston" | "sticky_piston" => Family::Piston,
 
         "observer" => Family::Observer,

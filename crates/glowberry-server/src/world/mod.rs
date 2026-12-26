@@ -2394,6 +2394,8 @@ impl World {
                                 BlockEntityData::Structure(Box::new(StructureBlock::new(mode))),
                             );
                         }
+                        structure::INSTANCE => chunk
+                            .set_block_entity(local, BlockEntityData::Instance(Default::default())),
                         structure::TEST => chunk.set_block_entity(
                             local,
                             BlockEntityData::Test(Box::new(structure::TestBlock::new(state))),

@@ -228,6 +228,12 @@ fn a_copied_block_keeps_its_own_data() {
             "",
         ),
         (
+            "test_instance_block",
+            "test_instance_block",
+            r#"data:{test:"probe:example",size:[I;2,3,4],rotation:"clockwise_90",ignore_entities:1b,status:"cleared"}"#,
+            "",
+        ),
+        (
             "jigsaw",
             "jigsaw",
             "name:\"a:b\",pool:\"a:c\",joint:\"aligned\"",
@@ -623,5 +629,118 @@ fn debug_queries_check_permission_each_time_and_only_reply_to_known_entities() {
         stand(&mut game, level, mode);
         assert!(ask(&mut game, QueryTarget::Block(POS)).is_none());
         assert!(ask(&mut game, QueryTarget::Entity(player)).is_none());
+    }
+}
+
+fn instance_packet(action: u8, size: [i32; 3], turn: u8) -> play::Serverbound {
+    use glowberry_data::packets::play::serverbound;
+    use glowberry_protocol::WriteExt;
+    let mut body = Vec::new();
+    body.put_varint(serverbound::TEST_INSTANCE_BLOCK_ACTION);
+    body.extend(POS.packed().to_be_bytes());
+    body.extend([action, 1, 11]);
+    body.extend(b"always_pass");
+    for side in size {
+        body.put_varint(side);
+    }
+    body.extend([turn, 1, 0, 0]);
+    play::Serverbound::decode(&body).unwrap()
+}
+
+#[test]
+fn instance_edits_and_waiting_resets_require_a_builder() {
+    let (_dir, mut game, mut packets) = joined_game();
+    near(&mut game);
+    board(&mut game, "setblock 2 -60 2 test_instance_block");
+    for (level, mode) in [(1, GameMode::Creative), (2, GameMode::Survival)] {
+        stand(&mut game, level, mode);
+        game.handle_packet(0, instance_packet(2, [2, 3, 4], 1));
+        game.handle_packet(0, instance_packet(1, [2, 3, 4], 1));
+        assert!(game.later.is_empty());
+        assert!(!told(&mut packets, "test_instance.description"));
+        assert_eq!(game.world.instance(POS).unwrap().test, None);
+    }
+    stand(&mut game, 2, GameMode::Creative);
+    for size in [[-1, 1, 1], [i32::MAX; 3], [49, 1, 1]] {
+        game.handle_packet(0, instance_packet(4, size, 0));
+        assert!(game.later.is_empty());
+        assert_eq!(game.world.instance(POS).unwrap().test, None);
+    }
+    board(&mut game, "setblock 2 -59 3 gold_block");
+    game.handle_packet(0, instance_packet(3, [2, 3, 4], 1));
+    assert!(!game.later.is_empty());
+    stand(&mut game, 2, GameMode::Survival);
+    settle(&mut game);
+    assert_eq!(game.world.block(POS.offset([0, 1, 1])), block::GOLD_BLOCK);
+    assert!(!told(&mut packets, "reset_success"));
+}
+
+#[test]
+fn instance_save_and_reset_use_the_registered_structure_and_turned_box() {
+    let (dir, mut game, mut packets) = joined_game();
+    near(&mut game);
+    stand(&mut game, 2, GameMode::Creative);
+    board(&mut game, "setblock 2 -60 2 test_instance_block");
+    board(&mut game, "setblock 2 -59 3 gold_block");
+    board(&mut game, "setblock 3 -59 6 diamond_block");
+    game.handle_packet(0, instance_packet(4, [2, 3, 4], 0));
+    settle(&mut game);
+    assert!(
+        dir.0
+            .join("generated/minecraft/structure/empty.nbt")
+            .is_file()
+    );
+    game.world.structures().reload();
+    board(&mut game, "setblock 2 -59 3 air");
+    board(&mut game, "setblock 5 -59 4 emerald_block");
+    game.handle_packet(0, instance_packet(3, [2, 3, 4], 1));
+    settle(&mut game);
+    assert!(told(&mut packets, "test_instance_block.reset_success"));
+    assert_eq!(game.world.block(POS.offset([3, 1, 1])), block::GOLD_BLOCK);
+    assert_eq!(
+        game.world.block(POS.offset([0, 1, 2])),
+        block::DIAMOND_BLOCK
+    );
+    assert_eq!(game.world.block(POS.offset([3, 1, 2])), block::AIR);
+    assert_eq!(
+        game.world.block(POS.offset([1, 1, 4])),
+        block::DIAMOND_BLOCK
+    );
+    game.shutdown();
+    let mut game = open_game(&dir.0);
+    near(&mut game);
+    let nbt = data(&game, POS);
+    let instance = nbt.compound("data").unwrap();
+    assert_eq!(instance.str("test"), Some("minecraft:always_pass"));
+    assert_eq!(instance.str("rotation"), Some("clockwise_90"));
+    assert_eq!(instance.int_array("size"), Some([2, 3, 4].as_slice()));
+    assert_eq!(instance.bool("ignore_entities"), Some(true));
+    game.shutdown();
+}
+
+#[test]
+fn instance_errors_keep_translations_but_never_forward_commands() {
+    let (_dir, mut game, _packets) = joined_game();
+    entity_chunks::tests::load(&mut game, ChunkPos::of_block(POS));
+    for (message, visible) in [
+        (r#"{translate:"test.error.tick",with:["probe",1]}"#, true),
+        (
+            r#"{text:"bad",click_event:{action:"run_command",command:"/say secret"}}"#,
+            false,
+        ),
+    ] {
+        board(&mut game, "setblock 2 -60 2 air");
+        board(
+            &mut game,
+            &format!(
+                r#"setblock 2 -60 2 test_instance_block{{data:{{size:[I;3,1,1],rotation:"none",ignore_entities:0b,status:"finished",error_message:{message}}}}}"#
+            ),
+        );
+        let entity = &game.world.block_entity(POS).unwrap().data;
+        let saved = entity.save_nbt(POS, 0);
+        assert!(saved.compound("data").unwrap().contains("error_message"));
+        let (_, update) = entity.power_update().unwrap();
+        let sent = update.as_compound().unwrap().compound("data").unwrap();
+        assert_eq!(sent.contains("error_message"), visible);
     }
 }

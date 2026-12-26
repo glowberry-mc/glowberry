@@ -22,7 +22,7 @@ use crate::{
     block::relative,
     block_entity::{
         BlockEntityData,
-        structure::{Jigsaw, StructureBlock, TestBlock, facing},
+        structure::{Instance, Jigsaw, StructureBlock, TestBlock, facing},
     },
 };
 
@@ -164,6 +164,14 @@ impl Game {
             let mut block = StructureBlock::load(&over(new.save(Compound::new())));
             block.author = self.players[index].name.as_str().into();
             BlockEntityData::Structure(Box::new(block))
+        } else if self.world.instance(pos).is_some() {
+            if let Some(held) = held {
+                let block = Instance::load(held);
+                self.world
+                    .set_block_entity(pos, BlockEntityData::Instance(Box::new(block)));
+            }
+            self.edit_blocks(|level| level.sync_block_entity(pos));
+            return;
         } else if self.world.jigsaw(pos).is_some() && held.is_some() {
             let new = Jigsaw::new().save(Compound::new());
             BlockEntityData::Jigsaw(Box::new(Jigsaw::load(&over(new))))
@@ -195,6 +203,8 @@ impl Game {
                     }]))),
                 );
             }
+            block.write(Compound::new())
+        } else if let Some(block) = self.world.instance(pos) {
             block.write(Compound::new())
         } else if let Some(block) = self.world.jigsaw(pos) {
             block.write(Compound::new())
