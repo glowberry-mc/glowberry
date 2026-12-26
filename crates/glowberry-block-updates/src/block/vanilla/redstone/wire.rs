@@ -20,6 +20,32 @@ use crate::block::{
 
 impl<W: Host> Behaviour<W> {
     pub const WIRE: Self = Behaviour {
+        interact: |level, pos, state, actor| {
+            if !actor.may_build {
+                return false;
+            }
+            let arms = SIDES
+                .into_iter()
+                .filter(|&side| state.get_str(face_side(side)) != Some("none"))
+                .count();
+            if arms != 0 && arms != 4 {
+                return false;
+            }
+            let next = wire_shape(level, pos, state, arms == 4);
+            if next == state {
+                return false;
+            }
+            level.set_block(pos, next, flags::DEFAULT);
+            for side in SIDES {
+                let at = relative(pos, side);
+                if state.get_str(face_side(side)) != next.get_str(face_side(side))
+                    && level.block(at).data().conducts_redstone()
+                {
+                    level.notify_neighbours_except(at, side.opposite(), state.block());
+                }
+            }
+            true
+        },
         neighbour_changed: |level, pos, state| {
             // Most updates reach a wire that nothing has changed for.
             if level.wire_settled(pos) {

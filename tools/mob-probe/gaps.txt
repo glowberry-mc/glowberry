@@ -1,0 +1,52 @@
+plot dust
+watch 8 80 8 8 80 8
+cmd setblock 8 80 8 redstone_wire
+Alice use 8 80 8 up 0.5 0.05 0.5
+tick 1
+Alice use 8 80 8 up 0.5 0.05 0.5
+tick 1
+cmd setblock 8 80 9 redstone_wire
+Alice use 8 80 8 up 0.5 0.05 0.5
+tick 1
+plot rose
+cmd difficulty normal
+watch 8 80 8 8 80 8
+cmd setblock 8 79 8 dirt
+cmd setblock 8 80 8 wither_rose
+cmd summon armor_stand 8.5 80 8.5
+cmd summon cow 8.5 80 8.5 {NoAI:1b}
+Alice at 8.5 80 8.5
+trace 3
+cmd difficulty peaceful
+trace 2
+plot honey
+watch 8 80 8 8 80 8
+cmd fill 8 80 8 8 85 8 honey_block
+cmd summon armor_stand 9.2 86 8.5 {Motion:[0.0,-0.5,0.1]}
+cmd summon cow 7.6 86 8.5 {NoAI:1b,Motion:[0.0,-0.5,0.1]}
+cmd summon item 8.5 86 9.1 {Item:{id:stone},Motion:[0.0,-0.5,0.0]}
+trace 9
+plot projectiles
+watch 8 80 8 8 80 8
+each arrow snowball egg fireball wind_charge | cmd summon $ 8.5 84 8.5 ; tick 1
+plot crystal
+watch 8 80 8 8 80 8
+cmd summon end_crystal 8.5 80 8.5
+cmd summon end_crystal 11.5 80 8.5 {ShowBottom:0b,beam_target:[I;1,2,3]}
+tick 1
+plot fishing
+watch 8 80 8 8 80 8
+Bob at 4 80 4
+cmd summon armor_stand 8.5 80 8.5
+cmd item replace entity Alice weapon.mainhand with fishing_rod
+Alice air
+trace 7
+Alice air
+tick 1
+plot falling
+watch 8 80 8 8 82 8
+cmd fill 8 80 8 8 85 8 honey_block
+cmd summon falling_block 9.45 86 8.5 {BlockState:{Name:"minecraft:sand"},Time:1,Motion:[0.0,-0.5,0.1]}
+cmd summon tnt 7.55 86 8.5 {fuse:200,Motion:[0.0,-0.5,0.1]}
+cmd summon experience_orb 8.5 86 9.2 {value:1,Motion:[0.0,-0.5,0.1]}
+trace 3

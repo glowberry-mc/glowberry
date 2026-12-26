@@ -189,6 +189,10 @@ impl Game {
         else {
             return 0;
         };
+        if slot.pool() == crate::entity::STANDS {
+            self.entities.stand_mut(slot).push(pull);
+            return 5;
+        }
         let (velocity, cost) = if slot.is_mob() {
             let mob = self.entities.mob_mut(slot);
             mob.sync.mark_urgent();
@@ -233,6 +237,10 @@ impl Game {
             self.cut_line(owner);
             return;
         }
+        if hook.ticks == 0 {
+            self.shot_event(player.uuid.as_u128(), before);
+        }
+        let hook = self.entities.bobber(slot);
         if let Some(target) = hook.target() {
             let body = self
                 .entities
@@ -331,7 +339,10 @@ impl Game {
             max: std::array::from_fn(|i| hook.pos[i].max(end[i]) + 1.0),
         };
         self.entities.visit_sections(&area, |slot| {
-            if (slot.is_mob() || slot.pool() == ITEMS || slot.is_fixture())
+            if (slot.is_mob()
+                || slot.pool() == ITEMS
+                || slot.is_fixture()
+                || slot.pool() == crate::entity::STANDS && !self.entities.intangible(slot))
                 && let Some(bounds) = self.entities.bounds(slot)
             {
                 consider(self.entities.identity(slot).0, bounds);

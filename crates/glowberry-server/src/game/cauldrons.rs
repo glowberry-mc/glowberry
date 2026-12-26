@@ -12,7 +12,7 @@ use glowberry_protocol::{
     },
 };
 
-use super::{Game, ray::Ray};
+use super::{Game, effects::Living, ray::Ray};
 use crate::{
     block::{BlockWorld, InsideAction},
     enchantments::damage_tag,
@@ -47,6 +47,7 @@ struct BlockContact {
     portal: Option<BlockPos>,
     lava: bool,
     bush: bool,
+    wither: bool,
     prickly: bool,
     damage: SmallVec<[(DamageKind, f32); 2]>,
 }
@@ -138,6 +139,7 @@ impl World {
                     match effect.action {
                         InsideAction::Damage(kind, amount) => contact.damage.push((kind, amount)),
                         InsideAction::Lava => contact.lava = true,
+                        InsideAction::Wither => contact.wither = true,
                         InsideAction::BerryBush { prickly } => {
                             contact.bush = true;
                             contact.prickly |= prickly;
@@ -225,6 +227,16 @@ impl Game {
         self.entity_sound_from("minecraft:entity.generic.burn", pos, 0.4, pitch, category);
     }
 
+    fn rose_contact(&mut self, target: Living) {
+        use crate::effects::{Effect, EffectId};
+        if self.world.difficulty() != glowberry_anvil::Difficulty::Peaceful {
+            self.add_effect(
+                target,
+                Effect::new(EffectId::named("minecraft:wither").unwrap(), 40, 0, true),
+            );
+        }
+    }
+
     pub(super) fn tick_player_contact(&mut self, index: usize) {
         let player = &self.players[index];
         if player.vitals.is_dead() || player.game_mode == GameMode::Spectator {
@@ -234,9 +246,12 @@ impl Game {
         let pos = player.position;
         let contact = self.world.block_contact(player.hitbox(), burning);
         let invulnerable = player.game_mode.is_invulnerable();
+        let moved = player.known_movement;
+        if contact.wither && !invulnerable {
+            self.rose_contact(Living::Player(index));
+        }
         // The client already slowed its movement before reporting its position.
         if contact.bush {
-            let moved = player.known_movement;
             self.players[index].vitals.fall_distance = 0.0;
             if contact.scratches(moved) {
                 self.hurt(index, DamageKind::SweetBerryBush, 1.0);
@@ -275,6 +290,9 @@ impl Game {
         let fire_immune = mob.ty.hooks.fire_immune;
         let bush = contact.bush && !mob.ty.hooks.ignores_bushes;
         self.entity_portal(slot, contact.portal);
+        if contact.wither {
+            self.rose_contact(Living::Mob(slot));
+        }
         if bush {
             self.entities.mob_mut(slot).touch_bush();
             if contact.scratches(std::array::from_fn(|i| pos[i] - before[i])) {
@@ -321,6 +339,9 @@ impl Game {
             .world
             .stationary_contact(stand.bounds(), Contact::Lava { burning });
         self.entity_portal(slot, contact.portal);
+        if contact.wither {
+            self.rose_contact(Living::Stand(slot));
+        }
         for &(kind, amount) in &contact.damage {
             if kind == DamageKind::InFire {
                 self.entities.stand_mut(slot).ignite(160);

@@ -576,11 +576,19 @@ impl Pulse {
                         continue;
                     }
                     if let Some(kind) = crate::block_entity::StorageKind::for_block(id) {
-                        let mut storage = crate::block_entity::StorageBlockEntity::new(kind);
-                        storage.unpack_item(&one);
+                        let data = if one.patch().is_some() && crate::block::placed::safe(&one) {
+                            crate::block::placed::Placement::Storage(kind)
+                                .read(placed, front, &one, false)
+                        } else {
+                            None
+                        };
                         level.world_mut().unwrap().set_block_entity(
                             front,
-                            crate::block_entity::BlockEntityData::Storage(storage),
+                            data.unwrap_or_else(|| {
+                                crate::block_entity::BlockEntityData::Storage(
+                                    crate::block_entity::StorageBlockEntity::new(kind),
+                                )
+                            }),
                         );
                     }
                     let group = level.block(front).block().data().sound_group();

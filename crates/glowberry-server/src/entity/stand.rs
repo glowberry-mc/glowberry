@@ -680,7 +680,7 @@ impl Stand {
     /// one of them acts on the stand without changing.
     fn surroundings(&self, world: &dyn Terrain) -> Option<std::num::NonZeroU64> {
         fold_blocks(world, self.bounds(), |state, inside| {
-            inside && acts_inside(state) || acts_underfoot(state)
+            inside && (acts_inside(state) || world.acts_inside(state)) || acts_underfoot(state)
         })
     }
 }

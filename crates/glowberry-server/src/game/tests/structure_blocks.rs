@@ -219,7 +219,6 @@ fn a_copied_block_keeps_its_own_data() {
             "Items:[{Slot:4b,id:diamond,count:3}]",
             items,
         ),
-        // Nothing reads what a sign's item holds yet, but it is still a sign.
         ("oak_sign", "sign", "is_waxed:0b", ""),
         (
             "structure_block",

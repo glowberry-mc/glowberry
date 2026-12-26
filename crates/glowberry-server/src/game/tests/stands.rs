@@ -1,4 +1,5 @@
 //! Armour stands against the recordings of `tools/mob-probe/stands`.
+mod placement;
 use std::collections::BTreeMap;
 
 use super::*;
@@ -873,7 +874,7 @@ impl Replay {
                     }
                 }
                 "event" => {
-                    // Nothing in Glowberry slides down honey yet.
+                    // The separate contact plots check the slide, not landing particles.
                     if let Some(id) = named(target).filter(|_| words[4] != "54") {
                         wanted.push(format!("{who} event {id} {}", words[4]));
                     }

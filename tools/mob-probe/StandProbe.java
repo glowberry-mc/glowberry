@@ -184,6 +184,26 @@ final class StandProbe {
         now = 0;
         switch (words[0]) {
             case "plot" -> reset();
+            case "builder" -> {
+                var player = clients.get(words[1]).player;
+                world.getServer().getPlayerList().getOps().add(new net.minecraft.server.players.ServerOpListEntry(
+                    new net.minecraft.server.players.NameAndId(player.getGameProfile()),
+                    net.minecraft.server.permissions.LevelBasedPermissionSet.GAMEMASTER, false));
+            }
+            case "place" -> {
+                var player = clients.get(words[1]).player;
+                var pos = new BlockPos(8, 80, 8);
+                world.setBlockAndUpdate(pos, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState());
+                blocks.clear();
+                var tag = net.minecraft.nbt.TagParser.parseCompoundFully(line.split(" ", 3)[2]);
+                var ops = world.registryAccess().createSerializationContext(net.minecraft.nbt.NbtOps.INSTANCE);
+                var stack = net.minecraft.world.item.ItemStack.CODEC.parse(ops, tag).getOrThrow();
+                out.println("I " + stack(stack));
+                player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, stack);
+                step(words[1] + " use 8 79 8 up 0.5 1 0.5");
+                settle();
+                tick();
+            }
             case "cmd" -> command(line.substring(4));
             // rules sulfur_cube NATURAL 8 80 8: which of 64 seeds let one spawn there
             case "rules" -> {
@@ -651,6 +671,7 @@ final class StandProbe {
                     if (entity != null && !mine(entity.getId())) lines.add("move " + name(entity.getId()) + " " + p.getPositionDelta()
                         + " " + p.getYRot() + " " + p.getXRot() + " " + p.hasPosition() + " " + p.hasRotation() + " " + p.isOnGround());
                 }
+                case ClientboundOpenSignEditorPacket p when watched != null -> lines.add("editor " + p);
                 case ClientboundBlockUpdatePacket p when watched(p.getPos()) -> lines.add("block " + p.getPos().toShortString() + " " + p.getBlockState());
                 case ClientboundSectionBlocksUpdatePacket p when watched != null ->
                     p.runUpdates((pos, state) -> {

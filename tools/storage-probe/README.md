@@ -212,3 +212,11 @@ slot count, ten properties and slot changes including the preview after the
 hotbar. The recording also shows the saved grid over ten ticks of power.
 The [redstone probe](../redstone-probe/README.md#crafters) compares saved
 values and the order of block changes through a reload.
+
+## Data carried by placed items
+
+The [placement plots](../mob-probe/README.md#placement-and-contact) use
+the mob probe's two clients to record placement in creative and survival,
+including a dispenser placing shulker boxes. Replay with
+`GLOWBERRY_PLACED_TRACE` pointing to the folder containing both scripts'
+recordings.

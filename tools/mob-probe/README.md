@@ -1753,9 +1753,9 @@ to a file for the full list of differences.
 | `dispense` | Placing and dressing from a dispenser |
 | `more`, `around` | Worn enchantments, potions, lightning, death effects and what blocks building |
 
-The replay leaves out what Glowberry lacks for every entity: sliding down
-honey blocks, the wither rose's effect and the `projectile_shoot` event of
-a summoned projectile. It makes the script's `/data` and `/item` edits itself.
+The replay makes the script's `/data` and `/item` edits itself. The
+[contact plots](#placement-and-contact) cover honey, Wither roses,
+summoned projectiles and fishing hooks.
 
 ## Sulphur cubes
 
@@ -2163,3 +2163,24 @@ Known differences:
   Glowberry's seat sits clear of the wall. The replay leaves the two horse
   rider health fields (`detail cram_horse_rider`'s `riderEnd` and
   `cram_edge riding`'s `riderHp`) unchecked for this reason.
+
+### Placement and contact
+
+Use the same two clients to record the item before use, the immediate
+save, the sign editor and the block entity updates after a tick.
+
+```sh
+tools/replays.sh record "$ref" placed-data
+tools/replays.sh run "$ref" placed-data
+```
+
+In `placed.txt`, Alice is a level two operator and Bob has no permissions.
+Both start in creative. Alice repeats the spawner and sign in survival.
+The `I` rows are the wire stacks, including patches that would be lost
+by turning them into command arguments. Two dispensers place shulker boxes
+with items or pending loot. The last sign hangs from the ceiling.
+
+The `gaps.txt` plots exercise dust connections, Wither on contact, a fall
+down the side of honey, the first tick of summoned projectiles, End crystals
+and a fishing hook cast at an armour stand. The hook's speed and the slide
+sounds and particles are random.

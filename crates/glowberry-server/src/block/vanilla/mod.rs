@@ -20,6 +20,7 @@ pub(crate) mod lectern;
 pub use fire::burning_at;
 pub(crate) mod brushable;
 pub(crate) mod ice;
+pub(crate) mod placed;
 mod plants;
 #[cfg(test)]
 pub(crate) use plants::grow_test_tree;
@@ -51,6 +52,19 @@ use super::{
 
 pub use glowberry_block_updates::block::vanilla::{Family, has, snow_rests_on};
 use simple::VEGETATION;
+
+static WITHER_ROSE: Behaviour = Behaviour {
+    interior_effect: Some(|_| {
+        Some(crate::block::InsideEffect {
+            shape: glowberry_data::Aabb {
+                min: [0.; 3],
+                max: [1.; 3],
+            },
+            action: crate::block::InsideAction::Wither,
+        })
+    }),
+    ..VEGETATION
+};
 fn id(name: &str) -> BlockId {
     BlockId::from_name(name).unwrap()
 }
@@ -60,6 +74,12 @@ impl Rules {
     pub fn vanilla() -> Self {
         let blocks = StaticRegistry::get("minecraft:block").expect("block registry");
         let mut rules = Rules::new();
+        rules.placement = StaticRegistry::get("minecraft:block_entity_type")
+            .unwrap()
+            .entries
+            .iter()
+            .map(|name| placed::Placement::vanilla(name))
+            .collect();
         rules.register_vanilla_vibrations();
         for (index, name) in blocks.entries.iter().enumerate() {
             let block = BlockId(index as u16);
@@ -74,6 +94,7 @@ impl Rules {
                 "jukebox" => rules.register(block, &display::JUKEBOX),
                 "chiseled_bookshelf" => rules.register(block, &display::BOOKS),
                 _ if name.ends_with("_shelf") => rules.register(block, &display::SHELF),
+                "wither_rose" => rules.register(block, &WITHER_ROSE),
                 "hay_block" => rules.register_landing(block, LandingRule::Cushioned),
                 "honey_block" => rules.register_landing(block, LandingRule::Sticky),
                 "powder_snow" => rules.register_landing(block, LandingRule::Powder),

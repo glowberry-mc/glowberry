@@ -229,6 +229,7 @@ pub struct StorageBlockEntity {
 #[derive(Clone, Copy, Debug)]
 enum Cooldown {
     Saved,
+    Fresh,
     Running,
     Ready,
 }
@@ -321,6 +322,7 @@ impl StorageBlockEntity {
         };
         match self.cooldown {
             Cooldown::Ready => 0,
+            Cooldown::Fresh => -i32::from(time <= *cooldown),
             Cooldown::Saved => *cooldown as i32,
             Cooldown::Running => cooldown.saturating_sub(time).clamp(0, i64::from(i32::MAX)) as i32,
         }
@@ -340,7 +342,15 @@ impl StorageBlockEntity {
 
     pub fn activate_cooldown(&mut self, time: i64) -> bool {
         let delay = self.cooldown_at(time);
-        self.set_cooldown(time, delay);
+        // A new hopper reports -1 until its first tick, even when locked.
+        if delay == -1
+            && let StorageItems::Hopper { cooldown, .. } = &mut *self.items
+        {
+            *cooldown = time;
+            self.cooldown = Cooldown::Fresh;
+        } else {
+            self.set_cooldown(time, delay);
+        }
         delay > 0
     }
 
@@ -432,48 +442,11 @@ impl StorageBlockEntity {
         stack
     }
 
-    pub fn unpack_item(&mut self, stack: &ItemStack) {
-        let component = |name| crate::enchantments::component(stack, name).flatten();
-        if let Some(Component::Container(slots)) = component("minecraft:container") {
-            for (target, slot) in self.items[..self.kind.slots()].iter_mut().zip(slots) {
-                *target = slot.clone().unwrap_or_default();
-            }
-        }
-        let metadata = container_metadata(stack);
-        if !metadata.is_empty() {
-            self.extra = Some(Box::new(metadata));
-        }
-        if let Some(Component::Other(ComponentValue::Nbt(Tag::Compound(loot)))) =
-            component("minecraft:container_loot")
-            && let Some(table) = loot.str("loot_table")
-        {
-            let extra = self.extra.get_or_insert_with(Default::default);
-            extra.insert("LootTable", table);
-            if let Some(seed) = loot.long("seed").filter(|&seed| seed != 0) {
-                extra.insert("LootTableSeed", seed);
-            }
-        }
-    }
-
     pub fn into_items(mut self) -> impl Iterator<Item = ItemStack> {
         (0..self.items.len())
             .map(move |i| std::mem::take(&mut self.items[i]))
             .filter(|stack| !stack.is_empty())
     }
-}
-
-pub fn container_metadata(stack: &ItemStack) -> Compound {
-    use crate::enchantments::component;
-    let mut metadata = Compound::new();
-    if let Some(Some(Component::Text(name))) = component(stack, "minecraft:custom_name") {
-        metadata.insert("CustomName", name.clone());
-    }
-    if let Some(Some(Component::Other(ComponentValue::Nbt(lock)))) =
-        component(stack, "minecraft:lock")
-    {
-        metadata.insert("lock", lock.clone());
-    }
-    metadata
 }
 
 fn with_shulker_component(stack: ItemStack, name: &str, value: Component) -> ItemStack {
@@ -679,6 +652,12 @@ impl BlockEntityData {
                 ("minecraft:skull", update)
             }
             Self::Gateway(gateway) => (gateways::ID, gateway.show(Compound::new())),
+            Self::Unmodelled(nbt) if nbt.str("id") == Some("minecraft:copper_golem_statue") => {
+                ("minecraft:copper_golem_statue", Compound::new())
+            }
+            Self::Unmodelled(nbt) if nbt.str("id") == Some("minecraft:creaking_heart") => {
+                ("minecraft:creaking_heart", Compound::new())
+            }
             Self::Structure(block) => (structure::STRUCTURE, block.write(Compound::new())),
             Self::Jigsaw(block) => (structure::JIGSAW, block.write(Compound::new())),
             Self::Test(block) => (structure::TEST, block.write(Compound::new())),
@@ -695,7 +674,7 @@ impl BlockEntityData {
             }
             _ => return None,
         };
-        Some((id, Tag::compound(tag)))
+        Some((id, glowberry_protocol::item::public_data(tag)))
     }
 
     pub fn ticks_in_order(&self) -> bool {
@@ -1243,25 +1222,31 @@ mod tests {
         );
         let stone = glowberry_data::ItemId::from_name("stone").unwrap();
         let lock = Compound::new().with("items", "minecraft:stick");
-        let extra = Compound::new()
+        let mut extra = Compound::new()
             .with("CustomName", "Named shulker")
-            .with("lock", lock)
-            .with("LootTable", "minecraft:chests/simple_dungeon")
-            .with("LootTableSeed", 42_i64);
-        box_entity.extra = Some(Box::new(extra.clone()));
-        box_entity.items[4] = ItemStack::new(stone, 12, None);
-
-        let dropped = box_entity.pack_shulker(item);
-        let saved = dropped
-            .to_nbt(|ty| panic!("missing saved component {ty:?}"))
-            .unwrap();
-        let loaded = ItemStack::from_nbt(&saved).unwrap();
-        let mut replaced = StorageBlockEntity::new(StorageKind::ShulkerBox);
-        replaced.unpack_item(&loaded);
-
-        assert_eq!(replaced.extra.as_deref(), Some(&extra));
-        assert_eq!(replaced.items[4].item(), stone);
-        assert_eq!(replaced.items[4].count(), 12);
+            .with("lock", lock);
+        for pending in [false, true] {
+            if pending {
+                extra.insert("LootTable", "minecraft:chests/simple_dungeon");
+                extra.insert("LootTableSeed", 42_i64);
+            } else {
+                box_entity.items[4] = ItemStack::new(stone, 12, None);
+            }
+            box_entity.extra = Some(Box::new(extra.clone()));
+            let dropped = box_entity.pack_shulker(item.clone());
+            let saved = dropped
+                .to_nbt(|ty| panic!("missing saved component {ty:?}"))
+                .unwrap();
+            let loaded = ItemStack::from_nbt(&saved).unwrap();
+            let replaced = crate::block::placed::unpack_shulker(&loaded);
+            assert_eq!(replaced.extra.as_deref(), Some(&extra));
+            if pending {
+                assert!(replaced.items[4].is_empty());
+            } else {
+                assert_eq!(replaced.items[4].item(), stone);
+                assert_eq!(replaced.items[4].count(), 12);
+            }
+        }
     }
 
     #[test]

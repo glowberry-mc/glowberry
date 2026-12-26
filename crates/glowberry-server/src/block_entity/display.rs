@@ -296,6 +296,7 @@ impl Display {
             }
         }
         if let Contents::Shelf(items) = &self.contents {
+            data.insert("Items", Tag::list(Vec::new()));
             save_items(&mut data, items);
             data.insert(
                 "align_items_to_bottom",

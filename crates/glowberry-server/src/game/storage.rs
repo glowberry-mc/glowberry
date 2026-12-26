@@ -22,10 +22,7 @@ use super::{
 use crate::game::tables::Cast;
 use crate::{
     block::{DirectionExt, Effect, flags, relative},
-    block_entity::{
-        BlockEntityData, StorageBlockEntity, StorageKind,
-        furnace::{Furnace, FurnaceKind},
-    },
+    block_entity::{BlockEntityData, StorageBlockEntity, StorageKind, furnace::FurnaceKind},
     container::{OpenContainer, container_sound_pos, is_chest_blocked_by, resolve_chest_pair},
     entity::{intersects, physics},
     player_data,
@@ -34,10 +31,45 @@ use crate::{
 pub(super) mod lock;
 
 impl Game {
+    #[cfg(test)]
     pub(super) fn place_container(&mut self, pos: BlockPos, stack: Option<&ItemStack>) {
+        self.furnish_block(pos, stack, false);
+    }
+
+    pub(super) fn furnish_block(
+        &mut self,
+        pos: BlockPos,
+        stack: Option<&ItemStack>,
+        builder: bool,
+    ) {
         let block = self.world.block(pos).block();
         if self.world.command_block(pos).is_some() {
             self.furnish_command_block(pos, stack);
+            return;
+        }
+        if let Some(stack) = stack
+            && let Some(ty) = block.data().block_entity_type()
+            && let Some(Some(rule)) = self.rules.placement.get(usize::from(ty.0))
+            && let Some(data) = rule.read(self.world.block(pos), pos, stack, builder)
+        {
+            use crate::block_entity::display::Contents;
+            use glowberry_data::property::{HAS_BOOK, HAS_RECORD};
+            let property = match &data {
+                BlockEntityData::Lectern(desk) if !desk.book.is_empty() => Some(HAS_BOOK),
+                BlockEntityData::Display(d) if matches!(&d.contents,Contents::Disc{item,..} if !item.is_empty()) => {
+                    Some(HAS_RECORD)
+                }
+                _ => None,
+            };
+            self.world.set_block_entity(pos, data);
+            if let Some(property) = property {
+                self.edit_blocks(|level| {
+                    let state = level.block(pos);
+                    if let Some(next) = state.with(property, true) {
+                        level.set_block(pos, next, flags::DEFAULT);
+                    }
+                });
+            }
             return;
         }
         if let Some(kind) = StorageKind::for_block(block) {
@@ -51,82 +83,9 @@ impl Game {
                     .get(glowberry_data::property::TRIGGERED)
                     == Some(true);
             }
-            if let Some(stack) = stack {
-                storage.unpack_item(stack);
-            }
             self.world
                 .set_block_entity(pos, BlockEntityData::Storage(storage));
-            return;
         }
-        let Some(stack) = stack else { return };
-        if block == glowberry_data::block::DECORATED_POT.block() {
-            let Some(BlockEntityData::Display(d)) =
-                self.world.block_entity_mut(pos).map(|be| &mut be.data)
-            else {
-                return;
-            };
-            if let Some(Some(glowberry_protocol::item::Component::Container(slots))) =
-                crate::enchantments::component(stack, "minecraft:container")
-                && let Some(Some(item)) = slots.first()
-            {
-                d.contents = crate::block_entity::display::Contents::pot(item.clone());
-            }
-            if let Some(sherds) = stack.to_nbt(|_| {}).and_then(|mut nbt| {
-                nbt.compound_mut("components")?
-                    .remove("minecraft:pot_decorations")
-            }) {
-                d.extra.insert("sherds", sherds);
-                self.send_block_entity(pos);
-            } else if crate::enchantments::component(stack, "minecraft:pot_decorations").is_none()
-                && let Some(default) = stack.item().default_component("minecraft:pot_decorations")
-            {
-                d.extra.insert("sherds", super::json_to_nbt(&default));
-                self.send_block_entity(pos);
-            }
-            return;
-        }
-        if tags::block::COPPER_GOLEM_STATUES.contains(block.0)
-            && let Some(Some(glowberry_protocol::item::Component::Text(name))) =
-                crate::enchantments::component(stack, "minecraft:custom_name")
-        {
-            self.name_statue(pos, name.clone());
-            return;
-        }
-        if tags::block::BEEHIVES.contains(block.0) {
-            if let Some(bees) = stack
-                .to_nbt(|_| {})
-                .and_then(|mut nbt| nbt.compound_mut("components")?.remove("minecraft:bees"))
-            {
-                let data = super::mobs::bees::hive_data(pos).with("bees", bees);
-                self.world
-                    .set_block_entity(pos, BlockEntityData::from_nbt(Box::new(data)));
-            }
-            return;
-        }
-        let mut metadata = crate::block_entity::container_metadata(stack);
-        if metadata.is_empty() {
-            return;
-        }
-        let entity = if let Some(kind) = FurnaceKind::from_id(block.name()) {
-            let mut furnace = Furnace::new(kind);
-            furnace.extra = metadata;
-            BlockEntityData::Furnace(Box::new(furnace))
-        } else if matches!(
-            block.name(),
-            "minecraft:beacon" | "minecraft:enchanting_table"
-        ) {
-            if block.name() == "minecraft:enchanting_table" {
-                metadata.remove("lock");
-            }
-            metadata.insert("id", block.name());
-            metadata.insert("x", pos.x);
-            metadata.insert("y", pos.y);
-            metadata.insert("z", pos.z);
-            BlockEntityData::from_nbt(Box::new(metadata))
-        } else {
-            return;
-        };
-        self.world.set_block_entity(pos, entity);
     }
 
     /// Locks check the main hand even when the off hand clicked. Check both

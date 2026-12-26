@@ -624,9 +624,7 @@ impl super::Game {
                             }
                         }
                         if item.stack.item().name().ends_with("shulker_box") {
-                            use crate::block_entity::{StorageBlockEntity, StorageKind};
-                            let mut storage = StorageBlockEntity::new(StorageKind::ShulkerBox);
-                            storage.unpack_item(&item.stack);
+                            let storage = crate::block::placed::unpack_shulker(&item.stack);
                             if let Some(extra) = storage.extra {
                                 if let Some(name) = extra.str("CustomName") {
                                     write!(line, " name={name}").unwrap();
