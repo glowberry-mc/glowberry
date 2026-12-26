@@ -93,6 +93,16 @@ impl Game {
                 silent: false,
             }),
         };
+        // Release riders in place before the blast. A later turn in this
+        // pass must move them with the impulse, not put them back on top.
+        let id = entity.id;
+        let riders: smallvec::SmallVec<[_; 2]> = self.entities.links.riders(id).collect();
+        for rider in riders {
+            self.unseat(rider);
+            if let Some(player) = self.players.iter_mut().find(|p| p.entity_id == rider) {
+                player.send_teleport(player.position, [0.; 2], super::riding::KEEP_ALL);
+            }
+        }
         self.explode(blast);
     }
 

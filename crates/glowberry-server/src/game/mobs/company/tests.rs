@@ -326,6 +326,10 @@ fn piglins_match_vanilla() {
             .any(|(_, verb, rest)| verb == "cmd" && rest.starts_with("damage "));
         let ticks = if name.starts_with("hunt_") && !scripted {
             ticks.min(30)
+        } else if name.starts_with("stand_") {
+            // The trace falls quiet once the pig is chosen. Allow the
+            // whole plot for our next look after the stand goes.
+            plot.ticks - 1
         } else {
             ticks
         };
@@ -505,4 +509,38 @@ fn only_willing_hunters_join_and_zoglins_pick_visible_prey() {
         );
         assert!(spells(&story, no, 40).is_empty(), "{case}: {story:?}");
     }
+}
+
+#[test]
+fn zoglin_passes_over_hidden_and_removed_stands() {
+    let (_dir, mut watch) = Watch::open();
+    let plots = plots(PLOTS);
+    for (case, first) in [
+        ("stand_near_Marker", "fights E2"),
+        ("stand_near_Invisible", "fights E2"),
+        ("stand_near_Invulnerable", "fights E2"),
+        ("stand_near_Small", "fights E1"),
+        ("stand_plain", "fights E1"),
+    ] {
+        let plot = plots.iter().find(|p| p.name == case).unwrap();
+        let story = play(&mut watch, plot, 0, 130);
+        let fights = spells(&story, "E0", 130);
+        assert_eq!(fights.first().unwrap().0, first, "{case}");
+        assert_eq!(fights.last().unwrap().0, "fights E2", "{case}");
+    }
+    // Kill the stand on a look tick, while its slot is still in the section.
+    let plot = plots.iter().find(|p| p.name == "stand_plain").unwrap();
+    watch.begin(plot, 0);
+    act(&mut watch, plot, 0);
+    let (hunter, stand, pig) = (watch.find("E0"), watch.find("E1"), watch.find("E2"));
+    let game = &mut watch.replay.game;
+    game.entities.discard(stand);
+    let mob = game.entities.mob_mut(hunter);
+    mob.ticks = (-mob.id).rem_euclid(20) as u32;
+    let hostile = mob.ty.hostile.as_ref().unwrap();
+    game.hostile_goal(hunter, hostile);
+    assert_eq!(
+        game.entities.mob(hunter).goal_target,
+        game.entities.mob(pig).id
+    );
 }

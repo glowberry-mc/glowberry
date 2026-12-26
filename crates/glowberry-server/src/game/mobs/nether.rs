@@ -382,30 +382,37 @@ impl Game {
         if mob.goal_target == 0 && !looks {
             return None;
         }
-        let mut victim = self.living_by_id(mob.goal_target).filter(|&foe| {
+        let distance = |foe: &Living| distance_squared(mob.pos, foe.position(self));
+        let eligible = |foe: &Living| {
+            use crate::entity::stand::Flags;
             foe.health(self) > 0.
-                && !matches!(foe, Living::Player(i) if !attackable(&self.players[i]))
-                && distance_squared(mob.pos, self.melee_target(foe).0.feet) <= range * range
-        });
+                && distance(foe) <= range * range
+                && match *foe {
+                    Living::Player(i) => attackable(&self.players[i]),
+                    Living::Mob(other) => !matches!(
+                        self.entities.mob(other).type_id.name(),
+                        ZOGLIN | "minecraft:creeper"
+                    ),
+                    Living::Stand(other) => {
+                        let stand = self.entities.stand(other);
+                        !stand.is(Flags::MARKER)
+                            && !stand.is(Flags::INVISIBLE)
+                            && !stand.is(Flags::INVULNERABLE)
+                    }
+                }
+        };
+        let mut victim = self.living_by_id(mob.goal_target).filter(eligible);
         if victim.is_none() && looks {
             let area = Aabb {
                 min: mob.pos.map(|v| v - range),
                 max: mob.pos.map(|v| v + range),
             };
-            victim = self
-                .attackable_in(slot, &area)
+            let mut nearby = self.attackable_in(slot, &area);
+            nearby.retain(|foe| eligible(foe));
+            nearby.sort_by(|a, b| distance(a).total_cmp(&distance(b)));
+            victim = nearby
                 .into_iter()
-                .filter_map(|foe| {
-                    if matches!(foe.entity_type(self).name(), ZOGLIN | "minecraft:creeper") {
-                        return None;
-                    }
-                    let (at, eyes, _) = self.melee_target(foe);
-                    let d = distance_squared(mob.pos, at.feet);
-                    (d <= range * range && super::hostile::sees(mob, eyes, &self.world))
-                        .then_some((d, foe))
-                })
-                .min_by(|a, b| a.0.total_cmp(&b.0))
-                .map(|(_, foe)| foe);
+                .find(|&foe| super::hostile::sees(mob, self.melee_target(foe).1, &self.world));
         }
         let id = victim.map_or(0, |foe| foe.id(self));
         let mob = self.entities.mob_mut(slot);
