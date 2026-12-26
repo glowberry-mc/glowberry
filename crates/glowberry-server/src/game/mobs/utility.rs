@@ -106,6 +106,9 @@ impl Game {
                 if let Some(text) = name(held) {
                     rename(&mut child, text, false);
                 }
+                if let Some(raised) = child.ty.hooks.raised {
+                    raised(&mut child, self.players[index].uuid.as_u128());
+                }
                 self.add_bred_mob(child);
             }
             Some(ItemAction::Hang | ItemAction::Cushion) | None => return false,

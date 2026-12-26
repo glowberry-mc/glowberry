@@ -21,9 +21,9 @@ pub use fire::burning_at;
 pub(crate) mod brushable;
 pub(crate) mod ice;
 mod plants;
-pub(crate) use plants::bee_growth;
 #[cfg(test)]
 pub(crate) use plants::grow_test_tree;
+pub(crate) use plants::{bee_growth, berries::pick_berries};
 pub mod portal;
 pub(crate) use glowberry_block_updates::block::vanilla::rails;
 pub(in crate::block) mod redstone;

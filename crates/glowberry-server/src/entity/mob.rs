@@ -610,13 +610,15 @@ pub(crate) struct EggRaid {
 }
 
 /// How a mob picks up ground items when `CanPickUpLoot` is enabled.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug)]
 pub enum EquipmentPickup {
     /// Standard living mob gear comparison, replacement and mainhand fallback.
     Standard,
     /// Piglin gear rules: prefers gold over non-gold and leaves `#piglin_loved`
     /// items to the admiration path.
     Piglin,
+    /// Decides for itself about each thing within reach.
+    By(fn(&mut crate::game::Game, super::Slot, super::Slot)),
     /// Uses a dedicated pickup path or ignores dropped equipment.
     None,
 }
@@ -705,7 +707,8 @@ pub struct MobHooks {
     pub pockets: usize,
     pub(crate) item_use: Option<ItemUse>,
     pub avoids: Option<(f64, &'static [vanilla::companions::Companion])>,
-    pub prey: &'static [&'static str],
+    /// Whom a wild one hunts.
+    pub prey: Option<fn(&Mob, &crate::world::World) -> bool>,
     /// Attribute bases derived from inline state unless explicitly overridden.
     pub scaled_attributes: &'static [ScaledAttribute],
 
@@ -746,6 +749,10 @@ pub struct MobHooks {
     /// Never counts as young, whatever its age, so its egg does nothing for
     /// an adult.
     pub no_young: bool,
+    /// Shows when it goes for somebody, though it isn't hostile.
+    pub snarls: bool,
+    /// Won't follow its food about.
+    pub untempted: bool,
     /// The equipment slot that keeps the sun off a mob that burns in it.
     pub sunshade: &'static str,
     /// Falls hurt this much less.
@@ -794,6 +801,8 @@ pub struct MobHooks {
     /// Decide whether an airborne mob has cleared a path node.
     pub airborne_waypoint: Option<fn(&Mob, BlockPos) -> bool>,
     pub voice_volume: f32,
+    /// Takes over from its ambient sound now and then. Returns whether it did.
+    pub(crate) cry: Option<fn(&mut crate::game::Game, super::Slot) -> bool>,
     /// The volume and base pitch of its young, when they aren't just higher.
     pub young_voice: Option<(f32, f32)>,
     pub sound: Option<fn(&Mob, MobSound) -> &'static str>,
@@ -818,6 +827,8 @@ pub struct MobHooks {
     pub scoop: Option<&'static Scoop>,
     /// Runs as a baby is born to a parent.
     pub born: Option<fn(&mut Mob)>,
+    /// Runs on a baby out of the spawn egg of the player with this UUID.
+    pub raised: Option<fn(&mut Mob, u128)>,
     /// Runs as a baby grows up.
     pub grown: Option<fn(&mut Mob)>,
     /// Whether it can stay under water for as long as it likes.
@@ -902,6 +913,12 @@ pub struct MobHooks {
     /// Climbs whatever it walks into, as a spider does.
     pub climbs_walls: bool,
     pub ignores_webs: bool,
+    /// Only its kind of floor and the light matter where it spawns, whatever
+    /// else is there as long as it fits.
+    pub spawns_anywhere: bool,
+    /// Berry bushes neither slow nor scratch it, and its routes go straight
+    /// through whatever pricks.
+    pub ignores_bushes: bool,
     /// Only looks for a target in the dark, sometimes gives one up in bright
     /// light and turns on a player who hurts it, as spiders do.
     pub shy_in_light: bool,
@@ -1052,7 +1069,7 @@ impl MobHooks {
         mount: None,
         pockets: 0,
         avoids: None,
-        prey: &[],
+        prey: None,
 
         boss_bar: None,
         immune: None,
@@ -1084,6 +1101,8 @@ impl MobHooks {
         grazes: false,
         clutch: None,
         no_young: false,
+        snarls: false,
+        untempted: false,
         sunshade: "head",
         fall_cushion: 0.,
         eating_volume: 1.,
@@ -1095,6 +1114,7 @@ impl MobHooks {
         adjacent_visits: false,
         airborne_waypoint: None,
         voice_volume: 1.0,
+        cry: None,
         young_voice: None,
         after_move: None,
         ridden: None,
@@ -1124,6 +1144,7 @@ impl MobHooks {
         dispensed: None,
         scoop: None,
         born: None,
+        raised: None,
         grown: None,
         holds_breath: None,
         breaks_doors: false,
@@ -1166,6 +1187,8 @@ impl MobHooks {
         split: None,
         climbs_walls: false,
         ignores_webs: false,
+        spawns_anywhere: false,
+        ignores_bushes: false,
         shy_in_light: false,
         leap: None,
         persistent: None,
@@ -1212,6 +1235,7 @@ impl MobType {
                 | vanilla::mounts::Kind::Mule,
             ) => glowberry_data::tags::item::HORSE_TEMPT_ITEMS.contains(item.0),
             Some(k) if k.llama() => glowberry_data::tags::item::LLAMA_TEMPT_ITEMS.contains(item.0),
+            _ if self.hooks.untempted => false,
             _ => self.tempt_item.is_some_and(|name| item.name() == name) || self.is_food(item),
         }
     }
@@ -1585,6 +1609,10 @@ pub enum Pursuit {
         speed: f64,
     },
     Melee,
+    /// The same, at a pace of its own.
+    Chase {
+        speed: f64,
+    },
     Ranged,
     Strafe {
         backwards: bool,
@@ -2262,7 +2290,7 @@ impl Mob {
     fn land(&mut self, terrain: &dyn Terrain, dy: f64, in_lava: bool, result: &mut MobTick) {
         // Entering a bush and landing can be the same move. Only that
         // move still counts towards damage and trampling.
-        if self.fall > 0.0 && terrain.in_berry_bush(self.bbox()) {
+        if self.fall > 0.0 && !self.ty.hooks.ignores_bushes && terrain.in_berry_bush(self.bbox()) {
             self.fall = 0.0;
         }
         let distance = self.fall + (-dy).max(0.0);

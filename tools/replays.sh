@@ -176,6 +176,8 @@ plots allay-deliveries 'allays allay-deliveries' GLOWBERRY_ALLAY_DELIVERIES deli
 plots sniffers sniffers GLOWBERRY_SNIFFER_TRACE matches_vanilla_sniffer_trace
 plots sniffer-habits 'sniffers sniffer-habits' GLOWBERRY_SNIFFER_HABITS sniffers_keep_vanilla_habits
 plots goats goats GLOWBERRY_GOAT_TRACE matches_vanilla_goat_trace
+plots foxes foxes GLOWBERRY_FOX_TRACE matches_vanilla_fox_trace
+plots fox-habits 'foxes fox-habits' GLOWBERRY_FOX_HABITS foxes_keep_vanilla_habits
 plots happy-ghasts happy-ghasts GLOWBERRY_HAPPY_GHAST_TRACE matches_vanilla_happy_ghast_trace
 plots happy-ghast-idle 'happy-ghasts happy-ghast-idle' GLOWBERRY_HAPPY_GHAST_IDLE idle_happy_ghasts_drift_like_vanilla
 plots gear 'happy-ghasts gear' GLOWBERRY_GEAR_TRACE gear_matches_vanilla
@@ -223,6 +225,7 @@ spawn trader-spawns GLOWBERRY_TRADER_TRACE replay_trader
 spawn phantoms GLOWBERRY_PHANTOM_TRACE phantom_spawns_match_vanilla
 spawn bat-spawns GLOWBERRY_BAT_SPAWNS bat_spawns_match_vanilla
 spawn rabbit-spawns GLOWBERRY_RABBIT_SPAWNS rabbit_spawns
+spawn wildlife-spawns GLOWBERRY_WILDLIFE_SPAWNS wildlife_spawns
 spawn guardian-spawns GLOWBERRY_GUARDIAN_SPAWNS guardian_placement
 add bat-plots 'for m in bat-dark bat-floor bat-night3; do tools/mob-probe/run.sh $D/$m $m; done; cat $D/bat-*/mobs.txt > $D/plots.txt' 'GLOWBERRY_BAT_PLOTS=$D/plots.txt' bat_plots_match_vanilla
 add surface-scan 'tools/spawn-probe/run.sh surface-scan $D' 'GLOWBERRY_SPAWN_SCAN=$D/spawn-chunks.txt' spiral_covers_the_square_once

@@ -1,0 +1,731 @@
+# Foxes, for TrialProbe. Player 0 is 00000000-0000-0000-0000-000000000001. When a
+# fox starts on something is a matter of chance, so the replay gives each plot a
+# few tries and compares what follows from there. The first plot sets the rules
+# for the rest.
+
+# Stalking, pouncing and running prey down
+
+each 11.5 13.5
+case run_% 200
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd gamerule advance_time false
+0 cmd gamerule advance_weather false
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd summon chicken 8.5 160 % {NoAI:1b}
+2 cmd summon fox 8.5 160 8.5 {}
+
+each tropical_fish
+case run_% 200
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd summon % 8.5 160 15.5 {NoAI:1b}
+2 cmd summon fox 8.5 160 8.5 {}
+
+each turtle
+case run_young_% 200
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd summon % 8.5 160 15.5 {NoAI:1b,Age:-24000}
+2 cmd summon fox 8.5 160 8.5 {}
+
+each 15.5 22.5
+case hunt_% 200
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd summon chicken 8.5 160 % {NoAI:1b}
+2 cmd summon fox 8.5 160 8.5 {}
+
+each rabbit pig parrot turtle
+case hunt_% 200
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd summon % 8.5 160 15.5 {NoAI:1b}
+2 cmd summon fox 8.5 160 8.5 {}
+
+case hunt_snow_fox 200
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd summon chicken 8.5 160 15.5 {NoAI:1b}
+2 cmd summon fox 8.5 160 8.5 {Type:"snow"}
+
+case hunt_young_fox 200
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd summon chicken 8.5 160 15.5 {NoAI:1b}
+2 cmd summon fox 8.5 160 8.5 {Age:-24000}
+
+case hunt_wall 80
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd summon chicken 8.5 160 15.5 {NoAI:1b}
+0 cmd fill 0 160 13 16 163 13 stone
+2 cmd summon fox 8.5 160 8.5 {}
+
+case run_under_roof 200
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd summon chicken 8.5 160 15.5 {NoAI:1b}
+0 cmd fill 0 162 0 16 162 30 stone
+2 cmd summon fox 8.5 160 8.5 {}
+
+case pool_turtle 200
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd fill 6 160 14 10 160 18 oak_sign
+0 cmd fill 7 160 15 9 160 17 water
+0 cmd summon turtle 8.5 160 15.5 {NoAI:1b,Age:-24000}
+2 cmd summon fox 8.5 160 8.5 {}
+
+each 50 76
+case moved_% 200
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd summon chicken 8.5 160 15.5 {NoAI:1b}
+2 cmd summon fox 8.5 160 8.5 {}
+% shove E0 8.5 160 20.5
+
+case moved_early 140
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd summon chicken 8.5 160 15.5 {NoAI:1b}
+2 cmd summon fox 8.5 160 8.5 {}
+25 shove E0 8.5 160 22.5
+
+each 161 164
+case over_% 120
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd summon chicken 8.5 160 15.5 {NoAI:1b}
+2 cmd summon fox 8.5 160 8.5 {}
+20 cmd fill 0 % 13 16 % 13 glass
+
+each 163 164
+case under_% 120
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd summon chicken 8.5 160 15.5 {NoAI:1b}
+2 cmd summon fox 8.5 160 8.5 {}
+20 cmd fill 0 % 0 16 % 30 glass
+
+each 1 3
+case snow_% 200
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd summon chicken 8.5 160 15.5 {NoAI:1b}
+0 cmd fill 0 160 9 16 160 16 snow[layers=%]
+2 cmd summon fox 8.5 160 8.5 {}
+
+each snow air
+case miss_% 110
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd summon chicken 8.5 160 15.5 {NoAI:1b}
+0 cmd fill 0 160 9 16 160 16 %
+2 cmd summon fox 8.5 160 8.5 {}
+45 shove E0 8.5 160 30.5
+
+# Things on the ground
+
+case item_shy 200
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+2 cmd summon item 8.5 160 13.5 {Item:{id:apple,count:1},PickupDelay:0s}
+3 cmd summon fox 8.5 160 8.5 {}
+
+case item_grief 200
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd gamerule mob_griefing false
+2 cmd summon item 8.5 160 13.5 {Item:{id:apple,count:1},PickupDelay:0s}
+3 cmd summon fox 8.5 160 8.5 {CanPickUpLoot:1b}
+
+each iron_helmet apple
+case item_% 450
+0 fresh
+0 cmd gamerule mob_griefing true
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+2 cmd summon item 8.5 160 13.5 {Item:{id:%,count:1},PickupDelay:0s}
+3 cmd summon fox 8.5 160 8.5 {CanPickUpLoot:1b}
+
+case item_young 450
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+2 cmd summon item 8.5 160 13.5 {Item:{id:apple,count:1},PickupDelay:0s}
+3 cmd summon fox 8.5 160 8.5 {CanPickUpLoot:1b,Age:-24000}
+
+case item_seated 60
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+2 cmd summon item 8.5 160 13.5 {Item:{id:apple,count:1},PickupDelay:0s}
+3 cmd summon fox 8.5 160 8.5 {CanPickUpLoot:1b,Sitting:1b}
+
+case item_nearest 450
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+2 cmd summon item 8.5 160 14.5 {Item:{id:apple,count:1},PickupDelay:0s}
+2 cmd summon item 8.5 160 11.5 {Item:{id:beef,count:1},PickupDelay:0s}
+3 cmd summon fox 8.5 160 8.5 {CanPickUpLoot:1b}
+
+case item_far 100
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+2 cmd summon item 8.5 160 18.5 {Item:{id:apple,count:1},PickupDelay:0s}
+3 cmd summon fox 8.5 160 8.5 {CanPickUpLoot:1b}
+
+each stone beef
+case swap_% 60
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd fill 7 160 7 9 162 9 glass hollow
+20 cmd summon item 8.5 160 8.5 {Item:{id:apple,count:2},PickupDelay:0s}
+3 cmd summon fox 8.5 160 8.5 {CanPickUpLoot:1b,equipment:{mainhand:{id:%,count:1}}}
+
+case swap_sword 60
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd fill 7 160 7 9 162 9 glass hollow
+20 cmd summon item 8.5 160 8.5 {Item:{id:iron_sword,count:1},PickupDelay:0s}
+3 cmd summon fox 8.5 160 8.5 {CanPickUpLoot:1b,equipment:{mainhand:{id:stick,count:1}}}
+
+case swap_many 60
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd fill 7 160 7 9 162 9 glass hollow
+3 cmd summon fox 8.5 160 8.5 {CanPickUpLoot:1b}
+20 cmd summon item 8.5 160 8.5 {Item:{id:apple,count:5},PickupDelay:0s,Motion:[0.0,0.2,0.0]}
+
+each air sweet_berry_bush[age=1] cobweb
+case gap_% 450
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd fill -16 160 11 32 162 11 stone
+0 cmd fill 8 160 11 8 162 11 air
+0 cmd setblock 8 159 11 grass_block
+0 cmd setblock 8 160 11 %
+2 cmd summon item 8.5 160 14.5 {Item:{id:apple,count:1},PickupDelay:0s}
+3 cmd summon fox 8.5 160 8.5 {CanPickUpLoot:1b}
+
+# Meals
+
+each apple honey_bottle suspicious_stew spider_eye stick cake
+case eat_% 620
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd fill 7 160 7 9 162 9 glass hollow
+2 cmd summon fox 8.5 160 8.5 {Health:5f,equipment:{mainhand:{id:%,count:1}}}
+
+case eat_many 1220
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd fill 7 160 7 9 162 9 glass hollow
+2 cmd summon fox 8.5 160 8.5 {equipment:{mainhand:{id:apple,count:3}}}
+
+# Berries
+
+each 0 2 3
+case bush_% 320
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd setblock 8 159 13 grass_block
+0 cmd setblock 8 160 13 sweet_berry_bush[age=%]
+2 cmd summon fox 8.5 160 8.5 {CanPickUpLoot:1b}
+
+case bush_held 320
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd setblock 8 159 13 grass_block
+0 cmd setblock 8 160 13 sweet_berry_bush[age=3]
+2 cmd summon fox 8.5 160 8.5 {CanPickUpLoot:1b,equipment:{mainhand:{id:stone,count:1}}}
+
+case bush_grief 300
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd gamerule mob_griefing false
+0 cmd setblock 8 159 13 grass_block
+0 cmd setblock 8 160 13 sweet_berry_bush[age=3]
+2 cmd summon fox 8.5 160 8.5 {CanPickUpLoot:1b}
+
+case bush_cactus 100
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd setblock 8 160 11 cactus strict
+2 cmd summon item 8.5 160 14.5 {Item:{id:apple,count:1},PickupDelay:0s}
+3 cmd summon fox 8.5 160 8.5 {CanPickUpLoot:1b}
+
+each 161
+case vine_% 320
+0 fresh
+0 cmd gamerule mob_griefing true
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd setblock 8 162 13 stone
+0 cmd setblock 8 % 13 cave_vines[berries=true]
+2 cmd summon fox 8.5 160 8.5 {CanPickUpLoot:1b}
+
+case vine 320
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd setblock 8 161 13 stone
+0 cmd setblock 8 160 13 cave_vines[berries=true]
+2 cmd summon fox 8.5 160 8.5 {CanPickUpLoot:1b}
+
+# Naps
+
+case nap 400
+0 fresh
+0 cmd time set noon
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 cmd fill 6 163 6 10 163 10 stone
+0 cmd fill 7 160 7 9 162 9 glass hollow
+0 settle
+2 cmd summon fox 8.5 160 8.5 {}
+
+case nap_night 400
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 cmd fill 6 163 6 10 163 10 stone
+0 cmd fill 7 160 7 9 162 9 glass hollow
+0 settle
+2 cmd summon fox 8.5 160 8.5 {}
+
+case nap_open 400
+0 fresh
+0 cmd time set noon
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 cmd fill 7 160 7 9 162 9 glass hollow
+0 settle
+2 cmd summon fox 8.5 160 8.5 {}
+
+case nap_dim 400
+0 fresh
+0 cmd time set noon
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd fill -4 163 -4 20 163 20 stone
+0 cmd fill 7 160 7 9 162 9 glass hollow
+0 settle
+2 cmd summon fox 8.5 160 8.5 {}
+
+each cow armor_stand fox
+case nap_near_% 400
+0 fresh
+0 cmd time set noon
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 cmd fill 6 163 6 10 163 10 stone
+0 cmd fill 7 160 7 9 162 9 glass hollow
+0 settle
+2 cmd summon fox 8.5 160 8.5 {}
+0 cmd summon % 8.5 160 14.5 {NoAI:1b}
+
+each 20.0 21.5
+case nap_player_% 400
+0 fresh
+0 cmd time set noon
+0 mode 0 survival
+0 at 0 8.5 160 %
+0 at 1 8.5 165 1.5
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 cmd fill 6 163 6 10 163 10 stone
+0 cmd fill 7 160 7 9 162 9 glass hollow
+0 settle
+2 cmd summon fox 8.5 160 8.5 {}
+
+case nap_trusted 400
+0 fresh
+0 cmd time set noon
+0 mode 0 survival
+0 at 0 8.5 160 14.5
+0 at 1 8.5 165 1.5
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 cmd fill 6 163 6 10 163 10 stone
+0 cmd fill 7 160 7 9 162 9 glass hollow
+0 settle
+2 cmd summon fox 8.5 160 8.5 {Trusted:[[I;0,0,0,1]]}
+
+case nap_sneak 400
+0 fresh
+0 cmd time set noon
+0 mode 0 survival
+0 at 0 8.5 160 14.5
+0 at 1 8.5 165 1.5
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 cmd fill 6 163 6 10 163 10 stone
+0 cmd fill 7 160 7 9 162 9 glass hollow
+0 settle
+0 sneak 0 true
+2 cmd summon fox 8.5 160 8.5 {}
+300 sneak 0 false
+
+case wake_roof 400
+0 fresh
+0 cmd time set noon
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 cmd fill 6 163 6 10 163 10 stone
+0 cmd fill 7 160 7 9 162 9 glass hollow
+0 settle
+2 cmd summon fox 8.5 160 8.5 {}
+300 cmd fill 6 163 6 10 163 10 air
+
+case wake_storm 400
+0 fresh
+0 cmd time set noon
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 cmd fill 6 163 6 10 163 10 stone
+0 cmd fill 7 160 7 9 162 9 glass hollow
+0 settle
+2 cmd summon fox 8.5 160 8.5 {}
+300 cmd weather thunder
+399 cmd weather clear
+
+case wake_hit 400
+0 fresh
+0 cmd time set noon
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd fill -16 159 -16 32 159 32 grass_block
+0 cmd fill 6 163 6 10 163 10 stone
+0 cmd fill 7 160 7 9 162 9 glass hollow
+0 settle
+2 cmd summon fox 8.5 160 8.5 {}
+300 cmd damage @e[type=fox,limit=1] 1 mob_attack
+
+# Whom it flees and whom it defends
+
+each 24.0 27.5
+case flee_player_% 40
+0 fresh
+0 cmd time set midnight
+0 mode 0 survival
+0 at 0 8.5 160 %
+0 at 1 8.5 165 1.5
+2 cmd summon fox 8.5 160 8.5 {}
+
+each creative spectator
+case flee_% 100
+0 fresh
+0 cmd time set midnight
+0 mode 0 %
+0 at 0 8.5 160 12.5
+0 at 1 8.5 165 1.5
+2 cmd summon fox 8.5 160 8.5 {}
+
+case flee_trusted 100
+0 fresh
+0 cmd time set midnight
+0 mode 0 survival
+0 at 0 8.5 160 12.5
+0 at 1 8.5 165 1.5
+2 cmd summon fox 8.5 160 8.5 {Trusted:[[I;0,0,0,1]]}
+
+each 16.0 19.5
+case flee_wolf_% 40
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+2 cmd summon fox 8.5 160 8.5 {}
+0 cmd summon wolf 8.5 160 % {NoAI:1b}
+
+case flee_wolf_tame 200
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+2 cmd summon fox 8.5 160 8.5 {}
+0 cmd summon wolf 8.5 160 13.5 {NoAI:1b,Owner:[I;0,0,0,3]}
+
+case flee_wolf_wall 200
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd fill -16 160 11 32 163 11 stone
+2 cmd summon fox 8.5 160 8.5 {}
+0 cmd summon wolf 8.5 160 13.5 {NoAI:1b}
+
+case flee_punch 100
+0 fresh
+0 cmd time set midnight
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+0 at 1 8.5 165 1.5
+2 cmd summon fox 8.5 160 8.5 {}
+4 punch 0 fox
+
+# In the open, so that only the sneaking keeps it there
+case flee_sneak 80
+0 fresh
+0 cmd time set midnight
+0 mode 0 survival
+0 at 0 8.5 160 12.5
+0 at 1 8.5 165 1.5
+0 sneak 0 true
+2 cmd summon fox 8.5 160 8.5 {}
+80 sneak 0 false
+
+case guard 200
+0 fresh
+0 cmd time set midnight
+0 mode 0 survival
+0 at 0 8.5 160 15.5
+0 at 1 8.5 165 1.5
+20 cmd summon zombie 8.5 160 14.4 {attributes:[{id:movement_speed,base:0}],PersistenceRequired:1b,equipment:{head:{id:iron_helmet}}}
+2 cmd summon fox 8.5 160 8.5 {Trusted:[[I;0,0,0,1]]}
+
+case guard_young 200
+0 fresh
+0 cmd time set midnight
+0 mode 0 survival
+0 at 0 8.5 160 15.5
+0 at 1 8.5 165 1.5
+20 cmd summon zombie 8.5 160 14.4 {attributes:[{id:movement_speed,base:0}],PersistenceRequired:1b,equipment:{head:{id:iron_helmet}}}
+2 cmd summon fox 8.5 160 8.5 {Trusted:[[I;0,0,0,1]],Age:-24000}
+
+case guard_seated 200
+0 fresh
+0 cmd time set midnight
+0 mode 0 survival
+0 at 0 8.5 160 15.5
+0 at 1 8.5 165 1.5
+20 cmd summon zombie 8.5 160 14.4 {attributes:[{id:movement_speed,base:0}],PersistenceRequired:1b,equipment:{head:{id:iron_helmet}}}
+2 cmd summon fox 8.5 160 8.5 {Trusted:[[I;0,0,0,1]],Sitting:1b}
+
+case guard_wild 200
+0 fresh
+0 cmd time set midnight
+0 mode 0 survival
+0 at 0 8.5 160 15.5
+0 at 1 8.5 165 1.5
+20 cmd summon zombie 8.5 160 14.4 {attributes:[{id:movement_speed,base:0}],PersistenceRequired:1b,equipment:{head:{id:iron_helmet}}}
+2 cmd summon fox 8.5 160 8.5 {Trusted:[[I;0,0,0,2]],Sitting:1b}
+
+# It only defends against a foe it can see within 32 blocks
+each 35.5 50.5
+case guard_far_% 200
+0 fresh
+0 cmd time set midnight
+0 mode 0 survival
+0 at 0 8.5 160 %
+0 at 1 8.5 165 8.5
+0 cmd fill 0 159 30 16 159 63 stone
+2 cmd summon fox 8.5 160 8.5 {Trusted:[[I;0,0,0,1]]}
+20 cmd execute at P0 run summon zombie ~ ~ ~-1.1 {attributes:[{id:movement_speed,base:0}],PersistenceRequired:1b,equipment:{head:{id:iron_helmet}}}
+199 cmd fill 0 159 33 16 159 63 air
+
+case guard_glass 200
+0 fresh
+0 cmd time set midnight
+0 mode 0 survival
+0 at 0 8.5 160 15.5
+0 at 1 8.5 165 1.5
+0 cmd fill 7 160 7 9 162 9 glass hollow
+2 cmd summon fox 8.5 160 8.5 {Trusted:[[I;0,0,0,1]]}
+20 cmd summon zombie 8.5 160 14.4 {attributes:[{id:movement_speed,base:0}],PersistenceRequired:1b,equipment:{head:{id:iron_helmet}}}
+
+# Harm
+
+each 165 166 170
+case fall_% 60
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+2 cmd summon fox 8.5 % 8.5 {}
+
+each Age:0 Age:-24000
+case die_% 40
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd fill 7 160 7 9 162 9 glass hollow
+3 cmd summon fox 8.5 160 8.5 {equipment:{mainhand:{id:stone,count:5}},%}
+20 cmd damage @e[type=fox,limit=1] 100 player_attack by P0
+
+case die_rules 40
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd gamerule mob_drops false
+0 cmd fill 7 160 7 9 162 9 glass hollow
+3 cmd summon fox 8.5 160 8.5 {equipment:{mainhand:{id:stone,count:5}}}
+20 cmd damage @e[type=fox,limit=1] 100 player_attack by P0
+
+case die_totem 40
+0 fresh
+0 cmd gamerule mob_drops true
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd fill 7 160 7 9 162 9 glass hollow
+3 cmd summon fox 8.5 160 8.5 {equipment:{mainhand:{id:totem_of_undying,count:1}}}
+20 cmd damage @e[type=fox,limit=1] 100 player_attack by P0
+
+# What other hunters make of foxes and the rest of their prey
+
+each fox rabbit chicken turtle
+case prey_wolf_% 160
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd summon % 8.5 160 11.5 {NoAI:1b,Health:20f}
+2 cmd summon wolf 8.5 160 8.5
+
+each turtle
+case prey_wolf_young_% 160
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd summon % 8.5 160 11.5 {NoAI:1b,Health:20f,Age:-24000}
+2 cmd summon wolf 8.5 160 8.5
+
+each fox rabbit chicken turtle
+case prey_cat_% 160
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd summon % 8.5 160 11.5 {NoAI:1b,Health:20f}
+2 cmd summon cat 8.5 160 8.5
+
+each turtle
+case prey_cat_young_% 160
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd summon % 8.5 160 11.5 {NoAI:1b,Health:20f,Age:-24000}
+2 cmd summon cat 8.5 160 8.5
+
+each fox rabbit chicken turtle
+case prey_ocelot_% 160
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd summon % 8.5 160 11.5 {NoAI:1b,Health:20f}
+2 cmd summon ocelot 8.5 160 8.5
+
+each turtle
+case prey_ocelot_young_% 160
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd summon % 8.5 160 11.5 {NoAI:1b,Health:20f,Age:-24000}
+2 cmd summon ocelot 8.5 160 8.5
+
+# What a weapon in its mouth does, and one in another mob's hand
+
+each looting fire_aspect
+case kill_% 240
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd summon chicken 8.5 160 13.5 {NoAI:1b,Health:4f}
+2 cmd summon fox 8.5 160 8.5 {equipment:{mainhand:{id:stick,count:1,components:{"minecraft:enchantments":{"minecraft:%":200}}}}}
+
+each looting fire_aspect
+case kill_axe_% 120
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd summon cow 8.5 160 11.5 {NoAI:1b}
+2 cmd summon vindicator 8.5 160 8.5 {Johnny:1b,equipment:{mainhand:{id:iron_axe,count:1,components:{"minecraft:enchantments":{"minecraft:%":200}}}}}
+
+each fire_aspect
+case kill_sword_% 50
+0 fresh
+0 cmd time set midnight
+0 at 0 8.5 165 1.5
+0 at 1 8.5 165 1.5
+0 cmd summon villager 8.5 160 10.5 {NoAI:1b}
+2 cmd summon zombie 8.5 160 8.5 {equipment:{mainhand:{id:iron_sword,count:1,components:{"minecraft:enchantments":{"minecraft:%":2}}}}}

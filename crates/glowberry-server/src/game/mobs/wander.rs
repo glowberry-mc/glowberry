@@ -65,6 +65,32 @@ impl Game {
         other
     }
 
+    /// Ten guesses at somewhere on the far side of whoever is at `from`.
+    pub(super) fn escape_from(
+        &mut self,
+        slot: Slot,
+        from: [f64; 3],
+        [across, up]: [i32; 2],
+    ) -> Option<BlockPos> {
+        let mob = self.entities.mob(slot);
+        let (pos, start) = (mob.pos, block_at(mob.pos));
+        let away = (pos[2] - from[2]).atan2(pos[0] - from[0]);
+        (0..10).find_map(|_| {
+            let angle = away + (self.rng.next_f64() - 0.5) * std::f64::consts::PI;
+            let far = self.rng.next_f64().sqrt() * f64::from(across) * std::f64::consts::SQRT_2;
+            let [x, z] = [angle.cos() * far, angle.sin() * far].map(|n| n.floor() as i32);
+            let y = self.rng.between(-i64::from(up), up.into()) as i32;
+            if x.abs() > across || z.abs() > across {
+                return None;
+            }
+            let guess = BlockPos::new(start.x + x, start.y + y, start.z + z);
+            let at = self.pathfinder.surfaces(&self.world, mob, guess)?;
+            let feet = [at.x, at.y, at.z].map(|n| f64::from(n) + 0.5);
+            let farther = distance_squared(feet, from) >= distance_squared(pos, from);
+            (farther && (at.y - start.y).abs() <= up).then_some(at)
+        })
+    }
+
     pub(super) fn sets_off(&mut self, slot: Slot, to: BlockPos, errand: Errand) -> bool {
         let mob = self.entities.mob_mut(slot);
         mob.set_off(&self.world, &mut self.pathfinder, to, errand)

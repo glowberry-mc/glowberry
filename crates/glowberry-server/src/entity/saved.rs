@@ -2263,7 +2263,11 @@ fn doubles(nbt: &Compound, key: &str) -> Option<[f64; 3]> {
 }
 
 pub(crate) fn read_uuid(nbt: &Compound, key: &str) -> Option<u128> {
-    let words: &[i32; 4] = nbt.int_array(key)?.try_into().ok()?;
+    uuid_from_words(nbt.int_array(key)?)
+}
+
+pub(crate) fn uuid_from_words(words: &[i32]) -> Option<u128> {
+    let words: &[i32; 4] = words.try_into().ok()?;
     Some(
         words
             .iter()

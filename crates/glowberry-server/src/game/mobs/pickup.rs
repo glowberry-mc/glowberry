@@ -45,7 +45,7 @@ impl Game {
         let mob = self.entities.mob(slot);
         let mode = mob.ty.hooks.equipment_pickup;
         if !self.entities.has_items()
-            || mode == EquipmentPickup::None
+            || matches!(mode, EquipmentPickup::None)
             || mob.health <= 0.0
             || !mob.picks_up_loot()
             || !self
@@ -64,16 +64,22 @@ impl Game {
         self.entities
             .visit_items_in(&bounds, |item_slot| candidates.push(item_slot));
         for item_slot in candidates {
-            self.try_pick_up_item(slot, item_slot, mode);
+            let item = self.entities.item(item_slot);
+            if item.removed || item.pickup_delay != 0 || item.stack.is_empty() {
+                continue;
+            }
+            if let EquipmentPickup::By(take) = mode {
+                take(self, slot, item_slot);
+            } else {
+                self.try_pick_up_item(slot, item_slot, mode);
+            }
         }
     }
 
     fn try_pick_up_item(&mut self, slot: Slot, item_slot: Slot, mode: EquipmentPickup) {
         let item = self.entities.item(item_slot);
-        if item.removed || item.pickup_delay != 0 || item.stack.is_empty() {
-            return;
-        }
-        if mode == EquipmentPickup::Piglin && tags::item::PIGLIN_LOVED.contains(item.stack.item().0)
+        if matches!(mode, EquipmentPickup::Piglin)
+            && tags::item::PIGLIN_LOVED.contains(item.stack.item().0)
         {
             return;
         }
@@ -89,7 +95,7 @@ impl Game {
             if network_slot != 0 {
                 equip_sound = Some(wearable_sound(wearable.as_ref()));
             }
-        } else if mode != EquipmentPickup::Piglin && matches!(kind, SlotKind::Armour(_)) {
+        } else if !matches!(mode, EquipmentPickup::Piglin) && matches!(kind, SlotKind::Armour(_)) {
             // Rejected armour still goes into mainhand when it beats the held item.
             let main_held = mob.equipment("mainhand");
             if !can_replace(mob, mode, SlotKind::Mainhand, &item.stack, &main_held) {
@@ -202,7 +208,7 @@ fn can_replace(
     if kind == SlotKind::Offhand {
         return false;
     }
-    if mode == EquipmentPickup::Piglin
+    if matches!(mode, EquipmentPickup::Piglin)
         && tags::item::PIGLIN_LOVED.contains(held.item().0)
         && !mob
             .ty

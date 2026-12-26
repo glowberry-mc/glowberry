@@ -306,6 +306,8 @@ struct Placement {
     floor: TagKey,
     motion_blocking: bool,
     animal_light: bool,
+    /// Skips the basic ground placement.
+    anywhere: bool,
 }
 
 enum Attempt {
@@ -324,6 +326,7 @@ impl Placement {
             floor,
             motion_blocking: false,
             animal_light: true,
+            anywhere: false,
         }
     }
 
@@ -338,6 +341,7 @@ impl Placement {
                     floor: ground_tag,
                     motion_blocking: mob.hooks().treetops,
                     animal_light: true,
+                    anywhere: mob.hooks().spawns_anywhere,
                 },
                 _ => Self {
                     animal_light: false,
@@ -347,7 +351,6 @@ impl Placement {
         }
         match entity.name() {
             "minecraft:armadillo" => Self::ground(0.7, 0.65, tags::block::ARMADILLO_SPAWNABLE_ON),
-            "minecraft:fox" => Self::ground(0.6, 0.7, tags::block::FOXES_SPAWNABLE_ON),
             "minecraft:panda" => Self::ground(1.3, 1.25, ANIMALS),
             "minecraft:polar_bear" => {
                 Self::ground(1.4, 1.4, tags::block::POLAR_BEARS_SPAWNABLE_ON_ALTERNATE)
@@ -365,7 +368,7 @@ impl Placement {
         let (cx, cz) = (centre_x.floor() as usize, centre_z.floor() as usize);
         let y = chunk.height(map, x as usize, z as usize);
         let raw_below = chunk.block(x as usize, y - 1, z as usize);
-        if y <= MIN_Y || !physics::is_full_block(raw_below) {
+        if y <= MIN_Y || !(self.anywhere || physics::is_full_block(raw_below)) {
             return Attempt::Step;
         }
         let below = chunk.block(cx, y - 1, cz);
@@ -377,7 +380,7 @@ impl Placement {
         } else {
             block(self.floor)
         };
-        for dy in 0..=1 {
+        for dy in 0..if self.anywhere { 0 } else { 2 } {
             let state = chunk.block(x as usize, y + dy, z as usize);
             let data = state.data();
             if !data.fluid.is_empty()

@@ -71,12 +71,14 @@ public final class TrialProbe {
     static final Map<UUID, String> owners = new HashMap<>();
     static int mobs;
     static int drawn;
-    static boolean noted, tracking, minding, seeded, charting, loose, lean, tied, hearing, listening;
+    static boolean noted, tracking, minding, seeded, charting, loose, lean, tied, hearing, listening, routing;
     static LegacyRandomSource random;
     static int beat;
     /** What was last written for each mob and player, so only changes are. */
     static final Map<String, String> told = new HashMap<>();
     static List<String> thoughts = List.of();
+    /** The route each mob was on at the end of the last tick. */
+    static final Map<UUID, net.minecraft.world.level.pathfinder.Path> routes = new HashMap<>();
     static net.minecraft.world.level.chunk.LevelChunk watched;
     static final List<String> used = new ArrayList<>();
     /** Players fall while they tick, so they return to their spots before each world tick. */
@@ -344,7 +346,7 @@ public final class TrialProbe {
             for (var entity : entities(world)) entity.discard();
         } while (world.getGameTime() % 20 != 0);
         for (var recorder : recorders) recorder.packets.clear();
-        tracking = minding = seeded = charting = loose = lean = tied = hearing = false;
+        tracking = minding = seeded = charting = loose = lean = tied = hearing = routing = false;
         pilots.clear();
         told.clear();
         thoughts = List.of();
@@ -392,6 +394,7 @@ public final class TrialProbe {
             used.clear();
             if (tracking) for (var entity : entities(world)) track(entity, lines);
             if (minding) mind(world, lines);
+            if (routing) route(world, lines);
             if (!tracking) for (var entity : entities(world)) {
                 if (entity.distanceToSqr(Vec3.atCenterOf(SITE)) > 144 || !seen.add(entity.getUUID())) continue;
                 if (entity instanceof Mob mob) {
@@ -502,6 +505,9 @@ public final class TrialProbe {
             }
             // Leaves out everything mobs save, which takes most of a crowded tick.
             case "lean" -> lean = true;
+            // From here on each route a mob finds is written out: where it wants to be,
+            // where the route ends and how many cells it has.
+            case "routes" -> routing = true;
             // Every mob forgets this at once.
             case "forget" -> {
                 for (var entity : entities(world)) if (entity instanceof Mob mob) mob.getBrain().eraseMemory(thought(rest));
@@ -511,11 +517,11 @@ public final class TrialProbe {
             // remind <mob> <memory> <x> <y> <z>, as if it had just picked that block
             case "remind" -> ((LivingEntity) entity(world, f[0])).getBrain().setMemory(thought(f[1]), (Object)
                 new BlockPos(Integer.parseInt(f[2]), Integer.parseInt(f[3]), Integer.parseInt(f[4])));
-            // herd <count> <gap> <y> <nbt>, a square of sniffers that many to a side
+            // herd <type> <count> <gap> <y> <nbt>, a square of mobs that many to a side
             case "herd" -> {
-                int count = Integer.parseInt(f[0]), gap = Integer.parseInt(f[1]);
+                int count = Integer.parseInt(f[1]), gap = Integer.parseInt(f[2]);
                 for (int x = 0; x < count; x++) for (int z = 0; z < count; z++)
-                    command(server, "summon sniffer " + (x * gap + 0.5) + " " + f[2] + " " + (z * gap + 0.5) + " " + rest.split(" ", 4)[3]);
+                    command(server, "summon " + f[0] + " " + (x * gap + 0.5) + " " + f[3] + " " + (z * gap + 0.5) + " " + rest.split(" ", 5)[4]);
             }
             // send <mob> <x> <y> <z> <pace> <margin>, a walk it now means to take
             case "send" -> ((LivingEntity) entity(world, f[0])).getBrain().setMemory(thought("walk_target"), (Object)
@@ -961,6 +967,22 @@ public final class TrialProbe {
             if (!text.equals(before)) lines.add("tracker " + i + " " + label(warned.toString()));
             tell(lines, "health " + i, Float.toString(players.get(i).getHealth()));
             if (players.get(i).getAdvancements().getOrStartProgress(avoided(world)).isDone()) tell(lines, "avoided " + i, "a vibration");
+        }
+    }
+
+    static void route(ServerLevel world, List<String> lines) {
+        for (var entity : entities(world)) {
+            if (!(entity instanceof Mob mob)) continue;
+            var path = mob.getNavigation().getPath();
+            if (path == null || path.getEndNode() == null) {
+                routes.remove(mob.getUUID());
+                continue;
+            }
+            if (routes.put(mob.getUUID(), path) == path) continue;
+            var to = path.getTarget();
+            var end = path.getEndNode().asBlockPos();
+            lines.add("route " + who(mob) + " " + to.getX() + " " + to.getY() + " " + to.getZ()
+                + " " + end.getX() + " " + end.getY() + " " + end.getZ() + " " + path.getNodeCount());
         }
     }
 

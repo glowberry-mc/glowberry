@@ -186,6 +186,7 @@ pub(super) static GOAT: MobType = MobType {
     hooks: MobHooks {
         double_bite: true,
         fall_cushion: 10.,
+        flees_from: Some(tags::damage_type::PANIC_CAUSES),
         scaled_attributes: &[(
             "minecraft:attack_damage",
             |mob| {

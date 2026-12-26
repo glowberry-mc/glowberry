@@ -23,6 +23,11 @@ struct Places {
     bound: i64,
 }
 
+/// Whether this is a young one on land, which wolves, cats and foxes hunt.
+pub fn is_easy_prey(mob: &Mob, world: &crate::world::World) -> bool {
+    mob.type_id.name() == NAME && mob.age < 0 && !physics::in_water(world, mob.pos)
+}
+
 fn places(mob: &mut Mob) -> &mut Places {
     mob.data.get_or_insert_with(|| Box::<Places>::default());
     mob.data_mut().expect("turtle memory")

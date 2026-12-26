@@ -1936,7 +1936,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = WildlifeProbe.MODES.contains(args[0]) || List.of("script", "push", "guardian-boxed", "guardian-review", "guardians", "guardian-spawns", "wither", "paintings", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "zombie-doors", "mob-pickup", "creeper-drops", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
+            boolean live = WildlifeProbe.MODES.contains(args[0]) || List.of("script", "push", "guardian-boxed", "guardian-review", "guardians", "guardian-spawns", "wither", "paintings", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "wildlife-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "zombie-doors", "mob-pickup", "creeper-drops", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
                 "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
@@ -2008,7 +2008,10 @@ public final class MobProbe {
                     }
                     case "rabbits" -> rabbits(server.overworld());
                     case "rabbit-gardens" -> gardens(server.overworld(), args);
-                    case "rabbit-spawns" -> rabbitSpawns(server.overworld());
+                    case "rabbit-spawns" -> groups(server.overworld(), EntityTypes.RABBIT,
+                        List.of(Blocks.SAND, Blocks.GRASS_BLOCK, Blocks.SNOW_BLOCK, Blocks.STONE),
+                        tag -> "" + tag.getIntOr("RabbitType", -1));
+                    case "wildlife-spawns" -> wildlifeSpawns(server.overworld());
                     case "bat-spawns" -> batSpawns(server.overworld());
                     case "bats" -> bats(server.overworld());
                     case "bat-flight" -> batFlight(server.overworld());
@@ -7913,25 +7916,49 @@ public final class MobProbe {
         batCase(world, "y0-roof7-grass", new BlockPos(200, 0, 8));
     }
 
-    static void rabbitSpawns(ServerLevel world) throws Exception {
+    static void wildlifeSpawns(ServerLevel world) throws Exception {
+        var floors = List.of(Blocks.GRASS_BLOCK, Blocks.SNOW, Blocks.SNOW_BLOCK, Blocks.POWDER_SNOW, Blocks.STONE, Blocks.PACKED_ICE, Blocks.GRAVEL,
+            Blocks.PODZOL, Blocks.COARSE_DIRT, Blocks.DIRT, Blocks.MYCELIUM, Blocks.MOSS_BLOCK, Blocks.SAND, Blocks.RED_SAND, Blocks.TERRACOTTA);
+        for (var type : List.of(EntityTypes.GOAT, EntityTypes.FOX, EntityTypes.ARMADILLO)) {
+            dump.printf("mob %s%n", BuiltInRegistries.ENTITY_TYPE.getKey(type));
+            var point = new BlockPos(8, 80, 8);
+            world.setBlock(point.below(), Blocks.GRASS_BLOCK.defaultBlockState(), 2);
+            for (int up = 0; up < 2; up++)
+                for (var block : List.of(Blocks.AIR, Blocks.SNOW, Blocks.SHORT_GRASS, Blocks.SWEET_BERRY_BUSH, Blocks.FIRE, Blocks.WITHER_ROSE, Blocks.WATER,
+                        Blocks.POWDER_SNOW, Blocks.REDSTONE_WIRE, Blocks.RAIL, Blocks.LEVER, Blocks.OAK_LEAVES, Blocks.STONE_SLAB, Blocks.STONE)) {
+                    world.setBlock(point.above(up), block.defaultBlockState(), 18);
+                    // Some go out as soon as they are placed without support.
+                    if (world.getBlockState(point.above(up)).is(block))
+                        dump.printf("cell %s %d %b%n", BuiltInRegistries.BLOCK.getKey(block), up, SpawnPlacements.isSpawnPositionOk(type, world, point));
+                    world.setBlock(point.above(up), Blocks.AIR.defaultBlockState(), 18);
+                }
+            groups(world, type, floors, tag -> type == EntityTypes.GOAT ? "" + tag.getBooleanOr("IsScreamingGoat", false)
+                : tag.getStringOr("Type", "-") + ":" + tag.getCompoundOrEmpty("equipment").getCompoundOrEmpty("mainhand").getStringOr("id", ""));
+        }
+    }
+
+    /** Where a mob may spawn, its packs in every biome and 32 of its largest groups in each. */
+    static void groups(ServerLevel world, net.minecraft.world.entity.EntityType<? extends Mob> type, List<net.minecraft.world.level.block.Block> floors,
+            java.util.function.Function<CompoundTag, String> traits) throws Exception {
         var point = new BlockPos(8, 80, 8);
         var field = Level.class.getDeclaredField("random");
         field.setAccessible(true);
         var rng = new LegacyRandomSource(0);
         field.set(world, rng);
         world.getChunk(0, 0);
-        for (var floor : List.of(Blocks.SAND, Blocks.GRASS_BLOCK, Blocks.SNOW_BLOCK, Blocks.STONE)) {
+        java.util.function.IntPredicate allowed = light -> {
+            var level = (ServerLevelAccessor) Proxy.newProxyInstance(ServerLevelAccessor.class.getClassLoader(),
+                new Class<?>[]{ServerLevelAccessor.class}, (self, method, args) -> switch (method.getName()) {
+                    case "getRawBrightness", "getMaxLocalRawBrightness", "getBrightness" -> light;
+                    default -> method.invoke(world, args);
+                });
+            return SpawnPlacements.isSpawnPositionOk(type, level, point)
+                && SpawnPlacements.checkSpawnRules(type, level, EntitySpawnReason.NATURAL, point, RandomSource.create(42));
+        };
+        for (var floor : floors) {
             world.setBlockAndUpdate(point.below(), floor.defaultBlockState());
-            for (int light : new int[]{0, 8, 9, 15}) {
-                var level = (ServerLevelAccessor) Proxy.newProxyInstance(ServerLevelAccessor.class.getClassLoader(),
-                    new Class<?>[]{ServerLevelAccessor.class}, (self, method, args) -> switch (method.getName()) {
-                        case "getRawBrightness", "getMaxLocalRawBrightness", "getBrightness" -> light;
-                        default -> method.invoke(world, args);
-                    });
-                dump.printf("floor %s %d %b%n", BuiltInRegistries.BLOCK.getKey(floor), light,
-                    SpawnPlacements.isSpawnPositionOk(EntityTypes.RABBIT, level, point)
-                    && SpawnPlacements.checkSpawnRules(EntityTypes.RABBIT, level, EntitySpawnReason.NATURAL, point, RandomSource.create(42)));
-            }
+            for (int light : new int[]{0, 8, 9, 15})
+                dump.printf("floor %s %d %b%n", BuiltInRegistries.BLOCK.getKey(floor), light, allowed.test(light));
         }
         for (var biome : world.registryAccess().lookupOrThrow(Registries.BIOME).listElements().toList()) {
             var attr = biome.value().getAttributes().get(net.minecraft.world.attribute.EnvironmentAttributes.NATURAL_MOB_SPAWNS);
@@ -7940,7 +7967,7 @@ public final class MobProbe {
             dump.printf("biome %s%n", biome.getRegisteredName());
             for (var row : packs.getMobsToSpawn(MobCategory.CREATURE).unwrap()) {
                 var pack = row.value();
-                if (pack.type() != EntityTypes.RABBIT) continue;
+                if (pack.type() != type) continue;
                 dump.printf("pack %d %d %d%n", row.weight(), pack.count().minInclusive(), pack.count().maxInclusive());
                 world.getServer().getCommands().performPrefixedCommand(world.getServer().createCommandSourceStack().withSuppressedOutput(),
                     "fillbiome 0 76 0 15 83 15 " + biome.getRegisteredName());
@@ -7948,12 +7975,12 @@ public final class MobProbe {
                     net.minecraft.world.entity.SpawnGroupData group = null;
                     rng.setSeed(seed * 7919L);
                     for (int member = 0; member < pack.count().maxInclusive(); member++) {
-                        var mob = EntityTypes.RABBIT.create(world, EntitySpawnReason.NATURAL);
+                        var mob = type.create(world, EntitySpawnReason.NATURAL);
                         mob.setPos(Vec3.atBottomCenterOf(point));
                         mob.getRandom().setSeed(seed * 179L + member);
                         group = mob.finalizeSpawn(world, world.getCurrentDifficultyAt(point), EntitySpawnReason.NATURAL, group);
                         var tag = saveMob(world, mob);
-                        dump.printf("member %d %d %d %d %b %s %d%n", seed * 7919, member, mob.getAge(), tag.getIntOr("RabbitType", -1),
+                        dump.printf("member %d %d %d %s %b %s %d%n", seed * 7919, member, ((net.minecraft.world.entity.AgeableMob) mob).getAge(), traits.apply(tag),
                             mob.isLeftHanded(), mob.getAttributeValue(Attributes.FOLLOW_RANGE), rng.nextInt());
                     }
                 }

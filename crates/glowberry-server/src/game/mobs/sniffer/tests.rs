@@ -256,6 +256,7 @@ impl Stage {
             let rows = ticks.get(&tick).unwrap_or(&none);
             let plain = Plot {
                 name: plot.name.clone(),
+                ticks: plot.ticks,
                 site: plot.site,
                 actions: plot
                     .actions
@@ -722,28 +723,8 @@ fn sniffers_keep_vanilla_habits() {
         let mut acts = HashMap::<Slot, (Act, bool)>::new();
         let mut counts = [0.; 4];
         let mut whole = plot;
-        let herd = whole
-            .actions
-            .iter()
-            .find(|(_, verb, _)| verb == "herd")
-            .cloned();
-        whole
-            .actions
-            .retain(|(_, verb, _)| verb != "herd" && verb != "forget");
-        if let Some((when, _, rest)) = herd {
-            let f = rest.splitn(4, ' ').collect::<Vec<_>>();
-            let [side, gap] = [0, 1].map(|i| f[i].parse::<i32>().unwrap());
-            for n in 0..side * side {
-                let [x, z] = [n / side, n % side].map(|n| f64::from(n * gap) + 0.5);
-                let rest = format!("summon sniffer {x} {} {z} {}", f[2], f[3]);
-                whole.actions.push((when.clone(), "cmd".into(), rest));
-            }
-        }
-        // The crowd's ground reaches past what a plot clears.
-        for [x, z] in [[-24, -24], [9, -24], [-24, 9], [9, 9]] {
-            let clear = format!("fill {x} 145 {z} {} 172 {} air", x + 32, z + 32);
-            crate::game::commands::console(&mut watch.replay.game, &clear);
-        }
+        whole.actions.retain(|(_, verb, _)| verb != "forget");
+        watch.gather(&mut whole);
         watch.play(&whole, length, |watch| {
             let entities = &mut watch.replay.game.entities;
             for slot in entities.mob_slots().collect::<Vec<_>>() {

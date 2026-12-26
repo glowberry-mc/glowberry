@@ -63,8 +63,19 @@ pub(super) fn leap_at(
         state.attack_cooldown = 0;
         return false;
     }
+    if !update || !hop(mob, target, upward, rng) {
+        return false;
+    }
+    mob.state[0] |= LEAPING;
+    mob.reset_navigation();
+    mob.set_aggressive(false);
+    true
+}
+
+/// Jumps at a target two to four blocks away, on some of the updates it could.
+pub(super) fn hop(mob: &mut Mob, target: [f64; 3], upward: f64, rng: &mut Rng) -> bool {
     let distance = distance_squared(mob.pos, target);
-    if !update || !mob.on_ground || !(4.0..=16.0).contains(&distance) || rng.below(3) != 0 {
+    if !mob.on_ground || !(4.0..=16.0).contains(&distance) || rng.below(3) != 0 {
         return false;
     }
     let [mut x, mut z] = [target[0] - mob.pos[0], target[2] - mob.pos[2]];
@@ -74,9 +85,6 @@ pub(super) fn leap_at(
         z = z / length * 0.4 + mob.vel[2] * 0.2;
     }
     mob.vel = [x, upward, z];
-    mob.state[0] |= LEAPING;
-    mob.reset_navigation();
-    mob.set_aggressive(false);
     true
 }
 

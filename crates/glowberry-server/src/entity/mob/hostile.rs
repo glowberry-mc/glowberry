@@ -321,6 +321,9 @@ impl Mob {
                 extra.remove(KEY);
             }
         }
+        if extra.is_empty() {
+            self.extra = None;
+        }
         self.dressed();
     }
 

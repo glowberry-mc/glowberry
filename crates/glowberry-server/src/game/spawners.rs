@@ -1216,7 +1216,6 @@ mod tests {
                 "dragon",
                 " armadillo",
                 " creaking",
-                " fox",
                 " panda",
                 " polar_bear",
                 " shulker",

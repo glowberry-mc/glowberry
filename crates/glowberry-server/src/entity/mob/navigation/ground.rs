@@ -490,6 +490,10 @@ impl Ground {
         {
             return Surface::Ground;
         }
+        if mob.ty.hooks.ignores_bushes && matches!(surface, Surface::Harmful | Surface::HarmfulEdge)
+        {
+            return Surface::Ground;
+        }
         if !mob.ty.hooks.lava_walker {
             return surface;
         }

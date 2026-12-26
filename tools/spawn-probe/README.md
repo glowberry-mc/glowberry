@@ -500,6 +500,17 @@ the others are babies with its coat. They still draw their own coat rolls.
 Sand, grass, snow blocks and stone are tested at light 0, 8, 9 and 15.
 The replay checks sky and block light separately.
 
+## Goats and foxes
+
+```sh
+tools/spawn-probe/run.sh wildlife-spawns > "$ref/wildlife-spawns.txt"
+GLOWBERRY_WILDLIFE_SPAWNS="$ref/wildlife-spawns.txt" cargo test -p glowberry-server --lib wildlife_spawns
+```
+
+This records every biome's packs, groups and floors the way `rabbit-spawns`
+does. Each member adds what sets it apart: whether a goat screams, a fox's coat
+and what it has in its mouth. The third and later foxes of a group are young.
+
 ## Spawn eggs
 
 Run `tools/spawn-probe/run.sh egg-spawners "$ref"` in a fresh reference

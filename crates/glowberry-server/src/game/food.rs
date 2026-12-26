@@ -9,7 +9,7 @@ use glowberry_protocol::{
     item::{Component, ComponentValue as V, ItemStack},
     packets::{
         block::{self, Hand},
-        play::{Sound, SoundSource},
+        play::{self, Sound, SoundSource},
     },
 };
 
@@ -17,7 +17,7 @@ use super::{Game, effects::Living, play::GameMode};
 use crate::{
     effects::{Effect, EffectId},
     enchantments::component,
-    entity::mob::block_at,
+    entity::{Slot, mob::block_at},
 };
 
 pub(super) struct Meal {
@@ -51,6 +51,18 @@ pub(super) fn meal(stack: &ItemStack) -> Option<Meal> {
     Some(Meal { food, ticks })
 }
 
+/// The bowl or bottle a meal leaves behind.
+pub(super) fn remainder(stack: &ItemStack) -> ItemStack {
+    match component(stack, "minecraft:use_remainder") {
+        Some(Some(Component::Other(V::Stack(stack)))) => stack.clone(),
+        None => food::get(stack.item())
+            .and_then(|food| food.remainder)
+            .and_then(ItemId::from_name)
+            .map_or(ItemStack::EMPTY, |item| ItemStack::new(item, 1, None)),
+        _ => ItemStack::EMPTY,
+    }
+}
+
 impl Game {
     pub(super) fn finish_eating(
         &mut self,
@@ -68,14 +80,13 @@ impl Game {
                 ..Default::default()
             },
         );
-        let drink = self.food_sound(index, stack, false);
+        let drink = self.food_sound(Living::Player(index), stack, false);
         let player = &mut self.players[index];
         player.statistics.used(stack.item());
         if let Some(food) = meal.food {
             player.vitals.eat(food.nutrition, food.saturation);
         }
         let position = player.position;
-        let default = food::get(stack.item());
         self.world.game_event(
             &self.rules,
             if drink {
@@ -88,14 +99,7 @@ impl Game {
             None,
         );
         if player.game_mode != GameMode::Creative {
-            let remainder = match component(stack, "minecraft:use_remainder") {
-                Some(Some(Component::Other(V::Stack(stack)))) => stack.clone(),
-                None => default
-                    .and_then(|food| food.remainder)
-                    .and_then(ItemId::from_name)
-                    .map_or(ItemStack::EMPTY, |item| ItemStack::new(item, 1, None)),
-                _ => ItemStack::EMPTY,
-            };
+            let remainder = remainder(stack);
             player.inventory.consume(hand == Hand::Off, 1);
             if !remainder.is_empty() {
                 if player.inventory.slot(slot).is_empty() {
@@ -105,12 +109,20 @@ impl Game {
                 }
             }
         }
-        let target = Living::Player(index);
         if meal.food.is_some() {
-            self.food_sound(index, stack, true);
+            self.food_sound(Living::Player(index), stack, true);
             let pitch = 0.9 + self.rng.next_f32() * 0.1;
             self.observer_sound(index, "minecraft:entity.player.burp", 0.5, pitch);
         }
+        self.take_effect(Living::Player(index), stack);
+        let (group, ticks) = super::cooldowns::settings(stack);
+        self.players[index].start_cooldown(group, ticks);
+        self.throw_from_inventory(index);
+    }
+
+    /// What a finished meal does to whoever ate it, short of feeding them.
+    pub(super) fn take_effect(&mut self, target: Living, stack: &ItemStack) {
+        let default = food::get(stack.item());
         let omen = match component(stack, "minecraft:ominous_bottle_amplifier") {
             Some(Some(Component::Other(V::VarInt(level)))) => u8::try_from(*level).ok(),
             None => default.and_then(|item| item.omen),
@@ -137,23 +149,34 @@ impl Game {
         match component(stack, "minecraft:consumable") {
             Some(Some(Component::Other(V::Record(values)))) => {
                 if let Some(V::List(effects)) = values.get(4) {
-                    self.patched_actions(index, effects);
+                    self.patched_actions(target, effects);
                 }
             }
             None => {
                 if let Some(item) = default {
-                    self.default_actions(index, item.effects);
+                    self.default_actions(target, item.effects);
                 }
             }
             _ => {}
         }
-        let (group, ticks) = super::cooldowns::settings(stack);
-        self.players[index].start_cooldown(group, ticks);
-        self.throw_from_inventory(index);
     }
 
-    fn patched_actions(&mut self, index: usize, effects: &[V]) {
-        let target = Living::Player(index);
+    /// A mob gets through one of what it holds. Returns what is left of it.
+    pub(super) fn mob_eats(&mut self, slot: Slot, stack: &ItemStack) -> ItemStack {
+        let eater = Living::Mob(slot);
+        for finish in [false, true] {
+            self.food_sound(eater, stack, finish);
+        }
+        self.take_effect(eater, stack);
+        let rest = stack.with_count(stack.count() - 1);
+        if rest.is_empty() {
+            remainder(stack)
+        } else {
+            rest
+        }
+    }
+
+    fn patched_actions(&mut self, target: Living, effects: &[V]) {
         let registry =
             StaticRegistry::get("minecraft:consume_effect_type").expect("consume effects");
         for effect in effects {
@@ -187,11 +210,12 @@ impl Game {
                     self.remove_effect_tag(target, name);
                 }
                 (Some("minecraft:play_sound"), sound) => {
-                    self.play_consume_sound(index, sound, None, 1., 1.);
+                    let at = target.position(self).map(|v| v.floor() + 0.5);
+                    self.play_consume_sound(target, at, sound, None, 1., 1.);
                 }
                 (Some("minecraft:teleport_randomly"), V::Record(params)) => {
                     if let [V::Float(diameter), V::Bool(trail)] = params.as_ref() {
-                        self.consume_teleport(index, f32::from_bits(*diameter), *trail);
+                        self.consume_teleport(target, f32::from_bits(*diameter), *trail);
                     }
                 }
                 _ => {}
@@ -207,8 +231,7 @@ impl Game {
         }
     }
 
-    fn default_actions(&mut self, index: usize, actions: &[Action]) {
-        let target = Living::Player(index);
+    fn default_actions(&mut self, target: Living, actions: &[Action]) {
         for action in actions {
             match *action {
                 Action::Apply(chance, effects) => {
@@ -231,70 +254,98 @@ impl Game {
                 }
                 Action::Sound(sound) => self.entity_sound_from(
                     sound,
-                    self.players[index].position.map(|v| v.floor() + 0.5),
+                    target.position(self).map(|v| v.floor() + 0.5),
                     1.,
                     1.,
-                    SoundSource::Players as i32,
+                    target.sound_source(self),
                 ),
-                Action::Teleport(diameter, trail) => self.consume_teleport(index, diameter, trail),
+                Action::Teleport(diameter, trail) => self.consume_teleport(target, diameter, trail),
             }
         }
     }
 
-    fn consume_teleport(&mut self, index: usize, diameter: f32, trail: bool) {
+    fn consume_teleport(&mut self, target: Living, diameter: f32, trail: bool) {
         if !diameter.is_finite() || diameter <= 0. {
             return;
         }
-        if let Some(to) = self.random_landing(index, diameter, crate::rng::Rng::next_f64) {
-            let player = &mut self.players[index];
-            let origin = player.position;
-            player.vitals.fall_distance = 0.;
-            let rotation = [player.yaw, player.pitch];
-            self.world.game_event(
-                &self.rules,
-                glowberry_data::game_event::TELEPORT,
-                origin,
-                false,
-                None,
-            );
-            self.teleport_player(index, to, rotation, [false; 5]);
-            if trail {
-                self.teleport_trail(block_at(origin), block_at(to));
+        let Some(to) = self.random_landing(target, diameter, crate::rng::Rng::next_f64) else {
+            return;
+        };
+        let origin = target.position(self);
+        self.world.game_event(
+            &self.rules,
+            glowberry_data::game_event::TELEPORT,
+            origin,
+            false,
+            None,
+        );
+        let (sound, source) = match target {
+            Living::Player(index) => {
+                let player = &mut self.players[index];
+                player.vitals.fall_distance = 0.;
+                let rotation = [player.yaw, player.pitch];
+                self.teleport_player(index, to, rotation, [false; 5]);
+                (
+                    "minecraft:item.chorus_fruit.teleport",
+                    SoundSource::Players as i32,
+                )
             }
-            self.entity_sound_from(
-                "minecraft:item.chorus_fruit.teleport",
-                to,
-                1.,
-                1.,
-                SoundSource::Players as i32,
-            );
+            Living::Mob(slot) => {
+                let mob = self.entities.mob_mut(slot);
+                mob.pos = to;
+                mob.fall = 0.;
+                mob.reset_navigation();
+                mob.sync.mark_urgent();
+                self.entities.refile(slot, origin);
+                let mob = self.entities.mob(slot);
+                let puff = play::EntityEvent {
+                    entity_id: mob.id,
+                    event: 46,
+                };
+                let source = mob.sound_source();
+                let own = mob.type_id.name().replace(':', ":entity.") + ".teleport";
+                self.broadcast_entity(puff.entity_id, encode(&puff));
+                let own = SoundEventId::from_name(&own).map(SoundEventId::name);
+                (
+                    own.unwrap_or("minecraft:item.chorus_fruit.teleport"),
+                    source,
+                )
+            }
+            Living::Stand(_) => return,
+        };
+        if trail {
+            self.teleport_trail(block_at(origin), block_at(to));
         }
+        self.entity_sound_from(sound, to, 1., 1., source);
     }
 
     fn random_landing(
         &mut self,
-        index: usize,
+        target: Living,
         diameter: f32,
         mut draw: impl FnMut(&mut crate::rng::Rng) -> f64,
     ) -> Option<[f64; 3]> {
-        let bounds = self.players[index].hitbox();
+        let bounds = target.bounds(self);
         let width = bounds.max[0] - bounds.min[0];
         let height = bounds.max[1] - bounds.min[1];
         let bottom = self.world.min_y();
         let top = bottom + self.dimension().logical_height() - 1;
         for attempt in 0..16 {
-            let origin = self.players[index].position;
+            let origin = target.position(self);
             let mut point = origin.map(|v| v + (draw(&mut self.rng) - 0.5) * f64::from(diameter));
             // Only the first candidate is relative to the seat.
             if attempt == 0 {
-                self.dismount(index);
+                match target {
+                    Living::Player(index) => self.dismount(index),
+                    other => self.unseat(other.id(self)),
+                }
             }
             point[1] = point[1].clamp(bottom as f64, top as f64);
             let border = self.world.border();
             for (axis, [lo, hi]) in [0, 2].into_iter().zip(border.bounds()) {
                 point[axis] = point[axis].clamp(lo, hi);
             }
-            // A clamped centre still fails if the player's hitbox crosses the border.
+            // A clamped centre still fails if the hitbox crosses the border.
             if border.distance(point[0], point[2]) < width * 0.5 {
                 continue;
             }
@@ -324,7 +375,7 @@ impl Game {
     }
 
     /// Returns whether the consumable uses the drinking animation.
-    pub(super) fn food_sound(&mut self, index: usize, stack: &ItemStack, finish: bool) -> bool {
+    pub(super) fn food_sound(&mut self, eater: Living, stack: &ItemStack, finish: bool) -> bool {
         let default = food::get(stack.item());
         let custom = match component(stack, "minecraft:consumable") {
             Some(Some(Component::Other(V::Record(values)))) => Some(values),
@@ -344,43 +395,54 @@ impl Game {
                 1. + (self.rng.next_f32() - self.rng.next_f32()) * 0.2,
             )
         };
+        // A player hears their own from their client.
+        let except = match eater {
+            Living::Player(index) => Some(index),
+            Living::Mob(slot) if self.entities.mob(slot).flags.silent() => return drink,
+            _ => None,
+        };
+        let at = eater.position(self);
         if let Some(values) = custom {
             if let Some(V::Optional(Some(sound))) = values.get(2) {
-                self.play_consume_sound(index, sound, Some(index), volume, pitch);
+                self.play_consume_sound(eater, at, sound, except, volume, pitch);
             }
         } else if let Some(name) = default.and_then(|item| item.sound) {
-            self.observer_sound(index, name, volume, pitch);
+            self.eating_sound(eater, at, name, except, volume, pitch);
         }
         drink
     }
 
+    fn eating_sound(
+        &mut self,
+        eater: Living,
+        position: [f64; 3],
+        name: &str,
+        except: Option<usize>,
+        volume: f32,
+        pitch: f32,
+    ) {
+        if let Some(index) = except {
+            self.observer_sound(index, name, volume, pitch);
+        } else {
+            let source = eater.sound_source(self);
+            self.entity_sound_from(name, position, volume, pitch, source);
+        }
+    }
+
     fn play_consume_sound(
         &mut self,
-        index: usize,
+        eater: Living,
+        position: [f64; 3],
         sound: &V,
         except: Option<usize>,
         volume: f32,
         pitch: f32,
     ) {
-        let mut position = self.players[index].position;
-        if except.is_none() {
-            position = position.map(|v| v.floor() + 0.5);
-        }
         match sound {
             V::VarInt(id) => {
                 let sounds = StaticRegistry::get("minecraft:sound_event").expect("sound events");
                 if let Some(&name) = sounds.entries.get((*id - 1) as usize) {
-                    if except.is_some() {
-                        self.observer_sound(index, name, volume, pitch);
-                    } else {
-                        self.entity_sound_from(
-                            name,
-                            position,
-                            volume,
-                            pitch,
-                            SoundSource::Players as i32,
-                        );
-                    }
+                    self.eating_sound(eater, position, name, except, volume, pitch);
                 }
             }
             V::Record(inline_sound) => {
@@ -389,6 +451,11 @@ impl Game {
                 };
                 let [V::String(id), V::Optional(range)] = event.as_ref() else {
                     return;
+                };
+                let source = match eater.sound_source(self) {
+                    5 => SoundSource::Hostile,
+                    6 => SoundSource::Neutral,
+                    _ => SoundSource::Players,
                 };
                 let fixed_range = match range.as_deref() {
                     Some(V::Float(range)) => Some(f32::from_bits(*range)),
@@ -402,7 +469,7 @@ impl Game {
                         encode(&Sound {
                             id,
                             fixed_range,
-                            source: SoundSource::Players,
+                            source,
                             position,
                             volume,
                             pitch,

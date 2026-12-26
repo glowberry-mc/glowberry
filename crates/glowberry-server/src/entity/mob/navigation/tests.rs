@@ -109,7 +109,7 @@ fn route_for(
         pig,
         start,
         &[target],
-        16.0,
+        (16.0, usize::MAX),
         (reach != 0).then_some(reach),
     );
     let mut route = Vec::new();
