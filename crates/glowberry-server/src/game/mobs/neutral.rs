@@ -118,10 +118,15 @@ impl Game {
             return false;
         }
         let mob_id = mob.id;
-        let attacker_uuid = attacker.uuid.as_u128();
-        self.entities
-            .neutral_pending
-            .insert(mob_id, PendingAnger::Hit(attacker_uuid));
+        let hit = attacker.uuid.as_u128();
+        let pending = &mut self.entities.neutral_pending;
+        let next = match pending.get(&mob_id).copied() {
+            Some(PendingAnger::Alert(alert) | PendingAnger::Both { alert, .. }) => {
+                PendingAnger::Both { hit, alert }
+            }
+            _ => PendingAnger::Hit(hit),
+        };
+        pending.insert(mob_id, next);
         true
     }
 
@@ -139,6 +144,19 @@ impl Game {
     /// alert (unless passive on Peaceful) and schedules bound anger activation
     /// on the mate's own next tick, regardless of goal-update parity.
     pub(super) fn alert_neutral_mate(&mut self, slot: Slot, player: usize) -> bool {
+        if self
+            .world
+            .game_rules()
+            .get_bool("minecraft:universal_anger", false)
+        {
+            return self.start_neutral_anger(slot, player);
+        }
+        self.queue_neutral_target(slot, player)
+    }
+
+    /// A known target, including the player breaking a hive, binds on the
+    /// mob's next turn even if universal anger is enabled in the meantime.
+    pub(super) fn queue_neutral_target(&mut self, slot: Slot, player: usize) -> bool {
         let mob = self.entities.mob(slot);
         let Some(spec) = mob.ty.hooks.neutral else {
             return false;
@@ -152,22 +170,20 @@ impl Game {
         {
             return false;
         }
-        if self
-            .world
-            .game_rules()
-            .get_bool("minecraft:universal_anger", false)
-        {
-            return self.start_neutral_anger(slot, player);
-        }
         let mob_id = mob.id;
-        let attacker_uuid = attacker.uuid.as_u128();
+        let alert = attacker.uuid.as_u128();
         let attacker_id = attacker.entity_id;
         if !(spec.peaceful_passive && self.world.difficulty() == Difficulty::Peaceful) {
             take_target(self.entities.mob_mut(slot), spec, attacker_id);
         }
-        self.entities
-            .neutral_pending
-            .insert(mob_id, PendingAnger::Alert(attacker_uuid));
+        let pending = &mut self.entities.neutral_pending;
+        let next = match pending.get(&mob_id).copied() {
+            Some(PendingAnger::Hit(hit) | PendingAnger::Both { hit, .. }) => {
+                PendingAnger::Both { hit, alert }
+            }
+            _ => PendingAnger::Alert(alert),
+        };
+        pending.insert(mob_id, next);
         true
     }
 
@@ -181,6 +197,14 @@ impl Game {
     /// activation and non-hit provocations such as hive disturbance).
     /// Returns whether anger was applied.
     pub(super) fn start_neutral_anger(&mut self, slot: Slot, player: usize) -> bool {
+        let universal = self
+            .world
+            .game_rules()
+            .get_bool("minecraft:universal_anger", false);
+        self.activate_neutral_anger(slot, player, universal)
+    }
+
+    fn activate_neutral_anger(&mut self, slot: Slot, player: usize, universal: bool) -> bool {
         let mob = self.entities.mob(slot);
         let Some(spec) = mob.ty.hooks.neutral else {
             return false;
@@ -195,10 +219,6 @@ impl Game {
             return false;
         }
         let mob_id = mob.id;
-        let universal = self
-            .world
-            .game_rules()
-            .get_bool("minecraft:universal_anger", false);
         let now = self.world.game_time();
         let until = anger_expiry(now, &mut self.rng);
         let target = (!universal).then(|| attacker.uuid.as_u128());
@@ -294,7 +314,12 @@ impl Game {
         let mob_id = mob.id;
         let now = self.world.game_time();
         match self.entities.neutral_pending.get(&mob_id).copied() {
-            Some(PendingAnger::Hit(attacker_uuid)) if mob.goal_update() => {
+            Some(
+                PendingAnger::Hit(attacker_uuid)
+                | PendingAnger::Both {
+                    hit: attacker_uuid, ..
+                },
+            ) if mob.goal_update() => {
                 self.entities.neutral_pending.remove(&mob_id);
                 if let Some(index) = self
                     .players
@@ -311,15 +336,21 @@ impl Game {
                     }
                 }
             }
-            Some(PendingAnger::Alert(attacker_uuid)) => {
-                self.entities.neutral_pending.remove(&mob_id);
+            Some(
+                PendingAnger::Alert(attacker_uuid)
+                | PendingAnger::Both {
+                    alert: attacker_uuid,
+                    ..
+                },
+            ) => {
+                let pending = self.entities.neutral_pending.remove(&mob_id);
                 if let Some(index) = self
                     .players
                     .iter()
                     .position(|p| p.uuid.as_u128() == attacker_uuid)
                 {
                     let id = self.players[index].entity_id;
-                    if !self.start_neutral_anger(slot, index) {
+                    if !self.activate_neutral_anger(slot, index, false) {
                         let mob = self.entities.mob_mut(slot);
                         if mob.goal_target == id {
                             mob.goal_target = 0;
@@ -330,6 +361,11 @@ impl Game {
                     if mob.goal_target != 0 && stored::anger(mob).is_none() {
                         mob.goal_target = 0;
                     }
+                }
+                if let Some(PendingAnger::Both { hit, .. }) = pending {
+                    self.entities
+                        .neutral_pending
+                        .insert(mob_id, PendingAnger::Hit(hit));
                 }
             }
             Some(PendingAnger::Activated(at)) if at != now => {

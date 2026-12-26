@@ -261,6 +261,8 @@ fn silk_axe() -> ItemStack {
 #[test]
 fn silk_touch_carries_the_bees_and_honey_through_the_item() {
     let (_dir, mut game) = plot();
+    game.world
+        .set_game_rule(find_rule("spawn_mobs").unwrap(), RuleValue::Bool(false));
     let _packets = join_probe(&mut game, [8.5, 81., 7.5]);
     game.set_game_mode(0, GameMode::Survival);
     fill(&mut game, blocks::BEE_NEST, 4, true, &[123, 456]);
@@ -286,16 +288,26 @@ fn silk_touch_carries_the_bees_and_honey_through_the_item() {
     game.world.set_block(HIVE, blocks::BEE_NEST);
     game.place_container(HIVE, Some(&stack));
     assert_eq!(hive::occupants(&game.world, HIVE), before);
+    game.world
+        .set_game_rule(find_rule("universal_anger").unwrap(), RuleValue::Bool(true));
     game.players[0]
         .inventory
         .set_slot(HOTBAR.start, ItemStack::EMPTY);
     assert!(game.destroy_block(0, HIVE));
     assert_eq!(game.entities.mob_slots().count(), 2);
-    assert!(
-        game.entities
-            .mob_slots()
-            .all(|s| anger(game.entities.mob(s)).is_some())
-    );
+    for slot in game.entities.mob_slots() {
+        let worker = game.entities.mob(slot);
+        assert_eq!(worker.goal_target, game.players[0].entity_id);
+        assert!(anger(worker).is_none());
+    }
+    tick(&mut game);
+    assert_eq!(game.entities.mob_slots().count(), 2);
+    for slot in game.entities.mob_slots() {
+        assert_eq!(
+            anger(game.entities.mob(slot)).unwrap().target,
+            Some(game.players[0].uuid.as_u128())
+        );
+    }
 }
 
 #[test]
@@ -306,6 +318,8 @@ fn matches_vanilla_bee_spawns_and_harvests() {
     let (_dir, mut game) = plot();
     let _out = join_probe(&mut game, [8.5, 81., 7.5]);
     game.set_game_mode(0, GameMode::Survival);
+    game.world
+        .set_game_rule(find_rule("spawn_mobs").unwrap(), RuleValue::Bool(false));
     let front = block::relative(HIVE, Direction::South);
     let mut exits = 0;
     let mut harvests = 0;
@@ -533,14 +547,14 @@ fn check_removal(game: &mut Game, f: &[&str]) {
         .mob_slots()
         .next()
         .map(|s| game.entities.mob(s));
-    let angry = worker.is_some_and(|m| anger(m).is_some());
+    let targeting = worker.is_some_and(|m| m.goal_target == game.players[0].entity_id);
     let delay = worker.map_or(-1, |m| i32::from(Flight::of(m).excluded));
     let honey = game
         .world
         .block(HIVE)
         .get_str("honey_level")
         .unwrap_or("-1");
-    let mut actual = format!("{outside} {angry} {delay} {honey}");
+    let mut actual = format!("{outside} {targeting} {delay} {honey}");
     for s in game
         .entities
         .all_slots()

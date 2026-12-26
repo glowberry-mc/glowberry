@@ -251,7 +251,9 @@ impl Game {
             }
         }
         match exit {
-            Exit::Harvest(Some(index)) => self.anger_bee(slot, *index),
+            Exit::Harvest(Some(index)) => {
+                self.start_neutral_anger(slot, *index);
+            }
             Exit::Smoked => {
                 let mob = self.entities.mob_mut(slot);
                 let mut flight = Flight::of(mob);
@@ -269,7 +271,9 @@ impl Game {
             return;
         }
         if let Some(index) = index {
-            self.anger_bees(centre(pos), index, 8.0);
+            for slot in self.nearby_bees(None, centre(pos), 8.0) {
+                self.start_neutral_anger(slot, index);
+            }
         } else if !self.can_leave_hive(pos, self.world.block(pos)) {
             return;
         }
@@ -321,7 +325,7 @@ impl Game {
             let exit = if crate::block::hive::smoked(&level, pos) {
                 Exit::Smoked
             } else {
-                Exit::Harvest(Some(index))
+                Exit::Harvest(None)
             };
             let flower = data.get("flower_pos").and_then(bee::position);
             for tag in bees {
@@ -330,7 +334,9 @@ impl Game {
         }
         // Breaking a smoked nest still angers nearby bees, including those
         // just evicted. Smoke also delays their return by 400 ticks.
-        self.anger_bees(centre(pos), index, 8.0);
+        for slot in self.nearby_bees(None, centre(pos), 8.0) {
+            self.queue_neutral_target(slot, index);
+        }
         None
     }
 }
