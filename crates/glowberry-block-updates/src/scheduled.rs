@@ -239,6 +239,7 @@ impl ChunkTicks {
     }
 
     pub fn load(at: ChunkPos, extra: &mut Compound) -> Option<Box<Self>> {
+        const SMALL_QUEUE: usize = 64;
         let mut result = None;
         for kind in Kind::ALL {
             let Some(list) = extra.remove(kind.key()).and_then(Tag::into_list) else {
@@ -263,11 +264,22 @@ impl ChunkTicks {
                 if let Some((pos, mut tick)) = parse() {
                     if ChunkPos::of_block(pos) == at {
                         let ticks = result.get_or_insert_with(|| Box::new(Self::default()));
-                        tick.order = ticks.queues[kind as usize].len() as i64;
-                        ticks.insert(kind, tick);
+                        let queue = &mut ticks.queues[kind as usize];
+                        tick.order = queue.len() as i64;
+                        if queue.len() < SMALL_QUEUE {
+                            ticks.insert(kind, tick);
+                        } else {
+                            queue.push(tick);
+                        }
                     }
                 } else {
                     unrecognised.push(entry);
+                }
+            }
+            if let Some(ticks) = &mut result {
+                let queue = &mut ticks.queues[kind as usize];
+                if queue.len() > SMALL_QUEUE {
+                    Self::sort_loaded(queue);
                 }
             }
             if !unrecognised.is_empty() {
@@ -275,6 +287,22 @@ impl ChunkTicks {
             }
         }
         result
+    }
+
+    fn sort_loaded(queue: &mut Vec<Tick>) {
+        // Keep the first request for each key, even if a later one is due sooner.
+        queue.sort_unstable_by_key(|t| (t.pos, t.id, t.order));
+        let before = queue.len();
+        queue.dedup_by_key(|t| (t.pos, t.id));
+        if queue.len() != before {
+            // Activation subtracts the unique count to put saved ticks before live ones.
+            queue.sort_unstable_by_key(|t| t.order);
+            for (order, tick) in queue.iter_mut().enumerate() {
+                tick.order = order as i64;
+            }
+            queue.shrink_to_fit();
+        }
+        queue.sort_unstable_by_key(|t| Reverse(*t));
     }
 
     pub fn save(ticks: Option<&Self>, at: ChunkPos, now: i64, extra: &mut Compound) {
@@ -617,5 +645,53 @@ pub trait TickStorage {
                 self.ticking_mut().remove(&at);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loading_repeated_ticks_matches_individual_insertion() {
+        let at = ChunkPos { x: -1, z: 2 };
+        let kind = Kind::Fluid;
+        let mut expected = ChunkTicks::default();
+        let mut entries = Vec::new();
+        for i in 0..384 {
+            let pos = LocalPos::from_index(i * 37 % 128);
+            let name = if i % 3 == 0 {
+                "minecraft:lava"
+            } else {
+                "minecraft:water"
+            };
+            let delay = 9 - (i % 17) as i32;
+            let priority = (i % 9) as i32 - 4;
+            let world = pos.world_pos(at);
+            entries.push(Tag::compound(
+                Compound::new()
+                    .with("i", name)
+                    .with("x", world.x)
+                    .with("y", world.y)
+                    .with("z", world.z)
+                    .with("t", delay)
+                    .with("p", priority),
+            ));
+            expected.insert(
+                kind,
+                Tick {
+                    due: i64::from(delay),
+                    priority: priority.clamp(-3, 3) as i8,
+                    order: expected.saved_len(kind) as i64,
+                    pos,
+                    id: kind.id(name).unwrap(),
+                },
+            );
+        }
+        let mut extra = Compound::new().with(kind.key(), Tag::list(entries));
+        let mut loaded = ChunkTicks::load(at, &mut extra).unwrap();
+        loaded.activate(100);
+        expected.activate(100);
+        assert!(loaded.queues == expected.queues);
     }
 }
