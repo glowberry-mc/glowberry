@@ -1070,7 +1070,7 @@ impl Baker<'_> {
                 let Some(tag) = modifier["options"]
                     .as_str()
                     .and_then(|name| name.strip_prefix('#'))
-                    .and_then(|name| TagKey::lookup("minecraft:enchantment", name))
+                    .and_then(|name| TagKey::lookup("minecraft:enchantment", &ns(name)))
                 else {
                     self.unsupported
                         .insert("enchant_with_levels without a known tag".to_owned());
@@ -1255,4 +1255,16 @@ fn mod_tables_can_omit_sequences_but_not_hide_unsupported_conditions() {
     assert!(
         bake_table(invalid).is_err_and(|e| e.to_string().contains("unsupported entity predicate"))
     );
+}
+
+#[test]
+fn mod_enchantment_options_default_to_minecraft() {
+    let table = br##"{"pools":[],"modifier":{"type":"minecraft:enchant_with_levels",
+        "options":"#on_random_loot","levels":10}}"##;
+    let source = glowberry_bake::MemorySource::new([
+        ("data/minecraft/loot_table/base.json".into(), b"{}".to_vec()),
+        ("data/example/loot_table/reward.json".into(), table.to_vec()),
+        ("data/minecraft/predicate/base.json".into(), b"{}".to_vec()),
+    ]);
+    bake(&source, &mut Writer::new()).unwrap();
 }
