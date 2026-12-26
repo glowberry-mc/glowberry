@@ -36,6 +36,7 @@ struct Layered {
     crystals: Vec<[f64; 3]>,
     /// Where a fluid tick was scheduled.
     fluid_ticks: BTreeSet<[i32; 3]>,
+    block_ticks: Vec<[i32; 3]>,
     post_processing: Vec<[i32; 3]>,
     biome: u16,
     brightness: u8,
@@ -79,6 +80,7 @@ impl Layered {
             entities: BTreeMap::new(),
             crystals: Vec::new(),
             fluid_ticks: BTreeSet::new(),
+            block_ticks: Vec::new(),
             post_processing: Vec::new(),
             biome: biomes.id_of(biome).unwrap() as u16,
             brightness: 0,
@@ -130,7 +132,9 @@ impl FeatureWorld for Layered {
         self.crystals.push(pos);
     }
 
-    fn schedule_block_tick(&mut self, _: i32, _: i32, _: i32, _: BlockId) {}
+    fn schedule_block_tick(&mut self, x: i32, y: i32, z: i32, _: BlockId) {
+        self.block_ticks.push([x, y, z]);
+    }
 
     fn schedule_fluid_tick(&mut self, x: i32, y: i32, z: i32, _: FluidId) {
         self.fluid_ticks.insert([x, y, z]);
@@ -344,6 +348,23 @@ fn small_mushrooms_survive_on_sturdy_ground_in_bright_light() {
             );
         }
     }
+}
+
+#[test]
+fn overlapping_spruces_skip_the_leaf_supported_by_its_neighbour() {
+    let spruce = configured_feature("minecraft:spruce");
+    let mut level = Layered::new("bedrock,stone*124,dirt*3,grass_block", "minecraft:plains");
+    let mut random = FeatureRandom::new(1);
+    spruce.place(&mut level, &mut random, [0, 65, 0], &|_, _| false);
+    level.block_ticks.clear();
+    spruce.place(&mut level, &mut random, [3, 65, 1], &|_, _| false);
+
+    // The new leaf at z=0 is three steps from a log via the old leaf at -1.
+    // Only the old leaf asks for a check when the two meet.
+    assert_eq!(
+        &level.block_ticks[6..9],
+        &[[1, 67, -1], [1, 67, 2], [1, 69, 0]]
+    );
 }
 
 /// A supported fallen-log mushroom survives the neighbouring canopy's shape update.

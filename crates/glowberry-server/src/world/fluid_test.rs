@@ -29,7 +29,8 @@ fn marked_water_flows_once_before_saving() {
             (3, 55, 10, block::STONE),
             (5, 55, 10, block::STONE),
             (4, 55, 11, block::STONE),
-            (4, 54, 10, block::STONE),
+            (4, 54, 10, block::GRAVEL),
+            (4, 53, 10, block::STONE),
         ] {
             chunk.set_block(x, y, z, state);
         }
@@ -44,6 +45,13 @@ fn marked_water_flows_once_before_saving() {
         let flowed = BlockPos::new(52, 55, -1782);
         assert_eq!(world.block(flowed), block::WATER.with(LEVEL, 1).unwrap());
         let saved = super::storage::save(at, &world.chunks[&at], world.time);
+        // Water spreading over supported gravel still schedules a gravity check.
+        let ticks = saved.extra.list("block_ticks").unwrap();
+        assert_eq!(ticks.len(), 1);
+        let tick = ticks[0].as_compound().unwrap();
+        assert_eq!(tick.str("i"), Some("minecraft:gravel"));
+        assert_eq!(tick.int("y"), Some(flowed.y - 1));
+        assert_eq!(tick.int("t"), Some(2));
         assert!(
             saved
                 .extra
@@ -153,6 +161,42 @@ fn generated_mushrooms_survive_next_to_lava() {
         assert_eq!(chunk.block(5, 11, 8), block::RED_MUSHROOM);
         assert_eq!(chunk.block(6, 11, 8), block::RED_MUSHROOM);
         assert_eq!(chunk.block(7, 11, 8), block::RED_MUSHROOM);
+    });
+}
+
+#[test]
+fn generation_visits_each_mark_above_magma_in_turn() {
+    scratch_world("generation-bubbles", |world| {
+        let at = ChunkPos { x: 0, z: 0 };
+        let chunk = world.chunks.get_mut(&at).unwrap();
+        chunk.freeze_worldgen_heightmaps();
+        for (x, visits) in [(3, 0), (7, 1), (11, 2)] {
+            chunk.set_block(x, 44, 5, block::MAGMA_BLOCK);
+            chunk.set_block(x, 45, 5, block::WATER);
+            chunk.set_block(x, 46, 5, block::WATER);
+            for (dx, z) in [(x - 1, 5), (x + 1, 5), (x, 4), (x, 6)] {
+                chunk.set_block(dx, 45, z, block::STONE);
+            }
+            let pos = BlockPos::new(x as i32, 45, 5);
+            let mark = crate::block_entity::LocalPos::from_block(pos).unwrap();
+            let marks = &mut chunk.generation.as_mut().unwrap().post_processing;
+            marks.extend(std::iter::repeat_n(mark, visits));
+        }
+
+        world.finish_generated_shapes(at);
+        let chunk = &world.chunks[&at];
+        assert_eq!(chunk.block(3, 45, 5), block::WATER);
+        for x in [7, 11] {
+            assert_eq!(chunk.block(x, 46, 5).block(), block::BUBBLE_COLUMN.block());
+        }
+        let saved = storage::save(at, chunk, world.time);
+        let ticks = saved.extra.list("block_ticks").unwrap();
+        assert_eq!(ticks.len(), 1);
+        let tick = ticks[0].as_compound().unwrap();
+        assert_eq!(tick.str("i"), Some("minecraft:bubble_column"));
+        assert_eq!(tick.int("x"), Some(11));
+        assert_eq!(tick.int("y"), Some(45));
+        assert_eq!(tick.int("t"), Some(5));
     });
 }
 

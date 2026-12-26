@@ -492,7 +492,7 @@ impl TreeFootprint {
         let updated = if let Some(distance) = state.get(property::DISTANCE)
             && state.get(property::PERSISTENT).is_some()
         {
-            if !is_log(neighbour()) || distance != 1 {
+            if !crate::block::supports_leaf_distance(neighbour(), distance) {
                 level.schedule_block_tick(x, y, z, block);
             }
             if state.get(property::WATERLOGGED) == Some(true) {

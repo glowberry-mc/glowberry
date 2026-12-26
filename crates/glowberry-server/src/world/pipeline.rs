@@ -586,9 +586,14 @@ impl Pipeline {
                 || n == pos
                 || around(n, 1).all(|d| !self.needed(d, 1) || self.is_decorated(d))
         });
-        if !ready || self.slots.get(&pos)?.chunk.is_none() {
+        if !ready {
             return None;
         }
+        let mut centre = self.slots.remove(&pos)?.chunk?;
+        centre.remember_support(pos, |other, face| {
+            self.partial_chunk(ChunkPos::of_block(other))
+                .is_some_and(|chunk| chunk.supports_face(other, face))
+        });
         let mut region: Box<[Option<Box<Chunk>>; 9]> = Box::default();
         let mut borders: Box<[Option<Arc<BorderFaces>>; 9]> = Box::default();
         for (slot_idx, ((dst, border_dst), n)) in region
@@ -597,10 +602,17 @@ impl Pipeline {
             .zip(around(pos, 1))
             .enumerate()
         {
-            if n == pos {
-                *dst = self.slots.remove(&pos)?.chunk;
-            } else if let Some(slot) = self.slots.get_mut(&n) {
+            if let Some(slot) = self.slots.get_mut(&n) {
                 *dst = slot.chunk.take();
+                // This is the last loan that includes both chunks. The centre
+                // may already have unloaded by the time its neighbour arrives.
+                if matches!(slot_idx, 1 | 3 | 5 | 7)
+                    && let Some(neighbour) = dst
+                {
+                    neighbour.remember_support(n, |other, face| {
+                        ChunkPos::of_block(other) == pos && centre.supports_face(other, face)
+                    });
+                }
             } else if matches!(slot_idx, 0 | 2 | 6 | 8) {
                 // Only diagonal finished neighbours need outer-face snapshots:
                 // cardinal finished neighbours are already in World and settle
@@ -608,6 +620,7 @@ impl Pipeline {
                 *border_dst = self.borders.get(&n).cloned();
             }
         }
+        region[4] = Some(centre);
         Some((region, borders))
     }
 
@@ -968,6 +981,93 @@ mod tests {
                 .is_prelit(),
             "untouched neighbour keeps cached prelight"
         );
+    }
+
+    #[test]
+    fn unloaded_wall_still_supports_a_waiting_vein_before_the_first_save() {
+        use crate::block_entity::LocalPos;
+        use glowberry_data::block;
+        use glowberry_protocol::packets::block::BlockPos;
+
+        let mut pipeline = stopped_pool();
+        let west = ChunkPos {
+            x: FAR.x - 1,
+            ..FAR
+        };
+        let mut wall = Chunk::empty();
+        wall.set_block(0, -14, 0, block::DEEPSLATE);
+        let vein = block::SCULK_VEIN.with_str("east", "true").unwrap();
+        pipeline.want(FAR, Stored::Partial(Box::new(wall), Stage::Decorated));
+        let mut ready = pipeline.pump(&mut |pos| {
+            let mut chunk = Chunk::empty();
+            if pos == west {
+                chunk.freeze_worldgen_heightmaps();
+                chunk.set_block(15, -14, 0, vein);
+                chunk
+                    .generation
+                    .as_mut()
+                    .unwrap()
+                    .post_processing
+                    .push(LocalPos::from_block(BlockPos::new(15, -14, 0)).unwrap());
+            }
+            Stored::Partial(Box::new(chunk), Stage::Decorated)
+        });
+        let (pos, region, _) = ready.pop().unwrap();
+        drop(pipeline.return_prelight(pos, *region, None));
+        assert!(pipeline.handed_off(FAR));
+
+        pipeline.want(west, Stored::Absent);
+        let mut ready =
+            pipeline.pump(&mut |_| Stored::Partial(Box::new(Chunk::empty()), Stage::Decorated));
+        let (pos, region, _) = ready.pop().unwrap();
+        let chunk = pipeline.return_prelight(pos, *region, None);
+        super::super::tests::scratch_world("edge-unload", |world| {
+            world.chunks.insert(west, chunk);
+            world.finish_generated_shapes(west);
+            assert_eq!(world.chunks[&west].block(15, -14, 0), vein);
+        });
+    }
+
+    #[test]
+    fn edge_growth_checks_both_walls_at_a_corner() {
+        use crate::block_entity::LocalPos;
+        use glowberry_data::block;
+        use glowberry_protocol::packets::block::BlockPos;
+        let mut pipeline = stopped_pool();
+        let mut centre = Chunk::empty();
+        centre.freeze_worldgen_heightmaps();
+        let vein = block::SCULK_VEIN.with_str("north", "true").unwrap();
+        let corner = vein.with_str("east", "true").unwrap();
+        let wet = block::GLOW_LICHEN
+            .with_str("east", "true")
+            .unwrap()
+            .with_str("waterlogged", "true")
+            .unwrap();
+        for (y, state) in [(-20, corner), (-19, wet)] {
+            centre.set_block(15, y, 0, state);
+            centre
+                .generation
+                .as_mut()
+                .unwrap()
+                .post_processing
+                .push(LocalPos::from_block(BlockPos::new(15, y, 0)).unwrap());
+        }
+        pipeline.want(FAR, Stored::Partial(Box::new(centre), Stage::Decorated));
+        let mut ready = pipeline.pump(&mut |pos| {
+            let mut chunk = Chunk::empty();
+            if pos.z < FAR.z {
+                chunk.set_block(15, -20, 15, block::STONE);
+            }
+            Stored::Partial(Box::new(chunk), Stage::Decorated)
+        });
+        let (pos, region, _) = ready.pop().unwrap();
+        let chunk = pipeline.return_prelight(pos, *region, None);
+        super::super::tests::scratch_world("edge-corner", |world| {
+            world.chunks.insert(pos, chunk);
+            world.finish_generated_shapes(pos);
+            assert_eq!(world.chunks[&pos].block(15, -20, 0), vein);
+            assert_eq!(world.chunks[&pos].block(15, -19, 0), block::WATER);
+        });
     }
 
     #[test]

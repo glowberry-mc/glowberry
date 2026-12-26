@@ -50,7 +50,7 @@ use glowberry_data::{
     property::{Direction, THICKNESS, Thickness, VERTICAL_DIRECTION, VerticalDirection},
 };
 use glowberry_features::{
-    block::{supports_on, supports_seagrass},
+    block::{Direction as Face, supports_on, supports_seagrass},
     block_entity::{default_data, with_metadata},
     carving::{Carvable, Carvers},
     decoration::{FeatureWorld, Features, Heightmap},
@@ -79,6 +79,64 @@ use super::{
     storage, timing,
 };
 
+fn has_faces(state: BlockState) -> bool {
+    state.block() == block::GLOW_LICHEN.block() || state.block() == block::SCULK_VEIN.block()
+}
+
+impl Chunk {
+    /// The decoration loan ends before the game checks shapes. Ask only about
+    /// marked growth facing out of the chunk. A later pass can supply neighbours
+    /// that had already left the pipeline when this chunk was handed off.
+    pub(super) fn remember_support(
+        &mut self,
+        at: ChunkPos,
+        mut supports: impl FnMut(BlockPos, Face) -> bool,
+    ) {
+        let mut found = smallvec::SmallVec::<[_; 4]>::new();
+        self.unresolved_faces(at, |other, face| {
+            if supports(other, face) && !found.contains(&other) {
+                found.push(other);
+            }
+        });
+        if !found.is_empty() {
+            self.generation.as_mut().unwrap().edge_support.extend(found);
+        }
+    }
+
+    pub(super) fn unresolved_faces(&self, at: ChunkPos, mut visit: impl FnMut(BlockPos, Face)) {
+        let Some(proto) = &self.generation else {
+            return;
+        };
+        for &local in &proto.post_processing {
+            if !matches!(local.x(), 0 | 15) && !matches!(local.z(), 0 | 15) {
+                continue;
+            }
+            let state = self.block(local.x(), local.y(), local.z());
+            if !has_faces(state) {
+                continue;
+            }
+            let pos = local.world_pos(at);
+            for face in Face::HORIZONTAL {
+                let [dx, _, dz] = face.offset();
+                let other = BlockPos::new(pos.x + dx, pos.y, pos.z + dz);
+                if ChunkPos::of_block(other) != at
+                    && state.get_str(face.name()) == Some("true")
+                    && !proto.edge_support.contains(&other)
+                {
+                    visit(other, face.opposite());
+                }
+            }
+        }
+    }
+
+    pub(super) fn supports_face(&self, pos: BlockPos, face: Face) -> bool {
+        supports_on(
+            self.block((pos.x & 15) as usize, pos.y, (pos.z & 15) as usize),
+            face,
+        )
+    }
+}
+
 impl World {
     /// Refreshes shapes and immediately updates each marked fluid before the
     /// new chunk is lit. Any further flow stays queued for the game tick.
@@ -86,7 +144,6 @@ impl World {
         let rules = Arc::clone(&self.block_rules);
         let flows = self.flows();
         let updates = self.chunks.get_mut(&at).unwrap().take_generation_updates();
-        let bases: smallvec::SmallVec<[_; 8]> = self.chunks[&at].bubble_bases(&rules).collect();
         let mut changes = Changes::default();
         for local in updates {
             let pos = local.world_pos(at);
@@ -95,6 +152,24 @@ impl World {
             if !fluid.is_empty() {
                 let mut level = BlockWorld::for_generation(self, &rules, &mut changes);
                 super::fluid::tick(&mut level, pos, fluid.kind().0, flows);
+                // An aquifer and a magma block can mark the same source.
+                // The first visit builds the column. The next sees bubbles
+                // and asks for a check of the block beneath them.
+                if state == block::WATER {
+                    let below = level.block(relative(pos, Direction::Down));
+                    if rules.bubble_base(below).is_some() {
+                        (crate::block::Behaviour::COLUMN_WATER.scheduled_tick)(
+                            &mut level, pos, state,
+                        );
+                    }
+                } else if state.block() == block::BUBBLE_COLUMN.block() {
+                    level.reshaped(NeighbourChange {
+                        pos,
+                        state,
+                        direction: Direction::Down,
+                        neighbour: level.block(relative(pos, Direction::Down)),
+                    });
+                }
                 let effects = level.effects;
                 self.schedule_generation_effects(effects);
                 let kind = state.block();
@@ -112,11 +187,9 @@ impl World {
             {
                 continue;
             }
-            if before.block() == block::GLOW_LICHEN.block()
-                || before.block() == block::SCULK_VEIN.block()
-            {
+            if has_faces(before) {
                 // Faces resting on blocks placed after them are dropped together.
-                let refreshed = self.generated_faces(pos, before);
+                let refreshed = self.generated_faces(at, pos, before);
                 if refreshed != before {
                     let chunk = self.chunks.get_mut(&at).unwrap();
                     chunk.set_block(local.x(), local.y(), local.z(), refreshed);
@@ -198,16 +271,6 @@ impl World {
                 }
             }
         }
-        for (x, y, z) in bases {
-            let pos = BlockPos::new(at.x * 16 + x as i32, y + 1, at.z * 16 + z as i32);
-            if self.block(pos) != block::WATER {
-                continue;
-            }
-            let mut level = BlockWorld::for_generation(self, &rules, &mut changes);
-            (crate::block::Behaviour::COLUMN_WATER.scheduled_tick)(&mut level, pos, block::WATER);
-            let effects = level.effects;
-            self.schedule_generation_effects(effects);
-        }
     }
 
     fn refresh_structure_shape(
@@ -242,16 +305,25 @@ impl World {
     }
 
     /// Decoration in another chunk can remove the wall a growth attached to.
-    fn generated_faces(&self, pos: BlockPos, state: BlockState) -> BlockState {
+    fn generated_faces(&self, at: ChunkPos, pos: BlockPos, state: BlockState) -> BlockState {
         let mut refreshed = state;
         let mut supported = false;
-        for face in glowberry_features::block::Direction::ALL {
+        for face in Face::ALL {
             if state.get_str(face.name()) != Some("true") {
                 continue;
             }
             let [dx, dy, dz] = face.offset();
-            let neighbour = self.block(BlockPos::new(pos.x + dx, pos.y + dy, pos.z + dz));
-            if supports_on(neighbour, face.opposite()) {
+            let other = BlockPos::new(pos.x + dx, pos.y + dy, pos.z + dz);
+            let neighbour = ChunkPos::of_block(other);
+            let attached = if neighbour != at && !self.chunks.contains_key(&neighbour) {
+                self.chunks[&at]
+                    .generation
+                    .as_ref()
+                    .is_some_and(|g| g.edge_support.contains(&other))
+            } else {
+                supports_on(self.block(other), face.opposite())
+            };
+            if attached {
                 supported = true;
             } else {
                 refreshed = refreshed
@@ -2240,6 +2312,12 @@ impl FeatureWorld for Region<'_> {
                 } else if !chunk.block_entities.is_empty() {
                     let pos = LocalPos::from_block(BlockPos::new(x, y, z)).unwrap();
                     chunk.remove_block_entity(pos);
+                }
+                // This includes seagrass a neighbouring feature already planted.
+                if matches!(state, block::MAGMA_BLOCK | block::SOUL_SAND)
+                    && self.block(x, y + 1, z).data().fluid.is_water()
+                {
+                    self.mark_post_processing(x, y + 1, z);
                 }
             }
         }

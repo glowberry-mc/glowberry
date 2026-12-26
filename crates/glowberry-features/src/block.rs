@@ -38,6 +38,19 @@ pub(crate) fn is_water(state: BlockState) -> bool {
     state.data().fluid.is_water()
 }
 
+/// A leaf already the right distance from a log via this neighbour
+/// needs no scheduled check when a feature or template touches it.
+pub fn supports_leaf_distance(neighbour: BlockState, distance: u8) -> bool {
+    if distance == 1 {
+        tags::LOGS.contains(neighbour.block().0)
+    } else {
+        neighbour.data().is_leaves()
+            && neighbour
+                .get(property::DISTANCE)
+                .is_some_and(|d| d + 1 == distance)
+    }
+}
+
 pub fn supports_seagrass(state: BlockState) -> bool {
     state.block() != glowberry_data::block::MAGMA_BLOCK.block() && supports_on(state, Direction::Up)
 }

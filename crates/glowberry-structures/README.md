@@ -197,7 +197,9 @@ second.
 - A template tells the terrain beside it that it has changed, and
   `shape.rs` knows what water, lava, sand, gravel, stairs, wooden fences,
   gates, walls, panes, leaves, grass and doors make of that. Other blocks
-  beside a template keep their states.
+  beside a template keep their states. Templates and trees use the same
+  leaf check. A neighbour one step nearer a log already accounts for the
+  leaf's distance, so that face schedules no tick.
 - The witch, the cat, the villager, the zombie villager and the drowned
   are saved as vanilla saves them and stay encoded until Glowberry has
   those mobs. Unsupported village and outpost mobs are kept in the same way.
@@ -227,7 +229,9 @@ second.
   the seed 42 swamp portal at chunk `(-19, 11)` matches all 720 block states
   in its box, its saved start, its references and its chest seed.
 - An ancient city's pieces match the placement replays, including sculk
-  grown by its jigsaw features. In a full world, the surrounding deep
+  grown by its jigsaw features. The server checks marked veins against
+  [neighbouring blocks](../../docs/worlddiff.md#growth-across-chunk-edges)
+  when it finishes a chunk. In a full world, the surrounding deep
   dark also grows sculk across the city's rooms and walls. The seed 42
   comparison still finds sculk differences inside the piece boxes.
 - Trial spawners and vaults keep their vanilla configuration on disk. The

@@ -240,6 +240,8 @@ pub(super) struct GenerationData {
     /// Maximum stored value across `heightmaps[1]` (`OCEAN_FLOOR_WG`).
     pub max_ocean_floor: u16,
     pub post_processing: Vec<LocalPos>,
+    /// Supporting blocks outside this chunk, kept until the shape pass.
+    pub edge_support: Vec<BlockPos>,
     /// Each section's biome per 4 by 4 by 4 cell, in YZX order, for a save
     /// before the chunk is finished: vanilla zooms a neighbour's edge from
     /// them. `None` for a chunk read back without them.
@@ -395,6 +397,7 @@ impl Chunk {
             heightmaps: [surface.clone(), floor.clone()],
             max_ocean_floor,
             post_processing: Vec::new(),
+            edge_support: Vec::new(),
             noise_biomes: Some(generated.sections.iter().map(|s| s.biomes).collect()),
             population_light: None,
         }));
@@ -536,29 +539,6 @@ impl Chunk {
         }
     }
 
-    pub(super) fn bubble_bases<'a>(
-        &'a self,
-        rules: &'a crate::block::Rules,
-    ) -> impl Iterator<Item = (usize, i32, usize)> + 'a {
-        self.sections
-            .iter()
-            .enumerate()
-            .filter(|(_, section)| {
-                section
-                    .blocks
-                    .any_state(|state| rules.bubble_base(state).is_some())
-            })
-            .flat_map(move |(section, _)| {
-                let bottom = self.min_y() + (section as i32) * 16;
-                (0..4096).filter_map(move |index| {
-                    let (x, y, z) = (index & 15, bottom + (index >> 8) as i32, (index >> 4) & 15);
-                    (rules.bubble_base(self.block(x, y, z)).is_some()
-                        && self.block(x, y + 1, z) == block::WATER)
-                        .then_some((x, y, z))
-                })
-            })
-    }
-
     pub fn random_block_sections(&self) -> u32 {
         self.sections
             .iter()
@@ -644,6 +624,7 @@ impl Chunk {
             heightmaps: [surface.clone(), floor.clone()],
             max_ocean_floor,
             post_processing: Vec::new(),
+            edge_support: Vec::new(),
             noise_biomes: None,
             population_light: None,
         }));
