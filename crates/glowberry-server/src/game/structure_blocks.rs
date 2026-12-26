@@ -166,7 +166,7 @@ impl Game {
             BlockEntityData::Structure(Box::new(block))
         } else if self.world.instance(pos).is_some() {
             if let Some(held) = held {
-                let block = Instance::load(held);
+                let block = Instance::load(held.clone());
                 self.world
                     .set_block_entity(pos, BlockEntityData::Instance(Box::new(block)));
             }

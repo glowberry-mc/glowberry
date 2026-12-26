@@ -147,7 +147,7 @@ impl Area {
         (0..self.volume() as usize).map(move |index| (index, self.at(index)))
     }
 
-    fn contains(&self, pos: BlockPos) -> bool {
+    pub(super) fn contains(&self, pos: BlockPos) -> bool {
         (self.min.x..=self.max.x).contains(&pos.x)
             && (self.min.y..=self.max.y).contains(&pos.y)
             && (self.min.z..=self.max.z).contains(&pos.z)

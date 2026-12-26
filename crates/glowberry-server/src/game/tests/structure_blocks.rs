@@ -743,3 +743,92 @@ fn instance_errors_keep_translations_but_never_forward_commands() {
         assert_eq!(sent.contains("error_message"), visible);
     }
 }
+
+#[test]
+fn instance_half_turn_and_unknown_fields_survive_a_save() {
+    use crate::block_entity::{BlockEntityData, structure::INSTANCE};
+    use glowberry_nbt::{Compound, Tag};
+    use glowberry_structures::transform::Rotation;
+
+    let fields = Compound::new()
+        .with("test", "minecraft:always_pass")
+        .with("size", Tag::int_array([3, 2, 1]))
+        .with("rotation", "180")
+        .with("ignore_entities", true)
+        .with("status", "finished")
+        .with("future", 42);
+    let tag = Compound::new()
+        .with("id", INSTANCE)
+        .with("custom", "kept")
+        .with("data", fields);
+    let entity = BlockEntityData::from_nbt(Box::new(tag));
+    let BlockEntityData::Instance(block) = &entity else {
+        panic!()
+    };
+    assert_eq!(block.rotation, Rotation::Half);
+    let saved = entity.save_nbt(POS, 0);
+    assert_eq!(saved.str("custom"), Some("kept"));
+    let fields = saved.compound("data").unwrap();
+    assert_eq!(fields.int("future"), Some(42));
+    assert_eq!(fields.str("test"), Some("minecraft:always_pass"));
+    assert_eq!(fields.str("rotation"), Some("180"));
+    let (_, packet) = entity.power_update().unwrap();
+    let update = packet.as_compound().unwrap();
+    assert!(!update.contains("custom"));
+    let fields = update.compound("data").unwrap();
+    assert!(!fields.contains("future"));
+    assert_eq!(fields.str("rotation"), Some("180"));
+}
+
+#[test]
+fn instance_reset_loads_the_chunk_across_the_turned_edge() {
+    let (_dir, mut game, mut packets) = joined_game();
+    near(&mut game);
+    stand(&mut game, 2, GameMode::Creative);
+    board(&mut game, "setblock 0 -60 2 test_instance_block");
+    board(&mut game, "summon armor_stand 0.0 -59 3.5 {NoGravity:1b}");
+    // The last block is at 47, but a point on the near face turns to 48.
+    for action in [4, 3] {
+        let play::Serverbound::TestInstance(mut edit) = instance_packet(action, [48, 2, 1], 2)
+        else {
+            unreachable!()
+        };
+        edit.pos.x = 0;
+        edit.ignore_entities = false;
+        game.handle_packet(0, play::Serverbound::TestInstance(edit));
+        settle(&mut game);
+        game.world.structures().reload();
+    }
+    assert!(told(&mut packets, "test_instance_block.reset_success"));
+    entity_chunks::tests::load(&mut game, ChunkPos { x: 3, z: 0 });
+    let stands = game
+        .entities
+        .stand_slots()
+        .map(|slot| game.entities.stand(slot).pos);
+    assert!(stands.eq([[48., -59., 3.5]]));
+    game.shutdown();
+}
+
+#[test]
+fn instance_reset_refuses_outlying_blocks_before_clearing() {
+    use glowberry_structures::saved::Capture;
+    let (_dir, mut game, mut packets) = joined_game();
+    near(&mut game);
+    stand(&mut game, 2, GameMode::Creative);
+    board(&mut game, "setblock 2 -60 2 test_instance_block");
+    board(&mut game, "setblock 2 -59 3 gold_block");
+    let mut model = Capture::new([1; 3]);
+    model.block([1, 0, 0], block::STONE, true, None);
+    game.world
+        .structures()
+        .remember("minecraft:empty", model.finish(), "");
+    game.handle_packet(0, instance_packet(3, [1; 3], 0));
+    settle(&mut game);
+    assert!(told(
+        &mut packets,
+        "test_instance_block.error.no_test_structure"
+    ));
+    assert_eq!(game.world.block(POS.offset([0, 1, 1])), block::GOLD_BLOCK);
+    assert_eq!(game.world.block(POS.offset([1, 1, 1])), block::AIR);
+    game.shutdown();
+}
