@@ -38,6 +38,12 @@ fn is_portal(state: BlockState) -> bool {
         || state.block() == block::NETHER_PORTAL.block()
 }
 
+// These states only contribute to the non-air count.
+fn ordinary_block(state: BlockState) -> bool {
+    let data = state.data();
+    !data.is_air() && data.fluid.is_empty() && !data.takes_random_ticks() && !is_portal(state)
+}
+
 impl Section {
     pub fn new(blocks: Blocks, biomes: Biomes) -> Self {
         let mut section = Self {
@@ -48,21 +54,23 @@ impl Section {
             random_blocks: 0,
             portals: 0,
         };
-        section.blocks.count(|state, count| {
-            let data = state.data();
-            if is_portal(state) {
-                section.portals += count;
-            }
-            if data.takes_random_ticks() {
-                section.random_blocks += count;
-            }
-            if !data.is_air() {
-                section.non_air += count;
-                if !data.fluid.is_empty() {
-                    section.fluids += count;
+        section
+            .blocks
+            .count_grouped(ordinary_block, |state, count| {
+                let data = state.data();
+                if is_portal(state) {
+                    section.portals += count;
                 }
-            }
-        });
+                if data.takes_random_ticks() {
+                    section.random_blocks += count;
+                }
+                if !data.is_air() {
+                    section.non_air += count;
+                    if !data.fluid.is_empty() {
+                        section.fluids += count;
+                    }
+                }
+            });
         section
     }
 
@@ -1406,3 +1414,6 @@ mod tests {
         assert_eq!(chunk.heightmaps[0].get(0, 0), 0);
     }
 }
+
+#[cfg(test)]
+mod counts;

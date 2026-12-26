@@ -903,6 +903,55 @@ impl<T: Entry> Container<T> {
         }
     }
 
+    /// Entries matching `same` contribute identically to the caller's totals.
+    /// Count them together using one representative and the remaining volume.
+    pub(super) fn count_grouped(&self, same: impl Fn(T) -> bool, mut visit: impl FnMut(T, u16)) {
+        let Self::Packed(packed) = self else {
+            return self.count(visit);
+        };
+        if packed.bits != 4 {
+            return self.count(visit);
+        }
+
+        // Bound the number of passes for palettes full of exceptional states.
+        let mut exceptions = 0u16;
+        let mut representative = None;
+        for (i, &state) in packed.palette.iter().enumerate() {
+            if same(state) {
+                representative = Some(state);
+            } else {
+                exceptions |= 1 << i;
+            }
+        }
+        if exceptions.count_ones() > 6 {
+            return self.count(visit);
+        }
+
+        let mut remaining = ENTRIES as u16;
+        while exceptions != 0 {
+            let i = exceptions.trailing_zeros() as usize;
+            exceptions &= exceptions - 1;
+            let repeated = i as u64 * 0x1111_1111_1111_1111;
+            let count = packed
+                .words
+                .iter()
+                .map(|&word| {
+                    // XOR leaves zero in matching nibbles. Adding seven to the
+                    // low three bits sets the high bit for any nonzero low bits
+                    // without carrying into the next nibble.
+                    const LOW: u64 = 0x7777_7777_7777_7777;
+                    let x = word ^ repeated;
+                    (!(((x & LOW) + LOW) | x) & !LOW).count_ones()
+                })
+                .sum::<u32>() as u16;
+            remaining -= count;
+            visit(packed.palette[i], count);
+        }
+        if let Some(state) = representative {
+            visit(state, remaining);
+        }
+    }
+
     /// Calls `f` with each entry present and how many blocks hold it.
     pub fn count(&self, mut f: impl FnMut(T, u16)) {
         match self {
