@@ -808,7 +808,36 @@ fn shifted(b: &Aabb, axis: usize, by: f64) -> Aabb {
 
 /// Moves `bbox` by `delta` as far as the blocks allow.
 pub fn collide(terrain: &dyn Terrain, bbox: &Aabb, delta: [f64; 3]) -> Moved {
+    // A full cube touching the feet clips descent to zero. Later shapes
+    // (including moving pistons and solid bodies) cannot change a zero clip.
+    if delta[0] == 0.0
+        && delta[2] == 0.0
+        && delta[1] <= -f64::MIN_POSITIVE
+        && on_full_cube(terrain, bbox, delta[1])
+    {
+        return Moved {
+            delta: [0.0; 3],
+            collided: [false, true, false],
+        };
+    }
     collide_with_support::<false, false>(terrain, bbox, delta)
+}
+
+fn on_full_cube(terrain: &dyn Terrain, bbox: &Aabb, dy: f64) -> bool {
+    let feet = bbox.min[1];
+    let y = feet as i32;
+    // The sweep must actually reach into the block, even after rounding.
+    if feet != f64::from(y) || feet + dy == feet || y == i32::MIN {
+        return false;
+    }
+    let centre = |i: usize| cell((bbox.min[i] + bbox.max[i]) * 0.5);
+    let (x, z) = (centre(0), centre(2));
+    let overlaps = |i: usize, origin: i32| {
+        f64::from(origin) + 1.0 - EPSILON > bbox.min[i] && f64::from(origin) + EPSILON < bbox.max[i]
+    };
+    overlaps(0, x)
+        && overlaps(2, z)
+        && fills_cube(terrain.collision_boxes(BlockPos::new(x, y - 1, z)))
 }
 
 pub fn collide_with_support<const LAVA: bool, const POWDER: bool>(
@@ -972,8 +1001,12 @@ pub fn is_open(terrain: &dyn Terrain, bbox: &Aabb) -> bool {
 
 /// Whether the block's collision shape fills it entirely.
 pub fn is_full_block(state: BlockState) -> bool {
+    fills_cube(state.data().collision.boxes())
+}
+
+fn fills_cube(boxes: &[Aabb]) -> bool {
     matches!(
-        state.data().collision.boxes(),
+        boxes,
         [b] if b.min == [0.0; 3] && b.max == [1.0; 3]
     )
 }
@@ -1042,6 +1075,42 @@ pub mod tests {
                 result.surfaces.first().copied(),
                 surface.then_some(BlockPos::new(0, 100, 0))
             );
+        }
+    }
+
+    #[test]
+    fn straight_descent_matches_the_full_sweep() {
+        let mut grid = Grid::default();
+        grid.0.insert((-1, -61, 0), block::GRASS_BLOCK);
+        grid.0.insert((1, -61, 0), block::STONE_SLAB);
+
+        for (x, width) in [
+            (-0.5, 0.9),
+            (0.0, 0.9),
+            (-0.25 * EPSILON, EPSILON),
+            (-EPSILON, EPSILON),
+            (1.5, 0.9),
+        ] {
+            for y in [-60.0, -60.0 + EPSILON, -60.0 - EPSILON] {
+                let bbox = Aabb {
+                    min: [x - width * 0.5, y, 0.1],
+                    max: [x + width * 0.5, y + 1.4, 0.9],
+                };
+                for delta in [
+                    [0.0, -0.0784, 0.0],
+                    [0.0, -1.0, 0.0],
+                    [0.0, -1.0e-16, 0.0],
+                    [0.1, -0.0784, 0.0],
+                    [0.0, -0.0784, -0.1],
+                    [0.0, 0.1, 0.0],
+                ] {
+                    assert_eq!(
+                        collide(&grid, &bbox, delta),
+                        collide_with_support::<false, false>(&grid, &bbox, delta),
+                        "{bbox:?} {delta:?}",
+                    );
+                }
+            }
         }
     }
 
