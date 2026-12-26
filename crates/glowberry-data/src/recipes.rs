@@ -220,10 +220,16 @@ fn match_shapeless(
         return true;
     }
     let ingredient = ingredients[ing_index].decode(image);
+    // Equal unused items leave the same choices for the remaining ingredients.
+    // Try only the first free copy of each, even when the copies are separated.
     for (i, &item) in items.iter().enumerate() {
         let bit = 1u16 << i;
         if used_mask & bit == 0
             && ingredient.matches(Some(item))
+            && !items[..i]
+                .iter()
+                .enumerate()
+                .any(|(j, &other)| used_mask & (1 << j) == 0 && other == item)
             && match_shapeless(image, items, ingredients, ing_index + 1, used_mask | bit)
         {
             return true;
@@ -364,4 +370,63 @@ pub fn find_smithing_recipe(items: [Option<ItemId>; 3]) -> Option<(u16, Smithing
             .all(|(ingredient, item)| ingredient.matches(item))
             .then_some((recipe, result))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::generation::BAKED;
+    use glowberry_bake::Writer;
+    use serde_json::json;
+
+    #[test]
+    fn shapeless_bamboo_block_needs_all_nine_copies() {
+        let mut grid = [ItemId::from_name("bamboo"); 9];
+        let matches = |grid: &[_]| {
+            crafting_candidates(3, 3, grid).any(|recipe| recipe.id() == "minecraft:bamboo_block")
+        };
+        assert!(matches(&grid));
+        for slot in [4, 8] {
+            grid[slot] = ItemId::from_name("dirt");
+            assert!(!matches(&grid));
+        }
+    }
+
+    #[test]
+    fn shapeless_overlapping_tags_match_exhaustive_assignments() {
+        let image = crafting().image();
+        let mut writer = Writer::new();
+        let pattern = ["#logs", "#oak_logs", "oak_log"]
+            .map(|name| IngredientRecord::encode(&BAKED, &mut writer, Some(&json!(name))).unwrap());
+        let ingredients = pattern.map(|record| record.decode(image));
+        let choices = ["oak_log", "oak_wood", "birch_log", "dirt"]
+            .map(|name| ItemId::from_name(name).unwrap());
+        for a in choices {
+            for b in choices {
+                for c in choices {
+                    let expected = [
+                        [a, b, c],
+                        [a, c, b],
+                        [b, a, c],
+                        [b, c, a],
+                        [c, a, b],
+                        [c, b, a],
+                    ]
+                    .into_iter()
+                    .any(|order| {
+                        ingredients
+                            .iter()
+                            .zip(order)
+                            .all(|(ing, item)| ing.matches(Some(item)))
+                    });
+                    let items = [a, b, c];
+                    assert_eq!(
+                        match_shapeless(image, &items, &pattern, 0, 0),
+                        expected,
+                        "{items:?}"
+                    );
+                }
+            }
+        }
+    }
 }
