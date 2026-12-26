@@ -62,6 +62,7 @@ public class FishingProbe {
     }
 
     static void record(ServerLevel world, PrintWriter out) throws Exception {
+        world.getGameRules().set(net.minecraft.world.level.gamerules.GameRules.SPAWN_MOBS, false, world.getServer());
         world.setChunkForced(0, 0, true);
         var tasks = GameTestServer.class.getDeclaredMethod("waitUntilNextTick");
         tasks.setAccessible(true);
@@ -202,6 +203,23 @@ public class FishingProbe {
             hook.setDeltaMovement(0, -0.4, 0);
             for (int t = 0; t < ticks; t++) world.tickNonPassenger(hook);
             out.printf("dry %d %d%n", ticks, hook.retrieve(rod));
+        }
+        // Pin the flight so even a glancing blow repeats.
+        for (var pos : BlockPos.betweenClosed(6, 100, 8, 12, 105, 8))
+            world.setBlock(pos, Blocks.STONE.defaultBlockState(), 2);
+        for (var pos : BlockPos.betweenClosed(6, 99, 4, 12, 99, 7))
+            world.setBlock(pos, Blocks.STONE.defaultBlockState(), 2);
+        for (double gap : new double[]{0.25, 0.6, 1.1}) {
+            var trial = cast(world, player, rod);
+            trial.setPos(8.5, 102, 8 - gap);
+            trial.setDeltaMovement(0.2, -0.15, 1);
+            for (int tick = 1; tick <= 16; tick++) {
+                world.tickNonPassenger(trial);
+                var v = trial.getDeltaMovement();
+                out.printf("impact %s %d %s %s %s %s %s %s %s%n", gap, tick,
+                    trial.getX(), trial.getY(), trial.getZ(), v.x, v.y, v.z, trial.onGround());
+            }
+            trial.discard();
         }
         // Without a downward push a resting hook loses contact every other tick.
         world.setBlock(new BlockPos(11, 99, 6), Blocks.STONE.defaultBlockState(), 2);

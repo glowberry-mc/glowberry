@@ -134,6 +134,10 @@ Run `python3 tools/admin-probe/world_edit.py "$ref/<mode>" <mode>` in the reposi
 | `structures-0` to `structures-3` | `/place structure` for all of them |
 | `complete` | Tab completions |
 
+In 26.4, `structures-2` includes `place structure nether_fossil 24 -60 24`.
+Both attempts replace the grass at y = -61. The replay compares every bone
+block the client sees, including its axis.
+
 Record the command trees with `tools/run-java.sh tools/scoreboard-probe/ScoreboardProbe.java "$ref/tree" edits`. Then replay the lot:
 
 ```sh

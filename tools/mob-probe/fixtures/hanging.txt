@@ -1,0 +1,64 @@
+plot moving item_frame
+cmd fill 7 80 8 10 82 8 stone
+cmd summon item_frame 8 81 7 {Facing:2b,block_pos:[I;8,81,7],Item:{id:"diamond"}}
+cmd tp @e[type=item_frame] 9.5 81.5 7.9
+cmd rotate @e[type=item_frame,limit=1] 45 30
+reload last
+plot moving glow_item_frame
+cmd fill 7 80 8 10 82 8 stone
+cmd summon glow_item_frame 8 81 7 {Facing:2b,block_pos:[I;8,81,7],Item:{id:"diamond"}}
+cmd tp @e[type=glow_item_frame] 9.5 81.5 7.9
+cmd rotate @e[type=glow_item_frame,limit=1] 45 30
+reload last
+plot moving painting
+cmd fill 7 80 8 10 82 8 stone
+cmd summon painting 8 81 7 {facing:2b,variant:"minecraft:kebab",block_pos:[I;8,81,7]}
+cmd tp @e[type=painting] 9.5 81.5 7.9
+cmd rotate @e[type=painting,limit=1] 45 30
+reload last
+plot burning item_frame
+Bob at 1.5 80 1.5
+Alice at 2.5 80 1.5
+cmd setblock 8 81 8 stone
+cmd summon item_frame 8 81 7 {Facing:2b,block_pos:[I;8,81,7],Item:{id:"diamond"}}
+cmd summon arrow 8.5 81.5 4.5 {Fire:100s,Motion:[0.0d,0.0d,0.9d],NoGravity:1b}
+trace 6
+plot burning painting
+Bob at 1.5 80 1.5
+Alice at 2.5 80 1.5
+cmd setblock 8 81 8 stone
+cmd summon painting 8 81 7 {facing:2b,variant:"minecraft:kebab",block_pos:[I;8,81,7]}
+cmd summon arrow 8.5 81.5 4.5 {Fire:100s,Motion:[0.0d,0.0d,0.9d],NoGravity:1b}
+trace 6
+plot line on item_frame
+Bob at 1.5 80 1.5
+Alice at 8.5 80 4.5 0 0
+cmd setblock 8 81 8 stone
+cmd summon item_frame 8 81 7 {Facing:2b,block_pos:[I;8,81,7],Item:{id:"diamond"}}
+cmd item replace entity Alice weapon.mainhand with fishing_rod
+tick 1
+Alice air
+Alice line 0 0 1
+tick 6
+Alice air
+tick 2
+plot line on painting
+Bob at 1.5 80 1.5
+Alice at 8.5 80 4.5 0 0
+cmd setblock 8 81 8 stone
+cmd summon painting 8 81 7 {facing:2b,variant:"minecraft:kebab",block_pos:[I;8,81,7]}
+cmd item replace entity Alice weapon.mainhand with fishing_rod
+tick 1
+Alice air
+Alice line 0 0 1
+tick 6
+Alice air
+tick 2
+plot reel
+cmd item replace entity Alice weapon.mainhand with fishing_rod
+Alice air
+tick 2
+cmd setblock 6 80 5 sculk_sensor
+watch 6 80 5 6 80 5
+Alice air
+trace 5

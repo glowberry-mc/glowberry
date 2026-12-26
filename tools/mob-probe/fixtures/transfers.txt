@@ -1,0 +1,8 @@
+plot boarding
+cmd gamemode survival Alice
+cmd summon minecart 8.5 80 7.5
+tick 1
+Alice tap last 0 0.2 0
+Bob tap last 0 0.2 0
+each horse pig strider | plot cushion to $ ; cmd summon cushion 8.5 80 7.5 ; tick 1 ; Alice tap last 0 0.2 0 ; cmd summon $ 9.5 80 7.5 {NoAI:1b,Tame:1b,equipment:{saddle:{id:"minecraft:saddle"}}} ; tick 1 ; Alice tap last 0 0.2 0
+each horse pig strider | plot boat to $ ; tick 24 ; cmd summon oak_boat 8.5 80 7.5 ; cmd summon $ 10.5 80 7.5 {NoAI:1b,Tame:1b,equipment:{saddle:{id:"minecraft:saddle"}}} ; tick 1 ; cmd ride Alice mount @e[type=oak_boat,limit=1] ; Alice tap last 0 0.2 0
