@@ -23,8 +23,8 @@ mod tests;
 pub mod villagers;
 
 pub use bake::{
-    DeathMessage, IMAGE, TestInfo, advancements, archetypes, brewing, name_translation, test_info,
-    transform, trial_spawner,
+    DeathMessage, IMAGE, TestInfo, advancements, archetypes, brewing, game_tests, name_translation,
+    test_info, transform, trial_spawner,
 };
 pub use block_data::{
     Aabb, BlockData, BlockEntityTypeId, BlockId, BlockStateData, Blocking, DamageReduction,

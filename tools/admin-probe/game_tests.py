@@ -70,6 +70,15 @@ def drive(work, binary, out):
         p.stop()
 
 
+def components(value):
+    # The dimension suffix in a coordinate label may be a bare or wrapped string.
+    if isinstance(value, dict):
+        if set(value) == {"text"}:
+            return value["text"]
+        return {key: components(child) for key, child in value.items()}
+    return [components(child) for child in value] if isinstance(value, list) else value
+
+
 def observations(path):
     """Keep each sender's order. Ignore elapsed milliseconds and tick races on stop."""
     current = None
@@ -108,7 +117,7 @@ def observations(path):
             if case != "stop" and "passed!" in body:
                 current[who] = "repeated"
             continue
-        current.setdefault(who, []).append(message)
+        current.setdefault(who, []).append(components(message))
     if current is not None:
         yield current
 

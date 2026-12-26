@@ -321,6 +321,9 @@ struct TestEntry {
     environment: Str,
     dimension: Str,
     function: Str,
+    setup: u32,
+    limit: u32,
+    required: u32,
 }
 
 fn bake_tests(source: &dyn Source, out: &mut Writer) -> Result<Span<TestEntry>, Error> {
@@ -340,14 +343,21 @@ fn bake_tests(source: &dyn Source, out: &mut Writer) -> Result<Span<TestEntry>, 
             environment: out.str(environment),
             dimension: out.str(test["dimension"].as_str().unwrap_or("minecraft:overworld")),
             function: out.str(test["function"].as_str().unwrap_or_default()),
+            setup: test["setup_ticks"].as_u64().unwrap_or(0).min(1200) as u32,
+            limit: test["max_ticks"].as_u64().unwrap_or(1).clamp(1, 12000) as u32,
+            required: u32::from(test["required"].as_bool().unwrap_or(true)),
         });
     }
     Ok(out.slice(&entries))
 }
 
-/// The fields shown in the test instance editor.
+/// Test definitions are read only on first use of the editor or command.
 #[derive(Clone, Copy)]
 pub struct TestInfo {
+    pub id: &'static str,
+    pub setup: u32,
+    pub limit: u32,
+    pub required: bool,
     pub structure: &'static str,
     pub environment: &'static str,
     pub dimension: &'static str,
@@ -355,18 +365,24 @@ pub struct TestInfo {
 }
 
 pub fn test_info(id: &str) -> Option<TestInfo> {
+    game_tests().find(|test| test.id == id)
+}
+
+pub fn game_tests() -> impl Iterator<Item = TestInfo> {
     static TESTS: OnceLock<View<Span<TestEntry>>> = OnceLock::new();
     let view = *TESTS.get_or_init(|| section(|root| root.tests));
-    let test = view
-        .slice(*view)
-        .iter()
-        .find(|entry| view.str(entry.id) == id)?;
-    let function = view.str(test.function);
-    Some(TestInfo {
-        structure: view.str(test.structure),
-        environment: view.str(test.environment),
-        dimension: view.str(test.dimension),
-        function: (!function.is_empty()).then_some(function),
+    view.slice(*view).iter().map(move |test| {
+        let function = view.str(test.function);
+        TestInfo {
+            id: view.str(test.id),
+            setup: test.setup,
+            limit: test.limit,
+            required: test.required != 0,
+            structure: view.str(test.structure),
+            environment: view.str(test.environment),
+            dimension: view.str(test.dimension),
+            function: (!function.is_empty()).then_some(function),
+        }
     })
 }
 
@@ -405,6 +421,8 @@ fn bake_names(source: &dyn Source, out: &mut Writer) -> Result<Span<[Str; 2]>, E
                         | "item"
                         | "block"
                         | "commands"
+                        | "test"
+                        | "test_block"
                         | "options"
                         | "advancements"
                         | "command"

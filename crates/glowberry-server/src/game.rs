@@ -414,6 +414,8 @@ pub(crate) struct Game {
     trade_draws: crate::entity::mob::villager::Draws,
     /// Commands waiting for a worker or a chunk.
     later: Vec<commands::later::Later>,
+    game_tests: Option<Box<commands::structures::instances::Batch>>,
+    test_generation: u64,
     functions: commands::functions::Functions,
     /// Requests to the data packs, while there are any.
     reloads: Option<Box<commands::datapacks::Reloads>>,
@@ -947,6 +949,8 @@ impl Game {
             crossings: Vec::new(),
             trade_draws: Default::default(),
             later: Vec::new(),
+            game_tests: None,
+            test_generation: 0,
             reloads: None,
             tick_listeners: None,
             functions: Default::default(),
@@ -3167,6 +3171,9 @@ impl Game {
             self.run_random_ticks();
             self.run_block_events();
         }
+        if self.game_tests.is_some() {
+            self.tick_game_tests(still);
+        }
         let prev_cramming = self.cramming_limit.replace(
             self.world
                 .game_rules()
@@ -3333,6 +3340,11 @@ impl Game {
                 .chain(self.entities.exit_views())
                 .chain(maps)
                 .chain(self.later.iter().flat_map(|c| c.views(self.dimension())))
+                .chain(
+                    self.game_tests
+                        .iter()
+                        .flat_map(|batch| batch.views(self.dimension())),
+                )
                 .chain(self.sleeping_joins())
                 .chain(guide)
                 .chain(self.world.chest_views());
@@ -3739,7 +3751,7 @@ pub(crate) mod tests {
         reader
     }
 
-    fn joined_game() -> (TestWorld, Game, OutboundReceiver) {
+    pub(super) fn joined_game() -> (TestWorld, Game, OutboundReceiver) {
         let dir = TestWorld(
             std::env::temp_dir().join(format!("glowberry-play-limits-{}", Uuid::new_v4())),
         );

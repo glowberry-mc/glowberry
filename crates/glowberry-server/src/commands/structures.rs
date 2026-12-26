@@ -226,6 +226,8 @@ pub(super) struct Work {
     stage: Option<Stage>,
     /// The structure block everybody sees afresh once this is done.
     shows: Option<BlockPos>,
+    /// Stop and replacement also cancel a run still waiting on IO.
+    test: Option<(u64, u16)>,
 }
 
 impl Work {
@@ -233,6 +235,7 @@ impl Work {
         Self {
             stage: Some(stage),
             shows: None,
+            test: None,
         }
     }
 
@@ -244,6 +247,19 @@ impl Work {
     }
 
     pub fn poll(&mut self, game: &mut Game, source: Sender, reads: &mut usize) -> Poll<Outcome> {
+        if let Some((generation, left)) = &mut self.test {
+            let over = *generation != game.test_generation
+                || *left == 0
+                || instances::authorised(game, source).is_none();
+            *left = left.saturating_sub(1);
+            if over {
+                // Lets go of the chunks it was waiting for.
+                if let Some(edit) = self.edit() {
+                    edit.views_changed(game);
+                }
+                return Poll::Ready(Ok(0));
+            }
+        }
         let outcome = loop {
             match ready!(self.step(game, source, reads)) {
                 Ok(ControlFlow::Continue(stage)) => self.stage = Some(stage),
@@ -484,8 +500,8 @@ fn begin(game: &mut Game, source: chain::Source, pos: BlockPos, task: Task, powe
         }
     };
     let work = Work {
-        stage: Some(stage),
         shows,
+        ..Work::new(stage)
     };
     later::begin(game, source, Job::Structures(work));
 }
