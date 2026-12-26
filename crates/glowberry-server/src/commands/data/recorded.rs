@@ -1,7 +1,8 @@
 //! Plays back what `tools/datapack-probe/data_commands.py` recorded on
 //! vanilla. `GLOWBERRY_DATA_TRACE` names the folder with a recording of each
 //! mode, and `GLOWBERRY_DATA_REPORT` a folder for every difference found.
-//! `GLOWBERRY_PACK_LOOT_TRACE` does the same for `loot.py` beside it.
+//! `GLOWBERRY_PACK_LOOT_TRACE` and `GLOWBERRY_ENTITY_COMMAND_TRACE` hold
+//! the recordings from `loot.py` and `entity_commands.py` beside it.
 
 use std::path::PathBuf;
 
@@ -841,6 +842,9 @@ modes! { "GLOWBERRY_DATA_TRACE":
     second_comparators_match_vanilla: "comparators1",
     third_comparators_match_vanilla: "comparators2",
     fourth_comparators_match_vanilla: "comparators3",
+}
+
+modes! { "GLOWBERRY_ENTITY_COMMAND_TRACE":
     attributes_match_vanilla: "attributes",
     attribute_ranges_match_vanilla: "attribute_ranges",
     first_attribute_bases_match_vanilla: "attribute_bases0",
@@ -850,6 +854,7 @@ modes! { "GLOWBERRY_DATA_TRACE":
     computing_matches_vanilla: "compute_command",
     invalid_numbers_match_vanilla: "compute_invalid",
     stacks_match_vanilla: "stacks0",
+    setting_the_same_block_matches_vanilla: "same_block",
 }
 
 /// The trees sent at each permission level.
@@ -921,12 +926,17 @@ fn unwrapped(value: serde_json::Value) -> serde_json::Value {
 
 #[test]
 fn completions_match_vanilla() {
-    offers("completions");
+    offers("GLOWBERRY_DATA_TRACE", "completions");
+}
+
+#[test]
+fn entity_completions_match_vanilla() {
+    offers("GLOWBERRY_ENTITY_COMMAND_TRACE", "completions");
 }
 
 #[test]
 fn storage_files_match_vanilla() {
-    offers("restart");
+    offers("GLOWBERRY_DATA_TRACE", "restart");
 }
 
 /// What completing a line sends, and from where.
@@ -956,8 +966,8 @@ fn offered(replay: &mut Replay, input: &str) -> String {
 }
 
 /// Plays back what completions offered, and what storages were saved as.
-fn offers(mode: &str) {
-    let Some(dir) = std::env::var_os("GLOWBERRY_DATA_TRACE").map(PathBuf::from) else {
+fn offers(folder: &str, mode: &str) {
+    let Some(dir) = std::env::var_os(folder).map(PathBuf::from) else {
         return;
     };
     let dir = dir.join(mode);
