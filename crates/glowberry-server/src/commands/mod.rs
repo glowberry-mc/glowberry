@@ -69,8 +69,9 @@ pub(super) use vanilla::change_game_mode;
 pub(crate) use writing::tidy_text;
 pub(super) use writing::{decorate, resolve_book, resolve_words};
 
-use std::{borrow::Cow, rc::Rc, sync::Arc};
+use std::{borrow::Cow, cell::OnceCell, rc::Rc, sync::Arc};
 
+use bytes::Bytes;
 #[cfg(test)]
 use glowberry_data::BlockState;
 use glowberry_data::definitions::Kind;
@@ -405,6 +406,7 @@ fn tail(text: &str) -> usize {
 pub(super) struct Commands {
     /// Shared with the thread that checks a reload's functions.
     dispatcher: Arc<Dispatcher>,
+    public_tree: OnceCell<Bytes>,
     #[cfg(feature = "plugins")]
     native_nodes: usize,
     guest_roots: Vec<NodeId>,
@@ -439,8 +441,16 @@ impl Commands {
             #[cfg(feature = "plugins")]
             native_nodes: dispatcher.nodes.len(),
             dispatcher: Arc::new(dispatcher),
+            public_tree: OnceCell::new(),
             guest_roots: Vec::new(),
         }
+    }
+
+    #[cfg(any(not(target_arch = "wasm32"), feature = "plugins"))]
+    fn dispatcher_mut(&mut self) -> &mut Dispatcher {
+        // A guest can register some roots before a later one fails.
+        self.public_tree.take();
+        Arc::make_mut(&mut self.dispatcher)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -535,8 +545,8 @@ impl Commands {
             }) {
                 return Err(format!("command /{name} is already registered"));
             }
-            let dispatcher = Arc::make_mut(&mut self.dispatcher);
-            self.guest_roots.push(dispatcher.register(builder));
+            let id = self.dispatcher_mut().register(builder);
+            self.guest_roots.push(id);
         }
         // Reloading a plugin replaces just the commands registered after these.
         #[cfg(feature = "plugins")]
@@ -560,11 +570,12 @@ impl Commands {
         &mut self,
         commands: impl Iterator<Item = (usize, String, u8, i32)>,
     ) {
-        let dispatcher = Arc::make_mut(&mut self.dispatcher);
-        dispatcher.nodes.truncate(self.native_nodes);
+        let native_nodes = self.native_nodes;
+        let dispatcher = self.dispatcher_mut();
+        dispatcher.nodes.truncate(native_nodes);
         dispatcher.nodes[0]
             .children
-            .retain(|&node| node < self.native_nodes);
+            .retain(|&node| node < native_nodes);
         for (slot, name, level, handler) in commands {
             if dispatcher.nodes[0].children.iter().any(|&node| {
                 matches!(&dispatcher.nodes[node].kind, NodeKind::Literal(existing) if *existing == name)
@@ -591,11 +602,24 @@ impl Commands {
             entity_id: player.entity_id,
             event: 24 + level,
         });
-        let nodes = self.dispatcher.visible_nodes(level);
-        player.send(&DeclareCommands {
-            nodes: &nodes,
+        player.send_bytes(self.tree_body(level));
+    }
+
+    fn tree_body(&self, level: u8) -> Bytes {
+        if level == 0
+            && let Some(body) = self.public_tree.get()
+        {
+            return body.clone();
+        }
+        let body = encode(&DeclareCommands {
+            nodes: &self.dispatcher.visible_nodes(level),
             root: 0,
         });
+        // Vanilla needs 246 bytes. Avoid retaining large plugin or guest trees.
+        if level == 0 && body.len() <= 1024 {
+            let _ = self.public_tree.set(body.clone());
+        }
+        body
     }
 }
 
@@ -2174,6 +2198,47 @@ mod tests {
 
         let delta = b"\x05delta\x3d\x00";
         assert!(packet.windows(delta.len()).any(|bytes| bytes == delta));
+    }
+
+    #[test]
+    fn a_partial_guest_registration_changes_the_public_tree() {
+        let mut commands = Commands::load(|_| false);
+        let original = commands.tree_body(0);
+        assert_eq!(original.as_ptr(), commands.tree_body(0).as_ptr());
+        let partial = r#"{"nodes":[
+            {"kind":"root","name":"","children":[1,1]},
+            {"kind":"literal","name":"guest","executable":true}
+        ]}"#;
+        assert!(commands.register_guest_tree(partial).is_err());
+        assert!(commands.is_guest_command("guest", 0));
+        assert_ne!(commands.tree_body(0), original);
+    }
+
+    #[cfg(feature = "plugins")]
+    #[test]
+    fn plugin_replacement_keeps_permission_trees_separate() {
+        let mut commands = Commands::load(|_| false);
+        let public = commands.tree_body(0);
+        let op = commands.tree_body(4);
+        commands.register_plugins([(0, "private".into(), 2, 1)].into_iter());
+        assert_eq!(commands.tree_body(0), public);
+        let privileged = commands.tree_body(4);
+        assert_ne!(privileged, public);
+        assert_ne!(privileged, op);
+        commands.register_plugins([(0, "public".into(), 0, 1)].into_iter());
+        assert_ne!(commands.tree_body(0), public);
+        commands.register_plugins(std::iter::empty());
+        assert_eq!(commands.tree_body(0), public);
+    }
+
+    #[cfg(feature = "plugins")]
+    #[test]
+    fn large_public_trees_are_sent_without_retaining_them() {
+        let mut commands = Commands::load(|_| false);
+        commands.register_plugins((0..100).map(|i| (i, format!("command{i}"), 0, 1)));
+        let body = commands.tree_body(0);
+        assert!(body.len() > 1024);
+        assert!(commands.public_tree.get().is_none());
     }
 
     #[test]
