@@ -109,7 +109,14 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
     if !wasm_only {
         let status = Command::new("cargo")
             .current_dir(&root)
-            .args(["build", "--release", "-p", "glowberry-server"])
+            .args([
+                "build",
+                "--release",
+                "-p",
+                "glowberry-server",
+                "--target-dir",
+            ])
+            .arg(&target)
             .status()?;
         if !status.success() {
             return Err("building glowberry-server failed".into());
