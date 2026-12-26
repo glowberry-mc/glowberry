@@ -274,7 +274,13 @@ pub(crate) fn begin_for_biomes(
             if !column_possible(corner[0], corner[2]) {
                 return None;
             }
-            ruined_portal::begin(terrain, random, corner, setups)
+            // Only /place reads flat layers from below the generation range.
+            let bottom = if biomes.is_none() {
+                terrain.column_bottom()
+            } else {
+                terrain.min_y()
+            };
+            ruined_portal::begin(terrain, random, corner, setups, bottom)
         }
         Kind::Jigsaw(settings) => {
             return jigsaw::begin(terrain, random, corner, seed, settings, biomes, allows);

@@ -91,6 +91,7 @@ pub(super) fn begin(
     random: &mut CarverRandom,
     corner: [i32; 3],
     setups: PortalSetups,
+    column_bottom: i32,
 ) -> Begun {
     let setup = choose(random, setups);
     let name = if random.next_f32() < GIANT {
@@ -153,7 +154,7 @@ pub(super) fn begin(
         corners
             .iter()
             .filter(|column| {
-                let block = usize::try_from(y - floor)
+                let block = usize::try_from(y - column_bottom)
                     .ok()
                     .and_then(|index| column.get(index))
                     .copied()
