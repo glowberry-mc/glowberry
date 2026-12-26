@@ -1726,6 +1726,21 @@ fn a_gate_opens_away_from_the_player() {
 }
 
 #[test]
+fn a_dispenser_ejecting_an_item_sends_smoke_then_a_click() {
+    let trace = run(&parse(
+        "case eject 96 5 -1 3
+         0 2 0 2 dispenser[facing=east]
+         0 items 2 0 2 0 stone 1
+         2 1 0 2 redstone_block",
+    ));
+    let events: Vec<_> = trace
+        .lines()
+        .filter_map(|line| line.strip_prefix("eject 5 l "))
+        .collect();
+    assert_eq!(events, ["2000 2,0,2 5", "1000 2,0,2 0"]);
+}
+
+#[test]
 fn two_dispensers_cannot_shear_the_same_sheep_in_one_tick() {
     let trace = run(&parse(
         "case dispense_pair 96 5 -1 3
