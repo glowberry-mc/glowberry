@@ -55,6 +55,45 @@ impl Retained {
         &*self.status == FULL
     }
 
+    /// Only omit what save_bytes recreates verbatim. Compound equality ignores key order.
+    fn is_default(&self, sections: usize) -> bool {
+        let Self {
+            status,
+            heightmaps,
+            section_extra,
+            outside,
+            noise_biomes: None,
+            extra,
+        } = self
+        else {
+            return false;
+        };
+        let [(post, Tag::List(lists)), (structures, Tag::Compound(parts))] = extra.entries() else {
+            return false;
+        };
+        let [
+            (starts_key, Tag::Compound(starts)),
+            (refs_key, Tag::Compound(refs)),
+        ] = parts.entries()
+        else {
+            return false;
+        };
+        &**status == FULL
+            && heightmaps.is_empty()
+            && section_extra.is_empty()
+            && outside.is_empty()
+            && &**post == "PostProcessing"
+            && &**structures == "structures"
+            && &**starts_key == "starts"
+            && starts.is_empty()
+            && &**refs_key == "References"
+            && refs.is_empty()
+            && lists.len() == sections
+            && lists
+                .iter()
+                .all(|list| matches!(list, Tag::List(items) if items.is_empty()))
+    }
+
     /// Drops saved heightmaps Glowberry keeps itself, and the worldgen-only
     /// ones vanilla stops keeping after terrain.
     fn drop_known_heightmaps(&mut self) {
@@ -1780,7 +1819,17 @@ fn load_inner(
         },
         &mut retained.extra,
     );
-    chunk.retained = Some(Box::new(retained));
+    if retained.is_default(height.sections) {
+        // Compound's general destructor allocates a traversal stack. Here the
+        // only nested compound is structures, and both its children are empty.
+        for (_, tag) in retained.extra {
+            if let Tag::Compound(parts) = tag {
+                drop((*parts).into_iter());
+            }
+        }
+    } else {
+        chunk.retained = Some(Box::new(retained));
+    }
     // A normal chunk read from disk starts clean unless loading rewrote a
     // start's boxes or dropped a redundant id; a converted retrogen chunk is
     // always dirty so autosave, unload and shutdown write its 26.4 form back.
@@ -1791,14 +1840,20 @@ fn load_inner(
 /// The NBT vanilla writes for a chunk it generated with nothing in it yet.
 fn new_chunk_extra(sections: usize) -> Compound {
     let empty = || Tag::list(Vec::new());
+    let extra = Compound::new()
+        .with("block_entities", empty())
+        .with("block_ticks", empty())
+        .with("fluid_ticks", empty());
+    with_chunk_defaults(extra, sections)
+}
+
+fn with_chunk_defaults(extra: Compound, sections: usize) -> Compound {
+    let empty = || Tag::list(Vec::new());
     let post_processing: Vec<Tag> = (0..sections).map(|_| empty()).collect();
     let structures = Compound::new()
         .with("starts", Compound::new())
         .with("References", Compound::new());
-    Compound::new()
-        .with("block_entities", empty())
-        .with("block_ticks", empty())
-        .with("fluid_ticks", empty())
+    extra
         .with("PostProcessing", post_processing)
         .with("structures", structures)
 }
@@ -1880,7 +1935,11 @@ pub fn save(pos: ChunkPos, chunk: &Chunk, time: i64) -> ChunkData {
             sections.extend(r.outside.iter().cloned());
             (r.status.clone(), r.extra.clone())
         }
-        None => (FULL.into(), new_chunk_extra(chunk.sections.len())),
+        // Append block entities and ticks in the same order as for a loaded chunk.
+        None => (
+            FULL.into(),
+            with_chunk_defaults(Compound::new(), chunk.sections.len()),
+        ),
     };
     crate::block_entity::save_into_extra(pos, &chunk.block_entities, time, &mut extra);
     ChunkTicks::save(chunk.ticks.as_deref(), pos, time, &mut extra);
@@ -2389,6 +2448,87 @@ mod tests {
         // only fills in for new chunks.
         let again = save(pos, &loaded, 99);
         assert!(again.into_nbt() == data.into_nbt());
+    }
+
+    #[test]
+    fn loaded_defaults_need_no_retained_data() {
+        let pos = ChunkPos { x: 1, z: -2 };
+        for height in [Height::OVERWORLD, Height::new(0, 16)] {
+            let mut bytes = Vec::new();
+            save_bytes(pos, &Chunk::empty_in(height), None, 99, &mut bytes).unwrap();
+            let loaded = load(read_data(&bytes).unwrap(), height).unwrap();
+            assert!(loaded.retained.is_none());
+            let mut saved = Vec::new();
+            save_bytes(pos, &loaded, None, 99, &mut saved).unwrap();
+            assert_eq!(saved, bytes);
+            assert_eq!(
+                save(pos, &loaded, 99).extra.entries(),
+                read_data(&bytes).unwrap().extra.entries()
+            );
+        }
+    }
+
+    #[test]
+    fn near_defaults_keep_their_saved_data() {
+        let pos = ChunkPos { x: 0, z: 0 };
+        let mut original = save(pos, &Chunk::empty(), 99);
+        original.extra = with_chunk_defaults(Compound::new(), SECTIONS);
+        let check = |edit: fn(&mut ChunkData)| {
+            let mut data = original.clone();
+            edit(&mut data);
+            let loaded = load(data.clone(), Height::OVERWORLD).unwrap();
+            assert!(loaded.retained.is_some());
+            crate::block_entity::save_into_extra(pos, &[], 99, &mut data.extra);
+            ChunkTicks::save(None, pos, 99, &mut data.extra);
+            assert_eq!(
+                save(pos, &loaded, 99).to_bytes().unwrap(),
+                data.to_bytes().unwrap()
+            );
+        };
+        check(|d| {
+            d.status = "minecraft:features".into();
+            d.heightmaps.clear();
+        });
+        check(|d| d.heightmaps.push(("mod:map".into(), vec![7].into())));
+        check(|d| {
+            d.sections[0].extra.insert("mod:section", 1);
+        });
+        check(|d| {
+            let mut outside = d.sections[0].clone();
+            outside.y = 30;
+            d.sections.push(outside);
+        });
+        check(|d| {
+            d.extra.insert("mod:chunk", 1);
+        });
+        check(|d| {
+            let post = d.extra.remove("PostProcessing").unwrap();
+            d.extra.insert("PostProcessing", post);
+        });
+        check(|d| {
+            let parts = d.extra.compound_mut("structures").unwrap();
+            let starts = parts.remove("starts").unwrap();
+            parts.insert("starts", starts);
+        });
+        check(|d| {
+            d.extra
+                .compound_mut("structures")
+                .unwrap()
+                .insert("References", Tag::list([]));
+        });
+        check(|d| {
+            d.extra.insert("PostProcessing", Tag::list([]));
+        });
+        check(|d| {
+            d.extra
+                .insert("PostProcessing", vec![Tag::list([Tag::Short(1)]); SECTIONS]);
+        });
+        check(|d| {
+            d.extra.insert(
+                "PostProcessing",
+                vec![Tag::IntArray(Box::default()); SECTIONS],
+            );
+        });
     }
 
     #[test]
