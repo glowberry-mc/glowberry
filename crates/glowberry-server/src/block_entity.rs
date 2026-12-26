@@ -13,6 +13,7 @@ use crate::world::{
     springs::{self, Spring},
 };
 use std::{
+    collections::HashMap,
     ops::{Deref, DerefMut},
     sync::atomic::{AtomicU32, Ordering::Relaxed},
 };
@@ -825,6 +826,7 @@ pub fn load_from_extra(extra: &mut Compound, out: &mut Vec<BlockEntity>) {
     let Some(Tag::List(list)) = extra.remove("block_entities") else {
         return;
     };
+    let mut indices = None;
     for entry in list {
         let Tag::Compound(nbt) = entry else { continue };
         let (Some(x), Some(y), Some(z)) = (nbt.int("x"), nbt.int("y"), nbt.int("z")) else {
@@ -833,13 +835,34 @@ pub fn load_from_extra(extra: &mut Compound, out: &mut Vec<BlockEntity>) {
         let Some(pos) = LocalPos::from_block(BlockPos::new(x, y, z)) else {
             continue;
         };
-        insert_sorted(
-            out,
-            BlockEntity {
-                pos,
-                data: BlockEntityData::from_nbt(nbt),
-            },
-        );
+        let entity = BlockEntity {
+            pos,
+            data: BlockEntityData::from_nbt(nbt),
+        };
+        if indices.is_none() && out.last().is_none_or(|last| last.pos < pos) {
+            out.push(entity);
+        } else if out.len() < 32 {
+            insert_sorted(out, entity);
+        } else {
+            // Large imported lists can be arbitrarily ordered. Replace duplicates
+            // immediately so only distinct positions hold inventories while loading.
+            // At most one slot per 17-bit local position, so a u32 index suffices.
+            let slots = indices.get_or_insert_with(|| {
+                out.iter()
+                    .zip(0u32..)
+                    .map(|(entity, i)| (entity.pos, i))
+                    .collect::<HashMap<_, _>>()
+            });
+            let index = *slots.entry(pos).or_insert(out.len() as u32) as usize;
+            if index == out.len() {
+                out.push(entity);
+            } else {
+                out[index] = entity;
+            }
+        }
+    }
+    if indices.is_some() {
+        out.sort_unstable_by_key(|entity| entity.pos);
     }
 }
 
@@ -1223,6 +1246,52 @@ mod tests {
             moving.write_nbt(&mut saved);
             assert_eq!(saved.get("facing"), Some(&Tag::Byte(5)));
         }
+    }
+
+    #[test]
+    fn unordered_load_matches_inserting_each_valid_entry_in_order() {
+        let barrel = |y: i32, serial: i32| {
+            Compound::new()
+                .with("id", "minecraft:barrel")
+                .with("x", 1)
+                .with("y", y)
+                .with("z", 2)
+                .with("serial", serial)
+        };
+        let initial = || {
+            let mut extra = Compound::new().with(
+                "block_entities",
+                vec![Tag::compound(barrel(4, -1)), Tag::compound(barrel(99, -1))],
+            );
+            let mut out = Vec::new();
+            load_from_extra(&mut extra, &mut out);
+            out
+        };
+        let mut actual = initial();
+        let mut expected = initial();
+        let mut entries = Vec::new();
+        for (serial, y) in (0..96).rev().chain(0..64).enumerate() {
+            let nbt = barrel(y, serial as i32);
+            insert_sorted(
+                &mut expected,
+                BlockEntity {
+                    pos: LocalPos::from_block(BlockPos::new(1, y, 2)).unwrap(),
+                    data: BlockEntityData::from_nbt(Box::new(nbt.clone())),
+                },
+            );
+            entries.push(Tag::compound(nbt));
+        }
+        entries.push(Tag::compound(barrel(400, -2)));
+        entries.push(Tag::compound(Compound::new().with("y", 4)));
+        entries.push(Tag::Int(1));
+        let mut extra = Compound::new().with("block_entities", entries);
+        load_from_extra(&mut extra, &mut actual);
+        let saved = |entities: &[BlockEntity]| {
+            let mut extra = Compound::new();
+            save_into_extra(ChunkPos { x: 0, z: 0 }, entities, 0, &mut extra);
+            extra
+        };
+        assert_eq!(saved(&actual), saved(&expected));
     }
 
     #[test]
