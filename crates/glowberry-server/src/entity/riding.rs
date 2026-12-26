@@ -399,20 +399,19 @@ impl Vehicle {
                     point[0] -= radius * sin;
                     point[2] += radius * cos;
                 }
-                if let Some(distance) = mount.ty.riding.rear_seat
-                    && entities.links.riders(mount.id).next() != Some(id)
-                {
-                    let (sin, cos) = f64::from(mount.yaw).to_radians().sin_cos();
-                    // Animal passengers sit further forward on the rear hump.
-                    let distance = if rider
-                        .is_some_and(|r| r.is_mob() && entities.mob(r).ty.hostile.is_none())
-                    {
-                        distance - 0.2
-                    } else {
-                        distance
-                    };
-                    point[0] += distance * sin;
-                    point[2] -= distance * cos;
+                if let Some(rear) = mount.ty.riding.rear_seat {
+                    let mut seats = entities.links.riders(mount.id);
+                    let first = seats.next() == Some(id);
+                    if seats.next().is_some() {
+                        // With both seats taken, animals sit further forward on either hump.
+                        let forward = rider
+                            .filter(|s| s.is_mob())
+                            .map_or(0., |s| entities.mob(s).ty.riding.boat_offset);
+                        let distance = if first { 0. } else { rear } - forward;
+                        let (sin, cos) = f64::from(mount.yaw).to_radians().sin_cos();
+                        point[0] += distance * sin;
+                        point[2] -= distance * cos;
+                    }
                 }
                 point
             }

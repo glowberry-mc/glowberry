@@ -173,13 +173,15 @@ impl Game {
             if activity == Activity::Rest
                 && Kind::Bed.matches(state)
                 && state.get(OCCUPIED) == Some(true)
-                // A command can take it out of a bed without waking it.
-                && crate::entity::mob::block_at(pos) == bed
             {
-                self.end_courtship(slot);
-                return Some(hold);
+                // A displaced sleeper walks home without freeing the bed.
+                if crate::entity::mob::block_at(pos) == bed {
+                    self.end_courtship(slot);
+                    return Some(hold);
+                }
+            } else {
+                self.wake_villager(slot, now);
             }
-            self.wake_villager(slot, now);
         }
         if now >= self.entities.mob(slot).villager()?.brain.next_search {
             self.villager_search(slot, here, now);
