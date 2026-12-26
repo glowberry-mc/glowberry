@@ -1679,6 +1679,66 @@ fn game_at_spawn() -> (TestWorld, Game, BlockPos) {
 }
 
 #[test]
+fn step_triggers_follow_edits_and_chunk_reloads() {
+    use crate::world::vibrations::Cause;
+    use glowberry_data::block;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = open_game(dir.path());
+    let at = ChunkPos { x: 0, z: 0 };
+    load(&mut game, at);
+    let feet = BlockPos::new(0, -60, 0);
+    let other = BlockPos::new(1, -60, 0);
+    let _packets = join_probe(&mut game, [0.5, -60., 0.5]);
+    assert!(!game.world.has_step_triggers(&game.rules));
+    game.world.blame(game.players[0].cause());
+    game.step_on_plates();
+    assert_eq!(game.world.blame(Cause::default()), Cause::default());
+
+    game.world.set_block(feet, block::STONE_PRESSURE_PLATE);
+    game.step_on_plates();
+    assert_eq!(
+        game.world.block(feet),
+        state("stone_pressure_plate[powered=true]")
+    );
+    game.world.set_block(other, block::BIG_DRIPLEAF);
+    game.world.set_block(feet, block::AIR);
+    assert!(game.world.has_step_triggers(&game.rules));
+    game.world.set_block(other, block::TRIPWIRE);
+    game.save_and_flush();
+    game.world.unload_unless(|_| false);
+    assert!(!game.world.has_step_triggers(&game.rules));
+    load(&mut game, at);
+    assert!(game.world.has_step_triggers(&game.rules));
+    game.world.set_block(other, block::AIR);
+    assert!(!game.world.has_step_triggers(&game.rules));
+}
+
+#[test]
+fn generated_blocks_run_registered_standing_hooks() {
+    use crate::block::{Behaviour, Rules};
+    use glowberry_data::block;
+
+    static CUSTOM: Behaviour = Behaviour {
+        stood_on: Some(|level, pos, _, _| {
+            level.set_block(pos, block::DIRT, flags::DEFAULT);
+        }),
+        ..Behaviour::DEFAULT
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = open_game(dir.path());
+    let mut rules = Rules::vanilla();
+    rules.register(block::GRASS_BLOCK.block(), &CUSTOM);
+    game.rules = rules.into();
+    game.world.block_rules = game.rules.clone();
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    let _packets = join_probe(&mut game, [0.5, -61., 0.5]);
+    game.players[0].on_ground = true;
+    game.step_on_plates();
+    assert_eq!(game.world.block(BlockPos::new(0, -61, 0)), block::DIRT);
+}
+
+#[test]
 fn campfire_without_a_saved_block_entity_cooks_on_first_use() {
     let (_dir, mut game, pos) = game_at_spawn();
     game.world.set_block(pos, glowberry_data::block::CAMPFIRE);

@@ -112,6 +112,10 @@ impl super::Game {
     /// Presses the idle pressure plates that players and entities stand in,
     /// and the slack tripwire they touch.
     pub(super) fn step_on_plates(&mut self) {
+        if !self.world.has_step_triggers(&self.rules) {
+            self.world.blame(Cause::default());
+            return;
+        }
         // In a frozen world only the players and what they are on.
         let still = self.pace.is_still().then(|| self.player_mounts());
         let view = Present {
