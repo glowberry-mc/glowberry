@@ -9,7 +9,9 @@ mod files;
 
 use std::{net::IpAddr, path::PathBuf, time::UNIX_EPOCH};
 
-use files::{List, Listed, read_ban_date, read_ban_text, read_flag, read_level, read_text};
+use files::{
+    BanList, List, Listed, read_ban_date, read_ban_text, read_flag, read_level, read_text,
+};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -136,44 +138,6 @@ impl IpBanEntry {
     }
 }
 
-/// Earliest possible expiry. Removing or replacing a ban can leave an earlier
-/// deadline, which only costs one extra scan when that deadline arrives.
-#[derive(Default)]
-struct NextExpiry(Option<OffsetDateTime>);
-
-impl NextExpiry {
-    fn include(&mut self, until: OffsetDateTime) {
-        if self.0.is_none_or(|next| until < next) {
-            self.0 = Some(until);
-        }
-    }
-
-    fn prune<T: Listed>(
-        &mut self,
-        bans: &mut List<T>,
-        until: impl Fn(&T) -> Option<OffsetDateTime>,
-        now: OffsetDateTime,
-        dir: Option<&std::path::Path>,
-    ) {
-        if self.0.is_none_or(|next| next > now) {
-            return;
-        }
-        self.0 = None;
-        let before = bans.len();
-        bans.retain(|entry| match until(entry) {
-            None => true,
-            Some(end) if end <= now => false,
-            Some(end) => {
-                self.include(end);
-                true
-            }
-        });
-        if bans.len() != before {
-            bans.save(dir);
-        }
-    }
-}
-
 #[derive(Default)]
 pub struct AdminLists {
     pub notices: Notices,
@@ -182,10 +146,8 @@ pub struct AdminLists {
     ops: List<OpEntry>,
     whitelist: List<WhitelistEntry>,
     whitelist_enabled: bool,
-    banned_players: List<PlayerBanEntry>,
-    banned_ips: List<IpBanEntry>,
-    player_expiry: NextExpiry,
-    ip_expiry: NextExpiry,
+    banned_players: BanList<PlayerBanEntry>,
+    banned_ips: BanList<IpBanEntry>,
 }
 
 impl AdminLists {
@@ -197,24 +159,13 @@ impl AdminLists {
         let dir = dir.into();
         let refuse =
             |error| format!("{error}. Fix the file, or move it away to start without its bans");
-        let ops = List::read_or_empty(&dir);
-        let whitelist = List::read_or_empty(&dir);
-        let banned_players = List::read(&dir).map_err(refuse)?;
-        let banned_ips = List::read(&dir).map_err(refuse)?;
         Ok(Self {
             notices: Notices::default(),
-            ops,
-            whitelist,
+            ops: List::read_or_empty(&dir),
+            whitelist: List::read_or_empty(&dir),
             whitelist_enabled,
-            player_expiry: NextExpiry(
-                banned_players
-                    .iter()
-                    .filter_map(PlayerBanEntry::until)
-                    .min(),
-            ),
-            ip_expiry: NextExpiry(banned_ips.iter().filter_map(IpBanEntry::until).min()),
-            banned_players,
-            banned_ips,
+            banned_players: BanList::read(&dir).map_err(refuse)?,
+            banned_ips: BanList::read(&dir).map_err(refuse)?,
             dir: Some(dir),
         })
     }
@@ -382,9 +333,6 @@ impl AdminLists {
         self.banned_players.retain(|other| other.uuid != uuid);
         self.notices
             .send_with("bans/added", || notices::ban(&entry));
-        if let Some(end) = entry.until() {
-            self.player_expiry.include(end);
-        }
         self.banned_players.push(entry.clone());
         self.banned_players.save(self.dir.as_deref());
         entry
@@ -433,9 +381,6 @@ impl AdminLists {
         self.banned_ips.retain(|other| other.ip != entry.ip);
         self.notices
             .send_with("ip_bans/added", || notices::ip_ban(&entry));
-        if let Some(end) = entry.until() {
-            self.ip_expiry.include(end);
-        }
         self.banned_ips.push(entry.clone());
         self.banned_ips.save(self.dir.as_deref());
         entry
@@ -525,21 +470,13 @@ impl AdminLists {
     }
 
     fn prune_expired_players(&mut self) {
-        self.player_expiry.prune(
-            &mut self.banned_players,
-            PlayerBanEntry::until,
-            now(),
-            self.dir.as_deref(),
-        );
+        self.banned_players
+            .prune(PlayerBanEntry::until, now(), self.dir.as_deref());
     }
 
     fn prune_expired_ips(&mut self) {
-        self.ip_expiry.prune(
-            &mut self.banned_ips,
-            IpBanEntry::until,
-            now(),
-            self.dir.as_deref(),
-        );
+        self.banned_ips
+            .prune(IpBanEntry::until, now(), self.dir.as_deref());
     }
 }
 
@@ -1329,14 +1266,59 @@ mod tests {
     }
 
     #[test]
+    fn login_rechecks_both_ban_lists_after_loading_and_editing() {
+        let dir = temp_dir("ban-deadlines");
+        let id = Uuid::from_u128(1);
+        let ip: IpAddr = "192.0.2.1".parse().unwrap();
+        let past = OffsetDateTime::UNIX_EPOCH;
+        let future = now() + time::Duration::DAY;
+        let mut lists = AdminLists::load(&dir, false).unwrap();
+        lists.set_player_ban(id, "Bob".into(), "Server".into(), None, Some(past));
+        lists.set_ip_ban(ip.to_string(), "Server".into(), None, Some(past));
+
+        let mut lists = AdminLists::load(&dir, false).unwrap();
+        lists.check_login(id, ip).unwrap();
+        for file in [BANNED_PLAYERS_FILE, BANNED_IPS_FILE] {
+            let saved: Vec<serde_json::Value> =
+                serde_json::from_slice(&fs::read(dir.join(file)).unwrap()).unwrap();
+            assert!(saved.is_empty());
+        }
+
+        lists.set_player_ban(id, "Bob".into(), "Server".into(), None, Some(future));
+        lists.set_ip_ban(ip.to_string(), "Server".into(), None, None);
+        assert!(
+            lists
+                .check_login(id, ip)
+                .unwrap_err()
+                .contains("banned.reason")
+        );
+        assert!(
+            lists
+                .check_login(Uuid::nil(), ip)
+                .unwrap_err()
+                .contains("banned_ip.reason")
+        );
+
+        lists.set_player_ban(id, "Bob".into(), "Server".into(), None, Some(past));
+        lists.set_ip_ban(ip.to_string(), "Server".into(), None, Some(past));
+        lists.check_login(id, ip).unwrap();
+
+        lists
+            .ban_player(id, "Bob".into(), "Server".into(), None)
+            .unwrap();
+        lists.ban_ip(ip.to_string(), "Server".into(), None).unwrap();
+        assert!(lists.pardon_player(id));
+        assert!(lists.pardon_ip(&ip.to_string()));
+        lists.check_login(id, ip).unwrap();
+    }
+
+    #[test]
     fn replaced_bans_expire_at_their_new_deadlines() {
         let mut lists = AdminLists::default();
         let early = parse_ban_date("2099-01-01 00:00:00 +0000").unwrap();
         let late = early + time::Duration::DAY;
         let check_at = |lists: &mut AdminLists, date| {
-            lists
-                .ip_expiry
-                .prune(&mut lists.banned_ips, IpBanEntry::until, date, None);
+            lists.banned_ips.prune(IpBanEntry::until, date, None);
             lists
                 .banned_ips
                 .iter()

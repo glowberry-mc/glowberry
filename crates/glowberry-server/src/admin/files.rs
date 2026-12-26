@@ -7,7 +7,11 @@ use std::{
     fs, io,
     io::ErrorKind,
 };
-use std::{hash::Hash, ops::Deref, path::Path};
+use std::{
+    hash::Hash,
+    ops::{Deref, DerefMut},
+    path::Path,
+};
 
 #[cfg(not(target_arch = "wasm32"))]
 use serde::de::value::MapDeserializer;
@@ -19,6 +23,7 @@ use serde::{
 #[cfg(not(target_arch = "wasm32"))]
 use serde_json::Value;
 use serde_json::value::RawValue;
+use time::OffsetDateTime;
 #[cfg(not(target_arch = "wasm32"))]
 use tracing::warn;
 use uuid::Uuid;
@@ -34,6 +39,82 @@ pub(super) trait Listed: Serialize + DeserializeOwned {
         Self: 'a;
     /// Who the entry is about. The last entry for a key counts, as in vanilla.
     fn key(&self) -> Self::Key<'_>;
+}
+
+/// The first check after loading or editing a list finds its next expiry
+/// while pruning. Only this module can edit the list without invalidating it.
+pub(super) struct BanList<T> {
+    bans: List<T>,
+    expiry: Expiry,
+}
+
+enum Expiry {
+    Unchecked,
+    Permanent,
+    At(OffsetDateTime),
+}
+
+impl<T> Default for BanList<T> {
+    fn default() -> Self {
+        Self {
+            bans: List::default(),
+            expiry: Expiry::Permanent,
+        }
+    }
+}
+
+impl<T> Deref for BanList<T> {
+    type Target = List<T>;
+
+    fn deref(&self) -> &List<T> {
+        &self.bans
+    }
+}
+
+impl<T> DerefMut for BanList<T> {
+    fn deref_mut(&mut self) -> &mut List<T> {
+        self.expiry = Expiry::Unchecked;
+        &mut self.bans
+    }
+}
+
+impl<T: Listed> BanList<T> {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn read(dir: &Path) -> Result<Self, String> {
+        Ok(Self {
+            bans: List::read(dir)?,
+            expiry: Expiry::Unchecked,
+        })
+    }
+
+    pub fn prune(
+        &mut self,
+        until: impl Fn(&T) -> Option<OffsetDateTime>,
+        now: OffsetDateTime,
+        dir: Option<&Path>,
+    ) {
+        match self.expiry {
+            Expiry::Permanent => return,
+            Expiry::At(next) if next > now => return,
+            _ => {}
+        }
+        let before = self.bans.len();
+        let mut next = None;
+        self.bans.retain(|entry| {
+            let Some(end) = until(entry) else { return true };
+            if end <= now {
+                return false;
+            }
+            if next.is_none_or(|date| end < date) {
+                next = Some(end);
+            }
+            true
+        });
+        self.expiry = next.map_or(Expiry::Permanent, Expiry::At);
+        if self.bans.len() != before {
+            self.bans.save(dir);
+        }
+    }
 }
 
 pub(super) struct List<T> {
