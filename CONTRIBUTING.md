@@ -39,16 +39,6 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-To run the offline bot, install nightly Rust and build both binaries. Accept
-the [Minecraft EULA](https://aka.ms/MinecraftEULA) before running the test.
-
-```sh
-tools/azbot/azalea/fetch.sh
-cargo build --locked --release -p glowberry-server
-(cd tools/azbot && cargo build --locked --release)
-tools/azbot/run-e2e.sh walk-flat target/release/glowberry tools/azbot/target/release/azbot
-```
-
 ## Iterating on server tests
 
 Run related library tests together from the same worktree. For example,
@@ -61,3 +51,15 @@ Each argument is a substring. A test matching either runs once. The command
 fails if the selection runs no tests. Keep the same Cargo target directory
 and flags between edits so Cargo can reuse the build. Run the full workspace
 checks above before submitting.
+
+## Offline checks
+
+To run the offline bot, install nightly Rust and build both binaries. Accept
+the [Minecraft EULA](https://aka.ms/MinecraftEULA) before running the test.
+
+```sh
+tools/azbot/azalea/fetch.sh
+cargo build --locked --release -p glowberry-server
+(cd tools/azbot && cargo build --locked --release)
+tools/azbot/run-e2e.sh walk-flat target/release/glowberry tools/azbot/target/release/azbot
+```
