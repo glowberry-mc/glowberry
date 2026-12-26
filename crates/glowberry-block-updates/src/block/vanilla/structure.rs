@@ -69,6 +69,11 @@ pub fn front(alignment: FaceAlignment) -> Direction {
 }
 
 impl<W: Host> Behaviour<W> {
+    pub const TEST_INSTANCE: Self = Behaviour {
+        interact: |_, _, _, actor| actor.operator,
+        ..Self::DEFAULT
+    };
+
     pub const TEST: Self = Behaviour {
         interact: |_, _, _, actor| actor.operator,
         // The saved mode controls the input, the visible mode the output.

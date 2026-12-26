@@ -6,6 +6,8 @@
 //! waits in [`Game::later`] like a command, and only for a file that isn't in
 //! memory or a chunk that isn't loaded.
 
+pub(in crate::game) mod instances;
+
 use std::{
     ops::ControlFlow,
     sync::{
@@ -196,6 +198,7 @@ pub(super) enum Stage {
     Load(Edit, Then),
     /// Writing the file for a structure block.
     Write(Box<str>, Written),
+    SaveTest(BlockPos, Written, bool),
     /// Listing the world's templates for whoever is typing a command.
     List(Receiver<Vec<String>>, Option<Completion>),
 }
@@ -289,6 +292,14 @@ impl Work {
                     unreachable!("the stage just polled")
                 };
                 Poll::Ready(loaded.and_then(|_| then(game, source)))
+            }
+            Stage::SaveTest(pos, written, export) => {
+                let Some(&written) = written.get() else {
+                    return Poll::Pending;
+                };
+                game.world.structures().trim();
+                instances::saved(game, source, *pos, written, *export);
+                Poll::Ready(Ok(ControlFlow::Break(i32::from(written))))
             }
             Stage::Write(id, written) => {
                 let Some(&written) = written.get() else {
@@ -515,7 +526,7 @@ fn save(
             later::room(game)?;
         }
         let saved = match area {
-            Some(area) => capture(game, area, block.size, !block.ignore_entities),
+            Some(area) => capture(game, area, block.size, !block.ignore_entities, false),
             None => Ok(Capture::new([0; 3]).finish()),
         };
         let saved = saved.map_err(|why| {
@@ -535,7 +546,13 @@ fn save(
 
 /// Takes a box of the world as a template, unless there is more in its
 /// entities than a file can hold.
-fn capture(game: &Game, area: Area, size: [i32; 3], entities: bool) -> Result<Saved, String> {
+fn capture(
+    game: &Game,
+    area: Area,
+    size: [i32; 3],
+    entities: bool,
+    skip_air: bool,
+) -> Result<Saved, String> {
     let mut taken = Capture::new(size);
     let time = game.world.game_time();
     let (min, max) = (area.min, area.max);
@@ -549,7 +566,9 @@ fn capture(game: &Game, area: Area, size: [i32; 3], entities: bool) -> Result<Sa
                     true => game.world.block(pos),
                     false => block::AIR,
                 };
-                if state.block() == block::STRUCTURE_VOID.block() {
+                if state.block() == block::STRUCTURE_VOID.block()
+                    || (skip_air && state.data().is_air())
+                {
                     continue;
                 }
                 let data = state.block().data().block_entity_type().and_then(|kind| {

@@ -615,6 +615,111 @@ impl Clientbound for BlockEvent {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstanceAction {
+    Open,
+    Query,
+    Set,
+    Reset,
+    Save,
+    Export,
+    Run,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TestStatus {
+    #[default]
+    Cleared,
+    Running,
+    Finished,
+}
+
+#[derive(Debug)]
+pub struct InstanceEdit {
+    pub pos: BlockPos,
+    pub action: InstanceAction,
+    pub test: Option<Box<str>>,
+    pub size: [i32; 3],
+    pub rotation: u8,
+    pub ignore_entities: bool,
+    pub status: TestStatus,
+    pub error: Option<crate::nbt::Tag>,
+}
+
+impl InstanceEdit {
+    pub(super) fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        use InstanceAction::*;
+        let pos = BlockPos::read(r)?;
+        let action = match r.varint()? {
+            0 => Open,
+            1 => Query,
+            2 => Set,
+            3 => Reset,
+            4 => Save,
+            5 => Export,
+            6 => Run,
+            _ => return Err(DecodeError::Invalid("unknown test instance action")),
+        };
+        let test = r
+            .bool()?
+            .then(|| r.identifier().map(Box::from))
+            .transpose()?;
+        let size = [r.varint()?, r.varint()?, r.varint()?];
+        let rotation = match r.varint()? {
+            n @ 0..=3 => n as u8,
+            _ => return Err(DecodeError::Invalid("invalid test rotation")),
+        };
+        let ignore_entities = r.bool()?;
+        let status = match r.varint()? {
+            0 => TestStatus::Cleared,
+            1 => TestStatus::Running,
+            2 => TestStatus::Finished,
+            _ => return Err(DecodeError::Invalid("unknown test status")),
+        };
+        let error = if r.bool()? {
+            let mut bytes = r.bytes(r.remaining())?;
+            let text =
+                crate::nbt::read_network_slice(&mut bytes, crate::nbt::Limits::new(8192, 16))
+                    .map_err(|_| DecodeError::Invalid("invalid test error"))?;
+            if !bytes.is_empty() {
+                return Err(DecodeError::Invalid("trailing test error data"));
+            }
+            Some(text)
+        } else {
+            None
+        };
+        Ok(Self {
+            pos,
+            action,
+            test,
+            size,
+            rotation,
+            ignore_entities,
+            status,
+            error,
+        })
+    }
+}
+
+pub struct InstanceInfo {
+    pub description: crate::Text,
+    pub size: Option<[i32; 3]>,
+}
+
+impl Clientbound for InstanceInfo {
+    const ID: i32 = clientbound::TEST_INSTANCE_BLOCK_STATUS;
+
+    fn write(&self, out: &mut BytesMut) {
+        self.description.to_nbt().write_network(out);
+        out.put_bool(self.size.is_some());
+        if let Some(size) = self.size {
+            for side in size {
+                out.put_varint(side);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use glowberry_data::{ItemId, block, packets::play::serverbound};

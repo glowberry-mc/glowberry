@@ -31,7 +31,7 @@ use crate::{
 
 use glowberry_bake::{
     Capture, Content, Error, Pod, Section, SectionData, Source, Span, Spec, Str, View, Writer,
-    Zeroable,
+    Zeroable, resource_path,
 };
 
 /// The recipes to bake and the tags their ingredients name.
@@ -140,6 +140,7 @@ pub struct DataRoot {
     spawning: gameplay::spawning::Sections,
     voices: Section<voices::Root>,
     trial_spawners: Section<Span<TrialSpawner>>,
+    tests: Section<Span<TestEntry>>,
     archetypes: archetypes::Root,
     names: Section<Span<[Str; 2]>>,
 }
@@ -193,6 +194,7 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
         out.try_section(|out| gameplay::villagers::bake_schedule(source, out))?;
     let spawning = gameplay::spawning::Sections::bake(source, &mut reader, out)?;
     let voices = out.try_section(|out| voices::bake(source, &mut reader, out))?;
+    let tests = out.try_section(|out| bake_tests(source, out))?;
     let trial_spawners = out.try_section(|out| bake_trial_spawners(source, out))?;
     let archetypes = out.try_section(|out| archetypes::bake(source, out))?;
     let names = out.try_section(|out| bake_names(source, out))?;
@@ -240,6 +242,7 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
         villager_schedule,
         spawning,
         trial_spawners,
+        tests,
         archetypes,
         names,
     });
@@ -308,6 +311,59 @@ pub fn trial_spawner(id: &str) -> Option<&'static [u8]> {
         .binary_search_by_key(&id, |config| view.str(config.id))
         .ok()?;
     Some(view.slice(configs[index].nbt))
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct TestEntry {
+    id: Str,
+    structure: Str,
+    environment: Str,
+    function: Str,
+}
+
+fn bake_tests(source: &dyn Source, out: &mut Writer) -> Result<Span<TestEntry>, Error> {
+    let mut entries = Vec::new();
+    for file in source.resources("test_instance")? {
+        let test = source.json(&file.path)?;
+        let field = |key: &str| {
+            test[key]
+                .as_str()
+                .ok_or_else(|| Error::new(format!("{} has no {key}", file.id)))
+        };
+        let environment = field("environment")?;
+        source.json(&resource_path("test_environment", environment))?;
+        entries.push(TestEntry {
+            id: out.str(&file.id),
+            structure: out.str(field("structure")?),
+            environment: out.str(environment),
+            function: out.str(test["function"].as_str().unwrap_or_default()),
+        });
+    }
+    Ok(out.slice(&entries))
+}
+
+/// The fields shown in the test instance editor.
+#[derive(Clone, Copy)]
+pub struct TestInfo {
+    pub structure: &'static str,
+    pub environment: &'static str,
+    pub function: Option<&'static str>,
+}
+
+pub fn test_info(id: &str) -> Option<TestInfo> {
+    static TESTS: OnceLock<View<Span<TestEntry>>> = OnceLock::new();
+    let view = *TESTS.get_or_init(|| section(|root| root.tests));
+    let test = view
+        .slice(*view)
+        .iter()
+        .find(|entry| view.str(entry.id) == id)?;
+    let function = view.str(test.function);
+    Some(TestInfo {
+        structure: view.str(test.structure),
+        environment: view.str(test.environment),
+        function: (!function.is_empty()).then_some(function),
+    })
 }
 
 fn bake_names(source: &dyn Source, out: &mut Writer) -> Result<Span<[Str; 2]>, Error> {

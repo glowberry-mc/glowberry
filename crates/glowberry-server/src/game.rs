@@ -2235,6 +2235,9 @@ impl Game {
                 transaction,
                 target,
             } => self.answer_query(index, transaction, target),
+            play::Serverbound::TestInstance(edit) => {
+                commands::structures::instances::edit(self, index, *edit)
+            }
             play::Serverbound::SetTestBlock { pos, mode, message } => {
                 self.edit_test_block(index, pos, mode, message)
             }

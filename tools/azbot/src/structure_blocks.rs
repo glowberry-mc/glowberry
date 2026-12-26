@@ -5,7 +5,7 @@ use std::sync::Mutex;
 
 use azalea::{
     BlockPos,
-    core::direction::Direction,
+    core::{direction::Direction, position::Vec3i},
     prelude::*,
     protocol::packets::game::{
         s_interact::InteractionHand,
@@ -16,6 +16,9 @@ use azalea::{
             UpdateType,
         },
         s_set_test_block::{ServerboundSetTestBlock, TestBlockMode},
+        s_test_instance_block_action::{
+            Action, ServerboundTestInstanceBlockAction, TestInstanceBlockEntityData,
+        },
         s_use_item_on::{BlockHit, ServerboundUseItemOn},
     },
     registry::builtin::{BlockKind, ItemKind},
@@ -165,6 +168,22 @@ async fn build(bot: &Client) -> eyre::Result<()> {
     bot.write_command_packet("setblock 42 -60 43 redstone_block");
     bot.write_command_packet(r#"execute if block 42 -60 42 test_block[mode=accept]{message:"ready",powered:1b} run say accepted input"#);
     hears(bot, "accepted input").await?;
+
+    let instance = BlockPos::new(41, -60, 42);
+    bot.write_command_packet("setblock 41 -60 42 test_instance_block");
+    sees(bot, BlockKind::TestInstanceBlock, instance).await?;
+    bot.write_packet(ServerboundTestInstanceBlockAction {
+        pos: instance,
+        action: Action::Set,
+        data: TestInstanceBlockEntityData {
+            size: Vec3i { x: 2, y: 3, z: 4 },
+            rotation: Rotation::Clockwise90,
+            ignore_entities: true,
+            ..Default::default()
+        },
+    });
+    bot.write_command_packet(r#"execute if data block 41 -60 42 {data:{size:[I;2,3,4],rotation:"clockwise_90",ignore_entities:1b}} run say instance edited"#);
+    hears(bot, "instance edited").await?;
 
     // Without permission none of the editors listens.
     bot.write_command_packet("setblock 40 -60 60 jigsaw[orientation=south_up]");

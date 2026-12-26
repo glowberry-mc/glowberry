@@ -2,17 +2,17 @@
 //! every client is sent all of it, as in vanilla.
 //!
 //! The defaults, limits and what bad data comes to are from
-//! `tools/admin-probe/structure_blocks.py`.
+//! `tools/admin-probe/structure_blocks.py` and `test_instances.py`.
 
 use glowberry_block_updates::block::vanilla::structure::front;
 use glowberry_data::{
     BlockState,
     property::{Axis, Direction, ORIENTATION, STRUCTURE_MODE, TEST_BLOCK_MODE, TestBlockAction},
 };
-use glowberry_nbt::Compound;
+use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::{
     codec::valid_identifier,
-    packets::block::{BlockPos, SetJigsawBlock, SetStructureBlock, StructureMode},
+    packets::block::{BlockPos, SetJigsawBlock, SetStructureBlock, StructureMode, TestStatus},
 };
 use glowberry_structures::transform::{Mirror, Rotation};
 
@@ -23,6 +23,7 @@ use crate::{
     world::chunk::{Chunk, ChunkPos},
 };
 
+pub const INSTANCE: &str = "minecraft:test_instance_block";
 pub const TEST: &str = "minecraft:test_block";
 pub const STRUCTURE: &str = "minecraft:structure_block";
 pub const JIGSAW: &str = "minecraft:jigsaw";
@@ -397,5 +398,110 @@ impl TestBlock {
 
     pub fn save(&self, base: Compound) -> Compound {
         self.write(base.with("components", kept(&self.components)))
+    }
+}
+
+/// The editor's box starts one block up and one south of this block.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Instance {
+    pub test: Option<Box<str>>,
+    pub size: [i32; 3],
+    pub rotation: Rotation,
+    pub ignore_entities: bool,
+    pub status: TestStatus,
+    pub error: Option<Tag>,
+    components: Option<Box<Compound>>,
+}
+
+impl Instance {
+    pub fn load(nbt: &Compound) -> Self {
+        let read = || {
+            let data = nbt.compound("data")?;
+            let size = data.int_array("size")?.try_into().ok()?;
+            let rotation = Rotation::from_name(&data.str("rotation")?.to_ascii_uppercase())?;
+            let status = match data.str("status")? {
+                "running" => TestStatus::Running,
+                "finished" => TestStatus::Finished,
+                "cleared" => TestStatus::Cleared,
+                _ => return None,
+            };
+            Some(Self {
+                test: data.str("test").and_then(id),
+                size,
+                rotation,
+                ignore_entities: data.bool("ignore_entities")?,
+                status,
+                error: data.get("error_message").cloned(),
+                components: None,
+            })
+        };
+        Self {
+            components: components(nbt),
+            ..read().unwrap_or_default()
+        }
+    }
+
+    /// Vanilla failure messages nest translations and numeric arguments.
+    /// Never forward interactive text, item data or commands to bystanders.
+    pub fn safe_message(tag: &Tag) -> bool {
+        fn fits(tag: &Tag, depth: u8, left: &mut usize) -> bool {
+            if depth > 16 || *left < 16 {
+                return false;
+            }
+            *left -= 16;
+            match tag {
+                Tag::Int(_) => true,
+                Tag::String(s) if s.len() <= *left => {
+                    *left -= s.len();
+                    true
+                }
+                Tag::List(parts) => parts.iter().all(|part| fits(part, depth + 1, left)),
+                Tag::Compound(fields) => fields.iter().all(|(key, value)| {
+                    matches!(key, "" | "translate" | "text" | "with" | "extra")
+                        && fits(value, depth + 1, left)
+                }),
+                _ => false,
+            }
+        }
+        matches!(tag, Tag::String(_) | Tag::Compound(_)) && fits(tag, 0, &mut 4096)
+    }
+
+    pub fn write(&self, base: Compound) -> Compound {
+        self.fields(base, false)
+    }
+
+    fn fields(&self, base: Compound, saving: bool) -> Compound {
+        let status = match self.status {
+            TestStatus::Cleared => "cleared",
+            TestStatus::Running => "running",
+            TestStatus::Finished => "finished",
+        };
+        let mut data = Compound::new()
+            .with("size", Tag::int_array(self.size))
+            .with("rotation", self.rotation.name().to_ascii_lowercase())
+            .with("ignore_entities", self.ignore_entities)
+            .with("status", status);
+        if let Some(test) = &self.test {
+            data.insert("test", test.as_ref());
+        }
+        if let Some(error) = &self.error
+            && (saving || Self::safe_message(error))
+        {
+            data.insert("error_message", error.clone());
+        }
+        base.with("data", data)
+    }
+
+    pub fn save(&self, base: Compound) -> Compound {
+        self.fields(base.with("components", kept(&self.components)), true)
+    }
+}
+
+impl crate::world::World {
+    pub fn instance(&self, pos: BlockPos) -> Option<&Instance> {
+        match &self.block_entity(pos)?.data {
+            BlockEntityData::Instance(block) => Some(block),
+            _ => None,
+        }
     }
 }
