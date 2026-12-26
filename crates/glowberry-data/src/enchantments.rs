@@ -1,5 +1,6 @@
 //! The vanilla enchantment definitions and the effect components used by gameplay.
 
+pub use crate::bake::gameplay::enchantments::FloatProvider;
 use crate::{ItemId, TagKey, bake::gameplay::enchantments::definitions};
 
 #[derive(Clone, Copy, Debug)]
@@ -144,16 +145,16 @@ pub enum Action {
     Sounds(Sound, &'static [&'static str]),
     LocationAttribute(u8, &'static str, &'static str, u8, Amount),
     LocationWear(Amount),
-    TickParticle(&'static str, &'static [Amount; 4]),
-    TickSound(&'static str, f32, f32, f32),
+    TickParticle(&'static str, [f32; 2], &'static [FloatProvider; 2]),
+    TickSound(&'static str, &'static [FloatProvider; 2]),
     Lightning {
         block: bool,
         sound: &'static str,
-        volume: f32,
-        pitch: f32,
+        playback: &'static [FloatProvider; 2],
     },
     Lunge {
-        amounts: &'static [Amount; 5],
+        amounts: &'static [Amount; 3],
+        playback: &'static [FloatProvider; 2],
         sounds: &'static [&'static str],
     },
     Value(ValueKind, Operation, Amount),

@@ -35,7 +35,7 @@ macro_rules! take {
 
 /// What stays as it was when an edit leaves it out. Anything else goes back
 /// to what a new one has.
-const KEPT: [&str; 3] = ["Inventory", "Pose", "variant"];
+const KEPT: [&str; 4] = ["Inventory", "Pose", "variant", "sound_variant"];
 
 /// What an edit did to an entity.
 pub enum Edited {
@@ -132,20 +132,22 @@ impl Entities {
         {
             before.insert("Pos", pos.clone());
         }
-        let known = |name: &str| match slot.is_mob() {
-            true => self.mob(slot).ty.variant_id(name, false).is_some(),
-            false => slot.pool() != PAINTINGS || Variant::named(name).is_some(),
-        };
-        let unknown = match edited.get("variant") {
-            Some(Tag::String(name)) => !known(name),
-            Some(_) => slot.pool() == PAINTINGS,
-            None => false,
-        };
-        if unknown {
-            match before.get("variant") {
-                Some(kept) => edited.insert("variant", kept.clone()),
-                None => edited.remove("variant"),
+        for (key, sound) in [("variant", false), ("sound_variant", true)] {
+            let unknown = match edited.get(key) {
+                Some(Tag::String(name)) if slot.is_mob() => {
+                    self.mob(slot).ty.variant_id(name, sound).is_none()
+                }
+                Some(value) if !sound && slot.pool() == PAINTINGS => {
+                    value.as_str().and_then(Variant::named).is_none()
+                }
+                _ => false,
             };
+            if unknown {
+                match before.get(key) {
+                    Some(kept) => edited.insert(key, kept.clone()),
+                    None => edited.remove(key),
+                };
+            }
         }
         let old = StoredEntity::read_edited(&before, mobs)?;
         if let StoredEntity::Item(_) = old

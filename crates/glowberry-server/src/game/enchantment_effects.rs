@@ -302,8 +302,8 @@ impl Game {
                         _ => (),
                     }
                 }
-                Action::TickSound(sound, volume, min, max) => {
-                    let pitch = min + self.rng.next_f32() * (max - min);
+                Action::TickSound(sound, playback) => {
+                    let [volume, pitch] = playback.map(|p| p.sample(|| self.rng.next_f32()));
                     self.entity_sound_from(
                         sound,
                         [x, y, z],
@@ -312,7 +312,7 @@ impl Game {
                         wearer.sound_source(self),
                     );
                 }
-                Action::TickParticle(name, values) => {
+                Action::TickParticle(name, [height, scale], providers) => {
                     let Some(id) =
                         StaticRegistry::get("minecraft:particle_type").and_then(|r| r.id_of(name))
                     else {
@@ -321,19 +321,18 @@ impl Game {
                     let bounds = wearer.bounds(self);
                     let width = bounds.max[0] - bounds.min[0];
                     let mut offset = || f64::from(self.rng.next_f32() - 0.5) * width;
-                    let scale = values[1].value(level);
                     let packet = encode(&play::LevelParticles {
                         particle_id: id as i32,
                         override_limiter: false,
                         always_show: false,
                         uniform: false,
-                        position: [
-                            x + offset(),
-                            y + f64::from(values[0].value(level)),
-                            z + offset(),
+                        position: [x + offset(), y + f64::from(height), z + offset()],
+                        delta: [
+                            dx as f32 * scale,
+                            providers[0].sample(|| self.rng.next_f32()),
+                            dz as f32 * scale,
                         ],
-                        delta: [dx as f32 * scale, values[2].value(level), dz as f32 * scale],
-                        speed: values[3].value(level),
+                        speed: providers[1].sample(|| self.rng.next_f32()),
                         count: 0,
                     });
                     for viewer in &self.players {

@@ -1,6 +1,6 @@
 use std::sync::OnceLock;
 
-use glowberry_bake::{Error, Pod, Section, Source, Span, Str, Writer, Zeroable};
+use glowberry_bake::{Error, Pod, Resource, Section, Source, Span, Str, Writer, Zeroable};
 use serde_json::Value;
 
 use super::{File, OrderedTags, Tag};
@@ -184,11 +184,12 @@ impl Sections {
     ) -> Result<Self, Error> {
         let (biomes, biome_spawn_entries) =
             out.try_section_pair(|records, entries| Ok((biomes(source, records, entries)?, 0)))?;
+        let files = source.resources("worldgen/structure")?;
         Ok(Self {
             biomes,
             biome_spawn_entries,
-            structures: out.try_section(|out| structures(source, out))?,
-            variants: out.try_section(|out| variants(source, reader, out))?,
+            structures: out.try_section(|out| structures(source, &files, out))?,
+            variants: out.try_section(|out| variants(source, reader, &files, out))?,
             light: out.try_section(|out| light(source, out))?,
             targets: out.try_section(|out| targets(source, out))?,
             landmarks: out.try_section(|out| landmarks(source, out))?,
@@ -472,10 +473,14 @@ fn count_range(file: &File, value: &Value) -> Result<(u8, u8), Error> {
     Ok((min, max))
 }
 
-fn structures(source: &dyn Source, out: &mut Writer) -> Result<StructureRoot, Error> {
+fn structures(
+    source: &dyn Source,
+    files: &[Resource],
+    out: &mut Writer,
+) -> Result<StructureRoot, Error> {
     let mut lists: [Vec<Structure>; CATEGORIES.len()] = std::array::from_fn(|_| Vec::new());
-    for resource in source.resources("worldgen/structure")? {
-        let file = File(resource.path);
+    for resource in files {
+        let file = File(resource.path.clone());
         let doc = file.read(source)?;
         for (index, category) in CATEGORIES.into_iter().enumerate() {
             let entry = &doc["spawn_overrides"][category];
@@ -504,6 +509,7 @@ fn structures(source: &dyn Source, out: &mut Writer) -> Result<StructureRoot, Er
 fn variants(
     source: &dyn Source,
     reader: &mut Reader,
+    structures: &[Resource],
     out: &mut Writer,
 ) -> Result<VariantRoot, Error> {
     let biomes = SyncedRegistry::get(BIOMES).expect("biome registry");
@@ -565,9 +571,29 @@ fn variants(
                     Some("minecraft:structure") => {
                         rule.kind = Rule::STRUCTURE;
                         let named = &condition["structures"];
-                        let ids = structure_ids(source, &mut tags, &file, named)?;
-                        spend(ids.len().saturating_sub(1))?;
-                        let names: Vec<_> = ids.iter().map(|id| out.str_shared(id)).collect();
+                        let names = if let Some(tag) =
+                            named.as_str().and_then(|name| name.strip_prefix('#'))
+                        {
+                            let ids = tags.entries(source, "worldgen/structure", tag)?;
+                            spend(ids.len().saturating_sub(1))?;
+                            ids.iter().map(|id| out.str_shared(id)).collect::<Vec<_>>()
+                        } else {
+                            let list = named
+                                .as_array()
+                                .map_or(std::slice::from_ref(named), Vec::as_slice);
+                            spend(list.len().saturating_sub(1))?;
+                            let mut names = Vec::new();
+                            for name in list {
+                                let id = entries::full_id(name)
+                                    .map_err(|problem| file.invalid(problem))?;
+                                // The spawn overrides have already read these files in id order.
+                                if structures.binary_search_by(|r| r.id.cmp(&id)).is_err() {
+                                    return Err(file.invalid(format!("there is no structure {id}")));
+                                }
+                                names.push(out.str_shared(&id));
+                            }
+                            names
+                        };
                         rule.names = out.slice_shared(&names);
                     }
                     Some("minecraft:moon_brightness") => {
@@ -594,28 +620,6 @@ fn variants(
     Ok(VariantRoot {
         registries: out.slice(&registries),
     })
-}
-
-/// The structures a condition names: one, a list or a tag.
-fn structure_ids(
-    source: &dyn Source,
-    tags: &mut OrderedTags,
-    file: &File,
-    named: &Value,
-) -> Result<Vec<String>, Error> {
-    if let Some(tag) = named.as_str().and_then(|name| name.strip_prefix('#')) {
-        return Ok(tags.entries(source, "worldgen/structure", tag)?.to_vec());
-    }
-    let list = named.as_array().map_or(std::slice::from_ref(named), |l| l);
-    let ids = list.iter().map(|name| {
-        let id = entries::full_id(name).map_err(|problem| file.invalid(problem))?;
-        let path = glowberry_bake::resource_path("worldgen/structure", &id);
-        match source.json(&path) {
-            Ok(_) => Ok(id),
-            Err(_) => Err(file.invalid(format!("there is no structure {id}"))),
-        }
-    });
-    ids.collect()
 }
 
 fn light(source: &dyn Source, out: &mut Writer) -> Result<LightRoot, Error> {
@@ -726,4 +730,31 @@ fn targets(source: &dyn Source, out: &mut Writer) -> Result<TargetRoot, Error> {
     Ok(TargetRoot {
         targets: out.slice(&targets),
     })
+}
+
+#[test]
+fn structure_lists_spend_the_spawn_budget_before_lookup() {
+    use glowberry_bake::{LayeredSource, MemorySource};
+    let run = |count, id| {
+        let variant = serde_json::json!({"asset_id":"test:a","baby_asset_id":"test:b",
+            "spawn_conditions":[{"priority":1,"condition":{"type":"structure",
+                "structures":vec![id;count]}}]});
+        let source = LayeredSource {
+            base: crate::tests::files(),
+            overlay: MemorySource::new([(
+                "data/minecraft/cat_variant/all_black.json".into(),
+                variant.to_string().into_bytes(),
+            )]),
+        };
+        Sections::bake(&source, &mut Reader::default(), &mut Writer::new()).err()
+    };
+    let error = run(4097, "test:missing").unwrap().to_string();
+    assert!(error.contains("4096 spawn condition tests"), "{error}");
+    let others = SyncedRegistry::get("minecraft:cat_variant")
+        .unwrap()
+        .entries
+        .len()
+        - 1;
+    assert!(run(4096 - others, "minecraft:swamp_hut").is_none());
+    assert!(run(4097 - others, "minecraft:swamp_hut").is_some());
 }

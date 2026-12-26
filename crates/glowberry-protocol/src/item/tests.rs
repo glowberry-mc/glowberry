@@ -617,3 +617,48 @@ fn identical_bundle_previews_retain_distinct_saved_data() {
     assert_eq!(first.to_nbt(|_| panic!()), Some(saved("first")));
     assert_eq!(second.to_nbt(|_| panic!()), Some(saved("second")));
 }
+
+#[test]
+fn editing_an_unresolved_component_replaces_only_its_saved_value() {
+    use persistent::Persistent::{Map, String as Key};
+    let name = "minecraft:enchantments";
+    let kind = ComponentType::from_name(name).unwrap();
+    let missing = Compound::new().with("pack:missing", 1);
+    let kept = Compound::new().with("minecraft:stored_enchantments", missing.clone());
+    let saved = |components| {
+        Compound::new()
+            .with("id", "minecraft:book")
+            .with("count", 1)
+            .with("components", components)
+    };
+    let original = ItemStack::from_nbt(&saved(
+        kept.clone()
+            .with(name, missing)
+            .with("!minecraft:enchantments", 1),
+    ))
+    .unwrap();
+    let replacement = Component::Enchantments(Box::new([Enchantment { id: 0, level: 2 }]));
+    let edited = original.with_component(kind, Some(replacement));
+    let first = registry_entries("minecraft:enchantment").unwrap()[0];
+    let expected = saved(kept.clone().with(name, Compound::new().with(first, 2)));
+    assert_eq!(edited.to_nbt(|_| panic!()).unwrap(), expected);
+    let Map(fields) = persistent::stack_template(&edited).unwrap() else {
+        panic!()
+    };
+    let (_, Map(entries)) = fields
+        .iter()
+        .find(|(key, _)| *key == Key("components".into()))
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|(key, _)| *key == Key(name.into()))
+            .count(),
+        1
+    );
+    let cleared = original.with_component(kind, None);
+    assert_eq!(cleared.to_nbt(|_| panic!()).unwrap(), saved(kept));
+}

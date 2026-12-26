@@ -874,6 +874,27 @@ fn potions_match_vanilla_pack() {
 }
 
 #[test]
+fn vanilla_transformers_follow_pack_order_and_filters() {
+    let server = Server::new("stock-transformer");
+    let path = "data/minecraft/block_transformer/hoe.json";
+    server.pack("world/datapacks/tools", &[(path, "[]")]);
+    let saved = level(&["file/tools", "vanilla"], &[]);
+    let opened = open(&server.folders(), Some(&saved), &Config::default()).unwrap();
+    assert!(opened.loaded.registries.files.is_none());
+    let filter = meta(r#", "filter":{"block":[{"path":"^block_transformer/hoe\\.json$"}]}"#);
+    server.pack("world/datapacks/hide", &[("pack.mcmeta", &filter)]);
+    let opened = open(&server.folders(), Some(&saved), &Config::default()).unwrap();
+    assert!(
+        opened
+            .loaded
+            .registries
+            .extend()
+            .unwrap_err()
+            .contains(path)
+    );
+}
+
+#[test]
 fn invalid_transformer_names_the_pack_and_field() {
     let server = Server::new("invalid-transformer");
     let path = "data/minecraft/block_transformer/axe.json";

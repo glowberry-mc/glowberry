@@ -418,11 +418,24 @@ fn walk(dir: &Path, prefix: &mut String, files: &mut BTreeSet<String>) -> io::Re
 /// the characters a resource location allows.
 fn resource_path(path: &str) -> bool {
     let allowed = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.-".contains(&b);
-    path.split_once('/').is_some_and(|(namespace, rest)| {
-        !namespace.is_empty()
-            && namespace.bytes().all(allowed)
-            && !rest.is_empty()
-            && !rest.ends_with('/')
-            && rest.bytes().all(|b| allowed(b) || b == b'/')
-    })
+    // ZIP entries can have much longer names than files on disk.
+    path.len() <= 1024
+        && path.split_once('/').is_some_and(|(namespace, rest)| {
+            !namespace.is_empty()
+                && namespace.bytes().all(allowed)
+                && !rest.is_empty()
+                && !rest.ends_with('/')
+                && rest.bytes().all(|b| allowed(b) || b == b'/')
+        })
+}
+
+#[test]
+fn pack_resource_paths_are_bounded() {
+    let mut path = format!(
+        "t/damage_type/{}.json",
+        "a".repeat(1024 - "t/damage_type/.json".len())
+    );
+    assert!(resource_path(&path));
+    path.push('x');
+    assert!(!resource_path(&path));
 }

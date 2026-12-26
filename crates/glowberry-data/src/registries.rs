@@ -108,12 +108,16 @@ pub fn open_kinds() -> impl Iterator<Item = &'static str> {
     bake::entries::open_kinds()
 }
 
-/// The files of the entries this build has in those registries, such as
+/// Stock files packs can replace, including existing transformers, such as
 /// `data/minecraft/damage_type/fall.json`.
 pub fn stock_files() -> impl Iterator<Item = String> {
     let kinds = SYNCED_REGISTRIES.iter().map(|registry| {
         let kind = bake::registry_dir(registry.name);
-        (is_open(&kind), kind, registry.entries)
+        (
+            is_open(&kind) || registry.name == bake::transform::KEY,
+            kind,
+            registry.entries,
+        )
     });
     kinds
         .filter(|(open, ..)| *open)
@@ -272,5 +276,18 @@ mod tests {
         assert_eq!(registry.id_of("a:a"), None);
         let vanilla: Vec<_> = (0..6).map(|id| registry.is_vanilla(id)).collect();
         assert_eq!(vanilla, [true, false, false, false, false, false]);
+    }
+
+    #[test]
+    fn limits_count_stock_and_new_entries_once() {
+        for (kind, limit) in [("damage_type", 4096), ("cat_variant", 256)] {
+            let stock = SyncedRegistry::get(&format!("minecraft:{kind}")).unwrap();
+            let names: Vec<_> = (0..=limit - stock.entries.len())
+                .map(|i| format!("test:{i}"))
+                .collect();
+            let files = names.iter().map(|name| (kind, name.as_str()));
+            assert!(extended(files.clone().skip(1).chain([(kind, stock.entries[0])])).is_ok());
+            assert!(extended(files).is_err());
+        }
     }
 }

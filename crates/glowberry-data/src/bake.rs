@@ -560,7 +560,9 @@ fn registry_nbt(
                 ))
             })?;
             if !registry.is_vanilla(id) {
-                added += nbt.len();
+                // The name has a VarInt length and the NBT a presence flag.
+                let length_bytes = 1 + entry.len().ilog2() as usize / 7;
+                added += length_bytes + entry.len() + 1 + nbt.len();
             }
             if added > MAX_ADDED {
                 return Err(Error::new(format!(
@@ -581,4 +583,43 @@ pub(crate) fn registry_dir(registry: &str) -> String {
         None | Some(("minecraft", _)) => registry.trim_start_matches("minecraft:").to_owned(),
         Some((namespace, path)) => format!("{namespace}/{path}"),
     }
+}
+
+#[test]
+fn registry_budget_includes_the_name_length_and_presence_flag() {
+    use glowberry_bake::{LayeredSource, MemorySource, resource_path};
+    let entry = serde_json::json!({"message_id":"test","scaling":"never","exhaustion":0.0});
+    let mut nbt = Vec::new();
+    nbt::write_floats(&entry, &mut nbt).unwrap();
+    // Each entry uses a two-byte VarInt and one byte for the contents flag.
+    let width = 1024 - nbt.len() - 3;
+    let mut ids: Vec<_> = (0..1024)
+        .map(|i| format!("t:{i:0w$}", w = width - 2))
+        .collect();
+    let bake = |ids: &[String]| {
+        let files = ids.iter().map(|id| {
+            (
+                resource_path("damage_type", id),
+                entry.to_string().into_bytes(),
+            )
+        });
+        let source = LayeredSource {
+            base: crate::tests::files(),
+            overlay: MemorySource::new(files),
+        };
+        crate::registries::trial::run(ids.iter().map(|id| ("damage_type", id.as_str())), || {
+            registry_nbt(
+                &source,
+                &mut entries::Reader::default(),
+                &mut Writer::new(),
+                &mut vec![],
+                &mut vec![],
+                &mut vec![],
+            )
+        })
+        .unwrap()
+    };
+    bake(&ids).unwrap();
+    ids[0].push('x');
+    assert!(bake(&ids).is_err());
 }
