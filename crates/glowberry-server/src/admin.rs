@@ -9,7 +9,9 @@ mod files;
 
 use std::{net::IpAddr, path::PathBuf, time::UNIX_EPOCH};
 
-use files::{List, Listed, read_ban_date, read_ban_text, read_flag, read_level, read_text};
+use files::{
+    BanList, List, Listed, read_ban_date, read_ban_text, read_flag, read_level, read_text,
+};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -144,8 +146,8 @@ pub struct AdminLists {
     ops: List<OpEntry>,
     whitelist: List<WhitelistEntry>,
     whitelist_enabled: bool,
-    banned_players: List<PlayerBanEntry>,
-    banned_ips: List<IpBanEntry>,
+    banned_players: BanList<PlayerBanEntry>,
+    banned_ips: BanList<IpBanEntry>,
 }
 
 impl AdminLists {
@@ -162,8 +164,8 @@ impl AdminLists {
             ops: List::read_or_empty(&dir),
             whitelist: List::read_or_empty(&dir),
             whitelist_enabled,
-            banned_players: List::read(&dir).map_err(refuse)?,
-            banned_ips: List::read(&dir).map_err(refuse)?,
+            banned_players: BanList::read(&dir).map_err(refuse)?,
+            banned_ips: BanList::read(&dir).map_err(refuse)?,
             dir: Some(dir),
         })
     }
@@ -468,23 +470,13 @@ impl AdminLists {
     }
 
     fn prune_expired_players(&mut self) {
-        let now = now();
-        let before = self.banned_players.len();
         self.banned_players
-            .retain(|entry| !is_expired(&entry.expires, now));
-        if self.banned_players.len() != before {
-            self.banned_players.save(self.dir.as_deref());
-        }
+            .prune(PlayerBanEntry::until, now(), self.dir.as_deref());
     }
 
     fn prune_expired_ips(&mut self) {
-        let now = now();
-        let before = self.banned_ips.len();
         self.banned_ips
-            .retain(|entry| !is_expired(&entry.expires, now));
-        if self.banned_ips.len() != before {
-            self.banned_ips.save(self.dir.as_deref());
-        }
+            .prune(IpBanEntry::until, now(), self.dir.as_deref());
     }
 }
 
@@ -533,6 +525,9 @@ fn format_ban_date(date: OffsetDateTime) -> String {
 }
 
 fn parse_ban_date(text: &str) -> Option<OffsetDateTime> {
+    if text == "forever" {
+        return None;
+    }
     OffsetDateTime::parse(text, BAN_DATE).ok()
 }
 
@@ -561,10 +556,6 @@ fn expiry_message(date: OffsetDateTime) -> Option<String> {
         )
     };
     local.format(format).ok()
-}
-
-fn is_expired(expires: &str, now: OffsetDateTime) -> bool {
-    expires != "forever" && parse_ban_date(expires).is_some_and(|until| until <= now)
 }
 
 #[cfg(test)]
@@ -1275,6 +1266,79 @@ mod tests {
     }
 
     #[test]
+    fn login_rechecks_both_ban_lists_after_loading_and_editing() {
+        let dir = temp_dir("ban-deadlines");
+        let id = Uuid::from_u128(1);
+        let ip: IpAddr = "192.0.2.1".parse().unwrap();
+        let past = OffsetDateTime::UNIX_EPOCH;
+        let future = now() + time::Duration::DAY;
+        let mut lists = AdminLists::load(&dir, false).unwrap();
+        lists.set_player_ban(id, "Bob".into(), "Server".into(), None, Some(past));
+        lists.set_ip_ban(ip.to_string(), "Server".into(), None, Some(past));
+
+        let mut lists = AdminLists::load(&dir, false).unwrap();
+        lists.check_login(id, ip).unwrap();
+        for file in [BANNED_PLAYERS_FILE, BANNED_IPS_FILE] {
+            let saved: Vec<serde_json::Value> =
+                serde_json::from_slice(&fs::read(dir.join(file)).unwrap()).unwrap();
+            assert!(saved.is_empty());
+        }
+
+        lists.set_player_ban(id, "Bob".into(), "Server".into(), None, Some(future));
+        lists.set_ip_ban(ip.to_string(), "Server".into(), None, None);
+        assert!(
+            lists
+                .check_login(id, ip)
+                .unwrap_err()
+                .contains("banned.reason")
+        );
+        assert!(
+            lists
+                .check_login(Uuid::nil(), ip)
+                .unwrap_err()
+                .contains("banned_ip.reason")
+        );
+
+        lists.set_player_ban(id, "Bob".into(), "Server".into(), None, Some(past));
+        lists.set_ip_ban(ip.to_string(), "Server".into(), None, Some(past));
+        lists.check_login(id, ip).unwrap();
+
+        lists
+            .ban_player(id, "Bob".into(), "Server".into(), None)
+            .unwrap();
+        lists.ban_ip(ip.to_string(), "Server".into(), None).unwrap();
+        assert!(lists.pardon_player(id));
+        assert!(lists.pardon_ip(&ip.to_string()));
+        lists.check_login(id, ip).unwrap();
+    }
+
+    #[test]
+    fn replaced_bans_expire_at_their_new_deadlines() {
+        let mut lists = AdminLists::default();
+        let early = parse_ban_date("2099-01-01 00:00:00 +0000").unwrap();
+        let late = early + time::Duration::DAY;
+        let check_at = |lists: &mut AdminLists, date| {
+            lists.banned_ips.prune(IpBanEntry::until, date, None);
+            lists
+                .banned_ips
+                .iter()
+                .map(|ban| ban.ip.clone())
+                .collect::<Vec<_>>()
+        };
+        let a = "192.0.2.1";
+        let b = "192.0.2.2";
+        lists.set_ip_ban(a.into(), "Server".into(), None, Some(early));
+        lists.set_ip_ban(a.into(), "Server".into(), None, Some(late));
+        assert_eq!(check_at(&mut lists, early), [a]);
+
+        lists.set_ip_ban(b.into(), "Server".into(), None, Some(early));
+        assert_eq!(check_at(&mut lists, early - time::Duration::SECOND), [a, b]);
+        assert_eq!(check_at(&mut lists, early), [a]);
+        assert_eq!(check_at(&mut lists, early - time::Duration::SECOND), [a]);
+        assert!(check_at(&mut lists, late).is_empty());
+    }
+
+    #[test]
     fn expired_bans_are_ignored() {
         let dir = temp_dir("expired");
         let bob = Uuid::parse_str("fedcba98-7654-3210-fedc-ba9876543210").unwrap();
@@ -1361,8 +1425,8 @@ mod tests {
             assert_eq!(lists.banned_ips().len(), dates.len());
         }
         // Years before 0000 are over, as in vanilla.
-        assert!(is_expired("0000-01-01 00:00:00 +0100", now()));
-        assert!(is_expired("-9999-01-01 00:00:00 +0100", now()));
+        assert!(parse_ban_date("0000-01-01 00:00:00 +0100").unwrap() <= now());
+        assert!(parse_ban_date("-9999-01-01 00:00:00 +0100").unwrap() <= now());
     }
 
     #[test]
