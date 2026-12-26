@@ -2891,13 +2891,11 @@ impl World {
 
     /// The chunk if it is loaded. If not, starts loading it.
     pub fn chunk(&mut self, pos: ChunkPos) -> Option<&Chunk> {
-        if !self.chunks.contains_key(&pos) {
-            if self.loading.insert(pos) {
-                self.io.send(Request::Load(pos));
-            }
-            return None;
+        let chunk = self.chunks.get(&pos);
+        if chunk.is_none() && self.loading.insert(pos) {
+            self.io.send(Request::Load(pos));
         }
-        self.chunks.get(&pos)
+        chunk
     }
 
     pub fn loaded_chunks(&self) -> usize {
