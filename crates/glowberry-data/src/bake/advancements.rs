@@ -456,6 +456,12 @@ impl Tree {
     pub fn criterion_count(self) -> usize {
         self.0.names.len()
     }
+    /// Criteria are numbered consecutively in advancement order.
+    pub fn advancement_for_criterion(self, criterion: u16) -> u16 {
+        self.0
+            .slice(self.0.entries)
+            .partition_point(|entry| entry.end <= criterion) as u16
+    }
     pub fn criterion_name(self, i: u16) -> &'static str {
         let r = self.0;
         r.str(r.slice(r.strings)[r.slice(r.names)[i as usize] as usize])
