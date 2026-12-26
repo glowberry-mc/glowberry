@@ -68,7 +68,7 @@ fn play(watch: &mut Watch, plot: &Plot, start: i64, ticks: i64) -> Story {
         let entities = &watch.replay.game.entities;
         for slot in entities.mob_slots().collect::<Vec<_>>() {
             let mob = entities.mob(slot);
-            if !is_social(mob) || mob.health <= 0. {
+            if (!is_social(mob) && mob.type_id.name() != ZOGLIN) || mob.health <= 0. {
                 continue;
             }
             let name = |id: i32| watch.ids.get(&id).cloned().unwrap_or("-".into());
@@ -132,7 +132,12 @@ fn told(body: &str, until: i64) -> Story {
                     return story;
                 }
             }
-            ["at", who, "piglin" | "piglin_brute" | "hoglin", ..] => {
+            [
+                "at",
+                who,
+                "piglin" | "piglin_brute" | "hoglin" | "zoglin",
+                ..,
+            ] => {
                 minds.entry(who).or_default();
             }
             ["gone" | "removed", who, ..] => drop(minds.remove(who)),
@@ -157,7 +162,7 @@ fn told(body: &str, until: i64) -> Story {
     story
 }
 
-/// The first time somebody took to something, and for how long. Without an
+/// When somebody took to something, and for how long. Without an
 /// end it went on for at least that long.
 #[derive(Clone, Copy, Debug)]
 struct Spell {
@@ -166,20 +171,23 @@ struct Spell {
     ends: bool,
 }
 
-fn spells(story: &Story, who: &str, until: i64) -> BTreeMap<String, Spell> {
+fn spells<'a>(story: &'a Story, who: &str, until: i64) -> Vec<(&'a str, Spell)> {
     let told = story.get(who).map_or(&[][..], Vec::as_slice);
-    let mut firsts = BTreeMap::new();
+    let mut spells = Vec::new();
     for (at, (from, what)) in told.iter().enumerate() {
         if what != "idles" {
             let end = told.get(at + 1).map(|(end, _)| *end);
-            firsts.entry(what.clone()).or_insert(Spell {
-                from: *from,
-                lasts: end.unwrap_or(until) - from,
-                ends: end.is_some(),
-            });
+            spells.push((
+                what.as_str(),
+                Spell {
+                    from: *from,
+                    lasts: end.unwrap_or(until) - from,
+                    ends: end.is_some(),
+                },
+            ));
         }
     }
-    firsts
+    spells
 }
 
 /// What a plot says about how long a mood lasts.
@@ -222,11 +230,10 @@ fn differs(ours: &Story, theirs: &Story, until: i64, pace: Pace) -> Vec<String> 
     for who in theirs.keys().chain(ours.keys()) {
         let (mine, other) = (spells(ours, who, until), spells(theirs, who, until));
         let same = mine.len() == other.len()
-            && mine.iter().all(|(what, spell)| {
-                other
-                    .get(what)
-                    .is_some_and(|b| alike(what, *spell, *b, pace))
-            });
+            && mine
+                .iter()
+                .zip(&other)
+                .all(|(&(what, a), &(want, b))| what == want && alike(what, a, b, pace));
         let line = format!("  {who}: got {mine:?}, want {other:?}");
         if !same && !wrong.contains(&line) {
             wrong.push(line);
@@ -310,7 +317,14 @@ fn piglins_match_vanilla() {
                     }
                 }
             }
-            let differ = differs(&ours, &theirs, ticks, pace);
+            let mut differ = differs(&ours, &theirs, ticks, pace);
+            if name == "call_piglin" {
+                for who in ["E1", "E2", "E3", "E4", "E5"] {
+                    if ours.get(who) != theirs.get(who) {
+                        differ.push(format!("{who} took up the grudge late"));
+                    }
+                }
+            }
             goes += 1;
             if differ.is_empty() || goes == GOES {
                 break differ;
@@ -344,8 +358,42 @@ fn a_hit_piglin_calls_the_others_through_a_wall() {
     for who in ["E1", "E2", "E3", "E14"] {
         let told = &story[who];
         assert!(
-            told.iter().any(|(_, mood)| mood == "fights P0"),
+            told.iter()
+                .any(|(tick, mood)| *tick == 45 && mood == "fights P0"),
             "{who}: {story:?}"
         );
+    }
+}
+
+#[test]
+fn a_second_spell_counts_even_after_a_pause() {
+    let mut once = Story::new();
+    tell(&mut once, "E0", 1, "fights P0".into());
+    tell(&mut once, "E0", 10, "idles".into());
+    let mut twice = once.clone();
+    tell(&mut twice, "E0", 12, "fights P0".into());
+    assert!(!differs(&twice, &once, 20, Pace::Still).is_empty());
+}
+
+#[test]
+fn only_willing_hunters_join_and_zoglins_pick_visible_prey() {
+    let (_dir, mut watch) = Watch::open();
+    for (case, yes, no) in [
+        ("mixed_hunt", "E1", "E3"),
+        ("enemy_wall", "E0", "E1"),
+        ("enemy_player", "E0", "E1"),
+    ] {
+        let plot = plots(PLOTS).into_iter().find(|p| p.name == case).unwrap();
+        let story = play(&mut watch, &plot, 0, 40);
+        let foe = match case {
+            "mixed_hunt" => "fights E0",
+            "enemy_wall" => "fights E2",
+            _ => "fights E1",
+        };
+        assert!(
+            story[yes].iter().any(|(_, mood)| mood == foe),
+            "{case}: {story:?}"
+        );
+        assert!(spells(&story, no, 40).is_empty(), "{case}: {story:?}");
     }
 }

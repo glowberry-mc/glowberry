@@ -252,7 +252,7 @@ impl Game {
         };
         debug_assert_ne!(self.entities.mob(prey).id, id);
         let mut party = self.grown_kin(slot);
-        party.retain(|other| self.entities.mob(*other).type_id.name() == PIGLIN);
+        party.retain(|other| hunts(self.entities.mob(*other)));
         party.push(slot);
         for hunter in party {
             self.hunted(hunter);

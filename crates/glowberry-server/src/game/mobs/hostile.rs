@@ -155,6 +155,9 @@ impl Game {
         if self.entities.mob(slot).ty.hooks.flight == Some(crate::entity::mob::FlightGoal::Swoop) {
             return None;
         }
+        if self.entities.mob(slot).ty.hooks.attack == Some(AttackGoal::TuskedHunt) {
+            return self.zoglin_goal(slot, hostile.melee.as_ref()?);
+        }
         if hostile.targeting.search_interval == 0 {
             self.entities.mob_mut(slot).goal_target = 0;
             return None;

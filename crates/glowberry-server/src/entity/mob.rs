@@ -1089,6 +1089,8 @@ impl FlightGoal {
 /// Attack goals that need the game thread: they fire projectiles or jump.
 #[derive(Clone, Copy, PartialEq)]
 pub enum AttackGoal {
+    /// Picks the nearest visible foe, player or otherwise.
+    TuskedHunt,
     Beam {
         elder: bool,
     },

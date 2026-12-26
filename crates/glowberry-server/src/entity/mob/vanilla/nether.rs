@@ -291,6 +291,7 @@ pub(super) static ZOGLIN_TYPE: MobType = MobType {
     food: None,
     sounds: &sounds!("zoglin"),
     hooks: MobHooks {
+        attack: Some(AttackGoal::TuskedHunt),
         lit_spawner: true,
         knockback_resistance: 0.6_f32 as f64,
         metadata: Some(|mob, values| values.push((16, EntityData::Bool(mob.age < 0)))),

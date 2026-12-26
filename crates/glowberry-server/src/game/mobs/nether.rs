@@ -371,6 +371,48 @@ impl Game {
         Some(super::companions::flee(mob.pos, at, 1.))
     }
 
+    pub(super) fn zoglin_goal(
+        &mut self,
+        slot: Slot,
+        melee: &crate::entity::mob::hostile::Melee,
+    ) -> Option<Target> {
+        let mob = self.entities.mob(slot);
+        let range = mob.follow_range();
+        let mut victim = self.living_by_id(mob.goal_target).filter(|&foe| {
+            foe.health(self) > 0.
+                && !matches!(foe, Living::Player(i) if !attackable(&self.players[i]))
+                && distance_squared(mob.pos, self.melee_target(foe).0.feet) <= range * range
+        });
+        if victim.is_none() && super::company::looks(mob) {
+            let area = Aabb {
+                min: mob.pos.map(|v| v - range),
+                max: mob.pos.map(|v| v + range),
+            };
+            victim = self
+                .attackable_in(slot, &area)
+                .into_iter()
+                .filter_map(|foe| {
+                    if matches!(foe.entity_type(self).name(), ZOGLIN | "minecraft:creeper") {
+                        return None;
+                    }
+                    let (at, eyes, _) = self.melee_target(foe);
+                    let d = distance_squared(mob.pos, at.feet);
+                    (d <= range * range && super::hostile::sees(mob, eyes, &self.world))
+                        .then_some((d, foe))
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|(_, foe)| foe);
+        }
+        let id = victim.map_or(0, |foe| foe.id(self));
+        let mob = self.entities.mob_mut(slot);
+        if id != mob.goal_target {
+            mob.goal_target = id;
+            mob.reset_navigation();
+        }
+        let state = mob.goals.hostile();
+        Some(self.melee_goal(slot, victim?, melee, state, None))
+    }
+
     pub(super) fn hoglin_attack(&mut self, slot: Slot, victim: Living, adult_damage: f32) {
         let mob = self.entities.mob(slot);
         let adult = mob.age >= 0;
@@ -416,7 +458,15 @@ impl Game {
                 }
                 return;
             }
-            Living::Stand(_) => return,
+            Living::Stand(other) => {
+                self.damage_stand(
+                    other,
+                    damage,
+                    DamageKind::MobAttack,
+                    super::HitSource::melee(Some(source)),
+                );
+                return;
+            }
         };
         let mut hit = super::HitSource::melee(Some(source));
         if adult {

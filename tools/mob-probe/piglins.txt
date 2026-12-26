@@ -1052,3 +1052,36 @@ case gold_sulk 400
 0 watch activity attack_target avoid_target! celebrate_location! dancing! admiring_item!
 0 cmd summon piglin -0.5 160 8.5 {CannotHunt:1b,IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
 40 cmd summon item 3.5 160 8.5 {Item:{id:gold_ingot,count:1},PickupDelay:0s}
+
+# Three see the prey. Only two have permission to hunt.
+case mixed_hunt 80
+0 fresh
+0 watch activity attack_target
+0 cmd summon hoglin 12.5 160 8.5 {NoAI:1b}
+0 cmd summon piglin 4.5 160 8.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -2.5 160 6.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -2.5 160 10.5 {CannotHunt:1b,IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}]}
+
+# Which neighbours does a zoglin choose without provocation?
+each pig cow creeper zoglin hoglin piglin zombie armor_stand villager iron_golem chicken wolf skeleton
+case enemy_% 65
+0 fresh
+0 watch activity attack_target
+0 cmd summon zoglin 4.5 160 8.5 {attributes:[{id:movement_speed,base:0}]}
+0 cmd summon % 9.5 160 8.5 {NoAI:1b,IsImmuneToZombification:1b,equipment:{head:{id:iron_helmet}}}
+
+case enemy_wall 65
+0 fresh
+0 watch activity attack_target
+0 cmd summon zoglin 4.5 160 8.5 {attributes:[{id:movement_speed,base:0}]}
+0 cmd fill 7 160 5 7 164 11 stone
+0 cmd summon pig 9.5 160 8.5 {NoAI:1b}
+0 cmd summon cow -4.5 160 8.5 {NoAI:1b}
+
+case enemy_player 65
+0 fresh
+0 watch activity attack_target
+0 mode 0 survival
+0 at 0 -4.5 160 8.5
+0 cmd summon zoglin 4.5 160 8.5 {attributes:[{id:movement_speed,base:0}]}
+0 cmd summon pig 9.5 160 8.5 {NoAI:1b}
