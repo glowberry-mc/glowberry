@@ -45,8 +45,8 @@ struct Work {
     saved: Saved,
     /// What the last look through the folders found.
     known: Packs,
-    /// Names the block transformers in use.
-    transformers: Option<[u8; 20]>,
+    /// Names the packs' registry entries in use.
+    entries: Option<[u8; 20]>,
     dispatcher: Arc<Dispatcher>,
     level: u8,
 }
@@ -59,7 +59,7 @@ pub(super) fn start(game: &Game, ask: Ask) -> Stage {
         folders,
         saved: game.world.saved_packs(),
         known: game.world.packs().clone(),
-        transformers: game.world.transformers_id(),
+        entries: game.world.pack_entries(),
         dispatcher: Arc::clone(&game.commands.dispatcher),
         level: game.shared.config.function_permission_level,
     };
@@ -126,7 +126,7 @@ impl Work {
 
     fn load(&self, selection: &Selection) -> Result<Fresh, String> {
         let loaded = Loaded::read(selection)?;
-        let restart = loaded.transformers_id() != self.transformers;
+        let restart = loaded.registries.needs_restart(self.entries);
         let Loaded {
             layers,
             below,
@@ -135,11 +135,18 @@ impl Work {
         } = loaded;
         // Commands can name tags the packs add.
         let functions = || {
+            // The entries stay live even if the pack supplying their tags goes.
+            glowberry_data::registries::check_tags().map_err(glowberry_bake::Error::new)?;
             tables::check()?;
             Ok(Library::load(&functions, &self.dispatcher, self.level))
         };
-        let (tables, functions) =
-            reload::prepare(layers, below, functions).map_err(|error| error.to_string())?;
+        let (tables, functions) = reload::prepare(layers, below, functions).map_err(|error| {
+            if restart {
+                format!("{error}. Restart the server to load changed registry entries.")
+            } else {
+                error.to_string()
+            }
+        })?;
         Ok(Fresh {
             tables,
             functions,
@@ -249,7 +256,8 @@ fn swap(game: &mut Game, source: Option<Sender>, fresh: Result<Fresh, String>) {
     hold_load(game);
     functions::replace(game, fresh.functions);
     if fresh.restart {
-        let text = "The packs change what tools do to blocks. Restart the server to apply that.";
+        let text = "The packs change what is only read as the server starts, such as enchantments \
+                    and damage types. Restart the server to apply that.";
         warn!("{text}");
         if let Some(source) = source {
             source.complain(game, red(Text::plain(text)));

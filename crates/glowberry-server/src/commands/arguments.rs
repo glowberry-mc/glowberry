@@ -1785,10 +1785,13 @@ pub(super) fn parse_item_stack(reader: &mut Cursor<'_>) -> Result<ItemStack, Com
     // Reject components whose value didn't match our codec (which from_nbt puts in `kept`).
     if let Some(patch) = stack.patch() {
         for (key, val_start) in added_keys {
-            if patch.kept().get(&key).is_some() {
+            if let Some(tag) = patch.kept().get(&key) {
+                let problem = ComponentType::from_name(&key)
+                    .and_then(|ty| ty.missing_entry(tag))
+                    .unwrap_or_else(|| "invalid value".to_owned());
                 return Err(CommandError::with_args(
                     "arguments.item.component.malformed",
-                    [key.into(), "invalid value".to_owned().into()],
+                    [key.into(), problem.into()],
                     Some(val_start),
                 ));
             }

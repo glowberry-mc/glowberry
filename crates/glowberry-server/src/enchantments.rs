@@ -189,12 +189,12 @@ impl Context {
             Condition::Direct(wanted) => {
                 self.damage.is_some() && (self.direct == self.attacker) == wanted
             }
-            Condition::DamageTags(checks) => self.damage.is_some_and(|name| {
+            Condition::Damage(checks) => self.damage.is_some_and(|name| {
                 let id = SyncedRegistry::get("minecraft:damage_type")
                     .and_then(|registry| registry.id_of(name));
                 checks
                     .iter()
-                    .all(|&(tag, expected)| id.is_some_and(|id| tag.contains(id)) == expected)
+                    .all(|&(set, expected)| id.is_some_and(|id| set.contains(id, name)) == expected)
             }),
             Condition::Tool(set) => self.item.is_some_and(|item| set.contains_item(item)),
             Condition::All(conditions) => conditions
@@ -208,6 +208,19 @@ impl Context {
     }
 }
 
+/// The most rolls one call of [`modify`] makes to take points away.
+const MAX_ROLLS: u32 = 65_536;
+
+/// How far a pack's enchantments can move a value of this kind either way.
+/// Vanilla sets no limits, but nothing it ships comes near these.
+fn limit(kind: ValueKind) -> f32 {
+    match kind {
+        ValueKind::Knockback | ValueKind::SpinStrength => 256.,
+        ValueKind::BlockExperience => 65_536.,
+        _ => 1.0e6,
+    }
+}
+
 pub fn modify(
     stack: &ItemStack,
     slot: u8,
@@ -216,6 +229,7 @@ pub fn modify(
     context: Context,
     mut rng: Option<&mut Rng>,
 ) -> f32 {
+    let mut rolls = MAX_ROLLS;
     for (level, effect) in effects(stack, slot) {
         let Action::Value(component, operation, amount) = effect.action else {
             continue;
@@ -230,12 +244,15 @@ pub fn modify(
             Operation::Set => value = amount,
             Operation::RemoveBinomial => {
                 if let Some(rng) = rng.as_mut() {
-                    value -= (0..value as u32)
-                        .filter(|_| rng.next_f32() < amount)
-                        .count() as f32;
+                    let rolled = (value as u32).min(rolls);
+                    rolls -= rolled;
+                    let rest = (value as u32 - rolled) as f32 * amount.clamp(0., 1.);
+                    value -= (0..rolled).filter(|_| rng.next_f32() < amount).count() as f32;
+                    value -= rest.floor();
                 }
             }
         }
+        value = value.clamp(-limit(kind), limit(kind));
     }
     value
 }
@@ -310,10 +327,12 @@ pub fn attribute_value(stack: &ItemStack, slot: u8, attribute: &str, base: f64) 
             .filter(|(_, op, _)| *op == 1)
             .map(|(_, _, amount)| amount * added)
             .sum::<f64>();
-    modifiers
+    let value = modifiers
         .iter()
         .filter(|(_, op, _)| *op == 2)
-        .fold(total, |value, (_, _, amount)| value * (1.0 + amount))
+        .fold(total, |value, (_, _, amount)| value * (1.0 + amount));
+    // A pack's amounts can run out of numbers.
+    if value.is_nan() { base } else { value }
 }
 
 pub fn burn_seconds(stack: &ItemStack, context: Context) -> f32 {
@@ -382,7 +401,7 @@ pub fn retaliation(
             }
             let min = min.value(level);
             let damage = min + rng.next_f32() * (max.value(level) - min);
-            Some((damage, cost.value(level) as u16))
+            Some((damage.max(0.), cost.value(level) as u16))
         })
         .collect()
 }

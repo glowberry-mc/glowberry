@@ -1,7 +1,8 @@
 //! Data packs: finding them, settling which are on, and reading what
 //! Glowberry applies. Tags, recipes and advancements go to
-//! `glowberry_data::reload`, functions to the game's commands and block
-//! transformers to the data image. Other resources are reported, and unsafe
+//! `glowberry_data::reload`, functions to the game's commands, and block
+//! transformers and entries of the registries clients are sent to the data
+//! image, which only a start does. Other resources are reported, and unsafe
 //! changes stop the world opening or the reload.
 //!
 //! Packs come from `mods/` beside the server, for every world, and from the
@@ -273,8 +274,68 @@ pub struct Loaded {
     /// How many of the layers sit below vanilla's own data.
     pub below: usize,
     pub functions: FunctionFiles,
-    /// Changes to vanilla's block transformers, which only a start applies.
-    pub transformers: Option<MemorySource>,
+    pub registries: Registries,
+}
+
+/// Entries of the registries a client is sent, which only a start applies.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+pub struct Registries {
+    /// Each file from the highest pack that has it.
+    pub files: Option<MemorySource>,
+    /// Which pack each came from.
+    packs: BTreeMap<String, String>,
+    /// Vanilla's files that a filter hides, and the pack with the filter.
+    hidden: BTreeMap<String, String>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Registries {
+    /// Names the files, to tell whether a reload changed them.
+    pub fn id(&self) -> Option<[u8; 20]> {
+        self.files.as_ref().map(MemorySource::id)
+    }
+
+    pub fn needs_restart(&self, current: Option<[u8; 20]>) -> bool {
+        !self.hidden.is_empty() || self.id() != current
+    }
+
+    /// Adds the entries to the registries. This comes before anything reads
+    /// the data image.
+    fn extend(&self) -> Result<(), String> {
+        if let Some((path, pack)) = self.hidden.first_key_value() {
+            return Err(format!(
+                "data pack {pack} can't be used: its filter hides {path}, which has to be there"
+            ));
+        }
+        let entries = self.packs.keys().filter_map(|path| {
+            let (namespace, rest) = path.strip_prefix("data/")?.split_once('/')?;
+            let (kind, name) = rest.strip_suffix(".json")?.split_once('/')?;
+            Some((kind, format!("{namespace}:{name}")))
+        });
+        let entries: Vec<_> = entries.collect();
+        glowberry_data::registries::extend(entries.iter().map(|(kind, id)| (*kind, &**id)))
+    }
+
+    /// Opens the data image with the entries, given what bakes it.
+    pub fn open(
+        &mut self,
+        bake: impl FnOnce(Option<MemorySource>) -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.extend()?;
+        bake(self.files.take()).map_err(|error| self.blame(&error))
+    }
+
+    /// Names the pack whose file an error is about.
+    pub fn blame(&self, error: &str) -> String {
+        let found = self.packs.iter().find_map(|(path, pack)| {
+            let (_, rest) = error.split_once(&**path)?;
+            // The file, perhaps where it was read from, and what is wrong.
+            let (_, problem) = rest.split_once(": ")?;
+            Some(format!("data pack {pack} can't be used: {path}: {problem}"))
+        });
+        found.unwrap_or_else(|| error.to_owned())
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -283,12 +344,22 @@ impl Loaded {
     /// doesn't apply. An error names every pack that can't be used.
     pub fn read(selection: &Selection) -> Result<Self, String> {
         let mut functions: BTreeMap<String, FunctionFile> = BTreeMap::new();
-        let mut transformers = BTreeMap::new();
+        let mut entries = BTreeMap::new();
+        let mut clocks = std::collections::BTreeSet::new();
+        let mut timelines = BTreeMap::new();
         let mut loaded = Self::default();
         let mut refusals = Vec::new();
         let mut room = report::ROOM;
         for pack in selection.enabled() {
             let Some(pack) = pack else {
+                // A pack placed below vanilla can still add new names.
+                if !entries.is_empty() {
+                    for path in glowberry_data::registries::stock_files() {
+                        entries.remove(&path);
+                        loaded.registries.packs.remove(&path);
+                    }
+                }
+                loaded.registries.hidden.clear();
                 loaded.below = loaded.layers.len();
                 continue;
             };
@@ -309,6 +380,20 @@ impl Loaded {
                     !hides(namespace, &format!("{dir}/{path}.{extension}"))
                 };
                 functions.retain(|id, _| kept(id, "function", "mcfunction"));
+                let Registries { packs, hidden, .. } = &mut loaded.registries;
+                let seen = |path: &str| {
+                    let path = path.strip_prefix("data/").and_then(|p| p.split_once('/'));
+                    path.is_some_and(|(namespace, path)| !hides(namespace, path))
+                };
+                clocks.retain(|id: &String| kept(id, "world_clock", "json"));
+                timelines.retain(|path: &String, _| seen(path));
+                entries.retain(|path: &String, _| seen(path));
+                packs.retain(|path, _| seen(path));
+                for path in glowberry_data::registries::stock_files() {
+                    if !seen(&path) {
+                        hidden.insert(path, pack.id.clone());
+                    }
+                }
                 let tags = &mut loaded.functions.tags;
                 tags.retain(|file| kept(&file.id, "tags/function", "json"));
             }
@@ -322,24 +407,35 @@ impl Loaded {
             for file in report.functions.into_iter().map(file) {
                 functions.insert(file.id.clone(), file);
             }
-            transformers.extend(report.transformers);
+            clocks.extend(report.clocks);
+            for (path, clock) in report.timelines {
+                timelines.insert(format!("data/{path}"), (pack.id.clone(), clock));
+            }
+            for (path, bytes) in report.registries {
+                loaded.registries.hidden.remove(&path);
+                let from = pack.id.clone();
+                loaded.registries.packs.insert(path.clone(), from);
+                entries.insert(path, bytes);
+            }
             loaded.layers.push(Layer {
                 pack: pack.id.clone(),
                 files: report.files,
                 hides,
             });
         }
+        for (path, (pack, clock)) in timelines {
+            if !clocks.contains(&clock) && glowberry_data::world_clock_id(&clock).is_none() {
+                refusals.push(format!(
+                    "data pack {pack} can't be used: {path}: unknown clock {clock}"
+                ));
+            }
+        }
         if !refusals.is_empty() {
             return Err(refusals.join("\n"));
         }
         loaded.functions.functions = functions.into_values().collect();
-        loaded.transformers = (!transformers.is_empty()).then(|| MemorySource::new(transformers));
+        loaded.registries.files = (!entries.is_empty()).then(|| MemorySource::new(entries));
         Ok(loaded)
-    }
-
-    /// Names the block transformers, to tell whether a reload changed them.
-    pub fn transformers_id(&self) -> Option<[u8; 20]> {
-        self.transformers.as_ref().map(MemorySource::id)
     }
 }
 

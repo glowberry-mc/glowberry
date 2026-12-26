@@ -483,6 +483,10 @@ fn fill_summon(
     if let Some(name) = nbt.str("id").map(str::to_owned) {
         prop::forget(&name, nbt, None);
         let ty = EntityTypeId::from_name(&name).and_then(|id| mobs.get(id));
+        // An invalid summon falls back to the default. Saved names may come back.
+        if let Some(ty) = ty {
+            ty.tidy_variants(nbt);
+        }
         if let Some(tidy) = ty.and_then(|ty| ty.hooks().tidy) {
             tidy(nbt, None);
         }
@@ -1132,12 +1136,11 @@ fn fixture_block(nbt: &Compound, pos: [f64; 3]) -> BlockPos {
 
 /// Vanilla shows the first painting in place of any it doesn't know, and turns
 /// a facing it doesn't know into one it does. One with a variant from a data
-/// pack stays as it was saved, because we don't read those yet.
+/// pack that has gone stays as it was saved, so it is back with its pack.
 fn read_painting(nbt: &Compound, base: Base) -> Option<Painting> {
     let name = nbt.str("variant");
     let variant = name.and_then(painting::Variant::named);
-    let packed = |name: &str| name.contains(':') && !name.starts_with("minecraft:");
-    if variant.is_none() && name.is_some_and(packed) {
+    if variant.is_none() && name.is_some_and(|name| name.contains(':')) {
         return None;
     }
     Some(Painting {

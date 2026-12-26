@@ -118,7 +118,7 @@ fn a_grown_tadpole_keeps_its_name_and_takes_the_biome_coat() {
     let biome = game.world.biome([8, 80, 8]);
     let mob = game.entities.mob(frog);
     let mut expected = mob.clone();
-    expected.set_biome_variant(biome);
+    expected.settle_look(&glowberry_data::spawns::Spot::of(biome), |_| 0);
     assert_eq!(mob.variant, expected.variant);
     assert_eq!(mob.health, 10.);
     let extra = mob.extra.as_deref().unwrap();

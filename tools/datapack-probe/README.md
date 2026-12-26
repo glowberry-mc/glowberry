@@ -198,3 +198,11 @@ is played back.
 `known` in `commands/entity_replay.rs` and `commands/data/recorded.rs` lists where the two
 differ. Vanilla takes a dead player's body away after a second, puts a mob's gear on in
 its first tick and lets mobs without AI keep their speed.
+
+## Synced registries
+
+Run `python3 tools/datapack-probe/registries.py <fresh folder> <mode>` once per mode. The optional third argument is a Glowberry binary. Set `PROBE_SERVERS=1` to run one server at a time or `PROBE_ONLY` to select wire or broken cases by regular expression.
+
+`wire` checks both known pack replies, replacements, pack order and filters. Compare entries by name because Glowberry keeps stock ids. `broken` records startup decisions. `damage_new` and `damage_changed` watch damage, tags, scaling and death messages. `enchant_new`, `decor` and `variants` cover commands, components and entities. `restarts` follows a pack through reload, disable, enable and restart. Glowberry deliberately preserves missing names on disk. The save fixture checks their return.
+
+Use `tools/replays.sh record <folder> pack-registries pack-broken pack-references` then `tools/replays.sh run <folder> pack-registries pack-broken pack-references`. Keep recordings outside the checkout.

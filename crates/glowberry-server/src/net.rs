@@ -27,7 +27,7 @@ use std::{
 
 use bytes::{Bytes, BytesMut};
 use glowberry_data::{
-    PROTOCOL_VERSION, SYNCED_REGISTRIES, VERSION_NAME, packets::login::serverbound as login_ids,
+    PROTOCOL_VERSION, SyncedRegistry, VERSION_NAME, packets::login::serverbound as login_ids,
 };
 use glowberry_protocol::{
     Clientbound, DecodeError, Text, encode,
@@ -905,7 +905,7 @@ impl<'a> Configuring<'a> {
         self.conn.flush().await?;
 
         self.wait(Step::KnownPacks).await?;
-        for registry in SYNCED_REGISTRIES {
+        for registry in SyncedRegistry::all() {
             self.conn.queue(&config::RegistryData {
                 registry,
                 with_contents: !self.knows_core_pack
@@ -1796,7 +1796,7 @@ mod tests {
             ] {
                 assert_eq!(client.recv().await.0, expected);
             }
-            for registry in SYNCED_REGISTRIES {
+            for registry in SyncedRegistry::all() {
                 let (id, payload) = client.recv().await;
                 assert_eq!(id, ids::REGISTRY_DATA);
                 let mut r = Reader::new(&payload);
@@ -1857,7 +1857,7 @@ mod tests {
         for _ in 0..3 {
             client.recv().await;
         }
-        for _ in SYNCED_REGISTRIES {
+        for _ in SyncedRegistry::all() {
             assert_eq!(client.recv().await.0, ids::REGISTRY_DATA);
         }
         assert_eq!(client.recv().await.0, ids::UPDATE_TAGS);

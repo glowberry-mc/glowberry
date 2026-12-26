@@ -24,6 +24,35 @@ use crate::{
 };
 
 impl ComponentType {
+    /// Reports the missing holder to commands. Saved stacks keep the original
+    /// component until its pack is available again.
+    pub fn missing_entry(self, tag: &Tag) -> Option<String> {
+        let missing = |registry: &str, name: &str| {
+            registry_id(registry, name).is_none().then(|| {
+                let prefix = if name.contains(':') { "" } else { "minecraft:" };
+                format!("Failed to get element {prefix}{name} from registry {registry}")
+            })
+        };
+        match self.name() {
+            "minecraft:trim" => {
+                let trim = tag.as_compound()?;
+                missing("minecraft:trim_material", trim.str("material")?)
+                    .or_else(|| missing("minecraft:trim_pattern", trim.str("pattern")?))
+            }
+            "minecraft:banner_patterns" => tag.as_list()?.iter().find_map(|layer| {
+                missing(
+                    "minecraft:banner_pattern",
+                    layer.as_compound()?.str("pattern")?,
+                )
+            }),
+            "minecraft:enchantments" | "minecraft:stored_enchantments" => tag
+                .as_compound()?
+                .iter()
+                .find_map(|(name, _)| missing("minecraft:enchantment", name)),
+            _ => missing(self.entry_registry()?.0, tag.as_str()?),
+        }
+    }
+
     /// Newly generated components can omit default fields. Saved stacks instead
     /// keep the original spelling so a load and save round trip is lossless.
     pub fn canonical_nbt(self, tag: &Tag) -> Option<Tag> {
@@ -381,12 +410,6 @@ fn component(ty: ComponentType, tag: &Tag) -> Option<Component> {
                 V::Bool(data.byte("tracked").unwrap_or(1) != 0),
             ])))
         }
-        "painting/variant" => Component::Other(ComponentValue::VarInt(
-            registry_id("minecraft:painting_variant", tag.as_str()?)? + 1,
-        )),
-        "instrument" => Component::Other(ComponentValue::VarInt(
-            registry_id("minecraft:instrument", tag.as_str()?)? + 1,
-        )),
         "ominous_bottle_amplifier" => {
             let level = tag.as_int()?;
             if !(0..=4).contains(&level) {
@@ -431,13 +454,6 @@ fn component(ty: ComponentType, tag: &Tag) -> Option<Component> {
                 .into(),
             ))
         }
-        "block_transformer" => Component::Other(ComponentValue::VarInt(registry_id(
-            glowberry_data::transform::KEY,
-            tag.as_str()?,
-        )?)),
-        "provides_trim_material" => Component::Other(ComponentValue::VarInt(
-            registry_id("minecraft:trim_material", tag.as_str()?)? + 1,
-        )),
         "provides_banner_patterns" => {
             Component::Other(registry_selection(tag, "minecraft:banner_pattern")?)
         }
@@ -530,7 +546,11 @@ fn component(ty: ComponentType, tag: &Tag) -> Option<Component> {
                 .position(|rarity| Some(*rarity) == tag.as_str())?;
             Component::Other(ComponentValue::VarInt(rarity as i32))
         }
-        _ => return None,
+        _ => {
+            let (registry, offset) = ty.entry_registry()?;
+            let id = registry_id(registry, tag.as_str()?)?;
+            Component::Other(ComponentValue::VarInt(id + offset))
+        }
     })
 }
 

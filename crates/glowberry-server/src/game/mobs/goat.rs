@@ -551,13 +551,14 @@ impl Game {
             tags::instrument::REGULAR_GOAT_HORNS
         }
         .ids();
-        let tune = tunes[self.rng.below(tunes.len() as u32) as usize];
-        let stack = loot::farm_stack("goat_horn", 1).with_component(
-            ComponentType::from_name("minecraft:instrument").unwrap(),
-            Some(Component::Other(ComponentValue::VarInt(
-                i32::from(tune) + 1,
-            ))),
-        );
+        let mut stack = loot::farm_stack("goat_horn", 1);
+        // A pack can empty the tag.
+        if !tunes.is_empty() {
+            let tune = tunes[self.rng.below(tunes.len() as u32) as usize];
+            let tune = ComponentValue::VarInt(i32::from(tune) + 1);
+            let ty = ComponentType::from_name("minecraft:instrument").unwrap();
+            stack = stack.with_component(ty, Some(Component::Other(tune)));
+        }
         let mob = self.entities.mob_mut(slot);
         mob.variant |= horn;
         mob.sync.dirty = true;

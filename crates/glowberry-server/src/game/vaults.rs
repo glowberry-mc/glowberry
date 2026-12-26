@@ -276,7 +276,7 @@ impl Game {
     fn vault_sound(&mut self, pos: BlockPos, name: &str, pitch: f32) {
         let at = [pos.x, pos.y, pos.z].map(|axis| f64::from(axis) + 0.5);
         self.entity_sound_from(
-            &format!("minecraft:block.vault.{name}"),
+            format!("minecraft:block.vault.{name}").as_str(),
             at,
             1.,
             pitch,

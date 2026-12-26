@@ -36,8 +36,10 @@ impl Variant {
     }
 
     pub fn named(name: &str) -> Option<Self> {
-        let name = name.strip_prefix("minecraft:").unwrap_or(name);
-        let id = variants().id_of(&format!("minecraft:{name}"))?;
+        let id = match name.contains(':') {
+            true => variants().id_of(name),
+            false => variants().id_of(&format!("minecraft:{name}")),
+        }?;
         Self::get(id.try_into().ok()?)
     }
 }

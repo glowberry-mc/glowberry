@@ -93,7 +93,7 @@ impl ComponentTest {
     /// Gives a variant that is written without a namespace vanilla's own.
     pub fn name_variants(&mut self) {
         for (kind, value) in &mut self.exact {
-            let registry = kind.name().replace("/variant", "_variant");
+            let registry = kind.name().replace('/', "_");
             if let Tag::String(name) = value
                 && SyncedRegistry::get(&registry).is_some()
             {
@@ -150,7 +150,7 @@ pub(super) fn component_type(name: &str) -> Decoded<ComponentType> {
 
 /// Refuses a test vanilla wouldn't read. `lock::predicate` takes it from
 /// there.
-fn check(id: &str, test: &Tag) -> Decoded<()> {
+pub(crate) fn check(id: &str, test: &Tag) -> Decoded<()> {
     let names = |map: Map<'_>, key: &str, registry| {
         map.maybe(key, |tag| Names::read(registry, tag)).map(drop)
     };

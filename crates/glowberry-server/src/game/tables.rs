@@ -15,6 +15,7 @@ mod entity;
 mod entries;
 mod functions;
 mod item;
+pub(crate) use item::check as check_item_predicate;
 mod numbers;
 mod slots;
 mod words;

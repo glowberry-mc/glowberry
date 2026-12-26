@@ -244,7 +244,7 @@ fn same_words(ours: &[String], theirs: &[String]) -> bool {
 }
 
 /// A recorded packet as [`Trace::seen`] writes it.
-fn recorded(fields: &[&str]) -> Vec<String> {
+fn recorded(fields: &[&str], damage_ids: &[u32]) -> Vec<String> {
     let [viewer, kind, rest @ ..] = fields else {
         panic!("{fields:?}");
     };
@@ -252,6 +252,18 @@ fn recorded(fields: &[&str]) -> Vec<String> {
         return Vec::new();
     };
     let rows = match *kind {
+        "damage_event" if !damage_ids.is_empty() => {
+            let bytes = hex(rest[1]);
+            let mut r = Reader::new(&bytes);
+            let id = damage_ids[r.varint().unwrap() as usize];
+            let mut packet = bytes::BytesMut::new();
+            glowberry_protocol::WriteExt::put_varint(&mut packet, id as i32);
+            packet.extend_from_slice(r.bytes(r.remaining()).unwrap());
+            describe(kind, &packet)
+                .into_iter()
+                .map(|row| format!("{} {row}", rest[0]))
+                .collect()
+        }
         "remove_entities" => rest.iter().map(|who| (*who).to_owned()).collect(),
         "set_passengers" | "player_position" | "player_look_at" | "entity_event" => {
             let show = |field: &&str| match field.parse::<f64>() {
@@ -292,7 +304,13 @@ fn tidy(lines: Vec<String>) -> Vec<String> {
 }
 
 fn replay(mode: &str) {
-    let Some(dir) = std::env::var_os("GLOWBERRY_ENTITY_COMMAND_TRACE") else {
+    let packed = matches!(mode, "damage_new" | "damage_changed");
+    let variable = if packed {
+        "GLOWBERRY_REGISTRY_TRACE"
+    } else {
+        "GLOWBERRY_ENTITY_COMMAND_TRACE"
+    };
+    let Some(dir) = std::env::var_os(variable) else {
         return;
     };
     let from = PathBuf::from(dir).join(mode);
@@ -301,7 +319,15 @@ fn replay(mode: &str) {
     let dir = tempfile::tempdir().unwrap();
     // The pack the probe wrote for its own server.
     let functions = "datapacks/probe/data/p/function";
-    if let Ok(files) = std::fs::read_dir(from.join("server/world").join(functions)) {
+    if packed {
+        if !crate::packs::tests::alone() {
+            return;
+        }
+        super::functions::tests::copy(
+            &from.join("server/world/datapacks"),
+            &dir.path().join("datapacks"),
+        );
+    } else if let Ok(files) = std::fs::read_dir(from.join("server/world").join(functions)) {
         let to = dir.path().join(functions);
         std::fs::create_dir_all(&to).unwrap();
         for file in files.map(Result::unwrap) {
@@ -319,6 +345,17 @@ fn replay(mode: &str) {
         names: HashMap::from(players),
         known: HashMap::new(),
     };
+    // Vanilla interleaves pack ids with stock ids. Resolve its ids by name.
+    let mut damage_ids = Vec::new();
+    if packed {
+        let reg = glowberry_data::SyncedRegistry::get("minecraft:damage_type").unwrap();
+        let mut names = reg.entries.to_vec();
+        names.sort_by_key(|name| {
+            let (ns, path) = name.split_once(':').unwrap();
+            (path, ns)
+        });
+        damage_ids.extend(names.into_iter().map(|name| reg.id_of(name).unwrap()));
+    }
     trace.replay.seen = Some(Vec::new());
     trace.replay.view = 5;
     let (mut layout, mut command) = (String::new(), String::new());
@@ -487,7 +524,7 @@ fn replay(mode: &str) {
                 trace.settle(ticks + SETTLE);
                 ours = trace.seen();
             }
-            "saw" => theirs.extend(recorded(&row[1..])),
+            "saw" => theirs.extend(recorded(&row[1..], &damage_ids)),
             "state" => {
                 let who = match row[1] {
                     name @ ("Alice" | "Bob") => name.to_owned(),
@@ -598,6 +635,10 @@ fn known(mode: &str, layout: &str, command: &str, what: &str) -> bool {
                 || layout.starts_with("enderman")
                     && any(&["entity_event it 46", "enderman.teleport"])
         }
+        // Frozen zombies have yet to equip their armour. Vanilla also repeats
+        // the boots' fire duration attribute when the player takes damage.
+        "damage_new" => what.starts_with("zombie Health ") && what.contains("vanilla 15.08f ours 16.5f")
+            || what.starts_with("vanilla Alice update_attributes Bob 10 1.000 minecraft:enchantment.fire_protection/feet "),
         "damage_types0" | "damage_types1" | "damage_types2" => {
             // The dead see nothing in vanilla.
             what.starts_with("ours    Bob damage_event ")
@@ -715,7 +756,7 @@ macro_rules! replays {
 replays! {
     attribute_sent attribute_clients attribute_lives
     damage damage_kinds0 damage_kinds1 damage_kinds2 damage_types0 damage_types1 damage_types2
-    damage_players damage_rules deaths deadly
+    damage_players damage_rules deaths deadly damage_new damage_changed
     lowered0 lowered1 lowered2
     ride ride_facing ride_kinds0 ride_kinds1 ride_turns rotate swing swing_turns
 }

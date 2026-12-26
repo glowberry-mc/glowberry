@@ -469,7 +469,7 @@ impl Game {
                         encode(&Sound {
                             id,
                             fixed_range,
-                            source,
+                            source: source as i32,
                             position,
                             volume,
                             pitch,

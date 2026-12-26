@@ -90,6 +90,7 @@ pub use dimension::enable_experimental_end;
 pub use view::View;
 
 use crate::host::Instant;
+use glowberry_data::spawns::Spot;
 use std::{
     collections::{HashMap, HashSet},
     hash::{BuildHasherDefault, Hasher},
@@ -241,9 +242,9 @@ struct LevelState {
     /// Where packs for every world are looked for.
     #[cfg(not(target_arch = "wasm32"))]
     mods: std::borrow::Cow<'static, Path>,
-    /// Names the block transformers the packs supplied when the world opened.
+    /// Names the registry entries the packs supplied when the world opened.
     #[cfg(not(target_arch = "wasm32"))]
-    transformers: Option<[u8; 20]>,
+    pack_entries: Option<[u8; 20]>,
     functions: crate::packs::FunctionFiles,
     /// Functions waiting for their game time.
     schedule: schedule::Schedule,
@@ -670,7 +671,18 @@ impl World {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn open_with_packs(config: &Config, mobs: MobRegistry, mods: &Path) -> Result<Self, String> {
-        Self::open_with_content(config, mobs, mods, |_| Ok(()))
+        Self::open_with_content(config, mobs, mods, |files| {
+            let Some(overlay) = files else { return Ok(()) };
+            let dir = std::env::var_os("GLOWBERRY_DATA_DIR")
+                .ok_or("registry packs need the server's content loader or GLOWBERRY_DATA_DIR")?;
+            let base =
+                glowberry_bake::DirSource::new(Path::new(&dir)).map_err(|e| e.to_string())?;
+            glowberry_bake::open_memory(
+                &[glowberry_data::IMAGE],
+                &glowberry_bake::LayeredSource { base, overlay },
+            )
+            .map_err(|e| e.to_string())
+        })
     }
 
     /// Select packs under the world lock, before the first content lookup.
@@ -707,17 +719,22 @@ impl World {
         let crate::packs::Opened {
             packs,
             lists: pack_lists,
-            loaded,
+            mut loaded,
             carts,
         } = crate::packs::open(&folders, saved.as_ref(), config)?;
-        let transformers = loaded.transformers_id();
-        open(loaded.transformers)?;
+        let pack_entries = loaded.registries.id();
+        loaded.registries.open(open)?;
         let functions = loaded.functions;
         // The commands these can name tags in aren't there to check yet.
+        let mut missing = None;
         let (tables, ()) = glowberry_data::reload::prepare(loaded.layers, loaded.below, || {
+            missing = glowberry_data::registries::check_tags().err();
             crate::game::tables::check()
         })
         .map_err(|e| format!("can't load the data packs: {e}"))?;
+        if let Some(missing) = missing {
+            return Err(loaded.registries.blame(&missing));
+        }
         if !tables.is_current() {
             tables.install();
             crate::memory::trim();
@@ -868,7 +885,7 @@ impl World {
             } else {
                 mods.to_owned().into()
             },
-            transformers,
+            pack_entries,
             functions,
             schedule: schedule::Schedule::load(
                 glowberry_anvil::world_state::read_saved_data(&dir.join(schedule::FILE))
@@ -955,7 +972,7 @@ impl World {
             level,
             packs: Default::default(),
             mods: Path::new(crate::packs::MODS_DIR).into(),
-            transformers: None,
+            pack_entries: None,
             functions: Default::default(),
             schedule: Default::default(),
         };
@@ -1327,10 +1344,10 @@ impl World {
         level.set_data_packs(&lists.enabled, &lists.disabled);
     }
 
-    /// Names the block transformers in use, which a reload can't replace.
+    /// Names the packs' registry entries in use, which a reload can't replace.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn transformers_id(&self) -> Option<[u8; 20]> {
-        self.state().transformers
+    pub fn pack_entries(&self) -> Option<[u8; 20]> {
+        self.state().pack_entries
     }
 
     /// Has the furnaces look their recipes up again after a reload.
@@ -2151,12 +2168,27 @@ impl World {
         ((self.regional_difficulty(pos) - 2.0) * 0.5).clamp(0.0, 1.0)
     }
 
+    /// How much of the moon is lit.
+    fn moon(&self) -> f32 {
+        let phase = self.day_time().div_euclid(24_000).rem_euclid(8) as usize;
+        [1.0, 0.75, 0.5, 0.25, 0.0, 0.25, 0.5, 0.75][phase]
+    }
+
+    /// Looks over the spot an animal turns up at, for the look it takes on.
+    pub(crate) fn with_spot(&self, pos: [i32; 3], look: impl FnOnce(&Spot<'_>)) {
+        let [x, y, z] = pos;
+        look(&Spot {
+            biome: self.biome(pos),
+            moon: self.moon(),
+            inside: &|id| self.inside_structure(BlockPos { x, y, z }, id),
+        });
+    }
+
     pub(crate) fn regional_difficulty(&self, pos: ChunkPos) -> f32 {
         let difficulty = self.difficulty();
         let days = self.day_time();
         let age_bonus = ((days as f32 - 72_000.0) / 1_440_000.0).clamp(0.0, 1.0) * 0.25;
-        let phase = days.div_euclid(24_000).rem_euclid(8) as usize;
-        let moon = [1.0_f32, 0.75, 0.5, 0.25, 0.0, 0.25, 0.5, 0.75][phase];
+        let moon = self.moon();
         let inhabited = self.loaded(pos).map_or(0, |chunk| chunk.inhabited_time);
         let local = (inhabited as f32 / 3_600_000.0).clamp(0.0, 1.0);
         let local = match difficulty {

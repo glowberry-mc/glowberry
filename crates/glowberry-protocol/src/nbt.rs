@@ -44,7 +44,7 @@ mod tests {
 
     #[test]
     fn synced_registry_nbt_round_trips_byte_for_byte() {
-        for registry in glowberry_data::SYNCED_REGISTRIES {
+        for registry in glowberry_data::SyncedRegistry::all() {
             for i in 0..registry.entries.len() {
                 let raw = registry.entry_nbt(i);
                 let mut slice = raw;

@@ -1001,6 +1001,20 @@ fn tables(
         }
     }
 
+    // An entry loaded at startup can outlive its pack. A new client
+    // still needs every tag that entry refers to, even when now empty.
+    if kept.names.iter().any(|names| !names.is_empty()) {
+        let data = bake::content();
+        for reference in data.slice(data.registry_tags) {
+            let [registry, name, _] = reference.map(|text| data.str(text));
+            if let Some(key) = TagKey::lookup(registry, name) {
+                stacks[usize::from(key.registry)]
+                    .entry(name.to_owned())
+                    .or_default();
+            }
+        }
+    }
+
     let mut size = 0;
     let mut next = Vec::with_capacity(stacks.len());
     for (at, stack) in stacks.iter().enumerate() {
@@ -1124,6 +1138,13 @@ fn resolve(
                         format!("{mark}{} (from {})", entry.id, entry.pack)
                     })
                     .collect();
+                if synced.is_some()
+                    && crate::registries::is_open(&crate::bake::registry_dir(registry))
+                {
+                    let path =
+                        glowberry_bake::resource_path(&crate::bake::tag_dir(registry), names[tag]);
+                    return Err(Error::new(format!("{path}: missing {}", list.join(", "))));
+                }
                 error!(
                     "leaving out the {registry} tag {}, which needs {}",
                     names[tag],

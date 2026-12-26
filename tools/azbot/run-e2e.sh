@@ -21,7 +21,7 @@ level=flat
 structures=true
 args=("--$mode")
 case "$mode" in
-    client-config|settings|scoreboard|chat|sleep|damage|glide|throw|projectiles|enchant-effects|fish|combat|ride|minecart|boat) ;;
+    client-config|settings|scoreboard|chat|sleep|damage|glide|throw|projectiles|enchant|enchant-effects|fish|combat|ride|minecart|boat) ;;
     border|execute|world-edit|functions|data|datapacks|tick|command-blocks|structure-blocks|admin|storm|mounts|village-mobs|far-mobs) structures=false ;;
     walk-flat|remote) args=() ;;
     walk-seed-42) level=normal; args=() ;;
@@ -191,9 +191,34 @@ PROPERTIES
         printf '%s\n' 'scoreboard players add runaway probe 1' 'function bot:runaway' > runaway.mcfunction
         cd "$work"
     fi
+    if [[ $mode == enchant ]]; then
+        # The expected offers come from the enchanting probe with seed 42.
+        python3 - "$generated/version.json" <<'PYTHON'
+import gzip
+import json
+from pathlib import Path
+import struct
+import sys
+
+player = Path("world/players/data/40f5db53-a47a-33ee-b1f6-db0e20deded4.dat")
+player.parent.mkdir(parents=True, exist_ok=True)
+version = json.loads(Path(sys.argv[1]).read_text())["world_version"]
+with gzip.open(player, "wb") as data:
+    data.write(b"\x0a\0\0")
+    for key, value in [(b"DataVersion", version), (b"XpSeed", 42), (b"XpLevel", 33)]:
+        data.write(struct.pack(">BH", 3, len(key)) + key + struct.pack(">i", value))
+    data.write(b"\0")
+PYTHON
+    fi
     if [[ $mode == datapacks ]]; then
         pack=world/datapacks/bot
-        mkdir -p "$pack/data/bot/recipe" "$pack/data/bot/tags/item"
+        mkdir -p "$pack"/data/bot/{recipe,tags/item,damage_type,enchantment}
+        echo '{"message_id":"bot.zap","scaling":"never","exhaustion":0.1}' > "$pack/data/bot/damage_type/zap.json"
+        cat > "$pack/data/bot/enchantment/keen.json" <<'JSON'
+{"description":"Keen","supported_items":"minecraft:diamond_sword","weight":1,"max_level":2,
+ "min_cost":{"base":1,"per_level_above_first":1},"max_cost":{"base":10,"per_level_above_first":1},
+ "anvil_cost":1,"slots":["mainhand"],"effects":{"minecraft:damage":[{"effect":{"type":"minecraft:add","value":3}}]}}
+JSON
         echo '{"pack":{"description":"","min_format":129,"max_format":129}}' > "$pack/pack.mcmeta"
         echo '{"values":["dirt"]}' > "$pack/data/bot/tags/item/fuel.json"
         echo '{"type":"minecraft:crafting_shapeless","ingredients":["#bot:fuel"],"result":{"id":"minecraft:emerald"}}' \
@@ -232,7 +257,7 @@ settings.write_bytes(gzip.compress(data.replace(old, string(b"minecraft:snowy_pl
 PYTHON
     fi
     run_visit "${args[@]}"
-    if [[ ( $mode == border || $mode == locations || $mode == scoreboard || $mode == advancements || $mode == loot || $mode == armour-stands || $mode == displays || $mode == mannequin || $mode == decor || $mode == cushions || $mode == bundles || $mode == functions || $mode == data || $mode == storage || $mode == village || $mode == raid || $mode == boat || $mode == mounts || $mode == goat-fox || $mode == happy-ghast || $mode == far-mobs || $mode == structure-blocks || $mode == warden || $mode == dragon ) && $status == 0 ]]; then
+    if [[ ( $mode == border || $mode == locations || $mode == scoreboard || $mode == advancements || $mode == loot || $mode == armour-stands || $mode == displays || $mode == mannequin || $mode == decor || $mode == cushions || $mode == bundles || $mode == functions || $mode == datapacks || $mode == data || $mode == storage || $mode == village || $mode == raid || $mode == boat || $mode == mounts || $mode == goat-fox || $mode == happy-ghast || $mode == far-mobs || $mode == structure-blocks || $mode == warden || $mode == dragon ) && $status == 0 ]]; then
         mv server.log first-server.log
         if [[ $mode == warden ]]; then
             # Three more shrieks and their rests would take most of a minute.
@@ -376,7 +401,10 @@ case "$mode" in
         grep -Fq "The saved structure loaded again after the restart" bot.txt
         ;;
     world-edit) grep -Fq "Strict fill, biomes, template and a clone into the Nether verified" bot.txt ;;
-    datapacks) grep -Fq "Pack tag, recipe and loot followed an edit, a reload and a disable" bot.txt ;;
+    datapacks)
+        grep -Fq "Pack tag, recipe and loot followed an edit, a reload and a disable" bot.txt
+        grep -Fq "Pack sword and damage type survived restart" bot.txt
+        ;;
     functions)
         grep -Fq "Macro, return, recursion limit and tick tag verified" bot.txt
         grep -Fq "Scheduled function survived restart" bot.txt

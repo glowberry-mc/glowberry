@@ -6,8 +6,9 @@ use serde_json::Value;
 use super::{File, OrderedTags, Tag};
 use crate::{
     BiomeClimate, EntityTypeId, SyncedRegistry,
+    bake::entries::{self, Reader},
     spawns::{
-        Category, SpawnBounds, SpawnCost, SpawnEntry, SpawnList, StructureSpawns, VariantBiome,
+        Category, SpawnBounds, SpawnCost, SpawnEntry, SpawnList, StructureSpawns, VariantPlace,
         VariantRule,
     },
 };
@@ -100,11 +101,24 @@ struct VariantRegistry {
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Rule {
+    /// The structures it takes, or the name of a biome tag only a pack has.
+    names: Span<Str>,
+    /// The least and the most moonlight.
+    moon: [f32; 2],
     tag: Tag,
     priority: i32,
     biome: u16,
     kind: u8,
     id: u8,
+}
+
+impl Rule {
+    const ANY: u8 = 0;
+    const BIOME: u8 = 1;
+    const TAG: u8 = 2;
+    const NAMED_TAG: u8 = 3;
+    const STRUCTURE: u8 = 4;
+    const MOON: u8 = 5;
 }
 
 #[repr(C)]
@@ -163,14 +177,18 @@ pub(crate) struct Light {
 pub(crate) type SpawnTarget = [Option<[f32; 2]>; 6];
 
 impl Sections {
-    pub(crate) fn bake(source: &dyn Source, out: &mut Writer) -> Result<Self, Error> {
+    pub(in crate::bake) fn bake(
+        source: &dyn Source,
+        reader: &mut Reader,
+        out: &mut Writer,
+    ) -> Result<Self, Error> {
         let (biomes, biome_spawn_entries) =
             out.try_section_pair(|records, entries| Ok((biomes(source, records, entries)?, 0)))?;
         Ok(Self {
             biomes,
             biome_spawn_entries,
             structures: out.try_section(|out| structures(source, out))?,
-            variants: out.try_section(|out| variants(source, out))?,
+            variants: out.try_section(|out| variants(source, reader, out))?,
             light: out.try_section(|out| light(source, out))?,
             targets: out.try_section(|out| targets(source, out))?,
             landmarks: out.try_section(|out| landmarks(source, out))?,
@@ -257,10 +275,23 @@ pub(crate) fn variant_data() -> &'static Variants {
                     .map(|rule| VariantRule {
                         id: rule.id,
                         priority: rule.priority,
-                        biome: match rule.kind {
-                            0 => VariantBiome::Any,
-                            1 => VariantBiome::One(rule.biome),
-                            2 => VariantBiome::Tag(rule.tag.key()),
+                        place: match rule.kind {
+                            Rule::ANY => VariantPlace::Any,
+                            Rule::BIOME => VariantPlace::Biome(rule.biome),
+                            Rule::TAG => VariantPlace::Biomes(rule.tag.key()),
+                            // Tags are checked as the packs load, so it is
+                            // there.
+                            Rule::NAMED_TAG => {
+                                let name = view.str(view.slice(rule.names)[0]);
+                                crate::TagKey::lookup(BIOMES, name)
+                                    .map_or(VariantPlace::Nowhere, VariantPlace::Biomes)
+                            }
+                            Rule::STRUCTURE => {
+                                let names = view.slice(rule.names).iter();
+                                let names: Vec<_> = names.map(|&name| view.str(name)).collect();
+                                VariantPlace::Structures(names.leak())
+                            }
+                            Rule::MOON => VariantPlace::Moon(rule.moon),
                             _ => unreachable!("invalid baked variant rule"),
                         },
                     })
@@ -470,43 +501,86 @@ fn structures(source: &dyn Source, out: &mut Writer) -> Result<StructureRoot, Er
     })
 }
 
-fn variants(source: &dyn Source, out: &mut Writer) -> Result<VariantRoot, Error> {
+fn variants(
+    source: &dyn Source,
+    reader: &mut Reader,
+    out: &mut Writer,
+) -> Result<VariantRoot, Error> {
     let biomes = SyncedRegistry::get(BIOMES).expect("biome registry");
+    let mut tags = OrderedTags::default();
     let mut registries = Vec::new();
-    for registry in crate::SYNCED_REGISTRIES
+    for registry in SyncedRegistry::all()
         .iter()
         .filter(|r| r.name.ends_with("_variant"))
     {
+        // Spawn conditions are omitted from the wire, so the packet
+        // budget alone cannot bound the work of choosing a variant.
+        let mut remaining = 4096usize;
         let mut rules = Vec::new();
         let kind = crate::bake::registry_dir(registry.name);
         for (id, name) in registry.entries.iter().enumerate() {
             let file = File::resource(&kind, name);
-            let doc = file.read(source)?;
+            let doc = entries::read(reader, source, registry.name, name)?;
             for entry in doc["spawn_conditions"].as_array().into_iter().flatten() {
                 let condition = &entry["condition"];
-                let mut rule = Rule::zeroed();
+                let mut spend = |count: usize| -> Result<(), Error> {
+                    remaining = remaining.checked_sub(count).ok_or_else(|| {
+                        file.invalid("more than 4096 spawn condition tests in this registry")
+                    })?;
+                    Ok(())
+                };
+                spend(1)?;
+                let mut rule = Rule {
+                    id: u8::try_from(id).map_err(|e| file.invalid(e))?,
+                    priority: file.integer(&entry["priority"], "priority")?,
+                    ..Rule::zeroed()
+                };
                 match condition["type"].as_str() {
-                    None => {}
                     Some("minecraft:biome") => {
-                        let Some(name) = condition["biomes"].as_str() else {
+                        let named = &condition["biomes"];
+                        if let Some(tag) = named.as_str().and_then(|name| name.strip_prefix('#')) {
+                            if crate::generation::BAKED.lookup(BIOMES, tag).is_some() {
+                                rule.kind = Rule::TAG;
+                                rule.tag = Tag::resolve(&file, BIOMES, tag)?;
+                            } else {
+                                rule.kind = Rule::NAMED_TAG;
+                                let name = out.str_shared(tag);
+                                rule.names = out.slice_shared(&[name]);
+                            }
+                            rules.push(rule);
                             continue;
-                        };
-                        if let Some(tag) = name.strip_prefix('#') {
-                            rule.kind = 2;
-                            rule.tag = Tag::resolve(&file, BIOMES, tag)?;
-                        } else {
-                            rule.kind = 1;
-                            rule.biome =
-                                biomes
-                                    .id_of(name)
-                                    .and_then(|id| u16::try_from(id).ok())
-                                    .ok_or_else(|| file.invalid(format!("unknown biome {name}")))?;
                         }
+                        let list = named.as_array().map_or(std::slice::from_ref(named), |l| l);
+                        spend(list.len().saturating_sub(1))?;
+                        for name in list {
+                            let known = name.as_str().and_then(|name| biomes.id_of(name));
+                            rule.kind = Rule::BIOME;
+                            rule.biome = known
+                                .and_then(|id| u16::try_from(id).ok())
+                                .ok_or_else(|| file.invalid(format!("unknown biome {name}")))?;
+                            rules.push(rule);
+                        }
+                        continue;
                     }
-                    Some(_) => continue,
+                    Some("minecraft:structure") => {
+                        rule.kind = Rule::STRUCTURE;
+                        let named = &condition["structures"];
+                        let ids = structure_ids(source, &mut tags, &file, named)?;
+                        spend(ids.len().saturating_sub(1))?;
+                        let names: Vec<_> = ids.iter().map(|id| out.str_shared(id)).collect();
+                        rule.names = out.slice_shared(&names);
+                    }
+                    Some("minecraft:moon_brightness") => {
+                        rule.kind = Rule::MOON;
+                        let range = &condition["range"];
+                        let bound = |key: &str, open: f64| {
+                            let exact = range.as_f64();
+                            exact.or(range[key].as_f64()).unwrap_or(open) as f32
+                        };
+                        rule.moon = [bound("min", f32::MIN.into()), bound("max", f32::MAX.into())];
+                    }
+                    _ => (),
                 }
-                rule.id = u8::try_from(id).map_err(|e| file.invalid(e))?;
-                rule.priority = file.integer(&entry["priority"], "priority")?;
                 rules.push(rule);
             }
         }
@@ -520,6 +594,28 @@ fn variants(source: &dyn Source, out: &mut Writer) -> Result<VariantRoot, Error>
     Ok(VariantRoot {
         registries: out.slice(&registries),
     })
+}
+
+/// The structures a condition names: one, a list or a tag.
+fn structure_ids(
+    source: &dyn Source,
+    tags: &mut OrderedTags,
+    file: &File,
+    named: &Value,
+) -> Result<Vec<String>, Error> {
+    if let Some(tag) = named.as_str().and_then(|name| name.strip_prefix('#')) {
+        return Ok(tags.entries(source, "worldgen/structure", tag)?.to_vec());
+    }
+    let list = named.as_array().map_or(std::slice::from_ref(named), |l| l);
+    let ids = list.iter().map(|name| {
+        let id = entries::full_id(name).map_err(|problem| file.invalid(problem))?;
+        let path = glowberry_bake::resource_path("worldgen/structure", &id);
+        match source.json(&path) {
+            Ok(_) => Ok(id),
+            Err(_) => Err(file.invalid(format!("there is no structure {id}"))),
+        }
+    });
+    ids.collect()
 }
 
 fn light(source: &dyn Source, out: &mut Writer) -> Result<LightRoot, Error> {

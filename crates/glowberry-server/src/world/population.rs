@@ -1,5 +1,6 @@
 //! One-off creature population, after the chunk's features and light.
 
+use glowberry_data::spawns::Spot;
 use glowberry_data::{Aabb, EntityTypeId, TagKey, spawns, tags};
 use glowberry_features::random::{CarverRandom, FeatureRandom};
 use glowberry_light::{Channel, LitChunk};
@@ -211,7 +212,12 @@ pub(super) fn populate(
                 litter(&mut mob, biome, &mut coat, random);
                 mob.roll_spawn_traits(random);
             } else {
-                mob.set_generated(biome, ordinal, glowberry_anvil::Difficulty::Normal, random);
+                mob.set_generated(
+                    &Spot::of(biome),
+                    ordinal,
+                    glowberry_anvil::Difficulty::Normal,
+                    random,
+                );
                 mounts::generate(&mut mob, &mut coat, random);
             }
             entries.push(StoredEntity::Mob(mob));

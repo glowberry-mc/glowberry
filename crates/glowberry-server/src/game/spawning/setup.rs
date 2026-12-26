@@ -1,12 +1,14 @@
 //! The walk and live group setup draw from the same level stream. Chunk
 //! population has its own random and does not go through this path.
 use super::*;
+use crate::entity::mob::block_at;
 use crate::entity::{
     Slot,
     mob::vanilla::{self, illager, mounts, nether, zombie},
     riding::Jockey,
 };
 use crate::world::World;
+use glowberry_data::{SyncedRegistry, spawns::Spot};
 
 #[derive(Default)]
 pub(super) struct Group {
@@ -260,7 +262,25 @@ impl Group {
         // These registrations share a baby roll across the pack. Piglins
         // and hoglins roll their ages separately before their attributes.
         let undead = baby_chance > 0.;
-        mob.set_biome_variant(biome);
+        let at = block_at(mob.pos);
+        let settle = |mob: &mut Mob, rng: &mut CarverRandom| {
+            terrain.with_spot([at.x, at.y, at.z], |spot| {
+                let spot = Spot { biome, ..*spot };
+                let mut drew = false;
+                mob.settle_look(&spot, |count| {
+                    drew = true;
+                    rng.below(count as i32) as u32
+                });
+                // Even a hut cat with only one possible coat draws a number.
+                if !drew && name == vanilla::companions::CAT {
+                    rng.below(1);
+                }
+            });
+        };
+        // A cat's look is drawn after its gear.
+        if name != vanilla::companions::CAT {
+            settle(mob, rng);
+        }
         let mut initialise = |mob: &mut Mob| {
             if let Some(hook) = mob.ty.hooks.generated {
                 hook(mob, biome, difficulty, individual);
@@ -407,17 +427,12 @@ impl Group {
                 }
                 "minecraft:vindicator" => enchant(mob, rng, factor()),
                 "minecraft:cat" => {
-                    let full = terrain.day_time().div_euclid(24000).rem_euclid(8) == 0;
-                    let variants =
-                        glowberry_data::SyncedRegistry::get("minecraft:cat_variant").unwrap();
-                    let mut choices = variants
-                        .entries
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, id)| full || **id != "minecraft:all_black");
-                    let count = choices.clone().count();
-                    mob.variant = choices.nth(rng.below(count as i32) as usize).unwrap().0 as u8;
-                    mob.voice = rng.below(2) as u8;
+                    settle(mob, rng);
+                    if let Some(voice) = &mob.ty.voice
+                        && let Some(registry) = SyncedRegistry::get(voice.registry)
+                    {
+                        mob.voice = rng.below(registry.entries.len() as i32) as u8;
+                    }
                 }
                 "minecraft:wither_skeleton" => pickup(mob, rng, factor()),
                 "minecraft:slime" | "minecraft:magma_cube" => cube::roll_size(mob, factor(), rng),

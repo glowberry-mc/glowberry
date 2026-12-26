@@ -15,6 +15,8 @@ use std::{
 use glowberry_bake::{DirSource, JarSource, LayeredSource, MemorySource, Source, Spec};
 use glowberry_data::{SERVER_JAR_SHA1, VERSION_NAME};
 
+/// How many of the images packs can change. They come first.
+const DATA: usize = 1;
 const IMAGES: &[Spec] = &[
     glowberry_data::IMAGE,
     glowberry_terrain::IMAGE,
@@ -92,19 +94,19 @@ pub fn open(
             ModZip::identity(linked.content_digest),
         )
     });
-    let id = packs.as_ref().map_or(id, |pack| {
-        LayeredSource::<JarSource<fs::File>, MemorySource>::identity(id, pack.id())
-    });
-    glowberry_bake::check_pinned(&images, IMAGES, id, || {
-        open_jar(
-            eula,
-            &cache,
-            requested.as_deref().map(Path::new),
-            linked,
-            packs,
-        )
-    })
-    .map_err(|e| e.to_string())
+    let requested = requested.as_deref().map(Path::new);
+    let check = |specs, id, packs| {
+        glowberry_bake::check_pinned(&images, specs, id, || {
+            open_jar(eula, &cache, requested, linked, packs)
+        })
+        .map_err(|e| e.to_string())
+    };
+    let Some(packs) = packs else {
+        return check(IMAGES, id, None);
+    };
+    let with_packs = LayeredSource::<JarSource<fs::File>, MemorySource>::identity(id, packs.id());
+    check(&IMAGES[DATA..], id, None)?;
+    check(&IMAGES[..DATA], with_packs, Some(packs))
 }
 
 /// Keep the jar reader's stack off the cached startup path.
@@ -161,8 +163,16 @@ fn open_generated(
             data.display(),
         ));
     }
-    let source = layered(source, linked, packs).map_err(|e| e.to_string())?;
-    glowberry_bake::check(images, IMAGES, source.as_ref()).map_err(|e| e.to_string())
+    let check = |specs, base, packs| {
+        let source = layered(base, linked, packs).map_err(|e| e.to_string())?;
+        glowberry_bake::check(images, specs, source.as_ref()).map_err(|e| e.to_string())
+    };
+    let Some(packs) = packs else {
+        return check(IMAGES, source, None);
+    };
+    check(&IMAGES[DATA..], source, None)?;
+    let source = DirSource::new(data).map_err(|e| e.to_string())?;
+    check(&IMAGES[..DATA], source, Some(packs))
 }
 
 pub fn require_eula() -> Result<AcceptedEula, String> {

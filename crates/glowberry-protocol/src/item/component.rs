@@ -83,6 +83,17 @@ pub enum ComponentValue {
 }
 
 impl ComponentType {
+    /// The registry and the wire offset of a component that names one entry.
+    /// A holder with an inline form reserves zero for that form.
+    pub(super) fn entry_registry(self) -> Option<(&'static str, i32)> {
+        let name = self.name().strip_prefix("minecraft:")?;
+        match schema::component_shape(name).ok()? {
+            schema::Shape::Registry(registry) => Some((registry, 0)),
+            schema::Shape::RegistryOrInline(registry, _) => Some((registry, 1)),
+            _ => None,
+        }
+    }
+
     pub(super) fn read_value(
         self,
         r: &mut Reader<'_>,

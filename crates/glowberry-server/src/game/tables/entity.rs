@@ -149,12 +149,15 @@ impl<'a> Who<'a> {
             "minecraft:custom_data" => self.extra()?.get("data").cloned(),
             _ => {
                 let mob = self.mob()?;
-                let kind = id.strip_suffix("/variant")?;
+                let (kind, field) = id.rsplit_once('/')?;
+                let sound = field == "sound_variant";
                 if mob.type_id.name() != kind {
                     return None;
                 }
-                let own = mob.extra.as_ref().and_then(|data| data.get("variant"));
-                let known = mob.ty.variant_name(mob.variant, false);
+                let own = mob.extra.as_ref().and_then(|data| data.get(field));
+                let known = mob
+                    .ty
+                    .variant_name(if sound { mob.voice } else { mob.variant }, sound);
                 known.map(Tag::string).or_else(|| own.cloned())
             }
         }
@@ -694,6 +697,7 @@ fn components(tag: &Tag) -> Decoded<Ask> {
     let known = |name: &str| {
         matches!(name, "minecraft:custom_name" | "minecraft:custom_data")
             || name.ends_with("/variant")
+            || name.ends_with("/sound_variant")
     };
     if let Some(name) = test.names().find(|name| !known(name)) {
         return Err(super::decode::unsupported(&format!(

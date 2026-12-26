@@ -64,12 +64,13 @@ class Viewer(teleport.Viewer):
         super().take(name, body)
 
 
-teleport.Viewer = Viewer
 STILL = "NoAI:1b,NoGravity:1b,PersistenceRequired:1b"
 
 
 class Watched(teleport.Probe):
     """Alice gives the commands and Bob, a survivor, is there to suffer them."""
+
+    watcher = Viewer
 
     def __init__(self, work, out, binary, functions=None, **properties):
         super().__init__(work, out, binary, functions, **{"allow-flight": "true"} | properties)

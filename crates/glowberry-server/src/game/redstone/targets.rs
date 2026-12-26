@@ -201,7 +201,7 @@ impl Game {
             None,
         );
         if let Some((name, volume, pitch, source)) = self.mob_voice(slot, MobSound::Ambient, 1.) {
-            self.dispenser_sound(pos, SoundEventId::from_name(name), volume, pitch, source);
+            self.entity_sound_from(name, pos, volume, pitch, source);
         }
         true
     }

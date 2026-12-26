@@ -268,10 +268,17 @@ impl<'a> Check<'a> {
             }),
             "components" => fields(v, |key, test| {
                 mob.is_some_and(|m| {
-                    key.strip_suffix("/variant")
-                        == Some(subject.kind.trim_start_matches("minecraft:"))
+                    let Some((kind, field)) = key.split_once('/') else {
+                        return false;
+                    };
+                    let (id, sound) = match field {
+                        "variant" => (m.variant, false),
+                        "sound_variant" => (m.voice, true),
+                        _ => return false,
+                    };
+                    kind == subject.kind.trim_start_matches("minecraft:")
                         && m.ty
-                            .variant_name(m.variant, false)
+                            .variant_name(id, sound)
                             .is_some_and(|variant| test.as_str() == Some(variant))
                 })
             }),

@@ -10,23 +10,28 @@ pub mod archetypes;
 mod book;
 pub mod brewing;
 pub(crate) mod definitions;
+pub(crate) mod entries;
 pub(crate) mod gameplay;
 pub(crate) mod loot;
 mod nbt;
 pub(crate) mod recipe_book;
 pub(crate) mod recipes;
 pub mod transform;
+pub(crate) mod voices;
 pub(crate) mod workstations;
 
 use std::sync::OnceLock;
 
 use serde_json::Value;
 
-use crate::generation::{BAKED, Generation};
+use crate::{
+    SyncedRegistry,
+    generation::{BAKED, Generation},
+};
 
 use glowberry_bake::{
     Capture, Content, Error, Pod, Section, SectionData, Source, Span, Spec, Str, View, Writer,
-    Zeroable, resource_path,
+    Zeroable,
 };
 
 /// The recipes to bake and the tags their ingredients name.
@@ -112,9 +117,12 @@ pub struct DataRoot {
     pub paintings: Span<[u8; 2]>,
     pub timelines: Span<Timeline>,
     /// Every synced registry entry's contents as network NBT, for clients
-    /// without vanilla's data pack: `SYNCED_REGISTRIES`' entries in order,
-    /// one registry after another.
+    /// without vanilla's data pack: the entries of [`SyncedRegistry::all`] in
+    /// order, one registry after another.
     pub registry_nbt: Span<Span<u8>>,
+    /// Tags of packs that entries name: a registry, a tag and the file that
+    /// names it.
+    pub registry_tags: Span<[Str; 3]>,
     advancements: AdvancementSections,
     pub(crate) recipes: RecipeSections,
     /// The files a reload bakes the two above from again, and every tag file
@@ -130,6 +138,7 @@ pub struct DataRoot {
     trade_values: Section<u8>,
     villager_schedule: Section<gameplay::villagers::ScheduleRoot>,
     spawning: gameplay::spawning::Sections,
+    voices: Section<voices::Root>,
     trial_spawners: Section<Span<TrialSpawner>>,
     archetypes: archetypes::Root,
     names: Section<Span<[Str; 2]>>,
@@ -159,8 +168,9 @@ pub(crate) fn section_data<T: Pod>(select: impl FnOnce(&DataRoot) -> Section<T>)
 #[cold]
 fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
     // Validate the enchantment definitions before loot reads them for its options.
+    let mut reader = entries::Reader::default();
     let (enchantments, enchantment_values) = out.try_section_pair(|records, values| {
-        gameplay::enchantments::bake(source, records, values)
+        gameplay::enchantments::bake(source, &mut reader, records, values)
     })?;
     let loot = out.try_section(|out| loot::bake(source, out))?;
     let capture = Capture::new(source);
@@ -181,7 +191,8 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
     })?;
     let villager_schedule =
         out.try_section(|out| gameplay::villagers::bake_schedule(source, out))?;
-    let spawning = gameplay::spawning::Sections::bake(source, out)?;
+    let spawning = gameplay::spawning::Sections::bake(source, &mut reader, out)?;
+    let voices = out.try_section(|out| voices::bake(source, &mut reader, out))?;
     let trial_spawners = out.try_section(|out| bake_trial_spawners(source, out))?;
     let archetypes = out.try_section(|out| archetypes::bake(source, out))?;
     let names = out.try_section(|out| bake_names(source, out))?;
@@ -189,7 +200,20 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
     let mut damage = Vec::new();
     let mut paintings = Vec::new();
     let mut timelines = Vec::new();
-    let registry_nbt = registry_nbt(source, out, &mut damage, &mut paintings, &mut timelines)?;
+    let registry_nbt = registry_nbt(
+        source,
+        &mut reader,
+        out,
+        &mut damage,
+        &mut paintings,
+        &mut timelines,
+    )?;
+    let registry_tags: Vec<_> = reader
+        .tags
+        .iter()
+        .map(|names| names.each_ref().map(|name| out.str(name)))
+        .collect();
+    let registry_tags = out.slice(&registry_tags);
     let paintings = out.slice(&paintings);
     let damage = out.slice(&damage);
     let timelines = out.slice(&timelines);
@@ -198,7 +222,9 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
     out.root(&DataRoot {
         transform,
         registry_nbt,
+        registry_tags,
         paintings,
+        voices,
         damage,
         timelines,
         compost,
@@ -354,6 +380,20 @@ pub(crate) enum Scaling {
     WhenCausedByLivingNonPlayer,
 }
 
+/// What files call each [`DeathMessage`] and each [`Scaling`].
+const DEATH_MESSAGES: [&str; 3] = ["default", "fall_variants", "intentional_game_design"];
+const DEATH_MESSAGE_KINDS: [DeathMessage; 3] = [
+    DeathMessage::Default,
+    DeathMessage::FallVariants,
+    DeathMessage::IntentionalGameDesign,
+];
+const SCALINGS: [&str; 3] = ["never", "always", "when_caused_by_living_non_player"];
+const SCALING_KINDS: [Scaling; 3] = [
+    Scaling::Never,
+    Scaling::Always,
+    Scaling::WhenCausedByLivingNonPlayer,
+];
+
 /// What a hurt player sounds like, in the order of [`HURT_SOUNDS`].
 pub(crate) const HURT_EFFECTS: [&str; 6] = [
     "hurt", "thorns", "drowning", "burning", "poking", "freezing",
@@ -399,30 +439,51 @@ pub struct TimeMarker {
     padding: [u8; 3],
 }
 
+/// The most that packs' entries of one registry can come to on the wire. A
+/// packet holds 8 MiB at the most, and 2 MiB once compressed.
+const MAX_ADDED: usize = 1 << 20;
+
+/// Reads everything a pack's entries go into, and gives the tags they name.
+#[cfg(test)]
+fn try_entries(source: &dyn Source) -> Result<std::collections::BTreeSet<[String; 3]>, Error> {
+    let mut reader = entries::Reader::default();
+    let out = &mut Writer::new();
+    gameplay::enchantments::bake(source, &mut reader, out, &mut Writer::new())?;
+    gameplay::spawning::Sections::bake(source, &mut reader, out)?;
+    voices::bake(source, &mut reader, out)?;
+    let (mut damage, mut paintings, mut timelines) = (Vec::new(), Vec::new(), Vec::new());
+    registry_nbt(
+        source,
+        &mut reader,
+        out,
+        &mut damage,
+        &mut paintings,
+        &mut timelines,
+    )?;
+    Ok(reader.tags)
+}
+
 fn registry_nbt(
     source: &dyn Source,
+    reader: &mut entries::Reader,
     out: &mut Writer,
     damage: &mut Vec<Damage>,
     paintings: &mut Vec<[u8; 2]>,
     timelines: &mut Vec<Timeline>,
 ) -> Result<Span<Span<u8>>, Error> {
-    let clocks = crate::SyncedRegistry::get("minecraft:world_clock")
+    let clocks = SyncedRegistry::get("minecraft:world_clock")
         .ok_or_else(|| Error::new("missing minecraft:world_clock registry"))?;
     let mut spans = Vec::new();
     let mut nbt = Vec::new();
-    for registry in crate::SYNCED_REGISTRIES {
+    for registry in SyncedRegistry::all() {
         let kind = registry_dir(registry.name);
-        for entry in registry.entries {
-            let json = source.json(&resource_path(&kind, entry))?;
+        let mut added = 0;
+        for (id, entry) in registry.entries.iter().enumerate() {
+            let mut json = entries::read(reader, source, registry.name, entry)?;
             if kind == "painting_variant" {
-                let dimension = |key: &str| {
-                    json[key]
-                        .as_u64()
-                        .filter(|n| (1..=16).contains(n))
-                        .map(|n| n as u8)
-                        .ok_or_else(|| Error::new(format!("invalid {key} for painting {entry}")))
-                };
-                paintings.push([dimension("width")?, dimension("height")?]);
+                // Read as a number from 1 to 16.
+                let side = |key: &str| json[key].as_u64().unwrap_or(1) as u8;
+                paintings.push([side("width"), side("height")]);
             }
             if kind == "timeline" {
                 let invalid = || Error::new(format!("invalid timeline {entry}"));
@@ -470,38 +531,42 @@ fn registry_nbt(
                 });
             }
             if kind == "damage_type" {
-                let invalid = || Error::new(format!("invalid damage type {entry}"));
+                // Each word has been checked, and a usual one is left out.
+                let index = |words: &[&str], key: &str| {
+                    let word = json[key].as_str().unwrap_or(words[0]);
+                    words.iter().position(|&known| known == word).unwrap_or(0)
+                };
                 damage.push(Damage {
-                    exhaustion: json["exhaustion"].as_f64().ok_or_else(invalid)? as f32,
-                    message: out.str(json["message_id"].as_str().ok_or_else(invalid)?),
-                    variant: match json.get("death_message_type") {
-                        None => DeathMessage::Default,
-                        Some(value) => match value.as_str() {
-                            Some("default") => DeathMessage::Default,
-                            Some("fall_variants") => DeathMessage::FallVariants,
-                            Some("intentional_game_design") => DeathMessage::IntentionalGameDesign,
-                            _ => return Err(invalid()),
-                        },
-                    } as u8,
-                    scaling: match json["scaling"].as_str() {
-                        Some("never") => Scaling::Never,
-                        Some("always") => Scaling::Always,
-                        Some("when_caused_by_living_non_player") => {
-                            Scaling::WhenCausedByLivingNonPlayer
-                        }
-                        _ => return Err(invalid()),
-                    } as u8,
-                    effect: {
-                        let effect = json["effects"].as_str().unwrap_or(HURT_EFFECTS[0]);
-                        let index = HURT_EFFECTS.iter().position(|&name| name == effect);
-                        index.ok_or_else(invalid)? as u8
-                    },
+                    exhaustion: json["exhaustion"].as_f64().unwrap_or(0.0) as f32,
+                    message: out.str(json["message_id"].as_str().unwrap_or_default()),
+                    variant: DEATH_MESSAGE_KINDS[index(&DEATH_MESSAGES, "death_message_type")]
+                        as u8,
+                    scaling: SCALING_KINDS[index(&SCALINGS, "scaling")] as u8,
+                    effect: index(&HURT_EFFECTS, "effects") as u8,
                     padding: 0,
                 });
             }
+            entries::for_client(&mut json);
             nbt.clear();
-            nbt::write_root(&json, &mut nbt)
-                .ok_or_else(|| Error::new(format!("invalid network NBT for {entry}")))?;
+            let write = if entries::is_open(&kind) {
+                nbt::write_floats
+            } else {
+                nbt::write_root
+            };
+            write(&json, &mut nbt).ok_or_else(|| {
+                Error::new(format!(
+                    "{}: invalid network NBT",
+                    glowberry_bake::resource_path(&kind, entry)
+                ))
+            })?;
+            if !registry.is_vanilla(id) {
+                added += nbt.len();
+            }
+            if added > MAX_ADDED {
+                return Err(Error::new(format!(
+                    "the data packs' {kind} files come to more than a client can be sent"
+                )));
+            }
             spans.push(out.slice(&nbt));
         }
     }
@@ -511,7 +576,7 @@ fn registry_nbt(
 /// The folder a registry's entries live in under each namespace: its path
 /// for vanilla's registries (`worldgen/biome`), and its namespace then its
 /// path for any other (`mymod/gadget`), as Minecraft lays out data packs.
-fn registry_dir(registry: &str) -> String {
+pub(crate) fn registry_dir(registry: &str) -> String {
     match registry.split_once(':') {
         None | Some(("minecraft", _)) => registry.trim_start_matches("minecraft:").to_owned(),
         Some((namespace, path)) => format!("{namespace}/{path}"),

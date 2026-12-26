@@ -119,13 +119,15 @@ fn enchant(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<(),
         });
     }
     context.result.set(Some(done));
-    let short = name.trim_start_matches("minecraft:");
+    let mut entry = registry().entry_nbt(id as usize);
+    let description =
+        glowberry_nbt::read_network_slice(&mut entry, glowberry_nbt::Limits::network())
+            .ok()
+            .and_then(|tag| tag.as_compound()?.get("description").cloned())
+            .map(Text::from_nbt)
+            .unwrap_or_else(|| Text::plain(name.to_string()));
     let curse = glowberry_data::tags::enchantment::CURSE.contains(id as u32);
-    let mut shown = Text::translate(format!("enchantment.minecraft.{short}"), []).color(if curse {
-        "red"
-    } else {
-        "gray"
-    });
+    let mut shown = description.color(if curse { "red" } else { "gray" });
     if level != 1 || max != 1 {
         shown = shown
             .append(Text::plain(" "))

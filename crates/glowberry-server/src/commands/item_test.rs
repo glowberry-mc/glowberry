@@ -125,6 +125,17 @@ impl Test {
                     | "minecraft:stored_enchantments"
                     | "minecraft:villager/variant"
             );
+            if matches!(
+                id.as_str(),
+                "minecraft:enchantments" | "minecraft:stored_enchantments"
+            ) && crate::game::tables::check_item_predicate(
+                id.trim_start_matches("minecraft:"),
+                &value,
+            )
+            .is_err()
+            {
+                return Err(malformed("arguments.item.predicate.malformed", id, at));
+            }
             if !any && value.as_compound().is_none() && (!count || value.as_double().is_none()) {
                 return Err(malformed("arguments.item.predicate.malformed", id, at));
             }

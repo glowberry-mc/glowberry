@@ -34,8 +34,8 @@ impl Game {
             }
             let player = &mut self.players[index];
             let [x, z] = player.forward();
-            let force =
-                f64::from(impulse.value(level)) * f64::from(player.pitch).to_radians().cos();
+            let force = f64::from(impulse.value(level).clamp(-256., 256.))
+                * f64::from(player.pitch).to_radians().cos();
             player.add_exhaustion(exhaustion.value(level));
             player.add_motion([x * force, 0., z * force]);
             let pos = player.position;
