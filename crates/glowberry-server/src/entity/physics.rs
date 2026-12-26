@@ -992,7 +992,7 @@ fn clip_axis(
     distance
 }
 
-fn shifted(b: &Aabb, axis: usize, by: f64) -> Aabb {
+pub(super) fn shifted(b: &Aabb, axis: usize, by: f64) -> Aabb {
     let mut moved = *b;
     moved.min[axis] += by;
     moved.max[axis] += by;

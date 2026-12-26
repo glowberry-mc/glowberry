@@ -863,17 +863,18 @@ impl Game {
             }
         }
         let submerged = physics::eyes_in_water(&terrain, p.actor().eye_position());
+        let wet = touches_water(&terrain, p.hitbox());
         let swimming = p.sprinting
             && !p.gliding()
             && !p.flying
             && p.controls.vehicle == 0
-            && physics::in_water(&terrain, p.position)
-            && (p.motion.swimming() || submerged);
+            && wet
+            && (p.motion.swimming() || submerged && physics::in_water(&terrain, p.position));
         p.motion.flags = (p.motion.flags & POSITION_RECEIVED) | if swimming { SWIMMING } else { 0 };
         if submerged {
             p.motion.flags |= SUBMERGED;
         }
-        if touches_fluid(&terrain, p.hitbox(), true) {
+        if wet {
             p.motion.flags |= WET;
         }
         // The eye check uses the previous tick's pose before a low roof forces a crawl.

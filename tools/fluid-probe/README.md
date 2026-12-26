@@ -123,8 +123,10 @@ A block with the same fluid above it is full. Eyes also count as under water in
 the top ninth of a source below a block with a solid underside, such as ice.
 Feet, items and vehicles there are above the surface.
 
-The replay skips honey blocks, which count as open underneath, and the path
-of a shot that starts inside a slab.
+A swimmer stops when the body no longer reaches water by 0.001 blocks.
+Honey closes the gap for eyes. A boat entering water settles at the surface
+only if there is room for its hull, so it keeps falling under ice.
+The replay skips the path of a shot that starts inside a slab.
 
 ## Streams
 

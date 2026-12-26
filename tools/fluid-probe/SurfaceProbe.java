@@ -208,8 +208,11 @@ public final class SurfaceProbe {
         for (var fluid : List.of("water", "water[level=3]", "oak_slab[type=bottom,waterlogged=true]", "lava"))
                 for (var cover : List.of("air", fluid.equals("lava") ? "lava" : "water")) {
             fill(fluid, cover);
-            for (double off : new double[]{-1.05, 0.05, 0.6, 0.86, 0.95}) drift(fluid + " " + cover, off);
+            for (double off : new double[]{-1.05, 0.05, 0.6, 0.86, 0.95})
+                drift(fluid + " " + cover, off, "item", "experience_orb", "arrow", "trident", "snowball", "minecart", "oak_boat");
         }
+        fill("water", "ice");
+        for (double off : new double[]{-1.05, 0.05, 0.6, 0.86, 0.95}) drift("water ice", off, "oak_boat");
     }
 
     /** Which blocks close the gap above the surface for a pair of eyes. Only the block overhead changes. */
@@ -253,8 +256,8 @@ public final class SurfaceProbe {
     }
 
     /** Free movement from rest. A tick held in place first lets the entity notice the fluid. */
-    static void drift(String where, double off) throws Exception {
-        for (var kind : List.of("item", "experience_orb", "arrow", "trident", "snowball", "minecart", "oak_boat")) {
+    static void drift(String where, double off, String... kinds) throws Exception {
+        for (var kind : kinds) {
             var type = BuiltInRegistries.ENTITY_TYPE.getValue(net.minecraft.resources.Identifier.parse(kind));
             var e = kind.equals("item")
                 ? new ItemEntity(world, 0, 0, 0, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.STONE))

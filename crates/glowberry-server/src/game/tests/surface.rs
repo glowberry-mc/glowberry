@@ -271,23 +271,6 @@ fn matches_vanilla_surface_trace() {
             filled = cell;
         }
         let offset: f64 = rest[0].parse().unwrap();
-        let (fluid, cover) = (cell.0.data().fluid, cell.1.data().fluid);
-        // The same fluid overhead leaves no surface to be near.
-        let (base, near) = if offset < 1.0 {
-            (0.0, fluid)
-        } else {
-            (1.0, cover)
-        };
-        let open = offset >= 1.0 || !fluid.is_same_kind(cover);
-        let surface = base + f64::from(near.amount()) / 9.0;
-        // A swimmer's feet count from a thousandth further down than vanilla's.
-        let margin = match fields[..2] {
-            ["swim", "feet"] => 0.001,
-            _ => 0.0,
-        };
-        if open && (0.0..margin).contains(&(surface - offset)) {
-            continue;
-        }
         let group = format!("{} {}", fields[0], fields[1]);
         checked += 1;
         match fields[..2] {
@@ -378,7 +361,7 @@ fn matches_vanilla_surface_trace() {
                 }
             }
             ["drift", kind] => {
-                let lava = fluid.is_lava();
+                let lava = cell.0.data().fluid.is_lava();
                 // Lava throws orbs about at random, but always at the same height.
                 let axes = if lava && kind == "experience_orb" {
                     1
