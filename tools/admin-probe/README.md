@@ -178,6 +178,14 @@ Run `tools/replays.sh record "$ref" test-blocks` in the repository root with a f
 
 Two clients record placing, editing, copying and breaking test blocks, the four modes, input changes, lamps, log messages and a restart. They query a command block, an empty chest, air, a command cart and a missing entity. Vanilla answers level 2 in survival too. The replay requires silence there because commands can be inside items and passengers. The frozen cart has an explicit `HasTicked` because the servers give it different defaults.
 
+## Test instance blocks
+
+Record with `tools/replays.sh record "$ref" test-instances` and replay with `tools/replays.sh run "$ref" test-instances`. This accepts the Minecraft EULA for temporary offline servers on loopback.
+
+Two clients check permission levels 1 and 2 in creative and level 2 in survival. The replay compares block changes, saved data, copied items, screen descriptions, template sizes, files and replies. It includes packets aimed at air and an unloaded chunk, an unknown test, saving without air, a rotated reset, export and a restart. The comparison treats a line break in a text component list the same whether NBT wraps it in a compound or leaves it as a string.
+
+For the runner investigation, `python3 tools/admin-probe/test_instances.py "$ref/runs" runs` records vanilla only. It saves the generated command tree and checks the branches visible through `/help test`. A temporary pack supplies block tests for missing and oversized structures, success, failure, logging and timeout. The clients record the replies and the console reads the stored success and result. Two requests while frozen, a stop, and a save and restart with a running test show what survives. On 26.4 the status still says `running` after the restart. These cases are separate from the editor replay.
+
 ## Tick control, stopwatches and random numbers
 
 Run `python3 tools/admin-probe/tick.py "$ref/<mode>" <mode>` in the repository root for each mode below, with a fresh `$ref` outside the checkout. This accepts the Minecraft EULA for temporary offline servers on loopback. Most modes take a few minutes.
