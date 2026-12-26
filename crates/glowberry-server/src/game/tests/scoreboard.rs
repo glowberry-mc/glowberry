@@ -259,8 +259,10 @@ fn vanilla_saved_data_keeps_unknown_fields_and_score_formats() {
         .extra
         .get_or_insert_default()
         .insert("example:extra", 42);
+    let saved = std::cell::Cell::new(false);
     b.save(|path, data| {
         if path.ends_with("scoreboard.dat") {
+            saved.set(true);
             let scores = data.list("PlayerScores").unwrap();
             assert!(
                 scores
@@ -270,6 +272,7 @@ fn vanilla_saved_data_keeps_unknown_fields_and_score_formats() {
             );
         }
     });
+    assert!(saved.get(), "scoreboard.dat was never written");
 }
 #[test]
 fn statistic_criteria_count_awards_after_registration() {
