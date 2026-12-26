@@ -219,6 +219,38 @@ fn command_cart_obeys_the_game_rule() {
     game.world.shutdown();
 }
 
+/// The cart gives the command on its turn in the list it takes them out of.
+#[test]
+fn a_command_cart_can_kill_anything_but_players() {
+    let dir = world();
+    let mut game = open_game(&dir.0);
+    load(&mut game, ORIGIN);
+    let rail = BlockPos::new(4, 100, 8);
+    game.world
+        .set_block(rail, state("activator_rail[powered=true,shape=east_west]"));
+    let data = Compound::new().with("Command", "kill @e[type=!command_block_minecart]");
+    game.summon(Kind::Command.name(), [4.5, 100., 8.5], data)
+        .unwrap();
+    for kind in [
+        "armor_stand",
+        "marker",
+        "text_display",
+        "interaction",
+        "item_frame",
+    ] {
+        let kind = format!("minecraft:{kind}");
+        game.summon(&kind, [6.5, 100., 8.5], Compound::new())
+            .unwrap();
+    }
+    for _ in 0..4 {
+        game.world.tick();
+        game.tick_entities();
+        game.sweep_entities();
+    }
+    assert_eq!(game.entities.len(), 1);
+    game.world.shutdown();
+}
+
 #[test]
 fn command_carts_match_vanilla() {
     let Ok(path) = std::env::var("GLOWBERRY_CART_TRACE") else {
