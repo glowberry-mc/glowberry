@@ -556,22 +556,30 @@ impl Game {
     /// Shows an arriving player and the players already in the dimension
     /// to each other.
     pub(super) fn pair_with_others(&self, player: &Player) {
-        let spawn = encode(&player.add_entity(self.player_entity_type));
-        let data = player.pairing_data();
-        for other in self
+        let viewers = self
             .players
             .iter()
-            .filter(|p| p.conn != player.conn && !p.credits_pending)
-        {
-            other.send_bytes(spawn.clone());
-            if let Some(data) = &data {
-                other.send_bytes(data.clone());
+            .filter(|p| p.conn != player.conn && !p.credits_pending);
+        if viewers.clone().next().is_none() {
+            return;
+        }
+
+        let broadcast = |body: bytes::Bytes| {
+            for other in viewers.clone() {
+                other.send_bytes(body.clone());
             }
-            player.changed_attributes(|body| other.send_bytes(body));
-            other.send(&play::SetEquipment {
-                entity_id: player.entity_id,
-                slots: &player.equipment(),
-            });
+        };
+        broadcast(encode(&player.add_entity(self.player_entity_type)));
+        if let Some(data) = player.pairing_data() {
+            broadcast(data);
+        }
+        player.changed_attributes(broadcast);
+        broadcast(encode(&play::SetEquipment {
+            entity_id: player.entity_id,
+            slots: &player.equipment(),
+        }));
+
+        for other in viewers {
             player.send(&other.add_entity(self.player_entity_type));
             other.changed_attributes(|body| player.send_bytes(body));
             player.send(&play::SetEquipment {
