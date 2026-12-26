@@ -596,6 +596,34 @@ fn reads_items_vanilla_saved() {
 }
 
 #[test]
+fn identical_container_previews_retain_distinct_saved_data() {
+    let saved = |text: &str| {
+        let book = Compound::new().with("id", "minecraft:written_book").with(
+            "components",
+            Compound::new().with(
+                "minecraft:written_book_content",
+                Compound::new()
+                    .with("title", "Notes")
+                    .with("author", "Bob")
+                    .with("pages", Tag::list([Tag::string(text)])),
+            ),
+        );
+        let slot = Compound::new().with("slot", 0).with("item", book);
+        Compound::new()
+            .with("id", "minecraft:shulker_box")
+            .with("count", 1)
+            .with(
+                "components",
+                Compound::new().with("minecraft:container", Tag::list([Tag::compound(slot)])),
+            )
+    };
+    let first = ItemStack::from_nbt(&saved("first")).unwrap();
+    let second = ItemStack::from_nbt(&saved("second")).unwrap();
+    assert_eq!(first.to_nbt(|_| panic!()), Some(saved("first")));
+    assert_eq!(second.to_nbt(|_| panic!()), Some(saved("second")));
+}
+
+#[test]
 fn identical_bundle_previews_retain_distinct_saved_data() {
     let saved = |label: &str| {
         let inner = Compound::new()

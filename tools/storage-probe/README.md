@@ -218,5 +218,4 @@ values and the order of block changes through a reload.
 The [placement plots](../mob-probe/README.md#placement-and-contact) use
 the mob probe's two clients to record placement in creative and survival,
 including a dispenser placing shulker boxes. Replay with
-`GLOWBERRY_PLACED_TRACE` pointing to the folder containing both scripts'
-recordings.
+`GLOWBERRY_PLACED_TRACE` pointing to the folder containing all three recordings.

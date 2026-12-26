@@ -1,0 +1,120 @@
+plot invulnerable
+cmd difficulty normal
+cmd setblock 8 79 8 dirt
+cmd setblock 8 80 8 wither_rose
+cmd summon armor_stand 8.5 80 8.5 {Invulnerable:1b}
+cmd summon cow 8.5 80 8.5 {NoAI:1b,Invulnerable:1b}
+trace 3
+builder Alice
+plot chest
+watch 8 80 8 8 80 9
+cmd gamemode creative Alice
+cmd setblock 8 80 9 comparator[facing=north]
+tick 3
+cmd item replace entity Alice weapon.mainhand with chest[container=[{slot:0,item:{id:diamond,count:64}}]]
+Alice use 8 79 8 up 0.5 1 0.5
+trace 3
+plot decorated_pot
+watch 8 80 8 8 80 9
+cmd gamemode creative Alice
+cmd setblock 8 80 9 comparator[facing=north]
+tick 3
+cmd item replace entity Alice weapon.mainhand with decorated_pot[container=[{slot:0,item:{id:diamond,count:64}}]]
+Alice use 8 79 8 up 0.5 1 0.5
+trace 3
+plot oak_shelf
+watch 8 80 8 8 80 9
+cmd gamemode creative Alice
+cmd setblock 8 80 9 comparator[facing=north]
+tick 3
+cmd item replace entity Alice weapon.mainhand with oak_shelf[container=[{slot:1,item:{id:diamond,count:64}}]]
+Alice use 8 79 8 up 0.5 1 0.5
+trace 3
+plot chiseled_bookshelf
+watch 8 80 8 8 80 9
+cmd gamemode creative Alice
+cmd setblock 8 80 9 comparator[facing=north]
+tick 3
+cmd item replace entity Alice weapon.mainhand with chiseled_bookshelf[container=[{slot:1,item:{id:book}}],block_entity_data={id:chiseled_bookshelf,last_interacted_slot:1}]
+Alice use 8 79 8 up 0.5 1 0.5
+trace 3
+plot comparator
+watch 8 80 8 8 80 9
+cmd gamemode creative Alice
+cmd setblock 8 80 9 comparator[facing=north]
+tick 3
+cmd item replace entity Alice weapon.mainhand with comparator[block_entity_data={id:comparator,OutputSignal:9}]
+Alice use 8 79 8 up 0.5 1 0.5
+trace 3
+plot lectern
+watch 8 80 8 8 80 9
+cmd gamemode creative Alice
+cmd setblock 8 80 9 comparator[facing=north]
+tick 3
+cmd item replace entity Alice weapon.mainhand with lectern[block_entity_data={id:lectern,Book:{id:writable_book}}]
+Alice use 8 79 8 up 0.5 1 0.5
+trace 3
+plot jukebox
+watch 8 80 8 8 80 9
+cmd gamemode creative Alice
+cmd setblock 8 80 9 comparator[facing=north]
+tick 3
+cmd item replace entity Alice weapon.mainhand with jukebox[block_entity_data={id:jukebox,RecordItem:{id:music_disc_cat}}]
+Alice use 8 79 8 up 0.5 1 0.5
+trace 3
+plot shelf0
+watch 8 80 8 8 80 9
+cmd gamemode creative Alice
+cmd setblock 8 80 9 comparator[facing=north]
+tick 3
+cmd item replace entity Alice weapon.mainhand with oak_shelf[container=[{slot:0,item:{id:stone}}]]
+Alice use 8 79 8 up 0.5 1 0.5
+trace 3
+plot shelf2
+watch 8 80 8 8 80 9
+cmd gamemode creative Alice
+cmd setblock 8 80 9 comparator[facing=north]
+tick 3
+cmd item replace entity Alice weapon.mainhand with oak_shelf[container=[{slot:2,item:{id:stone}}]]
+Alice use 8 79 8 up 0.5 1 0.5
+trace 3
+plot shelf01
+watch 8 80 8 8 80 9
+cmd gamemode creative Alice
+cmd setblock 8 80 9 comparator[facing=north]
+tick 3
+cmd item replace entity Alice weapon.mainhand with oak_shelf[container=[{slot:0,item:{id:stone}},{slot:1,item:{id:stone}}]]
+Alice use 8 79 8 up 0.5 1 0.5
+trace 3
+plot shelf02
+watch 8 80 8 8 80 9
+cmd gamemode creative Alice
+cmd setblock 8 80 9 comparator[facing=north]
+tick 3
+cmd item replace entity Alice weapon.mainhand with oak_shelf[container=[{slot:0,item:{id:stone}},{slot:2,item:{id:stone}}]]
+Alice use 8 79 8 up 0.5 1 0.5
+trace 3
+plot shelf12
+watch 8 80 8 8 80 9
+cmd gamemode creative Alice
+cmd setblock 8 80 9 comparator[facing=north]
+tick 3
+cmd item replace entity Alice weapon.mainhand with oak_shelf[container=[{slot:1,item:{id:stone}},{slot:2,item:{id:stone}}]]
+Alice use 8 79 8 up 0.5 1 0.5
+trace 3
+plot shelf012
+watch 8 80 8 8 80 9
+cmd gamemode creative Alice
+cmd setblock 8 80 9 comparator[facing=north]
+tick 3
+cmd item replace entity Alice weapon.mainhand with oak_shelf[container=[{slot:0,item:{id:stone}},{slot:1,item:{id:stone}},{slot:2,item:{id:stone}}]]
+Alice use 8 79 8 up 0.5 1 0.5
+trace 3
+plot powered
+watch 8 80 8 8 80 9
+cmd gamemode creative Alice
+cmd setblock 8 80 9 comparator[facing=north]
+tick 3
+cmd item replace entity Alice weapon.mainhand with comparator[block_entity_data={id:comparator,OutputSignal:9},block_state={powered:"true"}]
+Alice use 8 79 8 up 0.5 1 0.5
+trace 3

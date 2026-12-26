@@ -195,7 +195,7 @@ add steps 'tools/mob-probe/run.sh $D steps' 'GLOWBERRY_STEP_TRACE=$D' tests::foo
 script() { add "$1" "tools/mob-probe/run.sh \$D script \$repo/tools/mob-probe/$1/*.txt" "$2=\$D" "$1_match_vanilla"; }
 add status 'tools/mob-probe/run.sh $D script $repo/tools/mob-probe/{status,punch,short-ids}.txt' 'GLOWBERRY_STATUS_TRACE=$D' 'status_resends projectile_punches short_item_ids'
 script stands GLOWBERRY_STAND_TRACE
-add placed-data 'tools/mob-probe/run.sh $D script "$repo/tools/mob-probe/placed.txt" "$repo/tools/mob-probe/gaps.txt"' 'GLOWBERRY_PLACED_TRACE=$D' tests::stands::placement
+add placed-data 'tools/mob-probe/run.sh $D script "$repo/tools/mob-probe/placed.txt" "$repo/tools/mob-probe/gaps.txt" "$repo/tools/mob-probe/placing.txt"' 'GLOWBERRY_PLACED_TRACE=$D' tests::stands::placement
 script cubes GLOWBERRY_CUBE_TRACE
 script springs GLOWBERRY_SPRING_TRACE
 script displays GLOWBERRY_DISPLAY_TRACE

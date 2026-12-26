@@ -47,9 +47,27 @@ impl Game {
             self.furnish_command_block(pos, stack);
             return;
         }
-        if let Some(stack) = stack
-            && let Some(ty) = block.data().block_entity_type()
-            && let Some(Some(rule)) = self.rules.placement.get(usize::from(ty.0))
+        let Some(ty) = block.data().block_entity_type() else {
+            return;
+        };
+        let rule = self
+            .rules
+            .placement
+            .get(usize::from(ty.0))
+            .copied()
+            .flatten();
+        if stack.is_none()
+            && matches!(rule, Some(crate::block::placed::Placement::Pot))
+            && let Some(sides) = block
+                .as_item()
+                .default_component("minecraft:pot_decorations")
+            && let Some(BlockEntityData::Display(display)) =
+                self.world.block_entity_mut(pos).map(|e| &mut e.data)
+        {
+            display.extra.insert("sherds", super::json_to_nbt(&sides));
+            return;
+        }
+        if let (Some(stack), Some(rule)) = (stack, rule)
             && let Some(data) = rule.read(self.world.block(pos), pos, stack, builder)
         {
             use crate::block_entity::display::Contents;
@@ -69,6 +87,12 @@ impl Game {
                         level.set_block(pos, next, flags::DEFAULT);
                     }
                 });
+            }
+            // The original neighbour update ran before the inventory was loaded.
+            if block.data().has_analog_output()
+                || matches!(rule, crate::block::placed::Placement::Comparator)
+            {
+                self.edit_blocks(|level| crate::block::redstone::notify_comparators(level, pos));
             }
             return;
         }

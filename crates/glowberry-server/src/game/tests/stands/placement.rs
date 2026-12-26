@@ -403,6 +403,7 @@ fn contacts_match_vanilla() {
 #[test]
 fn hostile_data_cannot_move_a_block_or_overflow_a_machine() {
     let mut r = plot();
+    r.game.set_game_mode(1, GameMode::Survival);
     for value in [
         format!("\"{}\"", "x".repeat(65500)),
         format!("{}0{}", "{a:".repeat(20), "}".repeat(20)),
@@ -411,16 +412,8 @@ fn hostile_data_cannot_move_a_block_or_overflow_a_machine() {
             r#"{{id:hopper,components:{{"minecraft:block_entity_data":{{id:"minecraft:hopper",TransferCooldown:45,x:1000,unknown:{value}}}}}}}"#
         );
         place(&mut r, 1, &item);
-        let nbt = r
-            .game
-            .world
-            .block_entity(AT)
-            .unwrap()
-            .data
-            .view_nbt(AT, r.game.world.game_time());
-        assert_eq!(nbt.int("x"), Some(AT.x));
-        assert_ne!(nbt.int("TransferCooldown"), Some(45));
-        assert!(!nbt.contains("unknown"));
+        assert!(r.game.world.block(AT).data().is_air());
+        assert!(!r.game.players[1].inventory.slot(HOTBAR.start).is_empty());
     }
     place(
         &mut r,
@@ -449,4 +442,352 @@ fn a_dispenser_places_shulker_loot_but_cannot_create_another_block_entity() {
         Some("minecraft:chests/simple_dungeon")
     );
     assert!(!nbt.contains("Command"));
+}
+
+#[test]
+fn saved_times_and_weights_cannot_overflow_on_tick() {
+    let mut r = plot();
+    place(
+        &mut r,
+        1,
+        r#"{id:vault,components:{"minecraft:block_entity_data":{id:"minecraft:vault",server_data:{state_updating_resumes_at:-9223372036854775808L}}}}"#,
+    );
+    assert_eq!(
+        r.game
+            .world
+            .block_entity(AT)
+            .unwrap()
+            .data
+            .view_nbt(AT, 0)
+            .compound("server_data")
+            .unwrap()
+            .long("state_updating_resumes_at"),
+        Some(i64::MIN)
+    );
+    r.game.tick_vault(AT);
+    for (phase, when) in [
+        ("waiting_for_reward_ejection", i64::MAX),
+        ("ejecting_reward", i64::MIN),
+    ] {
+        r.step("cmd setblock 8 80 8 air");
+        r.step(&format!("cmd setblock 8 80 8 trial_spawner[trial_spawner_state={phase}]{{cooldown_ends_at:{when}L,target_cooldown_length:1}}"));
+        assert_eq!(
+            r.game
+                .world
+                .block_entity(AT)
+                .unwrap()
+                .data
+                .view_nbt(AT, 0)
+                .long("cooldown_ends_at"),
+            Some(when)
+        );
+        r.game.tick_trial_spawner(AT);
+    }
+    r.step("cmd setblock 8 80 8 vault[vault_state=ejecting]{server_data:{total_ejections_needed:-2147483648,items_to_eject:[{id:stone}]}}");
+    r.game.tick_vault(AT);
+    r.step("cmd setblock 8 80 8 trial_spawner{normal_config:{spawn_potentials:[{weight:2147483647,data:{entity:{id:pig}}},{weight:1,data:{entity:{id:cow}}}]}}");
+    r.game.tick_trial_spawner(AT);
+    assert!(
+        r.game
+            .world
+            .block_entity(AT)
+            .unwrap()
+            .data
+            .view_nbt(AT, 0)
+            .compound("spawn_data")
+            .unwrap()
+            .compound("entity")
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        r.game
+            .spawner_point(AT, 4., &probe_tag("{Pos:[1.0e100d,80d,8d]}"))
+            .is_none()
+    );
+}
+
+fn output_after_placement(item: &str, expected: i32) {
+    let mut r = plot();
+    let reader = BlockPos::new(8, 80, 9);
+    r.step("cmd setblock 8 80 9 comparator[facing=north]");
+    r.step("tick 3");
+    place(&mut r, 0, item);
+    let scheduled = r
+        .game
+        .world
+        .trace
+        .as_ref()
+        .unwrap()
+        .iter()
+        .any(|event| matches!(event,Traced::Scheduled(pos,_,2,_) if *pos==reader));
+    assert_eq!(scheduled, expected != 0, "{item}");
+    let mut first = None;
+    while let Ok(packet) = r.clients[0].packets.try_recv() {
+        let mut bytes = Reader::new(&packet);
+        if bytes.varint().unwrap() == clientbound::BLOCK_UPDATE
+            && bytes.i64().unwrap() == AT.packed()
+        {
+            first = Some(bytes.varint().unwrap());
+            break;
+        }
+    }
+    let state = r.game.world.block(AT);
+    assert_eq!(first, Some(i32::from(state.id())), "{item}");
+    for signal in [0, expected] {
+        r.game_tick();
+        let data = r
+            .game
+            .world
+            .block_entity(reader)
+            .unwrap()
+            .data
+            .view_nbt(reader, 0);
+        assert_eq!(data.int("OutputSignal"), Some(signal), "{item}");
+    }
+}
+
+#[test]
+fn a_filled_block_appears_complete_before_the_comparator_tick() {
+    for (item, signal) in [
+        (
+            r#"{id:chest,components:{"minecraft:container":[{slot:0,item:{id:diamond,count:64}}]}}"#,
+            1,
+        ),
+        (
+            r#"{id:lectern,components:{"minecraft:block_entity_data":{id:lectern,Book:{id:writable_book}}}}"#,
+            15,
+        ),
+        (
+            r#"{id:jukebox,components:{"minecraft:block_entity_data":{id:jukebox,RecordItem:{id:music_disc_cat}}}}"#,
+            2,
+        ),
+    ] {
+        output_after_placement(item, signal);
+    }
+}
+
+#[test]
+fn first_update_and_comparator_timing_match_vanilla() {
+    let Some(trace) = recording("placing.txt") else {
+        return;
+    };
+    for scene in trace.split("> plot ").skip(2) {
+        let wire = scene
+            .lines()
+            .filter_map(|line| line.strip_prefix("H Alice main "))
+            .filter_map(|s| s.split_whitespace().next())
+            .find(|&s| s != "-")
+            .unwrap();
+        let expected = scene
+            .lines()
+            .find_map(|l| l.strip_prefix("N 2 8 80 9 "))
+            .map_or(0, |nbt| probe_tag(nbt).int("OutputSignal").unwrap());
+        assert_eq!(scene.contains("T 0 8 80 9 block"), expected != 0);
+        output_after_placement(wire, expected);
+    }
+}
+
+#[test]
+fn roses_spare_invulnerable_bodies() {
+    for protected in [false, true] {
+        let mut r = plot();
+        r.step("cmd setblock 8 79 8 dirt");
+        r.step("cmd setblock 8 80 8 wither_rose");
+        for kind in ["armor_stand", "cow"] {
+            r.step(&format!(
+                "cmd summon {kind} 8.5 80 8.5 {{NoAI:1b,Invulnerable:{}b}}",
+                u8::from(protected)
+            ));
+        }
+        r.game_tick();
+        let cow = r
+            .game
+            .entities
+            .all_slots()
+            .find(|s| s.is_mob() && !r.game.entities.removed(*s))
+            .unwrap();
+        assert_eq!(
+            r.game.entities.stand(r.stands()[0]).is(Flags::INVULNERABLE),
+            protected
+        );
+        assert_eq!(r.game.entities.mob(cow).flags.invulnerable(), protected);
+        for effects in [
+            &r.game.entities.stand(r.stands()[0]).effects,
+            &r.game.entities.mob(cow).effects,
+        ] {
+            assert_eq!(effects.level("minecraft:wither"), u16::from(!protected));
+        }
+    }
+}
+
+#[test]
+fn dust_switches_between_dot_and_cross() {
+    let mut r = plot();
+    r.step("cmd setblock 8 80 8 redstone_wire");
+    for side in ["side", "none"] {
+        r.step("Alice use 8 80 8 up 0.5 0.05 0.5");
+        assert_eq!(
+            r.game.world.block(AT),
+            probe_block(&format!(
+                "minecraft:redstone_wire[east={side},north={side},power=0,south={side},west={side}]"
+            ))
+        );
+    }
+}
+
+#[test]
+fn a_fishing_hook_reels_in_a_stand() {
+    let mut r = Replay::new();
+    r.step("plot");
+    r.step("Bob at 4 80 4");
+    r.step("cmd summon armor_stand 8.5 80 8.5");
+    r.step("cmd item replace entity Alice weapon.mainhand with fishing_rod");
+    for ticks in [7, 1] {
+        r.game.use_equipped_item(
+            0,
+            UseItem {
+                hand: Hand::Main,
+                yaw: 0.,
+                pitch: 0.,
+                sequence: 1,
+            },
+        );
+        r.step(&format!("tick {ticks}"));
+    }
+    assert!((r.game.entities.stand(r.stands()[0]).pos[2] - 8.2).abs() < 1e-6);
+}
+
+#[test]
+fn a_plain_pot_uses_only_its_default_sides() {
+    let mut r = plot();
+    let plain = ItemStack::from_nbt(&probe_tag("{id:decorated_pot}")).unwrap();
+    assert!(
+        crate::block::placed::Placement::Pot
+            .read(glowberry_data::block::DECORATED_POT, AT, &plain, false)
+            .is_none()
+    );
+    place(&mut r, 1, "{id:decorated_pot}");
+    let nbt = r.game.world.block_entity(AT).unwrap().data.view_nbt(AT, 0);
+    assert_eq!(nbt.compound("sherds").unwrap().len(), 4);
+    assert!(!nbt.contains("item"));
+}
+
+#[test]
+fn stored_items_survive_placement_but_observers_never_receive_commands() {
+    let mut r = plot();
+    r.game.set_game_mode(1, GameMode::Survival);
+    let pages = "a".repeat(3000);
+    let books=(0..27).map(|slot|format!(r#"{{slot:{slot},item:{{id:"minecraft:written_book",count:1,components:{{"minecraft:written_book_content":{{title:"Notes",author:"Bob",pages:[{{text:"{pages}",click_event:{{action:"run_command",command:"/say secret"}}}}]}}}}}}}}"#)).collect::<Vec<_>>().join(",");
+    let large = format!(
+        r#"{{id:"minecraft:shulker_box",count:1,components:{{"minecraft:container":[{books}]}}}}"#
+    );
+    for dispenser in [false, true] {
+        if dispenser {
+            r.step("plot");
+            r.step(&format!(r#"cmd setblock 8 80 9 dispenser[facing=north]{{Items:[{{Slot:0b,id:shulker_box,components:{{"minecraft:container":[{books}]}}}}]}}"#));
+            r.step("cmd setblock 8 80 10 redstone_block");
+            r.step("tick 6");
+        } else {
+            place(&mut r, 1, &large);
+        }
+        let stored = r.game.world.block_entity(AT).unwrap().data.view_nbt(AT, 0);
+        let items = stored.list("Items").unwrap();
+        assert_eq!(items.len(), 27);
+        assert!(
+            items
+                .iter()
+                .all(|entry| format!("{entry:?}").contains("/say secret"))
+        );
+    }
+    r.step("plot");
+    for block in ["shulker_box", "oak_shelf", "campfire"] {
+        place(
+            &mut r,
+            1,
+            &format!(
+                r#"{{id:{block},components:{{"minecraft:container":[{{slot:0,item:{{id:command_block,components:{{"minecraft:block_entity_data":{{id:"minecraft:command_block",Command:"say hidden",LastOutput:"private"}}}}}}}},{{slot:1,item:{{id:written_book,components:{{"minecraft:written_book_content":{{title:"Notes",author:"Bob",pages:[{{text:"Run",click_event:{{action:"run_command",command:"/say secret"}}}}]}}}}}}}}]}}}}"#
+            ),
+        );
+        let entity = r.game.world.block_entity(AT).unwrap();
+        let saved = format!("{:?}", entity.data.view_nbt(AT, 0));
+        let mut chunk = bytes::BytesMut::new();
+        crate::block_entity::write_chunk_block_entities(std::slice::from_ref(entity), &mut chunk);
+        let update = r.game.block_entity_packet(AT).unwrap_or_default();
+        for secret in ["say hidden", "private", "/say secret"] {
+            assert!(saved.contains(secret));
+            for bytes in [&chunk[..], &update[..]] {
+                assert!(!bytes.windows(secret.len()).any(|s| s == secret.as_bytes()));
+            }
+        }
+    }
+}
+
+#[test]
+fn oversized_metadata_refuses_placement_without_spending_the_box() {
+    let mut r = plot();
+    r.game.set_game_mode(1, GameMode::Survival);
+    let mut item = probe_tag(
+        r#"{id:shulker_box,components:{"minecraft:container":[{slot:0,item:{id:diamond}}]}}"#,
+    );
+    item.compound_mut("components").unwrap().insert(
+        "minecraft:custom_data",
+        Compound::new().with("big", Tag::byte_array(vec![0; 2 * 1024 * 1024])),
+    );
+    let stack = ItemStack::from_nbt(&item).unwrap();
+    assert!(!crate::block::placed::safe(&stack));
+    r.game.players[1]
+        .inventory
+        .set_slot(HOTBAR.start, stack.clone());
+    r.step("Bob use 8 79 8 up 0.5 1 0.5");
+    assert!(r.game.world.block(AT).data().is_air());
+    let kept = |item: &ItemStack| {
+        assert_eq!(item.count(), 1);
+        assert!(std::sync::Arc::ptr_eq(
+            item.patch().unwrap(),
+            stack.patch().unwrap()
+        ));
+    };
+    kept(r.game.players[1].inventory.slot(HOTBAR.start));
+    r.step("cmd setblock 8 80 9 dispenser[facing=north]{Items:[{Slot:0b,id:stone}]}");
+    let dispenser = BlockPos::new(8, 80, 9);
+    r.game
+        .world
+        .block_entity_mut(dispenser)
+        .unwrap()
+        .as_storage_mut()
+        .unwrap()
+        .items[0] = stack.clone();
+    r.step("cmd setblock 8 80 10 redstone_block");
+    r.step("tick 6");
+    assert!(r.game.world.block(AT).data().is_air());
+    kept(
+        &r.game
+            .world
+            .block_entity(dispenser)
+            .unwrap()
+            .as_storage()
+            .unwrap()
+            .items[0],
+    );
+}
+
+#[test]
+fn saved_comparator_output_requires_power() {
+    output_after_placement(
+        r#"{id:comparator,components:{"minecraft:block_entity_data":{id:comparator,OutputSignal:9}}}"#,
+        0,
+    );
+    output_after_placement(
+        r#"{id:comparator,components:{"minecraft:block_entity_data":{id:comparator,OutputSignal:9},"minecraft:block_state":{powered:"true"}}}"#,
+        9,
+    );
+}
+
+#[test]
+fn shelf_output_tracks_occupied_slots() {
+    output_after_placement(
+        r#"{id:oak_shelf,components:{"minecraft:container":[{slot:0,item:{id:stone}},{slot:2,item:{id:stone}}]}}"#,
+        5,
+    );
 }

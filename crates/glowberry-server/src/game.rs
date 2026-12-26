@@ -2739,15 +2739,7 @@ impl Game {
             let result = block::use_item_on(&mut level, &actor, item, packet.hand, hit, &obstacles);
             if let UseResult::Placed(at) = result {
                 placed = Some(at);
-                // Items whose block saves default decorations need the stack even unpatched.
-                if item.patch().is_some()
-                    || item
-                        .item()
-                        .default_component("minecraft:pot_decorations")
-                        .is_some()
-                {
-                    placed_stack = Some(item.clone());
-                }
+                placed_stack = item.patch().map(|_| item.clone());
                 if powder_bucket {
                     level.play_sound(
                         Some(actor.entity_id),
@@ -2786,6 +2778,9 @@ impl Game {
             });
         }
         let held = item.clone();
+        if let Some(at) = placed {
+            self.furnish_block(at, placed_stack.as_ref(), operator);
+        }
         self.show_clicked(index, pos, hit.face);
         if let Some((before, result)) = interaction {
             self.players[index].statistics.interaction(&held, result);
@@ -2806,9 +2801,7 @@ impl Game {
             } else {
                 self.players[index].inventory.consume(off_hand, 1);
             }
-            let stack = placed_stack.as_ref().filter(|s| block::placed::safe(s));
-            self.furnish_block(at, stack, operator);
-            self.furnish_structure_block(index, at, stack);
+            self.furnish_structure_block(index, at, placed_stack.as_ref());
         }
         self.apply_effects(effects_out);
         if let Some(pos) = placed

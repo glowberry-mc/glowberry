@@ -127,6 +127,12 @@ fn place(
             _ => UseResult::Refused,
         };
     };
+    if item.patch().is_some()
+        && state.block().data().block_entity_type().is_some()
+        && !super::placed::safe(item)
+    {
+        return UseResult::Refused;
+    }
     let result = place_chosen(level, item, placement, pos, state);
     if matches!(result, UseResult::Placed(_)) {
         level.emit_game_event(pos, glowberry_data::game_event::BLOCK_PLACE, state);

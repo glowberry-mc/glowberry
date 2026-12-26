@@ -137,7 +137,7 @@ fn scaled([base, added]: [f32; 2], players: usize) -> i32 {
 
 /// The index drawn from `weights`, or nothing without a draw if they sum to zero.
 fn pick(random: &mut CarverRandom, weights: impl Iterator<Item = i32> + Clone) -> Option<usize> {
-    let total: i32 = weights.clone().sum();
+    let total = weights.clone().try_fold(0i32, i32::checked_add)?;
     if total <= 0 {
         return None;
     }
@@ -286,7 +286,7 @@ impl Game {
             }
             TrialPhase::Active => self.run_trial(pos, state, ominous, now),
             TrialPhase::WaitingForRewardEjection => {
-                if now >= self.trial_reward_time(pos) + OPENING_DELAY {
+                if i128::from(now) >= self.trial_reward_time(pos) + i128::from(OPENING_DELAY) {
                     self.power_sound(pos, "minecraft:block.trial_spawner.open_shutter");
                     self.set_trial(pos, state, TrialPhase::EjectingReward, ominous);
                 }
@@ -433,7 +433,7 @@ impl Game {
                 let next = nbt
                     .long("next_mob_spawns_at")
                     .unwrap_or(0)
-                    .max(now + FIRST_MOB_DELAY);
+                    .max(now.saturating_add(FIRST_MOB_DELAY));
                 nbt.insert("next_mob_spawns_at", next);
             }
             if !turned {
@@ -484,12 +484,12 @@ impl Game {
             .expect("a loaded trial spawner");
         let mobs = ids(nbt, "current_mobs");
         restart(nbt);
-        nbt.insert("cooldown_ends_at", now + ITEM_INTERVAL);
+        nbt.insert("cooldown_ends_at", now.saturating_add(ITEM_INTERVAL));
         // A trial that turns during its cooldown starts at once.
         let next = if phase == TrialPhase::Cooldown {
             0
         } else {
-            now + interval
+            now.saturating_add(interval)
         };
         nbt.insert("next_mob_spawns_at", next);
         for &mob in &mobs {
@@ -565,7 +565,7 @@ impl Game {
                     .world
                     .ticker_nbt_mut(pos, TickerKind::TrialSpawner)
                     .expect("a loaded trial spawner");
-                nbt.insert("cooldown_ends_at", now + cooldown);
+                nbt.insert("cooldown_ends_at", now.saturating_add(cooldown));
                 nbt.remove("total_mobs_spawned");
                 nbt.remove("next_mob_spawns_at");
                 self.set_trial(pos, state, TrialPhase::WaitingForRewardEjection, ominous);
@@ -595,7 +595,7 @@ impl Game {
         mobs.push(id);
         set_ids(nbt, "current_mobs", &mobs);
         nbt.insert("total_mobs_spawned", spawned + 1);
-        nbt.insert("next_mob_spawns_at", now + config.interval);
+        nbt.insert("next_mob_spawns_at", now.saturating_add(config.interval));
         if let Some(next) = pick(
             &mut self.spawning.random,
             config.mobs.iter().map(|(weight, _)| *weight),
@@ -628,7 +628,7 @@ impl Game {
                 .ticker_nbt_mut(pos, TickerKind::TrialSpawner)
                 .expect("a loaded trial spawner");
             set_ids(nbt, "current_mobs", &mobs);
-            nbt.insert("next_mob_spawns_at", now + interval);
+            nbt.insert("next_mob_spawns_at", now.saturating_add(interval));
         }
     }
 
@@ -638,7 +638,11 @@ impl Game {
             .str("id")
             .and_then(EntityTypeId::from_name)
             .and_then(|id| self.world.mob_registry().get(id))?;
-        let at = self.spawner_point(pos, config.range, entity);
+        let at = self.spawner_point(pos, config.range, entity)?;
+        // Never trace a ray to an arbitrary saved position outside the trial.
+        if distance_squared(pos, block_of(at)) > LEASH * LEASH {
+            return None;
+        }
         let (width, height) = ty.dimensions();
         let radius = f64::from(width) * 0.5;
         let area = glowberry_data::Aabb {
@@ -664,18 +668,18 @@ impl Game {
     }
 
     /// The cooldown is stamped as the last mob falls, which also times the shutter.
-    fn trial_reward_time(&self, pos: BlockPos) -> i64 {
+    fn trial_reward_time(&self, pos: BlockPos) -> i128 {
         self.world
             .ticker_nbt(pos, TickerKind::TrialSpawner)
             .map_or(0, |nbt| {
-                nbt.long("cooldown_ends_at").unwrap_or(0)
-                    - i64::from(nbt.int("target_cooldown_length").unwrap_or(36_000))
+                i128::from(nbt.long("cooldown_ends_at").unwrap_or(0))
+                    - i128::from(nbt.int("target_cooldown_length").unwrap_or(36_000))
             })
     }
 
     fn eject_trial_reward(&mut self, pos: BlockPos, state: BlockState, ominous: bool, now: i64) {
-        let since = now - self.trial_reward_time(pos);
-        if since % REWARD_INTERVAL != 0 {
+        let since = i128::from(now) - self.trial_reward_time(pos);
+        if since % i128::from(REWARD_INTERVAL) != 0 {
             return;
         }
         let Some(nbt) = self.world.ticker_nbt(pos, TickerKind::TrialSpawner) else {
@@ -808,7 +812,7 @@ impl Game {
             Sound::BLOCKS,
         );
         if let Some(nbt) = self.world.ticker_nbt_mut(pos, TickerKind::TrialSpawner) {
-            nbt.insert("cooldown_ends_at", now + ITEM_INTERVAL);
+            nbt.insert("cooldown_ends_at", now.saturating_add(ITEM_INTERVAL));
         }
     }
 
