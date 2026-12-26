@@ -1791,7 +1791,7 @@ fn simultaneous_hits_keep_both_pack_attackers() {
         "minecraft:bee",
         "minecraft:zombified_piglin",
     ] {
-        for warmup in [1, 2] {
+        for (warmup, leaves) in [(1, false), (2, false), (1, true), (2, true)] {
             let game = arena.game();
             game.entities.remove_where(|_, _| true);
             let mut pair = Vec::new();
@@ -1820,9 +1820,15 @@ fn simultaneous_hits_keep_both_pack_attackers() {
                 assert_eq!(mob.goal_target, game.players[first].entity_id, "{kind}");
                 assert_eq!(crate::entity::mob::anger(mob).is_some(), i >= first);
             }
+            // Once its own attacker is out of reach, the pack's is left.
+            let left = first == 1 && leaves;
+            if left {
+                game.players[0].game_mode = GameMode::Spectator;
+            }
             game.tick();
             for (i, &slot) in pair.iter().enumerate() {
                 let mob = game.entities.mob(slot);
+                let i = if left { 1 } else { i };
                 assert_eq!(mob.goal_target, game.players[i].entity_id, "{kind}");
                 assert_eq!(
                     crate::entity::mob::anger(mob).unwrap().target,
