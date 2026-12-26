@@ -1765,7 +1765,7 @@ impl Game {
             }
             self.attack_criteria(
                 source,
-                None,
+                super::advancements::Victim::Player(index),
                 kind.registry_name(),
                 attack.direct,
                 amount,

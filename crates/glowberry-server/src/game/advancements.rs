@@ -19,6 +19,12 @@ use glowberry_protocol::{
 pub(super) use predicates::{Event, block, in_sight, properties};
 use smallvec::SmallVec;
 
+#[derive(Clone, Copy)]
+pub(super) enum Victim {
+    Player(usize),
+    Entity(crate::entity::Slot),
+}
+
 pub(super) struct Progress {
     #[cfg(test)]
     pub filled_bucket: bool,
@@ -570,7 +576,7 @@ impl Game {
     pub(super) fn attack_criteria(
         &mut self,
         index: usize,
-        mob: Option<crate::entity::Slot>,
+        victim: Victim,
         source: &str,
         direct: Option<i32>,
         amount: f32,
@@ -581,7 +587,7 @@ impl Game {
             .map(|slot| self.entities.description(slot).0)
             .unwrap_or("minecraft:player");
         let event = || Event {
-            mob,
+            victim: Some(victim),
             entity: Some("minecraft:player"),
             damage: Some(source),
             direct: Some(direct),
@@ -590,16 +596,17 @@ impl Game {
         };
         self.trigger(index, "minecraft:player_hurt_entity", event());
         if killed {
-            let kind = mob.map_or("minecraft:player", |slot| {
-                self.entities.mob(slot).type_id.name()
-            });
+            let kind = match victim {
+                Victim::Player(_) => "minecraft:player",
+                Victim::Entity(slot) => self.entities.mob(slot).type_id.name(),
+            };
             self.players[index]
                 .statistics
                 .kill(glowberry_data::EntityTypeId::from_name(kind).unwrap());
             self.dispatch(index, tree::for_kill(kind), event());
             // The registered captain trigger is separate from the stock
             // advancement, which tests the banner on player_killed_entity.
-            if let Some(slot) = mob
+            if let Victim::Entity(slot) = victim
                 && !tree::listeners("minecraft:voluntary_exile").is_empty()
             {
                 let victim = self.entities.mob(slot);

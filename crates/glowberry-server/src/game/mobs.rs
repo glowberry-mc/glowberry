@@ -1481,7 +1481,7 @@ impl Game {
             }
             self.attack_criteria(
                 index,
-                Some(slot),
+                super::advancements::Victim::Entity(slot),
                 source,
                 attack.direct,
                 amount,
