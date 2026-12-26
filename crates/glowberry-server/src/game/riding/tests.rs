@@ -810,6 +810,7 @@ fn drop_mob(game: &mut Game, name: &str, pos: [f64; 3], data: Compound) -> Slot 
 }
 
 fn replay_turns(game: &mut Game, trace: &str) {
+    crate::game::commands::console(game, "gamerule spawn_mobs false");
     game.world.set_day_time(18000);
     let start = [8.5, 100., 8.5];
     let floor = BlockPos::new(8, 99, 8);
@@ -905,7 +906,7 @@ fn replay_turns(game: &mut Game, trace: &str) {
                     game.unseat(game.players[0].entity_id);
                 }
             }
-            ["corpse", tick, removed, seated, at] => {
+            ["corpse", tick, removed, seated, at, teleport] => {
                 if tick == "0" {
                     game.entities.remove_where(|_, _| true);
                     let pig = game
@@ -926,10 +927,9 @@ fn replay_turns(game: &mut Game, trace: &str) {
                     seated == "true",
                     "{line}"
                 );
-                // Removal sends the rider a position correction on dismount.
                 assert_eq!(
                     game.players[0].awaiting_teleport.take().is_some(),
-                    removed == "true",
+                    teleport == "true",
                     "{line}"
                 );
                 close(game.players[0].position, at);

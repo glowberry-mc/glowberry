@@ -25,6 +25,10 @@ pub(super) static PHANTOM: MobType = MobType {
         comfort: Some(Comfort::Anywhere),
         lit_spawner: true,
         flight: Some(FlightGoal::Swoop),
+        wingbeat: Some(|mob, _| {
+            let phase = mob.ticks.wrapping_add((mob.id as u32).wrapping_mul(3));
+            phase.is_multiple_of(25).then_some(Tread::Flap(None))
+        }),
         metadata: Some(|mob, values| values.push((16, EntityData::VarInt(mob.variant.into())))),
         scale: Some(|mob| 1. + f32::from(mob.variant) * 0.15),
         read_field: Some(|mob, key, tag| {

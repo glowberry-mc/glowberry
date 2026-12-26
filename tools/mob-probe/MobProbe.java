@@ -5361,7 +5361,7 @@ public final class MobProbe {
     }
 
     // The orb accelerates towards the seat it sees on its own turn.
-    static void seatOrder(ServerLevel world, ServerPlayer player) {
+    static void seatOrder(ServerLevel world, ServerPlayer player, CombatClient client) {
         for (boolean first : List.of(true, false)) {
             var orb = first ? seatOrb(world) : null;
             var pig = fallingPig(world, player, 112);
@@ -5379,9 +5379,11 @@ public final class MobProbe {
         var pig = fallingPig(world, player, 100);
         pig.hurtServer(world, world.damageSources().generic(), 20);
         for (int tick = 0; tick < 20; tick++) {
+            client.events.clear();
             world.tick(() -> true);
             player.doTick();
-            dump.printf("corpse %d %s %s %s%n", tick, pig.isRemoved(), player.isPassenger(), vector(player.position()));
+            dump.printf("corpse %d %s %s %s %s%n", tick, pig.isRemoved(), player.isPassenger(),
+                vector(player.position()), client.events.contains("teleport"));
         }
     }
 
@@ -5481,9 +5483,17 @@ public final class MobProbe {
         server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), "time set 18000");
         for (int x = 0; x < 16; x++) for (int z = 0; z < 16; z++)
             world.setBlockAndUpdate(new BlockPos(x, 99, z), Blocks.BEDROCK.defaultBlockState());
-        var player = new CombatClient().join(world, "Seat");
+        var client = new CombatClient() {
+            @Override public void send(net.minecraft.network.protocol.Packet<?> packet,
+                    io.netty.channel.ChannelFutureListener listener, boolean flush) {
+                if (packet instanceof net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket)
+                    events.add("teleport");
+                super.send(packet, listener, flush);
+            }
+        };
+        var player = client.join(world, "Seat");
         leadOrder(world, player);
-        seatOrder(world, player);
+        seatOrder(world, player, client);
         landings(world, player);
         server.getPlayerList().remove(player);
     }
