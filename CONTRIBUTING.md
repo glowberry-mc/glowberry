@@ -63,3 +63,17 @@ cargo build --locked --release -p glowberry-server
 (cd tools/azbot && cargo build --locked --release)
 tools/azbot/run-e2e.sh walk-flat target/release/glowberry tools/azbot/target/release/azbot
 ```
+
+## Running several bot checks locally
+
+After generating the data and accepting the Minecraft EULA as described
+above, run the build and the selected modes as one foreground job.
+
+```sh
+tools/azbot/check-local.sh walk-flat hopper
+```
+
+The command builds both binaries once, then starts a fresh offline world
+for each mode. It stops on the first failure and prints the log path.
+Use the process exit status or your task runner’s completion notification
+to pick up the result. There is no need to poll the log.
