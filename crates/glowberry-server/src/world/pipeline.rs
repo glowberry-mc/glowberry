@@ -590,10 +590,7 @@ impl Pipeline {
             return None;
         }
         let mut centre = self.slots.remove(&pos)?.chunk?;
-        centre.remember_support(pos, |other, face| {
-            self.partial_chunk(ChunkPos::of_block(other))
-                .is_some_and(|chunk| chunk.supports_face(other, face))
-        });
+        centre.remember_support(pos, |other| self.partial_chunk(other));
         let mut region: Box<[Option<Box<Chunk>>; 9]> = Box::default();
         let mut borders: Box<[Option<Arc<BorderFaces>>; 9]> = Box::default();
         for (slot_idx, ((dst, border_dst), n)) in region
@@ -609,9 +606,7 @@ impl Pipeline {
                 if matches!(slot_idx, 1 | 3 | 5 | 7)
                     && let Some(neighbour) = dst
                 {
-                    neighbour.remember_support(n, |other, face| {
-                        ChunkPos::of_block(other) == pos && centre.supports_face(other, face)
-                    });
+                    neighbour.remember_support(n, |other| (other == pos).then_some(&centre));
                 }
             } else if matches!(slot_idx, 0 | 2 | 6 | 8) {
                 // Only diagonal finished neighbours need outer-face snapshots:

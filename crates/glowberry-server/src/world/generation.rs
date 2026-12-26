@@ -87,15 +87,18 @@ impl Chunk {
     /// The decoration loan ends before the game checks shapes. Ask only about
     /// marked growth facing out of the chunk. A later pass can supply neighbours
     /// that had already left the pipeline when this chunk was handed off.
-    pub(super) fn remember_support(
+    pub(super) fn remember_support<'a>(
         &mut self,
         at: ChunkPos,
-        mut supports: impl FnMut(BlockPos, Face) -> bool,
+        mut neighbour: impl FnMut(ChunkPos) -> Option<&'a Chunk>,
     ) {
         let mut found = smallvec::SmallVec::<[_; 4]>::new();
         self.unresolved_faces(at, |other, face| {
-            if supports(other, face) && !found.contains(&other) {
-                found.push(other);
+            if let Some(chunk) = neighbour(ChunkPos::of_block(other)) {
+                let answer = (other, chunk.supports_face(other, face));
+                if !found.contains(&answer) {
+                    found.push(answer);
+                }
             }
         });
         if !found.is_empty() {
@@ -121,7 +124,7 @@ impl Chunk {
                 let other = BlockPos::new(pos.x + dx, pos.y, pos.z + dz);
                 if ChunkPos::of_block(other) != at
                     && state.get_str(face.name()) == Some("true")
-                    && !proto.edge_support.contains(&other)
+                    && !proto.edge_support.iter().any(|&(pos, _)| pos == other)
                 {
                     visit(other, face.opposite());
                 }
@@ -129,7 +132,7 @@ impl Chunk {
         }
     }
 
-    pub(super) fn supports_face(&self, pos: BlockPos, face: Face) -> bool {
+    fn supports_face(&self, pos: BlockPos, face: Face) -> bool {
         supports_on(
             self.block((pos.x & 15) as usize, pos.y, (pos.z & 15) as usize),
             face,
@@ -316,10 +319,12 @@ impl World {
             let other = BlockPos::new(pos.x + dx, pos.y + dy, pos.z + dz);
             let neighbour = ChunkPos::of_block(other);
             let attached = if neighbour != at && !self.chunks.contains_key(&neighbour) {
+                // A live wall can unload after IO returns this chunk. Keep
+                // the generated face unless a neighbour ruled it out.
                 self.chunks[&at]
                     .generation
                     .as_ref()
-                    .is_some_and(|g| g.edge_support.contains(&other))
+                    .is_none_or(|g| !g.edge_support.contains(&(other, false)))
             } else {
                 supports_on(self.block(other), face.opposite())
             };

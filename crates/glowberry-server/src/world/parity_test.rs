@@ -184,6 +184,62 @@ fn edge_lichen_survives_either_promotion_order_and_restart() {
     }
 }
 
+#[test]
+fn reloaded_lichen_outlives_its_unsaved_wall() {
+    use super::{World, pipeline::Stage, tests::load_all, wait::Wait};
+    use crate::config::{Config, LevelType};
+    use glowberry_protocol::packets::block::BlockPos;
+
+    let dir = tempfile::tempdir().unwrap();
+    let config = Config {
+        world: dir.path().to_owned(),
+        level_type: LevelType::Normal,
+        generate_structures: false,
+        seed: Some(7),
+        inline_io: true,
+        ..Config::default()
+    };
+    let mut world = World::open(&config).unwrap();
+    let at = BlockPos::new(-33, 35, -12);
+    let west = ChunkPos::of_block(at);
+    let east = ChunkPos { x: -2, z: -1 };
+    load_all(&mut world, &[east]);
+
+    // Evict the decorated partial without saving the live wall.
+    world.set_views(Vec::new());
+    world.io.flush().try_recv().unwrap();
+    let mut regions = RegionStorage::new(
+        dir.path().join("dimensions/minecraft/overworld/region"),
+        Compression::default(),
+        4,
+    );
+    let bytes = regions.read(west.x, west.z).unwrap().unwrap();
+    assert!(matches!(
+        storage::read_status(&bytes),
+        Ok(storage::Status::Generating(Stage::Decorated))
+    ));
+    assert!(regions.read(east.x, east.z).unwrap().is_none());
+
+    // Let IO hand the west chunk back, then unload the wall before the
+    // game takes the reply. The pending save cannot change that reply.
+    assert!(world.chunk(west).is_none());
+    let mut wait = Wait::new("the reloaded lichen chunk");
+    let mut reply = world.io.next_loaded();
+    while reply.is_none() {
+        wait.on_world(&world);
+        world.io.drive();
+        reply = world.io.next_loaded();
+    }
+    world.unload_unless(|_| false);
+    world.install_chunks(|_| reply.take());
+    assert!(!world.chunks.contains_key(&east));
+    let state = world.block(at);
+    assert_eq!(state.block(), glowberry_data::block::GLOW_LICHEN.block());
+    assert_eq!(state.get_str("east"), Some("true"));
+    assert_eq!(world.block_light(at), 7);
+    world.shutdown();
+}
+
 /// Replay the marked block and its six neighbours before vanilla checks shapes.
 /// Keep the other chunk out of the world to exercise the first promotion.
 #[test]
@@ -232,9 +288,7 @@ fn edge_growth_matches_vanilla() {
                     .unwrap()
                     .post_processing
                     .push(local);
-                chunk.remember_support(at, |p, face| {
-                    neighbours[&ChunkPos::of_block(p)].supports_face(p, face)
-                });
+                chunk.remember_support(at, |other| neighbours.get(&other));
                 world.chunks.insert(at, chunk);
                 world.finish_generated_shapes(at);
                 assert_eq!(world.block(pos), next(), "seed {seed}, {row}");

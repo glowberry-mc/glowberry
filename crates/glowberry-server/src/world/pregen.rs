@@ -179,11 +179,7 @@ fn generate_in_order(
         let mut chunk = terrain
             .remove(&pos)
             .expect("the decoration order covers the sample");
-        chunk.remember_support(pos, |other, face| {
-            terrain
-                .get(&ChunkPos::of_block(other))
-                .is_some_and(|c| c.supports_face(other, face))
-        });
+        chunk.remember_support(pos, |other| terrain.get(&other).map(Box::as_ref));
         storage::finish_generated_rooms(&mut chunk, |room, _| match room {
             storage::Room::Flagged { chunk, .. } => order.contains(&chunk),
             storage::Room::Mineshaft { at, .. } => terrain
@@ -747,9 +743,9 @@ fn take_ordered(ready: &mut HashMap<ChunkPos, io::Loaded>, at: ChunkPos) -> Opti
     if !ready.is_empty()
         && let io::Loaded::Chunk { chunk, .. } = &mut arrival
     {
-        chunk.remember_support(at, |other, face| {
-            matches!(ready.get(&ChunkPos::of_block(other)),
-                Some(io::Loaded::Chunk { chunk, .. }) if chunk.supports_face(other, face))
+        chunk.remember_support(at, |other| match ready.get(&other) {
+            Some(io::Loaded::Chunk { chunk, .. }) => Some(chunk),
+            _ => None,
         });
     }
     Some(arrival)
