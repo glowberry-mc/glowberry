@@ -80,12 +80,11 @@ fn biome_parameters(path: &Path, out: &Path) {
         });
         let p = &entry["parameters"];
         let mut row = [0; 14];
-        for (pair, name) in row.chunks_exact_mut(2).zip(ORDER) {
-            let range = match &p[name] {
+        for (pair, name) in row.as_chunks_mut().0.iter_mut().zip(ORDER) {
+            *pair = match &p[name] {
                 Value::Array(range) => [quantise(&range[0]), quantise(&range[1])],
                 single => [quantise(single); 2],
             };
-            pair.copy_from_slice(&range);
         }
         row[12] = quantise(&p["offset"]);
         row[13] = i16::try_from(index).unwrap();
