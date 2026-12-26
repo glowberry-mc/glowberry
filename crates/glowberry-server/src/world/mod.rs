@@ -69,6 +69,7 @@ pub(crate) mod schedule;
 pub(crate) mod scheduled;
 pub(crate) mod scoreboard;
 pub(crate) mod sequences;
+mod steps;
 mod stopwatches;
 pub(crate) mod structures;
 #[cfg(test)]
@@ -622,6 +623,7 @@ pub struct World {
     /// `finish_generating` drops `GenerationData`.
     #[cfg(test)]
     population_surface_lit: HashMap<ChunkPos, [bool; 256]>,
+    step_triggers: steps::Triggers,
     listeners: vibrations::Listeners,
     catalysts: catalysts::Catalysts,
     springs: springs::Springs,
@@ -1114,6 +1116,7 @@ impl World {
             trace: None,
             #[cfg(test)]
             population_surface_lit: HashMap::new(),
+            step_triggers: steps::Triggers::default(),
             listeners: vibrations::Listeners::default(),
             catalysts: Default::default(),
             springs: Default::default(),
@@ -1645,6 +1648,9 @@ impl World {
                                 });
                             });
                         }
+                        if arrival != Arrival::Decorated {
+                            self.step_triggers.load(&self.block_rules, pos, &chunk);
+                        }
                         self.listeners.load(&self.block_rules, pos, &chunk);
                         self.catalysts.load(&self.block_rules, pos, &chunk);
                         self.springs.load(&self.block_rules, pos, &chunk);
@@ -1677,6 +1683,7 @@ impl World {
                         let empty = Chunk::empty_in(self.height);
                         // Shown empty, so no portal in it can be a way out.
                         self.portals.chunk_loaded(pos, &empty);
+                        self.step_triggers.load(&self.block_rules, pos, &empty);
                         self.chunks.insert_failed(pos, Box::new(empty));
                         pos
                     }
@@ -1714,6 +1721,9 @@ impl World {
             for &(pos, _, arrival) in &entity_chunks {
                 if arrival == Arrival::Decorated {
                     self.finish_generated_shapes(pos);
+                    // Shape updates also write directly into this chunk.
+                    self.step_triggers
+                        .load(&self.block_rules, pos, &self.chunks[&pos]);
                 }
             }
             // The first pass also settles any edits from the previous tick.
@@ -1956,6 +1966,7 @@ impl World {
     pub fn add_test_chunk(&mut self, pos: ChunkPos, biome: u16) {
         let mut chunk = Chunk::empty_in(self.height);
         chunk.fill_biome(biome);
+        self.step_triggers.load(&self.block_rules, pos, &chunk);
         self.chunks.insert(pos, Box::new(chunk));
         self.light.chunk_loaded(pos.x, pos.z);
     }
@@ -2342,6 +2353,8 @@ impl World {
             }
         }
         if old.block() != state.block() {
+            self.step_triggers
+                .changed(&self.block_rules, at, old, state);
             self.listeners.changed(&self.block_rules, pos, old, state);
             self.catalysts
                 .changed(&self.block_rules, pos, old.block(), state.block());
@@ -3003,6 +3016,7 @@ impl World {
         let unload: Vec<_> = self.chunks.keys().filter(|&p| !keep(p)).collect();
         for pos in unload {
             self.ticking.remove(&pos);
+            self.step_triggers.unload(pos);
             self.listeners.unload(pos);
             self.catalysts.unload(pos);
             self.chunks.unload(pos, self.time);
