@@ -127,12 +127,15 @@ impl Progress {
         let visible = self.visibility();
         let mut added = Vec::new();
         let mut removed = Vec::new();
-        for i in 0..tree::count() as u16 {
-            match (self.visible.has(i) && !reset, visible.has(i)) {
-                (true, false) => removed.push(i),
-                (false, true) => added.push(i),
-                _ => {}
-            }
+        if reset {
+            visible.ones().for_each(|i| added.push(i));
+        } else {
+            visible
+                .difference(&self.visible)
+                .for_each(|i| added.push(i));
+            self.visible
+                .difference(&visible)
+                .for_each(|i| removed.push(i));
         }
         self.changed.retain(|&i| visible.has(i));
         self.changed.extend_from_slice(&added);
