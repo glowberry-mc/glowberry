@@ -50,6 +50,16 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ${{ vars.CI_RUNNER || 'blacksmith-8vcpu-ubuntu-2404' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [lint, standalone, embedded, game, workspace, admin, remote]
+    # Each runner builds once from scratch. Keep debug assertions and overflow
+    # checks, but skip incremental state and debug symbols for these CI builds.
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
     steps:
       - uses: actions/checkout@v4
 
@@ -57,6 +67,7 @@ jobs:
         run: rustup toolchain install --profile minimal --component clippy,rustfmt --target wasm32-unknown-unknown
 
       - name: Check formatting
+        if: matrix.suite == 'lint'
         run: |
           cargo fmt --all --check
           cargo fmt --manifest-path tools/glowberry-plugc/Cargo.toml --check
@@ -83,6 +94,7 @@ jobs:
       # The probes aren't built by Cargo, so check they still compile against
       # the server jar datagen just fetched.
       - name: Compile the Java tools
+        if: matrix.suite == 'lint'
         run: |
           data=data/datagen-work
           classpath="$(find "$data/versions" -name 'server-*.jar' -print -quit):$(find "$data/libraries" -name '*.jar' | sort | paste -sd :)"
@@ -91,12 +103,14 @@ jobs:
           done
 
       - name: Check the server's default features and run Clippy
+        if: matrix.suite == 'lint'
         run: |
           cargo tree --locked --workspace \
             --invert glowberry-server --depth 0 --format '{f}' | grep -Fx 'default,plugins'
           cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: Check the standalone block simulator
+        if: matrix.suite == 'standalone'
         run: |
           cargo clippy --locked -p glowberry-block-updates -p glowberry-server --no-default-features --all-targets -- -D warnings
           if cargo tree --locked --target wasm32-unknown-unknown -p glowberry-block-updates | grep 'glowberry-server '; then
@@ -107,6 +121,7 @@ jobs:
 
       # Bare wasm also catches accidental dependencies on a host RNG.
       - name: Build the embedded libraries
+        if: matrix.suite == 'embedded'
         run: |
           cargo build --locked --target wasm32-unknown-unknown \
             -p glowberry-bake -p glowberry-terrain -p glowberry-features -p glowberry-structures \
@@ -114,6 +129,7 @@ jobs:
           cargo build --locked --target wasm32-unknown-unknown -p glowberry-server --lib --no-default-features --features embedded
 
       - name: Run the standalone block simulator without host imports
+        if: matrix.suite == 'standalone'
         run: |
           cargo build --locked -p glowberry-block-updates --target wasm32-unknown-unknown --release
           node <<'JS'
@@ -125,6 +141,7 @@ jobs:
           JS
 
       - name: Build the embedded server for WASI and test it natively
+        if: matrix.suite == 'embedded'
         run: |
           rustup target add wasm32-wasip1
           cargo check --locked -p glowberry-server --all-features
@@ -134,39 +151,56 @@ jobs:
           cargo test --locked -p glowberry-server --no-default-features --features embedded --lib embedded
 
       - name: Check the compiler helper and example plugin
+        if: matrix.suite == 'lint'
         run: |
           cargo clippy --locked --manifest-path tools/glowberry-plugc/Cargo.toml --all-targets -- -D warnings
           cargo build --locked --target wasm32-unknown-unknown -p glowberry-rtp
           cargo check --locked -p glowberry-server --no-default-features
 
       - name: Record vanilla loot
+        if: matrix.suite == 'game' || matrix.suite == 'workspace'
         run: tools/run-java.sh tools/loot-probe/LootProbe.java "$RUNNER_TEMP/loot"
 
       - name: Run tests
+        if: matrix.suite == 'game' || matrix.suite == 'workspace'
         # The integration tests already build the server. Use the same source
         # settings as the release workflow so the scan covers mod build inputs.
         env:
           GLOWBERRY_LOOT_TRACE: ${{ runner.temp }}/loot
           GLOWBERRY_BUILD_SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}.git
           GLOWBERRY_BUILD_SOURCE_REV: ${{ github.sha }}
-        run: cargo test --locked --workspace
+        # Complementary libtest filters cover every crate, including new tests.
+        run: |
+          if [[ ${{ matrix.suite }} == game ]]; then
+            cargo test --locked --workspace game::
+          else
+            cargo test --locked --workspace -- --skip game::
+          fi
+
+      - name: Build the server for vanilla comparisons
+        if: matrix.suite == 'admin' || matrix.suite == 'remote'
+        run: cargo build --locked -p glowberry-server --bin glowberry
 
       - name: Compare game modes with vanilla
+        if: matrix.suite == 'admin'
         run: |
           python3 tools/admin-probe/modes.py "$RUNNER_TEMP/modes"
           GLOWBERRY_MODE_TRACE="$RUNNER_TEMP/modes" python3 tools/admin-probe/modes.py target/debug/glowberry
 
       - name: Compare game rules with vanilla
+        if: matrix.suite == 'admin'
         run: |
           python3 tools/admin-probe/gamerules.py "$RUNNER_TEMP/gamerules"
           GLOWBERRY_GAMERULE_TRACE="$RUNNER_TEMP/gamerules" python3 tools/admin-probe/gamerules.py target/debug/glowberry
 
       - name: Compare remote administration with vanilla
+        if: matrix.suite == 'remote'
         run: |
           python3 tools/remote-probe/remote.py "$RUNNER_TEMP/remote"
           GLOWBERRY_REMOTE_TRACE="$RUNNER_TEMP/remote" python3 tools/remote-probe/remote.py target/debug/glowberry
 
       - name: Check the server for embedded generator output
+        if: matrix.suite == 'workspace'
         run: python3 .github/scripts/check-release-data.py target/debug/glowberry
 
   # Pushes to main only run the checks: the pull request already ran the rest
