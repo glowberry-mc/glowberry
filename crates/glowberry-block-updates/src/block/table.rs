@@ -1,6 +1,6 @@
 use super::{
     Behaviour, Host, Interact, ItemAction, ItemPlacement, Support, SupportShape, shape,
-    vanilla::{Family, bears_up, family, forced_solid, item_placement, streams, support},
+    vanilla::{Family, bears_up, family, forced_solid, item_placements, streams, support},
 };
 use glowberry_data::{BlockId, BlockState, ItemId, StaticRegistry, property::Direction, tags};
 /// Vanilla data the families read, looked up once.
@@ -118,10 +118,7 @@ impl<W: Host> Table<W> {
                 rules.set_bubble_base(BlockId(block), drag);
             }
         }
-        for index in 0..items.entries.len() {
-            let item = ItemId(index as u16);
-            rules.register_item(item, item_placement(item, blocks.entries.len()));
-        }
+        item_placements(blocks.entries, &mut rules.items);
         rules
     }
     pub fn connection_exception(&self, state: BlockState) -> bool {
