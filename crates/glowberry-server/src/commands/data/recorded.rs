@@ -260,7 +260,9 @@ fn known(mode: &str, kind: &str, line: &str) -> bool {
             let path = line.rsplit(' ').next().unwrap();
             let first = path.trim_start_matches('{').split([':', '.', '[']).next();
             first.is_some_and(|key| {
-                UNKEPT_IN_BLOCKS.contains(&key) || unkept_by(kind).contains(&key)
+                (UNKEPT_IN_BLOCKS.contains(&key)
+                    && !(kind == "chest" && matches!(key, "Lock" | "Nonsense" | "a")))
+                    || unkept_by(kind).contains(&key)
             })
         }
         _ if mode.starts_with("comparators") => {
