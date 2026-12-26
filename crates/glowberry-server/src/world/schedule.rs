@@ -116,39 +116,44 @@ impl World {
         }
         let schedule = &mut self.state_mut().schedule;
         let events = &mut schedule.events;
-        let mut index = if events.back().is_none_or(|event| event.at < at) {
+        // Insert after this tick's other events. A replacement has already
+        // removed every occurrence of the name.
+        let index = if events.back().is_none_or(|event| event.at <= at) {
             events.len()
         } else {
-            events.partition_point(|event| event.at < at)
+            events.partition_point(|event| event.at <= at)
         };
-        // Check only this tick, keeping new arrivals behind their peers.
-        for event in events.range(index..) {
-            if event.at != at {
-                break;
-            }
-            if event.name.as_ref() == name {
+        if !replace && index > 0 && events[index - 1].at == at {
+            let start = events.partition_point(|event| event.at < at);
+            if events
+                .range(start..index)
+                .any(|event| event.name.as_ref() == name)
+            {
                 return;
             }
-            index += 1;
         }
-        events.insert(
-            index,
-            Event {
-                name: name.into(),
-                at,
-            },
-        );
+        let name = name.into();
+        events.insert(index, Event { name, at });
         schedule.changed = true;
     }
 
     /// Drops every schedule under this name and says how many there were.
     pub(crate) fn unschedule(&mut self, name: &str) -> usize {
         let schedule = &mut self.state_mut().schedule;
-        let before = schedule.events.len();
-        schedule.events.retain(|event| event.name.as_ref() != name);
-        let dropped = before - schedule.events.len();
-        schedule.changed |= dropped != 0;
-        dropped
+        let events = &mut schedule.events;
+        let matches = |event: &Event| event.name.as_ref() == name;
+        let Some(first) = events.iter().position(matches) else {
+            return 0;
+        };
+        schedule.changed = true;
+        // For a single match the deque can move just the shorter side.
+        if !events.range(first + 1..).any(matches) {
+            events.remove(first);
+            return 1;
+        }
+        let before = events.len();
+        events.retain(|event| !matches(event));
+        before - events.len()
     }
 
     /// The next function whose time has come.

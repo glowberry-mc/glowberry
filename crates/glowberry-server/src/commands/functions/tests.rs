@@ -386,10 +386,12 @@ fn scheduled_functions_keep_their_order_across_a_restart() {
     game.world.schedule_function("t:a", at, false);
     assert!(game.world.scheduled().eq(["t:b", "t:a", "#t:c", "t:a"]));
     game.world.schedule_function("t:a", at, true);
+    assert!(game.world.scheduled().eq(["t:b", "#t:c", "t:a"]));
+    game.world.schedule_function("t:b", at, true);
     game.shutdown();
 
     let game = crate::game::entity_chunks::tests::open_game(dir.path());
-    assert!(game.world.scheduled().eq(["t:b", "#t:c", "t:a"]));
+    assert!(game.world.scheduled().eq(["#t:c", "t:a", "t:b"]));
     game.shutdown();
 }
 
