@@ -180,14 +180,15 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
     };
     let (recipes, learnable) = bake_recipes(&capture, files, out)?;
     let advancements = bake_advancements(&capture, &learnable, out)?;
-    let sources = out.try_section(|out| bake_sources(capture, out))?;
+    let mut trade_index = std::collections::HashMap::new();
     let definitions = out.try_section(|out| definitions::bake(source, out))?;
     let (trades, trade_values) = out.try_section_pair(|records, values| {
         Ok((
-            gameplay::villagers::bake_trades(source, records, values)?,
+            gameplay::villagers::bake_trades(source, records, values, &mut trade_index)?,
             0,
         ))
     })?;
+    let sources = out.try_section(|out| bake_sources(capture, trade_index, out))?;
     let villager_schedule =
         out.try_section(|out| gameplay::villagers::bake_schedule(source, out))?;
     let spawning = gameplay::spawning::Sections::bake(source, &mut reader, out)?;
@@ -245,7 +246,11 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
 }
 
 /// The browser build has no packs, so it doesn't carry the files.
-fn bake_sources(capture: Capture<'_>, out: &mut Writer) -> Result<Span<u8>, Error> {
+fn bake_sources(
+    capture: Capture<'_>,
+    trade_index: std::collections::HashMap<String, u32>,
+    out: &mut Writer,
+) -> Result<Span<u8>, Error> {
     if cfg!(target_arch = "wasm32") {
         return Ok(out.slice(&[]));
     }
@@ -263,7 +268,21 @@ fn bake_sources(capture: Capture<'_>, out: &mut Writer) -> Result<Span<u8>, Erro
             }
         }
     }
-    Ok(out.slice(&capture.finish().pack()))
+    for dir in ["trade_set", "tags/villager_trade"] {
+        for file in capture.resources(dir)? {
+            capture.read(&file.path).map_err(failed)?;
+        }
+    }
+    // Trade tags can refer to any stock offer. Keep just its index into
+    // the baked records in the deflated sources, never a second copy.
+    let mut files = capture.finish().into_files();
+    for (name, index) in trade_index {
+        files.insert(
+            glowberry_bake::resource_path("villager_trade", &name),
+            index.to_le_bytes().to_vec(),
+        );
+    }
+    Ok(out.slice(&glowberry_bake::MemorySource::new(files).pack()))
 }
 
 /// Where a registry's tag files are, under each namespace.

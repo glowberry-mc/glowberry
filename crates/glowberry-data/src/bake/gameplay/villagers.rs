@@ -96,9 +96,9 @@ const ACTIVITIES: [(&str, Activity); 5] = [
 
 type TradeSets = [(&'static str, [TradeSet; 5])];
 
-pub(crate) fn trade_data() -> &'static TradeSets {
-    static DATA: OnceLock<&TradeSets> = OnceLock::new();
-    DATA.get_or_init(|| {
+pub(crate) fn trade_data() -> (&'static TradeSets, &'static [Trade]) {
+    static DATA: OnceLock<(&TradeSets, &[Trade])> = OnceLock::new();
+    *DATA.get_or_init(|| {
         let data = crate::bake::section_data(|root| root.trades);
         let values = crate::bake::section(|root| root.trade_values);
         let root = data.root();
@@ -170,7 +170,8 @@ pub(crate) fn trade_data() -> &'static TradeSets {
             .collect::<Vec<_>>()
             .leak();
         let mut sets = Decoded::default();
-        data.slice(root.sets)
+        let professions = data
+            .slice(root.sets)
             .iter()
             .map(|r| {
                 (
@@ -188,7 +189,8 @@ pub(crate) fn trade_data() -> &'static TradeSets {
                 )
             })
             .collect::<Vec<_>>()
-            .leak()
+            .leak();
+        (professions, trades)
     })
 }
 
@@ -222,10 +224,10 @@ pub(in crate::bake) fn bake_trades(
     source: &dyn Source,
     out: &mut Writer,
     values: &mut Writer,
+    index: &mut HashMap<String, u32>,
 ) -> Result<TradeRoot, Error> {
     let mut tags = OrderedTags::default();
     let mut modifier_tags = OrderedTags::default();
-    let mut index = HashMap::new();
     let mut trades = Vec::new();
     let mut professions = Vec::new();
     let resources = source.resources("trade_set")?;
@@ -244,7 +246,7 @@ pub(in crate::bake) fn bake_trades(
         let mut sets = [SetRecord::zeroed(); 5];
         for (level, set) in sets.iter_mut().enumerate() {
             let suffix = if profession == "minecraft:wandering_trader" {
-                let Some(name) = ["buying", "uncommon", "common"].get(level).copied() else {
+                let Some(name) = crate::villagers::WANDERING_SETS.get(level).copied() else {
                     set.sequence = values.str_shared("");
                     set.trades = out.slice_shared(&[] as &[u32]);
                     continue;

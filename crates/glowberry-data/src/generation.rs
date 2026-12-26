@@ -18,6 +18,7 @@ pub(crate) struct Generation<'a> {
     /// `None` while the stock image's own sections serve.
     pub recipes: Option<&'static RecipeViews>,
     pub advancements: Option<&'static AdvancementViews>,
+    pub trades: Option<&'static crate::villagers::Book>,
     /// What packs say about loot tables, predicates, item modifiers and
     /// number providers. `None` while they say nothing.
     pub definitions: Option<&'static Definitions<'static>>,
@@ -27,6 +28,7 @@ pub(crate) static BAKED: Generation<'static> = Generation {
     tags: crate::TAGS,
     recipes: None,
     advancements: None,
+    trades: None,
     definitions: None,
 };
 
