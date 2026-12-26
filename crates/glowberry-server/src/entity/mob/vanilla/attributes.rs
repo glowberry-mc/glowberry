@@ -66,7 +66,7 @@ impl Mob {
         })
     }
 
-    pub(in crate::entity::mob) fn step_height(&self) -> f64 {
+    pub(crate) fn step_height(&self) -> f64 {
         if let Some(height) = self.ty.attribute_base(Attribute::StepHeight) {
             return height;
         }

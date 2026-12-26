@@ -645,6 +645,7 @@ fn read_item(nbt: &Compound, base: Base) -> Option<DroppedItem> {
             base: base.pos,
             velocity: base.velocity,
             on_ground: base.on_ground,
+            ticks: 1,
             ..SyncState::default()
         },
         saved: SavedFields::read(

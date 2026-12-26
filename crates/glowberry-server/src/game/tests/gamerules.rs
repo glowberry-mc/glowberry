@@ -2568,7 +2568,6 @@ fn hook_only_neutral_mob_angers_from_hit() {
             }),
             ranged: None,
             burns_in_daylight: false,
-            water_breathing: false,
             baby: None,
             armour: 0.0,
             experience: 0,

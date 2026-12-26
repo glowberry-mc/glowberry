@@ -4,6 +4,7 @@ pub const NAME: &str = "minecraft:phantom";
 pub(super) static PHANTOM: MobType = MobType {
     attributes: &[(Attribute::AttackDamage, 2.)],
     translation: "entity.minecraft.phantom",
+    navigation: &navigation::HEAVY_GROUND,
     max_health: 20.,
     width: 0.9_f32 as f64,
     height: 0.5,

@@ -6,6 +6,7 @@ pub use bucket::{Contents, catch, release};
 mod movement;
 pub(super) const WATER: movement::Water = movement::Water::FISH;
 pub(super) const AMPHIBIOUS: movement::Water = movement::Water::AXOLOTL;
+pub(super) const UNDEAD: movement::Water = movement::Water::DROWNED;
 pub(super) const ON_SHORE: movement::Water = movement::Water::SHORE;
 pub(super) const OFF_BEACH: movement::Water = movement::Water::BEACH;
 pub(super) const OPEN_SEA: movement::Water = movement::Water::SEA;
@@ -72,12 +73,13 @@ pub enum SwimGoal {
     Hunt,
 }
 
-/// Where a swimmer catches its breath.
+/// What a swimmer breathes.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Breath {
+    /// Water. It dries out on land.
     Water,
-    Surface,
-    Anywhere,
+    /// Air. The `can_breathe_under_water` tag spares it the trips to the surface.
+    Air,
 }
 
 pub struct Resentment {
@@ -113,6 +115,11 @@ pub struct Swimmer {
     pub land_pace: fn(f64) -> f64,
     /// Acceleration of an amphibian in water at speed 1.
     pub stroke: f64,
+    /// How hard water pushes it up.
+    pub lift: f64,
+    /// Looks straight ahead, so its nose only ever tips as far as it can in a
+    /// tick.
+    pub level: bool,
     pub breath: Breath,
     /// Turns on whoever hits it.
     pub resents: Option<Resentment>,
@@ -145,7 +152,9 @@ pub const FISH: Swimmer = Swimmer {
     tracking_range: 64.,
     stroll: 20,
     land_pace: |speed| speed * 0.075,
-    stroke: 0.048,
+    stroke: 0.025,
+    lift: 0.005,
+    level: false,
     breath: Breath::Water,
     resents: None,
     adult: None,
@@ -291,6 +300,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
             school: None,
             goal: SwimGoal::Hunt,
             amphibious: true,
+            lift: 0.,
             growth: Growth::Ageable,
             tracking_range: 160.,
             stroll: 4,

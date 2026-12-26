@@ -28,7 +28,7 @@ use uuid::Uuid;
 use super::{
     FIRST_MOB,
     current::Immersion,
-    physics::{self, BubbleContact, BubbleSurfaces, Terrain},
+    physics::{self, BlockContact, BubbleSurfaces, Terrain},
     saved,
 };
 use crate::{rng::Rng, vitals::DamageKind};
@@ -855,7 +855,8 @@ pub struct MobHooks {
     pub raised: Option<fn(&mut Mob, u128)>,
     /// Runs as a baby grows up.
     pub grown: Option<fn(&mut Mob)>,
-    /// Whether it can stay under water for as long as it likes.
+    /// Whether it can stay under water for as long as it likes, for one that
+    /// isn't in the `can_breathe_under_water` tag.
     pub holds_breath: Option<fn(&Mob) -> bool>,
     /// Damage that sets it off in place of harming it. Returns whether it did.
     pub(crate) kindled: Option<fn(&mut crate::game::Game, super::Slot, DamageKind) -> bool>,
@@ -885,6 +886,22 @@ pub struct MobHooks {
     /// Advances powder snow exposure and returns the replacement and level event.
     pub snow_conversion: Option<SnowConversion>,
     pub lava_walker: bool,
+    /// How fast each stroke throws it up in lava, instead of the usual paddling.
+    pub lava_leap: Option<fn(&Mob) -> f64>,
+    /// Paddles in fluid deeper than this, even if it walks along the bottom.
+    /// The rest go by their height.
+    pub treads: Option<fn(&Mob) -> f64>,
+    /// How deep water has to be before it paddles, if not deep enough to lift
+    /// it off its feet.
+    pub paddles_from: Option<f64>,
+    /// Told each tick in a fluid whether it wants to paddle, and says whether
+    /// it does.
+    pub stroke: Option<fn(&mut Mob, bool) -> bool>,
+    /// How hard it jumps in fluid too shallow to lift it, if its jump strength
+    /// doesn't say.
+    pub spring: Option<f64>,
+    /// Decides whether to paddle on every tick, not on every other one.
+    pub alert: bool,
     /// How long a hit keeps it running.
     pub panic_ticks: u8,
     /// The only damage it runs from. Otherwise walkers run from any and
@@ -940,8 +957,7 @@ pub struct MobHooks {
     /// Only its kind of floor and the light matter where it spawns, whatever
     /// else is there as long as it fits.
     pub spawns_anywhere: bool,
-    /// Berry bushes neither slow nor scratch it, and its routes go straight
-    /// through whatever pricks.
+    /// Berry bushes neither slow nor scratch it.
     pub ignores_bushes: bool,
     /// Only looks for a target in the dark, sometimes gives one up in bright
     /// light and turns on a player who hurts it, as spiders do.
@@ -1055,7 +1071,6 @@ pub enum AttackGoal {
 pub struct Hop {
     pub delay_factor: u8,
     pub jump_per_size: f64,
-    pub lava_jump: Option<(f64, f64)>,
     pub smallest_attacker: i32,
     pub damage_bonus: f32,
     pub jump: [&'static str; 2],
@@ -1188,6 +1203,12 @@ impl MobHooks {
         water_conversion: None,
         snow_conversion: None,
         lava_walker: false,
+        lava_leap: None,
+        treads: None,
+        paddles_from: None,
+        stroke: None,
+        spring: None,
+        alert: false,
         panic_ticks: 100,
         flees_from: None,
         hatching: None,
@@ -2228,7 +2249,10 @@ impl Mob {
     /// Whether fluid this deep lifts the mob off its feet. It takes nothing to
     /// float the smallest ones.
     fn afloat(&self, depth: f64) -> bool {
-        depth > FLOAT_DEPTH || self.dimensions()[2] < FLOAT_DEPTH
+        match self.ty.hooks.treads {
+            Some(least) => depth > least(self),
+            None => depth > FLOAT_DEPTH || self.dimensions()[2] < FLOAT_DEPTH,
+        }
     }
 
     #[cfg(test)]
@@ -2253,7 +2277,7 @@ impl Mob {
         {
             self.fall = 0.;
         } else if self.on_ground {
-            self.land(terrain, dy, false, &mut result);
+            self.land(terrain, [0., dy, 0.], false, &mut result);
         } else if dy < 0. {
             self.fall -= dy;
         }
@@ -2310,12 +2334,27 @@ impl Mob {
         Some(tread)
     }
 
-    fn landing_rule(&self, terrain: &dyn Terrain) -> crate::block::LandingRule {
-        let [x, y, z] = self.pos;
-        terrain.landing_rule(terrain.block(block_at([x, y - 0.2, z])))
+    /// Whether it does without air under water.
+    fn breathes_water(&self) -> bool {
+        glowberry_data::tags::entity_type::CAN_BREATHE_UNDER_WATER.contains(self.type_id.0)
+            || self.ty.hooks.holds_breath.is_some_and(|holds| holds(self))
     }
 
-    fn land(&mut self, terrain: &dyn Terrain, dy: f64, in_lava: bool, result: &mut MobTick) {
+    /// The rule of the block that holds it up, having moved by `delta`.
+    fn landing_rule(&self, terrain: &dyn Terrain, delta: [f64; 3]) -> crate::block::LandingRule {
+        let floor = physics::footing(terrain, &self.bbox(), Some(delta), physics::CONTACT);
+        terrain.landing_rule(floor)
+    }
+
+    /// `delta` is the way it moved, or fell since it last touched water.
+    fn land(
+        &mut self,
+        terrain: &dyn Terrain,
+        delta: [f64; 3],
+        in_lava: bool,
+        result: &mut MobTick,
+    ) {
+        let dy = delta[1];
         // Entering a bush and landing can be the same move. Only that
         // move still counts towards damage and trampling.
         if self.fall > 0.0 && !self.ty.hooks.ignores_bushes && terrain.in_berry_bush(self.bbox()) {
@@ -2333,7 +2372,7 @@ impl Mob {
         self.fall = 0.0;
         let landing = crate::vitals::Landing {
             distance,
-            rule: self.landing_rule(terrain),
+            rule: self.landing_rule(terrain, delta),
         };
         result.landing = Some(landing);
         if self.ty.fall_damage && !in_lava {
@@ -2416,12 +2455,8 @@ impl Mob {
         if let Some(kind) = swimmer {
             use vanilla::aquatic::Breath;
             let breathes = match kind.breath {
-                Breath::Anywhere => true,
-                Breath::Surface => !physics::eyes_in_water(terrain, eye),
-                Breath::Water => {
-                    wet || self.ty.hostile.as_ref().is_some_and(|h| h.water_breathing)
-                        || (kind.amphibious && terrain.rains_at(block_at(self.pos)))
-                }
+                Breath::Air => !physics::eyes_in_water(terrain, eye) || self.breathes_water(),
+                Breath::Water => wet || (kind.amphibious && terrain.rains_at(block_at(self.pos))),
             };
             if breathes {
                 self.air = kind.air;
@@ -2439,14 +2474,9 @@ impl Mob {
             }
         } else if wet
             && !self.effects.breathes_underwater()
-            && !self
-                .ty
-                .hostile
-                .as_ref()
-                .is_some_and(|hostile| hostile.water_breathing)
-            && !self.ty.hooks.holds_breath.is_some_and(|holds| holds(self))
             && physics::eyes_in_water(terrain, eye)
             && crate::block::bubble::drag(terrain.block(block_at(eye))).is_none()
+            && !self.breathes_water()
         {
             if self.effects.level("minecraft:breath_of_the_nautilus") == 0 {
                 self.air = self.air.saturating_sub(1);
@@ -2475,10 +2505,21 @@ impl Mob {
         let roosts = self.ty.hooks.flight == Some(FlightGoal::Roost);
         let skip_travel = idle || self.vehicle != 0 && !roosts && !dangles;
         if idle && self.vehicle == 0 {
-            if self.ty.hooks.lifeless {
+            if !self.ty.hooks.holds_station {
                 around.carry(&mut self.vel);
             }
             self.clear_small_motion();
+            if self.health > 0.0 {
+                if let Some(kind) = swimmer.filter(|kind| kind.jet) {
+                    if wet {
+                        kind.drift(terrain, self, rng);
+                    } else {
+                        self.vel = [0., (self.vel[1] - 0.08) * f64::from(0.98_f32), 0.];
+                    }
+                }
+                let in_lava = self.ty.hooks.lava_walker && around.lava().is_some();
+                self.keep_up(in_lava && !self.treads_lava(terrain));
+            }
         }
         let reported = matches!(drive, Some(super::riding::Drive::Reported));
         if reported {
@@ -2562,7 +2603,7 @@ impl Mob {
                     target,
                     step,
                     eye_height,
-                    around.water(),
+                    Some(&around),
                     ground_friction,
                     rng,
                 )
@@ -2667,13 +2708,14 @@ impl Mob {
                 moved = stepped;
             } else if springs
                 && !around.water().is_some_and(|depth| self.afloat(depth))
-                && step.is_some_and(|step| step.point[1] > self.pos[1] + height)
+                && step.is_some_and(|step| self.must_climb(&step))
             {
                 self.vel[1] = 0.42 + 0.1 * f64::from(self.effects.level("minecraft:jump_boost"));
                 moved = collide(terrain, &b, self.vel);
             }
         }
-        let down = self.vel[1];
+        let wanted = self.vel;
+        let down = wanted[1];
         self.on_ground = moved.landed(down);
         moved.apply_to(&mut self.pos, self.vel);
         // Water breaks a fall as soon as the mob reaches it.
@@ -2708,13 +2750,15 @@ impl Mob {
                 self.vel[axis] *= -bounce;
             }
         }
-        let in_lava =
-            self.ty.hooks.lava_walker && physics::fluid_over(terrain, self.pos) == Some(false);
+        // It treads lava it has just reached, but only rises through lava it
+        // was in before it moved.
+        let was_in_lava = self.ty.hooks.lava_walker && around.lava().is_some();
+        let in_lava = was_in_lava
+            || self.ty.hooks.lava_walker && physics::fluid_over(terrain, self.pos) == Some(false);
+        let mut on_lava = false;
         if in_lava {
-            let mut above = block_at(self.pos);
-            above.y += 1;
-            self.on_ground |= self.pos[1].rem_euclid(1.0) >= physics::LAVA_FLOOR
-                && !physics::is_lava(terrain.block(above));
+            on_lava = self.treads_lava(terrain);
+            self.on_ground |= on_lava;
             self.fall = 0.0;
         }
         let pushing = moved.collided[0] || moved.collided[2];
@@ -2732,13 +2776,15 @@ impl Mob {
             result.tread = self.tread(terrain, moved.delta, &around);
         }
         if self.on_ground {
-            self.land(terrain, descent, in_lava, &mut result);
+            let [dx, _, dz] = moved.delta;
+            self.land(terrain, [dx, descent, dz], in_lava, &mut result);
             let gravity = if has_slow_falling { 0.01 } else { gravity };
-            if moved.landed(down) && !stuck && down <= -gravity {
+            if moved.landed(down) && !stuck && down < -gravity {
                 // Slow Falling can rebound again without leaving the surface.
-                let rule = result
-                    .landing
-                    .map_or_else(|| self.landing_rule(terrain), |landing| landing.rule);
+                let rule = result.landing.map_or_else(
+                    || self.landing_rule(terrain, moved.delta),
+                    |landing| landing.rule,
+                );
                 let [bounce, keeps] = handling
                     .as_ref()
                     .map_or([0., f64::from(0.98_f32)], |h| [h.bounce, h.upwards]);
@@ -2855,7 +2901,41 @@ impl Mob {
                 self.vel[1] = f64::from(0.3_f32);
             }
         }
-        if in_lava && !self.on_ground {
+        if self.health > 0.0 {
+            let contact = BlockContact::apply(
+                terrain,
+                self.bbox(),
+                [moved.delta, wanted],
+                self.on_ground,
+                &mut self.vel,
+            );
+            if contact.submerged {
+                self.fall = 0.0;
+            } else if contact.slid {
+                self.fall = -moved.delta[1];
+            }
+            result.bubble_surfaces = contact.surfaces;
+        }
+        self.keep_up(was_in_lava && !on_lava);
+        if result.damage.is_none() {
+            self.advance_life(rng, &mut result);
+        }
+        result
+    }
+
+    /// Whether a mob that walks on lava stands on top of it.
+    fn treads_lava(&self, terrain: &dyn Terrain) -> bool {
+        let feet = block_at(self.pos);
+        let above = BlockPos::new(feet.x, feet.y + 1, feet.z);
+        self.pos[1].rem_euclid(1.0) >= physics::LAVA_FLOOR
+            && physics::is_lava(terrain.block(feet))
+            && !physics::is_lava(terrain.block(above))
+    }
+
+    /// What a mob's body does to stay up, with or without a will: rising
+    /// through lava it walks on, or fluttering down.
+    fn keep_up(&mut self, sunk_in_lava: bool) {
+        if sunk_in_lava {
             self.vel = self.vel.map(|v| v * 0.5);
             self.vel[1] += 0.05;
         }
@@ -2865,17 +2945,6 @@ impl Mob {
         {
             self.vel[1] *= scale;
         }
-        if self.health > 0.0 {
-            let contact = BubbleContact::apply(terrain, self.bbox(), moved.delta, &mut self.vel[1]);
-            if contact.submerged {
-                self.fall = 0.0;
-            }
-            result.bubble_surfaces = contact.surfaces;
-        }
-        if result.damage.is_none() {
-            self.advance_life(rng, &mut result);
-        }
-        result
     }
 
     pub fn clear_small_motion(&mut self) {
@@ -2962,6 +3031,14 @@ impl Mob {
         }
     }
 
+    /// Paddles on the next tick without thinking about it, as a recorded mob
+    /// told to jump does.
+    #[cfg(test)]
+    pub(crate) fn keep_paddling(&mut self) {
+        self.ticks = 2 + (self.id as u32 & 1);
+        self.nav_state.paddle(true, true);
+    }
+
     /// Whether the next point is too high to step onto and close enough to try.
     fn must_climb(&self, next: &navigation::Step) -> bool {
         let [dx, dz] = [0, 2].map(|i| next.point[i] - self.pos[i]);
@@ -2975,14 +3052,19 @@ impl Mob {
         target: Option<&Target>,
         step: Option<navigation::Step>,
         eye: f64,
-        water: Option<f64>,
+        around: Option<&Immersion>,
         ground_friction: Option<f32>,
         rng: &mut Rng,
     ) -> bool {
         let mut stroke = false;
+        let water = around.and_then(Immersion::water);
         let wet = water.is_some();
         let panicking = self.panicking();
         self.panic_ticks = self.panic_ticks.saturating_sub(1);
+        // This tick has already been counted.
+        let thinks = self.ty.hooks.alert
+            || self.ticks == 1
+            || (self.ticks ^ self.id as u32).is_multiple_of(2);
         if self.ty.hooks.aquatic_hunter {
             // The trident goal leaves the strafe byte free. The pool recording
             // reaches cruising speed after about thirty strokes.
@@ -2995,13 +3077,51 @@ impl Mob {
                 let lift = (next.point[1] - self.pos[1] - 0.25).clamp(-1.0, 1.0);
                 self.vel[1] += 0.00625 + lift * 0.025;
             }
-        } else if let Some(depth) = water
-            && (self.afloat(depth) && rng.below(5) != 0
-                || (self.afloat(depth) || !self.on_ground)
-                    && step.as_ref().is_some_and(|next| self.must_climb(next)))
-        {
-            self.vel[1] += 0.04;
-            stroke = true;
+        } else if let Some(depth) = water.or_else(|| around?.lava()) {
+            let floats = self.ty.navigation.floats();
+            let hop = match self.ty.hooks.attack {
+                Some(AttackGoal::Hop(hop)) => Some(hop),
+                _ => None,
+            };
+            let afloat = self.afloat(depth);
+            let lifted = afloat || !self.on_ground;
+            let climbs = lifted && step.as_ref().is_some_and(|next| self.must_climb(next));
+            // Nothing stands still in lava, however shallow.
+            let deep = self
+                .ty
+                .hooks
+                .paddles_from
+                .map_or(afloat, |least| depth > least);
+            let paddles = (floats || self.ty.hooks.treads.is_some())
+                && self.nav_state.paddle(thinks, deep || !wet || hop.is_some())
+                && rng.below(5) != 0;
+            let paddles = match self.ty.hooks.stroke {
+                Some(stroke) => stroke(self, paddles),
+                None => paddles,
+            };
+            stroke = self.nav_state.jump(climbs) || paddles;
+            if stroke && !lifted {
+                let boost = 0.1 * f64::from(self.effects.level("minecraft:jump_boost"));
+                let spring = self.ty.hooks.spring.unwrap_or_else(|| {
+                    const NAME: &str = "minecraft:jump_strength";
+                    self.attribute(NAME, self.default_attribute(NAME).unwrap_or(0.))
+                });
+                let size = hop.map_or(0., |hop| {
+                    hop.jump_per_size * f64::from(vanilla::cube::size(self))
+                });
+                self.vel[1] = spring + size + boost;
+            } else if stroke {
+                match self.ty.hooks.lava_leap.filter(|_| !wet) {
+                    Some(leap) => self.vel[1] = leap(self),
+                    // Those that sink push off hard.
+                    None => self.vel[1] += if floats { 0.04 } else { 0.3 },
+                }
+            }
+        } else {
+            self.nav_state.jump(false);
+            if thinks {
+                self.nav_state.paddle(true, false);
+            }
         }
         let strafing =
             target.is_some_and(|target| matches!(target.pursuit, Some(Pursuit::Strafe { .. })));
@@ -3010,10 +3130,14 @@ impl Mob {
             let distance = dx.hypot(dz);
             if distance > 0.001 {
                 let steered = self.ty.hooks.prepare_step.is_some() && !wet;
-                let [x, z] = if steered {
-                    physics::hop_heading(self.yaw).map(f64::from)
-                } else {
+                let [x, z] = if strafing {
                     [dx / distance, dz / distance]
+                } else {
+                    if !steered {
+                        // It walks the way it faces, even while it turns.
+                        self.yaw = approach_angle(self.yaw, bearing(dx, dz), 90.0);
+                    }
+                    physics::hop_heading(self.yaw).map(f64::from)
                 };
                 let speed = step.speed as f32;
                 // Walking uses the goal speed for ground acceleration and up to full
@@ -3033,9 +3157,6 @@ impl Mob {
                 };
                 self.vel[0] += x * acceleration;
                 self.vel[2] += z * acceleration;
-                if !steered && !strafing {
-                    self.yaw = approach_angle(self.yaw, heading(x, z), 30.0);
-                }
             }
         }
         if let Some((target, eyes)) = target
@@ -3080,9 +3201,45 @@ pub(crate) fn heading(x: f64, z: f64) -> f32 {
     (-x).atan2(z).to_degrees() as f32
 }
 
+/// The way to turn for somewhere, as vanilla works it out. The recorded turn has
+/// a small periodic error relative to atan2. It follows the length error of a
+/// fast inverse square root on a 1/256 sine grid. Even a fraction of a degree
+/// can select a different 16-bit direction or turn right round the other way.
+pub(crate) fn bearing(dx: f64, dz: f64) -> f32 {
+    use std::f64::consts::{FRAC_PI_2, PI};
+    let square = dx * dx + dz * dz;
+    if square == 0. {
+        return 0.;
+    }
+    let guess = f64::from_bits(0x5fe6_eb50_c7b5_37a9 - (square.to_bits() >> 1));
+    let scale = guess * (1.5 - 0.5 * square * guess * guess);
+    let short = dx.abs().min(dz.abs());
+    let pivot = (short * scale * 256.).round() / 256.;
+    let angle = dz.atan2(dx);
+    // Folded into the first eighth of a turn.
+    let quarter = angle.abs().min(PI - angle.abs());
+    let rest = quarter.min(FRAC_PI_2 - quarter) - pivot.asin();
+    let bias = (square.sqrt() * scale - 1.) * rest;
+    let sign = (dx.abs() < dz.abs()) ^ (dx * dz < 0.);
+    let angle = angle + if sign { -bias } else { bias };
+    (angle * f64::from(180_f32 / std::f32::consts::PI)) as f32 - 90.
+}
+
 pub(crate) fn approach_angle(from: f32, to: f32, limit: f32) -> f32 {
-    let delta = (to - from + 180.0).rem_euclid(360.0) - 180.0;
-    (from + delta.clamp(-limit, limit) + 180.0).rem_euclid(360.0) - 180.0
+    wrap(from + wrap(to - from).clamp(-limit, limit))
+}
+
+/// Brings an angle into -180 to 180. A shade under 180 stays there: it decides which way
+/// round an about-turn goes.
+fn wrap(angle: f32) -> f32 {
+    let angle = angle % 360.;
+    if angle >= 180. {
+        angle - 360.
+    } else if angle < -180. {
+        angle + 360.
+    } else {
+        angle
+    }
 }
 
 #[cfg(test)]

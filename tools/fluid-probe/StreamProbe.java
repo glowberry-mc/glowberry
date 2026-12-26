@@ -61,18 +61,7 @@ public final class StreamProbe {
 
     public static void main(String[] args) {
         try {
-            SharedConstants.tryDetectVersion();
-            Bootstrap.bootStrap();
-            var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("streams");
-            var packs = ServerPacksSource.createPackRepository(storage);
-            var server = GameTestServer.create(Thread.currentThread(), storage, packs, Optional.empty(), false, 1);
-            var initialise = GameTestServer.class.getDeclaredMethod("initServer");
-            initialise.setAccessible(true);
-            initialise.invoke(server);
-            var rules = server.overworld().getGameRules();
-            rules.set(GameRules.RANDOM_TICK_SPEED, 0, server);
-            rules.set(GameRules.SPAWN_MOBS, false, server);
-            rules.set(GameRules.ENTITY_DROPS, false, server);
+            var server = open("streams");
             // Each part can be recorded by a server of its own.
             String part = args.length > 0 ? args[0] : "all";
             boolean all = part.equals("all");
@@ -97,6 +86,11 @@ public final class StreamProbe {
                 if (part.equals("control")) control();
                 if (all || part.equals("floors")) floors();
                 if (all || part.equals("dives")) dives();
+                if (all || part.equals("idle")) idle();
+                if (all || part.equals("bounces")) bounces();
+                if (all || part.equals("carts")) carts();
+                if (all || part.equals("bubbles")) bubbles();
+                if (all || part.equals("resting")) resting();
                 if (all || part.equals("stands")) {
                     stands = true;
                     contacts();
@@ -119,6 +113,23 @@ public final class StreamProbe {
             System.exit(1);
         }
         System.exit(0);
+    }
+
+    /** A server with nothing going on in it. */
+    static GameTestServer open(String name) throws Exception {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+        var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess(name);
+        var packs = ServerPacksSource.createPackRepository(storage);
+        var server = GameTestServer.create(Thread.currentThread(), storage, packs, Optional.empty(), false, 1);
+        var initialise = GameTestServer.class.getDeclaredMethod("initServer");
+        initialise.setAccessible(true);
+        initialise.invoke(server);
+        var rules = server.overworld().getGameRules();
+        rules.set(GameRules.RANDOM_TICK_SPEED, 0, server);
+        rules.set(GameRules.SPAWN_MOBS, false, server);
+        rules.set(GameRules.ENTITY_DROPS, false, server);
+        return server;
     }
 
     static void load() throws Exception {
@@ -190,6 +201,11 @@ public final class StreamProbe {
             set(x, Y, 9, "stone");
             cell.accept(x);
         }
+    }
+
+    /** An open strip along x, wide enough for a boat or an iron golem. */
+    static void pad(java.util.function.BiConsumer<Integer, Integer> cell) {
+        for (int x = 9; x <= 23; x++) for (int z = 5; z <= 11; z++) cell.accept(x, z);
     }
 
     static String level(String fluid, int level) { return fluid + "[level=" + level + "]"; }
@@ -693,6 +709,113 @@ public final class StreamProbe {
                 // A cart spawns dry, so its first tick says little.
                 ride(kind, at[0], at[1], at[2], nbt(kind, more), kind.equals("minecart") ? 2 : 1);
             }
+        }
+    }
+
+    /** Mobs without AI, some of which get it back halfway. */
+    static void idle() {
+        for (String fluid : List.of("water", "lava", "dry")) for (String shape : List.of("straight", "pool", "fall")) {
+            if (fluid.equals("dry") && !shape.equals("pool")) continue;
+            scene("idle_" + fluid + "_" + shape, () -> channel(x -> {
+                if (fluid.equals("dry")) return;
+                if (shape.equals("fall")) for (int y = Y; y <= Y + 3; y++) set(x, y, 8, level(fluid, y == Y + 3 ? x % 8 : 8));
+                else if (shape.equals("pool")) set(x, Y, 8, level(fluid, 0));
+                else if (x >= 11) set(x, Y, 8, run(fluid, x - 11));
+            }));
+            for (String kind : List.of("pig", "zombie", "chicken", "cod", "iron_golem", "villager", "ghast", "slime", "bee", "squid", "strider"))
+                for (String motion : List.of("0d,0d,0d", "0.3d,0.1d,0.002d", "-0.2d,-0.4d,0.05d")) for (int wakes : new int[]{99, 12}) {
+                    // What flies or swims has its own way of moving once it wakes.
+                    if (wakes == 12 && !List.of("pig", "zombie", "chicken", "iron_golem", "villager").contains(kind)) continue;
+                    out.printf("wakes %d%n", wakes);
+                    String nbt = nbt(kind, "");
+                    var tick = new int[1];
+                    ride(kind, 12.5, Y + 0.2, MID, nbt.substring(0, nbt.length() - 1) + ",NoAI:1b,Motion:[" + motion + "]}", 24,
+                        e -> { if (++tick[0] == wakes) ((Mob) e).setNoAi(false); });
+                }
+        }
+    }
+
+    /** Falling and sliding on slime, and past the sides of honey. */
+    static void bounces() {
+        var kinds = List.of("item", "experience_orb", "tnt", "falling_block", "minecart", "oak_boat", "pig", "zombie", "iron_golem", "chicken", "armor_stand", "slime");
+        for (String floor : List.of("slime_block", "red_bed")) {
+            scene("bounce_" + floor, () -> pad((x, z) -> set(x, Y - 1, z, floor)));
+            for (String kind : kinds) for (double y : new double[]{0, 0.05, 0.4, 1.3, 3}) for (double speed : new double[]{0, 0.2})
+                ride(kind, 11.5, Y + y, MID, moving(kind, speed, 0), 50);
+        }
+        for (String fluid : List.of("water", "lava")) {
+            scene("bounce_" + fluid, () -> pad((x, z) -> { set(x, Y - 1, z, "slime_block"); set(x, Y, z, level(fluid, 0)); }));
+            for (String kind : kinds) for (double y : new double[]{0, 0.3, 1.5}) ride(kind, 11.5, Y + y, MID, moving(kind, 0.2, -0.3), 40);
+        }
+        scene("slime_walk", () -> pad((x, z) -> set(x, Y - 1, z, "slime_block")));
+        for (String kind : List.of("pig", "zombie", "chicken", "villager", "iron_golem")) for (double speed : new double[]{1, 1.25}) {
+            out.printf("walk %s %s%n", 22.5, speed);
+            ride(kind, 11.5, Y, MID, nbt(kind, ""), 60, e -> ((Mob) e).getMoveControl().setWantedPosition(22.5, Y, MID, speed));
+        }
+        scene("honey_wall", () -> { for (int y = Y; y <= Y + 5; y++) for (int z = 2; z <= 14; z++) set(16, y, z, "honey_block"); });
+        for (String kind : kinds) {
+            double half = spawn(kind, 0, 300, 0, nbt(kind, "")).getBbWidth() / 2.0;
+            // The block is a sixteenth narrower than the space it takes.
+            for (double gap : new double[]{0, 0.03, 0.07}) for (String motion : List.of("0.1d,0d,0.05d", "0d,-0.3d,0d", "0.2d,0.2d,0d")) {
+                String nbt = nbt(kind, "");
+                ride(kind, 16.0625 - half - gap, Y + 4, MID, nbt.substring(0, nbt.length() - 1) + ",Motion:[" + motion + "]}", 40);
+            }
+        }
+        // Water with honey on top.
+        scene("honey_roof", () -> pad((x, z) -> { set(x, Y, z, level("water", 0)); set(x, Y + 1, z, "honey_block"); }));
+        for (String kind : kinds) for (double y : new double[]{0, 0.3}) ride(kind, 11.5, Y + y, MID, moving(kind, 0.1, 0), 20);
+    }
+
+    /** Carts thrown in and out of scattered water and lava. */
+    static void carts() {
+        var random = new Random(303);
+        var cells = List.of("water", "water[level=3]", "water[level=8]", "oak_slab[type=bottom,waterlogged=true]", "lava", "lava[level=2]", "lava[level=8]", "stone", "stone");
+        for (int i = 0; i < 40; i++) {
+            scene("carts" + i, () -> {
+                for (int x = 10; x <= 22; x++) for (int z = 4; z <= 12; z++) for (int y = Y; y <= Y + 4; y++)
+                    if (random.nextInt(7) == 0) set(x, y, z, cells.get(random.nextInt(cells.size())));
+            });
+            for (int j = 0; j < 30; j++) {
+                double speed = List.of(0.1, 0.4, 1.0).get(j % 3);
+                String more = "Motion:[" + (random.nextDouble() * 2 - 1) * speed + "d," + (random.nextDouble() * 2 - 1.5) * speed + "d,"
+                    + (random.nextDouble() * 2 - 1) * speed + "d]" + (j % 2 == 0 ? ",fall_distance:4.0d" : "");
+                ride("minecart", 13 + random.nextDouble() * 6, Y + random.nextDouble() * 4, 6 + random.nextDouble() * 5, nbt("minecart", more), 16);
+            }
+        }
+    }
+
+    /** Bodies thrown past and through bubble columns. */
+    static void bubbles() {
+        var random = new Random(304);
+        for (int i = 0; i < 60; i++) {
+            boolean alone = i < 30;
+            scene("bubbles" + i, () -> {
+                for (int x = 13; x <= 19; x++) for (int z = 5; z <= 11; z++) {
+                    if (alone ? x != 16 || z != 8 : random.nextInt(5) != 0) continue;
+                    String cell = "bubble_column[drag=" + random.nextBoolean() + "]";
+                    for (int y = Y, top = Y + random.nextInt(5); y <= top; y++) set(x, y, z, cell);
+                }
+            });
+            for (int j = 0; j < 48; j++) {
+                String kind = List.of("pig", "armor_stand", "item", "tnt", "minecart", "experience_orb", "silverfish", "falling_block").get(j % 8);
+                double speed = List.of(0.0, 0.1, 0.4, 0.9, 1.6, 2.5).get(j / 8 % 6);
+                double[] v = new double[3], at = {16.5, Y + 2.5, 8.5};
+                for (int axis = 0; axis < 3; axis++) {
+                    v[axis] = (random.nextDouble() * 2 - 1) * speed;
+                    at[axis] += (random.nextDouble() - 0.5) * 1.6 - v[axis] * random.nextDouble();
+                }
+                at[1] = Math.max(at[1], Y);
+                ride(kind, at[0], at[1], at[2], nbt(kind, "Motion:[" + v[0] + "d," + v[1] + "d," + v[2] + "d]")
+                    .replaceFirst("(count:1}|fuse:200s|Time:1)}$", "$1,Motion:[" + v[0] + "d," + v[1] + "d," + v[2] + "d]}"), kind.equals("minecart") ? 2 : 1);
+            }
+        }
+    }
+
+    /** What is sent about items and TNT with nothing much happening to them. */
+    static void resting() {
+        for (String cell : List.of("air", "water", "water[level=2]", "lava", "oak_slab[type=bottom,waterlogged=true]")) {
+            scene("resting_" + cell, () -> channel(x -> set(x, Y, 8, cell)));
+            for (String kind : List.of("item", "tnt")) for (double y : new double[]{0, 0.5, 1.1, 2.5}) ride(kind, 15.5, Y + y, MID, nbt(kind, ""), 130);
         }
     }
 

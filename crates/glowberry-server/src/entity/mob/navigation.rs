@@ -20,7 +20,8 @@ use crate::{
 };
 
 pub use ground::{
-    ENDER_GROUND, FARM_GROUND, GOLEM_GROUND, Ground, VILLAGE_GROUND, surface_changed,
+    Afloat, Costs, FARM_GROUND, GOLEM_GROUND, Ground, HEAVY_GROUND, Surface, VILLAGE_GROUND,
+    WILD_GROUND, surface_changed,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -38,8 +39,8 @@ pub(super) enum Intent {
 }
 
 /// Packs the optional queued replan goal, last tick's horizontal collision and
-/// whether that tick started in water into a single byte so `Mob` stays 280
-/// bytes.
+/// jump, whether that tick started in water and whether it paddles into a
+/// single byte so `Mob` stays 280 bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct NavState(u8);
 
@@ -48,6 +49,8 @@ impl NavState {
     const GOAL_MASK: u8 = 0x0f;
     const HORIZONTAL_COLLISION: u8 = 0x80;
     const WET: u8 = 0x40;
+    const JUMPED: u8 = 0x10;
+    const PADDLING: u8 = 0x20;
 
     pub(super) const EMPTY: Self = Self(Self::NONE);
 
@@ -69,6 +72,23 @@ impl NavState {
     pub(super) fn set_pending_goal(&mut self, goal: Option<Intent>) {
         let bits = goal.map_or(Self::NONE, |intent| intent as u8);
         self.0 = (self.0 & !Self::GOAL_MASK) | bits;
+    }
+
+    /// Whether it means to stay afloat, which it only thinks about on a goal
+    /// update.
+    pub(super) fn paddle(&mut self, thinks: bool, afloat: bool) -> bool {
+        if thinks {
+            self.0 = (self.0 & !Self::PADDLING) | (u8::from(afloat) * Self::PADDLING);
+        }
+        self.0 & Self::PADDLING != 0
+    }
+
+    /// Notes whether it jumps for its next step now. It can't on two ticks in
+    /// a row.
+    pub(super) fn jump(&mut self, wants_to: bool) -> bool {
+        let jumps = wants_to && self.0 & Self::JUMPED == 0;
+        self.0 = (self.0 & !Self::JUMPED) | (u8::from(jumps) * Self::JUMPED);
+        jumps
     }
 
     pub(super) fn horizontal_collision(self) -> bool {
@@ -131,6 +151,23 @@ pub trait Navigation: Sync {
         None
     }
     fn step_height(&self) -> f64;
+    /// Whether it can cut straight across to a later cell of its route.
+    fn sees(&self, _: &dyn Terrain, _mob: &Mob, _node: BlockPos) -> bool {
+        false
+    }
+    /// How long it reckons a step is.
+    fn length(&self, from: BlockPos, to: BlockPos) -> f32 {
+        distance(from, to)
+    }
+    /// Whether the mob paddles to the top of water and lava.
+    fn floats(&self) -> bool {
+        false
+    }
+    /// For those that plan over the ground.
+    #[cfg(test)]
+    fn ground(&self) -> Option<&Ground> {
+        None
+    }
 }
 
 /// The most cells an [`Errand::Beside`] looks at. Vanilla spends up to 512 on
@@ -309,7 +346,8 @@ impl SearchScratch {
         } else {
             48.0
         };
-        let (end, _) = self.search(terrain, mob, start, &[target], (range, usize::MAX), Some(1));
+        let limits = (range, (range * 16.0) as usize);
+        let (end, _) = self.search(terrain, mob, start, &[target], limits, Some(1));
         end.is_some_and(|end| manhattan(self.nodes[end].pos, target) <= 1)
     }
 
@@ -323,7 +361,8 @@ impl SearchScratch {
         let evaluator = mob.ty.navigation;
         let start = evaluator.start(&mut self.view(terrain), mob)?;
         let range = (mob.follow_range() as f32).max(mob.ty.hooks.route_range);
-        let (end, _) = self.search(terrain, mob, start, &[place], (range, usize::MAX), None);
+        let limits = (range, (range * 16.0) as usize);
+        let (end, _) = self.search(terrain, mob, start, &[place], limits, None);
         end.map(|end| self.nodes[end].distance)
     }
 
@@ -333,7 +372,7 @@ impl SearchScratch {
         let floor = terrain.block(shift(place, 0, -1, 0)).data();
         floor.has_occlusion()
             && floor.light_block == 15
-            && self.view(terrain).surface(place).penalty() == 0.
+            && Costs::USUAL.of(self.view(terrain).surface(place)) == 0.
     }
 
     /// Measures the walk to each cell up to `reach` blocks along either axis,
@@ -453,7 +492,15 @@ impl SearchScratch {
         #[cfg(test)]
         let started = std::time::Instant::now();
         let range = (mob.follow_range() as f32).max(mob.ty.hooks.route_range);
-        let (end, expanded) = self.search(terrain, mob, start, destinations, (range, most), reach);
+        // As in vanilla, only those that plan further than they see get a
+        // budget to match.
+        let budget = if mob.ty.hooks.route_range > super::MobHooks::DEFAULT.route_range {
+            range
+        } else {
+            mob.ty.follow_range as f32
+        };
+        let limits = (range, ((budget * 16.0) as usize).min(most));
+        let (end, expanded) = self.search(terrain, mob, start, destinations, limits, reach);
         #[cfg(test)]
         {
             self.slowest_search = self.slowest_search.max(started.elapsed());
@@ -495,7 +542,7 @@ impl SearchScratch {
         mob: &Mob,
         start: BlockPos,
         destinations: &[BlockPos],
-        (range, most): (f32, usize),
+        (range, limit): (f32, usize),
         reach: Option<u32>,
     ) -> (Option<usize>, usize) {
         let Self {
@@ -509,6 +556,7 @@ impl SearchScratch {
         let (preferred, alternatives) = destinations
             .split_first()
             .expect("search has a destination");
+        let length = |from, to| mob.ty.navigation.length(from, to);
         let remaining = |pos| distance(pos, *preferred);
         seen.clear();
         nodes.clear();
@@ -528,7 +576,6 @@ impl SearchScratch {
         let mut closest = (remaining(start), 0);
         let mut fallback: Option<(usize, usize)> = None;
         let mut expanded = 0;
-        let limit = ((range * 16.0) as usize).min(most);
         while expanded + 1 < limit {
             let Some(current_id) = open.pop(nodes) else {
                 break;
@@ -548,15 +595,22 @@ impl SearchScratch {
                 fallback = Some((rank, current_id));
             }
             for (pos, penalty) in mob.ty.navigation.edges(&mut view, mob, from) {
-                let length = distance(from, pos);
+                let length = length(from, pos);
                 let walked = walked + length;
-                if walked >= range {
-                    continue;
+                let index = seen.get(&pos).copied().unwrap_or(nodes.len());
+                if let Some(old) = nodes.get_mut(index) {
+                    if old.expanded {
+                        continue;
+                    }
+                    // As in vanilla, the last way tried to a cell counts here,
+                    // even if a shorter one is kept.
+                    old.distance = walked;
                 }
                 let cost = base_cost + length + penalty;
-                let index = *seen.entry(pos).or_insert(nodes.len());
-                if let Some(old) = nodes.get(index)
-                    && (old.expanded || (old.slot != UNQUEUED && old.cost <= cost))
+                if walked >= range
+                    || nodes
+                        .get(index)
+                        .is_some_and(|old| old.slot != UNQUEUED && old.cost <= cost)
                 {
                     continue;
                 }
@@ -566,6 +620,7 @@ impl SearchScratch {
                 }
                 let score = cost + 1.5 * gap;
                 if index == nodes.len() {
+                    seen.insert(pos, index);
                     nodes.push(SearchNode {
                         pos,
                         parent: current_id,
@@ -579,7 +634,6 @@ impl SearchScratch {
                 } else {
                     let old = &mut nodes[index];
                     old.parent = current_id;
-                    old.distance = walked;
                     old.cost = cost;
                     if old.slot != UNQUEUED {
                         open.update(nodes, index, score);
@@ -619,20 +673,23 @@ fn moved_a_block(packed: i64, feet: [f64; 3]) -> bool {
 
 impl Mob {
     pub(crate) fn at_waypoint(&self, point: [f64; 3]) -> bool {
+        let vertical = if self.ty.hooks.flight.is_some() {
+            1.0
+        } else {
+            0.5
+        };
+        self.over_waypoint(point) && (self.pos[1] - point[1]).abs() < vertical
+    }
+
+    /// Whether it is near enough to a waypoint sideways.
+    fn over_waypoint(&self, point: [f64; 3]) -> bool {
         let width = self.dimensions()[0];
         let tolerance = if width > 0.75 {
             width / 2.0
         } else {
             0.75 - width / 2.0
         };
-        let vertical = if self.ty.hooks.flight.is_some() {
-            1.0
-        } else {
-            0.5
-        };
-        (self.pos[0] - point[0]).abs() < tolerance
-            && (self.pos[2] - point[2]).abs() < tolerance
-            && (self.pos[1] - point[1]).abs() < vertical
+        (self.pos[0] - point[0]).abs() < tolerance && (self.pos[2] - point[2]).abs() < tolerance
     }
 
     /// A visit can start in mid-air, before a ground route is available.
@@ -1182,6 +1239,35 @@ impl Mob {
         self.path.is_some()
     }
 
+    /// What it makes of a cell and where it could go from there.
+    #[cfg(test)]
+    pub(crate) fn look(
+        &self,
+        terrain: &dyn Terrain,
+        finder: &mut SearchScratch,
+        at: BlockPos,
+    ) -> Option<(Surface, Edges)> {
+        finder.cells.prepare(terrain);
+        let mut view = finder.view(terrain);
+        let surface = self.ty.navigation.ground()?.surface(&mut view, self, at);
+        Some((surface, self.ty.navigation.edges(&mut view, self, at)))
+    }
+
+    /// The route it would take to a cell, or as near as it gets.
+    #[cfg(test)]
+    pub(crate) fn plan(
+        &mut self,
+        terrain: &dyn Terrain,
+        finder: &mut SearchScratch,
+        to: BlockPos,
+    ) -> Vec<BlockPos> {
+        self.path = None;
+        let to = self.ty.navigation.project(&mut finder.view(terrain), to);
+        self.set_off(terrain, finder, to.unwrap(), Errand::Stroll);
+        let nodes = self.path.iter().flat_map(|path| path.nodes.iter());
+        nodes.map(|&node| BlockPos::from_packed(node)).collect()
+    }
+
     #[cfg(test)]
     pub(crate) fn move_to(
         &mut self,
@@ -1311,9 +1397,17 @@ impl Path {
         // An attack never turns back to the cell its route starts in.
         let starting =
             self.goal == Intent::Melee && self.cursor == 0 && mob.ty.hooks.flight.is_some();
+        // So does a swimmer with clear water in between.
+        let clear = distance_squared(mob.pos, point) < 4.0
+            && self
+                .nodes
+                .get(usize::from(self.cursor) + 1)
+                .is_some_and(|&next| evaluator.sees(terrain, mob, BlockPos::from_packed(next)));
         // A fast runner can land beyond a cell without stopping in it. It only
-        // turns back if it has run past the next one too.
-        let overran = mob.on_ground && mob.ty.hooks.flight.is_none() && {
+        // turns back if it has run past the next one too, or has yet to drop
+        // into it.
+        let level = mob.on_ground && (mob.pos[1] - point[1]).abs() < 0.5;
+        let overran = level && mob.ty.hooks.flight.is_none() && {
             let next = self.nodes.get(usize::from(self.cursor) + 1);
             next.is_some_and(|&next| {
                 let next = evaluator.waypoint(terrain, mob, BlockPos::from_packed(next));
@@ -1324,7 +1418,7 @@ impl Path {
                 along > 0. && x * x + z * z < 4. && aside < 0.5 * dx.hypot(dz)
             })
         };
-        let advanced = reached || ahead || starting || overran;
+        let advanced = reached || ahead || clear || starting || overran;
         if advanced {
             self.cursor += 1;
             self.node_timeout = 0;

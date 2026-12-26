@@ -13,6 +13,10 @@ const ZOMBIE_HOSTILE: hostile::Hostile = ZOMBIE.hostile.unwrap();
 
 pub(super) static FROSTBITE: MobType = MobType {
     translation: "entity.minecraft.frostbite",
+    navigation: &navigation::Ground {
+        costs: navigation::Costs::USUAL.with(&[navigation::Surface::Powder], 0),
+        ..navigation::HEAVY_GROUND
+    },
     max_health: 24.0,
     speed: 0.21_f32 as f64,
     hostile: Some(hostile::Hostile {

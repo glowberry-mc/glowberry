@@ -110,7 +110,8 @@ impl Orb {
         }
         let moved = physics::collide(world, &self.hitbox(), self.velocity);
         self.on_ground = moved.landed(self.velocity[1]);
-        let fall_speed = self.velocity[1];
+        let wanted = self.velocity;
+        let fall_speed = wanted[1];
         moved.apply_to(&mut self.pos, self.velocity);
         let landed = self.on_ground.then_some(moved.delta);
         let bounds = self.hitbox();
@@ -122,12 +123,27 @@ impl Orb {
                 self.velocity[axis] = 0.0;
             }
         }
-        if moved.collided[1] {
+        if self.on_ground {
+            let falls = [0.03, f64::from(0.98_f32)];
+            physics::touch_down(
+                world,
+                &bounds,
+                moved.delta,
+                fall_speed,
+                falls,
+                &mut self.velocity,
+            );
+        } else if moved.collided[1] {
             self.velocity[1] = 0.0;
         }
-        let bubbles =
-            physics::BubbleContact::apply(world, self.hitbox(), moved.delta, &mut self.velocity[1])
-                .surfaces;
+        let bubbles = physics::BlockContact::apply(
+            world,
+            self.hitbox(),
+            [moved.delta, wanted],
+            self.on_ground,
+            &mut self.velocity,
+        )
+        .surfaces;
         for axis in &mut self.velocity {
             *axis *= drag;
         }

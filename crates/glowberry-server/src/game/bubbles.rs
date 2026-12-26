@@ -4,7 +4,7 @@ use glowberry_protocol::{
     packets::play::{GameMode, LevelParticles},
 };
 
-use crate::entity::physics::{BubbleContact, BubbleSurfaces};
+use crate::entity::physics::{BlockContact, BubbleSurfaces};
 
 use super::Game;
 
@@ -16,9 +16,8 @@ impl Game {
         }
         // The client moves its own player through the column. The server
         // still applies the fall reset and sends surface particles.
-        let mut vertical_speed = 0.0;
-        let contact =
-            BubbleContact::apply(&self.world, player.hitbox(), [0.0; 3], &mut vertical_speed);
+        let bounds = player.hitbox();
+        let contact = BlockContact::apply(&self.world, bounds, [[0.0; 3]; 2], false, &mut [0.0; 3]);
         if contact.submerged {
             player.vitals.fall_distance = 0.0;
         }

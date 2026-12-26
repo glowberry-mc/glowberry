@@ -152,7 +152,10 @@ pub(super) static GOAT: MobType = MobType {
     height: 1.3_f32 as f64,
     eye_height: 1.105_f32 as f64,
     speed: 0.2_f32 as f64,
-    navigation: &navigation::FARM_GROUND,
+    navigation: &navigation::Ground {
+        costs: navigation::Costs::TIMID.with(&[navigation::Surface::AbovePowder], -1),
+        ..navigation::FARM_GROUND
+    },
     follow_range: 16.,
     panic_speed: 2.,
     tempt_speed: 1.25,
@@ -184,6 +187,7 @@ pub(super) static GOAT: MobType = MobType {
     initial_state: [0; 5],
     sounds: &sounds!("goat"),
     hooks: MobHooks {
+        alert: true,
         double_bite: true,
         fall_cushion: 10.,
         flees_from: Some(tags::damage_type::PANIC_CAUSES),

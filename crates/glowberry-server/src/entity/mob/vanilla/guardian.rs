@@ -45,7 +45,6 @@ const fn guardian(elder: bool, sounds: &'static MobSounds) -> MobType {
             melee: None,
             ranged: None,
             burns_in_daylight: false,
-            water_breathing: true,
             baby: None,
             armour: 0.,
             experience: 10,
@@ -88,6 +87,7 @@ const SWIM: Swimmer = Swimmer {
     flop: Some("minecraft:entity.guardian.flop"),
     steer: Some(steer),
     drift: Some(drift),
+    breath: aquatic::Breath::Air,
     ..aquatic::FISH
 };
 const ELDER_SWIM: Swimmer = Swimmer {

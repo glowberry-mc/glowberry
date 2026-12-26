@@ -52,6 +52,7 @@ add blocks 'tools/block-probe/run.sh $D' 'GLOWBERRY_VANILLA_DUMP=$D GLOWBERRY_SP
 add fluids 'tools/fluid-probe/run.sh $D' 'GLOWBERRY_FLUID_TRACE=$D/vanilla.txt GLOWBERRY_BOTTLE_TRACE=$D/bottles.txt' 'matches_vanilla_fluid bottles_match_vanilla'
 add surface 'tools/run-java.sh tools/fluid-probe/SurfaceProbe.java $D' 'GLOWBERRY_SURFACE_TRACE=$D/surface.txt' matches_vanilla_surface_trace
 add streams 'tools/run-java.sh tools/fluid-probe/StreamProbe.java $D all' 'GLOWBERRY_STREAM_TRACE=$D/streams.txt' streams_match_vanilla
+add rivers 'tools/run-java.sh tools/fluid-probe/RiverProbe.java $D all' 'GLOWBERRY_RIVER_TRACE=$D/rivers.txt' rivers_match_vanilla
 add gravity 'tools/gravity-probe/run.sh $D' 'GLOWBERRY_GRAVITY_TRACE=$D/vanilla.txt' vanilla_gravity_and_decay
 add fire 'tools/fire-probe/run.sh $D' 'GLOWBERRY_FIRE_TRACE=$D/fire.txt' matches_vanilla_fire_trace
 add storm 'tools/fire-probe/run.sh $D storm' 'GLOWBERRY_STORM_TRACE=$D/fire.txt' matches_vanilla_storm_trace

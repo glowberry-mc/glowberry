@@ -92,6 +92,28 @@ impl FallingBlock {
                 self.velocity[axis] = 0.0;
             }
         }
+        let bounds = self.bounds();
+        if self.on_ground {
+            let falls = [0.04, f64::from(0.98_f32)];
+            physics::touch_down(
+                terrain,
+                &bounds,
+                moved.delta,
+                wanted[1],
+                falls,
+                &mut self.velocity,
+            );
+        }
+        let contact = physics::BlockContact::apply(
+            terrain,
+            bounds,
+            [moved.delta, wanted],
+            self.on_ground,
+            &mut self.velocity,
+        );
+        if contact.slid {
+            self.fall_distance = -moved.delta[1];
+        }
     }
 
     pub fn anvil(&self) -> bool {

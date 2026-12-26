@@ -347,7 +347,10 @@ static CHICKEN: MobType = MobType {
     height: 0.7,
     eye_height: 0.644,
     speed: 0.25,
-    navigation: &navigation::FARM_GROUND,
+    navigation: &navigation::Ground {
+        costs: navigation::Costs::TIMID.with(&[navigation::Surface::Water], 0),
+        ..navigation::FARM_GROUND
+    },
     follow_range: 16.0,
     panic_speed: 1.4,
     tempt_speed: 1.0,

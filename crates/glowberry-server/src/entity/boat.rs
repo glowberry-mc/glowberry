@@ -5,13 +5,14 @@ use glowberry_protocol::packets::block::{BlockPos, PlayerInput};
 
 use super::{
     current::Immersion,
-    physics::{self, Terrain},
+    physics::{self, BlockContact, Terrain},
     riding::{Cargo, MotionSync},
 };
 use crate::block_entity::StorageKind;
 
 pub const WIDTH: f64 = 1.375;
 pub const HEIGHT: f64 = 0.5625;
+const GRAVITY: f64 = 0.04;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Kind {
@@ -275,17 +276,37 @@ impl Boat {
             let moved = physics::collide(world, &hull, self.velocity);
             let moved = physics::clip_move(obstacles, &hull, moved.delta);
             self.on_ground = self.velocity[1] < 0. && moved.delta[1] != self.velocity[1];
+            let wanted = self.velocity;
             moved.apply_to(&mut self.pos, self.velocity);
             for (axis, d) in moved.delta.into_iter().enumerate() {
                 if d != self.velocity[axis] {
                     self.velocity[axis] = 0.;
                 }
             }
-            let contact = Water::sample(world, self.bounds(), Some(&mut self.velocity[1]));
+            let hull = self.bounds();
+            if self.on_ground {
+                let falls = [GRAVITY, 1.];
+                physics::touch_down(
+                    world,
+                    &hull,
+                    moved.delta,
+                    wanted[1],
+                    falls,
+                    &mut self.velocity,
+                );
+            }
+            let contact = Water::sample(world, hull, Some(&mut self.velocity[1]));
             self.record_fall(
                 moved.delta[1],
                 around.water().is_some() || contact.surface.is_some(),
             );
+            // Blocks act on a hull once for the way it came and once more where
+            // it stops, as they do on a cart.
+            let mut slides =
+                |path| BlockContact::slides(world, hull, path, self.on_ground, &mut self.velocity);
+            if slides([moved.delta, wanted]) | slides([[0.; 3]; 2]) {
+                self.fall = -moved.delta[1];
+            }
             if around.lava().is_some() {
                 self.fall *= 0.5;
             }
@@ -311,7 +332,6 @@ impl Boat {
 
     /// Returns the fluids the hull was in.
     fn drift(&mut self, world: &dyn Terrain, water: &Water) -> Immersion {
-        const GRAVITY: f64 = 0.04;
         let gravity = if self.cargo.saved.no_gravity {
             0.
         } else {

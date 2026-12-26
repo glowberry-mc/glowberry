@@ -428,10 +428,6 @@ fn matches_vanilla_surface_trace() {
     // Eyes in the gap under each block state in turn.
     pool(&mut game, blocks::WATER, blocks::AIR);
     for above in (0..).map_while(BlockState::from_id) {
-        // Vanilla's honey is sturdy underneath. The support table says otherwise.
-        if above.block() == blocks::HONEY_BLOCK.block() {
-            continue;
-        }
         game.world.set_block(BlockPos::new(8, CELL + 1, 8), above);
         let wet = physics::eyes_in_water(&game.world, [8.5, f64::from(CELL) + 0.95, 8.5]);
         let expected = ceilings.contains(&above.0);

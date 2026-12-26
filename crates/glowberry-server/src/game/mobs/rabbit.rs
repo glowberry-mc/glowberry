@@ -3,14 +3,14 @@
 use super::*;
 use crate::{
     block::flags,
-    entity::mob::{approach_angle, block_at, navigation::Step},
+    entity::mob::{approach_angle, bearing, block_at, navigation::Step},
     game::effects::Living,
     rng::Rng,
     world::World,
 };
 use glowberry_data::{block, property::AGE};
 use glowberry_protocol::packets::block::LevelEvent;
-use vanilla::rabbit::{delay, set_delay};
+use vanilla::rabbit::{HOP_WAIT, STROKE, delay, set_delay};
 
 const RAID: u8 = 1;
 const STROLL: u8 = 2;
@@ -103,26 +103,6 @@ fn find_crop(world: &World, origin: BlockPos, ripe: BlockState) -> Option<BlockP
         }
     }
     best
-}
-
-// The recorded turn has a small periodic error relative to atan2. It follows
-// the length error of a fast inverse square root on a 1/256 sine grid.
-// Even a fraction of a degree can select a different 16-bit hop direction.
-fn heading(dx: f64, dz: f64) -> f32 {
-    let square = dx * dx + dz * dz;
-    if square == 0. {
-        return 0.;
-    }
-    let guess = f64::from_bits(0x5fe6_eb50_c7b5_37a9 - (square.to_bits() >> 1));
-    let scale = guess * (1.5 - 0.5 * square * guess * guess);
-    let short = dx.abs().min(dz.abs());
-    let long = dx.abs().max(dz.abs());
-    let pivot = (short * scale * 256.).round() / 256.;
-    let length = square.sqrt();
-    let bias = (length * scale - 1.) * (short - pivot * length) / long;
-    let sign = (dx.abs() < dz.abs()) ^ (dx * dz < 0.);
-    let angle = dz.atan2(dx) + if sign { -bias } else { bias };
-    angle.to_degrees() as f32 - 90.
 }
 
 impl Game {
@@ -305,12 +285,19 @@ impl Game {
 
     pub(crate) fn rabbit_jump(&mut self, slot: Slot, step: Option<Step>) -> Option<Step> {
         let mob = self.entities.mob_mut(slot);
+        // It goes on paddling for a while after it last wanted to.
+        mob.state[1] = mob.state[1]
+            .saturating_sub(STROKE)
+            .max(mob.state[1] & HOP_WAIT);
         if mob.no_ai
             || mob.health <= 0.
             || mob.vehicle != 0
             || mob.travel_fluid(&self.world).is_some()
         {
             return step;
+        }
+        if mob.on_ground {
+            mob.state[1] &= HOP_WAIT;
         }
         // The last waypoint still steers a rabbit as it slides to a stop.
         // Before the first route the recorded heading is towards the origin.
@@ -329,7 +316,7 @@ impl Game {
             } else {
                 waypoint
             };
-            let facing = heading(step.point[0] - x, step.point[2] - z);
+            let facing = bearing(step.point[0] - x, step.point[2] - z);
             mob.yaw = approach_angle(mob.yaw, facing, 90.);
         } else if mob.on_ground && (mob.ticks == 0 || mob.state[1] != 0) {
             let [dx, dz] = if let Some(last) = (mob.state[3] & !FINISHED).checked_sub(1) {
@@ -342,14 +329,15 @@ impl Game {
             } else {
                 [-x, -z]
             };
-            mob.yaw = approach_angle(mob.yaw, heading(dx, dz), 90.);
+            mob.yaw = approach_angle(mob.yaw, bearing(dx, dz), 90.);
         }
         if !mob.on_ground {
-            mob.state[1] = if step.is_some_and(|s| s.speed > 0.6) {
+            let wait = if step.is_some_and(|s| s.speed > 0.6) {
                 1
             } else {
                 11
             };
+            mob.state[1] = mob.state[1] & !HOP_WAIT | wait;
             return step;
         }
         mob.state[1] = mob.state[1].saturating_sub(1);
@@ -361,7 +349,7 @@ impl Game {
         }
         // A hop can reverse direction in one tick. The impulse and the
         // following acceleration use the same 16-bit heading.
-        mob.yaw = heading(dx, dz);
+        mob.yaw = bearing(dx, dz);
         mob.clear_small_motion();
         let high = step.point[1] > mob.pos[1] + 0.5;
         let lift: f32 = if high {

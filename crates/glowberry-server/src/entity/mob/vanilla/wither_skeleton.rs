@@ -17,7 +17,10 @@ pub(super) static WITHER_SKELETON: MobType = MobType {
     height: 2.4_f32 as f64,
     eye_height: 2.1_f32 as f64,
     speed: 0.25,
-    navigation: &navigation::FARM_GROUND,
+    navigation: &navigation::Ground {
+        costs: navigation::Costs::USUAL.with(&[navigation::Surface::Lava], 8),
+        ..navigation::HEAVY_GROUND
+    },
     follow_range: 16.0,
     panic_speed: 0.0,
     tempt_speed: 0.0,
@@ -41,7 +44,6 @@ pub(super) static WITHER_SKELETON: MobType = MobType {
         }),
         ranged: None,
         burns_in_daylight: false,
-        water_breathing: false,
         baby: None,
         armour: 0.0,
         experience: 5,

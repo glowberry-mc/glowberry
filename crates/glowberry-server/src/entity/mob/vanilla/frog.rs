@@ -109,10 +109,11 @@ static SHORE: aquatic::Swimmer = aquatic::Swimmer {
     school: None,
     spawn: None,
     amphibious: true,
-    breath: Breath::Anywhere,
+    breath: Breath::Air,
     ashore: true,
     land_pace: |speed| speed * 0.1,
-    stroke: 0.0109,
+    stroke: 0.02,
+    level: true,
     // The frog's own goal starts every stroll.
     stroll: u32::MAX,
     ..FISH

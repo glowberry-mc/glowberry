@@ -233,6 +233,8 @@ pub(super) static HAPPY_GHAST: MobType = MobType {
             MobSound::Step => "",
         }),
         flight: Some(FlightGoal::Balloon),
+        // Only a ghastling can.
+        holds_breath: Some(|mob| mob.age < 0),
         partial_visits: true,
         forced_stroll: Some(|_| true),
         equipment_pickup: EquipmentPickup::None,

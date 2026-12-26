@@ -255,7 +255,16 @@ pub(super) static FOX: MobType = MobType {
     height: 0.7_f32 as f64,
     eye_height: 0.4_f32 as f64,
     speed: 0.3_f32 as f64,
-    navigation: &navigation::FARM_GROUND,
+    navigation: &navigation::Ground {
+        costs: navigation::Costs::TIMID.with(
+            &[
+                navigation::Surface::Harmful,
+                navigation::Surface::HarmfulEdge,
+            ],
+            0,
+        ),
+        ..navigation::FARM_GROUND
+    },
     follow_range: 32.,
     panic_speed: 2.2,
     tempt_speed: 1.,
@@ -294,6 +303,7 @@ pub(super) static FOX: MobType = MobType {
         ignores_bushes: true,
         spawns_anywhere: true,
         fall_cushion: 2.,
+        paddles_from: Some(0.25),
         flees_from: Some(tags::damage_type::PANIC_CAUSES),
         panic_ticks: 40,
         natural_litter: Some(member),

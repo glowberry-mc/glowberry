@@ -528,7 +528,7 @@ fn sixteenths(min: [f64; 3], max: [f64; 3]) -> Aabb {
 /// Blocks that hold things up with a shape other than their collision shape.
 pub fn support(name: &str) -> Option<SupportShape> {
     Some(match name {
-        "mud" | "soul_sand" => SupportShape::Full,
+        "honey_block" | "mud" | "soul_sand" => SupportShape::Full,
         // As tall as the layers, though it only collides one layer lower.
         "snow" => SupportShape::Custom(|state| {
             let layers = state.get(LAYERS).unwrap_or(1);

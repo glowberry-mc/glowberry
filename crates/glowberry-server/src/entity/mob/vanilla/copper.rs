@@ -52,7 +52,10 @@ pub(super) static GOLEM: MobType = MobType {
     height: 0.98_f32 as f64,
     eye_height: 0.8125,
     speed: 0.2_f32 as f64,
-    navigation: &navigation::GOLEM_GROUND,
+    navigation: &navigation::Ground {
+        costs: navigation::Costs::TIMID.with(&[navigation::Surface::HarmfulEdge], 16),
+        ..navigation::GOLEM_GROUND
+    },
     follow_range: 16.0,
     panic_speed: 0.0,
     tempt_speed: 0.0,
@@ -76,6 +79,7 @@ pub(super) static GOLEM: MobType = MobType {
         ..MobSounds::OWN
     },
     hooks: MobHooks {
+        route_range: 48.,
         partial_visits: true,
         belongings: Some(Mob::shed_kept),
         data: Some(|| {

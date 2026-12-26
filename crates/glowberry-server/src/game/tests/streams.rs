@@ -121,6 +121,9 @@ fn only_water_on_the_way_breaks_a_fall() {
         // Down beside it, then through it sideways.
         assert_eq!(fall(kind, [13.5, 105.0, 8.5], "[4d,-1d,0d]"), 0.0, "{kind}");
     }
+    // Only what a cart stops in counts.
+    assert!(fall("minecart", [15.5, 105.5, 8.5], "[0d,-4d,0d]") > 3.0);
+    assert_eq!(fall("minecart", [15.5, 105.5, 8.5], "[0d,-1d,0d]"), 0.0);
     game.shutdown();
 }
 
@@ -146,6 +149,128 @@ fn open_water_hides_the_floor_but_a_waterlogged_block_does_not() {
 }
 
 /// The client moves a player along. The server only has to believe it.
+#[test]
+fn a_bubble_column_catches_a_body_on_the_corner_it_turns() {
+    let (_dir, mut game, _packets) = stream_game(Dimension::Overworld);
+    let mut sinks = |x, z| {
+        let column = BlockPos::new(x, FLOOR + 3, z);
+        game.world
+            .set_block(column, crate::block::bubble::column(true));
+        let start = [12.5, f64::from(FLOOR) + 3.3, 8.5];
+        let slot = summon(&mut game, "pig", start, "{Motion:[1.2d,0d,1.1d]}", 0).unwrap();
+        step(&mut game, slot, Orders::default());
+        let speed = motion(&game, slot).1[1];
+        game.entities.remove_where(|_, _| true);
+        game.world.set_block(column, blocks::AIR);
+        speed
+    };
+    // It moves along x and then z, so it never passes the other corner.
+    let free = sinks(20, 12);
+    assert_eq!(sinks(12, 9), free);
+    assert!(sinks(13, 8) < free);
+    game.shutdown();
+}
+
+#[test]
+fn slime_throws_mobs_back_but_one_without_ai_never_moves() {
+    let (_dir, mut game, _packets) = stream_game(Dimension::Overworld);
+    let mut land = |floor, ai: &str| {
+        let under = BlockPos::new(12, FLOOR - 1, 8);
+        game.world.set_block(under, floor);
+        let start = [12.5, f64::from(FLOOR) + 0.5, 8.5];
+        let nbt = format!("{{{ai}Motion:[0d,-1d,0d]}}");
+        let slot = summon(&mut game, "pig", start, &nbt, 0).unwrap();
+        step(&mut game, slot, Orders::default());
+        let (pos, speed, ..) = motion(&game, slot);
+        game.entities.remove_where(|_, _| true);
+        (pos[1] - start[1], speed[1])
+    };
+    assert!(land(blocks::SLIME_BLOCK, "").1 > 0.5);
+    assert!(land(blocks::STONE, "").1 <= 0.0);
+    assert_eq!(land(blocks::SLIME_BLOCK, "NoAI:1b,"), (0.0, -1.0));
+    game.shutdown();
+}
+
+/// Speeds from the `bounces` and `carts` parts of the stream probe.
+#[test]
+fn items_carts_and_boats_feel_what_they_touch() {
+    let (_dir, mut game, _packets) = stream_game(Dimension::Overworld);
+    let mut ride = |kind, blocks: [BlockState; 2], start, nbt: &str, ticks| {
+        for pos in stage() {
+            let state = match pos.y - FLOOR {
+                -1 => blocks[0],
+                0..=1 => blocks[1],
+                _ => blocks::AIR,
+            };
+            game.world.set_block(pos, state);
+        }
+        let slot = summon(&mut game, kind, start, nbt, 0).unwrap();
+        for _ in 0..ticks {
+            step(&mut game, slot, Orders::default());
+        }
+        let (pos, velocity, ..) = motion(&game, slot);
+        game.entities.remove_where(|_, _| true);
+        (pos, velocity)
+    };
+    let (stone, slime, honey) = (blocks::STONE, blocks::SLIME_BLOCK, blocks::HONEY_BLOCK);
+    let ground = [11.5, f64::from(FLOOR), 8.5];
+    let near = |a: f64, b: f64| assert!((a - b).abs() < 1.0e-6, "{a} is not {b}");
+
+    let above = [11.5, f64::from(FLOOR) + 1.3, 8.5];
+    let mut bounce = |floor| ride("item", [floor, blocks::AIR], above, ITEM, 8).1[1];
+    near(bounce(slime), 0.253_647_148);
+    near(bounce(blocks::RED_BED), -0.292_504_501);
+    near(bounce(stone), 0.0);
+
+    let slides = "{Motion:[0.2d,0d,0d]}";
+    let mut slide = |kind, floor| ride(kind, [floor, blocks::AIR], ground, slides, 1).1[0];
+    near(slide("minecart", stone), 0.2);
+    near(slide("minecart", slime), 0.032);
+    near(slide("oak_boat", slime), 0.025_600_002);
+
+    // Down the side of honey, and through the air beside it.
+    let mut fall = |wall: BlockState, x| {
+        let start = [x, f64::from(FLOOR) + 1.0, 8.5];
+        let nbt = "{Motion:[0d,-0.3d,0d]}";
+        ride("minecart", [stone, wall], start, nbt, 1).1[1]
+    };
+    near(fall(blocks::AIR, 7.572_499), -0.323);
+    near(fall(honey, 7.572_499), -0.121_030_001);
+
+    let fast = "{Motion:[1d,0d,0d]}";
+    let mut speed = |fluid| ride("minecart", [stone, fluid], ground, fast, 1).0[0] - ground[0];
+    near(speed(blocks::AIR), 0.4);
+    near(speed(blocks::WATER), 0.2);
+    game.shutdown();
+}
+
+#[test]
+fn tnt_and_floating_items_report_every_change_of_speed() {
+    let (_dir, mut game, mut packets) = stream_game(Dimension::Overworld);
+    for pos in stage() {
+        let state = if pos.y < FLOOR + 3 {
+            blocks::WATER
+        } else {
+            blocks::AIR
+        };
+        game.world.set_block(pos, state);
+    }
+    game.players[0].position = [16.0, f64::from(FLOOR) + 9.0, 20.0];
+    for kind in ["item", "tnt"] {
+        let nbt = if kind == "item" { ITEM } else { "{fuse:80s}" };
+        let slot = summon(&mut game, kind, [15.5, f64::from(FLOOR) + 1.0, 8.5], nbt, 1).unwrap();
+        let id = game.entities.identity(slot).0;
+        sent(&mut game, &mut packets, id);
+        for tick in 1..=6 {
+            step(&mut game, slot, Orders::default());
+            let heard = sent(&mut game, &mut packets, id);
+            assert!(heard.contains("motion"), "{kind} on tick {tick}: {heard:?}");
+        }
+        game.entities.remove_where(|_, _| true);
+    }
+    game.shutdown();
+}
+
 #[test]
 fn a_player_carried_by_a_stream_is_not_corrected() {
     let (_dir, mut game, _packets) = stream_game(Dimension::Overworld);
@@ -243,6 +368,8 @@ fn paddling(paddles: bool) -> Rng {
 struct Orders {
     goal: Option<[f64; 4]>,
     jump: bool,
+    /// The tick it gets its AI back on.
+    wakes: Option<usize>,
 }
 
 struct Around<'a> {
@@ -280,12 +407,29 @@ impl Around<'_> {
     }
 }
 
-fn numbers<const N: usize>(fields: &[&str]) -> [f64; N] {
+pub(super) fn numbers<const N: usize>(fields: &[&str]) -> [f64; N] {
     std::array::from_fn(|i| fields[i].parse().unwrap())
 }
 
 fn close(a: [f64; 3], b: [f64; 3], within: f64) -> bool {
     a.iter().zip(b).all(|(a, b)| (a - b).abs() < within)
+}
+
+/// A recording, or every one of that name in a folder of them.
+pub(super) fn files(path: &Path, name: &str) -> Vec<std::path::PathBuf> {
+    if !path.is_dir() {
+        return vec![path.into()];
+    }
+    let mut files: Vec<_> = std::fs::read_dir(path)
+        .unwrap()
+        .flat_map(|entry| {
+            let at = entry.unwrap().path();
+            [at.join(name), at]
+        })
+        .filter(|at| at.is_file() && at.file_name().is_some_and(|file| file == name))
+        .collect();
+    files.sort();
+    files
 }
 
 /// Record with `tools/fluid-probe/StreamProbe.java`, one part or all of them.
@@ -294,21 +438,7 @@ fn streams_match_vanilla() {
     let Some(path) = std::env::var_os("GLOWBERRY_STREAM_TRACE") else {
         return;
     };
-    let path = Path::new(&path);
-    let files = if path.is_dir() {
-        let mut files: Vec<_> = std::fs::read_dir(path)
-            .unwrap()
-            .flat_map(|entry| {
-                let at = entry.unwrap().path();
-                [at.join("streams.txt"), at]
-            })
-            .filter(|at| at.is_file() && at.file_name().is_some_and(|n| n == "streams.txt"))
-            .collect();
-        files.sort();
-        files
-    } else {
-        vec![path.into()]
-    };
+    let files = files(Path::new(&path), "streams.txt");
     let results: Vec<_> = std::thread::scope(|scope| {
         let runs: Vec<_> = files
             .iter()
@@ -343,10 +473,6 @@ fn replay(trace: &str) -> (usize, Mismatches) {
         match fields[..] {
             ["flow" | "wall" | "dam", ..] => {
                 let (_, game, _) = spare.get_or_insert_with(joined_game);
-                if fields.contains(&HONEY) {
-                    // Its sides aren't sturdy here yet.
-                    continue;
-                }
                 let mut cells = Grid::default();
                 let (states, flow) = fields[1..].split_at(fields.len() - 4);
                 let state = |id: &str| BlockState::from_id(id.parse().unwrap()).unwrap();
@@ -478,14 +604,15 @@ fn replay(trace: &str) -> (usize, Mismatches) {
                 });
             }
             ["jump"] => orders.jump = true,
+            ["wakes", tick] => orders.wakes = tick.parse().ok(),
             ["ride", kind, id, x, y, z, ..] => {
-                let game = &mut held.as_mut().unwrap().1.1;
+                let (_, game, packets) = &mut held.as_mut().unwrap().1;
                 let nbt = line.splitn(7, ' ').nth(6).unwrap();
                 let orders = std::mem::take(&mut orders);
                 let rows: Vec<_> =
                     std::iter::from_fn(|| lines.next_if(|line| line.starts_with("tick ")))
                         .collect();
-                if skip(scene, kind, nbt, orders).is_some() {
+                if skip(scene, kind, orders).is_some() {
                     continue;
                 }
                 game.entities.remove_where(|_, _| true);
@@ -512,6 +639,9 @@ fn replay(trace: &str) -> (usize, Mismatches) {
                         });
                         break;
                     };
+                    if orders.wakes == Some(i + 1) {
+                        game.entities.mob_mut(slot).no_ai = false;
+                    }
                     step(game, slot, orders);
                     if fields[10] == "true" {
                         break;
@@ -522,6 +652,13 @@ fn replay(trace: &str) -> (usize, Mismatches) {
                     };
                     let actual = motion(game, slot);
                     checked += 1;
+                    if scene.starts_with("resting_") {
+                        let sent = sent(game, packets, id);
+                        let told = told(fields.get(11).unwrap_or(&""));
+                        wrong.check(format!("{group} packets"), sent == told, || {
+                            format!("{line}\n    {row}\n    {sent}")
+                        });
+                    }
                     let near = 1.0e-5;
                     let expected = numbers::<3>(&fields[2..]);
                     if orders
@@ -542,14 +679,12 @@ fn replay(trace: &str) -> (usize, Mismatches) {
                         ]
                         .contains(&slot.pool())
                     {
-                        resume(
-                            game,
-                            slot,
-                            expected,
-                            numbers(&fields[5..]),
-                            fields[9].parse().unwrap(),
-                        );
+                        resume(game, slot, &fields);
                         continue;
+                    }
+                    // A squid stops at a random moment without a will to swim on.
+                    if kind == "squid" && [actual.1, numbers(&fields[5..])].contains(&[0.0; 3]) {
+                        break;
                     }
                     // Ours only hop at something in the way.
                     let hopped = orders.jump && expected[1] - from[1] > 0.4;
@@ -561,15 +696,6 @@ fn replay(trace: &str) -> (usize, Mismatches) {
                         // They bob in their own way. Currents still pass them by.
                         let moved = (actual.0[0] - expected[0]).hypot(actual.0[2] - expected[2]);
                         wrong.check(group.clone(), moved < near, || format!("{line}\n    {row}"));
-                        continue;
-                    }
-                    if scene.starts_with("dive") && kind == "minecart" {
-                        // Leaving water or lava slows ours at another moment.
-                        let broken = [actual.3.unwrap(), fields[9].parse().unwrap()]
-                            .map(|fall: f64| fall < near);
-                        wrong.check(group.clone(), broken[0] == broken[1], || {
-                            format!("{line}\n    {row}\n    {actual:?}")
-                        });
                         continue;
                     }
                     let agrees = close(actual.0, expected, near)
@@ -622,7 +748,7 @@ fn crossing(game: &mut Game, kind: &str, seed: u64) -> [f64; 2] {
     mob.on_ground = true;
     for _ in 0..100 {
         if !mob.has_path() {
-            mob.move_to(&game.world, &mut finder, far, &mut rng);
+            mob.plan(&game.world, &mut finder, far);
         }
         let step = mob.follow_path(&game.world, 1.0);
         mob.tick(&game.world, None, step, &mut rng);
@@ -631,8 +757,6 @@ fn crossing(game: &mut Game, kind: &str, seed: u64) -> [f64; 2] {
 }
 
 const SWIMMERS: [&str; 5] = ["frog", "glow_squid", "squid", "turtle", "zombie_nautilus"];
-/// The state id of a honey block.
-const HONEY: &str = "26002";
 const ITEM: &str = "{Item:{id:'minecraft:netherite_ingot',count:1}}";
 
 fn block_row(row: &str) -> (BlockPos, BlockState) {
@@ -643,12 +767,13 @@ fn block_row(row: &str) -> (BlockPos, BlockState) {
     )
 }
 
-fn resume(game: &mut Game, slot: Slot, pos: [f64; 3], velocity: [f64; 3], fall: f64) {
+fn resume(game: &mut Game, slot: Slot, row: &[&str]) {
+    let (pos, velocity) = (numbers(&row[2..]), numbers(&row[5..]));
     match slot.pool() {
         entity::CARTS => {
             let cart = game.entities.cart_mut(slot);
-            (cart.pos, cart.velocity, cart.fall) = (pos, velocity, fall);
-            cart.on_ground = velocity[1] == 0.;
+            (cart.pos, cart.velocity) = (pos, velocity);
+            (cart.on_ground, cart.fall) = (row[8] == "true", row[9].parse().unwrap());
         }
         entity::EYES => {
             let eye = game.entities.eye_mut(slot);
@@ -664,6 +789,41 @@ fn resume(game: &mut Game, slot: Slot, pos: [f64; 3], velocity: [f64; 3], fall: 
         }
         _ => {}
     }
+}
+
+/// What the player hears of an entity's movement this tick.
+fn sent(game: &mut Game, packets: &mut OutboundReceiver, id: i32) -> String {
+    use glowberry_data::packets::play::clientbound;
+    let player = &mut game.players[0];
+    player.view.radius = 8;
+    player.chunks.sent.insert(ChunkPos { x: 0, z: 0 });
+    game.sync_entities();
+    let mut sent = Vec::new();
+    while let Ok(body) = packets.try_recv() {
+        let mut reader = glowberry_protocol::Reader::new(&body);
+        let name = match reader.varint().unwrap() {
+            clientbound::SET_ENTITY_MOTION => "motion",
+            clientbound::MOVE_ENTITY_POS => "move:Pos",
+            clientbound::ENTITY_POSITION_SYNC => "sync",
+            _ => continue,
+        };
+        if reader.varint().is_ok_and(|about| about == id) {
+            sent.push(name);
+        }
+    }
+    sent.join("|")
+}
+
+/// The same of a recorded tick, without the figures.
+fn told(field: &str) -> String {
+    let kinds = field.split('|').map(|packet| match packet {
+        "move:Pos" => packet,
+        _ => packet.split(':').next().unwrap(),
+    });
+    kinds
+        .filter(|kind| ["motion", "move:Pos", "sync"].contains(kind))
+        .collect::<Vec<_>>()
+        .join("|")
 }
 
 /// Whether the rest of a recorded ride is out of the current's hands.
@@ -682,7 +842,7 @@ fn settled(slot: Slot, row: &[&str]) -> bool {
 }
 
 /// What the replay leaves out, and why.
-fn skip(scene: &str, kind: &str, nbt: &str, orders: Orders) -> Option<&'static str> {
+fn skip(scene: &str, kind: &str, orders: Orders) -> Option<&'static str> {
     let own_rules = [
         "bat", "bee", "blaze", "drowned", "parrot", "phantom", "rabbit", "vex", "wither",
     ];
@@ -690,14 +850,8 @@ fn skip(scene: &str, kind: &str, nbt: &str, orders: Orders) -> Option<&'static s
         Some("paddles at random")
     } else if scene.starts_with("types_") && own_rules.contains(&kind) {
         Some("has movement of its own, with a recording of its own")
-    } else if nbt.contains("NoAI") {
-        Some("vanilla stores up speed it never uses")
-    } else if orders.jump && (scene.contains("lava") || scene.contains("dry")) {
-        Some("only water lifts ours")
-    } else if orders.jump && ["zombie", "iron_golem"].contains(&kind) {
-        Some("sinks unless told to jump")
-    } else if scene.contains("slime_block") {
-        Some("ours don't slow down or bounce on slime")
+    } else if orders.jump && kind == "zombie" && scene.contains("lava") {
+        Some("told to jump twice in a row, which none does by itself")
     } else {
         None
     }
@@ -755,6 +909,7 @@ fn step(game: &mut Game, slot: Slot, orders: Orders) {
         speed: speed * mob.speed(),
     });
     if orders.jump {
+        mob.keep_paddling();
         // Ours paddles towards a point overhead.
         let [x, y, z] = mob.pos;
         let ahead = step

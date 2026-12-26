@@ -22,7 +22,11 @@ pub(super) static ENDERMAN: MobType = MobType {
     height: 2.9_f32 as f64,
     eye_height: 2.55_f32 as f64,
     speed: 0.3_f32 as f64,
-    navigation: &navigation::ENDER_GROUND,
+    navigation: &navigation::Ground {
+        costs: navigation::Costs::USUAL.with(&[navigation::Surface::Water], -1),
+        step_height: 1.0,
+        ..navigation::WILD_GROUND
+    },
     follow_range: 64.0,
     panic_speed: 0.0,
     tempt_speed: 0.0,
@@ -45,7 +49,6 @@ pub(super) static ENDERMAN: MobType = MobType {
         }),
         ranged: None,
         burns_in_daylight: false,
-        water_breathing: false,
         baby: None,
         armour: 0.0,
         experience: 5,

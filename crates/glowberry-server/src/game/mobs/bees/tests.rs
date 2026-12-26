@@ -161,7 +161,8 @@ fn a_worker_reroutes_through_the_new_opening_and_returns_with_nectar() {
         .unwrap();
     let mut changed = false;
     let mut crossed = [false; 2];
-    for _ in 0..1200 {
+    // Glass can hold up each approach to the flower for 600 ticks.
+    for _ in 0..6000 {
         tick(&mut game);
         if game.entities.mob_slots().next().is_none() {
             break;

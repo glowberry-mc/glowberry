@@ -2,8 +2,11 @@ use std::sync::OnceLock;
 
 use glowberry_data::{Aabb, BLOCK_STATE_COUNT, BlockState, TagKey, block, property, tags};
 
+use glowberry_protocol::packets::block::DIRECTIONS_3D;
+
 use super::*;
 use crate::{
+    block::relative,
     entity::physics::{self, TerrainChange, TerrainChanges},
     world::chunk::{HEIGHT, MIN_Y},
 };
@@ -11,101 +14,160 @@ use crate::{
 const TOP: i32 = MIN_Y + HEIGHT - 1;
 const CARDINAL: [(i32, i32); 4] = [(0, -1), (1, 0), (0, 1), (-1, 0)];
 
-pub static FARM_GROUND: Ground = Ground {
+/// Most mobs that mean no harm. They won't walk over fire and keep further away
+/// from it.
+pub const FARM_GROUND: Ground = Ground {
+    costs: Costs::TIMID,
+    ..WILD_GROUND
+};
+
+/// Most monsters.
+pub const WILD_GROUND: Ground = Ground {
     pass_open_doors: true,
     open_doors: false,
     float: true,
-    avoids_water: false,
+    costs: Costs::USUAL,
+    wet: None,
     max_drop: 3,
     step_height: 0.6,
+    level: false,
+    afloat: None,
 };
 
-pub static GOLEM_GROUND: Ground = Ground {
+/// The undead and others that sink.
+pub const HEAVY_GROUND: Ground = Ground {
+    float: false,
+    ..WILD_GROUND
+};
+
+pub const GOLEM_GROUND: Ground = Ground {
     step_height: 1.0,
-    ..FARM_GROUND
+    ..HEAVY_GROUND
 };
 
 /// Villagers walk through doors they can open by hand, opening them on the
 /// way.
-pub static VILLAGE_GROUND: Ground = Ground {
-    pass_open_doors: true,
+pub const VILLAGE_GROUND: Ground = Ground {
     open_doors: true,
-    float: true,
-    avoids_water: false,
-    max_drop: 3,
-    step_height: 0.6,
-};
-
-/// Endermen step up whole blocks and never plan a route through water.
-pub static ENDER_GROUND: Ground = Ground {
-    pass_open_doors: true,
-    open_doors: false,
-    float: true,
-    avoids_water: true,
-    max_drop: 3,
-    step_height: 1.0,
+    ..FARM_GROUND
 };
 
 pub struct Ground {
     pub pass_open_doors: bool,
     /// Whether closed doors that open by hand count as open.
     pub open_doors: bool,
+    /// Whether it paddles to the top of water and lava. The rest walk along
+    /// the bottom.
     pub float: bool,
-    /// Water is as closed to it as a wall, though it still floats if it
-    /// ends up in some.
-    pub avoids_water: bool,
+    pub costs: Costs,
+    /// How it plans while it stands in water, if that changes anything.
+    pub wet: Option<&'static Ground>,
     pub max_drop: i32,
     pub step_height: f64,
+    /// Whether it counts only the ground it covers, not the climb.
+    pub level: bool,
+    /// How it gets about in water as well as on land, if it does.
+    pub afloat: Option<Afloat>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Surface {
+/// How a mob at home in water and on land plans over both at once.
+pub struct Afloat {
+    /// Won't walk over these, as if they were a drop.
+    pub over: Option<TagKey>,
+}
+
+impl Afloat {
+    /// It would sooner swim than hug the bed or walk, whatever it otherwise
+    /// thinks of water.
+    fn cost(surface: Surface) -> Option<f32> {
+        match surface {
+            Surface::Water => Some(0.0),
+            Surface::WaterEdge => Some(4.0),
+            Surface::Ground => Some(6.0),
+            _ => None,
+        }
+    }
+}
+
+/// What a step onto each surface costs on top of its length. Below nought it is
+/// as closed as a wall.
+#[derive(Clone, Copy)]
+pub struct Costs([i8; Surface::ALL]);
+
+impl Costs {
+    pub const USUAL: Self = {
+        use Surface::*;
+        Self([0; Surface::ALL])
+            .with(
+                &[
+                    Solid,
+                    Fence,
+                    Leaves,
+                    UnusableRail,
+                    ClosedDoor,
+                    IronDoor,
+                    Powder,
+                    Lava,
+                    Harmful,
+                ],
+                -1,
+            )
+            .with(&[Water, WaterEdge, FireEdge, HarmfulEdge, Honey], 8)
+            .with(&[Burning], 16)
+            .with(&[NearDanger], 4)
+    };
+    pub const TIMID: Self = Self::USUAL
+        .with(&[Surface::FireEdge], 16)
+        .with(&[Surface::Burning], -1);
+
+    pub const fn with(mut self, surfaces: &[Surface], cost: i8) -> Self {
+        let mut i = 0;
+        while i < surfaces.len() {
+            self.0[surfaces[i] as usize] = cost;
+            i += 1;
+        }
+        self
+    }
+
+    pub(crate) fn of(&self, surface: Surface) -> f32 {
+        f32::from(self.0[surface as usize])
+    }
+}
+
+/// In order: of the free ones a body takes up at once the last counts, and of
+/// the closed ones the first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Surface {
+    Solid,
     Air,
     Ground,
-    Solid,
-    Fence,
-    Leaves,
-    Rail,
-    UnusableRail,
-    ClosedDoor,
-    IronDoor,
     OpenDoor,
     Trapdoor,
-    AboveTrapdoor,
     Powder,
     AbovePowder,
+    Fence,
+    Lava,
     Water,
     WaterEdge,
-    Lava,
-    Burning,
+    Rail,
+    UnusableRail,
     FireEdge,
-    Harmful,
+    Burning,
     HarmfulEdge,
-    Caution,
+    Harmful,
+    ClosedDoor,
+    IronDoor,
+    Leaves,
     Honey,
     Cocoa,
-    /// Water to a mob that won't path through it.
-    Shunned,
+    Caution,
+    AboveTrapdoor,
+    /// Where only the far side of a wide body meets something it would avoid.
+    NearDanger,
 }
 
 impl Surface {
-    pub(super) fn penalty(self) -> f32 {
-        match self {
-            Self::Solid
-            | Self::Fence
-            | Self::Leaves
-            | Self::UnusableRail
-            | Self::ClosedDoor
-            | Self::IronDoor
-            | Self::Powder
-            | Self::Lava
-            | Self::Harmful
-            | Self::Shunned => -1.0,
-            Self::Water | Self::WaterEdge | Self::FireEdge | Self::HarmfulEdge | Self::Honey => 8.0,
-            Self::Burning => 16.0,
-            _ => 0.0,
-        }
-    }
+    const ALL: usize = Self::NearDanger as usize + 1;
 }
 
 const CACHE_SIZE: usize = 2048;
@@ -251,6 +313,21 @@ impl Cache {
 }
 
 impl View<'_> {
+    /// Whether water is open, or beside something solid.
+    fn waters(&mut self, at: BlockPos) -> Surface {
+        if let Some(known) = self.cells.get(self.terrain, at).ground {
+            return known;
+        }
+        let beside = |face| self.raw(relative(at, face)) == Surface::Solid;
+        let surface = if DIRECTIONS_3D.into_iter().any(beside) {
+            Surface::WaterEdge
+        } else {
+            Surface::Water
+        };
+        self.cells.store_surface(at, Surface::Water, surface);
+        surface
+    }
+
     fn raw(&mut self, pos: BlockPos) -> Surface {
         self.cells.get(self.terrain, pos).raw
     }
@@ -409,39 +486,66 @@ fn work_out(state: BlockState) -> Surface {
     }
 }
 
+/// Where a step to the side ends up.
+#[derive(Clone, Copy)]
+struct Landing {
+    at: BlockPos,
+    cost: f32,
+    /// It takes a jump, so there is no cutting the corner past it.
+    jumps: bool,
+}
+
+/// The height to stand at in a cell, which can hang over an edge.
 fn floor(terrain: &dyn Terrain, pos: BlockPos) -> f64 {
-    let below = terrain.block(shift(pos, 0, -1, 0));
-    if below.data().is_air() {
+    if terrain.block(shift(pos, 0, -1, 0)).data().is_air() {
         return f64::from(pos.y);
     }
-    let top = below
-        .data()
-        .collision
-        .boxes()
-        .iter()
-        .map(|b| b.max[1])
-        .fold(0.0, f64::max);
+    footing(terrain, pos)
+}
+
+/// The top of whatever is under a cell, or the bottom of the cell below it.
+fn footing(terrain: &dyn Terrain, pos: BlockPos) -> f64 {
+    let below = terrain.block(shift(pos, 0, -1, 0)).data().collision;
+    let top = below.boxes().iter().map(|b| b.max[1]).fold(0.0, f64::max);
     f64::from(pos.y - 1) + top
 }
 
 impl Ground {
-    fn surface(&self, view: &mut View<'_>, mob: &Mob, pos: BlockPos) -> Surface {
+    /// What a step onto a surface costs while it plans.
+    fn price(&self, surface: Surface) -> f32 {
+        let special = self.afloat.as_ref().and_then(|_| Afloat::cost(surface));
+        special.unwrap_or_else(|| self.costs.of(surface))
+    }
+
+    /// What it makes of one cell.
+    fn cell(&self, view: &mut View<'_>, at: BlockPos) -> Surface {
+        let surface = view.surface(at);
+        let Some(afloat) = &self.afloat else {
+            return surface;
+        };
+        if afloat
+            .over
+            .is_some_and(|tag| tag.contains(view.terrain.block(shift(at, 0, -1, 0)).block().0))
+        {
+            return Surface::Air;
+        }
+        if surface == Surface::Water {
+            return view.waters(at);
+        }
+        surface
+    }
+
+    pub(super) fn surface(&self, view: &mut View<'_>, mob: &Mob, pos: BlockPos) -> Surface {
         if !(MIN_Y..=TOP).contains(&pos.y) || !view.loaded(pos) {
             return Surface::Solid;
-        }
-        let feet = self.surface_at(view, mob, pos);
-        if feet == Surface::Rail {
-            let start = block_at(mob.pos);
-            if view.raw(start) != Surface::Rail && view.raw(shift(start, 0, -1, 0)) != Surface::Rail
-            {
-                return Surface::UnusableRail;
-            }
         }
         let [width, height, _] = mob.dimensions();
         let width = (width + 1.0).floor() as i32;
         let height = (height + 1.0).floor() as i32;
-        let mut worst = feet;
-        let mut footing = Surface::Air;
+        let own = self.cell(view, pos);
+        let mut worst = own;
+        let mut closed: Option<Surface> = None;
+        let mut derails = false;
         for x in 0..width {
             for z in 0..width {
                 for y in 0..height {
@@ -449,7 +553,19 @@ impl Ground {
                     if (x != 0 || z != 0) && !view.loaded(part) {
                         return Surface::Solid;
                     }
-                    let mut surface = self.surface_at(view, mob, part);
+                    let mut surface = if part == pos {
+                        own
+                    } else {
+                        self.cell(view, part)
+                    };
+                    if surface == Surface::Fence {
+                        return surface;
+                    }
+                    if surface == Surface::Rail {
+                        let start = block_at(mob.pos);
+                        derails |= view.raw(start) != Surface::Rail
+                            && view.raw(shift(start, 0, -1, 0)) != Surface::Rail;
+                    }
                     if surface == Surface::ClosedDoor
                         && (self.open_doors
                             || (mob.ty.hooks.breaks_doors && mob.flags.breaks_doors())
@@ -458,61 +574,74 @@ impl Ground {
                         surface = Surface::OpenDoor;
                     }
                     if surface == Surface::OpenDoor && !self.pass_open_doors {
-                        return Surface::Solid;
+                        surface = Surface::Solid;
                     }
-                    if surface == Surface::Water && self.avoids_water {
-                        surface = Surface::Shunned;
-                    }
-                    if surface.penalty() < 0.0 {
-                        return surface;
-                    }
-                    if surface.penalty() > worst.penalty() {
+                    let cost = self.price(surface);
+                    if cost < 0.0 {
+                        closed = Some(closed.map_or(surface, |first| first.min(surface)));
+                    } else if (cost, surface) > (self.price(worst), worst) {
                         worst = surface;
-                    }
-                    if y == 0 && surface != Surface::Air {
-                        footing = surface;
                     }
                 }
             }
         }
-        // Anything wide can stand on a ledge with the rest of it over the edge.
-        if worst == Surface::Air {
-            footing
+        if derails {
+            return Surface::UnusableRail;
+        }
+        if let Some(closed) = closed {
+            return closed;
+        }
+        let cost = self.price(worst);
+        if width > 1 && cost > self.price(own).max(self.price(Surface::NearDanger)) {
+            Surface::NearDanger
+        } else if width == 1 && own == Surface::Air && cost == 0.0 {
+            Surface::Air
         } else {
             worst
         }
     }
 
-    fn surface_at(&self, view: &mut View<'_>, mob: &Mob, pos: BlockPos) -> Surface {
-        let surface = view.surface(pos);
-        if matches!(surface, Surface::Powder | Surface::AbovePowder)
-            && mob.type_id.name() == crate::entity::mob::vanilla::frostbite::NAME
-        {
-            return Surface::Ground;
-        }
-        if mob.ty.hooks.ignores_bushes && matches!(surface, Surface::Harmful | Surface::HarmfulEdge)
-        {
-            return Surface::Ground;
-        }
-        if !mob.ty.hooks.lava_walker {
-            return surface;
-        }
-        match surface {
-            Surface::Lava if view.raw(shift(pos, 0, 1, 0)) != Surface::Lava => Surface::Ground,
-            Surface::Water => Surface::Solid,
-            Surface::FireEdge | Surface::Burning => Surface::Ground,
-            _ => surface,
+    /// How high it is in a cell while it plans.
+    fn height(&self, terrain: &dyn Terrain, at: BlockPos) -> f64 {
+        if self.float && classify(terrain.block(at)) == Surface::Water {
+            f64::from(at.y) + 0.5
+        } else {
+            footing(terrain, at)
         }
     }
 
+    /// The lowest wet cell below one that is.
+    fn sea_bed(&self, view: &mut View<'_>, mob: &Mob, mut at: BlockPos) -> BlockPos {
+        while at.y > MIN_Y && self.surface(view, mob, shift(at, 0, -1, 0)) == Surface::Water {
+            at.y -= 1;
+        }
+        at
+    }
+
+    /// Where a step to the side ends up. It can be somewhere the mob won't go,
+    /// such as lava, which still leaves room to cut the corner. It gets no
+    /// higher than `highest`, and the last leg of the way there goes `(dx, dz)`.
     fn landing(
         &self,
         view: &mut View<'_>,
         mob: &Mob,
-        from: BlockPos,
+        highest: f64,
         at: BlockPos,
+        (dx, dz): (i32, i32),
         can_jump: bool,
-    ) -> Option<(BlockPos, Surface)> {
+    ) -> Option<Landing> {
+        let walk = |at, surface| {
+            Some(Landing {
+                at,
+                cost: self.price(surface),
+                jumps: false,
+            })
+        };
+        let height_of = |at| self.height(view.terrain, at);
+        // Nothing underfoot reaches more than half a block into a cell.
+        if f64::from(at.y) + 0.5 > highest && height_of(at) > highest {
+            return None;
+        }
         let surface = self.surface(view, mob, at);
         match surface {
             Surface::Air => {
@@ -520,50 +649,76 @@ impl Ground {
                     let below = shift(at, 0, -drop, 0);
                     let surface = self.surface(view, mob, below);
                     if surface != Surface::Air {
-                        return (surface.penalty() >= 0.0).then_some((below, surface));
+                        return walk(below, surface);
                     }
                 }
                 None
             }
-            Surface::Water if !self.float => {
-                let mut bottom = at;
-                while bottom.y > MIN_Y
-                    && self.surface(view, mob, shift(bottom, 0, -1, 0)) == Surface::Water
-                {
-                    bottom.y -= 1;
-                }
-                Some((bottom, surface))
+            Surface::Water if !self.float && self.price(surface) >= 0.0 => {
+                walk(self.sea_bed(view, mob, at), surface)
             }
-            _ if surface.penalty() >= 0.0 => Some((at, surface)),
+            _ if self.price(surface) >= 0.0 => walk(at, surface),
             Surface::Fence
+            | Surface::Trapdoor
             | Surface::Powder
             | Surface::ClosedDoor
             | Surface::IronDoor
             | Surface::UnusableRail => None,
             _ if can_jump => {
                 let above = shift(at, 0, 1, 0);
-                let surface = self.surface(view, mob, above);
-                let floor_height = |at| {
-                    if mob.ty.hooks.lava_walker {
-                        self.waypoint(view.terrain, mob, at)[1]
-                    } else {
-                        floor(view.terrain, at)
-                    }
-                };
-                let rise = floor_height(above) - floor_height(from);
-                if surface.penalty() < 0.0
-                    || surface == Surface::Air
-                    || rise > self.step_height.max(1.125)
-                {
+                let over = self.surface(view, mob, above);
+                if over == Surface::Water && surface == over && !self.float {
+                    // Two deep, and one that shuns water walks right in.
+                    return (height_of(above) <= highest).then(|| Landing {
+                        at: self.sea_bed(view, mob, at),
+                        cost: 0.0,
+                        jumps: false,
+                    });
+                }
+                if self.price(over) < 0.0 || height_of(above) > highest {
                     return None;
                 }
+                if over == Surface::Air {
+                    // A pool level with it, that only another already in it
+                    // would step into.
+                    return Some(Landing {
+                        at,
+                        cost: self.price(surface),
+                        jumps: true,
+                    });
+                }
                 let [width, height, _] = mob.dimensions();
-                let [x, y, z] = self.waypoint(view.terrain, mob, from);
+                let before = shift(at, -dx, 0, -dz);
+                let [x, _, z] = self.waypoint(view.terrain, mob, before);
+                // It needs the room above the cell it jumps from, down to
+                // whatever fills that cell. As in vanilla, a wide one doesn't
+                // look and none does before anything but plain ground.
                 let clearance = Aabb {
-                    min: [x - width / 2.0, y + 0.001, z - width / 2.0],
-                    max: [x + width / 2.0, y + height + rise - 0.002, z + width / 2.0],
+                    min: [
+                        x - width / 2.0,
+                        footing(view.terrain, shift(before, 0, 1, 0)) + 0.001,
+                        z - width / 2.0,
+                    ],
+                    max: [
+                        x + width / 2.0,
+                        height_of(above) + height - 0.002,
+                        z + width / 2.0,
+                    ],
                 };
-                (!physics::is_stuck(view.terrain, &clearance)).then_some((above, surface))
+                let looks = width < 1.0 && over == Surface::Ground;
+                (!looks || !physics::is_stuck(view.terrain, &clearance)).then_some(Landing {
+                    at: above,
+                    cost: self.price(over),
+                    jumps: true,
+                })
+            }
+            Surface::Water if !self.float => {
+                let bottom = self.sea_bed(view, mob, at);
+                (bottom != at).then_some(Landing {
+                    at: bottom,
+                    cost: 0.0,
+                    jumps: false,
+                })
             }
             _ => None,
         }
@@ -579,7 +734,7 @@ impl Ground {
         let at = self.project(view, at)?;
         let surface = self.surface(view, mob, at);
         (surface != Surface::Air
-            && surface.penalty() == 0.0
+            && self.costs.of(surface) == 0.0
             && (!avoid_water
                 || view.terrain.block(at).data().fluid.is_empty()
                 || mob.ty.hooks.lava_walker && physics::is_lava(view.terrain.block(at))))
@@ -599,6 +754,22 @@ impl Navigation for Ground {
             while at.y < TOP && view.raw(shift(at, 0, 1, 0)) == Surface::Water {
                 at.y += 1;
             }
+        } else if !mob.on_ground {
+            // Adrift, it sets off from the bed below. Lava counts as one.
+            at = block_at(mob.pos);
+            if view.terrain.block(at).data().is_land_passable() {
+                while at.y > MIN_Y
+                    && view
+                        .terrain
+                        .block(shift(at, 0, -1, 0))
+                        .data()
+                        .is_land_passable()
+                {
+                    at.y -= 1;
+                }
+            } else {
+                at.y += 1;
+            }
         }
         if mob.ty.hooks.lava_walker && view.raw(block_at(mob.pos)) == Surface::Lava {
             at = block_at(mob.pos);
@@ -610,7 +781,7 @@ impl Navigation for Ground {
             return None;
         }
         let surface = self.surface(view, mob, at);
-        if surface != Surface::Air && surface.penalty() >= 0.0 {
+        if surface != Surface::Air && self.price(surface) >= 0.0 {
             return Some(at);
         }
         let bounds = mob.bbox();
@@ -618,7 +789,7 @@ impl Navigation for Ground {
             for z in [bounds.min[2], bounds.max[2]] {
                 let corner = block_at([x, f64::from(at.y), z]);
                 let surface = self.surface(view, mob, corner);
-                if surface != Surface::Air && surface.penalty() >= 0.0 {
+                if surface != Surface::Air && self.price(surface) >= 0.0 {
                     return Some(corner);
                 }
             }
@@ -648,17 +819,34 @@ impl Navigation for Ground {
         (target.y <= TOP).then_some(target)
     }
 
+    fn length(&self, from: BlockPos, mut to: BlockPos) -> f32 {
+        if self.level {
+            to.y = from.y;
+        }
+        distance(from, to)
+    }
+
     fn edges(&self, view: &mut View<'_>, mob: &Mob, from: BlockPos) -> Edges {
+        if let Some(wet) = self.wet
+            && physics::in_water(view.terrain, mob.pos)
+        {
+            return wet.edges(view, mob, from);
+        }
         let mut edges = Edges::new();
-        let jump = self.surface(view, mob, shift(from, 0, 1, 0)).penalty() >= 0.0
-            && self.surface(view, mob, from) != Surface::Honey;
-        let sides =
-            CARDINAL.map(|(x, z)| self.landing(view, mob, from, shift(from, x, 0, z), jump));
+        let own = self.surface(view, mob, from);
+        let jump = self.price(self.surface(view, mob, shift(from, 0, 1, 0))) >= 0.0
+            && own != Surface::Honey;
+        let highest = self.height(view.terrain, from) + mob.step_height().max(1.125);
+        // Somewhere it won't go is fine to one that is there already.
+        let stranded = self.price(own) < 0.0;
+        let sides = CARDINAL
+            .map(|(x, z)| self.landing(view, mob, highest, shift(from, x, 0, z), (x, z), jump));
         edges.extend(
             sides
                 .iter()
                 .flatten()
-                .map(|&(pos, surface)| (pos, surface.penalty())),
+                .map(|side| (side.at, side.cost))
+                .filter(|&(_, cost)| cost >= 0.0 || stranded),
         );
         let width = mob.dimensions()[0];
         for i in 0..4 {
@@ -666,11 +854,8 @@ impl Navigation for Ground {
             let (ax, az) = CARDINAL[i];
             let (bx, bz) = CARDINAL[next];
             let can_turn = match (sides[i], sides[next]) {
-                (Some((a, a_surface)), Some((b, b_surface))) => {
-                    a.y <= from.y
-                        && b.y <= from.y
-                        && (width <= 1.0
-                            || (a_surface.penalty() == 0.0 && b_surface.penalty() == 0.0))
+                (Some(a), Some(b)) => {
+                    !a.jumps && !b.jumps && (width <= 1.0 || (a.cost <= 0.0 && b.cost <= 0.0))
                 }
                 (None, None) if width < 0.5 => {
                     self.surface(view, mob, shift(from, ax, 0, az)) == Surface::Fence
@@ -681,10 +866,24 @@ impl Navigation for Ground {
             if !can_turn {
                 continue;
             }
-            if let Some((pos, surface)) =
-                self.landing(view, mob, from, shift(from, ax + bx, 0, az + bz), jump)
+            let at = shift(from, ax + bx, 0, az + bz);
+            if let Some(corner) = self.landing(view, mob, highest, at, (ax, az), jump)
+                && (corner.cost >= 0.0 || stranded)
             {
-                edges.push((pos, surface.penalty()));
+                edges.push((corner.at, corner.cost));
+            }
+        }
+        if self.afloat.is_some() {
+            // Up and down only through open water, and never down from a
+            // trapdoor.
+            let down = (own != Surface::Trapdoor).then_some(-1);
+            for y in [1].into_iter().chain(down) {
+                let at = shift(from, 0, y, 0);
+                if let Some(next) = self.landing(view, mob, highest, at, (0, 0), jump)
+                    && self.surface(view, mob, next.at) == Surface::Water
+                {
+                    edges.push((next.at, next.cost));
+                }
             }
         }
         edges
@@ -704,8 +903,10 @@ impl Navigation for Ground {
 
     /// A wide mob aims for where its middle belongs but is there as soon as it
     /// is near the cell's own.
-    fn passed(&self, mob: &Mob, node: BlockPos, [_, y, _]: [f64; 3]) -> bool {
-        mob.at_waypoint([f64::from(node.x) + 0.5, y, f64::from(node.z) + 0.5])
+    fn passed(&self, mob: &Mob, node: BlockPos, _: [f64; 3]) -> bool {
+        let node = [node.x, node.y, node.z].map(f64::from);
+        mob.over_waypoint([node[0] + 0.5, node[1], node[2] + 0.5])
+            && (mob.pos[1] - node[1]).abs() < 1.0
     }
 
     fn sample(&self, view: &mut View<'_>, mob: &Mob, rng: &mut Rng, panic: bool) -> Destinations {
@@ -780,13 +981,22 @@ impl Navigation for Ground {
         }
         let up = (0..=TOP - guess.y).find(|&up| !solid(shift(guess, 0, up, 0)))?;
         let at = shift(guess, 0, up, 0);
-        let safe =
-            view.surface(at).penalty() == 0.0 && view.terrain.block(at).data().fluid.is_empty();
+        let safe = self.costs.of(view.surface(at)) == 0.0
+            && view.terrain.block(at).data().fluid.is_empty();
         safe.then_some(at)
     }
 
     fn step_height(&self) -> f64 {
         self.step_height
+    }
+
+    fn floats(&self) -> bool {
+        self.float
+    }
+
+    #[cfg(test)]
+    fn ground(&self) -> Option<&Ground> {
+        Some(self)
     }
 }
 

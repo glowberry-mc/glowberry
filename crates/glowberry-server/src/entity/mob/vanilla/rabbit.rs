@@ -3,6 +3,11 @@ use super::*;
 use glowberry_features::random::{Bits, Random};
 
 pub const NAME: &str = "minecraft:rabbit";
+/// The second state byte holds the wait for the next hop and, above it, how
+/// many more ticks it paddles.
+pub const HOP_WAIT: u8 = 15;
+pub const STROKE: u8 = 16;
+const STROKES: u8 = 15 * STROKE;
 
 pub fn delay(mob: &Mob) -> i32 {
     let [a, b, c, d, _] = mob.goals.0;
@@ -93,6 +98,17 @@ pub(super) static RABBIT: MobType = MobType {
     hooks: MobHooks {
         goal: Some(crate::game::Game::rabbit_goal),
         prepare_step: Some(crate::game::Game::rabbit_jump),
+        stroke: Some(|mob, asked| {
+            let landed = mob.on_ground && mob.state[1] & !HOP_WAIT != 0;
+            if landed {
+                // It gathers itself first.
+                mob.state[1] &= HOP_WAIT;
+            } else if asked {
+                mob.state[1] = mob.state[1] & HOP_WAIT | STROKES;
+            }
+            mob.state[1] & !HOP_WAIT != 0
+        }),
+        spring: Some(0.2_f32 as f64),
         generated_litter: Some(litter),
         natural_litter: Some(litter),
         adjacent_visits: true,

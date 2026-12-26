@@ -176,7 +176,7 @@ static SHELL: aquatic::Swimmer = aquatic::Swimmer {
     growth: aquatic::Growth::Ageable,
     spawn: None,
     amphibious: true,
-    breath: Breath::Anywhere,
+    breath: Breath::Air,
     ashore: true,
     land_pace: crawl,
     stroke: 0.043,

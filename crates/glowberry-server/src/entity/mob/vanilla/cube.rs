@@ -21,7 +21,6 @@ const STATS: [ScaledAttribute; 3] = [
 const SLIME_HOP: Hop = Hop {
     delay_factor: 1,
     jump_per_size: 0.0,
-    lava_jump: None,
     smallest_attacker: 2,
     damage_bonus: 0.0,
     jump: [
@@ -39,7 +38,6 @@ const SLIME_HOP: Hop = Hop {
 const MAGMA_HOP: Hop = Hop {
     delay_factor: 4,
     jump_per_size: 0.1,
-    lava_jump: Some((0.22, 0.05)),
     smallest_attacker: 1,
     damage_bonus: 2.0,
     jump: ["minecraft:entity.magma_cube.jump"; 2],
@@ -64,7 +62,7 @@ pub(super) const SLIME: MobType = MobType {
     height: 0.52_f32 as f64,
     eye_height: 0.325_f32 as f64,
     speed: (0.2_f32 + 0.1_f32) as f64,
-    navigation: &navigation::FARM_GROUND,
+    navigation: &navigation::WILD_GROUND,
     follow_range: 16.0,
     panic_speed: 0.0,
     tempt_speed: 0.0,
@@ -80,7 +78,6 @@ pub(super) const SLIME: MobType = MobType {
         melee: None,
         ranged: None,
         burns_in_daylight: false,
-        water_breathing: false,
         baby: None,
         armour: 0.0,
         experience: 1,
@@ -158,6 +155,7 @@ pub(super) const MAGMA_CUBE: MobType = MobType {
         }),
         attack: Some(AttackGoal::Hop(&MAGMA_HOP)),
         fire_immune: true,
+        lava_leap: Some(|mob| 0.22 + 0.05 * f64::from(size(mob))),
         ..SLIME.hooks
     },
     ..SLIME

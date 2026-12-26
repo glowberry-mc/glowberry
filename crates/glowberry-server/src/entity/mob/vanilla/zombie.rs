@@ -14,7 +14,7 @@ pub(super) const ZOMBIE: MobType = MobType {
     height: 1.95_f32 as f64,
     eye_height: 1.74_f32 as f64,
     speed: 0.23_f32 as f64,
-    navigation: &navigation::FARM_GROUND,
+    navigation: &navigation::HEAVY_GROUND,
     follow_range: 35.0,
     panic_speed: 0.0,
     tempt_speed: 0.0,
@@ -36,7 +36,6 @@ pub(super) const ZOMBIE: MobType = MobType {
         }),
         ranged: None,
         burns_in_daylight: true,
-        water_breathing: true,
         baby: Some(Baby {
             dimensions: [0.49_f32 as f64, 0.98_f32 as f64, 0.775_f32 as f64],
             speed_multiplier: 1.5,
@@ -261,7 +260,7 @@ pub(super) static DROWNED: MobType = MobType {
         ..UNDEAD_RIDER
     },
     natural_spawn: Some(NaturalSpawn::Submerged { baby_chance: 0.05 }),
-    navigation: &aquatic::AMPHIBIOUS,
+    navigation: &aquatic::UNDEAD,
     initial_state: [0; 5],
     sounds: &MobSounds {
         noises: |_| &Noises {
@@ -373,6 +372,7 @@ const MOUNT: MobType = MobType {
 
 pub(super) static CAMEL: MobType = MobType {
     translation: "entity.minecraft.camel_husk",
+    navigation: &navigation::FARM_GROUND,
     max_health: 32.0,
     width: 1.7_f32 as f64,
     height: 2.375,
@@ -405,6 +405,7 @@ pub(super) static CAMEL: MobType = MobType {
         }),
         idle_young_roll: true,
         cluster_limit: 6,
+        alert: true,
         mount: Some(mounts::Kind::Husk),
         metadata: Some(mounts::metadata),
         loot_table: Some("minecraft:entities/camel_husk"),
@@ -414,7 +415,11 @@ pub(super) static CAMEL: MobType = MobType {
 };
 
 pub(super) static NAUTILUS: MobType = MobType {
-    attributes: &[(Attribute::AttackDamage, 3.), TEMPT_RANGE],
+    attributes: &[
+        (Attribute::AttackDamage, 3.),
+        (Attribute::StepHeight, 0.6),
+        TEMPT_RANGE,
+    ],
     translation: "entity.minecraft.zombie_nautilus",
     max_health: 15.0,
     width: 0.875,
