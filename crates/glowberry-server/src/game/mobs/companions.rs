@@ -455,7 +455,6 @@ impl Game {
                 }
                 let mob = self.entities.mob(s);
                 if mob.ty.hooks.companion() == Some(Wolf)
-                    && mob.state[0] & SIT == 0
                     && !mob.no_ai
                     && !self.neutral_mate_busy(mob)
                     && owner(mob) == victim_owner

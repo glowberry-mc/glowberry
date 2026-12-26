@@ -67,9 +67,8 @@ pub(crate) fn piglin_may_target(mob: &Mob, player: &Player) -> bool {
 
 impl Game {
     pub(super) fn anger_from_hit(&mut self, slot: Slot, player: usize) {
-        if !attackable(&self.players[player]) {
-            return;
-        }
+        // A creative hit can change a wolf's pose. The anger queue checks
+        // whether the player can be targeted.
         if let Some(spec) = self.entities.mob(slot).ty.hooks.neutral {
             match spec.on_hit {
                 Some(on_hit) => on_hit(self, slot, player),
@@ -77,6 +76,9 @@ impl Game {
                     self.queue_neutral_anger(slot, player);
                 }
             }
+            return;
+        }
+        if !attackable(&self.players[player]) {
             return;
         }
         match self.entities.mob(slot).type_id.name() {
