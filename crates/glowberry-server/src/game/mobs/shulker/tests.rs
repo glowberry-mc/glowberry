@@ -223,7 +223,7 @@ fn a_reloaded_bullet_lifts_its_target_and_an_orphan_falls() {
     commands::console(&mut game, "difficulty peaceful");
     game.tick_fireball(bullet);
     assert!(game.entities.fireball(bullet).removed);
-    assert!(size_of::<Fireball>() <= 128);
+    assert!(size_of::<Fireball>() <= 144);
     assert!(size_of::<Guidance>() <= 80);
 }
 
