@@ -359,7 +359,7 @@ impl Swimmer {
         false
     }
 
-    pub fn drift(&self, terrain: &dyn Terrain, mob: &mut Mob, rng: &mut Rng) {
+    pub fn drift(&self, terrain: &dyn Terrain, mob: &mut Mob, rng: &mut Rng, from: [f64; 3], target: Option<&Target>) {
         if let Some(custom) = self.drift {
             custom(terrain, mob, rng);
             return;
@@ -388,29 +388,25 @@ impl Swimmer {
         let remaining = mob.state[2];
         let glide = mob.state[3];
         if (glide..glide + glide / 4).contains(&remaining) {
-            let (sin, cos) = f64::from(mob.yaw).to_radians().sin_cos();
-            let pitch = f64::from(mob.pitch).to_radians();
-            let (horizontal, vertical) = if fleeing {
-                let speed = (f64::from(mob.state[4]) / 100.).min(1.);
-                mob.state[4] = (speed * 111.).round() as u8;
-                let rise = -speed * pitch.sin();
-                let [x, y, z] = mob.pos;
-                let ahead = [x, y + rise.signum(), z];
-                // Level off near the surface or the bottom of the pool.
-                (
-                    speed * pitch.cos(),
-                    if terrain.block(block_at(ahead)).data().fluid.is_water() {
-                        rise
-                    } else {
-                        0.
-                    },
-                )
+            if fleeing && let Some(target) = target {
+                // Each stroke aims away from the attacker using the separation
+                // before travel. Level off if that would carry us out of water.
+                let delta = [0, 1, 2].map(|i| from[i] - target.feet[i]);
+                let [dx, dy, dz] = delta;
+                let distance = dx.hypot(dz).hypot(dy);
+                let power = (20. - distance.clamp(5., 10.)) * 0.01;
+                mob.vel = delta.map(|d| d * power);
+                let ahead = [0, 1, 2].map(|i| from[i] + delta[i]);
+                if !terrain.block(block_at(ahead)).data().fluid.is_water() {
+                    mob.vel[1] = 0.;
+                }
             } else if mob.no_ai {
-                (0., 0.)
+                mob.vel = [0.; 3];
             } else {
-                (0.19, -0.19 * pitch.sin())
-            };
-            mob.vel = [-sin * horizontal, vertical, cos * horizontal];
+                let (sin, cos) = f64::from(mob.yaw).to_radians().sin_cos();
+                let pitch = f64::from(mob.pitch).to_radians();
+                mob.vel = [-sin * 0.19, -0.19 * pitch.sin(), cos * 0.19];
+            }
         } else if remaining < glide {
             mob.vel = mob.vel.map(|v| v * 0.9);
         }
