@@ -832,13 +832,15 @@ struct ChunkSender {
 }
 
 impl ChunkSender {
-    fn new() -> Self {
-        Self {
+    fn new(view: View) -> Self {
+        let mut sender = Self {
             sent: FastSet::default(),
-            pending: Vec::new(),
+            pending: view.chunks().collect(),
             batches_in_flight: 0,
             chunks_per_tick: 9.0,
-        }
+        };
+        sender.sort_pending(view);
+        sender
     }
 
     /// Whether the client has this chunk but not all eight around it.
@@ -857,7 +859,7 @@ impl ChunkSender {
     }
 
     /// Queues whatever `view` adds and returns chunks the client should forget.
-    fn update(&mut self, view: View) -> Vec<ChunkPos> {
+    fn update(&mut self, previous: View, view: View) -> Vec<ChunkPos> {
         let forget: Vec<_> = self
             .sent
             .iter()
@@ -868,11 +870,15 @@ impl ChunkSender {
             self.sent.remove(pos);
         }
         self.pending.retain(|&pos| view.contains(pos));
-        for pos in view.chunks() {
-            if !self.sent.contains(&pos) && !self.pending.contains(&pos) {
-                self.pending.push(pos);
-            }
-        }
+        // Sending moves a chunk from pending to sent, so together they
+        // cover the previous view even when a batch was only partly ready.
+        self.pending
+            .extend(view.chunks().filter(|&pos| !previous.contains(pos)));
+        self.sort_pending(view);
+        forget
+    }
+
+    fn sort_pending(&mut self, view: View) {
         let distance = |pos: &ChunkPos| {
             let (dx, dz) = (
                 i64::from(pos.x - view.center.x),
@@ -882,7 +888,6 @@ impl ChunkSender {
         };
         self.pending
             .sort_by_key(|pos| std::cmp::Reverse(distance(pos)));
-        forget
     }
 }
 
@@ -1252,6 +1257,7 @@ impl Game {
         let attributes = data
             .as_ref()
             .and_then(|data| Player::load_attributes(&data.data));
+        let view = self.view_for(center, joining.client.view_distance);
         let mut player = Player {
             conn: joining.conn,
             ip: joining.ip,
@@ -1272,8 +1278,8 @@ impl Game {
                 .unwrap_or(false),
             moved: false,
             teleport_clears_ground: false,
-            view: self.view_for(center, joining.client.view_distance),
-            chunks: ChunkSender::new(),
+            view,
+            chunks: ChunkSender::new(view),
             awaiting_teleport: Some(1),
             last_teleport_id: 1,
             portal_time: 0,
@@ -1452,7 +1458,6 @@ impl Game {
             x: center.x,
             z: center.z,
         });
-        player.chunks.update(player.view);
         let Player { inventory, out, .. } = &mut player;
         inventory.send_all(&mut Player::sink(out));
         player.sync_vitals();
@@ -3010,9 +3015,9 @@ impl Game {
         if view == player.view {
             return;
         }
-        player.view = view;
+        let previous = std::mem::replace(&mut player.view, view);
         self.views_changed = true;
-        for pos in player.chunks.update(view) {
+        for pos in player.chunks.update(previous, view) {
             player.send(&play::ForgetLevelChunk { x: pos.x, z: pos.z });
         }
     }
@@ -3693,6 +3698,39 @@ pub(crate) mod tests {
     use super::*;
     use crate::net::{OutboundReceiver, play_channel};
     use entity_chunks::tests::{TestWorld, open_game};
+
+    #[test]
+    fn chunk_queue_after_a_partial_batch() {
+        let pos = |x, z| ChunkPos { x, z };
+        let view = View {
+            center: pos(0, 0),
+            radius: 2,
+        };
+        let mut chunks = ChunkSender::new(view);
+        let sent = [view.center, pos(-2, 0)];
+        chunks.pending.retain(|p| !sent.contains(p));
+        chunks.sent.extend(sent);
+
+        let moved = View {
+            center: pos(1, 0),
+            ..view
+        };
+        assert_eq!(chunks.update(view, moved), [pos(-2, 0)]);
+        assert_eq!(chunks.pending.len() + 1, moved.chunks().count());
+        for p in moved.chunks() {
+            assert_eq!(chunks.pending.contains(&p), p != view.center);
+        }
+        // Equidistant survivors keep their old delivery order.
+        let next: Vec<_> = chunks.pending.iter().rev().take(4).copied().collect();
+        assert_eq!(next, [pos(1, 0), pos(1, 1), pos(1, -1), pos(2, 0)]);
+
+        let far = View {
+            center: pos(100, 0),
+            ..view
+        };
+        assert_eq!(chunks.update(moved, far), [view.center]);
+        assert_eq!(chunks.pending, ChunkSender::new(far).pending);
+    }
 
     /// A game for the network's tests to join over a socket.
     #[cfg(not(target_arch = "wasm32"))]

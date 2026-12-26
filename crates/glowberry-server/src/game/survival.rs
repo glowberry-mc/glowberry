@@ -2086,7 +2086,6 @@ impl Game {
         let Player { inventory, out, .. } = player;
         inventory.send_all(&mut Player::sink(out));
         // Respawn resets the client's view even in the same dimension.
-        player.chunks = ChunkSender::new();
         let center = ChunkPos::containing(spawn[0], spawn[2]);
         let view = View {
             center,
@@ -2097,7 +2096,7 @@ impl Game {
             x: center.x,
             z: center.z,
         });
-        player.chunks.update(view);
+        player.chunks = ChunkSender::new(view);
         self.teleport_player(index, spawn, rotation, [false; 5]);
         let player = &self.players[index];
         self.send_level_info(player);
