@@ -245,6 +245,24 @@ impl Game {
         true
     }
 
+    /// Binds anger to the player a pack mate raised the alarm about, or lets go
+    /// of the target the alert set if that player is gone or can't be attacked.
+    fn answer_pack_alert(&mut self, slot: Slot, alert: u128) {
+        let index = self.players.iter().position(|p| p.uuid.as_u128() == alert);
+        let id = index.map(|index| self.players[index].entity_id);
+        if index.is_some_and(|index| self.activate_neutral_anger(slot, index, false)) {
+            return;
+        }
+        let mob = self.entities.mob_mut(slot);
+        let stale = match id {
+            Some(id) => mob.goal_target == id,
+            None => mob.goal_target != 0 && stored::anger(mob).is_none(),
+        };
+        if stale {
+            mob.goal_target = 0;
+        }
+    }
+
     /// Sets `goal_target` immediately when non-universal anger activates, so
     /// pack mates alerted by a hit target on the activation tick even if they
     /// already ticked earlier in the same game tick.
@@ -320,7 +338,8 @@ impl Game {
                     hit: attacker_uuid, ..
                 },
             ) if mob.goal_update() => {
-                self.entities.neutral_pending.remove(&mob_id);
+                let pending = self.entities.neutral_pending.remove(&mob_id);
+                let mut angered = false;
                 if let Some(index) = self
                     .players
                     .iter()
@@ -330,10 +349,14 @@ impl Game {
                     let mob = self.entities.mob(slot);
                     let may_alert = hostile::attackable(attacker)
                         && spec.may_anger_at.is_none_or(|f| f(mob, attacker.uuid));
-                    self.start_neutral_anger(slot, index);
+                    angered = self.start_neutral_anger(slot, index);
                     if may_alert && let Some(alert_pack) = spec.alert_pack {
                         alert_pack(self, slot, index);
                     }
+                }
+                // Whoever hit it may have gone. The pack's alert still stands.
+                if !angered && let Some(PendingAnger::Both { alert, .. }) = pending {
+                    self.answer_pack_alert(slot, alert);
                 }
             }
             Some(
@@ -344,24 +367,7 @@ impl Game {
                 },
             ) => {
                 let pending = self.entities.neutral_pending.remove(&mob_id);
-                if let Some(index) = self
-                    .players
-                    .iter()
-                    .position(|p| p.uuid.as_u128() == attacker_uuid)
-                {
-                    let id = self.players[index].entity_id;
-                    if !self.activate_neutral_anger(slot, index, false) {
-                        let mob = self.entities.mob_mut(slot);
-                        if mob.goal_target == id {
-                            mob.goal_target = 0;
-                        }
-                    }
-                } else {
-                    let mob = self.entities.mob_mut(slot);
-                    if mob.goal_target != 0 && stored::anger(mob).is_none() {
-                        mob.goal_target = 0;
-                    }
-                }
+                self.answer_pack_alert(slot, attacker_uuid);
                 if let Some(PendingAnger::Both { hit, .. }) = pending {
                     self.entities
                         .neutral_pending
