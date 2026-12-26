@@ -29,6 +29,21 @@ impl Blast {
     }
 }
 
+pub const BULLET_NAME: &str = "minecraft:shulker_bullet";
+
+/// Only a homing shot needs a destination and a course.
+#[derive(Clone, Default, PartialEq)]
+pub struct Guidance {
+    pub target: u128,
+    pub direction: Option<u8>,
+    pub remaining: i32,
+    pub course: [f64; 3],
+    /// Relative movement is measured from the last position shown to viewers.
+    pub sent: [f64; 3],
+    pub angles: [u8; 2],
+    pub delay: u8,
+}
+
 pub const ICE_NAME: &str = "minecraft:ice_ball";
 const THROW_FLIGHT: Flight = Flight {
     gravity: 0.03,
@@ -45,6 +60,15 @@ pub const DAMAGE: f32 = 5.0;
 pub const BURN_TICKS: i16 = 100;
 const SIZE: f64 = 0.3125_f32 as f64;
 
+/// Keep the course out of ordinary shots. All three variants fit the
+/// space a thrown stack and its acceleration already took.
+#[derive(Clone, PartialEq)]
+pub enum Payload {
+    Ball { blast: Option<Blast>, power: f64 },
+    Item { kind: Thrown, power: f64 },
+    Guided(Box<Guidance>),
+}
+
 #[derive(Clone)]
 pub struct Fireball {
     pub portal_cooldown: u16,
@@ -55,20 +79,56 @@ pub struct Fireball {
     pub pos: [f64; 3],
     pub velocity: [f64; 3],
     pub rotation: [f32; 2],
-    pub power: f64,
+    pub payload: Payload,
     pub left_owner: bool,
     pub has_been_shot: bool,
     pub removed: bool,
-    pub thrown: Option<Thrown>,
     /// Player pearls keep chunks loaded and save with their owner.
     pub player_pearl: bool,
     pub no_gravity: bool,
     pub flight_ticks: u8,
-    pub blast: Option<Blast>,
     pub extra: Option<Arc<Compound>>,
 }
 
 impl Fireball {
+    pub fn thrown(&self) -> Option<Thrown> {
+        match self.payload {
+            Payload::Item { kind, .. } => Some(kind),
+            _ => None,
+        }
+    }
+
+    pub fn throw(&mut self, kind: Thrown) {
+        self.payload = Payload::Item {
+            kind,
+            power: if kind.is_wind() { 0. } else { DEFAULT_POWER },
+        };
+    }
+
+    pub fn blast(&self) -> Option<Blast> {
+        match self.payload {
+            Payload::Ball { blast, .. } => blast,
+            _ => None,
+        }
+    }
+
+    pub fn guided(&self) -> bool {
+        matches!(self.payload, Payload::Guided(_))
+    }
+
+    pub fn power(&self) -> f64 {
+        match self.payload {
+            Payload::Ball { power, .. } | Payload::Item { power, .. } => power,
+            Payload::Guided(_) => 0.,
+        }
+    }
+
+    pub fn set_power(&mut self, value: f64) {
+        if let Payload::Ball { power, .. } | Payload::Item { power, .. } = &mut self.payload {
+            *power = value;
+        }
+    }
+
     /// `direction` is any vector pointing the way it flies; its length is ignored.
     pub fn new(uuid: u128, pos: [f64; 3], direction: [f64; 3]) -> Self {
         let mut fireball = Self {
@@ -80,15 +140,16 @@ impl Fireball {
             pos,
             velocity: [0.0; 3],
             rotation: [0.0; 2],
-            power: DEFAULT_POWER,
+            payload: Payload::Ball {
+                blast: None,
+                power: DEFAULT_POWER,
+            },
             left_owner: false,
             has_been_shot: false,
             removed: false,
-            thrown: None,
             player_pearl: false,
             no_gravity: false,
             flight_ticks: 0,
-            blast: None,
             extra: None,
         };
         fireball.aim(direction);
@@ -101,15 +162,17 @@ impl Fireball {
         self.velocity = if length < 1.0e-7 {
             [0.0; 3]
         } else {
-            direction.map(|axis| axis / length * self.power)
+            direction.map(|axis| axis / length * self.power())
         };
         self.rotation = angles(self.velocity);
     }
 
     pub fn name(&self) -> &'static str {
-        if let Some(kind) = self.thrown {
+        if self.guided() {
+            BULLET_NAME
+        } else if let Some(kind) = self.thrown() {
             kind.projectile().name
-        } else if let Some(blast) = self.blast {
+        } else if let Some(blast) = self.blast() {
             match blast {
                 Blast::Skull { .. } => SKULL_NAME,
                 Blast::Breath => BREATH_NAME,
@@ -123,12 +186,12 @@ impl Fireball {
     /// Whether it bursts on whatever isn't alive and leaves it whole. The rest
     /// fly through a boat or a crystal and knock down a frame.
     pub fn spares_objects(&self) -> bool {
-        self.blast == Some(Blast::Breath)
+        self.blast() == Some(Blast::Breath)
     }
 
     /// Whether it looks like an item that commands can swap.
     pub fn holds_item(&self) -> bool {
-        self.thrown.is_none() && self.blast.is_none_or(Blast::holds_item)
+        !self.guided() && self.thrown().is_none() && self.blast().is_none_or(Blast::holds_item)
     }
 
     pub fn carry(&mut self, stack: &ItemStack) {
@@ -141,7 +204,7 @@ impl Fireball {
             })
         {
             self.extra = Some(std::sync::Arc::new(glowberry_nbt::Compound::new().with(
-                if matches!(self.thrown, Some(Thrown::Rocket { .. })) {
+                if matches!(self.thrown(), Some(Thrown::Rocket { .. })) {
                     "FireworksItem"
                 } else {
                     "Item"
@@ -182,11 +245,11 @@ impl Fireball {
 
     pub fn hitbox(&self) -> Aabb {
         let [x, y, z] = self.pos;
-        let size = if matches!(self.blast, Some(Blast::Fireball(_) | Blast::Breath)) {
+        let size = if matches!(self.blast(), Some(Blast::Fireball(_) | Blast::Breath)) {
             1.0
-        } else if self.thrown.is_some_and(Thrown::is_wind) {
+        } else if self.thrown().is_some_and(Thrown::is_wind) {
             0.3125
-        } else if self.thrown.is_some() {
+        } else if self.thrown().is_some() {
             0.25
         } else {
             SIZE
@@ -201,7 +264,7 @@ impl Fireball {
     /// This tick's velocity, including acceleration and drag.
     pub fn accelerate(&mut self, wet: bool) {
         self.flight_ticks = self.flight_ticks.saturating_add(1);
-        if let Some(kind) = self.thrown {
+        if let Some(kind) = self.thrown() {
             if kind == Thrown::Spit {
                 self.removed |= wet;
                 THROW_FLIGHT.apply_drag(&mut self.velocity, false);
@@ -240,7 +303,7 @@ impl Fireball {
         }
         let inertia = if wet {
             WATER_INERTIA
-        } else if matches!(self.blast, Some(Blast::Skull { blue: true })) {
+        } else if matches!(self.blast(), Some(Blast::Skull { blue: true })) {
             // Fraction of velocity retained each tick by a blue skull in air.
             0.73_f32 as f64
         } else {
@@ -251,9 +314,10 @@ impl Fireball {
 
     fn push(&mut self, inertia: f64) {
         let speed = self.velocity.iter().map(|v| v * v).sum::<f64>().sqrt();
+        let power = self.power();
         for axis in &mut self.velocity {
             let push = if speed > 0.0 {
-                *axis / speed * self.power
+                *axis / speed * power
             } else {
                 0.0
             };

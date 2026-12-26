@@ -81,6 +81,37 @@ impl Game {
         // A click can carry a newer view direction than the last movement.
         player.yaw = packet.yaw % 360.0;
         player.pitch = packet.pitch.clamp(-90.0, 90.0);
+        if bottle {
+            let body = player.hitbox();
+            let reach = glowberry_data::Aabb {
+                min: body.min.map(|v| v - 2.),
+                max: body.max.map(|v| v + 2.),
+            };
+            // Ownership decides even while the cloud is waiting or has no custom particle.
+            let found = self.entities.clouds_in(reach).find_map(|(slot, cloud)| {
+                if cloud.owner == 0 {
+                    return None;
+                }
+                let owner = self.entities.find_mob_by_uuid(cloud.owner)?;
+                Some((slot, self.entities.mob(owner).ty.hooks.bottled_cloud?))
+            });
+            if let Some((slot, (item, sound))) = found {
+                let cloud = self.entities.cloud_mut(slot);
+                cloud.radius = (cloud.radius - 0.5).max(0.);
+                let pos = player.position;
+                self.entity_sound_from(sound, pos, 1., 1., PLAYER_SOUNDS);
+                self.world.game_event(
+                    &self.rules,
+                    glowberry_data::game_event::FLUID_PICKUP,
+                    pos,
+                    false,
+                    None,
+                );
+                self.send_cloud_size(slot);
+                self.finish_bucket(index, hand, stack(item));
+                return;
+            }
+        }
         let actor = player.actor();
         let ray = ray::Ray::from_actor(&actor);
         if let Some(kind) = boat {
@@ -340,6 +371,101 @@ mod tests {
         fn set_block(&mut self, pos: BlockPos, state: BlockState) -> Option<BlockState> {
             Some(self.0.insert(pos, state).unwrap_or(blocks::AIR))
         }
+    }
+
+    fn fill(game: &mut Game) -> &'static str {
+        game.players[0]
+            .inventory
+            .set_slot(HOTBAR.start, stack("minecraft:glass_bottle"));
+        game.use_equipped_item(
+            0,
+            UseItem {
+                hand: Hand::Main,
+                sequence: 1,
+                yaw: 0.,
+                pitch: 0.,
+            },
+        );
+        game.players[0].inventory.main_hand().item().name()
+    }
+
+    #[test]
+    fn dragon_breath_reach_matches_vanilla() {
+        use crate::entity::{cloud, mob::vanilla::dragon, saved};
+        use crate::game::entity_chunks::tests::{join_probe, load, open_game};
+        use glowberry_nbt::Compound;
+        let Some(path) = std::env::var_os("GLOWBERRY_SHULKER_TRACE") else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut game = open_game(dir.path());
+        load(&mut game, ChunkPos { x: 0, z: 0 });
+        let at = [8.5, 100., 4.5];
+        join_probe(&mut game, at);
+        game.players[0].awaiting_teleport = None;
+        let owner = game.summon(dragon::NAME, at, Compound::new()).unwrap();
+        let id = game.entities.mob(owner).uuid.as_u128();
+        let mut rows = 0;
+        for line in std::fs::read_to_string(path).unwrap().lines() {
+            let Some(row) = line.strip_prefix("reach ") else {
+                continue;
+            };
+            let (gap, radius) = row.split_once(' ').unwrap();
+            let pos = [at[0] + gap.parse::<f64>().unwrap(), at[1], at[2]];
+            let slot = game
+                .summon(
+                    cloud::NAME,
+                    pos,
+                    Compound::new().with("Owner", saved::uuid_words(id)),
+                )
+                .unwrap();
+            fill(&mut game);
+            let cloud = game.entities.cloud_mut(slot);
+            assert_eq!(
+                cloud.radius,
+                radius.trim_end_matches('f').parse::<f32>().unwrap(),
+                "{line}"
+            );
+            cloud.removed = true;
+            rows += 1;
+        }
+        assert_eq!(rows, 4);
+    }
+
+    #[test]
+    fn dragon_breath_needs_a_dragon_owner_even_before_the_first_dose() {
+        use crate::entity::{cloud, mob::vanilla::dragon};
+        use crate::game::entity_chunks::tests::{join_probe, load, open_game};
+        use glowberry_nbt::Compound;
+        let dir = tempfile::tempdir().unwrap();
+        let mut game = open_game(dir.path());
+        load(&mut game, ChunkPos { x: 0, z: 0 });
+        let at = [8.5, 100., 4.5];
+        join_probe(&mut game, at);
+        game.players[0].awaiting_teleport = None;
+        let owner = game.summon(dragon::NAME, at, Compound::new()).unwrap();
+        let id = game.entities.mob(owner).uuid.as_u128();
+        let mut mist = cloud::Cloud::new(37, at, 0, ItemStack::EMPTY);
+        mist.breath = true;
+        let slot = game.entities.add_cloud(mist);
+        assert_eq!(fill(&mut game), "minecraft:glass_bottle");
+        let mist = game.entities.cloud_mut(slot);
+        mist.breath = false;
+        mist.owner = id;
+        assert_eq!(fill(&mut game), "minecraft:dragon_breath");
+        assert_eq!(game.entities.cloud(slot).radius, 2.5);
+        game.players[0].inventory.set_creative_mode(true);
+        game.players[0].game_mode = GameMode::Creative;
+        game.entities.cloud_mut(slot).radius = 0.4;
+        assert_eq!(fill(&mut game), "minecraft:glass_bottle");
+        assert_eq!(game.entities.cloud(slot).radius, 0.);
+        assert!(!game.entities.cloud(slot).removed);
+        assert!(
+            HOTBAR
+                .chain(MAIN)
+                .any(|i| game.players[0].inventory.slot(i).item().name()
+                    == "minecraft:dragon_breath")
+        );
     }
 
     #[test]

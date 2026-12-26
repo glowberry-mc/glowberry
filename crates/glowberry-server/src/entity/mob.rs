@@ -733,12 +733,20 @@ pub struct Parts {
     pub boxes: fn(&Mob) -> &[Aabb],
 }
 
+pub struct Anchor {
+    pub bounds: fn(&Mob) -> Aabb,
+    pub snap: fn([f64; 3]) -> [f64; 3],
+}
+
 pub struct MobHooks {
     /// Living, but with no will of its own: nothing to steer, lead, age or
     /// despawn, and none of the data only a mob has.
     pub lifeless: bool,
     /// Width, height and eye height, when they depend on more than its age.
     pub dimensions: Option<fn(&Mob) -> [f64; 3]>,
+    /// Fixed to a surface, with a box that can grow away from it.
+    pub anchored: Option<&'static Anchor>,
+    pub egg_colour: Option<&'static str>,
     /// Ticks between the movement packets of one that changes nothing else.
     pub sync_every: u32,
     /// Runs in place of the usual turn.
@@ -748,6 +756,8 @@ pub struct MobHooks {
     pub(crate) suffer: Option<SufferHook>,
     /// Status effects never take, though an instant one still works.
     pub shakes_off_effects: bool,
+    /// Item and sound when a bottle collects a cloud owned by this mob.
+    pub bottled_cloud: Option<(&'static str, &'static str)>,
     /// Something it carries that needs looking at every tick.
     pub restless: Option<fn(&Mob) -> bool>,
     /// Sets the velocity of a body on the wing, given its gravity. False once
@@ -1141,10 +1151,13 @@ impl MobHooks {
     pub const DEFAULT: Self = Self {
         lifeless: false,
         dimensions: None,
+        anchored: None,
+        egg_colour: None,
         turn: None,
         parts: None,
         suffer: None,
         shakes_off_effects: false,
+        bottled_cloud: None,
         sync_every: 3,
         restless: None,
         soars: None,
@@ -1985,6 +1998,9 @@ impl Mob {
     }
 
     pub fn bbox(&self) -> Aabb {
+        if let Some(anchor) = self.ty.hooks.anchored {
+            return (anchor.bounds)(self);
+        }
         let [width, height, _] = self.dimensions();
         let half = width * 0.5;
         let [x, y, z] = self.pos;
@@ -2552,7 +2568,8 @@ impl Mob {
             self.vel = [0.; 3];
         }
         let roosts = self.ty.hooks.flight == Some(FlightGoal::Roost);
-        let skip_travel = idle || self.vehicle != 0 && !roosts && !dangles;
+        let skip_travel =
+            idle || self.ty.hooks.anchored.is_some() || self.vehicle != 0 && !roosts && !dangles;
         if idle && self.vehicle == 0 {
             if !self.ty.hooks.holds_station {
                 around.carry(&mut self.vel);

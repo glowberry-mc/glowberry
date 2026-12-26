@@ -1465,7 +1465,7 @@ fn mounts_match_vanilla() {
             ["avoid", distance] => check_wolf_avoidance(distance.parse().unwrap()),
             ["spit", step, velocity] => {
                 let mut shot = crate::entity::fireball::Fireball::new(99, pos, [0., 0., 1.]);
-                shot.thrown = Some(crate::entity::projectile::Thrown::Spit);
+                shot.throw(crate::entity::projectile::Thrown::Spit);
                 shot.velocity = [0., 0.2, 1.];
                 shot.id = game.next_entity_id;
                 game.next_entity_id += 1;

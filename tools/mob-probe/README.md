@@ -1962,6 +1962,33 @@ lists the lines it leaves out and why.
 Vanilla takes no painting variant written out in place of its name. Where it
 finds one, it keeps the variant it had or falls back on `minecraft:alban`.
 
+## Shulkers and dragon's breath
+
+Run `tools/mob-probe/run.sh "$(mktemp -d)" shulkers` twice. Set
+`GLOWBERRY_SHULKER_TRACE` to either run's `mobs.txt` for the lid, flight and
+bottle reach replays. Compare geometry, velocities, health and radii across
+runs. UUIDs and individual random choices can differ.
+
+The shelf records support changes, the moving bounds, a pig on the lid,
+passengers, idle and combat peeks, arrows, dyes and a coloured egg. A fresh
+summon has zero armour. After closing on its own it has 20. Red dye passes
+through even on the uncoloured shell (colour 16). Compare totals over the
+256 trials for relocation, copies, shell drops and experience.
+
+The firing lane records a fixed course, a falling shot, a stationary shot,
+shield use and hits on a mob, a player and a block. A hit costs four health
+and gives 200 ticks of Levitation. A raised shield takes five wear instead.
+Both the bullet and the arrow disappear when one shoots down the other.
+The tracker follows a bullet within eight chunks and sends updates every
+three ticks. The `portals` plot also takes one through a quarter turn into
+the Nether, where its portal cooldown starts at two ticks.
+
+The bottle plots vary the particles, owner, wait, radius, reach and game
+mode. The owner must resolve to a dragon. Each use subtracts 0.5 from the
+radius down to zero and emits `fluid_pickup` at the player. The platform
+plot checks a blue shulker box with three apples in slot two. The apples
+stay inside the dropped box.
+
 ## Wither
 
 Run `tools/mob-probe/run.sh "$ref" wither` in a fresh directory. Replay with

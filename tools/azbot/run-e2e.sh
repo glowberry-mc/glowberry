@@ -27,7 +27,7 @@ case "$mode" in
     walk-seed-42) level=normal; args=() ;;
     nether|portal-entities) level=normal; structures=false ;;
     piglin|ghast|strider|spawning|locations) level=normal ;;
-    dragon|armour-stands|displays|mannequin|decor|cushions|utility|wildlife|special-mobs|stats|advancements|survival|craft|special-crafting|maps|effects|beacon|brew|smelt|bucket|aquatic|sulphur-cube|sulphur-spring|guardian|sea-life|hopper|brush|crafter|shelves|loot|bundles|storage|copper|trials|wither|cauldron|plants|bees|farm|transform|adventure|interact|consume|growth|trees|spread|fire|natural|gravity|villager|village|villager-breed|breed|raid|companions|farm-animals|mob|path|zombie|zombie-variants|illagers|creeper|hostiles|skeleton|slime|spider|enderman|piston-entities|redstone|sculk|warden|allay-sniffer|goat-fox|happy-ghast|fortress|recipe|workstations|signs|timber|end|end-eye) ;;
+    shulkers|dragon|armour-stands|displays|mannequin|decor|cushions|utility|wildlife|special-mobs|stats|advancements|survival|craft|special-crafting|maps|effects|beacon|brew|smelt|bucket|aquatic|sulphur-cube|sulphur-spring|guardian|sea-life|hopper|brush|crafter|shelves|loot|bundles|storage|copper|trials|wither|cauldron|plants|bees|farm|transform|adventure|interact|consume|growth|trees|spread|fire|natural|gravity|villager|village|villager-breed|breed|raid|companions|farm-animals|mob|path|zombie|zombie-variants|illagers|creeper|hostiles|skeleton|slime|spider|enderman|piston-entities|redstone|sculk|warden|allay-sniffer|goat-fox|happy-ghast|fortress|recipe|workstations|signs|timber|end|end-eye) ;;
     *) echo "Unknown bot mode: $mode" >&2; exit 2 ;;
 esac
 
@@ -323,6 +323,9 @@ case "$mode" in
         grep -Fq "chat: hello from a panel" bot.txt
         ;;
     settings) grep -Fq "Hidden players, a pause and an idle kick verified" bot.txt ;;
+    shulkers)
+        grep -Fq "Took Levitation, collected a shell and bottled dragon's breath" bot.txt
+        ;;
     dragon)
         grep -Fq "Killed the dragon for its experience, an egg, the exit and a gateway" bot.txt
         grep -Fq "Came back beside the first gateway" bot.txt

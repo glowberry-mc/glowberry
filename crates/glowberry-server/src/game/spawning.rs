@@ -236,6 +236,10 @@ impl Game {
         yaw: f32,
         mut group: setup::Group,
     ) -> crate::entity::Slot {
+        let (at, yaw) = ty
+            .hooks()
+            .anchored
+            .map_or((at, yaw), |anchor| ((anchor.snap)(at), 0.));
         let mut mob = Mob::new(ty, crate::host::uuid().as_u128(), at);
         mob.id = self.next_entity_id;
         mob.yaw = yaw;

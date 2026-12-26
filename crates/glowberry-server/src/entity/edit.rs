@@ -297,8 +297,8 @@ impl Entities {
             }
             (StoredEntity::Fireball(old), StoredEntity::Fireball(new)) => {
                 let live = self.fireball_mut(slot);
-                take!(live, old, new; portal_cooldown, owner, pos, velocity, rotation, power,
-                    left_owner, has_been_shot, thrown, no_gravity, blast);
+                take!(live, old, new; portal_cooldown, owner, pos, velocity, rotation, payload,
+                    left_owner, has_been_shot, no_gravity);
                 merge(&mut live.extra, &old.extra, &new.extra);
             }
             (StoredEntity::Cloud(old), StoredEntity::Cloud(new)) => {

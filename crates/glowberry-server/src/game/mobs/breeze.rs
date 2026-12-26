@@ -291,8 +291,7 @@ impl Game {
         };
         let aim = [x - from[0], y + height * 0.3 - from[1], z - from[2]];
         let mut charge = Fireball::new(crate::host::uuid().as_u128(), from, aim);
-        charge.thrown = Some(Thrown::Gust);
-        charge.power = 0.;
+        charge.throw(Thrown::Gust);
         charge.velocity = projectile::launch(aim, SHOT_SPEED, spread, &mut self.rng);
         charge.rotation = projectile::angles(charge.velocity);
         self.release(owner, charge);
