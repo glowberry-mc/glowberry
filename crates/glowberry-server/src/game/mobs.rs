@@ -550,7 +550,7 @@ impl Game {
             return;
         }
         let mob = self.entities.mob(slot);
-        if let Some(hostile) = &mob.ty.hostile {
+        if mob.ty.fire_before_motion() {
             if mob.health > 0.0
                 && let Some(before_tick) = mob.ty.hooks.before_tick
             {
@@ -584,7 +584,7 @@ impl Game {
                     return;
                 }
             }
-            self.tick_hostile_fire(slot, hostile);
+            self.tick_exposed_fire(slot);
         }
         self.tick_water_sensitivity(slot);
         let mob = self.entities.mob(slot);

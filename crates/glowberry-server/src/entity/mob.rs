@@ -820,8 +820,9 @@ pub struct MobHooks {
     pub snarls: bool,
     /// Won't follow its food about.
     pub untempted: bool,
-    /// The equipment slot that keeps the sun off a mob that burns in it.
-    pub sunshade: &'static str,
+    /// Also makes a non-hostile mob sun-sensitive. Hostiles that burn
+    /// in daylight use their head slot unless overridden.
+    pub sunshade: Option<&'static str>,
     /// Falls hurt this much less.
     pub fall_cushion: f32,
     pub eating_volume: f32,
@@ -1189,7 +1190,7 @@ impl MobHooks {
         no_young: false,
         snarls: false,
         untempted: false,
-        sunshade: "head",
+        sunshade: None,
         fall_cushion: 0.,
         eating_volume: 1.,
         goal: None,
@@ -1293,6 +1294,11 @@ impl MobHooks {
 }
 
 impl MobType {
+    /// The game checks rain and daylight for these mobs before movement.
+    pub fn fire_before_motion(&self) -> bool {
+        self.hostile.is_some() || self.hooks.sunshade.is_some()
+    }
+
     fn attribute_base(&self, key: Attribute) -> Option<f64> {
         self.attributes
             .iter()
@@ -2491,7 +2497,7 @@ impl Mob {
         let wet = fluid == Some(TravelFluid::Water);
         // A burn comes before the damage cooldown counts down for the tick.
         let cooling = self.flags.0 / MobFlags::DAMAGE_TICK == 10;
-        if self.ty.hostile.is_none() && self.tick_fire(wet) && !cooling {
+        if !self.ty.fire_before_motion() && self.tick_fire(wet) && !cooling {
             result.damage = Some((Hazard::Fire, 1.0));
         }
         if around.lava().is_some() && self.health > 0.0 && !self.ty.hooks.fire_immune {

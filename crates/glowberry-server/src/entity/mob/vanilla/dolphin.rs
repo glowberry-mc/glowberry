@@ -26,6 +26,8 @@ const MOIST: i16 = 2400;
 const TURN: f32 = 10.;
 const PITCH: f32 = 5.;
 const THRUST: f64 = 0.0204;
+/// A dolphin joining a swimmer gains 0.096 blocks per tick at base speed 1.2.
+const COMPANY_THRUST: f64 = 0.08;
 /// Extra lift on the way up for air.
 const LIFT: f64 = 0.016;
 /// Lifts it before each move and is taken back after the drag.
@@ -103,7 +105,12 @@ fn swim(mob: &mut Mob, step: Option<Step>, wet: bool, rng: &mut Rng) -> bool {
     }
     let pitch = -y.atan2(flat).to_degrees() as f32;
     mob.pitch = approach_angle(mob.pitch, pitch.clamp(-85., 85.), PITCH);
-    let thrust = step.speed * THRUST;
+    let thrust = step.speed
+        * if has(mob, COMPANY) && !breathless(mob) && !has(mob, FED) {
+            COMPANY_THRUST
+        } else {
+            THRUST
+        };
     let (sin, cos) = f64::from(mob.yaw).to_radians().sin_cos();
     let (rise, level) = f64::from(-mob.pitch).to_radians().sin_cos();
     mob.vel[0] -= sin * level * thrust;

@@ -447,7 +447,7 @@ pub(super) static NAUTILUS: MobType = MobType {
         follows_rider: true,
         ..nautilus::riding(None)
     },
-    navigation: &aquatic::AMPHIBIOUS,
+    navigation: &aquatic::OPEN_SEA,
     food: Some(tags::item::NAUTILUS_FOOD),
     appearance: Some(Variant {
         registry: "minecraft:zombie_nautilus_variant",
@@ -463,9 +463,10 @@ pub(super) static NAUTILUS: MobType = MobType {
             rng.below(1201);
         }),
         knockback_resistance: 0.3_f32 as f64,
-        aquatic_hunter: true,
+        swimmer: Some(&nautilus::UNDEAD),
+        airborne_waypoint: Some(|mob, node| aquatic::nears(mob, node, 1.5)),
         holds_station: true,
-        sunshade: "body",
+        sunshade: Some("body"),
         goal: Some(crate::game::Game::nautilus_goal),
         metadata: Some(|mob, values| {
             nautilus::metadata(mob, values);

@@ -28,7 +28,7 @@ import net.minecraft.world.phys.Vec3;
 
 /** Records frogs, turtles, dolphins and nautiluses for MobProbe. */
 final class WildlifeProbe {
-    static final List<String> MODES = List.of("wildlife-types", "frogs", "frog-hunt", "frog-breed", "frog-jump", "frog-leaps", "frog-pool", "frog-eggs", "turtles", "turtle-eggs", "turtle-home", "turtle-sea", "turtle-homing", "turtle-raid", "dolphins", "dolphin-company", "dolphin-play", "dolphin-treasure", "dolphin-grudge", "dolphin-anger", "nautiluses", "nautilus-rides", "zombie-nautiluses", "undead-shells", "sea-life-feeding");
+    static final List<String> MODES = List.of("shore", "wildlife-types", "frogs", "frog-hunt", "frog-breed", "frog-jump", "frog-leaps", "frog-pool", "frog-eggs", "turtles", "turtle-eggs", "turtle-home", "turtle-sea", "turtle-homing", "turtle-raid", "dolphins", "dolphin-company", "dolphin-play", "dolphin-treasure", "dolphin-grudge", "dolphin-anger", "nautiluses", "nautilus-rides", "zombie-nautiluses", "undead-shells", "sea-life-feeding");
 
     static java.io.PrintWriter dump;
     static ServerLevel world;
@@ -47,6 +47,7 @@ final class WildlifeProbe {
         player.setNoGravity(true);
         player.setPos(8.5, 110, 8.5);
         switch (mode) {
+            case "shore" -> shore();
             case "wildlife-types" -> types();
             case "frogs" -> frogs();
             case "frog-hunt" -> frogHunt();
@@ -113,6 +114,155 @@ final class WildlifeProbe {
             text.append(value.getAccessor().id()).append('=').append(value.getValue()).append(' ');
         }
         return text.toString().trim();
+    }
+
+    /** Isolate a single turn, hop or approach from the rest of a long stroll. */
+    static void shore() throws Exception {
+        world.getServer().setDifficulty(net.minecraft.world.Difficulty.NORMAL, true);
+        player.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+        command("time set 6000");
+        frogArena("stone");
+        player.setPos(8.5, 88, 8.5);
+        for (int i = 0; i < 20; i++) tick();
+        for (var type : List.of(EntityTypes.ZOMBIE_HORSE, EntityTypes.SKELETON_HORSE, EntityTypes.MULE)) {
+            settle(1);
+            var adult = spawn(type, 8.5, 80, 8.5, 1);
+            var egg = BuiltInRegistries.ITEM.getOptional(Identifier.withDefaultNamespace(name(adult) + "_spawn_egg")).orElseThrow();
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(egg, 2));
+            player.interactOn(adult, InteractionHand.MAIN_HAND, Vec3.ZERO);
+            for (var child : world.getEntitiesOfClass(Mob.class, adult.getBoundingBox(), m -> m != adult))
+                dump.printf("foal %s %s %d %s %s %s %s%n", name(adult), name(child), player.getMainHandItem().getCount(),
+                    MobProbe.saveMob(world, child).get("Age"), child.getBbWidth(), child.getBbHeight(), child.getEyeHeight());
+            player.stopRiding();
+            player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+        }
+        for (String how : List.of("bare", "armour", "helmet", "saddle", "night")) {
+            command("time set " + (how.equals("night") ? 18000 : 6000));
+            for (int seed = 0; seed < 48; seed++) {
+                settle(mix(seed));
+                var horse = spawn(EntityTypes.ZOMBIE_HORSE, 8.5, 80, 8.5, seed);
+                horse.setNoAi(true);
+                if (how.equals("armour")) horse.setItemSlot(net.minecraft.world.entity.EquipmentSlot.BODY, new ItemStack(Items.IRON_HORSE_ARMOR));
+                if (how.equals("helmet")) horse.setItemSlot(net.minecraft.world.entity.EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+                if (how.equals("saddle")) horse.setItemSlot(net.minecraft.world.entity.EquipmentSlot.SADDLE, new ItemStack(Items.SADDLE));
+                int time = 0;
+                while (!horse.isOnFire() && time < 160) { tick(); time++; }
+                dump.printf("sun %s %d %d %d%n", how, seed, time, horse.getRemainingFireTicks());
+            }
+        }
+        turns();
+        beached();
+        deepSea();
+        shellPace();
+        hops();
+        company();
+    }
+
+    // Approach a right angle from the west, then test the same cell as a destination.
+    static void turns() {
+        for (var type : List.of(EntityTypes.HORSE, EntityTypes.CAMEL, EntityTypes.COW, EntityTypes.CHICKEN)) {
+            for (boolean corner : new boolean[]{false, true}) for (double offset : new double[]{-0.9, -0.8, -0.7, -0.6, -0.55000002, -0.55000001, -0.55, -0.54999999, -0.45, -0.3, -0.1, 0, 0.3, 0.5, 0.6, 0.7, 0.8, 0.9}) {
+                settle(1);
+                var mob = spawn(type, 3.5, 80, 8.5, 1);
+                mob.setOnGround(true);
+                var nav = mob.getNavigation();
+                var nodes = new ArrayList<net.minecraft.world.level.pathfinder.Node>();
+                nodes.add(new net.minecraft.world.level.pathfinder.Node(12, 80, 8));
+                if (corner) nodes.add(new net.minecraft.world.level.pathfinder.Node(12, 80, 9));
+                var path = new net.minecraft.world.level.pathfinder.Path(nodes, nodes.getLast().asBlockPos(), true);
+                if (!nav.moveTo(path, 1.)) throw new IllegalStateException(name(mob));
+                mob.setPos(12.5 + offset, 80, 8.5);
+                nav.tick();
+                dump.printf("turn %s %b %s %b%n", name(mob), corner, offset, path.getNextNodeIndex() > 0);
+            }
+        }
+    }
+
+    static void beached() {
+        command("time set 18000");
+        command("fill -14 77 -14 5 79 29 water");
+        for (String how : List.of("idle", "walk", "ridden")) for (int seed = 0; seed < 24; seed++) {
+            settle(mix(seed));
+            player.setPos(8.5, 80, 18.5);
+            var shell = shellOf(EntityTypes.ZOMBIE_NAUTILUS, 8.5, 80, "wild", seed);
+            shell.setOnGround(true);
+            shell.setYRot(0);
+            var rider = how.equals("ridden") ? spawn(EntityTypes.DROWNED, 8.5, 81, 8.5, mix(seed)) : null;
+            if (rider != null) {
+                if (!rider.startRiding(shell, true, false)) throw new IllegalStateException("drowned seat");
+                rider.setTarget(player);
+            }
+            double far = 0;
+            int routes = 0, chasing = 0;
+            for (int t = 1; t <= 400; t++) {
+                if (how.equals("walk")) shell.getNavigation().moveTo(8.5, 80, 18.5, 1.);
+                tick();
+                far = Math.max(far, Math.hypot(shell.getX() - 8.5, shell.getZ() - 8.5));
+                if (!shell.getNavigation().isDone()) routes++;
+                if (rider != null && rider.getTarget() == player && rider.getVehicle() == shell) chasing++;
+                if (t == 1 || t == 10 || t == 40 || t == 400)
+                    dump.printf("beached %s %d %d %s %s %d %d %s%n", how, seed, t,
+                        MobProbe.vector(shell.position()), far, routes, chasing, bound(shell));
+            }
+        }
+        player.setPos(8.5, 88, 8.5);
+        command("fill -14 77 -14 5 79 29 stone");
+    }
+
+    static void shellPace() throws Exception {
+        for (var type : List.of(EntityTypes.NAUTILUS, EntityTypes.ZOMBIE_NAUTILUS)) {
+            for (var item : List.of(Items.AIR, Items.STICK, Items.COD, Items.PUFFERFISH, Items.SADDLE, Items.IRON_NAUTILUS_ARMOR)) {
+                for (boolean baby : new boolean[]{false, true}) {
+                    settle(2);
+                    var shell = shellOf(type, 8.5, 74, "wild", 2);
+                    if (shell.isPersistenceRequired()) throw new IllegalStateException("Already persistent");
+                    shell.setBaby(baby);
+                    offer(shell, item, baby ? "young" : "adult", "");
+                }
+            }
+            for (int seed = 0; seed < 48; seed++) {
+                settle(mix(seed));
+                var shell = shellOf(type, 8.5, 74, "wild", seed);
+                shell.setYRot(0);
+                for (int t = 1; t <= 40; t++) {
+                    shell.getNavigation().moveTo(8.5, 74, 20.5, 1.);
+                    tick();
+                    if (t <= 3 || t % 10 == 0) dump.printf("pace %s %d %d %s %s %s%n", name(shell), seed, t,
+                        MobProbe.vector(shell.position()), MobProbe.vector(shell.getDeltaMovement()), shell.getSpeed());
+                }
+            }
+        }
+    }
+
+    static void hops() throws Exception {
+        for (int away : new int[]{12, 64}) for (int seed = 0; seed < 512; seed++) {
+            settle(mix(seed));
+            var turtle = spawn(EntityTypes.TURTLE, 8.5, 74, 8.5, seed);
+            merge(turtle, "{home_pos:[I;" + (8 + away) + ",74,8],has_egg:1b}");
+            for (int t = 0; t < 10 && turtle.getNavigation().isDone(); t++) tick();
+            dump.printf("hop %d %d %s%n", away, seed, bound(turtle));
+        }
+    }
+
+    static void company() {
+        for (int count : new int[]{1, 3}) for (int seed = 0; seed < 64; seed++) {
+            settle(mix(seed));
+            player.removeAllEffects();
+            var dolphin = spawn(EntityTypes.DOLPHIN, 8.5, 74, 8.5, seed);
+            dolphin.setYRot(0);
+            for (int i = 1; i < count; i++) spawn(EntityTypes.DOLPHIN, 5.5 + 2 * i, 74, 10.5, mix(seed + i));
+            for (int t = 1; t <= 400; t++) {
+                // The test player does not tick. Clear the effect so we see each renewal.
+                player.removeAllEffects();
+                player.setPos(8.5, 74, 17.5);
+                player.setSwimming(true);
+                tick();
+                if (t <= 3 || t % 10 == 0 || grace().startsWith("100/"))
+                    dump.printf("company %d %d %d %s %s %s%n", count, seed, t, MobProbe.vector(dolphin.position()), dolphin.getSpeed(), grace());
+            }
+            player.setSwimming(false);
+            player.setPos(8.5, 100, 8.5);
+        }
     }
 
     static void types() throws Exception {

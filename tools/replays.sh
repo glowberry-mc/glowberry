@@ -152,6 +152,7 @@ mob farm-animals GLOWBERRY_FARM_ANIMALS farm_animals_match_vanilla
 mob special GLOWBERRY_SPECIAL_TRACE special_mobs_match_vanilla
 mob hearts GLOWBERRY_HEART_TRACE heart_encounters_match_vanilla
 mob illagers GLOWBERRY_ILLAGER_TRACE game::mobs::illager
+mob shore GLOWBERRY_SHORE_TRACE shore_
 mob mounts GLOWBERRY_MOUNT_TRACE mounts_match_vanilla
 mob camel-idle GLOWBERRY_CAMEL_IDLE idle_mounts_match_vanilla
 mob village-mobs GLOWBERRY_VILLAGE_MOBS_TRACE mobs::village

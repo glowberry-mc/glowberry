@@ -97,13 +97,19 @@ impl Game {
         discard
     }
 
-    pub(super) fn tick_hostile_fire(&mut self, slot: Slot, hostile: &Hostile) {
+    pub(super) fn tick_exposed_fire(&mut self, slot: Slot) {
         let mob = self.entities.mob_mut(slot);
         // These boundaries come from the overworld's monsters_burn timeline.
-        let daylight = hostile.burns_in_daylight
-            && mob.health > 0.0
-            && !(12542..23460).contains(&self.world.day_time().rem_euclid(24000));
-        if !daylight && mob.fire <= 0 {
+        let shade = mob
+            .ty
+            .hooks
+            .sunshade
+            .or_else(|| mob.ty.hostile.as_ref()?.burns_in_daylight.then_some("head"))
+            .filter(|_| {
+                mob.health > 0.0
+                    && !(12542..23460).contains(&self.world.day_time().rem_euclid(24000))
+            });
+        if shade.is_none() && mob.fire <= 0 {
             return;
         }
         let [x, y, z] = mob.pos;
@@ -113,13 +119,12 @@ impl Game {
             || self.world.rains_at(eye)
             || self.world.rains_at(feet);
         let damage = mob.tick_fire(wet);
-        if daylight
+        if let Some(shade) = shade
             && !wet
             && self.world.block(feet) != block::POWDER_SNOW
             && self.world.sees_sky(eye)
             && self.rng.next_f32() < 0.04
         {
-            let shade = mob.ty.hooks.sunshade;
             if mob.equipment(shade).is_empty() {
                 mob.ignite(160);
             } else if shade == "head" && self.rng.below(2) != 0 {

@@ -338,6 +338,46 @@ fn exhausted_ground_search_benchmark() {
 }
 
 #[test]
+fn shore_turns_at_the_cell_centre_even_when_aiming_beyond_it() {
+    let Some(file) = std::env::var_os("GLOWBERRY_SHORE_TRACE") else {
+        return;
+    };
+    let map = Layout::platform();
+    let mut checked = 0;
+    for line in std::fs::read_to_string(file)
+        .unwrap()
+        .lines()
+        .filter(|line| line.starts_with("turn "))
+    {
+        let ["turn", kind, corner, offset, passed] = *line.split_whitespace().collect::<Vec<_>>()
+        else {
+            continue;
+        };
+        let x = 12.5 + offset.parse::<f64>().unwrap();
+        let mut mob = Mob::new(test_type(kind), 1, [x, 80., 8.5]);
+        mob.on_ground = true;
+        let end = BlockPos::new(12, Y, if corner == "true" { 9 } else { 8 });
+        let mut path = Path {
+            nodes: (8..=end.z)
+                .map(|z| BlockPos::new(12, Y, z).packed())
+                .collect(),
+            target: end,
+            checkpoint: [0.; 3],
+            revision: 0,
+            cursor: 0,
+            node_ticks: 0,
+            node_timeout: 0,
+            progress_ticks: 0,
+            goal: Intent::Visit,
+        };
+        path.follow(&map, &mob, 1.);
+        assert_eq!(path.cursor > 0, passed == "true", "{line}");
+        checked += 1;
+    }
+    assert_eq!(checked, 144);
+}
+
+#[test]
 fn path_layout_stays_compact() {
     assert_eq!(std::mem::size_of::<Path>(), 56);
     #[cfg(target_pointer_width = "64")]
@@ -1691,7 +1731,13 @@ fn amphibious_mobs_plan_from_mid_air_over_land_and_water() {
     let mut finder = SearchScratch::default();
     let mut rng = Rng::seeded(42);
 
-    for kind in ["drowned", "axolotl", "zombie_nautilus"] {
+    for kind in ["nautilus", "zombie_nautilus"] {
+        let airborne = Mob::new(test_type(kind), 1, [4.5, f64::from(Y + 4), 8.5]);
+        assert!(!airborne.ty.navigation.can_plan(&land, &airborne), "{kind}");
+        assert!(!airborne.ty.navigation.can_plan(&pool, &airborne), "{kind}");
+    }
+
+    for kind in ["drowned", "axolotl"] {
         let airborne = Mob::new(test_type(kind), 1, [4.5, f64::from(Y + 4), 8.5]);
         assert!(airborne.ty.navigation.can_plan(&land, &airborne), "{kind}");
         let route = finder

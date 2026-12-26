@@ -449,6 +449,140 @@ fn daylight_burns_the_undead_kind_unless_its_body_is_armoured() {
 }
 
 #[test]
+fn shore_even_refused_offers_keep_a_nautilus() {
+    let Some(text) = super::super::aquatic::tests::shore() else {
+        return;
+    };
+    let (_dir, mut game) = sea();
+    let _packets = join_probe(&mut game, [9.5, 74., 8.5]);
+    game.players[0].game_mode = GameMode::Survival;
+    let mut checked = 0;
+    for ((kind, age), rows) in group(&text, "offer", 2) {
+        for f in rows {
+            let slot = kept(&mut game, &format!("minecraft:{kind}"), MIDDLE, "wild");
+            if age == "young" && kind == "nautilus" {
+                game.entities.mob_mut(slot).set_age(-24_000);
+            }
+            assert!(!game.entities.mob(slot).excluded_from_spawn_caps());
+            offer(&mut game, slot, f[3], if f[3] == "air" { 0 } else { 4 });
+            let mob = game.entities.mob(slot);
+            let saved = StoredEntity::Mob(mob.clone()).into_nbt().unwrap();
+            assert_eq!(
+                saved.bool("PersistenceRequired") == Some(true),
+                f[9] == "persistent=1b",
+                "{f:?}"
+            );
+            assert!(mob.excluded_from_spawn_caps());
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 24);
+}
+
+#[test]
+fn shore_beached_zombie_nautilus_does_not_plan_a_walk() {
+    let Some(text) = super::super::aquatic::tests::shore() else {
+        return;
+    };
+    let (_dir, mut game) = super::super::frog::tests::arena();
+    for x in -14..=5 {
+        for z in -14..=29 {
+            for y in 77..80 {
+                game.world.set_block(BlockPos::new(x, y, z), block::WATER);
+            }
+        }
+    }
+    game.world.set_day_time(18000);
+    game.world.settle_sky();
+    game.world
+        .set_difficulty(glowberry_anvil::Difficulty::Normal);
+    let start = [8.5, 80., 8.5];
+    let shore = [8.5, 80., 18.5];
+    let _packets = join_probe(&mut game, shore);
+    game.players[0].game_mode = GameMode::Survival;
+    game.players[0].spawn_protection = 0;
+    let trials = group(&text, "beached", 2);
+    assert_eq!(trials.len(), 72);
+    for ((how, _), rows) in trials {
+        let slot = kept(&mut game, KINDS[1], start, "wild");
+        game.entities.mob_mut(slot).on_ground = true;
+        if how == "ridden" {
+            let rider = game
+                .summon("minecraft:drowned", start, Compound::new())
+                .unwrap();
+            game.entities.mount(slot, rider);
+            game.entities.mob_mut(rider).goal_target = game.players[0].entity_id;
+        }
+        let mut far = 0_f64;
+        let mut routes = 0;
+        let mut chasing = 0;
+        for _ in 0..400 {
+            if how == "walk" {
+                let mob = game.entities.mob_mut(slot);
+                let target = Target {
+                    feet: shore,
+                    eyes: None,
+                    pursuit: Some(Pursuit::Walk { speed: 1. }),
+                };
+                let step = mob.navigate(
+                    &game.world,
+                    &mut game.pathfinder,
+                    Some(&target),
+                    &mut game.rng,
+                );
+                mob.tick_motion(&game.world, Some(&target), step, None, &mut game.rng);
+            } else {
+                game.tick_tree(slot, game.world.sky_darken(), None);
+            }
+            let mob = game.entities.mob(slot);
+            far = far.max(flat(start, mob.pos));
+            routes += i32::from(mob.has_path());
+            chasing += i32::from(game.jockey_target(slot).is_some());
+        }
+        let last = rows.last().unwrap();
+        assert_eq!(last[3], "400");
+        assert_eq!(far, last[5].parse::<f64>().unwrap(), "{how}");
+        assert_eq!(routes, last[6].parse::<i32>().unwrap(), "{how}");
+        assert_eq!(chasing, last[7].parse::<i32>().unwrap(), "{how}");
+    }
+}
+
+#[test]
+fn shore_riderless_zombie_nautilus_pace() {
+    let Some(text) = super::super::aquatic::tests::shore() else {
+        return;
+    };
+    let (_dir, mut game) = sea();
+    let mut distance = Sample::default();
+    for ((kind, _), lines) in group(&text, "pace", 2) {
+        if kind != "zombie_nautilus" {
+            continue;
+        }
+        let slot = kept(&mut game, KINDS[1], MIDDLE, "wild");
+        let mob = game.entities.mob_mut(slot);
+        mob.yaw = 0.;
+        let target = Target {
+            feet: [8.5, 74., 20.5],
+            eyes: None,
+            pursuit: Some(Pursuit::Walk { speed: 1. }),
+        };
+        for _ in 0..40 {
+            let step = mob.navigate(
+                &game.world,
+                &mut game.pathfinder,
+                Some(&target),
+                &mut game.rng,
+            );
+            mob.tick_motion(&game.world, Some(&target), step, None, &mut game.rng);
+        }
+        let last = lines.last().unwrap();
+        assert_eq!(last[3], "40");
+        distance.record(flat(MIDDLE, mob.pos), flat(MIDDLE, xyz(last[4])));
+    }
+    distance.compare("blocks in forty ticks", 0.2, 0.25);
+}
+
+#[test]
 fn a_tame_one_moors_as_close_as_vanillas() {
     let Some(text) = recording("undead-shells") else {
         return;
@@ -456,11 +590,6 @@ fn a_tame_one_moors_as_close_as_vanillas() {
     let (_dir, mut game) = sea();
     game.world.set_day_time(18000);
     for ((kind, how), lines) in group(&text, "moor", 2) {
-        // Left to itself the undead kind dawdles beside vanilla's, too slow
-        // to try the longer leash. The test below checks that one.
-        if kind == "zombie_nautilus" && how != "saddled" {
-            continue;
-        }
         let kind = format!("minecraft:{kind}");
         let mut strayed = Sample::default();
         for f in lines {
