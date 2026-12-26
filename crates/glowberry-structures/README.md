@@ -227,7 +227,9 @@ second.
   the seed 42 swamp portal at chunk `(-19, 11)` matches all 720 block states
   in its box, its saved start, its references and its chest seed.
 - An ancient city's pieces match the placement replays, including sculk
-  grown by its jigsaw features. In a full world, the surrounding deep
+  grown by its jigsaw features. The server checks marked veins against
+  [neighbouring blocks](../../docs/worlddiff.md#growth-across-chunk-edges)
+  when it finishes a chunk. In a full world, the surrounding deep
   dark also grows sculk across the city's rooms and walls. The seed 42
   comparison still finds sculk differences inside the piece boxes.
 - Trial spawners and vaults keep their vanilla configuration on disk. The

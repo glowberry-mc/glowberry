@@ -179,6 +179,11 @@ fn generate_in_order(
         let mut chunk = terrain
             .remove(&pos)
             .expect("the decoration order covers the sample");
+        chunk.remember_support(pos, |other, face| {
+            terrain
+                .get(&ChunkPos::of_block(other))
+                .is_some_and(|c| c.supports_face(other, face))
+        });
         storage::finish_generated_rooms(&mut chunk, |room, _| match room {
             storage::Room::Flagged { chunk, .. } => order.contains(&chunk),
             storage::Room::Mineshaft { at, .. } => terrain
@@ -646,7 +651,7 @@ impl Square {
                     };
                     ready.insert(pos, loaded);
                 }
-                ready.remove(&wanted)
+                take_ordered(&mut ready, wanted)
             });
             if world.arrived_chunks() == before {
                 return Err("chunk IO stopped before ordered promotion".into());
@@ -733,6 +738,21 @@ fn dir_size(path: &Path) -> std::io::Result<u64> {
         };
     }
     Ok(total)
+}
+
+/// The game normally receives chunks in handoff order. The ordered pass can
+/// promote one ahead of a neighbour the pipeline already handed to us.
+fn take_ordered(ready: &mut HashMap<ChunkPos, io::Loaded>, at: ChunkPos) -> Option<io::Loaded> {
+    let mut arrival = ready.remove(&at)?;
+    if !ready.is_empty()
+        && let io::Loaded::Chunk { chunk, .. } = &mut arrival
+    {
+        chunk.remember_support(at, |other, face| {
+            matches!(ready.get(&ChunkPos::of_block(other)),
+                Some(io::Loaded::Chunk { chunk, .. }) if chunk.supports_face(other, face))
+        });
+    }
+    Some(arrival)
 }
 
 #[cfg(test)]
@@ -890,5 +910,50 @@ mod tests {
                 .is_err()
         );
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn ordered_promotion_finds_a_wall_still_in_the_arrival_queue() {
+        use crate::{block_entity::LocalPos, world::chunk::Chunk};
+        use glowberry_data::block;
+        use glowberry_protocol::packets::block::BlockPos;
+
+        // On seed -7201781277196754223 the east wall can arrive first.
+        let pos = BlockPos::new(-17, -14, -80);
+        let at = ChunkPos::of_block(pos);
+        let east = ChunkPos { x: at.x + 1, ..at };
+        let vein = block::SCULK_VEIN.with_str("east", "true").unwrap();
+        let mut growth = Chunk::empty();
+        growth.freeze_worldgen_heightmaps();
+        growth.set_block(15, pos.y, 0, vein);
+        growth
+            .generation
+            .as_mut()
+            .unwrap()
+            .post_processing
+            .push(LocalPos::from_block(pos).unwrap());
+        let mut wall = Chunk::empty();
+        wall.set_block(0, pos.y, 0, block::DEEPSLATE);
+        let mut ready = [(at, growth), (east, wall)]
+            .map(|(pos, chunk)| {
+                (
+                    pos,
+                    io::Loaded::Chunk {
+                        pos,
+                        chunk: Box::new(chunk),
+                        entities: Ok(None),
+                        arrival: io::Arrival::Decorated,
+                    },
+                )
+            })
+            .into();
+        let Some(io::Loaded::Chunk { chunk, .. }) = take_ordered(&mut ready, at) else {
+            panic!("missing marked chunk");
+        };
+        crate::world::tests::scratch_world("ordered-wall", |world| {
+            world.chunks.insert(at, chunk);
+            world.finish_generated_shapes(at);
+            assert_eq!(world.block(pos), vein);
+        });
     }
 }

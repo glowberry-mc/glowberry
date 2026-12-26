@@ -355,7 +355,12 @@ fn run_single(
             }
         }
         decorated.remove(&at);
-        let chunk = partials.remove(&at).expect("requested terrain generated");
+        let mut chunk = partials.remove(&at).expect("requested terrain generated");
+        chunk.remember_support(at, |pos, face| {
+            partials
+                .get(&ChunkPos::of_block(pos))
+                .is_some_and(|c| c.supports_face(pos, face))
+        });
         promote_chunk(world, at, chunk, &mut stages);
         if index + 1 == first_count {
             first_ms = started.elapsed().as_secs_f64() * 1e3;

@@ -90,15 +90,16 @@ impl DecodedChunk {
     pub(super) fn commit(self, at: ChunkPos, chunk: &mut Chunk, terrain: bool) {
         chunk.sections = self.sections;
         chunk.heightmaps = self.chunk_heightmaps;
-        let noise_biomes = if terrain {
-            self.noise_biomes
-        } else {
-            chunk.generation.take().and_then(|g| g.noise_biomes)
+        let previous = chunk.generation.take();
+        let (noise_biomes, edge_support) = match previous {
+            Some(g) if !terrain => (g.noise_biomes, g.edge_support),
+            _ => (self.noise_biomes, Vec::new()),
         };
         chunk.generation = Some(Box::new(GenerationData {
             max_ocean_floor: self.heightmaps[1].max_height(),
             heightmaps: self.heightmaps,
             post_processing: self.post_processing,
+            edge_support,
             noise_biomes,
             population_light: None,
         }));
