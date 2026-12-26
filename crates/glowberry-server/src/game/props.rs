@@ -130,7 +130,7 @@ impl Game {
                 let heard = *response;
                 self.attack_criteria(
                     index,
-                    Some(slot),
+                    super::advancements::Victim::Entity(slot),
                     "minecraft:player_attack",
                     None,
                     1.0,

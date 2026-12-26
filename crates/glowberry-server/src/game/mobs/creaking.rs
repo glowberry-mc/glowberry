@@ -12,7 +12,7 @@ use crate::{
         },
         saved::{read_uuid, uuid_words},
     },
-    game::{effects::Living, ray::Ray},
+    game::{advancements::Victim, effects::Living, ray::Ray},
     world::{World, chunk::ChunkPos},
 };
 use glowberry_anvil::Difficulty;
@@ -270,7 +270,7 @@ impl Game {
                         .encode_lower(&mut [0; 36]),
                 );
             }
-            self.attack_criteria(index, Some(slot), source, blast, 1., true);
+            self.attack_criteria(index, Victim::Entity(slot), source, blast, 1., true);
         }
     }
 

@@ -1,7 +1,7 @@
 //! Conditions are read from the shared image. Missing event data fails a
 //! condition, so a new predicate cannot silently award an advancement.
 
-use super::{Game, Player, tree};
+use super::{Game, Player, Victim, tree};
 use crate::{
     entity::{Entities, Slot},
     game::{
@@ -28,6 +28,7 @@ pub(in crate::game) struct Event<'a> {
     pub from: Option<Dimension>,
     pub entity: Option<&'a str>,
     pub mob: Option<Slot>,
+    pub victim: Option<Victim>,
     pub parents: Option<[Slot; 2]>,
     pub direct: Option<&'a str>,
     pub victims: &'a [&'a str],
@@ -175,18 +176,21 @@ struct Check<'a> {
 }
 
 impl<'a> Check<'a> {
-    fn player(&self) -> Subject<'a> {
+    fn player(&self, index: usize) -> Subject<'a> {
         Subject {
             kind: "minecraft:player",
-            position: self.game.players[self.index].position,
-            player: Some(self.index),
+            position: self.game.players[index].position,
+            player: Some(index),
             slot: None,
         }
     }
     fn subject(&self, kind: &'a str) -> Subject<'a> {
         Subject {
             kind,
-            position: self.event.position.unwrap_or(self.player().position),
+            position: self
+                .event
+                .position
+                .unwrap_or(self.player(self.index).position),
             player: None,
             slot: None,
         }
@@ -399,7 +403,7 @@ impl<'a> Check<'a> {
         let g = self.game;
         let p = &g.players[self.index];
         match key {
-            "player" => self.condition(v, self.player()),
+            "player" => self.condition(v, self.player(self.index)),
             "parent" | "partner" => e.parents.is_some_and(|parents| {
                 let slot = parents[usize::from(key == "partner")];
                 self.condition(v, self.mob(slot))
@@ -407,6 +411,14 @@ impl<'a> Check<'a> {
             "bystander" => e.bystanders.iter().any(|&id| {
                 Subject::entity(g, id).is_some_and(|subject| self.condition(v, subject))
             }),
+            // Damage predicates still describe the attacker, even for a mob victim.
+            "entity" if let Some(victim) = e.victim => self.condition(
+                v,
+                match victim {
+                    Victim::Player(index) => self.player(index),
+                    Victim::Entity(slot) => self.mob(slot),
+                },
+            ),
             "child" | "entity" | "source" | "cause" => self
                 .entity()
                 .is_some_and(|entity| self.condition(v, entity)),
@@ -490,7 +502,7 @@ impl<'a> Check<'a> {
             "blocks" => e
                 .state
                 .is_some_and(|s| member("minecraft:block", v, s.block().name())),
-            "location" => self.condition(v, self.player()),
+            "location" => self.condition(v, self.player(self.index)),
             "start_position" => e.start.is_some_and(|start| location(g, start, v, None)),
             "distance" => e.start.or(e.position).is_some_and(|start| {
                 if v.as_compound()
