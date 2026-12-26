@@ -275,6 +275,14 @@ add remote 'python3 tools/remote-probe/remote.py $D' 'GLOWBERRY_REMOTE_TRACE=$D'
 add settings 'python3 tools/settings-probe/settings.py $D' 'GLOWBERRY_SETTINGS_TRACE=$D' 'drive tools/settings-probe/settings.py'
 add chat 'tools/run-java.sh tools/chat-probe/ChatProbe.java $D' 'GLOWBERRY_CHAT_PROBE=$D/vanilla.tsv' signed_chat
 add advancements 'tools/advancement-probe/run.sh $D' 'GLOWBERRY_ADVANCEMENT_PROBE=$D' game::advancements
+add audiences "$scoreboard \$D audiences" 'GLOWBERRY_AUDIENCE_TRACE=$D/vanilla.tsv' command_audiences_match_vanilla
+add helmets 'for who in alice witness; do
+    pack=$D/$who/worlds/scoreboard/datapacks/probe
+    mkdir -p "$pack/data/test/advancement"
+    echo "{\"pack\":{\"description\":\"\",\"min_format\":[120,0],\"max_format\":1000}}" > "$pack/pack.mcmeta"
+    cp tools/scoreboard-probe/helmet.json "$pack/data/test/advancement/"
+    tools/run-java.sh tools/scoreboard-probe/ScoreboardProbe.java "$D/$who" "helmet-$who"
+done' 'GLOWBERRY_HELMET_TRACE=$D' attack_criteria_match_vanilla
 add scoreboard "$scoreboard \$D" 'GLOWBERRY_SCOREBOARD_WORLD=$D/worlds/scoreboard' scoreboard
 add execute "$scoreboard \$D execute" 'GLOWBERRY_EXECUTE_TRACE=$D/vanilla.tsv' execute_
 add border "$scoreboard \$D border; $scoreboard \$D/extra border-extra; $scoreboard \$D/shots border-shots" \

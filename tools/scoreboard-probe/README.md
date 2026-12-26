@@ -205,3 +205,18 @@ tick advances it. Keep the recording and world outside version control.
 The `edits` mode records the command trees for `/setblock`,
 `/fill`, `/clone`, `/fillbiome` and `/place`. The [admin
 probe](../admin-probe/README.md#world-edits) replays them.
+
+## Command audiences and player victims
+
+Run `tools/replays.sh record "$ref" audiences helmets` and
+`tools/replays.sh run "$ref" audiences helmets`.
+
+The audiences recording puts witness in the Nether at the same coordinates as
+alice in the overworld. Each command runs from the console and as alice.
+The rows give recipients, resolved text, feedback and the command result.
+The selector names the sender and the wildcard score belongs to the reader.
+
+The helmets recording uses a fresh world for each wearer of an iron helmet.
+Alice deals a lethal hit to witness with inventory kept. The four criteria in
+[helmet.json](helmet.json) check the victim of the hit and kill, the source
+of the damage and the source and direct entity of the killing blow.
