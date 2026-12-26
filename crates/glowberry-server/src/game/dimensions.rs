@@ -421,7 +421,6 @@ impl Game {
         // The client starts its world afresh: no chunks, no entities.
         player.tracking.clear();
         player.remove_untracked_bars();
-        player.chunks = ChunkSender::new();
         player.digging = survival::Digging::default();
         player.position = position;
         player.wind_origin = None;
@@ -456,7 +455,7 @@ impl Game {
             x: center.x,
             z: center.z,
         });
-        player.chunks.update(player.view);
+        player.chunks = ChunkSender::new(player.view);
         let Player { inventory, out, .. } = &mut player;
         inventory.send_all(&mut Player::sink(out));
         player.send(&glowberry_protocol::packets::inventory::SetHeldSlot(
