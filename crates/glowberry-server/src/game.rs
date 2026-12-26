@@ -847,6 +847,11 @@ impl ChunkSender {
         }
     }
 
+    fn sent_chunk(&mut self, index: usize) {
+        self.sent.insert(self.pending.remove(index));
+        self.peer_view = None;
+    }
+
     /// Whether the client has this chunk but not all eight around it.
     /// Vanilla sends light updates only to such players; the rest see the
     /// change through block updates and light it themselves.
@@ -3490,9 +3495,7 @@ impl Game {
                     out.send(encode(&play::ChunkBatchStart));
                 }
                 out.send(encode(&ChunkPacket { pos, chunk }));
-                chunks.pending.remove(i);
-                chunks.sent.insert(pos);
-                chunks.peer_view = None;
+                chunks.sent_chunk(i);
                 batch_size += 1;
             }
         }
@@ -3659,6 +3662,7 @@ pub(crate) mod tests {
     mod gamerules;
     mod mannequins;
     mod paintings;
+    mod peers;
     mod rivers;
     mod scoreboard;
     mod selectors;
