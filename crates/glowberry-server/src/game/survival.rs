@@ -2048,6 +2048,7 @@ impl Game {
             self.players.push(player);
             self.players.len() - 1
         } else {
+            self.unpair_player(index);
             index
         };
         let spawn_info = self.spawn_info(index);
@@ -2101,13 +2102,6 @@ impl Game {
         self.teleport_player(index, spawn, rotation, [false; 5]);
         let player = &self.players[index];
         self.send_level_info(player);
-        if !arrived {
-            let remove = encode(&play::RemoveEntities(&[player.entity_id]));
-            for other in self.players.iter().filter(|p| p.conn != player.conn) {
-                other.send_bytes(remove.clone());
-            }
-        }
-        self.pair_with_others(player);
         if let Some(data) = player.pairing_data() {
             player.send_bytes(data);
         }

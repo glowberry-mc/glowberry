@@ -984,6 +984,10 @@ fn dying_far_from_home_resends_the_level_and_other_players() {
             load(&mut game, CHUNK);
             layout(&mut game, "open", block::RESPAWN_ANCHOR);
         }
+        for player in &mut game.players {
+            player.chunks.sent.insert(CHUNK);
+        }
+        game.sync_peers();
         game.use_respawn_block(0, SITE);
         game.teleport_player(0, [520.5, 160.0, 8.5], [0.0; 2], [false; 5]);
         game.views_changed = false;
@@ -991,6 +995,9 @@ fn dying_far_from_home_resends_the_level_and_other_players() {
         while packets.try_recv().is_ok() {}
         while other.try_recv().is_ok() {}
         die(&mut game);
+        assert!(game.players[0].peers.is_empty());
+        game.players[0].chunks.sent.insert(CHUNK);
+        game.sync_peers();
         let player = &game.players[0];
         let neighbour = &game.players[1];
         let bodies: Vec<_> = std::iter::from_fn(|| packets.try_recv().ok()).collect();

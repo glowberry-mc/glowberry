@@ -548,9 +548,8 @@ impl Game {
         let Some(body) = packet(id, name, base, &modifiers.0) else {
             return;
         };
-        // Players in a dimension all know each other, themselves included.
         if matches!(target, Living::Player(_)) {
-            self.players.iter().for_each(|p| p.send_bytes(body.clone()));
+            self.broadcast_player(id, body);
         } else {
             self.broadcast_entity(id, body);
         }

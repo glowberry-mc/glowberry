@@ -104,6 +104,8 @@ fn observer_sees_the_archer_stand_up_after_cancelling_a_draw() {
 
     let (_dir, mut game) = fixture();
     let mut observer = join_probe(&mut game, [9.5, 100., 4.5]);
+    game.players[1].chunks.sent.insert(ChunkPos { x: 0, z: 0 });
+    game.sync_peers();
     game.players[0].inventory.set_slot(36, item("bow"));
     game.players[0].inventory.set_slot(OFF_HAND, item("arrow"));
     game.handle_packet(0, play::Serverbound::PlayerInput(PlayerInput(32)));

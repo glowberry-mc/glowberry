@@ -614,31 +614,35 @@ pub(super) fn knot_visible(knot: &Knot, player: &Player, percentage: u16) -> boo
         && super::items::in_range(player, centre(knot.pos), 160., percentage)
 }
 
-fn knows(entities: &Entities, p: &Player, id: i32) -> bool {
+pub(super) fn knows(entities: &Entities, p: &Player, id: i32) -> bool {
     p.tracking.contains(&id)
         || match entities.by_id(id) {
             // A marker is named to everyone, as nobody is ever shown one.
             Some(slot) => slot.pool() == crate::entity::PROPS && entities.prop(slot).is_marker(),
-            None => entities.links.knot(id).is_none(),
+            None => id == 0 || id == p.entity_id || p.peers.contains(&id),
         }
 }
 
-/// Either end can enter view first, even on different ticks when the
-/// connection's bulk queue fills up.
+/// Either end can enter view first. When a player leaves view, clear their
+/// links on any mount or leashed mob the viewer still knows.
 pub(super) fn pair_links(entities: &Entities, p: &Player, id: i32) {
+    let leaving = !p.tracking.contains(&id) && !p.peers.contains(&id);
     for lead in &entities.links.leads {
         if (lead.mob == id || lead.holder == id)
             && lead.holder != 0
             && p.tracking.contains(&lead.mob)
-            && knows(entities, p, lead.holder)
+            && (leaving || knows(entities, p, lead.holder))
         {
             p.send(&play::SetEntityLink {
                 entity: lead.mob,
-                holder: lead.holder,
+                holder: if leaving { 0 } else { lead.holder },
             });
         }
     }
-    let parent = entities.by_id(id).and_then(|slot| entities.parent(slot));
+    let parent = match entities.by_id(id) {
+        Some(slot) => entities.parent(slot),
+        None => entities.links.vehicle(id),
+    };
     for vehicle in [Some(id), parent].into_iter().flatten() {
         if !p.tracking.contains(&vehicle) {
             continue;
@@ -648,7 +652,7 @@ pub(super) fn pair_links(entities: &Entities, p: &Player, id: i32) {
             .riders(vehicle)
             .filter(|&child| knows(entities, p, child))
             .collect();
-        if !passengers.is_empty() {
+        if leaving || !passengers.is_empty() {
             p.send(&play::SetPassengers {
                 vehicle,
                 passengers: &passengers,

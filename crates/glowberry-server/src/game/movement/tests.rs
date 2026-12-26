@@ -213,6 +213,8 @@ fn disabling_speed_checks_still_bounds_the_sweep() {
 fn glide_requests_send_one_pose_per_tick_even_when_refused() {
     let (_dir, mut game) = fixture();
     let mut observer = join_probe(&mut game, START);
+    game.players[1].chunks.sent.insert(ChunkPos { x: 0, z: 0 });
+    game.sync_peers();
     for grounded in [true, false] {
         game.players[0].on_ground = grounded;
         while observer.try_recv().is_ok() {}
@@ -2319,6 +2321,7 @@ fn peers_skip_only_repeated_grounded_positions() {
     game.world.set_block(FLOOR, blocks::STONE);
     game.players[0].on_ground = true;
     let mut observer = join_probe(&mut game, [5., 100., 5.]);
+    game.players[1].chunks.sent.insert(ChunkPos { x: 0, z: 0 });
     let mut check = |game: &mut Game, sent: bool| {
         game.tick();
         let p = &game.players[0];
@@ -2353,9 +2356,17 @@ fn peers_skip_only_repeated_grounded_positions() {
     check(&mut game, true);
     report(&mut game, 100., 8.5, true);
     check(&mut game, false);
-    let _newcomer = join_probe(&mut game, [3., 100., 3.]);
+    let mut newcomer = join_probe(&mut game, [3., 100., 3.]);
+    game.players[2].chunks.sent.insert(ChunkPos { x: 0, z: 0 });
     report(&mut game, 100., 8.5, true);
+    // Pairing and the first correction share one packet.
     check(&mut game, true);
+    let id = game.players[0].entity_id;
+    let corrections = std::iter::from_fn(|| newcomer.try_recv().ok()).filter(|packet| {
+        let mut r = Reader::new(packet);
+        r.varint().ok() == Some(ENTITY_POSITION_SYNC) && r.varint().ok() == Some(id)
+    });
+    assert_eq!(corrections.count(), 1);
 
     game.players[0].set_motion([0.1, 0., 0.]);
     report(&mut game, 100., 8.5, true);

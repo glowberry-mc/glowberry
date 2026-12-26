@@ -408,17 +408,23 @@ fn tracking_range(entities: &Entities, slot: Slot) -> Option<f64> {
     })
 }
 
+pub(super) const PLAYER_RANGE: f64 = 512.;
+
 /// How far a vehicle is heard of for the sake of whoever is on it, at any
 /// height. Players count for the most.
 fn riders_range(entities: &Entities, vehicle: i32) -> f64 {
     let ranges = entities.links.riders(vehicle).map(|id| {
         let own = match entities.by_id(id) {
             Some(slot) => tracking_range(entities, slot).unwrap_or(0.),
-            None => 512.,
+            None => PLAYER_RANGE,
         };
         own.max(riders_range(entities, id))
     });
     ranges.fold(0., f64::max)
+}
+
+pub(super) fn broadcast_range(range: f64, percentage: u16) -> f64 {
+    (range * f64::from(percentage) / 100.).floor()
 }
 
 /// Whether something heard of from this far away reaches a player, at
@@ -429,8 +435,7 @@ pub(super) fn in_range(
     range: f64,
     percentage: u16,
 ) -> bool {
-    let range = (range * f64::from(percentage) / 100.).floor();
-    let range = range.min(f64::from(player.view.radius * 16));
+    let range = broadcast_range(range, percentage).min(f64::from(player.view.radius * 16));
     let [px, _, pz] = player.position;
     (x - px).powi(2) + (z - pz).powi(2) <= range.powi(2)
 }
@@ -448,6 +453,13 @@ pub(super) fn visible(
     let [x, _, z] = pos;
     if !player.chunks.sent.contains(&ChunkPos::containing(x, z)) || entities.removed(slot) {
         return false;
+    }
+    // The client resolves a fishing line's owner when it receives the spawn.
+    if slot.pool() == BOBBERS {
+        let owner = entities.bobber(slot).owner;
+        if owner != player.entity_id && !player.peers.contains(&owner) {
+            return false;
+        }
     }
     tracking_range(entities, slot).is_some_and(|range| {
         in_range(player, pos, range, percentage)

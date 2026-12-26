@@ -40,12 +40,7 @@ impl Game {
                     kind: play::GameEventKind::WinGame,
                     param: 0.0,
                 });
-                let gone = glowberry_protocol::encode(&play::RemoveEntities(&[player.entity_id]));
-                for other in &self.players {
-                    if other.conn != self.players[index].conn {
-                        other.send_bytes(gone.clone());
-                    }
-                }
+                self.unpair_player(index);
             } else {
                 self.queue_respawn(index, false);
             }
@@ -181,17 +176,7 @@ impl Game {
         self.players[index].portal_cooldown = COOLDOWN;
         if self.dimension() == travel.to {
             self.players[index].credits_pending = false;
-            let player = &self.players[index];
-            let remove = glowberry_protocol::encode(&play::RemoveEntities(&[player.entity_id]));
-            for other in self
-                .players
-                .iter()
-                .filter(|other| other.conn != player.conn)
-            {
-                other.send_bytes(remove.clone());
-            }
             self.teleport_player(index, position, rotation, [false; 5]);
-            self.pair_with_others(&self.players[index]);
             return true;
         }
         let index = self.change_dimension(index, travel.to, position, rotation, to_platform);
@@ -355,6 +340,28 @@ mod tests {
             game.change_dimension(0, dimension, position, [0.0; 2], false);
         }
         game.players[0].awaiting_teleport = None;
+    }
+
+    #[test]
+    fn credits_hide_the_player_until_return() {
+        let (_dir, mut game) = portal_game(true);
+        game.enter(Dimension::End);
+        load(&mut game, ORIGIN);
+        let pos = [0.5, 64.4, 0.5];
+        let _a = join_probe(&mut game, pos);
+        game.change_dimension(0, Dimension::End, pos, [0.; 2], false);
+        let _b = join_probe(&mut game, pos);
+        game.change_dimension(0, Dimension::End, pos, [0.; 2], false);
+        for player in &mut game.players {
+            player.chunks.sent.insert(ORIGIN);
+        }
+        game.sync_peers();
+        assert!(game.players.iter().all(|p| p.peers.len() == 1));
+        game.enter_end_portal(0);
+        game.sync_peers();
+        assert!(game.players[0].credits_pending);
+        assert!(game.players.iter().all(|p| p.peers.is_empty()));
+        game.shutdown();
     }
 
     #[test]
