@@ -68,6 +68,8 @@ pub struct Villager {
 /// What a villager keeps between ticks that vanilla's brain doesn't save.
 #[derive(Clone, Default)]
 pub struct Brain {
+    /// Only a villager that claimed the bed this session gets up when displaced.
+    pub went_to_bed: bool,
     /// The game time it next looks for a bed, job site or bell.
     pub next_search: i64,
     /// The game time it next tries working at its job site.
