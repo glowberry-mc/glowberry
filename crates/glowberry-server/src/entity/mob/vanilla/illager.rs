@@ -275,6 +275,7 @@ const IRON_GOLEM: MobType = MobType {
         experience: Some(|_, _| 0),
         neutral: Some(NeutralAnger {
             can_anger: Some(|mob| mob.state[0] == 0),
+            on_activate: Some(crate::game::Game::target_player_on_activate),
             peaceful_passive: false,
             ..NeutralAnger::DEFAULT
         }),
