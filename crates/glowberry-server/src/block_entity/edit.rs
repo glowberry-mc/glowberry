@@ -9,6 +9,21 @@ use glowberry_protocol::{
 use super::{BlockEntityData, StorageKind};
 use crate::game::{beacon_grants, spawner_defaults};
 
+impl crate::world::World {
+    /// Includes the defaults of untouched containers that have no allocation.
+    pub(crate) fn block_data(&self, pos: BlockPos) -> Option<Compound> {
+        let kind = self.block(pos).block().data().block_entity_type()?;
+        let empty;
+        let data = if let Some(entity) = self.block_entity(pos) {
+            &entity.data
+        } else {
+            empty = BlockEntityData::from_nbt(Box::new(Compound::new().with("id", kind.name())));
+            &empty
+        };
+        Some(data.view_nbt(pos, self.game_time()))
+    }
+}
+
 impl BlockEntityData {
     /// Everything it holds, with what a save leaves for the reader to fill in.
     pub fn view_nbt(&self, pos: BlockPos, time: i64) -> Compound {

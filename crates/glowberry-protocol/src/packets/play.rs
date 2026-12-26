@@ -52,6 +52,15 @@ pub enum Serverbound {
     SetCommandBlock(SetCommandBlock),
     SetStructureBlock(Box<SetStructureBlock>),
     SetJigsawBlock(Box<SetJigsawBlock>),
+    SetTestBlock {
+        pos: BlockPos,
+        mode: glowberry_data::property::TestBlockAction,
+        message: String,
+    },
+    TagQuery {
+        transaction: i32,
+        target: QueryTarget,
+    },
     JigsawGenerate(JigsawGenerate),
     SetCommandMinecart {
         entity: i32,
@@ -267,6 +276,30 @@ impl Serverbound {
             serverbound::SET_STRUCTURE_BLOCK => {
                 Self::SetStructureBlock(Box::new(SetStructureBlock::read(&mut r)?))
             }
+            serverbound::SET_TEST_BLOCK => {
+                use glowberry_data::property::TestBlockAction::*;
+                let pos = BlockPos::read(&mut r)?;
+                let mode = match r.varint()? {
+                    0 => Start,
+                    1 => Log,
+                    2 => Fail,
+                    3 => Accept,
+                    _ => return Err(DecodeError::Invalid("unknown test block mode")),
+                };
+                Self::SetTestBlock {
+                    pos,
+                    mode,
+                    message: r.string(32767)?.to_owned(),
+                }
+            }
+            serverbound::BLOCK_ENTITY_TAG_QUERY => Self::TagQuery {
+                transaction: r.varint()?,
+                target: QueryTarget::Block(BlockPos::read(&mut r)?),
+            },
+            serverbound::ENTITY_TAG_QUERY => Self::TagQuery {
+                transaction: r.varint()?,
+                target: QueryTarget::Entity(r.varint()?),
+            },
             serverbound::SET_JIGSAW_BLOCK => {
                 Self::SetJigsawBlock(Box::new(SetJigsawBlock::read(&mut r)?))
             }
@@ -669,6 +702,32 @@ impl Clientbound for BlockEntityUpdate<'_> {
         out.put_i64(self.pos.packed());
         out.put_varint(self.kind);
         self.tag.write_network(out);
+    }
+}
+
+#[derive(Debug)]
+pub enum QueryTarget {
+    Block(BlockPos),
+    Entity(i32),
+}
+
+/// The debug screen distinguishes an absent block entity (an end tag)
+/// from a missing entity (no reply).
+pub struct TagQuery {
+    pub transaction: i32,
+    pub data: Option<Tag>,
+}
+
+impl Clientbound for TagQuery {
+    const ID: i32 = clientbound::TAG_QUERY;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.transaction);
+        if let Some(data) = &self.data {
+            data.write_network(out);
+        } else {
+            out.put_u8(0);
+        }
     }
 }
 

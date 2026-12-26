@@ -516,3 +516,93 @@ fn an_edited_jigsaw_block_grows_a_street() {
     assert_eq!(paths(&game), before);
     game.shutdown();
 }
+
+#[test]
+fn test_block_edits_require_a_builder_and_keep_the_input_latch() {
+    use glowberry_data::property::{TEST_BLOCK_MODE, TestBlockAction};
+    let (_dir, mut game, _packets) = joined_game();
+    entity_chunks::tests::load(&mut game, ChunkPos::of_block(POS));
+    board(&mut game, "setblock 2 -60 2 test_block[mode=accept]");
+    board(&mut game, "setblock 2 -60 3 redstone_block");
+    let edit = |game: &mut Game| {
+        game.handle_packet(
+            0,
+            play::Serverbound::SetTestBlock {
+                pos: POS,
+                mode: TestBlockAction::Fail,
+                message: "missed".into(),
+            },
+        );
+    };
+    for (level, mode) in [(1, GameMode::Creative), (2, GameMode::Survival)] {
+        stand(&mut game, level, mode);
+        edit(&mut game);
+        assert_eq!(data(&game, POS).str("message"), Some(""));
+    }
+    stand(&mut game, 2, GameMode::Creative);
+    edit(&mut game);
+    assert_eq!(
+        game.world.block(POS).get(TEST_BLOCK_MODE),
+        Some(TestBlockAction::Fail)
+    );
+    assert_eq!(data(&game, POS).str("message"), Some("missed"));
+    assert_eq!(data(&game, POS).bool("powered"), Some(true));
+    board(&mut game, "setblock 2 -60 3 air");
+    assert_eq!(data(&game, POS).bool("powered"), Some(false));
+}
+
+#[test]
+fn debug_queries_check_permission_each_time_and_only_reply_to_known_entities() {
+    use glowberry_protocol::Reader;
+    use play::QueryTarget;
+    let (_dir, mut game, mut packets) = joined_game();
+    entity_chunks::tests::load(&mut game, ChunkPos::of_block(POS));
+    board(
+        &mut game,
+        "setblock 2 -60 2 command_block{Command:'say secret'}",
+    );
+    let player = game.players[0].entity_id;
+    let mut ask = |game: &mut Game, target| {
+        game.handle_packet(
+            0,
+            play::Serverbound::TagQuery {
+                transaction: 723,
+                target,
+            },
+        );
+        std::iter::from_fn(|| packets.try_recv().ok()).find_map(|body| {
+            let mut r = Reader::new(&body);
+            if r.varint().unwrap() != play::TagQuery::ID {
+                return None;
+            }
+            assert_eq!(r.varint().unwrap(), 723);
+            Some(
+                glowberry_nbt::read_network_optional(
+                    r.bytes(r.remaining()).unwrap(),
+                    glowberry_nbt::Limits::network(),
+                )
+                .unwrap(),
+            )
+        })
+    };
+    stand(&mut game, 2, GameMode::Creative);
+    let reply = ask(&mut game, QueryTarget::Block(POS)).flatten().unwrap();
+    let tag = reply.as_compound().unwrap();
+    assert_eq!(tag.str("Command"), Some("say secret"));
+    assert!(!tag.contains("id") && !tag.contains("x"));
+    assert_eq!(
+        ask(&mut game, QueryTarget::Block(POS.offset([0, 1, 0]))),
+        Some(None)
+    );
+    assert!(
+        ask(&mut game, QueryTarget::Entity(player))
+            .flatten()
+            .is_some()
+    );
+    assert!(ask(&mut game, QueryTarget::Entity(i32::MAX)).is_none());
+    for (level, mode) in [(2, GameMode::Survival), (1, GameMode::Creative)] {
+        stand(&mut game, level, mode);
+        assert!(ask(&mut game, QueryTarget::Block(POS)).is_none());
+        assert!(ask(&mut game, QueryTarget::Entity(player)).is_none());
+    }
+}

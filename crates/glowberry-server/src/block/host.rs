@@ -165,6 +165,25 @@ impl BlockEntities for World {
             block.powered = powered;
         }
     }
+    fn test_block(
+        &self,
+        pos: BlockPos,
+    ) -> Option<(glowberry_data::property::TestBlockAction, bool)> {
+        let BlockEntityData::Test(block) = &self.block_entity(pos)?.data else {
+            return None;
+        };
+        Some((block.mode, block.powered))
+    }
+    fn set_test_power(&mut self, pos: BlockPos, powered: bool) {
+        if let Some(entity) = self.block_entity_mut(pos)
+            && let BlockEntityData::Test(block) = &mut entity.data
+        {
+            block.powered = powered;
+            if powered && block.mode == glowberry_data::property::TestBlockAction::Log {
+                tracing::info!("Test log (at {pos:?}): {:?}", block.message);
+            }
+        }
+    }
     fn restart_spring(&mut self, pos: BlockPos) {
         self.restart_spring_clock(pos);
     }

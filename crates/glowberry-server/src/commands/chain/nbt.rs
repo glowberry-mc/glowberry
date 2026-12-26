@@ -54,16 +54,7 @@ impl Address {
             Self::Storage(id) => game.world.command_storage(id).cloned().unwrap_or_default(),
             Self::Block(dim, pos) => {
                 game.enter(*dim);
-                let time = game.world.game_time();
-                if let Some(entity) = game.world.block_entity(*pos) {
-                    entity.data.view_nbt(*pos, time)
-                } else {
-                    // An untouched container, say, keeps nothing to read.
-                    let kind = game.world.block(*pos).block().data().block_entity_type()?;
-                    let data = Compound::new().with("id", kind.name());
-                    crate::block_entity::BlockEntityData::from_nbt(Box::new(data))
-                        .view_nbt(*pos, time)
-                }
+                game.world.block_data(*pos)?
             }
             Self::Entity(dim, id) => {
                 game.enter(*dim);

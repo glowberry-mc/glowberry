@@ -41,6 +41,14 @@ pub trait BlockEntities {
     }
     /// Store it through the save barrier.
     fn set_power_latch(&mut self, _pos: BlockPos, _powered: bool) {}
+    /// The mode and last power of a test block, if the host keeps them.
+    fn test_block(
+        &self,
+        _pos: BlockPos,
+    ) -> Option<(glowberry_data::property::TestBlockAction, bool)> {
+        None
+    }
+    fn set_test_power(&mut self, _pos: BlockPos, _powered: bool) {}
     /// The spring at `pos` has settled over heat: its wait starts afresh. Nothing
     /// to do in a host whose springs keep no time.
     fn restart_spring(&mut self, _pos: BlockPos) {}

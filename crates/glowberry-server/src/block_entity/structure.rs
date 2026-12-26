@@ -1,4 +1,4 @@
-//! What structure blocks and jigsaw blocks keep. Neither holds a secret, so
+//! What structure, jigsaw and test blocks keep. None holds a secret, so
 //! every client is sent all of it, as in vanilla.
 //!
 //! The defaults, limits and what bad data comes to are from
@@ -7,7 +7,7 @@
 use glowberry_block_updates::block::vanilla::structure::front;
 use glowberry_data::{
     BlockState,
-    property::{Axis, Direction, ORIENTATION, STRUCTURE_MODE},
+    property::{Axis, Direction, ORIENTATION, STRUCTURE_MODE, TEST_BLOCK_MODE, TestBlockAction},
 };
 use glowberry_nbt::Compound;
 use glowberry_protocol::{
@@ -23,6 +23,7 @@ use crate::{
     world::chunk::{Chunk, ChunkPos},
 };
 
+pub const TEST: &str = "minecraft:test_block";
 pub const STRUCTURE: &str = "minecraft:structure_block";
 pub const JIGSAW: &str = "minecraft:jigsaw";
 
@@ -343,5 +344,58 @@ impl crate::world::World {
             BlockEntityData::Jigsaw(block) => Some(block),
             _ => None,
         }
+    }
+}
+
+/// Commands and items can give the block a different face from the mode
+/// stored here. Only the editor always changes both.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TestBlock {
+    pub mode: TestBlockAction,
+    pub message: Box<str>,
+    pub powered: bool,
+    components: Option<Box<Compound>>,
+}
+
+impl TestBlock {
+    pub fn new(state: BlockState) -> Self {
+        Self {
+            mode: state.get(TEST_BLOCK_MODE).unwrap_or(TestBlockAction::Start),
+            message: Box::default(),
+            powered: false,
+            components: None,
+        }
+    }
+
+    pub fn load(nbt: &Compound) -> Self {
+        use TestBlockAction::*;
+        Self {
+            mode: match nbt.str("mode") {
+                Some("start") => Start,
+                Some("accept") => Accept,
+                Some("log") => Log,
+                _ => Fail,
+            },
+            message: nbt.str("message").unwrap_or_default().into(),
+            powered: nbt.bool("powered").unwrap_or(false),
+            components: components(nbt),
+        }
+    }
+
+    pub fn write(&self, base: Compound) -> Compound {
+        use TestBlockAction::*;
+        let mode = match self.mode {
+            Start => "start",
+            Log => "log",
+            Fail => "fail",
+            Accept => "accept",
+        };
+        base.with("mode", mode)
+            .with("message", self.message.as_ref())
+            .with("powered", self.powered)
+    }
+
+    pub fn save(&self, base: Compound) -> Compound {
+        self.write(base.with("components", kept(&self.components)))
     }
 }

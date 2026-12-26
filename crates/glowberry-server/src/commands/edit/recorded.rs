@@ -342,6 +342,19 @@ fn replay(mode: &str, chance: impl Fn(&str) -> Chance) {
                     theirs.entry(kind).or_default().extend(told(&row[2..]));
                 }
                 settle(&mut theirs);
+                // The wide strip fits the block limit but exceeds our cap on
+                // chunks held at once. Check both the refusal and the untouched
+                // midpoint after the probe loads it.
+                if mode == "wide" && !row[1].starts_with("execute if loaded") {
+                    assert_eq!(outcome[1], "1");
+                    assert_eq!(got[0], "0");
+                    if row[1].starts_with("fill ") {
+                        assert_eq!(super::super::replay::plain(&replies[0]), super::TOO_FAR);
+                        assert!(ours.is_empty());
+                    }
+                    compared += 1;
+                    continue;
+                }
                 // Neither what Glowberry says it can't place yet nor a world
                 // that isn't open here has anything to compare.
                 let refused = replies
@@ -522,6 +535,7 @@ replays! {
     dimensions "dimensions",
     biomes "biomes",
     gaps "gaps",
+    wide "wide",
     overhangs "overhangs" by worn,
     template "template" by unseeded,
     jigsaw "jigsaw" by unseeded,

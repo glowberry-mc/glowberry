@@ -374,6 +374,17 @@ def gaps(p):
 
 
 @session()
+def wide(p):
+    """A strip below the block limit, with over 512 cold chunks between its ends."""
+    p.load(0, 0, 15, 15)
+    p.load(8704, 0, 8719, 15)
+    p.ask("execute if loaded 4352 -60 4", "fill 4 -60 4 8708 -60 4 stone strict",
+          "execute if loaded 4352 -60 4")
+    p.load(4352, 0, 4367, 15)
+    p.ask("execute if block 4352 -60 4 stone")
+
+
+@session()
 def overhangs(p):
     """Layouts with a piece that writes past every box, into a chunk nobody loaded.
 
@@ -576,7 +587,7 @@ def complete(p):
         print(line, body[:300])
 
 
-MODES = {"setblock": setblock, "fill": fill, "clone": clone, "dimensions": dimensions, "biomes": biomes, "gaps": gaps, "overhangs": overhangs, "template": template,
+MODES = {"setblock": setblock, "fill": fill, "clone": clone, "dimensions": dimensions, "biomes": biomes, "gaps": gaps, "wide": wide, "overhangs": overhangs, "template": template,
          "features-0": feature(0), "features-1": feature(1), "jigsaw": jigsaw, "complete": complete} | {
              f"structures-{n}": structure(n) for n in range(4)}
 

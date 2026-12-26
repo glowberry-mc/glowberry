@@ -1,11 +1,13 @@
-//! Lets operators place, edit and copy structure blocks and jigsaw blocks.
-//! What the blocks then do is in `commands::structures`. Built to
-//! `tools/admin-probe/structure_blocks.py`.
+//! Lets operators place, edit and copy structure, jigsaw and test blocks.
+//! See `tools/admin-probe/structure_blocks.py` and `test_blocks.py`.
 
-use glowberry_data::{BlockId, StaticRegistry};
+use glowberry_data::{
+    BlockId, StaticRegistry,
+    property::{TEST_BLOCK_MODE, TestBlockAction},
+};
 use glowberry_nbt::Compound;
 use glowberry_protocol::{
-    item::{Component, ComponentType, CompoundData, EntityData as ItemData},
+    item::{BlockStateProperty, Component, ComponentType, CompoundData, EntityData as ItemData},
     packets::block::{JigsawGenerate, SetJigsawBlock, SetStructureBlock, StructureAction},
 };
 
@@ -20,7 +22,7 @@ use crate::{
     block::relative,
     block_entity::{
         BlockEntityData,
-        structure::{Jigsaw, StructureBlock, facing},
+        structure::{Jigsaw, StructureBlock, TestBlock, facing},
     },
 };
 
@@ -69,6 +71,35 @@ impl Game {
         }
     }
 
+    pub(super) fn edit_test_block(
+        &mut self,
+        index: usize,
+        pos: BlockPos,
+        mode: TestBlockAction,
+        message: String,
+    ) {
+        if !self.is_builder(index)
+            || glowberry_nbt::mutf8::encoded_len(&message) > u16::MAX as usize
+        {
+            return;
+        }
+        let Some(shown) = self.world.block(pos).with(TEST_BLOCK_MODE, mode) else {
+            return;
+        };
+        let Some(entity) = self.world.block_entity_mut(pos) else {
+            return;
+        };
+        let BlockEntityData::Test(block) = &mut entity.data else {
+            return;
+        };
+        block.mode = mode;
+        block.message = message.into();
+        self.edit_blocks(|level| {
+            level.set_block(pos, shown, 0);
+            level.sync_block_entity(pos);
+        });
+    }
+
     /// Builds what a jigsaw block would grow into, in front of it.
     pub(super) fn generate_jigsaw(&mut self, index: usize, ask: JigsawGenerate) {
         if !self.is_builder(index) {
@@ -88,7 +119,7 @@ impl Game {
         }
     }
 
-    /// Gives a structure or jigsaw block that was just placed what its item
+    /// Gives a structure, jigsaw or test block that was just placed what its item
     /// holds. A jigsaw block without any stays as every new one is. Only
     /// operators get as far as placing one.
     pub(super) fn furnish_structure_block(
@@ -113,6 +144,21 @@ impl Game {
             }
             nbt
         };
+        let state = self.world.block(pos);
+        if state.get(TEST_BLOCK_MODE).is_some() {
+            // Block state components apply after the world creates the block
+            // entity. Use the final state for fields the item didn't supply.
+            if let Some(entity) = self.world.block_entity_mut(pos)
+                && let BlockEntityData::Test(block) = &mut entity.data
+            {
+                **block = TestBlock::new(state);
+                if held.is_some() {
+                    **block = TestBlock::load(&over(block.save(Compound::new())));
+                }
+            }
+            self.edit_blocks(|level| level.sync_block_entity(pos));
+            return;
+        }
         let data = if self.world.structure_block(pos).is_some() {
             let new = StructureBlock::new(Default::default());
             let mut block = StructureBlock::load(&over(new.save(Compound::new())));
@@ -128,9 +174,27 @@ impl Game {
         structures::show(self, pos);
     }
 
-    /// A structure or jigsaw block's item with the block's data on it.
-    pub(super) fn copy_structure_block(&self, pos: BlockPos, stack: ItemStack) -> ItemStack {
+    /// Pick block with data. Test blocks also copy their non-default face.
+    pub(super) fn copy_structure_block(&self, pos: BlockPos, mut stack: ItemStack) -> ItemStack {
         let nbt = if let Some(block) = self.world.structure_block(pos) {
+            block.write(Compound::new())
+        } else if let Some(BlockEntityData::Test(block)) =
+            self.world.block_entity(pos).map(|e| &e.data)
+        {
+            if let Some(value) = self
+                .world
+                .block(pos)
+                .get_str("mode")
+                .filter(|v| *v != "start")
+            {
+                stack = stack.with_component(
+                    ComponentType::from_name("minecraft:block_state").expect("a known component"),
+                    Some(Component::BlockState(Box::new([BlockStateProperty {
+                        name: "mode".into(),
+                        value: value.into(),
+                    }]))),
+                );
+            }
             block.write(Compound::new())
         } else if let Some(block) = self.world.jigsaw(pos) {
             block.write(Compound::new())
