@@ -422,3 +422,62 @@ fn missing_objective_or_holder_does_not_prevent_saving_other_scores() {
     assert_eq!(score.str("Name"), Some("alice"));
     assert_eq!(score.int("Score"), Some(7));
 }
+
+fn saved_score(name: &str, value: i32) -> Tag {
+    Tag::compound(
+        Compound::new()
+            .with("Name", name)
+            .with("Objective", "kills")
+            .with("Score", value),
+    )
+}
+
+fn read_scores(data: &Compound) -> crate::world::scoreboard::Board {
+    crate::world::scoreboard::Board::load(|path| {
+        Ok::<_, String>(path.ends_with("scoreboard.dat").then(|| data.clone()))
+    })
+}
+
+#[test]
+fn a_returning_objective_restores_other_scores_without_overwriting_a_new_one() {
+    let (_dir, mut game, _packets) = joined_game();
+    op(&mut game);
+    let data = Compound::new().with(
+        "PlayerScores",
+        vec![saved_score("alice", 9), saved_score("bob", 4)],
+    );
+    *game.world.board_mut() = read_scores(&data);
+    run(
+        &mut game,
+        &[
+            "scoreboard objectives add kills dummy",
+            "scoreboard players set alice kills 7",
+        ],
+    );
+    let board = game.world.board();
+    let saved = std::cell::OnceCell::new();
+    board.save(|_, data| saved.set(data).unwrap());
+    let saved = saved.get().unwrap();
+    assert_eq!(saved.list("PlayerScores").unwrap().len(), 2);
+    assert_eq!(board.score("bob", 0).unwrap().value, 4);
+    let loaded = read_scores(saved);
+    assert_eq!(loaded.score("alice", 0).unwrap().value, 7);
+    assert_eq!(loaded.score("bob", 0).unwrap().value, 4);
+    game.shutdown();
+}
+
+#[test]
+fn duplicate_saved_scores_keep_the_live_value_once() {
+    let data = Compound::new()
+        .with(
+            "Objectives",
+            vec![Tag::compound(Compound::new().with("Name", "kills"))],
+        )
+        .with(
+            "PlayerScores",
+            vec![saved_score("alice", 7), saved_score("alice", 9)],
+        );
+    let board = read_scores(&data);
+    assert_eq!(board.holders["alice"].len(), 1);
+    assert_eq!(board.score("alice", 0).unwrap().value, 7);
+}

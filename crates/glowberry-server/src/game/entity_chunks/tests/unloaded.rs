@@ -1440,3 +1440,50 @@ fn a_repaired_nether_chunk_takes_its_pig_without_a_player_returning() {
     game.shutdown();
     assert_eq!(revisit(&dir, Dimension::Nether), [1]);
 }
+
+/// Leave a handover waiting for a read, without a flush that would retry it.
+fn pending_handover(dir: &TestWorld) -> Game {
+    blank(dir, Dimension::Nether);
+    let mut game = open_game(&dir.0);
+    game.enter(Dimension::Nether);
+    game.world.homes().fail(Failures {
+        reads: true,
+        writes: false,
+    });
+    pig(&mut game, 1, HERE);
+    game.unload_chunks();
+    game.world.tick();
+    assert_eq!(game.world.homes().outstanding(), [1, 0, 1]);
+    game
+}
+
+#[test]
+fn a_recovered_handover_lets_the_nether_close() {
+    let dir = world("nether-handover");
+    let mut game = pending_handover(&dir);
+    load(&mut game, FAR);
+    pig(&mut game, 2, HERE);
+    game.world.homes().fail(Failures::default());
+    game.unload_chunks();
+    game.world.tick(); // The probe can now store the first pig.
+    assert_eq!(live(&game), [2]);
+    remove(&mut game, 2);
+    game.unload_chunks();
+    game.world.tick();
+    game.enter(Dimension::Overworld);
+    game.close_dimensions_empty_for(0);
+    assert!(!game.is_open(Dimension::Nether));
+    game.shutdown();
+    assert_eq!(revisit(&dir, Dimension::Nether), [1]);
+}
+
+#[test]
+fn a_load_reports_the_last_waiting_write() {
+    let dir = world("nether-load");
+    let mut game = pending_handover(&dir);
+    game.world.homes().fail(Failures::default());
+    load(&mut game, FAR);
+    assert_eq!(live(&game), [1]);
+    assert!(game.world.homes().is_settled());
+    game.shutdown();
+}

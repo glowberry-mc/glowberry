@@ -73,7 +73,7 @@ fn objectives(game: &mut Game, i: Sender, mut r: Cursor<'_>) -> ResultOf {
                 "commands.scoreboard.objectives.add.success",
                 [title(&n).into()],
             );
-            game.world.board_mut().objectives.push(n);
+            game.world.board_mut().add_objective(n);
             game.watch_added(c);
         }
         "remove" => {

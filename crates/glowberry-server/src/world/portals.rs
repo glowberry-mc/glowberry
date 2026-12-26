@@ -103,8 +103,15 @@ impl Portals {
         let mut portals = Self::default();
         match glowberry_nbt::read_disk_gzip(BufReader::new(file), Limits::level_data()) {
             Ok((_, root)) => {
-                let blocks = root.as_compound().and_then(|root| root.int_array("blocks"));
-                portals = Self::from_blocks(blocks.unwrap_or_default());
+                let Some(blocks) = root.as_compound().and_then(|root| root.int_array("blocks"))
+                else {
+                    if !legacy {
+                        protect(FILE);
+                    }
+                    tracing::warn!("can't read {}: missing blocks int array", path.display());
+                    return portals;
+                };
+                portals = Self::from_blocks(blocks);
                 portals.unsaved = legacy;
             }
             Err(e) => {

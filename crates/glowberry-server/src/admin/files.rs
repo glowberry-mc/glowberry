@@ -206,6 +206,7 @@ impl<T: Listed> List<T> {
             .and_then(|bytes| fs::write(&temp, bytes));
         if written.is_ok() && self.unreadable {
             if !crate::files::keep_copy(&path) {
+                let _ = fs::remove_file(&temp);
                 warn!("not saving the change to {}", T::FILE);
                 return;
             }
