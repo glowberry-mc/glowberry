@@ -160,7 +160,8 @@ impl Default for SettledWires {
 
 impl SettledWires {
     fn slot(pos: BlockPos) -> usize {
-        ((pos.x * 31 + pos.y) * 31 + pos.z) as usize % SETTLED_WIRES
+        let hash = pos.x.wrapping_mul(31).wrapping_add(pos.y);
+        hash.wrapping_mul(31).wrapping_add(pos.z) as usize % SETTLED_WIRES
     }
 
     fn wire_changed(&mut self, pos: BlockPos) {
@@ -1186,5 +1187,17 @@ impl<'a, W: Host> BlockWorld<'a, W> {
                 global: false,
             },
         });
+    }
+}
+
+#[test]
+fn wires_settle_on_both_sides_of_the_world() {
+    let mut wires = SettledWires::default();
+    for x in [-29_999_999, -1, 0, 1, 29_999_999] {
+        let pos = BlockPos::new(x, -60, 17);
+        let hash = (i64::from(x) * 31 - 60) * 31 + 17;
+        assert_eq!(SettledWires::slot(pos), hash.rem_euclid(256) as usize);
+        wires.settle(pos, wires.clock(), false);
+        assert!(wires.is_settled(pos));
     }
 }
