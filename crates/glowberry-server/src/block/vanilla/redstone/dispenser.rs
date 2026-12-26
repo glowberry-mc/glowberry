@@ -593,6 +593,8 @@ impl Pulse {
                                 )
                             }),
                         );
+                        // The box went down before it had its items.
+                        redstone::notify_comparators(level, front);
                     }
                     let group = level.block(front).block().data().sound_group();
                     if let Some(sound) = group.place_sound {

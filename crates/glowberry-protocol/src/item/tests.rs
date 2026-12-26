@@ -692,3 +692,40 @@ fn editing_an_unresolved_component_replaces_only_its_saved_value() {
     let cleared = original.with_component(kind, None);
     assert_eq!(cleared.to_nbt(|_| panic!()).unwrap(), saved(kept));
 }
+
+#[test]
+fn others_never_see_commands_wherever_an_item_keeps_them() {
+    let click = || {
+        let event = Compound::new()
+            .with("action", "run_command")
+            .with("command", "/say secret");
+        Tag::compound(
+            Compound::new()
+                .with("text", "Run")
+                .with("click_event", Tag::compound(event)),
+        )
+    };
+    let item = |key: &str, value: Tag| {
+        let saved = Compound::new()
+            .with("id", "minecraft:written_book")
+            .with("count", 1)
+            .with(
+                "components",
+                Tag::compound(Compound::new().with(key, value)),
+            );
+        ItemStack::from_nbt(&saved).unwrap()
+    };
+    let data = Compound::new().with("Command", "say secret");
+    // The last one has no protocol value and is only kept for saving.
+    for (key, value) in [
+        ("minecraft:custom_name", click()),
+        ("minecraft:lore", Tag::List(vec![click()].into())),
+        ("minecraft:custom_data", Tag::compound(data)),
+        ("minecraft:not_a_component", click()),
+    ] {
+        let stack = item(key, value);
+        let saved = |stack: &ItemStack| format!("{:?}", stack.to_nbt(|_| {}));
+        assert!(saved(&stack).contains("secret"), "{key}");
+        assert!(!saved(&stack.public()).contains("secret"), "{key}");
+    }
+}

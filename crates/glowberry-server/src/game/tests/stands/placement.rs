@@ -548,6 +548,20 @@ fn output_after_placement(item: &str, expected: i32) {
 }
 
 #[test]
+fn a_dispensed_filled_box_reaches_the_comparator() {
+    let mut r = plot();
+    // To the side, as the dispenser wakes whatever it can reach in line.
+    let reader = BlockPos::new(9, 80, 8);
+    r.step("cmd setblock 9 80 8 comparator[facing=west]");
+    r.step("cmd setblock 8 80 7 dispenser[facing=south]{Items:[{Slot:0b,id:shulker_box,components:{\"minecraft:container\":[{slot:0,item:{id:diamond,count:64}}]}}]}");
+    r.step("cmd setblock 8 80 6 redstone_block");
+    r.step("tick 8");
+    assert!(r.game.world.block(AT).block().data().has_analog_output());
+    let data = &r.game.world.block_entity(reader).unwrap().data;
+    assert_eq!(data.view_nbt(reader, 0).int("OutputSignal"), Some(1));
+}
+
+#[test]
 fn a_filled_block_appears_complete_before_the_comparator_tick() {
     for (item, signal) in [
         (
