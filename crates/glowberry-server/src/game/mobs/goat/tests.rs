@@ -254,7 +254,8 @@ fn a_ram_into_stone_costs_a_horn_that_can_be_blown() {
     let game = &watch.replay.game;
     let mob = game.entities.mob(watch.find("E0"));
     assert!(!goat::horned(mob));
-    assert!((101..=301).contains(&goat::ram_rest(mob)));
+    // The rest starts at 101 to 301 and counts down for what is left of the plot.
+    assert!((101 - 45..=301).contains(&goat::ram_rest(mob)));
     let slots = game.entities.all_slots().collect::<Vec<_>>();
     let horn = slots.iter().find(|slot| slot.pool() == ITEMS).unwrap();
     let nbt = game.entities.item(*horn).stack.to_nbt(|_| {}).unwrap();
