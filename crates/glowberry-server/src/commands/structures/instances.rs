@@ -1,11 +1,19 @@
 //! The test instance editor, recorded by tools/admin-probe/test_instances.py.
 //! File and chunk reads go through the same stages as structure blocks.
 
+mod command;
+mod runner;
+
+pub(in crate::game::commands) use command::register;
+pub(in crate::game) use runner::Batch;
+pub(super) use runner::authorised;
+
 use glowberry_data::TestInfo;
 use glowberry_protocol::packets::block::{InstanceAction, InstanceEdit, InstanceInfo, TestStatus};
 use glowberry_structures::transform::Rotation;
 
 use super::*;
+use crate::block::{BlockWorld, Effect};
 use crate::block_entity::structure::{Instance, LONGEST, id};
 
 const SAVE_FAILED: &str = "test_instance_block.error.unable_to_save";
@@ -40,7 +48,7 @@ pub(in crate::game) fn edit(game: &mut Game, index: usize, edit: InstanceEdit) {
         }
         return;
     }
-    if !edit.size.iter().all(|side| (0..=LONGEST).contains(side))
+    if !fits_size(edit.size)
         || edit
             .error
             .as_ref()
@@ -60,7 +68,7 @@ pub(in crate::game) fn edit(game: &mut Game, index: usize, edit: InstanceEdit) {
     block.ignore_entities = edit.ignore_entities;
     block.status = edit.status;
     block.error = edit.error;
-    if edit.action == Reset {
+    if matches!(edit.action, Reset | Run) {
         block.status = TestStatus::Cleared;
         block.error = None;
     }
@@ -115,10 +123,9 @@ pub(in crate::game) fn edit(game: &mut Game, index: usize, edit: InstanceEdit) {
             return error(game, sender, pos, "test_instance_block.error.no_test");
         }
         Run => {
-            return sender.reply(
-                game,
-                Text::plain("Running game tests is not supported yet.").color("red"),
-            );
+            let test = info.expect("registered test");
+            let work = runner::Request::editor(pos, *block).prepare(game, test);
+            return later::begin(game, source, Job::Structures(work));
         }
         _ => return,
     };
@@ -135,8 +142,12 @@ fn current(game: &Game, source: Sender, pos: BlockPos, expected: &Instance) -> b
     builder(game, source, pos).is_some() && game.world.instance(pos) == Some(expected)
 }
 
+fn fits_size(size: [i32; 3]) -> bool {
+    size.iter().all(|n| (0..=LONGEST).contains(n))
+}
+
 fn area(pos: BlockPos, size: [i32; 3]) -> Option<Area> {
-    if !size.iter().all(|n| (1..=LONGEST).contains(n)) {
+    if !fits_size(size) || size.contains(&0) {
         return None;
     }
     let start = pos.offset([0, 1, 1]);
@@ -150,21 +161,83 @@ fn reset(
     block: Box<Instance>,
     model: Model,
 ) -> Step {
+    let Some(plan) = layout(pos, &block, &model) else {
+        error(game, source, pos, NO_STRUCTURE);
+        return Ok(ControlFlow::Break(0));
+    };
+    when_loaded(
+        game,
+        &[(game.dimension(), plan.needed)],
+        move |game, source| {
+            if !current(game, source, pos, &block) {
+                return Ok(ControlFlow::Break(0));
+            }
+            plan.restore(game, &model);
+            reset_message(
+                game,
+                source,
+                block.test.as_deref().expect("registered test"),
+            );
+            Ok(ControlFlow::Break(1))
+        },
+    )
+}
+
+/// The editor box to clear and the full area its template can write.
+struct Layout {
+    inside: Area,
+    needed: Area,
+    turned: Turned,
+}
+
+impl Layout {
+    fn restore(&self, game: &mut Game, model: &Model) {
+        clear(game, self.inside);
+        self.turned.put(game, model);
+    }
+}
+
+fn reset_message(game: &Game, source: Sender, name: &str) {
+    source.reply(
+        game,
+        Text::translate(
+            "test_instance_block.reset_success",
+            [name.to_string().into()],
+        )
+        .color("green"),
+    );
+}
+
+/// Empties a test's box. Only players stay, and nothing drops.
+fn clear(game: &mut Game, space: Area) {
+    let bounds = entity_bounds(space);
+    let gone = game
+        .entities
+        .remove_where(|entities, slot| intersects(&entities.volume(slot), &bounds));
+    game.untrack_entities(&gone);
+    game.edit_blocks(|level| {
+        for (_, pos) in space.cells() {
+            level.set_block(pos, block::AIR, crate::block::flags::STRICT);
+        }
+        lose_drops(level, space);
+    });
+}
+
+/// Forgets the items that blocks within `space` gave back as they went.
+fn lose_drops(level: &mut BlockWorld<'_>, space: Area) {
+    level
+        .effects
+        .retain(|effect| !matches!(effect, Effect::DropItem { pos, .. } if space.contains(*pos)));
+}
+
+fn layout(pos: BlockPos, block: &Instance, model: &Model) -> Option<Layout> {
     let rotation = block.rotation;
     let mut size = block.size;
     if rotation.swaps_axes() {
         size.swap(0, 2);
     }
-    let invalid = || {
-        error(game, source, pos, NO_STRUCTURE);
-        Ok(ControlFlow::Break(0))
-    };
-    let Some(space) = area(pos, size) else {
-        return invalid();
-    };
-    if area(pos, model.size()).is_none() {
-        return invalid();
-    }
+    let space = area(pos, size)?;
+    area(pos, model.size())?;
     // Keep the same north-west corner when the template turns.
     let [x, z] = rotation.turn([model.size()[0] - 1, model.size()[2] - 1], [0; 2]);
     let turned = Turned {
@@ -178,7 +251,7 @@ fn reset(
     };
     let laying = turned.laying();
     let outside = |area: Area| !space.contains(area.min) || !space.contains(area.max);
-    let mut areas = vec![(game.dimension(), space)];
+    let mut needed = space;
     if let Some(actual) = model
         .area(&laying, turned.entities)
         .filter(|&area| outside(area))
@@ -186,43 +259,14 @@ fn reset(
         // A captured hitbox can straddle the edge. Load its centre's chunk
         // too, but never let a file write blocks outside the reset box.
         if !turned.entities || model.area(&laying, false).is_some_and(outside) {
-            return invalid();
+            return None;
         }
-        areas.push((game.dimension(), actual));
+        needed = space.around(actual);
     }
-    when_loaded(game, &areas, move |game, source| {
-        if !current(game, source, pos, &block) {
-            return Ok(ControlFlow::Break(0));
-        }
-        let bounds = entity_bounds(space);
-        let gone = game
-            .entities
-            .remove_where(|entities, slot| intersects(&entities.volume(slot), &bounds));
-        game.untrack_entities(&gone);
-        game.edit_blocks(|level| {
-            for y in space.min.y..=space.max.y {
-                for x in space.min.x..=space.max.x {
-                    for z in space.min.z..=space.max.z {
-                        level.set_block(
-                            BlockPos::new(x, y, z),
-                            block::AIR,
-                            crate::block::flags::STRICT,
-                        );
-                    }
-                }
-            }
-        });
-        turned.put(game, &model);
-        let name = block.test.expect("a registered test");
-        source.reply(
-            game,
-            Text::translate(
-                "test_instance_block.reset_success",
-                [name.to_string().into()],
-            )
-            .color("green"),
-        );
-        Ok(ControlFlow::Break(1))
+    Some(Layout {
+        inside: space,
+        needed,
+        turned,
     })
 }
 

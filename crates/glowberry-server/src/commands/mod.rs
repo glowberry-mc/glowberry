@@ -1645,6 +1645,15 @@ fn parse_arg<'a>(
     level: u8,
 ) -> Result<Argument<'a>, CommandError> {
     Ok(match kind {
+        CommandArgument::ResourceSelector(_) => {
+            let start = reader.pos;
+            while reader.peek().is_some_and(|ch| {
+                ch.is_ascii_lowercase() || ch.is_ascii_digit() || "-_.:/*?".contains(ch)
+            }) {
+                reader.read();
+            }
+            Argument::String(reader.input[start..reader.pos].into())
+        }
         CommandArgument::Bool => Argument::Bool(arguments::parse_bool(reader)?),
         CommandArgument::Float { min, max } => {
             Argument::Float(arguments::parse_float(reader, min, max)?)

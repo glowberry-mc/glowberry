@@ -184,7 +184,13 @@ Record with `tools/replays.sh record "$ref" test-instances` and replay with `too
 
 Two clients check permission levels 1 and 2 in creative and level 2 in survival. The replay compares block changes, saved data, copied items, screen descriptions, template sizes, files and replies. It includes packets aimed at air and an unloaded chunk, an unknown test, saving without air, a rotated reset, export and a restart. The comparison treats a line break in a text component list the same whether NBT wraps it in a compound or leaves it as a string.
 
-For the runner investigation, `python3 tools/admin-probe/test_instances.py "$ref/runs" runs` records vanilla only. It saves the generated command tree and checks the branches visible through `/help test`. A temporary pack supplies block tests for missing and oversized structures, success, failure, logging and timeout. The clients record the replies and the console reads the stored success and result. Two requests while frozen, a stop, and a save and restart with a running test show what survives. On 26.4 the status still says `running` after the restart. These cases are separate from the editor replay.
+## Game tests
+
+Record with `tools/replays.sh record "$ref" game-tests` and compare with `tools/replays.sh run "$ref" game-tests`. This accepts the Minecraft EULA for a temporary offline server on loopback.
+
+Two clients check the dedicated command tree through all 17 subcommands, completions, permission errors, stored successes and results, selection, the bytes of position highlights, the editor and a frozen run stepped one tick at a time. The comparison ignores elapsed milliseconds. For an indefinite repeat it checks that the test ran, since the stop can arrive a tick earlier or later. Verification runs 100 copies in each of four rotations.
+
+For tests that need a pack, `python3 tools/admin-probe/test_instances.py "$ref/runs" runs` records vanilla only. It saves the generated command tree and checks the branches visible through `/help test`. A temporary pack supplies block tests for missing and oversized structures, success, failure, logging and timeout. The clients record the replies and the console reads the stored success and result. Two requests while frozen, a stop, and a save and restart with a running test show what survives. On 26.4 the status still says `running` after the restart. These cases are separate from the editor replay.
 
 ## Tick control, stopwatches and random numbers
 

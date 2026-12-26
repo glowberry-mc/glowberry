@@ -110,6 +110,7 @@ impl Game {
         let views_changed = parked.chain([self.views_changed]).any(|changed| changed);
         !self.joining.is_empty()
             || !self.later.is_empty()
+            || self.game_tests.is_some()
             || self.reloads.is_some()
             || self.profiles.is_busy()
             || self.saving && self.notices.are_heard()

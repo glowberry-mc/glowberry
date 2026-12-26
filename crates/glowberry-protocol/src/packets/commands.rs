@@ -61,6 +61,7 @@ pub enum CommandArgument {
     Heightmap,
     /// An entry of this registry, or a tag of them after a `#`.
     ResourceOrTag(&'static str),
+    ResourceSelector(&'static str),
     /// A loot table that rolls with what is known in this context.
     LootTable(&'static str),
     LootModifier,
@@ -131,6 +132,7 @@ impl CommandArgument {
             Self::ItemStack => "minecraft:item_stack",
             Self::Swizzle => "minecraft:swizzle",
             Self::Heightmap => "minecraft:heightmap",
+            Self::ResourceSelector(_) => "minecraft:resource_selector",
             Self::ResourceOrTag(_) => "minecraft:resource_or_tag",
             Self::LootTable(_) => "minecraft:loot_table",
             Self::LootModifier => "minecraft:loot_modifier",
@@ -213,7 +215,9 @@ impl CommandArgument {
                     .expect("command context");
                 out.put_varint(id as i32);
             }
-            Self::Resource(registry) | Self::ResourceOrTag(registry) => {
+            Self::Resource(registry)
+            | Self::ResourceOrTag(registry)
+            | Self::ResourceSelector(registry) => {
                 out.put_string(registry);
             }
             _ => {}

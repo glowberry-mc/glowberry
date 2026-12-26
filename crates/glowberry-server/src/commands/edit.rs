@@ -143,8 +143,15 @@ impl Area {
         )
     }
 
-    fn cells(self) -> impl DoubleEndedIterator<Item = (usize, BlockPos)> {
+    pub(super) fn cells(self) -> impl DoubleEndedIterator<Item = (usize, BlockPos)> {
         (0..self.volume() as usize).map(move |index| (index, self.at(index)))
+    }
+
+    /// The smallest box around both.
+    pub(super) fn around(self, other: Self) -> Self {
+        let (min, _) = bounding_box(self.min, other.min);
+        let (_, max) = bounding_box(self.max, other.max);
+        Self { min, max }
     }
 
     pub(super) fn contains(&self, pos: BlockPos) -> bool {
@@ -159,7 +166,7 @@ impl Area {
             && (self.min.z + 1..self.max.z).contains(&pos.z)
     }
 
-    fn overlaps(&self, other: &Self) -> bool {
+    pub(super) fn overlaps(&self, other: &Self) -> bool {
         self.min.x <= other.max.x
             && other.min.x <= self.max.x
             && self.min.y <= other.max.y

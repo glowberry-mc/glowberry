@@ -706,6 +706,20 @@ pub struct InstanceInfo {
     pub size: Option<[i32; 3]>,
 }
 
+pub struct TestHighlight {
+    pub absolute: BlockPos,
+    pub relative: BlockPos,
+}
+
+impl Clientbound for TestHighlight {
+    const ID: i32 = clientbound::GAME_TEST_HIGHLIGHT_POS;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_i64(self.absolute.packed());
+        out.put_i64(self.relative.packed());
+    }
+}
+
 impl Clientbound for InstanceInfo {
     const ID: i32 = clientbound::TEST_INSTANCE_BLOCK_STATUS;
 

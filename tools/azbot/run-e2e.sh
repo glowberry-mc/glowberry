@@ -397,7 +397,7 @@ case "$mode" in
         grep -Fq "Sprint completed with" bot.txt
         ;;
     structure-blocks)
-        grep -Fq "Saved, loaded turned, grew a street and refused a survival player" bot.txt
+        grep -Fq "Saved, loaded turned, grew a street, ran a test and refused a survival player" bot.txt
         grep -Fq "The saved structure loaded again after the restart" bot.txt
         ;;
     world-edit) grep -Fq "Strict fill, biomes, template and a clone into the Nether verified" bot.txt ;;

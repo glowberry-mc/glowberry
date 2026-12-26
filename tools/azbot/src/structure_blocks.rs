@@ -235,7 +235,9 @@ async fn build(bot: &Client) -> eyre::Result<()> {
         Ok(path >= 8)
     })
     .await?;
-    println!("Saved, loaded turned, grew a street and refused a survival player");
+    bot.write_command_packet("test run always_pass");
+    hears(bot, "always_pass passed!").await?;
+    println!("Saved, loaded turned, grew a street, ran a test and refused a survival player");
     Ok(())
 }
 
