@@ -721,6 +721,9 @@ impl Replay {
         ] {
             console(&mut self.game, line);
         }
+        // The probe discards the previous plot's bodies. A dying mount
+        // left by /kill can still push the next boat off its mark.
+        self.game.discard_entities_for_trace();
         self.game.bolts.clear();
         self.game_tick();
         self.game_tick();
@@ -1391,25 +1394,25 @@ fn drops(replay: &Replay) -> Vec<&'static str> {
 #[test]
 fn boarding_a_boat_or_cart_counts_only_for_the_player_who_got_in() {
     for kind in ["minecart", "oak_boat"] {
-    let mut replay = Replay::new();
-    for line in [
-        "plot boarding",
-        &format!("cmd summon {kind} 8.5 80 7.5"),
-        "tick 1",
-        "Alice tap last 0 0.2 0",
-    ] {
-        replay.step(line);
+        let mut replay = Replay::new();
+        for line in [
+            "plot boarding",
+            &format!("cmd summon {kind} 8.5 80 7.5"),
+            "tick 1",
+            "Alice tap last 0 0.2 0",
+        ] {
+            replay.step(line);
+        }
+        if kind == "minecart" {
+            replay.step("Bob tap last 0 0.2 0");
+        }
+        replay.listen();
+        assert_ne!(replay.game.players[0].controls.vehicle, 0);
+        assert_eq!(
+            replay.seen.criteria,
+            BTreeSet::from(["Alice player_interacted_with_entity".into()])
+        );
     }
-    if kind == "minecart" {
-        replay.step("Bob tap last 0 0.2 0");
-    }
-    replay.listen();
-    assert_ne!(replay.game.players[0].controls.vehicle, 0);
-    assert_eq!(
-        replay.seen.criteria,
-        BTreeSet::from(["Alice player_interacted_with_entity".into()])
-    );
-}
 }
 
 #[test]
@@ -1440,7 +1443,13 @@ fn a_mount_can_take_a_seated_rider() {
             );
             assert!(replay.game.entities.links.riders(first).next().is_none());
             if kind == "camel" {
-                assert_eq!(replay.game.entities.links.riders(mount).collect::<Vec<_>>(), [replay.game.players[1].entity_id, replay.game.players[0].entity_id]);
+                assert_eq!(
+                    replay.game.entities.links.riders(mount).collect::<Vec<_>>(),
+                    [
+                        replay.game.players[1].entity_id,
+                        replay.game.players[0].entity_id
+                    ]
+                );
             }
         }
     }
@@ -1450,25 +1459,25 @@ fn a_mount_can_take_a_seated_rider() {
 fn removing_a_powered_switch_updates_the_far_side_of_its_support() {
     let mut replay = Replay::new();
     for command in ["cmd setblock 8 80 7 air", "cmd fill 8 80 7 8 80 7 air"] {
-    for switch in ["lever", "stone_button"] {
-        replay.step("plot switch");
-        replay.step("cmd setblock 8 80 8 stone");
-        replay.step(&format!(
-            "cmd setblock 8 80 7 {switch}[facing=north,face=wall,powered=true]"
-        ));
-        replay.step("cmd setblock 8 80 9 redstone_lamp[lit=true] strict");
-        replay.step(command);
-        let pos = BlockPos::new(8, 80, 9);
-        let lit = glowberry_data::property::LIT;
-        replay.step("tick 3");
-        assert_eq!(replay.game.world.block(pos).get(lit), Some(true));
-        replay.step("tick 1");
-        assert_eq!(
-            replay.game.world.block(pos).get(lit),
-            Some(false),
-            "{switch} {command}"
-        );
-    }
+        for switch in ["lever", "stone_button"] {
+            replay.step("plot switch");
+            replay.step("cmd setblock 8 80 8 stone");
+            replay.step(&format!(
+                "cmd setblock 8 80 7 {switch}[facing=north,face=wall,powered=true]"
+            ));
+            replay.step("cmd setblock 8 80 9 redstone_lamp[lit=true] strict");
+            replay.step(command);
+            let pos = BlockPos::new(8, 80, 9);
+            let lit = glowberry_data::property::LIT;
+            replay.step("tick 3");
+            assert_eq!(replay.game.world.block(pos).get(lit), Some(true));
+            replay.step("tick 1");
+            assert_eq!(
+                replay.game.world.block(pos).get(lit),
+                Some(false),
+                "{switch} {command}"
+            );
+        }
     }
 }
 
@@ -1584,15 +1593,23 @@ fn a_pull_and_commands_change_what_hanging_entities_save() {
         );
         replay.step(&format!("cmd tp @e[type={kind}] 9.5 81.5 7.9"));
         assert_eq!(replay.saved(slot).bool("OnGround"), Some(true));
-        assert_eq!(replay.saved(slot).list("Motion").unwrap(), &[Tag::Double(0.),Tag::Double(0.),Tag::Double(0.)]);
+        assert_eq!(
+            replay.saved(slot).list("Motion").unwrap(),
+            &[Tag::Double(0.), Tag::Double(0.), Tag::Double(0.)]
+        );
         replay.step(&format!("cmd rotate @e[type={kind},limit=1] 45 30"));
         assert_eq!(
             replay.saved(slot).list("Rotation").unwrap(),
             &[Tag::Float(45.), Tag::Float(30.)]
         );
-        replay.step(&format!("cmd data merge entity @e[type={kind},limit=1] {{Silent:1b}}"));
+        replay.step(&format!(
+            "cmd data merge entity @e[type={kind},limit=1] {{Silent:1b}}"
+        ));
         let pitch = if pool == PAINTINGS { 30. } else { 0. };
-        assert_eq!(replay.saved(slot).list("Rotation").unwrap(), &[Tag::Float(180.),Tag::Float(pitch)]);
+        assert_eq!(
+            replay.saved(slot).list("Rotation").unwrap(),
+            &[Tag::Float(180.), Tag::Float(pitch)]
+        );
     }
 }
 

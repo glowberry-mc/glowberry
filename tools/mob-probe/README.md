@@ -2079,11 +2079,12 @@ Run `tools/replays.sh record "$ref" fixtures` and then
 The recording goes under `$ref/fixtures`. Set `GLOWBERRY_FIXTURE_TRACE` to that
 directory to run `fixtures_match_vanilla` directly.
 
-* `transfers` records the criterion when boarding a cart, a second player
-  trying the occupied seat and changing from a cushion or boat to a mount.
-* `attachments` watches a lamp behind a switch's support, the block a piston
-  pushes and where a click on the top or rim of a bell puts a held block.
-* `hanging` follows teleports, rotations, reload sounds, burning arrows,
+* `transfers` records boarding a cart or boat, trying an occupied seat and
+  changing to a mount, including an untamed horse and a camel's second seat.
+* `attachments` watches a lamp behind a switch removed by setblock or fill,
+  an empty lectern with its book flag set, the block a piston pushes and
+  where a click on the top or rim of a bell puts a held block.
+* `hanging` follows teleports, rotations, data edits, reload sounds, burning arrows,
   pulls and the vibration at the angler. `Alice line x y z` sets the speed of
   Alice's hook so that a small change in the cast cannot make it miss.
 * `return` compares the owner's hand after a summoned Loyalty trident returns
