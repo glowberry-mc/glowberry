@@ -357,6 +357,27 @@ fn replay(mode: &str) -> Vec<String> {
     };
     let path = std::path::Path::new(&dir).join(format!("{mode}/{mode}.tsv"));
     let text = std::fs::read_to_string(&path).unwrap();
+    replay_lines(mode, &text)
+}
+
+#[test]
+fn a_teleport_beyond_two_chunks_takes_the_mob_out_of_view() {
+    let wrong = replay_lines(
+        "mobs",
+        "start\tminecraft:flat\n\
+         join\tAlice\n\
+         do\ttp Alice 0.5 -60 0.5\n\
+         do\tforceload add 0 0 47 15\n\
+         name\tpig\t1\n\
+         do\tsummon pig 4.5 -60 4.5 {UUID:[I;0,0,7,1],Tags:[pig],NoAI:1b}\n\
+         command\ttp @e[tag=pig,limit=1] 40.25 -58 6.75\n\
+         saw\tAlice\tremove_entities\tpig\n\
+         step\t1",
+    );
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+fn replay_lines(mode: &str, text: &str) -> Vec<String> {
     let rows: Vec<Vec<&str>> = text.lines().map(|l| l.split('\t').collect()).collect();
     let dir = tempfile::tempdir().unwrap();
     pack(dir.path());
@@ -372,8 +393,6 @@ fn replay(mode: &str) -> Vec<String> {
         shown: HashSet::new(),
     };
     trace.replay.seen = Some(Vec::new());
-    // Vanilla tracks entities a chunk further out than Glowberry does.
-    trace.replay.view = 3;
     let mut wrong = Vec::new();
     let (mut layout, mut command) = (String::new(), String::new());
     let mut replies = Vec::new().into_iter();
@@ -487,6 +506,16 @@ fn replay(mode: &str) -> Vec<String> {
                     "execute store success storage probe:out ok int 1 store result storage probe:out n int 1 run {command}"
                 );
                 let heard = trace.send(&line);
+                // Vanilla waits for the rider's destination. Without its chunk
+                // the next /data selector cannot find the mount.
+                let game = &mut trace.replay.game;
+                for index in 0..game.players.len() {
+                    let [x, _, z] = game.players[index].position;
+                    let pos = crate::world::chunk::ChunkPos::containing(x, z);
+                    if game.world.loaded(pos).is_none() {
+                        crate::game::entity_chunks::tests::load(game, pos);
+                    }
+                }
                 replies = heard.into_iter();
                 let saved = trace
                     .replay
