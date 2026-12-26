@@ -1714,6 +1714,18 @@ fn a_player_at_protected_spawn_lights_ore_but_cannot_crack_ice() {
 }
 
 #[test]
+fn a_gate_opens_away_from_the_player() {
+    let trace = run(&parse(
+        "case gate 96 1 -1 3
+         0 10 0 4 oak_fence_gate[facing=north]
+         1 use 10 0 4",
+    ));
+    let open = state("oak_fence_gate[facing=south,open=true]");
+    assert!(trace.contains(&format!("gate 1 s 10,0,4={}\n", open.id())));
+    assert!(trace.contains("gate 1 p block.fence_gate.open 10.5 0.5 4.5 "));
+}
+
+#[test]
 fn two_dispensers_cannot_shear_the_same_sheep_in_one_tick() {
     let trace = run(&parse(
         "case dispense_pair 96 5 -1 3
