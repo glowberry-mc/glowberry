@@ -2037,7 +2037,10 @@ GLOWBERRY_WILDLIFE_TRACE="$ref/traces" cargo test -p glowberry-server --lib -- \
 ```
 
 - `frogs`, `frog-leaps` and `frog-pool` record idle travel, chosen leaps and
-  swimming. `frog-hunt` times the tongue and the drops of a slime and all three
+  swimming. Compare mean height and horizontal distance per ten ticks in
+  water over 48 seeds. Glowberry uses one pace for water strolls where
+  vanilla mixes slow paddles and full strokes.
+  `frog-hunt` times the tongue and the drops of a slime and all three
   colours of magma cube. `frog-breed` follows a carrier to the water and a
   clutch through to tadpoles.
 - `turtles` and `turtle-sea` record pace on sand and in water, digging and the

@@ -402,7 +402,9 @@ impl Swimmer {
                 let [dx, dy, dz] = delta;
                 let distance = dx.hypot(dz).hypot(dy);
                 let power = (20. - distance.clamp(5., 10.)) * 0.01;
-                mob.vel = delta.map(|d| d * power);
+                // A distant attacker can move away between strokes. Keep
+                // the squid's one block per tick speed limit.
+                mob.vel = delta.map(|d| d * power.min(distance.recip()));
                 let ahead = [0, 1, 2].map(|i| from[i] + delta[i]);
                 if !terrain.block(block_at(ahead)).data().fluid.is_water() {
                     mob.vel[1] = 0.;
