@@ -678,6 +678,30 @@ at a fixed speed and angle. The replay uses the skeleton's recorded damage
 roll and checks the damage after enchantments, motion, fire, shot count
 and piercing level.
 
+## Grudges
+
+Run `tools/replays.sh record "$ref" grudges` and `tools/replays.sh run "$ref" grudges`
+with a directory outside the checkout. The replay reads `GLOWBERRY_GRUDGE_TRACE`
+from the resulting `grudges/mobs.txt`.
+
+Each row gives who a mob goes for and who its anger is at, before its first turn
+after a hit and after each of the next six. `A` and `B` are the players, `z` is
+another mob, `U` is anger at nobody in particular and `s` marks a sitting wolf.
+
+* `hive` breaks an occupied nest, smoked or not, with `universal_anger` off and
+  on. A bee inside and one outside go for the player at once and bind their
+  anger on their next turn.
+* `golem` hits an iron golem that is after a zombie. Vanilla also saves the
+  zombie as `angry_at`, which Glowberry doesn't and the replay skips.
+* `sitting` and `creative` hit one of two sitting pets of another player. The
+  one hit stands up either way, and its mate joins in without standing up.
+* `double` has two players hit two pack mates before either has its turn.
+* `universal` hits one of a pair with `universal_anger` on, 384 times for each
+  of wolves, bees and zombified piglins. The replay compares how many mates have
+  picked a player by turns 3 and 6, within four standard errors.
+
+The other rows repeat exactly from one recording to the next.
+
 ## Player combat
 
 Record combat on 26.4 with two survival players and a pig or zombie in a
