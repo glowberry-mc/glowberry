@@ -575,7 +575,7 @@ case hunt_dance_% 120 %
 # What they say as their mood changes
 
 each gold_ingot golden_sword gold_nugget
-case voice_admire_% 400
+case voice_admire_alone_% 400
 0 fresh
 0 watch activity
 0 cmd summon piglin 2.5 160 2.5 {CannotHunt:1b,IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}}}

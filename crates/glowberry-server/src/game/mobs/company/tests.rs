@@ -237,15 +237,19 @@ fn differs(ours: &Story, theirs: &Story, until: i64, pace: Pace) -> Vec<String> 
 
 #[test]
 fn piglins_match_vanilla() {
+    let mut plots_by_name = BTreeMap::new();
+    for plot in plots(PLOTS) {
+        let name = plot.name.clone();
+        assert!(
+            plots_by_name.insert(name.clone(), plot).is_none(),
+            "duplicate piglin case {name}"
+        );
+    }
     let Some(path) = std::env::var_os("GLOWBERRY_PIGLIN_TRACE") else {
         return;
     };
     let trace = std::fs::read_to_string(path).unwrap();
     let only = std::env::var("GLOWBERRY_PIGLIN_CASE").unwrap_or_default();
-    let plots: BTreeMap<_, _> = plots(PLOTS)
-        .into_iter()
-        .map(|plot| (plot.name.clone(), plot))
-        .collect();
     let (_dir, mut watch) = Watch::open();
     let (mut cases, mut wrong) = (0, Vec::new());
     for case in trace.split("\ncase ").skip(1) {
@@ -255,7 +259,7 @@ fn piglins_match_vanilla() {
         if !name.contains(&*only) {
             continue;
         }
-        let Some(plot) = plots.get(name) else {
+        let Some(plot) = plots_by_name.get(name) else {
             continue;
         };
         let ticks = body
