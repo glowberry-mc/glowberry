@@ -226,7 +226,6 @@ pub(crate) enum Traced {
 /// Changes produced by ticking world time and weather for one game tick.
 #[derive(Default)]
 pub struct TimeWeatherStep {
-    pub sync_time: bool,
     pub raining_changed: Option<bool>,
     pub rain_level: Option<f32>,
     pub thunder_level: Option<f32>,
@@ -1414,7 +1413,6 @@ impl World {
 
     /// Advances the world clocks and overworld weather cycle by one tick.
     pub fn step_time_and_weather(&mut self) -> TimeWeatherStep {
-        let time = self.time;
         let state = self.state_mut();
         if state.game_rules.advance_time() {
             for clock in &mut state.clocks {
@@ -1461,7 +1459,6 @@ impl World {
         state.thunder_level =
             (state.thunder_level + if weather.thundering { 0.01 } else { -0.01 }).clamp(0.0, 1.0);
         let step = TimeWeatherStep {
-            sync_time: time % 20 == 0,
             raining_changed: ((prev_rain > 0.2) != (state.rain_level > 0.2))
                 .then_some(state.rain_level > 0.2),
             rain_level: (state.rain_level != prev_rain).then_some(state.rain_level),

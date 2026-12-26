@@ -1414,11 +1414,18 @@ public final class ScoreboardProbe {
      */
     private void sleepClock() throws Exception {
         awaitChunk();
-        var alice = reader("alice");
         var server = world.getServer();
+        var count = net.minecraft.server.MinecraftServer.class.getDeclaredField("tickCount");
+        count.setAccessible(true);
+        out.printf("join\t%d\t%d%n", world.getGameTime(), count.getInt(server));
+        var alice = reader("alice");
         var cmds = server.getCommands();
         var silent = server.createCommandSourceStack().withSuppressedOutput()
             .withCallback((ok, value) -> { if (!ok) out.println("failed"); });
+        for (String dimension : List.of("the_nether", "overworld")) {
+            out.println("travel\t" + dimension);
+            cmds.performPrefixedCommand(silent, "execute in " + dimension + " run tp alice 8 140 8");
+        }
         var site = new net.minecraft.core.BlockPos(8, 140, 8);
         var bed = net.minecraft.world.level.block.Blocks.BED.red().defaultBlockState()
             .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING,

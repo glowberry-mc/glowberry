@@ -198,9 +198,12 @@ The `sleep-clock` fixture puts one player to bed and runs whole server ticks
 until they wake, four times: with the clock running, with it paused, with
 `advance_time` off and during a thunderstorm. After each tick it records the
 game time, the overworld clock, sky darkening and the rain and thunder levels,
-and between ticks the `SetTime` packets. The replay compares the clocks in
-those packets but not their game time, which vanilla takes from before the
-tick advances it. Keep the recording and world outside version control.
+and between ticks the complete `SetTime` packets. Joining, travelling to the
+Nether and back and changing the time by command send the current game time.
+The regular sync and the morning clock carry the time at the start of the tick.
+The sync goes out after the tick functions. It follows the server's own tick
+count, so a freeze leaves it at a different point of the game time.
+Keep the recording and world outside version control.
 
 The `edits` mode records the command trees for `/setblock`,
 `/fill`, `/clone`, `/fillbiome` and `/place`. The [admin

@@ -1053,15 +1053,21 @@ fn dying_far_from_home_resends_the_level_and_other_players() {
 
 /// Replays the scoreboard probe's `sleep-clock` recording on whole ticks: the
 /// night skipped with the clock running, paused and stopped by the game rule,
-/// and through a storm. Game times are compared relative to the first tick.
+/// and through a storm. Start both counters at the probe's join.
 #[test]
 fn skipping_the_night_matches_vanilla_clock() {
     let Some(path) = std::env::var_os("GLOWBERRY_SLEEP_CLOCK_TRACE") else {
         return;
     };
     let trace = std::fs::read_to_string(path).unwrap();
-    let (_dir, mut game, mut packets) = plot();
-    // Clock updates carry more than the game time and an empty list.
+    let mut lines = trace.lines();
+    let mut start = lines.next().unwrap().split('\t');
+    assert_eq!(start.next(), Some("join"), "record sleep-clock again");
+    let dir = TestWorld(std::env::temp_dir().join(format!("glowberry-clock-{}", Uuid::new_v4())));
+    let mut game = new_game(&dir);
+    game.world.tick_at(start.next().unwrap().parse().unwrap());
+    game.ticks = start.next().unwrap().parse().unwrap();
+    let mut packets = join(&mut game);
     let clock_packets = |packets: &mut OutboundReceiver| {
         std::iter::from_fn(|| packets.try_recv().ok())
             .filter_map(|body| {
@@ -1069,7 +1075,6 @@ fn skipping_the_night_matches_vanilla_clock() {
                 (r.varint().unwrap() == glowberry_data::packets::play::clientbound::SET_TIME)
                     .then(|| r.bytes(r.remaining()).unwrap().to_vec())
             })
-            .filter(|body| body.len() > 9)
             .collect::<Vec<_>>()
     };
     let decode = |hex: &str| -> Vec<u8> {
@@ -1078,12 +1083,20 @@ fn skipping_the_night_matches_vanilla_clock() {
             .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
             .collect()
     };
-    let (mut scenario, mut ticking, mut offset) = ("", false, None);
-    let (mut expected, mut actual) = (Vec::new(), Vec::new());
-    for line in trace.lines() {
+    let mut scenario = "";
+    let mut expected = Vec::new();
+    for line in lines {
         let fields: Vec<&str> = line.split('\t').collect();
         match fields[0] {
-            "scenario" => (scenario, ticking) = (fields[1], false),
+            "travel" => {
+                let dimension = match fields[1] {
+                    "the_nether" => Dimension::Nether,
+                    "overworld" => Dimension::Overworld,
+                    _ => panic!("{line}"),
+                };
+                game.change_dimension(0, dimension, HERE, None, false);
+            }
+            "scenario" => scenario = fields[1],
             "setup" => crate::game::commands::console(&mut game, fields[1]),
             "warmup" => {
                 for _ in 0..fields[1].parse::<u32>().unwrap() {
@@ -1095,18 +1108,12 @@ fn skipping_the_night_matches_vanilla_clock() {
                 game.players[0].position = HERE;
                 game.use_respawn_block(0, SITE);
                 assert_eq!(game.players[0].sleep.bed.is_some().to_string(), fields[1]);
-                clock_packets(&mut packets);
-                ticking = true;
+                assert_eq!(clock_packets(&mut packets), expected, "{scenario} setup");
+                expected.clear();
             }
-            "tick" => {
-                game.tick();
-                actual = clock_packets(&mut packets);
-            }
-            "alice" if ticking && fields[1] == "clientbound/minecraft:set_time" => {
-                let body = decode(fields[2]);
-                if body.len() > 9 {
-                    expected.push(body);
-                }
+            "tick" => game.tick(),
+            "alice" if fields[1] == "clientbound/minecraft:set_time" => {
+                expected.push(decode(fields[2]));
             }
             "state" => {
                 let tick = fields[1];
@@ -1117,11 +1124,9 @@ fn skipping_the_night_matches_vanilla_clock() {
                         .unwrap()
                 };
                 let world = &game.world;
-                let offset = *offset
-                    .get_or_insert(value("game").parse::<i64>().unwrap() - world.game_time());
                 let context = format!("{scenario} tick {tick}");
                 assert_eq!(
-                    world.game_time() + offset,
+                    world.game_time(),
                     value("game").parse::<i64>().unwrap(),
                     "{context}"
                 );
@@ -1147,18 +1152,13 @@ fn skipping_the_night_matches_vanilla_clock() {
                     value("sleeping"),
                     "{context}"
                 );
-                assert_eq!(actual.len(), expected.len(), "{context} clock packets");
-                // Vanilla's packets carry the game time from before the tick
-                // increments it, ours the time after, so only the clocks compare.
-                for (actual, expected) in actual.iter().zip(&expected) {
-                    assert_eq!(actual[8..], expected[8..], "{context}");
-                }
+                assert_eq!(clock_packets(&mut packets), expected, "{context}");
                 expected.clear();
             }
             _ => {}
         }
     }
-    assert!(offset.is_some(), "no ticks recorded");
+    assert!(!scenario.is_empty(), "no scenarios recorded");
     game.shutdown();
 }
 
