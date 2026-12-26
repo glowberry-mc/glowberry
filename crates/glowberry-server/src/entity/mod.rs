@@ -187,8 +187,32 @@ pub const PROPS: usize = STANDS + 1;
 pub const CUSHIONS: usize = PROPS + 1;
 pub const FIRST_MOB: usize = CUSHIONS + 1;
 
+/// Stationary entities only need a previous position while a command move
+/// is waiting for their next tracking update.
+#[derive(Clone, Default)]
+pub struct StationarySync {
+    delay: u8,
+    before: Option<Box<([f64; 3], bool)>>,
+}
+
+impl StationarySync {
+    fn moving(&mut self, pos: [f64; 3], ground: bool) {
+        self.before.get_or_insert_with(|| Box::new((pos, ground)));
+    }
+
+    pub fn update(&mut self, interval: u8) -> Option<([f64; 3], bool)> {
+        if self.delay > 0 {
+            self.delay -= 1;
+            return None;
+        }
+        self.delay = interval - 1;
+        self.before.take().map(|before| *before)
+    }
+}
+
 #[derive(Clone)]
 pub struct Fangs {
+    pub sync: StationarySync,
     pub id: i32,
     pub uuid: u128,
     pub pos: [f64; 3],
@@ -912,7 +936,7 @@ impl Entities {
             TNT => self.tnt(slot).on_ground,
             FRAMES => self.frame(slot).on_ground,
             PAINTINGS => self.painting(slot).on_ground,
-            OMINOUS_ITEMS => false,
+            OMINOUS_ITEMS => self.ominous_item(slot).on_ground,
             FANGS => self.fangs(slot).on_ground,
             CRYSTALS => self.crystal(slot).on_ground,
             CARTS => self.cart(slot).on_ground,
@@ -1628,7 +1652,8 @@ impl Entities {
             }
             CLOUDS => self.cloud_mut(slot).on_ground = true,
             FANGS => self.fangs_mut(slot).on_ground = true,
-            EYES | BOBBERS | OMINOUS_ITEMS => {}
+            OMINOUS_ITEMS => self.ominous_item_mut(slot).on_ground = true,
+            EYES | BOBBERS => {}
             _ => self.mob_mut(slot).on_ground = true,
         }
     }
@@ -1644,8 +1669,16 @@ impl Entities {
             CUSHIONS => self.cushion_mut(slot).move_to(to),
             CRYSTALS => self.crystal_mut(slot).pos = to,
             EYES => self.eye_mut(slot).pos = to,
-            FANGS => self.fangs_mut(slot).pos = to,
-            OMINOUS_ITEMS => self.ominous_item_mut(slot).pos = to,
+            FANGS => {
+                let f = self.fangs_mut(slot);
+                f.sync.moving(before, f.on_ground);
+                f.pos = to;
+            }
+            OMINOUS_ITEMS => {
+                let item = self.ominous_item_mut(slot);
+                item.sync.moving(before, item.on_ground);
+                item.pos = to;
+            }
             _ => *self.position_mut(slot).expect("an entity that moves") = to,
         }
         self.refile(slot, before);

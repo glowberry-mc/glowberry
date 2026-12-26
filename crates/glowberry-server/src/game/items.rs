@@ -296,11 +296,31 @@ impl Game {
                 }
                 ORBS
                 | CRYSTALS
-                | crate::entity::FANGS
                 | crate::entity::FRAMES
                 | crate::entity::PAINTINGS
-                | crate::entity::CUSHIONS
-                | crate::entity::OMINOUS_ITEMS => {}
+                | crate::entity::CUSHIONS => {}
+                crate::entity::FANGS | crate::entity::OMINOUS_ITEMS => {
+                    let before = if slot.pool() == crate::entity::FANGS {
+                        self.entities.fangs_mut(slot).sync.update(2)
+                    } else {
+                        self.entities.ominous_item_mut(slot).sync.update(3)
+                    };
+                    if has_viewers && let Some((from, ground)) = before {
+                        let pos = self.entities.identity(slot).2;
+                        let [yaw, pitch] = self.entities.rotation(slot);
+                        let landed = self.entities.on_ground(slot);
+                        if let Some(body) = step_packet(
+                            id,
+                            [from, pos],
+                            [yaw, pitch, 0.],
+                            false,
+                            landed,
+                            ground != landed,
+                        ) {
+                            self.broadcast_entity(id, body);
+                        }
+                    }
+                }
                 ARROWS => self.sync_arrow(slot, has_viewers),
                 FALLING_BLOCKS => self.sync_falling_block(slot, has_viewers),
                 crate::entity::BOATS => self.sync_boat(slot, has_viewers),

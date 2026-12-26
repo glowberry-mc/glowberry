@@ -15,10 +15,6 @@ const MISSING: [&str; 5] = ["crystal", "eye", "shulker", "lightning", "knot"];
 /// A cart in the Nether sends something to the overworld.
 const LATE: [&str; 2] = ["the_nether sends one home", "the_nether cart goes home"];
 
-/// These never send where they are after they appear, so Glowberry sends a
-/// packet vanilla leaves out.
-const SILENT: [&str; 2] = ["fangs", "ominous"];
-
 /// These turn to face the way they fly, keep to the wall they hang on or
 /// have no sides, whatever a command says.
 const TURNING: [&str; 10] = [
@@ -35,7 +31,7 @@ const TURNING: [&str; 10] = [
 ];
 
 /// These don't remember whether they were on the ground.
-const AIRBORNE: [&str; 4] = ["ominous", "frame", "glow_frame", "painting"];
+const AIRBORNE: [&str; 3] = ["frame", "glow_frame", "painting"];
 
 /// Everything that rides in a layout. Glowberry seats riders as the command
 /// runs. Vanilla does it on the next tick, before anyone is told.
@@ -263,9 +259,6 @@ fn tidy(lines: Vec<String>) -> Vec<String> {
         let (kind, subject) = (words[1], words[2]);
         let own = kind.starts_with("player_");
         if !own && matches!(subject, "?" | "Alice" | "Bob") {
-            continue;
-        }
-        if kind == "teleport_entity" && SILENT.contains(&subject) {
             continue;
         }
         if kind == "teleport_entity" && TURNING.contains(&subject) {
