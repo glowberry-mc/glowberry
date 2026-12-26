@@ -279,14 +279,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Runners bill each job by the minute, rounded up, and most modes take
-        # well under one, so the modes run in turn across five shards balanced
-        # on their measured times (about 85 seconds each).
+        # Balance by elapsed time. Brewing and guardian each take over a minute.
         shard:
           - village-mobs raid villager-breed end portal-entities gravity piston-entities craft stats advancements loot special-crafting maps decor cushions timber slime fire storm warden goat-fox
-          - fortress skeleton hostiles end-eye villager village breed path throw projectiles fish aquatic guardian utility brew combat damage glide execute functions client-config happy-ghast
-          - spawning piglin hopper crafter storage copper wither zombie zombie-variants creeper mob bucket sulphur-cube sleep bees effects enchant-effects chat scoreboard admin remote tick mannequin structure-blocks
-          - dragon enderman nether survival walk-seed-42 plants strider ride companions wildlife minecart boat recipe workstations beacon signs interact consume border trials locations far-mobs sulphur-spring world-edit
+          - fortress skeleton hostiles end-eye villager village breed path throw projectiles fish aquatic utility combat damage glide execute functions client-config happy-ghast
+          - spawning piglin hopper crafter storage copper wither zombie zombie-variants creeper mob bucket sulphur-cube sleep bees effects enchant-effects chat scoreboard admin remote tick mannequin structure-blocks brew
+          - dragon enderman nether survival walk-seed-42 plants strider ride companions wildlife minecart boat recipe workstations beacon signs interact consume border trials locations far-mobs sulphur-spring world-edit guardian
           - special-mobs brush shelves smelt bundles mounts spider redstone sculk walk-flat sea-life ghast illagers cauldron farm farm-animals allay-sniffer transform adventure growth trees spread natural armour-stands command-blocks displays data datapacks settings
     steps:
       - uses: actions/checkout@v4
@@ -325,33 +323,13 @@ jobs:
             exit 1
           fi
 
-  # Fork workflows can restore caches saved on the default branch, so drop
-  # the test binaries once every bot mode has passed. A failed run keeps
-  # them so its failed jobs can be rerun; the cache expires within a week.
-  # On Blacksmith the cache lives in Blacksmith's store rather than GitHub's,
-  # so a missing entry here is expected and only noted.
-  drop-binaries:
-    name: Drop test binaries
-    needs: e2e
-    if: ${{ success() }}
-    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-2vcpu-ubuntu-2404' }}
-    permissions:
-      actions: write
-    steps:
-      - name: Delete the run's binary cache
-        env:
-          GH_TOKEN: ${{ github.token }}
-          KEY: e2e-binaries-${{ github.run_id }}
-        run: |
-          if ! gh cache delete "$KEY" --repo "$GITHUB_REPOSITORY"; then
-            echo "::notice::No GitHub cache entry $KEY to delete"
-          fi
-
   gate:
     name: CI passed
     needs: [changes, check, platforms, build, e2e, docs]
     if: ${{ !cancelled() }}
     runs-on: ${{ vars.CI_RUNNER || 'blacksmith-2vcpu-ubuntu-2404' }}
+    permissions:
+      actions: write
     steps:
       - name: Require all checks and bot modes to pass
         env:
@@ -380,6 +358,17 @@ jobs:
           fi
           if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
             test "$DOCS_RESULT" = success
+          fi
+
+      # Reuse the gate runner for cleanup. Failed shards need the cache for retries.
+      - name: Delete the run's binary cache
+        if: ${{ !cancelled() && needs.e2e.result == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY: e2e-binaries-${{ github.run_id }}
+        run: |
+          if ! gh cache delete "$KEY" --repo "$GITHUB_REPOSITORY"; then
+            echo "::notice::No GitHub cache entry $KEY to delete"
           fi
 
   docs:
