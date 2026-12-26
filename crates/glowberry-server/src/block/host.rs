@@ -351,23 +351,26 @@ impl Policy for World {
             dispenser::fire(level, pos, state);
         }
     }
-    fn piston_drop(&self, pos: BlockPos, state: BlockState) -> Option<Effect> {
-        let Some(storage) = self
-            .block_entity(pos)
-            .and_then(|be| be.as_storage())
-            .filter(|s| s.kind == StorageKind::ShulkerBox)
-        else {
-            return Some(Effect::Drops { pos, state });
+    fn piston_drop(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
+        let Some(world) = level.world() else {
+            level.effects.push(Effect::Drops { pos, state });
+            return;
         };
-        self.game_rules()
-            .get_bool("minecraft:block_drops", true)
-            .then(|| {
-                let item =
-                    glowberry_protocol::item::ItemStack::new(state.block().as_item(), 1, None);
-                Effect::DropItem {
-                    pos,
-                    stack: storage.pack_shulker(item),
+        match world.block_entity(pos).map(|be| &be.data) {
+            Some(BlockEntityData::Display(d))
+                if matches!(d.contents, crate::block_entity::display::Contents::Pot(..)) =>
+            {
+                crate::loot::shed(level, pos, state);
+            }
+            Some(BlockEntityData::Storage(storage)) if storage.kind == StorageKind::ShulkerBox => {
+                if world.game_rules().get_bool("minecraft:block_drops", true) {
+                    let item =
+                        glowberry_protocol::item::ItemStack::new(state.block().as_item(), 1, None);
+                    let stack = storage.pack_shulker(item);
+                    level.effects.push(Effect::DropItem { pos, stack });
                 }
-            })
+            }
+            _ => level.effects.push(Effect::Drops { pos, state }),
+        }
     }
 }

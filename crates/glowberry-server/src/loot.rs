@@ -2542,7 +2542,15 @@ pub(crate) fn block_component(state: BlockState, saved: &Compound, id: &str) -> 
     let field = match id {
         "minecraft:custom_name" => name_field(state),
         "minecraft:banner_patterns" => "patterns",
-        "minecraft:pot_decorations" => "sherds",
+        "minecraft:pot_decorations" => {
+            // An empty patch prevents the dropped item regaining its four default bricks.
+            return saved.get("sherds").cloned().or_else(|| {
+                let ty = state.block().data().block_entity_type()?;
+                use crate::block_entity::display::Contents;
+                matches!(Contents::empty(ty.name()), Some(Contents::Pot(..)))
+                    .then(|| Tag::compound(Compound::new()))
+            });
+        }
         "minecraft:container" => {
             let items = saved.list("Items")?.iter().filter_map(|item| {
                 let mut item = item.as_compound()?.clone();

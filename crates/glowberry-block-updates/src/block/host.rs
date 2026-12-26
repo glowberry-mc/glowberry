@@ -142,9 +142,12 @@ pub trait Policy: Sized {
         Self: Host,
     {
     }
-    /// Decide drops before a piston destroys the block. Return None to suppress the usual loot effect.
-    fn piston_drop(&self, pos: BlockPos, state: BlockState) -> Option<Effect<Self::Dispense>> {
-        Some(Effect::Drops { pos, state })
+    /// Capture loot while the block entity still belongs to the block being crushed.
+    fn piston_drop(level: &mut BlockWorld<'_, Self>, pos: BlockPos, state: BlockState)
+    where
+        Self: Host,
+    {
+        level.effects.push(Effect::Drops { pos, state });
     }
 }
 

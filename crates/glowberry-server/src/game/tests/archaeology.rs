@@ -8,6 +8,7 @@ const POS: BlockPos = BlockPos::new(0, 140, 0);
 
 fn fixture() -> (TestWorld, Game, OutboundReceiver) {
     let (dir, mut game, packets) = joined_game();
+    crate::game::commands::console(&mut game, "gamerule spawn_mobs false");
     for z in -1..=1 {
         for x in -1..=1 {
             entity_chunks::tests::load(&mut game, ChunkPos { x, z });
@@ -500,6 +501,108 @@ fn brush_interruptions_match_vanilla() {
 }
 
 #[test]
+fn a_saved_empty_sherd_list_is_omitted_on_load() {
+    let pot = BlockEntityData::from_nbt(Box::new(probe_tag(
+        "{id:'minecraft:decorated_pot',sherds:{}}",
+    )));
+    assert!(!pot.save_nbt(POS, 0).contains("sherds"));
+}
+
+#[test]
+fn intact_pots_keep_their_sides_and_spill_their_contents() {
+    use crate::game::commands::console;
+    let (_dir, mut game, _packets) = fixture();
+    for sides in ["{}", "{front:{id:'minecraft:archer_pottery_sherd'}}"] {
+        let expected = ItemStack::from_nbt(&probe_tag(&format!(
+            "{{id:decorated_pot,components:{{'minecraft:pot_decorations':{sides}}}}}"
+        )))
+        .unwrap();
+        for cause in ["hand", "silk", "tnt", "piston"] {
+            console(
+                &mut game,
+                &format!(
+                    "setblock 0 140 0 decorated_pot{{sherds:{sides},item:{{id:diamond,count:3}}}}"
+                ),
+            );
+            game.players[0].position = [0.5, 140., 3.5];
+            match cause {
+                "piston" => {
+                    console(&mut game, "setblock -1 140 0 piston[facing=east]");
+                    console(&mut game, "setblock -2 140 0 redstone_block");
+                    game.run_block_events();
+                }
+                "tnt" => {
+                    game.players[0].position = [0.5, 140., 15.];
+                    game.explode(explosion::Explosion {
+                        centre: [0.5, 140., 1.5],
+                        power: 4.,
+                        fire: false,
+                        interaction: explosion::Interaction::Tnt,
+                        source: None,
+                    });
+                }
+                _ => {
+                    let tool = if cause == "silk" {
+                        bows::tests::enchanted("iron_pickaxe", "silk_touch", 1)
+                    } else {
+                        ItemStack::EMPTY
+                    };
+                    game.players[0].inventory.set_slot(36, tool);
+                    assert!(game.destroy_block(0, POS));
+                }
+            }
+            let drops: Vec<_> = game
+                .entities
+                .slots()
+                .filter(|slot| slot.pool() == crate::entity::ITEMS)
+                .map(|slot| &game.entities.item(slot).stack)
+                .collect();
+            for wanted in [&expected, &item("diamond", 3)] {
+                assert!(
+                    drops
+                        .iter()
+                        .any(|s| crate::inventory::same_stack(s, wanted)),
+                    "{cause} {sides}: {drops:?}"
+                );
+            }
+            game.discard_entities_for_trace();
+            console(&mut game, "fill -2 140 0 0 140 0 air strict");
+        }
+    }
+    game.shutdown();
+}
+
+#[test]
+fn only_the_skull_blast_breaks_a_pot_with_projectile_breaking_off() {
+    let (_dir, mut game, _packets) = fixture();
+    game.players[0].position = [8., 140., 8.];
+    crate::game::commands::console(&mut game, "gamerule projectiles_can_break_blocks false");
+    for (shot, expected) in [
+        ("minecraft:wither_skull", blocks::AIR),
+        ("minecraft:dragon_fireball", blocks::DECORATED_POT),
+        ("minecraft:breeze_wind_charge", blocks::DECORATED_POT),
+    ] {
+        game.world.set_block(POS, blocks::DECORATED_POT);
+        game.summon(shot, [0.5, 140.5, 2.5], probe_tag("{Motion:[0d,0d,-1.5d]}"))
+            .unwrap();
+        advance_shot(&mut game);
+        assert_eq!(game.world.block(POS), expected, "{shot}");
+        game.discard_entities_for_trace();
+    }
+    game.shutdown();
+}
+
+fn advance_shot(game: &mut Game) {
+    for _ in 0..6 {
+        game.ticks += 1;
+        game.world.tick();
+        game.run_scheduled_ticks();
+        game.tick_entities();
+        game.sweep_entities();
+    }
+}
+
+#[test]
 fn pot_projectiles_match_vanilla() {
     use glowberry_anvil::{RuleValue, gamerules::find_rule};
     let Some(path) = std::env::var_os("GLOWBERRY_POT_TRACE") else {
@@ -549,13 +652,7 @@ fn pot_projectiles_match_vanilla() {
                 .unwrap();
             game.entities.fireball_mut(slot).owner = game.entities.mob(owner).uuid.as_u128();
         }
-        for _ in 0..6 {
-            game.ticks += 1;
-            game.world.tick();
-            game.run_scheduled_ticks();
-            game.tick_entities();
-            game.sweep_entities();
-        }
+        advance_shot(&mut game);
         assert_eq!(
             game.world.block(POS).block(),
             if row.ends_with("Block{minecraft:air}") {
@@ -797,22 +894,10 @@ fn pot_projectile_drops_match_vanilla() {
                 game.players[0].position = saved_pos;
                 game.players[0].game_mode = saved_mode;
                 assert_eq!(game.world.block(POS), blocks::AIR, "{header}");
+                assert_drops(header, &game, &expected_drops);
                 if header == "setblock_plain_pickaxe" {
-                    assert_drops(header, &game, &expected_drops);
                     saw_setblock_pickaxe = true;
                 } else {
-                    // Pre-existing CopyBlockEntityComponents difference in loot.rs:
-                    // absent sherds copies nothing instead of empty pot_decorations:{},
-                    // so compare item and count here while full drops are checked everywhere else.
-                    let actual: Vec<_> = collect_drops(&game)
-                        .into_iter()
-                        .map(|(count, stack)| (count, stack.item()))
-                        .collect();
-                    let expected: Vec<_> = expected_drops
-                        .iter()
-                        .map(|(count, stack)| (*count, stack.item()))
-                        .collect();
-                    assert_eq!(actual, expected, "{header}");
                     saw_setblock_hand = true;
                 }
                 game.discard_entities_for_trace();
@@ -942,13 +1027,7 @@ fn pot_projectile_drops_match_vanilla() {
             }
         }
 
-        for _ in 0..6 {
-            game.ticks += 1;
-            game.world.tick();
-            game.run_scheduled_ticks();
-            game.tick_entities();
-            game.sweep_entities();
-        }
+        advance_shot(&mut game);
 
         let actual_state = game.world.block(POS).block();
         let wanted_state = if expected_state == "Block{minecraft:air}" {

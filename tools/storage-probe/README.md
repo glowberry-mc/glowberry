@@ -173,7 +173,8 @@ fall on tick 31. The falling entity carries no loot.
 
 The projectile plot fires every supported type at a fresh pot with
 `projectiles_can_break_blocks` on and off. The large fireball has zero
-blast power to isolate the impact. A blaze owns the next two shots with
+blast power to isolate the impact. A wither skull still blows up the pot
+with the rule off. A blaze owns the next two shots with
 `mob_griefing` on and off. A player throws snowballs in survival and
 adventure with mob griefing disabled. The last plots place a filled pot from item
 components, explode it and check a comparator beside an unopened loot pot.

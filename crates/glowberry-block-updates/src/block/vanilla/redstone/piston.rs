@@ -17,7 +17,7 @@ use super::super::{direction_id, set};
 use crate::{
     DIRECTION_IDS, MovingBlock,
     block::{
-        Behaviour, BlockWorld, DirectionExt, Effect, NEIGHBOUR_ORDER, NeighbourChange, flags,
+        Behaviour, BlockWorld, DirectionExt, NEIGHBOUR_ORDER, NeighbourChange, flags,
         redstone::{POWER_ORDER, Wires, java_set_order},
         relative,
     },
@@ -537,13 +537,7 @@ impl Structure {
         for &pos in self.destroy.iter().rev() {
             let state = level.block(pos);
             self.broken.push(state);
-            // Capture the inventory before the piston replaces the box.
-            if let Some(drop) = level.world().map_or_else(
-                || Some(Effect::Drops { pos, state }),
-                |world| world.piston_drop(pos, state),
-            ) {
-                level.effects.push(drop);
-            }
+            W::piston_drop(level, pos, state);
             level.set_block(pos, block::AIR, flags::SEND | flags::NO_RESHAPE);
         }
         let carrier = set(block::MOVING_PISTON, FACING, facing);

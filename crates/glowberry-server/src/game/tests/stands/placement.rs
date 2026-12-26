@@ -685,6 +685,16 @@ fn a_plain_pot_uses_only_its_default_sides() {
     let nbt = r.game.world.block_entity(AT).unwrap().data.view_nbt(AT, 0);
     assert_eq!(nbt.compound("sherds").unwrap().len(), 4);
     assert!(!nbt.contains("item"));
+    for key in ["minecraft:pot_decorations", "!minecraft:pot_decorations"] {
+        place(
+            &mut r,
+            1,
+            &format!("{{id:decorated_pot,components:{{'{key}':{{}}}}}}"),
+        );
+        let nbt = r.game.world.block_entity(AT).unwrap().data.view_nbt(AT, 0);
+        assert!(!nbt.contains("sherds"), "{nbt:?}");
+        assert!(nbt.compound("components").is_none_or(Compound::is_empty));
+    }
 }
 
 #[test]

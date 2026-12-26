@@ -798,7 +798,11 @@ public final class StorageProbe {
         world.setBlockAndUpdate(pos.below(), Blocks.STONE.defaultBlockState());
         for (String rule : List.of("true", "false")) {
             server.getCommands().performPrefixedCommand(source, "gamerule projectiles_can_break_blocks " + rule);
-            for (String kind : List.of("fireball", "spectral_arrow", "ice_ball", "lingering_potion", "arrow", "snowball", "ender_pearl", "egg", "splash_potion", "experience_bottle", "llama_spit", "small_fireball", "wind_charge", "trident", "firework_rocket")) {
+            for (String kind : List.of(
+                    "fireball", "wither_skull", "dragon_fireball", "breeze_wind_charge",
+                    "spectral_arrow", "ice_ball", "lingering_potion", "arrow", "snowball",
+                    "ender_pearl", "egg", "splash_potion", "experience_bottle", "llama_spit",
+                    "small_fireball", "wind_charge", "trident", "firework_rocket")) {
                 world.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
                 server.getCommands().performPrefixedCommand(source, "setblock 0 140 0 decorated_pot");
                 String extra = kind.equals("splash_potion") ? ",Item:{id:'minecraft:splash_potion',count:1}" : "";

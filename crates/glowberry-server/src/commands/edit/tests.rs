@@ -102,6 +102,15 @@ fn only_a_strict_fill_leaves_sand_hanging() {
 }
 
 #[test]
+fn a_cloned_pot_keeps_its_sherds_and_item() {
+    let mut replay = open();
+    let pot = "decorated_pot{sherds:{front:{id:'minecraft:archer_pottery_sherd'}},item:{id:'minecraft:diamond',count:3}}";
+    replay.run(&format!("setblock 4 -60 4 {pot}"));
+    assert_eq!(count(&mut replay, "clone 4 -60 4 4 -60 4 5 -60 4"), 1);
+    assert!(is(&mut replay, &format!("block 5 -60 4 {pot}")));
+}
+
+#[test]
 fn a_clone_that_moves_onto_itself_keeps_what_chests_hold() {
     let mut replay = open();
     replay.run("setblock 4 -60 4 chest{Items:[{Slot:0b,id:\"minecraft:diamond\",count:3}]}");
