@@ -114,6 +114,54 @@ fn arrows_respect_pvp_and_only_pierce_a_raised_shield_with_piercing() {
     assert_eq!(game.players[1].vitals.health, 14.);
 }
 
+#[test]
+fn a_punch_destroys_a_tracked_bullet_in_reach() {
+    let (_dir, mut game, _clients) = arena();
+    let shot = game
+        .summon(
+            crate::entity::fireball::BULLET_NAME,
+            [8., 101., 6.],
+            Compound::new(),
+        )
+        .unwrap();
+    let id = game.entities.fireball(shot).id;
+    game.players[1].tracking.insert(id);
+    game.attack(1, id);
+    assert!(game.entities.removed(shot));
+    assert_eq!(game.players[1].last_attack, Some(game.ticks));
+}
+
+#[test]
+fn a_raised_shield_stops_the_bullet_and_its_levitation() {
+    use crate::entity::{fireball, mob::vanilla::shulker, saved};
+    let (_dir, mut game, _clients) = arena();
+    super::super::commands::console(&mut game, "gamerule spawn_mobs false");
+    let owner = game
+        .summon(shulker::NAME, [8., 100., 1.], Compound::new())
+        .unwrap();
+    let uuid = game.entities.mob(owner).uuid.as_u128();
+    game.players[1].inventory.set_slot(45, item("shield"));
+    game.players[1].yaw = 180.;
+    use_hand(&mut game, 1, Hand::Off);
+    game.ticks += 8;
+    let bullet = game
+        .summon(
+            fireball::BULLET_NAME,
+            [8., 101., 5.],
+            Compound::new().with("Owner", saved::uuid_words(uuid)),
+        )
+        .unwrap();
+    game.entities.fireball_mut(bullet).velocity = [0., 0., 0.4];
+    for _ in 0..3 {
+        game.tick_fireball(bullet);
+    }
+    let defender = &game.players[1];
+    assert!(game.entities.removed(bullet));
+    assert_eq!(defender.vitals.health, 20.);
+    assert_eq!(defender.effects.level("minecraft:levitation"), 0);
+    assert_eq!(damage(defender.inventory.off_hand()), 5);
+}
+
 fn stack(hex: &str) -> ItemStack {
     let bytes = (0..hex.len())
         .step_by(2)

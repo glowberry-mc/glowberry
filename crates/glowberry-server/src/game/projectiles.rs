@@ -146,7 +146,7 @@ impl Game {
                     shot.position,
                     shot.direction,
                 );
-                ball.thrown = if ty.pool == crate::entity::ROCKETS {
+                let thrown = if ty.pool == crate::entity::ROCKETS {
                     Some(super::fireballs::rocket(
                         &shot.ammunition,
                         projectile::RocketFlight::Shot,
@@ -157,8 +157,8 @@ impl Game {
                 };
                 ball.player_pearl = ty.pool == crate::entity::PEARLS && shot.owner.0 != 0;
                 self.views_changed |= ball.player_pearl;
-                if ty.pool == WIND_CHARGES {
-                    ball.power = 0.0;
+                if let Some(kind) = thrown {
+                    ball.throw(kind);
                 }
                 ball.id = self.next_entity_id;
                 self.next_entity_id += 1;
@@ -547,7 +547,7 @@ impl Game {
             {
                 let stand = self.entities.stand(slot);
                 consider(Target::Stand(slot), stand.id, stand.pos, bounds);
-            } else if slot.is_fixture()
+            } else if (slot.is_fixture() || self.entities.is_guided(slot))
                 && let Some(bounds) = self.entities.bounds(slot)
             {
                 let (id, _, pos) = self.entities.identity(slot);
@@ -567,6 +567,22 @@ impl Game {
 
         if let Some((target, time, _)) = hit {
             arrow.pos = path.point(time);
+            if let Target::Fixture(other) = target
+                && other.pool() == crate::entity::LARGE_FIREBALLS
+            {
+                let at = arrow.pos;
+                arrow.removed = true;
+                self.break_guided(other, true);
+                self.arrow_hit_sound(slot);
+                self.world.game_event(
+                    &self.rules,
+                    glowberry_data::game_event::PROJECTILE_LAND,
+                    at,
+                    false,
+                    None,
+                );
+                return false;
+            }
             if matches!(target, Target::Fixture(_)) {
                 let at = arrow.pos;
                 let flies_on = self.arrow_hit_entity(slot, target, owner);

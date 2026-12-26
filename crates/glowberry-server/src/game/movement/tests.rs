@@ -393,7 +393,7 @@ fn player_packets_and_flight_match_vanilla() {
                 assert_eq!(data.contains("FireworksItem"), yes(6));
                 ball.velocity = [0.001, 0.05, 0.];
                 // Replay vanilla's roll, independent of our random stream.
-                ball.thrown = Some(Thrown::Rocket {
+                ball.throw(Thrown::Rocket {
                     flight: RocketFlight::Rising,
                     age: 0,
                     lifetime: n(5) as u16,
@@ -427,7 +427,7 @@ fn player_packets_and_flight_match_vanilla() {
                 );
                 let slot = game.entities.by_id(id).unwrap();
                 rocket = Some(slot);
-                game.entities.fireball_mut(slot).thrown = Some(Thrown::Rocket {
+                game.entities.fireball_mut(slot).throw(Thrown::Rocket {
                     flight: RocketFlight::Attached,
                     age: 0,
                     lifetime: n(5) as u16,

@@ -1697,31 +1697,32 @@ fn read_fireball(nbt: &Compound, base: Base, name: &str) -> Fireball {
     // A saved shot keeps the speed it had, not the one a new shot starts at.
     entity.velocity = base.velocity;
     entity.rotation = base.rotation;
-    entity.power = nbt
+    let power = nbt
         .double("acceleration_power")
         .filter(|power| power.is_finite())
         .unwrap_or(fireball::DEFAULT_POWER);
     entity.owner = read_uuid(nbt, "Owner").unwrap_or(0);
     entity.left_owner = nbt.bool("LeftOwner").unwrap_or(false);
     entity.has_been_shot = nbt.bool("HasBeenShot").unwrap_or(false);
-    entity.thrown = glowberry_data::ItemId::from_name(name).and_then(projectile::Thrown::from_item);
+    let mut thrown =
+        glowberry_data::ItemId::from_name(name).and_then(projectile::Thrown::from_item);
     if name == projectile::SPIT.name {
-        entity.thrown = Some(projectile::Thrown::Spit);
+        thrown = Some(projectile::Thrown::Spit);
     }
     if name == projectile::GUST.name {
-        entity.thrown = Some(projectile::Thrown::Gust);
+        thrown = Some(projectile::Thrown::Gust);
     }
-    if matches!(entity.thrown, Some(projectile::Thrown::Egg(_)))
+    if matches!(thrown, Some(projectile::Thrown::Egg(_)))
         && let Some(egg @ projectile::Thrown::Egg(_)) = nbt
             .compound("Item")
             .and_then(|item| item.str("id"))
             .and_then(glowberry_data::ItemId::from_name)
             .and_then(projectile::Thrown::from_item)
     {
-        entity.thrown = Some(egg);
+        thrown = Some(egg);
     }
     if name == projectile::ROCKET.name {
-        entity.thrown = Some(projectile::Thrown::Rocket {
+        thrown = Some(projectile::Thrown::Rocket {
             flight: if nbt.bool("ShotAtAngle").unwrap_or(false) {
                 projectile::RocketFlight::Shot
             } else {
@@ -1732,7 +1733,7 @@ fn read_fireball(nbt: &Compound, base: Base, name: &str) -> Fireball {
             lifetime: nbt.int("LifeTime").unwrap_or_default().clamp(0, 65534) as u16,
         });
     }
-    entity.blast = match name {
+    let blast = match name {
         fireball::LARGE_NAME => Some(fireball::Blast::Fireball(
             nbt.byte("ExplosionPower").unwrap_or(1),
         )),
@@ -1742,8 +1743,43 @@ fn read_fireball(nbt: &Compound, base: Base, name: &str) -> Fireball {
         fireball::BREATH_NAME => Some(fireball::Blast::Breath),
         _ => None,
     };
-    let saved = SavedFields::read(
-        nbt,
+    entity.payload = if name == fireball::BULLET_NAME {
+        fireball::Payload::Guided(Box::new(fireball::Guidance {
+            target: read_uuid(nbt, "Target").unwrap_or(0),
+            sent: base.pos,
+            angles: base
+                .rotation
+                .map(glowberry_protocol::packets::play::pack_angle),
+            delay: 0,
+            direction: nbt
+                .byte("Dir")
+                .filter(|d| (0..6).contains(d))
+                .map(|d| d as u8),
+            remaining: nbt.int("Steps").unwrap_or_default(),
+            course: ["TXD", "TYD", "TZD"].map(|key| {
+                nbt.double(key)
+                    .filter(|v| v.is_finite())
+                    .unwrap_or_default()
+            }),
+        }))
+    } else if let Some(kind) = thrown {
+        fireball::Payload::Item { kind, power }
+    } else {
+        fireball::Payload::Ball { blast, power }
+    };
+    let fields: &[&str] = if entity.guided() {
+        &[
+            "Owner",
+            "LeftOwner",
+            "HasBeenShot",
+            "Target",
+            "Dir",
+            "Steps",
+            "TXD",
+            "TYD",
+            "TZD",
+        ]
+    } else {
         &[
             "Owner",
             "LeftOwner",
@@ -1751,9 +1787,9 @@ fn read_fireball(nbt: &Compound, base: Base, name: &str) -> Fireball {
             "ender_pearl_dimension",
             "acceleration_power",
             "ExplosionPower",
-        ],
-        None,
-    );
+        ]
+    };
+    let saved = SavedFields::read(nbt, fields, None);
     entity.no_gravity = saved.no_gravity;
     entity.extra = saved.with_fire();
     entity
@@ -1767,7 +1803,7 @@ pub(crate) fn read_pearl(nbt: &Compound) -> Option<Fireball> {
     Some(read_fireball(nbt, Base::read(nbt)?, name))
 }
 
-pub(crate) fn write_fireball(entity: Fireball) -> Compound {
+pub(crate) fn write_fireball(mut entity: Fireball) -> Compound {
     let mut nbt = Base {
         uuid: entity.uuid,
         pos: entity.pos,
@@ -1780,15 +1816,26 @@ pub(crate) fn write_fireball(entity: Fireball) -> Compound {
         SavedFields {
             no_gravity: entity.no_gravity,
             portal_cooldown: entity.portal_cooldown,
-            extra: entity.extra,
+            extra: entity.extra.take(),
             ..SavedFields::default()
         },
     );
     nbt.remove("Health");
-    if entity.thrown.is_none_or(projectile::Thrown::is_wind) {
-        nbt.insert("acceleration_power", entity.power);
+    if let fireball::Payload::Guided(guide) = &entity.payload {
+        if guide.target != 0 {
+            nbt.insert("Target", uuid_words(guide.target));
+        }
+        if let Some(dir) = guide.direction {
+            nbt.insert("Dir", dir as i8);
+        }
+        nbt.insert("Steps", guide.remaining);
+        for (key, value) in ["TXD", "TYD", "TZD"].into_iter().zip(guide.course) {
+            nbt.insert(key, value);
+        }
+    } else if entity.thrown().is_none_or(projectile::Thrown::is_wind) {
+        nbt.insert("acceleration_power", entity.power());
     }
-    match entity.blast {
+    match entity.blast() {
         Some(fireball::Blast::Fireball(power)) => {
             nbt.insert("ExplosionPower", power);
         }
@@ -1808,7 +1855,7 @@ pub(crate) fn write_fireball(entity: Fireball) -> Compound {
         flight,
         age,
         lifetime,
-    }) = entity.thrown
+    }) = entity.thrown()
     {
         nbt.insert("Life", i32::from(age));
         nbt.insert("LifeTime", i32::from(lifetime));
@@ -1824,9 +1871,10 @@ pub(crate) fn write_fireball(entity: Fireball) -> Compound {
         return nbt;
     }
     // A ball saves the stack it is drawn as.
-    if entity.blast.is_none_or(fireball::Blast::holds_item)
+    if !entity.guided()
+        && entity.blast().is_none_or(fireball::Blast::holds_item)
         && !matches!(
-            entity.thrown,
+            entity.thrown(),
             Some(projectile::Thrown::Wind | projectile::Thrown::Gust | projectile::Thrown::Spit)
         )
         && !nbt.contains("Item")
@@ -1836,7 +1884,7 @@ pub(crate) fn write_fireball(entity: Fireball) -> Compound {
             Compound::new()
                 .with(
                     "id",
-                    if let Some(kind) = entity.thrown {
+                    if let Some(kind) = entity.thrown() {
                         kind.item().name()
                     } else {
                         "minecraft:fire_charge"
@@ -1929,12 +1977,18 @@ const MOB_ONLY: [&str; 9] = [
 ];
 
 fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
-    let mut mob = Mob::new(ty, base.uuid, base.pos);
+    let pos = ty
+        .hooks()
+        .anchored
+        .map_or(base.pos, |anchor| (anchor.snap)(base.pos));
+    let mut mob = Mob::new(ty, base.uuid, pos);
     // One saved without its size is small, whatever size a new one starts at.
     if matches!(mob.ty.hooks.attack, Some(AttackGoal::Hop(_))) {
         cube::set_size(&mut mob, 1);
     }
-    mob.vel = base.velocity;
+    if ty.hooks().anchored.is_none() {
+        mob.vel = base.velocity;
+    }
     [mob.yaw, mob.pitch] = base.rotation;
     mob.head_yaw = mob.yaw;
     mob.on_ground = base.on_ground;

@@ -57,6 +57,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
     registry.register(spider::SPIDER_NAME, &spider::SPIDER);
     registry.register(spider::CAVE_SPIDER_NAME, &spider::CAVE_SPIDER);
     registry.register(dragon::NAME, &dragon::DRAGON);
+    registry.register(shulker::NAME, &shulker::SHULKER);
     registry.register(enderman::NAME, &enderman::ENDERMAN);
     registry.register("minecraft:endermite", &endermite::ENDERMITE);
     registry.register(copper::NAME, &copper::GOLEM);
@@ -125,6 +126,7 @@ pub(crate) mod nautilus;
 pub(crate) mod nether;
 pub(crate) mod phantom;
 pub(crate) mod rabbit;
+pub(crate) mod shulker;
 mod skeleton;
 pub(crate) mod sniffer;
 pub(crate) mod spider;

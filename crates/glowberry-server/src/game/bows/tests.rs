@@ -997,7 +997,7 @@ fn hand_rockets_save_their_stars_and_only_boost_the_attached_player() {
         panic!("missing hand rocket")
     };
     assert_eq!(restored.owner, game.players[0].uuid.as_u128());
-    assert_eq!(restored.thrown, rocket.thrown);
+    assert_eq!(restored.thrown(), rocket.thrown());
     assert_eq!(restored.stars(), 1);
 
     game.players[0].on_ground = false;
@@ -1006,7 +1006,7 @@ fn hand_rockets_save_their_stars_and_only_boost_the_attached_player() {
     assert!(game.players[0].inventory.off_hand().is_empty());
     let attached = game.entities.at(1);
     assert!(matches!(
-        game.entities.fireball(attached).thrown,
+        game.entities.fireball(attached).thrown(),
         Some(Thrown::Rocket {
             flight: RocketFlight::Attached,
             lifetime: 20..=31,

@@ -882,6 +882,44 @@ mod tests {
     }
 
     #[test]
+    fn a_guided_shot_crosses_and_falls_without_its_target() {
+        use crate::entity::{fireball, saved};
+        let dir = tempfile::tempdir().unwrap();
+        let mut game = open_game(dir.path());
+        crate::game::commands::console(&mut game, "gamerule spawn_mobs false");
+        crate::game::commands::console(&mut game, "difficulty normal");
+        load(&mut game, ORIGIN);
+        gate(&mut game, Axis::X);
+        nether_fixture(&mut game);
+        let pig = game
+            .summon(
+                "minecraft:pig",
+                [14.5, 101., 8.5],
+                Compound::new().with("NoAI", true),
+            )
+            .unwrap();
+        let target = game.entities.mob(pig).uuid.as_u128();
+        let data = Compound::new()
+            .with("Target", saved::uuid_words(target))
+            .with("Steps", 20)
+            .with("Dir", 5i8)
+            .with("TXD", 0.15);
+        let shot = game
+            .summon(fireball::BULLET_NAME, [7.6, 101., 8.4], data)
+            .unwrap();
+        let id = game.entities.fireball(shot).id;
+        game.tick_entities();
+        game.run_crossings();
+        game.run_crossings();
+        game.enter(Dimension::Nether);
+        let shot = game.entities.by_id(id).unwrap();
+        assert!(game.entities.fireball(shot).guided());
+        assert!(game.entities.fireball(shot).portal_cooldown > 0);
+        game.tick_fireball(shot);
+        assert_eq!(game.entities.fireball(shot).velocity[1], -0.04);
+    }
+
+    #[test]
     fn portal_item_ticks_until_the_last_arrival_expires() {
         for renew in [false, true] {
             let dir =
@@ -1155,6 +1193,7 @@ mod tests {
         gate(&mut game, Axis::X);
         nether_fixture(&mut game);
         for name in [
+            "shulker_bullet",
             "pig",
             "item",
             "experience_orb",

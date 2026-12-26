@@ -418,10 +418,17 @@ mod tests {
     #[test]
     fn arrival_rebuilds_the_platform_and_drops_replaced_blocks_and_contents() {
         let (dir, mut game) = portal_game(true);
+        crate::game::commands::console(&mut game, "gamerule spawn_mobs false");
         game.enter(Dimension::End);
         for z in [-1, 0] {
             load(&mut game, ChunkPos { x: 6, z });
         }
+        let packed = BlockPos::new(102, 49, 0);
+        let mut box_data = StorageBlockEntity::new(StorageKind::ShulkerBox);
+        box_data.items[2] = ItemStack::new(ItemId::from_name("minecraft:apple").unwrap(), 3, None);
+        game.world.set_block(packed, block::BLUE_SHULKER_BOX);
+        game.world
+            .set_block_entity(packed, BlockEntityData::Storage(box_data));
         let chest = BlockPos::new(101, 49, 0);
         let diamond = ItemId::from_name("minecraft:diamond").unwrap();
         let mut storage = StorageBlockEntity::new(StorageKind::Chest);
@@ -455,6 +462,23 @@ mod tests {
         }
         assert_eq!(game.world.block(outside), block::DIRT);
         assert!(game.world.block_entity(chest).is_none());
+        let packed = game
+            .entities
+            .all_slots()
+            .map(|slot| &game.entities.item(slot).stack)
+            .find(|stack| stack.item().name() == "minecraft:blue_shulker_box")
+            .unwrap();
+        let nbt = packed.to_nbt(|_| panic!()).unwrap();
+        let contents = nbt
+            .compound("components")
+            .unwrap()
+            .list("minecraft:container")
+            .unwrap();
+        let entry = contents[0].as_compound().unwrap();
+        assert_eq!(entry.int("slot"), Some(2));
+        let apples = entry.compound("item").unwrap();
+        assert_eq!(apples.str("id"), Some("minecraft:apple"));
+        assert_eq!(apples.int("count"), Some(3));
         let mut drops: Vec<_> = (0..game.entities.len())
             .map(|index| game.entities.at(index))
             .map(|slot| game.entities.item(slot))
@@ -464,6 +488,7 @@ mod tests {
         assert_eq!(
             drops,
             [
+                ("minecraft:blue_shulker_box", 1),
                 ("minecraft:chest", 1),
                 ("minecraft:diamond", 3),
                 ("minecraft:dirt", 1),

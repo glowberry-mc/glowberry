@@ -61,7 +61,7 @@ fn border_edges_match_vanilla() {
     let arrow = game.entities.add_arrow(arrow);
     let mut thrown = |uuid, z, kind| {
         let mut ball = Fireball::new(uuid, [26.5, 141.5, z], velocity);
-        ball.thrown = Some(kind);
+        ball.throw(kind);
         ball.velocity = velocity;
         ball.no_gravity = true;
         ball.owner = game.players[0].uuid.as_u128();
@@ -278,7 +278,7 @@ fn border_shots_match_vanilla() {
         let snow = label.contains("snow");
         let slot = if snow {
             let mut ball = Fireball::new(42, pos, velocity);
-            ball.thrown = Some(Thrown::Snow);
+            ball.throw(Thrown::Snow);
             ball.velocity = velocity;
             ball.no_gravity = true;
             game.entities.add_fireball(ball)

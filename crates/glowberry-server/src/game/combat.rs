@@ -278,6 +278,20 @@ impl Game {
         self.entity_sound_from("minecraft:entity.player.attack.nodamage", pos, 1.0, 1.0, 7);
     }
 
+    pub(super) fn swat_bullet(&mut self, index: usize, slot: crate::entity::Slot) {
+        let player = &mut self.players[index];
+        player.update_attack_item(self.ticks);
+        let sound = if player.charge(self.ticks) > 0.9 {
+            "minecraft:entity.player.attack.strong"
+        } else {
+            "minecraft:entity.player.attack.weak"
+        };
+        player.last_attack = Some(self.ticks);
+        let pos = player.position;
+        self.break_guided(slot, true);
+        self.entity_sound_from(sound, pos, 1., 1., 7);
+    }
+
     pub(super) fn attack(&mut self, index: usize, id: i32) {
         let player = &mut self.players[index];
         if !player.can_attack()

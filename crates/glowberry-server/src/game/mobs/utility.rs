@@ -217,6 +217,12 @@ impl Game {
             at[1] += 1. + physics::collide(&self.world, &bounds, [0., drop, 0.]).delta[1];
         }
 
+        if let Some(key) = ty.hooks().egg_colour
+            && let Some(Some(Component::Other(ComponentValue::VarInt(colour)))) =
+                enchanting::component(held, key)
+        {
+            data.insert("Color", *colour as i8);
+        }
         let named = data.contains("CustomName");
         let yaw = self.rng.next_f32() * 360. - 180.;
         let slot = if data.is_empty() {

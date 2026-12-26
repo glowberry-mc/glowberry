@@ -446,6 +446,16 @@ impl Entities {
         self.clouds.get_mut(slot)
     }
 
+    /// A large cloud can reach across several section boundaries.
+    pub fn clouds_in(&self, area: Aabb) -> impl Iterator<Item = (Slot, &Cloud)> {
+        self.clouds
+            .entries
+            .iter()
+            .enumerate()
+            .filter_map(|(i, entry)| Some((Slot::new(CLOUDS, i), entry.as_ref()?)))
+            .filter(move |(_, cloud)| !cloud.removed && intersects(&area, &cloud.bounds()))
+    }
+
     pub fn add_cloud(&mut self, entity: Cloud) -> Slot {
         let (id, pos) = (entity.id, entity.pos);
         let slot = self.clouds.add(CLOUDS, entity);
@@ -562,6 +572,10 @@ impl Entities {
     pub fn eye_mut(&mut self, slot: Slot) -> &mut Eye {
         debug_assert_eq!(slot.pool(), EYES);
         self.eyes.get_mut(slot)
+    }
+
+    pub fn is_guided(&self, slot: Slot) -> bool {
+        slot.pool() == LARGE_FIREBALLS && self.fireball(slot).guided()
     }
 
     pub fn fireball(&self, slot: Slot) -> &Fireball {
@@ -779,12 +793,20 @@ impl Entities {
         released
     }
 
-    pub fn add_fireball(&mut self, entity: Fireball) -> Slot {
+    pub fn add_fireball(&mut self, mut entity: Fireball) -> Slot {
         let (id, pos) = (entity.id, entity.pos);
-        let slot = if let Some(kind) = entity.thrown {
+        // A portal gives the shot a new audience in the destination.
+        if let fireball::Payload::Guided(guide) = &mut entity.payload {
+            guide.sent = pos;
+            guide.angles = entity
+                .rotation
+                .map(glowberry_protocol::packets::play::pack_angle);
+            guide.delay = 0;
+        }
+        let slot = if let Some(kind) = entity.thrown() {
             let pool = kind.projectile().pool;
             self.thrown[pool - ICE_BALLS].add(pool, entity)
-        } else if entity.blast.is_some() {
+        } else if entity.blast().is_some() || entity.guided() {
             self.large_fireballs.add(LARGE_FIREBALLS, entity)
         } else {
             self.fireballs.add(FIREBALLS, entity)
@@ -1634,6 +1656,13 @@ impl Entities {
     /// block `to` is in and still faces the same way.
     pub(crate) fn put(&mut self, slot: Slot, to: [f64; 3]) {
         let before = self.identity(slot).2;
+        let to = if slot.is_mob()
+            && let Some(anchor) = self.mob(slot).ty.hooks.anchored
+        {
+            (anchor.snap)(to)
+        } else {
+            to
+        };
         match slot.pool() {
             FRAMES => self.frame_mut(slot).anchor = mob::block_at(to),
             PAINTINGS => self.painting_mut(slot).anchor = mob::block_at(to),

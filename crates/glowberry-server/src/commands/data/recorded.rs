@@ -211,13 +211,11 @@ impl Trace {
     }
 }
 
-const ABSENT: [&str; 6] = [
+const ABSENT: [&str; 4] = [
     "minecraft:dragon_fireball",
     "minecraft:ender_dragon",
     "minecraft:leash_knot",
     "minecraft:mannequin",
-    "minecraft:shulker",
-    "minecraft:shulker_bullet",
 ];
 
 /// Some mobs still come with what a natural one has when they are summoned

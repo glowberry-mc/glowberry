@@ -398,6 +398,7 @@ fn tracking_range(entities: &Entities, slot: Slot) -> Option<f64> {
     use crate::entity::*;
     Some(match slot.pool() {
         ITEMS | ORBS | FANGS => 96.,
+        LARGE_FIREBALLS if entities.fireball(slot).guided() => 128.,
         ARROWS | FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES | BOBBERS | EYES => 64.,
         CRYSTALS => 256.,
         CARTS | OMINOUS_ITEMS => 128.,

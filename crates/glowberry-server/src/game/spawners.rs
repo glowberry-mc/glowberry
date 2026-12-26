@@ -394,6 +394,25 @@ impl Game {
             return Attempt::Blocked;
         }
 
+        // A solid shell in the way rejects the attempt before the yaw draw.
+        // Even touching its top or bottom counts here.
+        if ty.hooks().anchored.is_some() {
+            let mut blocked = false;
+            self.entities.visit_sections(&area, |slot| {
+                if slot.is_mob() {
+                    let mob = self.entities.mob(slot);
+                    if mob.ty.hooks.anchored.is_some() && mob.health > 0. {
+                        let mut body = mob.bbox();
+                        body.min[1] = body.min[1].next_down();
+                        body.max[1] = body.max[1].next_up();
+                        blocked |= intersects(&area, &body);
+                    }
+                }
+            });
+            if blocked {
+                return Attempt::Blocked;
+            }
+        }
         let crowd = *crowd.get_or_insert_with(|| self.spawner_crowd(pos, settings, type_id));
         if crowd >= settings.max_nearby {
             return Attempt::Crowded;
@@ -1218,7 +1237,6 @@ mod tests {
                 " creaking",
                 " panda",
                 " polar_bear",
-                " shulker",
                 // Ours keeps the bow it would have by default.
                 "{id:skeleton,NoAI",
                 // Vanilla makes an item of nothing, which is gone at once.

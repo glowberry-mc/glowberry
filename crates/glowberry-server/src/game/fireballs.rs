@@ -1,5 +1,7 @@
 //! Ball projectiles on the game thread: flight, impacts and tracking.
 
+mod guided;
+
 use bytes::Bytes;
 use glowberry_data::{Aabb, EntityTypeId, tags};
 use glowberry_protocol::{
@@ -34,8 +36,8 @@ use crate::{
     world::chunk::ChunkPos,
 };
 
-/// Tracked 64 blocks out, and refreshed every ten ticks: the client flies
-/// it on its own in between.
+/// The client flies ordinary projectiles between updates. Guided shots
+/// follow the course the server sends every three ticks.
 const SYNC_INTERVAL: u64 = 10;
 
 #[derive(Clone, Copy)]
@@ -105,7 +107,7 @@ impl Game {
         } else {
             RocketFlight::Attached
         };
-        ball.thrown = Some(rocket(&stack, flight, &mut self.rng));
+        ball.throw(rocket(&stack, flight, &mut self.rng));
         ball.carry(&stack);
         let mut drift = || (self.rng.next_f64() - self.rng.next_f64()) * 0.002297;
         ball.velocity = [drift(), 0.05, drift()];
@@ -236,7 +238,10 @@ impl Game {
         blast: Option<Blast>,
     ) -> Slot {
         let mut fireball = Fireball::new(crate::host::uuid().as_u128(), position, direction);
-        fireball.blast = blast;
+        fireball.payload = fireball::Payload::Ball {
+            blast,
+            power: fireball::DEFAULT_POWER,
+        };
         self.release(owner, fireball)
     }
 
@@ -250,6 +255,7 @@ impl Game {
     pub(super) fn deflect_fireball(&mut self, index: usize, id: i32) -> bool {
         let Some(slot) = self.entities.by_id(id).filter(|&slot| {
             slot.pool() == FIREBALLS
+                || self.entities.is_guided(slot)
                 || matches!(slot.pool(), LARGE_FIREBALLS | WIND_CHARGES)
                     && EntityTypeId::from_name(self.entities.fireball(slot).name())
                         .is_some_and(|ty| tags::entity_type::REDIRECTABLE_PROJECTILE.contains(ty.0))
@@ -267,9 +273,13 @@ impl Game {
             return true;
         }
         let at = player.position;
+        if fireball.guided() {
+            self.swat_bullet(index, slot);
+            return true;
+        }
         if slot.pool() == FIREBALLS
             || fireball
-                .thrown
+                .thrown()
                 .is_some_and(|kind| fireball.flight_ticks < kind.unturnable_ticks())
         {
             self.dull_thud(at);
@@ -279,7 +289,7 @@ impl Game {
         let (sp, cp) = f64::from(player.pitch).to_radians().sin_cos();
         fireball.velocity = [-sy * cp, -sp, cy * cp];
         fireball.rotation = projectile::angles(fireball.velocity);
-        fireball.power = fireball::DEFAULT_POWER;
+        fireball.set_power(fireball::DEFAULT_POWER);
         fireball.owner = player.uuid.as_u128();
         fireball.owner_id = player.entity_id;
         // Start outside the new owner's hit checks until the ball has left their reach.
@@ -302,7 +312,7 @@ impl Game {
             return;
         }
         if matches!(
-            fireball.thrown,
+            fireball.thrown(),
             Some(Thrown::Rocket {
                 flight: RocketFlight::Attached,
                 ..
@@ -349,7 +359,7 @@ impl Game {
             .world
             .has_entity_chunk(ChunkPos::containing(before[0], before[2]))
         {
-            if fireball.thrown.is_none_or(Thrown::is_wind) {
+            if !fireball.guided() && fireball.thrown().is_none_or(Thrown::is_wind) {
                 self.entities.fireball_mut(slot).removed = true;
             }
             return;
@@ -360,19 +370,26 @@ impl Game {
         {
             self.entities.fireball_mut(slot).owner_id = id;
         }
+        let guided = self.entities.fireball(slot).guided();
+        if guided {
+            self.steer_guided(slot);
+            if self.entities.fireball(slot).removed {
+                return;
+            }
+        }
         let wet = projectile::touches_water(&self.world, self.entities.fireball(slot).hitbox());
         let fireball = self.entities.fireball_mut(slot);
         // Spit travels one full step before gravity and drag affect the next.
-        let spit = fireball.thrown == Some(Thrown::Spit);
+        let spit = fireball.thrown() == Some(Thrown::Spit);
         // Rockets feel the current before they climb, everything else once it has moved.
-        let rocket = matches!(fireball.thrown, Some(Thrown::Rocket { .. }));
+        let rocket = matches!(fireball.thrown(), Some(Thrown::Rocket { .. }));
         if rocket {
             Immersion::of(&self.world, fireball.hitbox()).carry(&mut fireball.velocity);
         }
-        if !spit {
+        if !spit && !guided {
             fireball.accelerate(wet);
         }
-        if fireball.thrown.is_none_or(Thrown::is_wind) {
+        if !guided && fireball.thrown().is_none_or(Thrown::is_wind) {
             // Whatever flies under its own power slowly turns its back.
             let back = fireball.velocity.map(|axis| -axis);
             projectile::turn_towards(&mut fireball.rotation, back);
@@ -398,8 +415,8 @@ impl Game {
         };
         let (owner, left_owner) = (fireball.owner, fireball.left_owner);
         let projectile = (crate::block::ProjectileKind::Other, fireball.name(), owner);
-        let large = fireball.blast.is_some();
-        let thrown = fireball.thrown;
+        let large = fireball.blast().is_some();
+        let thrown = fireball.thrown();
         let is_thrown = thrown.is_some();
         let spares_objects = fireball.spares_objects();
         // The longer it has flown, the further past a box it still hits.
@@ -487,7 +504,7 @@ impl Game {
             } else {
                 fireball.pos = at;
                 fireball.velocity = fireball.velocity.map(|axis| axis * -0.5);
-                fireball.power *= 0.5;
+                fireball.set_power(fireball.power() * 0.5);
             }
             let id = fireball.id;
             let motion = encode(&play::SetEntityMotion {
@@ -513,7 +530,7 @@ impl Game {
             fireball.pos = path.point(time);
             self.strike_with(slot, target, before);
         } else if let Some((Struck::Living(victim, part), time, _)) = hit {
-            fireball.pos = path.point(time);
+            fireball.pos = if guided { end } else { path.point(time) };
             if let Some(kind) = thrown {
                 if !matches!(kind, Thrown::Bottle | Thrown::Splash | Thrown::Lingering) {
                     self.thrown_hit(slot, victim, part, kind);
@@ -569,7 +586,9 @@ impl Game {
                     (crate::world::vibrations::centre(pos), self.world.block(pos));
                 self.world
                     .game_event(&self.rules, event, heard, false, Some(struck));
-                if slot.pool() == LARGE_FIREBALLS {
+                if guided {
+                    self.break_guided(slot, false);
+                } else if slot.pool() == LARGE_FIREBALLS {
                     let cause = self.fireball_shooter(owner).map(|(id, _)| id);
                     self.explode_fireball(slot, cause);
                 } else {
@@ -587,13 +606,13 @@ impl Game {
         }
         fireball.removed |= fireball.pos[1] < f64::from(self.world.min_y() - 64);
         if !fireball.removed
-            && let Some(kind) = fireball.thrown.filter(|kind| kind.is_wind())
+            && let Some(kind) = fireball.thrown().filter(|kind| kind.is_wind())
             && fireball.pos[1] > f64::from(self.world.max_y() + 30)
         {
             self.break_throwable(slot, kind, Impact::Air, before);
         }
         let fireball = self.entities.fireball_mut(slot);
-        if !fireball.removed && !rocket {
+        if !fireball.removed && !rocket && !guided {
             Immersion::of(&self.world, fireball.hitbox()).carry(&mut fireball.velocity);
         }
         let fireball = self.entities.fireball(slot);
@@ -610,7 +629,7 @@ impl Game {
     /// Flies into a frame, a painting or a cushion. Spit carries on through.
     fn strike_with(&mut self, slot: Slot, target: Slot, before: [f64; 3]) {
         let ball = self.entities.fireball(slot);
-        let (kind, blast) = (ball.thrown, ball.blast);
+        let (kind, blast) = (ball.thrown(), ball.blast());
         let owner = self.fireball_shooter(ball.owner).map(|(id, _)| id);
         let harmless = match kind {
             Some(Thrown::Bottle | Thrown::Splash | Thrown::Lingering) => true,
@@ -638,7 +657,11 @@ impl Game {
 
     fn tick_rocket(&mut self, slot: Slot, hit: bool) {
         let fireball = self.entities.fireball_mut(slot);
-        let Some(Thrown::Rocket { age, lifetime, .. }) = &mut fireball.thrown else {
+        let fireball::Payload::Item {
+            kind: Thrown::Rocket { age, lifetime, .. },
+            ..
+        } = &mut fireball.payload
+        else {
             unreachable!()
         };
         *age = age.saturating_add(1);
@@ -676,7 +699,7 @@ impl Game {
         let rocket = self.entities.fireball(slot);
         let stars = rocket.stars();
         let attached = matches!(
-            rocket.thrown,
+            rocket.thrown(),
             Some(Thrown::Rocket {
                 flight: RocketFlight::Attached,
                 ..
@@ -964,11 +987,14 @@ impl Game {
         let fireball = self.entities.fireball_mut(slot);
         fireball.removed = true;
         let (id, velocity, owner) = (fireball.id, fireball.velocity, fireball.owner);
-        let large = fireball.blast.is_some();
-        match fireball.blast {
+        let large = fireball.blast().is_some();
+        match fireball.blast() {
             Some(Blast::Skull { .. }) => return self.skull_hit(slot, victim, part),
             Some(Blast::Breath) => return self.burst_breath(slot),
             Some(Blast::Fireball(_)) | None => {}
+        }
+        if fireball.guided() {
+            return self.guided_hit(slot, victim, part);
         }
         let direct_damage = if large { 6.0 } else { fireball::DAMAGE };
         let shooter = self.fireball_shooter(owner);
@@ -1090,7 +1116,7 @@ impl Game {
     fn explode_fireball(&mut self, slot: Slot, cause_id: Option<i32>) {
         let fireball = self.entities.fireball_mut(slot);
         fireball.removed = true;
-        let power = match fireball.blast.unwrap() {
+        let power = match fireball.blast().unwrap() {
             Blast::Fireball(power) => f32::from(power),
             Blast::Skull { .. } => 1.,
             Blast::Breath => return self.burst_breath(slot),
@@ -1098,12 +1124,12 @@ impl Game {
         let blast = Explosion {
             centre: fireball.pos,
             power,
-            fire: matches!(fireball.blast, Some(Blast::Fireball(_)))
+            fire: matches!(fireball.blast(), Some(Blast::Fireball(_)))
                 && self
                     .world
                     .game_rules()
                     .get_bool("minecraft:mob_griefing", true),
-            interaction: if matches!(fireball.blast, Some(Blast::Skull { blue: true })) {
+            interaction: if matches!(fireball.blast(), Some(Blast::Skull { blue: true })) {
                 Interaction::BlueSkull
             } else {
                 Interaction::Mob
@@ -1149,19 +1175,50 @@ impl Game {
     }
 
     pub(super) fn sync_fireball(&mut self, slot: Slot, viewers: bool) {
-        let fireball = self.entities.fireball(slot);
-        if !viewers
-            || fireball.removed
-            || !(self.ticks + u64::from(fireball.id.unsigned_abs())).is_multiple_of(SYNC_INTERVAL)
-        {
+        let fireball = self.entities.fireball_mut(slot);
+        if fireball.removed {
             return;
         }
         let id = fireball.id;
+        let position = if let fireball::Payload::Guided(guide) = &mut fireball.payload {
+            if !viewers {
+                guide.sent = fireball.pos;
+                guide.angles = fireball.rotation.map(play::pack_angle);
+                guide.delay = 0;
+                return;
+            }
+            if guide.delay > 0 {
+                guide.delay -= 1;
+                return;
+            }
+            guide.delay = 2;
+            let [yaw, pitch] = fireball.rotation;
+            let angles = fireball.rotation.map(play::pack_angle);
+            let Some(packet) = super::items::step_packet(
+                id,
+                [guide.sent, fireball.pos],
+                [yaw, pitch, 0.],
+                angles != guide.angles,
+                false,
+                false,
+            ) else {
+                return;
+            };
+            guide.sent = fireball.pos;
+            guide.angles = angles;
+            packet
+        } else {
+            if !viewers
+                || !(self.ticks + u64::from(id.unsigned_abs())).is_multiple_of(SYNC_INTERVAL)
+            {
+                return;
+            }
+            position_sync(id, fireball.pos, fireball.rotation, false)
+        };
         let motion = encode(&play::SetEntityMotion {
             entity_id: id,
             velocity: fireball.velocity,
         });
-        let position = position_sync(id, fireball.pos, fireball.rotation, false);
         self.broadcast_entity(id, motion);
         self.broadcast_entity(id, position);
     }
@@ -1172,7 +1229,10 @@ pub(super) fn pairing(fireball: &Fireball) -> [Bytes; 2] {
         entity_id: fireball.id,
         uuid: Uuid::from_u128(fireball.uuid),
         kind: i32::from(EntityTypeId::from_name(fireball.name()).unwrap().0),
-        position: fireball.pos,
+        position: match &fireball.payload {
+            fireball::Payload::Guided(guide) => guide.sent,
+            _ => fireball.pos,
+        },
         pitch: fireball.rotation[1],
         yaw: fireball.rotation[0],
         head_yaw: 0.0,
@@ -1180,9 +1240,9 @@ pub(super) fn pairing(fireball: &Fireball) -> [Bytes; 2] {
         velocity: fireball.velocity,
     });
     let stack;
-    let value = if let Some(Blast::Skull { blue }) = fireball.blast {
+    let value = if let Some(Blast::Skull { blue }) = fireball.blast() {
         (8, EntityData::Bool(blue))
-    } else if let Some(kind) = fireball.thrown {
+    } else if let Some(kind) = fireball.thrown() {
         if kind.is_wind() || kind == Thrown::Spit {
             (play::ENTITY_SHARED_FLAGS, EntityData::Byte(0))
         } else {
@@ -1190,12 +1250,12 @@ pub(super) fn pairing(fireball: &Fireball) -> [Bytes; 2] {
             (play::THROWN_ITEM, EntityData::ItemStack(&stack))
         }
     } else {
-        let alight = fireball.blast != Some(Blast::Breath);
+        let alight = !fireball.guided() && fireball.blast() != Some(Blast::Breath);
         (play::ENTITY_SHARED_FLAGS, EntityData::Byte(alight.into()))
     };
     let mut values = smallvec::SmallVec::<[_; 3]>::new();
     values.push(value);
-    if let Some(Thrown::Rocket { flight, .. }) = fireball.thrown {
+    if let Some(Thrown::Rocket { flight, .. }) = fireball.thrown() {
         match flight {
             RocketFlight::Attached => values.push((
                 play::FIREWORK_ATTACHED_TO,
