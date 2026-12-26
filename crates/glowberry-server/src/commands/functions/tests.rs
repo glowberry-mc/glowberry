@@ -662,6 +662,20 @@ fn library(functions: &[(&str, &str)]) -> Option<super::Library> {
 }
 
 #[test]
+fn functions_accept_snbt_text_and_reject_invalid_components() {
+    let commands = library(&[
+        (
+            "t:valid",
+            "tellraw @a [hi,{text:' there',bold:1b}]\ntitle @a title Welcome",
+        ),
+        ("t:invalid", "tellraw @a []"),
+    ])
+    .unwrap();
+    assert!(commands.function("t:valid").is_some());
+    assert!(commands.function("t:invalid").is_none());
+}
+
+#[test]
 fn a_refused_function_leaves_nothing_behind() {
     let good = ("t:good", "say hi\n$say $(v)");
     let alone = library(&[good]).unwrap();

@@ -124,6 +124,219 @@ pub(crate) fn tidy_text(tag: &Tag) -> Option<Tag> {
     Some(text)
 }
 
+/// Check the component before dispatch, including when a function is loaded.
+/// Selectors and data lookups still belong to the eventual sender.
+pub(super) fn command_text(tag: &mut Tag) -> Result<(), String> {
+    fn shown(tag: &Tag) -> String {
+        snbt::write(tag, 32_000).unwrap_or_else(|| "<...>".into())
+    }
+
+    fn invalid(tag: &Tag) -> String {
+        let value = shown(tag);
+        let list = if matches!(tag, Tag::List(_)) {
+            "List must have contents".into()
+        } else {
+            format!("Not a list: {value}")
+        };
+        let map = if matches!(tag, Tag::Compound(_)) {
+            "No matching codec found".into()
+        } else {
+            format!("Not a map: {value}")
+        };
+        format!(
+            "Failed to parse either. First: Failed to parse either. First: Not a string; Second: {list}; Second: {map}"
+        )
+    }
+
+    fn check(tag: &mut Tag, depth: u8) -> Result<(), String> {
+        if depth >= 64 {
+            return Err("Component too deep".into());
+        }
+        let fields = match tag {
+            Tag::String(_) => return Ok(()),
+            Tag::List(parts) if !parts.is_empty() => {
+                let mut parts = std::mem::take(parts).into_vec();
+                for part in &mut parts {
+                    check(part, depth + 1)?;
+                }
+                *tag = append(parts.remove(0), parts);
+                return Ok(());
+            }
+            Tag::Compound(fields) => fields,
+            _ => return Err(invalid(tag)),
+        };
+        let selector = |pattern: &str| {
+            let mut input = Cursor::new(pattern, 0);
+            Selector::parse(&mut input, true, false, false).is_ok() && input.rest().is_empty()
+        };
+        let content = fields.str("text").is_some()
+            || fields.str("keybind").is_some()
+            || fields.str("translate").is_some()
+                && matches!(fields.get("with"), None | Some(Tag::List(_)))
+            || fields.str("selector").is_some_and(selector)
+            || fields.str("nbt").is_some()
+                && (fields.str("block").is_some()
+                    || fields.str("storage").is_some()
+                    || fields.str("entity").is_some_and(selector))
+            || fields.compound("score").is_some_and(|score| {
+                score.str("name").is_some() && score.str("objective").is_some()
+            })
+            || fields.str("sprite").is_some()
+            || matches!(
+                fields.get("player"),
+                Some(Tag::String(_) | Tag::Compound(_))
+            );
+        if !content {
+            return Err(invalid(tag));
+        }
+        if let Some(color) = fields.get("color") {
+            let color = color.as_str().ok_or("Not a string")?;
+            if glowberry_protocol::text::parse_color(color).is_none() {
+                let kind = if color.starts_with('#') {
+                    "value"
+                } else {
+                    "name"
+                };
+                return Err(format!("Invalid color {kind}: {color}"));
+            }
+        }
+        if let Some(font) = fields.get_mut("font") {
+            let id = font.as_str().ok_or("Not a string")?;
+            let full = arguments::normalise_id(id);
+            if !glowberry_protocol::codec::valid_identifier(id) {
+                let namespace = full.split_once(':').unwrap().0;
+                let reason = if namespace.contains('/')
+                    || !glowberry_protocol::codec::valid_identifier(namespace)
+                {
+                    "Non [a-z0-9_.-] character in namespace of identifier"
+                } else {
+                    "Non [a-z0-9/._-] character in path of location"
+                };
+                return Err(format!(
+                    "Not a valid resource location: {id} {reason}: {full}"
+                ));
+            }
+            if let std::borrow::Cow::Owned(full) = full {
+                *font = Tag::string(full);
+            }
+        }
+        if fields
+            .get("insertion")
+            .is_some_and(|v| v.as_str().is_none())
+        {
+            return Err("Not a string".into());
+        }
+        for key in ["click_event", "hover_event"] {
+            let Some(event) = fields.get(key) else {
+                continue;
+            };
+            let map = event
+                .as_compound()
+                .ok_or_else(|| format!("Not a map: {}", shown(event)))?;
+            let field = |key: &str| {
+                map.get(key)
+                    .ok_or_else(|| format!("No key {key} in MapLike[{}]", shown(event)))
+            };
+            let action = field("action")?.as_str().ok_or("Not a string")?;
+            let required = match (key, action) {
+                ("click_event", "run_command" | "suggest_command") => "command",
+                ("click_event", "copy_to_clipboard") => "value",
+                ("click_event", "open_url") => "url",
+                ("click_event", "custom") | ("hover_event", "show_item" | "show_entity") => "id",
+                ("click_event", "change_page") => {
+                    let page = field("page")?.as_int().ok_or("Not a number")?;
+                    if page <= 0 {
+                        return Err(format!("Value must be positive: {page}"));
+                    }
+                    continue;
+                }
+                ("click_event", "show_dialog") | ("hover_event", "show_text") => {
+                    field(if action == "show_text" {
+                        "value"
+                    } else {
+                        "dialog"
+                    })?;
+                    continue;
+                }
+                _ => return Err(format!("Unknown element name: {action}")),
+            };
+            field(required)?.as_str().ok_or("Not a string")?;
+        }
+        // A plain component only carries its own content and style.
+        if fields.str("text").is_some() {
+            let mut plain = Compound::new();
+            for key in [
+                "text",
+                "extra",
+                "color",
+                "shadow_color",
+                "bold",
+                "italic",
+                "underlined",
+                "strikethrough",
+                "obfuscated",
+                "insertion",
+                "font",
+                "click_event",
+                "hover_event",
+            ] {
+                if let Some(value) = fields.remove(key) {
+                    plain.insert(key, value);
+                }
+            }
+            **fields = plain;
+        }
+        style::validate(fields, false).map_err(|_| {
+            if let Some(value) = fields.get("shadow_color").filter(|v| v.as_int().is_none()) {
+                let error = match value {
+                    Tag::List(_) | Tag::ByteArray(_) | Tag::IntArray(_) | Tag::LongArray(_) => {
+                        "Input is not a list of 4 elements".to_owned()
+                    }
+                    _ => format!("Not a list: {}", shown(value)),
+                };
+                format!("Failed to parse either. First: Not a number; Second: {error}")
+            } else {
+                "Not a number".into()
+            }
+        })?;
+        for key in ["extra", "with"] {
+            let Some(value) = fields.get_mut(key) else {
+                continue;
+            };
+            let Tag::List(parts) = value else {
+                return Err(format!("Not a list: {}", shown(value)));
+            };
+            if key == "extra" && parts.is_empty() {
+                return Err("List must have contents".into());
+            }
+            let only_child = key == "extra" && parts.len() == 1;
+            for part in parts {
+                if key == "extra" || part.as_double().is_none() {
+                    check(part, depth + 1).map_err(|mut error| {
+                        if only_child && error.starts_with("Failed to parse either.") {
+                            error.push_str("; List must have contents");
+                        }
+                        error
+                    })?;
+                }
+            }
+        }
+        if let Some(separator) = fields.get_mut("separator") {
+            check(separator, depth + 1)?;
+        }
+        if let Some(hover) = style::hover_text(fields).map_err(|_| "Invalid hover event")? {
+            check(hover, depth + 1)?;
+        }
+        if fields.len() == 1
+            && let Some(text) = fields.remove("text")
+        {
+            *tag = text;
+        }
+        Ok(())
+    }
+    check(tag, 0)
+}
+
 /// Sends each of `targets` what `text` comes to, in the packet `encode`
 /// makes of it. Text that can't be worked out is left as it is.
 pub(super) fn tell<'a>(

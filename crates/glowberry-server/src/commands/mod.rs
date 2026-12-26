@@ -1800,23 +1800,7 @@ fn parse_arg<'a>(
                 Argument::GameProfile(GameProfileTarget::Name(name))
             }
         }
-        CommandArgument::Component if matches!(reader.peek(), Some('\'' | '"')) => {
-            Argument::Component(Text::plain(reader.snbt_string()?))
-        }
-        CommandArgument::Component => {
-            let start = reader.pos;
-            let component = arguments::parse_component(reader).or_else(|error| {
-                reader.pos = start;
-                if reader.peek() == Some('{') {
-                    Ok(Text::from_nbt(glowberry_nbt::Tag::compound(
-                        snbt::parse_compound(reader)?,
-                    )))
-                } else {
-                    Err(error)
-                }
-            })?;
-            Argument::Component(component)
-        }
+        CommandArgument::Component => Argument::Component(arguments::parse_component(reader)?),
         CommandArgument::Message => Argument::Message(Message::parse(reader, level >= 2)?),
         CommandArgument::Particle => {
             let (id, name) = arguments::parse_particle(reader)?;
