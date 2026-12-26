@@ -12,6 +12,11 @@ use std::{
 
 use serde_json::Value;
 
+#[path = "src/climate/tree.rs"]
+mod tree;
+
+use tree::{Bounds, Built};
+
 fn main() {
     let data_dir = env::var_os("GLOWBERRY_DATA_DIR")
         .map(PathBuf::from)
@@ -61,10 +66,12 @@ fn biome_parameters(path: &Path, out: &Path) {
         "weirdness",
     ];
     // Quantised as vanilla stores parameters: the float times 10,000, truncated.
-    let quantise = |v: &Value| (v.as_f64().unwrap() as f32 * 10000.0) as i64;
+    let quantise =
+        |v: &Value| i16::try_from((v.as_f64().unwrap() as f32 * 10000.0) as i64).unwrap();
     let report = read(path);
     let mut names: Vec<String> = Vec::new();
     let mut rows = String::new();
+    let mut entries = Vec::new();
     for entry in report["biomes"].as_array().unwrap() {
         let biome = entry["biome"].as_str().unwrap().to_owned();
         let index = names.iter().position(|n| *n == biome).unwrap_or_else(|| {
@@ -72,20 +79,18 @@ fn biome_parameters(path: &Path, out: &Path) {
             names.len() - 1
         });
         let p = &entry["parameters"];
-        let mut row: Vec<i64> = Vec::new();
-        for name in ORDER {
-            match &p[name] {
-                Value::Array(range) => row.extend([quantise(&range[0]), quantise(&range[1])]),
-                single => row.extend([quantise(single), quantise(single)]),
-            }
+        let mut row = [0; 14];
+        for (pair, name) in row.chunks_exact_mut(2).zip(ORDER) {
+            let range = match &p[name] {
+                Value::Array(range) => [quantise(&range[0]), quantise(&range[1])],
+                single => [quantise(single); 2],
+            };
+            pair.copy_from_slice(&range);
         }
-        row.push(quantise(&p["offset"]));
-        row.push(index as i64);
-        let row: Vec<String> = row
-            .iter()
-            .map(|v| i16::try_from(*v).unwrap().to_string())
-            .collect();
-        writeln!(rows, "[{}],", row.join(", ")).unwrap();
+        row[12] = quantise(&p["offset"]);
+        row[13] = i16::try_from(index).unwrap();
+        entries.push(Bounds::of(&row));
+        writeln!(rows, "{row:?},").unwrap();
     }
     let names: Vec<String> = names.iter().map(|n| format!("{n:?}")).collect();
     let code = format!(
@@ -93,4 +98,27 @@ fn biome_parameters(path: &Path, out: &Path) {
         names.join(", ")
     );
     fs::write(out, code).unwrap();
+
+    // Ranks affect lookups only. Keep them out of the terrain image key.
+    let mut ranks = vec![0u16; entries.len()];
+    assign_ranks(&Built::new(&entries), &mut ranks, &mut 0);
+    fs::write(
+        out.with_extension("ranks.rs"),
+        format!("pub(super) static RANKS: &[u16] = &{ranks:?};\n"),
+    )
+    .unwrap();
+}
+
+fn assign_ranks(node: &Built, ranks: &mut [u16], next: &mut u16) {
+    match node {
+        Built::Entry(entry) => {
+            ranks[usize::from(*entry)] = *next;
+            *next += 1;
+        }
+        Built::Inner(_, children) => {
+            for child in children {
+                assign_ranks(child, ranks, next);
+            }
+        }
+    }
 }
