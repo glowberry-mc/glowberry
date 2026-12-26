@@ -240,6 +240,8 @@ pub(super) struct GenerationData {
     /// Maximum stored value across `heightmaps[1]` (`OCEAN_FLOOR_WG`).
     pub max_ocean_floor: u16,
     pub post_processing: Vec<LocalPos>,
+    /// Supporting blocks outside this chunk, kept until the shape pass.
+    pub edge_support: Vec<BlockPos>,
     /// Each section's biome per 4 by 4 by 4 cell, in YZX order, for a save
     /// before the chunk is finished: vanilla zooms a neighbour's edge from
     /// them. `None` for a chunk read back without them.
@@ -395,6 +397,7 @@ impl Chunk {
             heightmaps: [surface.clone(), floor.clone()],
             max_ocean_floor,
             post_processing: Vec::new(),
+            edge_support: Vec::new(),
             noise_biomes: Some(generated.sections.iter().map(|s| s.biomes).collect()),
             population_light: None,
         }));
@@ -644,6 +647,7 @@ impl Chunk {
             heightmaps: [surface.clone(), floor.clone()],
             max_ocean_floor,
             post_processing: Vec::new(),
+            edge_support: Vec::new(),
             noise_biomes: None,
             population_light: None,
         }));

@@ -145,6 +145,104 @@ impl Vanilla {
     }
 }
 
+#[test]
+fn edge_lichen_survives_either_promotion_order_and_restart() {
+    use super::{
+        World,
+        tests::{load_all, temp_world},
+    };
+    use crate::config::{Config, LevelType};
+    use glowberry_protocol::packets::block::BlockPos;
+
+    let at = BlockPos::new(-33, 35, -12);
+    let west = ChunkPos::of_block(at);
+    let east = ChunkPos { x: -2, z: -1 };
+    for first in [west, east] {
+        let config = Config {
+            world: temp_world("edge-lichen"),
+            level_type: LevelType::Normal,
+            generate_structures: false,
+            seed: Some(7),
+            inline_io: true,
+            ..Config::default()
+        };
+        let mut world = World::open(&config).unwrap();
+        load_all(&mut world, &[first]);
+        if first == east {
+            world.shutdown();
+            world = World::open(&config).unwrap();
+            load_all(&mut world, &[west]);
+        }
+        assert!(!world.chunks.contains_key(&east));
+        let state = world.block(at);
+        assert_eq!(state.block(), glowberry_data::block::GLOW_LICHEN.block());
+        assert_eq!(state.get_str("east"), Some("true"));
+        assert_eq!(state.get_str("waterlogged"), Some("true"));
+        assert_eq!(world.block_light(at), 7);
+        world.shutdown();
+        fs::remove_dir_all(config.world).unwrap();
+    }
+}
+
+/// Replay the marked block and its six neighbours before vanilla checks shapes.
+/// Keep the other chunk out of the world to exercise the first promotion.
+#[test]
+fn edge_growth_matches_vanilla() {
+    use crate::block_entity::LocalPos;
+    use glowberry_features::block::Direction;
+    use glowberry_protocol::packets::block::BlockPos;
+
+    let Some(dir) = std::env::var_os("GLOWBERRY_EDGE_GROWTH_TRACE") else {
+        return;
+    };
+    super::tests::scratch_world("edge-growth", |world| {
+        let at = ChunkPos { x: 8, z: 8 };
+        for seed in ["7", "31337"] {
+            let trace = fs::read_to_string(Path::new(&dir).join(seed).join("growth.txt")).unwrap();
+            assert!(!trace.is_empty());
+            for row in trace.lines() {
+                let mut fields = row.split_whitespace();
+                let [x, y, z] = std::array::from_fn(|_| fields.next().unwrap().parse().unwrap());
+                let mut next = || BlockState(fields.next().unwrap().parse().unwrap());
+                let local = LocalPos::from_block(BlockPos::new(x, y, z)).unwrap();
+                let pos = local.world_pos(at);
+                let mut chunk = Box::new(Chunk::empty());
+                chunk.set_block(local.x(), y, local.z(), next());
+                let mut neighbours = HashMap::new();
+                for face in Direction::ALL {
+                    let [dx, dy, dz] = face.offset();
+                    let other = BlockPos::new(pos.x + dx, y + dy, pos.z + dz);
+                    let neighbour = ChunkPos::of_block(other);
+                    let dest = if neighbour == at {
+                        chunk.as_mut()
+                    } else {
+                        neighbours.entry(neighbour).or_insert_with(Chunk::empty)
+                    };
+                    dest.set_block(
+                        (other.x & 15) as usize,
+                        other.y,
+                        (other.z & 15) as usize,
+                        next(),
+                    );
+                }
+                chunk.freeze_worldgen_heightmaps();
+                chunk
+                    .generation
+                    .as_mut()
+                    .unwrap()
+                    .post_processing
+                    .push(local);
+                chunk.remember_support(at, |p, face| {
+                    neighbours[&ChunkPos::of_block(p)].supports_face(p, face)
+                });
+                world.chunks.insert(at, chunk);
+                world.finish_generated_shapes(at);
+                assert_eq!(world.block(pos), next(), "seed {seed}, {row}");
+            }
+        }
+    });
+}
+
 /// Blocks that differ, counted by what we have and what vanilla has.
 #[derive(Default)]
 struct Differences {

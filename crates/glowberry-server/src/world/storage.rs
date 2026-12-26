@@ -632,11 +632,8 @@ fn biome_names(ids: Vec<u16>) -> Vec<Box<str>> {
         .collect()
 }
 
-pub(super) fn load_section(
-    blocks: Option<Paletted<BlockStateEntry>>,
-    biome_names: Option<Paletted<Box<str>>>,
-) -> Result<Section, String> {
-    let blocks = match blocks {
+pub(super) fn load_blocks(blocks: Option<Paletted<BlockStateEntry>>) -> Result<Blocks, String> {
+    Ok(match blocks {
         None => Blocks::Uniform(BlockState::AIR),
         Some(container) => {
             let palette = container
@@ -650,7 +647,14 @@ pub(super) fn load_section(
             };
             Blocks::from_disk(disk).map_err(|e| e.to_string())?
         }
-    };
+    })
+}
+
+pub(super) fn load_section(
+    blocks: Option<Paletted<BlockStateEntry>>,
+    biome_names: Option<Paletted<Box<str>>>,
+) -> Result<Section, String> {
+    let blocks = load_blocks(blocks)?;
     let registry = biomes();
     let biomes = match biome_names {
         // Vanilla fills a missing container with plains too.

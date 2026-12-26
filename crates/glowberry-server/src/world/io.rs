@@ -1537,7 +1537,7 @@ impl Worker {
                 self.zoom_seed,
                 self.height,
             );
-            let finished = timing::COORDINATION.measure(|| {
+            let mut finished = timing::COORDINATION.measure(|| {
                 pipeline.pump(&mut |pos| {
                     stored(storage, pending, zoom_seed, pos, height).unwrap_or_else(|()| {
                         self.failed = true;
@@ -1545,6 +1545,30 @@ impl Worker {
                     })
                 })
             });
+            for (pos, region, _) in &mut finished {
+                let pos = *pos;
+                for index in [1, 3, 5, 7] {
+                    if region[index].is_some() {
+                        continue;
+                    }
+                    let wall = ChunkPos {
+                        x: pos.x + (index % 3) as i32 - 1,
+                        z: pos.z + (index / 3) as i32 - 1,
+                    };
+                    let centre = region[4].as_mut().unwrap();
+                    if let Some(entry) = pending.get(&wall).filter(|entry| entry.stage.is_none()) {
+                        centre.remember_support(pos, |other, face| {
+                            ChunkPos::of_block(other) == wall
+                                && entry.chunk.supports_face(other, face)
+                        });
+                    } else if !pipeline.handed_off(wall)
+                        && let Err(error) = remember_saved_wall(storage, centre, pos, wall)
+                    {
+                        self.failed = true;
+                        log_load_failure(wall, &error);
+                    }
+                }
+            }
             let mut ran_inline = false;
             for (pos, mut region, mut borders) in finished {
                 // A partial may still be queued from before generation resumed.
@@ -2144,6 +2168,50 @@ fn read(
             Err(())
         }
     }
+}
+
+/// A saved dependency normally needs only its status. Revisit its raw NBT
+/// only for growth pointing into it, resolving just the requested sections.
+fn remember_saved_wall(
+    storage: &mut RegionStorage,
+    centre: &mut Chunk,
+    at: ChunkPos,
+    wall: ChunkPos,
+) -> Result<(), String> {
+    let mut requests = smallvec::SmallVec::<[_; 4]>::new();
+    centre.unresolved_faces(at, |other, face| {
+        if ChunkPos::of_block(other) == wall {
+            requests.push((other, face));
+        }
+    });
+    if requests.is_empty() {
+        return Ok(());
+    }
+    let Some(bytes) = storage.read(wall.x, wall.z).map_err(|e| e.to_string())? else {
+        return Ok(());
+    };
+    let support = &mut centre.generation.as_mut().unwrap().edge_support;
+    for section in storage::read_data(&bytes)?.sections {
+        let mut wanted = requests
+            .iter()
+            .filter(|(pos, _)| pos.y >> 4 == i32::from(section.y))
+            .peekable();
+        if wanted.peek().is_none() {
+            continue;
+        }
+        let blocks = storage::load_blocks(section.block_states)?;
+        for &(pos, face) in wanted {
+            let index = super::palette::section_index(
+                (pos.x & 15) as usize,
+                (pos.y & 15) as usize,
+                (pos.z & 15) as usize,
+            );
+            if glowberry_features::block::supports_on(blocks.get(index), face) {
+                support.push(pos);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// What the world holds for a chunk, as generation sees it. A chunk that
