@@ -1058,10 +1058,11 @@ async fn play(
         pack_required: logins.offers.as_ref().is_some_and(|o| o.pack_required()),
         rate_limit: shared.config.rate_limit,
     };
+    let compressed = shared.config.compression_threshold.is_some();
     let result = tokio::select! {
         Ok(()) = logins.failure.changed() => Ok(()),
         result = read_play(&mut reader, &mut read_buf, &mut decoder, id, &events, &queue, handling) => result,
-        result = write_play(&mut writer, &mut write_buf, &mut encoder, &queue) => result,
+        result = write_play(&mut writer, &mut write_buf, &mut encoder, &queue, compressed) => result,
     };
     drop(queue);
     let _ = events.send(Event::Leave { conn: id });
@@ -1094,10 +1095,12 @@ async fn write_play(
     buf: &mut BytesMut,
     encoder: &mut FrameEncoder,
     queue: &queue::OutboundReceiver,
+    compressed: bool,
 ) -> Result<(), ConnError> {
     let mut next = tokio::time::timeout(CONFIG_TIMEOUT, queue.recv())
         .await
         .map_err(|_| ConnError::TimedOut)??;
+    let mut release = false;
     while let Some(body) = next {
         encoder.encode(&body, buf);
         // Batch whatever else is already queued into the same write.
@@ -1105,6 +1108,9 @@ async fn write_play(
             let Some(body) = queue.pop()? else { break };
             encoder.encode(&body, buf);
         }
+        // write_buf hides consumed capacity. Remember a large allocation
+        // even when the next batch fits in its small remaining tail.
+        release |= compressed && buf.capacity() > 128;
         while !buf.is_empty() {
             let written = tokio::time::timeout(WRITE_TIMEOUT, writer.write_buf(buf))
                 .await
@@ -1114,8 +1120,16 @@ async fn write_play(
             }
             queue.wrote()?;
         }
-        if buf.capacity() > 64 * 1024 {
+        if release {
+            next = queue.pop()?;
+            if next.is_some() {
+                continue;
+            }
+        }
+        // Uncompressed chunks benefit from reusing storage across bursts.
+        if release || buf.capacity() > 64 * 1024 {
             *buf = BytesMut::new();
+            release = false;
         }
         next = queue.recv().await?;
     }
@@ -1874,6 +1888,33 @@ mod tests {
             server.await.unwrap(),
             Err(ConnError::Kicked(PACKET_ERROR))
         ));
+    }
+
+    #[tokio::test]
+    async fn only_compressed_connections_release_a_burst_with_a_small_tail() {
+        for compressed in [false, true] {
+            let (send, queue) = queue::play_channel();
+            let mut encoder = FrameEncoder::default();
+            if compressed {
+                // Keep the first frame large enough to fill a batch.
+                encoder.enable_compression(128 * 1024);
+            }
+            send.send(Bytes::from(vec![1; 64 * 1024]));
+            send.send(Bytes::from_static(b"tail"));
+            drop(send);
+
+            let mut buf = BytesMut::with_capacity(64 * 1024 + 64);
+            write_play(
+                &mut tokio::io::sink(),
+                &mut buf,
+                &mut encoder,
+                &queue,
+                compressed,
+            )
+            .await
+            .unwrap();
+            assert_eq!(buf.capacity() == 0, compressed);
+        }
     }
 
     #[tokio::test]
