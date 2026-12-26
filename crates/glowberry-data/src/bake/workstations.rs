@@ -1,4 +1,4 @@
-//! The join packet and the server's two indexes use the same recipe order.
+//! The join packet and server agree on recipe order for each input.
 //! Keep the ingredients once, in the book, including gaps in smithing recipes.
 
 use std::collections::BTreeSet;
@@ -12,6 +12,7 @@ use crate::{ItemId, generation::Generation};
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(crate) struct Stations {
+    pub cuts_by_item: u32,
     pub cuts: Span<Output>,
     pub smithing: Span<Output>,
     pub update: Span<u8>,
@@ -20,7 +21,8 @@ pub(crate) struct Stations {
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(crate) struct Output {
-    pub recipe: u16,
+    /// Book index, or the input item id for cuts sorted by item.
+    pub key: u16,
     /// A count of zero denotes a trim pattern instead of a fixed result.
     pub id: u16,
     pub count: u16,
@@ -29,6 +31,7 @@ pub(crate) struct Output {
 #[derive(Default)]
 pub(super) struct Builder {
     cuts: Vec<Output>,
+    literal_inputs: Vec<ItemId>,
     smithing: Vec<Output>,
     sets: [BTreeSet<ItemId>; 3],
     displays: Vec<u8>,
@@ -95,10 +98,17 @@ impl Builder {
             }
             (item.0, count as u16)
         };
-        let output = Output { recipe, id, count };
+        let output = Output {
+            key: recipe,
+            id,
+            count,
+        };
         if stone {
             let input = &doc["ingredient"];
-            items(ids.tags, input).ok_or_else(invalid)?;
+            let inputs = items(ids.tags, input).ok_or_else(invalid)?;
+            if input.as_str().is_some_and(|name| !name.starts_with('#')) {
+                self.literal_inputs.push(inputs[0]);
+            }
             ids.write_ingredient_selection(&mut self.displays, input);
             ids.result_display(&mut self.displays, result)
                 .ok_or_else(invalid)?;
@@ -117,7 +127,7 @@ impl Builder {
         Ok(())
     }
 
-    pub(super) fn finish(self, out: &mut Writer) -> Stations {
+    pub(super) fn finish(mut self, out: &mut Writer) -> Stations {
         let mut update = Vec::new();
         varint(&mut update, self.sets.len() as u32);
         for (key, set) in [
@@ -136,7 +146,17 @@ impl Builder {
         }
         varint(&mut update, self.cuts.len() as u32);
         update.extend_from_slice(&self.displays);
+        // Tags and lists can overlap other inputs, so keep the whole book in
+        // display order in that case. Otherwise a stable sort preserves button ids.
+        let cuts_by_item = self.literal_inputs.len() == self.cuts.len();
+        if cuts_by_item {
+            for (cut, input) in self.cuts.iter_mut().zip(self.literal_inputs) {
+                cut.key = input.0;
+            }
+            self.cuts.sort_by_key(|cut| cut.key);
+        }
         Stations {
+            cuts_by_item: cuts_by_item.into(),
             cuts: out.slice(&self.cuts),
             smithing: out.slice(&self.smithing),
             update: out.slice(&update),

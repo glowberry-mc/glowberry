@@ -293,16 +293,25 @@ pub fn workstation_update() -> &'static [u8] {
 
 pub fn stonecutting(item: ItemId) -> impl Iterator<Item = (ItemId, i32)> {
     let book = crate::recipe_book::book();
-    let records = book.slice(book.recipes);
-    book.slice(book.stations.cuts)
-        .iter()
-        .filter_map(move |cut| {
-            let pattern = records[usize::from(cut.recipe)].pattern;
+    let cuts = book.slice(book.stations.cuts);
+    let (cuts, records) = if book.stations.cuts_by_item != 0 {
+        let start = cuts.partition_point(|cut| cut.key < item.0);
+        (&cuts[start..], None)
+    } else {
+        (cuts, Some(book.slice(book.recipes)))
+    };
+    cuts.iter()
+        .take_while(move |cut| records.is_some() || cut.key == item.0)
+        .filter(move |cut| {
+            let Some(records) = records else {
+                return true;
+            };
+            let pattern = records[usize::from(cut.key)].pattern;
             book.slice(pattern)[0]
                 .decode(book.image())
                 .matches(Some(item))
-                .then_some((ItemId(cut.id), i32::from(cut.count)))
         })
+        .map(|cut| (ItemId(cut.id), i32::from(cut.count)))
 }
 
 pub enum SmithingResult {
@@ -316,13 +325,13 @@ fn smithing() -> impl Iterator<Item = ([Ingredient; 3], u16, SmithingResult)> {
     book.slice(book.stations.smithing)
         .iter()
         .map(move |output| {
-            let pattern = book.slice(records[usize::from(output.recipe)].pattern);
+            let pattern = book.slice(records[usize::from(output.key)].pattern);
             let inputs = std::array::from_fn(|i| pattern[i].decode(book.image()));
             let result = match output.count {
                 0 => SmithingResult::Trim(output.id),
                 count => SmithingResult::Transform(ItemId(output.id), i32::from(count)),
             };
-            (inputs, output.recipe, result)
+            (inputs, output.key, result)
         })
 }
 
