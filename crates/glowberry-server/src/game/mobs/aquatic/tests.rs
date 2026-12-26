@@ -218,6 +218,10 @@ fn swimming_drag_air_and_flops_match_vanilla() {
     assert_eq!(count, 10);
 }
 
+pub(in crate::game::mobs) fn shore() -> Option<String> {
+    std::env::var_os("GLOWBERRY_SHORE_TRACE").map(|path| std::fs::read_to_string(path).unwrap())
+}
+
 /// A wildlife recording by the name of the probe mode that made it.
 pub(in crate::game::mobs) fn recording(mode: &str) -> Option<String> {
     let folder = std::path::PathBuf::from(std::env::var_os("GLOWBERRY_WILDLIFE_TRACE")?);

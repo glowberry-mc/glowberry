@@ -529,7 +529,7 @@ fn a_tempted_frog_stops_short_of_the_player() {
 }
 
 /// Whether `kind`'s egg, used on an adult, brings a young one.
-fn hatches(game: &mut Game, kind: &str) -> bool {
+fn hatch(game: &mut Game, kind: &str) -> Option<Slot> {
     game.entities.remove_where(|_, _| true);
     let name = format!("minecraft:{kind}");
     let slot = game.summon(&name, CENTRE, Compound::new()).unwrap();
@@ -541,16 +541,43 @@ fn hatches(game: &mut Game, kind: &str) -> bool {
     game.players[0].inventory.set_slot(hand, egg);
     game.interact_mob(0, id, Hand::Main);
     let around = game.entities.mob(slot).bbox();
-    let mut young = false;
+    let mut young = None;
     game.entities.visit_sections(&around, |other| {
-        young |= other.is_mob() && game.entities.mob(other).age < 0;
+        if other.is_mob() && game.entities.mob(other).age < 0 {
+            young = Some(other);
+        }
     });
     let left = game.players[0].inventory.slot(hand).count();
-    if young {
+    if young.is_some() {
         assert_eq!(left, 2, "{kind}");
     }
     game.close_open_container(0, false);
     young
+}
+
+#[test]
+fn shore_foals_match_their_eggs() {
+    let Some(text) = super::super::aquatic::tests::shore() else {
+        return;
+    };
+    let (_dir, mut game) = arena();
+    rule(&mut game, "minecraft:spawn_mobs", false);
+    let _packets = join_probe(&mut game, CENTRE);
+    game.players[0].game_mode = GameMode::Survival;
+    game.players[0].awaiting_teleport = None;
+    let mut checked = 0;
+    for row in text.lines().filter(|l| l.starts_with("foal ")) {
+        let f: Vec<_> = row.split_whitespace().collect();
+        let slot = hatch(&mut game, f[1]).unwrap();
+        let foal = game.entities.mob(slot);
+        assert_eq!(foal.type_id.name(), format!("minecraft:{}", f[2]));
+        assert_eq!(foal.age, f[4].parse::<i32>().unwrap());
+        for (size, reference) in foal.dimensions().into_iter().zip(&f[5..]) {
+            assert_eq!(size as f32, reference.parse::<f32>().unwrap(), "{row}");
+        }
+        checked += 1;
+    }
+    assert_eq!(checked, 3);
 }
 
 #[test]
@@ -559,13 +586,15 @@ fn only_kinds_with_a_young_form_take_their_own_egg() {
     let _packets = join_probe(&mut game, CENTRE);
     game.players[0].game_mode = GameMode::Survival;
     game.players[0].awaiting_teleport = None;
-    assert!(!hatches(&mut game, "frog"));
-    assert!(hatches(&mut game, "turtle"));
+    rule(&mut game, "minecraft:spawn_mobs", false);
+    assert!(hatch(&mut game, "frog").is_none());
+    for kind in ["turtle", "mule", "skeleton_horse", "zombie_horse"] {
+        assert!(hatch(&mut game, kind).is_some(), "{kind}");
+    }
     let Some(text) = recording("sea-life-feeding") else {
         return;
     };
     let mut checks = 0;
-    let mut gaps = Vec::new();
     for f in text.lines().map(|l| l.split(' ').collect::<Vec<_>>()) {
         let known = |name: &str| {
             glowberry_data::EntityTypeId::from_name(&format!("minecraft:{name}"))
@@ -573,13 +602,14 @@ fn only_kinds_with_a_young_form_take_their_own_egg() {
         };
         if f[0] == "egg" && known(f[1]) {
             checks += 1;
-            if hatches(&mut game, f[1]) != (f[4] == "[young]") {
-                gaps.push(f[1]);
-            }
+            assert_eq!(
+                hatch(&mut game, f[1]).is_some(),
+                f[4] == "[young]",
+                "{}",
+                f[1]
+            );
         }
     }
-    // These have foals in vanilla that Glowberry leaves out so far.
-    assert_eq!(gaps, ["mule", "skeleton_horse", "zombie_horse"]);
     assert!(checks > 50, "{checks}");
 }
 

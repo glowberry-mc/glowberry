@@ -314,9 +314,8 @@ fn a_cat_breaks_a_dive_and_daylight_burns_the_phantom() {
     game.fly_phantom(bird);
     assert_eq!(game.entities.mob(bird).goal_target, 0);
     game.world.set_day_time(6000);
-    let hostile = game.entities.mob(bird).ty.hostile.as_ref().unwrap();
     for _ in 0..300 {
-        game.tick_hostile_fire(bird, hostile);
+        game.tick_exposed_fire(bird);
         if game.entities.mob(bird).fire > 0 {
             return;
         }
@@ -809,5 +808,45 @@ fn only_magic_calls_silverfish_without_an_attacker() {
             .unwrap();
         assert!(game.damage_mob(slot, 1., source, None, 0, false));
         assert_eq!(game.entities.mob(slot).state[0], wait);
+    }
+}
+
+#[test]
+fn shore_zombie_horses_need_body_armour_in_daylight() {
+    use super::{aquatic::tests::Sample, dolphin::tests::group, frog::tests::run};
+    use crate::loot::farm_stack;
+
+    let Some(text) = super::aquatic::tests::shore() else {
+        return;
+    };
+    let (_dir, mut game) = super::frog::tests::arena();
+    for ((how, _), lines) in group(&text, "sun", 1) {
+        game.world
+            .set_day_time(if how == "night" { 18000 } else { 6000 });
+        let mut times = Sample::default();
+        for f in lines {
+            game.entities.remove_where(|_, _| true);
+            let slot = game
+                .summon("minecraft:zombie_horse", [8.5, 80., 8.5], Compound::new())
+                .unwrap();
+            let horse = game.entities.mob_mut(slot);
+            horse.no_ai = true;
+            match how {
+                "helmet" => horse.equip_loot("head", &farm_stack("iron_helmet", 1)),
+                "armour" => horse.equip_loot("body", &farm_stack("iron_horse_armor", 1)),
+                "saddle" => horse.equip_loot("saddle", &farm_stack("saddle", 1)),
+                _ => {}
+            }
+            let ticks = (1..=160).find(|_| {
+                run(&mut game, slot);
+                game.entities.mob(slot).fire > 0
+            });
+            if let Some(t) = ticks {
+                assert_eq!(game.entities.mob(slot).fire, 160);
+                assert_ne!(f[4], "0", "{how} lit at {t}");
+            }
+            times.record(f64::from(ticks.unwrap_or(160)), f[3].parse().unwrap());
+        }
+        times.compare(how, 0., 15.);
     }
 }
