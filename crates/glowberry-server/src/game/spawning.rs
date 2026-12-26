@@ -62,6 +62,82 @@ impl Anchor {
     }
 }
 
+#[derive(Clone, Copy)]
+enum AnchorOrder {
+    Unsorted,
+    X,
+    Z,
+}
+
+impl AnchorOrder {
+    fn prepare(anchors: &mut [Anchor]) -> Self {
+        // For small groups a linear scan costs less than two binary searches.
+        if anchors.len() < 32 {
+            return Self::Unsorted;
+        }
+        let mut min = anchors[0].centre;
+        let mut max = min;
+        for anchor in &*anchors {
+            let p = anchor.centre;
+            min.x = min.x.min(p.x);
+            min.z = min.z.min(p.z);
+            max.x = max.x.max(p.x);
+            max.z = max.z.max(p.z);
+        }
+        let (x, z) = (max.x - min.x, max.z - min.z);
+        if x.max(z) <= 2 * CAP_RADIUS {
+            return Self::Unsorted;
+        }
+        if x >= z {
+            anchors.sort_unstable_by_key(|a| a.centre.x);
+            Self::X
+        } else {
+            anchors.sort_unstable_by_key(|a| a.centre.z);
+            Self::Z
+        }
+    }
+
+    fn nearby(self, anchors: &[Anchor], chunk: ChunkPos) -> Option<Nearby> {
+        // A player just inside the circle can be eight chunks away on either
+        // side. Keep both endpoints and test the exact distance below.
+        let bounds = |key: fn(ChunkPos) -> i32| {
+            let c = key(chunk);
+            let start = anchors.partition_point(|a| key(a.centre) < c - CAP_RADIUS);
+            let len = anchors[start..].partition_point(|a| key(a.centre) <= c + CAP_RADIUS);
+            start..start + len
+        };
+        let mut range = match self {
+            Self::Unsorted => 0..anchors.len(),
+            Self::X => bounds(|p| p.x),
+            Self::Z => bounds(|p| p.z),
+        };
+        let first = range.find(|&i| anchors[i].in_range(chunk))?;
+        Some(Nearby {
+            chunk,
+            first,
+            end: range.end,
+        })
+    }
+}
+
+// The first matching player is often enough for every category. Only look
+// for another when that player's cap is full.
+struct Nearby {
+    chunk: ChunkPos,
+    first: usize,
+    end: usize,
+}
+
+impl Nearby {
+    fn open(&self, anchors: &[Anchor], category: Category) -> bool {
+        let open = |anchor: &Anchor| anchor.counts[category as usize] < category.cap();
+        open(&anchors[self.first])
+            || anchors[self.first + 1..self.end]
+                .iter()
+                .any(|a| open(a) && a.in_range(self.chunk))
+    }
+}
+
 #[derive(Default)]
 struct Density(Vec<(i64, f64)>);
 
@@ -150,10 +226,11 @@ impl Cycle {
         }
     }
 
+    #[cfg(test)]
     fn local_open(&self, chunk: ChunkPos, category: Category) -> bool {
-        self.anchors.iter().any(|anchor| {
-            anchor.in_range(chunk) && anchor.counts[category as usize] < category.cap()
-        })
+        AnchorOrder::Unsorted
+            .nearby(&self.anchors, chunk)
+            .is_some_and(|nearby| nearby.open(&self.anchors, category))
     }
 
     fn count_local(&mut self, chunk: ChunkPos, category: usize, count: u32) {
@@ -477,11 +554,17 @@ impl Cycle {
     ) {
         let shade = current_shade(world.terrain);
         let spawn = world.terrain.spawn().pos.map(|axis| f64::from(axis) + 0.5);
+        // Only the anchors may move. The cap set and shuffled chunks determine RNG order.
+        let order = AnchorOrder::prepare(&mut self.anchors);
         for i in 0..self.candidates.len() {
             let chunk = self.candidates[i];
+            // A pack can change counts, but the players stay put throughout this pass.
+            let Some(nearby) = order.nearby(&self.anchors, chunk) else {
+                continue;
+            };
             for category in Category::ALL {
                 let index = category as usize;
-                if total[index] >= caps[index] || !self.local_open(chunk, category) {
+                if total[index] >= caps[index] || !nearby.open(&self.anchors, category) {
                     continue;
                 }
                 let added = self.try_chunk(world, chunk, category, shade, spawn, simulation);
@@ -1185,6 +1268,50 @@ impl Game {
                     [pos.x as f64 + 0.5, pos.y as f64, pos.z as f64 + 0.5],
                     glowberry_nbt::Compound::new(),
                 );
+            }
+        }
+    }
+}
+
+#[test]
+fn nearby_caps_match_a_full_scan_as_counts_change() {
+    for swap in [false, true] {
+        let mut anchors = (0..64)
+            .map(|i| {
+                let x = f64::from((i * 23 % 64 - 32) * 80) + 7.75;
+                let z = f64::from(i % 3 * 16 - 24);
+                let (x, z) = if swap { (z, x) } else { (x, z) };
+                Anchor {
+                    at: [x, 64.0, z],
+                    centre: ChunkPos::containing(x, z),
+                    counts: [0; Category::ALL.len()],
+                }
+            })
+            .collect::<Vec<_>>();
+        let order = AnchorOrder::prepare(&mut anchors);
+        for x in -170..=170 {
+            let chunk = if swap {
+                ChunkPos { x: -1, z: x }
+            } else {
+                ChunkPos { x, z: -1 }
+            };
+            let nearby = order.nearby(&anchors, chunk);
+            let category = Category::Monster;
+            let index = category as usize;
+            for anchor in &mut anchors {
+                anchor.counts[index] = 0;
+            }
+            loop {
+                let expected = anchors
+                    .iter()
+                    .position(|a| a.in_range(chunk) && a.counts[index] < category.cap());
+                assert_eq!(
+                    nearby.as_ref().is_some_and(|n| n.open(&anchors, category)),
+                    expected.is_some(),
+                    "{chunk:?}"
+                );
+                let Some(i) = expected else { break };
+                anchors[i].counts[index] = category.cap();
             }
         }
     }
