@@ -95,6 +95,13 @@ impl Game {
             cart.sync.impulse = false;
             return;
         }
+        // The client follows the seat. Never replay a passenger's path after dismount.
+        let riding = cart.vehicle != 0;
+        if riding {
+            cart.steps.clear();
+            cart.sync.base = cart.pos;
+            cart.sync.velocity = cart.velocity;
+        }
         let impulse = std::mem::take(&mut cart.sync.impulse);
         if !impulse && !cart.sync.dirty && cart.age % UPDATE_INTERVAL != 1 {
             return;
@@ -106,7 +113,7 @@ impl Game {
             out.push(metadata(cart));
         }
         let sync = &mut cart.sync;
-        if improved {
+        if improved && !riding {
             if cart.steps.is_empty() && (refresh || impulse) {
                 cart.steps.push(play::CartStep {
                     position: cart.pos,
@@ -128,7 +135,7 @@ impl Game {
         } else {
             use super::super::riding::PositionUpdate;
             let turned = cart.rotation.map(play::pack_angle) != sync.rotation.map(play::pack_angle);
-            let update = if refresh || cart.pos != sync.base || turned {
+            let update = if !riding && (refresh || cart.pos != sync.base || turned) {
                 PositionUpdate::Relative
             } else {
                 PositionUpdate::Skip

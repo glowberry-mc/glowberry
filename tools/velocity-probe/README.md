@@ -247,6 +247,16 @@ the cart or its mount. A cart that comes off before its own place in the
 tick list gets another turn there. The last four plots check furnace fuel,
 hopper activation, the TNT fuse and the spawner delay.
 
+The `sibling` rows check that an earlier passenger can dismount a cart
+or teleport a player before their seat comes up. The cart gets just its
+ordinary turn later that tick. The `riding` rows follow a chest cart on
+a moving cart for five ticks. A passenger can slow a standard cart. On
+improved rails it never blocks its mount, even when placed just ahead
+of it. On the ground both modes allow a push. Neither sends the rider's
+temporary path to viewers. The `unseat` rows measure the fall distance
+a TNT cart builds up on a stationary pig over 80 ticks. It explodes on
+landing in both modes.
+
 ## Boats and rafts
 
 Run the recorder with Java 25 in a fresh directory outside Git.

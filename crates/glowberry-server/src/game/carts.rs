@@ -303,6 +303,7 @@ impl Game {
                     && other.pool() == CARTS
                     && let Some(bounds) = self.entities.bounds(other)
                     && intersects(&area, &bounds)
+                    && self.entities.root(slot) != self.entities.root(other)
                 {
                     obstacles.push(bounds);
                 }
@@ -347,7 +348,7 @@ impl Game {
             }
             cart.sync.dirty = true;
         }
-        self.cart_contacts(slot, limit.is_some(), path.contacts);
+        self.cart_contacts(slot, limit.is_some(), path.contacts, path.off_rail);
         let bounds = self.entities.cart(slot).bounds();
         let mut detectors = path.detectors;
         let y = pos[1].floor() as i32;
@@ -489,7 +490,7 @@ impl Game {
 }
 
 impl Game {
-    fn cart_contacts(&mut self, slot: Slot, improved: bool, contacts_per_cart: u8) {
+    fn cart_contacts(&mut self, slot: Slot, improved: bool, contacts_per_cart: u8, off_rail: bool) {
         let cart = self.entities.cart(slot);
         let (id, pos) = (cart.id, cart.pos);
         let reach = |margin: f64| {
@@ -508,7 +509,8 @@ impl Game {
             if other != slot
                 && (other.pool() == CARTS || other.is_mob())
                 && !self.entities.removed(other)
-                && self.entities.parent(other).is_none()
+                && (self.entities.parent(other).is_none()
+                    || other.pool() == CARTS && self.entities.cart(other).vehicle == id)
                 && self
                     .entities
                     .bounds(other)
@@ -546,43 +548,24 @@ impl Game {
                 }
                 continue;
             }
-            if !self.entities_may_push(slot, other) {
-                continue;
-            }
-            let Some(push) = super::push::cart_impulse(pos, other_pos) else {
-                continue;
-            };
-            if improved && contacts_per_cart == 0 {
-                continue;
-            }
             let other_cart = self.entities.cart(other);
-            let (engine, other_engine) =
-                (cart.kind == Kind::Furnace, other_cart.kind == Kind::Furnace);
-            let mut a = cart.velocity;
-            let mut b = other_cart.velocity;
-            if !improved {
-                let yaw = f64::from(cart.rotation[0]).to_radians();
-                let [dx, dz] = [other_pos[0] - pos[0], other_pos[2] - pos[2]];
-                if (dx * yaw.cos() + dz * yaw.sin()).abs() < 0.8 * dx.hypot(dz) {
-                    continue;
-                }
+            if cart.vehicle == other_cart.id || !self.entities_may_push(slot, other) {
+                continue;
             }
-            for (i, force) in [0, 2].into_iter().zip(push) {
-                let (u, v) = (a[i], b[i]);
-                (a[i], b[i]) = match (engine, other_engine) {
-                    (true, false) => (u * 0.95, v * 0.2 + u + force),
-                    (false, true) => (u * 0.2 + v - force, v * 0.95),
-                    _ if improved => (u, (0..contacts_per_cart).fold(v, |v, _| v * 0.7 + force)),
-                    _ => (
-                        u * 0.2 + (u + v) * 0.5 - force,
-                        v * 0.2 + (u + v) * 0.5 + force,
-                    ),
+            if other_cart.vehicle == id {
+                // The mount initiates the contact, but its passenger supplies
+                // the facing for the standard impulse.
+                let pushes = if improved {
+                    off_rail && cart.kind == Kind::Rideable
+                } else {
+                    fast_rideable
                 };
+                if pushes {
+                    self.push_cart(other, slot, improved, 1);
+                }
+            } else if !improved || contacts_per_cart != 0 {
+                self.push_cart(slot, other, improved, contacts_per_cart);
             }
-            self.entities.cart_mut(slot).velocity = a;
-            self.entities.cart_mut(other).velocity = b;
-            self.entities.cart_mut(slot).sync.impulse = true;
-            self.entities.cart_mut(other).sync.impulse = true;
         }
         if improved {
             return;
@@ -608,5 +591,41 @@ impl Game {
                 cart.velocity[2] -= z;
             }
         }
+    }
+
+    fn push_cart(&mut self, slot: Slot, other: Slot, improved: bool, contacts_per_cart: u8) {
+        let cart = self.entities.cart(slot);
+        let pos = cart.pos;
+        let other_cart = self.entities.cart(other);
+        let other_pos = other_cart.pos;
+        let Some(push) = super::push::cart_impulse(pos, other_pos) else {
+            return;
+        };
+        let (engine, other_engine) = (cart.kind == Kind::Furnace, other_cart.kind == Kind::Furnace);
+        let mut a = cart.velocity;
+        let mut b = other_cart.velocity;
+        if !improved {
+            let yaw = f64::from(cart.rotation[0]).to_radians();
+            let [dx, dz] = [other_pos[0] - pos[0], other_pos[2] - pos[2]];
+            if (dx * yaw.cos() + dz * yaw.sin()).abs() < 0.8 * dx.hypot(dz) {
+                return;
+            }
+        }
+        for (i, force) in [0, 2].into_iter().zip(push) {
+            let (u, v) = (a[i], b[i]);
+            (a[i], b[i]) = match (engine, other_engine) {
+                (true, false) => (u * 0.95, v * 0.2 + u + force),
+                (false, true) => (u * 0.2 + v - force, v * 0.95),
+                _ if improved => (u, (0..contacts_per_cart).fold(v, |v, _| v * 0.7 + force)),
+                _ => (
+                    u * 0.2 + (u + v) * 0.5 - force,
+                    v * 0.2 + (u + v) * 0.5 + force,
+                ),
+            };
+        }
+        self.entities.cart_mut(slot).velocity = a;
+        self.entities.cart_mut(other).velocity = b;
+        self.entities.cart_mut(slot).sync.impulse = true;
+        self.entities.cart_mut(other).sync.impulse = true;
     }
 }

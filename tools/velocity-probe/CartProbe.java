@@ -73,6 +73,21 @@ public class CartProbe {
         return BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).getPath();
     }
 
+    static ServerPlayer player(ServerLevel world, String name) {
+        var profile = new GameProfile(UUID.randomUUID(), name);
+        var player = new ServerPlayer(world.getServer(), world, profile, ClientInformation.createDefault()) {
+            @Override public Vec3 getKnownMovement() { return getDeltaMovement(); }
+        };
+        player.connection = new ServerGamePacketListenerImpl(world.getServer(), new Connection(PacketFlow.SERVERBOUND),
+                player, CommonListenerCookie.createInitial(profile, false)) {
+            @Override public void send(Packet<?> packet) {}
+        };
+        player.setPos(8.5, 100, 4.5);
+        world.addNewPlayer(player);
+        player.connection.handleAcceptPlayerLoad(new net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket());
+        return player;
+    }
+
     static void record(ServerLevel world, PrintWriter out) throws Exception {
         world.setChunkForced(0, 0, true);
         var tasks = GameTestServer.class.getDeclaredMethod("waitUntilNextTick");
@@ -90,17 +105,7 @@ public class CartProbe {
             world.tick(() -> true);
             if (System.nanoTime() >= deadline) throw new IllegalStateException("Chunk never started ticking");
         }
-        var profile = new GameProfile(UUID.randomUUID(), "Passenger");
-        var player = new ServerPlayer(world.getServer(), world, profile, ClientInformation.createDefault()) {
-            @Override public Vec3 getKnownMovement() { return getDeltaMovement(); }
-        };
-        player.connection = new ServerGamePacketListenerImpl(world.getServer(), new Connection(PacketFlow.SERVERBOUND),
-                player, CommonListenerCookie.createInitial(profile, false)) {
-            @Override public void send(Packet<?> packet) {}
-        };
-        player.setPos(8.5, 100, 4.5);
-        world.addNewPlayer(player);
-        player.connection.handleAcceptPlayerLoad(new net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket());
+        var player = player(world, "Passenger");
         var server = world.getServer();
         var data = server.getWorldData();
         for (long seed : new long[]{1, 2, 3, 4, 5, 42, 1234, -1188166040713153105L}) {
@@ -117,6 +122,7 @@ public class CartProbe {
         }
         commands(world, out);
         passengers(world, player, out);
+        siblings(world, player, out);
         for (String kind : List.of("minecart", "chest_minecart", "hopper_minecart", "furnace_minecart",
                 "tnt_minecart", "command_block_minecart", "spawner_minecart")) {
             var cart = summon(world, kind, "4.5 100 8.5");
@@ -136,6 +142,7 @@ public class CartProbe {
             if (world.enabledFeatures().contains(FeatureFlags.MINECART_IMPROVEMENTS) != improved)
                 throw new AssertionError("feature flag");
             player.setPos(15, 100, 1);
+            ridingMotion(world, out, improved);
             falls(world, out, improved);
             pickups(world, out, improved);
             for (String shape : List.of("flat", "fast", "corner", "up", "down", "boost", "brake",
@@ -295,6 +302,78 @@ public class CartProbe {
             clearItems(world);
         }
         world.setBlock(mark, Blocks.AIR.defaultBlockState(), 18);
+    }
+
+    static void siblings(ServerLevel world, ServerPlayer first, PrintWriter out) {
+        var server = world.getServer();
+        var second = player(world, "Bob");
+        for (boolean player : List.of(false, true)) {
+            int y = player ? 104 : 100;
+            var rail = new BlockPos(4, y, 8);
+            world.setBlock(rail.below(), Blocks.REDSTONE_BLOCK.defaultBlockState(), 18);
+            server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
+                "setblock 4 " + y + " 8 activator_rail[shape=east_west,powered=true] strict");
+            var base = player ? summon(world, "happy_ghast", "6.2 100 8.5 {NoAI:1b,NoGravity:1b,Rotation:[0f,0f]}")
+                              : summon(world, "oak_boat", "4.5 100 8.5");
+            if (player) first.startRiding(base, true, false);
+            String command = player ? "tp @e[name=Bob] 12 100 12" : "ride @e[tag=sib,limit=1] dismount";
+            var cart = summon(world, "command_block_minecart", "4.5 " + y + " 8.5 {Command:'" + command + "'}");
+            Entity sibling = player ? second : summon(world, "chest_minecart", "4.5 100 8.5 {Tags:[sib]}");
+            if (!cart.startRiding(base, true, false) || !sibling.startRiding(base, true, false))
+                throw new AssertionError("missing seat");
+            for (int tick = 1; tick <= 4; tick++) world.tick(() -> true);
+            out.printf("sibling %b %b %s%n", player, sibling.isPassenger(),
+                player ? sibling.getX() : sibling.tickCount);
+            first.stopRiding();
+            sibling.stopRiding();
+            sibling.discard();
+            cart.discard();
+            base.discard();
+            world.setBlock(rail, Blocks.AIR.defaultBlockState(), 18);
+            world.setBlock(rail.below(), Blocks.AIR.defaultBlockState(), 18);
+        }
+    }
+
+    static void ridingMotion(ServerLevel world, PrintWriter out, boolean improved) {
+        for (String course : List.of("rail", "offset", "ground")) {
+            boolean track = !course.equals("ground");
+            for (int x = 3; x <= 10; x++) {
+                world.setBlock(new BlockPos(x, 99, 8), Blocks.STONE.defaultBlockState(), 18);
+                world.setBlock(new BlockPos(x, 100, 8), Blocks.AIR.defaultBlockState(), 18);
+                if (track) world.getServer().getCommands().performPrefixedCommand(
+                    world.getServer().createCommandSourceStack(), "setblock " + x + " 100 8 rail[shape=east_west] strict");
+            }
+            var base = summon(world, "minecart", "4.5 100 8.5");
+            var rider = summon(world, "chest_minecart", "4.5 100 8.5");
+            if (!rider.startRiding(base, true, false)) throw new AssertionError("cart");
+            // A passenger still in front of its mount when the mount moves.
+            if (course.equals("offset")) rider.setPos(5.6, 100, 8.5);
+            var packets = new java.io.StringWriter();
+            var type = rider.getType();
+            var tracker = new ServerEntity(world, rider, UpdateInterval.periodic(type.updateInterval()),
+                type.trackDeltas(), new Viewer(new PrintWriter(packets), world));
+            base.setDeltaMovement(0.4, 0, 0);
+            for (int tick = 1; tick <= 5; tick++) {
+                world.tickNonPassenger(base);
+                tracker.sendChanges();
+                out.printf("riding %b %s %d %s %s %s %s %s %d%n", improved, course, tick,
+                    base.getX(), base.getDeltaMovement().x, rider.getX(), rider.getY(),
+                    rider.fallDistance, packets.toString().lines().count());
+                packets.getBuffer().setLength(0);
+            }
+            rider.discard();
+            base.discard();
+        }
+        var pig = summon(world, "pig", "4.5 100 8.5 {NoAI:1b}");
+        var tnt = summon(world, "tnt_minecart", "4.5 100 8.5");
+        if (!tnt.startRiding(pig, true, false)) throw new AssertionError("pig");
+        for (int tick = 1; tick <= 80; tick++) world.tickNonPassenger(pig);
+        double fall = tnt.fallDistance;
+        tnt.stopRiding();
+        for (int tick = 1; tick <= 12 && !tnt.isRemoved() && !tnt.onGround(); tick++) world.tickNonPassenger(tnt);
+        out.printf("unseat %b %s %b %b%n", improved, fall, tnt.isRemoved(), tnt.onGround());
+        tnt.discard();
+        pig.discard();
     }
 
     static void falls(ServerLevel world, PrintWriter out, boolean improved) {
