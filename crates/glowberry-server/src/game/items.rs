@@ -290,7 +290,7 @@ impl Game {
             }
             match slot.pool() {
                 ITEMS => {
-                    for body in changes(self.entities.item_mut(slot)) {
+                    for body in changes(self.entities.item_mut(slot), has_viewers) {
                         self.broadcast_entity(id, body);
                     }
                 }
@@ -554,55 +554,57 @@ fn stack_data(item: &DroppedItem) -> Bytes {
 /// The packets that bring viewers up to date with an item this tick, as
 /// vanilla's entity tracker sends them: every 20 ticks, or at once after a
 /// sharp change or a new stack.
-fn changes(item: &mut DroppedItem) -> Vec<Bytes> {
-    let mut out = Vec::new();
+fn changes(item: &mut DroppedItem, has_viewers: bool) -> smallvec::SmallVec<[Bytes; 3]> {
+    let mut out = smallvec::SmallVec::new();
     let sync = &mut item.sync;
-    let due = sync.urgent || sync.ticks.is_multiple_of(20) || sync.stack_changed;
+    let ticks = sync.ticks;
     sync.ticks += 1;
-    if due {
-        let stack_changed = std::mem::take(&mut sync.stack_changed);
-        sync.urgent = false;
-        sync.since_teleport += 1;
-        let moved: f64 = (0..3).map(|i| (item.pos[i] - sync.base[i]).powi(2)).sum();
-        // Counted before this tick's increment, as vanilla counts it.
-        let send_position = moved >= MIN_MOVE_SQ || (sync.ticks - 1).is_multiple_of(60);
-        let movement = if sync.since_teleport > 400 || sync.on_ground != item.on_ground {
-            sync.on_ground = item.on_ground;
-            sync.since_teleport = 0;
-            Some(position_sync(
-                item.id,
-                item.pos,
-                [item.yaw, item.pitch],
-                item.on_ground,
-            ))
-        } else if send_position {
-            Some(match relative_move(sync.base, item.pos) {
-                Some(delta) => encode(&play::MoveEntityPos {
-                    entity_id: item.id,
-                    delta: play::PositionDelta::Linear(delta),
-                    on_ground: item.on_ground,
-                }),
-                None => position_sync(item.id, item.pos, [item.yaw, item.pitch], item.on_ground),
+    if !sync.urgent && !ticks.is_multiple_of(20) && !sync.stack_changed {
+        return out;
+    }
+
+    // Pairing starts from the last due update, even if nobody saw it.
+    let stack_changed = std::mem::take(&mut sync.stack_changed);
+    sync.urgent = false;
+    sync.since_teleport += 1;
+    let absolute = sync.since_teleport > 400 || sync.on_ground != item.on_ground;
+    if absolute {
+        sync.on_ground = item.on_ground;
+        sync.since_teleport = 0;
+    }
+    let base = sync.base;
+    let position = absolute || ticks.is_multiple_of(60) || moved(base, item.pos);
+    if position {
+        sync.base = item.pos;
+    }
+    let motion = velocity_changed(sync.velocity, item.vel);
+    if motion {
+        sync.velocity = item.vel;
+    }
+    if !has_viewers {
+        return out;
+    }
+
+    if motion {
+        out.push(encode(&play::SetEntityMotion {
+            entity_id: item.id,
+            velocity: item.vel,
+        }));
+    }
+    if position {
+        let packet = if !absolute && let Some(delta) = relative_move(base, item.pos) {
+            encode(&play::MoveEntityPos {
+                entity_id: item.id,
+                delta: play::PositionDelta::Linear(delta),
+                on_ground: item.on_ground,
             })
         } else {
-            None
+            position_sync(item.id, item.pos, [item.yaw, item.pitch], item.on_ground)
         };
-
-        let velocity = item.vel;
-        if velocity_changed(sync.velocity, velocity) {
-            sync.velocity = velocity;
-            out.push(encode(&play::SetEntityMotion {
-                entity_id: item.id,
-                velocity,
-            }));
-        }
-        if let Some(movement) = movement {
-            out.push(movement);
-            sync.base = item.pos;
-        }
-        if stack_changed {
-            out.push(stack_data(item));
-        }
+        out.push(packet);
+    }
+    if stack_changed {
+        out.push(stack_data(item));
     }
     out
 }
@@ -714,6 +716,80 @@ mod tests {
     }
 
     #[test]
+    fn item_pairing_after_backpressure_uses_the_last_due_update() {
+        use crate::game::entity_chunks::tests::{TestWorld, join_probe, open_game};
+
+        let dir =
+            TestWorld(std::env::temp_dir().join(format!("glowberry-item-{}", Uuid::new_v4())));
+        let mut game = open_game(&dir.0);
+        let pos = [1., 64., 1.];
+        let mut packets = join_probe(&mut game, pos);
+        let chunk = ChunkPos { x: 0, z: 0 };
+        game.players[0].chunks.sent.insert(chunk);
+        let stack = ItemStack::new(ItemId::from_name("stick").unwrap(), 2, None);
+        game.spawn_item(pos, [0.; 3], stack, 0, None);
+        let slot = game.entities.at(0);
+        let id = game.entities.item(slot).id;
+        game.sync_entities();
+        assert!(game.players[0].tracking.contains(&id));
+
+        game.players[0].chunks.sent.remove(&chunk);
+        game.sync_entities();
+        assert!(!game.players[0].tracking.contains(&id));
+        game.players[0].chunks.sent.insert(chunk);
+        let out = &game.players[0].out;
+        while out.can_send_bulk() {
+            out.send(Bytes::from_static(b"queued"));
+        }
+        let item = game.entities.item_mut(slot);
+        item.pos[0] += 1.;
+        item.vel = [0.2, 0., 0.];
+        item.on_ground = true;
+        item.stack = item.stack.with_count(3);
+        item.sync.stack_changed = true;
+        item.sync.urgent = true;
+        let mut reference = item.clone();
+        reference.sync.base = item.pos;
+        reference.sync.velocity = item.vel;
+        game.sync_entities();
+        assert!(!game.players[0].tracking.contains(&id));
+        while packets.try_recv().is_ok() {}
+
+        let item = game.entities.item_mut(slot);
+        assert_eq!(item.sync.ticks, 4);
+        assert_eq!(item.sync.since_teleport, 0);
+        assert!(!item.sync.urgent && !item.sync.stack_changed && item.sync.on_ground);
+        item.pos[0] += 0.5;
+        game.sync_entities();
+        for packet in pairing(&reference, game.item_entity_type) {
+            assert_eq!(packets.try_recv().unwrap(), packet);
+        }
+        assert!(packets.try_recv().is_err());
+
+        let item = game.entities.item_mut(slot);
+        item.vel = [0.; 3];
+        item.stack = item.stack.with_count(4);
+        item.sync.stack_changed = true;
+        let expected = [
+            encode(&play::SetEntityMotion {
+                entity_id: id,
+                velocity: item.vel,
+            }),
+            encode(&play::MoveEntityPos {
+                entity_id: id,
+                delta: play::PositionDelta::Linear([2048, 0, 0]),
+                on_ground: true,
+            }),
+            stack_data(item),
+        ];
+        game.sync_entities();
+        for packet in expected {
+            assert_eq!(packets.try_recv().unwrap(), packet);
+        }
+        assert!(packets.try_recv().is_err());
+    }
+
+    #[test]
     fn item_pairing_omits_default_flags_and_stack_updates_contain_only_the_stack() {
         let stack = ItemStack::new(ItemId::from_name("stick").unwrap(), 2, None);
         let mut item = DroppedItem::new(9, 1, [0.0; 3], [0.0; 3], stack, &mut Rng::seeded(42));
@@ -742,6 +818,6 @@ mod tests {
         merge.put_slice(&[9, 8, 7]);
         item.stack.encode_optional(&mut merge, StackCodec::Trusted);
         merge.put_u8(0xff);
-        assert_eq!(changes(&mut item).last(), Some(&merge.freeze()));
+        assert_eq!(changes(&mut item, true).last(), Some(&merge.freeze()));
     }
 }
