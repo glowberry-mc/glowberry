@@ -1,6 +1,6 @@
 # glowberry-structures
 
-Vanilla's structures in the overworld and the Nether: where each one starts,
+Vanilla's structures in all three dimensions: where each one starts,
 the pieces it starts with, and the blocks, block entities and entities those
 pieces place.
 
@@ -30,10 +30,10 @@ pieces place.
 | Ruined portals in the Nether | yes | yes, turned to blackstone, in the lava sea or the caverns |
 | Nether fortresses | yes | yes, with bridges carried down to the ground, blaze spawners, seeded chests, the lava well and nether wart |
 | Bastion remnants, all four kinds | yes | yes, with their weathered blackstone, seeded chests, magma cube spawner, piglins, brutes and hoglins |
-| Structures in the End | no | no |
+| End cities | yes | yes, including bridges, towers, seeded chests, shulkers and ships with a framed elytra |
 
 A structure whose blocks aren't placed never starts in a world
-(`Structures::overworld`, `Structures::nether`). Vanilla takes a saved start as built, so a start
+(`Structures::overworld`, `Structures::nether`, `Structures::end`). Vanilla takes a saved start as built, so a start
 Glowberry couldn't build would leave that structure out for good, even after
 vanilla opened the world. `Structures::with_unbuilt` and
 `Structures::nether_with_unbuilt` work those starts out all the same, for
@@ -128,6 +128,12 @@ checking them against vanilla.
   if its biomes are Nether biomes, and each dimension's `Structures` only
   looks at its own sets. Heights come from the terrain (`Terrain::min_y`,
   `Terrain::top_y`), so a start reads the Nether's 128 generated blocks.
+- **End cities grow out from one roof.** The lowest of four corners
+  sets the entrance height, as for a mansion. Each tower can send bridges
+  out to new houses. The first piece a branch touches in its parent
+  decides whether it fits. A rejected branch still uses its random draws
+  and can take the only ship with it. Only placement loads the blocks.
+  Sentries appear even on Peaceful.
 - **A Nether fossil settles on a cavern floor.** It draws a column and a
   height, sinks to the first ground with air over it and gives up at the
   lava sea. Half of them keep a dried ghast at one edge, drawn from the world
@@ -175,10 +181,12 @@ tools/structure-probe/run.sh rotations > /tmp/probe/rotations.txt
 tools/structure-probe/run.sh rings minecraft:strongholds 42 12345 > /tmp/probe/rings.txt
 tools/structure-probe/run.sh starts 42 -256 -256 255 255 all pieces > /tmp/probe/starts/42.txt
 PROBE_DIMENSION=the_nether tools/structure-probe/run.sh starts 42 -96 -96 95 95 all pieces > /tmp/probe/starts/nether_42.txt
+PROBE_DIMENSION=the_end tools/structure-probe/run.sh starts 42 -256 -256 255 255 all pieces | sed 's/^.*\[STDOUT\]: //' > /tmp/probe/starts/end_42.txt
 tools/structure-probe/places.sh /tmp/probe
 GLOWBERRY_STRUCTURE_PROBE=/tmp/probe cargo test --release -p glowberry-structures
 cargo xtask worlddiff --structures --seed 12345 --center 107,2 --radius 2
 cargo xtask worlddiff --structures --dimension the_nether --seed 42 --center 0,2 --radius 6
+cargo xtask worlddiff --structures --dimension the_end --seed 42 --center 3,-115 --radius 3
 ```
 
 The tests skip without `GLOWBERRY_STRUCTURE_PROBE`. See

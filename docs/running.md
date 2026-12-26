@@ -153,7 +153,7 @@ Start a new world with `--bonusChest` to place a chest of supplies near the spaw
 
 These settings use environment variables only:
 
-- `GLOWBERRY_EXPERIMENTAL_END=true`: enables travel to the [experimental End](features.md#the-end). End cities never start. Existing void chunks stay void.
+- `GLOWBERRY_EXPERIMENTAL_END=true`: enables travel to the [experimental End](features.md#the-end). Existing void chunks stay void.
 - `GLOWBERRY_WORLDGEN_THREADS` sets the maximum number of terrain workers per dimension (1 to 64). The default is half the available logical cores, rounded down, with a minimum of two and a maximum of four. Workers start on demand, release scratch memory before waiting and exit after ten seconds idle.
 - `GLOWBERRY_TAB_STATS=true`: shows tick time, chunk generation and memory under the player list
 
