@@ -307,9 +307,9 @@ impl Game {
 
     fn send_sleep(&self, index: usize) {
         let player = &self.players[index];
-        self.broadcast_in(
-            self.dimension(),
-            &play::SetEntityData {
+        self.broadcast_player(
+            player.entity_id,
+            glowberry_protocol::encode(&play::SetEntityData {
                 entity_id: player.entity_id,
                 values: &[
                     (play::ENTITY_POSE, EntityData::Pose(player.pose())),
@@ -318,7 +318,7 @@ impl Game {
                         EntityData::OptionalBlockPos(player.sleep.bed),
                     ),
                 ],
-            },
+            }),
         );
     }
 
@@ -344,12 +344,12 @@ impl Game {
         let head = self.players[index].sleep.bed.take()?;
         let player = &self.players[index];
         let rotation = [player.yaw, player.pitch];
-        self.broadcast_in(
-            self.dimension(),
-            &play::Animate {
+        self.broadcast_player(
+            player.entity_id,
+            glowberry_protocol::encode(&play::Animate {
                 entity_id: player.entity_id,
                 action: play::EntityAnimation::WakeUp,
-            },
+            }),
         );
         self.send_sleep(index);
         self.free_bed(head, rotation)
