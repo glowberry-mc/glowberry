@@ -69,7 +69,45 @@ pub fn refused_filters(filters: &[Filter]) -> usize {
         .count()
 }
 
+/// An anchored choice of registry files can only hide those registries.
+/// Inside a directory allow grouped names, but no escapes or flags that
+/// could change where a branch starts.
+fn registry_choices(pattern: &str) -> bool {
+    let Some(paths) = pattern
+        .strip_prefix("^(")
+        .and_then(|p| p.strip_suffix(r")\.json$"))
+    else {
+        return false;
+    };
+    let mut depth = 0;
+    let mut start = 0;
+    for (at, byte) in paths.bytes().enumerate() {
+        match byte {
+            b'(' => depth += 1,
+            b')' if depth > 0 => depth -= 1,
+            b'|' if depth == 0 => {
+                if !paths[start..at]
+                    .split_once('/')
+                    .is_some_and(|(kind, _)| glowberry_data::registries::is_open(kind))
+                {
+                    return false;
+                }
+                start = at + 1;
+            }
+            b'a'..=b'z' | b'0'..=b'9' | b'/' | b'_' | b'-' | b'|' => {}
+            _ => return false,
+        }
+    }
+    depth == 0
+        && paths[start..]
+            .split_once('/')
+            .is_some_and(|(kind, _)| glowberry_data::registries::is_open(kind))
+}
+
 fn outside_generation(pattern: &str) -> bool {
+    if registry_choices(pattern) {
+        return true;
+    }
     let Some(path) = pattern.strip_prefix('^') else {
         return false;
     };
@@ -102,14 +140,16 @@ fn leaves_generation_tags(path: &str) -> bool {
 /// Whether a filter keeps to the directories Glowberry applies it to.
 pub fn applied(filter: &Filter) -> bool {
     filter.path.as_deref().is_some_and(|path| {
-        ["recipe", "advancement", "function", "tags"]
-            .into_iter()
-            .chain(Definition::ALL.map(Definition::dir))
-            .any(|kind| {
-                path.strip_prefix('^')
-                    .and_then(|path| path.strip_prefix(kind))
-                    .is_some_and(|rest| rest.starts_with('/'))
-            })
+        registry_choices(path)
+            || ["recipe", "advancement", "function", "tags"]
+                .into_iter()
+                .chain(Definition::ALL.map(Definition::dir))
+                .chain(glowberry_data::registries::open_kinds())
+                .any(|kind| {
+                    path.strip_prefix('^')
+                        .and_then(|path| path.strip_prefix(kind))
+                        .is_some_and(|rest| rest.starts_with('/'))
+                })
     })
 }
 

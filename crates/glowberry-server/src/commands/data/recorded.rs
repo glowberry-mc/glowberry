@@ -790,6 +790,12 @@ macro_rules! modes {
     };
 }
 
+modes! { "GLOWBERRY_REGISTRY_TRACE":
+    registry_enchantments: "enchant_new",
+    registry_decor: "decor",
+    registry_variants: "variants",
+}
+
 modes! { "GLOWBERRY_PACK_LOOT_TRACE":
     written_modifiers_match_vanilla: "modifiers",
     written_predicates_match_vanilla: "predicates",

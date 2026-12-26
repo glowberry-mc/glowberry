@@ -1320,7 +1320,12 @@ pub(super) mod tests {
                     let mut mob = Mob::new(ty, i + 1, at);
                     mob.id = game.next_entity_id;
                     game.next_entity_id += 1;
-                    mob.set_generated(biome, 0, Difficulty::Hard, &mut rng);
+                    mob.set_generated(
+                        &glowberry_data::spawns::Spot::of(biome),
+                        0,
+                        Difficulty::Hard,
+                        &mut rng,
+                    );
                     game.entities.add_mob(mob, registry)
                 } else {
                     game.summon_command(zombie::INFECTED, at, None).unwrap()

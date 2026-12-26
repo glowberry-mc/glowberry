@@ -448,8 +448,11 @@ impl Game {
         };
         let (_, silent, converted) = self.convert_mob(slot, adult, false);
         let mut grown = Mob::new(ty, 0, pos);
-        let biome = self.world.biome(pos.map(|v| v.floor() as i32));
-        grown.set_biome_variant(biome);
+        let rng = &mut self.rng;
+        let at = block_at(pos);
+        self.world.with_spot([at.x, at.y, at.z], |spot| {
+            grown.settle_look(spot, |count| rng.below(count))
+        });
         let adult = self.entities.mob_mut(converted);
         adult.variant = grown.variant;
         adult.yaw = yaw;

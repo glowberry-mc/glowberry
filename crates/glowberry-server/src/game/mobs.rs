@@ -10,6 +10,7 @@ pub(crate) mod nether;
 mod neutral;
 pub(super) mod utility;
 use crate::enchantments::{self as enchanting, Context as EnchantContext};
+use crate::entity::mob::Noise;
 use crate::game::tables::{Cast, Stage, Who};
 use glowberry_data::enchantments::ValueKind;
 pub(super) mod hostile;
@@ -217,6 +218,11 @@ impl Game {
         match &mut entry {
             StoredEntity::Mob(mob) => {
                 self.prepare_summon(mob, &nbt, literal);
+                if roll && mob.ty.appearance.is_some() {
+                    self.world.with_spot(pos.map(|v| v.floor() as i32), |spot| {
+                        mob.settle_look(spot, |count| self.rng.below(count));
+                    });
+                }
                 if roll && let Some(litter) = mob.ty.hooks.generated_litter {
                     let biome = self.world.biome(pos.map(|v| v.floor() as i32));
                     let mut random =
@@ -1748,7 +1754,10 @@ impl Game {
 
     pub(super) fn mob_sound(&mut self, slot: Slot, action: MobSound, volume: f32) {
         let mob = self.entities.mob(slot);
-        let range = earshot(volume * voice(mob).0);
+        let range = mob
+            .pack_voice(action.key())
+            .and_then(|sound| sound.range)
+            .map_or_else(|| earshot(volume * voice(mob).0), f64::from);
         if mob.flags.silent()
             || !self
                 .players
@@ -1768,14 +1777,13 @@ impl Game {
         slot: Slot,
         action: MobSound,
         volume: f32,
-    ) -> Option<(&'static str, f32, f32, i32)> {
+    ) -> Option<(Noise<'static>, f32, f32, i32)> {
         let mob = self.entities.mob(slot);
-        let sound = mob
-            .ty
-            .hooks
-            .sound
-            .map_or_else(|| mob.ty.sounds.get(action), |select| select(mob, action));
-        if sound.is_empty() || mob.flags.silent() {
+        let sound = mob.pack_voice(action.key()).unwrap_or_else(|| {
+            let select = mob.ty.hooks.sound;
+            Noise::from(select.map_or_else(|| mob.ty.sounds.get(action), |by| by(mob, action)))
+        });
+        if sound.name.is_empty() || mob.flags.silent() {
             return None;
         }
         let source = mob.sound_source();
@@ -1792,19 +1800,25 @@ impl Game {
         Some((sound, volume, pitch, source))
     }
 
-    pub(super) fn entity_sound(&mut self, name: &str, pos: [f64; 3], volume: f32, pitch: f32) {
-        self.entity_sound_from(name, pos, volume, pitch, 6); // Neutral creatures.
+    pub(super) fn entity_sound<'a>(
+        &mut self,
+        noise: impl Into<Noise<'a>>,
+        pos: [f64; 3],
+        volume: f32,
+        pitch: f32,
+    ) {
+        self.entity_sound_from(noise, pos, volume, pitch, 6); // Neutral creatures.
     }
 
-    pub(super) fn entity_sound_from(
+    pub(super) fn entity_sound_from<'a>(
         &mut self,
-        name: &str,
+        noise: impl Into<Noise<'a>>,
         pos: [f64; 3],
         volume: f32,
         pitch: f32,
         source: i32,
     ) {
-        self.body_sound(name, pos, volume, pitch, source, None);
+        self.body_sound(noise, pos, volume, pitch, source, None);
     }
 
     pub(super) fn broadcast_entity_sound(

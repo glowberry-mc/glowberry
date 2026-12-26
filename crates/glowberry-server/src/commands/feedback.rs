@@ -358,7 +358,7 @@ fn playsound(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(
         player.send(&Sound {
             id: &sound_id,
             fixed_range: None,
-            source: sound_source,
+            source: sound_source as i32,
             position: play_pos,
             volume: play_volume,
             pitch,

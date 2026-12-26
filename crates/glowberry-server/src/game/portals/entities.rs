@@ -186,12 +186,9 @@ impl Game {
         if random.next_f32() < 0.05 {
             mob.set_age(BABY_AGE);
         }
-        mob.set_generated(
-            self.world.biome([pos.x, pos.y, pos.z]),
-            0,
-            difficulty,
-            &mut random,
-        );
+        self.world.with_spot([pos.x, pos.y, pos.z], |spot| {
+            mob.set_generated(spot, 0, difficulty, &mut random);
+        });
         mob.set_portal_cooldown(300);
         mob.id = self.next_entity_id;
         self.next_entity_id += 1;

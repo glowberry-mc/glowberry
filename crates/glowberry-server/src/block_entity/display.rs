@@ -85,7 +85,7 @@ pub fn song(stack: &ItemStack) -> Option<Song> {
         let fields = tag.as_compound()?;
         Some(Song {
             id: id as i32,
-            duration: (fields.float("length_in_seconds")? * 20.).ceil() as i64 + 20,
+            duration: i64::from((fields.float("length_in_seconds")? * 20.).ceil() as i32) + 20,
             signal: fields.int("comparator_output")?.clamp(0, 15) as u8,
         })
     })

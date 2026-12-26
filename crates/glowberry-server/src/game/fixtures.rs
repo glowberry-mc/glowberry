@@ -109,7 +109,7 @@ impl Game {
         let kind = kind.strip_prefix("minecraft:").unwrap_or(kind);
         let name = format!("minecraft:entity.{kind}.{action}");
         let pos = self.entities.identity(slot).2;
-        self.entity_sound_from(&name, pos, 1., 1., NEUTRAL);
+        self.entity_sound_from(name.as_str(), pos, 1., 1., NEUTRAL);
     }
 
     /// Breaks one of these, or takes the item out of a frame. Returns whether

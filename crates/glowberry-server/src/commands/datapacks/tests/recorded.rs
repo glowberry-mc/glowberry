@@ -107,8 +107,9 @@ const NAMES: [(i32, &str); 6] = [
 /// What a step sent, without what the steps before it had yet to send.
 fn told(all: Vec<Sent>) -> Vec<Sent> {
     const FAILED: &str = "Reload failed; keeping old data";
-    // Everything starts with what the command said.
-    let said = |sent: &Sent| matches!(sent, Sent::Line(line) if !line.starts_with("load "));
+    // A tick function can speak while the previous reload is still sending
+    // its advancements. Only the command's own reply starts this step.
+    let said = |sent: &Sent| matches!(sent, Sent::Line(line) if line != "tick" && !line.starts_with("load "));
     let mut told: Vec<Sent> = all.into_iter().skip_while(|sent| !said(sent)).collect();
     // Glowberry gives the reason too.
     if let Some(at) = told
@@ -644,4 +645,102 @@ modes! {
     logins_across_a_reload_match_vanilla: "joins",
     menus_open_over_a_reload_match_vanilla: "menus",
     only_a_listing_or_a_reload_sees_new_packs: "scan",
+}
+
+/// Each restart gets a fresh process, including the data image. The save
+/// fixture checks what survives while the pack is absent.
+#[test]
+fn registry_restarts() {
+    use glowberry_data::{DamageKind, SyncedRegistry};
+    const STAGE: &str = "GLOWBERRY_REGISTRY_STAGE";
+    let Some(dir) = std::env::var_os("GLOWBERRY_REGISTRY_TRACE") else {
+        return;
+    };
+    let folder = PathBuf::from(dir).join("restarts");
+    let trace = std::fs::read_to_string(folder.join("restarts.tsv")).unwrap();
+    let Ok(start) = std::env::var(STAGE) else {
+        for name in [
+            "stock",
+            "restart with it",
+            "restart without it",
+            "restart with it back",
+        ] {
+            crate::packs::tests::child(STAGE, name);
+        }
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let packs = dir.path().join("datapacks");
+    let install = || copy(&folder.join("packs/full"), &packs);
+    let change = || {
+        let path = "p/data/t/damage_type/zap.json";
+        copy(&folder.join("packs/late").join(path), &packs.join(path));
+    };
+    let enabled = start.starts_with("restart with ");
+    if enabled {
+        install();
+    }
+    if start.ends_with("back") {
+        change();
+    }
+    let mut replay = Replay::open(dir, CONFIG);
+    replay.join("Alice");
+    replay.arrive();
+    replay.tick();
+    replay.chat();
+    if start == "restart without it" {
+        install();
+        change();
+        run(&mut replay, "datapack list available");
+    }
+    let mut active = false;
+    let mut checked = 0;
+    for line in trace.lines() {
+        let fields: Vec<_> = line.split('\t').collect();
+        match fields[..] {
+            ["stage", name] if name == start => active = true,
+            _ if !active => continue,
+            ["stage", "reload with a new pack"] => install(),
+            ["stage", "reload with a changed file"] => change(),
+            ["stage", name] if name.starts_with("restart") => break,
+            ["opened", "True"] => checked += 1,
+            ["asked", cmd, reply]
+                if cmd == "reload"
+                    || cmd.starts_with("datapack enable")
+                    || cmd.starts_with("datapack disable") =>
+            {
+                let said = run(&mut replay, cmd).join(" ");
+                assert!(said.contains("Restart the server"), "{start} {cmd}: {said}");
+                let list = run(&mut replay, "datapack list enabled").join(" ");
+                assert_eq!(
+                    list.contains("file/p"),
+                    enabled && !cmd.starts_with("datapack disable"),
+                    "{cmd}: {reply} {list}"
+                );
+                checked += 1;
+            }
+            ["asked", cmd, reply] => {
+                let (registry, id) = if cmd.starts_with("damage Alice ") {
+                    ("damage_type", cmd.split_whitespace().last().unwrap())
+                } else if let Some(id) = cmd.strip_prefix("enchant Alice ") {
+                    ("enchantment", id)
+                } else if cmd.contains("instrument=\"t:kazoo\"") {
+                    ("instrument", "t:kazoo")
+                } else {
+                    continue;
+                };
+                let reg = SyncedRegistry::get(&format!("minecraft:{registry}")).unwrap();
+                let missing = reply.contains("argument.resource.not_found")
+                    || reply.contains("arguments.item.component.malformed");
+                assert_eq!(reg.id_of(id).is_none(), missing, "{start} {cmd}");
+                checked += 1;
+            }
+            _ => {}
+        }
+    }
+    assert!(active && checked > 0);
+    assert_eq!(
+        DamageKind::named("t:zap").map(|d| d.exhaustion()),
+        enabled.then_some(if start.ends_with("back") { 9. } else { 0.5 })
+    );
 }

@@ -16,7 +16,7 @@ use crate::{
     enchantments::{self as enchanting, Context as EnchantContext},
     entity::{
         arrow::{Pickup, plain_arrow},
-        mob::block_at,
+        mob::{Noise, block_at},
         physics, projectile,
     },
     inventory::{OFF_HAND, bundle, equipment, same_kind, same_stack},
@@ -72,7 +72,16 @@ const INTANGIBLE: &str = "minecraft:intangible_projectile";
 const CROSSBOW: &str = "minecraft:crossbow";
 const TRIDENT: &str = "minecraft:trident";
 
-fn horn(stack: &ItemStack) -> Option<(glowberry_data::SoundEventId, f32, u16)> {
+struct Horn {
+    sound: Box<str>,
+    /// How far it carries, if the sound itself says.
+    range: Option<f32>,
+    volume: f32,
+    /// In ticks.
+    duration: u16,
+}
+
+fn horn(stack: &ItemStack) -> Option<Horn> {
     use glowberry_nbt::{Limits, read_network};
     let key = "minecraft:instrument";
     let registry = glowberry_data::SyncedRegistry::get(key)?;
@@ -86,12 +95,17 @@ fn horn(stack: &ItemStack) -> Option<(glowberry_data::SoundEventId, f32, u16)> {
     registry.entries.get(id)?;
     let tag = read_network(registry.entry_nbt(id), Limits::network()).ok()?;
     let fields = tag.as_compound()?;
-    let sound = glowberry_data::SoundEventId::from_name(fields.str("sound_event")?)?;
-    Some((
-        sound,
-        fields.float("range")? / 16.,
-        (fields.float("use_duration")? * 20.) as u16,
-    ))
+    // A pack can name a sound that only its resource pack has.
+    let named = fields.compound("sound_event");
+    Some(Horn {
+        sound: match named {
+            Some(sound) => sound.str("sound_id")?.into(),
+            None => fields.str("sound_event")?.into(),
+        },
+        range: named.and_then(|sound| sound.float("range")),
+        volume: fields.float("range")? / 16.,
+        duration: (fields.float("use_duration")? * 20.) as u16,
+    })
 }
 
 fn charged(stack: &ItemStack) -> &[ComponentValue] {
@@ -342,18 +356,21 @@ impl Game {
         let action = if bundle::contents(bow).is_some() {
             UseAction::Bundle
         } else if item == "minecraft:goat_horn" {
-            let Some((sound, volume, duration)) = horn(bow).filter(|_| can_start) else {
+            let Some(horn) = horn(bow).filter(|_| can_start) else {
                 self.acknowledge(index, packet.sequence);
                 return;
             };
             let player = &mut self.players[index];
             let pos = player.position;
             player.statistics.used(held);
-            player.start_cooldown(item, duration);
+            player.start_cooldown(item, horn.duration);
             self.entity_sound_from(
-                sound.name(),
+                Noise {
+                    name: &horn.sound,
+                    range: horn.range,
+                },
                 pos,
-                volume,
+                horn.volume,
                 1.,
                 play::SoundSource::Records as i32,
             );
@@ -364,7 +381,7 @@ impl Game {
                 false,
                 None,
             );
-            UseAction::Horn(duration)
+            UseAction::Horn(horn.duration)
         } else if item == "minecraft:spyglass" {
             UseAction::Spyglass
         } else if matches!(item, "minecraft:bow" | CROSSBOW | TRIDENT) {

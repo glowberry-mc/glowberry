@@ -3,6 +3,15 @@ use crate::{
     mining_time_ticks, property::*,
 };
 
+/// The data generator's files, for tests that bake some of them again.
+pub(crate) fn files() -> glowberry_bake::DirSource {
+    let data = std::env::var_os("GLOWBERRY_DATA_DIR").map_or_else(
+        || std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/generated"),
+        std::path::PathBuf::from,
+    );
+    glowberry_bake::DirSource::new(&data).unwrap()
+}
+
 #[test]
 fn collision_and_occlusion_match_vanilla() {
     let stone = block::STONE.data();

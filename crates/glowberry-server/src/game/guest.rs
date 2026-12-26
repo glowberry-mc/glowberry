@@ -1078,7 +1078,7 @@ unsafe extern "C" fn cb_play_sound(
         let packet = Sound {
             id: &sound_id,
             fixed_range: None,
-            source: sound_source_from_ord(source_ord),
+            source: sound_source_from_ord(source_ord) as i32,
             position: [x, y, z],
             volume: volume as f32,
             pitch: pitch as f32,

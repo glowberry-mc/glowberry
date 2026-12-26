@@ -324,7 +324,7 @@ impl Game {
             (1.0, 1.0)
         };
         self.entity_sound_from(
-            &format!("minecraft:entity.armor_stand.{action}"),
+            format!("minecraft:entity.armor_stand.{action}").as_str(),
             pos,
             volume,
             pitch,

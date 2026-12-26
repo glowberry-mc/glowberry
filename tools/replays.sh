@@ -296,6 +296,10 @@ add functions "$(modes 'python3 tools/datapack-probe/functions.py' 'run macros l
     'GLOWBERRY_FUNCTION_TRACE=$D' functions::tests
 add data "$(modes 'python3 tools/datapack-probe/data_commands.py' 'paths edits sources literals deep_values deep_joins deep_paths targets clients blocks entities0 entities1 entities2 entities3 compute compute_edges completions clear slots0 slots1 slots2 block_slots items dressed saddled carried air restart comparators0 comparators1 comparators2 comparators3'); $scoreboard \$D/trees data" \
     'GLOWBERRY_DATA_TRACE=$D' data::recorded
+add pack-registries "$(modes 'python3 tools/datapack-probe/registries.py' 'wire damage_new damage_changed enchant_new decor variants restarts')" \
+    'GLOWBERRY_REGISTRY_TRACE=$D' 'registry_ entity_replay::damage_new entity_replay::damage_changed'
+add pack-references 'PROBE_ONLY="^(damage_tag_missing|pot_empty|timeline_clock|table_enchantment)$" python3 tools/datapack-probe/registries.py $D broken' 'GLOWBERRY_PACK_BROKEN_TRACE=$D' registry_broken_references
+add pack-broken 'python3 tools/datapack-probe/registries.py $D broken' 'GLOWBERRY_PACK_BROKEN_TRACE=$D' '-p glowberry-data broken_entries'
 add pack-loot "$(modes 'python3 tools/datapack-probe/loot.py' 'broken modifiers predicates players entities numbers selectors modify tables contexts chests')" \
     'GLOWBERRY_PACK_LOOT_TRACE=$D' data::recorded
 add entity-commands "$(modes 'python3 tools/datapack-probe/entity_commands.py' 'attributes attribute_ranges attribute_bases0 attribute_bases1 attribute_bases2 attribute_sent attribute_clients attribute_lives damage damage_kinds0 damage_kinds1 damage_kinds2 damage_types0 damage_types1 damage_types2 damage_players damage_rules deaths deadly ride ride_kinds0 ride_kinds1 ride_turns ride_facing rotate enchant swing swing_turns compute_command compute_invalid same_block completions saves stacks0 stacks1 stacks2 lowered0 lowered1 lowered2'); $scoreboard \$D/trees entities" \

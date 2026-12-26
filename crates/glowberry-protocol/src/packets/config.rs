@@ -194,7 +194,8 @@ impl Clientbound for SelectKnownPacks<'_> {
 }
 
 /// Sends a registry. Clients that share vanilla's data pack only need entry
-/// names; others get each entry's contents as well.
+/// names, but for the entries packs brought; others get each entry's contents
+/// as well.
 pub struct RegistryData {
     pub registry: &'static SyncedRegistry,
     pub with_contents: bool,
@@ -208,8 +209,9 @@ impl Clientbound for RegistryData {
         out.put_varint(registry.entries.len() as i32);
         for (index, entry) in registry.entries.iter().enumerate() {
             out.put_string(entry);
-            out.put_bool(self.with_contents);
-            if self.with_contents {
+            let contents = self.with_contents || !registry.is_vanilla(index);
+            out.put_bool(contents);
+            if contents {
                 out.extend_from_slice(registry.entry_nbt(index));
             }
         }

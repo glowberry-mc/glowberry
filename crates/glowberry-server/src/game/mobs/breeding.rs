@@ -72,7 +72,10 @@ impl Game {
         let sound = breeding
             .and_then(|breeding| breeding.eating_sound)
             .filter(|_| !mob.flags.silent())
-            .map(|play| play(mob));
+            .map(|play| {
+                let own = || Noise::from(play(mob));
+                mob.pack_voice("eat_sound").unwrap_or_else(own)
+            });
         self.players[player].statistics.used(item);
         let food = ItemStack::new(item, 1, None);
         self.trigger(
@@ -94,7 +97,7 @@ impl Game {
             if hooks.double_bite {
                 for _ in 0..2 {
                     let pitch = pitch(&mut self.rng);
-                    self.attached_sound(slot, sound, 6, pitch, None);
+                    self.attached_sound(slot, sound.name, 6, pitch, None);
                 }
             } else {
                 let pitch = pitch(&mut self.rng);

@@ -5,7 +5,12 @@
 use azalea::{
     BlockPos,
     prelude::*,
-    registry::builtin::{BlockKind, ItemKind},
+    protocol::packets::game::ClientboundGamePacket as Packet,
+    registry::{
+        builtin::{BlockKind, ItemKind},
+        data::Enchantment,
+        item::components::Enchantments,
+    },
 };
 use azalea_inventory::operations::{ClickOperation, QuickMoveClick};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,30 +22,80 @@ const PACK: &str = "world/datapacks/bot/data/bot";
 /// The table of vanilla's that the pack replaces.
 const SAND: &str = "minecraft/loot_table/blocks/sand.json";
 
+static KILLED: AtomicBool = AtomicBool::new(false);
+static RESPAWNED: AtomicBool = AtomicBool::new(false);
 static STARTED: AtomicBool = AtomicBool::new(false);
 
-pub(super) async fn handle(bot: Client, event: Event, book: Book) -> eyre::Result<()> {
+pub(super) async fn handle(
+    bot: Client,
+    event: Event,
+    book: Book,
+    restart: bool,
+) -> eyre::Result<()> {
     recipe::listen(&book, &event);
     match event {
         Event::Spawn if !STARTED.swap(true, Ordering::Relaxed) => {
-            if let Err(error) = run(&bot, &book).await {
+            if let Err(error) = run(&bot, &book, restart).await {
                 eprintln!("Data packs failed: {error:#}");
                 std::process::exit(1);
             }
-            println!("Pack tag, recipe and loot followed an edit, a reload and a disable");
+            if restart {
+                println!("Pack sword and damage type survived restart");
+            } else {
+                println!("Pack tag, recipe and loot followed an edit, a reload and a disable");
+            }
             std::process::exit(0);
         }
-        Event::Disconnect(_) | Event::Death(_) | Event::ConnectionFailed(_) => {
-            std::process::exit(1)
-        }
+        Event::Packet(packet) => match &*packet {
+            Packet::PlayerCombatKill(kill) => {
+                println!("Pack death message {}", kill.message);
+                KILLED.store(
+                    kill.message.to_string().contains("death.attack.bot.zap"),
+                    Ordering::Relaxed,
+                );
+            }
+            Packet::Respawn(_) => RESPAWNED.store(true, Ordering::Relaxed),
+            _ => {}
+        },
+        Event::Disconnect(_) | Event::ConnectionFailed(_) => std::process::exit(1),
         Event::Chat(message) => println!("{}", message.message()),
         _ => {}
     }
     Ok(())
 }
 
-async fn run(bot: &Client, book: &Book) -> eyre::Result<()> {
+async fn run(bot: &Client, book: &Book, restart: bool) -> eyre::Result<()> {
     bot.wait_ticks(10).await;
+    if !restart {
+        edits(bot, book).await?;
+        bot.write_command_packet("datapack enable \"file/bot\"");
+        wait_for(bot, "the pack did not come back", || {
+            Ok(display_for(book, ItemKind::GoldIngot).is_some())
+        })
+        .await?;
+        bot.write_command_packet("gamerule keep_inventory true");
+        bot.write_command_packet("item replace entity @s weapon.mainhand with diamond_sword");
+        bot.write_command_packet("enchant @s bot:keen 2");
+    }
+    let keen = Enchantment::Other(Box::new("bot:keen".into()));
+    wait_for(bot, "missing Keen II sword", || {
+        Ok(bot.menu()?.slots()[9..45].iter().any(|stack| {
+            stack.kind() == ItemKind::DiamondSword
+                && stack
+                    .get_component::<Enchantments>()
+                    .and_then(|list| list.levels.get(&keen))
+                    == Some(&2)
+        }))
+    })
+    .await?;
+    bot.write_command_packet("damage @s 1000 bot:zap");
+    wait_for(bot, "missing pack death message or respawn", || {
+        Ok(KILLED.load(Ordering::Relaxed) && RESPAWNED.load(Ordering::Relaxed))
+    })
+    .await
+}
+
+async fn edits(bot: &Client, book: &Book) -> eyre::Result<()> {
     bot.write_command_packet("give @s dirt 2");
     bot.write_command_packet("recipe give @s bot:made");
     craft(bot, book, ItemKind::Emerald).await?;

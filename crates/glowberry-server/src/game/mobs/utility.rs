@@ -9,7 +9,7 @@ use glowberry_nbt::Tag;
 use std::sync::Arc;
 
 pub(in crate::game) fn egg_data(stack: &ItemStack) -> Option<(EntityTypeId, Compound)> {
-    match enchanting::component(stack, "minecraft:entity_data") {
+    let (kind, mut data) = match enchanting::component(stack, "minecraft:entity_data") {
         Some(Some(Component::EntityData(entity))) => Some((
             EntityTypeId(entity.kind.try_into().ok()?),
             entity.data.as_compound().clone(),
@@ -22,7 +22,25 @@ pub(in crate::game) fn egg_data(stack: &ItemStack) -> Option<(EntityTypeId, Comp
             ))
         }
         _ => None,
+    }?;
+    if let Some(patch) = stack.patch() {
+        for (ty, value) in patch.added() {
+            let Some((mob, field @ ("variant" | "sound_variant"))) = ty.name().rsplit_once('/')
+            else {
+                continue;
+            };
+            if mob == kind.name()
+                && let Component::Other(glowberry_protocol::item::ComponentValue::VarInt(id)) =
+                    value
+                && let Some(registry) =
+                    glowberry_data::SyncedRegistry::get(&format!("{mob}_{field}"))
+                && let Some(&name) = registry.entries.get(*id as usize)
+            {
+                data.insert(field, name);
+            }
+        }
     }
+    Some((kind, data))
 }
 
 pub(in crate::game) fn name(stack: &ItemStack) -> Option<&Tag> {

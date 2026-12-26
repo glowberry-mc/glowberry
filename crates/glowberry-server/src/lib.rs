@@ -258,18 +258,12 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
     // Refuse an unusable world before initialising a guest or accepting logins.
     // Linked mods can supply resources without a pack listing. Send the full
     // registry whenever one is linked so clients see any replacements.
-    let mut custom_transformers = linked.is_some();
+    let custom_transformers = linked.is_some();
     let mut world = match world::World::open_with_content(
         &config,
         entity::mob::MobRegistry::vanilla(),
         std::path::Path::new(packs::MODS_DIR),
-        |resources| {
-            use glowberry_bake::Source;
-            custom_transformers |= resources
-                .as_ref()
-                .is_some_and(|pack| pack.list("data/minecraft/block_transformer").is_ok());
-            content::open(eula, None, linked.as_ref(), resources)
-        },
+        |resources| content::open(eula, None, linked.as_ref(), resources),
     ) {
         Ok(world) => world,
         Err(message) => {

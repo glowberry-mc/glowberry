@@ -554,7 +554,7 @@ impl World {
             #[cfg(not(target_arch = "wasm32"))]
             mods: Path::new(crate::packs::MODS_DIR).into(),
             #[cfg(not(target_arch = "wasm32"))]
-            transformers: None,
+            pack_entries: None,
         }));
         self.difficulty_changed(self.difficulty());
         Ok(self)

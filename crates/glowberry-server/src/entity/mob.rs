@@ -8,6 +8,7 @@ pub mod villager;
 pub use vanilla::aquatic::Swimmer;
 pub(crate) use vanilla::{company, nether};
 
+use glowberry_data::spawns::{Spot, pick_variant};
 use std::{any::Any, sync::Arc};
 
 use glowberry_data::{
@@ -62,6 +63,17 @@ impl RegisteredMob {
 
     pub fn appearance_id(self, name: &str) -> Option<u8> {
         self.definition.variant_id(name, false)
+    }
+
+    pub(super) fn tidy_variants(self, nbt: &mut glowberry_nbt::Compound) {
+        for (key, sound) in [("variant", false), ("sound_variant", true)] {
+            if let Some(variant) = self.definition.variant(sound)
+                && let Some(name) = nbt.str(key)
+                && variant.id_of(name).is_none()
+            {
+                nbt.remove(key);
+            }
+        }
     }
 
     pub fn hooks(self) -> &'static MobHooks {
@@ -344,9 +356,13 @@ pub struct Variant {
 
 impl Variant {
     fn id_of(&self, name: &str) -> Option<u8> {
-        SyncedRegistry::get(self.registry)?
-            .id_of(name)
-            .and_then(|id| u8::try_from(id).ok())
+        let registry = SyncedRegistry::get(self.registry)?;
+        let id = if name.contains(':') {
+            registry.id_of(name)
+        } else {
+            registry.id_of(&format!("minecraft:{name}"))
+        }?;
+        u8::try_from(id).ok()
     }
 }
 
@@ -356,6 +372,33 @@ pub enum MobSound {
     Hurt,
     Death,
     Step,
+}
+
+impl MobSound {
+    /// The field of a sound variant that holds it.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Ambient => "ambient_sound",
+            Self::Hurt => "hurt_sound",
+            Self::Death => "death_sound",
+            Self::Step => "step_sound",
+        }
+    }
+}
+
+/// A sound by its id. A data pack can name one that only a client's resource
+/// pack has, and say how far it carries.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Noise<'a> {
+    pub name: &'a str,
+    /// How many blocks it carries. Left out, that depends on its volume.
+    pub range: Option<f32>,
+}
+
+impl<'a> From<&'a str> for Noise<'a> {
+    fn from(name: &'a str) -> Self {
+        Self { name, range: None }
+    }
 }
 
 /// What is heard as a mob's foot comes down. The `step` game event goes out
@@ -1865,25 +1908,31 @@ impl Mob {
         snapshot
     }
 
-    pub(crate) fn set_biome_variant(&mut self, biome: u16) {
+    /// Gives it the look that suits where it turns up. `roll` picks between
+    /// looks that suit the spot equally well.
+    pub(crate) fn settle_look(&mut self, spot: &Spot<'_>, roll: impl FnOnce(u32) -> u32) {
         if let Some(appearance) = &self.ty.appearance
-            && let Some(rule) = glowberry_data::spawns::variants(appearance.registry)
-                .iter()
-                .filter(|rule| rule.matches(biome))
-                .max_by_key(|rule| rule.priority)
+            && let Some(look) = pick_variant(appearance.registry, spot, roll)
         {
-            self.variant = rule.id;
+            self.variant = look;
         }
+    }
+
+    /// Its sound of this kind if it has the voice of a data pack's variant.
+    pub(crate) fn pack_voice(&self, key: &str) -> Option<Noise<'static>> {
+        let registry = self.ty.voice.as_ref()?.registry;
+        let (name, range) = SyncedRegistry::voice(registry, self.voice, self.age < 0, key)?;
+        Some(Noise { name, range })
     }
 
     pub fn set_generated(
         &mut self,
-        biome: u16,
+        spot: &Spot<'_>,
         group_index: u8,
         difficulty: glowberry_anvil::Difficulty,
         random: &mut FeatureRandom,
     ) {
-        self.set_biome_variant(biome);
+        self.settle_look(spot, |count| random.below(count as i32) as u32);
         if let Some(voice) = &self.ty.voice
             && let Some(registry) = SyncedRegistry::get(voice.registry)
             && !registry.entries.is_empty()
@@ -1896,7 +1945,7 @@ impl Mob {
         }
         self.follow_bonus = random.next_gaussian() * 0.05;
         if let Some(initialise) = self.ty.hooks.generated {
-            initialise(self, biome, difficulty, random);
+            initialise(self, spot.biome, difficulty, random);
         }
         self.sync.angles = [self.yaw, self.pitch, self.head_yaw]
             .map(glowberry_protocol::packets::play::pack_angle);

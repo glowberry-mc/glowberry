@@ -1,3 +1,4 @@
+mod registries;
 mod zip;
 
 use std::collections::BTreeMap;
@@ -101,10 +102,15 @@ pub(crate) fn alone() -> bool {
     if std::env::var_os(CHILD).is_some() {
         return true;
     }
+    child(CHILD, "1");
+    false
+}
+
+pub(crate) fn child(key: &str, value: &str) {
     let result = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "--nocapture"])
         .arg(std::thread::current().name().unwrap())
-        .env(CHILD, "1")
+        .env(key, value)
         .output()
         .unwrap();
     let output = String::from_utf8_lossy(&result.stdout);
@@ -113,7 +119,6 @@ pub(crate) fn alone() -> bool {
         "{output}\n{}",
         String::from_utf8_lossy(&result.stderr)
     );
-    false
 }
 
 fn ids<'a>(packs: impl Iterator<Item = &'a Listed>) -> Vec<&'a str> {
@@ -212,9 +217,12 @@ fn a_pack_is_reported_by_what_it_would_change() {
         "data/minecraft/tags/item/logs.json",
         "data/tweaks/predicate/root.json",
     ]));
-    assert_eq!(
-        report.overrides,
-        ["data/minecraft/enchantment/mending.json"]
+    assert!(report.overrides.is_empty());
+    assert!(
+        report
+            .registries
+            .keys()
+            .eq(["data/minecraft/enchantment/mending.json"])
     );
     assert_eq!(
         report.ignored,
@@ -767,7 +775,7 @@ fn crafting_and_workstation_recipes_follow_pack_and_overlay_order() {
     assert_eq!(more.files[path], upper.as_bytes());
     assert_eq!(more.files.len(), 6);
     assert_eq!(enabled.below, 0);
-    let transformers = enabled.transformers.unwrap();
+    let transformers = enabled.registries.files.unwrap();
     assert_eq!(transformers.read(transformer).unwrap(), b"[]");
     let saved = level(&["vanilla"], &["file/more.zip"]);
     let disabled = selected(Some(&saved));

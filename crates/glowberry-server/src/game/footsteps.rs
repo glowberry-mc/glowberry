@@ -2,13 +2,16 @@
 //! built to the step scripts of `tools/mob-probe`.
 
 use glowberry_data::{BlockState, SoundEventId, block, game_event, tags};
-use glowberry_protocol::{encode, packets::block::Sound};
+use glowberry_protocol::{
+    encode,
+    packets::{block::Sound, play},
+};
 
 use super::{Game, GameMode, mobs::distance_squared, riding::controls};
 use crate::{
     block::LandingRule,
     entity::Slot,
-    entity::mob::{Footstep, Load, Mob, MobSound, Tread, Underfoot, block_at, stroke},
+    entity::mob::{Footstep, Load, Mob, MobSound, Noise, Tread, Underfoot, block_at, stroke},
     entity::physics::{has_footholds, in_water},
     game::mobs::earshot,
     vitals::Landing,
@@ -108,19 +111,33 @@ impl Game {
     }
 
     /// As `entity_sound_from`, for everybody but `except`.
-    pub(super) fn body_sound(
+    pub(super) fn body_sound<'a>(
         &mut self,
-        name: &str,
+        noise: impl Into<Noise<'a>>,
         position: [f64; 3],
         volume: f32,
         pitch: f32,
         source: i32,
         except: Option<usize>,
     ) {
-        let Some(sound) = SoundEventId::from_name(name) else {
+        let Noise { name, range } = noise.into();
+        if name.is_empty() {
             return;
-        };
-        self.broadcast_entity_sound(position, earshot(volume), except, |seed| {
+        }
+        let known = SoundEventId::from_name(name).filter(|_| range.is_none());
+        let reach = range.map_or_else(|| earshot(volume), f64::from);
+        self.broadcast_entity_sound(position, reach, except, |seed| {
+            let Some(sound) = known else {
+                return encode(&play::Sound {
+                    id: name,
+                    fixed_range: range,
+                    source,
+                    position,
+                    volume,
+                    pitch,
+                    seed,
+                });
+            };
             encode(&Sound {
                 sound,
                 source,

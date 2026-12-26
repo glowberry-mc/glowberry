@@ -13,6 +13,7 @@ pub mod packs;
 mod properties;
 pub mod recipe_book;
 pub mod recipes;
+pub mod registries;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod reload;
 mod resource_hash;
@@ -37,6 +38,7 @@ pub use mining::{
     MiningModifiers, destroy_progress_per_tick, destroy_progress_with_attributes, mining_time_ticks,
 };
 pub use properties::{ParseBlockStateError, Property, PropertyValue, property};
+pub use registries::SyncedRegistry;
 
 /// A block state's global id, as used in the global palette and on the wire.
 #[derive(
@@ -102,38 +104,6 @@ pub fn potion_effects(potion: u16) -> &'static [(u8, u16, u8)] {
         return &[];
     };
     &POTION_EFFECTS[usize::from(start)..usize::from(end)]
-}
-
-/// A data-driven registry the client receives during configuration.
-#[derive(Debug)]
-pub struct SyncedRegistry {
-    pub name: &'static str,
-    /// Sorted entry names. An entry's network id is its index.
-    pub entries: &'static [&'static str],
-    /// Where its entries start in the data image's table of entry contents.
-    first: usize,
-}
-
-impl SyncedRegistry {
-    /// An entry's full contents as network NBT, for clients without the
-    /// vanilla data pack. Read from the data image.
-    pub fn entry_nbt(&self, index: usize) -> &'static [u8] {
-        assert!(
-            index < self.entries.len(),
-            "{} has no entry {index}",
-            self.name
-        );
-        let content = bake::content();
-        content.slice(content.slice(content.registry_nbt)[self.first + index])
-    }
-
-    pub fn get(name: &str) -> Option<&'static Self> {
-        SYNCED_REGISTRIES.iter().find(|r| r.name == name)
-    }
-
-    pub fn id_of(&self, entry: &str) -> Option<u32> {
-        self.entries.binary_search(&entry).ok().map(|i| i as u32)
-    }
 }
 
 /// Width and height in blocks, indexed by the synced painting variant id.

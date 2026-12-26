@@ -289,7 +289,7 @@ impl Game {
 
     pub(super) fn spawn_local_cat(&mut self, pos: BlockPos, hut: bool) {
         use crate::entity::mob::vanilla::companions::CAT;
-        use glowberry_data::{EntityTypeId, SyncedRegistry};
+        use glowberry_data::EntityTypeId;
         let Some(ty) = self
             .world
             .mob_registry()
@@ -352,24 +352,13 @@ impl Game {
         if physics::is_stuck(&self.world, &cat.bbox()) {
             return;
         }
-        cat.set_generated(
-            self.world.biome([x, y, z]),
-            0,
-            self.world.difficulty(),
-            &mut FeatureRandom::new(uuid as i64),
-        );
-        if let Some(variants) = SyncedRegistry::get("minecraft:cat_variant") {
-            let full_moon = self.world.day_time().div_euclid(24000).rem_euclid(8) == 0;
-            let mut seen = 0;
-            for (i, name) in variants.entries.iter().enumerate() {
-                if full_moon || *name != "minecraft:all_black" {
-                    seen += 1;
-                    if self.rng.below(seen) == 0 {
-                        cat.variant = i as u8;
-                    }
-                }
-            }
-        }
+        let difficulty = self.world.difficulty();
+        let mut random = FeatureRandom::new(uuid as i64);
+        self.world.with_spot([x, y, z], |spot| {
+            cat.set_generated(spot, 0, difficulty, &mut random);
+            // Its hook takes it for the cat of a hut.
+            cat.settle_look(spot, |count| random.below(count as i32) as u32);
+        });
         cat.id = self.next_entity_id;
         self.next_entity_id += 1;
         self.entities.add_mob(cat, self.world.mob_registry());

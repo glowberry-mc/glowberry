@@ -858,7 +858,7 @@ fn aquatic_packs_and_placements_match_vanilla() {
                         .filter(|&seed| {
                             let mut mob = Mob::new(ty, 1, [0.; 3]);
                             mob.set_generated(
-                                0,
+                                &glowberry_data::spawns::Spot::of(0),
                                 1,
                                 glowberry_anvil::Difficulty::Normal,
                                 &mut FeatureRandom::new(seed * 7919),
@@ -916,7 +916,7 @@ fn aquatic_packs_and_placements_match_vanilla() {
                 let mut mob = Mob::new(ty, 1, [0.; 3]);
                 mob.id = i32::from(index) + 1;
                 mob.set_generated(
-                    0,
+                    &glowberry_data::spawns::Spot::of(0),
                     if ty.hooks().young_chance > 0. {
                         index
                     } else {
@@ -1298,7 +1298,12 @@ fn farm_animals_spawn_like_vanilla() {
                     [weight, min, max].map(|v| v.parse::<u8>().unwrap())
                 );
                 let mut mob = Mob::new(ty, 1, [8.5, 80., 8.5]);
-                mob.set_generated(biome, 0, Difficulty::Normal, &mut FeatureRandom::new(42));
+                mob.set_generated(
+                    &glowberry_data::spawns::Spot::of(biome),
+                    0,
+                    Difficulty::Normal,
+                    &mut FeatureRandom::new(42),
+                );
                 let saved = crate::entity::saved::StoredEntity::Mob(mob)
                     .into_nbt()
                     .unwrap();
@@ -1357,7 +1362,12 @@ fn illager_patrols_match_vanilla() {
                 let mut leaders = 0_i32;
                 for i in 0..total.parse().unwrap() {
                     let mut mob = Mob::new(ty, i, [0.; 3]);
-                    mob.set_generated(0, 0, Difficulty::Normal, &mut random);
+                    mob.set_generated(
+                        &glowberry_data::spawns::Spot::of(0),
+                        0,
+                        Difficulty::Normal,
+                        &mut random,
+                    );
                     leaders += i32::from(!mob.equipment("head").is_empty());
                 }
                 assert!((leaders - expected.parse::<i32>().unwrap()).abs() < 60);

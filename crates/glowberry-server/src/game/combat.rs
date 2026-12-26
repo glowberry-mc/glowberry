@@ -147,6 +147,9 @@ impl Living {
     }
 }
 
+/// The most powerful blast a pack's enchantment can set off with a hit.
+const MAX_BLAST: f32 = 16.;
+
 impl Game {
     pub(super) fn pvp_allowed(&self, attacker: &Player, target: &Player) -> bool {
         self.world.game_rules().get_bool("minecraft:pvp", true)
@@ -536,9 +539,11 @@ impl Game {
                 {
                     self.explode(Explosion {
                         centre: pos,
-                        power: radius.value(level),
+                        power: radius.value(level).clamp(0., MAX_BLAST),
                         fire: false,
-                        interaction: Interaction::WindBurst(knockback.value(level)),
+                        interaction: Interaction::WindBurst(
+                            knockback.value(level).clamp(-256., 256.),
+                        ),
                         source: None,
                     });
                 }

@@ -17,6 +17,9 @@ use crate::{
     vitals::DamageKind,
 };
 
+/// The widest ring of ice a pack's enchantment can leave.
+const MAX_FROST: f32 = 16.;
+
 const ATTRIBUTES: [(&str, u8, f64); 5] = [
     ("minecraft:mining_efficiency", MAIN, 0.0),
     ("minecraft:submerged_mining_speed", HEAD, 0.2),
@@ -473,7 +476,7 @@ impl Game {
             return;
         }
         let centre = block_at(position);
-        let width = radius.ceil() as i32;
+        let width = radius.min(MAX_FROST).ceil() as i32;
         let mut level = blocks!(self);
         for z in centre.z - width..=centre.z + width {
             for x in centre.x - width..=centre.x + width {

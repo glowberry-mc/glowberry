@@ -7,7 +7,10 @@ use std::{
 };
 
 use glowberry_bake::zip::Archive;
-use glowberry_data::packs::{element_kinds, is_baked_resource, tag_kinds};
+use glowberry_data::{
+    packs::{element_kinds, is_baked_resource, tag_kinds},
+    registries::is_open,
+};
 use tracing::{info, warn};
 
 use super::{
@@ -97,8 +100,10 @@ pub struct Report {
     pub function_tags: BTreeMap<String, Vec<u8>>,
     /// Tags, recipes and advancements in the same layout as the server jar.
     pub files: BTreeMap<String, Vec<u8>>,
-    /// Changes to vanilla's block transformers.
-    pub transformers: BTreeMap<String, Vec<u8>>,
+    /// Entries of the registries a client is sent, which only a start applies.
+    pub registries: BTreeMap<String, Vec<u8>>,
+    pub clocks: BTreeSet<String>,
+    pub timelines: BTreeMap<String, String>,
     /// Files that stop the world opening, counted by kind.
     pub refused: BTreeMap<String, usize>,
     /// Files that replace or edit a vanilla resource Glowberry can't apply.
@@ -175,8 +180,50 @@ impl Report {
                             format!("{path}: unsupported {field}"),
                         )
                     })?;
-                    report.transformers.insert(format!("data/{path}"), bytes);
+                    report.registries.insert(format!("data/{path}"), bytes);
                     continue;
+                }
+                Kind::Element(kind) if is_open(kind) => {
+                    let bytes = read(&path, MAX_RESOURCE, true)?;
+                    report.registries.insert(format!("data/{path}"), bytes);
+                    continue;
+                }
+                // These registries are not applied yet, but malformed entries
+                // and dangling clock references must still stop the start.
+                Kind::Element(kind @ ("decorated_pot_pattern" | "world_clock" | "timeline")) => {
+                    let bytes = read(&path, MAX_RESOURCE, true)?;
+                    let value: serde_json::Value = serde_json::from_slice(&bytes)
+                        .map_err(|e| io::Error::other(format!("{path}: {e}")))?;
+                    if !value.is_object() {
+                        return Err(io::Error::other(format!("{path}: expected an object")));
+                    }
+                    let field = |name: &str| {
+                        value[name]
+                            .as_str()
+                            .filter(|s| !s.is_empty())
+                            .ok_or_else(|| {
+                                io::Error::other(format!("{path}: missing or invalid {name}"))
+                            })
+                    };
+                    match kind {
+                        "world_clock" => {
+                            let name = &rest[kind.len() + 1..rest.len() - 5];
+                            report.clocks.insert(format!("{namespace}:{name}"));
+                        }
+                        "timeline" => {
+                            let clock = field("clock")?;
+                            let id = if clock.contains(':') {
+                                clock.to_owned()
+                            } else {
+                                format!("minecraft:{clock}")
+                            };
+                            report.timelines.insert(path.clone(), id);
+                        }
+                        _ => {
+                            field("asset_id")?;
+                        }
+                    }
+                    kind.to_owned()
                 }
                 Kind::Element(kind) => kind.to_owned(),
                 Kind::Tags(kind) => format!("tags/{kind}"),
@@ -230,8 +277,8 @@ impl Report {
         }
         if self.filters > 0 {
             warn!(
-                "data pack {id} has a filter that isn't limited to tags, recipes, advancements \
-                 or functions, which is all Glowberry applies it to"
+                "data pack {id} has a filter that isn't limited to kinds of files Glowberry \
+                 loads, which is all it applies to"
             );
         }
         if !self.legacy.is_empty() {

@@ -541,7 +541,7 @@ fn gen_synced_registries(out: &mut String, data_root: &Path, registries: &[Strin
     out.push_str(
         "/// Data-driven registries sent to the client during configuration, in vanilla's order.\n\
                   /// Entries are sorted, so an entry's id is its index.\n\
-                  pub static SYNCED_REGISTRIES: &[crate::SyncedRegistry] = &[\n",
+                  pub(crate) static SYNCED_REGISTRIES: &[crate::SyncedRegistry] = &[\n",
     );
     for name in registries {
         let dir = data_root.join(name.strip_prefix("minecraft:").unwrap());
@@ -553,7 +553,8 @@ fn gen_synced_registries(out: &mut String, data_root: &Path, registries: &[Strin
         entries.sort();
         writeln!(
             out,
-            "crate::SyncedRegistry {{ name: {name:?}, entries: &{entries:?}, first: {first} }},"
+            "crate::SyncedRegistry {{ name: {name:?}, entries: &{entries:?}, stock: {}, first: {first}, replaced: &[] }},",
+            entries.len()
         )
         .unwrap();
         first += entries.len();

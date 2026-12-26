@@ -39,9 +39,10 @@ pub enum Amount {
 }
 
 impl Amount {
+    /// The amount at a level, which is always a finite number.
     pub fn value(self, level: u8) -> f32 {
         let n = f32::from(level);
-        match self {
+        let value = match self {
             Self::Constant(value) => value,
             Self::Linear(base, step) => base + (n - 1.0) * step,
             Self::Squared(added) => n * n + added,
@@ -49,11 +50,13 @@ impl Amount {
                 .get(usize::from(level))
                 .unwrap_or(&values[0])
                 .value(level),
-            Self::Fraction(numerator, denominator) => {
-                numerator.value(level) / denominator.value(level)
-            }
+            Self::Fraction(numerator, denominator) => match denominator.value(level) {
+                0.0 => 0.0,
+                denominator => numerator.value(level) / denominator,
+            },
             Self::Clamped(value, min, max) => value.value(level).clamp(min, max),
-        }
+        };
+        value.clamp(f32::MIN, f32::MAX)
     }
 }
 
@@ -89,7 +92,8 @@ pub enum Condition {
     Food(i32),
     Entity(Target, Set),
     Direct(bool),
-    DamageTags(&'static [(TagKey, bool)]),
+    /// Whether the damage type is in each of these sets.
+    Damage(&'static [(Set, bool)]),
     Tool(Set),
     All(&'static [Self]),
     Not(&'static Self),
@@ -183,7 +187,7 @@ pub struct Enchantment {
     pub max_level: u8,
     pub min_cost: (i32, i32),
     pub max_cost: (i32, i32),
-    pub anvil_cost: u8,
+    pub anvil_cost: u32,
     pub supported: Set,
     pub primary: Set,
     pub exclusive: Set,
@@ -192,7 +196,9 @@ pub struct Enchantment {
 
 impl Enchantment {
     pub fn cost_at(cost: (i32, i32), level: u8) -> i32 {
-        cost.0 + cost.1 * (i32::from(level) - 1)
+        cost.1
+            .wrapping_mul(i32::from(level) - 1)
+            .wrapping_add(cost.0)
     }
 }
 

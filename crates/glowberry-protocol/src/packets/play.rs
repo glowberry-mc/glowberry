@@ -1429,7 +1429,8 @@ impl SoundSource {
 pub struct Sound<'a> {
     pub id: &'a str,
     pub fixed_range: Option<f32>,
-    pub source: SoundSource,
+    /// A `SoundSource`.
+    pub source: i32,
     pub position: [f64; 3],
     pub volume: f32,
     pub pitch: f32,
@@ -1446,7 +1447,7 @@ impl Clientbound for Sound<'_> {
         if let Some(range) = self.fixed_range {
             out.put_f32(range);
         }
-        out.put_varint(self.source as i32);
+        out.put_varint(self.source);
         out.put_i32((self.position[0] * 8.0) as i32);
         out.put_i32((self.position[1] * 8.0) as i32);
         out.put_i32((self.position[2] * 8.0) as i32);

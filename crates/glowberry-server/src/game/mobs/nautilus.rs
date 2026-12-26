@@ -73,7 +73,7 @@ impl Game {
         let kind = mob.type_id.name().trim_start_matches("minecraft:");
         let suffix = if dry { "_land" } else { "" };
         let name = format!("minecraft:entity.{kind}.{action}{suffix}");
-        self.entity_sound(&name, mob.pos, 1., 1.);
+        self.entity_sound(name.as_str(), mob.pos, 1., 1.);
     }
 
     /// Takes the rider's keys while the server still drives. A client that

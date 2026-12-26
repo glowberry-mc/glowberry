@@ -513,7 +513,7 @@ fn illager_encounters_replay_vanilla() {
                 assert_eq!(summoned.bool("CanJoinRaid"), Some(true));
                 let mut witch = Mob::new(test_type(storm::WITCH), 42, pos);
                 witch.set_generated(
-                    0,
+                    &glowberry_data::spawns::Spot::of(0),
                     0,
                     Difficulty::Normal,
                     &mut glowberry_features::random::FeatureRandom::new(42),

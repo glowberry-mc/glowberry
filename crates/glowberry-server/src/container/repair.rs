@@ -170,7 +170,7 @@ pub(super) fn anvil(
             price = if base.count() > 1 {
                 PRICE_LIMIT
             } else {
-                price.saturating_add(i32::from(fee) * i32::from(combined))
+                price.saturating_add_unsigned(fee.saturating_mul(combined.into()))
             };
         }
         if rejected && !accepted {
