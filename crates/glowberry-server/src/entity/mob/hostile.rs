@@ -12,7 +12,6 @@ pub struct Hostile {
     pub melee: Option<Melee>,
     pub ranged: Option<Ranged>,
     pub burns_in_daylight: bool,
-    pub water_breathing: bool,
     pub baby: Option<Baby>,
     pub armour: f32,
     pub experience: i32,

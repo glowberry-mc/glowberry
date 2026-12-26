@@ -698,7 +698,6 @@ pub(super) static DRAGON: MobType = MobType {
         melee: None,
         ranged: None,
         burns_in_daylight: false,
-        water_breathing: true,
         baby: None,
         armour: 0.,
         experience: 0,
@@ -729,6 +728,7 @@ pub(super) static DRAGON: MobType = MobType {
         shakes_off_effects: true,
         voice_volume: 5.,
         fire_immune: true,
+        holds_breath: Some(|_| true),
         // Nothing pushes it off its perch.
         launch: Some(|game, slot, _| game.dragon(slot).phase.sitting()),
         data: Some(|| Box::<Dragon>::default()),

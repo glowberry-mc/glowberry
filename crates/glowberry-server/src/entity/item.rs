@@ -5,7 +5,7 @@ use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
 
 use super::{
     current::Immersion,
-    physics::{self, BubbleContact, BubbleSurfaces, Terrain},
+    physics::{self, BlockContact, BubbleSurfaces, Terrain},
     saved::SavedFields,
 };
 use crate::{rng::Rng, world::chunk::MIN_Y};
@@ -58,7 +58,8 @@ pub struct SyncState {
     pub base: [f64; 3],
     pub velocity: [f64; 3],
     pub on_ground: bool,
-    /// Ticks since tracking began, for vanilla's update interval.
+    /// Ticks since tracking began, for vanilla's update interval. The first
+    /// has gone by before an entity moves.
     pub ticks: u32,
     /// Moves sent since the last absolute position.
     pub since_teleport: u32,
@@ -96,6 +97,7 @@ impl DroppedItem {
             sync: SyncState {
                 base: pos,
                 velocity: vel,
+                ticks: 1,
                 ..SyncState::default()
             },
             saved: SavedFields::default(),
@@ -175,7 +177,7 @@ impl DroppedItem {
             && self.vel[0] * self.vel[0] + self.vel[2] * self.vel[2] <= f64::from(1.0e-5f32)
             && (self.ticks as i64 + i64::from(self.id)) % 4 != 0;
         let bubbles = if resting && !stuck {
-            BubbleContact::apply(terrain, self.bbox(), [0.0; 3], &mut self.vel[1]).surfaces
+            BlockContact::apply(terrain, self.bbox(), [[0.0; 3]; 2], true, &mut self.vel).surfaces
         } else if !resting {
             self.step(terrain, stuck)
         } else {
@@ -189,8 +191,8 @@ impl DroppedItem {
             afloat.after(terrain, self.bbox())
         };
         afloat.carry(&mut self.vel);
-        // Clients float it in still fluid by themselves.
-        self.sync.urgent |= afloat.flowing();
+        // Viewers hear of every bob, but nothing once it lies still.
+        self.sync.urgent |= afloat.water().is_some() || afloat.lava().is_some();
 
         let change: f64 = (0..3).map(|i| (self.vel[i] - old_vel[i]).powi(2)).sum();
         if change > 0.01 {
@@ -234,15 +236,32 @@ impl DroppedItem {
         if moved.collided[2] {
             self.vel[2] = 0.0;
         }
-        if moved.collided[1] {
-            // Slime and beds bounce; everything else stops the fall.
+        if self.on_ground {
+            let falls = [0.04, f64::from(0.98_f32)];
+            let bounds = self.bbox();
+            physics::touch_down(
+                terrain,
+                &bounds,
+                moved.delta,
+                wanted[1],
+                falls,
+                &mut self.vel,
+            );
+        } else if moved.collided[1] {
             self.vel[1] = 0.0;
         }
 
         let bubbles = if through_blocks {
             BubbleSurfaces::new()
         } else {
-            BubbleContact::apply(terrain, self.bbox(), moved.delta, &mut self.vel[1]).surfaces
+            BlockContact::apply(
+                terrain,
+                self.bbox(),
+                [moved.delta, wanted],
+                self.on_ground,
+                &mut self.vel,
+            )
+            .surfaces
         };
         let air = f64::from(0.98f32);
         self.vel[1] *= air;

@@ -653,6 +653,9 @@ impl Game {
         looting: u8,
         bypass: bool,
     ) -> bool {
+        if self.entities.mob(slot).flags.invulnerable() && !bypass {
+            return false;
+        }
         if crate::enchantments::damage_tag(source, tags::damage_type::IS_PROJECTILE) {
             for _ in 0..64 {
                 if self.reposition_enderman(slot, None) {

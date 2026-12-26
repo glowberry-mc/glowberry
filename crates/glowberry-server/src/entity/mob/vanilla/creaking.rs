@@ -18,6 +18,7 @@ pub(super) static CREAKING: MobType = MobType {
     hostile: Some(endermite::hostile(3., 0)),
     sounds: &sounds!("creaking"),
     hooks: MobHooks {
+        alert: true,
         persistent: Some(|mob| home(mob).is_some()),
         metadata: Some(|mob, values| {
             values.extend([

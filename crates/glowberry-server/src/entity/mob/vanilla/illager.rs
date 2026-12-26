@@ -37,7 +37,6 @@ const HOSTILE: Hostile = Hostile {
     melee: None,
     ranged: None,
     burns_in_daylight: false,
-    water_breathing: false,
     baby: None,
     armour: 0.,
     experience: 5,
@@ -114,6 +113,7 @@ pub(super) const RAIDER: MobHooks = MobHooks {
 
 const VINDICATOR: MobType = MobType {
     translation: "entity.minecraft.vindicator",
+    navigation: &navigation::WILD_GROUND,
     max_health: 24.,
     height: 1.95_f32 as f64,
     eye_height: 1.6575_f32 as f64,
@@ -211,6 +211,10 @@ const RAVAGER: MobType = MobType {
         (Attribute::StepHeight, 1.),
     ],
     translation: "entity.minecraft.ravager",
+    navigation: &navigation::Ground {
+        costs: navigation::Costs::USUAL.with(&[navigation::Surface::Leaves], 0),
+        ..navigation::WILD_GROUND
+    },
     max_health: 100.,
     follow_range: 32.,
     width: 1.95_f32 as f64,
@@ -279,6 +283,7 @@ const IRON_GOLEM: MobType = MobType {
             ..NeutralAnger::DEFAULT
         }),
         knockback_resistance: 1.,
+        holds_breath: Some(|_| true),
         read_field: Some(|mob, key, value| {
             if key != "PlayerCreated" {
                 return false;
@@ -331,6 +336,7 @@ const GIANT: MobType = MobType {
 
 const SPIRIT: MobType = MobType {
     translation: "entity.minecraft.vex",
+    navigation: &navigation::WILD_GROUND,
     max_health: 14.,
     speed: 0.7,
     width: 0.4_f32 as f64,

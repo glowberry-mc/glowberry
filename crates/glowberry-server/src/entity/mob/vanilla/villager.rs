@@ -37,6 +37,8 @@ pub(super) const VILLAGER: MobType = MobType {
         ..MobSounds::BLOCK
     },
     hooks: MobHooks {
+        alert: true,
+        route_range: 48.,
         experience: Some(|_, _| 0),
         data: Some(|| Box::new(Villager::new())),
         picks_up_loot: true,

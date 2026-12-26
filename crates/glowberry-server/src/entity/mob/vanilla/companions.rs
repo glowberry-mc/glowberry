@@ -243,6 +243,10 @@ const WOLF_PREY: [&str; 8] = [
 static WOLF_TYPE: MobType = MobType {
     attributes: &[(Attribute::AttackDamage, 4.), TEMPT_RANGE],
     translation: "entity.minecraft.wolf",
+    navigation: &navigation::Ground {
+        costs: navigation::Costs::TIMID.with(&[navigation::Surface::AbovePowder], -1),
+        ..navigation::FARM_GROUND
+    },
     natural_spawn: Some(NaturalSpawn::Animal {
         ground_tag: tags::block::WOLVES_SPAWNABLE_ON,
     }),

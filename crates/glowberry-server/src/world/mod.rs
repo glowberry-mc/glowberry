@@ -3461,7 +3461,7 @@ fn ticker_kind(data: &BlockEntityData) -> Option<TickerKind> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::path::PathBuf;
 
     use glowberry_data::block;
@@ -3470,7 +3470,7 @@ mod tests {
     use super::*;
     use crate::config::LevelType;
 
-    pub(super) fn scratch_world(name: &str, run: impl FnOnce(&mut World)) {
+    pub(crate) fn scratch_world(name: &str, run: impl FnOnce(&mut World)) {
         let dir = std::env::temp_dir().join(format!("glowberry-{name}-{}", std::process::id()));
         let config = Config {
             world: dir.clone(),

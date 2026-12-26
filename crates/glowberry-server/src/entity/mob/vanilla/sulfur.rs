@@ -44,7 +44,6 @@ const EMPTY: Cargo = Cargo {
 const HOP: Hop = Hop {
     delay_factor: 1,
     jump_per_size: 0.,
-    lava_jump: None,
     // It never bites.
     smallest_attacker: i32::MAX,
     damage_bonus: 0.,
@@ -77,7 +76,7 @@ pub(super) const CUBE: MobType = MobType {
     height: WIDTH,
     eye_height: EYES,
     speed: 0.4_f32 as f64,
-    navigation: &navigation::FARM_GROUND,
+    navigation: &navigation::WILD_GROUND,
     follow_range: 16.,
     panic_speed: 0.,
     tempt_speed: 0.,
@@ -109,6 +108,7 @@ pub(super) const CUBE: MobType = MobType {
             ("minecraft:max_health", |mob| f64::from(4 * cube::size(mob))),
         ],
         baby_dimensions: Some([WIDTH, WIDTH, EYES]),
+        treads: Some(|mob| 0.2 * mob.dimensions()[1]),
         scale: Some(|mob| cube::size(mob) as f32),
         sound: Some(|mob, action| match action {
             MobSound::Hurt if cube::size(mob) == 1 => "minecraft:entity.small_sulfur_cube.hurt",

@@ -255,6 +255,27 @@ pub(super) static WARDEN: MobType = MobType {
         (Attribute::AttackKnockback, 1.5),
     ],
     translation: "entity.minecraft.warden",
+    navigation: &navigation::Ground {
+        level: true,
+        costs: navigation::Costs::USUAL
+            .with(
+                &[
+                    navigation::Surface::Lava,
+                    navigation::Surface::Powder,
+                    navigation::Surface::Harmful,
+                ],
+                8,
+            )
+            .with(
+                &[
+                    navigation::Surface::UnusableRail,
+                    navigation::Surface::FireEdge,
+                    navigation::Surface::Burning,
+                ],
+                0,
+            ),
+        ..navigation::WILD_GROUND
+    },
     max_health: 500.,
     width: 0.9_f32 as f64,
     height: 2.9_f32 as f64,

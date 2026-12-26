@@ -43,7 +43,7 @@ impl LandingRule {
     /// beats the block's. Each tick it `keeps` this share of its speed.
     pub fn spring(self, down: f64, dy: f64, gravity: f64, bounce: f64, keeps: f64) -> f64 {
         // The resting fall speed (-0.0784) must not start another bounce.
-        if down > -gravity || self == Self::Sticky {
+        if down >= -gravity || self == Self::Sticky {
             return 0.;
         }
         let fraction = dy / down;
@@ -62,7 +62,8 @@ pub struct Rules {
     pub(crate) springs: Vec<BlockId>,
     /// The experience in a block mined by hand, from least to most.
     experience: Vec<(BlockId, [u8; 2])>,
-    landings: Vec<(BlockId, LandingRule)>,
+    /// One for each block, since whatever falls or slides asks every tick.
+    landings: Box<[LandingRule]>,
     table: Table<World>,
     pub(super) dispensers: Vec<(ItemId, super::dispenser::Handler)>,
     cauldron_exchanges: HashMap<(BlockState, ItemId), CauldronExchange>,
@@ -94,7 +95,7 @@ impl Rules {
             catalysts: Vec::new(),
             springs: Vec::new(),
             experience: Vec::new(),
-            landings: Vec::new(),
+            landings: vec![LandingRule::Normal; glowberry_data::BLOCKS.len()].into(),
             table: Table::vanilla(vanilla::extend),
             dispensers: Vec::new(),
             cauldron_exchanges: HashMap::new(),
@@ -137,19 +138,14 @@ impl Rules {
     }
 
     pub fn register_landing(&mut self, block: BlockId, rule: LandingRule) {
-        match self.landings.binary_search_by_key(&block.0, |(id, _)| id.0) {
-            Ok(i) => self.landings[i].1 = rule,
-            Err(i) => self.landings.insert(i, (block, rule)),
-        }
+        self.landings[usize::from(block.0)] = rule;
     }
 
     pub fn landing(&self, state: BlockState) -> LandingRule {
         if super::upwards_icicle_tip(state) {
             return LandingRule::Stalagmite;
         }
-        self.landings
-            .binary_search_by_key(&state.block().0, |(id, _)| id.0)
-            .map_or(LandingRule::Normal, |i| self.landings[i].1)
+        self.landings[usize::from(state.block().0)]
     }
 
     /// Registers the inventory that machines can access on this block.

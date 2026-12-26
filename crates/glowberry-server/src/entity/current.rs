@@ -187,9 +187,8 @@ impl Immersion {
             let Some(direction) = normalized(flow) else {
                 continue;
             };
-            let resting = [0, 2]
-                .into_iter()
-                .all(|i| (velocity[i] + direction[i] * strength).abs() < AT_REST);
+            let [x, z] = [0, 2].map(|i| velocity[i] + direction[i] * strength);
+            let resting = x.hypot(z) < AT_REST;
             let strength = if resting {
                 strength.max(LEAST_PUSH)
             } else {
@@ -212,7 +211,7 @@ fn sweep(bounds: Aabb, by: [f64; 3]) -> Aabb {
 }
 
 /// The first block a body reaches into on each axis, and the one past the last.
-type Cells = [[i32; 3]; 2];
+pub(super) type Cells = [[i32; 3]; 2];
 
 fn cells(bounds: Aabb) -> Cells {
     [
@@ -222,13 +221,13 @@ fn cells(bounds: Aabb) -> Cells {
 }
 
 /// Reads neighbouring blocks without looking their chunk up each time.
-struct Blocks<'a> {
+pub(super) struct Blocks<'a> {
     terrain: &'a dyn Terrain,
     chunk: Option<(ChunkPos, &'a Chunk)>,
 }
 
 impl<'a> Blocks<'a> {
-    fn new(terrain: &'a dyn Terrain) -> Self {
+    pub(super) fn new(terrain: &'a dyn Terrain) -> Self {
         Self {
             terrain,
             chunk: None,
@@ -244,7 +243,7 @@ impl<'a> Blocks<'a> {
 
     /// Whether every section these blocks are in is known to hold no fluid. Most
     /// don't, which spares whatever stands in them from reading its blocks.
-    fn dry(&mut self, [[x0, y0, z0], past]: Cells) -> bool {
+    pub(super) fn dry(&mut self, [[x0, y0, z0], past]: Cells) -> bool {
         let [x1, y1, z1] = past.map(|v| v - 1);
         (x0 >> 4..=x1 >> 4).all(|x| {
             (z0 >> 4..=z1 >> 4).all(|z| {
@@ -254,7 +253,7 @@ impl<'a> Blocks<'a> {
         })
     }
 
-    fn at(&mut self, pos: BlockPos) -> BlockState {
+    pub(super) fn at(&mut self, pos: BlockPos) -> BlockState {
         match self.chunk(ChunkPos::of_block(pos)) {
             Some(chunk) if (chunk.min_y()..chunk.max_y()).contains(&pos.y) => {
                 chunk.block((pos.x & 15) as usize, pos.y, (pos.z & 15) as usize)

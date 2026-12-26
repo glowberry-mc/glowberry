@@ -9,8 +9,8 @@ use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
 use super::{
     attributes,
     current::Immersion,
-    mob::{FLOAT_DEPTH, block_at, sink},
-    physics::{self, BubbleContact, BubbleSurfaces, Terrain},
+    mob::{FLOAT_DEPTH, sink},
+    physics::{self, BlockContact, BubbleSurfaces, Terrain},
 };
 use crate::{effects::Effects, vitals::Landing};
 
@@ -506,7 +506,6 @@ impl Stand {
             }
         }
         let [x, y, z] = self.pos;
-        let below = |depth: f64, [x, y, z]: [f64; 3]| world.block(block_at([x, y - depth, z]));
         let lava = around.lava().filter(|_| !wet);
         let grip = (!wet && lava.is_none() && self.grounded()).then(|| {
             physics::footing(world, &self.bounds(), Some(slide), 0.01)
@@ -561,7 +560,12 @@ impl Stand {
         }
         if landed {
             let distance = std::mem::take(&mut self.fall) + (-descent).max(0.0);
-            let rule = world.landing_rule(below(0.2, self.pos));
+            let rule = world.landing_rule(physics::footing(
+                world,
+                &self.bounds(),
+                Some(moved.delta),
+                physics::CONTACT,
+            ));
             if distance > 0.0 {
                 result.landing = Some(Landing { distance, rule });
             }
@@ -620,8 +624,17 @@ impl Stand {
         }
         self.vel[0] *= across;
         self.vel[2] *= across;
-        let contact = BubbleContact::apply(world, self.bounds(), moved.delta, &mut self.vel[1]);
-        if contact.submerged || !contact.surfaces.is_empty() {
+        let contact = BlockContact::apply(
+            world,
+            self.bounds(),
+            [moved.delta, wanted],
+            landed,
+            &mut self.vel,
+        );
+        if contact.slid {
+            self.fall = -moved.delta[1];
+        }
+        if contact.submerged {
             self.fall = 0.0;
         }
         result.bubbles = contact.surfaces;

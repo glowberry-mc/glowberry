@@ -65,6 +65,7 @@ pub(super) static WITCH_TYPE: MobType = MobType {
         ..Riding::DEFAULT
     },
     translation: "entity.minecraft.witch",
+    navigation: &navigation::WILD_GROUND,
     max_health: 26.0,
     height: 1.95_f32 as f64,
     eye_height: 1.62_f32 as f64,
@@ -80,7 +81,6 @@ pub(super) static WITCH_TYPE: MobType = MobType {
         melee: None,
         ranged: None,
         burns_in_daylight: false,
-        water_breathing: false,
         baby: None,
         armour: 0.0,
         experience: 5,
@@ -121,6 +121,10 @@ pub(super) const SKELETON_HORSE: MobType = MobType {
         ..Riding::ANIMAL
     },
     translation: "entity.minecraft.skeleton_horse",
+    navigation: &navigation::Ground {
+        float: false,
+        ..navigation::FARM_GROUND
+    },
     max_health: 15.0,
     width: 1.3964844_f32 as f64,
     height: 1.6_f32 as f64,

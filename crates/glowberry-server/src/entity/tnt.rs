@@ -8,6 +8,7 @@ use glowberry_nbt::Compound;
 use super::{
     current::Immersion,
     physics::{self, Terrain},
+    riding::MotionSync,
 };
 
 pub const NAME: &str = "minecraft:tnt";
@@ -26,9 +27,8 @@ pub struct PrimedTnt {
     pub cause_id: Option<std::num::NonZeroI32>,
     pub fuse: i16,
     pub on_ground: bool,
-    /// In a current, which clients don't follow by themselves.
-    pub carried: bool,
     pub removed: bool,
+    pub sync: MotionSync,
     pub extra: Option<Arc<Compound>>,
 }
 
@@ -44,8 +44,11 @@ impl PrimedTnt {
             cause_id: None,
             fuse,
             on_ground: false,
-            carried: false,
             removed: false,
+            sync: MotionSync {
+                base: pos,
+                ..MotionSync::default()
+            },
             extra: None,
         }
     }
@@ -75,6 +78,25 @@ impl PrimedTnt {
             }
         }
         self.on_ground = moved.landed(wanted[1]);
+        let bounds = self.bounds();
+        if self.on_ground {
+            let falls = [0.04, f64::from(0.98_f32)];
+            physics::touch_down(
+                terrain,
+                &bounds,
+                moved.delta,
+                wanted[1],
+                falls,
+                &mut self.velocity,
+            );
+        }
+        physics::BlockContact::apply(
+            terrain,
+            bounds,
+            [moved.delta, wanted],
+            self.on_ground,
+            &mut self.velocity,
+        );
         self.velocity = self.velocity.map(|v| v * f64::from(0.98_f32));
         if self.on_ground {
             let [x, y, z] = self.velocity;
@@ -82,13 +104,11 @@ impl PrimedTnt {
         }
         let landed = self.on_ground.then_some(moved.delta);
         let grip = f64::from(physics::grip(terrain, self.pos, || {
-            physics::footing(terrain, &self.bounds(), landed, physics::REACH)
+            physics::footing(terrain, &bounds, landed, physics::REACH)
         }));
         self.velocity[0] *= grip;
         self.velocity[2] *= grip;
-        let afloat = Immersion::of(terrain, self.bounds());
-        afloat.carry(&mut self.velocity);
-        self.carried = afloat.flowing();
+        Immersion::of(terrain, bounds).carry(&mut self.velocity);
         self.fuse -= 1;
         self.fuse <= 0
     }

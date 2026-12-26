@@ -18,7 +18,10 @@ pub(super) static ZOMBIFIED_PIGLIN: MobType = MobType {
     height: 1.95_f32 as f64,
     eye_height: 1.79_f32 as f64,
     speed: 0.23_f32 as f64,
-    navigation: &navigation::FARM_GROUND,
+    navigation: &navigation::Ground {
+        costs: navigation::Costs::USUAL.with(&[navigation::Surface::Lava], 8),
+        ..navigation::HEAVY_GROUND
+    },
     follow_range: 35.0,
     breeding: None,
     panic_speed: 0.0,
@@ -40,7 +43,6 @@ pub(super) static ZOMBIFIED_PIGLIN: MobType = MobType {
         }),
         ranged: None,
         burns_in_daylight: false,
-        water_breathing: true,
         baby: Some(Baby {
             dimensions: [0.49_f32 as f64, 0.98_f32 as f64, 0.78_f32 as f64],
             speed_multiplier: 1.5,
@@ -188,7 +190,6 @@ const TUSKED_HOSTILE: Hostile = Hostile {
     }),
     ranged: None,
     burns_in_daylight: false,
-    water_breathing: false,
     baby: Some(TUSKED_BABY),
     armour: 0.0,
     experience: 5,
@@ -206,7 +207,10 @@ pub(super) const HOGLIN_TYPE: MobType = MobType {
     height: 1.4_f32 as f64,
     eye_height: (1.4_f32 * 0.85) as f64,
     speed: 0.3_f32 as f64,
-    navigation: &navigation::FARM_GROUND,
+    navigation: &navigation::Ground {
+        costs: navigation::Costs::TIMID,
+        ..navigation::HEAVY_GROUND
+    },
     follow_range: 16.0,
     panic_speed: 0.0,
     tempt_speed: 0.0,
@@ -280,6 +284,7 @@ pub(super) const HOGLIN_TYPE: MobType = MobType {
 
 pub(super) static ZOGLIN_TYPE: MobType = MobType {
     translation: "entity.minecraft.zoglin",
+    navigation: &navigation::HEAVY_GROUND,
     breeding: None,
     hostile: Some(TUSKED_HOSTILE),
     natural_spawn: None,
@@ -383,7 +388,6 @@ pub(super) const PIGLIN_HOSTILE: Hostile = Hostile {
         sound: "minecraft:item.crossbow.shoot",
     }),
     burns_in_daylight: false,
-    water_breathing: false,
     baby: Some(Baby {
         dimensions: [0.49_f32 as f64, 0.98_f32 as f64, 0.78_f32 as f64],
         speed_multiplier: 1.0 + 0.2_f32 as f64,
@@ -405,7 +409,10 @@ pub(super) const PIGLIN_TYPE: MobType = MobType {
     height: 1.95_f32 as f64,
     eye_height: 1.79_f32 as f64,
     speed: 0.35_f32 as f64,
-    navigation: &navigation::FARM_GROUND,
+    navigation: &navigation::Ground {
+        costs: navigation::Costs::TIMID,
+        ..navigation::HEAVY_GROUND
+    },
     follow_range: 16.0,
     panic_speed: 0.0,
     tempt_speed: 0.0,

@@ -3655,6 +3655,7 @@ pub(crate) mod tests {
     mod gamerules;
     mod mannequins;
     mod paintings;
+    mod rivers;
     mod scoreboard;
     mod selectors;
     #[cfg(not(target_arch = "wasm32"))]

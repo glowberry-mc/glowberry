@@ -133,7 +133,16 @@ pub(super) static BREEZE: MobType = MobType {
     height: 1.77_f32 as f64,
     eye_height: 1.3452_f32 as f64,
     speed: 0.63_f32 as f64,
-    navigation: &navigation::FARM_GROUND,
+    navigation: &navigation::Ground {
+        costs: navigation::Costs::USUAL.with(
+            &[
+                navigation::Surface::Burning,
+                navigation::Surface::AboveTrapdoor,
+            ],
+            -1,
+        ),
+        ..navigation::HEAVY_GROUND
+    },
     follow_range: 24.0,
     panic_speed: 0.0,
     tempt_speed: 0.0,
@@ -151,7 +160,6 @@ pub(super) static BREEZE: MobType = MobType {
         melee: None,
         ranged: None,
         burns_in_daylight: false,
-        water_breathing: false,
         baby: None,
         armour: 0.0,
         experience: 10,
@@ -172,8 +180,11 @@ pub(super) static BREEZE: MobType = MobType {
         ..MobSounds::HUSHED
     },
     hooks: MobHooks {
+        alert: true,
         attack: Some(AttackGoal::Gusts),
         spares_own_type: true,
+        // Up to its eyes.
+        treads: Some(|mob| mob.dimensions()[2]),
         glides: Some(|mob| mob.breeze_phase() == Phase::Jumping),
         heavy_landing: Some((3., "minecraft:entity.breeze.land", 1.)),
         metadata: Some(|mob, values| {

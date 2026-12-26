@@ -151,10 +151,47 @@ Recording one part at a time is quicker. Give each its own directory, then point
 | `dives` | Bodies thrown past, through and into scattered water, for what breaks a fall |
 | `stands` | An armour stand wherever the other parts put a pig |
 | `nether` | Fast lava |
+| `idle` | Mobs without AI in either fluid, some of which get it back halfway |
+| `bounces` | Falling and sliding on slime and beds, and past the sides and underside of honey |
+| `carts` | Carts thrown in and out of scattered water and lava |
+| `bubbles` | Bodies thrown past and through bubble columns, corners included |
+| `resting` | What a viewer is sent about items and TNT with little happening to them |
 
-The replay checks where a body goes, not the packets. `skip` in
-`game/tests/streams.rs` lists what it leaves out and why: mobs without AI,
-slime blocks, and mobs that swim or fly by rules recorded elsewhere. A cart in
-the `dives` is only checked for whether its fall broke. Mobs crossing the river
-paddle at random, so those only have to end up within three quarters of a block
-of vanilla's.
+The replay checks where a body goes. In `resting` it also checks which packets
+go out. `skip` in `game/tests/streams.rs` lists what it leaves out and why,
+such as mobs that swim or fly by rules recorded elsewhere. Mobs crossing the
+river paddle at random, so those only have to end up within three quarters of a
+block of vanilla's.
+
+## Rivers
+
+`RiverProbe.java` records which way mobs go when there is water or lava about,
+and which of them float in it, for every mob and its young.
+
+```sh
+work="$(mktemp -d)"
+tools/run-java.sh tools/fluid-probe/RiverProbe.java "$work" all
+GLOWBERRY_RIVER_TRACE="$work/rivers.txt" cargo test -p glowberry-server --lib rivers_match_vanilla
+```
+
+`all` takes a long time. Name a part instead, and add `0/3`, `1/3` and `2/3` to
+share its scenes between three servers. Give each a directory of its own and
+point `GLOWBERRY_RIVER_TRACE` at the folder that holds them.
+
+| Part | Covers |
+| --- | --- |
+| `costs` | What each mob makes of every kind of ground, its step height and its range |
+| `cells` | How random cells look to a planner and where it can go from them |
+| `shore` | The same for frogs, turtles, axolotls and drowned, which plan on land and in water |
+| `far` | Goals near the end of a mob's range and beyond it |
+| `aloft` | Routes that start in mid air |
+| `routes` | Whole routes round and over rivers of several widths, depths and detours, with and without a bridge, and among random ponds |
+| `crossings` | How long mobs take to get over and how high they are on the way |
+| `floats`, `shallows` | How high each mob settles in still, flowing and shallow water and lava |
+| `breath` | The air and health of every mob held under water for 440 ticks |
+
+Costs, cells, routes and breath repeat exactly and have to match exactly, apart
+from the route in `KNOWN` and the mobs in `RESTLESS`. A warden and a silverfish
+can leave before a run ends. The replay names those and fails for any other.
+Paddling is chance, so `crossings`, `floats` and `shallows` compare means over
+their seeds, within four standard errors.

@@ -7,7 +7,7 @@ use super::{
     hostile::{attackable, melee_reach},
 };
 use crate::{
-    entity::mob::{Hop, TravelFluid, approach_angle, heading, vanilla::cube},
+    entity::mob::{Hop, approach_angle, heading, vanilla::cube},
     game::ray::Ray,
     vitals::DamageKind,
 };
@@ -35,8 +35,7 @@ impl Game {
         let size = cube::size(mob);
         let bite = hop.bite(mob);
         let grounded = mob.on_ground;
-        let fluid = mob.travel_fluid(&self.world);
-        let wet = fluid.is_some();
+        let wet = mob.travel_fluid(&self.world).is_some();
 
         // Facing a target turns 10 degrees a tick. Otherwise a new random
         // heading is picked every 40 to 99 ticks, but only while it stands
@@ -63,18 +62,8 @@ impl Game {
         // Swimming pushes every tick. On land the goal runs every other
         // tick, including the full wait between landing and the next hop.
         let mut jumped = false;
-        let speed = if let Some(fluid) = fluid {
-            // Water already gets its kick in Mob::steer.
-            if matches!(fluid, TravelFluid::Lava { .. }) {
-                if mob.vel[1].abs() < 0.003 {
-                    mob.vel[1] = 0.0;
-                }
-                if self.rng.below(5) != 0 {
-                    mob.vel[1] = hop.lava_jump.map_or(mob.vel[1] + 0.04, |(base, step)| {
-                        base + f64::from(size) * step
-                    });
-                }
-            }
+        let speed = if wet {
+            // Mob::steer paddles.
             mob.speed() * WET_PACE
         } else if !mob.goal_update() {
             0.0

@@ -12,7 +12,7 @@ pub(super) static BAT: MobType = MobType {
     height: 0.9_f32 as f64,
     eye_height: 0.45_f32 as f64,
     speed: 0.7,
-    navigation: &navigation::FARM_GROUND,
+    navigation: &navigation::HEAVY_GROUND,
     follow_range: 16.0,
     panic_speed: 0.0,
     tempt_speed: 0.0,

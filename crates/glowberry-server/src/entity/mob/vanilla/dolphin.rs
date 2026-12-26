@@ -134,7 +134,7 @@ fn read(mob: &mut Mob, key: &str, tag: &Tag) -> bool {
 
 static POD: aquatic::Swimmer = aquatic::Swimmer {
     air: AIR,
-    breath: Breath::Surface,
+    breath: Breath::Air,
     goal: SwimGoal::Roam,
     school: None,
     growth: aquatic::Growth::Ageable,

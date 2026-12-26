@@ -17,7 +17,7 @@ pub enum Kind {
 use Kind::*;
 
 impl Kind {
-    pub fn camel(self) -> bool {
+    pub const fn camel(self) -> bool {
         matches!(self, Camel | Husk)
     }
     pub fn llama(self) -> bool {
@@ -338,6 +338,11 @@ pub(super) const CAMEL_RIDING: Riding = Riding {
 const fn hooks(kind: Kind) -> MobHooks {
     MobHooks {
         comfort: Some(Comfort::Home(glowberry_data::block::GRASS_BLOCK)),
+        alert: kind.camel(),
+        route_range: match kind {
+            Llama | Trader => 40.,
+            _ => MobHooks::DEFAULT.route_range,
+        },
         cluster_limit: 6,
         mount: Some(kind),
         metadata: Some(metadata),
@@ -441,6 +446,7 @@ pub(super) use pads;
 
 const HORSE: MobType = MobType {
     translation: "entity.minecraft.horse",
+    navigation: &navigation::FARM_GROUND,
     max_health: 53.,
     speed: 0.225_f32 as f64,
     riding: &riding(|_| 1.44375),

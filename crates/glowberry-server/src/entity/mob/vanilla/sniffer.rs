@@ -143,6 +143,20 @@ pub fn remember(mob: &mut Mob, dimension: Dimension, at: BlockPos) {
     dug.0.insert(0, (dimension, at));
 }
 
+/// Once in water it makes its way out. It never goes in by itself.
+const GROUND: navigation::Ground = navigation::Ground {
+    costs: navigation::Costs::TIMID
+        .with(&[navigation::Surface::Water], 0)
+        .with(
+            &[
+                navigation::Surface::AbovePowder,
+                navigation::Surface::Caution,
+            ],
+            -1,
+        ),
+    ..navigation::FARM_GROUND
+};
+
 pub(super) static SNIFFER: MobType = MobType {
     attributes: &[TEMPT_RANGE],
     translation: "entity.minecraft.sniffer",
@@ -151,7 +165,11 @@ pub(super) static SNIFFER: MobType = MobType {
     height: 1.75,
     eye_height: 1.05_f32 as f64,
     speed: 0.1_f32 as f64,
-    navigation: &navigation::FARM_GROUND,
+    navigation: &navigation::Ground {
+        costs: GROUND.costs.with(&[navigation::Surface::Water], -1),
+        wet: Some(&GROUND),
+        ..GROUND
+    },
     follow_range: 16.,
     panic_speed: 2.,
     tempt_speed: 1.25,
@@ -186,6 +204,7 @@ pub(super) static SNIFFER: MobType = MobType {
         ..MobSounds::OWN
     },
     hooks: MobHooks {
+        alert: true,
         baby_age: CHILDHOOD,
         double_bite: true,
         flees_from: Some(tags::damage_type::PANIC_CAUSES),

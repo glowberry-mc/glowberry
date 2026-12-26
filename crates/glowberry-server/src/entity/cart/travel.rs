@@ -241,23 +241,46 @@ impl Cart {
         if lava {
             self.fall *= 0.5;
         }
+        let start = self.pos[1];
         let path = self.travel(world, limit, occupied, push, obstacles, water);
         let grip = f64::from(physics::grip(world, self.pos, || {
             physics::footing(world, &self.bounds(), None, physics::REACH)
         }));
         self.velocity[0] *= grip;
         self.velocity[2] *= grip;
+        // The blocks it ends up in act on it a second time.
+        let slid = self.touch(world);
         let around = Immersion::of(world, self.bounds());
         around.carry(&mut self.velocity);
-        if around.lava().is_some() {
+        if lava {
             // A cart already in lava loses far more of its fall than a boat.
-            self.fall *= if lava { 0.125 } else { 0.5 };
+            self.fall *= 0.25;
+        }
+        if around.lava().is_some() {
+            self.fall *= 0.5;
+        }
+        if slid {
+            self.fall = start - self.pos[1];
         }
         // Unlike a mob, it can drop clean through water without a splash.
         if self.fall > 0. && Immersion::touches_water(world, self.bounds()) {
             self.fall = 0.;
         }
         path
+    }
+
+    /// A cart only feels the blocks it stops in, not those on the way. Returns
+    /// whether it slid down honey.
+    fn touch(&mut self, world: &dyn Terrain) -> bool {
+        let bounds = self.bounds();
+        physics::BlockContact::apply(
+            world,
+            bounds,
+            [[0.; 3]; 2],
+            self.on_ground,
+            &mut self.velocity,
+        )
+        .slid
     }
 
     fn travel(
@@ -318,6 +341,7 @@ impl Cart {
         if self.on_ground {
             self.velocity = self.velocity.map(|v| v * 0.5);
         }
+        let down = self.velocity[1];
         let moved = physics::collide(world, &self.bounds(), self.velocity);
         self.on_ground = moved.collided[1] && self.velocity[1] < 0.;
         let mut path = Passage {
@@ -343,9 +367,19 @@ impl Cart {
         for i in 0..3 {
             if moved.collided[i] {
                 self.velocity[i] = 0.;
-            } else if !self.on_ground {
-                self.velocity[i] *= f64::from(0.95_f32);
             }
+        }
+        let bounds = self.bounds();
+        let drag = f64::from(0.95_f32);
+        if self.on_ground {
+            let falls = [if water { 0.005 } else { 0.04 }, drag];
+            physics::touch_down(world, &bounds, moved.delta, down, falls, &mut self.velocity);
+        }
+        if self.touch(world) {
+            self.fall = descent;
+        }
+        if !self.on_ground {
+            self.velocity = self.velocity.map(|v| v * drag);
         }
         if improved {
             self.step(start, cap);

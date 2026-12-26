@@ -30,7 +30,19 @@ pub(super) static STRIDER: MobType = MobType {
     height: 1.7_f32 as f64,
     eye_height: (1.7_f32 * 0.85) as f64,
     speed: SPEED,
-    navigation: &navigation::FARM_GROUND,
+    navigation: &navigation::Ground {
+        costs: navigation::Costs::USUAL
+            .with(&[navigation::Surface::Water], -1)
+            .with(
+                &[
+                    navigation::Surface::Lava,
+                    navigation::Surface::FireEdge,
+                    navigation::Surface::Burning,
+                ],
+                0,
+            ),
+        ..navigation::HEAVY_GROUND
+    },
     follow_range: 16.0,
     panic_speed: 1.65,
     tempt_speed: 1.4,
