@@ -83,7 +83,11 @@ pub(super) fn spawn(
         return Err(CommandError::new("commands.summon.invalidPosition"));
     }
     let nbt = match context.get("nbt") {
-        Some(Argument::NbtCompound(nbt)) => Some(nbt.clone()),
+        Some(Argument::NbtCompound(nbt)) => {
+            let mut data = nbt.clone();
+            arguments::item_names(&mut data);
+            Some(data)
+        }
         _ => None,
     };
     if kind == LIGHTNING {

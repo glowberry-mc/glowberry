@@ -320,6 +320,7 @@ pub enum Action {
 
 pub enum Change {
     Updated(UpdateMobEffect),
+    Resend(UpdateMobEffect),
     Removed(EffectId),
 }
 
@@ -515,10 +516,14 @@ impl Effects {
             {
                 *effect = *hidden;
                 if effect.duration != 0 {
-                    changes.push(Change::Updated(effect.packet(entity_id, true)));
+                    changes.push(Change::Updated(effect.packet(entity_id, false)));
                 }
             }
             if effect.duration == -1 || effect.duration > 0 {
+                // A dose uncovered on the boundary gets both packets.
+                if effect.duration % 600 == 0 {
+                    changes.push(Change::Resend(effect.packet(entity_id, false)));
+                }
                 true
             } else {
                 changes.push(Change::Removed(effect.id));
@@ -673,7 +678,7 @@ mod tests {
         assert!(restored.tick(3).is_empty());
         let changes = restored.tick(3);
         assert!(
-            matches!(&changes[..], [Change::Updated(p)] if p.duration == 78 && p.amplifier == 0 && p.flags == 14)
+            matches!(&changes[..], [Change::Updated(p)] if p.duration == 78 && p.amplifier == 0 && p.flags == 6)
         );
     }
 }

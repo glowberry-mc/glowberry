@@ -1,0 +1,4 @@
+each fireball small_fireball wind_charge | plot $ ; Bob at 10 80 6 ; cmd summon $ 8.5 81 7.5 ; tick 8 ; Alice hit last
+plot new_charge
+cmd summon wind_charge 8.5 81 7.5
+Alice hit last

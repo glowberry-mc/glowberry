@@ -1,0 +1,5 @@
+plot short ids
+watch 8 80 8 8 80 8
+cmd setblock 8 80 8 chest{Items:[{Slot:0b,id:"diamond"},{Slot:1b,id:"bundle",components:{bundle_contents:[{id:"stick",count:2,components:{custom_name:"Twig"}}]}}]}
+cmd summon item 8 82 8 {Item:{id:"diamond"}}
+cmd summon item 8 82 8 {Item:{id:"iron_sword",components:{damage:5}}}
