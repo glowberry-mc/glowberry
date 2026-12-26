@@ -187,6 +187,11 @@ plots sniffer-habits 'sniffers sniffer-habits' GLOWBERRY_SNIFFER_HABITS sniffers
 plots goats goats GLOWBERRY_GOAT_TRACE matches_vanilla_goat_trace
 plots foxes foxes GLOWBERRY_FOX_TRACE matches_vanilla_fox_trace
 plots fox-habits 'foxes fox-habits' GLOWBERRY_FOX_HABITS foxes_keep_vanilla_habits
+plots armadillos armadillos GLOWBERRY_ARMADILLO_TRACE matches_vanilla_armadillo_trace
+plots pandas pandas GLOWBERRY_PANDA_TRACE matches_vanilla_panda_trace
+plots panda-habits 'pandas panda-habits' GLOWBERRY_PANDA_HABITS pandas_keep_vanilla_habits
+plots polar-bears polar-bears GLOWBERRY_BEAR_TRACE matches_vanilla_bear_trace
+plots polar-bear-habits 'polar-bears polar-bear-habits' GLOWBERRY_BEAR_HABITS bears_keep_vanilla_habits
 plots happy-ghasts happy-ghasts GLOWBERRY_HAPPY_GHAST_TRACE matches_vanilla_happy_ghast_trace
 plots happy-ghast-idle 'happy-ghasts happy-ghast-idle' GLOWBERRY_HAPPY_GHAST_IDLE idle_happy_ghasts_drift_like_vanilla
 plots gear 'happy-ghasts gear' GLOWBERRY_GEAR_TRACE gear_matches_vanilla

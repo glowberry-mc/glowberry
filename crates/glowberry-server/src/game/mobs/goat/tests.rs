@@ -7,12 +7,11 @@ use super::*;
 use crate::{
     entity::{ITEMS, saved::StoredEntity},
     game::{
-        entity_chunks::tests::TestWorld,
         mobs::{
             allay::tests::{Watch, parsed},
-            replay::{Beliefs, Case, cases, differences, look_on, recorded, seen},
+            replay::{Beliefs, Case, cases, differences, look_on, recorded, seen, staged},
         },
-        trials::tests::{canonical, plots},
+        trials::tests::canonical,
     },
 };
 
@@ -226,16 +225,6 @@ fn matches_vanilla_goat_trace() {
         cases.len()
     );
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-/// Plays the first plot of a script to its end.
-fn staged(script: &str) -> (TestWorld, Watch) {
-    let (dir, mut watch) = Watch::open();
-    watch.replay.game.players[0].spawn_protection = 0;
-    let plot = &plots(script)[0];
-    let last = plot.name.parse().unwrap();
-    watch.play(plot, last, |_| {});
-    (dir, watch)
 }
 
 const READY: &str = r#"Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:5},"minecraft:long_jump_cooling_down":{value:4000}}}"#;

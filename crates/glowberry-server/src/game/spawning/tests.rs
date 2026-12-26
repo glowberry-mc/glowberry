@@ -2653,16 +2653,16 @@ fn rabbit_spawns_match_vanilla() {
 
 #[test]
 fn wildlife_spawns_match_vanilla() {
-    use crate::entity::mob::vanilla::{fox, goat};
+    use crate::entity::mob::vanilla::{armadillo, fox, goat, panda, polar_bear};
 
     let Some(path) = std::env::var_os("GLOWBERRY_WILDLIFE_SPAWNS") else {
         return;
     };
     let trace = std::fs::read_to_string(path).unwrap();
     type Traits = fn(&Mob) -> String;
-    let traits: [(&str, Traits); 2] = [
-        (goat::NAME, |mob| goat::screams(mob).to_string()),
-        (fox::NAME, |mob| {
+    let traits: [(&str, usize, Traits); 5] = [
+        (goat::NAME, 68, |mob| goat::screams(mob).to_string()),
+        (fox::NAME, 68, |mob| {
             let held = mob.equipment("mainhand");
             let held = if held.is_empty() {
                 ""
@@ -2671,16 +2671,35 @@ fn wildlife_spawns_match_vanilla() {
             };
             format!("{}:{held}", if fox::snowy(mob) { "snow" } else { "red" })
         }),
+        (armadillo::NAME, 68, |_| "-:".into()),
+        (panda::NAME, 68, |mob| {
+            let [main, hidden] = panda::genes(mob).map(panda::Gene::name);
+            format!("{main}:{hidden}:{:?}:{}", mob.health, panda_bases(mob))
+        }),
+        (polar_bear::NAME, 4 * 68, |_| "-:".into()),
     ];
     let mut groups = trace
         .split("mob ")
         .skip(1)
         .map(|mob| mob.split_once('\n').unwrap());
-    for (name, traits) in traits {
+    for (name, spots, traits) in traits {
         let (named, rows) = groups.next().unwrap();
         assert_eq!(named, name);
-        groups_match_vanilla(name, rows, 60, traits);
+        groups_match_vanilla(name, rows, spots, traits);
     }
+}
+
+/// The attributes whose base isn't what every panda has.
+fn panda_bases(mob: &Mob) -> String {
+    let own = [("max_health", 20.), ("movement_speed", f64::from(0.15_f32))];
+    let mut bases = String::new();
+    for (name, usual) in own {
+        let base = mob.attribute(&format!("minecraft:{name}"), usual);
+        if base != usual {
+            bases += &format!("{name}={base:?};");
+        }
+    }
+    bases + "follow_range=16.0;"
 }
 
 /// Checks where a mob may spawn, its packs in every biome and what each member
@@ -2721,6 +2740,10 @@ fn groups_match_vanilla(name: &str, trace: &str, spots: usize, traits: fn(&Mob) 
                     );
                     assert_eq!(actual, expected == "true", "{line}");
                 }
+            }
+            ["in", held] => {
+                let id = biomes.id_of(held).unwrap() as u16;
+                game.world.fill_test_biome(ChunkPos::of_block(pos), id);
             }
             ["cell", block, up, expected] => {
                 let state = BlockId::from_name(block).unwrap().default_state();

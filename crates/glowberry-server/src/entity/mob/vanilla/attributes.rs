@@ -35,13 +35,9 @@ impl Mob {
                     1.
                 }
             }
-            "minecraft:safe_fall_distance" => {
-                if mount.is_some() {
-                    6.
-                } else {
-                    3.
-                }
-            }
+            "minecraft:safe_fall_distance" => ty
+                .attribute_base(Attribute::SafeFallDistance)
+                .unwrap_or(if mount.is_some() { 6. } else { 3. }),
             "minecraft:tempt_range" => ty.attribute_base(Attribute::TemptRange)?,
             "minecraft:spawn_reinforcements" => {
                 ty.attribute_base(Attribute::SpawnReinforcements)?

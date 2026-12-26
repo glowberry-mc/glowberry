@@ -258,7 +258,6 @@ mobs remain outside this cycle.
 
 - Unsupported monsters include bogged, drowned, husk, parched,
   witch and zombie villager.
-- Unsupported creatures include armadillo, panda and polar bear.
 - Bats have no registered natural spawner. The four water categories have
   a [separate recording](../spawn-probe/README.md#aquatic-mobs).
 
@@ -1316,7 +1315,7 @@ items, eat, pick berries, sleep, wake, flee and defend a friend. It also sets
 wolves, cats and ocelots on theirs, and the `kill` plots check Looting and Fire
 Aspect on what a fox, a vindicator and a zombie hold. The `swap` plots compare
 what is left on the ground, who dropped it and when it can be picked up. When a fox starts on something is up to
-chance, so the replay gives each plot up to ten tries. It compares what
+chance, so the replay gives each plot up to forty tries. It compares what
 happened in order, and for a pounce or a bite the ticks from the first thing on.
 Where vanilla shows nothing, two tries of three have to show nothing too. Naps,
 berries, fights and other hunters only compare the order. Set
@@ -1328,6 +1327,51 @@ The `shelter` plots add how often they set off by day, in a storm and penned in,
 and how long their routes are. Each mean may differ by four standard errors, or
 by a fifth for the routes. A glass fence keeps them where
 the first viewer can see them, since the counts come from its packets.
+
+## Armadillos
+
+```sh
+tools/mob-probe/run.sh "$ref/armadillos" armadillos
+GLOWBERRY_ARMADILLO_TRACE="$ref/armadillos/armadillos.txt" cargo test -p glowberry-server --lib matches_vanilla_armadillo_trace -- --nocapture
+```
+
+`armadillos.txt` scares an armadillo with everything that does and a few things
+that don't, at the edges of its range, and follows its shell until it opens
+again. Other plots cover blows and what the shell takes off them, burns, the
+brush, scutes, food, spiders that keep away and a save in each stage. The replay
+takes the tick it first notices somebody from the recording, along with how soon
+a burn makes it run, and compares the rest tick by tick. Set
+`GLOWBERRY_ARMADILLO_CASE` to the start of a name to replay some of the plots.
+
+## Pandas and polar bears
+
+```sh
+tools/mob-probe/run.sh "$ref/pandas" pandas
+GLOWBERRY_PANDA_TRACE="$ref/pandas/pandas.txt" cargo test -p glowberry-server --lib matches_vanilla_panda_trace -- --nocapture
+tools/mob-probe/run.sh "$ref/panda-habits" pandas panda-habits
+GLOWBERRY_PANDA_HABITS="$ref/panda-habits/panda-habits.txt" cargo test -p glowberry-server --lib pandas_keep_vanilla_habits -- --nocapture
+tools/mob-probe/run.sh "$ref/bears" polar-bears
+GLOWBERRY_BEAR_TRACE="$ref/bears/polar-bears.txt" cargo test -p glowberry-server --lib matches_vanilla_bear_trace -- --nocapture
+tools/mob-probe/run.sh "$ref/bear-habits" polar-bears polar-bear-habits
+GLOWBERRY_BEAR_HABITS="$ref/bear-habits/polar-bear-habits.txt" cargo test -p glowberry-server --lib bears_keep_vanilla_habits -- --nocapture
+```
+
+`pandas.txt` covers every pair of genes that matters, food on the ground and in
+the hand, rolls, sneezes, families, fights, storms and whom worried ones run
+from. `polar-bears.txt` covers how near a blow and its warning need, who comes
+when a bear or a cub is hit, cubs and players at the edges of the range, foxes,
+swimming and what a save keeps of a grudge. Both replay like the foxes: up to forty
+tries a plot, what happened in order and the ticks from the first thing on. Where
+chance decides how long something takes, only the order counts. Now and then a
+recording holds something so rare that no try finds it, which recording again settles.
+
+The habits leave a crowd to the world's own random. The first viewer hangs over
+the middle, since nobody sees a mob more than about 33 blocks away. The panda
+replay compares how often each gene sneezes, rolls, sits, lies down and eats, for
+how long, and how far it walks. The bear replay compares walking and how soon a
+bear goes for a fox or for a player near a cub. Every mean has to agree within
+four standard errors. Set `GLOWBERRY_PANDA_CASE` or `GLOWBERRY_BEAR_CASE` to the
+start of a name to replay some of the plots.
 
 ## Happy ghasts
 

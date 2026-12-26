@@ -192,7 +192,7 @@ impl Game {
             }
         }
         if defends && self.rng.next_f32() < 0.05 {
-            self.fox_noise(slot, "minecraft:entity.fox.aggro");
+            self.plain_noise(slot, "minecraft:entity.fox.aggro");
         }
     }
 
@@ -253,7 +253,7 @@ impl Game {
         let mob = self.entities.mob(slot);
         let prey = self.fox_prey(slot).map(|prey| self.melee_target(prey));
         let watched = prey.map(|(target, ..)| target);
-        let onlooker = (fox::glance(mob) > 0).then(|| self.fox_onlooker(slot));
+        let onlooker = (fox::glance(mob) > 0).then(|| self.onlooker(slot, GAZE));
         let onlooker = onlooker.flatten();
         let chase = |speed| {
             watched.map(|prey| Target {
@@ -336,7 +336,7 @@ impl Game {
                 let mind = mind_mut(mob);
                 (mind.prey, mind.unseen) = (foe, 0);
                 show(mob, fox::DEFENDING, true);
-                self.fox_noise(slot, "minecraft:entity.fox.aggro");
+                self.plain_noise(slot, "minecraft:entity.fox.aggro");
                 return;
             }
         }
@@ -633,7 +633,7 @@ impl Game {
         }
         mind_mut(mob).cooldown = BITE;
         self.strike_living(slot, prey, 2.);
-        self.fox_noise(slot, "minecraft:entity.fox.bite");
+        self.plain_noise(slot, "minecraft:entity.fox.bite");
     }
 
     /// Whether there is anybody about to keep it on its guard.
@@ -771,7 +771,7 @@ impl Game {
                 self.sets_off(slot, above, Errand::Amble);
             }
             if self.rng.next_f32() < 0.05 {
-                self.fox_noise(slot, "minecraft:entity.fox.sniff");
+                self.plain_noise(slot, "minecraft:entity.fox.sniff");
             }
         }
         walk(self.entities.mob(slot), ERRAND_PACE)
@@ -794,7 +794,7 @@ impl Game {
             self.spawn_block_drop(plant, stack.with_count(stack.count() - i32::from(mouth)));
         }
         if bush {
-            self.fox_noise(slot, "minecraft:block.sweet_berry_bush.pick_berries");
+            self.plain_noise(slot, "minecraft:block.sweet_berry_bush.pick_berries");
         }
     }
 
@@ -879,35 +879,11 @@ impl Game {
         self.sets_off(slot, to, Errand::Amble)
     }
 
-    /// The nearest player it might look at.
-    fn fox_onlooker(&self, slot: Slot) -> Option<Target> {
-        let from = self.entities.mob(slot).pos;
-        let away = |p: &&Player| distance_squared(from, p.position);
-        let near = |p: &&Player| {
-            !p.vitals.is_dead() && p.game_mode != GameMode::Spectator && away(p) <= GAZE * GAZE
-        };
-        let players = self.players.iter().filter(near);
-        let player = players.min_by(|a, b| away(a).total_cmp(&away(b)))?;
-        Some(Target {
-            feet: player.position,
-            eyes: Some(player.actor().eye_position()[1]),
-            pursuit: None,
-        })
-    }
-
     /// Looks at a player for a while, which gets it up from a sit.
     fn fox_glances(&mut self, slot: Slot) -> bool {
         let left = fox::glance(self.entities.mob(slot));
-        if left == 0 && self.rng.below(50) != 0 {
-            return false;
-        }
-        let near = self.fox_onlooker(slot).is_some();
+        let left = self.glances(slot, GAZE, left);
         let mob = self.entities.mob_mut(slot);
-        let left = match (near, left) {
-            (false, _) => 0,
-            (true, 0) => 20 + self.rng.below(20) as u8,
-            (true, left) => left - 1,
-        };
         fox::set_glance(mob, left);
         if left > 0 && act(mob) == Act::Sit {
             turns_to(mob, Act::Idle, 0);
@@ -974,7 +950,7 @@ impl Game {
             self.mob_hand(slot, Hand::Main, rest);
             self.fox_starts_chewing(slot);
         } else if chewed > TASTING && self.rng.next_f32() < 0.1 {
-            self.fox_noise(slot, "minecraft:entity.fox.eat");
+            self.plain_noise(slot, "minecraft:entity.fox.eat");
             let entity_id = self.entities.mob(slot).id;
             let event = CHEWS;
             self.broadcast_entity(entity_id, encode(&play::EntityEvent { entity_id, event }));
@@ -1002,7 +978,7 @@ impl Game {
         if held.is_empty() {
             return;
         }
-        self.fox_noise(slot, "minecraft:entity.fox.spit");
+        self.plain_noise(slot, "minecraft:entity.fox.spit");
         let mob = self.entities.mob(slot);
         let (sin, cos) = f64::from(mob.yaw).to_radians().sin_cos();
         let [x, y, z] = mob.pos;
@@ -1042,13 +1018,6 @@ impl Game {
             && let Some(pitch) = mind(mob).map(|mind| mind.pitch)
         {
             mob.pitch = pitch;
-        }
-    }
-
-    fn fox_noise(&mut self, slot: Slot, sound: &str) {
-        let mob = self.entities.mob(slot);
-        if !mob.flags.silent() {
-            self.entity_sound(sound, mob.pos, 1., 1.);
         }
     }
 }

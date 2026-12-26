@@ -227,10 +227,10 @@ impl Game {
             return target;
         }
         let pos = mob.pos;
-        if let Some((range, threats)) = mob.ty.hooks.avoids {
+        if let Some((range, threat)) = mob.ty.hooks.avoids {
             return self
-                .nearby_companion(pos, range, |m| {
-                    m.ty.hooks.companion().is_some_and(|c| threats.contains(&c))
+                .nearby_companion(pos, range, |other| {
+                    threat(other) && hostile::sees(mob, hostile::mob_eyes(other), &self.world)
                 })
                 .map(|s| flee(pos, self.entities.mob(s).pos, 1.3))
                 .or(target);

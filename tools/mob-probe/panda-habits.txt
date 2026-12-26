@@ -1,0 +1,195 @@
+# How pandas pass the time, a herd at once with the world's random left alone, for
+# TrialProbe. The glass keeps them where the first player can see them.
+
+case playful 3000
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd gamerule advance_time false
+0 cmd gamerule advance_weather false
+0 lean
+0 seed loose
+0 mode 0 creative
+0 at 0 17.5 182 17.5
+0 at 1 8.5 190 8.5
+0 at 2 8.5 190 8.5
+0 at 3 8.5 190 8.5
+0 cmd fill -10 159 -10 46 159 46 stone
+0 cmd fill -6 160 -6 40 162 -6 glass
+0 cmd fill -6 160 40 40 162 40 glass
+0 cmd fill -6 160 -6 -6 162 40 glass
+0 cmd fill 40 160 -6 40 162 40 glass
+0 herd panda 6 6 160 {MainGene:playful,HiddenGene:playful,attributes:[{id:movement_speed,base:0.0}]}
+
+case cubs 6000
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd gamerule advance_time false
+0 cmd gamerule advance_weather false
+0 lean
+0 seed loose
+0 mode 0 creative
+0 at 0 17.5 182 17.5
+0 at 1 8.5 190 8.5
+0 at 2 8.5 190 8.5
+0 at 3 8.5 190 8.5
+0 cmd fill -10 159 -10 46 159 46 stone
+0 cmd fill -6 160 -6 40 162 -6 glass
+0 cmd fill -6 160 40 40 162 40 glass
+0 cmd fill -6 160 -6 -6 162 40 glass
+0 cmd fill 40 160 -6 40 162 40 glass
+0 herd panda 6 6 160 {MainGene:normal,HiddenGene:normal,Age:-24000,attributes:[{id:movement_speed,base:0.0}]}
+
+case weak 3000
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd gamerule advance_time false
+0 cmd gamerule advance_weather false
+0 lean
+0 seed loose
+0 mode 0 creative
+0 at 0 17.5 182 17.5
+0 at 1 8.5 190 8.5
+0 at 2 8.5 190 8.5
+0 at 3 8.5 190 8.5
+0 cmd fill -10 159 -10 46 159 46 stone
+0 cmd fill -6 160 -6 40 162 -6 glass
+0 cmd fill -6 160 40 40 162 40 glass
+0 cmd fill -6 160 -6 -6 162 40 glass
+0 cmd fill 40 160 -6 40 162 40 glass
+0 herd panda 6 6 160 {MainGene:weak,HiddenGene:weak,Age:-24000,attributes:[{id:movement_speed,base:0.0}]}
+
+case lazy 6000
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd gamerule advance_time false
+0 cmd gamerule advance_weather false
+0 lean
+0 seed loose
+0 mode 0 creative
+0 at 0 17.5 182 17.5
+0 at 1 8.5 190 8.5
+0 at 2 8.5 190 8.5
+0 at 3 8.5 190 8.5
+0 cmd fill -10 159 -10 52 159 52 stone
+0 cmd fill -6 160 -6 46 162 -6 glass
+0 cmd fill -6 160 46 46 162 46 glass
+0 cmd fill -6 160 -6 -6 162 46 glass
+0 cmd fill 46 160 -6 46 162 46 glass
+0 herd panda 7 6 160 {MainGene:lazy,HiddenGene:lazy,attributes:[{id:movement_speed,base:0.0}]}
+
+case free 3000
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd gamerule advance_time false
+0 cmd gamerule advance_weather false
+0 lean
+0 seed loose
+0 mode 0 creative
+0 at 0 17.5 182 17.5
+0 at 1 8.5 190 8.5
+0 at 2 8.5 190 8.5
+0 at 3 8.5 190 8.5
+0 cmd fill -10 159 -10 40 159 40 stone
+0 cmd fill -6 160 -6 34 162 -6 glass
+0 cmd fill -6 160 34 34 162 34 glass
+0 cmd fill -6 160 -6 -6 162 34 glass
+0 cmd fill 34 160 -6 34 162 34 glass
+0 herd panda 6 5 160 {MainGene:normal,HiddenGene:normal}
+
+case eat 3000
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd gamerule advance_time false
+0 cmd gamerule advance_weather false
+0 lean
+0 seed loose
+0 mode 0 creative
+0 at 0 17.5 182 17.5
+0 at 1 8.5 190 8.5
+0 at 2 8.5 190 8.5
+0 at 3 8.5 190 8.5
+0 cmd fill -10 159 -10 40 159 40 stone
+0 cmd fill -6 160 -6 34 162 -6 glass
+0 cmd fill -6 160 34 34 162 34 glass
+0 cmd fill -6 160 -6 -6 162 34 glass
+0 cmd fill 34 160 -6 34 162 34 glass
+0 herd panda 10 3 160 {MainGene:normal,HiddenGene:normal,CanPickUpLoot:1b,attributes:[{id:movement_speed,base:0.0}],equipment:{mainhand:{id:bamboo,count:20}}}
+
+case eat_lazy 3000
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd gamerule advance_time false
+0 cmd gamerule advance_weather false
+0 lean
+0 seed loose
+0 mode 0 creative
+0 at 0 17.5 182 17.5
+0 at 1 8.5 190 8.5
+0 at 2 8.5 190 8.5
+0 at 3 8.5 190 8.5
+0 cmd fill -10 159 -10 40 159 40 stone
+0 cmd fill -6 160 -6 34 162 -6 glass
+0 cmd fill -6 160 34 34 162 34 glass
+0 cmd fill -6 160 -6 -6 162 34 glass
+0 cmd fill 34 160 -6 34 162 34 glass
+0 herd panda 10 3 160 {MainGene:lazy,HiddenGene:lazy,CanPickUpLoot:1b,attributes:[{id:movement_speed,base:0.0}],equipment:{mainhand:{id:bamboo,count:20}}}
+
+case lie_hit 1600
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd gamerule advance_time false
+0 cmd gamerule advance_weather false
+0 lean
+0 seed loose
+0 mode 0 creative
+0 at 0 17.5 182 17.5
+0 at 1 8.5 190 8.5
+0 at 2 8.5 190 8.5
+0 at 3 8.5 190 8.5
+0 cmd fill -10 159 -10 52 159 52 stone
+0 cmd fill -6 160 -6 46 162 -6 glass
+0 cmd fill -6 160 46 46 162 46 glass
+0 cmd fill -6 160 -6 -6 162 46 glass
+0 cmd fill 46 160 -6 46 162 46 glass
+0 herd panda 7 6 160 {MainGene:lazy,HiddenGene:lazy,attributes:[{id:movement_speed,base:0.0}]}
+1500 cmd execute as @e[type=panda] run damage @s 1 on_fire
+
+case lie_held 1600
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd gamerule advance_time false
+0 cmd gamerule advance_weather false
+0 lean
+0 seed loose
+0 mode 0 creative
+0 at 0 17.5 182 17.5
+0 at 1 8.5 190 8.5
+0 at 2 8.5 190 8.5
+0 at 3 8.5 190 8.5
+0 cmd fill -10 159 -10 52 159 52 stone
+0 cmd fill -6 160 -6 46 162 -6 glass
+0 cmd fill -6 160 46 46 162 46 glass
+0 cmd fill -6 160 -6 -6 162 46 glass
+0 cmd fill 46 160 -6 46 162 46 glass
+0 herd panda 7 6 160 {MainGene:lazy,HiddenGene:lazy,attributes:[{id:movement_speed,base:0.0}]}
+1500 cmd execute as @e[type=panda] run item replace entity @s weapon.mainhand with bamboo 3
+
+case lie_wet 1600
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd gamerule advance_time false
+0 cmd gamerule advance_weather false
+0 lean
+0 seed loose
+0 mode 0 creative
+0 at 0 17.5 182 17.5
+0 at 1 8.5 190 8.5
+0 at 2 8.5 190 8.5
+0 at 3 8.5 190 8.5
+0 cmd fill -10 159 -10 52 159 52 stone
+0 cmd fill -6 160 -6 46 162 -6 glass
+0 cmd fill -6 160 46 46 162 46 glass
+0 cmd fill -6 160 -6 -6 162 46 glass
+0 cmd fill 46 160 -6 46 162 46 glass
+0 herd panda 7 6 160 {MainGene:lazy,HiddenGene:lazy,attributes:[{id:movement_speed,base:0.0}]}
+1500 cmd fill -5 160 -5 45 160 45 water

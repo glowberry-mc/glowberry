@@ -267,6 +267,7 @@ static WOLF_TYPE: MobType = MobType {
     fall_damage: true,
     panic_speed: 0.,
     hooks: MobHooks {
+        voice_volume: 0.4,
         neutral: Some(NeutralAnger {
             may_anger_at: Some(|mob, uuid| owner(mob) != Some(uuid)),
             on_hit: Some(crate::game::Game::wolf_hurt_by),

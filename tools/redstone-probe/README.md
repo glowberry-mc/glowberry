@@ -411,6 +411,8 @@ visible.
   facing a hive. `eject` faces droppers towards a sign and a bell.
 * `ammo`, `boats` and `eggs` check the entities after their first tick.
   Projectile spread and the animal's random voice variant can vary.
+* `brush` takes scutes off a grown armadillo, wears a brush out and finds
+  nobody and a baby.
 * `overrides` selects a named and an inline behaviour, drops a lava
   bucket from a dropper and launches a boat above water.
 
@@ -423,8 +425,8 @@ loot pickup flag. In `return` any of nine identical stacks can be chosen.
 The replay compares all nine remaining counts and the ejected bucket.
 
 Use `dispense-pending.txt` in place of `layouts.txt` for a vanilla-only
-record of armour stands, snow and iron golems, the Wither, brushing an
-armadillo and fitting a donkey chest. These need the corresponding mobs
+record of armour stands, snow and iron golems, the Wither and fitting a
+donkey chest. These need the corresponding mobs
 before the server can replay them.
 
 ## Shelves and jukeboxes

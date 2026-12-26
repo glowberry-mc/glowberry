@@ -365,6 +365,9 @@ impl Replay {
                     },
                 );
             }
+            "sprint" => {
+                game.players[f[0].parse::<usize>().unwrap()].sprinting = f[1] == "true";
+            }
             "punch" => {
                 let index = f[0].parse::<usize>().unwrap();
                 let kind = format!("minecraft:{}", f[1]);

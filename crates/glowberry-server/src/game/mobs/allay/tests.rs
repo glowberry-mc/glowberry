@@ -252,8 +252,15 @@ impl Watch {
     pub fn begin(&mut self, plot: &Plot, start: i64) {
         clear_plot(&mut self.replay, plot.site);
         let game = &mut self.replay.game;
+        for index in 0..game.players.len() {
+            let rides = game.players[index].entity_id;
+            if game.entities.links.vehicle(rides).is_some() {
+                game.dismount(index);
+            }
+        }
         for player in &mut game.players {
-            player.sneaking = false;
+            (player.sneaking, player.sprinting) = (false, false);
+            player.awaiting_teleport = None;
             player.inventory.set_creative_mode(false);
             player.inventory.take_all();
         }
@@ -367,7 +374,7 @@ impl Watch {
                 entities.mob_mut(slot).pos = [n(1), n(2), n(3)];
                 entities.refile(slot, before);
             }
-            // These stand in for `/item replace` and for `/damage`, which is missing.
+            // This stands in for `/item replace`.
             "cmd" if rest.starts_with("item replace entity ") => {
                 let mut stack = match f[6] {
                     "air" => ItemStack::EMPTY,
@@ -389,24 +396,17 @@ impl Watch {
                     self.replay.game.allay_hand(slot, &stack);
                 }
             }
-            // Nor `/ride`.
-            "cmd" if rest.starts_with("ride ") => {
+            // Nor `/ride` by a mob.
+            "cmd" if rest.starts_with("ride @e") => {
                 let [rider, mount] = ["E0", "E1"].map(|name| self.find(name));
                 self.replay.game.entities.mount(mount, rider);
             }
-            "cmd" if rest.starts_with("damage @e[type=") => {
-                let kind = crate::vitals::DamageKind::named(&format!("minecraft:{}", f[3]));
-                let cause = (f.get(5) == Some(&"P0"))
-                    .then(|| (game.players[0].entity_id, game.players[0].position));
-                let victim = f[1].trim_start_matches("@e[type=").split([',', ']']);
-                let victim = format!("minecraft:{}", victim.into_iter().next().unwrap());
-                let entities = &game.entities;
-                let slot = entities
-                    .mob_slots()
-                    .find(|&slot| entities.mob(slot).type_id.name() == victim)
-                    .expect("somebody to hurt");
-                let source = kind.unwrap().registry_name();
-                game.damage_mob(slot, n(2) as f32, source, cause, 0, false);
+            "punch" if f[1].starts_with('E') => {
+                let id = {
+                    let slot = self.find(f[1]);
+                    self.replay.game.entities.identity(slot).0
+                };
+                self.replay.game.attack(index(), id);
             }
             "at" => {
                 self.spots[index()] = [n(1), n(2), n(3)];
@@ -489,7 +489,9 @@ impl Watch {
     /// Names newcomers in the order they came.
     pub fn name(&mut self) {
         let entities = &self.replay.game.entities;
-        for slot in entities.all_slots().collect::<Vec<_>>() {
+        let mut slots = entities.all_slots().collect::<Vec<_>>();
+        slots.sort_by_key(|&slot| entities.identity(slot).0);
+        for slot in slots {
             let (id, uuid, _) = entities.identity(slot);
             let count = &mut self.count;
             let name = self.names.entry(uuid).or_insert_with(|| {

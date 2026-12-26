@@ -48,7 +48,14 @@ impl Game {
             self.feed_larva(player, slot, off_hand, item);
             return;
         }
-        if !mob.ty.is_food(item) || nether::hoglin_pacified(mob) {
+        if !mob.ty.is_food(item)
+            || nether::hoglin_pacified(mob)
+            || mob
+                .ty
+                .hooks
+                .refuses_food
+                .is_some_and(|refuses| refuses(mob))
+        {
             return;
         }
         let in_love = breeding.is_some() && mob.age == 0 && mob.goals.in_love() <= 0;
@@ -199,12 +206,17 @@ impl Game {
                 .then(|| self.nearest_animal(slot, courting))
                 .flatten()
         });
+        let asks = other.is_some() && courting && current.is_none();
+        let ready = self.entities.mob(slot).ty.hooks.ready_to_breed;
+        let unready = asks && ready.is_some_and(|ready| !ready(self, slot));
+        let other = other.filter(|_| !unready);
         let Some(other) = other else {
             let mob = self.entities.mob_mut(slot);
             mob.goal_target = 0;
             mob.goals.set_courtship_ticks(0);
             return None;
         };
+        let mob = self.entities.mob(slot);
         let animal = self.entities.mob(other);
         let target = Target {
             feet: animal.pos,
@@ -328,6 +340,9 @@ impl Game {
         }
 
         self.mob_hearts(id);
+        if clutch.is_none() {
+            self.add_bred_mob(child);
+        }
         // Breeding spawns one ordinary, unowned orb, even for values like 5 XP.
         if self
             .world
@@ -338,7 +353,6 @@ impl Game {
             self.add_experience_orb(pos, points);
         }
         let Some(clutch) = clutch else {
-            self.add_bred_mob(child);
             return;
         };
         match clutch.eggs {

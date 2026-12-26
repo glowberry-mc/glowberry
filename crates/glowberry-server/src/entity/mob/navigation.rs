@@ -930,7 +930,8 @@ impl Mob {
         self.nav_delay = self.nav_delay.saturating_sub(1);
         let pursuit =
             target.and_then(|target| target.pursuit.map(|pursuit| (target.feet, pursuit)));
-        let panic = self.panicking();
+        let held = self.ty.hooks.holds_still.is_some_and(|held| held(self));
+        let panic = self.panicking() && !held;
         let tempting = !panic && matches!(pursuit, Some((_, Pursuit::Tempt)));
         self.tempt_ticks = match self.tempt_ticks {
             _ if tempting => u8::MAX,

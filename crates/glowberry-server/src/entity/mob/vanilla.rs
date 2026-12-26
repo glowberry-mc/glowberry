@@ -63,8 +63,11 @@ pub(super) fn register(registry: &mut MobRegistry) {
     registry.register(bee::NAME, &bee::BEE);
     registry.register(allay::NAME, &allay::ALLAY);
     registry.register(sniffer::NAME, &sniffer::SNIFFER);
+    registry.register(armadillo::NAME, &armadillo::ARMADILLO);
     registry.register(fox::NAME, &fox::FOX);
     registry.register(goat::NAME, &goat::GOAT);
+    registry.register(panda::NAME, &panda::PANDA);
+    registry.register(polar_bear::NAME, &polar_bear::POLAR_BEAR);
     registry.register(happy_ghast::NAME, &happy_ghast::HAPPY_GHAST);
     registry.register(mannequin::NAME, &mannequin::MANNEQUIN);
     illager::register(registry);
@@ -95,6 +98,7 @@ macro_rules! sounds {
 
 pub(crate) mod allay;
 pub(crate) mod aquatic;
+pub(crate) mod armadillo;
 mod attributes;
 pub(crate) mod bat;
 pub(crate) mod bee;
@@ -111,6 +115,7 @@ pub(crate) mod dragon;
 pub(crate) mod enderman;
 mod endermite;
 pub(crate) mod farm;
+pub(crate) mod feud;
 pub(crate) mod fox;
 pub(crate) mod frog;
 pub(crate) mod frostbite;
@@ -123,7 +128,9 @@ pub(crate) mod mannequin;
 pub(crate) mod mounts;
 pub(crate) mod nautilus;
 pub(crate) mod nether;
+pub(crate) mod panda;
 pub(crate) mod phantom;
+pub(crate) mod polar_bear;
 pub(crate) mod rabbit;
 mod skeleton;
 pub(crate) mod sniffer;

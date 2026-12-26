@@ -6,8 +6,12 @@ use crate::entity::mob::{
     navigation::{Errand, Step},
 };
 
+const STROLL: [i64; 2] = [10, 7];
+/// A `Game::mills_about` clock above this counts down a walk up to somebody.
+pub(super) const MEETING: u8 = 100;
+
 /// How far from the other end of its lead a mob will go.
-const TETHER: f64 = 5.;
+pub(super) const TETHER: f64 = 5.;
 
 fn below(at: BlockPos) -> BlockPos {
     BlockPos::new(at.x, at.y - 1, at.z)
@@ -40,6 +44,53 @@ pub(super) fn face(mob: &mut Mob, step: &Step) {
 }
 
 impl Game {
+    /// Strolls, goes up to somebody nearby or stands about for a bit. The
+    /// caller keeps the clock this returns for its next turn.
+    pub(super) fn mills_about(
+        &mut self,
+        slot: Slot,
+        onlooker: Option<Target>,
+        mut clock: u8,
+    ) -> (Target, u8) {
+        let mob = self.entities.mob(slot);
+        if clock > MEETING {
+            clock -= 1;
+            let near = onlooker.filter(|t| distance_squared(mob.pos, t.feet) > 9.);
+            if let Some(friend) = near.filter(|_| clock > MEETING) {
+                let pursuit = Some(Pursuit::Visit {
+                    speed: 1.,
+                    close: 3.,
+                });
+                return (Target { pursuit, ..friend }, clock);
+            }
+            clock = 0;
+        }
+        if clock > 0 {
+            clock -= 1;
+        } else {
+            let whims = if onlooker.is_some() { 3 } else { 2 };
+            let whim = self.rng.below(whims);
+            let idle = !self.entities.mob(slot).has_path();
+            let place = (whim == 0 && idle).then(|| self.stroll_place(slot, STROLL));
+            if let Some(to) = place.flatten() {
+                self.sets_off(slot, to, Errand::Amble);
+            } else if whim == 2 && idle {
+                clock = MEETING + 100;
+            } else {
+                clock = 30 + self.rng.below(31) as u8;
+            }
+        }
+        let mob = self.entities.mob(slot);
+        let mut target = walk(mob, 1.);
+        if let Some(friend) = onlooker.filter(|_| !mob.has_path()) {
+            target = Target {
+                pursuit: target.pursuit,
+                ..friend
+            };
+        }
+        (target, clock)
+    }
+
     /// Ten guesses at somewhere to go, grass before anything else.
     pub(super) fn stroll_place(&mut self, slot: Slot, [across, up]: [i64; 2]) -> Option<BlockPos> {
         let mob = self.entities.mob(slot);
@@ -91,8 +142,44 @@ impl Game {
         })
     }
 
+    /// The nearest player within `gaze` it might look at.
+    pub(super) fn onlooker(&self, slot: Slot, gaze: f64) -> Option<Target> {
+        let from = self.entities.mob(slot).pos;
+        let away = |p: &&Player| distance_squared(from, p.position);
+        let near = |p: &&Player| {
+            !p.vitals.is_dead() && p.game_mode != GameMode::Spectator && away(p) <= gaze * gaze
+        };
+        let players = self.players.iter().filter(near);
+        let player = players.min_by(|a, b| away(a).total_cmp(&away(b)))?;
+        Some(Target {
+            feet: player.position,
+            eyes: Some(player.actor().eye_position()[1]),
+            pursuit: None,
+        })
+    }
+
+    /// Looks at a player for a while now and then. Returns the goal updates
+    /// it goes on for, given how many were left.
+    pub(super) fn glances(&mut self, slot: Slot, gaze: f64, left: u8) -> u8 {
+        if left == 0 && self.rng.below(50) != 0 || self.onlooker(slot, gaze).is_none() {
+            return 0;
+        }
+        match left {
+            0 => 20 + self.rng.below(20) as u8,
+            left => left - 1,
+        }
+    }
+
     pub(super) fn sets_off(&mut self, slot: Slot, to: BlockPos, errand: Errand) -> bool {
         let mob = self.entities.mob_mut(slot);
         mob.set_off(&self.world, &mut self.pathfinder, to, errand)
+    }
+
+    /// A noise it makes at its usual pitch.
+    pub(super) fn plain_noise(&mut self, slot: Slot, sound: &str) {
+        let mob = self.entities.mob(slot);
+        if !mob.flags.silent() {
+            self.entity_sound(sound, mob.pos, 1., 1.);
+        }
     }
 }

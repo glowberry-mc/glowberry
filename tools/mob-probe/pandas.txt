@@ -1,0 +1,1332 @@
+# Pandas, for TrialProbe. Player 0 is 00000000-0000-0000-0000-000000000001. When a
+# panda starts on something is mostly a matter of chance, so the replay gives each
+# plot a few tries and compares what follows from there.
+
+# What the two genes make of it, and what is saved
+
+case gene_normal_normal 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal}
+2 save
+
+case gene_normal_lazy 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:lazy}
+2 save
+
+case gene_normal_worried 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:worried}
+2 save
+
+case gene_normal_playful 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:playful}
+2 save
+
+case gene_normal_aggressive 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:aggressive}
+2 save
+
+case gene_normal_weak 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:weak}
+2 save
+
+case gene_normal_brown 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:brown}
+2 save
+
+case gene_lazy_normal 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:lazy,HiddenGene:normal}
+2 save
+
+case gene_lazy_lazy 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:lazy,HiddenGene:lazy}
+2 save
+
+case gene_lazy_worried 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:lazy,HiddenGene:worried}
+2 save
+
+case gene_lazy_playful 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:lazy,HiddenGene:playful}
+2 save
+
+case gene_lazy_aggressive 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:lazy,HiddenGene:aggressive}
+2 save
+
+case gene_lazy_weak 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:lazy,HiddenGene:weak}
+2 save
+
+case gene_lazy_brown 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:lazy,HiddenGene:brown}
+2 save
+
+case gene_worried_normal 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:normal}
+2 save
+
+case gene_worried_lazy 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:lazy}
+2 save
+
+case gene_worried_worried 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:worried}
+2 save
+
+case gene_worried_playful 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:playful}
+2 save
+
+case gene_worried_aggressive 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:aggressive}
+2 save
+
+case gene_worried_weak 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:weak}
+2 save
+
+case gene_worried_brown 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:brown}
+2 save
+
+case gene_playful_normal 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:playful,HiddenGene:normal}
+2 save
+
+case gene_playful_lazy 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:playful,HiddenGene:lazy}
+2 save
+
+case gene_playful_worried 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:playful,HiddenGene:worried}
+2 save
+
+case gene_playful_playful 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:playful,HiddenGene:playful}
+2 save
+
+case gene_playful_aggressive 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:playful,HiddenGene:aggressive}
+2 save
+
+case gene_playful_weak 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:playful,HiddenGene:weak}
+2 save
+
+case gene_playful_brown 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:playful,HiddenGene:brown}
+2 save
+
+case gene_aggressive_normal 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:aggressive,HiddenGene:normal}
+2 save
+
+case gene_aggressive_lazy 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:aggressive,HiddenGene:lazy}
+2 save
+
+case gene_aggressive_worried 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:aggressive,HiddenGene:worried}
+2 save
+
+case gene_aggressive_playful 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:aggressive,HiddenGene:playful}
+2 save
+
+case gene_aggressive_aggressive 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:aggressive,HiddenGene:aggressive}
+2 save
+
+case gene_aggressive_weak 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:aggressive,HiddenGene:weak}
+2 save
+
+case gene_aggressive_brown 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:aggressive,HiddenGene:brown}
+2 save
+
+case gene_weak_normal 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:weak,HiddenGene:normal}
+2 save
+
+case gene_weak_lazy 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:weak,HiddenGene:lazy}
+2 save
+
+case gene_weak_worried 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:weak,HiddenGene:worried}
+2 save
+
+case gene_weak_playful 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:weak,HiddenGene:playful}
+2 save
+
+case gene_weak_aggressive 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:weak,HiddenGene:aggressive}
+2 save
+
+case gene_weak_weak 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:weak,HiddenGene:weak}
+2 save
+
+case gene_weak_brown 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:weak,HiddenGene:brown}
+2 save
+
+case gene_brown_normal 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:brown,HiddenGene:normal}
+2 save
+
+case gene_brown_lazy 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:brown,HiddenGene:lazy}
+2 save
+
+case gene_brown_worried 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:brown,HiddenGene:worried}
+2 save
+
+case gene_brown_playful 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:brown,HiddenGene:playful}
+2 save
+
+case gene_brown_aggressive 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:brown,HiddenGene:aggressive}
+2 save
+
+case gene_brown_weak 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:brown,HiddenGene:weak}
+2 save
+
+case gene_brown_brown 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:brown,HiddenGene:brown}
+2 save
+
+case gene_bogus 3
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:bogus}
+2 save
+
+case gene_edit 8
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:weak,HiddenGene:weak}
+2 save
+3 cmd data merge entity @e[type=panda,limit=1] {MainGene:lazy}
+5 save
+
+# Food on the ground
+
+case far_6 160
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,CanPickUpLoot:1b}
+20 cmd summon item 14.5 160 8.5 {Item:{id:bamboo,count:3},PickupDelay:0,NoGravity:1b,Motion:[0.0,0.0,0.0]}
+
+case far_7 100
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,CanPickUpLoot:1b}
+20 cmd summon item 15.5 160 8.5 {Item:{id:bamboo,count:3},PickupDelay:0,NoGravity:1b,Motion:[0.0,0.0,0.0]}
+
+case far_8 100
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,CanPickUpLoot:1b}
+20 cmd summon item 16.5 160 8.5 {Item:{id:bamboo,count:3},PickupDelay:0,NoGravity:1b,Motion:[0.0,0.0,0.0]}
+
+case far_12 100
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,CanPickUpLoot:1b}
+20 cmd summon item 20.5 160 8.5 {Item:{id:bamboo,count:3},PickupDelay:0,NoGravity:1b,Motion:[0.0,0.0,0.0]}
+
+case far_up_162 160
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,CanPickUpLoot:1b}
+20 cmd summon item 11.5 162 8.5 {Item:{id:bamboo,count:3},PickupDelay:0,NoGravity:1b,Motion:[0.0,0.0,0.0]}
+
+case far_up_165 160
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,CanPickUpLoot:1b}
+20 cmd summon item 11.5 165 8.5 {Item:{id:bamboo,count:3},PickupDelay:0,NoGravity:1b,Motion:[0.0,0.0,0.0]}
+
+case far_up_168 100
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,CanPickUpLoot:1b}
+20 cmd summon item 11.5 168 8.5 {Item:{id:bamboo,count:3},PickupDelay:0,NoGravity:1b,Motion:[0.0,0.0,0.0]}
+
+case pick_cake 160
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,CanPickUpLoot:1b}
+20 cmd summon item 11.5 160 8.5 {Item:{id:cake,count:3},PickupDelay:0,NoGravity:1b,Motion:[0.0,0.0,0.0]}
+
+case pick_stone 160
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,CanPickUpLoot:1b}
+20 cmd summon item 9.5 160 8.5 {Item:{id:stone,count:3},PickupDelay:0,NoGravity:1b,Motion:[0.0,0.0,0.0]}
+
+case pick_baby 300
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,CanPickUpLoot:1b,Age:-24000,attributes:[{id:movement_speed,base:0.0}]}
+20 cmd summon item 9.2 160 8.5 {Item:{id:bamboo,count:3},PickupDelay:0,NoGravity:1b,Motion:[0.0,0.0,0.0]}
+
+case pick_lazy 300
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:lazy,HiddenGene:lazy,CanPickUpLoot:1b}
+20 cmd summon item 11.5 160 8.5 {Item:{id:bamboo,count:3},PickupDelay:0,NoGravity:1b,Motion:[0.0,0.0,0.0]}
+
+case pick_no_loot 200
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal}
+20 cmd summon item 11.5 160 8.5 {Item:{id:bamboo,count:3},PickupDelay:0,NoGravity:1b,Motion:[0.0,0.0,0.0]}
+
+case pick_no_grief 200
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd gamerule mob_griefing false
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,CanPickUpLoot:1b}
+20 cmd summon item 11.5 160 8.5 {Item:{id:bamboo,count:3},PickupDelay:0,NoGravity:1b,Motion:[0.0,0.0,0.0]}
+199 cmd gamerule mob_griefing true
+
+case pick_full 160
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,CanPickUpLoot:1b,attributes:[{id:movement_speed,base:0.0}],equipment:{mainhand:{id:stone,count:2}}}
+20 cmd summon item 9.2 160 8.5 {Item:{id:bamboo,count:3},PickupDelay:0,NoGravity:1b,Motion:[0.0,0.0,0.0]}
+
+# Food that is there as it appears finds it off the ground, and it stays put.
+case pick_at_once 120
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,CanPickUpLoot:1b}
+0 cmd summon item 11.5 160 8.5 {Item:{id:bamboo,count:3},PickupDelay:0,NoGravity:1b,Motion:[0.0,0.0,0.0]}
+
+case pick_soon 120
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,CanPickUpLoot:1b}
+1 cmd summon item 11.5 160 8.5 {Item:{id:bamboo,count:3},PickupDelay:0,NoGravity:1b,Motion:[0.0,0.0,0.0]}
+
+# Meals
+
+case held_bamboo 300
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,attributes:[{id:movement_speed,base:0.0}],equipment:{mainhand:{id:bamboo,count:5}}}
+
+case held_stone 300
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,attributes:[{id:movement_speed,base:0.0}],equipment:{mainhand:{id:stone,count:5}}}
+
+case held_baby 200
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,Age:-24000,attributes:[{id:movement_speed,base:0.0}],equipment:{mainhand:{id:bamboo,count:5}}}
+
+case held_hit 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,attributes:[{id:movement_speed,base:0.0}],equipment:{mainhand:{id:bamboo,count:5}}}
+30 cmd damage @e[type=panda,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 generic
+
+case held_burn 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,equipment:{mainhand:{id:bamboo,count:5}}}
+30 cmd damage @e[type=panda,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 on_fire
+
+case held_wet 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd fill 6 158 6 10 158 10 stone
+0 cmd fill 7 159 7 9 159 9 water
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,attributes:[{id:movement_speed,base:0.0}],equipment:{mainhand:{id:bamboo,count:5}}}
+
+case held_offer 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,Age:3000,attributes:[{id:movement_speed,base:0.0}],equipment:{mainhand:{id:bamboo,count:5}}}
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+30 hold 0 bamboo 5
+
+case held_attacked 200
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,equipment:{mainhand:{id:bamboo,count:5}}}
+0 mode 0 survival
+0 at 0 8.5 160 14.5
+30 cmd damage @e[type=panda,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 player_attack by P0
+
+case held_reload 30
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,attributes:[{id:movement_speed,base:0.0}],equipment:{mainhand:{id:bamboo,count:5}}}
+20 save
+21 restore
+
+case fed 300
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,Age:9000,attributes:[{id:movement_speed,base:0.0}]}
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+5 hold 0 bamboo 9
+10 interact 0 E0
+20 hold 0 stone 1
+
+case fed_offer 200
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,Age:9000,attributes:[{id:movement_speed,base:0.0}]}
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+5 hold 0 bamboo 9
+10 interact 0 E0
+
+case fed_hit 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,Age:9000,attributes:[{id:movement_speed,base:0.0}]}
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+5 hold 0 bamboo 9
+10 interact 0 E0
+20 hold 0 stone 1
+40 cmd damage @e[type=panda,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 generic
+
+case fed_burn 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,Age:9000,attributes:[{id:movement_speed,base:0.0}]}
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+5 hold 0 bamboo 9
+10 interact 0 E0
+20 hold 0 stone 1
+40 cmd damage @e[type=panda,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 on_fire
+
+case fed_twice 200
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,Age:9000,attributes:[{id:movement_speed,base:0.0}]}
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+5 hold 0 bamboo 9
+10 interact 0 E0
+30 interact 0 E0
+
+case fed_love 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,attributes:[{id:movement_speed,base:0.0}]}
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+5 hold 0 bamboo 9
+10 interact 0 E0
+12 save
+
+case fed_baby 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,Age:-24000,attributes:[{id:movement_speed,base:0.0}]}
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+5 hold 0 bamboo 9
+10 interact 0 E0
+12 save
+
+case fed_cake 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,Age:9000,attributes:[{id:movement_speed,base:0.0}]}
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+5 hold 0 cake 1
+10 interact 0 E0
+12 pockets 0
+
+case fed_full 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,Age:9000,attributes:[{id:movement_speed,base:0.0}],equipment:{mainhand:{id:stone,count:2}}}
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+10 hold 0 bamboo 9
+10 interact 0 E0
+19 pockets 0
+
+case fed_worried 200
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:worried,Age:9000,attributes:[{id:movement_speed,base:0.0}]}
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+5 hold 0 bamboo 9
+10 interact 0 E0
+
+# Rolling about
+
+case roll 400
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:playful,HiddenGene:playful}
+
+case roll_baby 600
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:playful,HiddenGene:playful,Age:-24000}
+
+case roll_burn 600
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:playful,HiddenGene:playful}
+50 cmd damage @e[type=panda,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 on_fire
+100 cmd damage @e[type=panda,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 on_fire
+150 cmd damage @e[type=panda,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 on_fire
+200 cmd damage @e[type=panda,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 on_fire
+250 cmd damage @e[type=panda,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 on_fire
+300 cmd damage @e[type=panda,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 on_fire
+350 cmd damage @e[type=panda,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 on_fire
+400 cmd damage @e[type=panda,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 on_fire
+450 cmd damage @e[type=panda,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 on_fire
+500 cmd damage @e[type=panda,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 on_fire
+550 cmd damage @e[type=panda,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 on_fire
+
+case roll_tempted 400
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 1.5 {MainGene:playful,HiddenGene:playful}
+0 mode 0 survival
+0 at 0 8.5 160 9.5
+0 hold 0 bamboo 9
+
+# Sneezes, and who starts at one
+
+case sneeze 1500
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd gamerule mob_drops false
+0 seed loose
+0 cmd fill 7 160 7 9 161 9 glass
+0 cmd fill 8 160 8 8 161 8 air
+0 cmd summon panda 8.5 160 8.5 {MainGene:weak,HiddenGene:weak,Age:-24000,attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon panda 11.5 160 8.5 {MainGene:normal,HiddenGene:normal,attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon panda 5.5 160 8.5 {MainGene:normal,HiddenGene:normal,Age:-24000,attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon panda 8.5 160 12.5 {MainGene:worried,HiddenGene:worried,attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon panda 13.5 160 13.5 {MainGene:aggressive,HiddenGene:aggressive,attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon panda 17.5 160 8.5 {MainGene:brown,HiddenGene:brown,attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon panda 19.0 160 8.5 {MainGene:brown,HiddenGene:brown,attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon panda 8.5 160 20.0 {MainGene:brown,HiddenGene:brown,attributes:[{id:movement_speed,base:0.0}]}
+
+# Families
+
+case breed_far_6 100
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd setblock 14 159 8 dirt
+0 cmd setblock 14 160 8 bamboo
+0 cmd summon panda 8.2 160 8.5 {MainGene:normal,HiddenGene:normal,InLove:600,attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon panda 9.8 160 8.5 {MainGene:normal,HiddenGene:normal,InLove:600,attributes:[{id:movement_speed,base:0.0}]}
+
+case breed_far_7 100
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd setblock 15 159 8 dirt
+0 cmd setblock 15 160 8 bamboo
+0 cmd summon panda 8.2 160 8.5 {MainGene:normal,HiddenGene:normal,InLove:600,attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon panda 9.8 160 8.5 {MainGene:normal,HiddenGene:normal,InLove:600,attributes:[{id:movement_speed,base:0.0}]}
+
+case breed_far_8 100
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd setblock 16 159 8 dirt
+0 cmd setblock 16 160 8 bamboo
+0 cmd summon panda 8.2 160 8.5 {MainGene:normal,HiddenGene:normal,InLove:600,attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon panda 9.8 160 8.5 {MainGene:normal,HiddenGene:normal,InLove:600,attributes:[{id:movement_speed,base:0.0}]}
+
+case breed_far_9 100
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd setblock 17 159 8 dirt
+0 cmd setblock 17 160 8 bamboo
+0 cmd summon panda 8.2 160 8.5 {MainGene:normal,HiddenGene:normal,InLove:600,attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon panda 9.8 160 8.5 {MainGene:normal,HiddenGene:normal,InLove:600,attributes:[{id:movement_speed,base:0.0}]}
+
+case breed_up_-1 100
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 170 3.5
+0 cmd fill 0 165 0 17 165 17 stone
+0 cmd summon panda 7.7 166 8.5 {MainGene:normal,HiddenGene:normal,attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon panda 9.3 166 8.5 {MainGene:normal,HiddenGene:normal,attributes:[{id:movement_speed,base:0.0}]}
+2 cmd setblock 8 165 11 bamboo strict
+3 cmd execute as @e[type=panda] run data merge entity @s {InLove:600}
+
+case breed_up_0 100
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 170 3.5
+0 cmd fill 0 165 0 17 165 17 stone
+0 cmd summon panda 7.7 166 8.5 {MainGene:normal,HiddenGene:normal,attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon panda 9.3 166 8.5 {MainGene:normal,HiddenGene:normal,attributes:[{id:movement_speed,base:0.0}]}
+2 cmd setblock 8 166 11 bamboo strict
+3 cmd execute as @e[type=panda] run data merge entity @s {InLove:600}
+
+case breed_up_2 100
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 170 3.5
+0 cmd fill 0 165 0 17 165 17 stone
+0 cmd summon panda 7.7 166 8.5 {MainGene:normal,HiddenGene:normal,attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon panda 9.3 166 8.5 {MainGene:normal,HiddenGene:normal,attributes:[{id:movement_speed,base:0.0}]}
+2 cmd setblock 8 168 11 bamboo strict
+3 cmd execute as @e[type=panda] run data merge entity @s {InLove:600}
+
+case breed_up_3 100
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 170 3.5
+0 cmd fill 0 165 0 17 165 17 stone
+0 cmd summon panda 7.7 166 8.5 {MainGene:normal,HiddenGene:normal,attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon panda 9.3 166 8.5 {MainGene:normal,HiddenGene:normal,attributes:[{id:movement_speed,base:0.0}]}
+2 cmd setblock 8 169 11 bamboo strict
+3 cmd execute as @e[type=panda] run data merge entity @s {InLove:600}
+
+case cry_again 700
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 7.7 160 8.5 {MainGene:normal,HiddenGene:normal,InLove:6000,attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon panda 9.3 160 8.5 {MainGene:normal,HiddenGene:normal,InLove:6000,attributes:[{id:movement_speed,base:0.0}]}
+
+case cry_alone 100
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,InLove:6000,attributes:[{id:movement_speed,base:0.0}]}
+
+case cry_late 200
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 7.7 160 8.5 {MainGene:normal,HiddenGene:normal,InLove:6000,attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon panda 9.3 160 8.5 {MainGene:normal,HiddenGene:normal,InLove:6000,attributes:[{id:movement_speed,base:0.0}]}
+60 cmd setblock 8 159 5 dirt
+60 cmd setblock 8 160 5 bamboo
+
+case cry_reload 100
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 7.7 160 8.5 {MainGene:normal,HiddenGene:normal,InLove:6000,attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon panda 9.3 160 8.5 {MainGene:normal,HiddenGene:normal,InLove:6000,attributes:[{id:movement_speed,base:0.0}]}
+10 save
+11 restore
+
+case breed_seated 64
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd setblock 8 159 5 dirt
+0 cmd setblock 8 160 5 bamboo
+0 cmd summon panda 7.7 160 8.5 {MainGene:normal,HiddenGene:normal,equipment:{mainhand:{id:bamboo,count:5}},InLove:6000,attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon panda 9.3 160 8.5 {MainGene:normal,HiddenGene:normal,equipment:{mainhand:{id:bamboo,count:5}},InLove:6000,attributes:[{id:movement_speed,base:0.0}]}
+
+case breed_storm 300
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd weather thunder
+0 cmd setblock 8 159 5 dirt
+0 cmd setblock 8 160 5 bamboo
+100 cmd summon panda 7.7 160 8.5 {MainGene:worried,HiddenGene:worried,attributes:[{id:movement_speed,base:0.0}]}
+100 cmd summon panda 9.3 160 8.5 {MainGene:worried,HiddenGene:worried,attributes:[{id:movement_speed,base:0.0}]}
+150 cmd execute as @e[type=panda] run data merge entity @s {InLove:6000}
+299 cmd weather clear
+
+case follow 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,Age:-24000}
+0 cmd summon panda 13.5 160 8.5 {MainGene:normal,HiddenGene:normal,attributes:[{id:movement_speed,base:0.0}]}
+
+# Fights
+
+case fight_normal 140
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal}
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+20 punch 0 E0
+
+case fight_lazy 140
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:lazy,HiddenGene:lazy}
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+20 punch 0 E0
+
+case fight_aggressive 140
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:aggressive,HiddenGene:aggressive}
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+20 punch 0 E0
+
+case fight_weak 140
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:weak,HiddenGene:weak}
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+20 punch 0 E0
+
+case fight_brown 140
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:brown,HiddenGene:brown}
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+20 punch 0 E0
+
+case fight_baby 140
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:aggressive,HiddenGene:aggressive,Age:-24000}
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+20 punch 0 E0
+
+case fight_creative 140
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 mode 0 creative
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal}
+0 at 0 8.5 160 10.5
+20 punch 0 E0
+60 mode 0 survival
+
+case fight_peaceful 140
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd difficulty peaceful
+0 cmd summon panda 8.5 160 8.5 {MainGene:aggressive,HiddenGene:aggressive}
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+20 punch 0 E0
+139 cmd difficulty normal
+
+case fight_dropped 140
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:aggressive,HiddenGene:aggressive,attributes:[{id:movement_speed,base:0.0}]}
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+20 punch 0 E0
+60 at 0 8.5 160 28.5
+
+case fight_hidden 400
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:aggressive,HiddenGene:aggressive,attributes:[{id:movement_speed,base:0.0}]}
+0 mode 0 survival
+0 at 0 8.5 160 1.5
+20 cmd damage @e[type=panda,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 player_attack by P0
+60 cmd fill 0 160 5 17 166 5 stone
+
+case fight_husk 140
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:aggressive,HiddenGene:aggressive}
+0 cmd summon husk 8.5 160 12.5 {NoAI:1b,Health:20f}
+20 cmd damage @e[type=panda,limit=1] 1 mob_attack by @e[type=husk,limit=1]
+
+case fight_reload 140
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:aggressive,HiddenGene:aggressive}
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+20 punch 0 E0
+70 save
+71 restore
+
+case fight_invulnerable 140
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:aggressive,HiddenGene:aggressive}
+0 cmd summon zombie 8.5 160 12.5 {NoAI:1b,Invulnerable:1b}
+20 cmd damage @e[type=panda,limit=1] 1 mob_attack by @e[type=zombie,limit=1]
+
+case rally_8 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon panda 8.5 160 0.5 {MainGene:aggressive,HiddenGene:aggressive,attributes:[{id:movement_speed,base:0.0}]}
+0 mode 0 survival
+0 at 0 13.5 160 0.5
+20 cmd damage @e[type=panda,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 player_attack by P0
+
+case rally_15 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon panda 8.5 160 -6.5 {MainGene:aggressive,HiddenGene:aggressive,attributes:[{id:movement_speed,base:0.0}]}
+0 mode 0 survival
+0 at 0 13.5 160 0.5
+20 cmd damage @e[type=panda,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 player_attack by P0
+
+case rally_18 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon panda 8.5 160 -9.5 {MainGene:aggressive,HiddenGene:aggressive,attributes:[{id:movement_speed,base:0.0}]}
+0 mode 0 survival
+0 at 0 13.5 160 0.5
+20 cmd damage @e[type=panda,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 player_attack by P0
+
+case rally_others 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon panda 8.5 160 4.5 {MainGene:normal,HiddenGene:normal,attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon panda 4.5 160 8.5 {MainGene:aggressive,HiddenGene:aggressive,Age:-24000,attributes:[{id:movement_speed,base:0.0}]}
+0 mode 0 survival
+0 at 0 13.5 160 0.5
+20 cmd damage @e[type=panda,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 player_attack by P0
+
+case burn 200
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,Fire:100s}
+
+# Worried ones
+
+case shy_7 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:worried}
+5 mode 0 survival
+5 at 0 8.5 160 15.5
+
+case shy_8 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:worried}
+5 mode 0 survival
+5 at 0 8.5 160 16.5
+
+case shy_9 40
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:worried}
+5 mode 0 survival
+5 at 0 8.5 160 17.5
+
+case shy_normal 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal}
+5 mode 0 survival
+5 at 0 8.5 160 14.5
+
+case shy_creative 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:worried}
+5 mode 0 creative
+5 at 0 8.5 160 12.5
+
+case shy_sneaking 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:worried}
+5 mode 0 survival
+5 sneak 0 true
+5 at 0 8.5 160 12.5
+
+case shy_peaceful 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd difficulty peaceful
+0 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:worried}
+5 mode 0 survival
+5 at 0 8.5 160 12.5
+59 cmd difficulty normal
+
+case shy_wall 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:worried}
+0 cmd fill 0 160 11 17 164 11 stone
+5 at 0 8.5 160 13.5
+
+case wary_4 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:worried}
+5 cmd summon zombie 8.5 160 12.0 {NoAI:1b}
+
+case wary_6 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:worried}
+5 cmd summon zombie 8.5 160 14.0 {NoAI:1b}
+
+case wary_creeper 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:worried}
+5 cmd summon creeper 8.5 160 11 {NoAI:1b}
+
+case wary_vindicator 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:worried}
+5 cmd summon vindicator 8.5 160 11 {NoAI:1b}
+
+case wary_slime 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:worried}
+5 cmd summon slime 8.5 160 11 {NoAI:1b}
+
+case wary_magma_cube 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:worried}
+5 cmd summon magma_cube 8.5 160 11 {NoAI:1b}
+
+case wary_enderman 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:worried}
+5 cmd summon enderman 8.5 160 11 {NoAI:1b}
+
+case wary_ghast 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:worried}
+5 cmd summon ghast 8.5 160 11 {NoAI:1b}
+
+case wary_phantom 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:worried}
+5 cmd summon phantom 8.5 160 11 {NoAI:1b}
+
+case wary_hoglin 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:worried}
+5 cmd summon hoglin 8.5 160 11 {NoAI:1b}
+
+case wary_iron_golem 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:worried}
+5 cmd summon iron_golem 8.5 160 11 {NoAI:1b}
+
+case wary_polar_bear 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:worried}
+5 cmd summon polar_bear 8.5 160 11 {NoAI:1b}
+
+case wary_warden 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:worried}
+5 cmd summon warden 8.5 160 11 {NoAI:1b}
+
+case wary_wolf 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:worried}
+5 cmd summon wolf 8.5 160 11 {NoAI:1b}
+
+case wary_husk 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:worried}
+5 cmd summon husk 8.5 160 11 {NoAI:1b}
+
+case wary_piglin 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:worried}
+5 cmd summon piglin 8.5 160 11 {NoAI:1b}
+
+case wary_zombified_piglin 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:worried}
+5 cmd summon zombified_piglin 8.5 160 11 {NoAI:1b}
+
+case wary_spider 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:worried}
+5 cmd summon spider 8.5 160 11 {NoAI:1b}
+
+case wary_vex 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:worried}
+5 cmd summon vex 8.5 160 11 {NoAI:1b}
+
+case storm 400
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd weather thunder
+100 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:worried}
+350 cmd weather clear
+
+case storm_normal 250
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd weather thunder
+100 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,attributes:[{id:movement_speed,base:0.0}]}
+249 cmd weather clear
+
+case storm_breaks 200
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd weather clear
+0 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:worried,attributes:[{id:movement_speed,base:0.0}]}
+50 cmd weather thunder
+199 cmd weather clear
+
+case storm_fed 250
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd weather thunder
+100 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:worried,Age:9000}
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+150 hold 0 bamboo 5
+152 interact 0 E0
+153 pockets 0
+249 cmd weather clear
+
+case storm_burn 250
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd weather thunder
+100 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:worried}
+200 cmd damage @e[type=panda,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 on_fire
+249 cmd weather clear
+
+case storm_hit 250
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd weather thunder
+100 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:worried}
+200 cmd damage @e[type=panda,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 generic
+249 cmd weather clear
+
+case storm_held 250
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd weather thunder
+100 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:worried,attributes:[{id:movement_speed,base:0.0}],equipment:{mainhand:{id:bamboo,count:5}}}
+249 cmd weather clear
+
+case storm_item 250
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd weather thunder
+100 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:worried,CanPickUpLoot:1b}
+200 cmd summon item 9.2 160 8.5 {Item:{id:bamboo,count:3},PickupDelay:0,NoGravity:1b,Motion:[0.0,0.0,0.0]}
+249 cmd weather clear
+
+case storm_wet 110
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd weather thunder
+0 cmd fill 6 158 6 10 158 10 stone
+0 cmd fill 7 159 7 9 159 9 water
+100 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:worried}
+109 cmd weather clear
+
+case egg 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:brown,HiddenGene:brown}
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+0 hold 0 panda_spawn_egg 5
+10 interact 0 E0
+
+case lead 40
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,attributes:[{id:movement_speed,base:0.0}]}
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+5 hold 0 lead 1
+10 interact 0 E0
+12 pockets 0

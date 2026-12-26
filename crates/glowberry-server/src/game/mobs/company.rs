@@ -373,7 +373,7 @@ impl Game {
         }
     }
 
-    fn by_uuid(&self, uuid: u128) -> Option<i32> {
+    pub(super) fn by_uuid(&self, uuid: u128) -> Option<i32> {
         match self.players.iter().find(|p| p.uuid.as_u128() == uuid) {
             Some(player) => Some(player.entity_id),
             None => self

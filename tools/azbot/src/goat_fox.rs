@@ -1,11 +1,15 @@
-//! Takes a ram from a goat and watches a fox pick something up, then finds both
-//! as they were after a restart.
+//! Takes a ram from a goat, watches a fox pick something up, brushes an
+//! armadillo and sits a panda down to a meal. Finds the goat, the fox and the
+//! panda as they were after a restart.
 use std::{collections::HashMap, sync::Mutex};
 
 use azalea::{
     EntityRef,
     ecs::query::With,
-    entity::metadata::{Fox, Goat, HasLeftHorn, HasRightHorn},
+    entity::metadata::{
+        Armadillo, Fox, Goat, HasLeftHorn, HasRightHorn, HiddenGene, Item, ItemItem, Panda,
+        PandaFlags,
+    },
     prelude::*,
     protocol::packets::game::{
         ClientboundGamePacket as Packet, s_player_input::ServerboundPlayerInput,
@@ -15,9 +19,15 @@ use azalea::{
 use eyre::{Result, ensure};
 
 use super::{
-    buckets::{visit_plot, wait_for, wait_for_spawn},
+    buckets::{select, visit_plot, wait_for, wait_for_spawn},
+    ride::interact,
     spider::summoned,
 };
+
+/// A panda's hidden gene and the flag for one that sits. This Azalea reads the
+/// main gene as if it were the flags.
+const WEAK: u8 = 5;
+const SITTING: u8 = 8;
 
 /// What each mob was last seen to hold in its first slot, by network id.
 static HELD: Mutex<Option<HashMap<i32, ItemKind>>> = Mutex::new(None);
@@ -137,6 +147,46 @@ async fn meet(bot: &Client) -> Result<()> {
     // It may sit down first.
     wait_longer(bot, "The fox left the emerald", || carries_emerald(&fox)).await?;
     println!("A fox fetched an emerald and carries it");
+
+    let at = bot.position()?;
+    bot.write_command_packet("give @s brush");
+    select(bot, "minecraft:brush").await?;
+    // It stays out of its shell for somebody who sneaks up to it.
+    let still = "{attributes:[{id:'minecraft:movement_speed',base:0.0d}]}";
+    let summon = format!("summon armadillo {} {y} {} {still}", at.x, at.z - 2.);
+    let armadillo = summoned::<Armadillo>(bot, &summon).await?;
+    interact(bot, &armadillo)?;
+    wait_for(bot, "No scute", || {
+        let scute = |stack: &ItemItem| stack.0.kind() == ItemKind::ArmadilloScute;
+        let dropped = bot.nearest_entity_by::<&ItemItem, With<Item>>(scute)?;
+        let mut kept = bot.menu()?.slots().into_iter().map(|stack| stack.kind());
+        Ok(dropped.is_some() || kept.any(|kind| kind == ItemKind::ArmadilloScute))
+    })
+    .await?;
+    println!("Brushed a scute off an armadillo");
+
+    let panda = summoned::<Panda>(
+        bot,
+        &format!(
+            "summon panda {} {y} {} {{MainGene:normal,HiddenGene:weak,CanPickUpLoot:1b}}",
+            at.x - 6.,
+            at.z
+        ),
+    )
+    .await?;
+    // Food that is there before it has touched the ground leaves it standing.
+    bot.wait_ticks(20).await;
+    let bamboo = "{Item:{id:'minecraft:bamboo',count:16}}";
+    bot.write_command_packet(&format!(
+        "summon item {} {y} {} {bamboo}",
+        at.x - 6.,
+        at.z - 3.
+    ));
+    wait_longer(bot, "The panda never sat down to eat", || {
+        Ok(**panda.component::<PandaFlags>()? & SITTING != 0)
+    })
+    .await?;
+    println!("A panda sat down with its bamboo");
     Ok(())
 }
 
@@ -146,16 +196,19 @@ async fn find(bot: &Client) -> Result<()> {
     wait_for(bot, "They were lost over the restart", || {
         let goat = bot.nearest_entity_by::<(), With<Goat>>(|_: ()| true)?;
         let fox = bot.nearest_entity_by::<(), With<Fox>>(|_: ()| true)?;
-        let (Some(goat), Some(fox)) = (goat, fox) else {
+        let panda = bot.nearest_entity_by::<(), With<Panda>>(|_: ()| true)?;
+        let (Some(goat), Some(fox), Some(panda)) = (goat, fox, panda) else {
             return Ok(false);
         };
         let horns = (
             **goat.component::<HasLeftHorn>()?,
             **goat.component::<HasRightHorn>()?,
         );
-        Ok(horns == (false, true) && carries_emerald(&fox)?)
+        let weak = **panda.component::<HiddenGene>()? == WEAK;
+        Ok(horns == (false, true) && weak && carries_emerald(&fox)?)
     })
     .await?;
     println!("Found the goat with one horn and the fox with its emerald after the restart");
+    println!("Found the panda and its hidden gene after the restart");
     Ok(())
 }

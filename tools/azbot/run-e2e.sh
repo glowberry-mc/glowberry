@@ -378,7 +378,10 @@ case "$mode" in
     goat-fox)
         grep -Fq "A goat rammed the bot off its feet" bot.txt
         grep -Fq "A fox fetched an emerald and carries it" bot.txt
+        grep -Fq "Brushed a scute off an armadillo" bot.txt
+        grep -Fq "A panda sat down with its bamboo" bot.txt
         grep -Fq "Found the goat with one horn and the fox with its emerald after the restart" bot.txt
+        grep -Fq "Found the panda and its hidden gene after the restart" bot.txt
         ;;
     happy-ghast)
         grep -Fq "Harnessed the grown ghast and flew it up" bot.txt

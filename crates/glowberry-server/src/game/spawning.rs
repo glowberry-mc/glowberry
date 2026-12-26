@@ -755,6 +755,10 @@ impl SpawnWorld<'_> {
                 );
         }
         let below = self.terrain.block(BlockPos::new(pos.x, pos.y - 1, pos.z));
+        let other_ground = ty.hooks().other_ground.and_then(|(ground, biomes)| {
+            let here = self.terrain.biome([pos.x, pos.y, pos.z]);
+            biomes.contains(here).then_some(ground)
+        });
         let permits_powder_snow = matches!(
             kind,
             NaturalSpawn::Monster {
@@ -764,7 +768,9 @@ impl SpawnWorld<'_> {
         );
         let allows_spawn = |pos| {
             let state = self.terrain.block(pos);
+            let hooks = ty.hooks();
             state.allows_spawn_inside()
+                || (hooks.spawns_in).is_some_and(|tag| tag.contains(state.block().0))
                 || (permits_powder_snow && state == glowberry_data::block::POWDER_SNOW)
         };
         let above = BlockPos::new(pos.x, pos.y + 1, pos.z);
@@ -779,11 +785,12 @@ impl SpawnWorld<'_> {
                 return false;
             }
         } else if !ty.hooks().spawns_anywhere {
+            let special = other_ground.is_some_and(|tag| tag.contains(below.block().0));
             // The baked ground check uses zombies. Ocelots and parrots can
             // also stand on leaves if the species' floor rule below allows it.
             let leaf_ground = matches!(kind, NaturalSpawn::Ocelot | NaturalSpawn::Animal { .. })
                 && tags::block::LEAVES.contains(below.block().0);
-            if !(ty.has_spawn_ground(below) || leaf_ground)
+            if !(ty.has_spawn_ground(below) || leaf_ground || special)
                 || !allows_spawn(pos)
                 || !allows_spawn(above)
             {
@@ -798,7 +805,7 @@ impl SpawnWorld<'_> {
                         || tags::block::LEAVES.contains(below.block().0))
             }
             NaturalSpawn::Animal { ground_tag } => {
-                if !ground_tag.contains(below.block().0)
+                if !other_ground.unwrap_or(ground_tag).contains(below.block().0)
                     || (ty.hooks().beach && !on_beach(pos.y, self.terrain.sea_level()))
                 {
                     return false;

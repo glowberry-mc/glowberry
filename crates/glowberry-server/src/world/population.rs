@@ -310,6 +310,10 @@ struct Placement {
     width: f32,
     height: f32,
     floor: TagKey,
+    /// The ground it wants instead in some biomes.
+    other_floor: Option<(TagKey, TagKey)>,
+    /// Blocks it fits inside where others don't.
+    inside: Option<TagKey>,
     motion_blocking: bool,
     animal_light: bool,
     /// Skips the basic ground placement.
@@ -330,6 +334,8 @@ impl Placement {
             width,
             height,
             floor,
+            other_floor: None,
+            inside: None,
             motion_blocking: false,
             animal_light: true,
             anywhere: false,
@@ -345,6 +351,8 @@ impl Placement {
                     width,
                     height,
                     floor: ground_tag,
+                    other_floor: mob.hooks().other_ground,
+                    inside: mob.hooks().spawns_in,
                     motion_blocking: mob.hooks().treetops,
                     animal_light: true,
                     anywhere: mob.hooks().spawns_anywhere,
@@ -355,14 +363,7 @@ impl Placement {
                 },
             };
         }
-        match entity.name() {
-            "minecraft:armadillo" => Self::ground(0.7, 0.65, tags::block::ARMADILLO_SPAWNABLE_ON),
-            "minecraft:panda" => Self::ground(1.3, 1.25, ANIMALS),
-            "minecraft:polar_bear" => {
-                Self::ground(1.4, 1.4, tags::block::POLAR_BEARS_SPAWNABLE_ON_ALTERNATE)
-            }
-            _ => Self::ground(0.9, 1.0, ANIMALS),
-        }
+        Self::ground(0.9, 1.0, ANIMALS)
     }
 
     fn position(&self, chunk: &Chunk, origin: [i32; 2], [x, z]: [i32; 2], biome: u16) -> Attempt {
@@ -379,16 +380,16 @@ impl Placement {
         }
         let below = chunk.block(cx, y - 1, cz);
         let block = |tag: TagKey| tag.contains(below.block().0);
-        let ground = if self.floor == tags::block::POLAR_BEARS_SPAWNABLE_ON_ALTERNATE {
-            block(tags::block::ANIMALS_SPAWNABLE_ON)
-                || (block(self.floor)
-                    && tags::worldgen_biome::POLAR_BEARS_SPAWN_ON_ALTERNATE_BLOCKS.contains(biome))
-        } else {
-            block(self.floor)
-        };
+        let ground = block(match self.other_floor {
+            Some((floor, biomes)) if biomes.contains(biome) => floor,
+            _ => self.floor,
+        });
         for dy in 0..if self.anywhere { 0 } else { 2 } {
             let state = chunk.block(x as usize, y + dy, z as usize);
             let data = state.data();
+            if (self.inside).is_some_and(|tag| tag.contains(state.block().0)) {
+                continue;
+            }
             if !data.fluid.is_empty()
                 || physics::is_full_block(state)
                 || tags::block::PREVENT_MOB_SPAWNING_INSIDE.contains(state.block().0)

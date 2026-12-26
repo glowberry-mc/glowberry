@@ -1,0 +1,693 @@
+# Polar bears, for TrialProbe. Player 0 is 00000000-0000-0000-0000-000000000001.
+# When one picks somebody is a matter of chance, so the replay gives each plot a few
+# tries and compares what follows from there.
+
+# What it saves
+
+case saves 8
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {}
+5 save
+
+case saves_cub 8
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {Age:-24000}
+5 save
+
+case saves_anger 40
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+0 mode 0 survival
+0 at 0 8.5 160 1.5
+20 cmd damage @e[type=polar_bear,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 player_attack by P0
+30 save
+
+case saves_hunt 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon fox 8.5 160 1.5 {NoAI:1b}
+58 save
+
+# Blows, and how near they need
+
+case blow_wolf_1.4 90
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0},{id:knockback_resistance,base:1.0}]}
+0 cmd summon wolf 8.5 160 7.1 {NoAI:1b}
+20 cmd damage @e[type=polar_bear,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 mob_attack by @e[type=wolf,limit=1]
+
+case blow_wolf_1.8 90
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0},{id:knockback_resistance,base:1.0}]}
+0 cmd summon wolf 8.5 160 6.7 {NoAI:1b}
+20 cmd damage @e[type=polar_bear,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 mob_attack by @e[type=wolf,limit=1]
+
+case blow_wolf_2.0 90
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0},{id:knockback_resistance,base:1.0}]}
+0 cmd summon wolf 8.5 160 6.5 {NoAI:1b}
+20 cmd damage @e[type=polar_bear,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 mob_attack by @e[type=wolf,limit=1]
+
+case blow_wolf_3.4 90
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0},{id:knockback_resistance,base:1.0}]}
+0 cmd summon wolf 8.5 160 5.1 {NoAI:1b}
+20 cmd damage @e[type=polar_bear,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 mob_attack by @e[type=wolf,limit=1]
+
+case blow_wolf_3.6 90
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0},{id:knockback_resistance,base:1.0}]}
+0 cmd summon wolf 8.5 160 4.9 {NoAI:1b}
+20 cmd damage @e[type=polar_bear,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 mob_attack by @e[type=wolf,limit=1]
+
+case blow_golem_2.2 120
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0},{id:knockback_resistance,base:1.0}]}
+0 cmd summon iron_golem 8.5 160 6.3 {NoAI:1b}
+20 cmd damage @e[type=polar_bear,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 mob_attack by @e[type=iron_golem,limit=1]
+
+case blow_golem_2.4 120
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0},{id:knockback_resistance,base:1.0}]}
+0 cmd summon iron_golem 8.5 160 6.1 {NoAI:1b}
+20 cmd damage @e[type=polar_bear,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 mob_attack by @e[type=iron_golem,limit=1]
+
+case blow_golem_4.2 120
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0},{id:knockback_resistance,base:1.0}]}
+0 cmd summon iron_golem 8.5 160 4.3 {NoAI:1b}
+20 cmd damage @e[type=polar_bear,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 mob_attack by @e[type=iron_golem,limit=1]
+
+case blow_golem_4.6 120
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0},{id:knockback_resistance,base:1.0}]}
+0 cmd summon iron_golem 8.5 160 3.9 {NoAI:1b}
+20 cmd damage @e[type=polar_bear,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 mob_attack by @e[type=iron_golem,limit=1]
+
+case blow_above_1 90
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0},{id:knockback_resistance,base:1.0}]}
+0 cmd summon wolf 8.5 161 7.0 {NoAI:1b,NoGravity:1b}
+20 cmd damage @e[type=polar_bear,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 mob_attack by @e[type=wolf,limit=1]
+
+case blow_above_1.5 90
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0},{id:knockback_resistance,base:1.0}]}
+0 cmd summon wolf 8.5 161.5 7.0 {NoAI:1b,NoGravity:1b}
+20 cmd damage @e[type=polar_bear,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 mob_attack by @e[type=wolf,limit=1]
+
+case blow_above_3 90
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0},{id:knockback_resistance,base:1.0}]}
+0 cmd summon wolf 8.5 163 7.0 {NoAI:1b,NoGravity:1b}
+20 cmd damage @e[type=polar_bear,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 mob_attack by @e[type=wolf,limit=1]
+
+case blow_above_4 90
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0},{id:knockback_resistance,base:1.0}]}
+0 cmd summon wolf 8.5 164 7.0 {NoAI:1b,NoGravity:1b}
+20 cmd damage @e[type=polar_bear,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 mob_attack by @e[type=wolf,limit=1]
+
+case blow_missed_32 130
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0},{id:knockback_resistance,base:1.0}]}
+0 cmd summon iron_golem 8.5 160 6.5 {NoAI:1b}
+20 cmd damage @e[type=polar_bear,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 mob_attack by @e[type=iron_golem,limit=1]
+32 cmd tp @e[type=iron_golem] 8.5 160 0.5
+55 cmd tp @e[type=iron_golem] 8.5 160 6.5
+
+case blow_missed_38 130
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0},{id:knockback_resistance,base:1.0}]}
+0 cmd summon iron_golem 8.5 160 6.5 {NoAI:1b}
+20 cmd damage @e[type=polar_bear,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 mob_attack by @e[type=iron_golem,limit=1]
+38 cmd tp @e[type=iron_golem] 8.5 160 0.5
+55 cmd tp @e[type=iron_golem] 8.5 160 6.5
+
+case blow_missed_41 130
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0},{id:knockback_resistance,base:1.0}]}
+0 cmd summon iron_golem 8.5 160 6.5 {NoAI:1b}
+20 cmd damage @e[type=polar_bear,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 mob_attack by @e[type=iron_golem,limit=1]
+41 cmd tp @e[type=iron_golem] 8.5 160 0.5
+55 cmd tp @e[type=iron_golem] 8.5 160 6.5
+
+# Hitting back
+
+case hit 140
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {}
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+20 punch 0 E0
+
+case hit_creative 140
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 mode 0 creative
+0 cmd summon polar_bear 8.5 160 8.5 {}
+0 at 0 8.5 160 10.5
+20 punch 0 E0
+60 mode 0 survival
+
+case hit_forgiven 140
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {}
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+20 punch 0 E0
+60 mode 0 creative
+
+case hit_peaceful 140
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd difficulty peaceful
+0 cmd summon polar_bear 8.5 160 8.5 {}
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+20 punch 0 E0
+139 cmd difficulty normal
+
+case hit_generic 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+20 cmd damage @e[type=polar_bear,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 generic
+
+case hit_hidden 400
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+0 mode 0 survival
+0 at 0 8.5 160 1.5
+20 cmd damage @e[type=polar_bear,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 player_attack by P0
+60 cmd fill 0 160 5 17 166 5 stone
+
+case hit_left 200
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+0 mode 0 survival
+0 at 0 8.5 160 1.5
+20 cmd damage @e[type=polar_bear,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 player_attack by P0
+60 at 0 8.5 160 35.5
+100 save
+120 at 0 8.5 160 1.5
+
+case hit_killed 120
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+0 mode 0 survival
+0 at 0 8.5 160 1.5
+20 cmd damage @e[type=polar_bear,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 player_attack by P0
+60 cmd kill P0
+100 save
+
+case hit_reload 140
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {}
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+20 punch 0 E0
+44 save
+45 restore
+
+case hit_twice 220
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon wolf 8.5 160 1.5 {NoAI:1b}
+0 mode 0 survival
+0 at 0 1.5 160 8.5
+20 cmd damage @e[type=polar_bear,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 mob_attack by @e[type=wolf,limit=1]
+80 cmd damage @e[type=polar_bear,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 player_attack by P0
+110 save
+130 cmd kill @e[type=wolf]
+150 save
+
+case hit_late 260
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon wolf 8.5 160 1.5 {NoAI:1b}
+0 mode 0 survival
+0 at 0 1.5 160 8.5
+20 cmd damage @e[type=polar_bear,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 mob_attack by @e[type=wolf,limit=1]
+80 cmd damage @e[type=polar_bear,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 player_attack by P0
+200 cmd kill @e[type=wolf]
+240 save
+
+case hit_adult 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 12.5 {attributes:[{id:movement_speed,base:0.0},{id:knockback_resistance,base:1.0}]}
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0},{id:knockback_resistance,base:1.0}]}
+0 mode 0 survival
+0 at 0 8.5 160 1.5
+20 cmd damage @e[type=polar_bear,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 player_attack by P0
+
+case hit_universal 140
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd gamerule universal_anger true
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+0 mode 0 survival
+0 at 0 8.5 160 1.5
+0 mode 1 survival
+0 at 1 8.5 160 4.5
+20 cmd damage @e[type=polar_bear,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 player_attack by P0
+22 save
+130 save
+139 cmd gamerule universal_anger false
+
+case swim 150
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd fill -4 155 -4 20 159 20 stone
+0 cmd fill -3 156 -3 19 159 19 water
+0 cmd summon polar_bear 8.5 159.5 8.5 {}
+0 mode 0 survival
+0 at 0 8.5 159 13.5
+20 cmd damage @e[type=polar_bear,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 player_attack by P0
+
+# Cubs
+
+case call_8 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {Age:-24000,attributes:[{id:movement_speed,base:0.0},{id:knockback_resistance,base:1.0}]}
+0 cmd summon polar_bear 8.5 160 16.5 {attributes:[{id:movement_speed,base:0.0},{id:knockback_resistance,base:1.0}]}
+0 mode 0 survival
+0 at 0 8.5 160 1.5
+20 cmd damage @e[type=polar_bear,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 player_attack by P0
+
+case call_19 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {Age:-24000,attributes:[{id:movement_speed,base:0.0},{id:knockback_resistance,base:1.0}]}
+0 cmd summon polar_bear 8.5 160 27.5 {attributes:[{id:movement_speed,base:0.0},{id:knockback_resistance,base:1.0}]}
+0 mode 0 survival
+0 at 0 8.5 160 1.5
+20 cmd damage @e[type=polar_bear,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 player_attack by P0
+
+case call_21 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {Age:-24000,attributes:[{id:movement_speed,base:0.0},{id:knockback_resistance,base:1.0}]}
+0 cmd summon polar_bear 8.5 160 29.5 {attributes:[{id:movement_speed,base:0.0},{id:knockback_resistance,base:1.0}]}
+0 mode 0 survival
+0 at 0 8.5 160 1.5
+20 cmd damage @e[type=polar_bear,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 player_attack by P0
+
+case call_left 200
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {Age:-24000,attributes:[{id:movement_speed,base:0.0},{id:knockback_resistance,base:1.0}]}
+0 cmd summon polar_bear 8.5 160 16.5 {attributes:[{id:movement_speed,base:0.0},{id:knockback_resistance,base:1.0}]}
+0 mode 0 survival
+0 at 0 8.5 160 1.5
+20 cmd damage @e[type=polar_bear,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 player_attack by P0
+60 at 0 8.5 160 -40
+
+case call_hidden 200
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {Age:-24000,attributes:[{id:movement_speed,base:0.0},{id:knockback_resistance,base:1.0}]}
+0 cmd summon polar_bear 8.5 160 16.5 {attributes:[{id:movement_speed,base:0.0},{id:knockback_resistance,base:1.0}]}
+0 mode 0 survival
+0 at 0 8.5 160 1.5
+20 cmd damage @e[type=polar_bear,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 player_attack by P0
+60 cmd fill 0 160 5 17 166 5 stone
+
+case call_forgiven 200
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {Age:-24000,attributes:[{id:movement_speed,base:0.0},{id:knockback_resistance,base:1.0}]}
+0 cmd summon polar_bear 8.5 160 16.5 {attributes:[{id:movement_speed,base:0.0},{id:knockback_resistance,base:1.0}]}
+0 mode 0 survival
+0 at 0 8.5 160 1.5
+20 cmd damage @e[type=polar_bear,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 player_attack by P0
+60 mode 0 creative
+80 mode 0 survival
+
+case call_busy 120
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon polar_bear 13.5 160 8.5 {Age:-24000,attributes:[{id:movement_speed,base:0.0},{id:knockback_resistance,base:1.0}]}
+0 cmd summon fox 8.5 160 1.5 {NoAI:1b}
+0 mode 0 survival
+0 at 0 8.5 160 8.5
+0 at 0 8.5 160 20.5
+60 cmd damage @e[type=polar_bear,limit=1,sort=nearest,x=13.5,y=160,z=8.5] 1 player_attack by P0
+100 save
+
+case cub_7.5 150
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon polar_bear 16.0 160 8.5 {Age:-24000,NoAI:1b}
+0 mode 0 survival
+0 at 0 8.5 160 4.5
+
+case cub_8.5 150
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon polar_bear 17.0 160 8.5 {Age:-24000,NoAI:1b}
+0 mode 0 survival
+0 at 0 8.5 160 4.5
+
+case cub_10.5 150
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon polar_bear 19.0 160 8.5 {Age:-24000,NoAI:1b}
+0 mode 0 survival
+0 at 0 8.5 160 4.5
+
+case cub_up_5 150
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd setblock 12 164 8 stone
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon polar_bear 12.5 165 8.5 {Age:-24000,NoAI:1b}
+0 mode 0 survival
+0 at 0 8.5 160 4.5
+
+case cub_up_6 150
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd setblock 12 165 8 stone
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon polar_bear 12.5 166 8.5 {Age:-24000,NoAI:1b}
+0 mode 0 survival
+0 at 0 8.5 160 4.5
+
+case near_9.5 150
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon polar_bear 10.5 160 8.5 {Age:-24000,NoAI:1b}
+0 mode 0 survival
+0 at 0 8.5 160 -1.0
+
+case near_10.5 150
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon polar_bear 10.5 160 8.5 {Age:-24000,NoAI:1b}
+0 mode 0 survival
+0 at 0 8.5 160 -2.0
+
+case near_sneaking 150
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon polar_bear 10.5 160 8.5 {Age:-24000,NoAI:1b}
+0 mode 0 survival
+0 at 0 8.5 160 0.0
+0 sneak 0 true
+
+case near_hidden 150
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon polar_bear 10.5 160 8.5 {Age:-24000,NoAI:1b}
+0 mode 0 survival
+0 at 0 8.5 160 4.5
+0 cmd fill 0 160 6 17 166 6 stone
+
+case near_forgotten 300
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon polar_bear 10.5 160 8.5 {Age:-24000,NoAI:1b}
+0 mode 0 survival
+0 at 0 8.5 160 1.5
+100 cmd fill 0 160 5 17 166 5 stone
+
+case near_peaceful 150
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd difficulty peaceful
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon polar_bear 10.5 160 8.5 {Age:-24000,NoAI:1b}
+0 mode 0 survival
+0 at 0 8.5 160 4.5
+149 cmd difficulty normal
+
+case near_no_cub 150
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+0 mode 0 survival
+0 at 0 8.5 160 4.5
+
+case near_hit 220
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon polar_bear 10.5 160 8.5 {Age:-24000,NoAI:1b}
+0 cmd summon wolf 8.5 160 14.5 {NoAI:1b}
+0 mode 0 survival
+0 at 0 8.5 160 1.5
+100 cmd damage @e[type=polar_bear,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 mob_attack by @e[type=wolf,limit=1]
+200 save
+
+case cub_flees_fire 120
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {Age:-24000,Fire:100s}
+
+case flees_fire 120
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {Fire:100s}
+
+case cub_follows 150
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 12.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon polar_bear 4.5 160 8.5 {Age:-24000}
+
+# Foxes
+
+case fox_6 150
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon fox 8.5 160 2.5 {NoAI:1b}
+
+case fox_19 150
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon fox 8.5 160 -10.5 {NoAI:1b}
+
+case fox_21 150
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon fox 8.5 160 -12.5 {NoAI:1b}
+
+case fox_hidden 150
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon fox 8.5 160 4.5 {NoAI:1b}
+0 cmd fill 0 160 6 17 166 6 stone
+
+case fox_forgotten 300
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon fox 8.5 160 1.5 {NoAI:1b}
+100 cmd fill 0 160 5 17 166 5 stone
+
+case fox_peaceful 150
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd difficulty peaceful
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon fox 8.5 160 4.5 {NoAI:1b}
+149 cmd difficulty normal
+
+case fox_cub 150
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {Age:-24000,attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon fox 8.5 160 4.5 {NoAI:1b}
+
+case fox_then_hit 200
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon fox 8.5 160 1.5 {NoAI:1b}
+0 mode 0 survival
+0 at 0 1.5 160 8.5
+100 cmd damage @e[type=polar_bear,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 player_attack by P0
+150 save
+
+case fox_then_cub 300
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon fox 8.5 160 1.5 {NoAI:1b}
+0 mode 0 survival
+0 at 0 1.5 160 8.5
+100 cmd summon polar_bear 10.5 160 8.5 {Age:-24000,NoAI:1b}
+250 save
+
+case fox_or_player 200
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}],anger_end_time:900000L,angry_at:[I;0,0,0,1]}
+0 cmd summon fox 8.5 160 1.5 {NoAI:1b}
+0 mode 0 survival
+0 at 0 1.5 160 8.5
+190 save
+
+case fox_killed 150
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {}
+0 cmd summon fox 12.5 160 8.5 {NoAI:1b}
+149 save
+
+# The rest
+
+case frozen 200
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd fill 7 160 7 9 160 9 powder_snow
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+195 save
+
+case fed 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+5 hold 0 cod 5
+10 interact 0 E0
+12 pockets 0
+14 hold 0 salmon 5
+20 interact 0 E0
+22 pockets 0
+
+case egg 16
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+0 hold 0 polar_bear_spawn_egg 5
+10 interact 0 E0
+
+case lead 40
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+0 mode 0 survival
+0 at 0 8.5 160 10.5
+5 hold 0 lead 1
+10 interact 0 E0
+12 pockets 0

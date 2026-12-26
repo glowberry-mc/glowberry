@@ -577,10 +577,10 @@ pub(super) mod tests {
 
     #[test]
     fn registered_mob_can_be_summoned_and_reloaded() {
-        const TYPE: &str = "minecraft:polar_bear";
+        const TYPE: &str = "minecraft:shulker";
         static TEST_MOB: MobType = MobType {
             attributes: &[],
-            translation: "entity.minecraft.polar_bear",
+            translation: "entity.minecraft.shulker",
             max_health: 12.0,
             width: 0.9,
             height: 1.3,
@@ -603,10 +603,10 @@ pub(super) mod tests {
             voice: None,
             initial_state: [0; 5],
             sounds: &MobSounds {
-                ambient: "minecraft:entity.polar_bear.ambient",
-                hurt: "minecraft:entity.polar_bear.hurt",
-                death: "minecraft:entity.polar_bear.death",
-                step: "minecraft:entity.polar_bear.step",
+                ambient: "minecraft:entity.pig.ambient",
+                hurt: "minecraft:entity.pig.hurt",
+                death: "minecraft:entity.pig.death",
+                step: "minecraft:entity.pig.step",
                 ..MobSounds::OWN
             },
             hooks: MobHooks {
@@ -661,7 +661,7 @@ pub(super) mod tests {
         super::super::commands::execute(
             &mut game,
             0,
-            r#"summon polar_bear 0.5 -60 0.5 {NoAI:1b,"test:mark":19b}"#,
+            r#"summon shulker 0.5 -60 0.5 {NoAI:1b,"test:mark":19b}"#,
         );
         let slot = game
             .entities
@@ -912,13 +912,13 @@ pub(super) mod tests {
             assert_eq!((parent.age, parent.goals.in_love()), (5999, 0));
         }
         assert_eq!(game.entities.mob(game.entities.at(2)).goals.in_love(), 541);
-        let calf = game.entities.mob(game.entities.at(4));
+        let calf = game.entities.mob(game.entities.at(3));
         assert_eq!(calf.age, -24_000);
         assert_eq!(
             calf.ty.variant_name(calf.variant, false),
             Some("minecraft:warm")
         );
-        let orb = game.entities.orb(game.entities.at(3));
+        let orb = game.entities.orb(game.entities.at(4));
         assert_eq!(orb.count, 1);
         assert!((1..=7).contains(&orb.points));
         game.world.shutdown();

@@ -2537,11 +2537,11 @@ fn hook_only_neutral_mob_angers_from_hit() {
         navigation,
     };
 
-    const TYPE: &str = "minecraft:polar_bear";
+    const TYPE: &str = "minecraft:shulker";
     const PASSIVE_TYPE: &str = "minecraft:sheep";
     static HOOK_ONLY: MobType = MobType {
         attributes: &[(crate::entity::mob::Attribute::AttackDamage, 4.0)],
-        translation: "entity.minecraft.polar_bear",
+        translation: "entity.minecraft.shulker",
         max_health: 20.0,
         width: 0.9,
         height: 1.3,

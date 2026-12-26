@@ -1884,6 +1884,7 @@ pub enum EntityData<'a> {
     /// A player profile as saved. One that can't be read goes out empty.
     Profile(&'a Compound),
     SnifferState(u8),
+    ArmadilloState(u8),
     CopperGolemState(u8),
     CopperWeather(u8),
     Owner(Option<Uuid>),
@@ -2056,6 +2057,7 @@ impl Clientbound for SetEntityData<'_> {
                     }
                 }
                 EntityData::SnifferState(id) => write_variant(out, 35, id),
+                EntityData::ArmadilloState(id) => write_variant(out, 36, id),
                 EntityData::CopperGolemState(id) => write_variant(out, 37, id),
                 EntityData::CopperWeather(id) => write_variant(out, 38, id),
                 EntityData::Owner(owner) => {
