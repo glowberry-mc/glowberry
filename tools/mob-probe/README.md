@@ -341,7 +341,16 @@ blocks for a piglin and 12 for a brute unless `follow_range` says otherwise.
 Whoever hears it only joins in if the foe is within its own follow range, and
 otherwise keeps no grudge. A piglin drops a foe that gets further away than that
 at once, where a hoglin holds on. A hunt, a retreat and the count of the herd do
-need sight.
+need sight. In `call_piglin` the five others take up the fight on tick 45,
+the tick of the hit. In `mixed_hunt` a piglin with `CannotHunt` sits out.
+The `enemy` plots put the nearest prey behind a wall or beside a player.
+Zoglins check sight in distance order, passing over creepers and other
+zoglins. The `stand` plots put a pig behind a nearer armour stand. Plain
+and small stands hold the zoglin's attention even through repeated hits
+that do no damage. Marker, invisible and invulnerable stands leave it free
+to pick the pig. After the stand goes, the pig becomes the target by the
+next look. The recorded memory can briefly return to a discarded stand.
+
 With `universal_anger` a hit piglin goes for any player it can see, gold or
 not, for 600 ticks, and turning the rule off doesn't end it. A player's death
 ends every grudge against them at once unless `forgive_dead_players` is off.
@@ -353,7 +362,14 @@ grasp alone for 201.
 The game time of a kill alone decides whether they dance, so the `hunt_dance`
 plots each start at a set time. How long a fright or a feast lasts is checked where nobody walks. A
 stroll can take one out of reach before it first looks, so the replay plays a
-plot up to three times before it calls it wrong.
+plot up to three times before it calls it wrong. The replay checks each
+return to a mood in order. Clearing a target and picking it again one tick
+later counts as a single fight. A fight after a fright is timed from its end.
+
+The plots with `sample` in their names give each set of piglins 32 goes at
+spotting gold. The replay compares the mean start and duration on the first
+attempt at each. Gold picked up at their feet holds their attention for 120
+ticks. Distant gold can take another look to spot and time to reach.
 
 ## Ghasts
 
@@ -432,8 +448,10 @@ travelling afterwards. Full level ticks measure a dropped lead's age and
 height after a snap, a kill between ticks and a TNT explosion on either
 side of the cow's turn. An experience orb tracks a falling pig's rider
 before or after the pig moves. Its velocity shows when the seat moved.
-The replay also checks the seat until the dead pig disappears and the
-player's position when the seat goes.
+The replay also checks the seat until the dead pig disappears. The last
+field of each `corpse` row records a position packet. The player gets one
+at the last seat position on the removal tick. Falling pigs have movement
+speed zero with gravity still on.
 
 The probe records the health of a pig and its rider after a ten block fall.
 The replay sends the displacement in five movement reports. The ride bot
@@ -2163,6 +2181,30 @@ too, and so does powder snow. `steps/driven.trial` and
 `steps/mounts.trial` are scripts for `TrialProbe.java`. The first has horses,
 pigs and striders under a rider. The second takes mounts and their passengers
 off ledges and into water, driven by the client and by the server.
+
+`company.txt` records damage in order, with a villager on each mount. At
+night even the zombie horse reaches the ground without burning. Horses,
+donkeys, mules, llamas and camels take the blow first, including their undead
+and trader variants. Pigs, cows, striders, spiders, ravagers, hoglins and
+both nautiluses take it last. A passenger at zero health still makes a fall
+sound. The goat hurts only its rider. Neither takes damage on a chicken.
+
+In `blast.txt` a one tick fuse expires before a mob reaches its seat.
+A second tick lets it sit and acquire one turn of downward velocity. Both
+times the dismount event precedes the explosion. The pig and iron golem
+move on their own turn with the blast's push. For a player the replay
+checks the position at release and the push sent to the client.
+
+The same script records the age and id with `clock` to align the phantom's
+25 tick cycle. Moving bees beat every other tick. Chickens and parrots count
+distance in three dimensions. All four reach sculk, but only a parrot sends
+a sound packet. In `players.txt` a stride due on first finding ground while
+already in water sends a swim. Later grounded strides send steps.
+
+In `weapons.txt`, `gear` counts armed mobs before their first turn. It tries
+128 plain summons per type, then an empty compound, `NoAI`, empty equipment
+and a stick. A skeleton egg with `NoAI` still gives a bow. Replay this
+script with the same directory and `starting_weapons_match_vanilla`.
 
 ## Entity pushing
 

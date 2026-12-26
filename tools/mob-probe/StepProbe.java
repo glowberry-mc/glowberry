@@ -123,6 +123,12 @@ public final class StepProbe {
             var f = line.split(" ");
             switch (f[0]) {
                 case "case" -> {}
+                case "gear" -> gear(f[1]);
+                case "blast" -> blast(f[1], f[2]);
+                case "clock" -> out.println("phase " + mover.getId() + " " + mover.tickCount);
+                case "seat" -> {
+                    for (var rider : mover.getPassengers()) out.println("offset " + (rider.getY() - mover.getY()));
+                }
                 // set x y z block, relative to the site; fill takes two corners
                 case "set" -> RaidProbe.command("setblock " + place(f, 1) + " " + f[4] + " strict");
                 case "fill" -> RaidProbe.command("fill " + place(f, 1) + " " + place(f, 4) + " " + f[7] + " strict");
@@ -170,6 +176,65 @@ public final class StepProbe {
             }
         }
         out.println();
+    }
+
+    // Read the hand before a first turn can change it.
+    static void gear(String kind) {
+        var cases = new ArrayList<>(List.of("", " {}", " {NoAI:1b}", " {equipment:{}}", " {equipment:{mainhand:{id:stick}}}"));
+        if (kind.equals("skeleton")) cases.add(" egg");
+        for (var data : cases) {
+            int armed = 0;
+            int trials = data.isEmpty() ? 128 : 1;
+            for (int i = 0; i < trials; i++) {
+                if (data.equals(" egg")) {
+                    var player = walker.player;
+                    player.setGameMode(GameType.CREATIVE);
+                    player.setPos(1.5, 100, 0.5);
+                    RaidProbe.command("item replace entity Walker weapon.mainhand with " + kind
+                        + "_spawn_egg[entity_data={id:'minecraft:" + kind + "',NoAI:1b}]");
+                    var hand = net.minecraft.world.InteractionHand.MAIN_HAND;
+                    var hit = new net.minecraft.world.phys.BlockHitResult(new Vec3(0.5, 100, 0.5),
+                        net.minecraft.core.Direction.UP, SITE.below(), false);
+                    player.gameMode.useItemOn(player, world, player.getItemInHand(hand), hand, hit);
+                } else {
+                    RaidProbe.command("summon " + kind + " 0.5 100 0.5" + data);
+                }
+                var mobs = new ArrayList<Mob>();
+                for (var e : world.getAllEntities()) if (e instanceof Mob m) mobs.add(m);
+                if (mobs.isEmpty()) throw new IllegalStateException(kind);
+                for (var mob : mobs) {
+                    if (!mob.isPassenger() && !mob.getMainHandItem().isEmpty()) armed++;
+                    mob.discard();
+                }
+            }
+            out.println("hand " + kind + " " + (data.isEmpty() ? "plain" : data.strip()) + " " + armed + " " + trials);
+        }
+    }
+
+    // One tick of fuse catches riders before their first turn. Two gives them a seat first.
+    static void blast(String kind, String fuse) throws Exception {
+        boolean human = kind.equals("player");
+        String data = "{NoGravity:1b,fuse:" + fuse + "s";
+        if (!human) data += ",Passengers:[{id:" + kind + (kind.equals("pig") ? ",Invulnerable:1b" : "") + "}]";
+        RaidProbe.command("summon tnt 0.5 110 0.5 " + data + "}");
+        for (var e : world.getAllEntities()) if (e instanceof net.minecraft.world.entity.item.PrimedTnt) mover = e;
+        Entity rider;
+        if (human) {
+            rider = walker.player;
+            walker.player.setGameMode(GameType.SURVIVAL);
+            walker.player.getAbilities().invulnerable = true;
+            rider.setPos(mover.position());
+            if (!rider.startRiding(mover, true, false)) throw new IllegalStateException("seat");
+        } else rider = mover.getFirstPassenger();
+        for (int i = 0; i < Integer.parseInt(fuse); i++) {
+            hush();
+            tick();
+            report();
+            var p = rider.position();
+            var v = rider.getDeltaMovement();
+            out.println("rider " + rider.isPassenger() + " " + p.x + " " + p.y + " " + p.z
+                + " " + v.x + " " + v.y + " " + v.z);
+        }
     }
 
     static void tick() throws Exception { RaidProbe.step(); }
@@ -249,6 +314,14 @@ public final class StepProbe {
         @Override public void send(Packet<?> packet, io.netty.channel.ChannelFutureListener listener, boolean flush) {
             switch (packet) {
                 case ClientboundBundlePacket bundle -> bundle.subPackets().forEach(this::send);
+                case ClientboundAddEntityMotionPacket p -> {
+                    if (this == walker && mover instanceof net.minecraft.world.entity.item.PrimedTnt)
+                        heard.add("push " + p.impulse().x + " " + p.impulse().y + " " + p.impulse().z);
+                }
+                case ClientboundPlayerPositionPacket p -> {
+                    if (this == walker && mover instanceof net.minecraft.world.entity.item.PrimedTnt)
+                        heard.add("position " + p.change().position());
+                }
                 case ClientboundSoundPacket p -> heard.add("sound " + name.toLowerCase(java.util.Locale.ROOT) + " " + p.getSound().value().location().getPath() + " "
                     + p.getSource().getName() + " " + p.getX() + " " + p.getY() + " " + p.getZ() + " " + p.getVolume() + " " + p.getPitch());
                 case ClientboundSoundEntityPacket p -> heard.add("voice " + name.toLowerCase(java.util.Locale.ROOT) + " " + p.getSound().value().location().getPath() + " "

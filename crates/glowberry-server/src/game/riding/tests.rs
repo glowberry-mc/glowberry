@@ -768,6 +768,13 @@ fn rider_stays_on_dying_chicken_until_removal() {
 }
 
 fn replay_turns(game: &mut Game, trace: &str) {
+    // The probe stops the pig walking but leaves gravity on.
+    let falling = || {
+        crate::game::commands::probe_tag(
+            r#"{attributes:[{id:"minecraft:movement_speed",base:0.0d}]}"#,
+        )
+    };
+    crate::game::commands::console(game, "gamerule spawn_mobs false");
     game.world.set_day_time(18000);
     let start = [8.5, 100., 8.5];
     let floor = BlockPos::new(8, 99, 8);
@@ -840,11 +847,7 @@ fn replay_turns(game: &mut Game, trace: &str) {
                         game.add_experience_orb(orb, 1);
                     }
                     let slot = game
-                        .summon(
-                            "minecraft:pig",
-                            [8.5, 112., 8.5],
-                            Compound::new().with("NoAI", true),
-                        )
+                        .summon("minecraft:pig", [8.5, 112., 8.5], falling())
                         .unwrap();
                     game.board_player(0, game.entities.identity(slot).0);
                     if when == "after" {
@@ -869,7 +872,7 @@ fn replay_turns(game: &mut Game, trace: &str) {
                     game.unseat(game.players[0].entity_id);
                 }
             }
-            ["corpse", tick, removed, seated, at] => {
+            ["corpse", tick, removed, seated, at, teleport] => {
                 if tick == "0" {
                     game.entities.remove_where(|_, _| true);
                     let pig = game
@@ -890,7 +893,11 @@ fn replay_turns(game: &mut Game, trace: &str) {
                     seated == "true",
                     "{line}"
                 );
-                assert!(game.players[0].awaiting_teleport.is_none(), "{line}");
+                assert_eq!(
+                    game.players[0].awaiting_teleport.take().is_some(),
+                    teleport == "true",
+                    "{line}"
+                );
                 close(game.players[0].position, at);
             }
             ["landing", surface, rider, height, mount_hp, rider_hp, y] => {
@@ -904,9 +911,7 @@ fn replay_turns(game: &mut Game, trace: &str) {
                 };
                 game.world.set_block(floor, block);
                 let pos = [8.5, 100. + height.parse::<f64>().unwrap(), 8.5];
-                let pig = game
-                    .summon("minecraft:pig", pos, Compound::new().with("NoAI", true))
-                    .unwrap();
+                let pig = game.summon("minecraft:pig", pos, falling()).unwrap();
                 game.players[0].vitals = Default::default();
                 let child = if rider == "player" {
                     game.board_player(0, game.entities.identity(pig).0);

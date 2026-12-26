@@ -749,7 +749,7 @@ impl Game {
         mob.pos = report.position;
         [mob.yaw, mob.pitch] = report.rotation;
         mob.on_ground = ground;
-        let result = mob.reported_fall(&self.world, delta[1]);
+        let mut result = mob.reported_fall(&self.world, delta[1]);
         let tread = mob.tread(&self.world, delta, &around);
         self.entities.refile(slot, before);
         self.position_player(index, vehicle);
@@ -758,7 +758,7 @@ impl Game {
             self.mob_tread(slot, tread, before);
         }
         if let Some(landing) = result.landing {
-            self.mob_lands(slot, landing, before);
+            self.mob_lands(slot, landing, before, &mut result.damage);
         }
         if let Some((kind, amount)) = result.damage {
             let source = if matches!(kind, Hazard::Stalagmite) {
@@ -772,8 +772,14 @@ impl Game {
     }
 
     /// A landing, for those aboard, the ground and whoever feels it.
-    pub(super) fn mob_lands(&mut self, slot: Slot, landing: Landing, before: [f64; 3]) {
-        self.mob_landing(slot, landing);
+    pub(super) fn mob_lands(
+        &mut self,
+        slot: Slot,
+        landing: Landing,
+        before: [f64; 3],
+        damage: &mut Option<(Hazard, f32)>,
+    ) {
+        self.mob_landing(slot, landing, damage);
         if landing.distance > 0. {
             let mob = self.entities.mob(slot);
             let reach = mob.dimensions()[0] * 0.5;
@@ -783,7 +789,12 @@ impl Game {
         }
     }
 
-    pub(super) fn mob_landing(&mut self, slot: Slot, landing: Landing) {
+    pub(super) fn mob_landing(
+        &mut self,
+        slot: Slot,
+        landing: Landing,
+        damage: &mut Option<(Hazard, f32)>,
+    ) {
         let mob = self.entities.mob(slot);
         if landing.distance <= 0.5 || mob.health <= 0. {
             return;
@@ -797,7 +808,7 @@ impl Game {
             self.entity_sound_from(sound, pos, volume, 1., source);
         }
         let mob = self.entities.mob(slot);
-        if !mob.flags.silent() {
+        if !mob.flags.silent() && self.overheard(pos, 1.) {
             let noises = (mob.ty.sounds.noises)(mob);
             let source = mob.sound_source();
             self.cushion(
@@ -813,7 +824,28 @@ impl Game {
         let [x, y, z] = pos;
         let feet = crate::entity::mob::block_at([x, y - 0.000_001, z]);
         self.tread_on_eggs(feet, super::effects::Living::Mob(slot), true);
+        if self.entities.mob(slot).ty.hooks.mount.is_some()
+            && self.entities.links.riders(id).next().is_some()
+            && let Some((kind, amount)) =
+                damage.take_if(|(kind, _)| matches!(kind, Hazard::Fall | Hazard::Stalagmite))
+        {
+            let source = if matches!(kind, Hazard::Fall) {
+                "minecraft:fall"
+            } else {
+                "minecraft:stalagmite"
+            };
+            self.mount_impact(slot, landing, amount, source);
+        } else {
+            self.passenger_fall(id, landing);
+        }
+    }
+
+    /// Equines, llamas and camels take the blow first. The floor sounds last.
+    fn mount_impact(&mut self, slot: Slot, landing: Landing, amount: f32, source: &'static str) {
+        let id = self.entities.mob(slot).id;
+        self.damage_mob(slot, amount, source, None, 0, false);
         self.passenger_fall(id, landing);
+        self.mob_crash(slot, amount);
     }
 
     pub(super) fn passenger_fall(&mut self, vehicle: i32, landing: Landing) {
@@ -824,10 +856,16 @@ impl Game {
                     self.player_crash(i, damage);
                 }
             } else if let Some(Vehicle::Mob(slot)) = self.entities.by_id(id).and_then(Vehicle::of) {
-                self.passenger_fall(id, landing);
                 let rider = self.entities.mob(slot);
                 let (kind, damage) = landing.damage(rider.fall_care(), false);
-                if rider.ty.fall_damage && damage > 0. {
+                let crashes = rider.ty.fall_damage && damage > 0.;
+                if crashes && rider.ty.hooks.mount.is_some() {
+                    self.mount_impact(slot, landing, damage, kind.registry_name());
+                    continue;
+                }
+                self.passenger_fall(id, landing);
+                // Even a dying passenger still makes the sound.
+                if crashes {
                     self.mob_crash(slot, damage);
                     self.damage_mob(slot, damage, kind.registry_name(), None, 0, false);
                 }
@@ -982,6 +1020,10 @@ impl Game {
                 let [x, _, z] = prop.pos;
                 [x, prop.bounds().max[1], z]
             }
+            Vehicle::Tnt(slot) => {
+                let tnt = self.entities.tnt(slot);
+                [tnt.pos[0], tnt.bounds().max[1], tnt.pos[2]]
+            }
             Vehicle::Cushion(slot) => {
                 let cushion = self.entities.cushion(slot);
                 let [x, y, z] = cushion.pos;
@@ -1021,11 +1063,10 @@ impl Game {
             self.send_seats(vehicle);
             return true;
         }
-        let Some(slot) = self
-            .entities
-            .by_id(id)
-            .filter(|&slot| Vehicle::of(slot).is_some() && self.entities.stacks(mount, slot))
-        else {
+        let Some(slot) = self.entities.by_id(id).filter(|&slot| {
+            Vehicle::of(slot).is_some_and(|v| !matches!(v, Vehicle::Tnt(_)))
+                && self.entities.stacks(mount, slot)
+        }) else {
             return false;
         };
         // A portal it touched has lost it.

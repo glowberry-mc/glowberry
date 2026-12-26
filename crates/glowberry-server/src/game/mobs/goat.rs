@@ -253,7 +253,7 @@ impl Game {
     }
 
     /// Whoever within `area` it could hurt.
-    fn goat_marks(&self, slot: Slot, area: &Aabb) -> SmallVec<[Living; 4]> {
+    pub(super) fn attackable_in(&self, slot: Slot, area: &Aabb) -> SmallVec<[Living; 4]> {
         let mut marks = SmallVec::new();
         if self.world.difficulty() != glowberry_anvil::Difficulty::Peaceful {
             let players = self.players.iter().enumerate();
@@ -294,7 +294,7 @@ impl Game {
             min: pos.map(|v| v - SIGHT),
             max: pos.map(|v| v + SIGHT),
         };
-        let mut seen = self.goat_marks(slot, &area);
+        let mut seen = self.attackable_in(slot, &area);
         let distance = |mark: &Living| distance_squared(pos, mark.position(self));
         seen.retain(|mark| distance(mark) <= SIGHT * SIGHT && !self.goat_spares(mark));
         seen.sort_by(|a, b| distance(a).total_cmp(&distance(b)));
@@ -443,7 +443,7 @@ impl Game {
         }
         let ram = *self.entities.mob(slot).data::<Ram>().unwrap();
         let bounds = self.entities.mob(slot).bbox();
-        let mut marks = self.goat_marks(slot, &bounds).into_iter();
+        let mut marks = self.attackable_in(slot, &bounds).into_iter();
         let struck = marks.find(|mark| !self.goat_spares(mark));
         if let Some(victim) = struck {
             let mob = self.entities.mob(slot);

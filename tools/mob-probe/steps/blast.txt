@@ -1,0 +1,7 @@
+each pig iron_golem player
+case short_%
+blast % 1
+
+each pig iron_golem player
+case seated_%
+blast % 2

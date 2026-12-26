@@ -371,6 +371,59 @@ impl Game {
         Some(super::companions::flee(mob.pos, at, 1.))
     }
 
+    pub(super) fn zoglin_goal(
+        &mut self,
+        slot: Slot,
+        melee: &crate::entity::mob::hostile::Melee,
+    ) -> Option<Target> {
+        let mob = self.entities.mob(slot);
+        let range = mob.follow_range();
+        let looks = super::company::looks(mob);
+        if mob.goal_target == 0 && !looks {
+            return None;
+        }
+        let distance = |foe: &Living| distance_squared(mob.pos, foe.position(self));
+        let eligible = |foe: &Living| {
+            use crate::entity::stand::Flags;
+            foe.health(self) > 0.
+                && distance(foe) <= range * range
+                && match *foe {
+                    Living::Player(i) => attackable(&self.players[i]),
+                    Living::Mob(other) => !matches!(
+                        self.entities.mob(other).type_id.name(),
+                        ZOGLIN | "minecraft:creeper"
+                    ),
+                    Living::Stand(other) => {
+                        let stand = self.entities.stand(other);
+                        !stand.is(Flags::MARKER)
+                            && !stand.is(Flags::INVISIBLE)
+                            && !stand.is(Flags::INVULNERABLE)
+                    }
+                }
+        };
+        let mut victim = self.living_by_id(mob.goal_target).filter(eligible);
+        if victim.is_none() && looks {
+            let area = Aabb {
+                min: mob.pos.map(|v| v - range),
+                max: mob.pos.map(|v| v + range),
+            };
+            let mut nearby = self.attackable_in(slot, &area);
+            nearby.retain(|foe| eligible(foe));
+            nearby.sort_by(|a, b| distance(a).total_cmp(&distance(b)));
+            victim = nearby
+                .into_iter()
+                .find(|&foe| super::hostile::sees(mob, self.melee_target(foe).1, &self.world));
+        }
+        let id = victim.map_or(0, |foe| foe.id(self));
+        let mob = self.entities.mob_mut(slot);
+        if id != mob.goal_target {
+            mob.goal_target = id;
+            mob.reset_navigation();
+        }
+        let state = mob.goals.hostile();
+        Some(self.melee_goal(slot, victim?, melee, state, None))
+    }
+
     pub(super) fn hoglin_attack(&mut self, slot: Slot, victim: Living, adult_damage: f32) {
         let mob = self.entities.mob(slot);
         let adult = mob.age >= 0;
@@ -416,7 +469,15 @@ impl Game {
                 }
                 return;
             }
-            Living::Stand(_) => return,
+            Living::Stand(other) => {
+                self.damage_stand(
+                    other,
+                    damage,
+                    DamageKind::MobAttack,
+                    super::HitSource::melee(Some(source)),
+                );
+                return;
+            }
         };
         let mut hit = super::HitSource::melee(Some(source));
         if adult {
@@ -673,7 +734,7 @@ impl Game {
             }
             // It sets its heart on the gold afresh for as long as it sees it.
             if memory(mob, ADMIRES).is_none() {
-                remember(mob, ADMIRES, true, Some(119)).insert(SINCE, since);
+                remember(mob, ADMIRES, true, Some(120)).insert(SINCE, since);
             }
         } else {
             self.covet(slot).insert(SINCE, now);
@@ -741,7 +802,7 @@ impl Game {
             set_mood(mob, None);
         }
         mob.reset_navigation();
-        remember(mob, ADMIRES, true, Some(119))
+        remember(mob, ADMIRES, true, Some(120))
     }
 
     fn admire_piglin_item(&mut self, slot: Slot, taken: ItemStack) {

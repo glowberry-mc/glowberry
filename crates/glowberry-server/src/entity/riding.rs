@@ -302,6 +302,8 @@ impl Post {
 /// Keep the kind with the slot so callers cannot index the wrong pool.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Vehicle {
+    /// A spawner can give primed TNT riders. It only rides as the root.
+    Tnt(Slot),
     Boat(Slot),
     Cart(Slot),
     Stand(Slot),
@@ -318,6 +320,7 @@ impl Vehicle {
             super::STANDS => Some(Self::Stand(slot)),
             super::PROPS => Some(Self::Prop(slot)),
             super::CUSHIONS => Some(Self::Cushion(slot)),
+            super::TNT => Some(Self::Tnt(slot)),
             _ if slot.is_mob() => Some(Self::Mob(slot)),
             _ => None,
         }
@@ -325,7 +328,8 @@ impl Vehicle {
 
     pub fn slot(self) -> Slot {
         match self {
-            Self::Boat(slot)
+            Self::Tnt(slot)
+            | Self::Boat(slot)
             | Self::Cart(slot)
             | Self::Stand(slot)
             | Self::Prop(slot)
@@ -336,9 +340,11 @@ impl Vehicle {
 
     pub fn alive(self, entities: &Entities) -> bool {
         match self {
-            Self::Boat(slot) | Self::Cart(slot) | Self::Prop(slot) | Self::Cushion(slot) => {
-                !entities.removed(slot)
-            }
+            Self::Tnt(slot)
+            | Self::Boat(slot)
+            | Self::Cart(slot)
+            | Self::Prop(slot)
+            | Self::Cushion(slot) => !entities.removed(slot),
             Self::Stand(slot) => entities.stand(slot).health > 0. && !entities.removed(slot),
             Self::Mob(slot) => entities.mob(slot).health > 0. && !entities.removed(slot),
         }
@@ -348,7 +354,8 @@ impl Vehicle {
         let rider = entities.by_id(id);
         let offset = rider.map_or(0.6, |slot| {
             match Self::of(slot).expect("supported passenger") {
-                Self::Cart(_)
+                Self::Tnt(_)
+                | Self::Cart(_)
                 | Self::Boat(_)
                 | Self::Stand(_)
                 | Self::Prop(_)
@@ -383,6 +390,10 @@ impl Vehicle {
                 let prop = entities.prop(slot);
                 let [x, y, z] = prop.pos;
                 [x, y + prop.tall() - offset, z]
+            }
+            Self::Tnt(slot) => {
+                let [x, _, z] = entities.tnt(slot).pos;
+                [x, entities.tnt(slot).bounds().max[1] - offset, z]
             }
             Self::Cushion(slot) => {
                 let [x, y, z] = entities.cushion(slot).pos;
@@ -463,6 +474,7 @@ impl Entities {
 
     pub fn parent(&self, slot: Slot) -> Option<i32> {
         let id = match Vehicle::of(slot)? {
+            Vehicle::Tnt(_) => return None,
             Vehicle::Boat(slot) => self.boat(slot).vehicle,
             Vehicle::Cart(slot) => self.cart(slot).vehicle,
             Vehicle::Stand(slot) => self.stand(slot).vehicle,
@@ -483,6 +495,7 @@ impl Entities {
 
     pub fn set_parent(&mut self, slot: Slot, id: i32) {
         match Vehicle::of(slot).expect("supported passenger") {
+            Vehicle::Tnt(_) => unreachable!("TNT is a root"),
             Vehicle::Boat(slot) => self.boat_mut(slot).vehicle = id,
             Vehicle::Cart(slot) => self.cart_mut(slot).vehicle = id,
             Vehicle::Stand(slot) => {
@@ -549,6 +562,7 @@ impl Entities {
             _ => None,
         };
         match Vehicle::of(rider).expect("supported passenger") {
+            Vehicle::Tnt(_) => unreachable!("TNT is a root"),
             Vehicle::Boat(slot) => {
                 let boat = self.boat_mut(slot);
                 boat.pos = pos;
@@ -581,6 +595,16 @@ impl Entities {
                 }
                 if !mob.ty.hooks.lifeless {
                     mob.vel = [0.; 3];
+                    // A seated rider already has one turn of gravity when
+                    // the fuse expires. A rider spawned on that tick has none.
+                    if matches!(vehicle, Vehicle::Tnt(_))
+                        && !initial
+                        && !mob.no_ai
+                        && !mob.flags.no_gravity()
+                        && mob.ty.hooks.flight.is_none()
+                    {
+                        mob.vel[1] = -0.08 * f64::from(0.98_f32);
+                    }
                 }
                 mob.fall = 0.;
                 if !mob.ty.hooks.lifeless {

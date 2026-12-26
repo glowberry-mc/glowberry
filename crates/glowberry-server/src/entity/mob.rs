@@ -796,6 +796,8 @@ pub struct MobHooks {
     pub write_fields: Option<fn(&Mob, &mut Compound)>,
     /// Merges live memories into the brain once unmodelled fields are back.
     pub write_memories: Option<fn(&Mob, &mut Compound)>,
+    /// Equipment supplied only when the spawn includes initial setup.
+    pub spawn_gear: Option<fn(&mut Mob, &mut Rng)>,
     pub summoned: Option<fn(&mut Mob, &Compound, &mut Rng)>,
     pub generated: Option<fn(&mut Mob, u16, glowberry_anvil::Difficulty, &mut FeatureRandom)>,
     /// Runs after age advances. Any drop is applied after movement and damage.
@@ -856,6 +858,8 @@ pub struct MobHooks {
     /// How far it goes between steps, when they don't come at every whole
     /// stride of its travels.
     pub stride: Option<f32>,
+    /// A moving body with air beneath it can also beat its wings.
+    pub wingbeat: Option<fn(&mut Mob, f32) -> Option<Tread>>,
     /// Initialise a litter member on the chunk population stream, or one
     /// summoned without any data.
     pub generated_litter: Option<LitterHook<FeatureRandom>>,
@@ -1089,6 +1093,8 @@ impl FlightGoal {
 /// Attack goals that need the game thread: they fire projectiles or jump.
 #[derive(Clone, Copy, PartialEq)]
 pub enum AttackGoal {
+    /// Picks the nearest visible foe, player or otherwise.
+    TuskedHunt,
     Beam {
         elder: bool,
     },
@@ -1175,6 +1181,7 @@ impl MobHooks {
         read_field: None,
         write_fields: None,
         write_memories: None,
+        spawn_gear: None,
         summoned: None,
         generated: None,
         tick: None,
@@ -1214,6 +1221,7 @@ impl MobHooks {
         elbows_in: false,
         shield_break: 0,
         stride: None,
+        wingbeat: None,
         sound: None,
         knockback_resistance: 0.,
         speed_bonus: None,
@@ -1752,6 +1760,7 @@ struct Handling {
 /// How a mob covered its last stride.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Tread {
+    Flap(Option<&'static str>),
     Step,
     /// Swimming, at this speed.
     Swim(f32),
@@ -2361,6 +2370,16 @@ impl Mob {
         let climbs = y != 0. && physics::has_footholds(terrain, self.pos);
         let distance = if climbs { flat + y * y } else { flat }.sqrt();
         self.to_step -= distance as f32 * 0.6;
+        if let Some(beat) = self.ty.hooks.wingbeat
+            && !self.on_ground
+            && !climbs
+            && flat + y * y > 0.
+        {
+            let [px, py, pz] = self.pos;
+            if terrain.block(block_at([px, py - 0.2, pz])).data().is_air() {
+                return beat(self, (flat + y * y).sqrt() as f32);
+            }
+        }
         if self.to_step >= 0. {
             return None;
         }

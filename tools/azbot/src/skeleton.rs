@@ -89,7 +89,7 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     // Keep the bow AI, but take random strafing out of the exchange. At three
     // blocks the skeleton's spread is small and its arrow is still visible in flight.
     bot.write_command_packet(
-        r#"summon skeleton ~ ~ ~3 {attributes:[{id:"minecraft:movement_speed",base:0.0d}]}"#,
+        r#"summon skeleton ~ ~ ~3 {equipment:{mainhand:{id:bow}},attributes:[{id:"minecraft:movement_speed",base:0.0d}]}"#,
     );
 
     let mut skeleton = None;
@@ -236,7 +236,7 @@ async fn conversion(bot: &Client) -> eyre::Result<()> {
         "time set midnight",
         "gamemode creative",
         "fill ~3 ~ ~ ~3 ~1 ~ powder_snow",
-        r#"summon skeleton ~3 ~ ~ {PersistenceRequired:1b,attributes:[{id:"minecraft:movement_speed",base:0.0d}]}"#,
+        r#"summon skeleton ~3 ~ ~ {equipment:{mainhand:{id:bow}},PersistenceRequired:1b,attributes:[{id:"minecraft:movement_speed",base:0.0d}]}"#,
     ] {
         bot.write_command_packet(command);
     }

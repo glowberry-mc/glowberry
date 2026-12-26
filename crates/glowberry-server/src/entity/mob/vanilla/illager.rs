@@ -54,11 +54,7 @@ const fn melee(damage: f32, speed: f64) -> Melee {
 
 pub(super) const RAIDER: MobHooks = MobHooks {
     persistent: Some(|mob| raid(mob).is_some()),
-    summoned: Some(|mob, nbt, _| {
-        if !nbt.contains("equipment") {
-            equip(mob);
-        }
-    }),
+    spawn_gear: Some(|mob, _| equip(mob)),
     read_field: Some(|mob, key, value| {
         let index = match key {
             "AttackTick" if mob.type_id.name() == "minecraft:ravager" => 0,
@@ -355,11 +351,7 @@ const SPIRIT: MobType = MobType {
         flight: Some(FlightGoal::Charge),
         fire_immune: true,
         pushes: false,
-        summoned: Some(|mob, nbt, _| {
-            if !nbt.contains("equipment") {
-                equip(mob);
-            }
-        }),
+        spawn_gear: Some(|mob, _| equip(mob)),
         metadata: Some(|mob, values| values.push((16, EntityData::Byte(mob.state[4])))),
         read_field: Some(|mob, key, value| {
             if key != "life_ticks" {

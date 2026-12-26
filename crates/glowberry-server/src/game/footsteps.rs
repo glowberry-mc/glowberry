@@ -22,7 +22,7 @@ pub(super) const PLAYER: i32 = 7;
 const STEP: f32 = 0.15;
 
 impl Game {
-    fn overheard(&self, pos: [f64; 3], volume: f32) -> bool {
+    pub(super) fn overheard(&self, pos: [f64; 3], volume: f32) -> bool {
         let range = earshot(volume);
         self.players
             .iter()
@@ -35,6 +35,15 @@ impl Game {
         let mob = self.entities.mob(slot);
         let (pos, reach, silent) = (mob.pos, mob.dimensions()[0] * 0.5, mob.flags.silent());
         let from = mob.sound_source();
+        if let Tread::Flap(sound) = tread {
+            if let Some(name) = sound
+                && !silent
+                && self.overheard(pos, STEP)
+            {
+                self.entity_sound_from(name, pos, STEP, 1., from);
+            }
+            return self.mob_event(slot, game_event::FLAP, pos);
+        }
         if let Tread::Swim(speed) = tread {
             let noises = (mob.ty.sounds.noises)(mob);
             let volume = (noises.stroke)(match self.rein_speed(mob) {
@@ -195,6 +204,9 @@ impl Game {
     pub(super) fn mob_crash(&mut self, slot: Slot, damage: f32) {
         let mob = self.entities.mob(slot);
         let (pos, silent) = (mob.pos, mob.flags.silent());
+        if !mob.ty.hooks.lifeless && (silent || !self.overheard(pos, 1.)) {
+            return;
+        }
         let from = mob.sound_source();
         let noises = (mob.ty.sounds.noises)(mob);
         let name = if damage > 4. {
@@ -299,12 +311,12 @@ impl Game {
         if treads {
             player.step_distance = player.step_distance.fract();
         }
-        if in_water
+        let entering = in_water
             && !crate::entity::physics::in_water(
                 &self.world,
                 [before[0], before[1] + 0.001, before[2]],
-            )
-        {
+            );
+        if entering {
             self.player_splash(index);
             self.world
                 .game_event(&self.rules, game_event::SPLASH, pos, false, None);
@@ -325,7 +337,8 @@ impl Game {
         if in_water {
             self.player_swim(index);
         }
-        if on_ground || climbs {
+        // Water can take a stride owed from the air before the first grounded step.
+        if climbs || on_ground && (!in_water || entering || was_on_ground) {
             self.player_step(index, before, in_water);
         } else if !sneaking {
             return self

@@ -66,11 +66,12 @@ fn is_grown_kin(mob: &Mob) -> bool {
     is_kin(mob) && mob.age >= 0 && !mob.no_ai
 }
 
+fn can_hunt(mob: &Mob) -> bool {
+    mob.type_id.name() == PIGLIN && mob.age >= 0 && mob.state[2] & 2 == 0
+}
+
 fn hunts(mob: &Mob) -> bool {
-    mob.type_id.name() == PIGLIN
-        && mob.age >= 0
-        && mob.state[2] & 2 == 0
-        && memory(mob, HUNTED).is_none()
+    can_hunt(mob) && memory(mob, HUNTED).is_none()
 }
 
 fn huntable(mob: &Mob) -> bool {
@@ -147,8 +148,8 @@ impl Game {
         }
         // Gold takes its mind off everything else, for that tick.
         match memory(mob, ADMIRES).and_then(|entry| entry.long("ttl")) {
-            Some(119) => looks = false,
-            Some(118) => looks = true,
+            Some(120) => looks = false,
+            Some(119) => looks = true,
             _ => {}
         }
         if looks && mob.type_id.name() != HOGLIN {
@@ -252,7 +253,7 @@ impl Game {
         };
         debug_assert_ne!(self.entities.mob(prey).id, id);
         let mut party = self.grown_kin(slot);
-        party.retain(|other| self.entities.mob(*other).type_id.name() == PIGLIN);
+        party.retain(|other| can_hunt(self.entities.mob(*other)));
         party.push(slot);
         for hunter in party {
             self.hunted(hunter);

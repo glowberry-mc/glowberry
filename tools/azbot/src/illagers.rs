@@ -40,7 +40,7 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     select(bot, "minecraft:diamond_sword").await?;
     let health = bot.health()?;
     bot.write_command_packet(
-        "summon pillager 8.5 -60 10.5 {PatrolLeader:1b,Patrolling:1b,Health:4.0f}",
+        "summon pillager 8.5 -60 10.5 {equipment:{mainhand:{id:crossbow}},PatrolLeader:1b,Patrolling:1b,Health:4.0f}",
     );
     let mut charged = false;
     for _ in 0..180 {
@@ -85,7 +85,9 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     bot.write_command_packet("effect give @s instant_health 1 3");
     wait_for(bot, "health did not recover", || Ok(bot.health()? >= 20.)).await?;
     let health = bot.health()?;
-    bot.write_command_packet("summon vindicator 8.5 -60 15.5 {Health:4.0f}");
+    bot.write_command_packet(
+        "summon vindicator 8.5 -60 15.5 {equipment:{mainhand:{id:iron_axe}},Health:4.0f}",
+    );
     wait_for(bot, "vindicator never reached the player", || {
         Ok(bot.health()? < health
             && bot
