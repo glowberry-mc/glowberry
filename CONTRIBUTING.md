@@ -48,3 +48,16 @@ cargo build --locked --release -p glowberry-server
 (cd tools/azbot && cargo build --locked --release)
 tools/azbot/run-e2e.sh walk-flat target/release/glowberry tools/azbot/target/release/azbot
 ```
+
+## Iterating on server tests
+
+Run related library tests together from the same worktree. For example,
+
+```sh
+tools/test-server.sh scoreboard redstone
+```
+
+Each argument is a substring. A test matching either runs once. The command
+fails if the selection runs no tests. Keep the same Cargo target directory
+and flags between edits so Cargo can reuse the build. Run the full workspace
+checks above before submitting.
