@@ -223,8 +223,8 @@ impl Bobber {
         } else {
             0
         };
+        movement.apply_to(&mut self.pos, self.velocity);
         for i in 0..3 {
-            self.pos[i] += movement.delta[i];
             self.velocity[i] = if movement.collided[i] {
                 0.0
             } else {
