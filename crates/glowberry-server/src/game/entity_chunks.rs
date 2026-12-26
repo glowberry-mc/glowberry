@@ -91,7 +91,7 @@ impl Game {
                         if let StoredEntity::Raw(bytes) = entry {
                             state.raw.push((id, bytes));
                         } else {
-                            self.install_entity(entry, id);
+                            self.restore_entity(entry, id);
                             state.saved_live = true;
                         }
                     }
@@ -156,6 +156,13 @@ impl Game {
     /// The chunks that the End keeps for its dragon fight.
     pub(super) fn fight_view(&self) -> Option<View> {
         self.world.fight.as_ref()?.holds()
+    }
+
+    pub(super) fn restore_entity(&mut self, entry: StoredEntity, id: i32) {
+        let slot = self.install_entity(entry, id);
+        if slot.pool() == crate::entity::FRAMES {
+            self.frame_loaded(slot);
+        }
     }
 
     pub(super) fn install_entity(&mut self, entry: StoredEntity, id: i32) -> Slot {

@@ -797,7 +797,12 @@ impl Game {
             }
             Target::Fixture(victim) => {
                 let blow = self.blow_by(source.cause.map(|(id, _)| id), Force::Hit);
-                self.knock(victim, blow)
+                let hit = self.knock(victim, blow);
+                if hit && burning && !trident && victim.pool() == crate::entity::FRAMES {
+                    let fire = &mut self.entities.frame_mut(victim).saved.fire;
+                    *fire = (*fire).max(100);
+                }
+                hit
             }
             // A part takes the damage and nothing else that comes with an arrow.
             Target::Mob(victim, 1..) => {
@@ -953,9 +958,10 @@ impl Game {
             let player = &mut self.players[index];
             let arrow = self.entities.arrow_mut(slot);
             match arrow.pickup {
-                Pickup::Disallowed => continue,
+                Pickup::Disallowed if !arrow.kind.returning() => continue,
                 Pickup::Creative if player.game_mode != GameMode::Creative => continue,
-                Pickup::Allowed => {
+                // Loyalty hands even an uncollectable trident back to its owner.
+                Pickup::Allowed | Pickup::Disallowed => {
                     let leftover = player.inventory.add(arrow.stack.clone());
                     if !leftover.is_empty() && player.game_mode != GameMode::Creative {
                         arrow.stack = leftover;

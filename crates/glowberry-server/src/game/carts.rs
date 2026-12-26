@@ -134,14 +134,21 @@ impl Game {
                     && player.sleep.bed.is_none()
                     && self.entities.links.riders(id).next().is_none() =>
             {
-                // Out of whatever they were sitting in.
-                self.unseat(player.entity_id);
-                self.board_player(index, id);
-                self.send_seats(id);
-                let player = &mut self.players[index];
-                player.last_tick_position = player.position;
-                player.known_movement = [0.; 3];
-                player.vitals.fall_distance = 0.;
+                self.climb_aboard(index, id);
+                let player = &self.players[index];
+                let held = player
+                    .inventory
+                    .slot(super::bows::hand_slot(player, hand))
+                    .clone();
+                self.trigger(
+                    index,
+                    "minecraft:player_interacted_with_entity",
+                    super::advancements::Event {
+                        item: Some(&held),
+                        mob: Some(slot),
+                        ..Default::default()
+                    },
+                );
             }
             Kind::Chest | Kind::Hopper => self.open_vehicle(index, slot),
             Kind::Furnace => {

@@ -125,20 +125,18 @@ impl Bobber {
         self.returning = true;
     }
 
-    pub fn follow(&mut self, bounds: Option<Aabb>) {
+    pub fn follow(&mut self, point: Option<[f64; 3]>) {
         let Phase::Attached { id, settled } = self.phase else {
             return;
         };
         self.velocity = [0.0; 3];
-        let Some(bounds) = bounds else {
+        let Some(point) = point else {
             self.phase = Phase::Flying;
             return;
         };
         // Stop for one tick after contact before following the target.
         if settled {
-            self.pos = std::array::from_fn(|i| {
-                bounds.min[i] + (bounds.max[i] - bounds.min[i]) * if i == 1 { 0.8 } else { 0.5 }
-            });
+            self.pos = point;
         }
         self.phase = Phase::Attached { id, settled: true };
     }

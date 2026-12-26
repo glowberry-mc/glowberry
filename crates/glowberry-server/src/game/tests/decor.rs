@@ -72,7 +72,8 @@ const UNCOUNTED: [&str; 10] = [
     "cmd team",
 ];
 /// Sounds worth hearing, and whether their pitch is drawn.
-const SOUNDS: [(&str, bool); 9] = [
+const SOUNDS: [(&str, bool); 10] = [
+    ("block.bell.use", false),
     ("entity.cushion.", false),
     ("entity.painting.", false),
     ("item_frame.", false),
@@ -472,10 +473,6 @@ impl Replay {
                 for key in ["id", "x", "y", "z", "keepPacked"] {
                     data.remove(key);
                 }
-                // Ours gives a moving block's direction as a wider number.
-                if let Some(facing) = data.int("facing") {
-                    data.insert("facing", facing as i8);
-                }
                 looks.insert(format!("N {x} {y} {z}"), heard(data));
             }
             if world.has_block_tick(pos, state.block()) {
@@ -597,7 +594,7 @@ impl Replay {
                 let stored = StoredEntity::read_counting(nbt, mobs, &mut Default::default());
                 let id = self.game.next_entity_id;
                 self.game.next_entity_id += 1;
-                self.game.install_entity(stored.ok().unwrap(), id);
+                self.game.restore_entity(stored.ok().unwrap(), id);
             }
             "leave" => {
                 let conn = self.game.players[1].conn;
@@ -657,6 +654,15 @@ impl Replay {
                         if words[2] == "sneak" {
                             self.leaving.push(index);
                         }
+                        return;
+                    }
+                    "line" => {
+                        let slot = self
+                            .game
+                            .entities
+                            .by_id(player.bobber.unwrap().get())
+                            .unwrap();
+                        self.game.entities.bobber_mut(slot).velocity = [2, 3, 4].map(number);
                         return;
                     }
                     "use" => {
@@ -1000,11 +1006,6 @@ impl Replay {
         let burning = ["fire strict", "lava strict", "lightning_bolt"]
             .iter()
             .any(|it| at.contains(it) || step.contains(it));
-        // Vanilla's hook loses nearly all its speed as it meets a block and ours
-        // slides on, so what follows its first landing comes sooner or later.
-        // That goes for a tick left waiting by the sensor before, too.
-        let hook = at.contains("[hook ") || at.contains("[shrieker ");
-        let hooked = hook && step == "trace 14";
         // Where a blast throws what it breaks is down to luck too.
         let blown = at.contains("[everything at a wall");
         // Vanilla has some of its own particles and drops to show.
@@ -1024,12 +1025,10 @@ impl Replay {
                     || line.contains(", 79.")
                     || at.contains("[what lies between |"));
             }
-            // The probe's own reads, a full frame that sounds as it loads and
+            // The probe's own reads and
             // one that sounds from where it was before a command turned it.
             !(line.contains(" sound ")
-                && (step.starts_with("load")
-                    || step.starts_with("reload")
-                    || step.ends_with("{Facing:3b}")))
+                && (step.starts_with("load") || step.ends_with("{Facing:3b}")))
         };
         for (line, count) in &theirs.lines {
             let mut had = ours.lines.remove(line).unwrap_or(0);
@@ -1059,18 +1058,6 @@ impl Replay {
         ours.events.retain(|(_, name, at)| {
             EVENTS.contains(&&**name) && !killing && (80.0..96.0).contains(&at[1])
         });
-        if hooked {
-            let mut met = BTreeSet::new();
-            ours.events
-                .retain(|(_, name, at)| met.insert((name.clone(), at.map(f64::to_bits))));
-            met.clear();
-            theirs
-                .events
-                .retain(|(_, name, at)| met.insert((name.clone(), at.map(f64::to_bits))));
-            for (tick, ..) in ours.events.iter_mut().chain(&mut theirs.events) {
-                *tick = (*tick).min(3);
-            }
-        }
         let events: Vec<_> = theirs.events.iter().filter(|_| !killing).collect();
         let same = events.len() == ours.events.len()
             && events.iter().zip(&ours.events).all(|(a, b)| {
@@ -1080,32 +1067,22 @@ impl Replay {
             faults.push(format!("events {:.4?}, not {events:.4?}", ours.events));
         }
         for seen in [&mut ours, &mut theirs] {
-            let blocks = std::mem::take(&mut seen.blocks).into_iter();
             // A chick from an egg and the orbs from a bottle make noises of their own.
-            let lucky = |look: &Compound| {
-                let event = look.compound("heard").and_then(|it| it.str("game_event"));
-                let event = event.map_or("", short);
-                blown && ["hit_ground", "entity_die"].contains(&event)
-                    // Reeling in makes no sound here that sculk knows of.
-                    || event == "item_interact_finish"
-            };
-            seen.blocks = blocks
-                .filter(|((_, place), look)| !lucky(look) && !(hook && place.starts_with('T')))
-                .map(|((tick, place), look)| {
-                    (((if hooked { tick.min(3) } else { tick }), place), look)
-                })
-                .collect();
+            if blown {
+                seen.blocks.retain(|_, look| {
+                    let event = look.compound("heard").and_then(|it| it.str("game_event"));
+                    !matches!(event.map(short), Some("hit_ground" | "entity_die"))
+                });
+            }
         }
         self.check_blocks(&theirs, &ours, &mut faults);
-        // Boarding a cart doesn't count as an interaction here yet.
-        let boarding = at.contains("| summon minecart") && step.contains(" tap ");
-        if theirs.criteria != ours.criteria && !boarding {
+        if theirs.criteria != ours.criteria {
             let (ours, theirs) = (&ours.criteria, &theirs.criteria);
             faults.push(format!("met {ours:?}, not {theirs:?}"));
         }
         self.check_shown(at);
         self.check_seats(&mut faults);
-        self.check_saves(step, lines, &mut faults);
+        self.check_saves(at, step, lines, &mut faults);
         self.check_results(step, lines, &mut faults);
         if step.contains(" air") {
             self.aim(lines);
@@ -1230,7 +1207,7 @@ impl Replay {
     }
 
     /// The last look at each fixture in a step.
-    fn check_saves(&mut self, step: &str, lines: &[&str], faults: &mut Vec<String>) {
+    fn check_saves(&mut self, at: &str, step: &str, lines: &[&str], faults: &mut Vec<String>) {
         let mut last = BTreeMap::new();
         for line in lines {
             let words: Vec<_> = line.splitn(5, ' ').collect();
@@ -1257,13 +1234,11 @@ impl Replay {
                     }
                     let mut differ = Vec::new();
                     compare("", &theirs, &self.saved(slot), &mut differ);
-                    // Vanilla keeps these on things that hang. They change
-                    // nothing there.
                     differ.retain(|line| {
-                        !["fall_distance", "OnGround", "Fire", "Motion"]
-                            .iter()
-                            .any(|field| line.starts_with(field))
-                            && !(line.starts_with("Rotation") && step.starts_with("cmd rotate"))
+                        !line.starts_with("fall_distance")
+                            // Pulling cushions and fire from small fireballs still differ.
+                            && !(slot.pool() == entity::CUSHIONS && line.starts_with("Motion"))
+                            && !(at.contains("summon small_fireball ") && line.starts_with("Fire"))
                             // Vanilla notes the new cell a tick later.
                             && !(line.starts_with("block_pos") && step.starts_with("cmd ride"))
                             // It drops what it doesn't know. We hold on to it.
@@ -1334,7 +1309,16 @@ impl Replay {
 /// `GLOWBERRY_DECOR_TRACE` is a directory of recordings.
 #[test]
 fn decor_matches_vanilla() {
-    let Some(dir) = std::env::var_os("GLOWBERRY_DECOR_TRACE") else {
+    compare_plots("GLOWBERRY_DECOR_TRACE");
+}
+
+#[test]
+fn fixtures_match_vanilla() {
+    compare_plots("GLOWBERRY_FIXTURE_TRACE");
+}
+
+fn compare_plots(variable: &str) {
+    let Some(dir) = std::env::var_os(variable) else {
         return;
     };
     let mut files: Vec<_> = std::fs::read_dir(dir)
@@ -1413,6 +1397,197 @@ fn drops(replay: &Replay) -> Vec<&'static str> {
         .into_iter()
         .map(|slot| replay.game.entities.item(slot).stack.item().name())
         .collect()
+}
+
+#[test]
+fn boarding_a_cart_counts_only_for_the_player_who_got_in() {
+    let mut replay = Replay::new();
+    for line in [
+        "plot cart",
+        "cmd summon minecart 8.5 80 7.5",
+        "tick 1",
+        "Alice tap last 0 0.2 0",
+        "Bob tap last 0 0.2 0",
+    ] {
+        replay.step(line);
+    }
+    replay.listen();
+    assert_ne!(replay.game.players[0].controls.vehicle, 0);
+    assert_eq!(
+        replay.seen.criteria,
+        BTreeSet::from(["Alice player_interacted_with_entity".into()])
+    );
+}
+
+#[test]
+fn a_mount_can_take_a_seated_rider() {
+    let mut replay = Replay::new();
+    for seat in ["cushion", "oak_boat"] {
+        for kind in ["horse", "pig", "strider"] {
+            replay.step("plot transfer");
+            replay.step(&format!("cmd summon {seat} 8.5 80 7.5"));
+            replay.step("tick 1");
+            replay.step("Alice tap last 0 0.2 0");
+            let first = replay.game.players[0].controls.vehicle;
+            assert_ne!(first, 0, "{seat}");
+            replay.step(&format!(r#"cmd summon {kind} 9.5 80 7.5 {{NoAI:1b,Tame:1b,equipment:{{saddle:{{id:"minecraft:saddle"}}}}}}"#));
+            replay.step("tick 1");
+            let mount = replay.entity("last");
+            replay.step("Alice tap last 0 0.2 0");
+            assert_eq!(
+                replay.game.players[0].controls.vehicle, mount,
+                "{seat} to {kind}"
+            );
+            assert!(replay.game.entities.links.riders(first).next().is_none());
+        }
+    }
+}
+
+#[test]
+fn removing_a_powered_switch_updates_the_far_side_of_its_support() {
+    let mut replay = Replay::new();
+    for switch in ["lever", "stone_button"] {
+        replay.step("plot switch");
+        replay.step("cmd setblock 8 80 8 stone");
+        replay.step(&format!(
+            "cmd setblock 8 80 7 {switch}[facing=north,face=wall,powered=true]"
+        ));
+        replay.step("cmd setblock 8 80 9 redstone_lamp[lit=true] strict");
+        replay.step("cmd setblock 8 80 7 air");
+        let pos = BlockPos::new(8, 80, 9);
+        let lit = glowberry_data::property::LIT;
+        replay.step("tick 3");
+        assert_eq!(replay.game.world.block(pos).get(lit), Some(true));
+        replay.step("tick 1");
+        assert_eq!(
+            replay.game.world.block(pos).get(lit),
+            Some(false),
+            "{switch}"
+        );
+    }
+}
+
+#[test]
+fn the_top_of_a_bell_leaves_the_click_for_the_held_block() {
+    let mut replay = Replay::new();
+    for line in [
+        "plot bell",
+        "cmd setblock 8 80 8 bell",
+        "cmd item replace entity Alice weapon.mainhand with stone 4",
+        "Alice use 8 80 8 up 0.5 1 0.5",
+    ] {
+        replay.step(line);
+    }
+    assert_eq!(
+        replay.game.world.block(BlockPos::new(8, 81, 8)),
+        glowberry_data::block::STONE
+    );
+}
+
+#[test]
+fn loyalty_hands_an_uncollectable_trident_back_to_its_owner() {
+    let mut replay = Replay::new();
+    for line in [
+        "plot return",
+        "Bob at 1.5 80 1.5",
+        "cmd setblock 8 81 10 stone",
+        r#"cmd summon trident 8.5 81.5 7.5 {Motion:[0.0d,0.0d,0.9d],NoGravity:1b,Owner:[I;0,0,0,1],pickup:0b,item:{id:"minecraft:trident",components:{"minecraft:enchantments":{"minecraft:loyalty":3}}}}"#,
+        "tick 24",
+    ] {
+        replay.step(line);
+    }
+    assert_eq!(
+        replay.game.players[0].inventory.main_hand().item().name(),
+        "minecraft:trident"
+    );
+    assert!(slots(&replay, entity::ARROWS).is_empty());
+}
+
+#[test]
+fn reeling_in_reaches_a_sensor_two_blocks_from_the_angler() {
+    let mut replay = Replay::new();
+    for line in [
+        "plot reel",
+        "cmd item replace entity Alice weapon.mainhand with fishing_rod",
+        "Alice air",
+        "tick 2",
+        "cmd setblock 6 80 5 sculk_sensor",
+        "Alice air",
+        "tick 2",
+    ] {
+        replay.step(line);
+    }
+    let sensor = replay.game.world.block(BlockPos::new(6, 80, 5));
+    assert_eq!(
+        sensor.get(SCULK_SENSOR_PHASE),
+        Some(SculkListeningPhase::Active)
+    );
+}
+
+#[test]
+fn a_pull_and_commands_change_what_hanging_entities_save() {
+    let mut replay = Replay::new();
+    for (kind, tag, pool) in [
+        ("item_frame", "Facing:2b", entity::FRAMES),
+        (
+            "painting",
+            r#"facing:2b,variant:"minecraft:kebab""#,
+            PAINTINGS,
+        ),
+    ] {
+        for line in [
+            "plot pull",
+            "Bob at 1.5 80 1.5",
+            "Alice at 8.5 80 4.5 0 0",
+            "cmd setblock 8 81 8 stone",
+            &format!("cmd summon {kind} 8 81 7 {{{tag},block_pos:[I;8,81,7]}}"),
+            "cmd item replace entity Alice weapon.mainhand with fishing_rod",
+            "tick 1",
+            "Alice air",
+            "Alice line 0 0 1",
+            "tick 6",
+            "Alice air",
+            "tick 2",
+        ] {
+            replay.step(line);
+        }
+        let slot = slots(&replay, pool)[0];
+        let saved = replay.saved(slot);
+        assert_eq!(
+            saved.list("Motion").unwrap(),
+            &[
+                Tag::Double(0.),
+                Tag::Double(-0.19000000000000059),
+                Tag::Double(-0.34687500000000004)
+            ]
+        );
+        replay.step(&format!("cmd tp @e[type={kind}] 9.5 81.5 7.9"));
+        assert_eq!(replay.saved(slot).bool("OnGround"), Some(true));
+        replay.step(&format!("cmd rotate @e[type={kind},limit=1] 45 30"));
+        assert_eq!(
+            replay.saved(slot).list("Rotation").unwrap(),
+            &[Tag::Float(45.), Tag::Float(30.)]
+        );
+    }
+}
+
+#[test]
+fn a_full_frame_sounds_once_per_listener_when_loaded() {
+    let mut replay = Replay::new();
+    replay.step("plot sound");
+    replay.step(
+        r#"cmd summon item_frame 8 81 7 {Facing:2b,block_pos:[I;8,81,7],Item:{id:"diamond"}}"#,
+    );
+    replay.listen();
+    replay.seen = Seen::default();
+    replay.step("reload last");
+    replay.listen();
+    let sounds = replay
+        .seen
+        .lines
+        .iter()
+        .filter(|(key, _)| key.contains("item_frame.add_item"));
+    assert_eq!(sounds.map(|(_, n)| *n).sum::<usize>(), 2);
 }
 
 #[test]
@@ -1558,7 +1733,9 @@ fn wool_muffles_a_hook_and_a_shrieker_knows_the_angler() {
 fn an_arrow_frees_what_a_frame_holds_before_the_frame_itself() {
     let mut replay = Replay::new();
     let shoot = |replay: &mut Replay| {
-        replay.step("cmd summon arrow 8.5 81.5 11.5 {Motion:[0.0d,0.0d,-0.9d],NoGravity:1b}");
+        replay.step(
+            "cmd summon arrow 8.5 81.5 11.5 {Fire:100s,Motion:[0.0d,0.0d,-0.9d],NoGravity:1b}",
+        );
         replay.step("tick 6");
     };
     for line in [
@@ -1574,6 +1751,7 @@ fn an_arrow_frees_what_a_frame_holds_before_the_frame_itself() {
         panic!("the frame should still hang")
     };
     assert!(replay.game.entities.frame(frame).item.is_empty());
+    assert_eq!(replay.saved(frame).short("Fire"), Some(100));
     assert_eq!(drops(&replay), ["minecraft:diamond"]);
     shoot(&mut replay);
     assert!(slots(&replay, entity::FRAMES).is_empty());

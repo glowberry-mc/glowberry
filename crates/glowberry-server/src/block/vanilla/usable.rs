@@ -56,11 +56,6 @@ pub(super) static ANCHOR: Behaviour = Behaviour {
     ..Behaviour::DEFAULT
 };
 
-/// Takes the click without doing anything yet.
-fn take_click(_: &mut BlockWorld<'_>, _: BlockPos, _: BlockState, _: &Actor<'_>) -> bool {
-    true
-}
-
 /// Opens a container screen for the clicking player.
 fn open_menu(level: &mut BlockWorld<'_>, pos: BlockPos, _: BlockState, actor: &Actor<'_>) -> bool {
     level.open_menu(actor.entity_id, pos);
@@ -115,7 +110,6 @@ pub fn register(rules: &mut Rules, block: BlockId, name: &str) {
         | "dispenser" | "dropper" | "hopper" | "crafter" | "ender_chest" | "shulker_box"
         | "brewing_stand" | "beacon" => open_menu,
         _ if ends("copper_chest") || ends("_shulker_box") => open_menu,
-        "bell" => take_click,
         _ if ends("_bed") => use_respawn_block,
         _ => return,
     };

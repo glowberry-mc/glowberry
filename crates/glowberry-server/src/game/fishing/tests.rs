@@ -17,6 +17,7 @@ const START: [f64; 3] = [8.5, 100.0, 4.5];
 fn fixture() -> (TestWorld, Game) {
     let dir = TestWorld(std::env::temp_dir().join(format!("glowberry-fish-{}", Uuid::new_v4())));
     let mut game = open_game(&dir.0);
+    crate::game::commands::console(&mut game, "gamerule spawn_mobs false");
     load(&mut game, ChunkPos { x: 0, z: 0 });
     join_probe(&mut game, START);
     let player = &mut game.players[0];
@@ -195,6 +196,31 @@ fn pond(game: &mut Game, shape: &str) {
     );
 }
 
+fn towards_wall(game: &mut Game, gap: f64) -> Slot {
+    game.world.set_block(BlockPos::new(8, 99, 7), block::STONE);
+    for y in 100..=102 {
+        game.world.set_block(BlockPos::new(8, y, 8), block::STONE);
+    }
+    let slot = cast(game);
+    let hook = game.entities.bobber_mut(slot);
+    hook.pos = [8.5, 102., 8. - gap];
+    hook.velocity = [0.2, -0.15, 1.];
+    slot
+}
+
+#[test]
+fn a_glancing_hook_slows_before_it_touches_the_wall() {
+    let (_dir, mut game) = fixture();
+    let slot = towards_wall(&mut game, 0.25);
+    game.tick_bobber(slot);
+    let hook = game.entities.bobber(slot);
+    assert!((hook.velocity[2] - 0.059269643368253556).abs() < 1e-10);
+    for tick in 2..=16 {
+        game.tick_bobber(slot);
+        assert_eq!(game.entities.bobber(slot).grounded(), tick == 16);
+    }
+}
+
 #[test]
 fn fishing_casts_match_vanilla() {
     let Some(trace) = trace() else { return };
@@ -204,6 +230,21 @@ fn fishing_casts_match_vanilla() {
     for row in trace.lines() {
         let f: Vec<_> = row.split_whitespace().collect();
         match f[0] {
+            "impact" => {
+                if f[2] == "1" {
+                    line = Some(towards_wall(&mut game, f[1].parse().unwrap()));
+                }
+                let slot = line.unwrap();
+                game.tick_bobber(slot);
+                let hook = game.entities.bobber(slot);
+                compare(hook.pos, &f[3..], row);
+                compare(hook.velocity, &f[6..], row);
+                assert_eq!(hook.grounded(), f[9] == "true", "{row}");
+                if f[2] == "16" {
+                    click(&mut game);
+                    game.sweep_entities();
+                }
+            }
             "aim" => {
                 let mut mean = [0.; 3];
                 for _ in 0..512 {

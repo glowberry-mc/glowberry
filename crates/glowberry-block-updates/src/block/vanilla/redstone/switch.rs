@@ -11,6 +11,7 @@ impl<W: Host> Behaviour<W> {
     pub const LEVER: Self = Behaviour {
         interact: |level, pos, state, _| pull_lever(level, pos, state),
         after_replacement: redstone::switch_removed,
+        notify_support_on_edit: true,
         power: |_, _, state, _| redstone::switch_power(state),
         strong_power: |_, _, state, towards| redstone::switch_strong_power(state, towards),
         ..Self::MOUNTED_BASE
@@ -21,6 +22,7 @@ impl<W: Host> Behaviour<W> {
         interact: |level, pos, state, actor| press_button(level, pos, state, Some(actor.entity_id)),
         scheduled_tick: release_button,
         after_replacement: redstone::switch_removed,
+        notify_support_on_edit: true,
         power: |_, _, state, _| redstone::switch_power(state),
         strong_power: |_, _, state, towards| redstone::switch_strong_power(state, towards),
         ..Self::MOUNTED_BASE

@@ -504,6 +504,7 @@ fn setblock(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Co
         game.demolish(pos);
     }
     let strict = ctx.has_literal("strict");
+    let old = game.world.block(pos);
     let flags = if strict { flags::STRICT } else { flags::SEND };
     if !put(
         game,
@@ -517,6 +518,13 @@ fn setblock(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Co
         return Err(failed());
     }
     if !strict {
+        if old.block() != game.world.block(pos).block()
+            && game.rules.behaviour(old).notify_support_on_edit
+        {
+            act(game, None, |level| {
+                (level.behaviour(old).after_replacement)(level, pos, old, false);
+            });
+        }
         announce(game, pos);
     }
     feedback(

@@ -367,6 +367,27 @@ pub fn ring_bell<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: B
 /// floor or ceiling.
 impl<W: Host> Behaviour<W> {
     pub const BELL: Self = Behaviour {
+        interact_item: |level, hit, state, actor, hand, _| {
+            if hand != glowberry_protocol::packets::block::Hand::Main
+                || !hit.face.is_horizontal()
+                || hit.cursor[1] >= 0.8125
+            {
+                return false;
+            }
+            let parallel = state.get(FACING).unwrap_or(Direction::North).axis() == hit.face.axis();
+            let rings = match state.get(ATTACHMENT) {
+                Some(Attachment::Floor) => parallel,
+                Some(Attachment::Ceiling) => true,
+                _ => !parallel,
+            };
+            if rings {
+                level.queue_block_event(hit.pos, 1, super::direction_id(hit.face));
+                level.play_sound(None, hit.pos, "minecraft:block.bell.use", 2.0, 1.0);
+                level.emit_game_event(hit.pos, glowberry_data::game_event::BLOCK_CHANGE, state);
+                actor.award(level, glowberry_data::custom_stat::BELL_RING);
+            }
+            rings
+        },
         block_event: |_, _, _, kind, _| kind == 1,
         neighbour_changed: |level, pos, state| {
             let powered = level.is_powered(pos);
