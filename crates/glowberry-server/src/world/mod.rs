@@ -3000,6 +3000,7 @@ impl World {
     /// A large fill can leave megabytes of scratch until the next restart.
     /// Only release it on pause, after the tick sent light updates. Queued
     /// edits and loads are separate from the changed masks on live chunks.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn release_idle_light(&mut self) {
         if self.chunks.is_empty() && !self.light.has_work() {
             debug_assert_eq!(self.light.changed_chunks().len(), 0);
