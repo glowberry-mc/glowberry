@@ -206,3 +206,18 @@ Run `python3 tools/datapack-probe/registries.py <fresh folder> <mode>` once per 
 `wire` checks both known pack replies, replacements, pack order and filters. Compare entries by name because Glowberry keeps stock ids. `broken` records startup decisions. `damage_new` and `damage_changed` watch damage, tags, scaling and death messages. `enchant_new`, `decor` and `variants` cover commands, components and entities. `restarts` follows a pack through reload, disable, enable and restart. Glowberry deliberately preserves missing names on disk. The save fixture checks their return.
 
 Use `tools/replays.sh record <folder> pack-registries pack-broken pack-references` then `tools/replays.sh run <folder> pack-registries pack-broken pack-references`. Keep recordings outside the checkout.
+
+## Merchant trades
+
+`python3 tools/datapack-probe/trades.py "$ref"` records the merchant offers
+packets from the same flat world across reloads and restarts. Replay with
+`GLOWBERRY_PACK_TRADES="$ref" cargo test -p glowberry-server --lib pack_trades_match_vanilla`.
+
+The first farmer has a new trade and a replaced one through nested tags.
+Changing the trade and set files takes a restart. Changing the tag reaches
+the next farmer on reload. Removing the tag leaves the last list in force.
+The original offers survive even a restart without their files. Later starts
+exercise direct lists, an extended stock tag, an empty level, all three
+wandering sets, inline predicates, modifiers and counts. A missing trade,
+broken JSON and a named item modifier prevent startup. The item modifier
+registry isn't available when vanilla reads trades.
