@@ -770,6 +770,11 @@ fn replay(script: &str, trace: &str) -> (usize, usize) {
                 rows.push(row);
             }
         }
+        // The ridden plot ends with a player still on the pig.
+        for index in 0..watch.replay.game.players.len() {
+            watch.replay.game.dismount(index);
+            watch.replay.game.players[index].awaiting_teleport = None;
+        }
         clear_plot(&mut watch.replay, plot.site);
         for player in &mut watch.game().players {
             player.sneaking = false;

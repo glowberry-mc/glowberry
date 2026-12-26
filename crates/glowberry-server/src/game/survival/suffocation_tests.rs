@@ -23,6 +23,11 @@ fn suffocation_matches_vanilla_trace() {
     let dir =
         TestWorld(std::env::temp_dir().join(format!("glowberry-suffocation-{}", Uuid::new_v4())));
     let mut game = open_game(&dir.0);
+    // Keep other mobs out of the falling block plots, as in the probe.
+    game.world.set_game_rule(
+        glowberry_anvil::gamerules::find_rule("spawn_mobs").unwrap(),
+        glowberry_anvil::RuleValue::Bool(false),
+    );
     load(&mut game, ChunkPos { x: 0, z: 0 });
     join_probe(&mut game, [8.5, -60.0, 8.5]);
     let (send, mut received) = crate::net::play_channel();
