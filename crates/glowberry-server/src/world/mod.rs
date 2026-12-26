@@ -2997,6 +2997,17 @@ impl World {
         self.arrived
     }
 
+    /// A large fill can leave megabytes of scratch until the next restart.
+    /// Only release it on pause, after the tick sent light updates. Queued
+    /// edits and loads are separate from the changed masks on live chunks.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn release_idle_light(&mut self) {
+        if self.chunks.is_empty() && !self.light.has_work() {
+            debug_assert_eq!(self.light.changed_chunks().len(), 0);
+            self.light = Relighter::new(self.dimension.height());
+        }
+    }
+
     /// Unloads every chunk `keep` says no one needs, saving those that
     /// changed.
     pub fn unload_unless(&mut self, mut keep: impl FnMut(ChunkPos) -> bool) {
@@ -3768,7 +3779,11 @@ pub(crate) mod tests {
             world.set_block(BlockPos::new(5, -60, 5), block::TORCH),
             Some(block::AIR)
         );
+        // A held chunk keeps both edits before the tick and unsent masks
+        // afterwards, even though only the former count as lighting work.
+        world.release_idle_light();
         world.tick();
+        world.release_idle_light();
         let center = world.chunk(ChunkPos { x: 0, z: 0 }).unwrap();
         assert_eq!(center.light.level(Channel::Block, 5, -60, 5), 14);
         assert_eq!(center.light.level(Channel::Block, 5, -59, 7), 11);

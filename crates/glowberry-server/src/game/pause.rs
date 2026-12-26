@@ -84,6 +84,7 @@ impl Game {
             if self.is_open(dimension) {
                 self.enter(dimension);
                 self.unload_chunks();
+                self.world.release_idle_light();
             }
         }
         self.enter(here);
