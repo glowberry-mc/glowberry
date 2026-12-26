@@ -205,6 +205,9 @@ impl Display {
         }
         match &mut contents {
             Contents::Pot(item, _) => {
+                if extra.compound("sherds").is_some_and(Compound::is_empty) {
+                    extra.remove("sherds");
+                }
                 if let Some(Tag::Compound(data)) = extra.remove("item") {
                     *item = ItemStack::from_nbt(&data).unwrap_or_default();
                 }

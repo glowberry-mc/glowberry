@@ -254,12 +254,14 @@ impl Placement {
                 }
             }
             Self::Pot => {
-                if let Some(sides) = parts.remove("minecraft:pot_decorations").or_else(|| {
-                    stack
-                        .item()
-                        .default_component("minecraft:pot_decorations")
-                        .map(|v| crate::game::json_to_nbt(&v))
-                }) {
+                if parts.remove("!minecraft:pot_decorations").is_none()
+                    && let Some(sides) = parts.remove("minecraft:pot_decorations").or_else(|| {
+                        stack
+                            .item()
+                            .default_component("minecraft:pot_decorations")
+                            .map(|v| crate::game::json_to_nbt(&v))
+                    })
+                {
                     nbt.insert("sherds", sides);
                 }
             }
