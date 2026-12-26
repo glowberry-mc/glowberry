@@ -344,8 +344,12 @@ at once, where a hoglin holds on. A hunt, a retreat and the count of the herd do
 need sight. In `call_piglin` the five others take up the fight on tick 45,
 the tick of the hit. In `mixed_hunt` a piglin with `CannotHunt` sits out.
 The `enemy` plots put the nearest prey behind a wall or beside a player.
-Zoglins take visible prey including an armour stand, passing over creepers
-and other zoglins.
+Zoglins check sight in distance order, passing over creepers and other
+zoglins. The `stand` plots put a pig behind a nearer armour stand. Plain
+and small stands hold the zoglin's attention even through repeated hits
+that do no damage. Marker, invisible and invulnerable stands leave it free
+to pick the pig. After the stand goes, the pig becomes the target by the
+next look. The recorded memory can briefly return to a discarded stand.
 
 With `universal_anger` a hit piglin goes for any player it can see, gold or
 not, for 600 ticks, and turning the rule off doesn't end it. A player's death
@@ -2184,6 +2188,12 @@ donkeys, mules, llamas and camels take the blow first, including their undead
 and trader variants. Pigs, cows, striders, spiders, ravagers, hoglins and
 both nautiluses take it last. A passenger at zero health still makes a fall
 sound. The goat hurts only its rider. Neither takes damage on a chicken.
+
+In `blast.txt` a one tick fuse expires before a mob reaches its seat.
+A second tick lets it sit and acquire one turn of downward velocity. Both
+times the dismount event precedes the explosion. The pig and iron golem
+move on their own turn with the blast's push. For a player the replay
+checks the position at release and the push sent to the client.
 
 The same script records the age and id with `clock` to align the phantom's
 25 tick cycle. Moving bees beat every other tick. Chickens and parrots count

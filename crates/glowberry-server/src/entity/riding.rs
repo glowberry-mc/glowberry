@@ -595,6 +595,16 @@ impl Entities {
                 }
                 if !mob.ty.hooks.lifeless {
                     mob.vel = [0.; 3];
+                    // A seated rider already has one turn of gravity when
+                    // the fuse expires. A rider spawned on that tick has none.
+                    if matches!(vehicle, Vehicle::Tnt(_))
+                        && !initial
+                        && !mob.no_ai
+                        && !mob.flags.no_gravity()
+                        && mob.ty.hooks.flight.is_none()
+                    {
+                        mob.vel[1] = -0.08 * f64::from(0.98_f32);
+                    }
                 }
                 mob.fall = 0.;
                 if !mob.ty.hooks.lifeless {

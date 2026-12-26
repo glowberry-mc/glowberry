@@ -124,6 +124,7 @@ public final class StepProbe {
             switch (f[0]) {
                 case "case" -> {}
                 case "gear" -> gear(f[1]);
+                case "blast" -> blast(f[1], f[2]);
                 case "clock" -> out.println("phase " + mover.getId() + " " + mover.tickCount);
                 case "seat" -> {
                     for (var rider : mover.getPassengers()) out.println("offset " + (rider.getY() - mover.getY()));
@@ -210,6 +211,32 @@ public final class StepProbe {
         }
     }
 
+    // One tick of fuse catches riders before their first turn. Two gives them a seat first.
+    static void blast(String kind, String fuse) throws Exception {
+        boolean human = kind.equals("player");
+        String data = "{NoGravity:1b,fuse:" + fuse + "s";
+        if (!human) data += ",Passengers:[{id:" + kind + (kind.equals("pig") ? ",Invulnerable:1b" : "") + "}]";
+        RaidProbe.command("summon tnt 0.5 110 0.5 " + data + "}");
+        for (var e : world.getAllEntities()) if (e instanceof net.minecraft.world.entity.item.PrimedTnt) mover = e;
+        Entity rider;
+        if (human) {
+            rider = walker.player;
+            walker.player.setGameMode(GameType.SURVIVAL);
+            walker.player.getAbilities().invulnerable = true;
+            rider.setPos(mover.position());
+            if (!rider.startRiding(mover, true, false)) throw new IllegalStateException("seat");
+        } else rider = mover.getFirstPassenger();
+        for (int i = 0; i < Integer.parseInt(fuse); i++) {
+            hush();
+            tick();
+            report();
+            var p = rider.position();
+            var v = rider.getDeltaMovement();
+            out.println("rider " + rider.isPassenger() + " " + p.x + " " + p.y + " " + p.z
+                + " " + v.x + " " + v.y + " " + v.z);
+        }
+    }
+
     static void tick() throws Exception { RaidProbe.step(); }
 
     static void go(Vec3 by) { mover.move(MoverType.SELF, by); }
@@ -287,6 +314,14 @@ public final class StepProbe {
         @Override public void send(Packet<?> packet, io.netty.channel.ChannelFutureListener listener, boolean flush) {
             switch (packet) {
                 case ClientboundBundlePacket bundle -> bundle.subPackets().forEach(this::send);
+                case ClientboundAddEntityMotionPacket p -> {
+                    if (this == walker && mover instanceof net.minecraft.world.entity.item.PrimedTnt)
+                        heard.add("push " + p.impulse().x + " " + p.impulse().y + " " + p.impulse().z);
+                }
+                case ClientboundPlayerPositionPacket p -> {
+                    if (this == walker && mover instanceof net.minecraft.world.entity.item.PrimedTnt)
+                        heard.add("position " + p.change().position());
+                }
                 case ClientboundSoundPacket p -> heard.add("sound " + name.toLowerCase(java.util.Locale.ROOT) + " " + p.getSound().value().location().getPath() + " "
                     + p.getSource().getName() + " " + p.getX() + " " + p.getY() + " " + p.getZ() + " " + p.getVolume() + " " + p.getPitch());
                 case ClientboundSoundEntityPacket p -> heard.add("voice " + name.toLowerCase(java.util.Locale.ROOT) + " " + p.getSound().value().location().getPath() + " "
