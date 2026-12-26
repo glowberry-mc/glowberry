@@ -190,6 +190,45 @@ fn what_a_paused_tick_finishes_is_seen_to_before_the_rest() {
     assert!(!game.is_open(Dimension::Nether));
 }
 
+#[test]
+fn entity_ranges_include_the_last_block_of_the_smaller_view() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = flat(dir.path(), |_| ());
+    let centre = ChunkPos { x: 0, z: 0 };
+    let _packets = join_probe(&mut game, [8.5, 100., 8.5]);
+    load(&mut game, centre);
+    console(&mut game, "gamerule spawn_mobs false");
+    game.players[0].chunks.sent.insert(centre);
+    for (name, limit) in [
+        ("minecart", 80),
+        ("cow", 80),
+        ("snowball", 64),
+        ("armor_stand", 80),
+    ] {
+        let slot = game
+            .summon(
+                &format!("minecraft:{name}"),
+                [8.5, 160., 8.5],
+                Default::default(),
+            )
+            .unwrap();
+        for (server, client, edge) in [(5, 2, 32), (3, 6, 48), (5, 6, limit)] {
+            game.shared.config.view_distance.set(server);
+            let view = game.view_for(centre, client);
+            let player = &mut game.players[0];
+            player.view = view;
+            for distance in [30, edge, edge + 1] {
+                player.position[0] = 8.5 + f64::from(distance);
+                assert_eq!(
+                    items::visible(&game.entities, slot, player, 100),
+                    distance <= edge,
+                    "{name} server {server} client {client} distance {distance}"
+                );
+            }
+        }
+    }
+}
+
 /// As the settings probe recorded: a rider at any height counts, a vehicle
 /// doesn't count for its riders.
 #[test]
