@@ -136,6 +136,44 @@ impl IpBanEntry {
     }
 }
 
+/// Earliest possible expiry. Removing or replacing a ban can leave an earlier
+/// deadline, which only costs one extra scan when that deadline arrives.
+#[derive(Default)]
+struct NextExpiry(Option<OffsetDateTime>);
+
+impl NextExpiry {
+    fn include(&mut self, until: OffsetDateTime) {
+        if self.0.is_none_or(|next| until < next) {
+            self.0 = Some(until);
+        }
+    }
+
+    fn prune<T: Listed>(
+        &mut self,
+        bans: &mut List<T>,
+        until: impl Fn(&T) -> Option<OffsetDateTime>,
+        now: OffsetDateTime,
+        dir: Option<&std::path::Path>,
+    ) {
+        if self.0.is_none_or(|next| next > now) {
+            return;
+        }
+        self.0 = None;
+        let before = bans.len();
+        bans.retain(|entry| match until(entry) {
+            None => true,
+            Some(end) if end <= now => false,
+            Some(end) => {
+                self.include(end);
+                true
+            }
+        });
+        if bans.len() != before {
+            bans.save(dir);
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct AdminLists {
     pub notices: Notices,
@@ -146,6 +184,8 @@ pub struct AdminLists {
     whitelist_enabled: bool,
     banned_players: List<PlayerBanEntry>,
     banned_ips: List<IpBanEntry>,
+    player_expiry: NextExpiry,
+    ip_expiry: NextExpiry,
 }
 
 impl AdminLists {
@@ -157,13 +197,24 @@ impl AdminLists {
         let dir = dir.into();
         let refuse =
             |error| format!("{error}. Fix the file, or move it away to start without its bans");
+        let ops = List::read_or_empty(&dir);
+        let whitelist = List::read_or_empty(&dir);
+        let banned_players = List::read(&dir).map_err(refuse)?;
+        let banned_ips = List::read(&dir).map_err(refuse)?;
         Ok(Self {
             notices: Notices::default(),
-            ops: List::read_or_empty(&dir),
-            whitelist: List::read_or_empty(&dir),
+            ops,
+            whitelist,
             whitelist_enabled,
-            banned_players: List::read(&dir).map_err(refuse)?,
-            banned_ips: List::read(&dir).map_err(refuse)?,
+            player_expiry: NextExpiry(
+                banned_players
+                    .iter()
+                    .filter_map(PlayerBanEntry::until)
+                    .min(),
+            ),
+            ip_expiry: NextExpiry(banned_ips.iter().filter_map(IpBanEntry::until).min()),
+            banned_players,
+            banned_ips,
             dir: Some(dir),
         })
     }
@@ -331,6 +382,9 @@ impl AdminLists {
         self.banned_players.retain(|other| other.uuid != uuid);
         self.notices
             .send_with("bans/added", || notices::ban(&entry));
+        if let Some(end) = entry.until() {
+            self.player_expiry.include(end);
+        }
         self.banned_players.push(entry.clone());
         self.banned_players.save(self.dir.as_deref());
         entry
@@ -379,6 +433,9 @@ impl AdminLists {
         self.banned_ips.retain(|other| other.ip != entry.ip);
         self.notices
             .send_with("ip_bans/added", || notices::ip_ban(&entry));
+        if let Some(end) = entry.until() {
+            self.ip_expiry.include(end);
+        }
         self.banned_ips.push(entry.clone());
         self.banned_ips.save(self.dir.as_deref());
         entry
@@ -468,23 +525,21 @@ impl AdminLists {
     }
 
     fn prune_expired_players(&mut self) {
-        let now = now();
-        let before = self.banned_players.len();
-        self.banned_players
-            .retain(|entry| !is_expired(&entry.expires, now));
-        if self.banned_players.len() != before {
-            self.banned_players.save(self.dir.as_deref());
-        }
+        self.player_expiry.prune(
+            &mut self.banned_players,
+            PlayerBanEntry::until,
+            now(),
+            self.dir.as_deref(),
+        );
     }
 
     fn prune_expired_ips(&mut self) {
-        let now = now();
-        let before = self.banned_ips.len();
-        self.banned_ips
-            .retain(|entry| !is_expired(&entry.expires, now));
-        if self.banned_ips.len() != before {
-            self.banned_ips.save(self.dir.as_deref());
-        }
+        self.ip_expiry.prune(
+            &mut self.banned_ips,
+            IpBanEntry::until,
+            now(),
+            self.dir.as_deref(),
+        );
     }
 }
 
@@ -533,6 +588,9 @@ fn format_ban_date(date: OffsetDateTime) -> String {
 }
 
 fn parse_ban_date(text: &str) -> Option<OffsetDateTime> {
+    if text == "forever" {
+        return None;
+    }
     OffsetDateTime::parse(text, BAN_DATE).ok()
 }
 
@@ -561,10 +619,6 @@ fn expiry_message(date: OffsetDateTime) -> Option<String> {
         )
     };
     local.format(format).ok()
-}
-
-fn is_expired(expires: &str, now: OffsetDateTime) -> bool {
-    expires != "forever" && parse_ban_date(expires).is_some_and(|until| until <= now)
 }
 
 #[cfg(test)]
@@ -1275,6 +1329,34 @@ mod tests {
     }
 
     #[test]
+    fn replaced_bans_expire_at_their_new_deadlines() {
+        let mut lists = AdminLists::default();
+        let early = parse_ban_date("2099-01-01 00:00:00 +0000").unwrap();
+        let late = early + time::Duration::DAY;
+        let check_at = |lists: &mut AdminLists, date| {
+            lists
+                .ip_expiry
+                .prune(&mut lists.banned_ips, IpBanEntry::until, date, None);
+            lists
+                .banned_ips
+                .iter()
+                .map(|ban| ban.ip.clone())
+                .collect::<Vec<_>>()
+        };
+        let a = "192.0.2.1";
+        let b = "192.0.2.2";
+        lists.set_ip_ban(a.into(), "Server".into(), None, Some(early));
+        lists.set_ip_ban(a.into(), "Server".into(), None, Some(late));
+        assert_eq!(check_at(&mut lists, early), [a]);
+
+        lists.set_ip_ban(b.into(), "Server".into(), None, Some(early));
+        assert_eq!(check_at(&mut lists, early - time::Duration::SECOND), [a, b]);
+        assert_eq!(check_at(&mut lists, early), [a]);
+        assert_eq!(check_at(&mut lists, early - time::Duration::SECOND), [a]);
+        assert!(check_at(&mut lists, late).is_empty());
+    }
+
+    #[test]
     fn expired_bans_are_ignored() {
         let dir = temp_dir("expired");
         let bob = Uuid::parse_str("fedcba98-7654-3210-fedc-ba9876543210").unwrap();
@@ -1361,8 +1443,8 @@ mod tests {
             assert_eq!(lists.banned_ips().len(), dates.len());
         }
         // Years before 0000 are over, as in vanilla.
-        assert!(is_expired("0000-01-01 00:00:00 +0100", now()));
-        assert!(is_expired("-9999-01-01 00:00:00 +0100", now()));
+        assert!(parse_ban_date("0000-01-01 00:00:00 +0100").unwrap() <= now());
+        assert!(parse_ban_date("-9999-01-01 00:00:00 +0100").unwrap() <= now());
     }
 
     #[test]
