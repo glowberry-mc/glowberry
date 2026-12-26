@@ -2345,6 +2345,10 @@ impl World {
                                 BlockEntityData::Structure(Box::new(StructureBlock::new(mode))),
                             );
                         }
+                        structure::TEST => chunk.set_block_entity(
+                            local,
+                            BlockEntityData::Test(Box::new(structure::TestBlock::new(state))),
+                        ),
                         structure::JIGSAW => chunk.set_block_entity(
                             local,
                             BlockEntityData::Jigsaw(Box::new(structure::Jigsaw::new())),

@@ -177,6 +177,9 @@ impl Budget {
             BlockEntityData::Structure(block) => {
                 self.fields(&block.save(glowberry_nbt::Compound::new()), 0)
             }
+            BlockEntityData::Test(block) => {
+                self.fields(&block.save(glowberry_nbt::Compound::new()), 0)
+            }
             BlockEntityData::Jigsaw(block) => {
                 self.fields(&block.save(glowberry_nbt::Compound::new()), 0)
             }

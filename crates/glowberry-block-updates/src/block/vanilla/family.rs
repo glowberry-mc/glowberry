@@ -49,6 +49,7 @@ families! {
     ChainCommand => COMMAND,
     Structure => STRUCTURE,
     Jigsaw => JIGSAW,
+    Test => TEST,
     Piston => PISTON,
     Observer => OBSERVER,
     Kelp => GROWING_COLUMN,
@@ -229,6 +230,7 @@ pub fn family(name: &str, block: BlockId) -> Option<Family> {
         "chain_command_block" => Family::ChainCommand,
         "structure_block" => Family::Structure,
         "jigsaw" => Family::Jigsaw,
+        "test_block" => Family::Test,
         "piston" | "sticky_piston" => Family::Piston,
 
         "observer" => Family::Observer,

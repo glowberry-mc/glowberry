@@ -1,7 +1,7 @@
-//! Structure and jigsaw blocks as the update engine sees them. The host
+//! Structure, jigsaw and test blocks as the update engine sees them. The host
 //! keeps their data and does the saving, loading and generating.
 //!
-//! Written against `tools/admin-probe/structure_blocks.py`.
+//! Written against `tools/admin-probe/structure_blocks.py` and `test_blocks.py`.
 
 use glowberry_data::property::{Direction, FaceAlignment, ORIENTATION};
 
@@ -66,4 +66,37 @@ pub fn front(alignment: FaceAlignment) -> Direction {
         NorthUp => Direction::North,
         SouthUp => Direction::South,
     }
+}
+
+impl<W: Host> Behaviour<W> {
+    pub const TEST: Self = Behaviour {
+        interact: |_, _, _, actor| actor.operator,
+        // The saved mode controls the input, the visible mode the output.
+        neighbour_changed: |level, pos, _| {
+            use glowberry_data::property::TestBlockAction::Start;
+            let Some((mode, was)) = level.world().and_then(|world| world.test_block(pos)) else {
+                return;
+            };
+            if mode != Start && level.is_powered(pos) != was {
+                level
+                    .world_mut()
+                    .expect("a test block")
+                    .set_test_power(pos, !was);
+            }
+        },
+        power: |level, pos, state, _| {
+            use glowberry_data::property::{TEST_BLOCK_MODE, TestBlockAction::Start};
+            if state.get(TEST_BLOCK_MODE) == Some(Start)
+                && level
+                    .world()
+                    .and_then(|world| world.test_block(pos))
+                    .is_some_and(|(_, powered)| powered)
+            {
+                15
+            } else {
+                0
+            }
+        },
+        ..Self::DEFAULT
+    };
 }

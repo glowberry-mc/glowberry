@@ -592,6 +592,7 @@ pub enum BlockEntityData {
     Command(Box<command::CommandBlock>),
     Structure(Box<structure::StructureBlock>),
     Jigsaw(Box<structure::Jigsaw>),
+    Test(Box<structure::TestBlock>),
     /// Any block entity type Glowberry doesn't model yet, preserved losslessly.
     Unmodelled(Box<Compound>),
 }
@@ -684,6 +685,7 @@ impl BlockEntityData {
             }
             Self::Structure(block) => (structure::STRUCTURE, block.write(Compound::new())),
             Self::Jigsaw(block) => (structure::JIGSAW, block.write(Compound::new())),
+            Self::Test(block) => (structure::TEST, block.write(Compound::new())),
             Self::Beacon(beacon) => (
                 "minecraft:beacon",
                 beacon.write(Compound::new(), beacon.level()),
@@ -750,6 +752,8 @@ impl BlockEntityData {
             Self::Command(Box::new(command::CommandBlock::load(*nbt)))
         } else if id == structure::STRUCTURE {
             Self::Structure(Box::new(structure::StructureBlock::load(&nbt)))
+        } else if id == structure::TEST {
+            Self::Test(Box::new(structure::TestBlock::load(&nbt)))
         } else if id == structure::JIGSAW {
             Self::Jigsaw(Box::new(structure::Jigsaw::load(&nbt)))
         } else if id == "minecraft:lectern" {
@@ -1034,6 +1038,7 @@ impl BlockEntityData {
             Self::Command(block) => block.save(base(command::ID)),
             Self::Structure(block) => block.save(base(structure::STRUCTURE)),
             Self::Jigsaw(block) => block.save(base(structure::JIGSAW)),
+            Self::Test(block) => block.save(base(structure::TEST)),
             Self::EndPortal => base("minecraft:end_portal"),
             Self::Hive(hive) => hive.snapshot(time),
             Self::Beacon(beacon) => {
@@ -1118,6 +1123,9 @@ pub fn write_chunk_block_entities(block_entities: &[BlockEntity], out: &mut Byte
                 .map(|id| id as i32),
             BlockEntityData::Structure(_) => StaticRegistry::get("minecraft:block_entity_type")
                 .and_then(|r| r.id_of(structure::STRUCTURE))
+                .map(|id| id as i32),
+            BlockEntityData::Test(_) => StaticRegistry::get("minecraft:block_entity_type")
+                .and_then(|r| r.id_of(structure::TEST))
                 .map(|id| id as i32),
             BlockEntityData::Jigsaw(_) => StaticRegistry::get("minecraft:block_entity_type")
                 .and_then(|r| r.id_of(structure::JIGSAW))

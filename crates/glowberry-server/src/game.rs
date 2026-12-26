@@ -162,6 +162,7 @@ mod storage;
 mod structure_blocks;
 pub(crate) mod survival;
 pub(crate) mod tables;
+mod tag_queries;
 mod teleport;
 mod tnt;
 mod trials;
@@ -2220,6 +2221,13 @@ impl Game {
             } => self.edit_command_cart(index, entity, &command, track_output),
             play::Serverbound::SetCommandBlock(edit) => self.edit_command_block(index, edit),
             play::Serverbound::SetStructureBlock(edit) => self.edit_structure_block(index, &edit),
+            play::Serverbound::TagQuery {
+                transaction,
+                target,
+            } => self.answer_query(index, transaction, target),
+            play::Serverbound::SetTestBlock { pos, mode, message } => {
+                self.edit_test_block(index, pos, mode, message)
+            }
             play::Serverbound::SetJigsawBlock(edit) => self.edit_jigsaw_block(index, *edit),
             play::Serverbound::JigsawGenerate(ask) => self.generate_jigsaw(index, ask),
             play::Serverbound::SignUpdate { pos, lines, front } => {

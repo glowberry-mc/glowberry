@@ -255,7 +255,7 @@ add monument 'tools/structure-probe/places.sh $D monument_basin_1; tools/spawn-p
 # Commands, chat and administration
 admin() { add "$1" "$(modes "python3 tools/admin-probe/$2" "$4"); $scoreboard \$D/tree $5" "$3=\$D" "$6"; }
 admin locations locations.py GLOWBERRY_LOCATE_TRACE 'force locate worlds poi complete surfaces heights spacing teams refusals edges dead far' locations 'commands::replay world::locate world::poi'
-admin world-edits world_edit.py GLOWBERRY_WORLD_EDIT_TRACE 'setblock fill clone dimensions biomes gaps overhangs template jigsaw features-0 features-1 structures-0 structures-1 structures-2 structures-3 complete' edits edit::recorded
+admin world-edits world_edit.py GLOWBERRY_WORLD_EDIT_TRACE 'setblock fill clone dimensions biomes gaps wide overhangs template jigsaw features-0 features-1 structures-0 structures-1 structures-2 structures-3 complete' edits edit::recorded
 admin tick tick.py GLOWBERRY_TICK_TRACE 'replies frozen living more edges travel floating stopwatch random diagnostics' ticks commands::tick
 probe[tick]=${probe[tick]/\/tree /\/trees }
 add teleports "$(modes 'python3 tools/admin-probe/teleport.py' 'forms mobs flying placed others riders players leads sleepers crossings turns views many far carts cart_trips cart_riders cart_seats cart_order')" 'GLOWBERRY_TELEPORT_TRACE=$D' teleport::recorded
@@ -263,6 +263,7 @@ add lists 'python3 tools/admin-probe/lists.py $D' 'GLOWBERRY_LIST_TRACE=$D' dama
 add anger 'python3 tools/admin-probe/anger.py $D' 'GLOWBERRY_ANGER_TRACE=$D/universal-anger.json GLOWBERRY_PACK_ALERT_TRACE=$D/pack-alerts.json' replays_vanilla_recording
 add game-modes 'python3 tools/admin-probe/modes.py $D' 'GLOWBERRY_MODE_TRACE=$D' 'drive tools/admin-probe/modes.py'
 add game-rules 'python3 tools/admin-probe/gamerules.py $D' 'GLOWBERRY_GAMERULE_TRACE=$D' 'drive tools/admin-probe/gamerules.py'
+add test-blocks 'python3 tools/admin-probe/test_blocks.py $D' 'GLOWBERRY_TEST_BLOCK_TRACE=$D/vanilla.tsv' 'drive tools/admin-probe/test_blocks.py'
 add structure-blocks "$(modes 'python3 tools/admin-probe/structure_blocks.py' 'actions limits loose detect detect-names power saving creatures names loading odd-0 odd-1 files jigsaws restart players-0 players-1 players-2 players-3 players-4 generate-0 generate-1 generate-2')" \
     'GLOWBERRY_STRUCTURE_BLOCK_TRACE=$D' 'drive tools/admin-probe/structure_blocks.py'
 add tick-end 'python3 tools/admin-probe/tick_end.py $D' 'GLOWBERRY_TICK_END_TRACE=$D' 'drive tools/admin-probe/tick_end.py'

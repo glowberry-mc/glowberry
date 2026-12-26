@@ -15,6 +15,7 @@ use azalea::{
             BytePosition, Flags, Mirror, Rotation, ServerboundSetStructureBlock, StructureMode,
             UpdateType,
         },
+        s_set_test_block::{ServerboundSetTestBlock, TestBlockMode},
         s_use_item_on::{BlockHit, ServerboundUseItemOn},
     },
     registry::builtin::{BlockKind, ItemKind},
@@ -25,6 +26,7 @@ use super::buckets::{select, visit_plot, wait_for, wait_for_spawn};
 const SAVER: BlockPos = BlockPos::new(43, -60, 40);
 const LOADER: BlockPos = BlockPos::new(43, -60, 46);
 const AFTER_RESTART: BlockPos = BlockPos::new(30, -60, 40);
+const TEST: BlockPos = BlockPos::new(42, -60, 42);
 const JIGSAW: BlockPos = BlockPos::new(40, -60, 60);
 
 /// Everything the server said since the last look.
@@ -140,30 +142,61 @@ async fn build(bot: &Client) -> eyre::Result<()> {
     // This loader already has the right size, so one press places it.
     bot.write_command_packet("setblock 43 -60 46 structure_block[mode=load]");
     sees(bot, BlockKind::StructureBlock, LOADER).await?;
-    press(bot, LOADER, UpdateType::LoadArea, Rotation::Clockwise90, "shed");
+    press(
+        bot,
+        LOADER,
+        UpdateType::LoadArea,
+        Rotation::Clockwise90,
+        "shed",
+    );
     hears(bot, "Structure loaded from 'minecraft:shed'").await?;
     sees(bot, BlockKind::GoldBlock, BlockPos::new(47, -60, 46)).await?;
     sees(bot, BlockKind::OakLog, BlockPos::new(47, -60, 47)).await?;
     sees(bot, BlockKind::Chest, BlockPos::new(46, -60, 46)).await?;
     holds_diamonds(bot, "46 -60 46").await?;
 
-    // Without permission neither editor listens.
+    bot.write_command_packet("setblock 42 -60 42 test_block");
+    sees(bot, BlockKind::TestBlock, TEST).await?;
+    bot.write_packet(ServerboundSetTestBlock {
+        position: TEST,
+        mode: TestBlockMode::Accept,
+        message: "ready".into(),
+    });
+    bot.write_command_packet("setblock 42 -60 43 redstone_block");
+    bot.write_command_packet(r#"execute if block 42 -60 42 test_block[mode=accept]{message:"ready",powered:1b} run say accepted input"#);
+    hears(bot, "accepted input").await?;
+
+    // Without permission none of the editors listens.
     bot.write_command_packet("setblock 40 -60 60 jigsaw[orientation=south_up]");
     sees(bot, BlockKind::Jigsaw, JIGSAW).await?;
     bot.write_command_packet("gamemode survival");
     bot.wait_ticks(4).await;
+    bot.write_packet(ServerboundSetTestBlock {
+        position: TEST,
+        mode: TestBlockMode::Fail,
+        message: "forged".into(),
+    });
+    bot.write_command_packet("setblock 42 -60 43 air");
+    bot.write_command_packet(r#"execute if block 42 -60 42 test_block[mode=accept]{message:"ready",powered:0b} run say refused edit"#);
+    hears(bot, "refused edit").await?;
     press(bot, SAVER, UpdateType::SaveArea, Rotation::None, "stolen");
     grow(bot);
     bot.wait_ticks(20).await;
     eyre::ensure!(
-        !SAID.lock().unwrap().iter().any(|line| line.contains("stolen")),
+        !SAID
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|line| line.contains("stolen")),
         "a survival player saved a structure"
     );
     eyre::ensure!(
         block(bot, JIGSAW)? == Some(BlockKind::Jigsaw),
         "a survival player used the jigsaw block"
     );
-    bot.write_command_packet("execute if data block 43 -60 40 {name:\"minecraft:shed\"} run give @s paper");
+    bot.write_command_packet(
+        "execute if data block 43 -60 40 {name:\"minecraft:shed\"} run give @s paper",
+    );
     holds(bot, ItemKind::Paper).await?;
 
     bot.write_command_packet("gamemode creative");
@@ -210,7 +243,13 @@ async fn load_again(bot: &Client) -> eyre::Result<()> {
     wait_for_spawn(bot).await?;
     bot.write_command_packet("setblock 30 -60 40 structure_block[mode=load]");
     sees(bot, BlockKind::StructureBlock, AFTER_RESTART).await?;
-    press(bot, AFTER_RESTART, UpdateType::LoadArea, Rotation::Clockwise180, "shed");
+    press(
+        bot,
+        AFTER_RESTART,
+        UpdateType::LoadArea,
+        Rotation::Clockwise180,
+        "shed",
+    );
     hears(bot, "Structure loaded from 'minecraft:shed'").await?;
     sees(bot, BlockKind::GoldBlock, BlockPos::new(34, -60, 40)).await?;
     sees(bot, BlockKind::OakLog, BlockPos::new(33, -60, 40)).await?;

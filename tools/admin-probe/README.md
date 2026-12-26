@@ -56,7 +56,7 @@ Run `python3 tools/admin-probe/command_blocks.py "$ref/<mode>" <mode>` in the re
 | `restart` | A running chain and what is saved, before and after a restart |
 | `watch` | What other players are sent of an item with a command in it, whether a player or a mob holds it, it lies on the ground or a block shows it. Edits of blocks and carts from far away, and merges that only change the id or coordinates |
 
-Some steps race the server's ticks and can land one step later. Glowberry doesn't answer `block_entity_tag_query`, which shows in `players` and `carts`. It also differs on purpose where vanilla shows a command to players who can't edit it: pick block with data and a cart's metadata reach operators only, an item's entity data takes level 2, and `watch` finds no command in what other players are sent of an item.
+Some steps race the server's ticks and can land one step later. Only creative operators get tag query replies in `players` and `carts`. Glowberry also differs on purpose where vanilla shows a command to players who can't edit it: pick block with data and a cart's metadata reach operators only, an item's entity data takes level 2, and `watch` finds no command in what other players are sent of an item.
 
 ## Forced chunks, searches and spreads
 
@@ -120,6 +120,7 @@ Run `python3 tools/admin-probe/world_edit.py "$ref/<mode>" <mode>` in the reposi
 | `dimensions` | Clones into and out of the Nether, open and closed |
 | `biomes` | `/fillbiome` with and without a filter, its limits and the packets |
 | `gaps` | Edits whose corners are loaded and whose middle isn't |
+| `wide` | A strict fill across 545 chunks. Vanilla changes all 8,705 blocks. Glowberry refuses before the first write because more than 512 chunks would have to stay loaded together. |
 | `overhangs` | Layouts with a tree or a portal that reaches past every piece's box into a chunk nobody loaded |
 | `template`, `jigsaw` | `/place template` under every turn, mirror, integrity and seed, and `/place jigsaw` at several depths |
 | `features-0`, `features-1` | `/place feature` for one of each kind, twice on the ground and once in the air |
@@ -159,6 +160,12 @@ GLOWBERRY_STRUCTURE_BLOCK_TRACE="$ref" python3 tools/admin-probe/structure_block
 ```
 
 `tools/replays.sh run <folder> structure-blocks` does the same. Answers that wait for the disk can come a line later than vanilla's, so rows from the log are compared without their order. A kind of row the replay doesn't know is an error. Three things vanilla saves aren't kept: an empty entry for a lightning bolt, how a pig is being steered, and the yaw of an item frame turned on a floor or ceiling, which nobody can see.
+
+## Test blocks and tag queries
+
+Run `tools/replays.sh record "$ref" test-blocks` in the repository root with a fresh directory outside the checkout. This accepts the Minecraft EULA for a temporary offline server on loopback. Replay with `tools/replays.sh run "$ref" test-blocks`.
+
+Two clients record placing, editing, copying and breaking test blocks, the four modes, input changes, lamps, log messages and a restart. They query a command block, an empty chest, air, a command cart and a missing entity. Vanilla answers level 2 in survival too. The replay requires silence there because commands can be inside items and passengers. The frozen cart has an explicit `HasTicked` because the servers give it different defaults.
 
 ## Tick control, stopwatches and random numbers
 
