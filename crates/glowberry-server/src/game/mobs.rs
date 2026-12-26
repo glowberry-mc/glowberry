@@ -335,9 +335,11 @@ impl Game {
             player.update_attack_item(self.ticks);
         }
         let shade = self.mob_shade();
+        self.entities.begin_pass();
         for root in self.player_mounts() {
             self.tick_tree(root, shade, None);
         }
+        self.entities.end_pass();
         self.world.blame(Cause::default());
     }
 
@@ -369,10 +371,9 @@ impl Game {
                     .get_int("minecraft:max_entity_cramming", 24),
             );
         }
-        self.entity_pass = Some(self.dimension());
         // Drops appended during this pass get their first tick next time.
-        for index in 0..self.entities.len() {
-            let slot = self.entities.at(index);
+        self.entities.begin_pass();
+        while let Some(slot) = self.entities.next_turn() {
             if self.entities.parent(slot).is_none() {
                 let [x, _, z] = self.entities.identity(slot).2;
                 if !self.world.forced.entities_wait(ChunkPos::containing(x, z)) {
@@ -381,7 +382,7 @@ impl Game {
             }
         }
         self.world.blame(Cause::default());
-        self.entity_pass = None;
+        self.entities.end_pass();
         self.cramming_limit = prev_cramming;
         self.tick_knots();
     }
@@ -432,7 +433,9 @@ impl Game {
             crate::entity::CUSHIONS => self.tick_cushion(slot),
             _ => self.tick_mob(slot, shade),
         }
-        if let Some(before) = before {
+        if let Some(before) = before
+            && !self.entities.removed(slot)
+        {
             self.tick_moving_portal(slot, before);
         }
         // Seat an entity rider after its own tick so it pushes from where it
@@ -449,6 +452,10 @@ impl Game {
         let id = self.entities.identity(slot).0;
         let riders: SmallVec<[_; 2]> = self.entities.links.riders(id).collect();
         for rider in riders {
+            // It went on its own turn. What has its id now is new here.
+            if self.entities.has_left(slot) {
+                break;
+            }
             if let Some(child) = self.entities.by_id(rider) {
                 self.tick_tree(child, shade, Some((vehicle, id)));
             } else if let Some(index) = self.players.iter().position(|p| p.entity_id == rider) {

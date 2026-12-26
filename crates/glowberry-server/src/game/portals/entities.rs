@@ -397,6 +397,12 @@ impl Game {
                 if !relocate(&mut value, target, turn, to_platform) {
                     return;
                 }
+                // Its command can still be running. It hears no more of it.
+                if let StoredEntity::Cart(cart) = &mut value
+                    && let Some(told) = self.voice.as_ref().and_then(|voice| voice.told(id))
+                {
+                    cart.data_mut().insert("LastOutput", told);
+                }
                 uuids.push(uuid::Uuid::from_u128(uuid));
                 moving.push((value, id, parent));
             } else if let Some(parent) = parent
@@ -487,6 +493,7 @@ fn relocate(value: &mut StoredEntity, target: [f64; 3], turn: f32, end: bool) ->
         }
         StoredEntity::Cart(e) => {
             e.sync.base = target;
+            e.command_delay = entity::cart::COMMAND_DELAY;
             (&mut e.pos, &mut e.velocity, &mut e.rotation[0])
         }
         StoredEntity::Arrow(e) => (&mut e.pos, &mut e.velocity, &mut e.rotation[0]),

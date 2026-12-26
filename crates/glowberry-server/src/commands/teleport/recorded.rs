@@ -12,6 +12,12 @@ use super::*;
 /// What Glowberry can't summon or select yet.
 const MISSING: [&str; 5] = ["crystal", "eye", "shulker", "lightning", "knot"];
 
+/// A command cart on something else runs nothing here, whatever it is over.
+const PASSENGERS: [&str; 2] = ["mount leaves", "cart leaves its mount"];
+
+/// A cart in the Nether sends something to the overworld.
+const LATE: [&str; 2] = ["the_nether sends one home", "the_nether cart goes home"];
+
 /// These never send where they are after they appear, so Glowberry sends a
 /// packet vanilla leaves out.
 const SILENT: [&str; 2] = ["fangs", "ominous"];
@@ -70,9 +76,17 @@ fn settle(lines: &mut Vec<String>, layout: &str, command: &str) {
         lines.clear();
     }
     // Vanilla introduces what comes back into view where it last was, then
-    // sends the way it went since.
+    // sends the way it went since. It introduces riders before they are seated.
     let comes_back = [
-        "mob", "item", "boat", "cart", "arrow", "tnt", "orb", "cloud",
+        "mob",
+        "item",
+        "boat",
+        "cart",
+        "arrow",
+        "tnt",
+        "orb",
+        "cloud",
+        "riders come back",
     ];
     if comes_back.contains(&layout) || layout == "40.5 -60 8.5" {
         for line in lines.iter_mut().filter(|l| l.contains(" add_entity ")) {
@@ -84,8 +98,17 @@ fn settle(lines: &mut Vec<String>, layout: &str, command: &str) {
     if layout.ends_with("tp {m} 60.5 -60 9.5") {
         lines.retain(|l| !l.starts_with("Bob remove_entities"));
     }
+    // The overworld's viewers have been told of their tick by the time the
+    // Nether has its own. Vanilla introduces an entity as it is added.
+    if LATE.contains(&layout) {
+        lines.retain(|l| !l.contains(" add_entity "));
+    }
+    // Glowberry empties the seats first. Vanilla only takes the cart away.
+    if layout == "the cart ends itself" {
+        lines.retain(|l| !l.contains(" set_passengers cart <"));
+    }
     // Bob's client starts a new world. All that counts is where it ends up.
-    if command.contains("the_nether") {
+    if command.contains("the_nether") || layout.starts_with("Bob") {
         lines.retain(|l| !l.starts_with("Bob") || l.contains(" player_position "));
         let last = lines.iter().rfind(|l| l.starts_with("Bob")).cloned();
         lines.retain(|l| !l.starts_with("Bob"));
@@ -369,7 +392,11 @@ fn replay(mode: &str) -> Vec<String> {
         };
         match row[0] {
             "layout" => skipping = false,
-            "do" | "command" => skipping = missing(row[1]) || MISSING.contains(&&*layout),
+            "do" | "command" => {
+                skipping = missing(row[1])
+                    || MISSING.contains(&&*layout)
+                    || PASSENGERS.contains(&&*layout);
+            }
             _ => {}
         }
         let fresh = matches!(row[0], "do" | "command" | "step" | "layout" | "leave");
@@ -442,7 +469,10 @@ fn replay(mode: &str) -> Vec<String> {
                 }
                 if row[1].contains("forceload add") {
                     trace.replay.wait(0.);
-                } else if row[1].contains("tp ") && row[1].contains("the_nether") {
+                } else if row[1].contains("tp ")
+                    && row[1].contains("the_nether")
+                    && !row[1].contains("summon")
+                {
                     trace.replay.arrive();
                 }
                 trace.sync();
@@ -465,6 +495,11 @@ fn replay(mode: &str) -> Vec<String> {
                     .command_storage("probe:out")
                     .unwrap();
                 outcome = ["ok", "n"].map(|key| saved.int(key).unwrap_or(-1).to_string());
+                // What a player rides ticks in a frozen world as well.
+                if layout.starts_with("Bob") {
+                    trace.replay.game.tick_player_mounts();
+                    trace.replay.game.enter(Dimension::Overworld);
+                }
                 trace.sync();
                 trace.replay.chat();
                 ours = trace.seen();
@@ -473,6 +508,14 @@ fn replay(mode: &str) -> Vec<String> {
                 let Some(expected) = component(&hex(row[1])) else {
                     continue;
                 };
+                // Vanilla puts empty pieces between the parts of a value.
+                if command.starts_with("data get") {
+                    let got = replies.next().map(|tag| plain(&tag));
+                    if got.as_ref() != Some(&plain(&expected)) {
+                        wrong.push(format!("{index} [{layout}] {got:?}, not {expected:?}"));
+                    }
+                    continue;
+                }
                 let expected = json(&expected).to_string();
                 let expected = (1..=2).fold(expected, |text, n| {
                     let theirs = crate::net::offline_uuid(["Alice", "Bob"][n as usize - 1]);
@@ -521,6 +564,13 @@ fn replay(mode: &str) -> Vec<String> {
                     .as_deref()
                     .and_then(|s| s.split_once(" has the following entity data: "))
                 {
+                    // The recording has how long ago it was, and whether
+                    // there was anything, as each message has the time in it.
+                    Some((_, at)) if row[2] == "LastExecution" => {
+                        let at: i64 = at.trim_end_matches('L').parse().unwrap();
+                        (at - trace.replay.game.world.game_time()).to_string()
+                    }
+                    Some(_) if row[2] == "LastOutput" => "set".to_owned(),
                     Some((_, value)) => value.to_owned(),
                     None => "-".to_owned(),
                 };
@@ -575,6 +625,22 @@ fn pack(world: &std::path::Path) {
     ] {
         std::fs::write(functions.join(format!("{name}.mcfunction")), lines).unwrap();
     }
+    let away = "execute in minecraft:the_nether run tp";
+    for (name, at) in [
+        ("early", "8.5 -59 4.5"),
+        ("late", "8.5 -59 8.5"),
+        ("cart", "4.5 -60 4.5"),
+        ("b", "4.5 -60 8.5"),
+    ] {
+        let lines = format!("{away} @e[tag={name}] 12.5 104 4.5\ntp @e[tag={name}] {at}");
+        std::fs::write(functions.join(format!("{name}_and_back.mcfunction")), lines).unwrap();
+    }
+    let swap = format!(
+        "{away} @s 12.5 104 4.5\n\
+         summon command_block_minecart 4.5 -60 4.5 {{Tags:[fresh]}}\n\
+         summon tnt 8.5 -59 12.5 {{Tags:[fresh],fuse:500}}"
+    );
+    std::fs::write(functions.join("swap.mcfunction"), swap).unwrap();
 }
 
 /// The UUID the probe gives its `n`th entity.
@@ -592,4 +658,7 @@ macro_rules! replays {
     )*};
 }
 
-replays!(forms mobs flying placed others riders players leads sleepers crossings turns views many far);
+replays!(
+    forms mobs flying placed others riders players leads sleepers crossings turns views many far
+    carts cart_trips cart_riders cart_seats cart_order
+);

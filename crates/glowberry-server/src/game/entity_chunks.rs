@@ -782,7 +782,7 @@ pub(super) mod tests {
         }
     }
 
-    fn copy_folder(from: &Path, to: &Path) {
+    pub(in crate::game) fn copy_folder(from: &Path, to: &Path) {
         fs::create_dir_all(to).unwrap();
         for entry in fs::read_dir(from).unwrap() {
             let entry = entry.unwrap();
