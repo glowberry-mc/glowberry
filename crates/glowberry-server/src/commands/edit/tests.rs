@@ -2,9 +2,9 @@
 
 use std::{fs, os::unix::fs::FileExt, path::Path};
 
-use glowberry_data::block;
+use glowberry_data::{block, packets::play::clientbound as id};
 use glowberry_features::Worldgen;
-use glowberry_protocol::packets::block::BlockPos;
+use glowberry_protocol::{codec::Reader, packets::block::BlockPos};
 
 use super::super::{replay::Replay, *};
 use crate::world::{chunk::ChunkPos, wait::Wait};
@@ -125,6 +125,20 @@ fn block_names_complete_a_part_at_a_time() {
     assert_eq!(offers("oak_slab[type=top,", false).1, "waterlogged=");
     assert_eq!(offers("#slabs", true), (6, "[".into()));
     assert_eq!(offers("#slabs", false).1, "");
+}
+
+/// The client puts the word where the answer says, over as much as it says.
+#[test]
+fn a_completion_replaces_only_the_part_being_typed() {
+    let mut replay = open();
+    let typed = "/setblock 1 1 1 oak_slab[type=bo";
+    while replay.players[0].1.try_recv().is_ok() {}
+    complete(&mut replay.game, 0, 7, typed);
+    let packet = replay.players[0].1.try_recv().unwrap();
+    let mut r = Reader::new(&packet);
+    assert_eq!(r.varint().unwrap(), id::COMMAND_SUGGESTIONS);
+    let [answers, start, length] = [(); 3].map(|()| r.varint().unwrap());
+    assert_eq!((answers, start, length), (7, typed.len() as i32 - 2, 2));
 }
 
 /// Any other feature that goes missing would leave `/place` half finished.

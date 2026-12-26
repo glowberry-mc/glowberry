@@ -57,7 +57,7 @@ use crate::{
     shape::{AROUND, dry_wall},
     spawn,
     start::Bounds,
-    transform::{Mirror, Rotation},
+    transform::{Mirror, Rotation, hanging},
 };
 
 /// A template's dimensions and the id of its placement records.
@@ -141,11 +141,27 @@ pub struct Decay {
 }
 
 /// What becomes of one block of a decaying template.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Fate {
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Fate {
     Gone,
+    #[default]
     Kept,
     Suspicious,
+}
+
+/// A block of a template as its file holds it.
+pub(crate) struct Record<'a> {
+    pub at: [i32; 3],
+    pub state: BlockState,
+    pub nbt: Option<&'a [u8]>,
+    pub fate: Fate,
+}
+
+/// An entity of a template as its file holds it.
+pub(crate) struct Resident<'a> {
+    pub point: [f64; 3],
+    pub block: [i32; 3],
+    pub nbt: &'a [u8],
 }
 
 /// Where a template goes: its first block at `origin`, flipped, then
@@ -161,6 +177,9 @@ pub struct Laying<'a> {
     /// Whether the template goes down as its file has it, with the air and
     /// the jigsaw and structure blocks a structure does without.
     pub whole: bool,
+    /// Whether jigsaw blocks stay as they are instead of turning into what
+    /// they name, for a template that isn't whole.
+    pub keep_jigsaws: bool,
     /// Which of its palettes to use, or `None` to go by where it is laid.
     pub palette: Option<usize>,
 }
@@ -174,7 +193,7 @@ impl Laying<'_> {
 
     /// Where a point of the template lands: turned about the middle of the
     /// pivot block.
-    fn point(&self, [x, y, z]: [f64; 3]) -> [f64; 3] {
+    pub(crate) fn point(&self, [x, y, z]: [f64; 3]) -> [f64; 3] {
         let [pivot_x, pivot_z] = self.pivot.map(f64::from);
         let [x, z] = match self.mirror {
             Mirror::None => [x, z],
@@ -246,7 +265,8 @@ fn flooded(state: BlockState) -> Option<BlockState> {
 }
 
 /// Spreads water into the blocks a template has just set that can hold
-/// it, from sources above and beside them that weren't in the template.
+/// it, from sources above and beside them that weren't in the template. Its
+/// own water has to be sorted.
 fn soak(world: &mut impl World, placed: &[[i32; 3]], authored_water: &[[i32; 3]]) {
     let water = block::WATER.data().fluid;
     let sides = [
@@ -271,7 +291,7 @@ fn soak(world: &mut impl World, placed: &[[i32; 3]], authored_water: &[[i32; 3]]
                 let [dx, dy, dz] = side.offset();
                 let source = [x + dx, y + dy, z + dz];
                 world.block(source[0], source[1], source[2]).data().fluid == water
-                    && !authored_water.contains(&source)
+                    && authored_water.binary_search(&source).is_err()
             });
             if reached {
                 world.set_block(x, y, z, wet);
@@ -300,9 +320,22 @@ fn meet(world: &mut impl World, inside: [i32; 3], side: Direction) {
     }
 }
 
-/// Tells the blocks a template has just set, and the blocks around them,
-/// about each other.
-fn settle(world: &mut impl World, placed: &[[i32; 3]]) {
+/// Each way to look for the edges of a template: the axis to look along, the
+/// two to step through, and the faces at the near and far end of a run of
+/// blocks.
+const PASSES: [(usize, usize, usize, Direction, Direction); 3] = [
+    (2, 0, 1, Direction::North, Direction::South),
+    (1, 2, 0, Direction::Down, Direction::Up),
+    (0, 1, 2, Direction::West, Direction::East),
+];
+
+/// Room there can be in a template's box for each block in it before looking
+/// all through the box costs more than sorting the blocks.
+const SPARSE: usize = 8;
+
+/// Visits every face between a block of `placed` and one that isn't, in the
+/// order vanilla does.
+fn each_edge(placed: &[[i32; 3]], visit: impl FnMut([i32; 3], Direction)) {
     let Some(&first) = placed.first() else {
         return;
     };
@@ -311,6 +344,15 @@ fn settle(world: &mut impl World, placed: &[[i32; 3]]) {
         .fold(Bounds::spanning(first, first), |bounds, &pos| {
             bounds.joined(Bounds::spanning(pos, pos))
         });
+    let room = bounds.size().map(|side| side as usize);
+    if room.iter().product::<usize>() / SPARSE <= placed.len() {
+        dense_edges(placed, &bounds, visit);
+    } else {
+        sparse_edges(placed, &bounds, visit);
+    }
+}
+
+fn dense_edges(placed: &[[i32; 3]], bounds: &Bounds, mut visit: impl FnMut([i32; 3], Direction)) {
     let size = bounds.size().map(|side| side as usize);
     let index = |pos: [i32; 3]| {
         bounds.contains(pos).then(|| {
@@ -322,14 +364,7 @@ fn settle(world: &mut impl World, placed: &[[i32; 3]]) {
     for &pos in placed {
         filled[index(pos).expect("inside its own bounds")] = true;
     }
-    // The axis each pass looks along, the two it steps through, and the
-    // faces at the near and far end of a run of blocks.
-    let passes = [
-        (2, 0, 1, Direction::North, Direction::South),
-        (1, 2, 0, Direction::Down, Direction::Up),
-        (0, 1, 2, Direction::West, Direction::East),
-    ];
-    for (along, outer, inner, near, far) in passes {
+    for (along, outer, inner, near, far) in PASSES {
         for a in bounds.min[outer]..=bounds.max[outer] {
             for b in bounds.min[inner]..=bounds.max[inner] {
                 let mut within = false;
@@ -338,16 +373,54 @@ fn settle(world: &mut impl World, placed: &[[i32; 3]]) {
                     (pos[outer], pos[inner], pos[along]) = (a, b, c);
                     let here = index(pos).is_some_and(|index| filled[index]);
                     if here && !within {
-                        meet(world, pos, near);
+                        visit(pos, near);
                     } else if within && !here {
                         pos[along] -= 1;
-                        meet(world, pos, far);
+                        visit(pos, far);
                     }
                     within = here;
                 }
             }
         }
     }
+}
+
+/// As [`dense_edges`], for a few blocks far apart: sorted, the runs come up
+/// in the same order.
+fn sparse_edges(placed: &[[i32; 3]], bounds: &Bounds, mut visit: impl FnMut([i32; 3], Direction)) {
+    // Bits for each axis, more than any distance between two blocks needs.
+    const BITS: u32 = 21;
+    let mut order: Vec<u64> = Vec::with_capacity(placed.len());
+    for (along, outer, inner, near, far) in PASSES {
+        let axes = [outer, inner, along];
+        order.clear();
+        order.extend(placed.iter().map(|pos| {
+            axes.iter().fold(0, |key, &axis| {
+                key << BITS | (pos[axis] - bounds.min[axis]) as u64
+            })
+        }));
+        order.sort_unstable();
+        order.dedup();
+        let pos = |mut key: u64| {
+            let mut pos = [0; 3];
+            for axis in axes.into_iter().rev() {
+                pos[axis] = bounds.min[axis] + (key & ((1 << BITS) - 1)) as i32;
+                key >>= BITS;
+            }
+            pos
+        };
+        // The next key is the next block along, as no row fills its bits.
+        for run in order.chunk_by(|a, b| a + 1 == *b) {
+            visit(pos(run[0]), near);
+            visit(pos(run[run.len() - 1]), far);
+        }
+    }
+}
+
+/// Tells the blocks a template has just set, and the blocks around them,
+/// about each other.
+fn settle(world: &mut impl World, placed: &[[i32; 3]]) {
+    each_edge(placed, |inside, side| meet(world, inside, side));
     for &pos in placed {
         let [x, y, z] = pos;
         let was = world.block(x, y, z);
@@ -485,13 +558,8 @@ impl Template {
         random: &mut FeatureRandom,
         laying: &Laying<'_>,
         decay: Option<&Decay>,
-        mut process: impl FnMut(
-            &W,
-            [i32; 3],
-            BlockState,
-            Option<&[u8]>,
-        ) -> Option<([i32; 3], BlockState)>,
-        mut marker: impl FnMut(&mut W, &mut FeatureRandom, &str, [i32; 3]),
+        process: impl FnMut(&W, [i32; 3], BlockState, Option<&[u8]>) -> Option<([i32; 3], BlockState)>,
+        marker: impl FnMut(&mut W, &mut FeatureRandom, &str, [i32; 3]),
     ) {
         let payload = self.payload();
         let palette = match laying.palette {
@@ -499,13 +567,8 @@ impl Template {
             None => palette(payload, laying.origin),
         };
         let blocks = payload.slice(payload.blocks);
-        let water = block::WATER.data().fluid;
         let fates = decay.map(|decay| Self::fates(blocks, palette, world.seed(), laying, decay));
         let mut data = payload.slice(payload.data).iter().peekable();
-        let mut markers = Vec::new();
-        let mut placed = Vec::new();
-        let mut joints = Vec::new();
-        let mut authored_water = Vec::new();
         let air = match laying.whole {
             true => bake::air(usize::from(self.id.0)),
             false => Vec::new(),
@@ -516,136 +579,218 @@ impl Template {
         let records = std::iter::from_fn(|| {
             let next = blocks.len() - kept.len();
             match air.next_if(|air| air.before as usize == next) {
-                Some(air) => Some((None, air.position, block::AIR)),
-                None => kept.next().map(|(index, block)| {
-                    let state = palette[usize::from(block.state)];
-                    (Some(index), block.position, state)
+                Some(air) => Some(Record {
+                    at: air.position.map(i32::from),
+                    state: block::AIR,
+                    nbt: None,
+                    fate: Fate::Kept,
+                }),
+                None => kept.next().map(|(index, block)| Record {
+                    at: block.position.map(i32::from),
+                    state: palette[usize::from(block.state)],
+                    nbt: data
+                        .next_if(|entry| entry.index as usize == index)
+                        .map(|entry| payload.slice(entry.nbt)),
+                    fate: fates.as_ref().map_or(Fate::Kept, |fates| fates[index]),
                 }),
             }
         });
-        for (index, pos, state) in records {
-            let nbt = data
-                .next_if(|entry| Some(entry.index as usize) == index)
-                .map(|entry| payload.slice(entry.nbt));
-            let pos = laying.block(pos.map(i32::from));
-            if !laying.clip.contains(pos) {
-                continue;
-            }
-            if state.block() == block::STRUCTURE_BLOCK.block() && !laying.whole {
-                if let Some(nbt) = nbt {
-                    let nbt = decode(nbt);
-                    if nbt.str("mode") == Some("DATA") {
-                        markers.push((nbt.str("metadata").unwrap_or_default().to_owned(), pos));
-                    }
-                }
-                continue;
-            }
-            let fate = match (&fates, index) {
-                (Some(fates), Some(index)) => fates[index],
-                _ => Fate::Kept,
-            };
-            let state = match (fate, decay) {
-                (Fate::Gone, _) => continue,
-                (Fate::Suspicious, Some(decay)) => decay.suspicious,
-                _ => state,
-            };
-            let Some((pos, processed)) = process(world, pos, state, nbt) else {
-                continue;
-            };
-            // Save data belongs to the block the file holds: it goes with
-            // a block turned into another kind.
-            let nbt = nbt.filter(|_| processed.block() == state.block());
-            let state = laying.rotation.state(laying.mirror.state(processed));
-            // A block that can hold water keeps the source it replaces.
-            let [x, y, z] = pos;
-            let wet = if !laying.keep_water {
-                None
-            } else if state.data().fluid == water {
-                authored_water.push(pos);
-                None
-            } else {
-                flooded(state).filter(|_| world.block(x, y, z).data().fluid == water)
-            };
-            if nbt.is_some() {
-                world.set_aside(pos);
-            }
-            world.set_block(x, y, z, wet.unwrap_or(state));
-            if state.block() == block::JIGSAW.block() && !laying.whole {
-                // A jigsaw block stands until the template has settled,
-                // then turns into what its save data names.
-                let last = nbt.and_then(connector_state);
-                joints.push((pos, last.unwrap_or(block::AIR)));
-            } else if let Some(nbt) = nbt {
-                let mut nbt = decode(nbt);
-                if holds_loot(state) {
-                    let seed = random.next_i64();
-                    if nbt.str("LootTable").is_some() {
-                        nbt.insert("LootTableSeed", seed);
-                    }
-                }
-                if let Some(Tag::String(id)) = nbt.remove("id") {
-                    world.set_block_entity(pos, &id, nbt);
+        let entities = payload.slice(payload.entities).iter();
+        let entities = entities.map(|entity| Resident {
+            point: entity.point,
+            block: entity.block,
+            nbt: payload.slice(entity.nbt),
+        });
+        lay(
+            world, random, laying, decay, records, entities, process, marker,
+        );
+    }
+}
+
+/// Puts a template's records into the world, then settles them and adds its
+/// entities.
+#[expect(clippy::too_many_arguments, reason = "the two callers share nothing")]
+pub(crate) fn lay<'a, W: World>(
+    world: &mut W,
+    random: &mut FeatureRandom,
+    laying: &Laying<'_>,
+    decay: Option<&Decay>,
+    records: impl Iterator<Item = Record<'a>>,
+    entities: impl Iterator<Item = Resident<'a>>,
+    mut process: impl FnMut(&W, [i32; 3], BlockState, Option<&[u8]>) -> Option<([i32; 3], BlockState)>,
+    mut marker: impl FnMut(&mut W, &mut FeatureRandom, &str, [i32; 3]),
+) {
+    let water = block::WATER.data().fluid;
+    let mut markers = Vec::new();
+    let mut placed = Vec::new();
+    let mut joints = Vec::new();
+    let mut authored_water = Vec::new();
+    let heights = world.bounds();
+    for Record {
+        at,
+        state,
+        nbt,
+        fate,
+    } in records
+    {
+        let pos = laying.block(at);
+        if !laying.clip.contains(pos) {
+            continue;
+        }
+        if state.block() == block::STRUCTURE_BLOCK.block() && !laying.whole {
+            if let Some(nbt) = nbt {
+                let nbt = decode(nbt);
+                if nbt.str("mode") == Some("DATA") {
+                    markers.push((nbt.str("metadata").unwrap_or_default().to_owned(), pos));
                 }
             }
-            if let (Fate::Suspicious, Some(decay)) = (fate, decay) {
-                let seed = Legacy::new(hash::block_seed(x, y, z)).next_long();
-                let loot = Compound::new()
-                    .with("LootTable", decay.loot)
-                    .with("LootTableSeed", seed);
-                world.set_block_entity(pos, "minecraft:brushable_block", loot);
-            }
-            if wet.is_some() {
-                world.schedule_fluid_tick(x, y, z, water.kind());
-            }
-            placed.push(pos);
+            continue;
         }
-        if laying.keep_water {
-            soak(world, &placed, &authored_water);
+        let state = match (fate, decay) {
+            (Fate::Gone, _) => continue,
+            (Fate::Suspicious, Some(decay)) => decay.suspicious,
+            _ => state,
+        };
+        let Some((pos, processed)) = process(world, pos, state, nbt) else {
+            continue;
+        };
+        if !(heights.min_y..=heights.max_y).contains(&pos[1]) {
+            continue;
         }
-        if !laying.known_shape {
-            settle(world, &placed);
+        // Save data belongs to the block the file holds: it goes with
+        // a block turned into another kind.
+        let nbt = nbt.filter(|_| processed.block() == state.block());
+        let state = laying.rotation.state(laying.mirror.state(processed));
+        // A block that can hold water keeps the source it replaces.
+        let [x, y, z] = pos;
+        let wet = if !laying.keep_water {
+            None
+        } else if state.data().fluid == water {
+            authored_water.push(pos);
+            None
+        } else {
+            flooded(state).filter(|_| world.block(x, y, z).data().fluid == water)
+        };
+        if nbt.is_some() {
+            world.set_aside(pos);
         }
-        for ([x, y, z], last) in joints {
-            world.set_block(x, y, z, last);
+        world.set_block(x, y, z, wet.unwrap_or(state));
+        if state.block() == block::JIGSAW.block() && !laying.whole && !laying.keep_jigsaws {
+            // A jigsaw block stands until the template has settled,
+            // then turns into what its save data names.
+            let last = nbt.and_then(connector_state);
+            joints.push((pos, last.unwrap_or(block::AIR)));
+        } else if let Some(nbt) = nbt {
+            let mut nbt = decode(nbt);
+            if holds_loot(state) {
+                let seed = random.next_i64();
+                if nbt.str("LootTable").is_some() {
+                    nbt.insert("LootTableSeed", seed);
+                }
+            }
+            nbt.remove("id");
+            // The block decides what kind it is, whatever the file says.
+            if let Some(kind) = state.block().data().block_entity_type() {
+                world.set_block_entity(pos, kind.name(), nbt);
+            }
         }
-        for entity in payload.slice(payload.entities) {
-            if !laying.clip.contains(laying.block(entity.block)) {
-                continue;
-            }
-            let mut nbt = decode(payload.slice(entity.nbt));
-            if world.peaceful() && nbt.str("id").is_some_and(spawn::hostile) {
-                continue;
-            }
-            let point = laying.point(entity.point);
-            nbt.insert("Pos", Tag::list(point.map(Tag::from).to_vec()));
-            // Whatever lies on a block or hangs from one says where that is.
-            if nbt.contains("block_pos") {
-                nbt.insert("block_pos", Tag::int_array(laying.block(entity.block)));
-            }
-            let (yaw, pitch) = match nbt.list("Rotation") {
-                Some([Tag::Float(yaw), Tag::Float(pitch)]) => (*yaw, *pitch),
-                _ => (0.0, 0.0),
-            };
-            let mut facing = yaw % 360.0;
-            if facing >= 180.0 {
-                facing -= 360.0;
-            } else if facing < -180.0 {
-                facing += 360.0;
-            }
-            let flipped = match laying.mirror {
-                Mirror::None => facing,
-                Mirror::LeftRight => 180.0 - facing,
-                Mirror::FrontBack => -facing,
-            };
-            let turned = facing + 90.0 * laying.rotation as u8 as f32 + (flipped - yaw);
-            nbt.insert(
-                "Rotation",
-                Tag::list(vec![Tag::Float(turned), Tag::Float(pitch)]),
-            );
-            world.add_entity(nbt);
+        if let (Fate::Suspicious, Some(decay)) = (fate, decay) {
+            let seed = Legacy::new(hash::block_seed(x, y, z)).next_long();
+            let loot = Compound::new()
+                .with("LootTable", decay.loot)
+                .with("LootTableSeed", seed);
+            world.set_block_entity(pos, "minecraft:brushable_block", loot);
         }
-        for (name, pos) in markers {
-            marker(world, random, &name, pos);
+        if wet.is_some() {
+            world.schedule_fluid_tick(x, y, z, water.kind());
+        }
+        placed.push(pos);
+    }
+    if laying.keep_water {
+        authored_water.sort_unstable();
+        soak(world, &placed, &authored_water);
+    }
+    if !laying.known_shape {
+        settle(world, &placed);
+    }
+    for ([x, y, z], last) in joints {
+        world.set_block(x, y, z, last);
+    }
+    for entity in entities {
+        if !laying.clip.contains(laying.block(entity.block)) {
+            continue;
+        }
+        let mut nbt = decode(entity.nbt);
+        // Vanilla leaves riders behind.
+        nbt.remove("Passengers");
+        if world.peaceful() && nbt.str("id").is_some_and(spawn::hostile) {
+            continue;
+        }
+        let point = laying.point(entity.point);
+        nbt.insert("Pos", Tag::list(point.map(Tag::from).to_vec()));
+        // Whatever lies on a block or hangs from one says where that is.
+        if nbt.contains("block_pos") {
+            nbt.insert("block_pos", Tag::int_array(laying.block(entity.block)));
+            // A painting's side starts from south. A frame's goes down, up,
+            // north, south, west, east.
+            let turned = |facing| hanging(facing, laying.mirror, laying.rotation);
+            if let Some(facing) = nbt.byte("facing") {
+                nbt.insert("facing", turned(facing.rem_euclid(4) as u8) as i8);
+            }
+            if let Some(facing @ 2..=5) = nbt.byte("Facing") {
+                let facing = [2, 0, 1, 3][facing as usize - 2];
+                let side = [3i8, 4, 2, 5][usize::from(turned(facing))];
+                nbt.insert("Facing", side);
+            }
+        }
+        let (yaw, pitch) = match nbt.list("Rotation") {
+            Some([Tag::Float(yaw), Tag::Float(pitch)]) => (*yaw, *pitch),
+            _ => (0.0, 0.0),
+        };
+        let mut facing = yaw % 360.0;
+        if facing >= 180.0 {
+            facing -= 360.0;
+        } else if facing < -180.0 {
+            facing += 360.0;
+        }
+        let flipped = match laying.mirror {
+            Mirror::None => facing,
+            Mirror::LeftRight => 180.0 - facing,
+            Mirror::FrontBack => -facing,
+        };
+        let turned = facing + 90.0 * laying.rotation as u8 as f32 + (flipped - yaw);
+        nbt.insert(
+            "Rotation",
+            Tag::list(vec![Tag::Float(turned), Tag::Float(pitch)]),
+        );
+        world.add_entity(nbt);
+    }
+    for (name, pos) in markers {
+        marker(world, random, &name, pos);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// However few of its blocks a box holds, the edges come up in one order.
+    #[test]
+    fn blocks_far_apart_meet_their_neighbours_in_the_same_order() {
+        let mut random = Legacy::new(42);
+        for (side, blocks) in [(2, 6), (4, 40), (9, 60), (40, 30), (40, 5000)] {
+            for _ in 0..20 {
+                let mut placed: Vec<[i32; 3]> = (0..blocks)
+                    .map(|_| [-7, -64, 90].map(|low| low + random.next_int_below(side)))
+                    .collect();
+                // A file can set a block twice.
+                placed.push(placed[0]);
+                let bounds = Bounds::spanning([-7, -64, 90], [40, 0, 140]);
+                let (mut dense, mut sparse) = (Vec::new(), Vec::new());
+                dense_edges(&placed, &bounds, |pos, side| dense.push((pos, side as u8)));
+                sparse_edges(&placed, &bounds, |pos, side| sparse.push((pos, side as u8)));
+                assert_eq!(dense, sparse);
+            }
         }
     }
 }

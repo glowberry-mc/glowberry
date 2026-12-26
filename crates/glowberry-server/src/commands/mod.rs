@@ -35,7 +35,7 @@ mod loot;
 pub(crate) mod management;
 mod names;
 pub(super) mod path;
-mod place;
+pub(super) mod place;
 pub(super) mod profiles;
 mod random;
 mod recipe;
@@ -51,6 +51,7 @@ pub(super) mod slots;
 pub(super) mod snbt;
 mod spread;
 mod stopwatch;
+pub(super) mod structures;
 mod summon;
 pub(super) mod swing;
 mod tags;
@@ -62,8 +63,7 @@ pub(super) mod voice;
 mod world;
 mod writing;
 pub(super) use arguments::Origin;
-pub(crate) use arguments::json_to_nbt;
-pub(super) use arguments::normalise_id;
+pub(crate) use arguments::{json_to_nbt, normalise_id};
 pub(super) use vanilla::change_game_mode;
 pub(crate) use writing::tidy_text;
 pub(super) use writing::{decorate, resolve_book, resolve_words};
@@ -736,6 +736,7 @@ pub(super) fn complete(game: &mut Game, source: usize, id: i32, input: &str) {
     let prefix = &input[start..];
     let lowercase = prefix.to_ascii_lowercase();
     let mut suggestions = Vec::new();
+    let mut templates = false;
     for &child in &dispatcher.nodes[node].children {
         if !dispatcher.allowed(child, level) {
             continue;
@@ -746,6 +747,7 @@ pub(super) fn complete(game: &mut Game, source: usize, id: i32, input: &str) {
             suggestions.extend(words.map(|word| suggestion(word)));
             continue;
         }
+        templates |= matches!(child.hints, Hints::Templates);
         match &child.kind {
             NodeKind::Literal(name) if name.starts_with(&lowercase) => {
                 suggestions.push(suggestion(name));
@@ -939,24 +941,57 @@ pub(super) fn complete(game: &mut Game, source: usize, id: i32, input: &str) {
             _ => {}
         }
     }
-    suggestions.retain(|entry| entry.text != prefix);
-    suggestions.sort_by_cached_key(|entry| entry.text.to_ascii_lowercase());
-    suggestions.dedup_by(|a, b| a.text == b.text);
-    suggestions.truncate(1000);
-    let (start, length) = if suggestions.is_empty() {
-        (0, 0)
-    } else {
-        (
-            input[..start].encode_utf16().count() as i32,
-            input[start..].encode_utf16().count() as i32,
-        )
-    };
-    game.players[source].send(&CommandSuggestions {
+    let completion = Completion {
+        to: game.players[source].conn,
         id,
-        start,
-        length,
-        suggestions: &suggestions,
-    });
+        start: input[..start].encode_utf16().count() as i32,
+        length: input[start..].encode_utf16().count() as i32,
+        prefix: prefix.to_owned(),
+        suggestions,
+    };
+    if templates {
+        structures::complete(game, source, completion);
+    } else {
+        completion.send(game);
+    }
+}
+
+/// Entries one answer holds at most.
+const SUGGESTIONS: usize = 1000;
+
+/// What a player who is typing a command will be offered.
+struct Completion {
+    to: ConnId,
+    id: i32,
+    /// What an answer replaces, in UTF-16 code units.
+    start: i32,
+    length: i32,
+    /// The word being typed.
+    prefix: String,
+    suggestions: Vec<Suggestion>,
+}
+
+impl Completion {
+    fn send(mut self, game: &Game) {
+        let suggestions = &mut self.suggestions;
+        suggestions.retain(|entry| entry.text != self.prefix);
+        suggestions.sort_by_cached_key(|entry| entry.text.to_ascii_lowercase());
+        suggestions.dedup_by(|a, b| a.text == b.text);
+        suggestions.truncate(SUGGESTIONS);
+        let (start, length) = if suggestions.is_empty() {
+            (0, 0)
+        } else {
+            (self.start, self.length)
+        };
+        if let Some(player) = game.all_players().find(|player| player.conn == self.to) {
+            player.send(&CommandSuggestions {
+                id: self.id,
+                start,
+                length,
+                suggestions,
+            });
+        }
+    }
 }
 
 /// Ids that match what has been typed, with or without their namespace.
@@ -1023,6 +1058,8 @@ enum Hints {
     Summonable,
     /// From the registry, which it has. The server still answers others.
     Registry,
+    /// Templates, some of which the server may have to look for on disk.
+    Templates,
     /// These, which it is sent with the command tree. The reference to a
     /// reference keeps a node small.
     Fixed(&'static &'static [&'static str]),
@@ -1104,6 +1141,12 @@ impl Builder {
     fn suggests(mut self, suggest: Suggest) -> Self {
         self.node.suggest = Some(suggest);
         self
+    }
+
+    /// Completes the jar's templates from `suggest` and adds the world's own.
+    fn lists_templates(mut self, suggest: Suggest) -> Self {
+        self.node.hints = Hints::Templates;
+        self.suggests(suggest)
     }
 
     /// Completes the entries of a registry that clients know.
@@ -1198,6 +1241,7 @@ impl Dispatcher {
                 suggestions: match node.hints {
                     Hints::Summonable => Some(SuggestionProvider::SummonableEntities),
                     Hints::Fixed(words) => Some(SuggestionProvider::Literal(words)),
+                    Hints::Templates => Some(SuggestionProvider::AskServer),
                     Hints::Ask if node.suggest.is_some() || node.guest_suggest => {
                         Some(SuggestionProvider::AskServer)
                     }

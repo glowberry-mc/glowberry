@@ -7,6 +7,7 @@ pub mod definition;
 pub mod pieces;
 pub mod placement;
 mod rings;
+pub mod saved;
 mod shape;
 pub mod spawn;
 pub mod start;

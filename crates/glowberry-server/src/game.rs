@@ -88,7 +88,7 @@ mod filter;
 pub(crate) mod scoreboard;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use commands::management;
-pub(crate) use commands::{json_to_nbt, tidy_text};
+pub(crate) use commands::{json_to_nbt, normalise_id, tidy_text};
 mod cooldowns;
 mod crystals;
 mod cushions;
@@ -159,6 +159,7 @@ mod stands;
 mod statistics;
 mod stats;
 mod storage;
+mod structure_blocks;
 pub(crate) mod survival;
 pub(crate) mod tables;
 mod teleport;
@@ -2221,6 +2222,9 @@ impl Game {
                 track_output,
             } => self.edit_command_cart(index, entity, &command, track_output),
             play::Serverbound::SetCommandBlock(edit) => self.edit_command_block(index, edit),
+            play::Serverbound::SetStructureBlock(edit) => self.edit_structure_block(index, &edit),
+            play::Serverbound::SetJigsawBlock(edit) => self.edit_jigsaw_block(index, *edit),
+            play::Serverbound::JigsawGenerate(ask) => self.generate_jigsaw(index, ask),
             play::Serverbound::SignUpdate { pos, lines, front } => {
                 self.finish_sign(index, pos, front, *lines)
             }
@@ -2652,6 +2656,7 @@ impl Game {
             {
                 self.open_menu(index, pos);
             }
+            self.show_clicked(index, pos, hit.face);
             return;
         }
         let (index, handled) = if can_use && self.guest.is_some() {
@@ -2765,14 +2770,9 @@ impl Game {
                 overlay: true,
             });
         }
-        for pos in [pos, block::relative(pos, hit.face)] {
-            player.send(&BlockUpdate {
-                pos,
-                state: world.block(pos),
-            });
-        }
+        let held = item.clone();
+        self.show_clicked(index, pos, hit.face);
         if let Some((before, result)) = interaction {
-            let held = item.clone();
             self.players[index].statistics.interaction(&held, result);
             self.block_criteria(index, pos, before, &held, result);
         }
@@ -2792,6 +2792,7 @@ impl Game {
                 self.players[index].inventory.consume(off_hand, 1);
             }
             self.place_container(at, placed_stack.as_ref());
+            self.furnish_structure_block(index, at, placed_stack.as_ref());
         }
         self.apply_effects(effects_out);
         if let Some(pos) = placed
@@ -2831,6 +2832,15 @@ impl Game {
         }
     }
 
+    /// Sends a player the block they clicked and the one beyond, in case
+    /// their client guessed wrong.
+    fn show_clicked(&mut self, index: usize, pos: BlockPos, face: Direction) {
+        for pos in [pos, block::relative(pos, face)] {
+            let state = self.world.block(pos);
+            self.players[index].send(&BlockUpdate { pos, state });
+        }
+    }
+
     /// Pick block: the block's item into the hand, from the inventory or
     /// out of nowhere.
     fn pick_block(&mut self, index: usize, packet: PickItemFromBlock) {
@@ -2846,10 +2856,13 @@ impl Game {
         if stack.is_empty() {
             return;
         }
-        // Only command blocks bring their data along so far. Vanilla gives
-        // it to anyone in creative, which shows them the command.
-        if packet.include_data && self.is_builder(index) {
-            stack = self.copy_command_block(packet.pos, stack);
+        // Only these bring their data along so far. Vanilla gives a command
+        // block's to anyone in creative too, which shows them the command.
+        if packet.include_data && player.game_mode == GameMode::Creative {
+            stack = self.copy_structure_block(packet.pos, stack);
+            if self.is_builder(index) {
+                stack = self.copy_command_block(packet.pos, stack);
+            }
         }
         let player = &mut self.players[index];
         let selected = player.inventory.pick(stack);
@@ -3580,6 +3593,7 @@ fn send_effects(players: &[Player], rng: &mut Rng, effects: impl IntoIterator<It
             | Effect::PrimeTnt { .. }
             | Effect::Dispense { .. }
             | Effect::Command { .. }
+            | Effect::Structure { .. }
             | Effect::HarvestHive { .. }
             | Effect::OpenMenu { .. }
             | Effect::SwapShelves { .. }
@@ -3650,6 +3664,7 @@ pub(crate) mod tests {
     mod stands;
     pub(super) mod storage;
     mod streams;
+    mod structure_blocks;
     mod surface;
     mod workstations;
     mod writing;

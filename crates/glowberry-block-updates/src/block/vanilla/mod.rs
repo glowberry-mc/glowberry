@@ -23,6 +23,7 @@ mod sniffer_egg;
 pub use simple::snow_rests_on;
 mod sponge;
 pub mod spring;
+pub mod structure;
 mod tall;
 use super::flags;
 

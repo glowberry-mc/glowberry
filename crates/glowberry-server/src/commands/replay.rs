@@ -928,9 +928,17 @@ pub(super) fn completions(trace: &str) {
         }
         while replay.players[0].1.try_recv().is_ok() {}
         complete(&mut replay.game, 0, n as i32 + 1, &format!("/{input}"));
-        let packet = replay.players[0].1.try_recv().unwrap();
+        // The world's own templates come from the disk.
+        let mut wait = Wait::new("the suggestions");
+        while !replay.game.later.is_empty() {
+            wait.on_world(&replay.game.world);
+            replay.game.tick();
+        }
+        let packet = std::iter::from_fn(|| replay.players[0].1.try_recv().ok())
+            .find(|packet| Reader::new(packet).varint().unwrap() == id::COMMAND_SUGGESTIONS)
+            .unwrap();
         let mut r = Reader::new(&packet);
-        assert_eq!(r.varint().unwrap(), id::COMMAND_SUGGESTIONS);
+        r.varint().unwrap();
         assert_eq!(r.bytes(r.remaining()).unwrap(), hex(expected), "{input:?}");
     }
 }

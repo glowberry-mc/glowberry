@@ -180,9 +180,12 @@ Current redstone limits:
 
 - **`/setblock`, `/fill` and `/clone`.** Every mode and filter, including `strict`, tags with properties and NBT, block entity data, pending ticks and clones to, from and within other dimensions. Neighbours update in vanilla's order. The `max_block_modifications` rule sets the limit.
 - **`/fillbiome`.** Paints biomes block by block with an optional filter. Players see the new colours at once.
-- **`/place`.** Puts down a feature, a jigsaw pool, a structure or a template from the game, turned, mirrored, worn by an integrity and seed, or `strict`.
+- **`/place`.** Puts down a feature, a jigsaw pool, a structure or a template from the game or saved in the world, turned, mirrored, worn by an integrity and seed, or `strict`.
+- **Structure blocks.** Save, load, corner and data modes with every field of the editor, size detection, redstone and the messages vanilla gives. Operators in creative can use them. Structures are saved in the world's `generated` folder in vanilla's format, so vanilla can load what Glowberry saved and the other way round. One can hold up to 1,048,576 blocks and 4,096 entities. Links inside the folder aren't followed.
+- **Jigsaw blocks.** All twelve orientations, the editor and generating with a depth and "keep jigsaws".
 - **Unloaded chunks.** An edit whose corners are loaded waits for the chunks between them while the game carries on, up to 512 chunks. Vanilla stops its tick for them. If a chunk under the edit can't be read from disk, the command says so and changes nothing.
-- **Current limits.** `/place` says so and changes nothing for desert wells, bonus chests, end cities, any structure in the End, and features written out in the command. Templates from data packs can't be placed yet. The editors for structure, jigsaw and test blocks, saving structures and `/test` are missing.
+- **Current limits.** `/place` says so and changes nothing for desert wells, bonus chests, end cities, any structure in the End, and features written out in the command. Templates from data packs can't be placed yet. Test blocks and `/test` are missing.
+- **Saved structures.** Reading or writing a file takes a tick or more, where vanilla stops until the disk is done. A structure holds up to 1,048,576 blocks and its file up to 64 MiB once unpacked. One saved by an older Minecraft version isn't upgraded, so blocks renamed since then come out as air. Size detection only finds corners in loaded chunks. A structure that only redstone saved lives in memory, as in vanilla, but at most about 2 MiB of them are kept.
 
 ## Data and item commands
 

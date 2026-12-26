@@ -22,7 +22,7 @@ structures=true
 args=("--$mode")
 case "$mode" in
     client-config|settings|scoreboard|chat|sleep|damage|glide|throw|projectiles|enchant-effects|fish|combat|ride|minecart|boat) ;;
-    border|execute|world-edit|functions|data|datapacks|tick|command-blocks|admin|storm|mounts|village-mobs|far-mobs) structures=false ;;
+    border|execute|world-edit|functions|data|datapacks|tick|command-blocks|structure-blocks|admin|storm|mounts|village-mobs|far-mobs) structures=false ;;
     walk-flat|remote) args=() ;;
     walk-seed-42) level=normal; args=() ;;
     nether|portal-entities) level=normal; structures=false ;;
@@ -231,7 +231,7 @@ settings.write_bytes(gzip.compress(data.replace(old, string(b"minecraft:snowy_pl
 PYTHON
     fi
     run_visit "${args[@]}"
-    if [[ ( $mode == border || $mode == locations || $mode == scoreboard || $mode == advancements || $mode == loot || $mode == armour-stands || $mode == displays || $mode == mannequin || $mode == decor || $mode == cushions || $mode == bundles || $mode == functions || $mode == data || $mode == storage || $mode == village || $mode == raid || $mode == boat || $mode == mounts || $mode == happy-ghast || $mode == far-mobs || $mode == warden ) && $status == 0 ]]; then
+    if [[ ( $mode == border || $mode == locations || $mode == scoreboard || $mode == advancements || $mode == loot || $mode == armour-stands || $mode == displays || $mode == mannequin || $mode == decor || $mode == cushions || $mode == bundles || $mode == functions || $mode == data || $mode == storage || $mode == village || $mode == raid || $mode == boat || $mode == mounts || $mode == happy-ghast || $mode == far-mobs || $mode == structure-blocks || $mode == warden ) && $status == 0 ]]; then
         mv server.log first-server.log
         if [[ $mode == warden ]]; then
             # Three more shrieks and their rests would take most of a minute.
@@ -360,6 +360,10 @@ case "$mode" in
     tick)
         grep -Fq "Freeze, step, sprint, stopwatch and random verified" bot.txt
         grep -Fq "Sprint completed with" bot.txt
+        ;;
+    structure-blocks)
+        grep -Fq "Saved, loaded turned, grew a street and refused a survival player" bot.txt
+        grep -Fq "The saved structure loaded again after the restart" bot.txt
         ;;
     world-edit) grep -Fq "Strict fill, biomes, template and a clone into the Nether verified" bot.txt ;;
     datapacks) grep -Fq "Pack tag, recipe and loot followed an edit, a reload and a disable" bot.txt ;;

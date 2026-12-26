@@ -130,6 +130,32 @@ GLOWBERRY_WORLD_EDIT_TRACE="$ref" cargo test --release -p glowberry-server --lib
 
 [recorded.rs](../../crates/glowberry-server/src/commands/edit/recorded.rs) says which features and structures come from the level's own random. For most of those the replay only compares the reply and whether anything changed. A few can fail or change nothing on a second try at the same spot, so it only runs them. It skips what Glowberry refuses to place. Vanilla also sends clients one more ring of chunks than Glowberry, so blocks out there aren't compared. The [redstone probe](../redstone-probe/README.md#world-edits) checks the order of updates.
 
+## Structure and jigsaw blocks
+
+Run `python3 tools/admin-probe/structure_blocks.py "$ref/<mode>" <mode>` in the repository root for each mode below, with a fresh `$ref` outside the checkout. This accepts the Minecraft EULA for temporary offline servers on loopback. Modes can run side by side and take about a minute each. The editing player and a watcher record what they are sent.
+
+| Mode | What it records |
+| --- | --- |
+| `players-0` to `players-4` | Placing, editing, breaking and copying both blocks at each permission level and game mode |
+| `actions` | Every button in every mode, with the state, data and messages that follow |
+| `limits`, `loose` | Sizes, offsets, integrity and names past every limit, and data no editor would write |
+| `detect`, `detect-names` | Finding a size from corner blocks: how far, how many, which names and in which mode |
+| `power` | Redstone beside a block in each mode, and what it leaves in memory |
+| `saving`, `creatures` | The saved file: blocks, order, palette, block entities and entities, and entities coming back out, also from a structure without blocks |
+| `names`, `files` | Where a name puts its file, bad names, overwriting, missing and corrupt files, suggestions and names the jar has too |
+| `loading`, `odd-0`, `odd-1` | Every turn, mirror, integrity and flag, and damaged or strange files |
+| `jigsaws`, `generate-0` to `generate-2` | The jigsaw editor's fields, and generating with levels, joints and kept jigsaws |
+| `restart` | What a stop keeps |
+| `swaps`, `memory`, `kinds` | Only to read. The first two change files under a running server, which vanilla notices after a `/reload` and Glowberry once the structure has left its small cache. `kinds` saves one of every block |
+
+Replay the lot against a server binary, which takes a few minutes:
+
+```sh
+GLOWBERRY_STRUCTURE_BLOCK_TRACE="$ref" python3 tools/admin-probe/structure_blocks.py <server>
+```
+
+`tools/replays.sh run <folder> structure-blocks` does the same. Answers that wait for the disk can come a line later than vanilla's, so rows from the log are compared without their order. A kind of row the replay doesn't know is an error. Three things vanilla saves aren't kept: an empty entry for a lightning bolt, how a pig is being steered, and the yaw of an item frame turned on a floor or ceiling, which nobody can see.
+
 ## Tick control, stopwatches and random numbers
 
 Run `python3 tools/admin-probe/tick.py "$ref/<mode>" <mode>` in the repository root for each mode below, with a fresh `$ref` outside the checkout. This accepts the Minecraft EULA for temporary offline servers on loopback. Most modes take a few minutes.

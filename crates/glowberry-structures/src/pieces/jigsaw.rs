@@ -430,20 +430,23 @@ pub(crate) enum Processor {
     },
 }
 
+/// What a jigsaw block leaves behind once its piece is down.
+fn final_state(state: BlockState, nbt: Option<&[u8]>) -> BlockState {
+    if state.block() != block::JIGSAW.block() {
+        return state;
+    }
+    nbt.and_then(template::connector_state)
+        .unwrap_or(block::AIR)
+}
+
 fn processed_state(
     world: &impl World,
     [x, y, z]: [i32; 3],
     base: i32,
     mut state: BlockState,
-    nbt: Option<&[u8]>,
     processors: &[Processor],
     legacy: bool,
 ) -> Option<BlockState> {
-    if state.block() == block::JIGSAW.block() {
-        state = nbt
-            .and_then(template::connector_state)
-            .unwrap_or(block::AIR);
-    }
     if state.block() == block::STRUCTURE_VOID.block() {
         return None;
     }
@@ -516,8 +519,8 @@ fn capped_blocks(
                 return None;
             }
             let pos = laying.block(block.position.map(i32::from));
-            processed_state(world, pos, base, state, nbt, processors, false)
-                .map(|state| (pos, state))
+            let state = final_state(state, nbt);
+            processed_state(world, pos, base, state, processors, false).map(|state| (pos, state))
         })
         .collect();
     let mut random = Legacy::new(world.seed()).draw_position_seeder().at(x, y, z);
@@ -557,16 +560,17 @@ fn capped_blocks(
 }
 
 /// Places the part of a piece inside `clip`. `base` is the bottom of the
-/// structure's first piece.
-pub(super) fn place(
+/// structure's first piece. `keep` leaves its jigsaw blocks standing.
+pub(crate) fn place(
     piece: &JigsawPiece,
     world: &mut impl World,
     random: &mut FeatureRandom,
     clip: &Bounds,
     base: i32,
+    keep: bool,
 ) {
     let element = &bake::element(piece.element);
-    place_element(element, piece, world, random, clip, base);
+    place_element(element, piece, world, random, clip, base, keep);
 }
 
 fn place_element(
@@ -576,10 +580,12 @@ fn place_element(
     random: &mut FeatureRandom,
     clip: &Bounds,
     base: i32,
+    keep: bool,
 ) {
     if element.kind == LIST {
         for &child in element.children {
-            place_element(&bake::element(child), piece, world, random, clip, base);
+            let child = &bake::element(child);
+            place_element(child, piece, world, random, clip, base, keep);
         }
         return;
     }
@@ -610,6 +616,7 @@ fn place_element(
         clip,
         known_shape: true,
         whole: false,
+        keep_jigsaws: keep,
         palette: None,
         keep_water: piece.keep_water,
     };
@@ -627,7 +634,8 @@ fn place_element(
                 Some(block) => block.state,
                 None => {
                     let legacy = element.kind == LEGACY;
-                    processed_state(world, pos, base, state, nbt, &processors, legacy)?
+                    let state = if keep { state } else { final_state(state, nbt) };
+                    processed_state(world, pos, base, state, &processors, legacy)?
                 }
             };
             let [x, y, z] = pos;

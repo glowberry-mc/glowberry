@@ -47,7 +47,7 @@ const UNKEPT: [&str; 17] = [
 
 /// What the same goes for in a block. Keys nothing reads stay in ours, and
 /// the blocks that are only stored don't fill in what is missing.
-const UNKEPT_IN_BLOCKS: [&str; 38] = [
+const UNKEPT_IN_BLOCKS: [&str; 13] = [
     "Age",
     "CustomName",
     "Levels",
@@ -56,36 +56,11 @@ const UNKEPT_IN_BLOCKS: [&str; 38] = [
     "Page",
     "TransferCooldown",
     "a",
-    "author",
     "config",
     "cursors",
-    "final_state",
-    "ignoreEntities",
-    "integrity",
-    "joint",
     "listener",
-    "metadata",
-    "mirror",
-    "mode",
-    "name",
-    "placement_priority",
-    "pool",
-    "posX",
-    "posY",
-    "posZ",
-    "powered",
-    "rotation",
-    "seed",
-    "selection_priority",
     "server_data",
     "shared_data",
-    "showair",
-    "showboundingbox",
-    "sizeX",
-    "sizeY",
-    "sizeZ",
-    "strict",
-    "target",
 ];
 
 /// The same for one kind of entity or block.
@@ -717,6 +692,9 @@ fn replay(folder: &str, mode: &'static str) {
                     || rolled && row[1].contains("options:nope");
                 replay.seen = Some(Vec::new());
                 let (said, outcome) = replay.value(row[1]);
+                // Blocks go out together, after the commands.
+                replay.game.send_block_changes();
+                replay.receive();
                 let sent = sent(&replay.seen.take().unwrap());
                 let expected = rows.next_if(|row| row[0] == "outcome").unwrap();
                 if known(mode, kind, about) {

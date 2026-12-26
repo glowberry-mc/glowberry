@@ -234,6 +234,7 @@ pub(super) fn store_data(
     let was_auto = game.is_always_active(pos);
     game.world.rewrite_block_entity(pos, entity);
     game.command_block_rewritten(pos, was_auto);
+    structures::follow_mode(game, pos);
     true
 }
 

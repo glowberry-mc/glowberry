@@ -47,6 +47,8 @@ families! {
     ImpulseCommand => COMMAND,
     RepeatingCommand => COMMAND,
     ChainCommand => COMMAND,
+    Structure => STRUCTURE,
+    Jigsaw => JIGSAW,
     Piston => PISTON,
     Observer => OBSERVER,
     Kelp => GROWING_COLUMN,
@@ -225,6 +227,8 @@ pub fn family(name: &str, block: BlockId) -> Option<Family> {
         "command_block" => Family::ImpulseCommand,
         "repeating_command_block" => Family::RepeatingCommand,
         "chain_command_block" => Family::ChainCommand,
+        "structure_block" => Family::Structure,
+        "jigsaw" => Family::Jigsaw,
         "piston" | "sticky_piston" => Family::Piston,
 
         "observer" => Family::Observer,

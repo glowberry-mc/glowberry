@@ -993,6 +993,10 @@ impl Chunk {
         (section(low)..=last).any(|i| self.sections[i].fluids != 0)
     }
 
+    pub fn block_entities(&self) -> &[BlockEntity] {
+        &self.block_entities
+    }
+
     pub fn block_entity(&self, pos: LocalPos) -> Option<&BlockEntity> {
         block_entity::find(&self.block_entities, pos)
     }

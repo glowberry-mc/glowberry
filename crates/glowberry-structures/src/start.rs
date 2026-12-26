@@ -475,6 +475,26 @@ pub fn place_pieces(
     }
 }
 
+/// Places what [`Plan::Jigsaw`] laid out in one go. `keep` leaves the
+/// pieces' jigsaw blocks standing with their data.
+///
+/// [`Plan::Jigsaw`]: crate::command::Plan::Jigsaw
+pub fn place_jigsaws(
+    pieces: &[Piece],
+    world: &mut impl World,
+    random: &mut FeatureRandom,
+    clip: &Bounds,
+    keep: bool,
+) {
+    let base = pieces[0].bounds.min[1];
+    for piece in pieces {
+        let PieceKind::Jigsaw(layout) = &piece.kind else {
+            unreachable!("only jigsaw pieces are laid out from a pool");
+        };
+        pieces::jigsaw::place(layout, world, random, clip, base, keep);
+    }
+}
+
 /// The box around every piece. There is always one.
 pub fn bounds(pieces: &[Piece]) -> Bounds {
     pieces

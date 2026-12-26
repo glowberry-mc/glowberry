@@ -377,6 +377,10 @@ pub enum Effect<D> {
     Command {
         pos: BlockPos,
     },
+    /// Power reached the structure block at `pos`.
+    Structure {
+        pos: BlockPos,
+    },
     /// A block took a block event, which the players near it hear about.
     BlockEvent(crate::scheduled::BlockEvent),
 }

@@ -21,6 +21,10 @@ impl BlockPos {
         Self { x, y, z }
     }
 
+    pub const fn offset(self, [x, y, z]: [i32; 3]) -> Self {
+        Self::new(self.x + x, self.y + y, self.z + z)
+    }
+
     /// Vanilla's layout: 26 bits of x, 26 of z, then 12 of y.
     pub fn from_packed(packed: i64) -> Self {
         Self {
@@ -259,6 +263,148 @@ impl SetCommandBlock {
             track_output: flags & 1 != 0,
             conditional: flags & 2 != 0,
             always_active: flags & 4 != 0,
+        })
+    }
+}
+
+/// What a structure block does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StructureMode {
+    Save,
+    #[default]
+    Load,
+    Corner,
+    Data,
+}
+
+impl StructureMode {
+    pub const ALL: [Self; 4] = [Self::Save, Self::Load, Self::Corner, Self::Data];
+}
+
+/// What a player asked of a structure block beside changing it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StructureAction {
+    Update,
+    Save,
+    Load,
+    /// Work the size out from the corner blocks around.
+    Detect,
+}
+
+/// `set_structure_block`: an operator is done in the structure block editor.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SetStructureBlock {
+    pub pos: BlockPos,
+    pub action: StructureAction,
+    pub mode: StructureMode,
+    pub name: String,
+    pub offset: [i8; 3],
+    pub size: [i8; 3],
+    /// None, left to right, or front to back.
+    pub mirror: u8,
+    /// Quarter turns.
+    pub rotation: u8,
+    pub metadata: String,
+    pub integrity: f32,
+    pub seed: i64,
+    pub ignore_entities: bool,
+    pub show_air: bool,
+    pub show_bounds: bool,
+    pub strict: bool,
+}
+
+impl SetStructureBlock {
+    pub(super) fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        let pos = BlockPos::read(r)?;
+        let action = match r.varint()? {
+            0 => StructureAction::Update,
+            1 => StructureAction::Save,
+            2 => StructureAction::Load,
+            3 => StructureAction::Detect,
+            _ => return Err(DecodeError::Invalid("invalid structure block action")),
+        };
+        let mode = usize::try_from(r.varint()?)
+            .ok()
+            .and_then(|mode| StructureMode::ALL.get(mode).copied())
+            .ok_or(DecodeError::Invalid("invalid structure block mode"))?;
+        let name = r.string(32767)?.to_owned();
+        let mut triple = || Ok::<_, DecodeError>([r.u8()? as i8, r.u8()? as i8, r.u8()? as i8]);
+        let (offset, size) = (triple()?, triple()?);
+        let mirror = match r.varint()? {
+            mirror @ 0..=2 => mirror as u8,
+            _ => return Err(DecodeError::Invalid("invalid structure block mirror")),
+        };
+        // Any other turn is none, though any other mirror is refused.
+        let rotation = match r.varint()? {
+            rotation @ 0..=3 => rotation as u8,
+            _ => 0,
+        };
+        let metadata = r.string(128)?.to_owned();
+        let integrity = r.f32()?;
+        let seed = r.varlong()?;
+        let flags = r.u8()?;
+        Ok(Self {
+            pos,
+            action,
+            mode,
+            name,
+            offset,
+            size,
+            mirror,
+            rotation,
+            metadata,
+            integrity,
+            seed,
+            ignore_entities: flags & 1 != 0,
+            show_air: flags & 2 != 0,
+            show_bounds: flags & 4 != 0,
+            strict: flags & 8 != 0,
+        })
+    }
+}
+
+/// `set_jigsaw_block`: an operator is done in the jigsaw block editor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SetJigsawBlock {
+    pub pos: BlockPos,
+    pub name: String,
+    pub target: String,
+    pub pool: String,
+    pub final_state: String,
+    pub joint: String,
+    pub selection_priority: i32,
+    pub placement_priority: i32,
+}
+
+impl SetJigsawBlock {
+    pub(super) fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            pos: BlockPos::read(r)?,
+            name: r.identifier()?.to_owned(),
+            target: r.identifier()?.to_owned(),
+            pool: r.identifier()?.to_owned(),
+            final_state: r.string(32767)?.to_owned(),
+            joint: r.string(32767)?.to_owned(),
+            selection_priority: r.varint()?,
+            placement_priority: r.varint()?,
+        })
+    }
+}
+
+/// `jigsaw_generate`: an operator tries a jigsaw block out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct JigsawGenerate {
+    pub pos: BlockPos,
+    pub levels: i32,
+    pub keep_jigsaws: bool,
+}
+
+impl JigsawGenerate {
+    pub(super) fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            pos: BlockPos::read(r)?,
+            levels: r.varint()?,
+            keep_jigsaws: r.bool()?,
         })
     }
 }

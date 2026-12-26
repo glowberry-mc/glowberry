@@ -4,6 +4,7 @@
 //! `tools/redstone-probe`.
 
 use std::{
+    ops::ControlFlow,
     sync::mpsc::Receiver,
     task::{Poll, ready},
 };
@@ -14,16 +15,16 @@ use glowberry_protocol::packets::block::BlockPos;
 use glowberry_structures::{
     Bounds, Piece,
     command::Plan,
-    start,
-    template::{self, Laying},
+    start, template,
     transform::{Mirror, Rotation},
 };
-use glowberry_terrain::random::{Legacy, Rng, Xoroshiro};
+use glowberry_terrain::random::Xoroshiro;
 
 use super::{
     edit::{Area, Edit, when_loaded},
     later::{Job, Outcome},
     locate::STRUCTURES,
+    structures::{Turned, Work},
     world::{check_pos_loaded, resolve_block_pos, sender_block_pos},
     *,
 };
@@ -44,8 +45,6 @@ pub(super) const MIRRORS: [(&str, Mirror); 3] = [
     ("left_right", Mirror::LeftRight),
     ("none", Mirror::None),
 ];
-/// Templates one completion lists at most.
-const TEMPLATES: usize = 1000;
 
 pub(super) fn register(commands: &mut Dispatcher) {
     let literal = Builder::literal;
@@ -85,7 +84,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
     };
     let template = literal("template").then(
         argument("template", CommandArgument::ResourceId)
-            .suggests(suggest_templates)
+            .lists_templates(suggest_templates)
             .executes_world(template)
             .then(
                 at("pos", template).then(
@@ -122,7 +121,7 @@ fn suggest_templates(_: &Game, _: usize, prefix: &str) -> Vec<Suggestion> {
     template::TemplateId::all()
         .map(template::TemplateId::name)
         .filter(|name| locate::fits(name, &prefix))
-        .take(TEMPLATES)
+        .take(SUGGESTIONS)
         .map(suggestion)
         .collect()
 }
@@ -140,16 +139,18 @@ fn origin(
     Ok(pos)
 }
 
-/// The outcome of placing `id` at `pos`.
+/// The outcome of placing `id` at `pos`, unless nobody is to be told.
 fn answer(
     game: &mut Game,
     source: Sender,
-    keys: [&'static str; 2],
+    keys: Option<[&'static str; 2]>,
     id: Option<&str>,
     pos: BlockPos,
     placed: bool,
 ) -> Outcome {
-    let [success, failed] = keys;
+    let Some([success, failed]) = keys else {
+        return Ok(i32::from(placed));
+    };
     if !placed {
         return Err(CommandError::new(failed));
     }
@@ -161,7 +162,7 @@ fn answer(
 }
 
 /// Draws on the world, then lets what that set off and any entities loose.
-fn draw<T>(
+pub(super) fn draw<T>(
     game: &mut Game,
     strict: bool,
     draw: impl FnOnce(&mut Canvas<'_, '_>, &mut FeatureRandom) -> T,
@@ -213,7 +214,7 @@ fn feature(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Com
             "commands.place.feature.success",
             "commands.place.feature.failed",
         ];
-        answer(game, source, keys, Some(&id), pos, placed)
+        answer(game, source, Some(keys), Some(&id), pos, placed)
     })
 }
 
@@ -233,7 +234,13 @@ fn structure(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), C
         "commands.place.structure.success",
         "commands.place.structure.failed",
     ];
-    lay_out(game, source, ctx, plan, Placing { keys, id, pos })
+    let placing = Placing {
+        keys: Some(keys),
+        id,
+        pos,
+        keep: false,
+    };
+    lay_out(game, source, ctx, plan, placing)
 }
 
 fn jigsaw(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
@@ -255,8 +262,47 @@ fn jigsaw(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Comm
         "commands.place.jigsaw.success",
         "commands.place.jigsaw.failed",
     ];
-    let id = String::new();
-    lay_out(game, source, ctx, plan, Placing { keys, id, pos })
+    let placing = Placing {
+        keys: Some(keys),
+        id: String::new(),
+        pos,
+        keep: false,
+    };
+    lay_out(game, source, ctx, plan, placing)
+}
+
+/// Lays out `pool` from `pos` for a jigsaw block. Only trouble is reported.
+pub(in crate::game) fn generate(
+    game: &mut Game,
+    index: usize,
+    pool: &str,
+    target: String,
+    depth: u8,
+    pos: BlockPos,
+    keep: bool,
+) {
+    let source = chain::Source::new(game, Sender::Player(index));
+    let known = glowberry_structures::command::pools().find(|known| *known == pool);
+    let (Some(pool), Ok(())) = (known, later::room(game)) else {
+        return;
+    };
+    // The terrain it settles on isn't there to ask in the End.
+    if game.dimension() == Dimension::End {
+        return;
+    }
+    let stage = Stage::Layout(game.world.lay_out(Plan::Jigsaw {
+        pool,
+        target,
+        depth,
+        pos: [pos.x, pos.y, pos.z],
+    }));
+    let placing = Placing {
+        keys: None,
+        id: String::new(),
+        pos,
+        keep,
+    };
+    later::begin(game, source, Job::Place(Place { placing, stage }));
 }
 
 impl From<Bounds> for Area {
@@ -269,10 +315,13 @@ impl From<Bounds> for Area {
 /// What a layout is for.
 #[derive(Clone)]
 struct Placing {
-    keys: [&'static str; 2],
+    /// What is said when it is placed or can't be.
+    keys: Option<[&'static str; 2]>,
     /// Empty for a jigsaw, whose reply names only the place.
     id: String,
     pos: BlockPos,
+    /// Whether the jigsaw blocks in it stay.
+    keep: bool,
 }
 
 impl Placing {
@@ -334,7 +383,8 @@ impl Place {
                 .collect();
             let placing = self.placing.clone();
             self.stage = Stage::Build(Edit::new(game, &areas, move |game, source| {
-                build(game, pieces, area, placing.id.is_empty());
+                let whole = placing.id.is_empty().then_some(placing.keep);
+                build(game, pieces, area, whole);
                 placing.answer(game, source, true)
             })?);
         }
@@ -345,11 +395,12 @@ impl Place {
     }
 }
 
-/// Puts pieces down a chunk at a time, as they would generate, or `whole`.
-fn build(game: &mut Game, mut pieces: Vec<Piece>, area: Area, whole: bool) {
-    if whole {
+/// Puts pieces down a chunk at a time, as they would generate. A jigsaw's go
+/// down in one go, and `whole` says whether its own jigsaw blocks stay.
+fn build(game: &mut Game, mut pieces: Vec<Piece>, area: Area, whole: Option<bool>) {
+    if let Some(keep) = whole {
         draw(game, false, |canvas, random| {
-            start::place_pieces(&mut pieces, canvas, random, &EVERYWHERE);
+            start::place_jigsaws(&pieces, canvas, random, &EVERYWHERE, keep);
         });
         return;
     }
@@ -361,7 +412,7 @@ fn build(game: &mut Game, mut pieces: Vec<Piece>, area: Area, whole: bool) {
     }
 }
 
-static EVERYWHERE: Bounds = Bounds {
+pub(super) static EVERYWHERE: Bounds = Bounds {
     min: [i32::MIN / 2; 3],
     max: [i32::MAX / 2; 3],
 };
@@ -369,73 +420,44 @@ static EVERYWHERE: Bounds = Bounds {
 fn template(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
     let pos = origin(game, source, ctx, "pos")?;
     let id = arguments::normalise_id(ctx.word("template")).into_owned();
-    let Some(template) = template::find(&id) else {
-        return Err(CommandError::with_args(
-            "commands.place.template.invalid",
-            [id.into()],
-            None,
-        ));
+    let turned = Turned {
+        origin: pos,
+        rotation: match ctx.get("rotation") {
+            Some(Argument::Turn(rotation)) => *rotation,
+            _ => Rotation::None,
+        },
+        mirror: match ctx.get("mirror") {
+            Some(Argument::Flip(mirror)) => *mirror,
+            _ => Mirror::None,
+        },
+        integrity: match ctx.get("integrity") {
+            Some(Argument::Float(integrity)) => *integrity,
+            _ => 1.0,
+        },
+        seed: match ctx.get("seed") {
+            Some(Argument::Int(seed)) => i64::from(*seed),
+            _ => 0,
+        },
+        strict: ctx.has_literal("strict"),
+        entities: true,
     };
-    let template = template.get();
-    let rotation = match ctx.get("rotation") {
-        Some(Argument::Turn(rotation)) => *rotation,
-        _ => Rotation::None,
-    };
-    let mirror = match ctx.get("mirror") {
-        Some(Argument::Flip(mirror)) => *mirror,
-        _ => Mirror::None,
-    };
-    let integrity = match ctx.get("integrity") {
-        Some(Argument::Float(integrity)) => *integrity,
-        _ => 1.0,
-    };
-    let seed = match ctx.get("seed") {
-        Some(Argument::Int(seed)) => i64::from(*seed),
-        _ => 0,
-    };
-    let strict = ctx.has_literal("strict");
-    let laying = Laying {
-        origin: [pos.x, pos.y, pos.z],
-        mirror,
-        rotation,
-        pivot: [0; 2],
-        clip: &EVERYWHERE,
-        known_shape: strict,
-        keep_water: true,
-        whole: true,
-        palette: None,
-    };
-    let far = template.size.map(|side| i32::from(side).max(1) - 1);
-    let [x, y, z] = laying.block(far);
-    let areas = [(game.dimension(), Area::new(pos, BlockPos::new(x, y, z)))];
-    when_loaded(game, source, ctx, &areas, move |game, source| {
-        let seed = match seed {
-            0 => game.rng.next_u64() as i64,
-            seed => seed,
-        };
-        let mut wear = Legacy::new(seed);
-        let worn = integrity < 1.0;
-        let palettes = template.palettes() as i32;
-        let laying = Laying {
-            palette: worn.then(|| wear.next_int_below(palettes) as usize),
-            ..laying
-        };
-        draw(game, strict, |canvas, random| {
-            template.place_with(
-                canvas,
-                random,
-                &laying,
+    let search = structures::find(&id.clone(), move |game, _, found| {
+        let Some((model, _)) = found else {
+            return Err(CommandError::with_args(
+                "commands.place.template.invalid",
+                [id.into()],
                 None,
-                |_, _, state| (!worn || wear.next_float() <= integrity).then_some(state),
-                |_, _, _, _| {},
-            );
-        });
-        let keys = [
-            "commands.place.template.success",
-            "commands.place.template.failed",
-        ];
-        answer(game, source, keys, Some(&id), pos, true)
-    })
+            ));
+        };
+        turned.lay(game, model, move |game, source, placed| {
+            let keys = [
+                "commands.place.template.success",
+                "commands.place.template.failed",
+            ];
+            answer(game, source, Some(keys), Some(&id), pos, placed).map(ControlFlow::Break)
+        })
+    });
+    later::start(game, source, ctx, Job::Structures(Work::new(search)))
 }
 
 /// Reads a feature's id. Vanilla also takes a feature written out in place.

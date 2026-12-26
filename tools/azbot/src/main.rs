@@ -49,6 +49,8 @@
 //! With `--end` it fills an End portal, travels and tests the credits and exit.
 //! Use `run-end.sh` to start a local Glowberry server with the End enabled.
 //! With `--piglin` it barters in the Nether, checks zombified piglin anger and hears their footsteps.
+//! With `--structure-blocks` it saves a build, loads it turned and grows a
+//! street from a jigsaw block. `--structure-blocks-restart` loads it again.
 //! With `--world-edit` it fills, clones, repaints biomes and places a template.
 //! With `--stay` it never leaves by itself, for measuring a server with a
 //! player in place: `--cmd` can put it there first.
@@ -165,6 +167,7 @@ mod stats;
 mod storage;
 mod storm;
 mod strider;
+mod structure_blocks;
 mod suffocate;
 mod sulphur_cube;
 mod sulphur_spring;
@@ -214,6 +217,8 @@ async fn main() -> AppExit {
             "--survival" => state.survival = true,
             "--craft" => state.craft = true,
             "--special-crafting" => state.special_crafting = true,
+            "--structure-blocks" => state.structure_blocks = Some(false),
+            "--structure-blocks-restart" => state.structure_blocks = Some(true),
             "--far-mobs" => state.far_mobs = Some(false),
             "--far-mobs-restart" => state.far_mobs = Some(true),
             "--data" => state.data = Some(false),
@@ -389,6 +394,7 @@ pub struct State {
     craft: bool,
     special_crafting: bool,
     far_mobs: Option<bool>,
+    structure_blocks: Option<bool>,
     armour_stands: Option<bool>,
     cushions: Option<bool>,
     data: Option<bool>,
@@ -804,6 +810,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.smelt {
         return smelt(bot, event).await;
+    }
+    if let Some(restart) = state.structure_blocks {
+        return structure_blocks::handle(bot, event, restart).await;
     }
     if let Some(restart) = state.far_mobs {
         return far_mobs::handle(bot, event, restart).await;
