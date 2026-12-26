@@ -12,7 +12,7 @@ each chunk without a client:
 
 ```sh
 tools/chunk-probe/run.sh /tmp/chunk-packets 42 -3 -3 3 3
-GLOWBERRY_CHUNK_PACKETS=/tmp/chunk-packets cargo test -p glowberry-server biome_containers_match_vanilla_chunk_packets
+GLOWBERRY_CHUNK_PACKETS=/tmp/chunk-packets cargo test -p glowberry-server --lib biome_containers_match_vanilla_chunk_packets
 ```
 
 The test loads `world/` and encodes the same chunks. Each section's biomes

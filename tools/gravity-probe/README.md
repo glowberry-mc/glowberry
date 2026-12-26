@@ -9,7 +9,7 @@ tick an entity, the probe steps that entity after the world tick.
 
 ```sh
 GLOWBERRY_GRAVITY_TRACE=/tmp/gravity-probe/vanilla.txt \
-    cargo test -p glowberry-server vanilla_gravity_and_decay -- --nocapture
+    cargo test -p glowberry-server --lib vanilla_gravity_and_decay -- --nocapture
 ```
 
 The comparison checks flights and outcomes tick by tick and lets an anvil

@@ -8,7 +8,7 @@ directory and keep the world and trace outside the checkout.
 ```sh
 work="$(mktemp -d)"
 tools/farm-probe/run.sh "$work"
-GLOWBERRY_FARM_TRACE="$work/farm.txt" cargo test -p glowberry-server matches_vanilla_farm_trace -- --nocapture
+GLOWBERRY_FARM_TRACE="$work/farm.txt" cargo test -p glowberry-server --lib matches_vanilla_farm_trace -- --nocapture
 ```
 
 Each line describes a plot and its observed outcomes. Block numbers are state
@@ -47,7 +47,7 @@ Use a fresh directory for the second set of plots.
 ```sh
 work="$(mktemp -d)"
 tools/farm-probe/run.sh "$work" growth
-GLOWBERRY_GROWTH_TRACE="$work/growth.txt" cargo test -p glowberry-server matches_vanilla_growth_trace
+GLOWBERRY_GROWTH_TRACE="$work/growth.txt" cargo test -p glowberry-server --lib matches_vanilla_growth_trace
 ```
 
 Each `tick`, `meal` or `pick` line starts with the trial count, light at the
@@ -96,7 +96,7 @@ Record the plots in a fresh directory. The replay skips them when
 ```sh
 work="$(mktemp -d)"
 tools/farm-probe/run.sh "$work" trees
-GLOWBERRY_TREE_TRACE="$work/trees.txt" cargo test -p glowberry-server matches_vanilla_tree_trace
+GLOWBERRY_TREE_TRACE="$work/trees.txt" cargo test -p glowberry-server --lib matches_vanilla_tree_trace
 ```
 
 Each `roll` line gives the plant, soil and overhead state ids, light at the
@@ -152,7 +152,7 @@ Use a fresh directory. The replay skips this trace when
 ```sh
 work="$(mktemp -d)"
 tools/farm-probe/run.sh "$work" spread
-GLOWBERRY_SPREAD_TRACE="$work/spread.txt" cargo test -p glowberry-server matches_vanilla_spread_trace
+GLOWBERRY_SPREAD_TRACE="$work/spread.txt" cargo test -p glowberry-server --lib matches_vanilla_spread_trace
 ```
 
 Each `trial` line gives the number of seeds, light above the source, sky
@@ -204,9 +204,9 @@ Use a fresh directory for each probe. Both natural replays skip when
 ```sh
 work="$(mktemp -d)"
 tools/farm-probe/run.sh "$work" natural
-GLOWBERRY_NATURAL_TRACE="$work/natural.txt" cargo test -p glowberry-server matches_vanilla_natural_trace
+GLOWBERRY_NATURAL_TRACE="$work/natural.txt" cargo test -p glowberry-server --lib matches_vanilla_natural_trace
 tools/fluid-probe/run.sh "$work/fluids"
-GLOWBERRY_FLUID_TRACE="$work/fluids/vanilla.txt" cargo test -p glowberry-server matches_vanilla_fluid_traces
+GLOWBERRY_FLUID_TRACE="$work/fluids/vanilla.txt" cargo test -p glowberry-server --lib matches_vanilla_fluid_traces
 ```
 
 The `trial` lines use the spread format. Each amethyst or dripstone

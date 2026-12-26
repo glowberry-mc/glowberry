@@ -18,7 +18,7 @@ Run both sides from the repository root with Java 25 and the server jar from
 work="$(mktemp -d /tmp/glowberry-redstone-probe.XXXXXX)"
 tools/redstone-probe/run.sh "$work"
 GLOWBERRY_REDSTONE_TRACE="$work/vanilla.txt" \
-  cargo test -p glowberry-server matches_vanilla_redstone_traces -- --nocapture
+  cargo test -p glowberry-server --lib matches_vanilla_redstone_traces -- --nocapture
 ```
 
 The Rust test builds the same circuits, takes the same actions and compares
@@ -98,7 +98,7 @@ work="$(mktemp -d)"
 awk '/^case / {keep=$2 ~ /^interact_/} keep' tools/redstone-probe/layouts.txt > "$work/layouts.txt"
 tools/redstone-probe/run.sh "$work" "$work/layouts.txt"
 GLOWBERRY_REDSTONE_LAYOUTS="$work/layouts.txt" GLOWBERRY_REDSTONE_TRACE="$work/vanilla.txt" \
-  cargo test -p glowberry-server matches_vanilla_redstone_traces
+  cargo test -p glowberry-server --lib matches_vanilla_redstone_traces
 ```
 
 For the farm probe’s harvest distributions and dripleaf timings, keep the
@@ -130,7 +130,7 @@ work="$(mktemp -d)"
 awk '/^case / {keep=$2 ~ /^lectern_/} keep' tools/redstone-probe/layouts.txt > "$work/layouts.txt"
 tools/redstone-probe/run.sh "$work" "$work/layouts.txt"
 GLOWBERRY_REDSTONE_LAYOUTS="$work/layouts.txt" GLOWBERRY_REDSTONE_TRACE="$work/vanilla.txt" \
-  cargo test -p glowberry-server matches_vanilla_redstone_traces
+  cargo test -p glowberry-server --lib matches_vanilla_redstone_traces
 ```
 
 ## Moving pistons
@@ -184,7 +184,7 @@ work="$(mktemp -d)"
 awk '/^case / {keep=$2 ~ /^(shulker_|trapped_viewers|crafter_slots)/} keep' tools/redstone-probe/layouts.txt > "$work/layouts.txt"
 tools/redstone-probe/run.sh "$work" "$work/layouts.txt"
 GLOWBERRY_REDSTONE_LAYOUTS="$work/layouts.txt" GLOWBERRY_REDSTONE_TRACE="$work/vanilla.txt" \
-  cargo test -p glowberry-server matches_vanilla_redstone_traces
+  cargo test -p glowberry-server --lib matches_vanilla_redstone_traces
 ```
 
 ## Respawn anchors
@@ -198,7 +198,7 @@ work="$(mktemp -d)"
 awk '/^case / {keep = $2 == "anchor_charges"} keep' tools/redstone-probe/layouts.txt > "$work/anchor.txt"
 tools/redstone-probe/run.sh "$work" "$work/anchor.txt"
 GLOWBERRY_REDSTONE_LAYOUTS="$work/anchor.txt" GLOWBERRY_REDSTONE_TRACE="$work/vanilla.txt" \
-  cargo test -p glowberry-server matches_vanilla_redstone_traces
+  cargo test -p glowberry-server --lib matches_vanilla_redstone_traces
 ```
 
 ## Brewing stands
@@ -216,7 +216,7 @@ work="$(mktemp -d)"
 awk '/^case / { keep = $2 ~ /^brew_/ } keep' tools/redstone-probe/layouts.txt > "$work/layouts.txt"
 tools/redstone-probe/run.sh "$work" "$work/layouts.txt"
 GLOWBERRY_REDSTONE_LAYOUTS="$work/layouts.txt" GLOWBERRY_REDSTONE_TRACE="$work/vanilla.txt" \
-  cargo test -p glowberry-server matches_vanilla_redstone_traces
+  cargo test -p glowberry-server --lib matches_vanilla_redstone_traces
 ```
 
 ## Trace lines
@@ -297,7 +297,7 @@ work="$(mktemp -d)"
 awk '/^case / {keep = $2 ~ /^wind_/ || $2 == "thrown_dispensers" || $2 == "rocket_dispensers"} keep' tools/redstone-probe/layouts.txt > "$work/wind.txt"
 tools/redstone-probe/run.sh "$work" "$work/wind.txt"
 GLOWBERRY_REDSTONE_LAYOUTS="$work/wind.txt" GLOWBERRY_REDSTONE_TRACE="$work/vanilla.txt" \
-  cargo test -p glowberry-server matches_vanilla_redstone_traces
+  cargo test -p glowberry-server --lib matches_vanilla_redstone_traces
 ```
 
 A breeze's charge has a larger burst. Make its layouts from the same circuits.
