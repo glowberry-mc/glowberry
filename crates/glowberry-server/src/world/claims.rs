@@ -42,12 +42,17 @@ impl Claims {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn read(dir: &std::path::Path, dimension: super::Dimension) -> Self {
+    pub(super) fn read(
+        dir: &std::path::Path,
+        dimension: super::Dimension,
+        protect: impl FnOnce(&'static str),
+    ) -> Self {
         let path = dimension.folder(dir).join(FILE);
         match glowberry_anvil::world_state::read_saved_data(&path) {
             Ok(Some((data, _))) => Self::decode(&data),
             Ok(None) => Self::default(),
             Err(error) => {
+                protect(FILE);
                 tracing::warn!(%error, "could not read villager claims");
                 Self::default()
             }

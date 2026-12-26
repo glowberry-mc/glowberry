@@ -353,7 +353,7 @@ fn a_save_leaves_the_portal_list_to_the_io_thread() {
     drop(resume);
     stopping.join().unwrap();
 
-    let portals = Portals::read(&dir, Dimension::Overworld);
+    let portals = Portals::read(&dir, Dimension::Overworld, |_| {});
     for pos in [here(ORIGIN), there(ORIGIN)] {
         assert_eq!(portals.nearest(pos, 0), Some(pos));
     }
@@ -1694,4 +1694,83 @@ fn quiet_ticker_notes_neither_copy_nor_dirty_a_chunk() {
     assert!(!world.chunks[&ORIGIN].is_unsaved(world.game_time()));
     world.shutdown();
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn closing_releases_a_lock_even_if_a_child_inherited_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let lock = super::lock(dir.path()).unwrap();
+    let _child = lock.0.try_clone().unwrap();
+    drop(lock);
+    super::lock(dir.path()).unwrap();
+}
+
+#[test]
+fn unreadable_world_files_are_copied_once_at_first_replacement() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = Config {
+        inline_io: true,
+        ..flat(dir.path())
+    };
+    World::open(&config).unwrap().shutdown();
+    let folder = Dimension::Overworld.folder(dir.path());
+    let paths = [
+        dir.path().join("data/minecraft/game_rules.dat"),
+        dir.path().join("data/minecraft/world_clocks.dat"),
+        dir.path().join("data/minecraft/weather.dat"),
+        folder.join("data/glowberry/portals.dat"),
+        folder.join(super::claims::FILE),
+        folder.join(super::lodestones::FILE),
+    ];
+    for path in &paths {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, b"damaged").unwrap();
+    }
+    let mut world = World::open(&config).unwrap();
+    for path in &paths {
+        assert!(!path.with_extension("dat.unreadable-1").exists());
+    }
+    world.add_test_chunk(ORIGIN, 0);
+    world.set_block(here(ORIGIN), block::NETHER_PORTAL);
+    world.set_block(there(ORIGIN), block::LODESTONE);
+    world.save_claims(vec![[1, 2]]);
+    world.begin_save();
+    world.save_level_files();
+    world.shutdown();
+    for path in &paths {
+        assert_ne!(fs::read(path).unwrap(), b"damaged");
+        assert_eq!(
+            fs::read(path.with_extension("dat.unreadable-1")).unwrap(),
+            b"damaged",
+            "{path:?}"
+        );
+        assert!(!path.with_extension("dat.unreadable-2").exists());
+    }
+}
+
+#[test]
+fn a_failed_copy_keeps_the_unreadable_weather_file_guarded() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = Config {
+        inline_io: true,
+        ..flat(dir.path())
+    };
+    World::open(&config).unwrap().shutdown();
+    let path = dir.path().join("data/minecraft/weather.dat");
+    let target = dir.path().join("broken");
+    fs::create_dir(&target).unwrap();
+    fs::remove_file(&path).unwrap();
+    std::os::unix::fs::symlink(&target, &path).unwrap();
+    let mut world = World::open(&config).unwrap();
+    world.save_level_files();
+    world.flush_save().recv().unwrap();
+    assert_eq!(fs::read_link(&path).unwrap(), target);
+    fs::remove_dir(&target).unwrap();
+    fs::write(&target, b"original").unwrap();
+    world.shutdown();
+    assert_eq!(
+        fs::read(path.with_added_extension("unreadable-1")).unwrap(),
+        b"original"
+    );
+    assert!(WeatherData::read(dir.path()).unwrap().is_some());
 }

@@ -126,15 +126,19 @@ impl Board {
             .remove("DisplaySlots")
             .and_then(Tag::into_compound)
             .unwrap_or_default();
+        let mut unused = Vec::new();
         for mut entry in records(&mut data, "PlayerScores") {
             let Some(id) = entry.str("Objective").and_then(|s| board.objective(s)) else {
                 tracing::warn!(holder=?entry.str("Name"), objective=?entry.str("Objective"), "skipping score with missing objective");
+                unused.push(Tag::compound(entry));
                 continue;
             };
-            let Some(name) = entry.remove("Name").and_then(Tag::into_str) else {
+            if entry.str("Name").is_none() {
                 tracing::warn!(objective=?entry.str("Objective"), "skipping score with missing holder");
+                unused.push(Tag::compound(entry));
                 continue;
-            };
+            }
+            let name = entry.remove("Name").and_then(Tag::into_str).unwrap();
             entry.remove("Objective");
             let value = entry
                 .remove("Score")
@@ -171,6 +175,9 @@ impl Board {
                 Team { data }
             })
             .collect();
+        if !unused.is_empty() {
+            data.insert("PlayerScores", unused);
+        }
         board.extra = data;
         let bars = load(BARS, &mut board.bars_unreadable);
         for (key, tag) in bars.iter() {
@@ -223,6 +230,9 @@ impl Board {
                     entry.insert("Locked", !score.enabled);
                     scores.push(Tag::compound(entry));
                 }
+            }
+            if let Some(Tag::List(unused)) = data.remove("PlayerScores") {
+                scores.extend(unused.into_vec());
             }
             data.insert("PlayerScores", scores);
             write(FILE, data)

@@ -126,9 +126,13 @@ impl<T: Listed> List<T> {
 impl<T: Listed> List<T> {
     /// Fails only if the file as a whole can't be read.
     pub fn read(dir: &Path) -> Result<Self, String> {
+        Self::load(dir).map(Option::unwrap_or_default)
+    }
+
+    fn load(dir: &Path) -> Result<Option<Self>, String> {
         let bytes = match fs::read(dir.join(T::FILE)) {
             Ok(bytes) => bytes,
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Self::default()),
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(format!("can't read {}: {error}", T::FILE)),
         };
         let mut list = Self::default();
@@ -151,7 +155,7 @@ impl<T: Listed> List<T> {
             }
         }
         list.keep_last();
-        Ok(list)
+        Ok(Some(list))
     }
 
     fn keep_last(&mut self) {
@@ -176,8 +180,9 @@ impl<T: Listed> List<T> {
 
     /// Keeps the entries in use if the file can't be read.
     pub fn reload(&mut self, dir: &Path) {
-        match Self::read(dir) {
-            Ok(list) => *self = list,
+        match Self::load(dir) {
+            Ok(Some(list)) => *self = list,
+            Ok(None) => warn!("{} is missing, keeping the current list", T::FILE),
             Err(error) => {
                 warn!(
                     "{error}. Keeping the list as it was, the next change keeps a copy of the file"
@@ -191,12 +196,16 @@ impl<T: Listed> List<T> {
     pub fn save(&mut self, dir: Option<&Path>) {
         let Some(dir) = dir else { return };
         let path = dir.join(T::FILE);
+        if let Err(error) = crate::files::check_writable(&path) {
+            warn!(%error,"could not write {}", T::FILE);
+            return;
+        }
         let temp = path.with_extension("json.tmp");
         let written = serde_json::to_vec_pretty(self)
             .map_err(io::Error::from)
             .and_then(|bytes| fs::write(&temp, bytes));
         if written.is_ok() && self.unreadable {
-            if !keep_copy(&path) {
+            if !crate::files::keep_copy(&path) {
                 warn!("not saving the change to {}", T::FILE);
                 return;
             }
@@ -214,37 +223,6 @@ fn read_entry<T: Listed>(entry: &RawValue) -> Result<T, serde_json::Error> {
     let fields = serde_json::from_str::<BTreeMap<String, &RawValue>>(entry.get())
         .map_err(|_| serde_json::Error::custom("it is not an object"))?;
     T::deserialize(MapDeserializer::new(fields.into_iter()))
-}
-
-/// Keeps a file that is about to be replaced as `<name>.unreadable-1`, or the
-/// next free number, and logs it. A link needs no permission to read the file
-/// and leaves it in place until something is renamed over it. A symlink's
-/// target stays open to edits, so that is copied. False if the file would be
-/// lost.
-#[cfg(not(target_arch = "wasm32"))]
-fn keep_copy(path: &Path) -> bool {
-    let copy = (1..)
-        .map(|n| path.with_extension(format!("json.unreadable-{n}")))
-        .find(|copy| fs::symlink_metadata(copy).is_err())
-        .expect("a free name");
-    let kept = if path.is_symlink() {
-        fs::copy(path, &copy).map(drop).inspect_err(|_| {
-            // Half a copy is no use.
-            let _ = fs::remove_file(&copy);
-        })
-    } else {
-        fs::hard_link(path, &copy).or_else(|_| fs::rename(path, &copy))
-    };
-    let (from, to) = (path.display(), copy.display());
-    match kept {
-        Ok(()) => warn!("kept the unreadable {from} as {to}"),
-        Err(error) if error.kind() == ErrorKind::NotFound => {}
-        Err(error) => {
-            warn!(%error, "could not keep a copy of {from}");
-            return false;
-        }
-    }
-    true
 }
 
 /// Rewrites what vanilla also takes as JSON: a byte order mark, comments,

@@ -31,6 +31,8 @@ pub(super) struct EntityChunkState {
     /// A previous save may still contain live entities that have since left.
     saved_live: bool,
     failed: bool,
+    /// A failed read only needs probing while a live entity waits to unload.
+    probe: Option<Box<std::sync::mpsc::Receiver<bool>>>,
 }
 
 impl EntityChunkState {
@@ -56,6 +58,7 @@ impl Holds {
         players.iter().any(|p| p.view.contains(pos))
             || self.forced.holds(pos)
             || self.commands.iter().any(|view| view.contains(pos))
+            || entities.guide_view.is_some_and(|view| view.contains(pos))
             || entities.held_by_pearl(pos)
             || entities.exit_views().any(|view| view.contains(pos))
             || self.fight.is_some_and(|view| view.contains(pos))
@@ -297,7 +300,7 @@ impl Game {
         let holds = Holds {
             dimension,
             fight: self.fight_view(),
-            commands: commands.collect(),
+            commands: commands.chain(self.sleeping_joins()).collect(),
             crossings: std::mem::take(&mut self.crossings),
             travels: std::mem::take(&mut self.travels),
             forced: std::mem::take(&mut self.world.forced),
@@ -311,6 +314,21 @@ impl Game {
                 let [x, _, z] = self.entities.identity(self.entities.root(slot)).2;
                 !self.entities.removed(slot) && ChunkPos::containing(x, z) == pos
             })
+        });
+        unreadable.retain(|pos| {
+            if holds.contain(&self.players, &self.entities, *pos) || self.world.is_loading(*pos) {
+                return true;
+            }
+            let state = self.entity_chunks.get_mut(pos).unwrap();
+            if let Some(probe) = &state.probe {
+                match probe.try_recv() {
+                    Ok(true) => return false,
+                    Err(std::sync::mpsc::TryRecvError::Empty) => return true,
+                    _ => (),
+                }
+            }
+            state.probe = Some(Box::new(self.world.probe_entities(*pos)));
+            true
         });
         // An in-flight load may already have read this position. Wait for
         // it before letting go of anything that crossed into that chunk.

@@ -416,7 +416,8 @@ fn missing_objective_or_holder_does_not_prevent_saving_other_scores() {
     let saved = std::cell::OnceCell::new();
     board.save(|_, data| saved.set(data).unwrap());
     let scores = saved.get().unwrap().list("PlayerScores").unwrap();
-    assert_eq!(scores.len(), 1);
+    assert_eq!(scores.len(), 3);
+    assert_eq!(&scores[1..], data.list("PlayerScores").unwrap());
     let score = scores[0].as_compound().unwrap();
     assert_eq!(score.str("Name"), Some("alice"));
     assert_eq!(score.int("Score"), Some(7));

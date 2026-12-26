@@ -38,6 +38,8 @@ pub(super) struct Shared {
     dimensions: [Counts; 3],
     #[cfg(test)]
     failures: [Failures; 3],
+    #[cfg(test)]
+    pub(super) after_write: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 /// What a test makes go wrong.
@@ -160,6 +162,11 @@ impl Homes {
         counts.queued -= usize::from(ended_pass);
         counts.left = left;
         counts.unwritten = unwritten;
+    }
+
+    #[cfg(test)]
+    pub fn observe_writes(&self, check: impl Fn() + Send + Sync + 'static) {
+        self.lock().after_write = Some(Arc::new(check));
     }
 
     /// Makes this dimension's entity chunks fail to read or write from now on.

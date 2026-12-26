@@ -1174,32 +1174,98 @@ fn a_mount_that_is_live_in_another_dimension_is_not_restored() {
     }
 }
 
-struct Random(u64);
-
-impl Random {
-    fn below(&mut self, bound: usize) -> usize {
-        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1);
-        (self.0 >> 33) as usize % bound
-    }
+#[derive(Clone, Copy, Debug)]
+enum Action {
+    Summon,
+    Remove,
+    Move,
+    Cross,
+    Load,
+    Request,
+    Hold(bool),
+    Save,
+    Flush,
+    Fail(bool, bool),
+    Unload,
 }
 
-/// Mobs come, go, move and change dimension around two chunks in each of two
-/// dimensions, while those load, unload and save in any order and some
-/// reads and writes fail. Whenever the IO threads have caught up, every live mob that
-/// was ever saved has to be on disk, and a load may never add one that is
-/// live or gone.
+#[derive(Clone, Copy, Debug)]
+struct Step {
+    dimension: Dimension,
+    spot: usize,
+    pick: usize,
+    action: Action,
+    drain: bool,
+}
+
+/// Each completed write is a possible kill. Even a save which has only
+/// written one dimension must leave a copy of every surviving saved pig.
 #[test]
 fn no_order_of_events_loses_or_doubles_an_entity() {
+    use Action::*;
     let template = world("model");
     blank(&template, Dimension::Overworld);
     blank(&template, Dimension::Nether);
-    for seed in 1..=3 {
-        let dir = killed(&template);
-        model(&dir, seed);
-    }
+    crate::checks::compare(
+        1..4,
+        |rng| {
+            let mut steps = Vec::new();
+            // Two independent handovers behind one unreadable chunk. Neither
+            // pig has a copy elsewhere that could disguise a dropped write.
+            let dimension = Dimension::ALL[rng.below(2) as usize];
+            let spot = rng.below(2) as usize;
+            for action in [
+                Fail(true, false),
+                Summon,
+                Unload,
+                Summon,
+                Unload,
+                Fail(false, false),
+                Load,
+                Flush,
+            ] {
+                steps.push(Step {
+                    dimension,
+                    spot,
+                    pick: 0,
+                    action,
+                    drain: true,
+                });
+            }
+            for _ in 0..150 {
+                let action = match rng.below(13) {
+                    0 | 1 => Summon,
+                    2 => Remove,
+                    3 | 4 => Move,
+                    5 => Cross,
+                    6 => Load,
+                    7 => Request,
+                    8 => Hold(rng.below(2) == 0),
+                    9 => Save,
+                    10 => Flush,
+                    11 => Fail(rng.below(3) == 0, rng.below(2) == 0),
+                    _ => Unload,
+                };
+                steps.push(Step {
+                    dimension: Dimension::ALL[rng.below(2) as usize],
+                    spot: rng.below(2) as usize,
+                    pick: rng.below(256) as usize,
+                    action,
+                    drain: rng.below(4) != 0,
+                });
+            }
+            steps
+        },
+        |_| vec![],
+        |steps| {
+            model(&killed(&template), steps);
+            Ok(())
+        },
+    );
 }
 
-fn model(dir: &TestWorld, seed: u64) {
+fn model(dir: &TestWorld, steps: &[Step]) {
+    use Action::*;
     use std::collections::{BTreeMap, BTreeSet};
     const SPOTS: [[f64; 3]; 2] = [HERE, BESIDE];
     const BOTH: [Dimension; 2] = [Dimension::Overworld, Dimension::Nether];
@@ -1211,81 +1277,98 @@ fn model(dir: &TestWorld, seed: u64) {
                 .fail(Failures::default());
         }
     };
-    let mut game = open(dir);
-    let mut random = Random(seed);
+    let mut game = open_game(&dir.0);
+    let kills = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let record = kills.clone();
+    let path = dir.0.clone();
+    game.world.homes().observe_writes(move || {
+        let mut disk = BTreeSet::new();
+        for dimension in BOTH {
+            for pos in EITHER {
+                disk.extend(stored_in(&dimension.folder(&path).join("entities"), pos));
+            }
+        }
+        record.lock().unwrap().push(disk);
+    });
     let mut homes = BTreeMap::<u32, (Dimension, ChunkPos)>::new();
     let mut saved = BTreeSet::new();
-    let mut log = Vec::new();
-    for step in 0..150 {
-        let dimension = BOTH[random.below(2)];
-        let spot = random.below(2);
+    for (
+        step,
+        &Step {
+            dimension,
+            spot,
+            pick,
+            action,
+            drain: flush,
+        },
+    ) in steps.iter().enumerate()
+    {
         let (pos, chunk) = (SPOTS[spot], EITHER[spot]);
         game.enter(dimension);
         let ids = live(&game);
-        let id = (!ids.is_empty()).then(|| ids[random.below(ids.len().max(1))]);
-        let action = random.below(13);
-        log.push((step, action, dimension, spot, id));
+        let id = ids.get(pick % ids.len().max(1)).copied();
         match (action, id) {
-            (0 | 1, _) => {
-                pig(&mut game, step + 1, pos);
+            (Summon, _) => {
+                pig(&mut game, step as i32 + 1, pos);
                 homes.insert(step as u32 + 1, (dimension, chunk));
             }
-            (2, Some(id)) => {
+            (Remove, Some(id)) => {
                 remove(&mut game, id.into());
                 homes.remove(&id);
             }
-            (3 | 4, Some(id)) => {
+            (Move, Some(id)) => {
                 move_pig(&mut game, id.into(), pos);
                 homes.insert(id, (dimension, chunk));
             }
-            (5, Some(id)) => {
+            (Cross, Some(id)) => {
                 let to = BOTH[usize::from(dimension == BOTH[0])];
                 cross(&mut game, id.into(), to, pos);
                 homes.insert(id, (to, chunk));
             }
-            (6, _) => load(&mut game, chunk),
-            (7, _) if game.world.loaded(chunk).is_none() && !game.world.is_loading(chunk) => {
+            (Load, _) => load(&mut game, chunk),
+            (Request, _) if game.world.loaded(chunk).is_none() && !game.world.is_loading(chunk) => {
                 read_ahead(&mut game, chunk);
             }
-            (8, _) => {
+            (Hold(held), _) => {
                 game.travels.clear();
-                if random.below(2) == 0 {
+                if held {
                     hold(&mut game, dimension, chunk);
                 }
             }
-            (9, _) => game.save(),
-            (10, _) => {
+            (Save, _) => game.save(),
+            (Flush, _) => {
                 disk_works(&game);
                 game.save_and_flush();
                 let disk: BTreeMap<_, _> = on_disk(dir)
                     .into_iter()
                     .map(|(dimension, pos, id)| (id, (dimension, pos)))
                     .collect();
-                assert_eq!(disk, homes, "seed {seed}: {log:?}");
-                assert_eq!(on_disk(dir).len(), homes.len(), "seed {seed}: {log:?}");
+                assert_eq!(disk, homes);
+                assert_eq!(on_disk(dir).len(), homes.len());
                 assert_eq!(game.world.homes().outstanding(), [0; 3]);
             }
-            (11, _) => game.world.homes().fail(Failures {
-                reads: random.below(3) == 0,
-                writes: random.below(2) == 0,
-            }),
-            _ => game.unload_chunks(),
+            (Fail(reads, writes), _) => game.world.homes().fail(Failures { reads, writes }),
+            (Unload, _) => game.unload_chunks(),
+            _ => (),
         }
-        // Sometimes the next step overtakes the IO threads.
-        if random.below(4) != 0 {
+        if flush {
             drain(&mut game);
-            let disk: BTreeSet<_> = on_disk(dir).into_iter().map(|(.., id)| id).collect();
-            saved.extend(&disk);
+        }
+        for disk in std::mem::take(&mut *kills.lock().unwrap()) {
             saved.retain(|id| homes.contains_key(id));
-            let lost: Vec<_> = saved.difference(&disk).collect();
-            assert!(lost.is_empty(), "seed {seed} lost {lost:?}: {log:?}");
+            assert!(
+                saved.is_subset(&disk),
+                "step {step} lost {:?}",
+                saved.difference(&disk)
+            );
+            saved.extend(disk);
         }
         for dimension in BOTH {
             game.enter(dimension);
             let ids = live(&game);
             let once = ids.windows(2).all(|pair| pair[0] != pair[1]);
             let expected = |id| homes.get(id).is_some_and(|home| home.0 == dimension);
-            assert!(once && ids.iter().all(expected), "seed {seed}: {log:?}");
+            assert!(once && ids.iter().all(expected));
         }
     }
     // Everything comes back once, first here and then after a restart. A chunk
@@ -1299,8 +1382,8 @@ fn model(dir: &TestWorld, seed: u64) {
     for restart in [false, true] {
         if restart {
             game.shutdown();
-            assert_eq!(on_disk(dir).len(), homes.len(), "seed {seed}: {log:?}");
-            game = open(dir);
+            assert_eq!(on_disk(dir).len(), homes.len());
+            game = open_game(&dir.0);
         }
         for dimension in BOTH {
             game.enter(dimension);
@@ -1309,8 +1392,51 @@ fn model(dir: &TestWorld, seed: u64) {
             }
             let expected = homes.iter().filter(|(_, home)| home.0 == dimension);
             let expected: Vec<_> = expected.map(|(&id, _)| id).collect();
-            assert_eq!(live(&game), expected, "seed {seed}: {log:?}");
+            assert_eq!(live(&game), expected);
         }
     }
     game.shutdown();
+}
+
+#[test]
+fn a_guide_keeps_its_landmark_and_entities_together() {
+    let dir = world("guide");
+    let mut game = open_game(&dir.0);
+    load(&mut game, FAR);
+    pig(&mut game, 1, HERE);
+    game.entities.guide_view = crate::world::MapSearch::loading(FAR).load_view();
+    game.unload_chunks();
+    assert_eq!(live(&game), [1]);
+    assert!(game.world.loaded(FAR).is_some());
+    game.entities.guide_view = None;
+    game.unload_chunks();
+    assert!(game.entities.is_empty());
+    game.shutdown();
+}
+
+#[test]
+fn a_repaired_nether_chunk_takes_its_pig_without_a_player_returning() {
+    let dir = world("nether-repair");
+    blank(&dir, Dimension::Nether);
+    let mut game = open_game(&dir.0);
+    game.enter(Dimension::Nether);
+    game.world.homes().fail(Failures {
+        reads: true,
+        writes: false,
+    });
+    load(&mut game, FAR);
+    pig(&mut game, 1, HERE);
+    game.unload_chunks();
+    drain(&mut game);
+    game.world.homes().fail(Failures::default());
+    let mut wait = Wait::new("repaired chunk to take its pig");
+    while !game.entities.is_empty() {
+        game.unload_chunks();
+        drain(&mut game);
+        wait.on_world(&game.world);
+    }
+    assert!(game.entity_chunks.is_empty());
+    assert!(game.world.homes().is_settled());
+    game.shutdown();
+    assert_eq!(revisit(&dir, Dimension::Nether), [1]);
 }

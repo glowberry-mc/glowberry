@@ -1079,21 +1079,21 @@ mod tests {
     #[test]
     fn a_file_that_cannot_be_opened_is_never_lost() {
         for file in FILES {
-            for folder in [true, false] {
+            for mode in [None, Some(0o000), Some(0o200)] {
                 let dir = tempfile::tempdir().unwrap();
                 let path = dir.path().join(file);
-                if folder {
-                    fs::create_dir(&path).unwrap();
-                } else {
+                if let Some(_mode) = mode {
                     fs::write(&path, good(file)).unwrap();
                     #[cfg(unix)]
                     {
                         use std::os::unix::fs::PermissionsExt;
-                        fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+                        fs::set_permissions(&path, fs::Permissions::from_mode(_mode)).unwrap();
                     }
                     if fs::read(&path).is_ok() {
                         continue; // Nothing stops root.
                     }
+                } else {
+                    fs::create_dir(&path).unwrap();
                 }
                 let lists = AdminLists::load(dir.path(), true);
                 if [BANNED_PLAYERS_FILE, BANNED_IPS_FILE].contains(&file) {
@@ -1104,7 +1104,16 @@ mod tests {
                 assert!(lists.check_login(Uuid::from_u128(1), LOCAL).is_err());
                 change(&mut lists);
                 let copy = dir.path().join(format!("{file}.unreadable-1"));
-                assert_eq!(copy.is_dir(), folder);
+                #[cfg(unix)]
+                if mode == Some(0) {
+                    use std::os::unix::fs::PermissionsExt;
+                    assert!(!copy.exists());
+                    assert!(path.metadata().unwrap().permissions().readonly());
+                    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+                    assert_eq!(fs::read_to_string(path).unwrap(), good(file));
+                    continue;
+                }
+                assert_eq!(copy.is_dir(), mode.is_none());
                 assert!(copy.exists());
                 assert_eq!(
                     listed(&AdminLists::load(dir.path(), true).unwrap(), file),
@@ -1181,11 +1190,31 @@ mod tests {
     }
 
     #[test]
+    fn read_only_lists_survive_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        for file in FILES {
+            let path = dir.path().join(file);
+            fs::write(&path, "[]").unwrap();
+            let mut mode = fs::metadata(&path).unwrap().permissions();
+            mode.set_readonly(true);
+            fs::set_permissions(&path, mode).unwrap();
+        }
+        let mut lists = AdminLists::load(dir.path(), true).unwrap();
+        change(&mut lists);
+        for file in FILES {
+            assert_eq!(fs::read(dir.path().join(file)).unwrap(), b"[]", "{file}");
+        }
+    }
+
+    #[test]
     fn a_failed_reload_keeps_the_whitelist() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(WHITELIST_FILE);
         fs::write(&path, good(WHITELIST_FILE)).unwrap();
         let mut lists = AdminLists::load(dir.path(), true).unwrap();
+        fs::remove_file(&path).unwrap();
+        lists.reload_whitelist();
+        assert_eq!(listed(&lists, WHITELIST_FILE), [1, 2, 3]);
         fs::write(&path, "[{").unwrap();
         lists.reload_whitelist();
         assert_eq!(listed(&lists, WHITELIST_FILE), [1, 2, 3]);

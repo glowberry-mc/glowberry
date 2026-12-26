@@ -245,6 +245,13 @@ impl EntityStorage {
         Ok(Some((chunk, bytes)))
     }
 
+    pub fn readable(&mut self, pos: ChunkPos) -> bool {
+        if self.unwritten.contains_key(&pos) && !self.retry_chunk(pos) {
+            return false;
+        }
+        self.read_chunk(pos).is_ok()
+    }
+
     pub fn load(&mut self, pos: ChunkPos) -> Result<Option<Box<EntityRead>>, ()> {
         // A finished chunk can come back between a pass's writes.
         if let Some(pass) = &mut self.pass
@@ -578,6 +585,10 @@ impl EntityStorage {
         if written.is_err() {
             self.unwritten.insert(pos, Unwritten::Chunk(nbt));
             return written;
+        }
+        #[cfg(test)]
+        if let Some(check) = self.homes.lock().after_write.clone() {
+            check();
         }
         self.unwritten.remove(&pos);
         self.homes.lock().settle(&here, self.seen);

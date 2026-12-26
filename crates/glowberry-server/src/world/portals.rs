@@ -39,8 +39,11 @@ fn is_portal(state: BlockState) -> bool {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+pub(super) const FILE: &str = "data/glowberry/portals.dat";
+
+#[cfg(not(target_arch = "wasm32"))]
 fn path(world: &Path, dimension: Dimension) -> PathBuf {
-    dimension.folder(world).join("data/glowberry/portals.dat")
+    dimension.folder(world).join(FILE)
 }
 
 /// Where worlds made before the rename kept the list. It is read when the
@@ -76,10 +79,10 @@ impl Portals {
     /// the rename has only the old file: that is read, and the next save
     /// writes the new one.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn read(world: &Path, dimension: Dimension) -> Self {
+    pub fn read(world: &Path, dimension: Dimension, protect: impl FnOnce(&'static str)) -> Self {
         let mut path = path(world, dimension);
         let mut legacy = false;
-        if !path.exists() {
+        if matches!(path.try_exists(), Ok(false)) {
             let old = legacy_path(world, dimension);
             if old.exists() {
                 path = old;
@@ -90,6 +93,9 @@ impl Portals {
             Ok(file) => file,
             Err(e) if e.kind() == ErrorKind::NotFound => return Self::default(),
             Err(e) => {
+                if !legacy {
+                    protect(FILE);
+                }
                 tracing::warn!("can't open {}: {e}", path.display());
                 return Self::default();
             }
@@ -101,7 +107,12 @@ impl Portals {
                 portals = Self::from_blocks(blocks.unwrap_or_default());
                 portals.unsaved = legacy;
             }
-            Err(e) => tracing::warn!("can't read {}: {e}", path.display()),
+            Err(e) => {
+                if !legacy {
+                    protect(FILE);
+                }
+                tracing::warn!("can't read {}: {e}", path.display());
+            }
         }
         portals
     }
@@ -257,10 +268,10 @@ mod tests {
         portals.block_changed(pos, block::AIR, block::NETHER_PORTAL);
         write(&dir, Dimension::Nether, portals.take_unsaved().unwrap());
         assert_eq!(portals.take_unsaved(), None);
-        let read = Portals::read(&dir, Dimension::Nether);
+        let read = Portals::read(&dir, Dimension::Nether, |_| {});
         assert_eq!(read.nearest(pos, 0), Some(pos));
         assert!(
-            Portals::read(&dir, Dimension::Overworld)
+            Portals::read(&dir, Dimension::Overworld, |_| {})
                 .nearest(pos, 0)
                 .is_none()
         );
@@ -280,14 +291,14 @@ mod tests {
         fs::create_dir_all(old.parent().unwrap()).unwrap();
         fs::rename(&new, &old).unwrap();
 
-        let mut read = Portals::read(&dir, Dimension::Nether);
+        let mut read = Portals::read(&dir, Dimension::Nether, |_| {});
         assert_eq!(read.nearest(pos, 0), Some(pos));
         // The next save writes the new file only.
         write(&dir, Dimension::Nether, read.take_unsaved().unwrap());
         assert!(new.exists());
         fs::remove_file(&old).unwrap();
         assert_eq!(
-            Portals::read(&dir, Dimension::Nether).nearest(pos, 0),
+            Portals::read(&dir, Dimension::Nether, |_| {}).nearest(pos, 0),
             Some(pos)
         );
         let _ = fs::remove_dir_all(&dir);
