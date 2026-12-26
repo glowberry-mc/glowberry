@@ -95,6 +95,9 @@ pub struct Behaviour<W: Host> {
     /// whether a piston moved it. Only writes that notify neighbours, or a
     /// piston's, get here.
     pub after_replacement: fn(&mut BlockWorld<'_, W>, BlockPos, BlockState, bool),
+    /// The old block must notify its support even when a command defers
+    /// the neighbours of the edited position.
+    pub notify_support_on_edit: bool,
     /// Lets blocks that connect diagonally reshape, as redstone wire does up
     /// and down steps. Takes the write's flags and remaining ripple budget.
     pub reshape_diagonals: fn(&mut BlockWorld<'_, W>, BlockPos, BlockState, u32, u32),
@@ -199,6 +202,7 @@ impl<W: Host> Behaviour<W> {
         schedule_neighbour_ticks: |_, _| {},
         scheduled_tick: |_, _, _| {},
         after_replacement: |_, _, _, _| {},
+        notify_support_on_edit: false,
         reshape_diagonals: |_, _, _, _, _| {},
         power: |_, _, _, _| 0,
         strong_power: |_, _, _, _| 0,

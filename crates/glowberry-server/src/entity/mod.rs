@@ -909,7 +909,9 @@ impl Entities {
             ARROWS => self.arrow(slot).on_ground,
             FALLING_BLOCKS => self.falling_block(slot).on_ground,
             TNT => self.tnt(slot).on_ground,
-            FRAMES | PAINTINGS | FANGS | OMINOUS_ITEMS => false,
+            FRAMES => self.frame(slot).on_ground,
+            PAINTINGS => self.painting(slot).on_ground,
+            FANGS | OMINOUS_ITEMS => false,
             CRYSTALS => self.crystal(slot).on_ground,
             CARTS => self.cart(slot).on_ground,
             BOATS => self.boat(slot).on_ground,
@@ -1557,8 +1559,8 @@ impl Entities {
             CRYSTALS => self.crystal(slot).rotation,
             EYES => self.eye(slot).rotation,
             FANGS => [self.fangs(slot).yaw, 0.],
-            FRAMES => self.frame(slot).rotation(),
-            PAINTINGS => self.painting(slot).rotation(),
+            FRAMES => self.frame(slot).rotation,
+            PAINTINGS => self.painting(slot).rotation,
             CLOUDS | BOBBERS | OMINOUS_ITEMS => [0.; 2],
             _ => [self.mob(slot).yaw, self.mob(slot).pitch],
         }
@@ -1590,8 +1592,9 @@ impl Entities {
             CRYSTALS => self.crystal_mut(slot).rotation = rotation,
             EYES => self.eye_mut(slot).rotation = rotation,
             FANGS => self.fangs_mut(slot).yaw = rotation[0],
-            // Paintings and frames look the way they hang.
-            FRAMES | PAINTINGS | CLOUDS | BOBBERS | OMINOUS_ITEMS => {}
+            FRAMES => self.frame_mut(slot).rotation = rotation,
+            PAINTINGS => self.painting_mut(slot).rotation = rotation,
+            CLOUDS | BOBBERS | OMINOUS_ITEMS => {}
             _ => {
                 let mob = self.mob_mut(slot);
                 [mob.yaw, mob.pitch] = rotation;
@@ -1604,6 +1607,8 @@ impl Entities {
     /// Calls it on the ground until its next tick finds out.
     pub(crate) fn ground(&mut self, slot: Slot) {
         match slot.pool() {
+            FRAMES => self.frame_mut(slot).on_ground = true,
+            PAINTINGS => self.painting_mut(slot).on_ground = true,
             ITEMS => self.item_mut(slot).on_ground = true,
             ORBS => self.orb_mut(slot).on_ground = true,
             ARROWS => self.arrow_mut(slot).on_ground = true,
@@ -1620,8 +1625,6 @@ impl Entities {
             | ICE_BALLS..=WIND_CHARGES
             | EYES
             | FANGS
-            | FRAMES
-            | PAINTINGS
             | CLOUDS
             | BOBBERS
             | OMINOUS_ITEMS => {}

@@ -360,7 +360,7 @@ impl Maps {
                     })
                 })
         {
-            let [yaw, pitch] = frame.rotation();
+            let [yaw, pitch] = crate::entity::frame::Frame::aligned(frame.face);
             let rotation = if pitch == 0. { yaw as i32 } else { 270 };
             let marker = Compound::new()
                 .with("entity_id", frame.id)

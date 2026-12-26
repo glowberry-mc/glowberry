@@ -317,7 +317,7 @@ impl Entities {
             }
             (StoredEntity::Painting(old), StoredEntity::Painting(new)) => {
                 let live = self.painting_mut(slot);
-                take!(live, old, new; anchor, face);
+                take!(live, old, new; anchor, face, rotation, velocity, on_ground);
                 if changed("variant") {
                     live.variant = new.variant;
                 }
@@ -330,7 +330,7 @@ impl Entities {
             }
             (StoredEntity::Frame(old), StoredEntity::Frame(new)) => {
                 let live = self.frame_mut(slot);
-                take!(live, old, new; anchor, face, turn, chance, fixed, invisible);
+                take!(live, old, new; anchor, face, turn, chance, fixed, invisible, rotation, velocity, on_ground);
                 if changed("Item") {
                     live.item = new.item;
                 }

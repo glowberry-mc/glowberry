@@ -102,13 +102,16 @@ impl Game {
 
     /// A sound one of these makes, unless it is `Silent`.
     pub(super) fn fixture_sound(&mut self, slot: Slot, action: &str) {
+        self.fixture_sound_at(slot, action, self.entities.identity(slot).2);
+    }
+
+    pub(super) fn fixture_sound_at(&mut self, slot: Slot, action: &str, pos: [f64; 3]) {
         let (kind, extra) = self.entities.saved_fields(slot);
         if extra.and_then(|data| data.bool("Silent")) == Some(true) {
             return;
         }
         let kind = kind.strip_prefix("minecraft:").unwrap_or(kind);
         let name = format!("minecraft:entity.{kind}.{action}");
-        let pos = self.entities.identity(slot).2;
         self.entity_sound_from(name.as_str(), pos, 1., 1., NEUTRAL);
     }
 

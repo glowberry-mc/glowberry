@@ -52,15 +52,15 @@ pub struct Painting {
     pub face: Direction,
     pub variant: Variant,
     pub support_ticks: u8,
+    pub on_ground: bool,
+    pub rotation: [f32; 2],
+    /// Saved after a pull, without moving the anchor.
+    pub velocity: [f64; 3],
     pub removed: bool,
     pub saved: SavedFields,
 }
 
 impl Painting {
-    pub fn rotation(&self) -> [f32; 2] {
-        [f32::from(self.facing()) * 90., 0.]
-    }
-
     pub fn facing(&self) -> u8 {
         FACES.iter().position(|&f| f == self.face).unwrap() as u8
     }

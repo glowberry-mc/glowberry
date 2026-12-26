@@ -14,6 +14,10 @@ pub struct Frame {
     pub item: ItemStack,
     pub turn: i8,
     pub support_ticks: u8,
+    pub on_ground: bool,
+    pub rotation: [f32; 2],
+    /// Saved after a pull, without moving the anchor.
+    pub velocity: [f64; 3],
     pub chance: f32,
     pub fixed: bool,
     pub invisible: bool,
@@ -46,8 +50,8 @@ impl Frame {
         std::array::from_fn(|i| f64::from(block[i]) + 0.5 - f64::from(normal[i]) * 0.46875)
     }
 
-    pub fn rotation(&self) -> [f32; 2] {
-        match self.face {
+    pub fn aligned(face: Direction) -> [f32; 2] {
+        match face {
             Direction::North => [180., 0.],
             Direction::East => [270., 0.],
             Direction::South => [0., 0.],

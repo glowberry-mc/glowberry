@@ -510,7 +510,7 @@ impl MovingNbt for MovingBlock {
             "blockState",
             crate::world::block_entry(self.state).into_tag(),
         );
-        nbt.insert("facing", facing.unwrap_or(0) as i32);
+        nbt.insert("facing", facing.unwrap_or(0) as i8);
         // Vanilla resumes at the start of the last half step.
         nbt.insert("progress", f32::from(self.saved_steps) / 2.0);
         nbt.insert("extending", i8::from(self.extending));
@@ -1232,6 +1232,19 @@ mod tests {
     use glowberry_data::ItemId;
 
     use super::*;
+
+    #[test]
+    fn moving_pistons_read_both_direction_widths_and_write_a_byte() {
+        for facing in [Tag::Byte(5), Tag::Int(5)] {
+            let data = Compound::new()
+                .with("blockState", "minecraft:stone")
+                .with("facing", facing);
+            let moving = MovingBlock::from_nbt(&data).unwrap();
+            let mut saved = Compound::new();
+            moving.write_nbt(&mut saved);
+            assert_eq!(saved.get("facing"), Some(&Tag::Byte(5)));
+        }
+    }
 
     #[test]
     fn shulker_keeps_name_lock_contents_and_pending_loot_when_replaced() {

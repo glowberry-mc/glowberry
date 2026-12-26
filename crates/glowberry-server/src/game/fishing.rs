@@ -2,7 +2,7 @@
 //! repeat, so a reused pool slot cannot inherit another entity's line.
 
 use bytes::Bytes;
-use glowberry_data::{Aabb, BlockState, EntityTypeId, StaticRegistry, enchantments::ValueKind};
+use glowberry_data::{Aabb, EntityTypeId, StaticRegistry, enchantments::ValueKind};
 use glowberry_protocol::{
     encode,
     packets::{
@@ -28,7 +28,10 @@ use crate::{
 };
 
 /// Where a hook is heard to land, and the block it struck if it was one.
-type Landing = ([f64; 3], Option<BlockState>);
+enum Landing {
+    Body([f64; 3]),
+    Block(BlockPos, f64),
+}
 
 const ROD: &str = "minecraft:fishing_rod";
 
@@ -66,6 +69,13 @@ impl Game {
         if let Some(id) = player.bobber.take()
             && let Some(slot) = self.entities.by_id(id.get())
         {
+            self.world.caused_event(
+                &self.rules,
+                glowberry_data::game_event::ITEM_INTERACT_FINISH,
+                pos,
+                player.sneaking,
+                player.cause(),
+            );
             let cost = self.reel(index, slot, hand_slot);
             self.entities.bobber_mut(slot).removed = true;
             self.damage_held_item(index, packet.hand == Hand::Off, cost);
@@ -197,6 +207,10 @@ impl Game {
             let item = self.entities.item_mut(slot);
             item.sync.urgent = true;
             (&mut item.vel, 3)
+        } else if slot.pool() == crate::entity::FRAMES {
+            (&mut self.entities.frame_mut(slot).velocity, 5)
+        } else if slot.pool() == crate::entity::PAINTINGS {
+            (&mut self.entities.painting_mut(slot).velocity, 5)
         } else {
             // The rod wears even if what it caught stays put.
             return if slot.is_fixture() { 5 } else { 0 };
@@ -234,17 +248,29 @@ impl Game {
             return;
         }
         if let Some(target) = hook.target() {
-            let body = self
+            let attach = |bounds: Aabb| {
+                std::array::from_fn(|i| {
+                    bounds.min[i] + (bounds.max[i] - bounds.min[i]) * if i == 1 { 0.8 } else { 0.5 }
+                })
+            };
+            let point = self
                 .entities
                 .by_id(target)
-                .and_then(|at| self.entities.bounds(at))
+                .and_then(|at| {
+                    let mut point = attach(self.entities.bounds(at)?);
+                    // Hanging entities use their nominal half-block height above the anchor.
+                    if matches!(at.pool(), crate::entity::FRAMES | crate::entity::PAINTINGS) {
+                        point[1] = self.entities.identity(at).2[1] + 0.4;
+                    }
+                    Some(point)
+                })
                 .or_else(|| {
                     self.players
                         .iter()
                         .find(|p| p.entity_id == target && hookable(p))
-                        .map(Player::hitbox)
+                        .map(|player| attach(player.hitbox()))
                 });
-            self.entities.bobber_mut(slot).follow(body);
+            self.entities.bobber_mut(slot).follow(point);
         } else {
             let at = block_at(before);
             let above = BlockPos::new(at.x, at.y + 1, at.z);
@@ -264,6 +290,14 @@ impl Game {
                 (target, landing) = (None, None);
                 self.entities.bobber_mut(slot).bounce();
             }
+            if let Some(Landing::Block(_, fraction)) = &landing
+                && *fraction > 0.0
+            {
+                // The remaining speed is the squared distance to the face.
+                let velocity = &mut self.entities.bobber_mut(slot).velocity;
+                let scale = length_squared(*velocity).sqrt() * fraction * fraction;
+                *velocity = velocity.map(|v| v * scale);
+            }
             let rain = self.world.rains_at(above)
                 && self.world.precipitation_at_surface(at) == Some(Precipitation::Rain);
             let sky = self.world.sees_sky(above);
@@ -274,7 +308,11 @@ impl Game {
             {
                 self.fishing_ripple(id, before, ripple);
             }
-            if let Some((at, struck)) = landing {
+            if let Some(landing) = landing {
+                let (at, struck) = match landing {
+                    Landing::Body(point) => (point, None),
+                    Landing::Block(pos, _) => (centre(pos), Some(self.world.block(pos))),
+                };
                 let event = glowberry_data::game_event::PROJECTILE_LAND;
                 self.world.game_event(&self.rules, event, at, false, struck);
             }
@@ -304,7 +342,7 @@ impl Game {
             .then(|| ray.collision_face(&self.world))
             .flatten();
         let mut stop = wall.map_or(1.0, |(_, _, t)| t);
-        let landing = wall.map(|(at, ..)| (centre(at), Some(self.world.block(at))));
+        let landing = wall.map(|(at, _, fraction)| Landing::Block(at, fraction));
         let mut result = (None, landing);
         // The third flight tick is the first with extra reach. Only completed ticks count here.
         let margin = f64::from((f32::from(hook.ticks.saturating_sub(1)) / 20.0).min(0.3));
@@ -320,7 +358,7 @@ impl Game {
                 && t <= stop
             {
                 stop = t;
-                result = (Some(id), Some((ray.point(t), None)));
+                result = (Some(id), Some(Landing::Body(ray.point(t))));
             }
         };
         for player in self.players.iter().filter(|p| hookable(p)) {

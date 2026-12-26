@@ -365,7 +365,6 @@ impl Game {
                 || player.sleep.bed.is_some()
                 || (!horse && saddle.is_empty())
                 || mob.ty.is_food(tool.item())
-                || player.controls.vehicle != 0
             {
                 return false;
             }

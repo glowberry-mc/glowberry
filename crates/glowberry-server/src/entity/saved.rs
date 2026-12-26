@@ -1144,11 +1144,15 @@ fn read_painting(nbt: &Compound, base: Base) -> Option<Painting> {
     if variant.is_none() && name.is_some_and(|name| name.contains(':')) {
         return None;
     }
+    let facing = (nbt.byte("facing").unwrap_or(0) % 4).unsigned_abs();
     Some(Painting {
         id: 0,
         uuid: base.uuid,
         anchor: fixture_block(nbt, base.pos),
-        face: painting::FACES[usize::from((nbt.byte("facing").unwrap_or(0) % 4).unsigned_abs())],
+        face: painting::FACES[usize::from(facing)],
+        velocity: base.velocity,
+        on_ground: base.on_ground,
+        rotation: [f32::from(facing) * 90., base.rotation[1]],
         variant: variant.unwrap_or_else(painting::Variant::first),
         support_ticks: 0,
         removed: false,
@@ -1199,9 +1203,9 @@ fn write_painting(p: Painting) -> Compound {
     let mut nbt = Base {
         uuid: p.uuid,
         pos: p.position(),
-        velocity: [0.; 3],
-        rotation: [f32::from(facing) * 90., 0.],
-        on_ground: false,
+        velocity: p.velocity,
+        rotation: p.rotation,
+        on_ground: p.on_ground,
     }
     .write(painting::NAME, p.saved);
     nbt.remove("Health");
@@ -1416,11 +1420,15 @@ fn write_stand(stand: Stand) -> Compound {
 fn read_frame(nbt: &Compound, base: Base) -> Option<super::frame::Frame> {
     use glowberry_protocol::packets::block::DIRECTIONS_3D;
     let facing = nbt.byte("Facing").unwrap_or(0) % 6;
+    let face = DIRECTIONS_3D[usize::from(facing.unsigned_abs())];
     Some(super::frame::Frame {
         id: 0,
         uuid: base.uuid,
         anchor: fixture_block(nbt, base.pos),
-        face: DIRECTIONS_3D[usize::from(facing.unsigned_abs())],
+        face,
+        velocity: base.velocity,
+        on_ground: base.on_ground,
+        rotation: super::frame::Frame::aligned(face),
         glow: nbt.str("id")? == "minecraft:glow_item_frame",
         item: nbt
             .compound("Item")
@@ -1453,9 +1461,9 @@ fn write_frame(frame: super::frame::Frame) -> Compound {
     let mut nbt = Base {
         uuid: frame.uuid,
         pos: frame.position(),
-        velocity: [0.; 3],
-        rotation: frame.rotation(),
-        on_ground: false,
+        velocity: frame.velocity,
+        rotation: frame.rotation,
+        on_ground: frame.on_ground,
     }
     .write(frame.name(), frame.saved);
     nbt.remove("Health");

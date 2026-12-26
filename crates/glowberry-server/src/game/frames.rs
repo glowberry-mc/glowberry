@@ -43,7 +43,7 @@ pub(super) fn metadata(frame: &Frame) -> Bytes {
 }
 
 pub(super) fn pairing(frame: &Frame) -> SmallVec<[Bytes; 3]> {
-    let [yaw, pitch] = frame.rotation();
+    let [yaw, pitch] = frame.rotation;
     let BlockPos { x, y, z } = frame.anchor;
     smallvec![
         encode(&play::AddEntity {
@@ -62,6 +62,23 @@ pub(super) fn pairing(frame: &Frame) -> SmallVec<[Bytes; 3]> {
 }
 
 impl Game {
+    /// The item is read before the frame turns to its saved face.
+    pub(super) fn frame_loaded(&mut self, slot: Slot) {
+        let frame = self.entities.frame(slot);
+        if !frame.item.is_empty() {
+            let BlockPos { x, y, z } = frame.anchor;
+            self.fixture_sound_at(
+                slot,
+                "add_item",
+                [
+                    f64::from(x) + 0.5,
+                    f64::from(y) + 0.5,
+                    f64::from(z) + 0.03125,
+                ],
+            );
+        }
+    }
+
     /// A full frame sounds as if it had just been filled whenever a command
     /// writes to it, whatever changed.
     pub(super) fn frame_told(&mut self, slot: Slot) {
