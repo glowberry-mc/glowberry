@@ -116,9 +116,14 @@ impl Report {
     /// comes out of `room`.
     pub fn scan(pack: &Found, room: &mut usize) -> io::Result<Self> {
         let mut report = Self::default();
-        let mut archive = None;
+        let mut archive = if pack.zip {
+            Some(Archive::open(fs::File::open(&pack.path)?)?)
+        } else {
+            None
+        };
+        let paths = files(pack, archive.as_ref())?;
         let mut read = |path: &str, limit: u64, parsed: bool| {
-            let mut bytes = resource(pack, path, &mut archive, limit)?;
+            let mut bytes = resource(pack, path, archive.as_mut(), limit)?;
             if parsed && bytes.starts_with(b"\xef\xbb\xbf") {
                 bytes.drain(..3);
             }
@@ -135,7 +140,7 @@ impl Report {
             })?;
             Ok::<_, io::Error>(bytes)
         };
-        for path in files(pack)? {
+        for path in paths {
             let Some((namespace, rest)) = path.split_once('/') else {
                 continue;
             };
@@ -264,12 +269,9 @@ fn parsed_size(json: &[u8]) -> usize {
 fn resource(
     pack: &Found,
     path: &str,
-    archive: &mut Option<Archive<fs::File>>,
+    mut archive: Option<&mut Archive<fs::File>>,
     limit: u64,
 ) -> io::Result<Vec<u8>> {
-    if pack.zip && archive.is_none() {
-        *archive = Some(Archive::open(fs::File::open(&pack.path)?)?);
-    }
     let roots = pack
         .meta
         .overlays
@@ -279,7 +281,7 @@ fn resource(
         .chain(std::iter::once(String::new()));
     for root in roots {
         let name = format!("{root}data/{path}");
-        let bytes = match archive {
+        let bytes = match &mut archive {
             Some(zip) => zip.read(&name, limit)?,
             None => super::read_file(&pack.path.join(name), limit)?,
         };
@@ -300,7 +302,7 @@ fn counts(kinds: &BTreeMap<String, usize>) -> String {
 
 /// Every data file the pack provides, as `<namespace>/<path>`, from its root
 /// and from the overlays that apply. A file an overlay replaces counts once.
-fn files(pack: &Found) -> io::Result<BTreeSet<String>> {
+fn files(pack: &Found, archive: Option<&Archive<fs::File>>) -> io::Result<BTreeSet<String>> {
     let mut files = BTreeSet::new();
     let roots = std::iter::once(String::new()).chain(
         pack.meta
@@ -308,8 +310,7 @@ fn files(pack: &Found) -> io::Result<BTreeSet<String>> {
             .iter()
             .map(|overlay| format!("{overlay}/")),
     );
-    if pack.zip {
-        let archive = Archive::open(fs::File::open(&pack.path)?)?;
+    if let Some(archive) = archive {
         let roots: Vec<_> = roots.map(|root| format!("{root}data/")).collect();
         for name in archive.names() {
             if let Some(path) = roots
