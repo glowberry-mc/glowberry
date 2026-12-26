@@ -327,7 +327,7 @@ impl Game {
         for listener in listeners {
             if !progress.done(listener.advancement)
                 && !progress.saved.has(listener.criterion)
-                && event.matches(self, index, listener.conditions().as_ref())
+                && event.matches(self, index, listener.conditions())
             {
                 matched.push((listener.advancement, listener.criterion));
             }

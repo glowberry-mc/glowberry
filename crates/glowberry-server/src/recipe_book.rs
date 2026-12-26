@@ -5,6 +5,7 @@ mod place;
 
 use bytes::Bytes;
 use glowberry_anvil::player::SavedRecipeBook;
+use glowberry_data::advancements::Conditions;
 use glowberry_data::recipe_book::{book_recipe, book_recipe_at, learnable_recipe_count};
 use glowberry_protocol::{
     encode,
@@ -82,11 +83,10 @@ impl RecipeBook {
     pub fn crafted(&mut self, id: &'static str, inputs: &[ItemStack]) {
         if glowberry_data::advancements::listeners("minecraft:recipe_crafted")
             .iter()
-            .any(|l| {
-                l.conditions()
-                    .as_ref()
-                    .and_then(|c| c.str("recipes"))
-                    .is_none_or(|r| r == id)
+            .any(|l| match l.conditions() {
+                Conditions::Always => true,
+                Conditions::Predicate(c) => c.str("recipes").is_none_or(|r| r == id),
+                Conditions::Structure(_) => false,
             })
         {
             self.crafted.push((id, inputs.into()));
