@@ -68,17 +68,17 @@ impl Game {
         } else {
             self.entities.ominous_item_mut(slot).sync.update(3)
         };
-        if has_viewers && let Some((from, ground)) = before {
+        if has_viewers && let Some(from) = before {
             let (id, _, pos) = self.entities.identity(slot);
             let [yaw, pitch] = self.entities.rotation(slot);
             let landed = self.entities.on_ground(slot);
             if let Some(body) = super::items::step_packet(
                 id,
-                [from, pos],
+                [from.pos, pos],
                 [yaw, pitch, 0.],
-                false,
+                from.yaw != yaw,
                 landed,
-                ground != landed,
+                from.on_ground != landed,
             ) {
                 self.broadcast_entity(id, body);
             }

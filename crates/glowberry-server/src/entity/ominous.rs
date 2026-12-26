@@ -37,4 +37,12 @@ impl OminousItem {
             saved: SavedFields::default(),
         }
     }
+
+    pub fn now(&self) -> super::Shown {
+        super::Shown {
+            pos: self.pos,
+            yaw: 0.,
+            on_ground: self.on_ground,
+        }
+    }
 }

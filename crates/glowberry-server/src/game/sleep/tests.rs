@@ -416,6 +416,13 @@ fn refusals_preserve_or_set_spawn_and_occupancy() {
         .sleeping = Some(SITE);
     game.world
         .set_block(SITE, game.world.block(SITE).with(OCCUPIED, true).unwrap());
+    // Beside the bed it sleeps on, and the bed counts as taken.
+    refused(&mut game, &mut packets, "block.minecraft.bed.occupied");
+    assert_eq!(
+        game.entities.mob(villager).villager().unwrap().sleeping,
+        Some(SITE)
+    );
+    game.entities.put(villager, [8.5, 160.6875, 8.5]);
     game.use_respawn_block(0, SITE);
     assert!(
         game.entities

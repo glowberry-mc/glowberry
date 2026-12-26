@@ -347,7 +347,7 @@ impl Entities {
             (StoredEntity::OminousItem(old), StoredEntity::OminousItem(new)) => {
                 let live = self.ominous_item_mut(slot);
                 if old.pos != new.pos {
-                    live.sync.moving(live.pos, live.on_ground);
+                    live.sync.changing(live.now());
                 }
                 take!(live, old, new; pos, delay, on_ground);
                 if changed("item") {
@@ -357,8 +357,8 @@ impl Entities {
             }
             (StoredEntity::Fangs(old), StoredEntity::Fangs(new)) => {
                 let live = self.fangs_mut(slot);
-                if old.pos != new.pos {
-                    live.sync.moving(live.pos, live.on_ground);
+                if old.pos != new.pos || old.yaw != new.yaw {
+                    live.sync.changing(live.now());
                 }
                 take!(live, old, new; pos, yaw, owner, warmup, on_ground);
                 live.saved.take(&old.saved, &new.saved);

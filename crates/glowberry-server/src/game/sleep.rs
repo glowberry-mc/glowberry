@@ -152,11 +152,11 @@ impl Game {
             return;
         }
         if bed.get(OCCUPIED) == Some(true) {
+            // One moved out of it may still count it as its bed.
             let villager = self.entities.mob_slots().find(|&slot| {
-                self.entities
-                    .mob(slot)
-                    .villager()
-                    .is_some_and(|v| v.sleeping == Some(head))
+                let mob = self.entities.mob(slot);
+                crate::entity::mob::block_at(mob.pos) == head
+                    && mob.villager().is_some_and(|v| v.sleeping == Some(head))
             });
             if let Some(slot) = villager {
                 self.wake_villager(slot, self.world.game_time());
