@@ -625,7 +625,7 @@ pub(super) mod tests {
         };
 
         fn registry() -> MobRegistry {
-            let mut mobs = MobRegistry::vanilla();
+            let mut mobs = MobRegistry::empty();
             mobs.register(TYPE, &TEST_MOB);
             mobs
         }

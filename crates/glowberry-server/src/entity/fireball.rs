@@ -60,8 +60,7 @@ pub const DAMAGE: f32 = 5.0;
 pub const BURN_TICKS: i16 = 100;
 const SIZE: f64 = 0.3125_f32 as f64;
 
-/// Keep the course out of ordinary shots. All three variants fit the
-/// space a thrown stack and its acceleration already took.
+/// The course is boxed to keep it out of ordinary shots.
 #[derive(Clone, PartialEq)]
 pub enum Payload {
     Ball { blast: Option<Blast>, power: f64 },
