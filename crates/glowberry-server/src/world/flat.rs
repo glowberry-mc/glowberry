@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 
 use super::{
-    chunk::{Chunk, LIGHT_HEIGHT, Section},
+    chunk::{Chunk, Heightmap, LIGHT_HEIGHT, Section},
     palette::{Biomes, Blocks},
 };
 
@@ -371,17 +371,11 @@ impl FlatGenerator {
                 }
                 continue;
             }
-            let bottom = self.height.min_y + index as i32 * 16;
-            for (y, &state) in (bottom..).zip(layers) {
-                for x in 0..16 {
-                    for z in 0..16 {
-                        chunk.set_block(x, y, z, state);
-                    }
-                }
-            }
+            chunk.sections[index] = Section::layered(layers, self.biome);
+            chunk.dirty = true;
         }
         chunk.fill_biome(self.biome);
-        chunk.prime_heightmaps([true; 4]);
+        chunk.heightmaps = Heightmap::flat(&blocks);
         chunk
     }
 }
