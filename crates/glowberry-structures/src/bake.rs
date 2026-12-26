@@ -4,14 +4,14 @@ mod definitions;
 mod pools;
 mod processors;
 
-use std::sync::OnceLock;
+use std::{io::Read, sync::OnceLock};
 
 use glowberry_bake::{
     Content, Error, Pod, Section, Source, Span, Spec, Str, View, Writer, Zeroable,
 };
 use glowberry_data::{BlockState, TagKey, block};
 use glowberry_features::{block::Direction, template_source};
-use glowberry_nbt::{Compound, Tag, to_disk_bytes};
+use glowberry_nbt::{Compound, Limits, Tag, to_disk_bytes};
 
 use serde_json::Value;
 
@@ -415,14 +415,31 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
             .map(|resource| (resource, false)),
     );
     resources.sort_unstable_by(|(a, _), (b, _)| a.id.cmp(&b.id));
+    let mut scratch = Vec::new();
     for (resource, omit_air) in resources {
-        let root = template_source::read(source, &resource)?;
+        let path = &resource.path;
+        let failed =
+            |e: &dyn std::fmt::Display| Error::new(format!("{path} in {}: {e}", source.describe()));
+        let bytes = source.read(path).map_err(|e| failed(&e))?;
+        let (root, mut blocks) = read_template(&bytes, &mut scratch).map_err(|e| failed(&e))?;
+        // A handful of large templates would otherwise keep megabytes
+        // of scratch alive while the image grows.
+        if scratch.capacity() > 64 * 1024 {
+            scratch = Vec::new();
+        }
         let palettes = palettes(&root);
         let connectors = palettes.first().map_or_else(Section::zeroed, |palette| {
+            // A jigsaw requires NBT and cannot be a plain record.
+            assert!(
+                blocks
+                    .iter()
+                    .all(|b| palette[usize::from(b.state)].block() != block::JIGSAW.block()),
+                "a jigsaw's data"
+            );
             socket_section(out, &root, palette)
         });
         let air = if omit_air {
-            left_out(&root, &palettes)
+            left_out(&root, &palettes, &mut blocks)
         } else {
             Vec::new()
         };
@@ -431,7 +448,7 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
         } else {
             out.section(|out| out.slice(&air))
         };
-        let blocks = out.section(|out| bake_payload(out, &root, &palettes, omit_air, air));
+        let blocks = out.section(|out| bake_payload(out, &root, &palettes, omit_air, air, blocks));
         entries.push((
             resource.id,
             template_source::position(&root, "size"),
@@ -439,6 +456,7 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
             connectors,
         ));
     }
+    drop(scratch);
     let jigsaw = pools::bake(source, out, |id| {
         entries
             .binary_search_by(|(name, _, _, _)| name.as_str().cmp(id))
@@ -470,6 +488,82 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
     Ok(())
 }
 
+// The largest vanilla template expands to just over 1 MiB. Larger custom
+// templates still work through the streaming reader.
+fn read_template(
+    bytes: &[u8],
+    scratch: &mut Vec<u8>,
+) -> Result<(Compound, Vec<TemplateBlock>), Error> {
+    const LIMIT: u64 = 2 * 1024 * 1024;
+    scratch.clear();
+    flate2::read::GzDecoder::new(bytes)
+        .take(LIMIT)
+        .read_to_end(scratch)
+        .map_err(|e| Error::new(e.to_string()))?;
+    let mut blocks = Vec::new();
+    let decoded = if scratch.len() as u64 == LIMIT {
+        glowberry_nbt::read_disk_gzip(bytes, Limits::unlimited())
+    } else {
+        let tail = take_plain_blocks(scratch, &mut blocks);
+        glowberry_nbt::read_disk_slice(&mut &scratch[tail..], Limits::unlimited())
+    };
+    let (_, tag) = decoded.map_err(|e| Error::new(e.to_string()))?;
+    let root = tag
+        .into_compound()
+        .ok_or_else(|| Error::new("a template must be a compound"))?;
+    Ok((root, blocks))
+}
+
+// Keep the NBT reader responsible for everything except the leading run
+// of plain blocks. Slide the header over that run and shorten the list.
+fn take_plain_blocks(bytes: &mut [u8], blocks: &mut Vec<TemplateBlock>) -> usize {
+    const HEADER: usize = 57;
+    const RECORD: usize = 36;
+    if bytes.len() < HEADER
+        || &bytes[..15] != b"\x0a\0\0\x09\0\x04size\x03\0\0\0\x03"
+        || &bytes[27..53] != b"\x09\0\x08entities\0\0\0\0\0\x09\0\x06blocks\x0a"
+    {
+        return 0;
+    }
+    let count = i32::from_be_bytes(bytes[53..HEADER].try_into().unwrap());
+    if count <= 0 || count as usize > (bytes.len() - HEADER) / RECORD {
+        return 0;
+    }
+    for record in bytes[HEADER..]
+        .as_chunks::<RECORD>()
+        .0
+        .iter()
+        .take(count as usize)
+    {
+        let [0, 0, 0, x, 0, 0, 0, y, 0, 0, 0, z] = record[11..23] else {
+            break;
+        };
+        let [0, 0, hi, lo, 0] = record[31..] else {
+            break;
+        };
+        if &record[..11] != b"\x09\0\x03pos\x03\0\0\0\x03" || &record[23..31] != b"\x03\0\x05state"
+        {
+            break;
+        }
+        blocks.push(TemplateBlock {
+            position: [x, y, z],
+            padding: 0,
+            state: u16::from_be_bytes([hi, lo]),
+        });
+    }
+    let skip = blocks.len() * RECORD;
+    let rest = &bytes[HEADER + skip..];
+    // A later blocks key replaces this list. Also defer to the reader for
+    // possible overlong modified UTF-8 encodings of its lowercase letters.
+    if rest.windows(6).any(|w| w == b"blocks") || rest.contains(&0xc1) || rest.contains(&0xe0) {
+        blocks.clear();
+        return 0;
+    }
+    bytes[53..HEADER].copy_from_slice(&(count - blocks.len() as i32).to_be_bytes());
+    bytes.copy_within(..HEADER, skip);
+    skip
+}
+
 fn palettes(root: &Compound) -> Vec<Vec<BlockState>> {
     match root.list("palettes") {
         Some(lists) => lists
@@ -499,22 +593,34 @@ fn state_index(record: &Compound) -> u16 {
     u16::try_from(record.int("state").expect("a palette index")).unwrap()
 }
 
-fn left_out(root: &Compound, palettes: &[Vec<BlockState>]) -> Vec<Air> {
+fn left_out(
+    root: &Compound,
+    palettes: &[Vec<BlockState>],
+    blocks: &mut Vec<TemplateBlock>,
+) -> Vec<Air> {
+    let mut air = Vec::new();
     let mut before = 0;
-    root.compound_list("blocks")
-        .expect("a block list")
-        .filter_map(|record| {
-            if !is_air(palettes, usize::from(state_index(record))) {
-                before += 1;
-                return None;
-            }
-            Some(Air {
+    let mut keep = |state: u16, position: [u8; 3]| {
+        if is_air(palettes, usize::from(state)) {
+            air.push(Air {
                 before,
-                position: template_source::position(record, "pos"),
+                position,
                 padding: 0,
-            })
-        })
-        .collect()
+            });
+            false
+        } else {
+            before += 1;
+            true
+        }
+    };
+    blocks.retain(|b| keep(b.state, b.position));
+    for record in root.compound_list("blocks").expect("a block list") {
+        keep(
+            state_index(record),
+            template_source::position(record, "pos"),
+        );
+    }
+    air
 }
 
 fn bake_payload(
@@ -523,8 +629,8 @@ fn bake_payload(
     palettes: &[Vec<BlockState>],
     omit_air: bool,
     air: Section<Span<Air>>,
+    mut blocks: Vec<TemplateBlock>,
 ) -> Payload {
-    let mut blocks = Vec::new();
     let mut data = Vec::new();
     for record in root.compound_list("blocks").expect("a block list") {
         let state = state_index(record);
@@ -659,6 +765,49 @@ fn tag(registry: &str, name: &str) -> TagKey {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plain_run_stops_at_extra_data_and_respects_replaced_lists() {
+        let point = Tag::list([Tag::Int(2), Tag::Int(3), Tag::Int(4)]);
+        let mut plain = Compound::new();
+        plain.insert("pos", point.clone());
+        plain.insert("state", 257);
+        let mut extra = plain.clone();
+        extra.insert("nbt", Compound::new());
+        let mut template = Compound::new();
+        template.insert("size", point);
+        template.insert("entities", Tag::list([]));
+        template.insert("blocks", Tag::list([plain.into(), extra.clone().into()]));
+        let original = to_disk_bytes("", &template.into()).unwrap();
+
+        let mut bytes = original.clone();
+        let mut blocks = Vec::new();
+        let offset = take_plain_blocks(&mut bytes, &mut blocks);
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].position, [2, 3, 4]);
+        assert_eq!(blocks[0].state, 257);
+        let root =
+            glowberry_nbt::read_disk_compound_slice(&mut &bytes[offset..], Limits::unlimited())
+                .unwrap();
+        assert_eq!(root.list("blocks").unwrap(), &[Tag::compound(extra)]);
+
+        // A duplicate key wins even when encoded with overlong modified UTF-8.
+        for name in ["blocks".as_bytes(), b"\xc1\xa2locks"] {
+            let mut bytes = original.clone();
+            bytes.pop();
+            bytes.push(9); // TAG_List
+            bytes.extend_from_slice(&(name.len() as u16).to_be_bytes());
+            bytes.extend_from_slice(name);
+            bytes.extend_from_slice(&[0; 6]);
+            blocks.clear();
+            assert_eq!(take_plain_blocks(&mut bytes, &mut blocks), 0);
+            assert!(blocks.is_empty());
+            let root =
+                glowberry_nbt::read_disk_compound_slice(&mut &bytes[..], Limits::unlimited())
+                    .unwrap();
+            assert!(root.list("blocks").unwrap().is_empty());
+        }
+    }
 
     #[test]
     fn looks_up_and_reads_baked_templates() {
