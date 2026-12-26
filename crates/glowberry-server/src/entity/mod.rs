@@ -1240,21 +1240,37 @@ impl Entities {
         if gone.is_empty() {
             return gone;
         }
-        let mut pending = gone.iter().peekable();
+        // Keep sparse removals local. Once repeated scans cost a full pass,
+        // use the live ids to compact every section before freeing any slots.
+        // During a turn pass even a departed entity still occupies its slot.
+        let mut scanned = 0;
+        for id in &gone {
+            let slot = self.by_id.remove(id).expect("listed entity");
+            if scanned <= self.order.len() {
+                let key = section_of(self.identity(slot).2);
+                scanned += unfile(&mut self.sections, key, slot);
+            }
+        }
+        if gone.len() == self.order.len() {
+            self.sections.clear();
+        } else if scanned > self.order.len() {
+            let mut sections = std::mem::take(&mut self.sections);
+            sections.retain(|_, slots| {
+                slots.retain(|&slot| self.by_id.contains_key(&self.identity(slot).0));
+                !slots.is_empty()
+            });
+            self.sections = sections;
+        }
+
+        let mut pending = gone.iter().copied().peekable();
         let mut kept = 0;
         for index in 0..self.order.len() {
             let slot = self.order[index];
-            if pending
-                .peek()
-                .is_none_or(|&&id| self.by_id(id) != Some(slot))
-            {
+            let Some(id) = pending.next_if(|&id| self.identity(slot).0 == id) else {
                 self.order[kept] = slot;
                 kept += 1;
                 continue;
-            }
-            let (id, _, pos) = self.identity(slot);
-            unfile(&mut self.sections, section_of(pos), slot);
-            self.by_id.remove(&id);
+            };
             self.refitted.remove(&id);
             if slot.is_mob() {
                 self.attackers.remove(&id);
@@ -1271,7 +1287,6 @@ impl Entities {
             } else {
                 self.free(slot);
             }
-            pending.next();
         }
         self.order.truncate(kept);
         self.prune_links(&mut gone);
@@ -1892,12 +1907,17 @@ pub fn intersects(a: &Aabb, b: &Aabb) -> bool {
     (0..3).all(|i| a.min[i] < b.max[i] && b.min[i] < a.max[i])
 }
 
-fn unfile(sections: &mut HashMap<SectionKey, Vec<Slot>>, key: SectionKey, slot: Slot) {
+/// Returns the number of slots scanned.
+fn unfile(sections: &mut HashMap<SectionKey, Vec<Slot>>, key: SectionKey, slot: Slot) -> usize {
     if let Some(slots) = sections.get_mut(&key) {
+        let scanned = slots.len();
         slots.retain(|&s| s != slot);
         if slots.is_empty() {
             sections.remove(&key);
         }
+        scanned
+    } else {
+        0
     }
 }
 
@@ -1956,6 +1976,50 @@ mod tests {
             .collect();
         assert_eq!(visited([-(1 << 27); 3], [1 << 27; 3]), narrow);
         assert_eq!(narrow.len(), spots.len());
+    }
+
+    #[test]
+    fn bulk_removal_preserves_section_order_before_reusing_slots() {
+        let mut entities = Entities::default();
+        let mut rng = Rng::seeded(5);
+        let here = [0., 64., 0.];
+        let away = [16., 64., 0.];
+        let mut item = |id, pos| DroppedItem::new(id, id as u128, pos, [0.; 3], stone(1), &mut rng);
+        let first = entities.add_item(item(1, away));
+        let second = entities.add_fangs(Fangs {
+            id: 2,
+            uuid: 2,
+            pos: here,
+            yaw: 0.,
+            owner: 0,
+            warmup: 0,
+            saved: Default::default(),
+        });
+        for id in 3..=6 {
+            entities.add_item(item(id, here));
+        }
+        let last = entities.add_item(item(7, away));
+        entities.item_mut(first).pos = here;
+        entities.refile(first, away);
+
+        entities.begin_pass();
+        assert_eq!(entities.next_turn(), Some(first));
+        let gone = entities.remove_where(|entities, slot| entities.identity(slot).0 >= 3);
+        assert_eq!(gone, [3, 4, 5, 6, 7]);
+        assert_eq!(entities.order, [first, second]);
+        assert_eq!(entities.sections.len(), 1);
+        assert_eq!(entities.sections[&section_of(here)], [second, first]);
+        assert!(entities.has_left(last));
+        let returned = entities.add_item(item(7, away));
+        assert_ne!(returned, last);
+        assert_eq!(entities.next_turn(), Some(second));
+        assert_eq!(entities.next_turn(), None);
+        entities.end_pass();
+
+        assert_eq!(entities.sections[&section_of(here)], [second, first]);
+        assert_eq!(entities.sections[&section_of(away)], [returned]);
+        assert_eq!(entities.add_item(item(8, here)), last);
+        assert_eq!(entities.sections[&section_of(here)], [second, first, last]);
     }
 
     #[test]
