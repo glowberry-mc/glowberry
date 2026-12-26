@@ -150,7 +150,17 @@ fn hash([x, y, z]: [i32; 3]) -> u32 {
     hash ^ hash >> 16
 }
 
-/// Saved chunks for the IO thread to look through.
+/// Least squared horizontal distance to any block in the chunk.
+fn min_distance(from: BlockPos, pos: ChunkPos) -> i64 {
+    // A search can start where the chunks around it are out of an i32.
+    let axis = |from: i32, chunk: i32| {
+        let (from, corner) = (i64::from(from), i64::from(chunk) * 16);
+        (from - from.clamp(corner, corner + 15)).pow(2)
+    };
+    axis(from.x, pos.x) + axis(from.z, pos.z)
+}
+
+/// Saved chunks in increasing order of minimum distance.
 pub(super) struct Batch {
     pub chunks: Vec<ChunkPos>,
     from: BlockPos,
@@ -160,11 +170,16 @@ pub(super) struct Batch {
 
 impl Batch {
     pub fn run(self, mut read: impl FnMut(ChunkPos) -> Option<Box<Chunk>>) {
-        let points = self.chunks.iter().filter_map(|&pos| {
-            let chunk = read(pos)?;
-            nearest(&chunk, pos, self.from, self.kinds)
-        });
-        let found = points.min();
+        let mut found: Option<Point> = None;
+        for pos in self.chunks {
+            // An equally distant point can still win on section order.
+            if found.is_some_and(|best| min_distance(self.from, pos) > best.distance) {
+                break;
+            }
+            let Some(chunk) = read(pos) else { continue };
+            let point = nearest(&chunk, pos, self.from, self.kinds);
+            found = found.into_iter().chain(point).min();
+        }
         // The game may have stopped asking.
         let _ = self.reply.send(found);
     }
@@ -184,11 +199,6 @@ impl Search {
     pub fn new(from: BlockPos, kinds: Kinds) -> Self {
         let centre = ChunkPos::of_block(from);
         let reach = (RANGE / 16) as i32;
-        // A search can start where the chunks around it are out of an i32.
-        let axis = |from: i32, chunk: i32| {
-            let (from, corner) = (i64::from(from), i64::from(chunk) * 16);
-            (from - from.clamp(corner, corner + 15)).pow(2)
-        };
         let mut chunks: Vec<_> = (-reach..=reach)
             .flat_map(|dz| (-reach..=reach).map(move |dx| (dx, dz)))
             .map(|(dx, dz)| {
@@ -196,7 +206,7 @@ impl Search {
                     x: centre.x + dx,
                     z: centre.z + dz,
                 };
-                (axis(from.x, pos.x) + axis(from.z, pos.z), pos)
+                (min_distance(from, pos), pos)
             })
             .filter(|&(distance, _)| distance <= RANGE * RANGE)
             .collect();
