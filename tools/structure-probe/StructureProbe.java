@@ -46,13 +46,14 @@ public final class StructureProbe {
    static net.minecraft.server.packs.resources.ResourceManager resources;
    static NoiseBasedChunkGenerator generator;
    static StructureTemplateManager templates;
-   /** `PROBE_DIMENSION=the_nether` asks the Nether's generator and gives the fake level the Nether's heights. */
+   /** The real generator and the fake level use the same dimension. */
    static final boolean NETHER = "the_nether".equals(System.getenv("PROBE_DIMENSION"));
-   static final int BOTTOM = NETHER ? 0 : -64;
+   static final boolean END = "the_end".equals(System.getenv("PROBE_DIMENSION"));
+   static final int BOTTOM = END || NETHER ? 0 : -64;
    /** One above the highest block. */
-   static final int TOP = NETHER ? 256 : 320;
-   static final int SEA = NETHER ? 32 : 63;
-   static ResourceKey<Level> dimension() { return NETHER ? Level.NETHER : Level.OVERWORLD; }
+   static final int TOP = END || NETHER ? 256 : 320;
+   static final int SEA = END ? 0 : NETHER ? 32 : 63;
+   static ResourceKey<Level> dimension() { return END ? Level.END : NETHER ? Level.NETHER : Level.OVERWORLD; }
    static final LevelHeightAccessor HEIGHT = LevelHeightAccessor.create(BOTTOM, TOP - BOTTOM);
 
    public static void main(final String[] args) throws Exception {
@@ -75,8 +76,9 @@ public final class StructureProbe {
       // Vaults load their trial key item when their first block entity is made.
       net.minecraft.core.registries.BuiltInRegistries.DATA_COMPONENT_INITIALIZERS.build(access)
          .forEach(net.minecraft.core.component.DataComponentInitializers.PendingComponents::apply);
-      Holder<NoiseGeneratorSettings> settings = access.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NETHER ? NoiseGeneratorSettings.NETHER : NoiseGeneratorSettings.OVERWORLD);
-      MultiNoiseBiomeSource biomeSource = MultiNoiseBiomeSource.createFromPreset(
+      Holder<NoiseGeneratorSettings> settings = access.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(END ? NoiseGeneratorSettings.END : NETHER ? NoiseGeneratorSettings.NETHER : NoiseGeneratorSettings.OVERWORLD);
+      var biomeSource = END ? net.minecraft.world.level.biome.TheEndBiomeSource.create(access.lookupOrThrow(Registries.BIOME))
+         : MultiNoiseBiomeSource.createFromPreset(
          access.lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST).getOrThrow(NETHER ? MultiNoiseBiomeSourceParameterLists.NETHER : MultiNoiseBiomeSourceParameterLists.OVERWORLD));
       generator = new NoiseBasedChunkGenerator(biomeSource, settings);
       var storage = net.minecraft.world.level.storage.LevelStorageSource.createDefault(java.nio.file.Path.of("probe-saves")).createAccess("empty");
@@ -265,7 +267,7 @@ public final class StructureProbe {
          String last = null;
          int run = 0;
          for (int y = BOTTOM; y < TOP; y++) {
-            String name = column.isSolid(y) ? (NETHER ? "minecraft:netherrack" : "minecraft:stone") : describe(column.getBlock(y));
+            String name = column.isSolid(y) ? (END ? "minecraft:end_stone" : NETHER ? "minecraft:netherrack" : "minecraft:stone") : describe(column.getBlock(y));
             if (name.equals(last)) { run++; continue; }
             if (last != null) sb.append(last).append('*').append(run).append(',');
             last = name;
@@ -370,9 +372,9 @@ public final class StructureProbe {
       return new net.minecraft.world.level.levelgen.FlatLevelSource(settings) {
          // What the Nether's own generator answers, so a start measures the same world.
          // `PROBE_DEPTH` and `PROBE_SEA` change them, to show what a start takes from each.
-         @Override public int getMinY() { return NETHER ? 0 : super.getMinY(); }
-         @Override public int getGenDepth() { return NETHER ? Integer.parseInt(System.getenv().getOrDefault("PROBE_DEPTH", "128")) : super.getGenDepth(); }
-         @Override public int getSeaLevel() { return NETHER ? Integer.parseInt(System.getenv().getOrDefault("PROBE_SEA", "32")) : super.getSeaLevel(); }
+         @Override public int getMinY() { return BOTTOM; }
+         @Override public int getGenDepth() { return END || NETHER ? Integer.parseInt(System.getenv().getOrDefault("PROBE_DEPTH", "128")) : super.getGenDepth(); }
+         @Override public int getSeaLevel() { return END || NETHER ? Integer.parseInt(System.getenv().getOrDefault("PROBE_SEA", Integer.toString(SEA))) : super.getSeaLevel(); }
          @Override public int getFirstFreeHeight(int x, int z, net.minecraft.world.level.levelgen.Heightmap.Types type, LevelHeightAccessor height, RandomState state) {
             for (int y = TOP - 1; y >= BOTTOM; y--) {
                if (type.isOpaque().test(fake.layer(x, y, z))) return y + 1;
@@ -407,7 +409,7 @@ public final class StructureProbe {
       String brightness = System.getenv().getOrDefault("PROBE_BRIGHTNESS", "0");
       System.out.println("run " + name + " " + seed + " " + cx + " " + cz + " | " + terrain + " | " + biomeName +
          (difficulty.equals("normal") && brightness.equals("0") ? "" : " | " + difficulty + " | " + brightness));
-      if (NETHER) System.out.println("dimension the_nether");
+      if (END || NETHER) System.out.println("dimension " + dimension().identifier().getPath());
       fake.seed = seed;
       worldSeed = seed;
       fake.quiet = !System.getenv().containsKey("PROBE_TRACE");
