@@ -2021,6 +2021,25 @@ mod tests {
     }
 
     #[test]
+    fn a_stated_type_picks_the_content_of_a_component() {
+        let parse = |line: &str| parse_component(&mut Cursor::new(line, 0));
+        let text = parse("{type:translatable,translate:foo,text:bar}")
+            .ok()
+            .unwrap();
+        assert_eq!(
+            text.to_nbt(),
+            Tag::compound(Compound::new().with("translate", "foo"))
+        );
+        for line in ["{type:bogus,text:hi}", "{type:text,translate:foo}"] {
+            assert_eq!(
+                parse(line).err().unwrap().key,
+                "argument.component.invalid",
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
     fn text_lists_obey_the_component_depth_limit() {
         for depth in [63, 64] {
             let line = format!("{}hi{}", "[".repeat(depth), "]".repeat(depth));

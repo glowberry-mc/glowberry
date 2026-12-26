@@ -154,6 +154,7 @@ fn change(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
     } else {
         TranslationArg::Number(affected)
     };
+    context.result.set(Some(changed));
     feedback(game, source, Text::translate(key, [changed.into(), who]));
     Ok(())
 }
@@ -165,12 +166,14 @@ fn clear(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), C
     let first = changed
         .next()
         .ok_or_else(|| CommandError::new("commands.effect.clear.everything.failed"))?;
-    let message = match changed.count() as i32 {
+    let more = changed.count() as i32;
+    context.result.set(Some(more + 1));
+    let message = match more {
         0 => Text::translate(
             "commands.effect.clear.everything.success.single",
             [name(game, first).into()],
         ),
-        more => Text::translate(
+        _ => Text::translate(
             "commands.effect.clear.everything.success.multiple",
             [(more + 1).into()],
         ),
@@ -246,7 +249,10 @@ fn effect_replies_count_changes_and_targets_separately() {
             vec![2],
         ),
     ] {
-        let replies = replay.run(&format!("effect {command}"));
+        let (replies, [_, result]) = replay.value(&format!("effect {command}"));
+        // A command that changes nothing stores 0.
+        let first = if key.contains("failed") { 0 } else { counts[0] };
+        assert_eq!(result, first.to_string(), "{command}");
         let [reply] = &replies[..] else {
             panic!("{command}: {replies:?}")
         };

@@ -497,6 +497,7 @@ pub(in crate::game) fn write(tag: &Tag, limit: usize) -> Option<String> {
             return write!(out, "{digits}{kind}");
         }
         match tag {
+            Tag::String(text) if text.len() > limit => return Err(std::fmt::Error),
             Tag::String(text) => quote(out, text),
             Tag::List(list) => {
                 out.push('[');
