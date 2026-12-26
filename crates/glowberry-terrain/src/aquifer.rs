@@ -23,6 +23,7 @@ const LAVA_LEVEL: i32 = -54;
 /// Cell sizes, and how far each block's grid is shifted from the world's.
 const CELL_XZ: i32 = 16;
 const CELL_Y: i32 = 12;
+const CENTRE_RANGE_XZ: i32 = 10;
 const SHIFT_XZ: i32 = 5;
 const SHIFT_Y: i32 = 1;
 
@@ -91,6 +92,28 @@ pub struct AquiferFunctions {
     pub surface: NodeId,
 }
 
+// Centres lie within one cell of the chunk. SURFACE_CHUNKS extends that
+// to -4..=2 in x and -2..=2 in z. Within each cell, centre offsets 0..=9
+// can only reach the first three quart columns on either axis.
+#[derive(Default)]
+struct Surfaces {
+    heights: [[i32; 7 * 3]; 5 * 3],
+    present: [u32; 5 * 3],
+}
+
+impl Surfaces {
+    fn column([cx, cz]: [i32; 2], x: i32, z: i32) -> (usize, usize) {
+        (Self::index(x, cx - 4), Self::index(z, cz - 2))
+    }
+
+    fn index(block: i32, first_cell: i32) -> usize {
+        let cell = (block >> 4) - first_cell;
+        let quart = (block >> 2) & 3;
+        debug_assert!(quart < 3);
+        (cell * 3 + quart) as usize
+    }
+}
+
 /// Reusable working storage for [`AquiferSampler`].
 #[derive(Default)]
 pub(crate) struct AquiferScratch {
@@ -98,7 +121,7 @@ pub(crate) struct AquiferScratch {
     key: Option<(i32, i32, i32, XoroshiroSeeder)>,
     cells: Vec<Option<([i32; 3], Option<Fluid>)>>,
     uniform: Vec<Option<Option<Fluid>>>,
-    surfaces: Vec<((i32, i32), i32)>,
+    surfaces: Option<Box<Surfaces>>,
 }
 
 /// One chunk's aquifer, remembering the centres it has worked out.
@@ -118,7 +141,7 @@ pub struct AquiferSampler<'a> {
     /// twelve hold the same fluid, once known.
     uniform: Vec<Option<Option<Fluid>>>,
     /// Surface heights by quart column.
-    surfaces: Vec<((i32, i32), i32)>,
+    surfaces: Box<Surfaces>,
 }
 
 impl<'a> AquiferSampler<'a> {
@@ -150,12 +173,13 @@ impl<'a> AquiferSampler<'a> {
         ];
         let count = size[0] * size[1] * (max[1] - min[1] + 1) as usize;
         let key = (chunk_x, chunk_z, sea_level, random);
+        let mut surfaces = scratch.surfaces.unwrap_or_default();
         if scratch.key != Some(key) || scratch.cells.len() != count {
             scratch.cells.clear();
             scratch.cells.resize(count, None);
             scratch.uniform.clear();
             scratch.uniform.resize(count, None);
-            scratch.surfaces.clear();
+            surfaces.present.fill(0);
         }
         Self {
             graph,
@@ -168,7 +192,7 @@ impl<'a> AquiferSampler<'a> {
             size,
             cells: scratch.cells,
             uniform: scratch.uniform,
-            surfaces: scratch.surfaces,
+            surfaces,
         }
     }
 
@@ -177,7 +201,7 @@ impl<'a> AquiferSampler<'a> {
             key: Some((self.chunk[0], self.chunk[1], self.sea_level, self.random)),
             cells: self.cells,
             uniform: self.uniform,
-            surfaces: self.surfaces,
+            surfaces: Some(self.surfaces),
         }
     }
 
@@ -626,9 +650,9 @@ impl<'a> AquiferSampler<'a> {
         }
         let mut r = self.random.at(gx, gy, gz);
         let c = [
-            gx * CELL_XZ + r.next_int_below(10),
+            gx * CELL_XZ + r.next_int_below(CENTRE_RANGE_XZ),
             gy * CELL_Y + r.next_int_below(9),
-            gz * CELL_XZ + r.next_int_below(10),
+            gz * CELL_XZ + r.next_int_below(CENTRE_RANGE_XZ),
         ];
         self.cells[index] = Some((c, None));
         c
@@ -645,13 +669,14 @@ impl<'a> AquiferSampler<'a> {
 
     /// The surface height used for the quart column holding `x`, `z`.
     fn surface(&mut self, x: i32, z: i32) -> i32 {
-        let key = (x & !3, z & !3);
-        if let Some(&(_, s)) = self.surfaces.iter().find(|(k, _)| *k == key) {
-            return s;
+        let (col, row) = Surfaces::column(self.chunk, x, z);
+        let bit = 1 << col;
+        if self.surfaces.present[row] & bit == 0 {
+            let height = self.sample(self.functions.surface, [x & !3, 0, z & !3]) as i32;
+            self.surfaces.heights[row][col] = height;
+            self.surfaces.present[row] |= bit;
         }
-        let s = self.sample(self.functions.surface, [key.0, 0, key.1]) as i32;
-        self.surfaces.push((key, s));
-        s
+        self.surfaces.heights[row][col]
     }
 
     /// The fluid of the centre at `c`.
@@ -869,6 +894,26 @@ fn lerp(t: f64, a: f64, b: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn surface_slots_never_mix_quart_columns() {
+        for chunk in [[0, 0], [-1, 1], [1_874_999, -1_874_999]] {
+            let mut slots = [[None; 21]; 15];
+            for [dx, dz] in SURFACE_CHUNKS {
+                let offsets = |cell: i32| {
+                    (cell - 1..=cell + 1)
+                        .flat_map(|c| (0..CENTRE_RANGE_XZ).map(move |offset| c * CELL_XZ + offset))
+                };
+                for x in offsets(chunk[0] + dx) {
+                    for z in offsets(chunk[1] + dz) {
+                        let (col, row) = Surfaces::column(chunk, x, z);
+                        let key = (x & !3, z & !3);
+                        assert_eq!(*slots[row][col].get_or_insert(key), key);
+                    }
+                }
+            }
+        }
+    }
 
     #[cfg(target_arch = "x86_64")]
     #[test]
