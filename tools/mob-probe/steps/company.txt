@@ -1,0 +1,54 @@
+# A second listener records both the sounds and the order of the impacts.
+each pig cow strider spider horse skeleton_horse zombie_horse donkey mule llama trader_llama camel camel_husk nautilus zombie_nautilus ravager hoglin chicken goat
+case seat_%
+cmd time set midnight
+mob % 0.5 9.0 0.5 {NoAI:1b,NoGravity:1b,Passengers:[{id:villager,NoAI:1b}]}
+move 11 0 -1 0
+wait 2
+
+each pig horse
+case dying_%
+mob % 0.5 9.0 0.5 {NoAI:1b,NoGravity:1b,Passengers:[{id:villager,NoAI:1b,Health:0f}]}
+move 11 0 -1 0
+wait 2
+
+each bee chicken parrot phantom
+case wings_%
+mob % -8.5 6.0 0.5 {NoAI:1b,NoGravity:1b}
+clock
+move 36 0.4 0 0
+
+each bee chicken parrot phantom
+case flutter_%
+mob % 0.5 14.0 0.5 {NoAI:1b,NoGravity:1b}
+clock
+move 25 0 -0.5 0
+
+each bee chicken parrot phantom
+case hover_wings_%
+mob % 0.5 6.0 0.5 {NoAI:1b,NoGravity:1b}
+clock
+wait 40
+
+each bee chicken parrot phantom
+case quick_%
+mob % -8.5 6.0 0.5 {NoAI:1b,NoGravity:1b,Silent:1b}
+clock
+move 20 0.8 0 0
+
+each bee chicken parrot phantom
+case slow_%
+mob % -8.5 6.0 0.5 {NoAI:1b,NoGravity:1b}
+clock
+move 80 0.1 0 0
+
+case fuse
+mob tnt 0.5 5.0 0.5 {NoGravity:1b,fuse:80s,Passengers:[{id:pig,NoAI:1b}]}
+wait 2
+seat
+
+each 1 2 3 4 5
+case rhythm_%
+mob phantom -8.5 6.0 0.5 {NoAI:1b,NoGravity:1b}
+clock
+move 60 0.15 0 0

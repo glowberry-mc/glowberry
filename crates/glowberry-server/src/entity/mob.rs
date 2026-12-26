@@ -858,6 +858,8 @@ pub struct MobHooks {
     /// How far it goes between steps, when they don't come at every whole
     /// stride of its travels.
     pub stride: Option<f32>,
+    /// A moving body with air beneath it can also beat its wings.
+    pub wingbeat: Option<fn(&mut Mob, f32) -> Option<Tread>>,
     /// Initialise a litter member on the chunk population stream, or one
     /// summoned without any data.
     pub generated_litter: Option<LitterHook<FeatureRandom>>,
@@ -1219,6 +1221,7 @@ impl MobHooks {
         elbows_in: false,
         shield_break: 0,
         stride: None,
+        wingbeat: None,
         sound: None,
         knockback_resistance: 0.,
         speed_bonus: None,
@@ -1757,6 +1760,7 @@ struct Handling {
 /// How a mob covered its last stride.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Tread {
+    Flap(Option<&'static str>),
     Step,
     /// Swimming, at this speed.
     Swim(f32),
@@ -2366,6 +2370,16 @@ impl Mob {
         let climbs = y != 0. && physics::has_footholds(terrain, self.pos);
         let distance = if climbs { flat + y * y } else { flat }.sqrt();
         self.to_step -= distance as f32 * 0.6;
+        if let Some(beat) = self.ty.hooks.wingbeat
+            && !self.on_ground
+            && !climbs
+            && flat + y * y > 0.
+        {
+            let [px, py, pz] = self.pos;
+            if terrain.block(block_at([px, py - 0.2, pz])).data().is_air() {
+                return beat(self, (flat + y * y).sqrt() as f32);
+            }
+        }
         if self.to_step >= 0. {
             return None;
         }

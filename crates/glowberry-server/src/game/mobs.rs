@@ -796,8 +796,9 @@ impl Game {
             self.cube_landing(slot, hop);
         }
         self.entities.refile(slot, before);
+        let hurt = result.damage.is_some();
         if let Some(landing) = result.landing {
-            self.mob_lands(slot, landing, before);
+            self.mob_lands(slot, landing, before, &mut result.damage);
         }
         if result.bounced {
             let pos = self.entities.mob(slot).pos;
@@ -842,6 +843,8 @@ impl Game {
                 let source = self.entities.mob(slot).sound_source();
                 self.lava_sound(pos, source);
             }
+        }
+        if hurt {
             self.entities
                 .mob_mut(slot)
                 .advance_life(&mut self.rng, &mut result);

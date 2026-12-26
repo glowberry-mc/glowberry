@@ -391,6 +391,7 @@ static CHICKEN: MobType = MobType {
                 (19, EntityData::ChickenSound(mob.voice)),
             ]);
         }),
+        wingbeat: Some(|mob, distance| bird_flap(mob, distance, None)),
         read_field: Some(read_chicken),
         write_fields: Some(write_chicken),
         summoned: Some(summoned_chicken),
@@ -400,6 +401,15 @@ static CHICKEN: MobType = MobType {
         ..MobHooks::DEFAULT
     },
 };
+
+/// The first beat takes a full stride in any direction, then half a stride.
+/// These birds have no hostile goal, so its bytes hold the distance flown.
+fn bird_flap(mob: &mut Mob, distance: f32, sound: Option<&'static str>) -> Option<Tread> {
+    let flown = f32::from_ne_bytes(*mob.goals.0.first_chunk::<4>().unwrap()) + distance * 0.6;
+    let due = flown > 1.;
+    mob.goals.0[..4].copy_from_slice(&if due { 0.5 } else { flown }.to_ne_bytes());
+    due.then_some(Tread::Flap(sound))
+}
 
 fn pig_sound(mob: &Mob, sound: MobSound) -> &'static str {
     let sounds = if mob.age < 0 {

@@ -432,8 +432,10 @@ travelling afterwards. Full level ticks measure a dropped lead's age and
 height after a snap, a kill between ticks and a TNT explosion on either
 side of the cow's turn. An experience orb tracks a falling pig's rider
 before or after the pig moves. Its velocity shows when the seat moved.
-The replay also checks the seat until the dead pig disappears and the
-player's position when the seat goes.
+The replay also checks the seat until the dead pig disappears. The last
+field of each `corpse` row records a position packet. The player gets one
+at the last seat position on the removal tick. Falling pigs have movement
+speed zero with gravity still on.
 
 The probe records the health of a pig and its rider after a ten block fall.
 The replay sends the displacement in five movement reports. The ride bot
