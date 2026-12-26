@@ -1,25 +1,32 @@
-//! Spike crystals and player hits. The fight will drive beam changes later.
+//! End crystals: putting one down, hitting one and what a client sees of it.
+//! `game/dragon_fight.rs` aims their beams and hears when one goes.
 
 use bytes::Bytes;
-use glowberry_data::EntityTypeId;
+use glowberry_data::{Aabb, EntityTypeId, block, game_event};
+use glowberry_nbt::Compound;
 use glowberry_protocol::{
     encode,
-    packets::play::{self, EntityData},
+    packets::{
+        block::{BlockPos, Hand},
+        play::{self, EntityData},
+    },
 };
 use smallvec::{SmallVec, smallvec};
 use uuid::Uuid;
 
 use super::{
     Game,
+    bows::hand_slot,
     explosion::{Explosion, Interaction, Source},
 };
 use crate::{
+    block::{ItemAction, UseResult},
     entity::{
         Slot,
         crystal::{self, Crystal},
         mob::block_at,
     },
-    world::Dimension,
+    world::{Dimension, chunk::ChunkPos},
 };
 
 impl Game {
@@ -52,8 +59,61 @@ impl Game {
             }),
         };
         self.explode(blast);
+        self.crystal_lost(slot, attacker);
         true
     }
+
+    /// Handles a click with a crystal on a block. Returns false if the player
+    /// holds something else.
+    pub(super) fn place_crystal(&mut self, index: usize, pos: BlockPos, hand: Hand) -> bool {
+        let player = &self.players[index];
+        let held = player.inventory.slot(hand_slot(player, hand));
+        if self.rules.item_action(held.item()) != Some(ItemAction::Crystal) {
+            return false;
+        }
+        let state = self.world.block(pos);
+        let cell = pos.offset([0, 1, 0]);
+        let [x, y, z] = [cell.x, cell.y, cell.z].map(f64::from);
+        let room = Aabb {
+            min: [x, y, z],
+            max: [x + 1., y + 2., z + 1.],
+        };
+        if ![block::OBSIDIAN, block::BEDROCK].contains(&state)
+            || !self.world.block(cell).data().is_air()
+            || !player.can_place(&self.world, pos, held)
+            || !self.world.has_entity_chunk(ChunkPos::of_block(cell))
+            || self.occupied(&room)
+        {
+            return true;
+        }
+        let held = held.clone();
+        let at = [x + 0.5, y, z + 0.5];
+        let plain = Compound::new().with("ShowBottom", false);
+        if self.summon(crystal::NAME, at, plain).is_err() {
+            return true;
+        }
+        self.world
+            .game_event(&self.rules, game_event::ENTITY_PLACE, at, false, None);
+        let player = &mut self.players[index];
+        if !player.inventory.creative() {
+            player.inventory.consume(hand == Hand::Off, 1);
+        }
+        player.statistics.used(held.item());
+        self.block_criteria(index, pos, state, &held, UseResult::Consumed);
+        self.crystal_placed();
+        true
+    }
+}
+
+/// Just where its beam goes.
+pub(super) fn beam(crystal: &Crystal) -> Bytes {
+    encode(&play::SetEntityData {
+        entity_id: crystal.id,
+        values: &[(
+            play::CRYSTAL_BEAM,
+            EntityData::OptionalBlockPos(crystal.beam),
+        )],
+    })
 }
 
 pub(super) fn pairing(crystal: &Crystal) -> SmallVec<[Bytes; 3]> {
@@ -99,10 +159,8 @@ mod tests {
     use crate::{
         entity::{CRYSTALS, saved::StoredEntity},
         game::entity_chunks::tests::{TestWorld, join_probe, load, open_game},
-        world::{Traced, chunk::ChunkPos},
+        world::Traced,
     };
-    use glowberry_data::block;
-    use glowberry_protocol::packets::block::BlockPos;
 
     #[test]
     fn spike_crystal_survives_a_restart_until_hit() {
@@ -161,6 +219,77 @@ mod tests {
                 .all_slots()
                 .any(|slot| slot.pool() == CRYSTALS)
         );
+        game.shutdown();
+    }
+
+    /// What a crystal can stand on, what can be above it and what gets in
+    /// its way.
+    #[test]
+    fn crystals_go_where_vanilla_puts_them() {
+        let Ok(folder) = std::env::var("GLOWBERRY_FIGHT_TRACE") else {
+            return;
+        };
+        let text = std::fs::read_to_string(format!("{folder}/place/place.txt")).unwrap();
+        let dir =
+            TestWorld(std::env::temp_dir().join(format!("glowberry-place-{}", Uuid::new_v4())));
+        let mut game = open_game(&dir.0);
+        let _packets = join_probe(&mut game, [100.5, 100., 3.5]);
+        for x in 5..=7 {
+            for z in -1..=1 {
+                load(&mut game, ChunkPos { x, z });
+            }
+        }
+        let floor = BlockPos::new(100, 100, 0);
+        let mut lines = text.lines().peekable();
+        let mut checked = 0;
+        while let Some(line) = lines.next() {
+            let Some(case) = line.strip_prefix("case ") else {
+                continue;
+            };
+            let case: Vec<&str> = case.split(' ').collect();
+            let slots: Vec<_> = game.entities.all_slots().collect();
+            let gone = game.entities.remove_where(|_, slot| slots.contains(&slot));
+            game.untrack_entities(&gone);
+            for (up, name) in case[..3].iter().enumerate() {
+                // One of the names is no block at all, which left air.
+                let state = glowberry_data::BlockId::from_name(&format!("minecraft:{name}"))
+                    .map_or(block::AIR, |block| block.default_state());
+                game.world.set_block(floor.offset([0, up as i32, 0]), state);
+            }
+            if let Some((kind, at)) = case[3].split_once('_').filter(|_| !case[3].is_empty()) {
+                let (kind, at) = match kind {
+                    "experience" => ("experience_orb", at.strip_prefix("orb_").unwrap()),
+                    "end" => ("end_crystal", at.strip_prefix("crystal_").unwrap()),
+                    kind => (kind, at),
+                };
+                let at: Vec<f64> = at.split('_').map(|n| n.parse().unwrap()).collect();
+                let mut data = Compound::new().with("NoGravity", true).with("NoAI", true);
+                if kind == "item" {
+                    let stone = Compound::new()
+                        .with("id", "minecraft:stone")
+                        .with("count", 1);
+                    data.insert("Item", stone);
+                }
+                let kind = format!("minecraft:{kind}");
+                game.summon_command(&kind, [at[0], at[1], at[2]], Some(data))
+                    .unwrap();
+            }
+            let before = game.crystals().count();
+            let slot = 36 + game.players[0].inventory.selected();
+            let item = glowberry_data::ItemId::from_name(crystal::NAME).unwrap();
+            let stack = glowberry_protocol::item::ItemStack::new(item, 2, None);
+            game.players[0].inventory.set_slot(slot, stack);
+            assert!(game.place_crystal(0, floor, Hand::Main));
+            let placed = game.crystals().count() > before;
+            let left = game.players[0].inventory.slot(slot).count();
+            let theirs = lines.next().unwrap();
+            assert!(
+                theirs.ends_with(&format!(" {placed} {left}")),
+                "{line}: {theirs}"
+            );
+            checked += 1;
+        }
+        assert!(checked > 50, "{checked}");
         game.shutdown();
     }
 

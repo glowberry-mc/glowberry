@@ -6,12 +6,13 @@ use glowberry_nbt::{Compound, Tag};
 use crate::{
     block::Direction,
     decoration::FeatureWorld,
-    random::{CarverRandom, FeatureRandom},
+    random::{Bits, CarverRandom, FeatureRandom, Random},
 };
 
-pub(crate) fn island(
+/// A small island with its top layer at `y`.
+pub fn island<B: Bits>(
     level: &mut impl FeatureWorld,
-    random: &mut FeatureRandom,
+    random: &mut Random<B>,
     [x, mut y, z]: [i32; 3],
 ) -> bool {
     // Measure the radius in half blocks. The outermost row of an integer
@@ -83,7 +84,9 @@ pub fn podium([x, y, z]: [i32; 3], active: bool, mut place: impl FnMut([i32; 3],
     }
 }
 
-pub(crate) fn gateway(
+/// A gateway's shell and the block in it. It leads nowhere yet without an
+/// `exit`.
+pub fn gateway(
     level: &mut impl FeatureWorld,
     [x, y, z]: [i32; 3],
     exit: Option<[i32; 3]>,
@@ -128,51 +131,80 @@ const RING: [[i32; 2]; 10] = [
     [33, -25],
 ];
 
-pub(crate) fn spikes(
-    level: &mut impl FeatureWorld,
-    random: &mut FeatureRandom,
-    [x, _, z]: [i32; 3],
-) -> bool {
-    let Some(slot) = RING
-        .iter()
-        .position(|&[i, j]| (x >> 4, z >> 4) == (i >> 4, j >> 4))
-    else {
-        return true;
-    };
-    let key = CarverRandom::new(level.seed()).next_i64() & 0xffff;
+/// One of the obsidian pillars round the island.
+#[derive(Clone, Copy, Debug)]
+pub struct Spike {
+    pub x: i32,
+    pub z: i32,
+    pub radius: i32,
+    /// The bedrock that holds its fire. The crystal stands one above.
+    pub top: i32,
+    caged: bool,
+}
+
+/// The pillars of a world, in the order a respawn rebuilds them.
+pub fn ring(seed: i64) -> [Spike; 10] {
+    let key = CarverRandom::new(seed).next_i64() & 0xffff;
     let mut shuffle = CarverRandom::new(key);
     let mut ranks = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
     for end in (1..ranks.len()).rev() {
         ranks.swap(end, shuffle.below(end as i32 + 1) as usize);
     }
-    let rank = ranks[slot];
-    let [cx, cz] = RING[slot];
-    let radius = 2 + rank / 3;
-    let top = 76 + 3 * rank;
-    for dx in -radius..=radius {
-        for dz in -radius..=radius {
-            let (i, j) = (cx + dx, cz + dz);
-            let solid = dx * dx + dz * dz <= radius * radius + 1;
-            if solid {
-                for y in level.bounds().min_y..top {
-                    level.set_block(i, y, j, block::OBSIDIAN);
+    std::array::from_fn(|slot| Spike {
+        x: RING[slot][0],
+        z: RING[slot][1],
+        radius: 2 + ranks[slot] / 3,
+        top: 76 + 3 * ranks[slot],
+        caged: matches!(ranks[slot], 1 | 2),
+    })
+}
+
+pub(crate) fn spikes(
+    level: &mut impl FeatureWorld,
+    random: &mut FeatureRandom,
+    [x, _, z]: [i32; 3],
+) -> bool {
+    let here = |&[i, j]: &[i32; 2]| (x >> 4, z >> 4) == (i >> 4, j >> 4);
+    if let Some(slot) = RING.iter().position(here) {
+        ring(level.seed())[slot].place(level, random);
+    }
+    true
+}
+
+impl Spike {
+    /// Builds the pillar with its crystal, and its cage if it has one.
+    pub fn place(&self, level: &mut impl FeatureWorld, random: &mut FeatureRandom) {
+        let Self {
+            x: cx,
+            z: cz,
+            radius,
+            top,
+            caged,
+        } = *self;
+        for dx in -radius..=radius {
+            for dz in -radius..=radius {
+                let (i, j) = (cx + dx, cz + dz);
+                let solid = dx * dx + dz * dz <= radius * radius + 1;
+                if solid {
+                    for y in level.bounds().min_y..top {
+                        level.set_block(i, y, j, block::OBSIDIAN);
+                    }
+                }
+                for y in (if solid { top } else { 66 })..=top + 10 {
+                    level.set_block(i, y, j, block::AIR);
                 }
             }
-            for y in (if solid { top } else { 66 })..=top + 10 {
-                level.set_block(i, y, j, block::AIR);
-            }
         }
+        if caged {
+            cage(level, cx, top, cz);
+        }
+        level.spawn_crystal(
+            [cx as f64 + 0.5, (top + 1) as f64, cz as f64 + 0.5],
+            random.next_f32() * 360.0,
+        );
+        level.set_block(cx, top, cz, block::BEDROCK);
+        level.set_block(cx, top + 1, cz, block::FIRE);
     }
-    if matches!(rank, 1 | 2) {
-        cage(level, cx, top, cz);
-    }
-    level.spawn_crystal(
-        [cx as f64 + 0.5, (top + 1) as f64, cz as f64 + 0.5],
-        random.next_f32() * 360.0,
-    );
-    level.set_block(cx, top, cz, block::BEDROCK);
-    level.set_block(cx, top + 1, cz, block::FIRE);
-    true
 }
 
 fn cage(level: &mut impl FeatureWorld, x: i32, y: i32, z: i32) {

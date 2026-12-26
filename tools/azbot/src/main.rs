@@ -117,6 +117,7 @@ mod data;
 mod datapacks;
 mod decor;
 mod displays;
+mod dragon;
 mod effects;
 mod enchant;
 mod enchant_effects;
@@ -258,6 +259,8 @@ async fn main() -> AppExit {
             "--shelves" => state.shelves = true,
             "--aquatic" => state.aquatic = true,
             "--sulphur-cube" => state.sulphur_cube = true,
+            "--dragon" => state.dragon = Some(false),
+            "--dragon-restart" => state.dragon = Some(true),
             "--sulphur-spring" => state.sulphur_spring = true,
             "--guardian" => state.guardian = true,
             "--sea-life" => state.sea_life = true,
@@ -428,6 +431,8 @@ pub struct State {
     advancements: Option<bool>,
     aquatic: bool,
     sulphur_cube: bool,
+    /// Whether the server has restarted since the fight.
+    dragon: Option<bool>,
     sulphur_spring: bool,
     guardian: bool,
     sea_life: bool,
@@ -777,6 +782,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.sulphur_cube {
         return sulphur_cube::handle(bot, event).await;
+    }
+    if let Some(restarted) = state.dragon {
+        return dragon::handle(bot, event, restarted).await;
     }
     if state.sulphur_spring {
         return sulphur_spring::handle(bot, event).await;

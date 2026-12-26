@@ -233,6 +233,8 @@ pub enum ItemAction {
     Hang,
     /// Lays a cushion where the click landed.
     Cushion,
+    /// Stands an End crystal on obsidian or bedrock.
+    Crystal,
 }
 
 /// Placement and targeted item actions registered by item id.

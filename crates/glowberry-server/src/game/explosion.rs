@@ -13,6 +13,8 @@ use glowberry_protocol::{
     },
 };
 
+use smallvec::SmallVec;
+
 use super::{Game, fixtures::Force, projectiles::HitSource, ray::Ray};
 use crate::game::tables::{Cast, Stage, Who};
 use crate::{
@@ -303,7 +305,9 @@ impl Game {
                     self.knock(slot, blow);
                 }
                 crate::entity::CRYSTALS if !wind => {
-                    self.entities.crystal_mut(slot).destroy(false);
+                    if self.entities.crystal_mut(slot).destroy(false) {
+                        self.crystal_lost(slot, cause);
+                    }
                 }
                 crate::entity::BOATS if !self.entities.removed(slot) => {
                     let bounds = self.entities.boat(slot).bounds();
@@ -423,6 +427,9 @@ impl Game {
                 _ => {}
             }
         }
+        if !wind {
+            self.blast_parts(blast, &area, kind, attacker);
+        }
         for index in 0..self.players.len() {
             let player = &self.players[index];
             if player.game_mode == GameMode::Spectator
@@ -480,6 +487,35 @@ impl Game {
             if can_be_pushed {
                 self.players[index].add_motion(impact.impulse);
             }
+        }
+    }
+
+    /// A body made of parts is hit once more for each of them, though only
+    /// the whole of it is pushed.
+    fn blast_parts(
+        &mut self,
+        blast: &Explosion,
+        area: &Aabb,
+        kind: DamageKind,
+        attacker: Option<(i32, [f64; 3])>,
+    ) {
+        let source = blast.source.map(|source| source.entity_id);
+        let mut hits = SmallVec::<[_; 8]>::new();
+        self.entities.visit_parts(area, |slot, part, bounds| {
+            let near = blast.distance(super::projectiles::foot(&bounds)) <= 1.;
+            if near && Some(self.entities.mob(slot).id) != source {
+                hits.push((slot, part, bounds));
+            }
+        });
+        for (slot, part, bounds) in hits {
+            let eye = (bounds.max[1] - bounds.min[1]) * 0.85;
+            let foot = super::projectiles::foot(&bounds);
+            let impact = blast.impact(&self.world, foot, eye, bounds, 0.);
+            let source = HitSource {
+                part,
+                ..HitSource::melee(attacker)
+            };
+            self.damage_mob_from(slot, impact.damage, kind.registry_name(), source, 0, false);
         }
     }
 

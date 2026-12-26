@@ -265,6 +265,11 @@ impl Game {
         if target.health(self) <= 0.0 {
             return false;
         }
+        if let Living::Mob(slot) = target
+            && self.entities.mob(slot).ty.hooks.shakes_off_effects
+        {
+            return false;
+        }
         let immunity = match effect.id.name() {
             "minecraft:infested" => Some(tags::entity_type::IMMUNE_TO_INFESTED),
             "minecraft:oozing" => Some(tags::entity_type::IMMUNE_TO_OOZING),

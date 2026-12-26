@@ -674,10 +674,13 @@ impl Entities {
         slot: Slot,
         include_dying: bool,
     ) -> Option<StoredEntity> {
-        if (!include_dying && self.mob(slot).health <= 0.) || self.removed(slot) {
+        let mob = self.mob(slot);
+        // A body is gone within a second, unless its kind has its own way to die.
+        let brief = mob.health <= 0. && mob.ty.hooks.turn.is_none();
+        if (!include_dying && brief) || self.removed(slot) {
             return None;
         }
-        let mut mob = self.mob(slot).save_snapshot();
+        let mut mob = mob.save_snapshot();
         if let Some(i) = self.links.lead(mob.id) {
             let lead = self.links.leads[i];
             let extra = Arc::make_mut(mob.extra.get_or_insert_with(Default::default));

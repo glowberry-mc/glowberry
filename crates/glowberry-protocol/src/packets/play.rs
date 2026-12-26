@@ -923,6 +923,8 @@ impl PlayerPosition {
     pub const KEEP_ROTATION: i32 = 0b11 << 3;
     /// All three velocity components relative to the client's current motion.
     pub const KEEP_VELOCITY: i32 = 0b111 << 5;
+    /// The velocity turns with the view.
+    pub const TURN_VELOCITY: i32 = 1 << 8;
 }
 
 impl Clientbound for PlayerPosition {
@@ -1809,6 +1811,8 @@ pub enum EntityData<'a> {
     Quaternion([f32; 4]),
     OptionalUnsignedInt(Option<u32>),
     EffectParticle(u32),
+    /// Dragon's breath, blown at this strength.
+    BreathParticle(f32),
     EffectParticles(&'a [(i32, Option<u32>)]),
     Pose(EntityPose),
     MainHand(MainHand),
@@ -1947,6 +1951,11 @@ impl Clientbound for SetEntityData<'_> {
                     out.put_varint(16);
                     out.put_varint(glowberry_data::EFFECT_PARTICLE);
                     out.put_u32(colour);
+                }
+                EntityData::BreathParticle(power) => {
+                    out.put_varint(16);
+                    out.put_varint(glowberry_data::DRAGON_BREATH_PARTICLE);
+                    out.put_f32(power);
                 }
                 EntityData::EffectParticles(particles) => {
                     out.put_varint(17);

@@ -78,6 +78,13 @@ impl SavedFields {
             == Some(true)
     }
 
+    pub(crate) fn set_invulnerable(&mut self, on: bool) {
+        if self.invulnerable() != on {
+            let extra = Arc::make_mut(self.extra.get_or_insert_default());
+            extra.insert("Invulnerable", on);
+        }
+    }
+
     /// Takes what an edit changed between two readings of an entity.
     pub(super) fn take(&mut self, old: &Self, new: &Self) {
         if old.portal_cooldown != new.portal_cooldown {
@@ -1580,7 +1587,14 @@ fn write_eye(entity: Eye) -> Compound {
 
 fn read_cloud(nbt: &Compound, base: Base) -> Option<Cloud> {
     // Preserve specialised particles and moving clouds as dormant entities.
-    if nbt.contains("custom_particle") || base.velocity != [0.0; 3] {
+    let particle = nbt.get("custom_particle").map(|tag| {
+        let particle = tag.as_compound();
+        particle.is_some_and(|it| {
+            it.str("type") == Some("minecraft:dragon_breath")
+                && it.float("power").unwrap_or(1.) == 1.
+        })
+    });
+    if particle == Some(false) || base.velocity != [0.0; 3] {
         return None;
     }
     let scale = nbt.float("potion_duration_scale").unwrap_or(1.0);
@@ -1609,9 +1623,11 @@ fn read_cloud(nbt: &Compound, base: Base) -> Option<Cloud> {
     {
         return None;
     }
+    cloud.breath = particle.is_some();
     cloud.saved = SavedFields::read(
         nbt,
         &[
+            "custom_particle",
             "Owner",
             "Duration",
             "WaitTime",
@@ -1646,6 +1662,12 @@ fn write_cloud(cloud: Cloud) -> Compound {
     nbt.insert("Radius", cloud.radius);
     nbt.insert("RadiusOnUse", cloud.radius_on_use);
     nbt.insert("RadiusPerTick", cloud.shrink);
+    if cloud.breath {
+        let particle = Compound::new()
+            .with("type", "minecraft:dragon_breath")
+            .with("power", 1_f32);
+        nbt.insert("custom_particle", particle);
+    }
     if cloud.owner != 0 {
         nbt.insert("Owner", uuid_words(cloud.owner));
     }
@@ -1713,6 +1735,7 @@ fn read_fireball(nbt: &Compound, base: Base, name: &str) -> Fireball {
         fireball::SKULL_NAME => Some(fireball::Blast::Skull {
             blue: nbt.bool("dangerous").unwrap_or(false),
         }),
+        fireball::BREATH_NAME => Some(fireball::Blast::Breath),
         _ => None,
     };
     let saved = SavedFields::read(
@@ -1768,7 +1791,7 @@ pub(crate) fn write_fireball(entity: Fireball) -> Compound {
         Some(fireball::Blast::Skull { blue }) => {
             nbt.insert("dangerous", blue);
         }
-        None => {}
+        Some(fireball::Blast::Breath) | None => {}
     }
     nbt.insert("HasBeenShot", entity.has_been_shot);
     if entity.owner != 0 {
@@ -1797,7 +1820,7 @@ pub(crate) fn write_fireball(entity: Fireball) -> Compound {
         return nbt;
     }
     // A ball saves the stack it is drawn as.
-    if !matches!(entity.blast, Some(fireball::Blast::Skull { .. }))
+    if entity.blast.is_none_or(fireball::Blast::holds_item)
         && !matches!(
             entity.thrown,
             Some(projectile::Thrown::Wind | projectile::Thrown::Gust | projectile::Thrown::Spit)

@@ -508,6 +508,15 @@ type EditedHook = fn(&mut Mob, Option<Box<dyn MobData>>);
 type BelongingsHook = fn(&mut Mob) -> SmallVec<[ItemStack; 2]>;
 type GoalHook = fn(&mut crate::game::Game, super::Slot, Option<Target>) -> Option<Target>;
 type EntityHook = fn(&mut crate::game::Game, super::Slot);
+type SufferHook = fn(
+    &mut crate::game::Game,
+    super::Slot,
+    f32,
+    &'static str,
+    crate::game::HitSource,
+    u8,
+    bool,
+) -> bool;
 type RiddenHook = fn(&mut crate::game::Game, super::Slot, bool);
 type TouchHook = fn(&mut crate::game::Game, super::Slot, crate::game::effects::Living);
 type StepHook =
@@ -673,6 +682,14 @@ impl NeutralAnger {
     };
 }
 
+/// A body made of parts, each with an id of its own to be hit by. Their ids
+/// follow the mob's.
+pub struct Parts {
+    pub count: u8,
+    /// Where they are, in the order of their ids.
+    pub boxes: fn(&Mob) -> &[Aabb],
+}
+
 pub struct MobHooks {
     /// Living, but with no will of its own: nothing to steer, lead, age or
     /// despawn, and none of the data only a mob has.
@@ -681,6 +698,13 @@ pub struct MobHooks {
     pub dimensions: Option<fn(&Mob) -> [f64; 3]>,
     /// Ticks between the movement packets of one that changes nothing else.
     pub sync_every: u32,
+    /// Runs in place of the usual turn.
+    pub(crate) turn: Option<EntityHook>,
+    pub parts: Option<&'static Parts>,
+    /// Takes a blow over from `damage_mob_from`, to pass it on or not.
+    pub(crate) suffer: Option<SufferHook>,
+    /// Status effects never take, though an instant one still works.
+    pub shakes_off_effects: bool,
     /// Something it carries that needs looking at every tick.
     pub restless: Option<fn(&Mob) -> bool>,
     /// Sets the velocity of a body on the wing, given its gravity. False once
@@ -1059,6 +1083,10 @@ impl MobHooks {
     pub const DEFAULT: Self = Self {
         lifeless: false,
         dimensions: None,
+        turn: None,
+        parts: None,
+        suffer: None,
+        shakes_off_effects: false,
         sync_every: 3,
         restless: None,
         soars: None,
@@ -2322,6 +2350,33 @@ impl Mob {
         }
     }
 
+    /// Counts a tick on the clocks every mob has. True if it is time for a
+    /// sound.
+    pub fn tick_clocks(&mut self, rng: &mut Rng) -> bool {
+        self.ticks = self.ticks.wrapping_add(1);
+        self.hurt_ticks = self.hurt_ticks.saturating_sub(1);
+        self.spawn_protection = self.spawn_protection.saturating_sub(1);
+        if self.flags.0 >= MobFlags::DAMAGE_TICK {
+            self.flags.0 -= MobFlags::DAMAGE_TICK;
+        }
+        self.player_damage_ticks = self.player_damage_ticks.saturating_sub(1);
+        self.sync.tick_arrows();
+        if self.health <= 0.0 {
+            return false;
+        }
+        // Start the ambient clock at a random offset so a batch of mobs
+        // arriving on the same tick does not all vocalise together.
+        if self.ticks == 1 {
+            self.sound_ticks = 40 + rng.below(160) as u8;
+        }
+        self.sound_ticks = self.sound_ticks.saturating_sub(1);
+        if self.sound_ticks == 0 {
+            self.sound_ticks = 80 + rng.below(160) as u8;
+            return true;
+        }
+        false
+    }
+
     pub fn tick_motion(
         &mut self,
         terrain: &dyn Terrain,
@@ -2331,28 +2386,12 @@ impl Mob {
         rng: &mut Rng,
     ) -> MobTick {
         let reined = drive.is_some() && self.ty.riding.swims();
-        self.ticks = self.ticks.wrapping_add(1);
-        self.hurt_ticks = self.hurt_ticks.saturating_sub(1);
-        self.spawn_protection = self.spawn_protection.saturating_sub(1);
-        if self.flags.0 >= MobFlags::DAMAGE_TICK {
-            self.flags.0 -= MobFlags::DAMAGE_TICK;
-        }
-        self.player_damage_ticks = self.player_damage_ticks.saturating_sub(1);
-        self.sync.tick_arrows();
         self.nav_state.set_horizontal_collision(false);
-        let mut result = MobTick::default();
-        if self.health > 0.0 {
-            // Start the ambient clock at a random offset so a batch of mobs
-            // arriving on the same tick does not all vocalise together.
-            if self.ticks == 1 {
-                self.sound_ticks = 40 + rng.below(160) as u8;
-            }
-            self.sound_ticks = self.sound_ticks.saturating_sub(1);
-            if self.sound_ticks == 0 {
-                self.sound_ticks = 80 + rng.below(160) as u8;
-                result.ambient = true;
-            }
-        } else {
+        let mut result = MobTick {
+            ambient: self.tick_clocks(rng),
+            ..MobTick::default()
+        };
+        if self.health <= 0.0 {
             self.death_ticks = self.death_ticks.saturating_add(1);
         }
 

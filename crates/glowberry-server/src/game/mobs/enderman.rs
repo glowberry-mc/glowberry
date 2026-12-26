@@ -644,7 +644,7 @@ impl Game {
     /// Projectiles never land: it teleports out of their way. Anything else
     /// that isn't a living attacker, such as water, fire or a fall, usually
     /// sends it off after the damage.
-    pub(super) fn hurt_enderman(
+    pub(crate) fn hurt_enderman(
         &mut self,
         slot: Slot,
         amount: f32,

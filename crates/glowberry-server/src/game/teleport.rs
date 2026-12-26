@@ -63,20 +63,21 @@ impl Game {
     /// Mobs, armour stands, displays and vehicles glide to a new place on
     /// screen, so their usual updates do. The rest have to be told to go there at once, and some
     /// only ever send a position when they appear.
-    pub(super) fn show_put(&self, slot: Slot) {
+    pub(super) fn show_put(&mut self, slot: Slot) {
         if !slot.is_mob() && !matches!(slot.pool(), BOATS | CARTS | STANDS | PROPS) {
             let id = self.entities.identity(slot).0;
-            self.broadcast_entity(id, self.put_packet(slot));
+            let packet = self.put_packet(slot);
+            self.broadcast_entity(id, packet);
         }
     }
 
-    fn put_packet(&self, slot: Slot) -> bytes::Bytes {
+    fn put_packet(&mut self, slot: Slot) -> bytes::Bytes {
         let (entity_id, _, position) = self.entities.identity(slot);
         let [yaw, pitch] = self.entities.rotation(slot);
         encode(&play::TeleportEntity {
             entity_id,
             position,
-            velocity: [0.; 3],
+            velocity: self.entities.velocity(slot),
             yaw,
             pitch,
             relative_flags: 0,

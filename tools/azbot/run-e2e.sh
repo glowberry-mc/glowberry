@@ -27,7 +27,7 @@ case "$mode" in
     walk-seed-42) level=normal; args=() ;;
     nether|portal-entities) level=normal; structures=false ;;
     piglin|ghast|strider|spawning|locations) level=normal ;;
-    armour-stands|displays|mannequin|decor|cushions|utility|wildlife|special-mobs|stats|advancements|survival|craft|special-crafting|maps|effects|beacon|brew|smelt|bucket|aquatic|sulphur-cube|sulphur-spring|guardian|sea-life|hopper|brush|crafter|shelves|loot|bundles|storage|copper|trials|wither|cauldron|plants|bees|farm|transform|adventure|interact|consume|growth|trees|spread|fire|natural|gravity|villager|village|villager-breed|breed|raid|companions|farm-animals|mob|path|zombie|zombie-variants|illagers|creeper|hostiles|skeleton|slime|spider|enderman|piston-entities|redstone|sculk|warden|allay-sniffer|goat-fox|happy-ghast|fortress|recipe|workstations|signs|timber|end|end-eye) ;;
+    dragon|armour-stands|displays|mannequin|decor|cushions|utility|wildlife|special-mobs|stats|advancements|survival|craft|special-crafting|maps|effects|beacon|brew|smelt|bucket|aquatic|sulphur-cube|sulphur-spring|guardian|sea-life|hopper|brush|crafter|shelves|loot|bundles|storage|copper|trials|wither|cauldron|plants|bees|farm|transform|adventure|interact|consume|growth|trees|spread|fire|natural|gravity|villager|village|villager-breed|breed|raid|companions|farm-animals|mob|path|zombie|zombie-variants|illagers|creeper|hostiles|skeleton|slime|spider|enderman|piston-entities|redstone|sculk|warden|allay-sniffer|goat-fox|happy-ghast|fortress|recipe|workstations|signs|timber|end|end-eye) ;;
     *) echo "Unknown bot mode: $mode" >&2; exit 2 ;;
 esac
 
@@ -61,6 +61,7 @@ if [[ $mode == timber ]]; then
 fi
 export GLOWBERRY_ONLINE_MODE=false GLOWBERRY_WHITELIST=false GLOWBERRY_GAMEMODE=survival GLOWBERRY_EXPERIMENTAL_END=false
 export GLOWBERRY_EULA=true
+if [[ $mode == dragon ]]; then export GLOWBERRY_EXPERIMENTAL_END=true; fi
 export GLOWBERRY_VIEW_DISTANCE=6 GLOWBERRY_WORLDGEN_THREADS=2
 export RUST_LOG=info NO_COLOR=1
 port=${GLOWBERRY_TEST_PORT:-25650}
@@ -231,7 +232,7 @@ settings.write_bytes(gzip.compress(data.replace(old, string(b"minecraft:snowy_pl
 PYTHON
     fi
     run_visit "${args[@]}"
-    if [[ ( $mode == border || $mode == locations || $mode == scoreboard || $mode == advancements || $mode == loot || $mode == armour-stands || $mode == displays || $mode == mannequin || $mode == decor || $mode == cushions || $mode == bundles || $mode == functions || $mode == data || $mode == storage || $mode == village || $mode == raid || $mode == boat || $mode == mounts || $mode == goat-fox || $mode == happy-ghast || $mode == far-mobs || $mode == structure-blocks || $mode == warden ) && $status == 0 ]]; then
+    if [[ ( $mode == border || $mode == locations || $mode == scoreboard || $mode == advancements || $mode == loot || $mode == armour-stands || $mode == displays || $mode == mannequin || $mode == decor || $mode == cushions || $mode == bundles || $mode == functions || $mode == data || $mode == storage || $mode == village || $mode == raid || $mode == boat || $mode == mounts || $mode == goat-fox || $mode == happy-ghast || $mode == far-mobs || $mode == structure-blocks || $mode == warden || $mode == dragon ) && $status == 0 ]]; then
         mv server.log first-server.log
         if [[ $mode == warden ]]; then
             # Three more shrieks and their rests would take most of a minute.
@@ -297,6 +298,10 @@ case "$mode" in
         grep -Fq "chat: hello from a panel" bot.txt
         ;;
     settings) grep -Fq "Hidden players, a pause and an idle kick verified" bot.txt ;;
+    dragon)
+        grep -Fq "Killed the dragon for its experience, an egg, the exit and a gateway" bot.txt
+        grep -Fq "Came back beside the first gateway" bot.txt
+        ;;
     utility) grep -Fq "Spawned and named a cow in survival" bot.txt ;;
     wildlife)
         grep -Fq "Bat roosted and took flight when the ceiling was removed" bot.txt

@@ -260,6 +260,9 @@ fn kill(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Co
                         game.end_prop(slot);
                     } else if slot.pool() == crate::entity::CUSHIONS {
                         game.clear_seat(slot);
+                    } else if slot.pool() == crate::entity::CRYSTALS {
+                        // It still counts as this is heard.
+                        game.crystal_lost(slot, None);
                     } else if slot.pool() == crate::entity::STANDS && !game.fell_stand(slot) {
                         continue;
                     }

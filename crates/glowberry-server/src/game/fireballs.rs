@@ -40,7 +40,8 @@ const SYNC_INTERVAL: u64 = 10;
 
 #[derive(Clone, Copy)]
 enum Struck {
-    Living(Living),
+    /// With the part of its body that was hit.
+    Living(Living, u8),
     Fixture(Slot),
 }
 
@@ -409,10 +410,11 @@ impl Game {
             let inside = (0..3)
                 .all(|axis| before[axis] > inflated.min[axis] && before[axis] < inflated.max[axis]);
             // One that has just bounced off starts inside its deflector's margin.
-            if let Some(time) =
-                (!is_thrown && inside && !matches!(victim, Struck::Living(it) if self.deflects(it)))
-                    .then_some(0.0)
-                    .or_else(|| path.entry(&inflated))
+            if let Some(time) = (!is_thrown
+                && inside
+                && !matches!(victim, Struck::Living(it, _) if self.deflects(it)))
+            .then_some(0.0)
+            .or_else(|| path.entry(&inflated))
             {
                 let order = if large || is_thrown { time } else { distance };
                 if hit.is_none_or(|(_, _, best)| order < best) {
@@ -423,7 +425,7 @@ impl Game {
         for (index, player) in self.players.iter().enumerate() {
             if !player.vitals.is_dead() && player.game_mode != GameMode::Spectator {
                 consider(
-                    Struck::Living(Living::Player(index)),
+                    Struck::Living(Living::Player(index), 0),
                     player.uuid.as_u128(),
                     player.position,
                     player.hitbox(),
@@ -433,13 +435,13 @@ impl Game {
         self.entities.visit_sections(&area, |other| {
             if other.is_mob() {
                 let mob = self.entities.mob(other);
-                if mob.health > 0.0 && mob.death_ticks < 20 {
-                    let victim = Struck::Living(Living::Mob(other));
+                if mob.health > 0.0 && mob.death_ticks < 20 && mob.ty.hooks.parts.is_none() {
+                    let victim = Struck::Living(Living::Mob(other), 0);
                     consider(victim, mob.uuid.as_u128(), mob.pos, mob.bbox());
                 }
             } else if other.pool() == crate::entity::STANDS && !self.entities.intangible(other) {
                 let stand = self.entities.stand(other);
-                let victim = Struck::Living(Living::Stand(other));
+                let victim = Struck::Living(Living::Stand(other), 0);
                 consider(victim, stand.uuid, stand.pos, stand.bounds());
             } else if other.is_fixture()
                 && let Some(bounds) = self.entities.bounds(other)
@@ -448,10 +450,15 @@ impl Game {
                 consider(Struck::Fixture(other), uuid, pos, bounds);
             }
         });
+        self.entities.visit_parts(&area, |other, part, bounds| {
+            let victim = Struck::Living(Living::Mob(other), part);
+            let uuid = self.entities.mob(other).uuid.as_u128();
+            consider(victim, uuid, super::projectiles::foot(&bounds), bounds);
+        });
 
         let deflector = hit
             .and_then(|(struck, time, _)| match struck {
-                Struck::Living(victim) => Some((victim, path.point(time))),
+                Struck::Living(victim, _) => Some((victim, path.point(time))),
                 Struck::Fixture(_) => None,
             })
             .filter(|&(victim, _)| turned_back(victim));
@@ -495,15 +502,15 @@ impl Game {
         } else if let Some((Struck::Fixture(target), time, _)) = hit {
             fireball.pos = path.point(time);
             self.strike_with(slot, target, before);
-        } else if let Some((Struck::Living(victim), time, _)) = hit {
+        } else if let Some((Struck::Living(victim, part), time, _)) = hit {
             fireball.pos = path.point(time);
             if let Some(kind) = thrown {
                 if !matches!(kind, Thrown::Bottle | Thrown::Splash | Thrown::Lingering) {
-                    self.thrown_hit(slot, victim, kind);
+                    self.thrown_hit(slot, victim, part, kind);
                 }
                 self.break_throwable(slot, kind, Impact::Direct(victim), before);
             } else {
-                self.fireball_hits(slot, victim);
+                self.fireball_hits(slot, victim, part);
             }
         } else if border.is_some() {
             fireball.pos = stop;
@@ -744,7 +751,7 @@ impl Game {
         }
     }
 
-    fn thrown_hit(&mut self, slot: Slot, victim: Living, kind: Thrown) {
+    fn thrown_hit(&mut self, slot: Slot, victim: Living, part: u8, kind: Thrown) {
         let ball = self.entities.fireball(slot);
         let (source_kind, damage) = match (kind, victim) {
             (Thrown::Ice, _) => (DamageKind::Thrown, ball.ice_damage()),
@@ -764,6 +771,7 @@ impl Game {
                 .or(Some((ball.id, ball.pos))),
             direct: Some(ball.id),
             direction: Some([ball.velocity[0], ball.velocity[2]]),
+            part,
             ..HitSource::default()
         };
         match victim {
@@ -942,14 +950,15 @@ impl Game {
 
     /// Sets the target alight and hurts it. A fireball that does neither
     /// leaves the fire as it was.
-    fn fireball_hits(&mut self, slot: Slot, victim: Living) {
+    fn fireball_hits(&mut self, slot: Slot, victim: Living, part: u8) {
         let fireball = self.entities.fireball_mut(slot);
         fireball.removed = true;
         let (id, velocity, owner) = (fireball.id, fireball.velocity, fireball.owner);
         let large = fireball.blast.is_some();
-        if matches!(fireball.blast, Some(Blast::Skull { .. })) {
-            self.skull_hit(slot, victim);
-            return;
+        match fireball.blast {
+            Some(Blast::Skull { .. }) => return self.skull_hit(slot, victim, part),
+            Some(Blast::Breath) => return self.burst_breath(slot),
+            Some(Blast::Fireball(_)) | None => {}
         }
         let direct_damage = if large { 6.0 } else { fireball::DAMAGE };
         let shooter = self.fireball_shooter(owner);
@@ -957,6 +966,7 @@ impl Game {
             cause: shooter,
             direct: Some(id),
             direction: Some([velocity[0], velocity[2]]),
+            part,
             ..HitSource::default()
         };
         let kind = if shooter.is_some() {
@@ -1018,7 +1028,7 @@ impl Game {
             })
     }
 
-    fn skull_hit(&mut self, slot: Slot, victim: Living) {
+    fn skull_hit(&mut self, slot: Slot, victim: Living, part: u8) {
         use crate::effects::{Effect, EffectId};
         use glowberry_anvil::Difficulty;
         let shot = self.entities.fireball(slot);
@@ -1028,6 +1038,7 @@ impl Game {
             cause,
             direct: Some(shot.id),
             direction: Some([shot.velocity[0], shot.velocity[2]]),
+            part,
             ..HitSource::default()
         };
         let (name, amount) = if cause.is_some() {
@@ -1069,12 +1080,14 @@ impl Game {
     fn explode_fireball(&mut self, slot: Slot, cause_id: Option<i32>) {
         let fireball = self.entities.fireball_mut(slot);
         fireball.removed = true;
+        let power = match fireball.blast.unwrap() {
+            Blast::Fireball(power) => f32::from(power),
+            Blast::Skull { .. } => 1.,
+            Blast::Breath => return self.burst_breath(slot),
+        };
         let blast = Explosion {
             centre: fireball.pos,
-            power: match fireball.blast.unwrap() {
-                Blast::Fireball(power) => f32::from(power),
-                Blast::Skull { .. } => 1.,
-            },
+            power,
             fire: matches!(fireball.blast, Some(Blast::Fireball(_)))
                 && self
                     .world
@@ -1167,7 +1180,8 @@ pub(super) fn pairing(fireball: &Fireball) -> [Bytes; 2] {
             (play::THROWN_ITEM, EntityData::ItemStack(&stack))
         }
     } else {
-        (play::ENTITY_SHARED_FLAGS, EntityData::Byte(1))
+        let alight = fireball.blast != Some(Blast::Breath);
+        (play::ENTITY_SHARED_FLAGS, EntityData::Byte(alight.into()))
     };
     let mut values = smallvec::SmallVec::<[_; 3]>::new();
     values.push(value);

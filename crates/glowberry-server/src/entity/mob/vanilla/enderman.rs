@@ -67,6 +67,7 @@ pub(super) static ENDERMAN: MobType = MobType {
         ..MobSounds::BLOCK
     },
     hooks: MobHooks {
+        suffer: Some(crate::game::Game::hurt_enderman),
         neutral: Some(NeutralAnger {
             on_clear: Some(|mob| {
                 if target(mob) != 0 {

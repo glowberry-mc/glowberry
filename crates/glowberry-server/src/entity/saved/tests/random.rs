@@ -181,7 +181,7 @@ fn given(key: &str) -> Tag {
 fn settles(mobs: &MobRegistry, kind: &str, key: &str) -> bool {
     match key {
         // Out of range, for most of what the test comes up with.
-        "Count" | "PuffState" | "RabbitType" | "Strength" | "Variant" => true,
+        "Count" | "DragonPhase" | "PuffState" | "RabbitType" | "Strength" | "Variant" => true,
         // Each shares a counter with the countdown that comes after it.
         "FreezingTime" | "InWaterTime" => true,
         // Those that hang on a block are placed by it. Others never rest.

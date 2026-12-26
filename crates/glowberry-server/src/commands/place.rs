@@ -162,7 +162,7 @@ fn answer(
 }
 
 /// Draws on the world, then lets what that set off and any entities loose.
-pub(super) fn draw<T>(
+pub(in crate::game) fn draw<T>(
     game: &mut Game,
     strict: bool,
     draw: impl FnOnce(&mut Canvas<'_, '_>, &mut FeatureRandom) -> T,

@@ -11,11 +11,22 @@ use super::projectile::{Flight, Thrown, angles, length_squared};
 pub const SMALL_NAME: &str = "minecraft:small_fireball";
 pub const LARGE_NAME: &str = "minecraft:fireball";
 pub const SKULL_NAME: &str = "minecraft:wither_skull";
+pub const BREATH_NAME: &str = "minecraft:dragon_fireball";
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Blast {
     Fireball(i8),
-    Skull { blue: bool },
+    Skull {
+        blue: bool,
+    },
+    /// Leaves a cloud of dragon's breath instead of a crater.
+    Breath,
+}
+
+impl Blast {
+    pub fn holds_item(self) -> bool {
+        matches!(self, Self::Fireball(_))
+    }
 }
 
 pub const ICE_NAME: &str = "minecraft:ice_ball";
@@ -101,6 +112,7 @@ impl Fireball {
         } else if let Some(blast) = self.blast {
             match blast {
                 Blast::Skull { .. } => SKULL_NAME,
+                Blast::Breath => BREATH_NAME,
                 Blast::Fireball(_) => LARGE_NAME,
             }
         } else {
@@ -110,7 +122,7 @@ impl Fireball {
 
     /// Whether it looks like an item that commands can swap.
     pub fn holds_item(&self) -> bool {
-        self.thrown.is_none() && !matches!(self.blast, Some(Blast::Skull { .. }))
+        self.thrown.is_none() && self.blast.is_none_or(Blast::holds_item)
     }
 
     pub fn carry(&mut self, stack: &ItemStack) {
@@ -164,7 +176,7 @@ impl Fireball {
 
     pub fn hitbox(&self) -> Aabb {
         let [x, y, z] = self.pos;
-        let size = if matches!(self.blast, Some(Blast::Fireball(_))) {
+        let size = if matches!(self.blast, Some(Blast::Fireball(_) | Blast::Breath)) {
             1.0
         } else if self.thrown.is_some_and(Thrown::is_wind) {
             0.3125

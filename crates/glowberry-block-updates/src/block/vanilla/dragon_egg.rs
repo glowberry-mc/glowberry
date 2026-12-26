@@ -1,10 +1,10 @@
 use crate::block::Host;
-use crate::block::{Behaviour, BlockWorld, Support, flags, relative};
+use crate::block::{Behaviour, BlockWorld, flags, relative};
 use glowberry_data::{BlockState, block, property::Direction};
 use glowberry_protocol::packets::block::BlockPos;
 
-/// The egg needs somewhere to rest. An occupied destination, including
-/// one chosen on a previous click, sends the search on to the next roll.
+/// The egg goes to a gap with anything at all below it, even water or a
+/// flower. Any other destination sends the search on to the next roll.
 fn move_egg<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
     for _ in 0..1000 {
         let Some(rng) = level.block_random() else {
@@ -15,11 +15,7 @@ fn move_egg<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockS
         let to = BlockPos::new(pos.x + x, pos.y + y, pos.z + z);
         if !(level.min_y()..=level.max_y()).contains(&to.y)
             || !level.block(to).data().is_air()
-            || !level.rules.face_supports(
-                level.block(relative(to, Direction::Down)),
-                Direction::Up,
-                Support::Full,
-            )
+            || level.block(relative(to, Direction::Down)).data().is_air()
         {
             continue;
         }
@@ -33,6 +29,12 @@ fn move_egg<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockS
 }
 
 impl<W: Host> Behaviour<W> {
+    /// The event only shows a client the beam.
+    pub const GATEWAY: Self = Behaviour {
+        block_event: |_, _, _, kind, _| kind == 1,
+        ..Behaviour::DEFAULT
+    };
+
     pub const DRAGON_EGG: Self = Behaviour {
         attack: move_egg,
         interact: |level, pos, state, _| {

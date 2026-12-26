@@ -94,6 +94,10 @@ pub const TYPES: &[ProjectileType] = &[
         name: fireball::SKULL_NAME,
         pool: super::LARGE_FIREBALLS,
     },
+    ProjectileType {
+        name: fireball::BREATH_NAME,
+        pool: super::LARGE_FIREBALLS,
+    },
     ICE_BALL,
     SNOWBALL,
     SPIT,

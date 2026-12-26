@@ -225,7 +225,7 @@ impl Game {
         let (_, weapon) = self.players[index].combat.spin.take().unwrap();
         if let Some(target) = target {
             // PvP protection can prevent damage, but the collision still ends the spin.
-            self.attack_living(index, target, Some(weapon));
+            self.attack_living(index, target, 0, Some(weapon));
             let player = &mut self.players[index];
             player.known_movement = player.known_movement.map(|v| v * -0.2);
         }
@@ -334,6 +334,7 @@ impl Game {
             return;
         }
         let player = &self.players[index];
+        let mut part = 0;
         let target = if let Some(other) = self
             .players
             .iter()
@@ -351,17 +352,39 @@ impl Game {
                 .filter(|s| s.pool() == crate::entity::STANDS)
         {
             Living::Stand(slot)
+        } else if let Some((slot, struck)) = self.entities.by_part(id)
+            && let mob = self.entities.mob(slot)
+            && player.tracking.contains(&mob.id)
+        {
+            part = struck;
+            Living::Mob(slot)
         } else {
             return;
         };
-        if target.health(self) <= 0.0 || !player.reaches(target.bounds(self)) {
+        if target.health(self) <= 0.0 || !player.reaches(self.struck(target, part)) {
             return;
         }
 
-        self.attack_living(index, target, None);
+        self.attack_living(index, target, part, None);
     }
 
-    fn attack_living(&mut self, index: usize, target: Living, spin: Option<ItemStack>) {
+    /// What a blow at `target` lands on, which is one part of a body that
+    /// has them.
+    fn struck(&self, target: Living, part: u8) -> Aabb {
+        if let (Living::Mob(slot), 1..) = (target, part)
+            && let mob = self.entities.mob(slot)
+            && let Some(parts) = mob.ty.hooks.parts
+        {
+            return (parts.boxes)(mob)[usize::from(part) - 1];
+        }
+        target.bounds(self)
+    }
+
+    /// Hits somebody, or a part of their body. A part feels the damage and
+    /// little else that a blow brings.
+    fn attack_living(&mut self, index: usize, target: Living, part: u8, spin: Option<ItemStack>) {
+        let whole = part == 0;
+        let bounds = self.struck(target, part);
         let player = &mut self.players[index];
         player.update_attack_item(self.ticks);
         let charge = player.charge(self.ticks);
@@ -372,7 +395,8 @@ impl Game {
         let sprint = full && player.sprinting;
         let fall = player.vitals.fall_distance as f32;
         let smash = fall > 1.5 && weapon.item().name() == "minecraft:mace" && !player.flying;
-        let critical = full
+        let critical = whole
+            && full
             && !player.on_ground
             && !player.flying
             && !sprint
@@ -429,7 +453,8 @@ impl Game {
             + if sprint { 0.5 } else { 0.0 };
         self.swing(index, Hand::Main);
         let health = target.health(self);
-        if !self.melee_hit(index, target, kind, damage, knockback, &weapon) {
+        let extra = if whole { knockback } else { 0. };
+        if !self.melee_hit(index, target, part, kind, damage, extra, &weapon) {
             self.dull_thud(pos);
             return;
         }
@@ -451,7 +476,7 @@ impl Game {
                 enchantments::attribute_value(&weapon, MAIN, "minecraft:sweeping_damage_ratio", 0.0)
             });
             let collateral = charge * (1.0 + ratio as f32 * base);
-            let area = inflate(target.bounds(self), [1.0, 0.25, 1.0]);
+            let area = inflate(bounds, [1.0, 0.25, 1.0]);
             for other in self.nearby(index, area) {
                 if other == target
                     || distance_squared(pos, other.position(self)) >= 9.0
@@ -462,6 +487,7 @@ impl Game {
                 self.melee_hit(
                     index,
                     other,
+                    0,
                     DamageKind::PlayerAttack,
                     collateral,
                     0.4,
@@ -495,7 +521,7 @@ impl Game {
             }
         }
         if smash {
-            self.smash(index, target, fall);
+            self.smash(index, target, bounds, fall);
         }
         // The enchantment includes its lower bound. The smash itself needs
         // a longer fall and has already reset the distance by this point.
@@ -518,7 +544,7 @@ impl Game {
                 }
             }
         }
-        self.after_attack(index, target, &weapon, health);
+        self.after_attack(index, target, whole, &weapon, health);
     }
 
     pub(super) fn nearby(&self, index: usize, area: Aabb) -> SmallVec<[Living; 8]> {
@@ -551,10 +577,12 @@ impl Game {
         targets
     }
 
+    #[expect(clippy::too_many_arguments)]
     fn melee_hit(
         &mut self,
         index: usize,
         target: Living,
+        part: u8,
         kind: DamageKind,
         damage: f32,
         knockback: f64,
@@ -571,11 +599,16 @@ impl Game {
             }
             Living::Mob(slot) => {
                 let looting = loot::enchantment_level(weapon, "minecraft:looting");
-                if !self.damage_mob(slot, damage, kind.registry_name(), attacker, looting, false) {
+                let source = HitSource {
+                    part,
+                    ..HitSource::melee(attacker)
+                };
+                if !self.damage_mob_from(slot, damage, kind.registry_name(), source, looting, false)
+                {
                     return false;
                 }
                 let blow = Blow {
-                    source: HitSource::melee(attacker),
+                    source,
                     damage,
                     extra: knockback,
                 };
@@ -612,8 +645,17 @@ impl Game {
         }
     }
 
-    fn after_attack(&mut self, index: usize, target: Living, weapon: &ItemStack, previous: f32) {
-        self.sear(target, weapon);
+    fn after_attack(
+        &mut self,
+        index: usize,
+        target: Living,
+        whole: bool,
+        weapon: &ItemStack,
+        previous: f32,
+    ) {
+        if whole {
+            self.sear(target, weapon);
+        }
         let context = target.melee_context(self);
         for effect in enchantments::inflicted(weapon, context, &mut self.rng) {
             self.add_effect(target, effect);
@@ -622,6 +664,10 @@ impl Game {
         if wear > 0 && self.players[index].inventory.main_hand().item() == weapon.item() {
             self.players[index].statistics.used(weapon.item());
             self.damage_held_item(index, false, u16::from(wear));
+        }
+        self.players[index].add_exhaustion(0.1);
+        if !whole {
+            return;
         }
         let loss = previous - target.health(self);
         self.players[index]
@@ -638,7 +684,6 @@ impl Game {
                 (loss * 0.5) as i32,
             );
         }
-        self.players[index].add_exhaustion(0.1);
     }
 
     fn attack_particles(&self, name: &str, pos: [f64; 3], delta: [f32; 3], count: i32) {
@@ -674,7 +719,7 @@ impl Game {
         }
     }
 
-    fn smash(&mut self, index: usize, target: Living, fall: f32) {
+    fn smash(&mut self, index: usize, target: Living, bounds: Aabb, fall: f32) {
         let heavy = fall > 5.0;
         let sound = if !target.grounded(self) {
             "minecraft:item.mace.smash_air"
@@ -688,9 +733,9 @@ impl Game {
         player.wind_origin = Some(super::survival::WindOrigin::Smash(player.position[1]));
         player.wind_grace = 40;
         player.set_motion([0., 0.01, 0.]);
-        let centre = target.position(self);
+        let centre = super::projectiles::foot(&bounds);
         self.entity_sound_from(sound, centre, 1.0, 1.0, 7);
-        for other in self.nearby(index, inflate(target.bounds(self), [3.5; 3])) {
+        for other in self.nearby(index, inflate(bounds, [3.5; 3])) {
             if other == target
                 || matches!(other, Living::Player(i) if self.team_protects(&self.players[index], &self.players[i]))
             {

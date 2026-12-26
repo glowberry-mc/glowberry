@@ -119,6 +119,7 @@ impl Game {
                         self.hear_shrieker(pos, cause);
                     }
                 }
+                Some(InventoryTick::Gateway) => self.announce_gateway(pos),
                 Some(InventoryTick::Sculk) => self.spread_sculk(index, pos),
                 Some(InventoryTick::Hive) => self.tick_hive(pos),
                 Some(InventoryTick::Beat) => self.start_dancing(pos),
