@@ -87,6 +87,11 @@ second connection loads the same player file before the death check.
 
 ## Player movement and gliding
 
+The `movement-edges` replay starts one block inside each limit so the speed
+check can distinguish a clamped step from an impossible jump. It records
+the final position on foot and in a boat after a report 40 million blocks
+from the origin on each axis, in both directions.
+
 `PlayerProbe.java` runs a stock 26.4 dedicated server offline. Two in-process
 connections play the pilot and the observer. The pilot feeds movement and
 gliding packets to the server. The observer records the tracker’s pose and

@@ -30,6 +30,15 @@ use crate::{
 
 const INVALID_MOVEMENT: &str = "multiplayer.disconnect.invalid_player_movement";
 
+/// Speed and collision checks use the nearest position a client can report.
+pub(super) fn bounded_position([x, y, z]: [f64; 3]) -> [f64; 3] {
+    [
+        x.clamp(-3.0e7, 3.0e7),
+        y.clamp(-2.0e7, 2.0e7),
+        z.clamp(-3.0e7, 3.0e7),
+    ]
+}
+
 /// Most moves, including the support and clearance checks, stay in one chunk.
 struct Nearby<'a> {
     world: &'a World,
@@ -580,7 +589,7 @@ impl Game {
             .is_some_and(|r| !r.iter().all(|v| v.is_finite()))
             || movement
                 .position
-                .is_some_and(|p| p.iter().any(|v| !v.is_finite() || v.abs() > 3.0e7))
+                .is_some_and(|p| p.iter().any(|v| !v.is_finite()))
         {
             let conn = player.conn;
             self.leave(conn, Some(kick(INVALID_MOVEMENT)));
@@ -596,7 +605,7 @@ impl Game {
         }
         let (from, was_on_ground) = (player.position, player.on_ground);
         player.motion.packets = player.motion.packets.saturating_add(1);
-        let mut position = movement.position.unwrap_or(from);
+        let mut position = movement.position.map_or(from, bounded_position);
         // Pistons move after the tick position is saved. The first report
         // can still be that exact position, now inside the moving block.
         // Keep the push and validate every other destination as usual.

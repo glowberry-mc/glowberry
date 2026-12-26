@@ -699,12 +699,13 @@ impl Game {
     pub(super) fn move_vehicle(
         &mut self,
         index: usize,
-        report: play::VehiclePosition,
+        mut report: play::VehiclePosition,
         ground: bool,
     ) {
         let Some(vehicle) = self.vehicle(index) else {
             return;
         };
+        report.position = super::movement::bounded_position(report.position);
         if let Vehicle::Boat(slot) = vehicle {
             return self.move_boat(index, slot, report, ground);
         }

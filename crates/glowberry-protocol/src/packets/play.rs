@@ -204,7 +204,7 @@ impl Serverbound {
             serverbound::MOVE_VEHICLE => {
                 let position = position()?;
                 let rotation = [r.f32()?, r.f32()?];
-                if position.iter().any(|v| !v.is_finite() || v.abs() > 3.0e7)
+                if position.iter().any(|v| !v.is_finite())
                     || rotation.iter().any(|v| !v.is_finite())
                 {
                     return Err(DecodeError::Invalid("invalid vehicle movement"));
@@ -458,7 +458,7 @@ impl Serverbound {
         if let Self::MovePlayer(movement) = &packet
             && (movement
                 .position
-                .is_some_and(|pos| pos.iter().any(|v| !v.is_finite() || v.abs() > 3.0e7))
+                .is_some_and(|pos| pos.iter().any(|v| !v.is_finite()))
                 || movement
                     .rotation
                     .is_some_and(|rot| rot.iter().any(|v| !v.is_finite())))
