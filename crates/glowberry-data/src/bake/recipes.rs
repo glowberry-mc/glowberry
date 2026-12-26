@@ -149,17 +149,13 @@ impl IngredientRecord {
     }
 }
 
-fn item_id(name: &str) -> ItemId {
-    ItemId::from_name(name).unwrap_or_else(|| panic!("unknown item in recipe: {name}"))
-}
-
 fn result_item_and_count(doc: &Value) -> Option<(ItemId, u8)> {
     let result = &doc["result"];
     if let Some(name) = result.as_str() {
-        return Some((item_id(name), 1));
+        return Some((ItemId::from_name(name)?, 1));
     }
-    let item = item_id(result["id"].as_str()?);
-    let count = u8::try_from(result["count"].as_u64().unwrap_or(1)).unwrap();
+    let item = ItemId::from_name(result["id"].as_str()?)?;
+    let count = u8::try_from(result["count"].as_u64().unwrap_or(1)).ok()?;
     Some((item, count))
 }
 
@@ -388,8 +384,11 @@ pub(super) fn cooking(
             Some("minecraft:campfire_cooking") => CookingKind::Campfire,
             _ => continue,
         };
-        let (result, count) = result_item_and_count(doc)
-            .ok_or_else(|| Error::new(format!("invalid cooking result in {id}")))?;
+        let invalid = |field: &str| {
+            let path = resource_path("recipe", id);
+            Error::new(format!("invalid cooking {field} in {id} ({path})"))
+        };
+        let (result, count) = result_item_and_count(doc).ok_or_else(|| invalid("result"))?;
         recipes.push(CookingRecipe {
             id: out.str(id),
             kind: kind as u8,
@@ -404,7 +403,7 @@ pub(super) fn cooking(
                     200
                 },
             ))
-            .unwrap(),
+            .map_err(|_| invalid("time"))?,
             experience: doc["experience"].as_f64().unwrap_or(0.0) as f32,
         });
     }
