@@ -257,7 +257,7 @@ impl Game {
             if slot.pool() == PROPS && self.entities.prop(slot).is_marker() {
                 continue;
             }
-            let (id, _, _) = self.entities.identity(slot);
+            let (id, _, [x, _, z]) = self.entities.identity(slot);
             let mut pairing_packets = None;
             let kinds = [self.item_entity_type, self.orb_entity_type];
             let entities = &self.entities;
@@ -265,8 +265,16 @@ impl Game {
             for player in &mut self.players {
                 if player.tracking.contains(&id) {
                     has_viewers = true;
-                } else if visible(entities, slot, player, percentage) && player.out.can_send_bulk()
-                {
+                    continue;
+                }
+                // Even a rider's extended range stops at the viewer's radius.
+                // Skip the sent chunk lookup for distant players.
+                let [px, _, pz] = player.position;
+                let radius = f64::from(player.view.radius * 16);
+                if (x - px).powi(2) + (z - pz).powi(2) > radius.powi(2) {
+                    continue;
+                }
+                if visible(entities, slot, player, percentage) && player.out.can_send_bulk() {
                     has_viewers = true;
                     player.tracking.insert(id);
                     if slot.is_mob() && entities.mob(slot).ty.hooks.boss_bar.is_some() {
