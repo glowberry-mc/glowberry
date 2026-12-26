@@ -224,8 +224,44 @@ fn in_nether(tag: TagKey) -> bool {
     tag.ids().iter().any(|&biome| nether.contains(biome))
 }
 
+impl Terrain for glowberry_terrain::End {
+    fn height(&self, _: Heightmap, x: i32, z: i32) -> i32 {
+        self.base_column(x, z)
+            .iter()
+            .rposition(|b| matches!(b, Estimate::Solid))
+            .map_or(0, |y| y as i32 + 1)
+    }
+    fn biome(&self, [x, _, z]: [i32; 3]) -> u16 {
+        self.biome_at_quart(x, z)
+    }
+    fn column_may_have_biome(&self, x: i32, z: i32, tag: TagKey) -> bool {
+        tag.contains(self.biome_at_quart(x, z))
+    }
+    fn sea_level(&self) -> i32 {
+        0
+    }
+    fn min_y(&self) -> i32 {
+        0
+    }
+    fn top_y(&self) -> i32 {
+        127
+    }
+    fn column(&self, x: i32, z: i32) -> Box<[Estimate]> {
+        Box::new(self.base_column(x, z))
+    }
+    fn is_cold(&self, _: u16, _: [i32; 3]) -> bool {
+        false
+    }
+}
+
+fn in_end(tag: TagKey) -> bool {
+    tag.ids()
+        .iter()
+        .any(|&biome| tags::worldgen_biome::IS_END.contains(biome))
+}
+
 fn in_overworld(tag: TagKey) -> bool {
-    !tag.ids().is_empty() && !in_nether(tag)
+    !tag.ids().is_empty() && !in_nether(tag) && !in_end(tag)
 }
 
 impl Structures {
@@ -270,6 +306,11 @@ impl Structures {
             .map(|set| set.index)
             .chain(rings)
             .map(|index| bake::set(usize::from(index)).id)
+    }
+
+    /// Only sets with biomes on the End islands.
+    pub fn end(seed: i64) -> Self {
+        Self::new(seed, seed, false, in_end)
     }
 
     /// The Nether's structures, under the same rule.

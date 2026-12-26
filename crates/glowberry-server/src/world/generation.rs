@@ -626,11 +626,8 @@ pub trait Staged: Send + Sync {
         None
     }
 
-    /// The pieces of a structure on this dimension's ground. The End has no
-    /// estimate of its ground to work from.
-    fn lay_out(&self, _: &Plan, _seed: i64) -> Option<Vec<Piece>> {
-        None
-    }
+    /// The pieces of a structure on this dimension's ground.
+    fn lay_out(&self, plan: &Plan, seed: i64) -> Option<Vec<Piece>>;
 
     /// Every biome the generator can place, by registry id.
     fn biomes(&self) -> &[u16];
@@ -999,19 +996,19 @@ impl Quick {
     }
 }
 
-/// The End has neither carvers nor supported structure starts. In particular,
-/// never save an End city start until its pieces can actually be placed.
 pub struct End {
     generator: glowberry_terrain::End,
     features: Features,
     seed: i64,
+    structures: Option<Structures>,
 }
 
 impl End {
-    pub fn new(seed: i64) -> Self {
+    pub fn new(seed: i64, generate_structures: bool) -> Self {
         Self {
             generator: glowberry_terrain::End::new(seed),
             features: Features::end(seed),
+            structures: generate_structures.then(|| Structures::end(seed)),
             seed,
         }
     }
@@ -1027,6 +1024,14 @@ impl Ground for End {
 }
 
 impl Staged for End {
+    fn locate(&self, query: maps::Query) -> Option<maps::Candidate> {
+        query.locate(self.structures.as_ref()?, &self.generator)
+    }
+
+    fn lay_out(&self, plan: &Plan, seed: i64) -> Option<Vec<Piece>> {
+        plan.lay_out(&self.generator, seed)
+    }
+
     fn biomes(&self) -> &[u16] {
         self.generator.possible_biomes()
     }
@@ -1044,7 +1049,9 @@ impl Staged for End {
         })
     }
 
-    fn begin_structures(&self, _: ChunkPos, _: &mut Chunk) {}
+    fn begin_structures(&self, pos: ChunkPos, chunk: &mut Chunk) {
+        begin_structures(self.structures.as_ref(), &self.generator, pos, chunk);
+    }
 
     fn decorate(
         &self,
@@ -1053,7 +1060,7 @@ impl Staged for End {
         read_spawner: &dyn Fn(Vec<[i32; 3]>, Option<[i32; 3]>) -> bool,
     ) -> Decoration {
         let at = (centre.x, centre.z);
-        let mut level = Region {
+        let level = Region {
             centre,
             chunks: region,
             written: [false; 9],
@@ -1071,14 +1078,15 @@ impl Staged for End {
             random: LevelRandoms::new(self.seed).of_chunk(at),
             peaceful: false,
         };
-        timing::DECORATION.measure(|| self.features.decorate(at, &mut level));
-        Decoration {
-            written: level.written,
-            room_starts: level.room_starts,
-            cave_spawners: level.cave_spawners,
-        }
+        decorate(
+            &self.features,
+            self.structures.as_ref(),
+            &self.generator,
+            level,
+        )
     }
 
+    // City sentries are placed even on Peaceful.
     fn set_peaceful(&self, _: bool) {}
 }
 
@@ -1191,7 +1199,7 @@ impl Terrain {
                 (g.seed, g.structures.is_some(), saved)
             }
             Self::Nether(g) => (g.seed, g.structures.is_some(), None),
-            Self::End(g) => (g.seed, false, None),
+            Self::End(g) => (g.seed, g.structures.is_some(), None),
             Self::Superflat(g) => (g.seed, g.structures.is_some(), Some(g.flat.settings())),
             Self::Quick(_) => unreachable!("chunks made in place have no worker jobs"),
         }
@@ -2481,7 +2489,7 @@ mod tests {
     #[test]
     fn submission_during_retirement_replaces_the_last_worker() {
         let (done, results) = channel();
-        let pool = Pool::start(Arc::new(End::new(42)), 1, done);
+        let pool = Pool::start(Arc::new(End::new(42, false)), 1, done);
         let mut worker = WorkerGuard::reserve(&pool.jobs, &mut pool.jobs.pending.lock().unwrap());
         let mut scratch = Some(Scratch::default());
         let mut save_scratch = None;
@@ -2508,7 +2516,7 @@ mod tests {
     #[test]
     fn one_waiter_cannot_cover_a_whole_burst() {
         let (done, results) = channel();
-        let pool = Pool::start(Arc::new(End::new(42)), 2, done);
+        let pool = Pool::start(Arc::new(End::new(42, false)), 2, done);
         // Hold one worker in the state between notification and waking.
         let mut state = pool.jobs.pending.lock().unwrap();
         let waiter = WorkerGuard::reserve(&pool.jobs, &mut state);

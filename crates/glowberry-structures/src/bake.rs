@@ -36,7 +36,7 @@ pub const IMAGE: Spec = Spec {
 };
 
 /// Every template folder, and whether structures leave its air out. Nothing
-/// generates from the last four here: `/place template` names them.
+/// generates from the last three here: `/place template` names them.
 const FOLDERS: [(&str, bool); 17] = [
     ("abandoned_camp", true),
     ("ancient_city", false),
@@ -51,8 +51,8 @@ const FOLDERS: [(&str, bool); 17] = [
     ("underwater_ruin", true),
     ("village", true),
     ("woodland_mansion", false),
-    ("desert_well", false),
     ("end_city", false),
+    ("desert_well", false),
     ("fossil", false),
     ("spring", false),
 ];

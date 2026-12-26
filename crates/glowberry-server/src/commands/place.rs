@@ -286,7 +286,7 @@ pub(in crate::game) fn generate(
     let (Some(pool), Ok(())) = (known, later::room(game)) else {
         return;
     };
-    // The terrain it settles on isn't there to ask in the End.
+    // Jigsaw placement in the End is still unsupported.
     if game.dimension() == Dimension::End {
         return;
     }
@@ -349,9 +349,9 @@ fn lay_out(
     plan: Plan,
     placing: Placing,
 ) -> Result<(), CommandError> {
-    if game.dimension() == Dimension::End {
+    if game.dimension() == Dimension::End && placing.id != "minecraft:end_city" {
         return Err(CommandError::new(
-            "Glowberry can't place structures in the End yet.",
+            "Glowberry can only place End cities in the End.",
         ));
     }
     // A worker would lay it out even if nobody waited for that.

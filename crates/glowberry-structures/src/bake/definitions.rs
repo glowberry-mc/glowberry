@@ -61,6 +61,7 @@ enum KindCode {
     Monument,
     Mansion,
     NetherFossil,
+    EndCity,
 }
 
 impl Definition {
@@ -93,6 +94,7 @@ impl Definition {
                 mesa: view.variant != 0,
             },
             KindCode::Monument => Kind::Monument,
+            KindCode::EndCity => Kind::EndCity,
             KindCode::Mansion => Kind::Mansion,
             KindCode::NetherFossil => Kind::NetherFossil {
                 lowest: view.values[0] as i32,
@@ -299,6 +301,7 @@ pub(super) fn bake(
             "minecraft:stronghold" => KindCode::Stronghold,
             "minecraft:fortress" => KindCode::Fortress,
             "minecraft:ocean_monument" => KindCode::Monument,
+            "minecraft:end_city" => KindCode::EndCity,
             "minecraft:woodland_mansion" => KindCode::Mansion,
             "minecraft:nether_fossil" => {
                 let height = &json["height"];

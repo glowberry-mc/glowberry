@@ -16,6 +16,7 @@ use crate::{
 };
 
 pub mod built;
+pub(crate) mod end_city;
 pub mod fortress;
 pub mod igloo;
 pub mod jigsaw;
@@ -107,6 +108,9 @@ pub fn place(
         PieceKind::Fortress(layout) => fortress::place(layout, world, random, clip, piece.bounds),
         PieceKind::Mineshaft(layout) => mineshaft::place(layout, world, random, clip, piece.bounds),
         PieceKind::Monument(facing) => monument::place(world, random, clip, piece.bounds, *facing),
+        PieceKind::EndCity {
+            placed, overwrite, ..
+        } => end_city::place(world, random, clip, placed, *overwrite),
         PieceKind::Mansion { placed, mirror } => {
             mansion::place(world, random, clip, placed, *mirror)
         }
@@ -284,11 +288,19 @@ pub(crate) fn begin_for_biomes(
             }
             monument::begin(terrain, random, corner)?
         }
-        Kind::Mansion => {
+        Kind::Mansion | Kind::EndCity => {
             if !column_possible(corner[0] + 7, corner[2] + 7) {
                 return None;
             }
-            return mansion::begin(terrain, random, corner, allows);
+            let (reference, rotation) = ground(terrain, random, corner)?;
+            if !allows(reference) {
+                return None;
+            }
+            let pieces = match kind {
+                Kind::EndCity => end_city::build(reference, rotation, random)?,
+                _ => mansion::build(reference, rotation, random),
+            };
+            return Some(Begun { reference, pieces });
         }
         Kind::NetherFossil { lowest, below_top } => {
             nether_fossil::begin(terrain, random, corner, lowest, below_top)?
@@ -347,4 +359,24 @@ fn placed(name: &str, rotation: Rotation, origin: [i32; 3], pivot: [i32; 2]) -> 
         },
         template.get().bounds(origin, rotation, pivot),
     )
+}
+
+/// Mansions and End cities rest on the lowest of four rotated corners.
+fn ground(
+    terrain: &impl Terrain,
+    random: &mut CarverRandom,
+    [x, _, z]: [i32; 3],
+) -> Option<([i32; 3], Rotation)> {
+    let rotation = Rotation::ALL[random.below(4) as usize];
+    let [dx, dz] = rotation.turn([5, 5], [0; 2]);
+    let (x, z) = (x + 7, z + 7);
+    let y = [[0, 0], [0, dz], [dx, 0], [dx, dz]]
+        .into_iter()
+        .map(|[dx, dz]| terrain.height(Heightmap::WorldSurfaceWg, x + dx, z + dz) - 1)
+        .min()?;
+    if y < 60 {
+        return None;
+    }
+    let reference = [x, y, z];
+    Some((reference, rotation))
 }

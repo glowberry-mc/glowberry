@@ -153,6 +153,60 @@ impl End {
         }]
     }
 
+    /// The four lattice columns around one block give the same ground as
+    /// generating its chunk, without the other blocks or the biome zoom.
+    pub fn base_column(&self, x: i32, z: i32) -> [crate::Estimate; 128] {
+        let corners = self.lattice::<4>(x & !7, z & !7, 2);
+        let mut column = [crate::Estimate::Air; 128];
+        Self::solids(&corners, 2, (x & 7) as usize, (z & 7) as usize, |y| {
+            column[y] = crate::Estimate::Solid;
+        });
+        column
+    }
+
+    fn lattice<const N: usize>(&self, x0: i32, z0: i32, width: usize) -> [[f32; 33]; N] {
+        let memo = Memo::new(&self.graph);
+        let mut corners = [[0.0; 33]; N];
+        for (i, values) in corners.iter_mut().enumerate() {
+            let x = x0 + (i % width) as i32 * 8;
+            let z = z0 + (i / width) as i32 * 8;
+            for (batch, out) in values[..32].as_chunks_mut::<8>().0.iter_mut().enumerate() {
+                let ys = std::array::from_fn(|j| (batch * 8 + j) as i32 * 4);
+                *out = self.graph.sample_volume_8y(self.density, x, z, ys, &memo);
+            }
+            values[32] = self.graph.sample_volume(self.density, [x, 128, z], &memo);
+        }
+        corners
+    }
+
+    fn solids(
+        corners: &[[f32; 33]],
+        width: usize,
+        x: usize,
+        z: usize,
+        mut solid: impl FnMut(usize),
+    ) {
+        let (tx, tz) = ((x % 8) as f32 / 8.0, (z % 8) as f32 / 8.0);
+        let base = x / 8 + width * (z / 8);
+        let layer = |i: usize| {
+            let row = |c: usize| weighted(tx, corners[c][i], corners[c + 1][i]);
+            weighted(tz, row(base), row(base + width))
+        };
+        let mut bottom = layer(0);
+        for i in 0..32 {
+            let top = layer(i + 1);
+            if bottom > 0.0 || top > 0.0 {
+                for dy in 0..4 {
+                    if bottom + dy as f32 * 0.25 * (top - bottom) > 0.0 {
+                        let y = i * 4 + dy;
+                        solid(y);
+                    }
+                }
+            }
+            bottom = top;
+        }
+    }
+
     pub fn generate(&self, cx: i32, cz: i32) -> Chunk {
         let nearby: [u16; 9] =
             std::array::from_fn(|i| self.biome(cx + i as i32 % 3 - 1, cz + i as i32 / 3 - 1));
@@ -175,38 +229,11 @@ impl End {
         }
         // Nine columns of 33 corners, including the far edge. Keep this
         // smaller lattice local to the job. The other dimensions use 4x8x4.
-        let memo = Memo::new(&self.graph);
-        let mut corners = [[0.0; 33]; 9];
-        for (i, values) in corners.iter_mut().enumerate() {
-            let x = cx * 16 + i as i32 % 3 * 8;
-            let z = cz * 16 + i as i32 / 3 * 8;
-            for (batch, out) in values[..32].as_chunks_mut::<8>().0.iter_mut().enumerate() {
-                let ys = std::array::from_fn(|j| (batch * 8 + j) as i32 * 4);
-                *out = self.graph.sample_volume_8y(self.density, x, z, ys, &memo);
-            }
-            values[32] = self.graph.sample_volume(self.density, [x, 128, z], &memo);
-        }
+        let corners = self.lattice::<9>(cx * 16, cz * 16, 3);
         for index in 0..256 {
-            let (x, z) = (index % 16, index / 16);
-            let (tx, tz) = ((x % 8) as f32 / 8.0, (z % 8) as f32 / 8.0);
-            let base = x / 8 + 3 * (z / 8);
-            let layer = |i: usize| {
-                let row = |c: usize| weighted(tx, corners[c][i], corners[c + 1][i]);
-                weighted(tz, row(base), row(base + 3))
-            };
-            let mut bottom = layer(0);
-            for i in 0..32 {
-                let top = layer(i + 1);
-                if bottom > 0.0 || top > 0.0 {
-                    for dy in 0..4 {
-                        if bottom + dy as f32 * 0.25 * (top - bottom) > 0.0 {
-                            let y = i * 4 + dy;
-                            sections[y >> 4].blocks[(y & 15) * 256 + index] = self.stone;
-                        }
-                    }
-                }
-                bottom = top;
-            }
+            Self::solids(&corners, 3, index % 16, index / 16, |y| {
+                sections[y >> 4].blocks[(y & 15) * 256 + index] = self.stone;
+            });
         }
         Chunk::from_bottom(0, sections, Vec::new())
     }

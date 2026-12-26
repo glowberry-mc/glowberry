@@ -71,6 +71,7 @@ pub enum Kind {
     },
     Monument,
     Mansion,
+    EndCity,
     NetherFossil {
         /// The lowest height a start draws.
         lowest: i32,
@@ -161,6 +162,7 @@ impl Kind {
                 | Kind::Fortress
                 | Kind::Mineshaft { .. }
                 | Kind::Monument
+                | Kind::EndCity
                 | Kind::Mansion
                 | Kind::NetherFossil { .. }
         )

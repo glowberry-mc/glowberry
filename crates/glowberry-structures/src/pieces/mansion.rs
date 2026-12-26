@@ -2,50 +2,20 @@
 //! floor plan that the start draws.
 
 mod assembly;
+pub(super) use assembly::build;
 mod plan;
 
 use glowberry_data::block;
-use glowberry_features::{
-    decoration::Heightmap,
-    random::{CarverRandom, FeatureRandom},
-};
+use glowberry_features::random::FeatureRandom;
 use glowberry_nbt::Compound;
 use glowberry_terrain::random::Rng;
 
 use crate::{
-    Terrain, World,
+    World,
     start::{Bounds, Piece, Placed},
     template::Laying,
-    transform::{Mirror, Rotation},
+    transform::Mirror,
 };
-
-use super::Begun;
-
-pub(super) fn begin(
-    terrain: &impl Terrain,
-    random: &mut CarverRandom,
-    [x, _, z]: [i32; 3],
-    allows: impl FnOnce([i32; 3]) -> bool,
-) -> Option<Begun> {
-    let rotation = Rotation::ALL[random.below(4) as usize];
-    let [dx, dz] = rotation.turn([5, 5], [0; 2]);
-    let (x, z) = (x + 7, z + 7);
-    let y = [[0, 0], [0, dz], [dx, 0], [dx, dz]]
-        .into_iter()
-        .map(|[dx, dz]| terrain.height(Heightmap::WorldSurfaceWg, x + dx, z + dz) - 1)
-        .min()?;
-    if y < 60 {
-        return None;
-    }
-    let reference = [x, y, z];
-    if !allows(reference) {
-        return None;
-    }
-    Some(Begun {
-        reference,
-        pieces: assembly::build(reference, rotation, random),
-    })
-}
 
 pub(super) fn place(
     world: &mut impl World,

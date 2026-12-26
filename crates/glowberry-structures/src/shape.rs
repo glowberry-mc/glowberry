@@ -164,6 +164,13 @@ pub fn updated(
         if side == facing.opposite() && !supports_on(neighbour, facing) {
             return block::AIR;
         }
+    } else if sideways && glowberry_data::tags::block::BANNERS.contains(block.0) {
+        // A city banner on a chunk edge may arrive before its support.
+        if state.get_str("facing") == Some(side.opposite().name())
+            && !glowberry_features::block::is_solid(neighbour)
+        {
+            return block::AIR;
+        }
     } else if block == block::WHEAT.block() {
         if world.light_level(pos) < 8 || world.block(x, y - 1, z).block() != block::FARMLAND.block()
         {
