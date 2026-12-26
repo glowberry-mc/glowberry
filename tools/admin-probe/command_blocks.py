@@ -190,12 +190,13 @@ class Probe(Server):
         self.people[name].send(packet, body)
         self.gather(wait)
 
-    def ask(self, *lines):
-        """The console's answers, in order."""
+    def ask(self, *lines, wait=0):
+        """The console's answers, in order. Give one that takes a while some time."""
         for line in lines:
             path = self.work / "console.log"
             before = path.stat().st_size
             self.console(line)
+            time.sleep(wait)
             mark = f"asked{time.time_ns()}"
             self.console(f"say {mark}")
             while mark.encode() not in (log := path.read_bytes()[before:]):
