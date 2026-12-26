@@ -89,7 +89,7 @@ pub(super) enum Surface {
 }
 
 impl Surface {
-    fn penalty(self) -> f32 {
+    pub(super) fn penalty(self) -> f32 {
         match self {
             Self::Solid
             | Self::Fence

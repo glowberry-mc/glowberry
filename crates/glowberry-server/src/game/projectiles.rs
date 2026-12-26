@@ -47,6 +47,8 @@ pub(crate) struct HitSource {
     pub direction: Option<[f64; 2]>,
     pub push: [f64; 3],
     pub melee_knockback: f64,
+    /// Which way that pushes, if not the way the attacker faces.
+    pub thrust: Option<[f64; 2]>,
     /// Where it came from, if that isn't where whoever did it stands.
     pub position: Option<[f64; 3]>,
     /// From a command, which can hit a mob without hurting it.

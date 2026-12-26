@@ -137,6 +137,8 @@ pub trait Navigation: Sync {
 #[derive(Clone, Copy)]
 pub enum Errand {
     Stroll,
+    /// A stroll it can change pace on.
+    Amble,
     Visit,
 }
 
@@ -301,6 +303,29 @@ impl SearchScratch {
         };
         let (end, _) = self.search(terrain, mob, start, &[target], range, Some(1));
         end.is_some_and(|end| manhattan(self.nodes[end].pos, target) <= 1)
+    }
+
+    /// How far it would walk to a place, if it can get there at all.
+    pub fn walk_length(
+        &mut self,
+        terrain: &dyn Terrain,
+        mob: &Mob,
+        place: BlockPos,
+    ) -> Option<f32> {
+        let evaluator = mob.ty.navigation;
+        let start = evaluator.start(&mut self.view(terrain), mob)?;
+        let range = (mob.follow_range() as f32).max(mob.ty.hooks.route_range);
+        let (end, _) = self.search(terrain, mob, start, &[place], range, None);
+        end.map(|end| self.nodes[end].distance)
+    }
+
+    /// Whether a mob could stand at `place` with a full, opaque block under it
+    /// and nothing nearby that it would rather keep away from.
+    pub fn firm_footing(&mut self, terrain: &dyn Terrain, place: BlockPos) -> bool {
+        let floor = terrain.block(shift(place, 0, -1, 0)).data();
+        floor.has_occlusion()
+            && floor.light_block == 15
+            && self.view(terrain).surface(place).penalty() == 0.
     }
 
     /// Measures the walk to each cell up to `reach` blocks along either axis,
@@ -1111,6 +1136,7 @@ impl Mob {
         }
         let (intent, reach) = match errand {
             Errand::Stroll => (Intent::Stroll, 0),
+            Errand::Amble => (Intent::Visit, 0),
             Errand::Visit => (Intent::Visit, 1),
         };
         self.stop_navigation();
@@ -1256,7 +1282,20 @@ impl Path {
         // An attack never turns back to the cell its route starts in.
         let starting =
             self.goal == Intent::Melee && self.cursor == 0 && mob.ty.hooks.flight.is_some();
-        let advanced = reached || ahead || starting;
+        // A fast runner can land beyond a cell without stopping in it. It only
+        // turns back if it has run past the next one too.
+        let overran = mob.on_ground && mob.ty.hooks.flight.is_none() && {
+            let next = self.nodes.get(usize::from(self.cursor) + 1);
+            next.is_some_and(|&next| {
+                let next = evaluator.waypoint(terrain, mob, BlockPos::from_packed(next));
+                let [dx, dz] = [0, 2].map(|i| next[i] - point[i]);
+                let [x, z] = [0, 2].map(|i| mob.pos[i] - point[i]);
+                let along = x * dx + z * dz;
+                let aside = (x * dz - z * dx).abs();
+                along > 0. && x * x + z * z < 4. && aside < 0.5 * dx.hypot(dz)
+            })
+        };
+        let advanced = reached || ahead || starting || overran;
         if advanced {
             self.cursor += 1;
             self.node_timeout = 0;

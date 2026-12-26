@@ -21,7 +21,6 @@ const HUNT_RANGE: f64 = 10.;
 const TONGUE_REACH: f64 = 1.75;
 const LEAP_REACH: i32 = 4;
 const LEAP_HEIGHT: i32 = 2;
-const GRAVITY: f64 = 0.08;
 
 fn go(at: [f64; 3], speed: f32) -> Target {
     Target {
@@ -51,45 +50,6 @@ fn landing(world: &World, at: BlockPos) -> bool {
         tops.fold(0., f64::max)
     };
     (0.001..=1.).contains(&top(below))
-}
-
-/// The launch that carries a frog into `target`, stopping half a block short
-/// of its centre. There is no drag on the way.
-fn launch(from: [f64; 3], target: BlockPos, degrees: u8) -> Option<[f64; 3]> {
-    let dx = f64::from(target.x) + 0.5 - from[0];
-    let dy = f64::from(target.y) + 0.5 - from[1];
-    let dz = f64::from(target.z) + 0.5 - from[2];
-    let across = dx.hypot(dz);
-    let short = across - 0.5;
-    let (sin, cos) = f64::from(degrees).to_radians().sin_cos();
-    let rise = short * sin / cos - dy;
-    if across <= 0.5 || rise <= 0. {
-        return None;
-    }
-    let speed = (GRAVITY * short * short / (2. * cos * cos * rise)).sqrt() * 0.95;
-    let flat = speed * cos / across;
-    Some([dx * flat, speed * sin, dz * flat])
-}
-
-/// Whether the arc keeps clear of blocks until it comes down on its target.
-fn clear(world: &World, mob: &Mob, target: BlockPos, mut velocity: [f64; 3]) -> bool {
-    let mut bounds = mob.bbox();
-    for _ in 0..64 {
-        let moved = physics::collide(world, &bounds, velocity);
-        let walled = moved.collided[0] || moved.collided[2];
-        let bumped = moved.collided[1] && velocity[1] > 0.;
-        for axis in 0..3 {
-            bounds.min[axis] += moved.delta[axis];
-            bounds.max[axis] += moved.delta[axis];
-        }
-        let down = bounds.min[1] < f64::from(target.y);
-        if walled || bumped || moved.collided[1] || down {
-            let landed = down || moved.landed(velocity[1]);
-            return landed && bounds.min[1] < f64::from(target.y) + 1.;
-        }
-        velocity[1] -= GRAVITY;
-    }
-    false
 }
 
 /// The dry cell and the water beside it where it can leave its eggs.
@@ -376,17 +336,9 @@ impl Game {
     fn plan_leap(&mut self, slot: Slot) -> bool {
         let mob = self.entities.mob(slot);
         let from = block_at(mob.pos);
-        let mut cells = SmallVec::<[BlockPos; 128]>::new();
-        for dx in -LEAP_REACH..=LEAP_REACH {
-            for dy in -LEAP_HEIGHT..=LEAP_HEIGHT {
-                for dz in -LEAP_REACH..=LEAP_REACH {
-                    let at = BlockPos::new(from.x + dx, from.y + dy, from.z + dz);
-                    if (dx, dz) != (0, 0) && landing(&self.world, at) {
-                        cells.push(at);
-                    }
-                }
-            }
-        }
+        let mut cells = leap::cells(from, [LEAP_REACH, LEAP_HEIGHT], |at| {
+            landing(&self.world, at)
+        });
         // Hemmed in by something right beside it, it often stays put. The share
         // fits the ring, the near puddle and the close pillar in the probe.
         let hemmed = cells
@@ -407,47 +359,11 @@ impl Game {
         if self.rng.below(10) < 3 && cells.iter().any(|&at| preferred(&self.world, at)) {
             cells.retain(|&mut at| preferred(&self.world, at));
         }
-        let weight = |at: BlockPos| {
-            let [x, y, z] = [at.x - from.x, at.y - from.y, at.z - from.z];
-            (x * x + y * y + z * z) as u32
-        };
-        let total = cells.iter().map(|&at| weight(at)).sum::<u32>();
-        if total == 0 {
+        let Some(leap) = self.choose_leap(slot, &cells, LEAP_REACH as u32) else {
             return false;
-        }
-        let reach = LEAP_REACH as u32;
-        self.pathfinder.survey(&self.world, mob, reach, 70);
-        for _ in 0..20 {
-            let mut draw = self.rng.below(total);
-            let Some(&target) = cells.iter().find(|&&at| {
-                let share = weight(at);
-                let hit = draw < share;
-                draw = draw.wrapping_sub(share);
-                hit
-            }) else {
-                break;
-            };
-            if self.pathfinder.strolls_to(from, target) {
-                continue;
-            }
-            if let Some(degrees) = self.leap_angle(slot, target) {
-                frog::set_leap(self.entities.mob_mut(slot), target, degrees);
-                return true;
-            }
-        }
-        false
-    }
-
-    fn leap_angle(&mut self, slot: Slot, target: BlockPos) -> Option<u8> {
-        let mob = self.entities.mob(slot);
-        let mut angles = [65, 70, 75, 80];
-        for i in (1..angles.len()).rev() {
-            angles.swap(i, self.rng.below(i as u32 + 1) as usize);
-        }
-        angles.into_iter().find(|&degrees| {
-            launch(mob.pos, target, degrees)
-                .is_some_and(|velocity| clear(&self.world, mob, target, velocity))
-        })
+        };
+        frog::set_leap(self.entities.mob_mut(slot), leap.to, leap.degrees);
+        true
     }
 
     pub(crate) fn frog_step(&mut self, slot: Slot, step: Option<Step>) -> Option<Step> {
@@ -459,23 +375,18 @@ impl Game {
             if let Some(step) = step
                 && mob.travel_fluid(&self.world).is_none()
             {
-                let [x, _, z] = mob.pos;
-                mob.yaw = heading(step.point[0] - x, step.point[2] - z);
+                wander::face(mob, &step);
             }
             return step;
         }
         if frog::count_down(mob) > 0 {
             return None;
         }
-        let (target, degrees) = frog::leap(mob);
-        let Some(velocity) = launch(mob.pos, target, degrees).filter(|_| mob.on_ground) else {
+        let (to, degrees) = frog::leap(mob);
+        if !leap::take_off(mob, leap::Leap { to, degrees }) {
             begin(mob, Act::Landed, 0);
             return None;
-        };
-        mob.vel = velocity;
-        mob.yaw = heading(velocity[0], velocity[2]);
-        mob.head_yaw = mob.yaw;
-        mob.sync.mark_urgent();
+        }
         begin(mob, Act::Leap, 0);
         let (pos, silent) = (mob.pos, mob.flags.silent());
         if !silent {

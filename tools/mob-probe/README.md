@@ -258,9 +258,7 @@ mobs remain outside this cycle.
 
 - Unsupported monsters include bogged, drowned, husk, parched,
   witch and zombie villager.
-- Unsupported creatures include armadillo, fox, frog, goat,
-  mooshroom, ocelot, panda, parrot, polar bear, rabbit, turtle
-  and wolf.
+- Unsupported creatures include panda and polar bear.
 - Bats have no registered natural spawner. The four water categories have
   a [separate recording](../spawn-probe/README.md#aquatic-mobs).
 
@@ -1259,6 +1257,25 @@ somewhere to dig on open ground, on scattered grass, between walls and on
 stairs. Counts have to agree within 15 percent and a small margin.
 Set `GLOWBERRY_SNIFFER_CASE` to the start of a name to replay part of any
 of these.
+
+## Goats
+
+```sh
+tools/mob-probe/run.sh "$ref/goats" goats
+GLOWBERRY_GOAT_TRACE="$ref/goats/goats.txt" cargo test -p glowberry-server --lib matches_vanilla_goat_trace -- --nocapture
+```
+
+`goats.txt` stands a goat eight blocks from a player and lets it ram. Its
+plots cover the wind-up, screaming goats, kids, speed and slowness, a shield,
+knockback resistance, walls and which horn is left, milking, food, leaps and
+where they land, hits, deaths and a save partway through. A glass cage holds
+each goat until its rest is over, because a stroll first would change the
+run-up. The `way` plots put another mob in the way of a charge and the `same`
+ones move the goat to its victim as it sets off. The replay takes the next rest and the direction of a leap from the
+recording and compares the rest, down to where the goat is on each tick of a
+ram. Vanilla nudges the player by up to 0.05 as the goat brushes past, which we
+leave to the client. Set `GLOWBERRY_GOAT_CASE` to the start of a name to replay
+some of the plots.
 
 ## Happy ghasts
 

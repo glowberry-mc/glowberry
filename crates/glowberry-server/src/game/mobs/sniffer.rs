@@ -20,8 +20,6 @@ const RISING: u8 = 41;
 const RANGES: [i64; 5] = [10, 12, 14, 16, 18];
 const STEEPEST: i64 = 3;
 const STROLL: [i64; 2] = [10, 7];
-/// How far from the other end of its lead it will go.
-const TETHER: f64 = 5.;
 const COURTING: u32 = 2;
 const DIG: u8 = 63;
 
@@ -85,18 +83,8 @@ impl Game {
         if called || mob.panicking() {
             return target;
         }
-        if act(mob) == Act::Search
-            && let Some(to) = mob.path_target()
-        {
-            let [x, y, z] = [to.x, to.y, to.z].map(f64::from);
-            return Some(Target {
-                feet: [x + 0.5, y, z + 0.5],
-                eyes: None,
-                pursuit: Some(Pursuit::Visit {
-                    speed: SEARCH_PACE,
-                    close: 0.,
-                }),
-            });
+        if act(mob) == Act::Search && mob.has_path() {
+            return Some(wander::walk(mob, SEARCH_PACE));
         }
         if mob.has_path() {
             return target;
@@ -274,11 +262,11 @@ impl Game {
                 }
                 Whim::Stroll => {
                     !mob.has_path() && mob.vehicle == 0 && {
-                        let place = self.sniffer_place(slot, STROLL);
+                        let place = self.stroll_place(slot, STROLL);
                         // Finding the way blocked takes up its turn too.
                         place
                             .inspect(|&to| {
-                                self.sniffer_sets_off(slot, to, Errand::Stroll);
+                                self.sets_off(slot, to, Errand::Stroll);
                             })
                             .is_some()
                     }
@@ -299,48 +287,18 @@ impl Game {
         }
     }
 
-    /// Ten guesses at somewhere to go, grass before anything else.
-    fn sniffer_place(&mut self, slot: Slot, [across, up]: [i64; 2]) -> Option<BlockPos> {
-        let mob = self.entities.mob(slot);
-        let from = block_at(mob.pos);
-        let post = self.lead_post(slot);
-        let mut other = None;
-        for _ in 0..10 {
-            let [x, y, z] = [across, up, across].map(|n| self.rng.between(-n, n) as i32);
-            let guess = BlockPos::new(from.x + x, from.y + y, from.z + z);
-            let found = self.pathfinder.surfaces(&self.world, mob, guess);
-            let Some(at) = found.filter(|at| i64::from(at.y.abs_diff(from.y)) <= up) else {
-                continue;
-            };
-            let feet = [at.x, at.y, at.z].map(|n| f64::from(n) + 0.5);
-            if post.is_some_and(|post| distance_squared(post, feet) > TETHER * TETHER) {
-                continue;
-            }
-            if self.world.block(below(at)).block() == glowberry_data::block::GRASS_BLOCK.block() {
-                return Some(at);
-            }
-            other = other.or(Some(at));
-        }
-        other
-    }
-
     /// Picks somewhere new to dig and makes for it.
     fn sniff_out(&mut self, slot: Slot) -> bool {
         RANGES.into_iter().any(|range| {
-            let Some(at) = self.sniffer_place(slot, [range, STEEPEST]) else {
+            let Some(at) = self.stroll_place(slot, [range, STEEPEST]) else {
                 return false;
             };
             let ground = below(at);
             diggable(self.world.block(ground))
                 && !sniffer::has_dug(self.entities.mob(slot), self.world.dimension(), ground)
                 // Only the cell on top is beside the ground on the flat.
-                && self.sniffer_sets_off(slot, ground, Errand::Visit)
+                && self.sets_off(slot, ground, Errand::Visit)
         })
-    }
-
-    fn sniffer_sets_off(&mut self, slot: Slot, to: BlockPos, errand: Errand) -> bool {
-        let mob = self.entities.mob_mut(slot);
-        mob.set_off(&self.world, &mut self.pathfinder, to, errand)
     }
 
     /// Drops what it dug up by its nose.
