@@ -180,8 +180,17 @@ pub(in crate::game) fn draw<T>(
         };
         // Saved with the file, so every copy would share it.
         entity.remove("UUID");
-        // One that can't be here is left out, as when a chunk generates.
-        let _ = game.summon_command(&id, pos, Some(entity));
+        // The template turns the mob after loading it. Keep any whole turn
+        // that loading the already transformed NBT would otherwise lose.
+        let yaw = entity.list("Rotation").and_then(|r| r.first()?.as_float());
+        if let Ok(slot) = game.summon_command(&id, pos, Some(entity))
+            && slot.is_mob()
+            && let Some(yaw) = yaw.filter(|yaw| yaw.abs() >= 360.)
+        {
+            let mob = game.entities.mob_mut(slot);
+            mob.yaw = yaw;
+            mob.head_yaw = yaw;
+        }
     }
     drawn
 }
