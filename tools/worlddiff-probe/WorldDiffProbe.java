@@ -11,7 +11,12 @@ import jdk.jfr.Recording;
 import jdk.jfr.consumer.RecordingFile;
 import net.minecraft.SharedConstants;
 import net.minecraft.commands.Commands;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.chunk.ProtoChunk;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.Bootstrap;
@@ -54,6 +59,29 @@ public final class WorldDiffProbe {
       System.exit(0);
    }
 
+   // Capture the six actual neighbours before the shape pass, including
+   // walls across chunk edges. A growth can have more than one mark.
+   private static void recordGrowth(net.minecraft.server.level.ServerLevel level, LevelChunk chunk,
+                                   ArrayList<String> rows) {
+      var before = new java.util.LinkedHashMap<BlockPos, String>();
+      var marks = chunk.getPostProcessing();
+      for (int i = 0; i < marks.length; i++) {
+         if (marks[i] == null) continue;
+         for (short offset : marks[i]) {
+            var pos = ProtoChunk.unpackOffsetCoordinates(offset, chunk.getSectionYFromSectionIndex(i), chunk.getPos());
+            int x = pos.getX() & 15, z = pos.getZ() & 15;
+            if (x != 0 && x != 15 && z != 0 && z != 15) continue;
+            var state = chunk.getBlockState(pos);
+            if (!state.is(Blocks.GLOW_LICHEN) && !state.is(Blocks.SCULK_VEIN)) continue;
+            String row = pos.getX() + " " + pos.getY() + " " + pos.getZ() + " " + Block.getId(state);
+            for (var side : Direction.values()) row += " " + Block.getId(level.getBlockState(pos.relative(side)));
+            before.put(pos, row);
+         }
+      }
+      chunk.postProcessGeneration(level);
+      before.forEach((pos, row) -> rows.add(row + " " + Block.getId(chunk.getBlockState(pos))));
+   }
+
    private static void run(int minX, int minZ, int maxX, int maxZ, String dimension) throws Exception {
       SharedConstants.tryDetectVersion();
       Bootstrap.bootStrap();
@@ -83,12 +111,19 @@ public final class WorldDiffProbe {
                   chunks.getChunk(x, z, ChunkStatus.FULL, true);
                }
             }
+            var growth = System.getenv("PROBE_EDGE_GROWTH") == null ? null : new ArrayList<String>();
             // Leave one full ring for shape updates that read across chunk borders.
             for (int z = minZ + 1; z < maxZ; z++) {
                for (int x = minX + 1; x < maxX; x++) {
-                  ((LevelChunk) chunks.getChunk(x, z, ChunkStatus.FULL, true)).postProcessGeneration(level);
+                  var chunk = (LevelChunk) chunks.getChunk(x, z, ChunkStatus.FULL, true);
+                  if (growth == null) {
+                     chunk.postProcessGeneration(level);
+                  } else {
+                     recordGrowth(level, chunk, growth);
+                  }
                }
             }
+            if (growth != null) Files.write(Path.of("growth.txt"), growth);
             // A post-processed fluid can cover a sky opening or extinguish lava.
             var light = chunks.getLightEngine();
             var settled = CompletableFuture.allOf(requested.stream()

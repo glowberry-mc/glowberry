@@ -179,14 +179,18 @@ light channels agree. The saved tick queues still differ in some chunks.
 
 The seed 7 mansion at `(197, 126)` matches all 103,308 blocks inside its
 pieces, its start, 30 reference chunks, nine block entities and 17 mobs.
-The mansion at `(-214, -155)` matches its start, block entities and mobs,
-and 100,436 of 100,449 blocks. The remaining positions are leaves, leaf
-litter and four wall states beside the trees.
 
-The seed 42 ancient city at `(51, -47)` matches its start and 240 reference
-chunks. Inside its pieces, 383,004 of 395,664 block states match. Sculk
-spreading across the city accounts for most of the block and block entity
-differences.
+Two 26.4 samples used `--structures --exact-order --twice`. Each server
+repeated its own block states exactly across both squares. Both starts
+and all their references match between servers.
+
+- Seed 7, mansion at `(-214, -155)`, radius 6. Inside its pieces, 197 of
+  100,449 blocks differ, including the south sides of cobblestone walls
+  at x -3425, z -2513. All 33 block entities and 32 mobs match. The
+  surrounding forest differs in logs, leaves and leaf litter.
+- Seed 42, ancient city at `(51, -47)`, radius 10. Inside its pieces,
+  2,947 of 395,664 blocks and 95 of 466 block entities differ. Most
+  block differences across the square involve sculk or sculk veins.
 
 The abandoned bamboo jungle camp at `(-56, -125)` on seed 7 and the forest
 camp at `(-103, 16)` on seed 42 match all 1,012 and 812 blocks inside their
@@ -260,6 +264,18 @@ The comparison includes both light channels in chunks saved with lighting on.
 It expands implicit light values and compares positions within the build
 height. The block entity and tick rows count chunks whose saved lists differ.
 Block entities are compared by position. Pending ticks retain list order.
+
+### Growth across chunk edges
+
+The `edge-growth` replay records marked glow lichen and sculk veins at chunk
+edges on seeds 7 and 31337. It feeds each block and its six neighbours to
+the shape pass with only the centre chunk in the world. At (-33, 35, -12)
+on seed 7, waterlogged lichen faces east onto stone in the next chunk.
+The server checks this case again after saving the stone chunk and
+reopening just the lichen chunk. A departing chunk also answers marked
+faces in its neighbours before it can unload. A saved wall needs a second
+region read only when an unanswered face points into it. Only the requested
+sections have their block palettes resolved.
 
 ### Random sweeps
 
