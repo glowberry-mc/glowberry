@@ -335,6 +335,8 @@ pub(super) const CAMEL_RIDING: Riding = Riding {
     rear_seat: Some(1.2),
     ..riding(|mob| if sitting(mob) { 0.57 } else { 2. })
 };
+pub(super) const UNDEAD_FOAL: [f64; 3] = [0.97753906, 1.12, 1.064];
+
 const fn hooks(kind: Kind) -> MobHooks {
     MobHooks {
         comfort: Some(Comfort::Home(glowberry_data::block::GRASS_BLOCK)),
@@ -345,6 +347,11 @@ const fn hooks(kind: Kind) -> MobHooks {
         },
         cluster_limit: 6,
         mount: Some(kind),
+        baby_dimensions: match kind {
+            Mule => Some([0.6982422, 0.8, 0.76]),
+            Zombie => Some(UNDEAD_FOAL),
+            _ => None,
+        },
         metadata: Some(metadata),
         read_field: Some(read),
         write_fields: Some(write),
@@ -575,7 +582,10 @@ pub(super) fn register(registry: &mut MobRegistry) {
             noises: |_| &NOISES,
             ..sounds!("zombie_horse", OWN)
         },
-        hooks: hooks(Zombie),
+        hooks: MobHooks {
+            sunshade: Some("body"),
+            ..hooks(Zombie)
+        },
         ..HORSE
     };
     registry.register("minecraft:zombie_horse", &ZOMBIE_HORSE);
