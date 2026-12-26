@@ -51,7 +51,6 @@ struct Reacting {
     fences: Blocks,
     walls: Blocks,
     leaves: Blocks,
-    logs: Blocks,
     doors: Blocks,
     vegetation_support: Blocks,
     falling: [BlockId; 8],
@@ -66,7 +65,6 @@ fn reacting() -> &'static Reacting {
         fences: Blocks::tag("minecraft:wooden_fences"),
         walls: Blocks::tag("minecraft:walls"),
         leaves: Blocks::tag("minecraft:leaves"),
-        logs: Blocks::tag("minecraft:logs"),
         doors: Blocks::tag("minecraft:doors"),
         vegetation_support: Blocks::tag("minecraft:supports_vegetation"),
         falling: [
@@ -267,10 +265,9 @@ pub fn updated(
         let value = if walled { "true" } else { "false" };
         return state.with_str("in_wall", value).expect("a gate in a wall");
     } else if reacting.leaves.contains(state) {
-        // Leaves check how far they are from a log once a neighbour
-        // changes, unless that neighbour is the log they hang on.
-        let hung = reacting.logs.contains(neighbour) && state.get_str("distance") == Some("1");
-        if !hung {
+        if let Some(distance) = state.get(glowberry_data::property::DISTANCE)
+            && !glowberry_features::block::supports_leaf_distance(neighbour, distance)
+        {
             world.schedule_block_tick(x, y, z, block);
         }
     } else if reacting.doors.contains(state) {
