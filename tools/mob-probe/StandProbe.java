@@ -21,6 +21,9 @@ import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.ai.goal.GoalSelector;
 import net.minecraft.world.entity.SpawnPlacements;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
@@ -205,6 +208,18 @@ final class StandProbe {
                 tick();
             }
             case "cmd" -> command(line.substring(4));
+            // Separate the pair before their random turns and pushes can move the landings.
+            case "drop" -> {
+                var goals = Mob.class.getDeclaredField("goalSelector");
+                goals.setAccessible(true);
+                double x = 7.5;
+                for (var entity : entities()) if (entity instanceof Mob mob) {
+                    ((GoalSelector) goals.get(mob)).removeAllGoals(g -> true);
+                    mob.getAttribute(Attributes.MOVEMENT_SPEED).setBaseValue(0);
+                    mob.setPos(x, mob.getY(), mob.getZ());
+                    x += 2;
+                }
+            }
             // rules sulfur_cube NATURAL 8 80 8: which of 64 seeds let one spawn there
             case "rules" -> {
                 var type = kind(words[1]);

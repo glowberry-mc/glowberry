@@ -23,7 +23,12 @@ fn suffocation_matches_vanilla_trace() {
     let dir =
         TestWorld(std::env::temp_dir().join(format!("glowberry-suffocation-{}", Uuid::new_v4())));
     let mut game = open_game(&dir.0);
-    // Keep other mobs out of the falling block plots, as in the probe.
+    // The probe ticks just the subjects. Dry farmland turning to dirt
+    // changes whether a player above its top face suffocates.
+    game.world.set_game_rule(
+        glowberry_anvil::gamerules::find_rule("random_tick_speed").unwrap(),
+        glowberry_anvil::RuleValue::Int(0),
+    );
     game.world.set_game_rule(
         glowberry_anvil::gamerules::find_rule("spawn_mobs").unwrap(),
         glowberry_anvil::RuleValue::Bool(false),

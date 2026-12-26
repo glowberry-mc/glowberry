@@ -424,10 +424,10 @@ impl Replay {
                 }
                 // A bolt's later flashes would light the next plot.
                 self.game.bolts.clear();
-                self.command("kill @e[type=!player]");
+                // Discard the previous plot. Killing its slimes would leave their children here.
+                self.game.entities.remove_where(|_, _| true);
                 self.command("fill 0 78 0 15 90 15 air");
                 self.command("fill 0 79 0 15 79 15 stone");
-                self.command("kill @e[type=!player]");
                 self.game_tick();
                 self.game_tick();
                 self.ids.clear();
@@ -444,6 +444,15 @@ impl Replay {
             }
             "join" => self.join("Bob"),
             "cmd" => self.command(&line[4..]),
+            "drop" => {
+                let pair: Vec<_> = self.game.entities.mob_slots().collect();
+                assert_eq!(pair.len(), 2);
+                for (slot, x) in pair.into_iter().zip([7.5, 9.5]) {
+                    let mob = self.game.entities.mob_mut(slot);
+                    mob.set_attribute("minecraft:movement_speed", 0.);
+                    mob.pos[0] = x;
+                }
+            }
             "tick" => (0..number(1) as usize).for_each(|_| self.game_tick()),
             "trace" => {
                 for _ in 0..number(1) as usize {
@@ -847,6 +856,7 @@ impl Replay {
             if words[0] == "V" {
                 let heard = words[..4].join(" ");
                 let own = words[4] == "armor_stand"
+                    || words[4] == "slime" && words[2] == "hit_ground"
                     || words[4] == "-" && words[2].starts_with("entity_")
                     || matches!(
                         words[2],

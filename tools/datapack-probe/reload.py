@@ -271,6 +271,7 @@ def tags(work, binary, out):
     try:
         server.join()
         server.logged(r"tag|Tag|pack|ERROR|WARN")
+        server.do("gamerule spawn_mobs false")
         server.do("give @s diamond 3")
         server.do("give @s stick 2")
         server.do("tp Alice 0.5 -60 0.5")

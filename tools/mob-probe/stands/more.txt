@@ -110,7 +110,10 @@ plot release by kill
 cmd summon armor_stand 8.5 80 8.5 {active_effects:[{id:"minecraft:oozing",duration:200}]}
 tick 2
 cmd kill @e[type=armor_stand]
+drop
 tick 5
 plot release by death
 cmd summon armor_stand 8.5 80 8.5 {active_effects:[{id:"minecraft:oozing",duration:200}],Health:0f}
-tick 25
+tick 20
+drop
+tick 5
