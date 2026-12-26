@@ -138,6 +138,11 @@ pub trait Navigation: Sync {
     fn start(&self, view: &mut View<'_>, mob: &Mob) -> Option<BlockPos>;
     fn project(&self, view: &mut View<'_>, target: BlockPos) -> Option<BlockPos>;
     fn edges(&self, view: &mut View<'_>, mob: &Mob, from: BlockPos) -> Edges;
+    /// True only if no edge from a reachable node can finish within one
+    /// Manhattan step of the projected place.
+    fn place_blocked(&self, _: &mut View<'_>, _: &Mob, _: BlockPos, _: BlockPos) -> bool {
+        false
+    }
     fn waypoint(&self, terrain: &dyn Terrain, mob: &Mob, node: BlockPos) -> [f64; 3];
     /// Whether the mob is close enough to `point`, its waypoint for `node`, to
     /// make for the next one.
@@ -341,6 +346,9 @@ impl SearchScratch {
         let Some(target) = evaluator.project(&mut view, place) else {
             return false;
         };
+        if manhattan(start, target) > 1 && evaluator.place_blocked(&mut view, mob, start, target) {
+            return false;
+        }
         let range = if mob.ty.hooks.flight.is_some() {
             (mob.follow_range() as f32).max(mob.ty.hooks.route_range)
         } else {

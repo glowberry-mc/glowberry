@@ -212,6 +212,43 @@ fn a_path_that_stops_at_a_wall_cannot_claim_a_bed() {
 }
 
 #[test]
+fn blocked_places_agree_with_a_full_search_even_when_stranded() {
+    let mut map = Layout::platform();
+    let place = BlockPos::new(4, Y, 8);
+    map.set(4, Y, 8, block::FIRE);
+    for (x, z) in [(3, 8), (5, 8), (4, 7), (4, 9)] {
+        map.set(x, Y, z, block::LAVA);
+    }
+
+    let mut finder = SearchScratch::default();
+    let mut check = |map: &Layout, x, y, expected| {
+        let mut mob = Mob::new(test_type("villager"), 1, [x, f64::from(y), 8.5]);
+        mob.on_ground = true;
+        let mut reference = SearchScratch::default();
+        let mut view = reference.view(map);
+        let nav = mob.ty.navigation;
+        let start = nav.start(&mut view, &mob).unwrap();
+        let target = nav.project(&mut view, place).unwrap();
+        let (end, _) = reference.search(map, &mob, start, &[target], (48.0, 768), Some(1));
+        let reached = end.is_some_and(|i| manhattan(reference.nodes[i].pos, target) <= 1);
+        assert_eq!(reached, expected);
+        assert_eq!(finder.can_reach_place(map, &mob, place), reached);
+    };
+
+    check(&map, 2.5, Y, false);
+    // A stranded villager can step into another lava cell or already be there.
+    map.set(2, Y, 8, block::LAVA);
+    check(&map, 2.5, Y, true);
+    check(&map, 3.5, Y, true);
+    // The same approach opens for an ordinary landing and a three-block drop.
+    map.set(2, Y, 8, block::STONE);
+    map.set(3, Y, 8, block::AIR);
+    check(&map, 2.5, Y + 1, true);
+    map.set(2, Y + 2, 8, block::STONE);
+    check(&map, 2.5, Y + 3, true);
+}
+
+#[test]
 fn pigs_plan_for_steps_and_three_block_drops() {
     let mut finder = SearchScratch::default();
     let mut map = Layout::platform();
