@@ -31,6 +31,7 @@ class Server:
     """One server on loopback, driven through its console and remote ports."""
 
     def __init__(self, work, binary, files=None, **properties):
+        self.vanilla = not binary
         self.work = work
         work.mkdir()
         for name, content in (files or {}).items():
