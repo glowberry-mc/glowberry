@@ -102,6 +102,7 @@ add statistics-actions "$(player "$flags" actions)" 'GLOWBERRY_STATS_ACTIONS=$D/
 add throws 'tools/velocity-probe/record-throws.sh $D' 'GLOWBERRY_THROW_TRACE=$D' game::fireballs
 add projectiles 'tools/velocity-probe/record-projectiles.sh $D' 'GLOWBERRY_PROJECTILE_TRACE=$D' game::bows
 add fishing "$velocity/FishingProbe.java \$D" 'GLOWBERRY_FISH_TRACE=$D/fishing.txt' game::fishing
+# Includes passenger turns, motion, tracking and falls in both cart modes.
 add carts "$velocity/CartProbe.java \$D" 'GLOWBERRY_CART_TRACE=$D/carts.txt' game::carts
 add boats "$velocity/BoatProbe.java \$D" 'GLOWBERRY_BOAT_TRACE=$D/boats.txt' game::boats
 add respawn-blasts "$explosion \$D" 'GLOWBERRY_BLAST_TRACE=$D/respawn-blasts.txt' respawn_blasts_match_vanilla

@@ -463,9 +463,16 @@ impl Game {
             if self.entities.has_left(slot) {
                 break;
             }
+            // An earlier passenger can dismount or teleport a later one.
             if let Some(child) = self.entities.by_id(rider) {
-                self.tick_tree(child, shade, Some((vehicle, id)));
-            } else if let Some(index) = self.players.iter().position(|p| p.entity_id == rider) {
+                if self.entities.parent(child) == Some(id) {
+                    self.tick_tree(child, shade, Some((vehicle, id)));
+                }
+            } else if let Some(index) = self
+                .players
+                .iter()
+                .position(|p| p.entity_id == rider && p.controls.vehicle == id)
+            {
                 if self.player_goes_under(index, slot) {
                     self.dismount(index);
                 } else {

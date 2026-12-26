@@ -24,6 +24,7 @@ pub struct Passage {
     pub impact: bool,
     pub landed: f64,
     pub contacts: u8,
+    pub off_rail: bool,
 }
 
 struct Track {
@@ -345,6 +346,7 @@ impl Cart {
         let moved = physics::collide(world, &self.bounds(), self.velocity);
         self.on_ground = moved.collided[1] && self.velocity[1] < 0.;
         let mut path = Passage {
+            off_rail: true,
             impact: moved.collided[0] || moved.collided[2],
             ..Passage::default()
         };
