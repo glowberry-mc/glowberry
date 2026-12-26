@@ -716,15 +716,22 @@ fn nearest_prey(entities: &Entities, mob: &Mob, range: f64) -> Option<Slot> {
     };
     let mut nearest = None;
     let mut best = range * range;
-    entities.visit_sections(&area, |slot| {
-        if !Entities::is_mob(slot) {
-            return;
-        }
-        let prey = entities.mob(slot);
-        let distance = distance_squared(mob.pos, prey.pos);
-        if distance <= best && can_hunt(mob, prey) {
-            best = distance;
-            nearest = Some(slot);
+    let mut best_section = [i64::MIN; 3];
+    entities.visit_unordered_sections(&area, |section, slots| {
+        for &slot in slots {
+            if !Entities::is_mob(slot) {
+                continue;
+            }
+            let prey = entities.mob(slot);
+            let distance = distance_squared(mob.pos, prey.pos);
+            // The ordered search kept the last match, including within a section.
+            if (distance < best || (distance == best && section >= best_section))
+                && can_hunt(mob, prey)
+            {
+                best = distance;
+                best_section = section;
+                nearest = Some(slot);
+            }
         }
     });
     nearest
@@ -835,6 +842,39 @@ pub(in crate::game) fn mob_damage(damage: f32, difficulty: Difficulty) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prey_ties_follow_signed_section_order_then_arrival() {
+        use crate::entity::mob::{MobRegistry, test_type};
+
+        let registry = MobRegistry::vanilla();
+        let hunter = Mob::new(test_type("zombie"), 0, [0.; 3]);
+        let golem = test_type("iron_golem");
+        // All six are 16 blocks away, listed in signed x, z, y section order.
+        let positions = [
+            [-16., 0., 0.],
+            [0., 0., -16.],
+            [0., -16., 0.],
+            [0., 16., 0.],
+            [0., 0., 16.],
+            [16., 0., 0.],
+        ];
+        for [first, last] in positions.array_windows() {
+            let mut entities = Entities::new(&registry);
+            let mut add = |id, pos| {
+                let mut prey = Mob::new(golem, id as u128, pos);
+                prey.id = id;
+                entities.add_mob(prey, &registry)
+            };
+            add(3, *last);
+            let winner = add(2, *last);
+            add(1, *first);
+            // The small box probes the grid and the wide one scans occupied sections.
+            for range in [16., 35.] {
+                assert_eq!(nearest_prey(&entities, &hunter, range), Some(winner));
+            }
+        }
+    }
 
     #[test]
     fn zombie_reach_matches_vanilla_at_edges_and_corners() {

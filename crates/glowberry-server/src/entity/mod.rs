@@ -1806,33 +1806,60 @@ impl Entities {
         found
     }
 
-    pub fn visit_sections(&self, area: &Aabb, visit: impl FnMut(Slot)) {
+    fn section_bounds(area: &Aabb) -> ([i64; 3], [i64; 3]) {
         let lo = std::array::from_fn::<_, 3, _>(|axis| {
             let padding = if axis == 1 { 4.0 } else { 2.0 };
             ((area.min[axis] - padding).floor() as i64) >> 4
         });
         let hi = area.max.map(|v| ((v + 2.0).floor() as i64) >> 4);
+        (lo, hi)
+    }
+
+    pub fn visit_sections(&self, area: &Aabb, visit: impl FnMut(Slot)) {
+        let (lo, hi) = Self::section_bounds(area);
         self.visit_section_box(lo, hi, visit);
     }
 
+    /// Sections may arrive in any order. Each carries its signed [x, z, y]
+    /// sort key and its slots in arrival order.
+    pub fn visit_unordered_sections(&self, area: &Aabb, visit: impl FnMut([i64; 3], &[Slot])) {
+        let (lo, hi) = Self::section_bounds(area);
+        self.visit_section_lists(lo, hi, false, visit);
+    }
+
     fn visit_section_box(&self, lo: [i64; 3], hi: [i64; 3], mut visit: impl FnMut(Slot)) {
+        self.visit_section_lists(lo, hi, true, |_, slots| {
+            slots.iter().copied().for_each(&mut visit);
+        });
+    }
+
+    fn visit_section_lists(
+        &self,
+        lo: [i64; 3],
+        hi: [i64; 3],
+        ordered: bool,
+        mut visit: impl FnMut([i64; 3], &[Slot]),
+    ) {
         let covered: f64 = (0..3)
             .map(|axis| (hi[axis] - lo[axis] + 1) as f64)
             .product();
         if covered > 64. && covered > self.sections.len() as f64 {
-            // Mostly nothing: go through what there is, in the same order.
-            let mut filed: Vec<_> = self
-                .sections
-                .iter()
-                .map(|(&key, slots)| (section_at(key), slots))
-                .filter(|(at, _)| (0..3).all(|axis| (lo[axis]..=hi[axis]).contains(&at[axis])))
-                .collect();
-            filed.sort_unstable_by_key(|&([x, y, z], _)| [x, z, y]);
-            filed
-                .into_iter()
-                .flat_map(|(_, slots)| slots)
-                .copied()
-                .for_each(visit);
+            let window = Window { lo, hi };
+            let filed = self.sections.iter().filter_map(|(&key, slots)| {
+                let [x, y, z] = section_at(key);
+                window.covers([x, y, z]).then_some(([x, z, y], slots))
+            });
+            if ordered {
+                let mut sorted: Vec<_> = filed.collect();
+                sorted.sort_unstable_by_key(|&(order, _)| order);
+                for (order, slots) in sorted {
+                    visit(order, slots);
+                }
+            } else {
+                for (order, slots) in filed {
+                    visit(order, slots);
+                }
+            }
             return;
         }
         for x in lo[0]..=hi[0] {
@@ -1840,7 +1867,7 @@ impl Entities {
                 for y in lo[1]..=hi[1] {
                     let key = section_key([x, y, z]);
                     if let Some(slots) = self.sections.get(&key) {
-                        slots.iter().copied().for_each(&mut visit);
+                        visit([x, z, y], slots);
                     }
                 }
             }
