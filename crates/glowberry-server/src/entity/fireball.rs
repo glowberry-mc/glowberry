@@ -120,6 +120,12 @@ impl Fireball {
         }
     }
 
+    /// Whether it bursts on whatever isn't alive and leaves it whole. The rest
+    /// fly through a boat or a crystal and knock down a frame.
+    pub fn spares_objects(&self) -> bool {
+        self.blast == Some(Blast::Breath)
+    }
+
     /// Whether it looks like an item that commands can swap.
     pub fn holds_item(&self) -> bool {
         self.thrown.is_none() && self.blast.is_none_or(Blast::holds_item)

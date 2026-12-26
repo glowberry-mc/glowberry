@@ -691,7 +691,7 @@ pub(super) static DRAGON: MobType = MobType {
             min_range: 0.,
         },
         despawn: Despawn {
-            in_peaceful: true,
+            in_peaceful: false,
             near: f64::INFINITY,
             far: f64::INFINITY,
         },

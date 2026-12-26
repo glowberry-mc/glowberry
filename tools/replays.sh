@@ -102,7 +102,7 @@ add fishing "$velocity/FishingProbe.java \$D" 'GLOWBERRY_FISH_TRACE=$D/fishing.t
 add carts "$velocity/CartProbe.java \$D" 'GLOWBERRY_CART_TRACE=$D/carts.txt' game::carts
 add boats "$velocity/BoatProbe.java \$D" 'GLOWBERRY_BOAT_TRACE=$D/boats.txt' game::boats
 add respawn-blasts "$explosion \$D" 'GLOWBERRY_BLAST_TRACE=$D/respawn-blasts.txt' respawn_blasts_match_vanilla
-add end-fight "$explosion \$D end active" 'GLOWBERRY_END_PROBE=$D' 'crystal_matches_vanilla active_exit_matches_vanilla'
+add end-fight "$explosion \$D end active" 'GLOWBERRY_END_PROBE=$D' 'crystal_matches_vanilla a_found_exit_saves_as_in_vanilla'
 add dragon-flight 'tools/dragon-probe/run.sh $D flight' 'GLOWBERRY_DRAGON_TRACE=$D' vanilla::dragon
 add dragon-fight 'tools/dragon-probe/run.sh $D fight' 'GLOWBERRY_FIGHT_TRACE=$D' \
     'game::dragon_fight mobs::dragon crystals_go_where portals::gateways'

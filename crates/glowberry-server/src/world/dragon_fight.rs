@@ -6,7 +6,7 @@ use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::packets::block::BlockPos;
 use glowberry_terrain::random::{Legacy, Rng};
 
-use super::{ChunkPos, LevelFile, Request, World, block};
+use super::{ChunkPos, LevelFile, Request, View, World, block};
 use crate::entity::saved::{read_uuid, uuid_words};
 
 pub(super) const FILE: &str = "dimensions/minecraft/the_end/data/minecraft/ender_dragon_fight.dat";
@@ -14,6 +14,8 @@ pub(super) const FILE: &str = "dimensions/minecraft/the_end/data/minecraft/ender
 const ARENA: i32 = 8;
 /// How many gateways a world's kills can open.
 const GATEWAYS: i32 = 20;
+/// Ours, beside vanilla's own keys. Vanilla leaves it out when it saves.
+const AFTERMATH: &str = "glowberry:aftermath";
 
 /// How far four placed crystals have got in bringing the dragon back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +37,24 @@ impl Stage {
     ];
 }
 
+/// What a dead dragon still has to leave behind, in this order. Each waits
+/// until the chunks it goes into are loaded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Aftermath {
+    Exit,
+    /// Only the first dragon leaves one.
+    Egg,
+    Gateway,
+}
+
+impl Aftermath {
+    const NAMES: [(Self, &str); 3] = [
+        (Self::Exit, "exit"),
+        (Self::Egg, "egg"),
+        (Self::Gateway, "gateway"),
+    ];
+}
+
 /// The part that is saved.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Record {
@@ -52,10 +72,23 @@ pub(crate) struct Record {
     pub time: i32,
     /// The crystals on the rim, kept even after they have gone.
     pub crystals: Vec<u128>,
+    /// What comes next of a death that isn't over. Until then `killed_before`
+    /// and `gateways` stay as they were, so they never promise too much.
+    pub aftermath: Option<Aftermath>,
     unknown: Compound,
 }
 
 impl Record {
+    /// Where the next part of the aftermath goes. Only the column counts.
+    pub fn aftermath_at(&self) -> Option<BlockPos> {
+        let middle = BlockPos::new(0, 0, 0);
+        match self.aftermath? {
+            Aftermath::Exit => Some(self.exit.unwrap_or(middle)),
+            Aftermath::Egg => Some(middle),
+            Aftermath::Gateway => self.gateways.last().map(|&it| gateway_at(it)),
+        }
+    }
+
     fn new(seed: i64) -> Self {
         let mut random = Legacy::new(seed);
         let mut gateways: Vec<_> = (0..GATEWAYS as u8).collect();
@@ -72,6 +105,7 @@ impl Record {
             stage: None,
             time: 0,
             crystals: Vec::new(),
+            aftermath: None,
             unknown: Compound::new(),
         }
     }
@@ -106,6 +140,10 @@ impl Record {
                 };
                 list.iter().filter_map(uuid).collect()
             }),
+            aftermath: data.str(AFTERMATH).and_then(|name| {
+                let known = Aftermath::NAMES.iter().find(|(_, it)| *it == name);
+                known.map(|&(part, _)| part)
+            }),
             unknown: Compound::new(),
         };
         for key in [
@@ -118,6 +156,7 @@ impl Record {
             "respawn_stage",
             "respawn_time",
             "respawn_crystals",
+            AFTERMATH,
         ] {
             data.remove(key);
         }
@@ -154,8 +193,19 @@ impl Record {
             let uuids: Vec<_> = uuids.map(|&it| Tag::int_array(uuid_words(it))).collect();
             data.insert("respawn_crystals", uuids);
         }
+        if let Some(part) = self.aftermath {
+            let (_, name) = Aftermath::NAMES.iter().find(|(it, _)| *it == part).unwrap();
+            data.insert(AFTERMATH, *name);
+        }
         data
     }
+}
+
+/// Where the gateway with this number stands.
+pub(crate) fn gateway_at(gateway: u8) -> BlockPos {
+    let angle = 2. * (f64::from(gateway) * std::f64::consts::PI / 20. - std::f64::consts::PI);
+    let [x, z] = [angle.cos(), angle.sin()].map(|v| (96. * v).floor() as i32);
+    BlockPos::new(x, 75, z)
 }
 
 pub(crate) struct Fight {
@@ -170,9 +220,13 @@ pub(crate) struct Fight {
     pub progress: f32,
     /// The dragon's own name, if it has one.
     pub title: Option<Tag>,
-    /// Whether the arena is held, and whether every chunk of it is in.
-    pub held: bool,
+    /// The chunks held as of the last tick, and whether they are the whole
+    /// arena with every chunk of it in.
+    pub held: Option<View>,
     pub settled: bool,
+    /// A chunk that the aftermath needs can't be read, so it waits until the
+    /// End is next opened.
+    pub barred: bool,
     /// Ticks since its dragon was last about.
     pub missing: u32,
     /// Crystals over the spikes when they were last counted, and the ticks
@@ -212,24 +266,32 @@ impl Fight {
             shown: false,
             progress: 1.,
             title: None,
-            held: false,
+            held: None,
             settled: false,
+            barred: false,
             missing: 0,
             crystals: 0,
             counted: 0,
         }))
     }
 
-    /// Whether its chunks stay loaded, which goes on after the dragon's death.
-    pub(crate) fn holds_arena(&self) -> bool {
-        !self.viewers.is_empty()
+    /// The chunks it keeps loaded: the arena while anybody is near, which
+    /// goes on after the dragon's death, or else what its aftermath needs.
+    pub(crate) fn holds(&self) -> Option<View> {
+        if !self.viewers.is_empty() {
+            return Some(View {
+                center: ChunkPos { x: 0, z: 0 },
+                radius: ARENA,
+            });
+        }
+        self.aftermath_view().filter(|_| !self.barred)
     }
 
-    pub(crate) fn arena() -> super::View {
-        super::View {
-            center: ChunkPos { x: 0, z: 0 },
-            radius: ARENA,
-        }
+    pub(crate) fn aftermath_view(&self) -> Option<View> {
+        self.record.aftermath_at().map(|at| View {
+            center: ChunkPos::of_block(at),
+            radius: 1,
+        })
     }
 }
 
@@ -244,6 +306,12 @@ impl World {
             }
         }
         ready
+    }
+
+    /// Asks for whatever is missing of a view. True once it is all in.
+    pub(crate) fn load_view(&mut self, view: View) -> bool {
+        view.chunks()
+            .fold(true, |ready, pos| ready & self.chunk(pos).is_some())
     }
 
     /// The height of a portal block that somebody could leave through.
@@ -288,6 +356,10 @@ mod tests {
         record.stage = Some(Stage::Pillars);
         record.time = 17;
         record.crystals = vec![1, u128::MAX, 3, 4];
+        for part in [Aftermath::Exit, Aftermath::Egg, Aftermath::Gateway] {
+            record.aftermath = Some(part);
+            assert_eq!(Record::read(record.write(), 7), record);
+        }
         record.unknown.insert("later", 1);
         assert_eq!(Record::read(record.write(), 7), record);
     }

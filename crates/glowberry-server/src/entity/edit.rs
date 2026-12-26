@@ -302,7 +302,7 @@ impl Entities {
             (StoredEntity::Cloud(old), StoredEntity::Cloud(new)) => {
                 let live = self.cloud_mut(slot);
                 take!(live, old, new; owner, pos, age, wait, duration, delay, duration_on_use,
-                    radius, shrink, radius_on_use);
+                    radius, shrink, radius_on_use, breath);
                 if changed("potion_contents") || changed("potion_duration_scale") {
                     live.contents = new.contents;
                 }

@@ -48,7 +48,7 @@ use crate::{
     rng::Rng,
     vitals::Vitals,
     world::{
-        Dimension, FastSet, Fight, View, World,
+        Dimension, FastSet, View, World,
         chunk::{ChunkPacket, ChunkPos},
         vibrations::Cause,
     },
@@ -3299,7 +3299,7 @@ impl Game {
         self.entities
             .portal_exits
             .retain(|&(_, expires)| expires > self.ticks);
-        let hold_arena = self.holds_arena();
+        let fight = self.fight_view();
         // Only one dolphin's search is out at a time.
         let guide = self.entities.guides.values().find_map(Guide::load_view);
         if self.entities.guide_view != guide {
@@ -3329,9 +3329,8 @@ impl Game {
                 .chain(self.later.iter().flat_map(|c| c.views(self.dimension())))
                 .chain(guide)
                 .chain(self.world.chest_views());
-            // Keep the arena's outstanding requests through player view changes.
-            let arena = hold_arena.then(Fight::arena);
-            let mut views: Vec<_> = views.chain(arena).collect();
+            // Keep the fight's outstanding requests through player view changes.
+            let mut views: Vec<_> = views.chain(fight).collect();
             if changed {
                 self.world.forced.refresh(&views);
             }

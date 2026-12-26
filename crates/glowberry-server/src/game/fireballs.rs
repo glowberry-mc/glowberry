@@ -42,7 +42,8 @@ const SYNC_INTERVAL: u64 = 10;
 enum Struck {
     /// With the part of its body that was hit.
     Living(Living, u8),
-    Fixture(Slot),
+    /// A fixture, or anything else that isn't alive.
+    Thing(Slot),
 }
 
 #[derive(Clone, Copy)]
@@ -392,6 +393,7 @@ impl Game {
         let large = fireball.blast.is_some();
         let thrown = fireball.thrown;
         let is_thrown = thrown.is_some();
+        let spares_objects = fireball.spares_objects();
         // The longer it has flown, the further past a box it still hits.
         let age = u16::from(fireball.flight_ticks) + u16::from(spit);
         let margin = f64::from((f32::from(age.saturating_sub(2)) / 20.0).min(0.3));
@@ -443,11 +445,11 @@ impl Game {
                 let stand = self.entities.stand(other);
                 let victim = Struck::Living(Living::Stand(other), 0);
                 consider(victim, stand.uuid, stand.pos, stand.bounds());
-            } else if other.is_fixture()
+            } else if (other.is_fixture() || spares_objects && other.is_object())
                 && let Some(bounds) = self.entities.bounds(other)
             {
                 let (_, uuid, pos) = self.entities.identity(other);
-                consider(Struck::Fixture(other), uuid, pos, bounds);
+                consider(Struck::Thing(other), uuid, pos, bounds);
             }
         });
         self.entities.visit_parts(&area, |other, part, bounds| {
@@ -459,7 +461,7 @@ impl Game {
         let deflector = hit
             .and_then(|(struck, time, _)| match struck {
                 Struck::Living(victim, _) => Some((victim, path.point(time))),
-                Struck::Fixture(_) => None,
+                Struck::Thing(_) => None,
             })
             .filter(|&(victim, _)| turned_back(victim));
         if !self.entities.fireball(slot).has_been_shot {
@@ -499,7 +501,7 @@ impl Game {
                 self.world
                     .game_event(&self.rules, event, path.point(time), false, None);
             }
-        } else if let Some((Struck::Fixture(target), time, _)) = hit {
+        } else if let Some((Struck::Thing(target), time, _)) = hit {
             fireball.pos = path.point(time);
             self.strike_with(slot, target, before);
         } else if let Some((Struck::Living(victim, part), time, _)) = hit {
@@ -605,7 +607,7 @@ impl Game {
         let harmless = match kind {
             Some(Thrown::Bottle | Thrown::Splash | Thrown::Lingering) => true,
             Some(Thrown::Spit) => owner.is_none(),
-            _ => false,
+            _ => ball.spares_objects(),
         };
         if !harmless {
             // Without an owner, only a fireball answers for itself.

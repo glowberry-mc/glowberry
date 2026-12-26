@@ -55,6 +55,11 @@ impl Route {
             search: Search::In(START),
         }
     }
+
+    /// The chunk of the gateway it started from.
+    pub(super) fn source(&self) -> ChunkPos {
+        ChunkPos::of_block(self.gate)
+    }
 }
 
 pub(super) fn touches(gate: BlockPos, body: &Aabb) -> bool {

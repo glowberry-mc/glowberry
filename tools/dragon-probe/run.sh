@@ -32,6 +32,8 @@ case "${2:?which set?}" in
         egg egg
         passages passages
         rest rest
+        balls balls
+        blows blows
 $(for i in {0..9}; do echo "cancel$i cancel $i"; done)
 $(for i in -1 -2 -3 60 130 250 520; do echo "halt$i halt $i"; done)" ;;
     *) echo "No such set: $2" >&2; exit 2 ;;

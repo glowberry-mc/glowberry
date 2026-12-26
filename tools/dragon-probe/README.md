@@ -35,6 +35,15 @@ GLOWBERRY_FIGHT_TRACE=<directory>/fight cargo test -p glowberry-server --lib -- 
 - **Damage.** What each kind of damage does to each part in each phase, the
   wings' push, the head's bite and what losing a crystal costs. The push allows
   for a dragon in flight drifting up to 0.04 blocks to either side in a tick.
+- **Blows.** A fist, a sword with and without enchantments, a mace, arrows and
+  tridents on the head, body and tail, in the air and on the perch: the health
+  left, the push, the wear and what becomes of the shot. A trident of ours comes
+  back up slower than vanilla's, which the replay allows for.
+- **Fireballs.** Where one bursts and where its breath gathers, beside and on top
+  of living things, boats, carts, crystals and the rest. It harms none of them.
+  One row with a pig on each side of a chunk border is left out, as Glowberry
+  goes through those chunks in another order. The `decor` replay has the frames,
+  paintings and cushions.
 - **Respawn.** One crystal goes at each of ten moments. Four worlds that vanilla
   saved partway through a respawn carry on to the tick, and so do its dragons in
   the air, on the perch and halfway through their death.
