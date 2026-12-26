@@ -323,7 +323,7 @@ Mods depend on `glowberry-mod-api` and nothing else of ours. It holds `Mod`, `Re
 
 Vanilla loads its data pack and the world's `datapacks/` at startup. Glowberry bakes vanilla's pack, and the content of compiled mods, into the content cache's images at first run: the 30 MB of JSON becomes file pages that are resident only where touched. Facts stay in rodata.
 
-Packs in `mods/` and in the world's `datapacks/`, as directories or `.zip` files, can supply tags, recipes, advancements, functions, loot tables, predicates, item modifiers and number providers. Glowberry reads the enabled packs under the world lock at startup and again on `/reload`, and builds the tables they change in memory over the baked ones (`glowberry_data::reload`). Recipes can use items, tags and trim patterns known at startup. Brewing accepts lists of bottles, base potions and reagents, including item tags for bottles and reagents. The finished stack takes its components from the recipe. Unsupported brewing predicates are skipped with a warning. Stonecutting and transform results accept an item and count. Transforms carry the base stack’s components across. Stonecutting and smithing reject explicit result component patches. Crafting accepts names, enchantments, damage, maximum durability, repair cost, dye colour, map id and suspicious stew effects. Unsupported crafting patches are an error that names the recipe. Startup discovery may allocate temporary paths and lists. A packless server retains no pack entries or overlay heap.
+Packs in `mods/` and in the world's `datapacks/`, as directories or `.zip` files, can supply tags, recipes, advancements, functions, loot tables, predicates, item modifiers, number providers and merchant trades. Glowberry reads the enabled packs under the world lock at startup and again on `/reload`, and builds the tables they change in memory over the baked ones (`glowberry_data::reload`). Recipes can use items, tags and trim patterns known at startup. Brewing accepts lists of bottles, base potions and reagents, including item tags for bottles and reagents. The finished stack takes its components from the recipe. Unsupported brewing predicates are skipped with a warning. Stonecutting and transform results accept an item and count. Transforms carry the base stack’s components across. Stonecutting and smithing reject explicit result component patches. Crafting accepts names, enchantments, damage, maximum durability, repair cost, dye colour, map id and suspicious stew effects. Unsupported crafting patches are an error that names the recipe. Startup discovery may allocate temporary paths and lists. A packless server retains no pack entries or overlay heap.
 
 **Order.** Baked vanilla and compiled mods go first, followed by packs in `mods/` by file name. These apply to every world and stay out of `level.dat` (ids `mods/<name>`). The world's packs (ids `file/<name>`, as vanilla) follow in the order of `Data.DataPacks.Enabled`, with newly found packs appended in Java's UTF-16 id order. `Disabled` is honoured. A pack may sit below vanilla's own, and then vanilla's files win. If the selection is empty, vanilla's fallback applies and an explicit disable stays in `level.dat`. An explicitly enabled ZIP the server cannot inspect stops startup before the lists can be rewritten.
 
@@ -353,6 +353,12 @@ One roll can take 200,000 steps and give 8,192 stacks, and all the rolls of a ti
 
 Being stopped never costs anybody anything. A modifier leaves the item as it was and the command fails. A container keeps its table and stays shut until a later try gets through, and a vault keeps its key and a pot its item. Hoppers and other machines wait a second before they try again, or until the packs or the table change. If the table used all the steps one roll can have, they leave it until the packs change. A player who opens the container always gets another try. What can't wait, such as a broken block, a dead mob or a catch, gives what vanilla's own table does, or nothing if vanilla has no table by that name. So ordinary drops still come in a tick whose steps are gone.
 
+**Merchant trades.** On [vanilla 26.4](../tools/datapack-probe/README.md#merchant-trades), `villager_trade` and `trade_set` entries load at startup. A set can list trade ids or name a tag. To extend a level, add ids to its `tags/villager_trade` file. To empty it, replace the tag with an empty list. These tags reload. If a set's tag disappears on reload it keeps the last list. A villager keeps the offers it has already rolled, even after a restart without the pack. Only future rolls see a change.
+
+A changed set refers to the same baked offers as before wherever it can. A pack's own offers use the loot evaluator for inline predicates, item modifiers and number providers. Vanilla cannot look up a named item modifier while reading a trade. Glowberry rejects named loot definitions in trades, new sets that no merchant uses, and unsupported fields with the file name. Existing map trades still search on a worker. A pack cannot yet define its own map search or apply extra enchantment costs.
+
+Trade and set files together have a limit of 4,096 entries and 8 MiB. Trade tags have 4 MiB and 65,536 nested member visits. Each file has 64 KiB, with 32 levels of nesting for a trade. Each set can offer up to 32 trades from 256 candidates. Changed sets share the loot step limits. A stopped draw leaves existing offers alone and can be tried again.
+
 **What a pack may change, and what happens otherwise.** A pack cannot add blocks, items or entity types. Glowberry reports pack content as follows.
 
 | Content | Action |
@@ -366,6 +372,8 @@ Being stopped never costs anybody anything. A modifier leaves the item as it was
 | Advancements under `data/<namespace>/advancement/` | Applied with the recipes. Only implemented gameplay events fire. A function reward runs once the command, packet or dimension tick that earned it is done |
 | Functions under `data/<namespace>/function/` and tags under `tags/function/` | Checked and kept as text. A function with a line that doesn't parse is logged and left out, as is a tag that requires it |
 | Loot tables, predicates, item modifiers and number providers | Applied in pack order. One that doesn't load, or asks for what isn't supported, is an error that names it |
+| `villager_trade` and `trade_set` | Applied at startup in pack order, including the three wandering trader sets. Changing entries needs a restart |
+| `tags/villager_trade` | Applied at startup and on reload. A required reference that cannot resolve is an error |
 | Other changes to vanilla resources that Glowberry cannot apply yet | Warning per file, or once for an unsupported filter section |
 | New resources of a kind Glowberry doesn't load yet | One line per pack with counts per kind |
 | `data/minecraft/block_transformer/` | Applied at startup only |
@@ -393,7 +401,7 @@ Each registry holds up to 4,096 entries, or 256 for variants. Each registry allo
 
 RAM: a pack costs roughly its compact size, a few hundred bytes per recipe or loot table and two bytes per tag member in each order. The risk is the transient parse, so files are parsed one at a time and the heap is trimmed afterwards.
 
-Stages 1 to 7 are implemented. The stages:
+Stages 1 to 8 are implemented. The stages:
 
 | # | Stage | Proven by |
 | --- | --- | --- |
@@ -404,6 +412,7 @@ Stages 1 to 7 are implemented. The stages:
 | 5 | Recipes | Probe grid fixtures, `--recipe-dump` with a pack |
 | 6 | Loot tables, predicates, item modifiers and number providers | `tools/datapack-probe` loot recordings, Azbot |
 | 7 | Synced registry entries | Registry recordings and the datapacks bot |
+| 8 | Villager and wandering trader trades | Merchant packets across reloads and restarts in `tools/datapack-probe` |
 
 ### Clients
 

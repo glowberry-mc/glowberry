@@ -807,7 +807,14 @@ pub(super) mod tests {
         let farmer = game.summon(villager::NAME, at, Compound::new()).unwrap();
         let v = game.entities.mob_mut(farmer).villager_mut().unwrap();
         v.set_profession("minecraft:farmer");
-        v.add_level_offers(&mut game.world, &mut game.trade_draws, 1, block_at(at), 1);
+        v.add_level_offers(
+            &mut game.world,
+            &mut game.trade_draws,
+            1,
+            block_at(at),
+            1,
+            None,
+        );
         v.level = 2;
         v.xp = 17;
         v.add_gossip(12, GossipKind::Trading, 4);

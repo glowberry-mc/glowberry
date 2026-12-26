@@ -65,7 +65,9 @@ struct Graph {
 /// vanilla's own tables name.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn check() -> Result<(), glowberry_bake::Error> {
-    whole().map_err(glowberry_bake::Error::new)
+    glowberry_data::reload::check_trades(|_, text| super::trades::read(text).map(drop))
+        .and_then(|()| whole())
+        .map_err(glowberry_bake::Error::new)
 }
 
 #[cfg(not(target_arch = "wasm32"))]

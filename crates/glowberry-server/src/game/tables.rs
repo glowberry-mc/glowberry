@@ -18,6 +18,7 @@ mod item;
 pub(crate) use item::check as check_item_predicate;
 mod numbers;
 mod slots;
+pub(crate) mod trades;
 mod words;
 
 use std::{
@@ -546,6 +547,7 @@ pub(crate) trait Definition: Sized + 'static {
 #[derive(Default)]
 struct Cache {
     swaps: u32,
+    trades: HashMap<&'static str, Rc<trades::Trade>>,
     read: HashMap<Kind, HashMap<Box<str>, Rc<dyn Any>>>,
     needs: HashMap<(Kind, Box<str>), decode::Needs>,
     /// The tables that `note_stopped` was told of.

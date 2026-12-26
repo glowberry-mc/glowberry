@@ -21,6 +21,7 @@ use crate::{
 
 mod loot;
 mod recorded;
+mod trades;
 
 const CONFIG: &str = r#"{"level-type": "minecraft:flat", "generate-structures": "false"}"#;
 

@@ -836,7 +836,7 @@ const STATE: &str = "minecraft:block_state";
 const STEW: &str = "minecraft:suspicious_stew_effects";
 const TOOLTIPS: &str = "minecraft:tooltip_display";
 
-fn item(tag: &Tag) -> Decoded<ItemId> {
+pub(super) fn item(tag: &Tag) -> Decoded<ItemId> {
     match entry("minecraft:item", tag)? {
         0 => Err("Item must not be minecraft:air".into()),
         id => Ok(ItemId(id as u16)),
