@@ -1781,6 +1781,57 @@ fn stung_bee_angers_and_alerts_pack_when_hit() {
     arena.shutdown();
 }
 
+#[test]
+fn simultaneous_hits_keep_both_pack_attackers() {
+    let mut arena = AngerArena::open();
+    for kind in [
+        "minecraft:wolf",
+        "minecraft:bee",
+        "minecraft:zombified_piglin",
+    ] {
+        for warmup in [1, 2] {
+            let game = arena.game();
+            game.entities.remove_where(|_, _| true);
+            let mut pair = Vec::new();
+            for (i, z) in [2.5, 5.5].into_iter().enumerate() {
+                let p = &mut game.players[i];
+                p.game_mode = GameMode::Survival;
+                p.position = [1.5, -60., z];
+                p.awaiting_teleport = None;
+                pair.push(game.summon(kind, [3.5, -60., z], Compound::new()).unwrap());
+            }
+            for _ in 0..warmup {
+                game.tick();
+            }
+            let first = usize::from(!game.entities.mob(pair[0]).goal_update());
+            for (i, &slot) in pair.iter().enumerate() {
+                let id = game.entities.mob(slot).id;
+                let health = game.entities.mob(slot).health;
+                game.players[i].tracking.insert(id);
+                game.handle_packet(i, play::Serverbound::Attack(id));
+                assert!(game.entities.mob(slot).health < health);
+            }
+            game.tick();
+            // Both take the first target, but an earlier turn cannot bind it yet.
+            for (i, &slot) in pair.iter().enumerate() {
+                let mob = game.entities.mob(slot);
+                assert_eq!(mob.goal_target, game.players[first].entity_id, "{kind}");
+                assert_eq!(crate::entity::mob::anger(mob).is_some(), i >= first);
+            }
+            game.tick();
+            for (i, &slot) in pair.iter().enumerate() {
+                let mob = game.entities.mob(slot);
+                assert_eq!(mob.goal_target, game.players[i].entity_id, "{kind}");
+                assert_eq!(
+                    crate::entity::mob::anger(mob).unwrap().target,
+                    Some(game.players[i].uuid.as_u128())
+                );
+            }
+        }
+    }
+    arena.shutdown();
+}
+
 /// A pack mate already angry at player B keeps targeting B when player A hits
 /// another member of the pack (vanilla 8/8 for wolves, zombified piglins and
 /// bees).

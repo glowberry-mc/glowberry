@@ -643,6 +643,8 @@ pub(crate) enum PendingAnger {
     /// set at the alert and persistent anger activates on its own next tick,
     /// regardless of goal-update parity.
     Alert(u128),
+    /// A pack alert can take effect before the mob reacts to its own hit.
+    Both { hit: u128, alert: u128 },
     /// Universal anger activated on this game tick; target scans skip the
     /// activation goal update and start one goal update later.
     Activated(i64),

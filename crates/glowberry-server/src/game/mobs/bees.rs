@@ -108,27 +108,19 @@ fn attack_check(mob: &Mob) -> bool {
 }
 
 impl Game {
-    fn anger_bee(&mut self, slot: Slot, index: usize) {
-        self.start_neutral_anger(slot, index);
-    }
-
     pub(crate) fn alert_bees(&mut self, slot: Slot, index: usize) {
         let pos = self.entities.mob(slot).pos;
-        self.anger_bees_inner(Some(slot), pos, index, 16.0, true);
+        for mate in self.nearby_bees(Some(slot), pos, 16.0) {
+            self.alert_neutral_mate(mate, index);
+        }
     }
 
-    pub(super) fn anger_bees(&mut self, pos: [f64; 3], index: usize, radius: f64) {
-        self.anger_bees_inner(None, pos, index, radius, false);
-    }
-
-    fn anger_bees_inner(
-        &mut self,
+    fn nearby_bees(
+        &self,
         source: Option<Slot>,
         [x, y, z]: [f64; 3],
-        index: usize,
         radius: f64,
-        as_mate: bool,
-    ) {
+    ) -> SmallVec<[Slot; 8]> {
         let bounds = Aabb {
             min: [x - radius, y - 6.0, z - radius],
             max: [x + radius, y + 6.0, z + radius],
@@ -139,7 +131,7 @@ impl Game {
                 let mob = self.entities.mob(slot);
                 if mob.type_id.name() == bee::NAME
                     && intersects(&bounds, &mob.bbox())
-                    && if as_mate {
+                    && if source.is_some() {
                         !self.neutral_mate_busy(mob)
                     } else {
                         anger(mob).is_none()
@@ -149,13 +141,7 @@ impl Game {
                 }
             }
         });
-        for slot in nearby {
-            if as_mate {
-                self.alert_neutral_mate(slot, index);
-            } else {
-                self.start_neutral_anger(slot, index);
-            }
-        }
+        nearby
     }
 
     /// A bee takes its target as its anger starts, but its attack waits for
