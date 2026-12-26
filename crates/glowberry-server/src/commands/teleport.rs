@@ -230,7 +230,7 @@ fn send(
         };
         game.settle_entity(slot, to.rotation);
         // Whoever hears of the move at once is told how it stood before.
-        if !crossing {
+        if !crossing && !(slot.is_mob() && game.entities.mob(slot).gliding()) {
             game.entities.ground(slot);
         }
         if let Some(at) = facing.and_then(|facing| facing.position(game)) {

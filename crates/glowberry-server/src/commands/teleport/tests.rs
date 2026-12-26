@@ -100,6 +100,46 @@ fn stationary_entities_move_on_tracking_updates_without_a_teleport() {
 }
 
 #[test]
+fn gliding_needs_wings_and_the_flag_and_survives_a_teleport() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = open_game(dir.path());
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    console(&mut game, "gamerule spawn_mobs false");
+    for (x, data) in [
+        (5, "FallFlying:1b"),
+        (7, "FallFlying:1b,equipment:{chest:{id:elytra}}"),
+        (9, "equipment:{chest:{id:elytra}}"),
+        (11, "NoAI:1b,FallFlying:1b,equipment:{chest:{id:elytra}}"),
+    ] {
+        console(
+            &mut game,
+            &format!("summon cow {x}.5 175 1.5 {{Motion:[0d,-0.5d,0d],{data}}}"),
+        );
+    }
+    game.tick_entities();
+    let [bare, flying, dressed, still] = slots(&game)[..] else {
+        panic!("expected four cows")
+    };
+    for slot in [bare, dressed] {
+        let mob = game.entities.mob(slot);
+        assert!(!mob.gliding());
+        assert_eq!(mob.pos[1], 174.5);
+    }
+    let mob = game.entities.mob(flying);
+    assert!((mob.pos[1] - 174.54135999107362).abs() < 1e-10);
+    assert!((mob.pos[2] - 1.5463320004463197).abs() < 1e-10);
+    assert_eq!(game.entities.mob(still).pos, [11.5, 175., 1.5]);
+    console(
+        &mut game,
+        "tp @e[type=cow,x=7,y=175,z=1,distance=..2] 4.5 185 4.5",
+    );
+    game.tick_entities();
+    let mob = game.entities.mob(flying);
+    assert!(mob.gliding() && !mob.on_ground);
+    assert!((mob.pos[1] - 184.98235999965667).abs() < 1e-10);
+}
+
+#[test]
 fn every_kind_moves_and_crosses() {
     let dir = tempfile::tempdir().unwrap();
     let mut game = open_game(dir.path());

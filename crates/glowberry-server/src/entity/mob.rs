@@ -750,9 +750,6 @@ pub struct MobHooks {
     pub shakes_off_effects: bool,
     /// Something it carries that needs looking at every tick.
     pub restless: Option<fn(&Mob) -> bool>,
-    /// Sets the velocity of a body on the wing, given its gravity. False once
-    /// it isn't.
-    pub soars: Option<fn(&mut Mob, f64) -> bool>,
     /// Runs as a blow kills it.
     pub died: Option<fn(&mut Mob)>,
     /// Takes what vanilla would not keep out of data a command wrote. Fields
@@ -1147,7 +1144,6 @@ impl MobHooks {
         shakes_off_effects: false,
         sync_every: 3,
         restless: None,
-        soars: None,
         died: None,
         tidy: None,
         scaled_attributes: &[],
@@ -2103,6 +2099,54 @@ impl Mob {
         }
     }
 
+    /// A glider already needs saved equipment, so keep its flag there too.
+    pub(crate) fn gliding(&self) -> bool {
+        self.extra
+            .as_ref()
+            .is_some_and(|nbt| nbt.bool("FallFlying") == Some(true))
+    }
+
+    pub(crate) fn stop_gliding(&mut self) {
+        if let Some(extra) = &mut self.extra {
+            Arc::make_mut(extra).remove("FallFlying");
+            if extra.is_empty() {
+                self.extra = None;
+            }
+        }
+        self.sync.dirty = true;
+    }
+
+    /// Looking down trades height for speed, and looking up does the reverse.
+    fn glide(&mut self, gravity: f64) {
+        let pitch = self.pitch.to_radians();
+        let [x, z] = physics::heading(self.yaw).map(f64::from);
+        let level = f64::from(pitch.cos());
+        let ahead = [x * level, z * level];
+        let lift = level * level;
+        let speed = self.vel[0].hypot(self.vel[2]);
+        let [vx, vy, vz] = &mut self.vel;
+        *vy += gravity * (lift * 0.75 - 1.);
+        if *vy < 0. && level > 0. {
+            let gain = *vy * -0.1 * lift;
+            *vx += ahead[0] * gain / level;
+            *vy += gain;
+            *vz += ahead[1] * gain / level;
+        }
+        if pitch < 0. && level > 0. {
+            let climb = speed * f64::from(-pitch.sin()) * 0.04;
+            *vx -= ahead[0] * climb / level;
+            *vy += climb * 3.2;
+            *vz -= ahead[1] * climb / level;
+        }
+        if level > 0. {
+            *vx += (ahead[0] / level * speed - *vx) * 0.1;
+            *vz += (ahead[1] / level * speed - *vz) * 0.1;
+        }
+        *vx *= f64::from(0.99_f32);
+        *vy *= f64::from(0.98_f32);
+        *vz *= f64::from(0.99_f32);
+    }
+
     pub fn ballast(&self) -> Option<Ballast> {
         self.ty.hooks.ballast?(self)
     }
@@ -2679,7 +2723,10 @@ impl Mob {
             }
             self.vel[1] = self.vel[1].max(-0.15);
         }
-        let soars = fluid.is_none() && self.ty.hooks.soars.is_some_and(|soar| soar(self, gravity));
+        let soars = fluid.is_none() && self.gliding();
+        if soars {
+            self.glide(gravity);
+        }
         let b = self.bbox();
         let snow_walker =
             glowberry_data::tags::entity_type::POWDER_SNOW_WALKABLE_MOBS.contains(self.type_id.0);

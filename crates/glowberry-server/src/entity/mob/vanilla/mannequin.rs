@@ -5,10 +5,8 @@
 //! The pose, hand, layers and flags fit inline. The profile and description
 //! stay as they were saved with the rest of the unusual NBT.
 use super::*;
-use crate::inventory::equipment;
 use std::sync::LazyLock;
 
-use glowberry_data::EquipmentSlot;
 use glowberry_protocol::{
     codec::valid_identifier,
     packets::{
@@ -28,7 +26,6 @@ const LEFT: u8 = 1;
 const UNLABELLED: u8 = 2;
 /// Whether it stood in water on its last turn. Not saved.
 const WET: u8 = 4;
-const GLIDING: u8 = 8;
 /// Set once it has been killed, which shows as a pose of its own and isn't saved.
 const DYING: usize = 3;
 
@@ -148,7 +145,6 @@ fn read(mob: &mut Mob, key: &str, tag: &Tag) -> bool {
             tag.as_bool().is_some()
         }
         "hide_description" => set(mob, UNLABELLED, tag.as_bool()),
-        "FallFlying" => set(mob, GLIDING, tag.as_bool()),
         "profile" => tag.as_compound().is_some_and(|profile| profile.is_empty()),
         _ => false,
     }
@@ -175,9 +171,6 @@ fn write(mob: &Mob, nbt: &mut Compound) {
     nbt.insert("immovable", mob.no_ai);
     if mob.state[DYING] == 0 {
         nbt.insert("pose", POSES[usize::from(mob.state[POSE])].0);
-    }
-    if flag(GLIDING) {
-        nbt.insert("FallFlying", true);
     }
     if flag(UNLABELLED) {
         nbt.insert("hide_description", true);
@@ -218,70 +211,11 @@ fn metadata<'a>(mob: &'a Mob, values: &mut Metadata<'a>) {
     ]);
 }
 
-/// Dying shows as a pose, and gliding among the flags every entity has.
+/// Dying shows as a pose.
 fn changed<'a>(mob: &'a Mob, values: &mut Metadata<'a>) {
     if mob.state[DYING] != 0 {
         values.push((play::ENTITY_POSE, EntityData::Pose(EntityPose::Dying)));
     }
-    if gliding(mob) {
-        for (_, value) in values
-            .iter_mut()
-            .filter(|v| v.0 == play::ENTITY_SHARED_FLAGS)
-        {
-            if let EntityData::Byte(flags) = value {
-                *flags |= 1 << 7;
-            }
-        }
-    }
-}
-
-pub(crate) fn gliding(mob: &Mob) -> bool {
-    mob.state[FLAGS] & GLIDING != 0
-}
-
-/// Glides for a tick, if it still has the wings and the air for it. Looking
-/// level or down trades height for speed, and looking up the other way round.
-fn soar(mob: &mut Mob, gravity: f64) -> bool {
-    if !gliding(mob) {
-        return false;
-    }
-    let winged = !mob.on_ground
-        && mob.vehicle == 0
-        && mob.effects.level("minecraft:levitation") == 0
-        && equipment::glides(&mob.equipment("chest"), EquipmentSlot::Chest);
-    if !winged {
-        mob.state[FLAGS] &= !GLIDING;
-        mob.sync.dirty = true;
-        return false;
-    }
-    let pitch = mob.pitch.to_radians();
-    let [x, z] = physics::heading(mob.yaw).map(f64::from);
-    let level = f64::from(pitch.cos());
-    let ahead = [x * level, z * level];
-    let lift = level * level;
-    let speed = mob.vel[0].hypot(mob.vel[2]);
-    let [vx, vy, vz] = &mut mob.vel;
-    *vy += gravity * (lift * 0.75 - 1.);
-    if *vy < 0. && level > 0. {
-        let gain = *vy * -0.1 * lift;
-        *vx += ahead[0] * gain / level;
-        *vy += gain;
-        *vz += ahead[1] * gain / level;
-    }
-    if pitch < 0. && level > 0. {
-        let climb = speed * f64::from(-pitch.sin()) * 0.04;
-        *vx -= ahead[0] * climb / level;
-        *vy += climb * 3.2;
-        *vz -= ahead[1] * climb / level;
-    }
-    if level > 0. {
-        *vx += (ahead[0] / level * speed - *vx) * 0.1;
-        *vz += (ahead[1] / level * speed - *vz) * 0.1;
-    }
-    *vx *= f64::from(0.99_f32);
-    *vy *= f64::from(0.98_f32);
-    *vz *= f64::from(0.99_f32);
-    true
 }
 
 /// Notes whether it is in water, and says whether it has just gone in.
@@ -460,8 +394,7 @@ pub(super) static MANNEQUIN: MobType = MobType {
         metadata: Some(changed),
         goal: Some(crate::game::mobs::mannequin::live),
         item_use: Some(ItemUse::Game(crate::game::mobs::mannequin::dress)),
-        restless: Some(|mob| bed(mob).is_some() || gliding(mob)),
-        soars: Some(soar),
+        restless: Some(|mob| bed(mob).is_some() || mob.gliding()),
         died: Some(|mob| mob.state[DYING] = 1),
         read_field: Some(read),
         write_fields: Some(write),

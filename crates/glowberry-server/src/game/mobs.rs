@@ -106,6 +106,31 @@ pub(crate) enum SummonError {
 }
 
 impl Game {
+    /// Wear continues even when NoAI suppresses travel.
+    fn tick_glider(&mut self, slot: Slot) {
+        let mob = self.entities.mob(slot);
+        let wings = mob.equipped().find(|(index, _, stack)| {
+            crate::inventory::equipment_slot(stack).is_some_and(|expected| {
+                expected as u8 == *index && crate::inventory::equipment::glides(stack, expected)
+            })
+        });
+        if !mob.on_ground
+            && mob.vehicle == 0
+            && mob.effects.level("minecraft:levitation") == 0
+            && let Some((index, name, _)) = wings
+        {
+            let second = mob.ticks % 20;
+            if second % 10 == 9 {
+                self.mob_event(slot, glowberry_data::game_event::ELYTRA_GLIDE, mob.pos);
+                if second == 19 {
+                    self.wear_mob_armour(slot, index, name, 1);
+                }
+            }
+        } else {
+            self.entities.mob_mut(slot).stop_gliding();
+        }
+    }
+
     pub(crate) fn summonable_types(&self) -> impl Iterator<Item = &'static str> + '_ {
         self.world
             .mob_registry()
@@ -530,6 +555,9 @@ impl Game {
             self.tick_swimming_mount(slot);
         }
         self.tick_mob_effects(slot);
+        if self.entities.mob(slot).gliding() {
+            self.tick_glider(slot);
+        }
         if self.entities.mob(slot).ty.hooks.attack == Some(AttackGoal::Vex) {
             self.tick_vex_life(slot);
         }
@@ -2158,7 +2186,8 @@ fn metadata(mob: &Mob, full: bool) -> Bytes {
             EntityData::Byte(
                 u8::from(mob.fire > 0 || extra("HasVisualFire"))
                     | mob.effects.shared_flags()
-                    | (u8::from(extra("Glowing")) << 6),
+                    | (u8::from(extra("Glowing")) << 6)
+                    | (u8::from(mob.gliding()) << 7),
             ),
         ),
         (

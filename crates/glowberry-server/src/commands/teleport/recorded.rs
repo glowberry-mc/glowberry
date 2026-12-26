@@ -110,8 +110,6 @@ fn differs(layout: &str, command: &str, name: &str, key: &str) -> bool {
         return !matches!(key, "Pos" | "Rotation") || lost || layout == "cart: tp {m} Bob";
     }
     match key {
-        // Mobs with wings don't glide here yet.
-        _ if layout == "gliding mob" => true,
         // Vanilla's sinks into the ground it is sent to.
         "Pos" if layout == "cart: tp {m} Bob" => true,
         // A cart with a player in it moves even while the world is frozen.
