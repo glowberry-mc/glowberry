@@ -147,12 +147,15 @@ impl super::Game {
             ))
         });
         for (bounds, grounded, cause) in players.chain(entities) {
-            if let Some(world) = level.world_mut() {
-                world.blame(cause);
-            }
             let span = |axis: usize| {
                 (bounds.min[axis] + 1e-5).floor() as i32..=(bounds.max[axis] - 1e-5).floor() as i32
             };
+            if let Some(world) = level.world_mut() {
+                if !world.has_step_triggers_in(&self.rules, span(0), span(2)) {
+                    continue;
+                }
+                world.blame(cause);
+            }
             // A plate is felt in the block the feet are in, a tripwire in
             // any block the body reaches.
             let feet = bounds.min[1].floor() as i32;

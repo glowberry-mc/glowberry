@@ -1,14 +1,14 @@
 //! Only chunks with pressure plates, tripwire or standing hooks need an entry.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, hash::BuildHasherDefault, ops::RangeInclusive, sync::Arc};
 
 use glowberry_data::{BlockState, block};
 
-use super::{Chunk, ChunkPos, World};
+use super::{Chunk, ChunkHasher, ChunkPos, World};
 use crate::block::{Rules, is_plate, is_tripwire};
 
 #[derive(Default)]
-pub(super) struct Triggers(HashMap<ChunkPos, u32>);
+pub(super) struct Triggers(HashMap<ChunkPos, u32, BuildHasherDefault<ChunkHasher>>);
 
 // All three checks depend only on the block id. A power change keeps the count.
 fn triggers(rules: &Rules, state: BlockState) -> bool {
@@ -52,11 +52,28 @@ impl Triggers {
 }
 
 impl World {
+    /// Whether any loaded block could react to an entity standing in it.
     pub(crate) fn has_step_triggers(&self, rules: &Arc<Rules>) -> bool {
-        // Only the indexed rules can use the count. Outside loaded chunks
-        // the scan reads void air, which can itself have a standing hook.
-        !self.step_triggers.0.is_empty()
-            || !Arc::ptr_eq(rules, &self.block_rules)
+        !self.step_triggers.0.is_empty() || self.step_triggers_anywhere(rules)
+    }
+
+    /// The same for the chunks under these blocks alone.
+    pub(crate) fn has_step_triggers_in(
+        &self,
+        rules: &Arc<Rules>,
+        x: RangeInclusive<i32>,
+        z: RangeInclusive<i32>,
+    ) -> bool {
+        let chunks = |blocks: RangeInclusive<i32>| blocks.start() >> 4..=blocks.end() >> 4;
+        chunks(x).any(|x| {
+            chunks(z.clone()).any(|z| self.step_triggers.0.contains_key(&ChunkPos { x, z }))
+        }) || self.step_triggers_anywhere(rules)
+    }
+
+    /// Only the indexed rules can use the counts. Outside loaded chunks the
+    /// scan reads void air, which can itself have a standing hook.
+    fn step_triggers_anywhere(&self, rules: &Arc<Rules>) -> bool {
+        !Arc::ptr_eq(rules, &self.block_rules)
             || rules.behaviour(block::VOID_AIR).stood_on.is_some()
     }
 }

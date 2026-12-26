@@ -1714,6 +1714,79 @@ fn step_triggers_follow_edits_and_chunk_reloads() {
     assert!(!game.world.has_step_triggers(&game.rules));
 }
 
+/// Whether bodies about the corner of four chunks press exactly the plates
+/// their boxes reach, whichever of the chunks hold any.
+#[test]
+fn plates_press_under_bodies_across_chunk_borders() {
+    use glowberry_data::block;
+
+    #[derive(Clone, Copy, Debug)]
+    enum Step {
+        Set(i32, i32, BlockState),
+        Stand(f64, f64),
+    }
+    const CELLS: std::ops::Range<i32> = -3..3;
+    let pressed = state("stone_pressure_plate[powered=true]");
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = open_game(dir.path());
+    for (x, z) in [(-1, -1), (-1, 0), (0, -1), (0, 0)] {
+        load(&mut game, ChunkPos { x, z });
+    }
+    let _packets = join_probe(&mut game, [0.5, -60., 0.5]);
+    let cells = || CELLS.flat_map(|x| CELLS.map(move |z| BlockPos::new(x, -60, z)));
+    crate::checks::compare(
+        0..64,
+        |rng| {
+            let kinds = [
+                block::AIR,
+                block::STONE_PRESSURE_PLATE,
+                block::STONE_PRESSURE_PLATE,
+                block::TRIPWIRE,
+            ];
+            let cell = |rng: &mut crate::rng::Rng| rng.below(6) as i32 - 3;
+            (0..24)
+                .map(|_| match rng.below(2) {
+                    0 => Step::Set(cell(rng), cell(rng), kinds[rng.below(4) as usize]),
+                    _ => Step::Stand(rng.between_f64(-2.5, 2.5), rng.between_f64(-2.5, 2.5)),
+                })
+                .collect()
+        },
+        |_| Vec::new(),
+        |steps| {
+            for pos in cells() {
+                game.world.set_block(pos, block::AIR);
+            }
+            for &step in steps {
+                let (x, z) = match step {
+                    Step::Set(x, z, state) => {
+                        game.world.set_block(BlockPos::new(x, -60, z), state);
+                        continue;
+                    }
+                    Step::Stand(x, z) => (x, z),
+                };
+                game.players[0].position = [x, -60., z];
+                // A plate feels all but the outer sixteenth of its block.
+                let covers = |cell: i32, at: f64| (f64::from(cell) + 0.5 - at).abs() < 0.4375 + 0.3;
+                let expected: Vec<_> = cells()
+                    .map(|pos| match game.world.block(pos) {
+                        block::STONE_PRESSURE_PLATE if covers(pos.x, x) && covers(pos.z, z) => {
+                            (pos, true)
+                        }
+                        now => (pos, now == pressed),
+                    })
+                    .collect();
+                game.step_on_plates();
+                for (pos, down) in expected {
+                    if (game.world.block(pos) == pressed) != down {
+                        return Err(format!("{pos:?} should be pressed: {down}"));
+                    }
+                }
+            }
+            Ok(())
+        },
+    );
+}
+
 #[test]
 fn generated_blocks_run_registered_standing_hooks() {
     use crate::block::{Behaviour, Rules};
