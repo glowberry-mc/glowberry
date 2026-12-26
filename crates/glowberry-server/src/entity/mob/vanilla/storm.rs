@@ -149,6 +149,7 @@ pub(super) const SKELETON_HORSE: MobType = MobType {
         cluster_limit: 6,
         water_drag: 0.96,
         mount: Some(mounts::Kind::Skeleton),
+        baby_dimensions: Some(mounts::UNDEAD_FOAL),
         heavy_landing: Some(mounts::LANDING),
         metadata: Some(|mob, values| {
             let tame = mob
