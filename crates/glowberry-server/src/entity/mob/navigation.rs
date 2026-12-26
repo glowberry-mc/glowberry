@@ -133,12 +133,20 @@ pub trait Navigation: Sync {
     fn step_height(&self) -> f64;
 }
 
+/// The most cells an [`Errand::Beside`] looks at. Vanilla spends up to 512 on
+/// somewhere it can't reach. In natural terrain one fox in ten or so ends up
+/// elsewhere for it, by a block or two.
+const SHORT_SEARCH: usize = 96;
+
 /// Why a mob set off by itself: at its usual pace, or on a `Pursuit::Visit`.
 #[derive(Clone, Copy)]
 pub enum Errand {
     Stroll,
     /// A stroll it can change pace on.
     Amble,
+    /// An amble to the block next to a place, once that is put on the ground.
+    /// It settles for the nearest of the first [`SHORT_SEARCH`] cells.
+    Beside,
     Visit,
 }
 
@@ -301,7 +309,7 @@ impl SearchScratch {
         } else {
             48.0
         };
-        let (end, _) = self.search(terrain, mob, start, &[target], range, Some(1));
+        let (end, _) = self.search(terrain, mob, start, &[target], (range, usize::MAX), Some(1));
         end.is_some_and(|end| manhattan(self.nodes[end].pos, target) <= 1)
     }
 
@@ -315,7 +323,7 @@ impl SearchScratch {
         let evaluator = mob.ty.navigation;
         let start = evaluator.start(&mut self.view(terrain), mob)?;
         let range = (mob.follow_range() as f32).max(mob.ty.hooks.route_range);
-        let (end, _) = self.search(terrain, mob, start, &[place], range, None);
+        let (end, _) = self.search(terrain, mob, start, &[place], (range, usize::MAX), None);
         end.map(|end| self.nodes[end].distance)
     }
 
@@ -426,12 +434,13 @@ impl SearchScratch {
             // A melee target can be standing somewhere the mob cannot enter.
             pursuit.then_some(u32::from(goal != Intent::Melee))
         };
-        self.route(terrain, mob, goal, target, (start, &destinations), reach)
+        let ends = (start, &destinations[..]);
+        self.route(terrain, mob, goal, target, ends, (reach, usize::MAX))
     }
 
     /// Searches from the first of `ends` to the others. With no `reach` only
     /// a whole route will do. Otherwise it may stop that many blocks short,
-    /// or as near as it gets.
+    /// or as near as it gets in the `most` cells it looks at.
     fn route(
         &mut self,
         terrain: &dyn Terrain,
@@ -439,12 +448,12 @@ impl SearchScratch {
         goal: Intent,
         target: Option<BlockPos>,
         (start, destinations): (BlockPos, &[BlockPos]),
-        reach: Option<u32>,
+        (reach, most): (Option<u32>, usize),
     ) -> Option<Box<Path>> {
         #[cfg(test)]
         let started = std::time::Instant::now();
         let range = (mob.follow_range() as f32).max(mob.ty.hooks.route_range);
-        let (end, expanded) = self.search(terrain, mob, start, destinations, range, reach);
+        let (end, expanded) = self.search(terrain, mob, start, destinations, (range, most), reach);
         #[cfg(test)]
         {
             self.slowest_search = self.slowest_search.max(started.elapsed());
@@ -486,7 +495,7 @@ impl SearchScratch {
         mob: &Mob,
         start: BlockPos,
         destinations: &[BlockPos],
-        range: f32,
+        (range, most): (f32, usize),
         reach: Option<u32>,
     ) -> (Option<usize>, usize) {
         let Self {
@@ -519,7 +528,7 @@ impl SearchScratch {
         let mut closest = (remaining(start), 0);
         let mut fallback: Option<(usize, usize)> = None;
         let mut expanded = 0;
-        let limit = (range * 16.0) as usize;
+        let limit = ((range * 16.0) as usize).min(most);
         while expanded + 1 < limit {
             let Some(current_id) = open.pop(nodes) else {
                 break;
@@ -639,6 +648,14 @@ impl Mob {
 
     pub fn path_target(&self) -> Option<BlockPos> {
         self.path.as_ref().map(|path| path.target)
+    }
+
+    /// Every cell of its route, including those behind it, and the one it is
+    /// making for.
+    #[cfg(test)]
+    pub(crate) fn route(&self) -> Option<(&[i64], u16)> {
+        let path = self.path.as_ref()?;
+        Some((&path.nodes, path.cursor))
     }
 
     pub fn has_path(&self) -> bool {
@@ -884,6 +901,7 @@ impl Mob {
                         .as_ref()
                         .map_or(1.0, |melee| melee.speed),
                 ),
+                Pursuit::Chase { speed } => (Intent::Melee, speed),
                 Pursuit::Ranged => (
                     Intent::Ranged,
                     self.ty
@@ -1137,13 +1155,24 @@ impl Mob {
         let (intent, reach) = match errand {
             Errand::Stroll => (Intent::Stroll, 0),
             Errand::Amble => (Intent::Visit, 0),
-            Errand::Visit => (Intent::Visit, 1),
+            Errand::Beside | Errand::Visit => (Intent::Visit, 1),
         };
         self.stop_navigation();
-        let start = self.ty.navigation.start(&mut finder.view(terrain), self);
+        let navigation = self.ty.navigation;
+        let (to, most) = match errand {
+            Errand::Beside => (
+                navigation.project(&mut finder.view(terrain), to),
+                SHORT_SEARCH,
+            ),
+            _ => (Some(to), usize::MAX),
+        };
+        let Some(to) = to else {
+            return false;
+        };
+        let start = navigation.start(&mut finder.view(terrain), self);
         self.path = start.and_then(|start| {
             let ends = (start, &[to][..]);
-            finder.route(terrain, self, intent, Some(to), ends, Some(reach))
+            finder.route(terrain, self, intent, Some(to), ends, (Some(reach), most))
         });
         let near = self.path.as_ref().and_then(|path| path.nodes.last());
         let near = near.is_some_and(|&end| manhattan(BlockPos::from_packed(end), to) <= reach);

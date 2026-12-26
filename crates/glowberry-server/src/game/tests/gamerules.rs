@@ -2674,7 +2674,7 @@ fn hook_only_neutral_mob_angers_from_hit() {
     assert!(anger(game.entities.mob(slot)).is_none());
     assert_eq!(game.players[0].vitals.health, 20.0);
 
-    // Hit with universal_anger=false: bring goat back in range, then hit.
+    // Hit with universal_anger=false: bring bear back in range, then hit.
     let before = game.entities.mob(slot).pos;
     game.entities.mob_mut(slot).pos = [3.5, -60.0, 2.5];
     game.entities.mob_mut(slot).vel = [0.0; 3];
@@ -2688,7 +2688,7 @@ fn hook_only_neutral_mob_angers_from_hit() {
     game.handle_packet(0, play::Serverbound::Attack(mob_id));
     assert!(
         game.entities.mob(slot).health < hp,
-        "attack must land on goat"
+        "attack must land on bear"
     );
     assert!(
         anger(game.entities.mob(slot)).is_none(),

@@ -8,6 +8,7 @@ use glowberry_protocol::{
     Clientbound, Reader,
     packets::{
         block::{EntitySound, Sound},
+        entity::SetEquipment,
         play::{EntityEvent, SetEntityData, SetEntityMotion},
         survival::DamageEvent,
     },
@@ -119,6 +120,16 @@ pub fn seen(packets: &mut OutboundReceiver, names: &HashMap<i32, String>) -> Vec
             let name = &names[&reader.varint().unwrap()];
             let kind = reader.varint().unwrap();
             lines.push(format!("damage {name} {kind}"));
+        } else if id == SetEquipment::ID {
+            let name = &names[&reader.varint().unwrap()];
+            // None of them has more than one thing on it.
+            let worn = reader.bytes(1).unwrap()[0] & 0x7f;
+            let count = reader.varint().unwrap();
+            let item = match count {
+                0 => "minecraft:air",
+                _ => glowberry_data::ItemId(reader.varint().unwrap() as u16).name(),
+            };
+            lines.push(format!("wears {name} {worn} {count} {item}"));
         } else if id == SetEntityData::ID {
             let name = &names[&reader.varint().unwrap()];
             lines.extend(shown(&mut reader).map(|value| format!("shows {name} {value}")));
@@ -232,6 +243,8 @@ const POSES: [&str; 18] = [
     "INHALING",
 ];
 
+const WORN: [&str; 6] = ["MAINHAND", "OFFHAND", "FEET", "LEGS", "CHEST", "HEAD"];
+
 /// The same lines from a recording's rows for one viewer.
 pub fn recorded(rows: &[&str], viewer: usize) -> Vec<String> {
     let prefix = format!("see {viewer} ");
@@ -251,6 +264,13 @@ pub fn recorded(rows: &[&str], viewer: usize) -> Vec<String> {
                 let kind = glowberry_data::SyncedRegistry::get("minecraft:damage_type")
                     .and_then(|kinds| kinds.id_of(kind.registry_name()));
                 lines.push(format!("damage {} {}", f[1], kind.unwrap()));
+            }
+            "equip" => {
+                let worn = f[2].trim_matches(['[', '(', ')', ']', ',']);
+                let (kind, stack) = worn.split_once(",\\s").unwrap();
+                let worn = WORN.iter().position(|&own| own == kind).unwrap();
+                let stack = stack.replace("\\s", " ");
+                lines.push(format!("wears {} {worn} {stack}", f[1]));
             }
             "motion" => {
                 let v = [2, 3, 4].map(|i| f[i].trim_matches(['(', ')', ',']).parse().unwrap());

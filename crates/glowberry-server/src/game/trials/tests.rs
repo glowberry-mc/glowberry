@@ -28,6 +28,8 @@ const SITE: BlockPos = BlockPos::new(8, 160, 8);
 /// One case of `trials.txt`, with `each` filled in.
 pub(in crate::game) struct Plot {
     pub name: String,
+    /// How long the recording of it is.
+    pub ticks: i64,
     pub site: BlockPos,
     pub actions: Vec<(String, String, String)>,
 }
@@ -71,6 +73,7 @@ pub(in crate::game) fn plots(script: &str) -> Vec<Plot> {
                 .collect();
             plots.push(Plot {
                 name: head[1].to_owned(),
+                ticks: head[2].parse().unwrap(),
                 site,
                 actions,
             });
@@ -266,7 +269,7 @@ impl Replay {
         let number = |i: usize| f[i].parse::<f64>().unwrap();
         match verb {
             // Written straight in, which skips the reply.
-            "cmd" if rest.starts_with("data merge ") => {
+            "cmd" if rest.starts_with("data merge block ") => {
                 let nbt = probe_tag(&rest[rest.find('{').unwrap()..]);
                 let saved = game
                     .world

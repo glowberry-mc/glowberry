@@ -189,7 +189,9 @@ static OCELOT_TYPE: MobType = MobType {
     hooks: MobHooks {
         item_use: Some(ItemUse::Companion(Companion::Ocelot)),
         comfort: Some(Comfort::Canopy),
-        prey: &["minecraft:chicken"],
+        prey: Some(|prey, world| {
+            prey.type_id.name() == "minecraft:chicken" || turtle::is_easy_prey(prey, world)
+        }),
         ..BASE.hooks
     },
     ..BASE
@@ -213,6 +215,9 @@ static CAT_TYPE: MobType = MobType {
     sounds: &sounds!("cat", BLOCK),
     hooks: MobHooks {
         item_use: Some(ItemUse::Companion(Companion::Cat)),
+        prey: Some(|prey, world| {
+            prey.type_id.name() == rabbit::NAME || turtle::is_easy_prey(prey, world)
+        }),
         loot_table: Some("minecraft:entities/cat"),
         // The only biome-independent natural cat entry is the hut override.
         generated: Some(|mob, _, _, _| {
@@ -224,6 +229,17 @@ static CAT_TYPE: MobType = MobType {
     },
     ..BASE
 };
+const WOLF_PREY: [&str; 8] = [
+    "minecraft:sheep",
+    rabbit::NAME,
+    fox::NAME,
+    "minecraft:skeleton",
+    "minecraft:stray",
+    "minecraft:bogged",
+    "minecraft:wither_skeleton",
+    "minecraft:parched",
+];
+
 static WOLF_TYPE: MobType = MobType {
     attributes: &[(Attribute::AttackDamage, 4.), TEMPT_RANGE],
     translation: "entity.minecraft.wolf",
@@ -261,15 +277,10 @@ static WOLF_TYPE: MobType = MobType {
             _ => mob.ty.sounds.get(action),
         }),
         item_use: Some(ItemUse::Companion(Companion::Wolf)),
-        prey: &[
-            "minecraft:sheep",
-            super::rabbit::NAME,
-            "minecraft:skeleton",
-            "minecraft:stray",
-            "minecraft:bogged",
-            "minecraft:wither_skeleton",
-            "minecraft:parched",
-        ],
+        prey: Some(|prey, world| {
+            let name = prey.type_id.name();
+            WOLF_PREY.contains(&name) || turtle::is_easy_prey(prey, world)
+        }),
         ..BASE.hooks
     },
     ..BASE

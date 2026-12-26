@@ -246,7 +246,7 @@ fn consume(game: &mut Game, rx: &mut [OutboundReceiver; 2], row: &[&str], draws:
             id
         });
         let mut offsets = draws.drain(..);
-        let to = game.random_landing(0, 16., |_| offsets.next().unwrap());
+        let to = game.random_landing(Living::Player(0), 16., |_| offsets.next().unwrap());
         assert_eq!(offsets.len(), 0);
         if name == "ridden" {
             let [x, y, z] = to.unwrap();

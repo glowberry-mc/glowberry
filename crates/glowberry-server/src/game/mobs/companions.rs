@@ -298,13 +298,11 @@ impl Game {
                 }
             }
             let mob = self.entities.mob(slot);
-            let prey = mob.ty.hooks.prey;
-            if !prey.is_empty()
+            if let Some(hunts) = mob.ty.hooks.prey
                 && mob.age >= 0
                 && !mob.panicking()
-                && let Some(victim) = self.nearby_companion(pos, mob.follow_range(), |m| {
-                    prey.contains(&m.type_id.name())
-                })
+                && let Some(victim) =
+                    self.nearby_companion(pos, mob.follow_range(), |m| hunts(m, &self.world))
             {
                 return Some(self.companion_attack(
                     slot,

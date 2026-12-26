@@ -729,7 +729,11 @@ impl Game {
                 self.finish_eating(index, draw.hand, draw.slot, &draw.stack);
                 self.sync_player_use(index);
             } else if left % 4 == 3 && elapsed > 1 + u64::from(ticks) * 7 / 32 {
-                self.food_sound(index, &draw.stack.clone(), false);
+                self.food_sound(
+                    super::effects::Living::Player(index),
+                    &draw.stack.clone(),
+                    false,
+                );
             }
         }
         if let Some(draw) = &mut self.players[index].draw

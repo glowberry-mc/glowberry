@@ -258,7 +258,7 @@ mobs remain outside this cycle.
 
 - Unsupported monsters include bogged, drowned, husk, parched,
   witch and zombie villager.
-- Unsupported creatures include panda and polar bear.
+- Unsupported creatures include armadillo, panda and polar bear.
 - Bats have no registered natural spawner. The four water categories have
   a [separate recording](../spawn-probe/README.md#aquatic-mobs).
 
@@ -1277,6 +1277,33 @@ ram. Vanilla nudges the player by up to 0.05 as the goat brushes past, which we
 leave to the client. Set `GLOWBERRY_GOAT_CASE` to the start of a name to replay
 some of the plots.
 
+## Foxes
+
+```sh
+tools/mob-probe/run.sh "$ref/foxes" foxes
+GLOWBERRY_FOX_TRACE="$ref/foxes/foxes.txt" cargo test -p glowberry-server --lib matches_vanilla_fox_trace -- --nocapture
+tools/mob-probe/run.sh "$ref/fox-habits" foxes fox-habits
+GLOWBERRY_FOX_HABITS="$ref/fox-habits/fox-habits.txt" cargo test -p glowberry-server --lib foxes_keep_vanilla_habits -- --nocapture
+```
+
+`foxes.txt` has foxes stalk, pounce on and run down their prey, fetch and swap
+items, eat, pick berries, sleep, wake, flee and defend a friend. It also sets
+wolves, cats and ocelots on theirs, and the `kill` plots check Looting and Fire
+Aspect on what a fox, a vindicator and a zombie hold. The `swap` plots compare
+what is left on the ground, who dropped it and when it can be picked up. When a fox starts on something is up to
+chance, so the replay gives each plot up to ten tries. It compares what
+happened in order, and for a pounce or a bite the ticks from the first thing on.
+Where vanilla shows nothing, two tries of three have to show nothing too. Naps,
+berries, fights and other hunters only compare the order. Set
+`GLOWBERRY_FOX_CASE` to the start of a name to replay some of the plots.
+
+`fox-habits.txt` leaves 36 at once to the world's own random. The replay
+compares how often they sit down and screech and how long they sit and sleep.
+The `shelter` plots add how often they set off by day, in a storm and penned in,
+and how long their routes are. Each mean may differ by four standard errors, or
+by a fifth for the routes. A glass fence keeps them where
+the first viewer can see them, since the counts come from its packets.
+
 ## Happy ghasts
 
 ```sh
@@ -1608,8 +1635,8 @@ jump events the watcher receives.
 The flight plots check whether the rabbit flees a player, wolf or husk
 within 40 ticks, with a cow as the control. They do not compare escape
 directions. The server steers away from the nearest threat while vanilla
-samples escape points on the rabbit's private stream.
-Foxes are not registered yet. Other plots check feeding, possible sets of
+samples escape points on the rabbit's private stream. Rabbits don't run from
+foxes. Other plots check feeding, possible sets of
 drops from unassisted adult and baby deaths, saved coats and delays, and
 offspring frequencies for white and gold parents. The server test closes
 and reopens a world after the first bite.

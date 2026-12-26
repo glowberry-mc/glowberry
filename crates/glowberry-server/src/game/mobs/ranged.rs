@@ -3,8 +3,7 @@
 use glowberry_protocol::packets::block::Hand;
 
 use super::{
-    Compound, Game, ItemStack, Mob, Pursuit, Slot, Target, ValueKind, distance_squared, encode,
-    play,
+    Game, ItemStack, Mob, Pursuit, Slot, Target, ValueKind, distance_squared, encode, play,
 };
 use crate::enchantments::projectile_value;
 use crate::entity::mob::vanilla::illager::PILLAGER;
@@ -18,7 +17,6 @@ use crate::{
     rng::Rng,
     vitals::Difficulty,
 };
-use std::sync::Arc;
 
 const CLOCKWISE: u8 = 1;
 const BACKWARDS: u8 = 2;
@@ -87,15 +85,10 @@ impl Game {
         } else {
             ("offhand", 1)
         };
-        let data = Arc::make_mut(mob.extra.get_or_insert_with(Default::default));
-        if data.compound("equipment").is_none() {
-            data.insert("equipment", Compound::new());
-        }
-        let gear = data.compound_mut("equipment").unwrap();
         if stack.is_empty() {
-            gear.remove(name);
+            mob.strip([index]);
         } else {
-            gear.insert(name, stack.to_nbt(|_| {}).unwrap());
+            mob.set_equipment(name, &stack, None);
         }
         mob.sync.dirty = true;
         self.broadcast_entity(

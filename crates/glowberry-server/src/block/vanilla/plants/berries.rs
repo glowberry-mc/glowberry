@@ -1,14 +1,53 @@
 //! Picking berries leaves the plant in place. Bone meal gets the click only
 //! while there is still something to grow.
 
-use super::super::interactions::harvest;
+use super::super::interactions::{harvest, harvested};
 use glowberry_data::{
     Aabb, block,
     property::{AGE, BERRIES, Direction},
 };
 
 use super::{Behaviour, fertilise_one, flags, grow_one, meal_used, relative, set};
-use crate::block::{InsideAction, InsideEffect};
+use crate::block::{BlockWorld, InsideAction, InsideEffect};
+use glowberry_data::BlockState;
+use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
+use smallvec::SmallVec;
+
+const BUSH_TABLE: &str = "minecraft:harvest/sweet_berry_bush";
+
+/// Strips a plant for an animal. It gets what grew on a bush, and has to pick
+/// what grew on a vine up off the ground.
+pub(crate) fn pick_berries(level: &mut BlockWorld<'_>, pos: BlockPos) -> SmallVec<[ItemStack; 2]> {
+    let state = level.block(pos);
+    if state.block() != block::SWEET_BERRY_BUSH.block() {
+        pick_vine(level, pos, state, &ItemStack::EMPTY);
+        return SmallVec::new();
+    }
+    let picked = harvested(level, pos, &ItemStack::EMPTY, BUSH_TABLE);
+    level.set_block(pos, set(state, AGE, 1), flags::SEND);
+    picked
+}
+
+fn pick_vine(
+    level: &mut BlockWorld<'_>,
+    pos: BlockPos,
+    state: BlockState,
+    tool: &ItemStack,
+) -> bool {
+    if state.get(BERRIES) != Some(true) {
+        return false;
+    }
+    harvest(level, pos, tool, "minecraft:harvest/cave_vine", pos);
+    level.play_sound(
+        None,
+        pos,
+        "minecraft:block.cave_vines.pick_berries",
+        1.0,
+        1.0,
+    );
+    level.set_block(pos, set(state, BERRIES, false), flags::SEND);
+    true
+}
 
 pub(in crate::block) static BUSH: Behaviour = Behaviour {
     family: glowberry_block_updates::block::vanilla::Family::Bush,
@@ -24,7 +63,7 @@ pub(in crate::block) static BUSH: Behaviour = Behaviour {
         if age < 2 || (age == 2 && item.item().name() == "minecraft:bone_meal") {
             return false;
         }
-        harvest(level, pos, item, "minecraft:harvest/sweet_berry_bush", pos);
+        harvest(level, pos, item, BUSH_TABLE, pos);
         level.play_sound(
             None,
             pos,
@@ -68,27 +107,7 @@ pub(in crate::block::vanilla) static VINE: Behaviour = Behaviour {
 
 pub(in crate::block::vanilla) static VINE_BODY: Behaviour = Behaviour {
     family: glowberry_block_updates::block::vanilla::Family::CaveVinesBody,
-    interact: |level, pos, state, actor| {
-        if state.get(BERRIES) != Some(true) {
-            return false;
-        }
-        harvest(
-            level,
-            pos,
-            actor.main_hand,
-            "minecraft:harvest/cave_vine",
-            pos,
-        );
-        level.play_sound(
-            None,
-            pos,
-            "minecraft:block.cave_vines.pick_berries",
-            1.0,
-            1.0,
-        );
-        level.set_block(pos, set(state, BERRIES, false), flags::SEND);
-        true
-    },
+    interact: |level, pos, state, actor| pick_vine(level, pos, state, actor.main_hand),
     use_item: |level, pos, state, item| {
         if item.item().name() != "minecraft:bone_meal" || state.get(BERRIES)? {
             return None;

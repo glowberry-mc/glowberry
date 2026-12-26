@@ -128,10 +128,7 @@ fn execute_outcomes_match_vanilla() {
             continue;
         }
         if let Some(effect) = line.strip_prefix("effect\t") {
-            // Foxes aren't registered yet. Keep their vanilla outcomes explicit below.
-            if !effect.starts_with("entity.minecraft.fox\t") {
-                effects.push(effect);
-            }
+            effects.push(effect);
             continue;
         }
         let Some(cmd) = line.strip_prefix("execute-command\t") else {
@@ -168,13 +165,6 @@ fn execute_outcomes_match_vanilla() {
             );
         } else {
             dispatch(&mut game, Sender::Player(0), cmd, 4);
-        }
-        if cmd.starts_with("summon fox ")
-            || cmd == "execute if items entity @e[type=fox] weapon.mainhand diamond"
-        {
-            assert_eq!(outcomes, [Some(1)], "{cmd}");
-            assert_eq!(actual, [None], "{cmd}");
-            continue;
         }
         assert_eq!(actual, outcomes, "{cmd}");
         if cmd.starts_with("execute ") {

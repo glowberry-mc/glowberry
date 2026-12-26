@@ -1,0 +1,158 @@
+# How foxes pass the time, 36 at once with the world's random left alone, for
+# TrialProbe. They sit, stand up, screech and nap. The
+# glass keeps them where the first player can see them.
+
+case night 6000
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd gamerule advance_time false
+0 cmd gamerule advance_weather false
+0 lean
+0 seed loose
+0 cmd time set midnight
+0 mode 0 creative
+0 at 0 10.5 182 10.5
+0 at 1 8.5 190 8.5
+0 at 2 8.5 190 8.5
+0 at 3 8.5 190 8.5
+0 cmd fill -24 159 -24 40 159 40 stone
+0 cmd fill -6 160 -6 26 162 -6 glass
+0 cmd fill -6 160 26 26 162 26 glass
+0 cmd fill -6 160 -6 -6 162 26 glass
+0 cmd fill 26 160 -6 26 162 26 glass
+0 herd fox 6 4 160 {}
+
+case seated 1500
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd gamerule advance_time false
+0 cmd gamerule advance_weather false
+0 lean
+0 seed loose
+0 cmd time set midnight
+0 mode 0 creative
+0 at 0 10.5 182 10.5
+0 at 1 8.5 190 8.5
+0 at 2 8.5 190 8.5
+0 at 3 8.5 190 8.5
+0 cmd fill -24 159 -24 40 159 40 stone
+0 cmd fill -6 160 -6 26 162 -6 glass
+0 cmd fill -6 160 26 26 162 26 glass
+0 cmd fill -6 160 -6 -6 162 26 glass
+0 cmd fill 26 160 -6 26 162 26 glass
+0 herd fox 6 4 160 {Sitting:1b}
+
+case day 6000
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd gamerule advance_time false
+0 cmd gamerule advance_weather false
+0 lean
+0 seed loose
+0 cmd time set noon
+0 mode 0 creative
+0 at 0 10.5 182 10.5
+0 at 1 8.5 190 8.5
+0 at 2 8.5 190 8.5
+0 at 3 8.5 190 8.5
+0 cmd fill -24 159 -24 40 159 40 stone
+0 cmd fill -6 160 -6 26 162 -6 glass
+0 cmd fill -6 160 26 26 162 26 glass
+0 cmd fill -6 160 -6 -6 162 26 glass
+0 cmd fill 26 160 -6 26 162 26 glass
+0 herd fox 6 4 160 {Sitting:1b}
+
+case naps 1500
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd gamerule advance_time false
+0 cmd gamerule advance_weather false
+0 lean
+0 seed loose
+0 cmd time set noon
+0 mode 0 creative
+0 at 0 10.5 182 10.5
+0 at 1 8.5 190 8.5
+0 at 2 8.5 190 8.5
+0 at 3 8.5 190 8.5
+0 cmd fill -24 159 -24 40 159 40 grass_block
+0 cmd fill -24 164 -24 40 164 40 stone
+0 settle
+0 herd fox 6 4 160 {}
+
+# How often they make for shelter and how far, in the open and penned in where
+# there is none to be had
+
+case shelter_day 320
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd gamerule advance_time false
+0 cmd gamerule advance_weather false
+0 lean
+0 seed loose
+0 routes
+0 cmd time set noon
+0 cmd weather clear
+0 mode 0 creative
+0 at 0 10.5 182 10.5
+0 at 1 8.5 190 8.5
+0 at 2 8.5 190 8.5
+0 at 3 8.5 190 8.5
+0 cmd fill -24 155 -24 40 158 40 stone
+0 cmd fill -24 159 -24 40 159 40 grass_block
+0 settle
+1 herd fox 6 4 160 {}
+
+case shelter_storm 320
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd gamerule advance_time false
+0 cmd gamerule advance_weather false
+0 lean
+0 seed loose
+0 routes
+0 cmd time set midnight
+0 cmd weather thunder
+0 mode 0 creative
+0 at 0 10.5 182 10.5
+0 at 1 8.5 190 8.5
+0 at 2 8.5 190 8.5
+0 at 3 8.5 190 8.5
+0 cmd fill -24 155 -24 40 158 40 stone
+0 cmd fill -24 159 -24 40 159 40 grass_block
+0 settle
+1 herd fox 6 4 160 {}
+
+case shelter_pens 320
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd gamerule advance_time false
+0 cmd gamerule advance_weather false
+0 lean
+0 seed loose
+0 routes
+0 cmd time set midnight
+0 cmd weather thunder
+0 mode 0 creative
+0 at 0 10.5 182 10.5
+0 at 1 8.5 190 8.5
+0 at 2 8.5 190 8.5
+0 at 3 8.5 190 8.5
+0 cmd fill -24 155 -24 40 158 40 stone
+0 cmd fill -24 159 -24 40 159 40 grass_block
+0 cmd fill -2 160 -2 -2 162 22 glass
+0 cmd fill -2 160 -2 22 162 -2 glass
+0 cmd fill 2 160 -2 2 162 22 glass
+0 cmd fill -2 160 2 22 162 2 glass
+0 cmd fill 6 160 -2 6 162 22 glass
+0 cmd fill -2 160 6 22 162 6 glass
+0 cmd fill 10 160 -2 10 162 22 glass
+0 cmd fill -2 160 10 22 162 10 glass
+0 cmd fill 14 160 -2 14 162 22 glass
+0 cmd fill -2 160 14 22 162 14 glass
+0 cmd fill 18 160 -2 18 162 22 glass
+0 cmd fill -2 160 18 22 162 18 glass
+0 cmd fill 22 160 -2 22 162 22 glass
+0 cmd fill -2 160 22 22 162 22 glass
+0 settle
+1 herd fox 6 4 160 {}

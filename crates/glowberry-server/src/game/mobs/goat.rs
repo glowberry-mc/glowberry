@@ -105,9 +105,10 @@ impl Game {
         }
         let free = matches!(act(mob), Act::Idle | Act::Greet);
         if !free {
-            return Some(walk(mob, 1.))
-                .filter(|_| act(mob) != Act::Leap)
-                .or(target);
+            return match act(mob) {
+                Act::Leap => target,
+                _ => Some(walk(mob, 1.)),
+            };
         }
         if !tempted {
             if goat::ram_rest(mob) == 0 {
@@ -239,7 +240,7 @@ impl Game {
         None
     }
 
-    fn living_by_id(&self, id: i32) -> Option<Living> {
+    pub(super) fn living_by_id(&self, id: i32) -> Option<Living> {
         if let Some(index) = self.players.iter().position(|p| p.entity_id == id) {
             return Some(Living::Player(index));
         }

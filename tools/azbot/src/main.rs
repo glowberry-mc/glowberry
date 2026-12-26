@@ -15,6 +15,7 @@
 //! With `--bees` it checks pollination, hive comparators, smoke and harvesting.
 //! With `--farm-animals` it checks milk, stew, dyeing, shearing and grazing.
 //! With `--allay-sniffer` an allay runs errands, dances and is copied.
+//! With `--goat-fox` a goat rams it and a fox carries off an emerald.
 //! With `--happy-ghast` it raises a ghastling from a dried ghast and rides it.
 //! With `--farm` it tills and waters a plot, grows wheat and composts seeds.
 //! With `--transform` it checks tool transformations, honeycomb and wear.
@@ -130,6 +131,7 @@ mod fortress;
 mod functions;
 mod ghast;
 mod glide;
+mod goat_fox;
 mod gravity;
 mod guardian;
 mod happy_ghast;
@@ -342,6 +344,9 @@ async fn main() -> AppExit {
             "--boat-restart" => state.boat = Some(boat::Role::Restart),
             "--minecart" => state.minecart = true,
             "--ride" => state.ride = true,
+            "--goat-fox" | "--goat-fox-restart" => {
+                state.goat_fox = Some(arg.ends_with("restart"));
+            }
             "--happy-ghast" | "--happy-ghast-restart" => {
                 state.happy_ghast = Some(arg.ends_with("restart"));
             }
@@ -487,6 +492,7 @@ pub struct State {
     minecart: bool,
     ride: bool,
     mounts: Option<bool>,
+    goat_fox: Option<bool>,
     happy_ghast: Option<bool>,
     companions: bool,
     strider: bool,
@@ -717,6 +723,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.companions {
         return companions::handle(bot, event).await;
+    }
+    if let Some(restart) = state.goat_fox {
+        return goat_fox::handle(bot, event, restart).await;
     }
     if let Some(restart) = state.happy_ghast {
         return happy_ghast::handle(bot, event, restart).await;

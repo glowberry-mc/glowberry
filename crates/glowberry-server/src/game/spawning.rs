@@ -789,7 +789,7 @@ impl SpawnWorld<'_> {
             {
                 return false;
             }
-        } else {
+        } else if !ty.hooks().spawns_anywhere {
             // The baked ground check uses zombies. Ocelots and parrots can
             // also stand on leaves if the species' floor rule below allows it.
             let leaf_ground = matches!(kind, NaturalSpawn::Ocelot | NaturalSpawn::Animal { .. })

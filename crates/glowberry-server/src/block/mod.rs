@@ -53,7 +53,7 @@ pub(crate) use vanilla::redstone::{
     is_daylight_detector, is_plate, is_target, is_tripwire, stepped_on, strike_rod,
 };
 pub use vanilla::{CauldronExchange, burning_at, portal};
-pub(crate) use vanilla::{rails, set_door_open, snow_rests_on, wind_burst};
+pub(crate) use vanilla::{pick_berries, rails, set_door_open, snow_rests_on, wind_burst};
 
 /// Where a direction sits in vanilla's order, which level events carry.
 pub(crate) fn direction_index(direction: Direction) -> i32 {

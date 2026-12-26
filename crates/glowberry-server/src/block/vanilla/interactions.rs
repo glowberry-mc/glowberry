@@ -11,6 +11,7 @@ use glowberry_protocol::{
     item::{Component, ComponentValue, ItemStack},
     packets::block::{BlockHit, BlockPos, Hand, LevelEvent, Sound},
 };
+use smallvec::SmallVec;
 
 use super::{Actor, Behaviour, BlockWorld, ItemPlacement, UseResult, flags, has, relative, set};
 use crate::game::tables::Stage;
@@ -373,12 +374,28 @@ pub(super) fn harvest(
     table: &str,
     drop_at: BlockPos,
 ) {
+    let stacks = harvested(level, pos, tool, table);
+    level
+        .effects
+        .extend(stacks.into_iter().map(|stack| Effect::DropItem {
+            pos: drop_at,
+            stack,
+        }));
+}
+
+/// The same roll, for whoever has a use for it other than dropping it.
+pub(super) fn harvested(
+    level: &mut BlockWorld<'_>,
+    pos: BlockPos,
+    tool: &ItemStack,
+    table: &str,
+) -> SmallVec<[ItemStack; 2]> {
     let state = level.block(pos);
     let Some(world) = level.world_mut() else {
-        return;
+        return SmallVec::new();
     };
     if !world.game_rules().get_bool("minecraft:block_drops", true) {
-        return;
+        return SmallVec::new();
     }
     let mut rng = crate::loot::Draw::new(world, table);
     let stacks = crate::loot::interaction_drops(
@@ -397,12 +414,7 @@ pub(super) fn harvest(
         &mut rng,
     );
     rng.commit(world, table);
-    level
-        .effects
-        .extend(stacks.into_iter().map(|stack| Effect::DropItem {
-            pos: drop_at,
-            stack,
-        }));
+    stacks
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

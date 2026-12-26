@@ -282,6 +282,26 @@ impl Watch {
         }
     }
 
+    /// Clears the ground for a plot with a `herd` and has it summoned.
+    pub fn gather(&mut self, plot: &mut Plot) {
+        let herd = plot.actions.iter().position(|(_, verb, _)| verb == "herd");
+        if let Some(at) = herd {
+            let (when, _, rest) = plot.actions.remove(at);
+            let f = rest.splitn(5, ' ').collect::<Vec<_>>();
+            let [side, gap] = [1, 2].map(|i| f[i].parse::<i32>().unwrap());
+            for n in 0..side * side {
+                let [x, z] = [n / side, n % side].map(|n| f64::from(n * gap) + 0.5);
+                let rest = format!("summon {} {x} {} {z} {}", f[0], f[3], f[4]);
+                plot.actions.push((when.clone(), "cmd".into(), rest));
+            }
+        }
+        // The crowd's ground reaches past what a plot clears.
+        for [x, z] in [[-24, -24], [9, -24], [-24, 9], [9, 9]] {
+            let clear = format!("fill {x} 145 {z} {} 172 {} air", x + 32, z + 32);
+            console(&mut self.replay.game, &clear);
+        }
+    }
+
     /// Plays a plot by itself up to `ticks`, with `each` looking on.
     pub fn play(&mut self, plot: &Plot, ticks: i64, mut each: impl FnMut(&mut Self)) {
         const START: i64 = 1000;
@@ -316,7 +336,7 @@ impl Watch {
         let index = || f[0].parse::<usize>().unwrap();
         let game = &mut self.replay.game;
         match verb {
-            "seed" | "pockets" | "track" | "note" | "watch" | "lean" => {}
+            "seed" | "pockets" | "track" | "note" | "watch" | "lean" | "routes" => {}
             "save" => {
                 let slot = self.find("E0");
                 self.saved = self.replay.game.entities.snapshot_data(slot);
@@ -374,13 +394,18 @@ impl Watch {
                 let [rider, mount] = ["E0", "E1"].map(|name| self.find(name));
                 self.replay.game.entities.mount(mount, rider);
             }
-            "cmd" if rest.starts_with("damage ") => {
+            "cmd" if rest.starts_with("damage @e[type=") => {
                 let kind = crate::vitals::DamageKind::named(&format!("minecraft:{}", f[3]));
                 let cause = (f.get(5) == Some(&"P0"))
                     .then(|| (game.players[0].entity_id, game.players[0].position));
-                let slot = self.find("E0");
+                let victim = f[1].trim_start_matches("@e[type=").split([',', ']']);
+                let victim = format!("minecraft:{}", victim.into_iter().next().unwrap());
+                let entities = &game.entities;
+                let slot = entities
+                    .mob_slots()
+                    .find(|&slot| entities.mob(slot).type_id.name() == victim)
+                    .expect("somebody to hurt");
                 let source = kind.unwrap().registry_name();
-                let game = &mut self.replay.game;
                 game.damage_mob(slot, n(2) as f32, source, cause, 0, false);
             }
             "at" => {

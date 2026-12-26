@@ -273,8 +273,9 @@ impl Game {
         let category = mob.sound_source();
         let contact = self.world.block_contact(mob.bbox(), mob.fire > 0);
         let fire_immune = mob.ty.hooks.fire_immune;
+        let bush = contact.bush && !mob.ty.hooks.ignores_bushes;
         self.entity_portal(slot, contact.portal);
-        if contact.bush {
+        if bush {
             self.entities.mob_mut(slot).touch_bush();
             if contact.scratches(std::array::from_fn(|i| pos[i] - before[i])) {
                 self.damage_mob(

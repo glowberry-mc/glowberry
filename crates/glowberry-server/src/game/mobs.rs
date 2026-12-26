@@ -25,6 +25,7 @@ mod doors;
 mod eggs;
 mod enderman;
 mod farm;
+pub(crate) mod fox;
 mod frog;
 mod frostbite;
 #[cfg(test)]
@@ -849,7 +850,7 @@ impl Game {
                 }
             }
         }
-        if result.ambient {
+        if result.ambient && !hooks.cry.is_some_and(|cry| cry(self, slot)) {
             self.mob_sound(slot, MobSound::Ambient, 1.0);
         }
         if let Some(tread) = result.tread.filter(|_| !self.entities.removed(slot)) {
@@ -2111,7 +2112,8 @@ fn metadata(mob: &Mob, full: bool) -> Bytes {
             write(mob, &mut values);
         }
     }
-    if (full || mob.ty.hostile.is_some()) && !mob.ty.hooks.lifeless {
+    let fights = mob.ty.hostile.is_some() || mob.ty.hooks.snarls;
+    if (full || fights) && !mob.ty.hooks.lifeless {
         let left = mob.flags.left_handed();
         let flags =
             u8::from(mob.no_ai) | (u8::from(left) << 1) | (u8::from(mob.flags.aggressive()) << 2);

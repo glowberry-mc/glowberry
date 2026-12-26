@@ -2632,16 +2632,57 @@ fn ambient_pass_places_bats_below_the_surface_on_peaceful() {
 
 #[test]
 fn rabbit_spawns_match_vanilla() {
-    use crate::entity::mob::{test_type, vanilla::rabbit};
-    use glowberry_data::{BlockId, SyncedRegistry};
-
     let Some(path) = std::env::var_os("GLOWBERRY_RABBIT_SPAWNS") else {
         return;
     };
+    let trace = std::fs::read_to_string(path).unwrap();
+    groups_match_vanilla("minecraft:rabbit", &trace, 16, |mob| {
+        mob.variant.to_string()
+    });
+}
+
+#[test]
+fn wildlife_spawns_match_vanilla() {
+    use crate::entity::mob::vanilla::{fox, goat};
+
+    let Some(path) = std::env::var_os("GLOWBERRY_WILDLIFE_SPAWNS") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    type Traits = fn(&Mob) -> String;
+    let traits: [(&str, Traits); 2] = [
+        (goat::NAME, |mob| goat::screams(mob).to_string()),
+        (fox::NAME, |mob| {
+            let held = mob.equipment("mainhand");
+            let held = if held.is_empty() {
+                ""
+            } else {
+                held.item().name()
+            };
+            format!("{}:{held}", if fox::snowy(mob) { "snow" } else { "red" })
+        }),
+    ];
+    let mut groups = trace
+        .split("mob ")
+        .skip(1)
+        .map(|mob| mob.split_once('\n').unwrap());
+    for (name, traits) in traits {
+        let (named, rows) = groups.next().unwrap();
+        assert_eq!(named, name);
+        groups_match_vanilla(name, rows, 60, traits);
+    }
+}
+
+/// Checks where a mob may spawn, its packs in every biome and what each member
+/// of a group is given, down to the next draw from the level's stream.
+fn groups_match_vanilla(name: &str, trace: &str, spots: usize, traits: fn(&Mob) -> String) {
+    use crate::entity::mob::test_type;
+    use glowberry_data::{BlockId, SyncedRegistry};
+
     let (mut game, _dir) = flat_game();
     let pos = BlockPos::new(8, 80, 8);
     load(&mut game, ChunkPos::of_block(pos));
-    let ty = test_type(rabbit::NAME);
+    let ty = test_type(name);
     let biomes = SyncedRegistry::get("minecraft:worldgen/biome").unwrap();
     let mut seen = HashSet::new();
     let mut rng = CarverRandom::default();
@@ -2649,14 +2690,13 @@ fn rabbit_spawns_match_vanilla() {
     let mut biome = 0;
     let mut expected_members = 0;
     let mut floors = 0;
-    let trace = std::fs::read_to_string(path).unwrap();
     let mut lines = trace.lines().peekable();
     while let Some(line) = lines.next() {
         let fields: Vec<_> = line.split_whitespace().collect();
         match fields[..] {
-            ["floor", name, light, expected] => {
+            ["floor", block, light, expected] => {
                 floors += 1;
-                let state = BlockId::from_name(name).unwrap().default_state();
+                let state = BlockId::from_name(block).unwrap().default_state();
                 game.world.set_block(BlockPos::new(8, 79, 8), state);
                 let (_, world) = replay_world(&mut game);
                 let light = light.parse().unwrap();
@@ -2672,9 +2712,25 @@ fn rabbit_spawns_match_vanilla() {
                     assert_eq!(actual, expected == "true", "{line}");
                 }
             }
-            ["biome", name] => {
+            ["cell", block, up, expected] => {
+                let state = BlockId::from_name(block).unwrap().default_state();
+                let at = BlockPos::new(8, 80 + up.parse::<i32>().unwrap(), 8);
+                for (at, state) in [
+                    (BlockPos::new(8, 79, 8), glowberry_data::block::GRASS_BLOCK),
+                    (at, state),
+                ] {
+                    game.world.set_block(at, state);
+                }
+                let (_, world) = replay_world(&mut game);
+                let kind = ty.natural_spawn().unwrap();
+                let actual =
+                    world.placement_allows(pos, ty, kind, 11, &mut rng, || (15, 0, true, 63));
+                assert_eq!(actual, expected == "true", "{name} {line}");
+                game.world.set_block(at, glowberry_data::block::AIR);
+            }
+            ["biome", held] => {
                 assert_eq!(expected_members, 0);
-                biome = biomes.id_of(name).unwrap() as u16;
+                biome = biomes.id_of(held).unwrap() as u16;
                 assert!(seen.insert(biome));
                 let pack = lines.next_if(|l| l.starts_with("pack ")).map(|row| {
                     let mut fields = row.split_whitespace().skip(1);
@@ -2689,12 +2745,12 @@ fn rabbit_spawns_match_vanilla() {
                 ] {
                     let actual = entries
                         .iter()
-                        .find(|e| e.entity.name() == rabbit::NAME)
+                        .find(|e| e.entity.name() == name)
                         .map(|e| [e.weight, e.min, e.max]);
-                    assert_eq!(actual, pack, "{name}");
+                    assert_eq!(actual, pack, "{held}");
                 }
             }
-            ["member", seed, index, age, coat, left, range, draw] => {
+            ["member", seed, index, age, kind, left, range, draw] => {
                 expected_members -= 1;
                 let index = index.parse().unwrap();
                 if index == 0 {
@@ -2711,7 +2767,7 @@ fn rabbit_spawns_match_vanilla() {
                     &mut FeatureRandom::new(42),
                 );
                 assert_eq!(mob.age, age.parse::<i32>().unwrap(), "{line}");
-                assert_eq!(mob.variant, coat.parse::<u8>().unwrap(), "{line}");
+                assert_eq!(traits(&mob), kind, "{line}");
                 assert_eq!(mob.flags.left_handed(), left == "true", "{line}");
                 assert!(
                     (mob.follow_range() - range.parse::<f64>().unwrap()).abs() < 1e-10,
@@ -2724,7 +2780,7 @@ fn rabbit_spawns_match_vanilla() {
     }
     assert_eq!(expected_members, 0);
     assert_eq!(seen.len(), biomes.entries.len());
-    assert_eq!(floors, 16);
+    assert_eq!(floors, spots);
 }
 
 #[test]

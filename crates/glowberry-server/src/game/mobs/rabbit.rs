@@ -203,10 +203,8 @@ impl Game {
                 .min_by(|a, b| distance_squared(*a, pos).total_cmp(&distance_squared(*b, pos)));
             let threat = self
                 .nearby_companion(pos, 10., |other| {
-                    matches!(
-                        other.type_id.name(),
-                        vanilla::companions::WOLF | "minecraft:fox"
-                    ) || (other.ty.hostile.is_some() && distance_squared(pos, other.pos) < 16.)
+                    other.type_id.name() == vanilla::companions::WOLF
+                        || (other.ty.hostile.is_some() && distance_squared(pos, other.pos) < 16.)
                 })
                 .map(|slot| self.entities.mob(slot).pos);
             if let Some(nearest) = player
