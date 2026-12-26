@@ -58,6 +58,7 @@ pub struct Fireball {
     pub power: f64,
     pub left_owner: bool,
     pub has_been_shot: bool,
+    pub on_ground: bool,
     pub removed: bool,
     pub thrown: Option<Thrown>,
     /// Player pearls keep chunks loaded and save with their owner.
@@ -83,6 +84,7 @@ impl Fireball {
             power: DEFAULT_POWER,
             left_owner: false,
             has_been_shot: false,
+            on_ground: false,
             removed: false,
             thrown: None,
             player_pearl: false,

@@ -341,6 +341,7 @@ impl StoredEntity {
                     pos: base.pos,
                     yaw: base.rotation[0],
                     owner: read_uuid(nbt, "Owner").unwrap_or(0),
+                    on_ground: base.on_ground,
                     warmup: nbt.int("Warmup").unwrap_or(0),
                     saved: SavedFields::read(nbt, &["Warmup", "Owner"], None),
                 }))
@@ -383,7 +384,7 @@ impl StoredEntity {
                     pos: f.pos,
                     velocity: [0.; 3],
                     rotation: [f.yaw, 0.],
-                    on_ground: false,
+                    on_ground: f.on_ground,
                 }
                 .write("minecraft:evoker_fangs", f.saved);
                 nbt.remove("Health");
@@ -1621,6 +1622,7 @@ fn read_cloud(nbt: &Compound, base: Base) -> Option<Cloud> {
         read_uuid(nbt, "Owner").unwrap_or(0),
         contents,
     );
+    cloud.on_ground = base.on_ground;
     cloud.age = nbt.int("Age").unwrap_or_default();
     cloud.duration = nbt.int("Duration").unwrap_or(-1);
     cloud.wait = nbt.int("WaitTime").unwrap_or(20);
@@ -1662,7 +1664,7 @@ fn write_cloud(cloud: Cloud) -> Compound {
         pos: cloud.pos,
         velocity: [0.0; 3],
         rotation: [0.0; 2],
-        on_ground: false,
+        on_ground: cloud.on_ground,
     }
     .write(cloud::NAME, cloud.saved);
     nbt.remove("Health");
@@ -1702,6 +1704,7 @@ fn write_cloud(cloud: Cloud) -> Compound {
 fn read_fireball(nbt: &Compound, base: Base, name: &str) -> Fireball {
     let mut entity = Fireball::new(base.uuid, base.pos, base.velocity);
     entity.portal_cooldown = portal_cooldown(nbt);
+    entity.on_ground = base.on_ground;
     // A saved shot keeps the speed it had, not the one a new shot starts at.
     entity.velocity = base.velocity;
     entity.rotation = base.rotation;
@@ -1781,7 +1784,7 @@ pub(crate) fn write_fireball(entity: Fireball) -> Compound {
         pos: entity.pos,
         velocity: entity.velocity,
         rotation: entity.rotation,
-        on_ground: false,
+        on_ground: entity.on_ground,
     }
     .write(
         entity.name(),
@@ -2820,6 +2823,26 @@ mod hostile_tests {
             saved.compound("Item").and_then(|item| item.str("id")),
             Some("minecraft:fire_charge")
         );
+    }
+
+    #[test]
+    fn projectiles_clouds_and_fangs_keep_the_ground_flag() {
+        let registry = MobRegistry::vanilla();
+        for kind in [
+            "minecraft:snowball",
+            "minecraft:egg",
+            cloud::NAME,
+            "minecraft:evoker_fangs",
+        ] {
+            let mut nbt = Compound::new().with("OnGround", true);
+            let entry = summoned(kind, [0., 64., 0.], 17, &mut nbt, &registry).unwrap();
+            assert!(!matches!(entry, StoredEntity::Raw(_)), "{kind}");
+            assert_eq!(
+                entry.into_nbt().unwrap().bool("OnGround"),
+                Some(true),
+                "{kind}"
+            );
+        }
     }
 
     #[test]

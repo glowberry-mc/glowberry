@@ -298,13 +298,13 @@ impl Entities {
             (StoredEntity::Fireball(old), StoredEntity::Fireball(new)) => {
                 let live = self.fireball_mut(slot);
                 take!(live, old, new; portal_cooldown, owner, pos, velocity, rotation, power,
-                    left_owner, has_been_shot, thrown, no_gravity, blast);
+                    left_owner, has_been_shot, thrown, no_gravity, on_ground, blast);
                 merge(&mut live.extra, &old.extra, &new.extra);
             }
             (StoredEntity::Cloud(old), StoredEntity::Cloud(new)) => {
                 let live = self.cloud_mut(slot);
                 take!(live, old, new; owner, pos, age, wait, duration, delay, duration_on_use,
-                    radius, shrink, radius_on_use, breath);
+                    radius, shrink, radius_on_use, on_ground, breath);
                 if changed("potion_contents") || changed("potion_duration_scale") {
                     live.contents = new.contents;
                 }
@@ -354,7 +354,7 @@ impl Entities {
             }
             (StoredEntity::Fangs(old), StoredEntity::Fangs(new)) => {
                 let live = self.fangs_mut(slot);
-                take!(live, old, new; pos, yaw, owner, warmup);
+                take!(live, old, new; pos, yaw, owner, warmup, on_ground);
                 live.saved.take(&old.saved, &new.saved);
             }
             (StoredEntity::Stand(old), StoredEntity::Stand(new)) => {
