@@ -1774,3 +1774,72 @@ fn a_failed_copy_keeps_the_unreadable_weather_file_guarded() {
     );
     assert!(WeatherData::read(dir.path()).unwrap().is_some());
 }
+
+#[test]
+fn invalid_portal_data_is_kept_even_when_the_nbt_decodes() {
+    use glowberry_nbt::{Compound, Tag};
+    for root in [
+        Tag::string("invalid"),
+        Tag::compound(Compound::new()),
+        Tag::compound(Compound::new().with("blocks", 3)),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config {
+            inline_io: true,
+            ..flat(dir.path())
+        };
+        World::open(&config).unwrap().shutdown();
+        let path = Dimension::Overworld
+            .folder(dir.path())
+            .join(super::portals::FILE);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut bytes = Vec::new();
+        glowberry_nbt::write_disk_gzip(&mut bytes, "", &root).unwrap();
+        fs::write(&path, &bytes).unwrap();
+        let mut world = World::open(&config).unwrap();
+        world.add_test_chunk(ORIGIN, 0);
+        world.set_block(here(ORIGIN), block::NETHER_PORTAL);
+        world.shutdown();
+        assert_eq!(
+            fs::read(path.with_added_extension("unreadable-1")).unwrap(),
+            bytes
+        );
+        assert_ne!(fs::read(path).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn unreadable_tickets_and_raids_wait_for_the_first_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = Config {
+        inline_io: true,
+        ..flat(dir.path())
+    };
+    World::open(&config).unwrap().shutdown();
+    let folder = Dimension::Overworld.folder(dir.path());
+    let paths = [
+        folder.join(super::forced::FILE),
+        folder.join(super::raids::FILE),
+    ];
+    for path in &paths {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, b"damaged").unwrap();
+    }
+    let mut world = World::open(&config).unwrap();
+    world.begin_save();
+    world.flush_save().recv().unwrap();
+    for path in &paths {
+        assert!(!path.with_added_extension("unreadable-1").exists());
+        assert_eq!(fs::read(path).unwrap(), b"damaged");
+    }
+    world.forced.set(ORIGIN, true);
+    world.raids.tick();
+    world.shutdown();
+    for path in &paths {
+        assert_eq!(
+            fs::read(path.with_added_extension("unreadable-1")).unwrap(),
+            b"damaged"
+        );
+        assert_ne!(fs::read(path).unwrap(), b"damaged");
+    }
+}

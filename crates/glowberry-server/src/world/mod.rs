@@ -892,8 +892,6 @@ impl World {
             homes,
         );
         world.read_landmarks();
-        world.raids = raids::Raids::read(dir, dimension);
-        world.forced = forced::Forced::read(dir, dimension);
         world.overworld = overworld;
         world.sea_level = sea_level;
         world.staged = staged;
@@ -1033,8 +1031,6 @@ impl World {
                 self.homes.in_dimension(dimension),
             );
             world.read_landmarks();
-            world.raids = raids::Raids::read(&self.dir, dimension);
-            world.forced = forced::Forced::read(&self.dir, dimension);
             if dimension == Dimension::End {
                 world.fight = Fight::open(&self.dir, state.seed);
             }
@@ -3094,6 +3090,8 @@ impl World {
         self.portals = portals::Portals::read(&self.dir, self.dimension, protect);
         self.claims = claims::Claims::read(&self.dir, self.dimension, protect);
         self.lodestones = lodestones::Lodestones::read(&self.dir, self.dimension, protect);
+        self.raids = raids::Raids::read(&self.dir, self.dimension, protect);
+        self.forced = forced::Forced::read(&self.dir, self.dimension, protect);
     }
 
     /// Queue the dimension's changed landmark files in save order. The
@@ -3176,7 +3174,9 @@ impl World {
             return !Self::embedded_forced(&files, dimension).chunks().is_empty();
         }
         #[cfg(not(target_arch = "wasm32"))]
-        return !forced::Forced::read(&self.dir, dimension)
+        // A closed dimension can't save. Opening it reads the file again
+        // and registers any failure with its own IO thread.
+        return !forced::Forced::read(&self.dir, dimension, |_| {})
             .chunks()
             .is_empty();
         #[cfg(target_arch = "wasm32")]

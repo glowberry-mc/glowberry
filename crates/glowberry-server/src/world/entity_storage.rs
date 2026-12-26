@@ -246,7 +246,7 @@ impl EntityStorage {
     }
 
     pub fn readable(&mut self, pos: ChunkPos) -> bool {
-        if self.unwritten.contains_key(&pos) && !self.retry_chunk(pos) {
+        if self.unwritten.contains_key(&pos) && !self.retry_for_read(pos) {
             return false;
         }
         self.read_chunk(pos).is_ok()
@@ -262,7 +262,7 @@ impl EntityStorage {
             self.check(pos, result.map(drop));
         }
         if let Some(Unwritten::Writes(_)) = self.unwritten.get(&pos) {
-            self.retry_chunk(pos);
+            self.retry_for_read(pos);
         }
         let result = self.read_chunk(pos).and_then(|chunk| {
             let Some((mut chunk, _)) = chunk else {
@@ -354,12 +354,25 @@ impl EntityStorage {
         for pos in self.unwritten.keys().copied().collect::<Vec<_>>() {
             ok &= self.retry_chunk(pos);
         }
-        if self.unwritten.is_empty() {
-            self.homes.finished(self.handled);
-        }
+        self.finish_if_stored();
         ok &= self.drop_left_copies();
         self.report(false);
         ok
+    }
+
+    /// A load or probe can settle the last handover without another pass
+    /// or flush to tell the game the dimension can close.
+    fn retry_for_read(&mut self, pos: ChunkPos) -> bool {
+        let ok = self.retry_chunk(pos);
+        self.finish_if_stored();
+        self.report(false);
+        ok
+    }
+
+    fn finish_if_stored(&self) {
+        if self.unwritten.is_empty() {
+            self.homes.finished(self.handled);
+        }
     }
 
     fn retry_chunk(&mut self, pos: ChunkPos) -> bool {

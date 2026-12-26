@@ -1156,6 +1156,7 @@ mod tests {
                 assert_eq!(listed(&lists, file), [9]);
                 assert!(!copy.exists());
                 if linked {
+                    assert!(!path.with_extension("json.tmp").exists());
                     assert_eq!(fs::read_link(&path).unwrap(), target);
                     fs::remove_dir(&target).unwrap();
                     fs::write(&target, "[{").unwrap();

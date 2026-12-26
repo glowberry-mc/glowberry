@@ -905,12 +905,24 @@ impl Properties {
     #[cfg(not(target_arch = "wasm32"))]
     fn save(&self, path: &Path) -> Result<(), String> {
         let write = || -> io::Result<()> {
-            // Replace the target even for a chain of relative links.
-            let target = match fs::symlink_metadata(path) {
-                Ok(_) => path.canonicalize()?,
-                Err(e) if e.kind() == io::ErrorKind::NotFound => path.to_owned(),
-                Err(e) => return Err(e),
-            };
+            // The final target may not exist yet. Each relative link starts
+            // in the directory of the link, even across a chain.
+            let mut target = path.to_owned();
+            for depth in 0..=40 {
+                match fs::symlink_metadata(&target) {
+                    Ok(meta) if !meta.is_symlink() => break,
+                    Ok(_) if depth == 40 => {
+                        return Err(io::Error::other("too many symbolic links"));
+                    }
+                    Ok(_) => {
+                        let link = fs::read_link(&target)?;
+                        target.pop();
+                        target.push(link);
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => break,
+                    Err(e) => return Err(e),
+                }
+            }
             crate::files::check_writable(&target)?;
             let mut temp =
                 tempfile::NamedTempFile::new_in(target.parent().unwrap_or(Path::new(".")))?;
@@ -1150,6 +1162,25 @@ mod tests {
             let saved = Config::load_at(&path, false, |_| None).unwrap();
             assert_eq!(saved.motd.get(), motd);
         }
+    }
+
+    #[test]
+    fn missing_properties_target_is_created_through_relative_links() {
+        let dir = TestDir::new();
+        let path = dir.0.join(FILE);
+        let settings = dir.0.join("settings");
+        fs::create_dir(&settings).unwrap();
+        let link = settings.join("active");
+        symlink("settings/active", &path).unwrap();
+        symlink("new.properties", &link).unwrap();
+        Config::load_at(&path, true, |_| None).unwrap();
+        assert!(settings.join("new.properties").is_file());
+        assert!(path.is_symlink() && link.is_symlink());
+        let properties = Properties::open(&path).unwrap();
+        fs::remove_file(&link).unwrap();
+        symlink("../server.properties", &link).unwrap();
+        assert!(properties.save(&path).is_err());
+        assert!(path.is_symlink() && link.is_symlink());
     }
 
     #[test]
