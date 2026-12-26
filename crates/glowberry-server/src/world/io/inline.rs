@@ -366,10 +366,14 @@ impl Inline {
                 let Generation::Staged(pipeline) = &self.worker.generation else {
                     unreachable!()
                 };
-                let Some(Job::Prelight(pos, seq, region, _)) = pipeline.take_job() else {
-                    unreachable!()
-                };
-                self.worker.handle(Request::Prelit(pos, seq, region, None));
+                match pipeline.take_job() {
+                    Some(Job::Prelight(pos, seq, region, _)) => {
+                        self.worker.handle(Request::Prelit(pos, seq, region, None));
+                    }
+                    // A search can get a turn before the last light job.
+                    Some(Job::MapWork(_)) => continue,
+                    _ => unreachable!(),
+                }
             }
         }
         self.worker.save_unclaimed(&self.requests, inbox, time);

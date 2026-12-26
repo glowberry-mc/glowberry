@@ -328,6 +328,54 @@ fn shipwreck_map_search_and_missing_destination() {
 }
 
 #[test]
+fn repeat_maps_finish_while_chunks_are_still_generating() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut world = World::open(&Config {
+        world: scratch.path().to_owned(),
+        seed: Some(42),
+        level_type: LevelType::Flat,
+        generate_structures: true,
+        inline_io: true,
+        ..Config::default()
+    })
+    .unwrap();
+    // Each distant request queues its own 5 by 5 square of terrain.
+    for x in [100, 200, 300] {
+        assert!(world.chunk(ChunkPos { x, z: 0 }).is_none());
+    }
+    let target = MapTarget {
+        structures: &["minecraft:village_plains"],
+        decoration: "minecraft:village_plains",
+        radius: 100,
+        zoom: 2,
+        skip_known: true,
+    };
+    for (x, z) in [(9, 11), (-29, -21)] {
+        let mut search = world.search_map(BlockPos::new(8, -60, 8), target);
+        let mut wait = Wait::new("the next village map");
+        let map = loop {
+            wait.on_world(&world);
+            world.tick();
+            assert!(
+                world.waiting_chunks() > 0,
+                "generation drained before the map"
+            );
+            if let Poll::Ready(map) = world.poll_map(&mut search) {
+                break map.unwrap();
+            }
+        };
+        let marker = map
+            .compound("minecraft:map_decorations")
+            .unwrap()
+            .compound("+")
+            .unwrap();
+        assert_eq!(marker.double("x"), Some(f64::from(x * 16)));
+        assert_eq!(marker.double("z"), Some(f64::from(z * 16)));
+    }
+    world.shutdown();
+}
+
+#[test]
 fn one_landmark_search_leaves_the_workers_before_the_next_joins() {
     let scratch = tempfile::tempdir().unwrap();
     let world = World::open(&Config {

@@ -28,7 +28,7 @@
 use glowberry_block_updates::scheduled::TickStorage;
 use std::{
     cmp::{Ordering, Reverse},
-    collections::BinaryHeap,
+    collections::{BinaryHeap, VecDeque},
     sync::{
         Arc, Mutex,
         atomic::{self, AtomicBool},
@@ -1439,7 +1439,7 @@ impl Queued {
             Job::Prelight(..) => 0,
             Job::Decorate(..) => 1,
             Job::Terrain(..) => 2,
-            Job::MapWork(_) => 3,
+            Job::MapWork(_) => unreachable!("searches have their own queue"),
         };
         let distance = if stage == 0 { 0 } else { self.distance };
         Reverse((distance, stage, self.serial))
@@ -1466,14 +1466,23 @@ impl Ord for Queued {
     }
 }
 
+/// Bound the wait even when lighting and saves keep arriving.
+const CHUNKS_PER_SEARCH: u8 = 8;
+
 #[derive(Default)]
 struct PendingJobs {
     heap: BinaryHeap<Queued>,
+    searches: VecDeque<maps::Work>,
+    chunks_ahead: u8,
     serial: u64,
 }
 
 impl PendingJobs {
     fn push(&mut self, job: Job, distance: u32) {
+        if let Job::MapWork(search) = job {
+            self.searches.push_back(search);
+            return;
+        }
         self.heap.push(Queued {
             distance,
             serial: self.serial,
@@ -1483,13 +1492,23 @@ impl PendingJobs {
     }
 
     fn pop(&mut self) -> Option<Job> {
-        let queued = self.heap.pop()?;
-        Some(queued.job)
+        if !self.searches.is_empty() {
+            if self.heap.is_empty() || self.chunks_ahead == CHUNKS_PER_SEARCH {
+                self.chunks_ahead = 0;
+                let search = self.searches.pop_front();
+                if self.searches.is_empty() {
+                    self.searches = VecDeque::new();
+                }
+                return search.map(Job::MapWork);
+            }
+            self.chunks_ahead += 1;
+        }
+        self.heap.pop().map(|queued| queued.job)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     fn is_empty(&self) -> bool {
-        self.heap.is_empty()
+        self.heap.is_empty() && self.searches.is_empty()
     }
 
     fn reprioritise(&mut self, mut priority: impl FnMut(&Job) -> Option<u32>) -> Vec<Job> {
@@ -1660,7 +1679,7 @@ impl Pool {
             pending.push(job, distance);
             #[cfg(not(target_arch = "wasm32"))]
             {
-                let demand = pending.heap.len();
+                let demand = pending.heap.len() + pending.searches.len();
                 if state.workers.idle_workers > 0 {
                     self.jobs.ready.notify_one();
                 }

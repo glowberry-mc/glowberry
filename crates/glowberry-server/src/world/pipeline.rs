@@ -228,7 +228,7 @@ impl Pipeline {
     }
 
     pub(super) fn map_work(&self, search: super::maps::Work) {
-        self.pool.submit(Job::MapWork(search), u32::MAX);
+        self.pool.submit(Job::MapWork(search), 0);
     }
 
     pub fn abandon(&mut self) {
