@@ -315,7 +315,9 @@ fn joining_after_a_save_gets_the_board_and_only_assigned_bars() {
             "scoreboard objectives setdisplay sidebar count",
             "scoreboard players set bob count 4",
             "team add red",
+            "team add blue",
             "team join red bob",
+            "team join red alice",
             "bossbar add example 'Assigned'",
             "bossbar set example players bob",
         ],
@@ -334,7 +336,11 @@ fn joining_after_a_save_gets_the_board_and_only_assigned_bars() {
     let mut bob = join_reader(&mut game, 2, "bob");
     assert_eq!(
         packet(&mut bob, out::SET_PLAYER_TEAM),
-        "0372656400080003726564080000080000000000020103626f62"
+        "0372656400080003726564080000080000000000020205616c69636503626f62"
+    );
+    assert_eq!(
+        packet(&mut bob, out::SET_PLAYER_TEAM),
+        "04626c756500080004626c75650800000800000000000300"
     );
     assert_eq!(
         packet(&mut bob, out::SET_DISPLAY_OBJECTIVE),
@@ -421,6 +427,35 @@ fn missing_objective_or_holder_does_not_prevent_saving_other_scores() {
     let score = scores[0].as_compound().unwrap();
     assert_eq!(score.str("Name"), Some("alice"));
     assert_eq!(score.int("Score"), Some(7));
+}
+
+#[test]
+fn saved_scores_use_the_first_named_objective() {
+    let data = Compound::new()
+        .with(
+            "Objectives",
+            vec![
+                Tag::compound(Compound::new()),
+                Tag::compound(Compound::new().with("Name", "kills")),
+                Tag::compound(Compound::new().with("Name", "kills")),
+            ],
+        )
+        .with(
+            "PlayerScores",
+            vec![
+                Tag::compound(
+                    Compound::new()
+                        .with("Name", "alice")
+                        .with("Objective", "kills"),
+                ),
+                Tag::compound(Compound::new().with("Name", "bob").with("Objective", "")),
+            ],
+        );
+    let board = crate::world::scoreboard::Board::load(|path| {
+        Ok::<_, String>(path.ends_with("scoreboard.dat").then(|| data.clone()))
+    });
+    assert_eq!(board.holders["alice"][0].objective, 1);
+    assert!(!board.holders.contains_key("bob"));
 }
 
 fn saved_score(name: &str, value: i32) -> Tag {
