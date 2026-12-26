@@ -217,6 +217,16 @@ fn a_hook_starting_on_the_face_only_creeps_forward() {
     let hook = game.entities.bobber(slot);
     assert!((hook.pos[2] - 8.000001030776406).abs() < 1e-12);
     assert!((hook.velocity[2] - 9.483142938922397e-7).abs() < 1e-12);
+
+    // At a block boundary the floor stops the tiny slide as well.
+    let hook = game.entities.bobber_mut(slot);
+    hook.pos = [8.5, 102., 8.];
+    hook.velocity = [0.2, -0.15, 1.];
+    game.tick_bobber(slot);
+    let hook = game.entities.bobber(slot);
+    assert_eq!(hook.pos, [8.5, 102., 8.]);
+    assert_eq!(hook.velocity, [0.; 3]);
+    assert!(hook.grounded());
 }
 
 #[test]

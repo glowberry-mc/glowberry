@@ -298,8 +298,7 @@ impl Game {
                 (target, landing) = (None, None);
                 self.entities.bobber_mut(slot).bounce();
             }
-            if let Some(Landing::Block(_, fraction)) = &landing
-            {
+            if let Some(Landing::Block(_, fraction)) = &landing {
                 // Even a hook already touching the face travels a thousandth
                 // of its path for the squared distance used as its speed.
                 let fraction = fraction.max(0.001);
