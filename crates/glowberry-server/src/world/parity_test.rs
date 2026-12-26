@@ -226,13 +226,13 @@ fn carved_terrain_matches_vanilla() {
     assert_eq!(differences.total(), 0);
 }
 
-/// Decorated chunks match a vanilla world made with features. Only chunks
+/// Reports differences from a vanilla world made with features. Only chunks
 /// whose eight neighbours vanilla also finished are compared, since only
 /// they have had every decoration that reaches them. Vanilla decorates
 /// neighbours in whatever order its threads finish, so features that
 /// cross chunk borders can differ there.
 #[test]
-fn decorated_terrain_matches_vanilla() {
+fn reports_decorated_terrain_differences_from_vanilla_without_failing() {
     let Some(vanilla) = Vanilla::open("GLOWBERRY_DECORATED_WORLD") else {
         return;
     };

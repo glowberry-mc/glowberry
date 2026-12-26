@@ -431,10 +431,12 @@ mod tests {
             .filter(|trade| matches!(trade.modifier, Modifier::EnchantRandomly { .. }))
             .collect();
         assert!(!books.is_empty());
+        let mut offers = 0;
         for _ in 0..200 {
             let Some(offer) = offer(books[0], &mut rng, None) else {
                 continue;
             };
+            offers += 1;
             assert_eq!(offer.sell.item().name(), "minecraft:enchanted_book");
             let [enchantment] = enchantments::list(&offer.sell, true) else {
                 panic!("one stored enchantment");
@@ -453,5 +455,6 @@ mod tests {
                 "{extra} for level {level}"
             );
         }
+        assert!(offers > 0, "no enchanted books offered in 200 attempts");
     }
 }

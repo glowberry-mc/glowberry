@@ -1697,14 +1697,14 @@ fn stung_bee_angers_and_alerts_pack_when_hit() {
     assert_ne!(m1_id, 0);
     for _ in 0..5 {
         arena.tick();
-        if let Some(slot) = arena.game().entities.by_id(m1_id) {
-            let mob = arena.game().entities.mob(slot);
-            assert_eq!(
-                crate::entity::mob::anger(mob).and_then(|a| a.target),
-                Some(attacker_uuid)
-            );
-            assert_eq!(mob.goal_target, attacker_id);
-        }
+        let game = arena.game();
+        let slot = game.entities.by_id(m1_id).expect("stung bee disappeared");
+        let mob = game.entities.mob(slot);
+        assert_eq!(
+            crate::entity::mob::anger(mob).and_then(|a| a.target),
+            Some(attacker_uuid)
+        );
+        assert_eq!(mob.goal_target, attacker_id);
     }
     arena.shutdown();
 }
