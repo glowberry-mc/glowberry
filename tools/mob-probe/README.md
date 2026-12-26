@@ -1315,7 +1315,7 @@ items, eat, pick berries, sleep, wake, flee and defend a friend. It also sets
 wolves, cats and ocelots on theirs, and the `kill` plots check Looting and Fire
 Aspect on what a fox, a vindicator and a zombie hold. The `swap` plots compare
 what is left on the ground, who dropped it and when it can be picked up. When a fox starts on something is up to
-chance, so the replay gives each plot up to forty tries. It compares what
+chance, so the replay gives each plot up to ten tries. It compares what
 happened in order, and for a pounce or a bite the ticks from the first thing on.
 Where vanilla shows nothing, two tries of three have to show nothing too. Naps,
 berries, fights and other hunters only compare the order. Set
@@ -1337,11 +1337,13 @@ GLOWBERRY_ARMADILLO_TRACE="$ref/armadillos/armadillos.txt" cargo test -p glowber
 
 `armadillos.txt` scares an armadillo with everything that does and a few things
 that don't, at the edges of its range, and follows its shell until it opens
-again. Other plots cover blows and what the shell takes off them, burns, the
-brush, scutes, food, spiders that keep away and a save in each stage. The replay
-takes the tick it first notices somebody from the recording, along with how soon
-a burn makes it run, and compares the rest tick by tick. Set
-`GLOWBERRY_ARMADILLO_CASE` to the start of a name to replay some of the plots.
+again. Other plots cover blows and what the shell takes off them, burns, hits
+that don't count, the brush, scutes, food, spiders that keep away and a save in
+each stage. The replay takes the tick it first notices somebody from the
+recording, along with how soon a burn makes it run, and compares the rest tick
+by tick. Set `GLOWBERRY_ARMADILLO_CASE` to the start of a name to replay some of
+the plots. Vanilla looks round anywhere from no ticks to four before it checks
+and ours always two, so `scare_again` can need another recording.
 
 ## Pandas and polar bears
 
@@ -1357,13 +1359,15 @@ GLOWBERRY_BEAR_HABITS="$ref/bear-habits/polar-bear-habits.txt" cargo test -p glo
 ```
 
 `pandas.txt` covers every pair of genes that matters, food on the ground and in
-the hand, rolls, sneezes, families, fights, storms and whom worried ones run
-from. `polar-bears.txt` covers how near a blow and its warning need, who comes
-when a bear or a cub is hit, cubs and players at the edges of the range, foxes,
-swimming and what a save keeps of a grudge. Both replay like the foxes: up to forty
-tries a plot, what happened in order and the ticks from the first thing on. Where
-chance decides how long something takes, only the order counts. Now and then a
-recording holds something so rare that no try finds it, which recording again settles.
+the hand, being fed in the middle of something, rolls, sneezes, families,
+fights, storms and whom worried ones run from. `polar-bears.txt` covers how near
+a blow and its warning need, who comes when a bear or a cub is hit, cubs and
+players at the edges of the range, foxes, swimming, players who leave or die and
+what a save keeps of a grudge. Both replay like the foxes, but with up to forty
+tries a plot: what happened in order and the ticks from the first thing on.
+Where chance decides how long something takes, only the order counts. Now and
+then a recording holds something so rare that no try finds it, which recording
+again settles.
 
 The habits leave a crowd to the world's own random. The first viewer hangs over
 the middle, since nobody sees a mob more than about 33 blocks away. The panda

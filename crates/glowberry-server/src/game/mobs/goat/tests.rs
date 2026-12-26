@@ -311,3 +311,32 @@ fn kids_take_after_a_parent_and_have_both_horns() {
     assert!((450..=570).contains(&screams([goat::SCREAMS, 0])));
     assert!((5..=40).contains(&screams([0; 2])));
 }
+
+#[test]
+fn a_goat_that_greets_somebody_has_nothing_new_to_show() {
+    let (_dir, mut watch) = staged("case 2 2\n0 cmd summon goat 8.5 160 8.5 {}");
+    let slot = watch.find("E0");
+    let game = &mut watch.replay.game;
+    let friend = Target {
+        feet: [8.5, 160., 16.5],
+        eyes: Some(161.62),
+        pursuit: None,
+    };
+    begin(game.entities.mob_mut(slot), Act::Greet, 50);
+    game.entities.mob_mut(slot).sync.dirty = false;
+    game.goat_idles(slot, Some(friend));
+    let mob = game.entities.mob_mut(slot);
+    assert_eq!((act(mob), timer(mob)), (Act::Greet, 49));
+    assert!(!mob.sync.dirty);
+    // Only a leap changes how it looks.
+    for (next, ticks, news) in [
+        (Act::Leap, 1, false),
+        (Act::Leap, 0, true),
+        (Act::Idle, 0, true),
+    ] {
+        mob.sync.dirty = false;
+        begin(mob, next, ticks);
+        assert_eq!(mob.sync.dirty, news, "{next:?} {ticks}");
+    }
+    watch.replay.game.world.shutdown();
+}

@@ -108,7 +108,9 @@ fn shed(mob: &mut Mob, rng: &mut Rng) -> Option<PendingDrop> {
     let ticks = match scute_timer(mob) {
         0 => fresh(rng),
         ticks => ticks,
-    } - 1;
+    };
+    // A save can hold the lowest there is, which vanilla wraps too.
+    let ticks = ticks.wrapping_sub(1);
     // It looks before it grows up, so one that just did sheds a tick later.
     let young = mob.variant & YOUNG != 0;
     mob.variant &= !YOUNG;
@@ -163,7 +165,11 @@ pub(super) static ARMADILLO: MobType = MobType {
     hooks: MobHooks {
         // It runs a little after a burn, not because of one.
         panic_ticks: 0,
-        braced: Some(crate::game::Game::armadillo_braces),
+        braced: Some(|mob, damage| match shell(mob) {
+            Shell::Open => damage,
+            _ => (damage - 1.).max(0.) / 2.,
+        }),
+        stung: Some(crate::game::Game::armadillo_stung),
         struck: Some(crate::game::Game::armadillo_struck),
         item_use: Some(ItemUse::Game(crate::game::Game::brush_armadillo)),
         dispensed: Some(crate::game::Game::dispenser_brushes),

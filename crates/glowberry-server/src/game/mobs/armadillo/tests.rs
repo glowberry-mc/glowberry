@@ -12,7 +12,9 @@ use crate::game::{
 };
 
 /// The shell, with what a client takes it for until told.
-const SHOWN: [(&str, &str); 1] = [("18", "0")];
+const SHOWN: [(&str, &str); 2] = [("9", "12.0"), ("18", "0")];
+/// Stands for a burn that has yet to sink in.
+const WAITS: u8 = 30;
 const DANGER: &str = "minecraft:danger_detected_recently ";
 
 /// Lines both sides should agree on. Calls and steps come at random and so
@@ -41,8 +43,8 @@ fn saved_line(nbt: &Compound) -> String {
     format!("{values:?} {}", left.map_or("none".into(), canonical))
 }
 
-/// Whether the spider of a plot that has one got out of the armadillo's way.
-/// Vanilla's runs on for longer.
+/// Whether vanilla's spider got out of the armadillo's way. Ours has to set off
+/// on a flight, since a stroll can take it as far.
 fn fled(place: [f64; 3]) -> bool {
     distance_squared(place, [8.5, 160., 8.5]) > 36.
 }
@@ -72,14 +74,16 @@ fn play(watch: &mut Watch, case: &Case) -> Vec<String> {
     let mut left = 0;
     let mut runs = false;
     let mut unaware = 0;
+    let mut runs_off = false;
     let mut burnt = None;
     for tick in 0..=*ticks.keys().last().unwrap() {
         watch.act_all(plot, tick);
         let none = Vec::new();
         let rows = ticks.get(&tick).unwrap_or(&none);
         let slot = watch.find(name);
-        if armadillo::fright(watch.replay.game.entities.mob(slot)) > 0 {
-            burnt.get_or_insert(tick);
+        // Anything lower than what is put there below comes from a fresh hit.
+        if (1..WAITS).contains(&armadillo::fright(watch.replay.game.entities.mob(slot))) {
+            burnt = Some(tick);
         }
         for row in rows {
             if let Some(until) = row.strip_prefix(&format!("memory {name} {DANGER}")) {
@@ -120,8 +124,7 @@ fn play(watch: &mut Watch, case: &Case) -> Vec<String> {
             armadillo::set_knows(mob, [false; 2]);
         }
         if armadillo::fright(mob) > 0 {
-            assert!(armadillo::fright(mob) <= 20);
-            armadillo::set_fright(mob, if runs { 1 } else { 20 });
+            armadillo::set_fright(mob, if runs { 1 } else { WAITS });
         }
         watch.tick(*start, tick);
         watch.name();
@@ -181,20 +184,23 @@ fn play(watch: &mut Watch, case: &Case) -> Vec<String> {
             let theirs = theirs.split(',').next().unwrap();
             wrong.extend(differences(vec![ours], vec![theirs.into()]));
         }
+        if plot.name.starts_with("flee") {
+            let spider = watch.replay.game.entities.mob(watch.find("E1"));
+            runs_off |= spider.visiting().is_some();
+        }
         if !wrong.is_empty() {
             return vec![format!("=== {} t {tick}\n{}", plot.name, wrong.join("\n"))];
         }
     }
     if plot.name.starts_with("flee") {
-        let ours = watch.replay.game.entities.mob(watch.find("E1")).pos;
         let mut rows = ticks.values().flatten().rev();
         let theirs = rows.find_map(|row| {
             let (_, place) = row.strip_prefix("at E1 ")?.split_once(' ')?;
             let mut n = place.split(' ').map(|n| n.parse().unwrap());
             Some(std::array::from_fn(|_| n.next().unwrap()))
         });
-        if fled(ours) != fled(theirs.unwrap()) {
-            return vec![format!("=== {} {ours:?}, vanilla {theirs:?}", plot.name)];
+        if runs_off != fled(theirs.unwrap()) {
+            return vec![format!("=== {} {runs_off}, vanilla {theirs:?}", plot.name)];
         }
     }
     Vec::new()
@@ -223,6 +229,15 @@ fn matches_vanilla_armadillo_trace() {
         cases.len()
     );
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// What lies on the ground.
+fn dropped(game: &Game) -> Vec<&str> {
+    let items = game.entities.all_slots();
+    let items = items.filter(|slot| slot.pool() == crate::entity::ITEMS);
+    items
+        .map(|slot| game.entities.item(slot).stack.item().name())
+        .collect()
 }
 
 #[test]
@@ -260,7 +275,50 @@ fn a_calm_player_leaves_it_be_and_brushes_it() {
     let brush = game.players[0].inventory.main_hand();
     let wear = brush.integer_component("minecraft:damage", None);
     assert_eq!(wear, Some(i32::from(BRUSH_WEAR)));
-    assert!(watch.ids.len() > 5, "no scute");
+    assert_eq!(dropped(game), ["minecraft:armadillo_scute"]);
     watch.clicks();
+    watch.replay.game.world.shutdown();
+}
+
+#[test]
+fn only_a_hit_that_counts_gets_it_out_of_its_shell() {
+    let (_dir, mut watch) = staged(
+        r#"case 58 58
+        0 cmd summon zombie 8.5 160 13.5 {NoAI:1b,PersistenceRequired:1b}
+        0 cmd summon armadillo 8.5 160 8.5 {active_effects:[{id:"minecraft:fire_resistance",duration:900}]}
+        50 cmd damage @e[type=armadillo,limit=1] 3 generic
+        52 cmd damage @e[type=armadillo,limit=1] 3 lava
+        55 cmd damage @e[type=armadillo,limit=1] 3 cactus"#,
+    );
+    let slot = watch.find("E1");
+    let game = &mut watch.replay.game;
+    let mob = game.entities.mob(slot);
+    assert_eq!((shell(mob), armadillo::fright(mob)), (Shell::Shut, 0));
+    assert_eq!(mob.health, 11.);
+    let hurt = |game: &mut Game| {
+        game.damage_mob(slot, 4., "minecraft:cactus", None, 0, false);
+        let mob = game.entities.mob(slot);
+        (shell(mob), armadillo::fright(mob) > 0, mob.health)
+    };
+    // One that is worse than the last counts, and the shell still takes its share.
+    assert_eq!(hurt(game), (Shell::Open, true, 10.5));
+    // One that is already on the run keeps going.
+    game.entities.mob_mut(slot).frighten(100);
+    hurt(game);
+    assert!(game.entities.mob(slot).panicking());
+    watch.replay.game.world.shutdown();
+}
+
+#[test]
+fn the_longest_wait_for_a_scute_wraps_like_vanillas() {
+    let (_dir, watch) = staged(
+        "case 9 9
+        0 cmd summon armadillo 8.5 160 8.5 {scute_time:-2147483648}",
+    );
+    let slot = watch.find("E0");
+    let entities = &watch.replay.game.entities;
+    let nbt = entities.snapshot(slot).unwrap().into_nbt().unwrap();
+    assert_eq!(nbt.int("scute_time"), Some(2147483639));
+    assert!(dropped(&watch.replay.game).is_empty());
     watch.replay.game.world.shutdown();
 }

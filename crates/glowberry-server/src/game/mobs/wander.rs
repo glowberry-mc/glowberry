@@ -17,14 +17,19 @@ fn below(at: BlockPos) -> BlockPos {
     BlockPos::new(at.x, at.y - 1, at.z)
 }
 
+/// Stays where it is.
+pub(super) fn stay(mob: &Mob) -> Target {
+    Target {
+        feet: mob.pos,
+        eyes: None,
+        pursuit: Some(Pursuit::Hold),
+    }
+}
+
 /// Follows the route it has at `speed`, or stays where it is without one.
 pub(super) fn walk(mob: &Mob, speed: f32) -> Target {
     let Some(to) = mob.path_target() else {
-        return Target {
-            feet: mob.pos,
-            eyes: None,
-            pursuit: Some(Pursuit::Hold),
-        };
+        return stay(mob);
     };
     let [x, y, z] = [to.x, to.y, to.z].map(f64::from);
     Target {

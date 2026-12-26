@@ -1,9 +1,10 @@
 //! Replays the panda plots against recordings. When one starts on something is
 //! a matter of chance, but what follows isn't.
 
+use super::*;
 use crate::{
     entity::{
-        mob::vanilla::panda::{Act, Gene, LYING, SITTING, act, genes, has, nature},
+        mob::vanilla::panda::{LYING, SITTING, genes},
         saved::StoredEntity,
     },
     game::{
@@ -162,7 +163,7 @@ fn matches_vanilla_panda_trace() {
     let (_dir, mut watch) = Watch::open();
     watch.replay.game.players[0].spawn_protection = 0;
     look_on(&mut watch.replay.game);
-    stories_agree(&cases(script, &trace, &only), watch, play, agree);
+    stories_agree(&cases(script, &trace, &only), watch, 40, play, agree);
 }
 
 /// What a panda did with its time.
@@ -340,4 +341,44 @@ fn pandas_only_breed_near_enough_bamboo() {
         assert!(young.iter().all(|&cub| entities.mob(cub).picks_up_loot()));
         watch.replay.game.world.shutdown();
     }
+}
+
+#[test]
+fn food_puts_an_end_to_a_fight() {
+    let (_dir, mut watch) = staged(
+        "case 5 5
+        0 mode 0 survival
+        0 hold 0 bamboo 5
+        0 cmd summon panda 8.5 160 8.5 {MainGene:aggressive,HiddenGene:aggressive,Age:9000}
+        0 cmd summon husk 8.5 160 20.5 {NoAI:1b,PersistenceRequired:1b}",
+    );
+    let [slot, foe] = ["E0", "E1"].map(|name| watch.find(name));
+    let game = &mut watch.replay.game;
+    for busy in [Act::Attack, Act::Flee, Act::Stroll] {
+        let foe = game.entities.mob(foe).id;
+        turn_on(game.entities.mob_mut(slot), foe, Cause::Blow);
+        stand(game.entities.mob_mut(slot));
+        game.panda_turns_to(slot, busy);
+        assert!(game.panda_fed(0, slot, Hand::Main));
+        let mob = game.entities.mob(slot);
+        assert_eq!(act(mob), Act::Idle, "{busy:?}");
+        assert!(has(mob, SITTING) && !mob.flags.aggressive());
+    }
+    // One on its way to a meal is still after it.
+    stand(game.entities.mob_mut(slot));
+    game.panda_turns_to(slot, Act::Dine);
+    assert!(game.panda_fed(0, slot, Hand::Main));
+    assert_eq!(act(game.entities.mob(slot)), Act::Dine);
+    watch.replay.game.world.shutdown();
+}
+
+#[test]
+fn a_panda_stays_put_once_its_foe_is_gone() {
+    let (_dir, mut watch) = staged("case 2 2\n0 cmd summon panda 8.5 160 8.5 {}");
+    let slot = watch.find("E0");
+    let game = &mut watch.replay.game;
+    turn_on(game.entities.mob_mut(slot), 9999, Cause::Blow);
+    let target = game.panda_fights(slot).unwrap();
+    assert!(matches!(target.pursuit, Some(Pursuit::Hold)));
+    watch.replay.game.world.shutdown();
 }

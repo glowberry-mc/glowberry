@@ -1,10 +1,10 @@
 //! Replays the polar bear plots against recordings. When one picks somebody
 //! is a matter of chance, but what follows isn't.
 
-use crate::entity::mob::vanilla::feud::{Cause, feud};
+use super::*;
 use crate::game::{
     mobs::{
-        allay::tests::Watch,
+        allay::tests::{Watch, parsed},
         replay::{
             Case, Story, Teller, cases, compare, crowds, facts, look_on, order, spans, staged,
             stories_agree,
@@ -13,6 +13,7 @@ use crate::game::{
     trials::tests::canonical,
 };
 use glowberry_nbt::Compound;
+use vanilla::feud::feud;
 
 const BEARS: Teller = Teller {
     kind: "polar_bear",
@@ -105,7 +106,7 @@ fn matches_vanilla_bear_trace() {
     let (_dir, mut watch) = Watch::open();
     watch.replay.game.players[0].spawn_protection = 0;
     look_on(&mut watch.replay.game);
-    stories_agree(&cases(script, &trace, &only), watch, play, agree);
+    stories_agree(&cases(script, &trace, &only), watch, 40, play, agree);
 }
 
 #[test]
@@ -201,4 +202,90 @@ fn a_bear_lets_players_be_until_there_is_a_cub_about() {
         );
         watch.replay.game.world.shutdown();
     }
+}
+
+#[test]
+fn a_bear_stays_angry_with_whoever_left() {
+    use crate::world::Dimension;
+    let (_dir, mut watch) = staged(
+        "case left 40
+        0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+        0 mode 0 survival
+        0 at 0 8.5 160 -1.5
+        20 cmd damage @e[type=polar_bear,limit=1] 1 player_attack by P0",
+    );
+    let player = watch.replay.game.players[0].entity_id;
+    assert_eq!(after(&watch, "E0"), Some((player, Cause::Blow)));
+    let slot = watch.find("E0");
+    let game = &mut watch.replay.game;
+    game.change_dimension(0, Dimension::Nether, [8., 100., 8.], None, false);
+    game.enter(Dimension::Overworld);
+    let angry = stored::anger(game.entities.mob(slot)).unwrap();
+    assert_eq!(angry.target, Some(1));
+    for tick in 40..60 {
+        watch.tick(1000, tick);
+    }
+    assert_eq!(after(&watch, "E0"), None);
+    let mob = watch.replay.game.entities.mob(watch.find("E0"));
+    assert_eq!(stored::anger(mob), Some(angry));
+    // It holds nothing against them there, though.
+    assert!(matches!(
+        watch.replay.game.bear_fights(slot).unwrap().pursuit,
+        Some(Pursuit::Hold)
+    ));
+    watch.replay.game.world.shutdown();
+}
+
+#[test]
+fn a_grudge_is_read_as_vanilla_reads_it() {
+    let (_dir, mut watch) = staged("case 1 1");
+    let game = &mut watch.replay.game;
+    let (foe, ticks) = ("last_hurt_by_mob", "ticks_since_last_hurt_by_mob");
+    for (nbt, since) in [
+        (format!("{foe}:[I;0,0,0,1]"), Some(0)),
+        (format!("{foe}:[I;0,0,0,1],{ticks}:5"), Some(5)),
+        (format!("{ticks}:5b,{foe}:[I;0,0,0,1]"), Some(5)),
+        (format!("{foe}:[I;0,0,0,1],{ticks}:200"), None),
+        (format!("{foe}:[I;0,1],{ticks}:5"), None),
+        (format!("{ticks}:5"), None),
+        (format!("{foe}:3,{ticks}:\"5\""), None),
+    ] {
+        for kind in ["polar_bear", "panda"] {
+            let own = parsed(&format!("{{NoAI:1b,{nbt}}}"));
+            let own = own.as_compound().unwrap().clone();
+            let kind = format!("minecraft:{kind}");
+            let slot = game.summon(&kind, [8.5, 160., 8.5], own).unwrap();
+            assert_eq!(game.entities.mob(slot).data.is_some(), since.is_some());
+            let saved = game.entities.snapshot(slot).unwrap().into_nbt().unwrap();
+            assert_eq!(saved.int(ticks), since, "{nbt}");
+            assert_eq!(saved.contains(foe), since.is_some(), "{nbt}");
+        }
+    }
+    watch.replay.game.world.shutdown();
+}
+
+#[test]
+fn an_edit_only_touches_the_part_of_a_grudge_it_changes() {
+    let (_dir, mut watch) = staged(
+        "case 1 1
+        0 cmd summon polar_bear 8.5 160 8.5 {last_hurt_by_mob:[I;0,0,0,1],ticks_since_last_hurt_by_mob:5}",
+    );
+    let slot = watch.find("E0");
+    let game = &mut watch.replay.game;
+    turn_on(game.entities.mob_mut(slot), 77, Cause::Hunt);
+    feud_mut(game.entities.mob_mut(slot)).sore = false;
+    let mut edit = |command: &str| {
+        let bear = "entity @e[type=polar_bear,limit=1]";
+        crate::game::commands::console(game, &command.replace("BEAR", bear));
+        let feud = feud(game.entities.mob(slot)).unwrap();
+        (feud.prey, feud.foe, feud.grudge, feud.sore)
+    };
+    let (_, _, left, _) = edit("data get BEAR Health");
+    assert_eq!(edit("data merge BEAR {Health:20f}"), (77, 1, left, false));
+    let sooner = "data modify BEAR ticks_since_last_hurt_by_mob set value 40";
+    assert_eq!(edit(sooner), (77, 1, 60, true));
+    let other = "data modify BEAR last_hurt_by_mob set value [I;0,0,0,9]";
+    assert_eq!(edit(other), (77, 9, 60, true));
+    assert_eq!(edit("data remove BEAR last_hurt_by_mob"), (77, 0, 0, false));
+    watch.replay.game.world.shutdown();
 }

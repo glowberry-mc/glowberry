@@ -336,7 +336,8 @@ pub(super) static PANDA: MobType = MobType {
             nbt.insert("HiddenGene", hidden.name());
             feud::write(mob, nbt);
         }),
-        edited: Some(|mob, before| mob.data = before),
+        edited: Some(feud::edited),
+        dressed: Some(feud::tidy),
         ..MobHooks::DEFAULT
     },
 };

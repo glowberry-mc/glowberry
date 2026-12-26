@@ -172,7 +172,7 @@ fn matches_vanilla_fox_trace() {
     let (_dir, mut watch) = Watch::open();
     watch.replay.game.players[0].spawn_protection = 0;
     look_on(&mut watch.replay.game);
-    stories_agree(&cases(script, &trace, &only), watch, play, agree);
+    stories_agree(&cases(script, &trace, &only), watch, 10, play, agree);
 }
 
 /// What each fox of a crowd does with its time: how often it sits down, how

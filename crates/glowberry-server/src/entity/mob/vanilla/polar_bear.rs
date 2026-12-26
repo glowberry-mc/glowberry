@@ -104,7 +104,8 @@ pub(super) static POLAR_BEAR: MobType = MobType {
             }
             feud::write(mob, nbt);
         }),
-        edited: Some(|mob, before| mob.data = before),
+        edited: Some(feud::edited),
+        dressed: Some(feud::tidy),
         ..MobHooks::DEFAULT
     },
 };

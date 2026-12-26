@@ -981,8 +981,7 @@ impl Game {
             }
             return attack.cause.is_some();
         }
-        let braced = mob.ty.hooks.braced.filter(|_| mob.health > 0.);
-        let amount = braced.map_or(amount, |brace| brace(self, slot, amount, kind));
+        let amount = (mob.ty.hooks.braced).map_or(amount, |braced| braced(mob, amount));
         let arrow = matches!(source, "minecraft:arrow" | "minecraft:trident");
         let melee = enchanting::damage_tag(source, tags::damage_type::IS_PLAYER_ATTACK);
         let thrown = matches!(
@@ -1255,6 +1254,9 @@ impl Game {
             }
         {
             mob.flee();
+        }
+        if let Some(stung) = mob.ty.hooks.stung.filter(|_| !hurt.killed) {
+            stung(self, slot, kind);
         }
         let resented = !kind.has(tags::damage_type::NO_ANGER);
         if let Some((attacker, _)) = attack.cause {

@@ -73,30 +73,50 @@ pub fn give_up(mob: &mut Mob) {
     }
 }
 
+/// Lets go of a record with nobody left in it.
 pub fn tidy(mob: &mut Mob) {
-    if feud(mob).is_some_and(|feud| feud.prey == 0 && feud.grudge == 0) {
+    if feud(mob).is_some_and(|feud| feud.prey == 0 && (feud.grudge == 0 || feud.foe == 0)) {
         mob.data = None;
     }
 }
 
-/// Takes up a grudge again that a save cut short.
+/// Takes up a grudge again that a save cut short. The two keys come in any
+/// order, and a foe without a time was hit just now. [`tidy`] has to follow.
 pub fn read(mob: &mut Mob, key: &str, value: &Tag) -> bool {
-    match (key, value) {
-        ("last_hurt_by_mob", Tag::IntArray(_)) => {
-            let nbt = Compound::new().with(key, value.clone());
-            let Some(foe) = crate::entity::saved::read_uuid(&nbt, key) else {
-                return false;
-            };
-            let feud = feud_mut(mob);
-            (feud.foe, feud.sore) = (foe, true);
+    match key {
+        "last_hurt_by_mob" => {
+            let words = value.as_int_array();
+            if let Some(foe) = words.and_then(crate::entity::saved::uuid_from_words) {
+                let timed = feud(mob).is_some();
+                let feud = feud_mut(mob);
+                (feud.foe, feud.sore) = (foe, true);
+                if !timed {
+                    feud.grudge = GRUDGE;
+                }
+            }
         }
-        ("ticks_since_last_hurt_by_mob", Tag::Int(ticks)) => {
-            let left = i32::from(GRUDGE).saturating_sub(*ticks);
-            feud_mut(mob).grudge = left.clamp(0, GRUDGE.into()) as u8;
+        "ticks_since_last_hurt_by_mob" => {
+            if let Some(ticks) = value.as_int() {
+                let left = i32::from(GRUDGE).saturating_sub(ticks);
+                feud_mut(mob).grudge = left.clamp(0, GRUDGE.into()) as u8;
+            }
         }
         _ => return false,
     }
     true
+}
+
+/// Goes on with the fight it was in, given its record from before an edit,
+/// unless the edit changed who hit it or when.
+pub fn edited(mob: &mut Mob, before: Option<Box<dyn MobData>>) {
+    let blow = |mob: &Mob| feud(mob).map_or((0, 0), |feud| (feud.foe, feud.grudge));
+    let (foe, grudge) = blow(mob);
+    mob.data = before;
+    if blow(mob) != (foe, grudge) {
+        let feud = feud_mut(mob);
+        (feud.foe, feud.grudge, feud.sore) = (foe, grudge, grudge > 0);
+    }
+    tidy(mob);
 }
 
 pub fn write(mob: &Mob, nbt: &mut Compound) {

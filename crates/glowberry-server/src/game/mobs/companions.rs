@@ -228,6 +228,10 @@ impl Game {
         }
         let pos = mob.pos;
         if let Some((range, threat)) = mob.ty.hooks.avoids {
+            // It only looks round when it makes up its mind, and runs on in between.
+            if !mob.goal_update() {
+                return mob.visiting().map(|end| away(end, 1.3, 1.)).or(target);
+            }
             return self
                 .nearby_companion(pos, range, |other| {
                     threat(other) && hostile::sees(mob, hostile::mob_eyes(other), &self.world)
@@ -246,18 +250,7 @@ impl Game {
             if mob.state[4] != 0
                 && let Some(end) = mob.path_target()
             {
-                return Some(Target {
-                    feet: [
-                        f64::from(end.x) + 0.5,
-                        f64::from(end.y),
-                        f64::from(end.z) + 0.5,
-                    ],
-                    eyes: None,
-                    pursuit: Some(Pursuit::Visit {
-                        speed: 1.3,
-                        close: 2.5,
-                    }),
-                });
+                return Some(away(end, 1.3, 2.5));
             }
             if mob.goal_update()
                 && let Some(llama) = self.nearby_companion(pos, 24., |m| {
@@ -412,6 +405,20 @@ fn hold(feet: [f64; 3]) -> Target {
         pursuit: Some(Pursuit::Hold),
     }
 }
+
+/// Runs on to where a route it already has ends.
+fn away(end: BlockPos, speed: f32, close: f32) -> Target {
+    Target {
+        feet: [
+            f64::from(end.x) + 0.5,
+            f64::from(end.y),
+            f64::from(end.z) + 0.5,
+        ],
+        eyes: None,
+        pursuit: Some(Pursuit::Visit { speed, close }),
+    }
+}
+
 pub(super) fn flee([x, y, z]: [f64; 3], from: [f64; 3], speed: f32) -> Target {
     let scale = 8. / (x - from[0]).hypot(z - from[2]).max(0.1);
     Target {

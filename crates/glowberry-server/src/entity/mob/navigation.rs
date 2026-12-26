@@ -715,6 +715,12 @@ impl Mob {
         Some((&path.nodes, path.cursor))
     }
 
+    /// Where it is off to on a [`Pursuit::Visit`].
+    pub fn visiting(&self) -> Option<BlockPos> {
+        let path = self.path.as_ref()?;
+        (path.goal == Intent::Visit).then_some(path.target)
+    }
+
     pub fn has_path(&self) -> bool {
         self.path.is_some()
     }

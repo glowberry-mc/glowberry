@@ -228,23 +228,18 @@ impl Game {
         self.entity_sound(sound, pos, 1., pitch);
     }
 
-    /// Its shell takes the edge off a blow, but it won't burn inside it.
-    pub(crate) fn armadillo_braces(&mut self, slot: Slot, damage: f32, kind: DamageKind) -> f32 {
+    /// It won't stay in its shell to burn.
+    pub(crate) fn armadillo_stung(&mut self, slot: Slot, kind: DamageKind) {
         let mob = self.entities.mob(slot);
-        if mob.no_ai || mob.flags.invulnerable() {
-            return damage;
+        if mob.no_ai || !kind.has(tags::damage_type::PANIC_ENVIRONMENTAL_CAUSES) {
+            return;
         }
-        if kind.has(tags::damage_type::PANIC_ENVIRONMENTAL_CAUSES) {
-            if shell(mob) != Shell::Open {
-                self.armadillo_opens(slot);
-                armadillo::set_elapsed(self.entities.mob_mut(slot), 1);
-            }
-            let wait = 1 + self.rng.below(LOOK) as u8;
-            armadillo::set_fright(self.entities.mob_mut(slot), wait);
-        } else if shell(mob) != Shell::Open {
-            return (damage - 1.).max(0.) / 2.;
+        if shell(mob) != Shell::Open {
+            self.armadillo_opens(slot);
+            armadillo::set_elapsed(self.entities.mob_mut(slot), 1);
         }
-        damage
+        let wait = 1 + self.rng.below(LOOK) as u8;
+        armadillo::set_fright(self.entities.mob_mut(slot), wait);
     }
 
     pub(crate) fn armadillo_struck(&mut self, slot: Slot, _: i32, _: bool) {

@@ -647,6 +647,64 @@ case fox_killed 150
 0 cmd summon fox 12.5 160 8.5 {NoAI:1b}
 149 save
 
+# Whom it holds a grudge against once they are gone
+
+case gone_far 250
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0},{id:knockback_resistance,base:1.0}]}
+0 mode 0 survival
+0 at 0 8.5 160 1.5
+20 cmd damage @e[type=polar_bear,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 player_attack by P0
+60 at 0 8.5 160 -60
+100 save
+180 at 0 8.5 160 1.5
+240 save
+
+case gone_dead 250
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0},{id:knockback_resistance,base:1.0}]}
+0 mode 0 survival
+0 at 0 8.5 160 1.5
+20 cmd damage @e[type=polar_bear,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 player_attack by P0
+60 cmd kill P0
+100 save
+140 respawn 0
+141 mode 0 survival
+240 save
+
+case gone_unforgiven 250
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0},{id:knockback_resistance,base:1.0}]}
+0 mode 0 survival
+0 at 0 8.5 160 1.5
+0 cmd gamerule forgive_dead_players false
+20 cmd damage @e[type=polar_bear,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 player_attack by P0
+60 cmd kill P0
+100 save
+140 respawn 0
+141 mode 0 survival
+240 save
+249 cmd gamerule forgive_dead_players true
+
+case gone_creative 250
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 cmd summon polar_bear 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0},{id:knockback_resistance,base:1.0}]}
+0 mode 0 survival
+0 at 0 8.5 160 1.5
+20 cmd damage @e[type=polar_bear,limit=1,sort=nearest,x=8.5,y=160,z=8.5] 1 player_attack by P0
+60 mode 0 creative
+100 save
+140 mode 0 survival
+240 save
+
 # The rest
 
 case frozen 200

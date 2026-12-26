@@ -658,6 +658,48 @@ case fed_worried 200
 5 hold 0 bamboo 9
 10 interact 0 E0
 
+# Fed in the middle of something
+
+case fed_attack 150
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 mode 0 creative
+0 cmd summon panda 8.5 160 8.5 {MainGene:aggressive,HiddenGene:aggressive,Age:9000}
+0 cmd summon husk 8.5 160 21.5 {NoAI:1b,Health:20f}
+20 cmd damage @e[type=panda,limit=1] 1 mob_attack by @e[type=husk,limit=1]
+30 at 0 8.5 160 11.5
+30 hold 0 bamboo 5
+30 interact 0 E0
+31 hold 0 stone 1
+31 at 0 8.5 163 -3.5
+
+case fed_flee 120
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 mode 0 creative
+0 cmd summon panda 8.5 160 8.5 {MainGene:worried,HiddenGene:worried,Age:9000}
+0 cmd summon husk 8.5 160 5.5 {NoAI:1b}
+14 at 0 8.5 160 11.5
+14 hold 0 bamboo 5
+14 interact 0 E0
+15 hold 0 stone 1
+15 at 0 8.5 163 -3.5
+
+case fed_fetch 150
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 at 0 8.5 163 -3.5
+0 mode 0 creative
+0 cmd summon panda 8.5 160 8.5 {MainGene:normal,HiddenGene:normal,Age:9000}
+3 cmd summon item 8.5 160 14.0 {Item:{id:bamboo,count:1},PickupDelay:0}
+12 at 0 8.5 160 11.5
+12 hold 0 bamboo 5
+12 interact 0 E0
+13 hold 0 stone 1
+13 at 0 8.5 163 -3.5
+
 # Rolling about
 
 case roll 400

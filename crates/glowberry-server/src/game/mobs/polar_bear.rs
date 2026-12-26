@@ -16,7 +16,7 @@ use vanilla::{
     fox,
     polar_bear::{Act, act, begin, rear},
 };
-use wander::walk;
+use wander::{stay, walk};
 
 #[cfg(test)]
 mod tests;
@@ -58,7 +58,7 @@ impl Game {
                 let looks = (feud::glance(mob) > 0).then(|| self.onlooker(slot, GAZE));
                 Some(Target {
                     pursuit: Some(Pursuit::Hold),
-                    ..looks.flatten().unwrap_or_else(|| walk(mob, 1.))
+                    ..looks.flatten().unwrap_or_else(|| stay(mob))
                 })
             }
         };
@@ -67,22 +67,20 @@ impl Game {
         target
     }
 
-    /// Stays angry for as long as it has somebody to go for, and calms down
-    /// if they die before it has given up on them.
+    /// Stays angry for as long as it has somebody to go for. A player who has
+    /// left or died is up to `tick_neutral_anger`, which may hold it against
+    /// them until they are back.
     fn bear_minds_prey(&mut self, slot: Slot) {
-        if feud::prey(self.entities.mob(slot)) == 0 {
-            return;
-        }
-        let dead = match self.feud_prey(slot) {
-            Some(Living::Player(index)) => self.players[index].vitals.is_dead(),
-            Some(Living::Mob(prey)) => self.entities.mob(prey).health <= 0.,
-            Some(Living::Stand(_)) | None => true,
-        };
-        if dead {
-            self.clear_neutral_anger(slot);
-        } else {
-            let until = neutral::anger_expiry(self.world.game_time(), &mut self.rng);
-            stored::renew_anger(self.entities.mob_mut(slot), until);
+        match self.feud_prey(slot) {
+            Some(Living::Player(index)) if self.players[index].vitals.is_dead() => {}
+            Some(Living::Mob(prey)) if self.entities.mob(prey).health <= 0. => {
+                self.clear_neutral_anger(slot);
+            }
+            Some(_) => {
+                let until = neutral::anger_expiry(self.world.game_time(), &mut self.rng);
+                stored::renew_anger(self.entities.mob_mut(slot), until);
+            }
+            None => {}
         }
     }
 
@@ -244,7 +242,9 @@ impl Game {
 
     /// Runs its prey down and rears up before each blow.
     fn bear_fights(&mut self, slot: Slot) -> Option<Target> {
-        let prey = self.feud_prey(slot)?;
+        let Some(prey) = self.feud_prey(slot) else {
+            return Some(stay(self.entities.mob(slot)));
+        };
         let (target, _, bounds) = self.melee_target(prey);
         let mob = self.entities.mob(slot);
         let cooldown = feud::feud(mob)?.cooldown;

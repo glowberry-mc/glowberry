@@ -16,7 +16,7 @@ use vanilla::{
     nether,
     panda::{self, Act, Gene, act, begin, has, nature, show, stand},
 };
-use wander::walk;
+use wander::{stay, walk};
 
 #[cfg(test)]
 mod tests;
@@ -101,10 +101,7 @@ impl Game {
             show(self.entities.mob_mut(slot), panda::SITTING, true);
         }
         let mob = self.entities.mob(slot);
-        let still = Target {
-            pursuit: Some(Pursuit::Hold),
-            ..walk(mob, 1.)
-        };
+        let still = stay(mob);
         let looks = (feud::glance(mob) > 0).then(|| self.onlooker(slot, GAZE));
         let target = match act(mob) {
             Act::Attack => self.panda_fights(slot),
@@ -256,7 +253,10 @@ impl Game {
 
     /// Runs its foe down. One bite is enough for most.
     fn panda_fights(&mut self, slot: Slot) -> Option<Target> {
-        let prey = self.feud_prey(slot)?;
+        // They can go between two times it makes up its mind.
+        let Some(prey) = self.feud_prey(slot) else {
+            return Some(stay(self.entities.mob(slot)));
+        };
         let target = self.melee_target(prey).0;
         if self.can_strike(slot, prey) {
             self.plain_noise(slot, "minecraft:entity.panda.bite");
@@ -598,6 +598,12 @@ impl Game {
             return false;
         }
         let food = held.with_count(1);
+        // A roll goes on under it, and it still has its meal if it was off to
+        // fetch one.
+        if matches!(act(mob), Act::Attack | Act::Flee | Act::Stroll) {
+            self.panda_turns_to(slot, Act::Idle);
+        }
+        let mob = self.entities.mob(slot);
         let (pos, old) = (mob.pos, mob.equipment("mainhand"));
         if !old.is_empty() && self.players[index].game_mode != GameMode::Creative {
             self.mob_drop(pos, old);

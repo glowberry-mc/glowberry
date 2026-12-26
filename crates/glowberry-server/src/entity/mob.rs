@@ -565,7 +565,7 @@ type RiddenHook = fn(&mut crate::game::Game, super::Slot, bool);
 type TouchHook = fn(&mut crate::game::Game, super::Slot, crate::game::effects::Living);
 type StepHook =
     fn(&mut crate::game::Game, super::Slot, Option<navigation::Step>) -> Option<navigation::Step>;
-type BracedHook = fn(&mut crate::game::Game, super::Slot, f32, DamageKind) -> f32;
+type StungHook = fn(&mut crate::game::Game, super::Slot, DamageKind);
 type Threat = fn(&Mob) -> bool;
 type LitterHook<R> = fn(&mut Mob, u16, &mut Option<u8>, &mut R);
 
@@ -897,9 +897,11 @@ pub struct MobHooks {
     pub ballast: Option<fn(&Mob) -> Option<Ballast>>,
     /// Damage that lands without harming it. It still sees who dealt it.
     pub shrugs_off: Option<fn(&Mob, DamageKind) -> bool>,
-    /// Softens damage on its way in, before armour, or gives up its guard.
-    /// Returns what is left of it.
-    pub(crate) braced: Option<BracedHook>,
+    /// Softens damage on its way in, before armour. Returns what is left of it.
+    pub braced: Option<fn(&Mob, f32) -> f32>,
+    /// Runs once a hit has counted and it has lived through it, before anybody
+    /// hears of it.
+    pub(crate) stung: Option<StungHook>,
     /// Takes a blow's push over from the ordinary knockback. Returns whether it did.
     pub(crate) launch: Option<LaunchHook>,
     /// A bucket that picks it up, for a mob that isn't a swimmer.
@@ -1248,6 +1250,7 @@ impl MobHooks {
         ballast: None,
         shrugs_off: None,
         braced: None,
+        stung: None,
         launch: None,
         kindled: None,
         dispensed: None,
@@ -2288,7 +2291,7 @@ impl Mob {
         if !self.panicking() {
             self.reset_navigation();
         }
-        self.panic_ticks = self.ty.hooks.panic_ticks;
+        self.frighten(self.ty.hooks.panic_ticks);
     }
 
     pub fn goal_update(&self) -> bool {

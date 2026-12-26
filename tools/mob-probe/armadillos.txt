@@ -289,6 +289,167 @@ case shut_burn_% 90
 0 cmd summon zombie 8.5 160 13.5 {NoAI:1b,PersistenceRequired:1b}
 50 cmd damage @e[type=armadillo,limit=1] 1 %
 
+# Only a hit that counts gets it out
+
+case resist_open 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd time set midnight
+0 watch activity danger_detected_recently! is_panicking!
+0 mode 0 survival
+0 at 0 8.5 163 -3.5
+0 at 1 8.5 165 1.5
+0 cmd summon armadillo 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}],active_effects:[{id:"minecraft:fire_resistance",duration:9000,amplifier:0b}]}
+20 cmd damage @e[type=armadillo,limit=1] 1 lava
+
+case resist_shut 100
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd time set midnight
+0 watch activity danger_detected_recently! is_panicking!
+0 mode 0 survival
+0 at 0 8.5 163 -3.5
+0 at 1 8.5 165 1.5
+0 cmd summon armadillo 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}],active_effects:[{id:"minecraft:fire_resistance",duration:9000,amplifier:0b}]}
+0 cmd summon zombie 8.5 160 13.5 {NoAI:1b,PersistenceRequired:1b}
+50 cmd damage @e[type=armadillo,limit=1] 1 lava
+
+case invulnerable 100
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd time set midnight
+0 watch activity danger_detected_recently! is_panicking!
+0 mode 0 survival
+0 at 0 8.5 163 -3.5
+0 at 1 8.5 165 1.5
+0 cmd summon armadillo 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}],Invulnerable:1b}
+0 cmd summon zombie 8.5 160 13.5 {NoAI:1b,PersistenceRequired:1b}
+50 cmd damage @e[type=armadillo,limit=1] 1 cactus
+
+case wait_less 100
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd time set midnight
+0 watch activity danger_detected_recently! is_panicking!
+0 mode 0 survival
+0 at 0 8.5 163 -3.5
+0 at 1 8.5 165 1.5
+0 cmd summon armadillo 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon zombie 8.5 160 13.5 {NoAI:1b,PersistenceRequired:1b}
+50 cmd damage @e[type=armadillo,limit=1] 3 generic
+53 cmd damage @e[type=armadillo,limit=1] 0.5 cactus
+
+case wait_more 100
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd time set midnight
+0 watch activity danger_detected_recently! is_panicking!
+0 mode 0 survival
+0 at 0 8.5 163 -3.5
+0 at 1 8.5 165 1.5
+0 cmd summon armadillo 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon zombie 8.5 160 13.5 {NoAI:1b,PersistenceRequired:1b}
+50 cmd damage @e[type=armadillo,limit=1] 3 generic
+53 cmd damage @e[type=armadillo,limit=1] 4 cactus
+
+case wait_open 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd time set midnight
+0 watch activity danger_detected_recently! is_panicking!
+0 mode 0 survival
+0 at 0 8.5 163 -3.5
+0 at 1 8.5 165 1.5
+0 cmd summon armadillo 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+20 cmd damage @e[type=armadillo,limit=1] 3 starve
+23 cmd damage @e[type=armadillo,limit=1] 1 cactus
+
+case burn_softly 100
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd time set midnight
+0 watch activity danger_detected_recently! is_panicking!
+0 mode 0 survival
+0 at 0 8.5 163 -3.5
+0 at 1 8.5 165 1.5
+0 cmd summon armadillo 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon zombie 8.5 160 13.5 {NoAI:1b,PersistenceRequired:1b}
+50 cmd damage @e[type=armadillo,limit=1] 5 cactus
+
+case burn_often 130
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd time set midnight
+0 watch activity danger_detected_recently! is_panicking!
+0 mode 0 survival
+0 at 0 8.5 163 -3.5
+0 at 1 8.5 165 1.5
+0 cmd summon armadillo 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon zombie 8.5 160 13.5 {NoAI:1b,PersistenceRequired:1b}
+50 cmd damage @e[type=armadillo,limit=1] 1 cactus
+51 cmd damage @e[type=armadillo,limit=1] 1 cactus
+52 cmd damage @e[type=armadillo,limit=1] 1 cactus
+53 cmd damage @e[type=armadillo,limit=1] 1 cactus
+54 cmd damage @e[type=armadillo,limit=1] 1 cactus
+55 cmd damage @e[type=armadillo,limit=1] 1 cactus
+56 cmd damage @e[type=armadillo,limit=1] 1 cactus
+57 cmd damage @e[type=armadillo,limit=1] 1 cactus
+58 cmd damage @e[type=armadillo,limit=1] 1 cactus
+59 cmd damage @e[type=armadillo,limit=1] 1 cactus
+60 cmd damage @e[type=armadillo,limit=1] 1 cactus
+61 cmd damage @e[type=armadillo,limit=1] 1 cactus
+62 cmd damage @e[type=armadillo,limit=1] 1 cactus
+63 cmd damage @e[type=armadillo,limit=1] 1 cactus
+64 cmd damage @e[type=armadillo,limit=1] 1 cactus
+65 cmd damage @e[type=armadillo,limit=1] 1 cactus
+66 cmd damage @e[type=armadillo,limit=1] 1 cactus
+67 cmd damage @e[type=armadillo,limit=1] 1 cactus
+68 cmd damage @e[type=armadillo,limit=1] 1 cactus
+69 cmd damage @e[type=armadillo,limit=1] 1 cactus
+70 cmd damage @e[type=armadillo,limit=1] 1 cactus
+71 cmd damage @e[type=armadillo,limit=1] 1 cactus
+72 cmd damage @e[type=armadillo,limit=1] 1 cactus
+73 cmd damage @e[type=armadillo,limit=1] 1 cactus
+74 cmd damage @e[type=armadillo,limit=1] 1 cactus
+75 cmd damage @e[type=armadillo,limit=1] 1 cactus
+76 cmd damage @e[type=armadillo,limit=1] 1 cactus
+77 cmd damage @e[type=armadillo,limit=1] 1 cactus
+78 cmd damage @e[type=armadillo,limit=1] 1 cactus
+79 cmd damage @e[type=armadillo,limit=1] 1 cactus
+80 cmd damage @e[type=armadillo,limit=1] 1 cactus
+81 cmd damage @e[type=armadillo,limit=1] 1 cactus
+82 cmd damage @e[type=armadillo,limit=1] 1 cactus
+83 cmd damage @e[type=armadillo,limit=1] 1 cactus
+84 cmd damage @e[type=armadillo,limit=1] 1 cactus
+85 cmd damage @e[type=armadillo,limit=1] 1 cactus
+86 cmd damage @e[type=armadillo,limit=1] 1 cactus
+87 cmd damage @e[type=armadillo,limit=1] 1 cactus
+88 cmd damage @e[type=armadillo,limit=1] 1 cactus
+89 cmd damage @e[type=armadillo,limit=1] 1 cactus
+
+case burn_dying 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd time set midnight
+0 watch activity danger_detected_recently! is_panicking!
+0 mode 0 survival
+0 at 0 8.5 163 -3.5
+0 at 1 8.5 165 1.5
+0 cmd summon armadillo 8.5 160 8.5 {attributes:[{id:movement_speed,base:0.0}]}
+0 cmd summon zombie 8.5 160 13.5 {NoAI:1b,PersistenceRequired:1b}
+50 cmd damage @e[type=armadillo,limit=1] 100 cactus
+
+case burn_still 60
+0 fresh
+0 cmd gamerule spawn_mobs false
+0 cmd time set midnight
+0 watch activity danger_detected_recently! is_panicking!
+0 mode 0 survival
+0 at 0 8.5 163 -3.5
+0 at 1 8.5 165 1.5
+0 cmd summon armadillo 8.5 160 8.5 {NoAI:1b,state:"scared"}
+20 cmd damage @e[type=armadillo,limit=1] 5 cactus
+
 # Brushes and scutes
 
 case brush 80

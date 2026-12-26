@@ -322,7 +322,11 @@ pub fn differences(mut ours: Vec<String>, mut theirs: Vec<String>) -> Vec<String
 /// Plays the first plot of a script to its end.
 pub fn staged(script: &str) -> (TestWorld, Watch) {
     let (dir, mut watch) = Watch::open();
-    watch.replay.game.players[0].spawn_protection = 0;
+    let game = &mut watch.replay.game;
+    game.players[0].spawn_protection = 0;
+    // What it leaves to chance comes out the same on every run.
+    game.rng = crate::rng::Rng::seeded(42);
+    game.world.rng = crate::rng::Rng::seeded(43);
     let plot = &plots(script)[0];
     watch.play(plot, plot.ticks, |_| {});
     (dir, watch)
@@ -591,19 +595,20 @@ fn told(story: &Story) -> String {
     story.collect::<Vec<_>>().join("; ")
 }
 
-/// Plays each plot until the two stories agree, up to forty times: a recording can
+/// Plays each plot until the two stories agree, up to `tries` times: a recording can
 /// hold something that only happens once in ten.
 pub fn stories_agree(
     cases: &[Case],
     mut watch: Watch,
+    tries: i32,
     mut play: impl FnMut(&mut Watch, &Case) -> [Story; 2],
     agree: impl Fn(&str, &Story, &Story) -> bool,
 ) {
     let mut failures = Vec::new();
     for case in cases {
         let name = &case.plot.name;
-        let mut tries = vec![format!("=== {name}")];
-        let mut left = 40;
+        let mut log = vec![format!("=== {name}")];
+        let mut left = tries;
         let mut agreed = 0;
         loop {
             // Whether it makes up its mind on even ticks or odd ones goes by its id.
@@ -612,18 +617,18 @@ pub fn stories_agree(
             let [ours, theirs] = play(&mut watch, case);
             // Where nothing happens, a stray walk can still take it somewhere.
             let quiet = theirs.is_empty();
-            if tries.len() == 1 {
-                tries.push(format!("  vanilla {}", told(&theirs)));
+            if log.len() == 1 {
+                log.push(format!("  vanilla {}", told(&theirs)));
                 left = if quiet { 3 } else { left };
             }
-            tries.push(format!("  ours    {}", told(&ours)));
+            log.push(format!("  ours    {}", told(&ours)));
             left -= 1;
             agreed += u32::from(agree(name, &ours, &theirs));
             if agreed > u32::from(quiet) {
                 break;
             }
             if left == 0 {
-                failures.push(tries.join("\n"));
+                failures.push(log.join("\n"));
                 break;
             }
         }
