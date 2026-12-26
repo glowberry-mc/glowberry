@@ -598,12 +598,16 @@ fn capture(
     Ok(taken.finish())
 }
 
+fn entity_bounds(area: Area) -> Aabb {
+    Aabb {
+        min: [area.min.x, area.min.y, area.min.z].map(f64::from),
+        max: [area.max.x, area.max.y, area.max.z].map(|n| f64::from(n) + 1.0),
+    }
+}
+
 fn capture_entities(game: &Game, area: Area, taken: &mut Capture) -> Result<(), String> {
     let origin = [area.min.x, area.min.y, area.min.z];
-    let space = Aabb {
-        min: origin.map(f64::from),
-        max: [area.max.x, area.max.y, area.max.z].map(|n| f64::from(n) + 1.0),
-    };
+    let space = entity_bounds(area);
     for slot in game.entities.all_slots() {
         if !intersects(&game.entities.volume(slot), &space) {
             continue;

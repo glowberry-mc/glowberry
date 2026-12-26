@@ -752,7 +752,7 @@ impl BlockEntityData {
         } else if id == structure::STRUCTURE {
             Self::Structure(Box::new(structure::StructureBlock::load(&nbt)))
         } else if id == structure::INSTANCE {
-            Self::Instance(Box::new(structure::Instance::load(&nbt)))
+            Self::Instance(Box::new(structure::Instance::load(*nbt)))
         } else if id == structure::TEST {
             Self::Test(Box::new(structure::TestBlock::load(&nbt)))
         } else if id == structure::JIGSAW {

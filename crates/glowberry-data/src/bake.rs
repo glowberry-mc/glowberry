@@ -319,6 +319,7 @@ struct TestEntry {
     id: Str,
     structure: Str,
     environment: Str,
+    dimension: Str,
     function: Str,
 }
 
@@ -337,6 +338,7 @@ fn bake_tests(source: &dyn Source, out: &mut Writer) -> Result<Span<TestEntry>, 
             id: out.str(&file.id),
             structure: out.str(field("structure")?),
             environment: out.str(environment),
+            dimension: out.str(test["dimension"].as_str().unwrap_or("minecraft:overworld")),
             function: out.str(test["function"].as_str().unwrap_or_default()),
         });
     }
@@ -348,6 +350,7 @@ fn bake_tests(source: &dyn Source, out: &mut Writer) -> Result<Span<TestEntry>, 
 pub struct TestInfo {
     pub structure: &'static str,
     pub environment: &'static str,
+    pub dimension: &'static str,
     pub function: Option<&'static str>,
 }
 
@@ -362,8 +365,30 @@ pub fn test_info(id: &str) -> Option<TestInfo> {
     Some(TestInfo {
         structure: view.str(test.structure),
         environment: view.str(test.environment),
+        dimension: view.str(test.dimension),
         function: (!function.is_empty()).then_some(function),
     })
+}
+
+#[test]
+fn test_instance_dimension_comes_from_the_definition() {
+    use glowberry_bake::{MemorySource, bake_loose};
+    let source = MemorySource::new([
+        (resource_path("test_environment", "minecraft:default"), b"{}".to_vec()),
+        (resource_path("test_instance", "minecraft:example"),
+         br#"{"environment":"minecraft:default","structure":"minecraft:empty","dimension":"minecraft:the_nether"}"#.to_vec()),
+    ]);
+    let view = bake_loose("tests", |out| bake_tests(&source, out))
+        .unwrap()
+        .keep();
+    assert_eq!(
+        view.str(view.slice(*view)[0].dimension),
+        "minecraft:the_nether"
+    );
+    assert_eq!(
+        test_info("minecraft:always_pass").unwrap().dimension,
+        "minecraft:overworld"
+    );
 }
 
 fn bake_names(source: &dyn Source, out: &mut Writer) -> Result<Span<[Str; 2]>, Error> {

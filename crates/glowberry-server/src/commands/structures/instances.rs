@@ -73,17 +73,20 @@ pub(in crate::game) fn edit(game: &mut Game, index: usize, edit: InstanceEdit) {
                 return error(game, sender, pos, SAVE_FAILED);
             };
             let name: Box<str> = name.into();
-            let Some(area) = area(pos, block.size) else {
-                return error(game, sender, pos, SAVE_FAILED);
-            };
+            let area = area(pos, block.size);
+            let chunks = area.map(|area| (game.dimension(), area));
             let export = edit.action == Export;
-            let step = when_loaded(game, &[(game.dimension(), area)], move |game, source| {
+            let step = when_loaded(game, chunks.as_slice(), move |game, source| {
                 if !current(game, source, pos, &block) {
                     return Ok(ControlFlow::Break(0));
                 }
                 later::room(game)?;
-                let Ok(saved) = capture(game, area, block.size, !block.ignore_entities, true)
-                else {
+                let saved = match area {
+                    Some(area) => capture(game, area, block.size, !block.ignore_entities, true),
+                    // A zero side saves an empty template, even over an existing file.
+                    None => Ok(Capture::new([0; 3]).finish()),
+                };
+                let Ok(saved) = saved else {
                     error(game, source, pos, SAVE_FAILED);
                     return Ok(ControlFlow::Break(0));
                 };
@@ -173,15 +176,16 @@ fn reset(
         strict: false,
         entities: !block.ignore_entities,
     };
+    let laying = turned.laying();
+    let outside = |area: Area| !space.contains(area.min) || !space.contains(area.max);
     let mut areas = vec![(game.dimension(), space)];
-    if let Some(actual) = model.area(&turned.laying(), turned.entities) {
-        // A saved file can contain cells outside its declared size.
-        let inside = |at: BlockPos| {
-            (pos.x..pos.x + LONGEST).contains(&at.x)
-                && (pos.y + 1..=pos.y + LONGEST).contains(&at.y)
-                && (pos.z + 1..=pos.z + LONGEST).contains(&at.z)
-        };
-        if !inside(actual.min) || !inside(actual.max) {
+    if let Some(actual) = model
+        .area(&laying, turned.entities)
+        .filter(|&area| outside(area))
+    {
+        // A captured hitbox can straddle the edge. Load its centre's chunk
+        // too, but never let a file write blocks outside the reset box.
+        if !turned.entities || model.area(&laying, false).is_some_and(outside) {
             return invalid();
         }
         areas.push((game.dimension(), actual));
@@ -190,6 +194,11 @@ fn reset(
         if !current(game, source, pos, &block) {
             return Ok(ControlFlow::Break(0));
         }
+        let bounds = entity_bounds(space);
+        let gone = game
+            .entities
+            .remove_where(|entities, slot| intersects(&entities.volume(slot), &bounds));
+        game.untrack_entities(&gone);
         game.edit_blocks(|level| {
             for y in space.min.y..=space.max.y {
                 for x in space.min.x..=space.max.x {
@@ -197,7 +206,7 @@ fn reset(
                         level.set_block(
                             BlockPos::new(x, y, z),
                             block::AIR,
-                            crate::block::flags::SEND,
+                            crate::block::flags::STRICT,
                         );
                     }
                 }
@@ -267,7 +276,7 @@ fn describe(game: &Game, index: usize, info: Option<TestInfo>, size: Option<[i32
             .append(
                 line(
                     "test_instance.description.dimension",
-                    Text::plain("minecraft:overworld"),
+                    Text::plain(info.dimension),
                 )
                 .append(Text::plain("\n")),
             ),

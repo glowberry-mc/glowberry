@@ -68,6 +68,10 @@ def editor(p):
     p.row("case", "description")
     p.action(0)
     p.action(1)
+    p.row("case", "empty")
+    p.action(4, size=(0, 0, 0))
+    p.files()
+    p.action(1)
     p.row("case", "save")
     p.set("setblock 2 -59 3 gold_block", "setblock 3 -59 6 diamond_block")
     p.action(4)
@@ -77,6 +81,17 @@ def editor(p):
     p.set("setblock 2 -59 3 air", "setblock 5 -59 4 emerald_block")
     p.action(3, rotation=1)
     p.ask(READ, "execute if block 5 -59 3 gold_block", "execute if block 2 -59 4 diamond_block")
+    p.row("case", "half turn")
+    p.set('summon armor_stand 2.5 -59 4.5 {NoGravity:1b,Tags:["saved"]}',
+          'summon armor_stand 1.9 -59 3.5 {NoGravity:1b,Tags:["edge"]}')
+    p.action(4)
+    p.set('summon armor_stand 3.5 -59 3.5 {NoGravity:1b,Tags:["inside"]}',
+          'summon armor_stand 5.5 -59 3.5 {NoGravity:1b,Tags:["outside"]}',
+          "setblock 3 -59 3 stone", "setblock 3 -58 3 torch", "tp L1 2.5 -59 3.5")
+    for ignore in (False, False, True):
+        p.action(3, rotation=2, ignore=ignore)
+        p.ask(READ, *(f"execute if entity @e[{selector}]" for selector in
+                      ("tag=saved", "tag=edge", "tag=inside", "tag=outside", "type=item", "type=player")))
     p.row("case", "export")
     p.action(5, "probe:box", rotation=3, ignore=True)
     p.files()

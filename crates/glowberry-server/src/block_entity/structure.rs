@@ -410,15 +410,31 @@ pub struct Instance {
     pub ignore_entities: bool,
     pub status: TestStatus,
     pub error: Option<Tag>,
-    components: Option<Box<Compound>>,
+    extra: Option<Box<Compound>>,
+}
+
+// Instance blocks use different names from structure blocks.
+fn instance_rotation(rotation: Rotation) -> &'static str {
+    match rotation {
+        Rotation::None => "none",
+        Rotation::Quarter => "clockwise_90",
+        Rotation::Half => "180",
+        Rotation::ThreeQuarters => "counterclockwise_90",
+    }
 }
 
 impl Instance {
-    pub fn load(nbt: &Compound) -> Self {
+    pub fn load(mut nbt: Compound) -> Self {
+        let mut data = nbt
+            .remove("data")
+            .and_then(Tag::into_compound)
+            .unwrap_or_default();
         let read = || {
-            let data = nbt.compound("data")?;
             let size = data.int_array("size")?.try_into().ok()?;
-            let rotation = Rotation::from_name(&data.str("rotation")?.to_ascii_uppercase())?;
+            let name = data.str("rotation")?;
+            let rotation = Rotation::ALL
+                .into_iter()
+                .find(|&r| instance_rotation(r) == name)?;
             let status = match data.str("status")? {
                 "running" => TestStatus::Running,
                 "finished" => TestStatus::Finished,
@@ -432,13 +448,32 @@ impl Instance {
                 ignore_entities: data.bool("ignore_entities")?,
                 status,
                 error: data.get("error_message").cloned(),
-                components: None,
+                extra: None,
             })
         };
-        Self {
-            components: components(nbt),
-            ..read().unwrap_or_default()
+        // Vanilla falls back to a blank editor if a required field is invalid.
+        let mut block = read().unwrap_or_default();
+        for key in ["id", "x", "y", "z", "keepPacked"] {
+            nbt.remove(key);
         }
+        if nbt.compound("components").is_some_and(Compound::is_empty) {
+            nbt.remove("components");
+        }
+        for key in [
+            "test",
+            "size",
+            "rotation",
+            "ignore_entities",
+            "status",
+            "error_message",
+        ] {
+            data.remove(key);
+        }
+        if !data.is_empty() {
+            nbt.insert("data", data);
+        }
+        block.extra = (!nbt.is_empty()).then(|| Box::new(nbt));
+        block
     }
 
     /// Vanilla failure messages nest translations and numeric arguments.
@@ -470,15 +505,18 @@ impl Instance {
         self.fields(base, false)
     }
 
-    fn fields(&self, base: Compound, saving: bool) -> Compound {
+    fn fields(&self, mut base: Compound, saving: bool) -> Compound {
         let status = match self.status {
             TestStatus::Cleared => "cleared",
             TestStatus::Running => "running",
             TestStatus::Finished => "finished",
         };
-        let mut data = Compound::new()
+        let mut data = base
+            .remove("data")
+            .and_then(Tag::into_compound)
+            .unwrap_or_default()
             .with("size", Tag::int_array(self.size))
-            .with("rotation", self.rotation.name().to_ascii_lowercase())
+            .with("rotation", instance_rotation(self.rotation))
             .with("ignore_entities", self.ignore_entities)
             .with("status", status);
         if let Some(test) = &self.test {
@@ -492,8 +530,12 @@ impl Instance {
         base.with("data", data)
     }
 
-    pub fn save(&self, base: Compound) -> Compound {
-        self.fields(base.with("components", kept(&self.components)), true)
+    pub fn save(&self, mut base: Compound) -> Compound {
+        base.insert("components", Compound::new());
+        for (key, value) in self.extra.iter().flat_map(|extra| extra.iter()) {
+            base.insert(key, value.clone());
+        }
+        self.fields(base, true)
     }
 }
 
