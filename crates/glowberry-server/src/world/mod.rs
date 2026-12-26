@@ -3213,7 +3213,7 @@ impl World {
 const BRAND: &str = "glowberry";
 
 fn random_range(min: i32, max: i32) -> i32 {
-    let span = (max - min).max(1) as u64;
+    let span = (max - min + 1) as u64;
     let rand = crate::host::entropy().unwrap_or(0) % span;
     min + rand as i32
 }
@@ -3490,6 +3490,46 @@ mod tests {
         run(&mut world);
         drop(world);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn weather_intervals_include_both_endpoints() {
+        // The first host draw for each seed selects one end of the interval.
+        use std::fmt::Write;
+        let mut observed = String::new();
+        scratch_world("weather-intervals", |world| {
+            for thunder in [false, true] {
+                for active in [false, true] {
+                    let seeds = if active {
+                        [15011, 4368]
+                    } else {
+                        [20956, 133966]
+                    };
+                    let [low, high] = seeds.map(|seed| {
+                        let weather = &mut world.state_mut().weather;
+                        weather.clear_weather_time = 0;
+                        weather.raining = active;
+                        weather.thundering = active;
+                        weather.rain_time = if thunder { 2 } else { 0 };
+                        weather.thunder_time = if thunder { 0 } else { 2 };
+                        crate::host::Host::new(Box::new(Default::default), seed)
+                            .run(|| world.step_time_and_weather());
+                        let weather = &world.state().weather;
+                        if thunder {
+                            weather.thunder_time
+                        } else {
+                            weather.rain_time
+                        }
+                    });
+                    let kind = if thunder { "thunder" } else { "rain" };
+                    writeln!(observed, "{kind} {active} {low} {high}").unwrap();
+                }
+            }
+        });
+        let expected = std::env::var_os("GLOWBERRY_WEATHER_TRACE")
+            .map(|path| fs::read_to_string(path).unwrap())
+            .unwrap_or_else(|| "rain false 12000 180000\nrain true 12000 24000\nthunder false 12000 180000\nthunder true 3600 15600\n".into());
+        assert_eq!(observed, expected);
     }
 
     #[test]
