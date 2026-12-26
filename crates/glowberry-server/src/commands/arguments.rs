@@ -1450,9 +1450,14 @@ fn parse_block_data(reader: &mut Cursor<'_>) -> Result<Option<Box<Compound>>, Co
 }
 
 /// A block id with its properties, and the `{...}` block entity data after it if given.
-pub(super) fn parse_block_state(
-    reader: &mut Cursor<'_>,
-) -> Result<(BlockState, Option<Box<Compound>>), CommandError> {
+#[derive(Clone)]
+pub(super) struct BlockInput {
+    pub state: BlockState,
+    pub data: Option<Box<Compound>>,
+    pub occupied: Option<bool>,
+}
+
+pub(super) fn parse_block_state(reader: &mut Cursor<'_>) -> Result<BlockInput, CommandError> {
     let start = reader.pos;
     if reader.peek() == Some('#') {
         return Err(CommandError::at("argument.block.tag.disallowed", start));
@@ -1473,7 +1478,15 @@ pub(super) fn parse_block_state(
         .fold(block.default_state(), |state, (key, value)| {
             state.with_str(key, value).unwrap_or(state)
         });
-    Ok((state, nbt))
+    let occupied = props
+        .iter()
+        .find(|(key, _)| key == "occupied")
+        .map(|(_, value)| value == "true");
+    Ok(BlockInput {
+        state,
+        data: nbt,
+        occupied,
+    })
 }
 
 #[derive(Clone)]
@@ -2121,11 +2134,11 @@ mod tests {
             "argument.time.tick_count_too_low"
         );
 
-        let (stone, _) = parse_block_state(&mut Cursor::new("stone", 0))
+        let BlockInput { state: stone, .. } = parse_block_state(&mut Cursor::new("stone", 0))
             .ok()
             .unwrap();
         assert_eq!(stone.block().name(), "minecraft:stone");
-        let (stairs, _) = parse_block_state(&mut Cursor::new(
+        let BlockInput { state: stairs, .. } = parse_block_state(&mut Cursor::new(
             "minecraft:oak_stairs[facing=north,half=top]",
             0,
         ))
@@ -2144,7 +2157,9 @@ mod tests {
         let pred = BlockPredicate::parse(&mut Cursor::new("#minecraft:planks", 0))
             .ok()
             .unwrap();
-        let (oak_planks, _) = parse_block_state(&mut Cursor::new("oak_planks", 0))
+        let BlockInput {
+            state: oak_planks, ..
+        } = parse_block_state(&mut Cursor::new("oak_planks", 0))
             .ok()
             .unwrap();
         assert!(pred.fits(oak_planks));

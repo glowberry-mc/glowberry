@@ -28,6 +28,23 @@ fn is(replay: &mut Replay, test: &str) -> bool {
 }
 
 #[test]
+fn setblock_sets_occupancy_on_both_halves_of_a_bed() {
+    let mut replay = open();
+    replay.run("setblock 4 -60 4 red_bed[part=foot,facing=south]");
+    replay.run("setblock 4 -60 5 red_bed[part=head,facing=south,occupied=true]");
+    for z in [4, 5] {
+        assert!(is(
+            &mut replay,
+            &format!("block 4 -60 {z} red_bed[occupied=true]")
+        ));
+    }
+    replay.run("setblock 4 -60 4 red_bed[part=foot,facing=south]");
+    assert!(is(&mut replay, "block 4 -60 5 red_bed[occupied=true]"));
+    replay.run("setblock 4 -60 4 red_bed[part=foot,facing=south,occupied=false]");
+    assert!(is(&mut replay, "block 4 -60 5 red_bed[occupied=false]"));
+}
+
+#[test]
 fn only_a_strict_fill_leaves_sand_hanging() {
     let mut replay = open();
     assert_eq!(count(&mut replay, "fill 4 -50 4 6 -50 6 sand strict"), 9);
