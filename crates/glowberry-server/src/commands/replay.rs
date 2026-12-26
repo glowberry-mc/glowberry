@@ -838,8 +838,7 @@ replays! {
     far_places_match_vanilla "far",
 }
 
-/// `world::locate` checks the biomes, several at a time. End cities never
-/// start here, so there are none to find.
+/// `world::locate` checks the biomes, several at a time.
 #[test]
 fn structures_match_vanilla() {
     let Some(trace) = trace("locate") else {
@@ -848,7 +847,7 @@ fn structures_match_vanilla() {
     let mut wanted = true;
     let rows = trace.lines().filter(|row| {
         if let Some(command) = row.strip_prefix("command\t") {
-            wanted = !command.contains(" run locate biome ") && !command.ends_with("end_city");
+            wanted = !command.contains(" run locate biome ");
         }
         wanted || row.starts_with("leave\t")
     });
