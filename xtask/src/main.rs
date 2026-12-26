@@ -33,6 +33,12 @@ const MANIFEST_URL: &str = "https://piston-meta.mojang.com/mc/game/version_manif
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 fn main() -> ExitCode {
+    // Use the server's TLS provider for both manifest and asset downloads.
+    #[allow(deprecated)]
+    rustls::crypto::ring::default_provider()
+        .install_default()
+        .expect("xtask sets the TLS provider once at startup");
+
     let task = env::args().nth(1);
     let result = match task.as_deref() {
         Some("datagen") => datagen(),
