@@ -341,6 +341,36 @@ impl Container {
             .unwrap_or(&ItemStack::EMPTY)
     }
 
+    /// Consume face entries up to the next item. A failed insert may change
+    /// the world, so only the remaining slot numbers survive the attempt.
+    pub(crate) fn next_pull<'a>(
+        self,
+        world: &'a World,
+        slots: &mut &[usize],
+    ) -> Option<(usize, &'a ItemStack)> {
+        while let Some(&slot) = slots.first() {
+            let (pos, index) = self.location(slot);
+            let items = (self.rules.items)(world, pos);
+            // Only the default face order is contiguous within each half.
+            let count = if self.rules.face_slots.is_some() {
+                1
+            } else {
+                self.rules.slot_count - index
+            };
+            let end = items.len().min(index.saturating_add(count));
+            let available = items.get(index..end).unwrap_or_default();
+            for (offset, stack) in available.iter().enumerate() {
+                let slot = slot + offset;
+                if !stack.is_empty() && self.can_pull(Direction::Down, slot, stack) {
+                    *slots = &slots[offset + 1..];
+                    return Some((slot, stack));
+                }
+            }
+            *slots = &slots[count..];
+        }
+        None
+    }
+
     pub fn set(self, world: &mut World, slot: usize, stack: ItemStack) -> bool {
         let (pos, slot) = self.location(slot);
         (self.rules.set)(world, pos, slot, stack)
