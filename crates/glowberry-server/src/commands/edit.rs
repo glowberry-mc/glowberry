@@ -470,7 +470,8 @@ fn put(
         level.set_block(pos, state, flags)
     });
     let changed = changed | data.is_some_and(|data| load(game, pos, data));
-    if changed && flags != flags::STRICT
+    if changed
+        && flags != flags::STRICT
         && game.rules.behaviour(old).notify_support_on_edit
         && old.block() != game.world.block(pos).block()
     {

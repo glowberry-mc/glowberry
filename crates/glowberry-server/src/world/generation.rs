@@ -2609,7 +2609,8 @@ mod tests {
     fn placed_portal_sinks_to_the_surface_of_a_tall_flat_world() {
         let flat = FlatGenerator::from_json(
             r#"{"layers":[{"block":"minecraft:stone","height":84}],"biome":"minecraft:plains"}"#,
-        ).unwrap();
+        )
+        .unwrap();
         let plan = Plan::structure("minecraft:ruined_portal_nether", (1, 1)).unwrap();
         let pieces = Quick::Flat(flat).lay_out(&plan, 42).unwrap();
         assert_eq!(pieces[0].bounds.min[1], 19);

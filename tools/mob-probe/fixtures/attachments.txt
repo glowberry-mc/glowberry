@@ -18,3 +18,10 @@ cmd item replace entity Alice weapon.mainhand with stone 4
 watch 8 80 7 8 80 7
 Alice use 8 80 8 north 0.5 0.8 0
 Alice use 8 80 8 north 0.5 0.8125 0
+each lever stone_button | plot filling $ ; cmd setblock 8 80 8 stone ; cmd setblock 8 80 7 $[facing=north,face=wall,powered=true] ; cmd setblock 8 80 9 redstone_lamp[lit=true] strict ; watch 8 80 9 8 80 9 ; cmd fill 8 80 7 8 80 7 air ; trace 5
+plot empty lectern
+cmd setblock 8 80 8 lectern[has_book=true]
+cmd setblock 9 80 8 comparator[facing=west]
+cmd setblock 10 80 8 redstone_wire
+watch 8 80 8 10 80 8
+trace 5
