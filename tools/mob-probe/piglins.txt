@@ -1120,3 +1120,37 @@ case enemy_player 65
 0 at 0 -4.5 160 8.5
 0 cmd summon zoglin 4.5 160 8.5 {attributes:[{id:movement_speed,base:0}]}
 0 cmd summon pig 9.5 160 8.5 {NoAI:1b}
+
+# A stand in reach, a pig behind it, then remove the stand during the fight.
+each Marker Invisible Small Invulnerable
+case stand_near_% 140
+0 fresh
+0 watch activity attack_target
+0 cmd summon zoglin 4.5 160 8.5 {attributes:[{id:movement_speed,base:0}]}
+0 cmd summon armor_stand 5.8 160 8.5 {%:1b}
+0 cmd summon pig 10.5 160 8.5 {NoAI:1b}
+90 cmd kill @e[type=armor_stand]
+
+each Marker Invisible Small Invulnerable
+case stand_far_% 65
+0 fresh
+0 watch activity attack_target
+0 cmd summon zoglin 4.5 160 8.5 {attributes:[{id:movement_speed,base:0}]}
+0 cmd summon armor_stand 10.5 160 8.5 {%:1b}
+0 cmd summon pig 14.5 160 8.5 {NoAI:1b}
+
+case stand_plain 140
+0 fresh
+0 watch activity attack_target
+0 cmd summon zoglin 4.5 160 8.5 {attributes:[{id:movement_speed,base:0}]}
+0 cmd summon armor_stand 5.8 160 8.5 {}
+0 cmd summon pig 10.5 160 8.5 {NoAI:1b}
+90 cmd kill @e[type=armor_stand]
+
+case stand_gone 65
+0 fresh
+0 watch activity attack_target
+0 cmd summon zoglin 4.5 160 8.5 {attributes:[{id:movement_speed,base:0}]}
+0 cmd summon pig 10.5 160 8.5 {NoAI:1b}
+0 cmd summon armor_stand 5.8 160 8.5 {}
+0 cmd kill @e[type=armor_stand]

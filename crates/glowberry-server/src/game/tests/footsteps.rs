@@ -1037,3 +1037,137 @@ fn passenger_impacts_and_wingbeats_match_vanilla() {
     }
     assert!(plots > 0);
 }
+
+struct Blast {
+    events: Vec<&'static str>,
+    position: [f64; 3],
+    motion: [f64; 3],
+}
+
+impl Replay {
+    fn blast(&mut self, kind: &str, fuse: u8) -> Blast {
+        self.game.entities.remove_where(|_, _| true);
+        let game = &mut self.game;
+        let rider = match kind {
+            "player" => "",
+            "pig" => ",Passengers:[{id:pig,Invulnerable:1b}]",
+            "iron_golem" => ",Passengers:[{id:iron_golem}]",
+            _ => panic!("{kind}"),
+        };
+        let nbt = commands::probe_tag(&format!("{{NoGravity:1b,fuse:{fuse}s{rider}}}"));
+        let tnt = game.summon("minecraft:tnt", [0.5, 110., 0.5], nbt).unwrap();
+        let id = game.entities.identity(tnt).0;
+        if kind == "player" {
+            game.players[0].game_mode = GameMode::Creative;
+            game.players[0].flying = false;
+            game.players[0].set_motion([0.; 3]);
+            game.board_player(0, id);
+        }
+        let passenger = game.entities.links.riders(id).next().unwrap();
+        for _ in 1..fuse {
+            game.tick_entities();
+            assert_eq!(game.entities.links.vehicle(passenger), Some(id));
+        }
+        self.listen();
+        let game = &mut self.game;
+        game.tick_entities();
+        assert_eq!(game.entities.links.vehicle(passenger), None);
+        let events = game
+            .world
+            .trace
+            .take()
+            .unwrap()
+            .into_iter()
+            .filter_map(|event| match event {
+                Traced::Heard(
+                    id @ (game_event::ENTITY_DISMOUNT
+                    | game_event::EXPLODE
+                    | game_event::ENTITY_DAMAGE),
+                    _,
+                ) => Some(name_of(id)),
+                _ => None,
+            })
+            .collect();
+        let (position, motion) = if kind == "player" {
+            let player = &game.players[0];
+            assert_eq!(player.controls.vehicle, 0);
+            let mut packets = Vec::new();
+            while let Ok(packet) = self.ears[0].1.try_recv() {
+                let id = Reader::new(&packet).varint().unwrap();
+                if matches!(id, play::PlayerPosition::ID | play::AddEntityMotion::ID) {
+                    packets.push(id);
+                }
+            }
+            assert_eq!(
+                packets,
+                [play::PlayerPosition::ID, play::AddEntityMotion::ID]
+            );
+            (player.position, player.motion.velocity())
+        } else {
+            let mob = game.entities.mob(game.entities.by_id(passenger).unwrap());
+            assert_eq!(mob.vehicle, 0);
+            assert!(mob.health > 0.);
+            (mob.pos, mob.vel)
+        };
+        Blast {
+            events,
+            position,
+            motion,
+        }
+    }
+}
+
+#[test]
+fn tnt_riders_get_off_before_the_blast_and_keep_its_push() {
+    let mut replay = Replay::new(&[("walker", [0.5, 110., 0.5])]);
+    for fuse in [1, 2] {
+        let blast = replay.blast("pig", fuse);
+        assert_eq!(blast.events, ["entity_dismount", "explode"]);
+        assert!(blast.position[1] > 110.99 && blast.motion[1] > 0.7);
+    }
+}
+
+#[test]
+fn tnt_riders_match_vanilla() {
+    let Some(trace) = traces("blast.txt") else {
+        return;
+    };
+    let mut replay = Replay::new(&[("walker", [0.5, 110., 0.5])]);
+    for case in trace.trim().split("\n\n") {
+        let mut lines = case.lines();
+        let name = lines.next().unwrap();
+        let mut action = lines.next().unwrap().split_whitespace();
+        let kind = action.nth(1).unwrap();
+        let got = replay.blast(kind, action.next().unwrap().parse().unwrap());
+        let events: Vec<_> = case
+            .lines()
+            .filter_map(|l| l.strip_prefix("event ")?.split_whitespace().next())
+            .collect();
+        assert_eq!(got.events, events, "{name}");
+        // Players move on their client. Compare the position and impulse sent to it.
+        let (pos, motion) = if kind == "player" {
+            let pos = case
+                .lines()
+                .find_map(|l| l.strip_prefix("position "))
+                .unwrap();
+            let push = case.lines().find_map(|l| l.strip_prefix("push ")).unwrap();
+            (
+                numbers::<3>(&pos.trim_matches(['(', ')']).split(", ").collect::<Vec<_>>()),
+                numbers::<3>(&push.split_whitespace().collect::<Vec<_>>()),
+            )
+        } else {
+            let fields: Vec<_> = case.lines().last().unwrap().split_whitespace().collect();
+            assert_eq!(fields[1], "false");
+            (numbers(&fields[2..]), numbers(&fields[5..]))
+        };
+        for (actual, expected) in [(got.position, pos), (got.motion, motion)] {
+            assert!(
+                actual
+                    .into_iter()
+                    .zip(expected)
+                    .all(|(a, b)| (a - b).abs() < 1e-6),
+                "{name}: {actual:?} vs {expected:?}"
+            );
+        }
+    }
+}
