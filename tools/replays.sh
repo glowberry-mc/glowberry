@@ -266,7 +266,7 @@ admin locations locations.py GLOWBERRY_LOCATE_TRACE 'force locate worlds poi com
 admin world-edits world_edit.py GLOWBERRY_WORLD_EDIT_TRACE 'setblock fill clone dimensions biomes gaps wide overhangs template jigsaw features-0 features-1 structures-0 structures-1 structures-2 structures-3 complete' edits edit::recorded
 admin tick tick.py GLOWBERRY_TICK_TRACE 'replies frozen living more edges travel floating stopwatch random diagnostics' ticks commands::tick
 probe[tick]=${probe[tick]/\/tree /\/trees }
-for mode in bed text; do
+for mode in bed text effects; do
     add "command-$mode" "python3 tools/admin-probe/replies.py \$D $mode" "GLOWBERRY_REPLY_TRACE=\$D/$mode.json" 'drive tools/admin-probe/replies.py'
 done
 add teleports "$(modes 'python3 tools/admin-probe/teleport.py' 'forms mobs flying placed others riders players leads sleepers crossings turns views many far carts cart_trips cart_riders cart_seats cart_order')" 'GLOWBERRY_TELEPORT_TRACE=$D' teleport::recorded
