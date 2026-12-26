@@ -79,6 +79,11 @@ fn join_announcement_precedes_the_new_tab_entry_for_observers() {
     let (_dir, mut game, mut alice) = joined_game();
     while alice.try_recv().is_ok() {}
     let mut bob = join_reader(&mut game, 2, "bob");
+    for player in &mut game.players {
+        player.position = [0.5, 64., 0.5];
+        player.chunks.sent.insert(ChunkPos { x: 0, z: 0 });
+    }
+    game.sync_peers();
     let arrival = |rx: &mut OutboundReceiver| {
         std::iter::from_fn(|| rx.try_recv().ok())
             .filter_map(|packet| {
@@ -668,5 +673,68 @@ fn management_waits_for_unknown_players_and_changes_the_view() {
     assert!(results[2].is_err());
     assert_eq!(game.players[0].view.radius, 3);
     assert_eq!(messages(&mut alice, out::SET_CHUNK_CACHE_RADIUS).len(), 1);
+    game.shutdown();
+}
+
+#[test]
+fn peers_follow_each_view_and_retry_a_busy_connection() {
+    use glowberry_data::packets::play::clientbound as packet;
+    use glowberry_protocol::Reader;
+
+    let (_dir, mut game, mut alice) = joined_game();
+    let mut bob = join_reader(&mut game, 2, "bob");
+    let drain = |rx: &mut OutboundReceiver| {
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .map(|body| Reader::new(&body).varint().unwrap())
+            .collect::<Vec<_>>()
+    };
+    drain(&mut alice);
+    drain(&mut bob);
+    for player in &mut game.players {
+        player.view.radius = 2;
+        player.chunks.sent.insert(ChunkPos { x: 0, z: 0 });
+        player.chunks.sent.insert(ChunkPos { x: 2, z: 0 });
+    }
+    game.players[0].position = [0., 64., 0.];
+    game.players[1].position = [33., 64., 0.];
+    game.sync_peers();
+    assert!(drain(&mut alice).is_empty());
+    assert!(drain(&mut bob).is_empty());
+
+    // Only Bob moves. Alice's queue cannot accept a spawn yet.
+    game.players[1].position[0] = 32.;
+    while game.players[0].out.can_send_bulk() {
+        game.players[0].send(&play::RemoveEntities(&[123]));
+    }
+    game.sync_peers();
+    assert!(!drain(&mut alice).contains(&packet::ADD_ENTITY));
+    let pairing = drain(&mut bob);
+    assert_eq!(pairing.first(), Some(&packet::ADD_ENTITY));
+    assert!(pairing.contains(&packet::SET_ENTITY_DATA));
+    assert!(pairing.contains(&packet::SET_EQUIPMENT));
+    game.sync_peers();
+    assert_eq!(drain(&mut alice), pairing);
+    assert!(drain(&mut bob).is_empty());
+
+    let view = View {
+        center: ChunkPos { x: -5, z: 0 },
+        radius: 2,
+    };
+    game.set_view(0, view);
+    drain(&mut alice);
+    game.sync_peers();
+    assert_eq!(drain(&mut alice), [packet::REMOVE_ENTITIES]);
+    assert!(drain(&mut bob).is_empty());
+    game.players[1].position[0] = 500.;
+    game.sync_peers();
+    assert!(drain(&mut alice).is_empty());
+    assert_eq!(drain(&mut bob), [packet::REMOVE_ENTITIES]);
+    game.players[1].view.radius = 32;
+    game.sync_peers();
+    assert_eq!(drain(&mut bob), pairing);
+    game.leave(1, None);
+    let left = drain(&mut bob);
+    assert!(left.contains(&packet::REMOVE_ENTITIES));
+    assert!(left.contains(&packet::PLAYER_INFO_REMOVE));
     game.shutdown();
 }

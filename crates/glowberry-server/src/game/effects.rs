@@ -412,27 +412,30 @@ impl Game {
         self.players[index].statistics.scores_changed = true;
         let player = &self.players[index];
         let particles = player.effects.particles();
-        self.broadcast(&play::SetEntityData {
-            entity_id: player.entity_id,
-            values: &[
-                (
-                    play::ENTITY_SHARED_FLAGS,
-                    EntityData::Byte(player.shared_flags()),
-                ),
-                (
-                    play::PLAYER_ABSORPTION,
-                    EntityData::Float(player.effects.absorption()),
-                ),
-                (
-                    play::LIVING_EFFECT_PARTICLES,
-                    EntityData::EffectParticles(&particles),
-                ),
-                (
-                    play::LIVING_EFFECT_AMBIENCE,
-                    EntityData::Bool(player.effects.ambient_particles()),
-                ),
-            ],
-        });
+        self.broadcast_player(
+            player.entity_id,
+            encode(&play::SetEntityData {
+                entity_id: player.entity_id,
+                values: &[
+                    (
+                        play::ENTITY_SHARED_FLAGS,
+                        EntityData::Byte(player.shared_flags()),
+                    ),
+                    (
+                        play::PLAYER_ABSORPTION,
+                        EntityData::Float(player.effects.absorption()),
+                    ),
+                    (
+                        play::LIVING_EFFECT_PARTICLES,
+                        EntityData::EffectParticles(&particles),
+                    ),
+                    (
+                        play::LIVING_EFFECT_AMBIENCE,
+                        EntityData::Bool(player.effects.ambient_particles()),
+                    ),
+                ],
+            }),
+        );
     }
 
     pub(super) fn tick_effects(&mut self, target: Living, age: u64, undead: bool) {
@@ -668,7 +671,7 @@ impl Game {
             Living::Player(index) => {
                 let player = &mut self.players[index];
                 player.frozen_ticks = ticks;
-                self.broadcast_in(self.dimension(), &packet);
+                self.broadcast_player(id, encode(&packet));
                 self.players[index].send_effect_attributes(AttributeUpdate::Movement);
             }
             Living::Mob(slot) => {

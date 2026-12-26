@@ -466,7 +466,6 @@ impl Game {
         player.sent_vitals = None;
         player.sync_experience();
 
-        self.pair_with_others(&player);
         let index = self.add_player(player);
         self.dimension_criteria(index, from, origin);
         index
@@ -477,7 +476,7 @@ impl Game {
     pub(super) fn add_player(&mut self, player: Player) -> usize {
         let active = player.game_mode != play::GameMode::Spectator;
         self.players.push(player);
-        // Spawn packs angles and omits ground. The first report must reach the new peers.
+        // Keep the first grounded report after a join as a correction.
         for player in &mut self.players {
             player.last_idle = None;
         }
@@ -492,6 +491,7 @@ impl Game {
         self.forget_waypoints(index);
         self.release_leads(self.players[index].entity_id);
         self.cut_line(index);
+        self.unpair_player(index);
         let player = self.players.remove(index);
         self.world
             .sign_editors
@@ -515,9 +515,6 @@ impl Game {
         self.dismount(index);
         self.players[index].waiting_chest = None;
         let player = self.remove_player(index, was_sleeping);
-        // Those left behind see the player go.
-        let gone = encode(&play::RemoveEntities(&[player.entity_id]));
-        self.players.iter().for_each(|p| p.send_bytes(gone.clone()));
         self.enter(dimension);
         player
     }
@@ -558,43 +555,133 @@ impl Game {
         self.pace.send(player);
     }
 
-    /// Shows an arriving player and the players already in the dimension
-    /// to each other.
-    pub(super) fn pair_with_others(&self, player: &Player) {
-        let viewers = self
-            .players
-            .iter()
-            .filter(|p| p.conn != player.conn && !p.credits_pending);
-        if viewers.clone().next().is_none() {
-            return;
-        }
-
-        let broadcast = |body: bytes::Bytes| {
-            for other in viewers.clone() {
-                other.send_bytes(body.clone());
+    /// Entity state belongs to the player and observers who have their spawn.
+    pub(super) fn broadcast_player(&self, id: i32, body: bytes::Bytes) {
+        for viewer in &self.players {
+            if viewer.entity_id == id || viewer.peers.contains(&id) {
+                viewer.send_bytes(body.clone());
             }
-        };
-        broadcast(encode(&player.add_entity(self.player_entity_type)));
-        if let Some(data) = player.pairing_data() {
-            broadcast(data);
         }
-        player.changed_attributes(broadcast);
-        broadcast(encode(&play::SetEquipment {
-            entity_id: player.entity_id,
-            slots: &player.equipment(),
+    }
+
+    pub(super) fn unpair_player(&mut self, index: usize) {
+        let id = self.players[index].entity_id;
+        let player = &mut self.players[index];
+        if player.credits_pending && !player.peers.is_empty() {
+            player.send(&play::RemoveEntities(
+                &player.peers.iter().copied().collect::<Vec<_>>(),
+            ));
+        }
+        player.peers.clear();
+        player.chunks.peer_view = None;
+        let mut gone = None;
+        for viewer in &mut self.players {
+            viewer.forget_peer(&self.entities, id, &mut gone);
+        }
+    }
+
+    /// Check both directions even when nobody moved. Chunk delivery, a view
+    /// change or room in the outbound queue can reveal a stationary player.
+    pub(super) fn sync_peers(&mut self) {
+        let percentage = self.shared.config.entity_broadcast_range.get();
+        // One changed player can reveal a stationary peer in either direction.
+        // With stable views only movement and periodic corrections need a scan.
+        let mut refresh = false;
+        for player in &mut self.players {
+            if !player.credits_pending {
+                let [x, _, z] = player.position;
+                let view = ([x, z], player.view.radius, percentage);
+                refresh |= player.chunks.peer_view.replace(view) != Some(view);
+            }
+        }
+        for i in 0..self.players.len() {
+            let (before, rest) = self.players.split_at_mut(i);
+            let (player, after) = rest.split_first_mut().unwrap();
+            if player.credits_pending {
+                continue;
+            }
+            let moved = player.needs_position_sync(self.ticks);
+            if !refresh && !moved {
+                continue;
+            }
+            let id = player.entity_id;
+            let [x, _, z] = player.position;
+            let chunk = ChunkPos::containing(x, z);
+            let mut position = None;
+            let mut pairing = None;
+            let mut gone = None;
+            for viewer in before.iter_mut().chain(after) {
+                if viewer.credits_pending {
+                    continue;
+                }
+                if !super::items::in_range(
+                    viewer,
+                    player.position,
+                    super::items::PLAYER_RANGE,
+                    percentage,
+                ) || !viewer.chunks.sent.contains(&chunk)
+                {
+                    viewer.forget_peer(&self.entities, id, &mut gone);
+                    continue;
+                }
+                if !viewer.peers.contains(&id) {
+                    if !viewer.out.can_send_bulk() {
+                        viewer.chunks.peer_view = None;
+                        continue;
+                    }
+                    let packets = pairing
+                        .get_or_insert_with(|| player.pairing_packets(self.player_entity_type));
+                    viewer.peers.insert(id);
+                    for packet in packets {
+                        viewer.send_bytes(packet.clone());
+                    }
+                    super::leads::pair_links(&self.entities, viewer, id);
+                } else if !moved {
+                    continue;
+                }
+                // Spawn packs angles and omits ground. Give new viewers a
+                // full position even when the player is standing still.
+                viewer.send_bytes(
+                    position
+                        .get_or_insert_with(|| player.position_sync())
+                        .clone(),
+                );
+            }
+        }
+    }
+}
+
+impl Player {
+    fn forget_peer(&mut self, entities: &Entities, id: i32, gone: &mut Option<bytes::Bytes>) {
+        if self.peers.remove(&id) {
+            super::leads::pair_links(entities, self, id);
+            self.send_bytes(
+                gone.get_or_insert_with(|| encode(&play::RemoveEntities(&[id])))
+                    .clone(),
+            );
+        }
+    }
+
+    fn pairing_packets(&self, kind: i32) -> Vec<bytes::Bytes> {
+        let mut packets = vec![encode(&self.add_entity(kind))];
+        packets.extend(self.pairing_data());
+        self.changed_attributes(|body| packets.push(body));
+        packets.push(encode(&play::SetEquipment {
+            entity_id: self.entity_id,
+            slots: &self.equipment(),
         }));
+        packets
+    }
 
-        for other in viewers {
-            player.send(&other.add_entity(self.player_entity_type));
-            other.changed_attributes(|body| player.send_bytes(body));
-            player.send(&play::SetEquipment {
-                entity_id: other.entity_id,
-                slots: &other.equipment(),
-            });
-            if let Some(data) = other.pairing_data() {
-                player.send_bytes(data);
-            }
-        }
+    fn position_sync(&self) -> bytes::Bytes {
+        encode(&play::EntityPositionSync {
+            entity_id: self.entity_id,
+            path: play::PositionPath::Linear(self.position),
+            yaw: self.yaw,
+            pitch: self.pitch,
+            head_yaw: self.yaw,
+            on_ground: self.on_ground,
+        })
     }
 }
 

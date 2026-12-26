@@ -2036,3 +2036,69 @@ fn mount_jumps_match_vanilla() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     assert!(checked > 0);
 }
+
+#[test]
+fn a_mount_can_reach_the_viewer_before_its_rider() {
+    let dir = world();
+    let mut game = open_game(&dir.0);
+    load(&mut game, WEST);
+    let mut viewer = join_probe(&mut game, [8., -60., 6.]);
+    let _rider = join_probe(&mut game, [8., -60., 5.]);
+    let rider = game.players[1].entity_id;
+    let uuid = game.players[1].uuid;
+    let vehicle = saddled(&mut game, "horse", uuid);
+    let cow = game
+        .summon("minecraft:cow", [8., -60., 6.], Compound::new())
+        .unwrap();
+    let mob = game.entities.identity(cow).0;
+    game.entities.links.set_lead(crate::entity::riding::Lead {
+        mob,
+        holder: rider,
+        target: crate::entity::riding::LeadTarget::Entity(uuid),
+        unresolved_ticks: 0,
+        spin: 0.,
+    });
+    game.players[0].tracking.insert(mob);
+    game.players[0].tracking.insert(vehicle);
+    game.players[0].chunks.sent.insert(WEST);
+    while viewer.try_recv().is_ok() {}
+    assert!(game.ride(rider, vehicle));
+    game.sync_peers();
+
+    let link = |holder| {
+        encode(&play::SetEntityLink {
+            entity: mob,
+            holder,
+        })
+    };
+    let seats = |passengers: &[i32]| {
+        encode(&play::SetPassengers {
+            vehicle,
+            passengers,
+        })
+    };
+    let mut packets = || std::iter::from_fn(|| viewer.try_recv().ok()).collect::<Vec<_>>();
+    let paired = packets();
+    let spawn = paired
+        .iter()
+        .position(|body| {
+            let mut r = Reader::new(body);
+            r.varint().unwrap() == ids::ADD_ENTITY && r.varint().unwrap() == rider
+        })
+        .unwrap();
+    for body in [link(rider), seats(&[rider])] {
+        assert!(!paired[..spawn].contains(&body));
+        assert!(paired[spawn + 1..].contains(&body));
+    }
+    game.players[0].position[0] = 600.;
+    game.sync_peers();
+    let removed = packets();
+    assert!(removed.contains(&link(0)));
+    assert!(removed.contains(&seats(&[])));
+    game.players[0].position[0] = 8.;
+    game.sync_peers();
+    let returned = packets();
+    assert!(returned.contains(&link(rider)));
+    assert!(returned.contains(&seats(&[rider])));
+    game.shutdown();
+}

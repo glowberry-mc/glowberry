@@ -847,27 +847,25 @@ impl Game {
             return;
         }
 
+        let entity_id = player.entity_id;
         let body = encode(&play::SetEquipment {
-            entity_id: player.entity_id,
+            entity_id,
             slots: &equipment,
         });
-        for observer in self
-            .players
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| *i != index)
-            .map(|(_, p)| p)
-        {
+        for observer in self.players.iter().filter(|p| p.peers.contains(&entity_id)) {
             observer.send_bytes(body.clone());
         }
     }
 
     pub(super) fn sync_player_use(&self, index: usize) {
         let player = &self.players[index];
-        self.broadcast(&play::SetEntityData {
-            entity_id: player.entity_id,
-            values: &player.hands_metadata(),
-        });
+        self.broadcast_player(
+            player.entity_id,
+            encode(&play::SetEntityData {
+                entity_id: player.entity_id,
+                values: &player.hands_metadata(),
+            }),
+        );
     }
 
     pub(super) fn arrow_stuck_in_player(&mut self, index: usize, stuck: bool, burning: bool) {

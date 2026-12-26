@@ -615,8 +615,7 @@ impl Game {
             entity_id: player.entity_id,
             values: &player.shoulder_metadata(),
         });
-        player.send_bytes(packet.clone());
-        self.broadcast_entity(player.entity_id, packet);
+        self.broadcast_player(player.entity_id, packet);
     }
 
     pub(super) fn tick_shoulders(&mut self) {

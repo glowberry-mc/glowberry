@@ -365,6 +365,9 @@ fn others_never_see_the_command_in_an_item() {
     game.tick();
     assert!(shown(&mut bob, play::SetEquipment::ID), "the copied block");
     let mut carol = join_reader(&mut game, 3, "carol");
+    game.players[2].position = [2.5, -60., 0.5];
+    game.players[2].chunks.sent.insert(ChunkPos { x: 0, z: 0 });
+    game.sync_peers();
     assert!(shown(&mut carol, play::SetEquipment::ID), "on pairing");
     assert!(tells(game.players[0].inventory.main_hand()));
 

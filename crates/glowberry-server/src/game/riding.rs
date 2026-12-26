@@ -867,13 +867,26 @@ impl Game {
 
     pub(super) fn send_seats(&self, vehicle: i32) {
         let passengers: SmallVec<[_; 2]> = self.entities.links.riders(vehicle).collect();
-        self.broadcast_entity(
-            vehicle,
+        let seats = |passengers: &[i32]| {
             encode(&play::SetPassengers {
                 vehicle,
-                passengers: &passengers,
-            }),
-        );
+                passengers,
+            })
+        };
+        let mut full = None;
+        for viewer in self
+            .players
+            .iter()
+            .filter(|p| p.tracking.contains(&vehicle))
+        {
+            let known = |&id: &i32| super::leads::knows(&self.entities, viewer, id);
+            if passengers.iter().all(known) {
+                viewer.send_bytes(full.get_or_insert_with(|| seats(&passengers)).clone());
+            } else {
+                let seen: SmallVec<[_; 2]> = passengers.iter().copied().filter(known).collect();
+                viewer.send_bytes(seats(&seen));
+            }
+        }
     }
 
     fn dismounted(&mut self, vehicle: Slot, cause: Cause) {
