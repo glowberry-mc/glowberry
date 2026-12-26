@@ -587,13 +587,37 @@ impl Game {
         // One changed player can reveal a stationary peer in either direction.
         // With stable views only movement and periodic corrections need a scan.
         let mut refresh = false;
+        let count = self.players.len();
+        let mut all_paired = count > 1;
+        let mut range = super::items::broadcast_range(super::items::PLAYER_RANGE, percentage);
+        let (mut min_x, mut min_z) = (f64::INFINITY, f64::INFINITY);
+        let (mut max_x, mut max_z) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
         for player in &mut self.players {
-            if !player.credits_pending {
-                let [x, _, z] = player.position;
-                let view = ([x, z], player.view.radius, percentage);
-                refresh |= player.chunks.peer_view.replace(view) != Some(view);
+            if player.credits_pending {
+                all_paired = false;
+                continue;
+            }
+            let [x, _, z] = player.position;
+            let view = ([x, z], player.view.radius, percentage);
+            let previous = player.chunks.peer_view.replace(view);
+            refresh |= previous != Some(view);
+            if all_paired {
+                all_paired = player.peers.len() + 1 == count
+                    && previous.is_some_and(|([px, pz], _, _)| {
+                        ChunkPos::containing(px, pz) == ChunkPos::containing(x, z)
+                    });
+                range = range.min(f64::from(player.view.radius * 16));
+                min_x = min_x.min(x);
+                min_z = min_z.min(z);
+                max_x = max_x.max(x);
+                max_z = max_z.max(z);
             }
         }
+        // A change to sent chunks invalidates peer_view. If everyone stayed
+        // in their chunk, only distance can break an existing pairing. The
+        // diagonal bounds every pair, even when the corners are unoccupied.
+        let together =
+            all_paired && (max_x - min_x).powi(2) + (max_z - min_z).powi(2) <= range.powi(2);
         for i in 0..self.players.len() {
             let (before, rest) = self.players.split_at_mut(i);
             let (player, after) = rest.split_first_mut().unwrap();
@@ -601,6 +625,15 @@ impl Game {
                 continue;
             }
             let moved = player.needs_position_sync(self.ticks);
+            if together {
+                if moved {
+                    let position = player.position_sync();
+                    for viewer in before.iter().chain(after.iter()) {
+                        viewer.send_bytes(position.clone());
+                    }
+                }
+                continue;
+            }
             if !refresh && !moved {
                 continue;
             }

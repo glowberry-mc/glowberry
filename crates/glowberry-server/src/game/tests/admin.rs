@@ -738,3 +738,36 @@ fn peers_follow_each_view_and_retry_a_busy_connection() {
     assert!(left.contains(&packet::PLAYER_INFO_REMOVE));
     game.shutdown();
 }
+
+#[test]
+fn paired_players_can_lose_sight_within_a_chunk_or_across_its_edge() {
+    let (_dir, mut game, mut alice) = joined_game();
+    let mut bob = join_reader(&mut game, 2, "bob");
+    for player in &mut game.players {
+        player.view.radius = 2;
+        player.chunks.sent.insert(ChunkPos { x: 0, z: 0 });
+        player.chunks.sent.insert(ChunkPos { x: 2, z: 0 });
+    }
+    game.players[0].position = [8., 64., 0.];
+    game.players[1].position = [40., 64., 0.];
+    game.sync_peers();
+    assert_eq!(messages(&mut alice, out::ADD_ENTITY).len(), 1);
+    assert_eq!(messages(&mut bob, out::ADD_ENTITY).len(), 1);
+
+    // Both axes still fit the radius separately. The diagonal no longer does.
+    game.players[1].position[2] = 1.;
+    game.sync_peers();
+    assert_eq!(messages(&mut alice, out::REMOVE_ENTITIES).len(), 1);
+    assert_eq!(messages(&mut bob, out::REMOVE_ENTITIES).len(), 1);
+
+    game.players[1].position[0] = 32.;
+    game.sync_peers();
+    assert_eq!(messages(&mut alice, out::ADD_ENTITY).len(), 1);
+    assert_eq!(messages(&mut bob, out::ADD_ENTITY).len(), 1);
+    // Bob steps closer, into a chunk Alice has yet to receive.
+    game.players[1].position[0] = 31.;
+    game.sync_peers();
+    assert_eq!(messages(&mut alice, out::REMOVE_ENTITIES).len(), 1);
+    assert!(messages(&mut bob, out::REMOVE_ENTITIES).is_empty());
+    game.shutdown();
+}

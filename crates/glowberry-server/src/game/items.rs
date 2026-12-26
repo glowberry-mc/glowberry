@@ -423,6 +423,10 @@ fn riders_range(entities: &Entities, vehicle: i32) -> f64 {
     ranges.fold(0., f64::max)
 }
 
+pub(super) fn broadcast_range(range: f64, percentage: u16) -> f64 {
+    (range * f64::from(percentage) / 100.).floor()
+}
+
 /// Whether something heard of from this far away reaches a player, at
 /// `entity-broadcast-range-percentage` and within their view.
 pub(super) fn in_range(
@@ -431,8 +435,7 @@ pub(super) fn in_range(
     range: f64,
     percentage: u16,
 ) -> bool {
-    let range = (range * f64::from(percentage) / 100.).floor();
-    let range = range.min(f64::from(player.view.radius * 16));
+    let range = broadcast_range(range, percentage).min(f64::from(player.view.radius * 16));
     let [px, _, pz] = player.position;
     (x - px).powi(2) + (z - pz).powi(2) <= range.powi(2)
 }
