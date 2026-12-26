@@ -62,11 +62,11 @@ pub(crate) mod warden;
 mod witch;
 mod wither;
 
-use bytes::Bytes;
+use bytes::{Bytes, BytesMut};
 use glowberry_data::{Aabb, BlockState, EntityTypeId, StaticRegistry, SyncedRegistry, tags};
 use glowberry_nbt::Compound;
 use glowberry_protocol::{
-    Text, encode,
+    Clientbound, Text, WriteExt, encode,
     item::{Component, ComponentType, ComponentValue, ItemStack},
     packets::{
         block::{BlockPos, Hand},
@@ -1903,8 +1903,26 @@ impl Game {
                 });
                 let absolute =
                     ground != sync.on_ground() || moving && delta.iter().any(Result::is_err);
+                let rotate_head = !absolute && sync.angles[2] != angles[2];
+                let send_motion =
+                    sync.urgent() || !seated && distance_squared(sync.velocity, velocity) > 1.0e-7;
+
+                // Reserve only for packets we send. These are upper bounds with a
+                // five-byte entity id, including extended velocity scales.
+                let position = if absolute {
+                    44
+                } else if moving {
+                    15
+                } else if turning {
+                    9
+                } else {
+                    0
+                };
+                let capacity =
+                    position + usize::from(rotate_head) * 7 + usize::from(send_motion) * 17;
+                let mut bodies = MovementBodies(BytesMut::with_capacity(capacity));
                 let movement = if absolute {
-                    Some(encode(&play::EntityPositionSync {
+                    Some(bodies.encode(&play::EntityPositionSync {
                         entity_id: id,
                         path: play::PositionPath::Linear(pos),
                         yaw,
@@ -1915,7 +1933,7 @@ impl Game {
                 } else if moving {
                     match delta {
                         [Ok(dx), Ok(dy), Ok(dz)] if turning => {
-                            Some(encode(&play::MoveEntityPosRot {
+                            Some(bodies.encode(&play::MoveEntityPosRot {
                                 entity_id: id,
                                 delta: play::PositionDelta::Linear([dx, dy, dz]),
                                 yaw,
@@ -1923,7 +1941,7 @@ impl Game {
                                 on_ground: ground,
                             }))
                         }
-                        [Ok(dx), Ok(dy), Ok(dz)] => Some(encode(&play::MoveEntityPos {
+                        [Ok(dx), Ok(dy), Ok(dz)] => Some(bodies.encode(&play::MoveEntityPos {
                             entity_id: id,
                             delta: play::PositionDelta::Linear([dx, dy, dz]),
                             on_ground: ground,
@@ -1931,7 +1949,7 @@ impl Game {
                         _ => unreachable!("relative movement fits the wire"),
                     }
                 } else if turning {
-                    Some(encode(&play::MoveEntityRot {
+                    Some(bodies.encode(&play::MoveEntityRot {
                         entity_id: id,
                         yaw,
                         pitch,
@@ -1941,15 +1959,14 @@ impl Game {
                     None
                 };
                 updates.extend(movement);
-                if !absolute && sync.angles[2] != angles[2] {
-                    updates.push(encode(&play::RotateHead {
+                if rotate_head {
+                    updates.push(bodies.encode(&play::RotateHead {
                         entity_id: id,
                         head_yaw,
                     }));
                 }
-                let drifts = !seated && distance_squared(sync.velocity, velocity) > 1.0e-7;
-                if sync.urgent() || drifts {
-                    updates.push(encode(&play::SetEntityMotion {
+                if send_motion {
+                    updates.push(bodies.encode(&play::SetEntityMotion {
                         entity_id: id,
                         velocity,
                     }));
@@ -1969,6 +1986,18 @@ impl Game {
             self.broadcast_entity(id, body);
         }
         self.villager_birth_hearts(slot);
+    }
+}
+
+/// Only one mob's movement for one tick shares storage. A queued body
+/// cannot keep another mob's packets alive.
+struct MovementBodies(BytesMut);
+
+impl MovementBodies {
+    fn encode<P: Clientbound>(&mut self, packet: &P) -> Bytes {
+        self.0.put_varint(P::ID);
+        packet.write(&mut self.0);
+        self.0.split().freeze()
     }
 }
 
