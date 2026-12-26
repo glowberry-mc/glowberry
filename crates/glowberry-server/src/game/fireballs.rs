@@ -288,7 +288,7 @@ impl Game {
             entity_id: id,
             velocity: fireball.velocity,
         });
-        let position = position_sync(id, fireball.pos, fireball.rotation, false);
+        let position = position_sync(id, fireball.pos, fireball.rotation, fireball.on_ground);
         self.broadcast_entity(id, motion);
         self.broadcast_entity(id, position);
         self.dull_thud(at);

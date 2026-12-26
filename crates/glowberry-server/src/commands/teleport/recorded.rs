@@ -35,19 +35,7 @@ const TURNING: [&str; 10] = [
 ];
 
 /// These don't remember whether they were on the ground.
-const AIRBORNE: [&str; 11] = [
-    "cloud",
-    "fangs",
-    "ominous",
-    "frame",
-    "glow_frame",
-    "painting",
-    "snowball",
-    "pearl",
-    "fireball",
-    "wind_charge",
-    "firework",
-];
+const AIRBORNE: [&str; 4] = ["ominous", "frame", "glow_frame", "painting"];
 
 /// Everything that rides in a layout. Glowberry seats riders as the command
 /// runs. Vanilla does it on the next tick, before anyone is told.

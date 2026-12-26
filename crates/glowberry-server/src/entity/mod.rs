@@ -195,6 +195,7 @@ pub struct Fangs {
     pub yaw: f32,
     pub owner: u128,
     pub warmup: i32,
+    pub on_ground: bool,
     pub saved: saved::SavedFields,
 }
 
@@ -911,16 +912,18 @@ impl Entities {
             TNT => self.tnt(slot).on_ground,
             FRAMES => self.frame(slot).on_ground,
             PAINTINGS => self.painting(slot).on_ground,
-            FANGS | OMINOUS_ITEMS => false,
+            OMINOUS_ITEMS => false,
+            FANGS => self.fangs(slot).on_ground,
             CRYSTALS => self.crystal(slot).on_ground,
             CARTS => self.cart(slot).on_ground,
             BOATS => self.boat(slot).on_ground,
-            CLOUDS => false,
+            CLOUDS => self.cloud(slot).on_ground,
             STANDS => self.stand(slot).grounded(),
             PROPS => self.prop(slot).is(prop::flag::GROUNDED),
             CUSHIONS => self.cushion(slot).on_ground,
             BOBBERS => self.bobber(slot).grounded(),
-            FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES | EYES => false,
+            FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => self.fireball(slot).on_ground,
+            EYES => false,
             _ => self.mob(slot).on_ground,
         }
     }
@@ -1620,14 +1623,12 @@ impl Entities {
             PROPS => self.prop_mut(slot).set(prop::flag::GROUNDED, true),
             CUSHIONS => self.cushion_mut(slot).on_ground = true,
             CRYSTALS => self.crystal_mut(slot).on_ground = true,
-            FIREBALLS
-            | LARGE_FIREBALLS
-            | ICE_BALLS..=WIND_CHARGES
-            | EYES
-            | FANGS
-            | CLOUDS
-            | BOBBERS
-            | OMINOUS_ITEMS => {}
+            FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => {
+                self.fireball_mut(slot).on_ground = true
+            }
+            CLOUDS => self.cloud_mut(slot).on_ground = true,
+            FANGS => self.fangs_mut(slot).on_ground = true,
+            EYES | BOBBERS | OMINOUS_ITEMS => {}
             _ => self.mob_mut(slot).on_ground = true,
         }
     }

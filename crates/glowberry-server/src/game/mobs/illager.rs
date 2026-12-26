@@ -369,6 +369,7 @@ impl Game {
                     yaw: yaw.to_degrees() as f32,
                     owner,
                     warmup,
+                    on_ground: false,
                     saved: Default::default(),
                 });
                 self.next_entity_id += 1;
