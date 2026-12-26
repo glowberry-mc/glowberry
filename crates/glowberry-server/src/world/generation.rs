@@ -878,6 +878,10 @@ impl glowberry_structures::Terrain for FlatGenerator {
         flat_generation(self.height).max_y
     }
 
+    fn column_bottom(&self) -> i32 {
+        self.height.min_y
+    }
+
     fn column(&self, _: i32, _: i32) -> Box<[Estimate]> {
         FlatGenerator::column(self)
     }

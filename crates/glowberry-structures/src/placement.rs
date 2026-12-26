@@ -62,6 +62,10 @@ pub trait Terrain {
     fn top_y(&self) -> i32 {
         glowberry_features::value::OVERWORLD.max_y
     }
+    /// A flat world's layers can start below its generation range.
+    fn column_bottom(&self) -> i32 {
+        self.min_y()
+    }
     /// The terrain's estimate of a whole column, from the bottom of the
     /// world up.
     fn column(&self, x: i32, z: i32) -> Box<[Estimate]>;

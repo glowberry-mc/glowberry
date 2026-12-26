@@ -61,6 +61,16 @@ fn a_command_block_sends_snbt_text_to_its_viewer() {
 }
 
 #[test]
+fn a_fossil_replaces_the_flat_world_floor() {
+    let mut replay = open();
+    assert_eq!(
+        count(&mut replay, "place structure nether_fossil 24 -60 24"),
+        1
+    );
+    assert!(is(&mut replay, "block 24 -61 16 bone_block"));
+}
+
+#[test]
 fn only_a_strict_fill_leaves_sand_hanging() {
     let mut replay = open();
     assert_eq!(count(&mut replay, "fill 4 -50 4 6 -50 6 sand strict"), 9);
