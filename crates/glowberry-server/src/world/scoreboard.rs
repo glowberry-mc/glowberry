@@ -3,7 +3,7 @@
 use bytes::Bytes;
 use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::{encode, packets::scoreboard as wire};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use uuid::Uuid;
 
 const FILE: &str = "data/minecraft/scoreboard.dat";
@@ -172,6 +172,15 @@ impl Board {
         let Some(Tag::List(scores)) = self.extra.remove("PlayerScores") else {
             return;
         };
+        // Match objective() even when the file repeats a name or omits it.
+        let mut objectives = HashMap::new();
+        if !scores.is_empty() {
+            for (id, objective) in self.objectives.iter().enumerate() {
+                if let Some(name) = objective.str("Name") {
+                    objectives.entry(name).or_insert(id);
+                }
+            }
+        }
         let mut unused = Vec::new();
         for tag in scores.into_vec() {
             let Some(mut entry) = tag.into_compound() else {
@@ -181,7 +190,7 @@ impl Board {
                 unused.push(Tag::compound(entry));
                 continue;
             }
-            let Some(id) = entry.str("Objective").and_then(|s| self.objective(s)) else {
+            let Some(&id) = entry.str("Objective").and_then(|s| objectives.get(s)) else {
                 tracing::warn!(holder=?entry.str("Name"), objective=?entry.str("Objective"), "skipping score with missing objective");
                 unused.push(Tag::compound(entry));
                 continue;
@@ -235,14 +244,9 @@ impl Board {
             data.insert("DisplaySlots", self.slots.clone());
             data.insert(
                 "Teams",
-                self.teams
-                    .iter()
-                    .enumerate()
-                    .map(|(id, t)| {
-                        Tag::compound(t.data.clone().with(
-                            "Players",
-                            self.members(id).map(Tag::string).collect::<Vec<_>>(),
-                        ))
+                self.teams_with_members(Tag::string)
+                    .map(|(team, players)| {
+                        Tag::compound(team.data.clone().with("Players", players))
                     })
                     .collect::<Vec<_>>(),
             );
@@ -321,6 +325,20 @@ impl Board {
             rule_a != CollisionRule::PushOtherTeams && rule_b != CollisionRule::PushOtherTeams
         }
     }
+    /// Visit teams in registration order, keeping the membership map's name order.
+    pub(crate) fn teams_with_members<'a, T>(
+        &'a self,
+        member: impl Fn(&'a str) -> T,
+    ) -> impl Iterator<Item = (&'a Team, Vec<T>)> {
+        let mut groups: Vec<Vec<T>> = (0..self.teams.len()).map(|_| Vec::new()).collect();
+        for (name, &id) in &self.membership {
+            if let Some(group) = groups.get_mut(id) {
+                group.push(member(name));
+            }
+        }
+        self.teams.iter().zip(groups)
+    }
+
     pub fn members(&self, id: usize) -> impl Iterator<Item = &str> {
         self.membership
             .iter()

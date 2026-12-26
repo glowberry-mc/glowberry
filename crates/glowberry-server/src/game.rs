@@ -1400,8 +1400,8 @@ impl Game {
         player.send(&play::PlayerInfoAdd(&entries));
         self.broadcast(&play::PlayerInfoAdd(&[player.list_entry()]));
         let board = self.world.board();
-        for (id, team) in board.teams.iter().enumerate() {
-            player.send_bytes(team.packet(Some(&board.members(id).collect::<Vec<_>>())));
+        for (team, members) in board.teams_with_members(std::convert::identity) {
+            player.send_bytes(team.packet(Some(&members)));
         }
         for id in 0..board.objectives.len() {
             if board.visible(id) {
