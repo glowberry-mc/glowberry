@@ -1,0 +1,12 @@
+plot visible effects
+watch 8 79 8 8 79 8
+cmd summon pig 8.5 80 8.5 {NoAI:1b}
+tick 2
+cmd effect give @e[name=!Bob] speed 61
+cmd effect give @e[name=!Bob] luck infinite
+cmd effect give @e[name=!Bob] haste 31
+cmd effect give @e[name=!Bob] haste 1 1
+cmd effect give @e[name=!Bob] jump_boost 1
+cmd effect give @e[name=!Bob] strength 2
+cmd effect give @e[name=!Bob] strength 1 1
+tick 1221

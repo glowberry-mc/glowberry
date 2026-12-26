@@ -193,6 +193,7 @@ plots piglins piglins GLOWBERRY_PIGLIN_TRACE piglins_match_vanilla
 add steps 'tools/mob-probe/run.sh $D steps' 'GLOWBERRY_STEP_TRACE=$D' tests::footsteps
 # Scripts, one recording for each file in a folder
 script() { add "$1" "tools/mob-probe/run.sh \$D script \$repo/tools/mob-probe/$1/*.txt" "$2=\$D" "$1_match_vanilla"; }
+add status 'tools/mob-probe/run.sh $D script $repo/tools/mob-probe/{status,punch,short-ids}.txt' 'GLOWBERRY_STATUS_TRACE=$D' 'status_resends projectile_punches short_item_ids'
 script stands GLOWBERRY_STAND_TRACE
 script cubes GLOWBERRY_CUBE_TRACE
 script springs GLOWBERRY_SPRING_TRACE

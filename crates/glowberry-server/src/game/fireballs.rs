@@ -24,7 +24,7 @@ use super::{
 use crate::{
     block::flags,
     entity::{
-        LARGE_FIREBALLS, Slot, WIND_CHARGES,
+        FIREBALLS, LARGE_FIREBALLS, Slot, WIND_CHARGES,
         current::Immersion,
         fireball::{self, Blast, Fireball},
         intersects,
@@ -249,23 +249,30 @@ impl Game {
 
     pub(super) fn deflect_fireball(&mut self, index: usize, id: i32) -> bool {
         let Some(slot) = self.entities.by_id(id).filter(|&slot| {
-            matches!(slot.pool(), LARGE_FIREBALLS | WIND_CHARGES)
-                && EntityTypeId::from_name(self.entities.fireball(slot).name())
-                    .is_some_and(|ty| tags::entity_type::REDIRECTABLE_PROJECTILE.contains(ty.0))
+            slot.pool() == FIREBALLS
+                || matches!(slot.pool(), LARGE_FIREBALLS | WIND_CHARGES)
+                    && EntityTypeId::from_name(self.entities.fireball(slot).name())
+                        .is_some_and(|ty| tags::entity_type::REDIRECTABLE_PROJECTILE.contains(ty.0))
         }) else {
             return false;
         };
         let player = &self.players[index];
         let fireball = self.entities.fireball_mut(slot);
-        if fireball
-            .thrown
-            .is_some_and(|kind| fireball.flight_ticks < kind.unturnable_ticks())
-            || player.game_mode == GameMode::Spectator
+        if player.game_mode == GameMode::Spectator
             || player.vitals.is_dead()
             || fireball.removed
             || !player.tracking.contains(&id)
             || !player.reaches(fireball.hitbox())
         {
+            return true;
+        }
+        let at = player.position;
+        if slot.pool() == FIREBALLS
+            || fireball
+                .thrown
+                .is_some_and(|kind| fireball.flight_ticks < kind.unturnable_ticks())
+        {
+            self.dull_thud(at);
             return true;
         }
         let (sy, cy) = f64::from(player.yaw).to_radians().sin_cos();
@@ -284,6 +291,7 @@ impl Game {
         let position = position_sync(id, fireball.pos, fireball.rotation, false);
         self.broadcast_entity(id, motion);
         self.broadcast_entity(id, position);
+        self.dull_thud(at);
         true
     }
 

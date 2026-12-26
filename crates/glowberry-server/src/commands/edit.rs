@@ -472,7 +472,13 @@ fn announce(game: &mut Game, pos: BlockPos) {
 
 fn block_argument(ctx: &Context<'_>) -> (BlockState, Option<Box<Compound>>) {
     match ctx.get("block") {
-        Some(Argument::BlockState(state, data)) => (*state, data.clone()),
+        Some(Argument::BlockState(state, data)) => {
+            let mut data = data.clone();
+            if let Some(data) = &mut data {
+                arguments::item_names(data);
+            }
+            (*state, data)
+        }
         _ => unreachable!(),
     }
 }

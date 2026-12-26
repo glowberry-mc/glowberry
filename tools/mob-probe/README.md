@@ -607,6 +607,13 @@ GLOWBERRY_THROW_TRACE="$work" cargo test -p glowberry-server impacts_match_vanil
 The [spawn probe](../spawn-probe/README.md#pearls-and-special-spawns) uses
 the same fixture to count chicks, endermites and experience.
 
+## Effect updates, punches and item data
+
+The `status` replay runs three scripts with two players. It checks effect
+packets as doses tick down on one player and a nearby pig, compares attack
+sounds without their random seed and checks the contents of a chest and
+dropped items created with short names in commands.
+
 ## Potions
 
 ```sh

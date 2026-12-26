@@ -323,20 +323,23 @@ impl Game {
     fn status_packet(&self, target: Living, change: Change) {
         // Vanilla sends effect packets to the affected player's own connection.
         // Other clients see the synced particle list and shared flags.
-        let id = match &change {
-            Change::Updated(packet) => EffectId(packet.effect_id as u8),
-            Change::Removed(id) => *id,
+        let changed = match &change {
+            Change::Resend(_) => None,
+            Change::Updated(packet) => Some(EffectId(packet.effect_id as u8)),
+            Change::Removed(id) => Some(*id),
         };
-        if let Living::Mob(slot) = target {
+        if let (Living::Mob(slot), Some(id)) = (target, changed) {
             let mob = self.entities.mob(slot);
             mob.effect_attributes(AttributeUpdate::Effect(id), |body| {
                 self.broadcast_entity(mob.id, body)
             });
         } else if let Living::Player(index) = target {
             let player = &self.players[index];
-            player.send_effect_attributes(AttributeUpdate::Effect(id));
+            if let Some(id) = changed {
+                player.send_effect_attributes(AttributeUpdate::Effect(id));
+            }
             match change {
-                Change::Updated(packet) => player.send(&packet),
+                Change::Updated(packet) | Change::Resend(packet) => player.send(&packet),
                 Change::Removed(id) => player.send(&play::RemoveMobEffect {
                     entity_id: player.entity_id,
                     effect_id: i32::from(id.0),
@@ -446,10 +449,12 @@ impl Game {
         }
         let entity_id = target.id(self);
         let changes = target.effects(self).tick(entity_id);
-        if !changes.is_empty() {
-            for change in changes {
-                self.status_packet(target, change);
-            }
+        let mut changed = false;
+        for change in changes {
+            changed |= !matches!(change, Change::Resend(_));
+            self.status_packet(target, change);
+        }
+        if changed {
             self.fit_vitals(target);
             self.effect_metadata_changed(target, None);
         }

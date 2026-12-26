@@ -3674,6 +3674,7 @@ pub(crate) mod tests {
     mod signed_chat;
     mod springs;
     mod stands;
+    mod status;
     pub(super) mod storage;
     mod streams;
     mod structure_blocks;

@@ -1670,6 +1670,72 @@ fn encode_custom_data_predicates(tag: &mut Tag) -> Result<(), CommandError> {
     Ok(())
 }
 
+/// Expand command shorthand before the lossless stack reader compares a
+/// component with its saved form. Leave unrelated NBT, including custom data, alone.
+pub(super) fn item_names(data: &mut Compound) {
+    for key in ["Item", "item", "Book"] {
+        if let Some(item) = data.compound_mut(key) {
+            stack_names(item);
+        }
+    }
+    if let Some(Tag::List(items)) = data.get_mut("Items") {
+        for item in items.iter_mut().filter_map(Tag::as_compound_mut) {
+            stack_names(item);
+        }
+    }
+    if let Some(gear) = data.compound_mut("equipment") {
+        for (_, item) in gear.iter_mut() {
+            if let Some(item) = item.as_compound_mut() {
+                stack_names(item);
+            }
+        }
+    }
+}
+
+fn stack_names(stack: &mut Compound) {
+    let Some(parts) = stack.compound_mut("components") else {
+        return;
+    };
+    for (key, mut value) in std::mem::take(parts) {
+        let name = key.strip_prefix('!').unwrap_or(&key);
+        let Some(ty) = ComponentType::from_name(&normalise_id(name)) else {
+            parts.insert(key, value);
+            continue;
+        };
+        if key.starts_with('!') {
+            parts.insert(format!("!{}", ty.name()), value);
+            continue;
+        }
+        match (ty.name(), &mut value) {
+            ("minecraft:bundle_contents" | "minecraft:charged_projectiles", Tag::List(items)) => {
+                for item in items.iter_mut().filter_map(Tag::as_compound_mut) {
+                    stack_names(item);
+                }
+            }
+            ("minecraft:container", Tag::List(entries)) => {
+                for item in entries
+                    .iter_mut()
+                    .filter_map(Tag::as_compound_mut)
+                    .filter_map(|e| e.compound_mut("item"))
+                {
+                    stack_names(item);
+                }
+            }
+            ("minecraft:use_remainder", Tag::Compound(item)) => stack_names(item),
+            _ => {
+                parts.insert(ty.name(), value);
+                continue;
+            }
+        }
+        if let Some(full) = ty.canonical_nbt(&value)
+            && spells_out(&value, &full)
+        {
+            value = full;
+        }
+        parts.insert(ty.name(), value);
+    }
+}
+
 /// Parses a vanilla `minecraft:item_stack` argument such as `diamond_sword` or
 /// `diamond_sword[minecraft:damage=5,!minecraft:attribute_modifiers]`.
 pub(super) fn parse_item_stack(reader: &mut Cursor<'_>) -> Result<ItemStack, CommandError> {
