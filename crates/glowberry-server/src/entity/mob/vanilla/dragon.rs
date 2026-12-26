@@ -726,6 +726,10 @@ pub(super) static DRAGON: MobType = MobType {
             boxes: |mob| mind(mob).boxes(),
         }),
         shakes_off_effects: true,
+        bottled_cloud: Some((
+            "minecraft:dragon_breath",
+            "minecraft:item.bottle.fill_dragonbreath",
+        )),
         voice_volume: 5.,
         fire_immune: true,
         holds_breath: Some(|_| true),

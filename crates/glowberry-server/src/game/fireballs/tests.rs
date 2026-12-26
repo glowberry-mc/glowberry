@@ -543,7 +543,7 @@ fn in_flight_save_and_cleanup() {
         ball.velocity = [0., -1., 0.];
         game.tick_fireball(slot);
         let ball = game.entities.fireball(slot);
-        expected.push((ball.uuid, ball.thrown, ball.pos, ball.velocity));
+        expected.push((ball.uuid, ball.thrown(), ball.pos, ball.velocity));
     }
     game.shutdown();
 
@@ -566,7 +566,7 @@ fn in_flight_save_and_cleanup() {
         let slot = game.entities.at(index);
         let ball = game.entities.fireball(slot);
         assert_eq!(ball.owner, uuid.as_u128());
-        assert!(expected.contains(&(ball.uuid, ball.thrown, ball.pos, ball.velocity)));
+        assert!(expected.contains(&(ball.uuid, ball.thrown(), ball.pos, ball.velocity)));
         game.tick_fireball(slot);
         assert!(game.entities.fireball(slot).removed);
     }

@@ -300,6 +300,9 @@ impl Game {
                     }
                     push(&mut orb.velocity, impact.impulse);
                 }
+                _ if !wind && self.entities.is_guided(slot) && !self.entities.removed(slot) => {
+                    self.break_guided(slot, true);
+                }
                 _ if slot.is_fixture() && !wind && affect_items => {
                     let blow = self.blow_by(cause, Force::Shove);
                     self.knock(slot, blow);

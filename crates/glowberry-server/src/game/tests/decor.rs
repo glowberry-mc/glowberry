@@ -55,8 +55,6 @@ const CRITERIA: [&str; 3] = [
     "player_hurt_entity",
     "player_killed_entity",
 ];
-/// Glowberry doesn't have this yet.
-const MISSING: &str = "cmd summon shulker_bullet";
 /// Commands whose results are another matter: the console clears up with some
 /// and the rest are about mobs that stand in for shooters.
 const UNCOUNTED: [&str; 10] = [
@@ -279,8 +277,6 @@ struct Replay {
     found: Option<Option<Compound>>,
     faults: Vec<String>,
     leaving: Vec<usize>,
-    /// While something Glowberry lacks is in the plot.
-    absent: bool,
     /// What each of vanilla's labels is on.
     labels: BTreeMap<String, String>,
     /// Vanilla's labels for what this doesn't follow.
@@ -326,7 +322,6 @@ impl Replay {
             found: None,
             faults: Vec::new(),
             leaving: Vec::new(),
-            absent: false,
             labels: BTreeMap::new(),
             strangers: BTreeSet::new(),
             joined: false,
@@ -731,7 +726,6 @@ impl Replay {
         self.game_tick();
         self.ids.retain(|name, _| !name.starts_with('e'));
         self.strangers.clear();
-        self.absent = false;
         self.watched = None;
         self.shown = Default::default();
         self.seats = Default::default();
@@ -997,11 +991,6 @@ impl Replay {
         let mut ours = std::mem::take(&mut self.seen);
         let mut faults = Vec::new();
         self.check_counts(lines, &mut faults);
-        self.absent |= step.starts_with(MISSING);
-        if self.absent {
-            self.absent = !step.starts_with("cmd kill @e[type=!player]");
-            return;
-        }
         // How long a drop lasts in a fire is down to luck.
         let burning = ["fire strict", "lava strict", "lightning_bolt"]
             .iter()

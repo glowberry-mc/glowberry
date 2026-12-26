@@ -462,7 +462,7 @@ impl Game {
         self.next_entity_id += 1;
         ball.owner = mob.uuid.as_u128();
         ball.owner_id = mob.id;
-        ball.thrown = Some(projectile::Thrown::Spit);
+        ball.throw(projectile::Thrown::Spit);
         ball.velocity = projectile::launch(dir, 1.5, 10., &mut self.rng);
         ball.rotation = projectile::angles(ball.velocity);
         let mob = self.entities.mob_mut(slot);

@@ -58,9 +58,10 @@ impl Common {
                 ARROWS => entities.arrow(slot).fire > 0,
                 FIREBALLS | LARGE_FIREBALLS => {
                     let ball = entities.fireball(slot);
-                    ball.thrown.is_none()
+                    !ball.guided()
+                        && ball.thrown().is_none()
                         && ball
-                            .blast
+                            .blast()
                             .is_none_or(|blast| matches!(blast, Blast::Fireball(_)))
                 }
                 _ => false,

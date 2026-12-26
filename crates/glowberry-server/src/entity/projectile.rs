@@ -95,6 +95,10 @@ pub const TYPES: &[ProjectileType] = &[
         pool: super::LARGE_FIREBALLS,
     },
     ProjectileType {
+        name: fireball::BULLET_NAME,
+        pool: super::LARGE_FIREBALLS,
+    },
+    ProjectileType {
         name: fireball::BREATH_NAME,
         pool: super::LARGE_FIREBALLS,
     },

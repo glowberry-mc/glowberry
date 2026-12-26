@@ -241,17 +241,22 @@ impl Game {
     pub(super) fn sync_cloud(&self, slot: Slot, viewers: bool) {
         let cloud = self.entities.cloud(slot);
         if viewers && !cloud.removed && (!cloud.waiting() || cloud.age == 1) {
-            self.broadcast_entity(
-                cloud.id,
-                encode(&play::SetEntityData {
-                    entity_id: cloud.id,
-                    values: &[
-                        (play::CLOUD_RADIUS, EntityData::Float(cloud.radius)),
-                        (play::CLOUD_WAITING, EntityData::Bool(cloud.waiting())),
-                    ],
-                }),
-            );
+            self.send_cloud_size(slot);
         }
+    }
+
+    pub(super) fn send_cloud_size(&self, slot: Slot) {
+        let cloud = self.entities.cloud(slot);
+        self.broadcast_entity(
+            cloud.id,
+            encode(&play::SetEntityData {
+                entity_id: cloud.id,
+                values: &[
+                    (play::CLOUD_RADIUS, EntityData::Float(cloud.radius)),
+                    (play::CLOUD_WAITING, EntityData::Bool(cloud.waiting())),
+                ],
+            }),
+        );
     }
 }
 
