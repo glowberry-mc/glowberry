@@ -84,8 +84,7 @@ impl Compression {
     }
 }
 
-/// Reusable chunk compressor that keeps its deflate state across consecutive
-/// chunk saves instead of allocating a fresh ~256 KiB compressor per chunk.
+/// Allocates deflate state on the first write and reuses it across chunk saves.
 pub struct Compressor {
     scheme: Compression,
     zlib: Option<Compress>,
@@ -93,9 +92,7 @@ pub struct Compressor {
 
 impl Compressor {
     pub fn new(scheme: Compression) -> Self {
-        let zlib = matches!(scheme, Compression::Deflate)
-            .then(|| Compress::new(flate2::Compression::default(), true));
-        Self { scheme, zlib }
+        Self { scheme, zlib: None }
     }
 
     pub fn scheme(&self) -> Compression {
@@ -103,9 +100,12 @@ impl Compressor {
     }
 
     pub fn compress(&mut self, data: &[u8]) -> Vec<u8> {
-        let Some(zlib) = &mut self.zlib else {
+        if self.scheme != Compression::Deflate {
             return self.scheme.compress(data);
-        };
+        }
+        let zlib = self
+            .zlib
+            .get_or_insert_with(|| Compress::new(flate2::Compression::default(), true));
         zlib.reset();
         let mut out = Vec::with_capacity((data.len() / 2).max(64));
         let mut consumed = 0;
