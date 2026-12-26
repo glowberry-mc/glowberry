@@ -541,7 +541,7 @@ fn distinct<T>(test: &Tag, values: &[T], matches: impl Fn(&Tag, &T) -> bool) -> 
 }
 
 impl Event<'_> {
-    pub(super) fn matches(&self, game: &Game, index: usize, test: Option<&Compound>) -> bool {
+    pub(super) fn matches(&self, game: &Game, index: usize, test: tree::Conditions) -> bool {
         let check = Check {
             game,
             index,
@@ -549,7 +549,16 @@ impl Event<'_> {
         };
         // All as one roll, so that one part being stopped fails it whole.
         let passes = tables::limited(|| {
-            Ok(test.is_none_or(|test| test.iter().all(|(key, value)| check.field(key, value))))
+            Ok(match test {
+                tree::Conditions::Always => true,
+                tree::Conditions::Structure(id) => {
+                    let [x, y, z] = game.players[index].position.map(|n| n.floor() as i32);
+                    game.world.inside_structure(BlockPos::new(x, y, z), id)
+                }
+                tree::Conditions::Predicate(ref test) => {
+                    test.iter().all(|(key, value)| check.field(key, value))
+                }
+            })
         });
         passes == Ok(true)
     }

@@ -26,6 +26,7 @@ pub(crate) struct Root {
     victims: Span<Trigger>,
     recipes: Span<Span<Listener>>,
     predicates: Span<Span<u8>>,
+    structures: Span<Str>,
 }
 
 #[repr(C)]
@@ -70,14 +71,28 @@ struct Trigger {
 pub struct Listener {
     pub advancement: u16,
     pub criterion: u16,
-    predicate: u32,
+    // One-based indices. At most one can be set, and there are fewer
+    // than u16::MAX criteria across the whole image.
+    predicate: u16,
+    structure: u16,
+}
+
+pub enum Conditions {
+    Always,
+    Structure(&'static str),
+    Predicate(Compound),
 }
 
 type Index = BTreeMap<String, Vec<Listener>>;
 
+enum SubjectKey<'a> {
+    Indexed(&'a str, bool),
+    Structure(&'a str),
+}
+
 /// Only a mandatory, single id can rule out a listener. Tags, alternatives
 /// and inverted predicates stay in the generic list. A lone id needs no NBT.
-fn subject_key<'a>(trigger: &str, conditions: &'a serde_json::Value) -> Option<(&'a str, bool)> {
+fn subject_key<'a>(trigger: &str, conditions: &'a serde_json::Value) -> Option<SubjectKey<'a>> {
     let subject = match trigger {
         "minecraft:location" => &conditions["player"],
         "minecraft:player_killed_entity" => &conditions["entity"],
@@ -91,11 +106,19 @@ fn subject_key<'a>(trigger: &str, conditions: &'a serde_json::Value) -> Option<(
     let id = if trigger == "minecraft:location" {
         let location = &properties["minecraft:location"];
         exact &= location.as_object()?.len() == 1;
+        if exact
+            && subject.as_object()?.len() == 3
+            && let Some(id) = location["structures"].as_str()
+            && !id.starts_with('#')
+            && glowberry_nbt::mutf8::encoded_len(id) <= u16::MAX as usize
+        {
+            return Some(SubjectKey::Structure(id));
+        }
         location["biomes"].as_str()?
     } else {
         properties["minecraft:entity_type"].as_str()?
     };
-    (!id.starts_with('#')).then_some((id, exact))
+    (!id.starts_with('#')).then_some(SubjectKey::Indexed(id, exact))
 }
 
 pub(super) fn bake(
@@ -127,6 +150,7 @@ pub(super) fn bake(
     let recipe = |id: &str| book.binary_search(&ns(id).as_str()).ok();
     let mut items = vec![Vec::new(); StaticRegistry::get("minecraft:item").unwrap().entries.len()];
     let mut predicates = Vec::new();
+    let mut structures = Vec::new();
     for (i, file) in files.iter().enumerate() {
         let doc = source.json(&file.path)?;
         let invalid = || Error::new(format!("invalid advancement {}", file.id));
@@ -151,6 +175,7 @@ pub(super) fn bake(
                 advancement: i as u16,
                 criterion: checked(names.len())?,
                 predicate: 0,
+                structure: 0,
             };
             let id = name_ids.entry(name.clone()).or_insert_with(|| {
                 strings.push(out.str(name));
@@ -188,20 +213,27 @@ pub(super) fn bake(
                     continue;
                 }
             }
-            let listeners = if let Some((id, exact)) = subject_key(&trigger, c) {
-                let index = if trigger == "minecraft:location" {
-                    &mut biomes
-                } else {
-                    &mut victims
-                };
-                let list = index.entry(ns(id)).or_default();
-                if exact {
-                    list.push(listener);
+            let listeners = match subject_key(&trigger, c) {
+                Some(SubjectKey::Structure(id)) => {
+                    structures.push(out.str_shared(id));
+                    listener.structure = structures.len() as u16;
+                    triggers.entry(trigger).or_default().push(listener);
                     continue;
                 }
-                list
-            } else {
-                triggers.entry(trigger).or_default()
+                Some(SubjectKey::Indexed(id, exact)) => {
+                    let index = if trigger == "minecraft:location" {
+                        &mut biomes
+                    } else {
+                        &mut victims
+                    };
+                    let list = index.entry(ns(id)).or_default();
+                    if exact {
+                        list.push(listener);
+                        continue;
+                    }
+                    list
+                }
+                None => triggers.entry(trigger).or_default(),
             };
             if !c.is_null() {
                 let mut bytes = Vec::new();
@@ -210,7 +242,7 @@ pub(super) fn bake(
                 }
                 super::nbt::write_root(c, &mut bytes).ok_or_else(invalid)?;
                 predicates.push(out.slice_shared(&bytes));
-                listener.predicate = predicates.len() as u32;
+                listener.predicate = predicates.len() as u16;
             }
             listeners.push(listener);
         }
@@ -346,6 +378,7 @@ pub(super) fn bake(
             recipes: out.slice(&recipes),
             items: out.slice(&items),
             predicates: out.slice(&predicates),
+            structures: out.slice(&structures),
         },
         extra.slice(&deferred),
     ))
@@ -616,10 +649,16 @@ pub fn for_item(item: ItemId) -> impl Iterator<Item = &'static Listener> {
 
 impl Listener {
     /// Only decode a predicate after the player passes the progress check.
-    pub fn conditions(self) -> Option<Compound> {
-        let idx = self.predicate.checked_sub(1)?;
+    pub fn conditions(self) -> Conditions {
+        let Some(idx) = self.predicate.checked_sub(1) else {
+            let Some(i) = self.structure.checked_sub(1) else {
+                return Conditions::Always;
+            };
+            let r = root();
+            return Conditions::Structure(r.str(r.slice(r.structures)[i as usize]));
+        };
         let r = root();
-        Some(
+        Conditions::Predicate(
             read_network(
                 r.slice(r.slice(r.predicates)[idx as usize]),
                 Limits::network(),

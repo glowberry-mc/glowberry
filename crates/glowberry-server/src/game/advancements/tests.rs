@@ -656,7 +656,11 @@ fn effect_conditions_check_amplifier_remaining_ticks_and_particles() {
     commands::execute(&mut game, 0, "effect give @s speed 1 0");
     let matches = |test: Value| {
         let conditions = commands::json_to_nbt(&json!({"effects": {"minecraft:speed": test}}));
-        Event::default().matches(&game, 0, conditions.as_compound())
+        Event::default().matches(
+            &game,
+            0,
+            tree::Conditions::Predicate(conditions.into_compound().unwrap()),
+        )
     };
     assert!(matches(json!({
         "amplifier": 0, "duration": {"min": 20, "max": 20}, "ambient": false, "visible": true

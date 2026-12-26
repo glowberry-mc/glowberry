@@ -234,6 +234,39 @@ fn a_reload_replaces_everything_a_pack_supplies() {
 }
 
 #[test]
+fn reloading_structure_criteria_preserves_extra_location_checks() {
+    if !alone() {
+        return;
+    }
+    use serde_json::json;
+
+    let mut replay = open();
+    let mut reload = |location: serde_json::Value| {
+        let doc = json!({"criteria": {"enter": {
+            "trigger": "minecraft:location",
+            "conditions": {"player": {
+                "type": "minecraft:entity_properties", "entity": "this",
+                "predicate": {"minecraft:location": location}
+            }}
+        }}});
+        let files = [("data/t/advancement/visit.json".into(), doc.to_string())];
+        put(&world(&replay), "p", &files);
+        run(&mut replay, "reload");
+        let visit = tree::find("t:visit").unwrap();
+        tree::listeners("minecraft:location")
+            .iter()
+            .find(|l| l.advancement == visit)
+            .unwrap()
+            .conditions()
+    };
+    let simple = reload(json!({"structures": "t:castle"}));
+    assert!(matches!(simple, tree::Conditions::Structure("t:castle")));
+    let mixed = reload(json!({"structures": "t:castle", "dimension": "minecraft:the_nether"}));
+    assert!(matches!(mixed, tree::Conditions::Predicate(_)));
+    replay.game.shutdown();
+}
+
+#[test]
 fn a_broken_pack_changes_nothing_and_says_why() {
     if !alone() {
         return;
