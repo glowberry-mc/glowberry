@@ -633,8 +633,10 @@ fn editing_an_unresolved_component_replaces_only_its_saved_value() {
     };
     let original = ItemStack::from_nbt(&saved(
         kept.clone()
-            .with(name, missing)
-            .with("!minecraft:enchantments", 1),
+            .with(name, missing.clone())
+            .with("!minecraft:enchantments", 1)
+            .with("enchantments", missing)
+            .with("!enchantments", 1),
     ))
     .unwrap();
     let replacement = Component::Enchantments(Box::new([Enchantment { id: 0, level: 2 }]));

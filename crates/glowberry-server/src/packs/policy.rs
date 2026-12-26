@@ -141,15 +141,21 @@ fn leaves_generation_tags(path: &str) -> bool {
 pub fn applied(filter: &Filter) -> bool {
     filter.path.as_deref().is_some_and(|path| {
         registry_choices(path)
-            || ["recipe", "advancement", "function", "tags"]
-                .into_iter()
-                .chain(Definition::ALL.map(Definition::dir))
-                .chain(glowberry_data::registries::open_kinds())
-                .any(|kind| {
-                    path.strip_prefix('^')
-                        .and_then(|path| path.strip_prefix(kind))
-                        .is_some_and(|rest| rest.starts_with('/'))
-                })
+            || [
+                "recipe",
+                "advancement",
+                "function",
+                "tags",
+                "block_transformer",
+            ]
+            .into_iter()
+            .chain(Definition::ALL.map(Definition::dir))
+            .chain(glowberry_data::registries::open_kinds())
+            .any(|kind| {
+                path.strip_prefix('^')
+                    .and_then(|path| path.strip_prefix(kind))
+                    .is_some_and(|rest| rest.starts_with('/'))
+            })
     })
 }
 

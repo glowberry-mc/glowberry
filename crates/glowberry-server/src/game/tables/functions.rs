@@ -154,9 +154,7 @@ impl Stack {
             let Some(kind) = ComponentType::from_name(id) else {
                 return Ok(());
             };
-            let gone = format!("!{id}");
-            own.remove(id);
-            own.remove(&gone);
+            kind.forget(&mut own);
             let usual = self.stack.item().default_component(id);
             let usual = usual.map(|value| json_to_nbt(&value));
             match value {
@@ -169,7 +167,7 @@ impl Stack {
                     }
                 }
                 None if usual.is_some() => {
-                    own.insert(gone, Compound::new());
+                    own.insert(format!("!{id}"), Compound::new());
                 }
                 None => {}
             }
