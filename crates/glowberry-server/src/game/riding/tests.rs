@@ -28,6 +28,36 @@ fn world() -> TestWorld {
 }
 
 #[test]
+fn camel_seats_shift_for_animals_only_when_full() {
+    let dir = world();
+    let mut game = open_game(&dir.0);
+    load(&mut game, WEST);
+    for (riders, expected) in [
+        (&["cow"][..], &[13.][..]),
+        (&["pig", "cow"], &[13.2, 12.]),
+        (&["villager", "zombie"], &[13., 11.8]),
+    ] {
+        let passengers = riders
+            .iter()
+            .map(|&name| Tag::compound(Compound::new().with("id", name).with("NoAI", true)))
+            .collect::<Vec<_>>();
+        let nbt = Compound::new()
+            .with("NoAI", true)
+            .with("Passengers", passengers);
+        let root = game
+            .summon("minecraft:camel", [12.5, -60., 12.5], nbt)
+            .unwrap();
+        let camel = game.entities.mob(root);
+        let vehicle = Vehicle::of(root).unwrap();
+        for (i, &z) in expected.iter().enumerate() {
+            let id = game.entities.links.riders(camel.id).nth(i).unwrap();
+            let at = vehicle.seat(&game.entities, id);
+            assert!((at[2] - z).abs() < 1e-6, "{riders:?} {at:?}");
+        }
+    }
+}
+
+#[test]
 fn nested_riders_and_a_shared_knot_survive_a_chunk_crossing() {
     let dir = world();
     let mut game = open_game(&dir.0);
