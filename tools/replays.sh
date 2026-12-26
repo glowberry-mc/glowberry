@@ -313,6 +313,7 @@ add border "$scoreboard \$D border; $scoreboard \$D/extra border-extra; $scorebo
 add time-data "$scoreboard \$D time-data" 'GLOWBERRY_TIME_DATA_TRACE=$D/vanilla.tsv' time_and_data_get_match_vanilla
 add time-clocks "$scoreboard \$D time-clocks; $scoreboard \$D time-clocks-restart" 'GLOWBERRY_TIME_CLOCKS_TRACE=$D' time_clocks_match_vanilla
 add tags 'tools/datapack-probe/run.sh $D' 'GLOWBERRY_DATAPACK_PROBE=$D' '-p glowberry-protocol update_tags_match_vanilla'
+add pack-trades 'python3 tools/datapack-probe/trades.py $D' 'GLOWBERRY_PACK_TRADES=$D' pack_trades_match_vanilla
 add functions "$(modes 'python3 tools/datapack-probe/functions.py' 'run macros limits depth forks ticks loading levels high_levels bad_levels contexts queues pending long overflow_calls overflow_lines overflow_tags overflow_ifs'); $scoreboard \$D/trees functions" \
     'GLOWBERRY_FUNCTION_TRACE=$D' functions::tests
 add data "$(modes 'python3 tools/datapack-probe/data_commands.py' 'paths edits sources literals deep_values deep_joins deep_paths targets clients blocks entities0 entities1 entities2 entities3 compute compute_edges completions clear slots0 slots1 slots2 block_slots items dressed saddled carried air restart comparators0 comparators1 comparators2 comparators3'); $scoreboard \$D/trees data" \
