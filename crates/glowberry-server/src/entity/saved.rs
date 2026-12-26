@@ -139,15 +139,18 @@ impl EntityTree {
         let entity = StoredEntity::read_single(nbt, mobs)?;
         // Only simulate a stack if every pool supports riding. A known
         // standalone codec alone (such as a projectile) is insufficient.
-        if !matches!(
-            entity,
-            StoredEntity::Mob(_)
-                | StoredEntity::Cart(_)
-                | StoredEntity::Boat(_)
-                | StoredEntity::Stand(_)
-                | StoredEntity::Prop(_)
-                | StoredEntity::Cushion(_)
-        ) {
+        let primed = depth == 0 && matches!(entity, StoredEntity::Tnt(_));
+        if !primed
+            && !matches!(
+                entity,
+                StoredEntity::Mob(_)
+                    | StoredEntity::Cart(_)
+                    | StoredEntity::Boat(_)
+                    | StoredEntity::Stand(_)
+                    | StoredEntity::Prop(_)
+                    | StoredEntity::Cushion(_)
+            )
+        {
             return None;
         }
         let mut passengers = Vec::new();

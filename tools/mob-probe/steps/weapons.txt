@@ -1,0 +1,3 @@
+each skeleton stray bogged parched wither_skeleton piglin piglin_brute zombified_piglin pillager vindicator illusioner vex frostbite
+case weapon_%
+gear %
