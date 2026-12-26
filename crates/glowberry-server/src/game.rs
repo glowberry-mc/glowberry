@@ -1393,12 +1393,29 @@ impl Game {
             .send_all(&mut Player::sink(&player.out));
         player.send(&SetHeldSlot(player.inventory.selected() as i32));
 
-        // Tab list: everyone to the newcomer, the newcomer to everyone.
-        // Only those in the same dimension see each other in the world.
-        let mut entries: Vec<_> = self.all_players().map(Player::list_entry).collect();
-        entries.push(player.list_entry());
+        let message = Text::translate(
+            "multiplayer.player.joined",
+            [commands::display_name(self.world.board(), &player).into()],
+        )
+        .color("yellow");
+        // Only players already online hear the announcement. A guest handles
+        // it after the new player is available to its join hook.
+        if self.guest.is_none() {
+            self.announce(&message);
+        }
+        player.send(&play::PlayerPosition {
+            teleport_id: 1,
+            position: player.position,
+            yaw: player.yaw,
+            pitch: player.pitch,
+            relative_flags: 0,
+        });
+        let entries: Vec<_> = self.all_players().map(Player::list_entry).collect();
         player.send(&play::PlayerInfoAdd(&entries));
-        self.broadcast(&play::PlayerInfoAdd(&[player.list_entry()]));
+        let arrival = encode(&play::PlayerInfoAdd(&[player.list_entry()]));
+        player.send_bytes(arrival.clone());
+        self.all_players()
+            .for_each(|p| p.send_bytes(arrival.clone()));
         let board = self.world.board();
         for (id, team) in board.teams.iter().enumerate() {
             player.send_bytes(team.packet(Some(&board.members(id).collect::<Vec<_>>())));
@@ -1422,13 +1439,6 @@ impl Game {
             player.send_bytes(data);
         }
 
-        player.send(&play::PlayerPosition {
-            teleport_id: 1,
-            position: player.position,
-            yaw: player.yaw,
-            pitch: player.pitch,
-            relative_flags: 0,
-        });
         player.send(&play::GameEvent {
             kind: play::GameEventKind::LevelChunksLoadStart,
             param: 0.0,
@@ -1456,11 +1466,6 @@ impl Game {
             .guest
             .as_ref()
             .map(|_| (player.conn, player.uuid, player.name.clone()));
-        let message = Text::translate(
-            "multiplayer.player.joined",
-            [commands::display_name(self.world.board(), &player).into()],
-        )
-        .color("yellow");
         player.out.release_login();
         self.restore_pearls(&mut player);
         self.notices.send_with("players/joined", || {
@@ -1471,13 +1476,10 @@ impl Game {
         self.restore_vehicle(index);
         self.tick_advancements(index, true);
         self.publish_players();
-        if !guest_join
-            .is_some_and(|(conn, uuid, name)| self.guest_player_join(conn, uuid, &name, first_join))
+        if let Some((conn, uuid, name)) = guest_join
+            && !self.guest_player_join(conn, uuid, &name, first_join)
         {
-            self.broadcast(&play::SystemChat {
-                text: &message,
-                overlay: false,
-            });
+            self.announce(&message);
         }
     }
 
@@ -1801,10 +1803,7 @@ impl Game {
         )
         .color("yellow");
         if self.guest.is_none() || !self.guest_player_leave(player.conn) {
-            self.broadcast(&play::SystemChat {
-                text: &message,
-                overlay: false,
-            });
+            self.announce(&message);
         }
     }
 
@@ -1931,6 +1930,14 @@ impl Game {
             self.save_player(player);
         }
         self.players = players;
+    }
+
+    fn announce(&self, text: &Text) {
+        commands::log_message(text);
+        self.broadcast(&play::SystemChat {
+            text,
+            overlay: false,
+        });
     }
 
     /// Sends a packet to everyone online, in every dimension.

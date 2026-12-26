@@ -184,7 +184,7 @@ class Client:
                 return body
 
 
-def run(work, server):
+def run(work, server, plot=None, client_type=Client):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -231,7 +231,7 @@ allow-nether=true
                 if process.poll() is not None:
                     raise RuntimeError("startup failed")
                 try:
-                    return Client(port, name=name)
+                    return client_type(port, name=name)
                 except ConnectionRefusedError:
                     time.sleep(0.1)
             raise TimeoutError("startup")
@@ -253,6 +253,8 @@ allow-nether=true
                 time.sleep(0.2)
 
         try:
+            if plot:
+                return plot(connect, sync)
             record("pos_pos_same", lambda c, s, cmd: (
                 c.send_pos(0.5, -60.0, 0.5),
                 c.send_pos(0.5, -60.0, 0.5),

@@ -1957,6 +1957,12 @@ impl Game {
                 overlay: false,
             });
             let team = self.world.board().team(&player.name);
+            if team
+                .and_then(|t| t.data.str("DeathMessageVisibility"))
+                .is_none_or(|v| v == "always")
+            {
+                super::commands::log_message(&message);
+            }
             for viewer in self.all_players() {
                 let visible = team.is_none_or(|t| match t.data.str("DeathMessageVisibility") {
                     Some("never") => false,

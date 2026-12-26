@@ -2093,7 +2093,7 @@ fn feedback_from(game: &Game, source: Sender, name: &Text, text: Text) {
     send_feedback(game, kind, name, text);
 }
 
-fn log_message(text: &Text) {
+pub(super) fn log_message(text: &Text) {
     log_chat("System chat:", text);
 }
 

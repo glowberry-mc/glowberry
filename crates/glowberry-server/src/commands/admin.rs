@@ -814,7 +814,7 @@ fn set_difficulty(game: &mut Game, source: Sender, target: Difficulty) -> Result
     if game.world.difficulty() == target {
         return Err(CommandError::with_args(
             "commands.difficulty.failure",
-            [target.as_str().to_owned().into()],
+            [Text::translate(target.translation_key(), []).into()],
             None,
         ));
     }
