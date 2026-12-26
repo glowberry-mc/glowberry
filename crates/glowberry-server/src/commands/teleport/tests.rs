@@ -137,6 +137,18 @@ fn gliding_needs_wings_and_the_flag_and_survives_a_teleport() {
     let mob = game.entities.mob(flying);
     assert!(mob.gliding() && !mob.on_ground);
     assert!((mob.pos[1] - 184.98235999965667).abs() < 1e-10);
+    for _ in 2..20 {
+        game.tick_entities();
+    }
+    let still = game.entities.mob(still);
+    assert_eq!(still.pos, [11.5, 175., 1.5]);
+    assert_eq!(still.vel, [0., -0.5, 0.]);
+    assert_eq!(
+        still
+            .equipment("chest")
+            .integer_component("minecraft:damage", None),
+        Some(1)
+    );
 }
 
 #[test]
@@ -255,7 +267,7 @@ fn a_mob_moved_every_tick_is_never_shown_afresh() {
         game.tick();
         game.enter(Dimension::Overworld);
     }
-    // It is still drifting from how it was summoned.
+    // Clear the velocity it kept from the summon.
     console(&mut game, "tp @e[tag=moved] 4.5 -60 4.5");
     game.tick();
     game.enter(Dimension::Overworld);
