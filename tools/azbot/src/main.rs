@@ -567,6 +567,23 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
         }
         return Ok(());
     }
+    // Azalea can miss Spawn if the chunk is already loaded. Keep early Init
+    // handlers and deliver one Spawn from readiness, even across respawns.
+    match event {
+        Event::Spawn => Ok(()),
+        Event::Init => {
+            dispatch(bot.clone(), Event::Init, state.clone()).await?;
+            if let Err(error) = buckets::wait_for_spawn(&bot).await {
+                eprintln!("[{}] {error}", bot.username());
+                std::process::exit(1);
+            }
+            dispatch(bot, Event::Spawn, state).await
+        }
+        _ => dispatch(bot, event, state).await,
+    }
+}
+
+async fn dispatch(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     if state.survival {
         return survival(bot, event).await;
     }
@@ -1444,4 +1461,30 @@ async fn path(bot: Client, event: Event) -> eyre::Result<()> {
         _ => {}
     }
     Ok(())
+}
+
+#[tokio::test]
+async fn commands_start_from_init_even_if_spawn_is_missing_or_late() {
+    use azalea::{
+        client_chat::handler::SendChatKindEvent, ecs::message::Messages, entity::InLoadedChunk,
+    };
+
+    let mut world = azalea::ecs::world::World::new();
+    world.init_resource::<Messages<SendChatKindEvent>>();
+    let entity = world.spawn((Account::offline("alice"), InLoadedChunk)).id();
+    let bot = Client::new(entity, Arc::new(world.into()));
+    let state = State {
+        commands: vec!["list".into()],
+        ..Default::default()
+    };
+    for event in [Event::Init, Event::Spawn] {
+        handle(bot.clone(), event, state.clone()).await.unwrap();
+        assert_eq!(
+            bot.ecs
+                .read()
+                .resource::<Messages<SendChatKindEvent>>()
+                .len(),
+            1
+        );
+    }
 }
