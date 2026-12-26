@@ -267,7 +267,9 @@ fn effects_match_vanilla() {
                     game.add_effect(Living::Mob(slot), dose(name, 100, 0));
                 }
                 // Enter the medium before applying the probe's impulse.
-                game.entities.mob_mut(slot).set_attribute("minecraft:movement_speed", 0.);
+                game.entities
+                    .mob_mut(slot)
+                    .set_attribute("minecraft:movement_speed", 0.);
                 game.tick_mob(slot, 0);
                 game.entities.mob_mut(slot).vel = [0.1, 0.1, 0.];
                 game.tick_entities();

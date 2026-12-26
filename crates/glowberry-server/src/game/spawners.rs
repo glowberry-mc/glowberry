@@ -453,7 +453,12 @@ impl Game {
         Attempt::Spawned
     }
 
-    fn spawner_flames(&mut self, pos: BlockPos, at: [f64; 3], cause: crate::world::vibrations::Cause) {
+    fn spawner_flames(
+        &mut self,
+        pos: BlockPos,
+        at: [f64; 3],
+        cause: crate::world::vibrations::Cause,
+    ) {
         self.apply_effects([Effect::Event {
             except: None,
             event: LevelEvent {

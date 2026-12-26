@@ -990,7 +990,10 @@ fn a_spawner_does_not_alert_a_warden_to_another_warden() {
     let slot = game.entities.mob_slots().next().unwrap();
     game.world.tick();
     game.tick_dimension();
-    console(game, r#"setblock 8 160 8 spawner{SpawnData:{entity:{id:"minecraft:warden",Pos:[10.5d,160d,8.5d]},custom_spawn_rules:{}},SpawnCount:1,Delay:0}"#);
+    console(
+        game,
+        r#"setblock 8 160 8 spawner{SpawnData:{entity:{id:"minecraft:warden",Pos:[10.5d,160d,8.5d]},custom_spawn_rules:{}},SpawnCount:1,Delay:0}"#,
+    );
     game.tick_spawner(BlockPos::new(8, 160, 8), None);
     assert_eq!(game.entities.mob_slots().count(), 2);
     game.world.tick();

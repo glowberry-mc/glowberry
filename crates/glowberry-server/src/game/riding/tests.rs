@@ -3,7 +3,10 @@ use std::collections::HashMap;
 use super::*;
 use crate::{
     entity::{
-        mob::{MobRegistry, test_type, vanilla::{cube, storm}},
+        mob::{
+            MobRegistry, test_type,
+            vanilla::{cube, storm},
+        },
         physics::tests::Grid,
         riding::{Post, seat},
         saved::{StoredEntity, uuid_words},
@@ -770,7 +773,9 @@ fn rider_stays_on_dying_chicken_until_removal() {
 /// The probe stops walking but keeps gravity and travel active.
 fn drop_mob(game: &mut Game, name: &str, pos: [f64; 3], data: Compound) -> Slot {
     let slot = game.summon(name, pos, data).unwrap();
-    game.entities.mob_mut(slot).set_attribute("minecraft:movement_speed", 0.);
+    game.entities
+        .mob_mut(slot)
+        .set_attribute("minecraft:movement_speed", 0.);
     slot
 }
 
@@ -892,7 +897,11 @@ fn replay_turns(game: &mut Game, trace: &str) {
                     "{line}"
                 );
                 // Removal sends the rider a position correction on dismount.
-                assert_eq!(game.players[0].awaiting_teleport.take().is_some(), removed == "true", "{line}");
+                assert_eq!(
+                    game.players[0].awaiting_teleport.take().is_some(),
+                    removed == "true",
+                    "{line}"
+                );
                 close(game.players[0].position, at);
             }
             ["landing", surface, rider, height, mount_hp, rider_hp, y] => {
@@ -1876,7 +1885,12 @@ fn bounces_match_vanilla() {
             data.insert("Size", 3);
             data.insert("Health", 16_f32);
         }
-        let slot = drop_mob(&mut game, &format!("minecraft:{name}"), [8.5, 100. + height, 8.5], data);
+        let slot = drop_mob(
+            &mut game,
+            &format!("minecraft:{name}"),
+            [8.5, 100. + height, 8.5],
+            data,
+        );
         if kind == "slime" {
             // The probe removes the jump goal for the duration of the fall.
             cube::set_jump_delay(game.entities.mob_mut(slot), u8::MAX);
