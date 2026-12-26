@@ -2024,6 +2024,7 @@ public final class MobProbe {
                     case "projectiles" -> projectiles(server.overworld());
                     case "combat" -> combat(server.overworld());
                     case "weapons" -> weapons(server.overworld());
+                    case "grudges" -> grudges(server.overworld());
                     case "effects" -> effects(server.overworld());
                     case "effects-reactions" -> effectReactions(server.overworld());
                     case "attributes" -> attributes(server.overworld());
@@ -2926,6 +2927,101 @@ public final class MobProbe {
             }
         }
         server.getPlayerList().remove(player);
+    }
+
+    // Who a mob goes for, then who its anger is at: A or B for a player, z for
+    // another mob, U for anger at nobody in particular.
+    static String grudge(ServerLevel world, Mob mob, ServerPlayer... players) {
+        var saved = saveMob(world, mob);
+        var at = saved.getIntArray("angry_at");
+        String target = mob.getTarget() == null ? "-" : "z";
+        String anger = at.isPresent() ? "z" : saved.getLongOr("anger_end_time", -1) > world.getGameTime() ? "U" : "-";
+        for (int i = 0; i < players.length; i++) {
+            var name = String.valueOf((char) ('A' + i));
+            if (mob.getTarget() == players[i]) target = name;
+            if (at.isPresent() && java.util.Arrays.equals(at.get(), net.minecraft.core.UUIDUtil.uuidToIntArray(players[i].getUUID()))) anger = name;
+        }
+        return target + anger + (saved.getBooleanOr("Sitting", false) ? "s" : "");
+    }
+
+    // Turns are driven one mob at a time, the mate before whoever is hit.
+    static void grudges(ServerLevel world) throws Exception {
+        var server = world.getServer();
+        world.getGameRules().set(GameRules.SPAWN_MOBS, false, server);
+        server.setDifficulty(Difficulty.NORMAL, true);
+        forceArea(world, 0);
+        cmd(world, "fill 0 80 0 15 80 15 stone");
+        var a = anchor(world, 1, 6.5, 81, 4.5, false);
+        // Bees could pick anyone near the hive, so the others join later.
+        var hive = new BlockPos(8, 81, 4);
+        for (boolean universal : new boolean[]{false, true}) for (boolean smoked : new boolean[]{false, true}) {
+            cmd(world, "gamerule universal_anger " + universal);
+            a.setGameMode(GameType.SURVIVAL);
+            world.setBlockAndUpdate(hive.below(), (smoked ? Blocks.CAMPFIRE : Blocks.STONE).defaultBlockState());
+            cmd(world, NEST.replace("601", "0"));
+            var outside = placeMob(world, EntityTypes.BEE.create(world, EntitySpawnReason.COMMAND), 10, 82, 5);
+            a.gameMode.destroyBlock(hive);
+            for (var bee : world.getEntitiesOfClass(Mob.class, PLOT)) {
+                dump.printf("hive %s %s %s %s", universal, smoked, bee == outside ? "outside" : "inside", grudge(world, bee, a));
+                world.tickNonPassenger(bee);
+                dump.println(" " + grudge(world, bee, a));
+                bee.discard();
+            }
+            world.setBlockAndUpdate(hive.below(), Blocks.STONE.defaultBlockState());
+        }
+        cmd(world, "gamerule universal_anger false");
+        for (int wait = 0; wait < 2; wait++) {
+            var zombie = placeMob(world, EntityTypes.ZOMBIE.create(world, EntitySpawnReason.COMMAND), 14, 81, 4);
+            zombie.setNoAi(true);
+            var golem = placeMob(world, EntityTypes.IRON_GOLEM.create(world, EntitySpawnReason.COMMAND), 8, 81, 4);
+            for (int t = 0; t < 400 && golem.getTarget() == null; t++) world.tickNonPassenger(golem);
+            for (int t = 0; t < wait; t++) world.tickNonPassenger(golem);
+            golem.setPos(8, 81, 4);
+            golem.setInvulnerableTime(0);
+            golem.hurtServer(world, world.damageSources().playerAttack(a), 1);
+            dump.print("golem " + wait + " " + grudge(world, golem, a));
+            for (int t = 0; t < 6; t++) {
+                world.tickNonPassenger(golem);
+                dump.print(" " + grudge(world, golem, a));
+            }
+            dump.println();
+            golem.discard();
+            zombie.discard();
+        }
+        var b = anchor(world, 2, 11.5, 81, 7.5, false);
+        var owner = anchor(world, 3, 14.5, 81, 4.5, false);
+        b.setGameMode(GameType.SURVIVAL);
+        for (var test : List.of("sitting", "creative", "double", "universal")) {
+            boolean universal = test.equals("universal"), pets = test.equals("sitting") || test.equals("creative");
+            cmd(world, "gamerule universal_anger " + universal);
+            a.setGameMode(test.equals("creative") ? GameType.CREATIVE : GameType.SURVIVAL);
+            for (var name : pets ? List.of("wolf") : List.of("wolf", "bee", "zombified_piglin")) for (int run = 0; run < (universal ? 384 : 4); run++) {
+                var type = BuiltInRegistries.ENTITY_TYPE.getValue(Identifier.parse(name));
+                var mate = placeMob(world, (Mob) type.create(world, EntitySpawnReason.COMMAND), 8.5, 81, 7.5);
+                var hit = placeMob(world, (Mob) type.create(world, EntitySpawnReason.COMMAND), 8.5, 81, 4.5);
+                if (pets) for (var pet : List.of(mate, hit)) {
+                    var wolf = (net.minecraft.world.entity.TamableAnimal) pet;
+                    wolf.tame(owner);
+                    wolf.setOrderedToSit(true);
+                    wolf.setInSittingPose(true);
+                }
+                mate.getRandom().setSeed(7919L * run + 11);
+                hit.getRandom().setSeed(7919L * run + 13);
+                for (int t = 0; t < 8 + run % 2; t++) for (var mob : List.of(mate, hit)) world.tickNonPassenger(mob);
+                a.setHealth(20);
+                b.setHealth(20);
+                hit.hurtServer(world, world.damageSources().playerAttack(a), 1);
+                if (test.equals("double")) mate.hurtServer(world, world.damageSources().playerAttack(b), 1);
+                dump.print(test + " " + name + " " + run);
+                for (int t = 0; t <= 6; t++) {
+                    if (t > 0) for (var mob : List.of(mate, hit)) world.tickNonPassenger(mob);
+                    dump.print(" " + grudge(world, mate, a, b) + "/" + grudge(world, hit, a, b));
+                }
+                dump.println();
+                mate.discard();
+                hit.discard();
+            }
+        }
     }
 
     static void combat(ServerLevel world) throws Exception {

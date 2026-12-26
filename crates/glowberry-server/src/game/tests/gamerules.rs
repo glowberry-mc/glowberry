@@ -3,7 +3,9 @@ use glowberry_anvil::{Difficulty, RuleValue, gamerules::find_rule};
 use glowberry_data::{
     block,
     packets::play::clientbound as out,
-    property::{FACING, POWERED, THICKNESS, Thickness, VERTICAL_DIRECTION, VerticalDirection},
+    property::{
+        Direction, FACING, POWERED, THICKNESS, Thickness, VERTICAL_DIRECTION, VerticalDirection,
+    },
 };
 use glowberry_nbt::{Compound, Limits, read_network_slice};
 use glowberry_protocol::{Reader, packets::block::BlockPos};
@@ -2546,6 +2548,291 @@ fn pack_alert_replays_vanilla_recording() {
             "ua=true mate-first replay expected binds by t3 starting at t2 \
              (got {total_t3}/{total_reps}, earliest {earliest:?}, t6={total_t6}/{total_reps})"
         );
+    }
+    arena.shutdown();
+}
+
+impl AngerArena {
+    /// Clears the arena and puts both players where the `grudges` probe does.
+    fn face_off(&mut self, universal: bool) {
+        let game = self.game();
+        game.entities.remove_where(|_, _| true);
+        game.world.set_game_rule(
+            find_rule("universal_anger").unwrap(),
+            RuleValue::Bool(universal),
+        );
+        for (player, position) in game
+            .players
+            .iter_mut()
+            .zip([[6.5, -60., 4.5], [11.5, -60., 7.5]])
+        {
+            player.game_mode = GameMode::Survival;
+            player.vitals = Default::default();
+            player.spawn_protection = 0;
+            player.position = position;
+            player.awaiting_teleport = None;
+            let resistance = crate::effects::EffectId::named("minecraft:resistance").unwrap();
+            player.effects.add(
+                player.entity_id,
+                crate::effects::Effect::new(resistance, 1200, 4, false),
+            );
+        }
+    }
+
+    fn punch(&mut self, player: usize, id: i32, pos: [f64; 3]) {
+        let game = self.game();
+        let slot = game.entities.by_id(id).unwrap();
+        let before = game.entities.mob(slot).pos;
+        let mob = game.entities.mob_mut(slot);
+        mob.pos = pos;
+        mob.vel = [0.; 3];
+        let health = mob.health;
+        game.entities.refile(slot, before);
+        game.players[player].tracking.insert(id);
+        game.handle_packet(player, play::Serverbound::Attack(id));
+        let mob = game.entities.mob(slot);
+        assert!(
+            mob.health < health,
+            "player {player} missed {}",
+            mob.type_id.name()
+        );
+    }
+
+    /// Who a mob goes for and who its anger is at, in the probe's letters.
+    fn grudge(&mut self, id: i32) -> String {
+        let game = self.game();
+        let mob = game.entities.mob(game.entities.by_id(id).unwrap());
+        let [a, b] = [&game.players[0], &game.players[1]];
+        let target = match mob.goal_target {
+            0 => '-',
+            id if id == a.entity_id => 'A',
+            id if id == b.entity_id => 'B',
+            _ => 'z',
+        };
+        let anger = match crate::entity::mob::anger(mob).map(|anger| anger.target) {
+            None => '-',
+            Some(None) => 'U',
+            Some(Some(who)) if who == a.uuid.as_u128() => 'A',
+            Some(Some(who)) if who == b.uuid.as_u128() => 'B',
+            Some(Some(_)) => 'z',
+        };
+        let sits = mob.ty.hooks.companion().is_some()
+            && mob.state[0] & crate::entity::mob::vanilla::companions::SIT != 0;
+        format!("{target}{anger}{}", if sits { "s" } else { "" })
+    }
+
+    /// Ticks six times and notes everyone's grudge before the first and after each.
+    fn grudges(&mut self, ids: &[i32]) -> String {
+        let mut turns = Vec::new();
+        for turn in 0..=6 {
+            if turn > 0 {
+                self.tick();
+            }
+            let all: Vec<_> = ids.iter().map(|&id| self.grudge(id)).collect();
+            turns.push(all.join("/"));
+        }
+        drain(&mut self.alice);
+        drain(&mut self.bob);
+        turns.join(" ")
+    }
+
+    fn breaks_nest(&mut self, universal: bool, smoked: bool) -> Vec<String> {
+        self.face_off(universal);
+        let nest = BlockPos::new(8, -60, 4);
+        let game = self.game();
+        game.players[1].position = [30., -60., 30.];
+        let floor = if smoked {
+            block::CAMPFIRE
+        } else {
+            block::STONE
+        };
+        game.world.set_block(BlockPos::new(8, -61, 4), floor);
+        let front = block::BEE_NEST.with(FACING, Direction::South);
+        game.world.set_block(nest, front.unwrap());
+        let worker = Compound::new()
+            .with("entity_data", Compound::new().with("id", "minecraft:bee"))
+            .with("min_ticks_in_hive", 600)
+            .with("ticks_in_hive", 0);
+        let bees = vec![glowberry_nbt::Tag::compound(worker)];
+        let data = Compound::new()
+            .with("id", "minecraft:beehive")
+            .with("bees", bees);
+        let data = crate::block_entity::BlockEntityData::from_nbt(Box::new(data));
+        game.world.set_block_entity(nest, data);
+        let outside = game
+            .summon("minecraft:bee", [10., -59., 5.], Compound::new())
+            .unwrap();
+        let outside = game.entities.mob(outside).id;
+        assert!(game.destroy_block(0, nest));
+        let bees: Vec<_> = game.entities.mob_slots().collect();
+        let bees: Vec<_> = bees.iter().map(|&s| game.entities.mob(s).id).collect();
+        assert_eq!(bees.len(), 2);
+        let before: Vec<_> = bees.iter().map(|&id| self.grudge(id)).collect();
+        self.tick();
+        let row = |(&id, before): (&i32, String)| {
+            let place = if id == outside { "outside" } else { "inside" };
+            let after = self.grudge(id);
+            format!("hive {universal} {smoked} {place} {before} {after}")
+        };
+        let rows = bees.iter().zip(before).map(row).collect();
+        let floor = BlockPos::new(8, -61, 4);
+        self.game().world.set_block(floor, block::STONE);
+        rows
+    }
+
+    fn turns_golem(&mut self, wait: usize) -> String {
+        self.face_off(false);
+        let game = self.game();
+        let still = Compound::new().with("NoAI", true);
+        game.summon("minecraft:zombie", [14., -60., 4.], still)
+            .unwrap();
+        let golem = game
+            .summon("minecraft:iron_golem", [8., -60., 4.], Compound::new())
+            .unwrap();
+        let id = game.entities.mob(golem).id;
+        let mut ticks = 0;
+        while self.grudge(id).starts_with('-') {
+            assert!(ticks < 400, "the golem never saw the zombie");
+            self.tick();
+            ticks += 1;
+        }
+        for _ in 0..wait {
+            self.tick();
+        }
+        self.punch(0, id, [8., -60., 4.]);
+        self.grudges(&[id])
+    }
+
+    fn strikes_pack(&mut self, test: &str, name: &str, warmup: usize) -> String {
+        self.face_off(false);
+        let game = self.game();
+        let tag = match test {
+            "double" => Compound::new(),
+            _ => Compound::new()
+                .with(
+                    "Owner",
+                    crate::entity::saved::uuid_words(game.players[1].uuid.as_u128()),
+                )
+                .with("Sitting", true),
+        };
+        let places = [[8.5, -60., 7.5], [8.5, -60., 4.5]];
+        let ids = places.map(|place| {
+            let slot = game.summon(&format!("minecraft:{name}"), place, tag.clone());
+            game.entities.mob(slot.unwrap()).id
+        });
+        for _ in 0..warmup {
+            self.tick();
+        }
+        if test == "creative" {
+            self.game().players[0].game_mode = GameMode::Creative;
+        }
+        self.punch(0, ids[1], places[1]);
+        if test == "double" {
+            self.punch(1, ids[0], places[0]);
+        }
+        self.grudges(&ids)
+    }
+}
+
+/// Replays the mob probe's `grudges` mode turn by turn. The mate always has
+/// its turn before the one that was hit.
+#[test]
+fn grudges_match_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_GRUDGE_TRACE") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let mut arena = AngerArena::open();
+    // Random block ticks draw from the same stream for every loaded chunk.
+    arena
+        .game()
+        .world
+        .set_game_rule(find_rule("random_tick_speed").unwrap(), RuleValue::Int(0));
+
+    let vanilla: std::collections::BTreeSet<_> = trace
+        .lines()
+        .filter(|row| row.starts_with("hive"))
+        .collect();
+    assert_eq!(vanilla.len(), 8);
+    let mut hives = std::collections::BTreeSet::new();
+    for universal in [false, true] {
+        for smoked in [false, true] {
+            hives.extend(arena.breaks_nest(universal, smoked));
+        }
+    }
+    assert!(hives.iter().eq(vanilla), "{hives:#?}");
+
+    // Our golem looks for prey on ticks of its own, so either wait can put its
+    // goal update first. Vanilla also has it angry with the zombie it hunts.
+    let vanilla: std::collections::BTreeSet<_> = trace
+        .lines()
+        .filter_map(|row| row.strip_prefix("golem "))
+        .map(|row| row[2..].replace("zz", "z-"))
+        .collect();
+    assert_eq!(vanilla.len(), 2);
+    let golems = [0, 1].map(|wait| arena.turns_golem(wait));
+    assert_eq!(
+        golems
+            .into_iter()
+            .collect::<std::collections::BTreeSet<_>>(),
+        vanilla
+    );
+
+    let mut packs = std::collections::BTreeMap::<_, std::collections::BTreeSet<_>>::new();
+    let mut universal = std::collections::BTreeMap::<_, Vec<_>>::new();
+    for row in trace.lines() {
+        let mut fields = row.splitn(4, ' ');
+        let [test, name, _, turns] = std::array::from_fn(|_| fields.next().unwrap());
+        match test {
+            "sitting" | "creative" | "double" => {
+                packs
+                    .entry((test, name))
+                    .or_default()
+                    .insert(turns.to_owned());
+            }
+            "universal" => universal.entry(name).or_default().push(turns),
+            _ => {}
+        }
+    }
+    assert_eq!(packs.len(), 5);
+    for ((test, name), vanilla) in packs {
+        // The two warm-ups put either mob's goal update first.
+        let ours = [8, 9].map(|warmup| arena.strikes_pack(test, name, warmup));
+        assert_eq!(
+            ours.into_iter().collect::<std::collections::BTreeSet<_>>(),
+            vanilla,
+            "{test} {name}"
+        );
+    }
+
+    assert_eq!(universal.len(), 3);
+    let (mut trials, mut vanilla, mut ours) = (0, [0; 2], [0; 2]);
+    let mut earliest = [usize::MAX; 2];
+    for (name, rows) in universal {
+        trials += rows.len();
+        for row in &rows {
+            let mates: Vec<_> = row.split(' ').map(|turn| &turn[..2]).collect();
+            assert!(!mates.iter().any(|mate| ["A-", "B-"].contains(mate)));
+            let bound = mates.iter().position(|mate| mate.ends_with(['A', 'B']));
+            earliest[0] = earliest[0].min(bound.unwrap_or(usize::MAX));
+            for (count, by) in vanilla.iter_mut().zip([3, 6]) {
+                *count += usize::from(bound.is_some_and(|tick| tick <= by));
+            }
+        }
+        let stats = arena.mate_first_universal_anger(name, rows.len());
+        assert_eq!(stats.target_without_anger, 0, "{name}");
+        earliest[1] = earliest[1].min(stats.earliest_bind.unwrap());
+        ours[0] += stats.bound_by_t3;
+        ours[1] += stats.bound_by_t6;
+    }
+    eprintln!("mates bound by ticks 3 and 6 of {trials}: vanilla {vanilla:?}, ours {ours:?}");
+    assert_eq!(earliest, [2; 2]);
+    for (vanilla, ours) in vanilla.into_iter().zip(ours) {
+        // Four standard errors of the difference between two samples.
+        let rate = (vanilla + ours) as f64 / (2 * trials) as f64;
+        let error = (2. * rate * (1. - rate) / trials as f64).sqrt();
+        let gap = (vanilla as f64 - ours as f64).abs() / trials as f64;
+        assert!(gap < 4. * error, "{vanilla} against {ours} of {trials}");
     }
     arena.shutdown();
 }

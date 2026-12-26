@@ -132,6 +132,7 @@ mob path GLOWBERRY_PATH_TRACE path_recompute_matches_vanilla_probe
 mob potions GLOWBERRY_POTION_TRACE potions_match_vanilla
 mob combat GLOWBERRY_COMBAT_TRACE replay_vanilla_combat
 mob weapons GLOWBERRY_WEAPON_TRACE replay_vanilla_weapons
+mob grudges GLOWBERRY_GRUDGE_TRACE grudges_match_vanilla
 mob damage GLOWBERRY_DAMAGE_TRACE replay_vanilla_damage
 mob effects GLOWBERRY_EFFECT_TRACE game::effects
 mob effects-reactions GLOWBERRY_REACTION_TRACE removal_and_launch_match_vanilla
