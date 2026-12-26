@@ -375,6 +375,26 @@ fn the_same_schedule_twice_in_a_tick_is_one() {
     game.shutdown();
 }
 
+#[test]
+fn scheduled_functions_keep_their_order_across_a_restart() {
+    let (dir, mut game) = world(&[]);
+    let at = game.world.game_time() + 10;
+    game.world.schedule_function("t:a", at + 1, false);
+    game.world.schedule_function("t:b", at, false);
+    game.world.schedule_function("t:a", at, false);
+    game.world.schedule_function("#t:c", at, false);
+    game.world.schedule_function("t:a", at, false);
+    assert!(game.world.scheduled().eq(["t:b", "t:a", "#t:c", "t:a"]));
+    game.world.schedule_function("t:a", at, true);
+    assert!(game.world.scheduled().eq(["t:b", "#t:c", "t:a"]));
+    game.world.schedule_function("t:b", at, true);
+    game.shutdown();
+
+    let game = crate::game::entity_chunks::tests::open_game(dir.path());
+    assert!(game.world.scheduled().eq(["#t:c", "t:a", "t:b"]));
+    game.shutdown();
+}
+
 /// Runs until nothing waits.
 fn finish(game: &mut Game) {
     let mut wait = Wait::new("the functions");

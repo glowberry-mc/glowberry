@@ -1,6 +1,7 @@
 //! Functions `/schedule` has put off. The level owns one list and saves it as
 //! vanilla does.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 use glowberry_nbt::{Compound, Tag};
@@ -27,7 +28,7 @@ impl Event {
 pub(super) struct Schedule {
     /// The earliest first, and those due together in the order they were
     /// scheduled.
-    events: Vec<Event>,
+    events: VecDeque<Event>,
     /// Started, and still held by a function that waits. A save keeps these,
     /// so that they start again if the server stops before they finish.
     started: Vec<Arc<Event>>,
@@ -73,7 +74,7 @@ impl Schedule {
         }
         events.sort_by_key(|event| event.at);
         Self {
-            events,
+            events: events.into(),
             ..Self::default()
         }
     }
@@ -114,38 +115,57 @@ impl World {
             self.unschedule(name);
         }
         let schedule = &mut self.state_mut().schedule;
-        if !schedule
-            .events
-            .iter()
-            .any(|event| event.at == at && event.name.as_ref() == name)
-        {
-            let index = schedule.events.partition_point(|event| event.at <= at);
-            let name = name.into();
-            schedule.events.insert(index, Event { name, at });
-            schedule.changed = true;
+        let events = &mut schedule.events;
+        // Insert after this tick's other events. A replacement has already
+        // removed every occurrence of the name.
+        let index = if events.back().is_none_or(|event| event.at <= at) {
+            events.len()
+        } else {
+            events.partition_point(|event| event.at <= at)
+        };
+        if !replace && index > 0 && events[index - 1].at == at {
+            let start = events.partition_point(|event| event.at < at);
+            if events
+                .range(start..index)
+                .any(|event| event.name.as_ref() == name)
+            {
+                return;
+            }
         }
+        let name = name.into();
+        events.insert(index, Event { name, at });
+        schedule.changed = true;
     }
 
     /// Drops every schedule under this name and says how many there were.
     pub(crate) fn unschedule(&mut self, name: &str) -> usize {
         let schedule = &mut self.state_mut().schedule;
-        let before = schedule.events.len();
-        schedule.events.retain(|event| event.name.as_ref() != name);
-        let dropped = before - schedule.events.len();
-        schedule.changed |= dropped != 0;
-        dropped
+        let events = &mut schedule.events;
+        let matches = |event: &Event| event.name.as_ref() == name;
+        let Some(first) = events.iter().position(matches) else {
+            return 0;
+        };
+        schedule.changed = true;
+        // For a single match the deque can move just the shorter side.
+        if !events.range(first + 1..).any(matches) {
+            events.remove(first);
+            return 1;
+        }
+        let before = events.len();
+        events.retain(|event| !matches(event));
+        before - events.len()
     }
 
     /// The next function whose time has come.
     pub(crate) fn next_scheduled(&mut self) -> Option<Arc<Event>> {
         let now = self.game_time();
         let schedule = &mut self.state_mut().schedule;
-        schedule.events.first().filter(|event| event.at <= now)?;
+        schedule.events.front().filter(|event| event.at <= now)?;
         schedule.changed = true;
         schedule
             .started
             .retain(|event| Arc::strong_count(event) > 1);
-        let event = Arc::new(schedule.events.remove(0));
+        let event = Arc::new(schedule.events.pop_front()?);
         schedule.started.push(Arc::clone(&event));
         Some(event)
     }
