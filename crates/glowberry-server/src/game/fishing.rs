@@ -299,9 +299,10 @@ impl Game {
                 self.entities.bobber_mut(slot).bounce();
             }
             if let Some(Landing::Block(_, fraction)) = &landing
-                && *fraction > 0.0
             {
-                // The remaining speed is the squared distance to the face.
+                // Even a hook already touching the face travels a thousandth
+                // of its path for the squared distance used as its speed.
+                let fraction = fraction.max(0.001);
                 let velocity = &mut self.entities.bobber_mut(slot).velocity;
                 let scale = length_squared(*velocity).sqrt() * fraction * fraction;
                 *velocity = velocity.map(|v| v * scale);

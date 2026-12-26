@@ -48,7 +48,8 @@ impl Lectern {
 
     pub fn output(&self) -> u8 {
         if self.book.is_empty() {
-            return 0;
+            // The state claims a book, but there is no book to add the last point.
+            return 14;
         }
         let last = self.last_page();
         if last == 0 {

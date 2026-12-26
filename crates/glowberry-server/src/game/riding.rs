@@ -302,6 +302,26 @@ impl Game {
         false
     }
 
+    /// A click that seats a player in a boat or cart counts as an interaction.
+    pub(super) fn board_vehicle(&mut self, index: usize, slot: Slot, hand: Hand) {
+        let id = self.entities.identity(slot).0;
+                self.climb_aboard(index, id);
+                let player = &self.players[index];
+                let held = player
+                    .inventory
+                    .slot(super::bows::hand_slot(player, hand))
+                    .clone();
+                self.trigger(
+                    index,
+                    "minecraft:player_interacted_with_entity",
+                    super::advancements::Event {
+                        item: Some(&held),
+                        mob: Some(slot),
+                        ..Default::default()
+                    },
+                );
+    }
+
     /// Takes a seat, leaving any other first.
     pub(super) fn climb_aboard(&mut self, index: usize, id: i32) {
         let player = &self.players[index];

@@ -209,6 +209,17 @@ fn towards_wall(game: &mut Game, gap: f64) -> Slot {
 }
 
 #[test]
+fn a_hook_starting_on_the_face_only_creeps_forward() {
+    let (_dir, mut game) = fixture();
+    let slot = towards_wall(&mut game, 0.);
+    game.entities.bobber_mut(slot).pos[1] = 102.5;
+    game.tick_bobber(slot);
+    let hook = game.entities.bobber(slot);
+    assert!((hook.pos[2] - 8.000001030776406).abs() < 1e-12);
+    assert!((hook.velocity[2] - 9.483142938922397e-7).abs() < 1e-12);
+}
+
+#[test]
 fn a_glancing_hook_slows_before_it_touches_the_wall() {
     let (_dir, mut game) = fixture();
     let slot = towards_wall(&mut game, 0.25);

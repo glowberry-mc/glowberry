@@ -134,21 +134,7 @@ impl Game {
                     && player.sleep.bed.is_none()
                     && self.entities.links.riders(id).next().is_none() =>
             {
-                self.climb_aboard(index, id);
-                let player = &self.players[index];
-                let held = player
-                    .inventory
-                    .slot(super::bows::hand_slot(player, hand))
-                    .clone();
-                self.trigger(
-                    index,
-                    "minecraft:player_interacted_with_entity",
-                    super::advancements::Event {
-                        item: Some(&held),
-                        mob: Some(slot),
-                        ..Default::default()
-                    },
-                );
+                self.board_vehicle(index, slot, hand);
             }
             Kind::Chest | Kind::Hopper => self.open_vehicle(index, slot),
             Kind::Furnace => {

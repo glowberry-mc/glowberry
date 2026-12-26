@@ -452,6 +452,7 @@ fn put(
     occupied: Option<bool>,
     flags: u32,
 ) -> bool {
+    let old = game.world.block(pos);
     let changed = act(game, Some(pos), |level| {
         let shaped = match flags {
             flags::STRICT => state,
@@ -468,7 +469,16 @@ fn put(
             .unwrap_or(state);
         level.set_block(pos, state, flags)
     });
-    changed | data.is_some_and(|data| load(game, pos, data))
+    let changed = changed | data.is_some_and(|data| load(game, pos, data));
+    if changed && flags != flags::STRICT
+        && game.rules.behaviour(old).notify_support_on_edit
+        && old.block() != game.world.block(pos).block()
+    {
+        act(game, None, |level| {
+            (level.behaviour(old).after_replacement)(level, pos, old, false);
+        });
+    }
+    changed
 }
 
 /// Tells the blocks around `pos` about the one there now.
@@ -511,7 +521,6 @@ fn setblock(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Co
         game.demolish(pos);
     }
     let strict = ctx.has_literal("strict");
-    let old = game.world.block(pos);
     let flags = if strict { flags::STRICT } else { flags::SEND };
     if !put(
         game,
@@ -525,13 +534,6 @@ fn setblock(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Co
         return Err(failed());
     }
     if !strict {
-        if old.block() != game.world.block(pos).block()
-            && game.rules.behaviour(old).notify_support_on_edit
-        {
-            act(game, None, |level| {
-                (level.behaviour(old).after_replacement)(level, pos, old, false);
-            });
-        }
         announce(game, pos);
     }
     feedback(
