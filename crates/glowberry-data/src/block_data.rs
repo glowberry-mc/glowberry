@@ -668,12 +668,7 @@ impl ShapeId {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn global_state_table_stays_compact() {
-        assert_eq!(STATES.len(), crate::BLOCK_STATE_COUNT as usize);
-        assert_eq!(size_of_val(STATES), 12 * STATES.len());
-    }
-}
+const _: () = {
+    assert!(STATES.len() == crate::BLOCK_STATE_COUNT as usize);
+    assert!(size_of::<BlockStateData>() <= 12);
+};

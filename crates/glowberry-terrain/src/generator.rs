@@ -2813,54 +2813,6 @@ mod tests {
         );
     }
 
-    /// For working things out: prints one column, vanilla's filled and
-    /// surface blocks next to ours, from `GLOWBERRY_COLUMN` = "seed cx cz x z ylow yhigh".
-    #[test]
-    #[ignore]
-    fn print_column() {
-        let Ok(spec) = std::env::var("GLOWBERRY_COLUMN") else {
-            return;
-        };
-        let v: Vec<i64> = spec.split(' ').map(|w| w.parse().unwrap()).collect();
-        let reference = ReferenceChunk::all()
-            .into_iter()
-            .find(|r| r.seed == v[0] && i64::from(r.x) == v[1] && i64::from(r.z) == v[2])
-            .unwrap();
-        let generator = Generator::new(v[0]);
-        let chunk = generator.generate(reference.x, reference.z);
-        let name = |s: u16| {
-            glowberry_data::BlockState(s)
-                .block()
-                .name()
-                .trim_start_matches("minecraft:")
-        };
-        let (x, z) = (v[3] as usize, v[4] as usize);
-        let (bx, bz) = (reference.x * 16 + x as i32, reference.z * 16 + z as i32);
-        for (dx, dz) in [(0, 0), (-1, 0), (1, 0), (0, -1), (0, 1)] {
-            println!(
-                "chunk surface {} preliminary {} at {dx} {dz}",
-                generator.graph.sample(
-                    generator.router.chunk_surface,
-                    [bx + dx, 0, bz + dz],
-                    Mode::Point
-                ),
-                generator.graph.sample(
-                    generator.router.aquifer.surface,
-                    [bx + dx, 0, bz + dz],
-                    Mode::Point
-                )
-            );
-        }
-        for y in (v[5] as i32..=v[6] as i32).rev() {
-            println!(
-                "{y:4} filled {:12} theirs {:20} ours {}",
-                name(reference.filled(x, y, z)),
-                name(reference.surface(x, y, z)),
-                name(chunk.block(x as i32, y, z as i32))
-            );
-        }
-    }
-
     #[test]
     fn base_height_with_matches_base_column() {
         let generator = Generator::new(114_862_964_781_274_189);

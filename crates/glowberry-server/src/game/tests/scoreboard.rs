@@ -290,18 +290,8 @@ fn statistic_criteria_count_awards_after_registration() {
     assert_eq!(b.score("alice", 0).unwrap().value, 1);
     assert_eq!(b.score("alice", 1).unwrap().value, 17);
 }
-#[test]
-fn scoreboard_record_sizes() {
-    use crate::world::scoreboard::Score;
-    println!(
-        "objective header {}, field {}, score {}, member {}",
-        size_of::<Compound>(),
-        size_of::<(Box<str>, Tag)>(),
-        size_of::<Score>(),
-        size_of::<(Box<str>, usize)>()
-    );
-    assert!(size_of::<Score>() <= 24);
-}
+
+const _: () = assert!(size_of::<crate::world::scoreboard::Score>() <= 24);
 
 #[test]
 fn joining_after_a_save_gets_the_board_and_only_assigned_bars() {

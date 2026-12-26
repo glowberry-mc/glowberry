@@ -12,7 +12,6 @@ use glowberry_anvil::gamerules::{RuleValue, find_rule};
 use glowberry_data::{block, packets::play::clientbound as ids};
 use glowberry_nbt::Compound;
 use glowberry_protocol::packets::{block::BlockPos, play::GameMode};
-use std::time::Instant;
 use uuid::Uuid;
 
 fn fresh_game() -> (TestWorld, Game) {
@@ -3204,46 +3203,5 @@ fn unseated_rider_is_not_repositioned_by_tick_tree() {
         [20.0, 100.0, 20.0],
         "unseated mob must not be snapped back to its former mount"
     );
-    game.world.shutdown();
-}
-
-#[test]
-#[ignore = "200-mob pen tick cost benchmark"]
-fn bench_200_mob_pen() {
-    let (_dir, mut game) = fresh_game();
-    // Build an 8x8 walled stone pen (interior x in 4..12, z in 4..12).
-    for x in 3..=12 {
-        for z in 3..=12 {
-            if x == 3 || x == 12 || z == 3 || z == 12 {
-                for y in 100..=102 {
-                    game.world.set_block(BlockPos::new(x, y, z), block::STONE);
-                }
-            }
-        }
-    }
-    // Disable cramming damage so all 200 mobs stay alive for the full run.
-    game.world
-        .set_game_rule(find_rule("max_entity_cramming").unwrap(), RuleValue::Int(0));
-    for i in 0..200 {
-        let gx = (i % 14) as f64;
-        let gz = (i / 14) as f64;
-        let x = 4.5 + (gx / 14.0) * 7.0;
-        let z = 4.5 + (gz / 15.0) * 7.0;
-        spawn_mob(&mut game, "pig", [x, 100.0, z], false, false, false, false);
-    }
-    for _ in 0..20 {
-        game.tick_entities();
-    }
-    let mut samples = Vec::with_capacity(200);
-    for _ in 0..200 {
-        let start = Instant::now();
-        game.tick_entities();
-        samples.push(start.elapsed().as_secs_f64() * 1000.0);
-    }
-    samples.sort_by(f64::total_cmp);
-    let mean = samples.iter().sum::<f64>() / samples.len() as f64;
-    let p95 = samples[(samples.len() * 95) / 100];
-    let max = *samples.last().unwrap();
-    eprintln!("200-mob 8x8 pen (200 ticks): mean={mean:.4} ms  p95={p95:.4} ms  max={max:.4} ms");
     game.world.shutdown();
 }

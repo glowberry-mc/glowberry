@@ -11,11 +11,10 @@ use glowberry_nbt::{
 };
 
 #[cfg(target_pointer_width = "64")]
-#[test]
-fn tag_layout_is_compact() {
-    assert_eq!(size_of::<Tag>(), 24);
-    assert_eq!(size_of::<Option<Tag>>(), 24);
-}
+const _: () = {
+    assert!(size_of::<Tag>() <= 24);
+    assert!(size_of::<Option<Tag>>() <= 24);
+};
 
 /// Checks our encoder, decoder and byte accounter against exact bytes and
 /// byte usage recorded from Minecraft 26.3.

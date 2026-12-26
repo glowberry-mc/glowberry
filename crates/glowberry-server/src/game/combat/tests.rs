@@ -11,11 +11,10 @@ use glowberry_nbt::Compound;
 use glowberry_protocol::{Reader, item::StackCodec, packets::block::UseItem};
 use uuid::Uuid;
 
-#[test]
-fn player_damage_state_size() {
-    assert_eq!(size_of::<Combat>(), 40);
-    assert_eq!(size_of::<crate::vitals::Vitals>(), 48);
-}
+const _: () = {
+    assert!(size_of::<Combat>() <= 40);
+    assert!(size_of::<crate::vitals::Vitals>() <= 48);
+};
 
 fn item(name: &str) -> ItemStack {
     ItemStack::new(

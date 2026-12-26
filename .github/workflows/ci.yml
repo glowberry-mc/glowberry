@@ -96,6 +96,59 @@ jobs:
             --invert glowberry-server --depth 0 --format '{f}' | grep -Fx 'default,plugins'
           cargo clippy --locked --workspace --all-targets -- -D warnings
 
+      - name: Record vanilla loot
+        run: tools/run-java.sh tools/loot-probe/LootProbe.java "$RUNNER_TEMP/loot"
+
+      - name: Run tests
+        # The integration tests already build the server. Use the same source
+        # settings as the release workflow so the scan covers mod build inputs.
+        env:
+          GLOWBERRY_LOOT_TRACE: ${{ runner.temp }}/loot
+          GLOWBERRY_BUILD_SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}.git
+          GLOWBERRY_BUILD_SOURCE_REV: ${{ github.sha }}
+        run: cargo test --locked --workspace
+
+      - name: Compare game modes with vanilla
+        run: |
+          python3 tools/admin-probe/modes.py "$RUNNER_TEMP/modes"
+          GLOWBERRY_MODE_TRACE="$RUNNER_TEMP/modes" python3 tools/admin-probe/modes.py target/debug/glowberry
+
+      - name: Compare game rules with vanilla
+        run: |
+          python3 tools/admin-probe/gamerules.py "$RUNNER_TEMP/gamerules"
+          GLOWBERRY_GAMERULE_TRACE="$RUNNER_TEMP/gamerules" python3 tools/admin-probe/gamerules.py target/debug/glowberry
+
+      - name: Compare remote administration with vanilla
+        run: |
+          python3 tools/remote-probe/remote.py "$RUNNER_TEMP/remote"
+          GLOWBERRY_REMOTE_TRACE="$RUNNER_TEMP/remote" python3 tools/remote-probe/remote.py target/debug/glowberry
+
+      - name: Check the server for embedded generator output
+        run: python3 .github/scripts/check-release-data.py target/debug/glowberry
+
+  # Keep the standalone and embedded builds off the native tests' critical path.
+  platforms:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-8vcpu-ubuntu-2404' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install --profile minimal --component clippy,rustfmt --target wasm32-unknown-unknown
+
+      - name: Cache Cargo downloads
+        uses: actions/cache@v5
+        with: *cargo-cache
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Generate vanilla data
+        run: cargo xtask datagen
+
       - name: Check the standalone block simulator
         run: |
           cargo clippy --locked -p glowberry-block-updates -p glowberry-server --no-default-features --all-targets -- -D warnings
@@ -138,36 +191,6 @@ jobs:
           cargo clippy --locked --manifest-path tools/glowberry-plugc/Cargo.toml --all-targets -- -D warnings
           cargo build --locked --target wasm32-unknown-unknown -p glowberry-rtp
           cargo check --locked -p glowberry-server --no-default-features
-
-      - name: Record vanilla loot
-        run: tools/run-java.sh tools/loot-probe/LootProbe.java "$RUNNER_TEMP/loot"
-
-      - name: Run tests
-        # The integration tests already build the server. Use the same source
-        # settings as the release workflow so the scan covers mod build inputs.
-        env:
-          GLOWBERRY_LOOT_TRACE: ${{ runner.temp }}/loot
-          GLOWBERRY_BUILD_SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}.git
-          GLOWBERRY_BUILD_SOURCE_REV: ${{ github.sha }}
-        run: cargo test --locked --workspace
-
-      - name: Compare game modes with vanilla
-        run: |
-          python3 tools/admin-probe/modes.py "$RUNNER_TEMP/modes"
-          GLOWBERRY_MODE_TRACE="$RUNNER_TEMP/modes" python3 tools/admin-probe/modes.py target/debug/glowberry
-
-      - name: Compare game rules with vanilla
-        run: |
-          python3 tools/admin-probe/gamerules.py "$RUNNER_TEMP/gamerules"
-          GLOWBERRY_GAMERULE_TRACE="$RUNNER_TEMP/gamerules" python3 tools/admin-probe/gamerules.py target/debug/glowberry
-
-      - name: Compare remote administration with vanilla
-        run: |
-          python3 tools/remote-probe/remote.py "$RUNNER_TEMP/remote"
-          GLOWBERRY_REMOTE_TRACE="$RUNNER_TEMP/remote" python3 tools/remote-probe/remote.py target/debug/glowberry
-
-      - name: Check the server for embedded generator output
-        run: python3 .github/scripts/check-release-data.py target/debug/glowberry
 
   # Pushes to main only run the checks: the pull request already ran the rest
   # on the same code, and main's cache keeps the Cargo downloads warm for PRs.
@@ -326,7 +349,7 @@ jobs:
 
   gate:
     name: CI passed
-    needs: [changes, check, build, e2e, docs]
+    needs: [changes, check, platforms, build, e2e, docs]
     if: ${{ !cancelled() }}
     runs-on: ${{ vars.CI_RUNNER || 'blacksmith-2vcpu-ubuntu-2404' }}
     steps:
@@ -335,6 +358,7 @@ jobs:
           CHANGES_RESULT: ${{ needs.changes.result }}
           CODE: ${{ needs.changes.outputs.code }}
           CHECK_RESULT: ${{ needs.check.result }}
+          PLATFORMS_RESULT: ${{ needs.platforms.result }}
           BUILD_RESULT: ${{ needs.build.result }}
           E2E_RESULT: ${{ needs.e2e.result }}
           DOCS_RESULT: ${{ needs.docs.result }}
@@ -343,6 +367,7 @@ jobs:
           test "$CHANGES_RESULT" = success
           if [[ $CODE == true ]]; then
             test "$CHECK_RESULT" = success
+            test "$PLATFORMS_RESULT" = success
             # Stays red so an experiment can't be merged without its bot run.
             if [[ $EXPERIMENT == true ]]; then
               echo "::error::Experiment: checks passed, the build and bot modes were skipped"
