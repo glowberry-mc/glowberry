@@ -17,6 +17,8 @@ tick 1
 cmd execute positioned 8 79.5 8 if entity @e[type=interaction,dx=0,dy=0,dz=0]
 cmd execute positioned 8 78.5 8 if entity @e[type=interaction,dx=0,dy=0,dz=0]
 cmd execute positioned 8 80.5 8 if entity @e[type=interaction,dx=0,dy=0,dz=0]
+each 8.4 8.6 9.4 9.6 | cmd execute positioned $ 79.5 8.4 if entity @e[type=interaction,dx=0,dy=0,dz=0]
+each 78.9 79.1 80.1 80.4 | cmd execute positioned 8.4 $ 8.4 if entity @e[type=interaction,dx=0,dy=0,dz=0]
 plot stand on block_display
 cmd summon block_display 8.5 80 8.5 {width:1f,height:1f}
 cmd item replace entity Alice weapon.mainhand with armor_stand

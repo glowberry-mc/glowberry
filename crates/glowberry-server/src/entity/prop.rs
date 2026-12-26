@@ -455,7 +455,7 @@ impl Prop {
         let [x, y, z] = self.pos;
         let (half, height) = match self.kind {
             Kind::Interaction { width, height, .. } => {
-                (f64::from(width.max(0.0)) * 0.5, f64::from(height.max(0.0)))
+                (f64::from(width.abs()) * 0.5, f64::from(height.max(0.0)))
             }
             _ => (0.0, 0.0),
         };

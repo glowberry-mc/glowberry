@@ -1,5 +1,4 @@
 # What the world does to displays, interactions and markers, and they to it.
-# These two come first: Alice can't click once a blast has killed her.
 plot building
 each block_display interaction marker | cmd kill @e[type=!player] ; cmd setblock 8 80 8 air ; cmd summon $ 8.5 80 8.5 {width:1f,height:1f} ; tick 1 ; cmd item replace entity Alice weapon.mainhand with stone 8 ; Alice use 8 79 8 up 0.5 1 0.5 ; cmd execute if block 8 80 8 stone ; cmd setblock 8 80 8 air
 plot shulker
@@ -15,6 +14,9 @@ each block_display interaction marker | cmd kill @e[type=!player] ; cmd summon m
 each block_display interaction marker | cmd kill @e[type=!player] ; cmd summon $ 8.5 80 8.5 {Tags:["it"],width:2f,height:2f} ; cmd summon pig 8.5 80 10.5 {Tags:["pig"],NoAI:1b,Silent:1b} ; tick 1 ; cmd ride @e[tag=pig,limit=1] mount @e[tag=it,limit=1] ; trace 2 ; cmd tp @e[tag=it] 9.5 80 8.5 45 0 ; trace 2 ; cmd ride Alice mount @e[tag=it,limit=1] ; trace 2 ; Alice input sneak ; trace 2 ; Alice input none ; cmd kill @e[tag=it] ; trace 2
 each block_display interaction marker | cmd kill @e[type=!player] ; cmd summon pig 8.5 80 8.5 {NoAI:1b,Silent:1b,Passengers:[{id:"minecraft:$",Passengers:[{id:"minecraft:$"}]}]} ; trace 2
 plot blasts
+# Keep both clients alive for the clicks in later scripts.
+Alice at 8.5 80 0.5
+Bob at 8.5 80 0.5
 each block_display interaction marker | cmd kill @e[type=!player] ; cmd summon $ 8.5 80 8.5 ; tick 1 ; cmd summon tnt 8.5 80 9.5 {fuse:1} ; trace 3
 plot elements
 each lava water fire powder_snow cactus magma_block sweet_berry_bush | cmd kill @e[type=!player] ; cmd setblock 8 79 8 sand ; cmd setblock 8 80 8 $ ; cmd summon block_display 8.5 80 8.5 ; cmd summon interaction 8.5 80 8.5 ; cmd summon marker 8.5 80 8.5 ; trace 4 ; cmd setblock 8 80 8 air

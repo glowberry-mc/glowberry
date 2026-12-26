@@ -1170,6 +1170,40 @@ fn an_interaction_remembers_who_clicked_and_who_hit() {
 }
 
 #[test]
+fn only_a_hit_reaches_the_exact_edge_of_an_interaction() {
+    let mut replay = Replay::new();
+    for line in [
+        "plot reach",
+        "cmd summon interaction 8.5 80 14.5 {width:6f,height:4f}",
+        "tick 1",
+        "Alice tap last 0 0.5 0",
+        "Alice hit last",
+    ] {
+        replay.step(line);
+    }
+    let saved = replay.saved(replay.props()[0]);
+    assert!(saved.contains("attack"));
+    assert!(!saved.contains("interaction"));
+}
+
+#[test]
+fn a_negative_interaction_spans_its_width_but_has_no_height() {
+    let mut replay = Replay::new();
+    replay.step("cmd summon interaction 8.5 80 8.5 {width:-2f,height:-2f}");
+    replay.step("tick 1");
+    for (corner, found) in [
+        ("9.4 79.5 8.4", true),
+        ("9.6 79.5 8.4", false),
+        ("8.4 78.9 8.4", false),
+    ] {
+        replay.step(&format!(
+            "cmd execute positioned {corner} if entity @e[type=interaction,dx=0,dy=0,dz=0]"
+        ));
+        assert_eq!(replay.results.take().unwrap(), [found.then_some(1)]);
+    }
+}
+
+#[test]
 fn nobody_hears_of_a_marker() {
     let mut replay = Replay::new();
     for line in [
