@@ -201,6 +201,46 @@ public final class MobProbe {
         }
     }
 
+    static void noAiPush(ServerLevel world) throws Exception {
+        world.getGameRules().set(GameRules.SPAWN_MOBS, false, world.getServer());
+        forceArea(world, 1);
+        pushFloor(world, false);
+        var player = new CombatClient().join(world, new GameProfile(new UUID(0, 1001), "PushPlayer"));
+        player.setGameMode(GameType.SURVIVAL);
+        for (String kind : List.of("player", "pig", "boat", "cart")) {
+            player.setPos(2, 100, 2);
+            pushClear(world);
+            var target = pushSpawn(world, EntityTypes.PIG, 8.6, 100, 8, true, true, false, true, 701, 7001);
+            Entity source = switch (kind) {
+                case "player" -> player;
+                case "pig" -> pushSpawn(world, EntityTypes.PIG, 8, 100, 8, false, true, false, true, 702, 7002);
+                default -> {
+                    // Fill the seat so the vehicle pushes instead of picking up the pig.
+                    var vehicle = (kind.equals("boat") ? EntityTypes.OAK_CHEST_BOAT : EntityTypes.MINECART)
+                        .create(world, EntitySpawnReason.COMMAND);
+                    vehicle.setPos(8, 100, 8);
+                    world.addFreshEntity(vehicle);
+                    var rider = pushSpawn(world, EntityTypes.BAT, 8, 100, 8, true, true, false, true, 703, 7003);
+                    if (!rider.startRiding(vehicle, true, false)) throw new IllegalStateException(kind);
+                    if (kind.equals("cart")) vehicle.setDeltaMovement(0.3, 0, 0);
+                    yield vehicle;
+                }
+            };
+            source.setPos(8, 100, 8);
+            if (source == player) player.doTick();
+            else world.tickNonPassenger(source);
+            dump.printf("%s %.12f %.12f", kind, source.getX(), target.getDeltaMovement().x);
+            source.setPos(2, 100, 2);
+            if (source != player) source.discard();
+            world.tickNonPassenger(target);
+            dump.printf(" %.12f %.12f", target.getX(), target.getDeltaMovement().x);
+            target.setNoAi(false);
+            world.tickNonPassenger(target);
+            dump.printf(" %.12f %.12f%n", target.getX(), target.getDeltaMovement().x);
+        }
+        world.getServer().getPlayerList().remove(player);
+    }
+
     static void push(ServerLevel world) throws Exception {
         var server = world.getServer();
         var commands = server.getCommands();
@@ -1937,7 +1977,7 @@ public final class MobProbe {
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
             boolean live = WildlifeProbe.MODES.contains(args[0]) || List.of("script", "push", "guardian-boxed", "guardian-review", "guardians", "guardian-spawns", "wither", "paintings", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "wildlife-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "zombie-doors", "mob-pickup", "creeper-drops", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
-                "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
+                "noai-push", "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
             boolean fixture = live || netherMobs || List.of("rules", "ghast", "strider").contains(args[0]);
@@ -1959,6 +1999,7 @@ public final class MobProbe {
                 switch (args[0]) {
                     case "script" -> StandProbe.run(server.overworld(), List.of(args).subList(1, args.length));
                     case "push" -> push(server.overworld());
+                    case "noai-push" -> noAiPush(server.overworld());
                     case "paintings" -> paintings(server.overworld());
                     case "portal-blocks" -> portalBlocks(server.overworld());
                     case "utility", "egg-spawners" -> utility(server.overworld(), args[0].equals("egg-spawners"));

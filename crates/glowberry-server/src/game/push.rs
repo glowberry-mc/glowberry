@@ -537,11 +537,8 @@ impl Game {
                     let other_pos = self.entities.mob(other).pos;
                     if let Some([fx, fz]) = push_delta(other_pos, pos) {
                         let o = self.entities.mob_mut(other);
-                        // Kept at zero on NoAI mobs; see `push_mob_entities`.
-                        if !o.no_ai || o.ty.hooks.lifeless {
-                            o.vel[0] -= fx;
-                            o.vel[2] -= fz;
-                        }
+                        o.vel[0] -= fx;
+                        o.vel[2] -= fz;
                     }
                 }
             }
