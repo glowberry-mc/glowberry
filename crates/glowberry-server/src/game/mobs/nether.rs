@@ -36,6 +36,7 @@ use crate::{
     loot,
     rng::Rng,
     vitals::DamageKind,
+    world::chunk::ChunkPos,
 };
 
 /// The game tick on which it took a fancy to the gold it is after.
@@ -457,11 +458,26 @@ fn nearest_repellent(
     origin: BlockPos,
     repellents: TagKey,
 ) -> Option<BlockPos> {
-    let mut best = 21;
+    const XZ: i32 = 8;
+    const Y: i32 = 4;
+    // Missing chunks and out-of-height blocks read as void air. A pack can
+    // include it in the tag, in which case the palettes cannot rule out a hit.
+    let range = |v: i32| ((v - XZ) >> 4)..=((v + XZ) >> 4);
+    let mut chunks = range(origin.z)
+        .flat_map(|z| range(origin.x).map(move |x| ChunkPos { x, z }))
+        .filter_map(|pos| world.loaded(pos));
+    let matches = |state: glowberry_data::BlockState| repellents.contains(state.block().0);
+    if !matches(glowberry_data::block::VOID_AIR)
+        && !chunks.any(|chunk| chunk.may_have_block(origin.y - Y, origin.y + Y, matches))
+    {
+        return None;
+    }
+
+    let mut best = 2 * XZ + Y + 1;
     let mut found = None;
-    for y in -4_i32..=4 {
-        for z in -8_i32..=8 {
-            for x in -8_i32..=8 {
+    for y in -Y..=Y {
+        for z in -XZ..=XZ {
+            for x in -XZ..=XZ {
                 let distance = x.abs() + y.abs() + z.abs();
                 if distance >= best {
                     continue;
@@ -471,7 +487,7 @@ fn nearest_repellent(
                     y: origin.y + y,
                     z: origin.z + z,
                 };
-                if repellents.contains(world.block(position).block().0) {
+                if matches(world.block(position)) {
                     best = distance;
                     found = Some(position);
                 }
@@ -919,6 +935,48 @@ mod tests {
     use super::*;
     use crate::game::entity_chunks::tests::{TestWorld, open_game};
     use glowberry_nbt::Compound;
+
+    #[test]
+    fn repellent_search_crosses_sections_and_keeps_scan_order() {
+        use glowberry_data::block;
+
+        let dir = TestWorld(std::env::temp_dir().join(format!("repellent-{}", Uuid::new_v4())));
+        let mut game = open_game(&dir.0);
+        let origin = BlockPos::new(0, 0, 0);
+        let tag = tags::block::PIGLIN_REPELLENTS;
+        assert_eq!(nearest_repellent(&game.world, origin, tag), None);
+        for pos in [
+            BlockPos::new(-8, -4, -8),
+            BlockPos::new(2, 0, 0),
+            BlockPos::new(-2, 0, 0),
+            BlockPos::new(0, 0, -2),
+            BlockPos::new(0, -2, 0),
+        ] {
+            let chunk = ChunkPos::of_block(pos);
+            if game.world.loaded(chunk).is_none() {
+                game.world.add_test_chunk(chunk, 0);
+            }
+            game.world.set_block(pos, block::SOUL_LANTERN);
+            assert_eq!(nearest_repellent(&game.world, origin, tag), Some(pos));
+        }
+        assert_eq!(
+            nearest_repellent(&game.world, origin, tags::block::HOGLIN_REPELLENTS),
+            None
+        );
+    }
+
+    #[test]
+    fn repellent_tags_can_match_void_air() {
+        let dir = TestWorld(std::env::temp_dir().join(format!("void-air-{}", Uuid::new_v4())));
+        let mut game = open_game(&dir.0);
+        game.world.add_test_chunk(ChunkPos { x: 0, z: 0 }, 0);
+        for origin in [BlockPos::new(1000, 0, 1000), BlockPos::new(0, -70, 0)] {
+            assert_eq!(
+                nearest_repellent(&game.world, origin, tags::block::AIR),
+                Some(origin)
+            );
+        }
+    }
 
     #[test]
     fn nether_mobs_convert_on_the_same_tick_as_vanilla() {

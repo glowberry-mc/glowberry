@@ -845,6 +845,11 @@ impl<T: Entry> Container<T> {
         matched
     }
 
+    /// A global palette cannot rule out a match without reading the blocks.
+    pub(super) fn may_have_state(&self, f: impl FnMut(T) -> bool) -> bool {
+        matches!(self, Self::Packed(packed) if packed.is_global()) || self.any_state(f)
+    }
+
     /// Whether `f` holds for any entry the palette can hold. A local palette
     /// may still list an entry nothing uses any more.
     pub fn any_state(&self, mut f: impl FnMut(T) -> bool) -> bool {

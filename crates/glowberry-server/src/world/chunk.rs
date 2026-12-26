@@ -986,6 +986,14 @@ impl Chunk {
             .get(section_index(x, local_y & 15, z))
     }
 
+    /// Whether a section overlapping these inclusive heights might contain a match.
+    pub fn may_have_block(&self, low: i32, high: i32, wanted: impl Fn(BlockState) -> bool) -> bool {
+        let section = |y: i32| (y >> 4) - (self.min_y() >> 4);
+        let last = section(high).min(self.sections.len() as i32 - 1);
+        (section(low).max(0)..=last)
+            .any(|i| self.sections[i as usize].blocks.may_have_state(&wanted))
+    }
+
     /// Whether a section between two heights has any fluid, from its count alone.
     pub fn holds_fluid(&self, low: i32, high: i32) -> bool {
         let section = |y: i32| ((y - self.min_y()) >> 4).max(0) as usize;
