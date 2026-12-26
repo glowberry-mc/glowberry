@@ -14,15 +14,20 @@ use std::collections::BTreeMap;
 
 /// Thirteen blocks of water, a hundred or so across.
 pub(in crate::game::mobs) fn sea() -> (TestWorld, Game) {
+    pool(-48, 63)
+}
+
+fn pool(from: i32, to: i32) -> (TestWorld, Game) {
     let dir = TestWorld(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
     let mut game = open_game(&dir.0);
-    for x in -3..=3 {
-        for z in -3..=3 {
+    let chunks = from.div_euclid(16)..=to.div_euclid(16);
+    for x in chunks.clone() {
+        for z in chunks.clone() {
             load(&mut game, ChunkPos { x, z });
         }
     }
-    for x in -48..64 {
-        for z in -48..64 {
+    for x in from..=to {
+        for z in from..=to {
             for y in 66..80 {
                 let state = if y == 66 { block::STONE } else { block::WATER };
                 game.world.set_block(BlockPos::new(x, y, z), state);
@@ -388,7 +393,9 @@ fn a_grudge_lasts_as_long_as_in_vanilla() {
     let Some(text) = recording("dolphin-anger") else {
         return;
     };
-    let (_dir, mut game) = sea();
+    // The swimmer circles the dolphin. At full speed the dolphin crosses
+    // the edge of the smaller test pool before completing the circle.
+    let (_dir, mut game) = pool(-72, 87);
     let _packets = [[14.5, 74., 8.5], [8.5, 96., 8.5]].map(|at| join_probe(&mut game, at));
     game.players[1].game_mode = GameMode::Survival;
     game.players[1].spawn_protection = 0;
