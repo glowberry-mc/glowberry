@@ -76,13 +76,17 @@ With `GLOWBERRY_EXPERIMENTAL_END=true`, stepping into the portal takes you to th
 - **Gateways.** Players, mobs, items, pearls, boats and whoever rides them can go out to the islands and back. The first trip through a gateway finds an island a thousand blocks out, or makes a small one, without holding up the game.
 - **Leaving.** The fight waits while nobody is there. It carries on after a restart, even halfway through a death or a respawn, and moves both ways between Glowberry and vanilla.
 
-Beyond the void ring are the outer islands, chorus plants and return gateways. End cities and shulkers are still to come.
+Use a glass bottle near a cloud left by the dragon to collect dragon's breath. Each bottle takes half a block off its radius. In Creative you keep the empty bottle too.
+
+Shulkers from spawn eggs or `/summon` cling to floors, walls and ceilings. You can stand on a shell, and its opening lid can push you. A closed shell stops arrows. Shoot down its homing bullets or block them with a shield to avoid Levitation. A bullet that hits an open shulker can leave a second one behind when it teleports. Shulkers survive Peaceful, but their bullets disappear.
+
+Beyond the void ring are the outer islands, chorus plants and return gateways. End cities are still to come.
 
 Use a fresh test world. Previously saved void chunks stay void. A world that an older Glowberry opened the End in counts as one where the dragon is already dead, as it does in vanilla: respawn it with four crystals.
 
 ## Mobs and entities
 
-Farm animals, villagers, cod, salmon, tropical fish, pufferfish, squid, glow squid, axolotls, tadpoles, zombies, frostbite, creepers, skeletons, strays, spiders, cave spiders, slimes, sulphur cubes, endermen, ender dragons, piglins, piglin brutes, zombified piglins, hoglins, zoglins, arrows, ice balls, End crystals, item frames, paintings, cushions, armour stands, displays, interactions, markers, falling blocks, dropped items and experience orbs load and save in each dimension's vanilla entity regions. Unsupported entities and passenger trees stay untouched in the world files for vanilla to load again.
+Farm animals, villagers, cod, salmon, tropical fish, pufferfish, squid, glow squid, axolotls, tadpoles, zombies, frostbite, creepers, skeletons, strays, spiders, cave spiders, slimes, sulphur cubes, endermen, ender dragons, shulkers, shulker bullets, piglins, piglin brutes, zombified piglins, hoglins, zoglins, arrows, ice balls, End crystals, item frames, paintings, cushions, armour stands, displays, interactions, markers, falling blocks, dropped items and experience orbs load and save in each dimension's vanilla entity regions. Unsupported entities and passenger trees stay untouched in the world files for vanilla to load again.
 
 Operators can use `/kill @e[type=pig]` to kill loaded pigs or `/kill @e[type=item]` to clear dropped items. **`/kill @e` includes players across all open dimensions.** Add a distance such as `distance=..16` to stay within 16 blocks in the current dimension. With `mob_drops` on, mobs drop their usual loot and can drop experience if a player hit them recently. Unsupported entities and passenger trees are outside the simulation and `/kill` leaves them alone.
 
