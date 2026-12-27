@@ -575,6 +575,7 @@ impl Game {
 
     /// What a player is told of a dimension as they arrive in it.
     pub(super) fn send_level_info(&self, player: &Player) {
+        player.send_post_effects();
         player.send(&self.world.border().packet);
         self.send_time(player);
         let spawn = self.world.spawn();
