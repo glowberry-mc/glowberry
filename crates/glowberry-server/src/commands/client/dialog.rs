@@ -2,24 +2,91 @@
 use super::*;
 use glowberry_nbt::Compound;
 
-pub(super) struct Inline<'a>(pub &'a Tag);
+pub(super) struct Inline<'a>(pub &'a [u8]);
 
 impl Clientbound for Inline<'_> {
     const ID: i32 = glowberry_data::packets::play::clientbound::SHOW_DIALOG;
 
     fn write(&self, out: &mut bytes::BytesMut) {
         out.put_varint(0);
-        self.0.write_network(out);
+        out.extend_from_slice(self.0);
     }
 }
 
 type Checked<T> = Result<T, &'static str>;
 
 fn text(fields: &Compound, key: &str) -> Checked<Tag> {
-    fields
-        .get(key)
-        .and_then(tidy_text)
-        .ok_or("Missing or invalid text component")
+    let mut value = fields.get(key).ok_or("Missing text component")?.clone();
+    writing::command_text(&mut value).map_err(|_| "Invalid text component")?;
+    check_clicks(&value)?;
+    Ok(value)
+}
+
+// Text components may carry actions in a child, a separator or hover text.
+fn check_clicks(value: &Tag) -> Checked<()> {
+    match value {
+        Tag::List(parts) => parts.iter().try_for_each(check_clicks),
+        Tag::Compound(fields) => {
+            if let Some(event) = fields.compound("click_event") {
+                match event.str("action") {
+                    Some("show_dialog") => {
+                        registered(event.get("dialog").ok_or("Missing dialog")?)?;
+                    }
+                    Some("open_url") => web_link(event.str("url").ok_or("Missing URL")?)?,
+                    _ => {}
+                }
+            }
+            fields.iter().try_for_each(|(_, child)| check_clicks(child))
+        }
+        _ => Ok(()),
+    }
+}
+
+fn web_link(url: &str) -> Checked<()> {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return Err("Invalid URL");
+    };
+    if !(scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+        || rest.contains(|c: char| c.is_whitespace() || c.is_control() || "\"<>\\^`{|}".contains(c))
+        || rest.matches('#').count() > 1
+        || rest.split('%').skip(1).any(|part| {
+            !part
+                .get(..2)
+                .is_some_and(|hex| hex.bytes().all(|c| c.is_ascii_hexdigit()))
+        })
+    {
+        return Err("Invalid URL");
+    }
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..end];
+    if rest[end..]
+        .split(['?', '#'])
+        .next()
+        .unwrap()
+        .contains(['[', ']'])
+    {
+        return Err("Invalid URL path");
+    }
+    let port = if let Some(literal) = authority.strip_prefix('[') {
+        let (host, suffix) = literal.split_once(']').ok_or("Invalid IPv6 address")?;
+        host.parse::<std::net::Ipv6Addr>()
+            .map_err(|_| "Invalid IPv6 address")?;
+        suffix
+    } else {
+        let host = authority.split(':').next().unwrap();
+        if host.is_empty() || host.contains(['[', ']', '@']) {
+            return Err("Invalid host");
+        }
+        &authority[host.len()..]
+    };
+    if !port.is_empty()
+        && !port
+            .strip_prefix(':')
+            .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()) && n.parse::<u16>().is_ok())
+    {
+        return Err("Invalid port");
+    }
+    Ok(())
 }
 
 fn kind(fields: &Compound) -> Checked<Cow<'_, str>> {
@@ -79,7 +146,10 @@ fn click(action: &Compound) -> Checked<Compound> {
         "minecraft:dynamic/run_command" => {
             out.insert(
                 "template",
-                action.str("template").ok_or("Missing template")?,
+                action
+                    .str("template")
+                    .filter(|t| functions::valid_template(t))
+                    .ok_or("Invalid template")?,
             );
         }
         "minecraft:run_command" | "minecraft:suggest_command" => {
@@ -94,13 +164,7 @@ fn click(action: &Compound) -> Checked<Compound> {
         }
         "minecraft:open_url" => {
             let url = action.str("url").ok_or("Missing URL")?;
-            if !matches!(url.split_once("://"), Some(("http" | "https", host))
-                if !host.is_empty() && !host.starts_with(['/', '?', '#'])
-                && !host.contains(|c: char| c.is_whitespace() || c.is_control())
-                && host.split('%').skip(1).all(|part| part.get(..2).is_some_and(|hex| hex.bytes().all(|c| c.is_ascii_hexdigit()))))
-            {
-                return Err("Invalid URL");
-            }
+            web_link(url)?;
             return Ok(out.with("type", id.as_ref()).with("url", url));
         }
         _ => return Err("Unsupported dialog action"),
@@ -198,11 +262,18 @@ fn input(value: &Tag) -> Checked<Tag> {
     }
     out.insert("type", id.as_ref());
     out.insert("key", key);
-    if id == "minecraft:text" && fields.contains("max_length") {
+    if id == "minecraft:text" {
         let limit = fields
-            .int("max_length")
+            .get("max_length")
+            .map_or(Some(32), Tag::as_int)
             .filter(|v| *v > 0)
             .ok_or("Invalid maximum length")?;
+        if fields
+            .str("initial")
+            .is_some_and(|s| s.encode_utf16().count() > limit as usize)
+        {
+            return Err("Default text length exceeds allowed size");
+        }
         if limit != 32 {
             out.insert("max_length", limit);
         }
@@ -268,7 +339,7 @@ fn registered(value: &Tag) -> Checked<Tag> {
     Ok(Tag::string(id.into_owned()))
 }
 
-pub(super) fn inline(fields: &Compound) -> Checked<Tag> {
+pub(super) fn inline(fields: &Compound) -> Checked<Box<[u8]>> {
     let id = kind(fields)?;
     let mut out = Compound::new();
     if fields.contains("external_title") {
@@ -360,5 +431,14 @@ pub(super) fn inline(fields: &Compound) -> Checked<Tag> {
     if !pause {
         out.insert("pause", false);
     }
-    Ok(Tag::compound(out))
+    let bytes =
+        glowberry_nbt::to_network_bytes(&Tag::compound(out)).map_err(|_| "Invalid dialog NBT")?;
+    // Apply the client's allocation quota as well as the wire length limit.
+    let limits = glowberry_nbt::Limits::network();
+    if bytes.len() as u64 > limits.max_bytes
+        || glowberry_nbt::read_network_slice(&mut bytes.as_slice(), limits).is_err()
+    {
+        return Err("Dialog too large");
+    }
+    Ok(bytes.into_boxed_slice())
 }

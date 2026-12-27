@@ -1567,6 +1567,7 @@ enum Argument<'a> {
     NbtPath(std::rc::Rc<path::Path>),
     NbtCompound(glowberry_nbt::Compound),
     NbtTag(glowberry_nbt::Tag),
+    InlineDialog(Box<[u8]>),
     /// One the server doesn't have is only refused once the command runs.
     Dimension(Result<Dimension, String>),
     Turn(glowberry_structures::transform::Rotation),
