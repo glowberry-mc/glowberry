@@ -1,0 +1,17 @@
+diff --git a/azalea-physics/src/travel.rs b/azalea-physics/src/travel.rs
+index 577e881..5977e0a 100644
+--- a/azalea-physics/src/travel.rs
++++ b/azalea-physics/src/travel.rs
+@@ -43,7 +43,11 @@ pub fn travel(
+             &mut Position,
+             Option<&mut FallFlying>,
+         ),
+-        (With<LocalEntity>, With<HasClientLoaded>),
++        (
++            With<LocalEntity>,
++            With<HasClientLoaded>,
++            With<azalea_entity::InLoadedChunk>,
++        ),
+     >,
+     worlds: Res<Worlds>,
+     aabb_query: AabbQuery,

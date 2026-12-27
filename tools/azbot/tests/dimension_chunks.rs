@@ -39,3 +39,49 @@ fn chunks_either_side_of_a_respawn_use_their_own_dimension() {
         assert_eq!(client.get_block_state(pos), Some(BlockKind::Air.into()));
     }
 }
+
+#[test]
+fn a_teleport_waits_for_terrain_before_falling() {
+    use azalea::{
+        Vec3,
+        entity::{HasClientLoaded, Position},
+        protocol::{
+            common::movements::{PositionMoveRotation, RelativeMovements},
+            packets::game::ClientboundPlayerPosition,
+        },
+    };
+
+    let _log = init();
+    let mut client = Simulation::new(ConnectionProtocol::Game);
+    client.receive_packet(default_login_packet());
+    client.tick();
+    let teleport = |id, x| ClientboundPlayerPosition {
+        id,
+        change: PositionMoveRotation {
+            pos: Vec3::new(x, 65., 0.5),
+            delta: Vec3::ZERO,
+            look_direction: Default::default(),
+        },
+        relative: RelativeMovements::all_absolute(),
+    };
+    client.receive_packet(make_basic_empty_chunk(ChunkPos::new(0, 0), 24));
+    client.receive_packet(teleport(1, 0.5));
+    client.tick();
+    assert!(client.has_component::<HasClientLoaded>());
+
+    client.receive_packet(teleport(2, 32.5));
+    for _ in 0..10 {
+        client.tick();
+    }
+    assert_eq!(client.component::<Position>().y, 65.);
+
+    client.receive_packet(make_basic_empty_chunk(ChunkPos::new(2, 0), 24));
+    client.receive_packet(ClientboundBlockUpdate {
+        pos: BlockPos::new(32, 63, 0),
+        block_state: BlockKind::Stone.into(),
+    });
+    for _ in 0..10 {
+        client.tick();
+    }
+    assert_eq!(client.component::<Position>().y, 64.);
+}
