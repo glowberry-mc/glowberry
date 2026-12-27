@@ -2315,6 +2315,9 @@ impl Mob {
             return false;
         }
         self.flags.0 ^= MobFlags::AGE_LOCKED;
+        if self.flags.age_locked() {
+            Arc::make_mut(self.extra.get_or_insert_default()).insert("PersistenceRequired", true);
+        }
         self.set_age(if larva { 0 } else { self.ty.hooks.baby_age });
         self.goals.set_flower_ticks(40);
         true
