@@ -330,12 +330,26 @@ impl Swimmer {
         }
         mob.vel[1] += self.lift;
         // A fish builds up to cruising speed over several strokes.
+        let update = mob.goal_update();
         let stroke = &mut mob.goals.0[2];
         let Some(step) = step else {
             *stroke = 0;
             return false;
         };
-        *stroke += (255 - *stroke).div_ceil(8);
+        // The first swim starts moving one tick after the route appears.
+        // Larvae use half strokes until their regular swimming goal takes over.
+        if self.early_stroll && mob.ticks == 2 && *stroke == 0 {
+            return false;
+        }
+        if self.growth == Growth::Larva {
+            if *stroke == 0 && mob.ticks <= 3 {
+                *stroke = 1;
+            } else if *stroke != 1 || (update && rng.below(self.stroll) == 0) {
+                *stroke = 255;
+            }
+        } else {
+            *stroke += (255 - *stroke).div_ceil(8);
+        }
         let power = f64::from(*stroke) / 255.;
         let [x, y, z] = std::array::from_fn(|i| step.point[i] - mob.pos[i]);
         let horizontal = x.hypot(z);
@@ -360,7 +374,10 @@ impl Swimmer {
             let (sin, cos) = f64::from(-nose).to_radians().sin_cos();
             (self.stroke, [sin, cos])
         } else if self.growth == Growth::Larva {
-            (0.010, [y / distance, horizontal / distance])
+            (
+                if *stroke == 1 { 0.005 } else { 0.010 },
+                [y / distance, horizontal / distance],
+            )
         } else {
             (0.014 * power, [y / distance, horizontal / distance])
         };
