@@ -219,10 +219,12 @@ and start records across those saves.
   reaches, so none is saved: vanilla loads the mob without them. A
   drowned is made up as Normal difficulty would in a chunk nobody has
   lived in; only Hard could also let it pick up loot there.
-- A small ocean ruin can lie beyond the nine chunks lent to decoration.
-  The chunk containing its template origin saves four integers per distant
-  layer in `glowberry:ruin_heights` (start coordinates, piece index and
-  height). The IO thread can then update the start in either save order.
+- When the start is outside the nine chunks lent to decoration or is
+  already complete and unloaded, the chunk containing each small ruin's
+  origin saves four integers per layer in `glowberry:ruin_heights` (start
+  coordinates, piece index and height). The IO thread updates the start
+  in either save order. Loading it after an interrupted save recovers
+  heights from up to three chunks away and marks the start for saving.
   Vanilla checks the ground again in each decorated chunk. If later work
   changes the ground under a distant piece that crosses a chunk edge, its
   final recorded height can still differ.
