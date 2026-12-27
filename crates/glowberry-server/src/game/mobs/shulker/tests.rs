@@ -56,7 +56,7 @@ fn a_shell_turns_to_a_wall_and_pushes_away_from_it() {
     assert!(game.entities.mob(pig).pos[0] < 2.7);
     assert!(mob.data.is_none() && mob.extra.is_none());
     assert!(game.world.solid_bodies.iter().any(|b| b.id == mob.id));
-    close(&mut game, shell);
+    shulker::peek(game.entities.mob_mut(shell), 0);
     assert_eq!(
         game.entities
             .mob(shell)

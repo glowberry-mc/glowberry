@@ -163,6 +163,13 @@ impl Game {
                 pickup_sound(&mut level, player, "minecraft:item.bottle.fill");
                 let effects = level.effects;
                 self.apply_effects(effects);
+                self.world.caused_event(
+                    &self.rules,
+                    glowberry_data::game_event::FLUID_PICKUP,
+                    crate::world::vibrations::centre(hit),
+                    false,
+                    self.players[index].cause(),
+                );
                 self.finish_bucket(index, hand, crate::potion::water_bottle());
             }
             return;

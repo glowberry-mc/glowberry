@@ -112,6 +112,7 @@ pub(in crate::block::vanilla) fn powder_snow(
     {
         return None;
     }
+    level.emit_machine_event(at, glowberry_data::game_event::FLUID_PLACE);
     level.play_sound(None, at, "minecraft:item.bucket.empty_powder_snow", 1., 1.);
     Some(crate::loot::farm_stack("bucket", 1))
 }
@@ -329,6 +330,9 @@ impl Pulse {
         } else if matches!(target, Target::Brush) {
             self.wear(level, stack, 16, Feedback::Click);
         } else {
+            if matches!(target, Target::Spawn) {
+                level.emit_machine_event(self.pos, glowberry_data::game_event::ENTITY_PLACE);
+            }
             self.consume(level, Feedback::Click);
         }
     }
@@ -348,7 +352,10 @@ impl Pulse {
         } else if state.data().is_air()
             && let Some(fire) = super::super::portal::ignition_state(level, front)
         {
-            level.set_block(front, fire, flags::DEFAULT);
+            if !level.set_block(front, fire, flags::DEFAULT) {
+                return false;
+            }
+            level.emit_machine_event(front, glowberry_data::game_event::BLOCK_PLACE);
         } else {
             return false;
         }
@@ -431,6 +438,7 @@ impl Pulse {
                     let Some((result, sound)) = pick_up(level, front) else {
                         continue;
                     };
+                    level.emit_machine_event(front, glowberry_data::game_event::FLUID_PICKUP);
                     level.play_sound(None, front, sound, 1., 1.);
                     return self.exchange(level, stack.count(), result, Feedback::Click);
                 }

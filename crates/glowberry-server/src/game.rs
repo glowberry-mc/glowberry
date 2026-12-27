@@ -1834,11 +1834,13 @@ impl Game {
     /// Closes player `index`'s open container, returning its cursor and grid
     /// items to their inventory (or queuing them to be thrown).
     pub(super) fn close_open_container(&mut self, index: usize, notify: bool) {
-        let trader = self.players[index]
-            .open_container
-            .as_ref()
-            .and_then(|c| c.merchant())
-            .map(|merchant| merchant.trader);
+        let Some(menu) = self.players[index].open_container.as_ref() else {
+            return;
+        };
+        let trader = menu.merchant().map(|merchant| merchant.trader);
+        if let Some(id) = menu.vehicle_id() {
+            self.close_vehicle_chest(index, id);
+        }
         if let Some(trader) = trader {
             self.stop_trading(trader);
         }
