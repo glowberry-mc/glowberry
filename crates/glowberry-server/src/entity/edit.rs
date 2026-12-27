@@ -358,10 +358,10 @@ impl Entities {
             }
             (StoredEntity::OminousItem(old), StoredEntity::OminousItem(new)) => {
                 let live = self.ominous_item_mut(slot);
-                if old.pos != new.pos {
+                if old.pos != new.pos || old.rotation != new.rotation {
                     live.sync.changing(live.now());
                 }
-                take!(live, old, new; pos, delay, on_ground);
+                take!(live, old, new; pos, rotation, delay, on_ground);
                 if changed("item") {
                     live.stack = new.stack;
                 }

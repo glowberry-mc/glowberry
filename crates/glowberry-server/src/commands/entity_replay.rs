@@ -304,6 +304,11 @@ fn tidy(lines: Vec<String>) -> Vec<String> {
 }
 
 fn replay(mode: &str) {
+    let absorption = glowberry_data::StaticRegistry::get("minecraft:attribute")
+        .unwrap()
+        .id_of("minecraft:max_absorption")
+        .unwrap()
+        .to_string();
     let packed = matches!(mode, "damage_new" | "damage_changed");
     let variable = if mode == "absorption" {
         "GLOWBERRY_ABSORPTION_TRACE"
@@ -378,9 +383,20 @@ fn replay(mode: &str) {
                 tidy(std::mem::take(&mut ours)),
                 tidy(std::mem::take(&mut theirs)),
             );
-            checked += theirs.len();
-            let lost = theirs.iter().filter(|l| !ours.contains(l));
-            let extra = ours.iter().filter(|l| !theirs.contains(l));
+            // In this plot a return to view also sends the players' reach
+            // and speed. Compare the absorption base and all modifiers, for
+            // each viewer, independently of those unrelated attributes.
+            let observed = |line: &&String| {
+                if mode != "absorption" {
+                    return true;
+                }
+                let mut fields = line.split_whitespace();
+                fields.nth(1) != Some("update_attributes")
+                    || fields.nth(1) == Some(absorption.as_str())
+            };
+            checked += theirs.iter().filter(observed).count();
+            let lost = theirs.iter().filter(observed).filter(|l| !ours.contains(l));
+            let extra = ours.iter().filter(observed).filter(|l| !theirs.contains(l));
             for line in lost
                 .map(|l| format!("vanilla {l}"))
                 .chain(extra.map(|l| format!("ours    {l}")))
@@ -687,9 +703,8 @@ fn known(mode: &str, layout: &str, command: &str, what: &str) -> bool {
             // towards where it is going.
             stepped
                 || ["bat", "slime", "villager", "stuck", "wither"].contains(&kind)
-                // Lightning is gone too soon, and what hangs or hovers here
-                // always faces the same way.
-                || ["lightning", "frame", "glow_frame", "painting", "ominous"].contains(&kind)
+                // Lightning is gone too soon.
+                || kind == "lightning"
                 || command.contains("9999999999")
                 || command == "rotate @e 0 0"
                 || packet.starts_with("player_look_at 0 0.06")

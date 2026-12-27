@@ -335,6 +335,7 @@ add pack-references 'PROBE_ONLY="^(damage_tag_missing|pot_empty|timeline_clock|t
 add pack-broken 'python3 tools/datapack-probe/registries.py $D broken' 'GLOWBERRY_PACK_BROKEN_TRACE=$D' '-p glowberry-data broken_entries'
 add pack-loot "$(modes 'python3 tools/datapack-probe/loot.py' 'broken modifiers predicates players entities numbers selectors modify tables contexts chests')" \
     'GLOWBERRY_PACK_LOOT_TRACE=$D' data::recorded
+add motion-edits 'python3 tools/datapack-probe/data_commands.py $D/motion motion' 'GLOWBERRY_MOTION_EDITS=$D' data::recorded::stationary_edits
 add literal 'python3 tools/datapack-probe/data_commands.py $D/literal literal' 'GLOWBERRY_LITERAL_TRACE=$D' data::recorded::literal_edits
 add absorption 'python3 tools/datapack-probe/entity_commands.py $D/absorption absorption' 'GLOWBERRY_ABSORPTION_TRACE=$D' entity_replay::absorption
 add entity-commands "$(modes 'python3 tools/datapack-probe/entity_commands.py' 'attributes attribute_ranges attribute_bases0 attribute_bases1 attribute_bases2 attribute_sent attribute_clients attribute_lives damage damage_kinds0 damage_kinds1 damage_kinds2 damage_types0 damage_types1 damage_types2 damage_players damage_rules deaths deadly ride ride_kinds0 ride_kinds1 ride_turns ride_facing rotate enchant swing swing_turns compute_command compute_invalid same_block completions saves stacks0 stacks1 stacks2 lowered0 lowered1 lowered2'); $scoreboard \$D/trees entities" \

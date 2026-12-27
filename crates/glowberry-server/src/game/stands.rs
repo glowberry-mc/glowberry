@@ -148,6 +148,7 @@ pub(super) fn pairing(stand: &Stand) -> SmallVec<[Bytes; 3]> {
         }),
         metadata(stand, Look::Unusual)
     ];
+    packets.extend(stand.absorption_packet());
     if stand.scale() != 1.0 {
         let none: &[AttributeModifier] = &[];
         let scale = StaticRegistry::get("minecraft:attribute")

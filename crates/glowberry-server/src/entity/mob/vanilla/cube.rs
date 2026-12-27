@@ -269,9 +269,14 @@ pub(super) fn split_child(parent: &Mob, child: &mut Mob, index: u8, rng: &mut Rn
     child.head_yaw = child.yaw;
     child.no_ai = parent.no_ai;
     child.flags = MobFlags::new(parent.flags.invulnerable(), false);
-    // A name, its visibility and persistence carry over.
+    // The name, its visibility, tags and persistence carry over.
     if let Some(parent_extra) = &parent.extra {
-        for key in ["CustomName", "CustomNameVisible", "PersistenceRequired"] {
+        for key in [
+            "CustomName",
+            "CustomNameVisible",
+            "PersistenceRequired",
+            "Tags",
+        ] {
             if let Some(value) = parent_extra.get(key) {
                 Arc::make_mut(child.extra.get_or_insert_with(Default::default))
                     .insert(key, value.clone());

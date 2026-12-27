@@ -269,7 +269,7 @@ impl Player {
         }
     }
 
-    fn attribute_packet(&self, name: &str) -> Option<bytes::Bytes> {
+    pub(super) fn attribute_packet(&self, name: &str) -> Option<bytes::Bytes> {
         packet(
             self.entity_id,
             name,
@@ -399,6 +399,18 @@ impl Living {
         Some(attributes::value(name, base, || {
             modifiers.iter().map(Modifier::view)
         }))
+    }
+}
+
+impl crate::entity::stand::Stand {
+    pub(super) fn absorption_packet(&self) -> Option<bytes::Bytes> {
+        let name = "minecraft:max_absorption";
+        let entry = attributes::entry(self.extra.as_deref(), name);
+        if entry.is_none() && self.effects.level("minecraft:absorption") == 0 {
+            return None;
+        }
+        let base = entry.and_then(attributes::base).unwrap_or(0.);
+        packet(self.id, name, base, &stand_modifiers(self, name).0)
     }
 }
 

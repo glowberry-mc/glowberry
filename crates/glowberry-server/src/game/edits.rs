@@ -19,8 +19,9 @@ use super::{
 use crate::{
     effects::EffectId,
     entity::{
-        ARROWS, BOBBERS, CARTS, TNT, ROCKETS, CRYSTALS, CUSHIONS, Entities, FIREBALLS, FRAMES, ITEMS, LARGE_FIREBALLS,
-        PAINTINGS, PEARLS, PROPS, STANDS, Slot, edit::Edited, fireball::Blast, riding::Vehicle,
+        ARROWS, BOBBERS, CARTS, CRYSTALS, CUSHIONS, Entities, FIREBALLS, FRAMES, ITEMS,
+        LARGE_FIREBALLS, PAINTINGS, PEARLS, PROPS, ROCKETS, STANDS, Slot, TNT, edit::Edited,
+        fireball::Blast, riding::Vehicle,
     },
 };
 
@@ -73,7 +74,8 @@ impl Common {
                 CARTS => extra.and_then(|data| data.get("DisplayState")),
                 TNT => extra.and_then(|data| data.get("block_state")),
                 _ => None,
-            }.and_then(crate::entity::saved::read_state),
+            }
+            .and_then(crate::entity::saved::read_state),
             flags: u8::from(burning)
                 | u8::from(unseen) << 5
                 | if on("Glowing") { GLOWING } else { 0 },
@@ -87,7 +89,13 @@ impl Common {
     }
 
     /// Tells a viewer who thinks it looks like `before`.
-    fn update(&self, id: i32, slot: Slot, before: &Self, rocket: Option<&ItemStack>) -> Option<Bytes> {
+    fn update(
+        &self,
+        id: i32,
+        slot: Slot,
+        before: &Self,
+        rocket: Option<&ItemStack>,
+    ) -> Option<Bytes> {
         let name = self.name.clone().map(Text::from_nbt);
         let mut values = SmallVec::<[(u8, EntityData); 7]>::new();
         let mut put = |slot, value, same: bool| {
@@ -128,7 +136,12 @@ impl Common {
             let state = self.display.map(|s| u32::from(s.0));
             values.push(match slot.pool() {
                 CARTS => (11, EntityData::OptionalBlockState(state)),
-                TNT => (9, EntityData::BlockState(state.unwrap_or(u32::from(glowberry_data::block::TNT.0)))),
+                TNT => (
+                    9,
+                    EntityData::BlockState(
+                        state.unwrap_or(u32::from(glowberry_data::block::TNT.0)),
+                    ),
+                ),
                 _ => unreachable!(),
             });
         }
@@ -315,7 +328,10 @@ impl Game {
             let ball = self.entities.fireball(slot);
             ball.stack(ball.thrown().expect("rocket"))
         });
-        if let Some(body) = after.common.update(id, slot, &before.common, rocket.as_ref()) {
+        if let Some(body) = after
+            .common
+            .update(id, slot, &before.common, rocket.as_ref())
+        {
             self.broadcast_entity(id, body);
         }
         let bare: SmallVec<[(u8, ItemStack); 8]> = before

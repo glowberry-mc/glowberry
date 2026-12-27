@@ -1114,7 +1114,32 @@ def literal(p):
             p.tell(f"data remove entity {p.who()} {field}")
 
 
-MODES = {"literal": literal, "offers": offers, "paths": paths, "edits": edits, "sources": sources, "literals": literals,
+@session()
+def motion(p):
+    """Velocities and rotations read back before a tick, and what a split copies."""
+    p.freeze()
+    p.do("gamerule spawn_mobs false")
+    for kind, nbt in (("evoker_fangs", "Warmup:99"), ("area_effect_cloud", "Duration:999"),
+                      ("item_frame", "Facing:2b,Fixed:1b,block_pos:[I;2,-60,2]"),
+                      ("painting", ENTITIES["painting"][0]),
+                      ("ominous_item_spawner", 'item:{id:"minecraft:stone"},spawn_item_after_ticks:120')):
+        p.summon("it", f"minecraft:{kind}", "2 -60 2", nbt)
+        if kind != "ominous_item_spawner":
+            p.value(f"data merge entity {p.who()} {{Motion:[0.5d,-0.125d,2d]}}")
+            p.show(f"entity {p.who()}", "Motion")
+        if kind not in ("evoker_fangs", "area_effect_cloud"):
+            p.value(f"rotate {p.who()} 37 23")
+            p.show(f"entity {p.who()}", "Rotation")
+    p.summon("parent", "minecraft:slime", "8 -60 8", "Size:3,NoAI:1b")
+    p.do(f"kill {p.who()}")
+    p.row("step", 25)
+    p.run("tick step 25")
+    p.idle(1)
+    p.show("entity @e[type=slime,limit=1]", "Tags")
+    p.value("execute if entity @e[type=slime,tag=!parent,limit=1]")
+
+
+MODES = {"motion": motion, "literal": literal, "offers": offers, "paths": paths, "edits": edits, "sources": sources, "literals": literals,
          "deep_values": deep_values, "deep_joins": deep_joins, "deep_paths": deep_paths, "sizes": sizes,
          "blocks": blocks, **{f"entities{n}": entity_mode(n) for n in range(4)}, "targets": targets, "clients": clients,
          "compute": compute, "compute_edges": compute_edges, "clear": clear, **{f"slots{n}": slots_mode(n) for n in range(3)}, "block_slots": block_slots,
