@@ -1164,7 +1164,31 @@ def fittings(p):
                 p.command(f"data get block 4 -60 4 {path}")
 
 
-MODES = {"fittings": fittings, "motion": motion, "literal": literal, "offers": offers, "paths": paths, "edits": edits, "sources": sources, "literals": literals,
+@session()
+def cast(p):
+    """Live entities which are never saved with the chunk."""
+    p.freeze()
+    p.do("gamerule spawn_mobs false")
+    for i, (item, kind) in enumerate((("ender_pearl", "ender_pearl"), ("fishing_rod", "fishing_bobber"))):
+        p.do(f"item replace entity Alice weapon.mainhand with {item}")
+        p.flush()
+        p.row("cast", i + 1)
+        p.client.send("use_item", var(0) + var(i + 1) + struct.pack(">ff", 0, 0))
+        p.idle(.25)
+        who = f"@e[type={kind},limit=1]"
+        p.value(f"execute if entity {who}")
+        for path in ("Pos", "Motion", "Rotation", "UUID", "Owner", "Item", "Tags", "Fire", "Air", "OnGround", "fall_distance", "PortalCooldown"):
+            p.value(f"execute if data entity {who} {path}")
+        p.value(f"execute store result entity {who} PortalCooldown int 7 run execute if entity Alice")
+        p.value(f"execute store success entity {who} PortalCooldown int 42 run execute if entity Alice")
+        p.show(f"entity {who}", "PortalCooldown")
+        p.value(f'data merge entity {who} {{Tags:["cast"],Motion:[0.5d,-0.125d,2d],Rotation:[37f,23f],Pos:[2d,-55d,2d],NoGravity:1b,Fire:33s}}')
+        for path in ("Tags", "Pos", "Motion", "Rotation", "NoGravity", "Fire"):
+            p.show(f"entity {who}", path)
+        p.value(f"execute if entity @e[type={kind},tag=cast]")
+
+
+MODES = {"cast": cast, "fittings": fittings, "motion": motion, "literal": literal, "offers": offers, "paths": paths, "edits": edits, "sources": sources, "literals": literals,
          "deep_values": deep_values, "deep_joins": deep_joins, "deep_paths": deep_paths, "sizes": sizes,
          "blocks": blocks, **{f"entities{n}": entity_mode(n) for n in range(4)}, "targets": targets, "clients": clients,
          "compute": compute, "compute_edges": compute_edges, "clear": clear, **{f"slots{n}": slots_mode(n) for n in range(3)}, "block_slots": block_slots,

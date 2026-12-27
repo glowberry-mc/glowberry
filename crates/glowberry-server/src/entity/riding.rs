@@ -669,7 +669,15 @@ impl Entities {
     /// Encodes a live entity (including its passenger tree and dying mobs) for
     /// `data get entity` and `execute if data`, without the root `id` key.
     pub(crate) fn snapshot_data(&self, slot: Slot) -> Option<glowberry_nbt::Compound> {
-        let mut nbt = self.snapshot_tree_with(slot, true)?.into_nbt().ok()?;
+        // These two belong to a connection. They are visible to commands
+        // without ever becoming part of the chunk's saved passenger trees.
+        let mut nbt = match slot.pool() {
+            super::BOBBERS if !self.removed(slot) => self.bobber(slot).command_data(),
+            super::PEARLS if self.fireball(slot).player_pearl && !self.removed(slot) => {
+                super::saved::write_fireball(self.fireball(slot).clone())
+            }
+            _ => self.snapshot_tree_with(slot, true)?.into_nbt().ok()?,
+        };
         nbt.remove("id");
         if let Some(mount) = self.parent(slot).and_then(|id| self.by_id(id)) {
             show_aboard(&mut nbt, self.identity(mount).2);

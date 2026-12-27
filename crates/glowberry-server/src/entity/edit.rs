@@ -150,6 +150,14 @@ impl Entities {
                 };
             }
         }
+        if slot.pool() == BOBBERS {
+            let hook = self.bobber_mut(slot);
+            let (place, facing) = (hook.pos, hook.rotation());
+            hook.apply_data(edited)?;
+            let moved = hook.pos != place || hook.rotation() != facing;
+            self.refile(slot, place);
+            return Some(Edited::Kept { moved, lead });
+        }
         let old = StoredEntity::read_edited(&before, mobs)?;
         if let StoredEntity::Item(_) = old
             && !edited.compound("Item").is_some_and(saved::readable_stack)

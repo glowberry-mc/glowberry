@@ -1636,7 +1636,8 @@ impl Entities {
             FRAMES => self.frame(slot).rotation,
             PAINTINGS => self.painting(slot).rotation,
             OMINOUS_ITEMS => self.ominous_item(slot).rotation,
-            CLOUDS | BOBBERS => [0.; 2],
+            CLOUDS => [0.; 2],
+            BOBBERS => self.bobber(slot).rotation(),
             _ => [self.mob(slot).yaw, self.mob(slot).pitch],
         }
     }
@@ -1678,7 +1679,12 @@ impl Entities {
                 item.sync.changing(item.now());
                 item.rotation = rotation;
             }
-            CLOUDS | BOBBERS => {}
+            CLOUDS => {}
+            BOBBERS => {
+                let extra = self.bobber_mut(slot).extra.get_or_insert_default();
+                std::sync::Arc::make_mut(extra)
+                    .insert("Rotation", rotation.map(glowberry_nbt::Tag::Float).to_vec());
+            }
             _ => {
                 let mob = self.mob_mut(slot);
                 [mob.yaw, mob.pitch] = rotation;

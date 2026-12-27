@@ -691,9 +691,7 @@ fn known(mode: &str, layout: &str, command: &str, what: &str) -> bool {
                 || command.starts_with("ride Bob dismount")
         }
         "ride_kinds0" | "ride_kinds1" => {
-            // A bat summoned without its flags hangs a tenth of a block up.
-            layout == "onto bat" && (field("Pos") || packet.starts_with("player_position "))
-                || layout == "onto squid" && packet == "entity_event v 19"
+            layout == "onto squid" && packet == "entity_event v 19"
                 // Vanilla first says a rider sits a sixteenth of a block back.
                 || layout == "onto ravager" && packet.starts_with("player_position ")
         }

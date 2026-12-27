@@ -14,6 +14,7 @@ use super::{
     arrow::{self, Arrow, Pickup},
     attributes,
     boat::{self, Boat},
+    bobber::{self, Bobber},
     cart::{Cart, Kind},
     cloud::{self, Cloud},
     crystal::{self, Crystal},
@@ -510,6 +511,39 @@ struct Base {
     velocity: [f64; 3],
     rotation: [f32; 2],
     on_ground: bool,
+}
+
+impl Bobber {
+    pub(super) fn command_data(&self) -> Compound {
+        let mut nbt = Base {
+            uuid: self.uuid,
+            pos: self.pos,
+            velocity: self.velocity,
+            rotation: self.rotation(),
+            on_ground: self.grounded(),
+        }
+        .write(
+            bobber::NAME,
+            SavedFields {
+                extra: self.extra.clone(),
+                ..SavedFields::default()
+            },
+        );
+        nbt.remove("Health");
+        nbt
+    }
+
+    pub(super) fn apply_data(&mut self, mut data: Compound) -> Option<()> {
+        let base = Base::read(&data)?;
+        self.pos = base.pos;
+        self.velocity = base.velocity;
+        self.set_grounded(base.on_ground);
+        for key in ["id", "UUID", "Pos", "Motion", "OnGround", "Owner", "Item"] {
+            data.remove(key);
+        }
+        self.extra = Some(Arc::new(data));
+        Some(())
+    }
 }
 
 impl Base {
