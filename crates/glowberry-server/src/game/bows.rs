@@ -491,6 +491,9 @@ impl Game {
         {
             self.combat_sound_except(index, spear.charge_sound);
         }
+        if action == UseAction::Spyglass {
+            self.combat_sound_except(index, "minecraft:item.spyglass.use");
+        }
         self.sync_hands(index);
         self.sync_player_use(index);
     }
@@ -530,6 +533,14 @@ impl Game {
     }
 
     pub(super) fn release_bow(&mut self, index: usize) {
+        // Changing slots or swapping hands cancels the view silently.
+        if self.players[index]
+            .draw
+            .as_ref()
+            .is_some_and(|draw| draw.action == UseAction::Spyglass)
+        {
+            self.combat_sound_except(index, "minecraft:item.spyglass.stop_using");
+        }
         let Some(draw) = self.stop_using(index) else {
             return;
         };
