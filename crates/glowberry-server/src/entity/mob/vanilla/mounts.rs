@@ -85,7 +85,11 @@ pub fn pose(mob: &Mob) -> i64 {
 }
 pub fn metadata(mob: &Mob, values: &mut Metadata<'_>) {
     let kind = mob.ty.hooks.mount.unwrap();
-    values.push((18, EntityData::Byte(if tame(mob) { 2 } else { 0 })));
+    let mut flags = if tame(mob) { 2 } else { 0 };
+    if kind == Horse && rearing(mob) {
+        flags |= 32;
+    }
+    values.push((18, EntityData::Byte(flags)));
     if kind.pack() {
         values.push((19, EntityData::Bool(columns(mob) > 0)));
     }
@@ -331,7 +335,7 @@ const fn riding(height: fn(&Mob) -> f64) -> Riding {
     }
 }
 pub(super) const CAMEL_RIDING: Riding = Riding {
-    back: -0.5,
+    back: |_| -0.5,
     rear_seat: Some(1.2),
     ..riding(|mob| if sitting(mob) { 0.57 } else { 2. })
 };
@@ -451,12 +455,52 @@ macro_rules! pads {
 }
 pub(super) use pads;
 
+// For horses byte 1 counts the turns of a rear. Llamas use it for strength.
+fn rearing(mob: &Mob) -> bool {
+    matches!(mob.state[1], 1..=19)
+}
+
+pub fn rear(mob: &mut Mob, rng: &mut Rng) {
+    let was_up = rearing(mob);
+    mob.state[1] = if mob.hurt_ticks == 10 && mob.on_ground && rng.below(3) == 0 {
+        if was_up { mob.state[1].min(6) } else { 1 }
+    } else {
+        match mob.state[1] {
+            t @ 1..=23 => t + 1,
+            _ => 0,
+        }
+    };
+    if rearing(mob) != was_up {
+        mob.sync.dirty = true;
+    }
+}
+
+/// Fraction of the full seat displacement measured on each turn.
+/// The seat trails the flag by one tick and settles over four more.
+fn lift(mob: &Mob) -> f64 {
+    match mob.state[1] {
+        2 => 0.45,
+        3 => 0.72,
+        4 => 0.882,
+        5 => 0.9792,
+        6..=20 => 1.,
+        21 => 0.83,
+        22 => 0.55645776,
+        23 => 0.25528926,
+        24 => 0.06010188,
+        _ => 0.,
+    }
+}
+
 const HORSE: MobType = MobType {
     translation: "entity.minecraft.horse",
     navigation: &navigation::FARM_GROUND,
     max_health: 53.,
     speed: 0.225_f32 as f64,
-    riding: &riding(|_| 1.44375),
+    riding: &Riding {
+        back: |mob| 0.7 * lift(mob),
+        ..riding(|mob| f64::from(1.44375_f32) + 0.15 * lift(mob))
+    },
     food: Some(tags::item::HORSE_FOOD),
     natural_spawn: COW.natural_spawn,
     breeding: breed(1.3964844, 1.6),
@@ -491,7 +535,7 @@ const LLAMA: MobType = MobType {
     eye_height: 1.7765,
     riding: &Riding {
         height: |_| 1.37,
-        back: 0.3,
+        back: |_| 0.3,
         ..Riding::ANIMAL
     },
     food: Some(tags::item::LLAMA_FOOD),

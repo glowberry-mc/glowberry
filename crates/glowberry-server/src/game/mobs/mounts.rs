@@ -212,8 +212,39 @@ impl Game {
         if kind.llama() && !mob.no_ai {
             self.tick_spit(slot);
         }
+        if kind == Kind::Horse {
+            mounts::rear(self.entities.mob_mut(slot), &mut self.rng);
+        }
         let mob = self.entities.mob(slot);
         if mounts::tame(mob) || kind == Kind::Skeleton {
+            return;
+        }
+        if kind == Kind::Horse && player.is_none() && !mob.no_ai {
+            // A mob rider gets three chances to come off, on turns 1, 3 and 5.
+            // A failed ride never adds temper unless the rider was a player.
+            let mob = self.entities.mob_mut(slot);
+            let Some(rider) = rider else {
+                mob.state[2] = 0;
+                return;
+            };
+            let turn = mob.state[2];
+            if turn >= 5 {
+                return;
+            }
+            mob.state[2] += 1;
+            if matches!(turn, 0 | 2 | 4) && self.rng.below(50) == 0 {
+                mob.state[1] = 1;
+                mob.state[2] = 0;
+                mob.sync.dirty = true;
+                self.get_off(rider);
+                self.broadcast_entity(
+                    id,
+                    encode(&play::EntityEvent {
+                        entity_id: id,
+                        event: 6,
+                    }),
+                );
+            }
             return;
         }
         if kind == Kind::Trader && rider.is_none() {

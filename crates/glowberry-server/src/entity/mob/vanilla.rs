@@ -352,7 +352,7 @@ static CHICKEN: MobType = MobType {
     attributes: &[TEMPT_RANGE],
     riding: &Riding {
         height: |_| 0.7,
-        back: 0.1,
+        back: |_| 0.1,
         follows_rider: true,
         despawn_when_far: Some(|mob| mob.state[4] != 0),
         ..Riding::ANIMAL

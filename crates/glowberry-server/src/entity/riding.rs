@@ -752,7 +752,7 @@ impl Entities {
 /// Species data is shared by every instance, including those with no links.
 pub struct Riding {
     pub height: fn(&Mob) -> f64,
-    pub back: f64,
+    pub back: fn(&Mob) -> f64,
     pub rear_seat: Option<f64>,
     /// Seats up to four around it, this far from the middle: in front, to its
     /// right, behind and to its left.
@@ -779,7 +779,7 @@ impl Riding {
 
     pub const DEFAULT: Self = Self {
         height: |mob| mob.dimensions()[1],
-        back: 0.,
+        back: |_| 0.,
         rear_seat: None,
         ring: None,
         rider_offset: |_| 0.,
@@ -881,7 +881,8 @@ pub fn seat(mount: &Mob, offset: f64) -> [f64; 3] {
     let rules = mount.ty.riding;
     let up = (rules.height)(mount);
     let (sin, cos) = f64::from(mount.yaw).to_radians().sin_cos();
-    [x + rules.back * sin, y + up - offset, z - rules.back * cos]
+    let back = (rules.back)(mount);
+    [x + back * sin, y + up - offset, z - back * cos]
 }
 
 /// Data shows a rider over the middle of its mount, whichever seat it is in.
