@@ -170,6 +170,25 @@ impl Game {
                 look(mob)
             }
             Act::Stroll => {
+                // With its feet on the lip and its centre still over water,
+                // it picks a walk. Turning here can carry it back in.
+                let [x, y, z] = mob.pos;
+                if !wet
+                    && mob.on_ground
+                    && self
+                        .world
+                        .block(block_at([x, y - 0.01, z]))
+                        .data()
+                        .fluid
+                        .is_water()
+                    && mob
+                        .path_target()
+                        .is_some_and(|at| spawning_water(&self.world, at).is_some())
+                {
+                    mob.reset_navigation();
+                    begin(mob, Act::Stroll, frog::SEARCH);
+                    return None;
+                }
                 // One route is the whole stroll. A long one is given up.
                 let searching = frog::timer(mob) <= frog::SEARCH;
                 if searching && mob.has_path() {
@@ -184,6 +203,13 @@ impl Game {
                 None
             }
             _ if wet => {
+                // About half the newly submerged frogs are still idle on tick ten.
+                if mob.ticks == 0 {
+                    begin(mob, Act::Idle, 1 + self.rng.below(21) as u8);
+                }
+                if act(mob) == Act::Idle && frog::count_down(mob) > 0 {
+                    return look(mob);
+                }
                 begin(mob, Act::Stroll, frog::SEARCH);
                 None
             }
@@ -375,13 +401,22 @@ impl Game {
             let mut step = step?;
             if mob.travel_fluid(&self.world).is_none() {
                 wander::face(mob, &step);
-            } else if act(mob) == Act::Stroll
+                return Some(step);
+            }
+            mob.pitch = 0.;
+            if act(mob) == Act::Stroll
                 && let Some(at) = mob.path_target()
             {
                 if self.world.block(at).data().fluid.is_water() {
                     step.speed *= 0.75;
                 } else if landing(&self.world, at) && spawning_water(&self.world, at).is_some() {
-                    // A swim to the edge of the bank is faster than a stroll across it.
+                    // It looks at the bank as it swims up to it. Across the pool
+                    // it looks level, even when the route is under water.
+                    let [x, y, z] = mob.pos;
+                    let dx = f64::from(at.x) + 0.5 - x;
+                    let dz = f64::from(at.z) + 0.5 - z;
+                    let dy = f64::from(at.y) + 0.5 - y - mob.dimensions()[2];
+                    mob.pitch = (-dy.atan2(dx.hypot(dz)).to_degrees() as f32).clamp(-40., 40.);
                     step.speed *= 1.5;
                 }
             }

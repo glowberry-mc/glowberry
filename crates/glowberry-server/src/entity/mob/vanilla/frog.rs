@@ -111,6 +111,8 @@ static SHORE: aquatic::Swimmer = aquatic::Swimmer {
     amphibious: true,
     breath: Breath::Air,
     ashore: true,
+    // It swims over the lip before landing, without stepping up underwater.
+    steps_ashore: false,
     land_pace: |speed| speed * 0.1,
     stroke: 0.02,
     level: true,

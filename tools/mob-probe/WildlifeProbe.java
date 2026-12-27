@@ -602,6 +602,7 @@ final class WildlifeProbe {
     }
 
     static void frogPool() {
+        int interval = System.getenv("PROBE_FROG_STEPS") == null ? 10 : 1;
         biome("minecraft:swamp");
         frogArena("stone");
         player.setPos(8.5, 93, 8.5);
@@ -611,12 +612,13 @@ final class WildlifeProbe {
             var frog = spawn(EntityTypes.FROG, 8.5, 77.2, 8.5, seed * 123L);
             for (int t = 1; t <= 600; t++) {
                 tick();
-                if (t % 10 == 0) {
+                if (t % interval == 0) {
                     var target = frog.getNavigation().getTargetPos();
                     var moving = target != null && !frog.getNavigation().isDone();
-                    dump.printf("pool %d %d %s %b %b %s %.3f%n", seed, t, MobProbe.vector(frog.position()),
+                    dump.printf("pool %d %d %s %b %b %s %.3f %.2f %.2f %s%n", seed, t, MobProbe.vector(frog.position()),
                         frog.isInWater(), frog.onGround(), moving ? target.getX() + "," + target.getY() + "," + target.getZ() : "-",
-                        moving ? frog.getMoveControl().getSpeedModifier() : 0);
+                        moving ? frog.getMoveControl().getSpeedModifier() : 0, frog.getXRot(), frog.getYRot(),
+                        MobProbe.vector(frog.getDeltaMovement()));
                 }
                 client.events.clear();
             }

@@ -166,7 +166,7 @@ pub(super) static SHULKER: MobType = MobType {
     height: 1.,
     eye_height: 0.5,
     speed: 0.7,
-    navigation: &navigation::FARM_GROUND,
+    navigation: &navigation::HEAVY_GROUND,
     follow_range: 16.,
     panic_speed: 0.,
     tempt_speed: 0.,

@@ -2329,8 +2329,9 @@ GLOWBERRY_WILDLIFE_TRACE="$ref/traces" cargo test -p glowberry-server --lib -- \
 
 - `frogs`, `frog-leaps` and `frog-pool` record idle travel, chosen leaps and
   swimming. Compare mean height and horizontal distance per ten ticks in
-  water over 48 seeds. The last two pool columns give the destination
-  and speed modifier. A frog paddles at 0.75 towards a submerged cell,
+  water, first dry landing and time in water over 48 seeds. Record twice
+  as routes vary. Set `PROBE_FROG_STEPS=1` for every tick at the edge.
+  Pool rows end with the target, speed, pitch, yaw and velocity. A frog paddles at 0.75 towards a submerged cell,
   swims at 1 across the surface and can use 1.5 to reach the bank.
   `frog-hunt` times the tongue and the drops of a slime and all three
   colours of magma cube. `frog-breed` follows a carrier to the water and a

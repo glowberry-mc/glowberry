@@ -468,12 +468,14 @@ fn hunting_and_swimming_frogs_match_vanilla() {
     for line in pool.lines() {
         let f: Vec<_> = line.split(' ').collect();
         let seed = f[1].parse().unwrap();
-        seeds.entry(seed).or_default().sample(
-            f[2].parse().unwrap(),
-            xyz(f[3]),
-            f[4] == "true",
-            f[5] == "true",
-        );
+        let tick: u32 = f[2].parse().unwrap();
+        if !tick.is_multiple_of(10) {
+            continue;
+        }
+        seeds
+            .entry(seed)
+            .or_default()
+            .sample(tick, xyz(f[3]), f[4] == "true", f[5] == "true");
     }
     let mut wet = Sample::default();
     let mut ashore = Sample::default();

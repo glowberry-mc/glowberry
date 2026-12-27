@@ -2970,7 +2970,7 @@ impl Mob {
         };
         let blocked = moved.collided[0] || moved.collided[2];
         let leaving_water = wet
-            && (self.ty.hooks.seeks_shore || swimmer.is_some_and(|s| s.ashore))
+            && (self.ty.hooks.seeks_shore || swimmer.is_some_and(|s| s.ashore && s.steps_ashore))
             && step.is_some_and(|next| {
                 next.point[1] > self.pos[1]
                     && !terrain.block(block_at(next.point)).data().fluid.is_water()

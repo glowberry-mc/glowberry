@@ -109,11 +109,35 @@ fn bank(view: &View<'_>, pos: BlockPos) -> bool {
         && state(1).collision.boxes().is_empty()
 }
 
+fn nearby_bank(view: &View<'_>, at: BlockPos) -> Option<BlockPos> {
+    for radius in 1..=8 {
+        for offset in (0..=radius).flat_map(|i| [i, -i]) {
+            for (x, z) in [
+                (radius, offset),
+                (-radius, offset),
+                (offset, -radius),
+                (offset, radius),
+            ] {
+                let pos = BlockPos::new(at.x + x, at.y + 1, at.z + z);
+                if bank(view, pos) {
+                    return Some(pos);
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Sinks a point in the air and lifts one in the ground to the surface.
 fn settle(view: &View<'_>, mut pos: BlockPos) -> Option<BlockPos> {
     let mut rise = 0;
     for _ in 0..8 {
-        if open(view, pos) || bank(view, pos) {
+        // An air target stops above the water. A submerged one stays below it.
+        if open(view, pos)
+            || bank(view, pos)
+            || (view.terrain.block(pos).data().is_air()
+                && open(view, BlockPos::new(pos.x, pos.y - 1, pos.z)))
+        {
             return Some(pos);
         }
         if rise == 0 {
@@ -210,8 +234,21 @@ impl Navigation for Water {
         let mut points = Destinations::new();
         let [far, deep] = self.reach;
         if self.ashore {
-            if mob.travel_fluid(view.terrain) != Some(TravelFluid::Water) {
+            // A stroll from the bank can take an amphibian back into the pool.
+            let wet = mob.travel_fluid(view.terrain) == Some(TravelFluid::Water);
+            if !wet && !self.settles {
                 return self.ground.sample(view, mob, rng, false);
+            }
+            // At the surface a short swim to the bank takes precedence
+            // over picking another place in the pool.
+            let submerged = self.settles && open(view, BlockPos::new(at.x, at.y + 1, at.z));
+            if self.settles
+                && wet
+                && !submerged
+                && let Some(edge) = nearby_bank(view, at)
+            {
+                points.push(edge);
+                return points;
             }
             for _ in 0..10 {
                 let pos = BlockPos::new(
@@ -220,11 +257,20 @@ impl Navigation for Water {
                     at.z + rng.between(-far, far) as i32,
                 );
                 let found = if self.settles {
-                    settle(view, pos)
+                    // The first trip in both pool recordings aimed at the surface.
+                    let y = if submerged && mob.ticks <= 25 {
+                        at.y + deep as i32
+                    } else {
+                        pos.y
+                    };
+                    settle(view, BlockPos::new(pos.x, y, pos.z))
                 } else {
                     Some(pos)
                 };
                 points.extend(found.filter(|&pos| self.settles || open(view, pos)));
+                if self.settles && !points.is_empty() {
+                    break;
+                }
             }
             return points;
         }
@@ -260,22 +306,7 @@ impl Navigation for Water {
             if view.terrain.bright_outside() || open(view, BlockPos::new(at.x, at.y + 1, at.z)) {
                 return points;
             }
-            for radius in 1..=8 {
-                for offset in (0..=radius).flat_map(|i| [i, -i]) {
-                    for (x, z) in [
-                        (radius, offset),
-                        (-radius, offset),
-                        (offset, -radius),
-                        (offset, radius),
-                    ] {
-                        let pos = BlockPos::new(at.x + x, at.y + 1, at.z + z);
-                        if bank(view, pos) {
-                            points.push(pos);
-                            return points;
-                        }
-                    }
-                }
-            }
+            points.extend(nearby_bank(view, at));
             return points;
         }
         for _ in 0..10 {
@@ -370,9 +401,10 @@ impl Swimmer {
         };
         mob.yaw = approach_angle(mob.yaw, heading(x, z), turn);
         mob.head_yaw = mob.yaw;
-        let nose = if self.level { 0.0 } else { mob.pitch };
-        let nose = approach_angle(nose, -y.atan2(horizontal).to_degrees() as f32, tilt);
-        mob.pitch = if self.level { 0.0 } else { nose };
+        let nose = approach_angle(mob.pitch, -y.atan2(horizontal).to_degrees() as f32, tilt);
+        if !self.level {
+            mob.pitch = nose;
+        }
         let (sin, cos) = f64::from(mob.yaw).to_radians().sin_cos();
         // The amphibious push wherever they point, which takes them round in
         // a curve.
