@@ -498,7 +498,7 @@ impl Numeric for f32 {
             return Some(
                 super::environment::key(map)
                     .and_then(super::environment::number)
-                    .map(|sample| Number::work(move |roll| finite(sample(&roll.scene)))),
+                    .map(|sample| Number::work(move |roll| finite(sample(roll.scene)))),
             );
         }
         let change: fn(f32) -> f32 = match kind {
