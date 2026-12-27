@@ -13,6 +13,8 @@ fn recording(file: &str) -> Option<String> {
 fn status_resends_follow_remaining_duration() {
     let (_dir, mut game, mut alice) = joined_game();
     let mut bob = join_reader(&mut game, 2, "bob");
+    commands::console(&mut game, "gamerule spawn_mobs false");
+    entity_chunks::tests::load(&mut game, ChunkPos { x: 0, z: 0 });
     let pig = game
         .summon("minecraft:pig", [8.5, 80., 8.5], Compound::new())
         .unwrap();
