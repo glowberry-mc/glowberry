@@ -3028,8 +3028,7 @@ impl World {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn release_idle_light(&mut self) {
         if self.chunks.is_empty() && !self.light.has_work() {
-            debug_assert_eq!(self.light.changed_chunks().len(), 0);
-            self.light = Relighter::new(self.dimension.height());
+            self.light = Relighter::new(self.height);
         }
     }
 

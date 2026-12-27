@@ -84,8 +84,8 @@ impl AnchorOrder {
             max.x = max.x.max(p.x);
             max.z = max.z.max(p.z);
         }
-        let (x, z) = (max.x - min.x, max.z - min.z);
-        if x.max(z) <= 2 * CAP_RADIUS {
+        let (x, z) = (max.x.abs_diff(min.x), max.z.abs_diff(min.z));
+        if x.max(z) <= 2 * CAP_RADIUS as u32 {
             return Self::Unsorted;
         }
         if x >= z {
