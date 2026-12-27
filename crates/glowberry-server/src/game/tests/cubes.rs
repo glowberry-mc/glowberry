@@ -991,6 +991,35 @@ fn a_spear_launches_a_rolling_cube_along_the_thrust() {
     }
 }
 
+#[test]
+fn a_charge_leaves_an_invulnerable_cube_and_the_spear_untouched() {
+    let mut replay = Replay::new();
+    for step in [
+        "plot charge",
+        "Bob at 1 80 1",
+        "Alice at 8.5 80 5.5 0 10",
+        r#"cmd summon sulfur_cube 9.0 80 8.5 {Size:2,Invulnerable:1b,equipment:{body:{id:"minecraft:dirt",count:1}}}"#,
+        "tick 3",
+        "cmd item replace entity Alice weapon.mainhand with iron_spear",
+        "tick 35",
+        "Alice air",
+        "tick 12",
+        "Alice move 8.5 80 5.8",
+        "tick 1",
+    ] {
+        replay.step(step);
+    }
+    let cube = replay.game.entities.mob(replay.cubes()[0]);
+    assert_eq!(cube.vel[2], 0.);
+    assert_eq!(
+        replay.game.players[0]
+            .inventory
+            .main_hand()
+            .integer_component("minecraft:damage", Some(0)),
+        Some(0)
+    );
+}
+
 /// `GLOWBERRY_CUBE_TRACE` is a directory of recordings.
 #[test]
 fn cubes_match_vanilla() {

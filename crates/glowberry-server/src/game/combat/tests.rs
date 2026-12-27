@@ -83,6 +83,36 @@ fn use_hand(game: &mut Game, index: usize, hand: Hand) {
 }
 
 #[test]
+fn a_spear_with_only_knockback_takes_wear_without_launching_a_laden_cube() {
+    let (_dir, mut game, _clients) = arena();
+    game.players[1].position[0] = 1.;
+    let weapon = item("iron_spear");
+    // The probe sets the kinetic weapon component to push at rest.
+    let spear = glowberry_data::Spear {
+        damage: (225, 100.),
+        knockback: (135, 0.),
+        ..*weapon.item().spear().unwrap()
+    };
+    game.players[0].inventory.set_slot(36, weapon);
+    let mut data = Compound::new();
+    data.insert("Size", 2_i32);
+    let slot = game
+        .summon("minecraft:sulfur_cube", [8., 100., 7.], data)
+        .unwrap();
+    game.entities
+        .mob_mut(slot)
+        .set_equipment("body", &item("dirt"), None);
+    game.tick_entities();
+    use_hand(&mut game, 0, Hand::Main);
+    game.players[0].pitch = 10.;
+    assert!(game.players[0].draw.is_some());
+    game.spear_attack(0, &spear, Some(0));
+    game.tick_entities();
+    assert_eq!(damage(game.players[0].inventory.main_hand()), 1);
+    assert_eq!(game.entities.mob(slot).vel[2], 0.);
+}
+
+#[test]
 fn axe_disables_both_hands_until_the_cooldown_expires() {
     let (_dir, mut game, _clients) = arena();
     game.players[0].inventory.set_slot(36, item("iron_axe"));

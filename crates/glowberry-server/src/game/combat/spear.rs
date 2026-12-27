@@ -80,7 +80,7 @@ impl Game {
         }
     }
 
-    fn spear_attack(&mut self, index: usize, spear: &Spear, active: Option<u16>) {
+    pub(super) fn spear_attack(&mut self, index: usize, spear: &Spear, active: Option<u16>) {
         let player = &self.players[index];
         let weapon = player.inventory.main_hand().clone();
         let base = attack_damage(player, &weapon);
@@ -115,6 +115,12 @@ impl Game {
         let vehicle = player.controls.vehicle;
         hits.retain(|target| {
             if vehicle == target.id(self) {
+                return false;
+            }
+            if let Living::Mob(slot) = *target
+                && player.game_mode != GameMode::Creative
+                && self.entities.mob(slot).flags.invulnerable()
+            {
                 return false;
             }
             let bounds = inflate(target.bounds(self), [spear.margin; 3]);
@@ -189,8 +195,17 @@ impl Game {
                 && push
                 && let Living::Mob(slot) = victim
             {
+                let player = &self.players[index];
+                let blow = Blow {
+                    source: HitSource {
+                        direction: Some([x, z]),
+                        ..HitSource::melee(Some((player.entity_id, player.position)))
+                    },
+                    damage,
+                    extra: 0.,
+                };
                 let strength = 0.4 * victim.resistance_scale(self);
-                if strength > 0.0 {
+                if strength > 0. && !self.launch_mob(slot, &blow) {
                     self.entities
                         .mob_mut(slot)
                         .knockback([x, z], strength, &mut self.rng);

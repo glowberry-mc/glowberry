@@ -1935,6 +1935,12 @@ tools/mob-probe/run.sh "$ref" script "$PWD"/tools/mob-probe/cubes/*.txt
 GLOWBERRY_CUBE_TRACE="$ref" cargo test -p glowberry-server --lib cubes_match_vanilla
 ```
 
+In a separate knockback-only check, give the stationary attacker
+`iron_spear[kinetic_weapon={delay_ticks:1,damage_conditions:{min_relative_speed:100.0,max_duration_ticks:225},knockback_conditions:{min_speed:0.0,max_duration_ticks:135},damage_multiplier:0.95}]`.
+A laden cube plays its hit sound on ticks 2 and 12 without moving. Each
+contact wears the spear. The combat test supplies these speed conditions
+directly because the server reads them from the item type.
+
 Set `GLOWBERRY_CUBE_FAULTS` to a file for the full list of differences.
 `rules` tries 64 seeds to see whether one may spawn in a block. `move` is a
 step the client reports.
@@ -1943,7 +1949,7 @@ step the client reports.
 | --- | --- |
 | `items` | Sizes, feeding, putting blocks in, shears and spawn eggs |
 | `roll` | How each kind of block rolls, falls, floats and bounces |
-| `spears` | Charging across the speed threshold, striking off centre and hitting a moving cube |
+| `spears` | Charging across the speed threshold, striking off centre and hitting moving and invulnerable cubes |
 | `hits`, `shove` | Hits from every angle, and being walked into |
 | `shots`, `harm` | Projectiles, blasts, other mobs, damage, death and splitting |
 | `contact` | Hot and cold blocks, sticking, leads and seats |
