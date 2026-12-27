@@ -47,16 +47,14 @@ async fn check(bot: &Client) -> eyre::Result<()> {
         if let Some(captain) = bot.nearest_entity_by::<(), With<Pillager>>(|_| true)? {
             charged |= captain.component::<PillagerIsChargingCrossbow>()?.0;
             if charged && bot.health()? < health {
-                captain.look_at()?;
-                captain.attack();
                 break;
             }
         }
         bot.wait_ticks(1).await;
     }
     eyre::ensure!(charged && bot.health()? < health, "no crossbow hit");
-    bot.wait_ticks(15).await;
-    for _ in 0..12 {
+    // A crossbow hit can push us out of sword reach. Close the gap before swinging.
+    for _ in 0..14 {
         if bot
             .menu()?
             .slots()
@@ -65,7 +63,17 @@ async fn check(bot: &Client) -> eyre::Result<()> {
         {
             break;
         }
-        if let Some(drop) = bot.nearest_entity_by::<&ItemItem, With<Item>>(|item: &ItemItem| {
+        if let Some(captain) = bot.nearest_entity_by::<(), With<Pillager>>(|_| true)?
+            && captain.health()? > 0.
+        {
+            let at = captain.position()?;
+            if at.distance_to(bot.position()?) > 2.5 {
+                bot.write_command_packet(&format!("tp @s {} -60 {}", at.x, at.z));
+            } else if !bot.has_attack_cooldown() {
+                captain.look_at()?;
+                captain.attack();
+            }
+        } else if let Some(drop) = bot.nearest_entity_by::<&ItemItem, With<Item>>(|item: &ItemItem| {
             item.0.kind() == ItemKind::OminousBottle
         })? {
             let at = drop.position()?;
