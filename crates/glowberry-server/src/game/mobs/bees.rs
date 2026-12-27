@@ -467,7 +467,9 @@ impl Game {
         if !self.world.block(plant).data().collision.boxes().is_empty() {
             destination[1] += 0.5;
         }
-        if distance_squared(mob.pos, destination) < 0.25 {
+        // Workers sharing a flower still gather nectar when a neighbour
+        // pushes them away from the centre, up to a block from the hover point.
+        if distance_squared(mob.pos, destination) < 1.0 {
             mob.reset_navigation();
             flight.hovering += 1;
             if flight.hovering.is_multiple_of(60) && !mob.flags.silent() {

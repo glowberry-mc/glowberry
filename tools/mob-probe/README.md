@@ -799,8 +799,10 @@ a worker over fresh wheat for 240 ticks on each of 128 seeds and over
 a pitcher crop for 600 ticks on 64 seeds. Five fixed positions check
 which workers spot a poppy before they move. The probe also holds a
 visitor at the flower on 64 seeds. The test compares the sorted growth
-counts and times to gather nectar. Another 128 trials measure how long
-a bee lives after stinging. Run with the spawn probe to include
+counts and times to gather nectar. The `radius` trials hold a worker
+0.999 and 1 block from the hover point. Only the first gathers nectar.
+Another 128 trials measure how long a bee lives after stinging.
+Run with the spawn probe to include
 rain, darkness, blocked entrances, smoke and harvesting. The `dispense`
 rows count workers inside and outside and give the first occupant's clock.
 On tick four the dispenser harvests the honey. A worker carrying nectar

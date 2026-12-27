@@ -1056,6 +1056,33 @@ fn matches_vanilla_flower_search() {
 }
 
 #[test]
+fn bees_gather_nectar_less_than_a_block_from_the_hover_point() {
+    let (_dir, mut game) = plot();
+    game.world.set_block(BlockPos::new(8, 79, 9), blocks::DIRT);
+    game.world.set_block(FLOWER, blocks::POPPY);
+    let trace = std::env::var_os("GLOWBERRY_BEE_TRACE")
+        .map(|path| std::fs::read_to_string(path).unwrap());
+    for (offset, expected) in [(0.999, true), (1., false)] {
+        game.discard_entities_for_trace();
+        let pos = [8.5 + offset, 80.6, 9.5];
+        let tag = Compound::new().with("flower_pos", bee::coordinates(FLOWER));
+        let slot = game.summon(bee::NAME, pos, tag).unwrap();
+        let gathered = (0..1200).any(|_| {
+            let worker = game.entities.mob_mut(slot);
+            worker.pos = pos;
+            worker.vel = [0.; 3];
+            tick(&mut game);
+            bee::has(game.entities.mob(slot), bee::NECTAR)
+        });
+        assert_eq!(gathered, expected, "offset {offset}");
+        if let Some(trace) = &trace {
+            let row = format!("radius {offset:?} {gathered}");
+            assert!(trace.lines().any(|line| line == row), "{row}");
+        }
+    }
+}
+
+#[test]
 fn matches_vanilla_bee_distributions() {
     let Some(path) = std::env::var_os("GLOWBERRY_BEE_TRACE") else {
         return;
