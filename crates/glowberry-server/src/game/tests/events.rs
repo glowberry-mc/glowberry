@@ -918,8 +918,14 @@ fn plots(
     own: &HashMap<String, BTreeSet<String>>,
     faults: &mut Faults,
 ) -> usize {
+    use std::hash::{DefaultHasher, Hasher};
+
     let steps = recorded(text);
     let mut replay = Replay::new();
+    // Keep different recordings independent and a failed plot reproducible.
+    let mut seed = DefaultHasher::new();
+    seed.write(text.as_bytes());
+    replay.game.rng = crate::rng::Rng::seeded(seed.finish());
     let heard = |rows: &[(usize, String)]| -> Vec<(usize, String)> {
         let heard = |row: &&(usize, String)| in_earshot(&row.1) && !listed(&row.1).is_empty();
         rows.iter().filter(heard).cloned().collect()
