@@ -1542,13 +1542,13 @@ public final class ScoreboardProbe {
         boolean execution = mode.equals("execute");
         boolean timeData = mode.equals("time-data");
         boolean timeClocks = mode.equals("time-clocks");
-        if (execution || timeData || timeClocks || mode.equals("feedback")) awaitChunk();
+        if (execution || timeData || timeClocks || mode.equals("feedback") || mode.equals("locator")) awaitChunk();
         var alice = reader("alice");
         var bob = reader("witness");
         var server = world.getServer();
         var sink = new net.minecraft.commands.CommandSource() {
             public void sendSystemMessage(net.minecraft.network.chat.Component component) {
-                if (timeData || timeClocks) {
+                if (timeData || timeClocks || mode.equals("locator")) {
                     buffer.clear();
                     ClientboundSystemChatPacket.STREAM_CODEC.encode(buffer, new ClientboundSystemChatPacket(component, false));
                     out.println("packet\t" + ByteBufUtil.hexDump(buffer));
@@ -1585,6 +1585,69 @@ public final class ScoreboardProbe {
                 return !((CommandNode<CommandSourceStack>) node).canUse(bob.createCommandSourceStack());
             }
         };
+        if (mode.equals("locator")) {
+            var commands = server.getCommands();
+            commands.performPrefixedCommand(source.withSuppressedOutput(), "gamerule spawn_mobs false");
+            var info = ClientInformation.createDefault();
+            for (int view : new int[]{2, 10, 24}) {
+                bob.updateOptions(new ClientInformation(info.language(), view, info.chatVisibility(), info.chatColors(),
+                    info.modelCustomisation(), info.mainHand(), info.textFilteringEnabled(), info.allowsListing(), info.particleStatus()));
+                server.getPlayerList().setViewDistance(view);
+                bob.setPos(0.5, 140, 2.5);
+                world.getChunkSource().move(bob);
+                out.println("view\t" + view);
+                for (int start : new int[]{1, 220, 450}) {
+                    out.println("reset");
+                    alice.setPos(-2048, 140, 2.5);
+                    alice.doTick();
+                    bob.doTick();
+                    out.println("start");
+                    for (int x : new int[]{start, start + 1, 8, 32, 48, 49, 64, 160, 176, 192, 280, 317, 331, 332, 333, 334,
+                            335, 350, 380, 412, 480, 520, 600, 750, 900, 999, 1000, 1001, 1200, 1500, 600, 350, 333, 332, 299, 260,
+                            170, 155, 75, 48, 36, 14, 12}) {
+                        out.println("walk\t" + x);
+                        alice.setPos(x + 0.5, 140, 2.5);
+                        alice.doTick();
+                        bob.doTick();
+                    }
+                }
+                for (int[] delta : new int[][]{{1,1}, {2,1}, {2,2}, {1,1}, {2,1}, {3,1}, {4,1}, {5,1}, {6,1}, {7,1},
+                        {24,17}, {32,33}, {48,49}, {64,65}, {80,81}, {300,0}, {320,16}, {336,32}, {352,48}, {500,0},
+                        {500,1}, {500,2}, {500,3}, {500,4}, {500,5}, {500,10}, {500,20}, {500,50}, {500,100},
+                        {500,200}, {500,500}, {300,300}, {235,235}, {230,230}, {16,0}, {12,0}}) {
+                    out.println("walk\t" + delta[0] + "\t" + delta[1]);
+                    alice.setPos(delta[0] + 0.5, 140, 2.5 + delta[1]);
+                    alice.doTick();
+                    bob.doTick();
+                }
+                for (var block : List.of(net.minecraft.world.level.block.Blocks.STONE, net.minecraft.world.level.block.Blocks.AIR)) {
+                    for (int y = 139; y < 145; y++) world.setBlockAndUpdate(new net.minecraft.core.BlockPos(4, y, 2), block.defaultBlockState());
+                    out.println("wall\t" + block);
+                    for (int x : new int[]{11, 10, 9, 8, 7, 6, 3, 100, 300, 500, 20, 10, 3}) {
+                        out.println("walk\t" + x);
+                        alice.setPos(x + 0.5, 140, 2.5);
+                        alice.doTick();
+                        bob.doTick();
+                    }
+                }
+            }
+            for (String command : List.of(
+                    "team add red", "team modify red color red", "team modify red prefix '[Red]'", "team join red alice",
+                    "scoreboard objectives add test dummy", "scoreboard objectives setdisplay sidebar test",
+                    "scoreboard objectives modify test displayautoupdate true",
+                    "scoreboard players set alice test 4", "scoreboard players set Nobody test 3",
+                    "summon pig 3 140 2 {NoAI:1b,CustomName:'Peach',UUID:[I;0,0,0,33]}",
+                    "scoreboard players set @e[type=pig,limit=1] test 2",
+                    "scoreboard players get alice test", "scoreboard players list alice", "scoreboard objectives list",
+                    "team list red", "bossbar add test 'Test'", "bossbar set test players alice", "bossbar list",
+                    "waypoint modify alice color red")) {
+                out.println("command\t" + command);
+                commands.performPrefixedCommand(source, command);
+            }
+            server.getPlayerList().remove(bob);
+            server.getPlayerList().remove(alice);
+            return;
+        }
         if (mode.equals("feedback")) {
             trees(source, dispatcher, inspector, List.of("help", "title", "tellraw", "playsound", "stopsound", "particle",
                 "teleport", "tp", "kill", "summon", "effect", "give"));

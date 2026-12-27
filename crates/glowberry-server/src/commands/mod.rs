@@ -46,7 +46,7 @@ mod replay;
 mod ride;
 mod rotate;
 mod run;
-mod scoreboard;
+pub(super) mod scoreboard;
 pub(super) mod slots;
 pub(super) mod snbt;
 mod spread;

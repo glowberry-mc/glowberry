@@ -225,6 +225,11 @@ each viewer's particle and sound bytes (apart from the random sound seed),
 then runs commands as a pig and moves one recipient to the Nether.
 Run `tools/replays.sh record "$ref" feedback` and `tools/replays.sh run "$ref" feedback`.
 
+The `locator` replay walks a marker across the limits of block, chunk and
+angle tracking at three view distances, including a walk behind a wall.
+It also checks full text components in command feedback and score packets
+for players, named mobs and made-up score holders.
+
 The helmets recording uses a fresh world for each wearer of an iron helmet.
 Alice deals a lethal hit to witness with inventory kept. The four criteria in
 [helmet.json](helmet.json) check the victim of the hit and kill, the source

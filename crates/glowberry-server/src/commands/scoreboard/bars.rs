@@ -1,5 +1,12 @@
 use super::*;
 use wire::{BossChange, BossEvent};
+fn bar_title(key: &str, data: &Compound) -> Text {
+    title(data)
+        .color(data.str("Color").unwrap_or("white").to_owned())
+        .hover_text(Text::plain(key.to_owned()))
+        .insertion(key.to_owned())
+}
+
 pub(super) fn bossbar(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf {
     let mut r = args(ctx);
     let action = r.token();
@@ -15,7 +22,7 @@ pub(super) fn bossbar(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf
                 "commands.bossbar.list.bars.some",
                 [
                     (bars.len() as i32).into(),
-                    list_text(bars.values().map(|bar| title(&bar.data))).into(),
+                    list_text(bars.iter().map(|(id, bar)| bar_title(id, &bar.data))).into(),
                 ],
             )
         }
@@ -35,7 +42,7 @@ pub(super) fn bossbar(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf
             game,
             i,
             "commands.bossbar.create.success",
-            [title(&data).into()],
+            [bar_title(key, &data).into()],
         );
         let b = game.world.board_mut();
         b.bars_changed = true;
@@ -66,7 +73,7 @@ pub(super) fn bossbar(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf
             game,
             i,
             "commands.bossbar.remove.success",
-            [title(&bar.data).into()],
+            [bar_title(key, &bar.data).into()],
         );
         let b = game.world.board_mut();
         b.bars_changed = true;
@@ -192,7 +199,7 @@ pub(super) fn bossbar(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf
     }
     r.end()?;
     let bar = &game.world.board().bars[key];
-    let mut values = vec![title(&bar.data).into()];
+    let mut values = vec![bar_title(key, &bar.data).into()];
     let mut key = format!("commands.bossbar.{action}.{option}");
     if action == "set" {
         key.push_str(".success")
@@ -209,7 +216,7 @@ pub(super) fn bossbar(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf
             let players = game
                 .all_players()
                 .filter(|p| bar.member(p.uuid))
-                .map(|p| display_name(game.world.board(), p))
+                .map(|p| Text::from_nbt(automatic_name(display_name(game.world.board(), p))))
                 .collect::<Vec<_>>();
             if players.is_empty() {
                 key.push_str(".none")
@@ -242,7 +249,7 @@ pub(super) fn waypoint(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultO
                 .players
                 .iter()
                 .filter(|p| p.waypoint_range(true) > 0.)
-                .map(|p| display_name(game.world.board(), p))
+                .map(|p| Text::from_nbt(automatic_name(display_name(game.world.board(), p))))
                 .chain(
                     game.entities
                         .waypoints
