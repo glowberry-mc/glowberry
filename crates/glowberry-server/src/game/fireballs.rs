@@ -893,7 +893,7 @@ impl Game {
                             chick.variant = variant;
                         }
                         if let Some(init) = chick.ty.hooks.summoned {
-                            init(&mut chick, &glowberry_nbt::Compound::new(), &mut self.rng);
+                            init(&mut chick, &glowberry_nbt::Compound::new(), &mut self.rng, false);
                         }
                         self.add_bred_mob(chick);
                     }

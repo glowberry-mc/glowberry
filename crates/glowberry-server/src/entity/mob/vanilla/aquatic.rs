@@ -501,7 +501,10 @@ pub const fn definition(
                 let seed = rng.below(i32::MAX);
                 initialise(mob, &mut Rng::seeded(seed as u64));
             }),
-            summoned: Some(|mob, tag, rng| {
+            summoned: Some(|mob, tag, rng, literal| {
+                if literal && matches!(species(mob).appearance, Colour) {
+                    return;
+                }
                 if !tag.contains("type") && !tag.contains("Variant") {
                     initialise(mob, rng);
                 }

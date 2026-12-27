@@ -219,26 +219,6 @@ const ABSENT: [&str; 4] = [
     "minecraft:mannequin",
 ];
 
-/// Some mobs still come with what a natural one has when they are summoned
-/// with data of their own. Nothing here is about that.
-fn plainly(line: &str) -> std::borrow::Cow<'_, str> {
-    let given = [
-        ("minecraft:piglin", "equipment:{}"),
-        ("minecraft:vex", "equipment:{}"),
-        ("minecraft:axolotl", "Variant:0"),
-    ];
-    let own = given.iter().find(|(kind, _)| {
-        line.strip_prefix("summon ")
-            .is_some_and(|rest| rest.starts_with(&format!("{kind} ")))
-    });
-    match own {
-        Some((_, data)) if !line.contains(data.split(':').next().unwrap()) => {
-            line.replacen('{', &format!("{{{data},"), 1).into()
-        }
-        _ => line.into(),
-    }
-}
-
 /// Where the two are known to differ.
 fn known(mode: &str, kind: &str, line: &str) -> bool {
     match mode {
@@ -341,9 +321,6 @@ fn known(mode: &str, kind: &str, line: &str) -> bool {
         "clients" => {
             kind == "command_block_minecart"
                 || [
-                    "DisplayState",
-                    "block_state",
-                    "LifeTime",
                     "VillagerData",
                     "Radius",
                 ]
@@ -620,8 +597,7 @@ fn replay(folder: &str, mode: &'static str) {
             }
             "do" => {
                 let line = row[1].strip_suffix(" strict").unwrap_or(row[1]);
-                let line = plainly(line);
-                let said = ours(replay.run(&line));
+                let said = ours(replay.run(line));
                 if row[1].starts_with("summon ")
                     && !said.starts_with("commands.summon.success")
                     && !known(mode, kind, row[1])
@@ -732,7 +708,7 @@ fn replay(folder: &str, mode: &'static str) {
                         .any(|ours| ours.starts_with(name) && ours.contains(body))
                 });
                 let lost: Vec<_> = lost.cloned().collect();
-                if mode == "clients" {
+                if matches!(mode, "clients" | "literal") {
                     trace.checked += 1;
                     if !lost.is_empty() {
                         let (sent, lost) = (sent.join(" "), lost.join(" "));
@@ -809,6 +785,10 @@ modes! { "GLOWBERRY_PACK_LOOT_TRACE":
     table_contexts_match_vanilla: "contexts",
     chests_match_vanilla_over_reloads: "chests",
     broken_files_match_vanilla: "broken",
+}
+
+modes! { "GLOWBERRY_LITERAL_TRACE":
+    literal_edits: "literal",
 }
 
 modes! { "GLOWBERRY_DATA_TRACE":

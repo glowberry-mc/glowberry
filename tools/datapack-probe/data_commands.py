@@ -1087,7 +1087,34 @@ def offers(p):
         p.complete(line)
 
 
-MODES = {"offers": offers, "paths": paths, "edits": edits, "sources": sources, "literals": literals,
+@session()
+def literal(p):
+    """Uncommitted storage paths, explicit summon data and appearance edits."""
+    p.freeze()
+    for key, path in (("zero", "a[1].n"), ("bad", "a.b[3]"), ("other", "a.b.c[0].d")):
+        p.value(f"data modify storage p:{key} {path} set value 1")
+        p.show(f"storage p:{key}")
+    p.do("data merge storage p:exists {initial:1}")
+    p.value("data modify storage p:exists a[1].n set value 1")
+    p.show("storage p:exists")
+    for kind, field in (("piglin", "equipment"), ("vex", "equipment"), ("zombie", "equipment"),
+                        ("axolotl", "Variant"), ("bat", "BatFlags"), ("slime", "Size")):
+        p.summon("it", f"minecraft:{kind}", "2.5 -60 2.5", "NoAI:1b")
+        p.show(f"entity {p.who()}", field)
+    for kind, field, value in (("tnt", "block_state", '"minecraft:stone"'),
+                               ("minecart", "DisplayState", '"minecraft:dirt"'),
+                               ("firework_rocket", "FireworksItem", '{id:"minecraft:firework_rocket",count:2}')):
+        p.summon("it", f"minecraft:{kind}", "2.5 -60 2.5", ENTITIES.get(kind, ("", 0))[0])
+        p.tell(f"data merge entity {p.who()} {{{field}:{value}}}")
+        p.show(f"entity {p.who()}", field)
+        if kind == "firework_rocket":
+            p.tell(f"data merge entity {p.who()} {{LifeTime:90}}")
+            p.tell(f"data merge entity {p.who()} {{Silent:1b}}")
+        else:
+            p.tell(f"data remove entity {p.who()} {field}")
+
+
+MODES = {"literal": literal, "offers": offers, "paths": paths, "edits": edits, "sources": sources, "literals": literals,
          "deep_values": deep_values, "deep_joins": deep_joins, "deep_paths": deep_paths, "sizes": sizes,
          "blocks": blocks, **{f"entities{n}": entity_mode(n) for n in range(4)}, "targets": targets, "clients": clients,
          "compute": compute, "compute_edges": compute_edges, "clear": clear, **{f"slots{n}": slots_mode(n) for n in range(3)}, "block_slots": block_slots,

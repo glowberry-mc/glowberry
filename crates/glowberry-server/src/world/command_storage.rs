@@ -131,11 +131,11 @@ impl World {
     /// Changes a storage in place. One starts when something first goes in
     /// it and is gone once nothing is left. `change` also says through its
     /// second argument whether it changed anything, which has it saved.
-    pub(crate) fn edit_command_storage<R>(
+    pub(crate) fn edit_command_storage<E>(
         &mut self,
         id: &str,
-        change: impl FnOnce(&mut Tag, &mut bool) -> R,
-    ) -> R {
+        change: impl FnOnce(&mut Tag, &mut bool) -> Result<usize, E>,
+    ) -> Result<usize, E> {
         let mut fresh = Tag::compound(Compound::new());
         let mut changed = false;
         let Some((namespace, key)) = id.split_once(':').filter(|(name, _)| valid(name)) else {
@@ -157,7 +157,9 @@ impl World {
             return result;
         }
         let result = change(&mut fresh, &mut changed);
-        if !is_empty(&fresh) {
+        // A path may have created parents without reaching a writable leaf.
+        // Only a successful write installs a new storage.
+        if matches!(result, Ok(1..)) && !is_empty(&fresh) {
             let entry = storages.entry(namespace.to_owned()).or_default();
             if let Some(contents) = entry.contents() {
                 contents.insert(key, fresh);

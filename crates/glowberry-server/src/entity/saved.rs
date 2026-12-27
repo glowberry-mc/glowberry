@@ -898,7 +898,7 @@ fn write_arrow(arrow: Arrow) -> Compound {
     nbt
 }
 
-fn read_state(tag: &Tag) -> Option<glowberry_data::BlockState> {
+pub(crate) fn read_state(tag: &Tag) -> Option<glowberry_data::BlockState> {
     let entry = glowberry_anvil::BlockStateEntry::from_tag(tag.clone()).ok()?;
     crate::world::block_state(&entry).ok()
 }

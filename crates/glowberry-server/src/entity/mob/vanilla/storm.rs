@@ -93,7 +93,7 @@ pub(super) static WITCH_TYPE: MobType = MobType {
     },
     hooks: MobHooks {
         attack: Some(AttackGoal::Witch),
-        summoned: Some(|mob, nbt, _| {
+        summoned: Some(|mob, nbt, _, _| {
             if !nbt.contains("CanJoinRaid") {
                 mob.state[2] = 1;
             }

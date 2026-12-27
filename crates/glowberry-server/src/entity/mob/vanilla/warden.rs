@@ -337,7 +337,7 @@ pub(super) static WARDEN: MobType = MobType {
                 (16, EntityData::VarInt(mind.shown.into())),
             ]);
         }),
-        summoned: Some(|mob, nbt, _| {
+        summoned: Some(|mob, nbt, _, _| {
             // One given data of its own but no brain digs straight back down.
             let given = |key: &str| !matches!(key, "id" | "Pos" | "UUID" | "Motion" | "Rotation");
             if !nbt.contains("Brain") && nbt.iter().any(|(key, _)| given(key)) {

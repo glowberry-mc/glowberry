@@ -816,7 +816,8 @@ pub struct MobHooks {
     pub write_memories: Option<fn(&Mob, &mut Compound)>,
     /// Equipment supplied only when the spawn includes initial setup.
     pub spawn_gear: Option<fn(&mut Mob, &mut Rng)>,
-    pub summoned: Option<fn(&mut Mob, &Compound, &mut Rng)>,
+    /// The final flag means the command supplied a literal tag, even an empty one.
+    pub summoned: Option<fn(&mut Mob, &Compound, &mut Rng, bool)>,
     pub generated: Option<fn(&mut Mob, u16, glowberry_anvil::Difficulty, &mut FeatureRandom)>,
     /// Runs after age advances. Any drop is applied after movement and damage.
     pub tick: Option<TickHook>,

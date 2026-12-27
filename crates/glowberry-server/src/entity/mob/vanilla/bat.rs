@@ -38,6 +38,11 @@ pub(super) static BAT: MobType = MobType {
     },
     hooks: MobHooks {
         spares_eggs: true,
+        summoned: Some(|mob, tag, _, literal| {
+            if literal && !tag.contains("BatFlags") {
+                set_roosting(mob, false);
+            }
+        }),
         flight: Some(FlightGoal::Roost),
         pushable: false,
         pushes: false,

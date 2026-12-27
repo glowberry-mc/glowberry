@@ -84,7 +84,7 @@ impl Address {
 
     /// Lets `change` at everything it holds and has it take on the result.
     /// `change` counts what it changed. When that is nothing, or it fails,
-    /// only a storage keeps what was made on the way.
+    /// only an existing storage keeps what was made on the way.
     pub(in crate::game::commands) fn edit(
         &self,
         game: &mut Game,
