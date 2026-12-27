@@ -1149,42 +1149,47 @@ fn clip_by(bbox: &Aabb, delta: [f64; 3], clip: impl Fn(&Aabb, usize, f64) -> f64
     }
 }
 
-/// Try a small step, clipping up before moving sideways, then settling down.
-pub fn step_up(terrain: &dyn Terrain, bbox: &Aabb, delta: [f64; 3], height: f64) -> Moved {
-    step_up_with_support::<false, false>(terrain, bbox, delta, height)
-}
-
-pub fn step_up_with_support<const LAVA: bool, const POWDER: bool>(
+/// Try the reachable ledges from lowest to highest. A wide body can
+/// advance onto a slab even if a higher block would let it go further.
+pub fn step_up(
     terrain: &dyn Terrain,
     bbox: &Aabb,
     delta: [f64; 3],
     height: f64,
-) -> Moved {
-    // It steps from where it lands.
-    let fall = collide_with_support::<LAVA, POWDER>(terrain, bbox, [0.0, delta[1].min(0.0), 0.0]);
-    let landed = Aabb {
-        min: [bbox.min[0], bbox.min[1] + fall.delta[1], bbox.min[2]],
-        max: [bbox.max[0], bbox.max[1] + fall.delta[1], bbox.max[2]],
-    };
-    let bbox = &landed;
-    let mut raised =
-        collide_with_support::<LAVA, POWDER>(terrain, bbox, [delta[0], height, delta[2]]);
-    let stepped = Aabb {
-        min: std::array::from_fn(|i| bbox.min[i] + raised.delta[i]),
-        max: std::array::from_fn(|i| bbox.max[i] + raised.delta[i]),
-    };
-    let down = collide_with_support::<false, POWDER>(
+    flat: Moved,
+) -> Option<Moved> {
+    // The ordinary sweep already clipped the fall before moving sideways.
+    let fall = flat.delta[1].min(0.);
+    let landed = shifted(bbox, 1, fall);
+    let [x, _, z] = delta;
+    let swept = [x, height, z];
+    let boxes = colliders(
         terrain,
-        &stepped,
-        [
-            0.0,
-            delta[1].min(0.0) - fall.delta[1] - raised.delta[1],
-            0.0,
-        ],
+        &Aabb {
+            min: std::array::from_fn(|i| landed.min[i] + swept[i].min(0.)),
+            max: std::array::from_fn(|i| landed.max[i] + swept[i].max(0.)),
+        },
     );
-    raised.delta[1] += fall.delta[1] + down.delta[1];
-    raised.collided[1] = down.collided[1];
-    raised
+    let mut rises: SmallVec<[f64; 4]> = boxes
+        .iter()
+        .map(|b| b.max[1] - landed.min[1])
+        .filter(|&rise| rise > EPSILON && rise <= height)
+        .collect();
+    rises.sort_unstable_by(f64::total_cmp);
+    rises.dedup();
+    let across = |m: Moved| m.delta[0].powi(2) + m.delta[2].powi(2);
+    for rise in rises {
+        let mut step =
+            clip_with_border(terrain, &landed, [x, rise, z], |moving, axis, distance| {
+                clip(&boxes, moving, axis, distance)
+            });
+        if across(step) > across(flat) {
+            step.delta[1] += fall;
+            step.collided[1] = step.delta[1] != delta[1];
+            return Some(step);
+        }
+    }
+    None
 }
 
 /// Whether any block collision box overlaps `bbox`.

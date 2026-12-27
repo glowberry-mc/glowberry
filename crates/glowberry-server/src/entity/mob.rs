@@ -2885,14 +2885,7 @@ impl Mob {
         let springs = on_ground || leaving_water || self.ty.hooks.prepare_step.is_some();
         if blocked && (on_ground || leaving_water || landing) && self.health > 0.0 && !self.no_ai {
             let height = self.step_height();
-            let stepped = if self.ty.hooks.lava_walker {
-                physics::step_up_with_support::<true, false>(terrain, &b, self.vel, height)
-            } else if snow_walker {
-                physics::step_up_with_support::<false, true>(terrain, &b, self.vel, height)
-            } else {
-                physics::step_up(terrain, &b, self.vel, height)
-            };
-            if stepped.delta[0].hypot(stepped.delta[2]) > moved.delta[0].hypot(moved.delta[2]) {
+            if let Some(stepped) = physics::step_up(terrain, &b, self.vel, height, moved) {
                 moved = stepped;
             } else if springs
                 && !around.water().is_some_and(|depth| self.afloat(depth))
