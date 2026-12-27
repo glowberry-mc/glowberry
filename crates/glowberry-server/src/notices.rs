@@ -26,6 +26,8 @@ const ACTIVITY_INTERVAL: Duration = Duration::from_secs(30);
 pub(crate) struct Notices(Option<Arc<Channel>>);
 
 struct Channel {
+    #[cfg(not(target_arch = "wasm32"))]
+    started: std::sync::atomic::AtomicBool,
     sender: broadcast::Sender<Arc<str>>,
     activity: Mutex<Option<Instant>>,
 }
@@ -36,6 +38,8 @@ impl Notices {
         Self(Some(Arc::new(Channel {
             sender: broadcast::Sender::new(BACKLOG),
             activity: Mutex::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            started: std::sync::atomic::AtomicBool::new(false),
         })))
     }
 
@@ -48,6 +52,23 @@ impl Notices {
     pub fn are_heard(&self) -> bool {
         let channel = self.0.as_ref();
         channel.is_some_and(|channel| channel.sender.receiver_count() > 0)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn start(&self) {
+        if let Some(channel) = &self.0 {
+            channel
+                .started
+                .store(true, std::sync::atomic::Ordering::Release);
+            self.send("server/started");
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn started(&self) -> bool {
+        self.0
+            .as_ref()
+            .is_some_and(|c| c.started.load(std::sync::atomic::Ordering::Acquire))
     }
 
     pub fn send(&self, notice: &str) {

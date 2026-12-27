@@ -255,6 +255,23 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
         }
     };
 
+    // Networking is light next to the game thread; a couple of workers is plenty.
+    let network = || {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("building the Tokio runtime")
+    };
+    // Only management accepts clients while the world loads. On any early
+    // return dropping the runtime closes its listener and client tasks.
+    let early_runtime = config.management.as_ref().map(|settings| {
+        let runtime = network();
+        let services = services.as_ref().expect("management enabled");
+        runtime.block_on(services.start_management(settings));
+        runtime
+    });
+
     // Refuse an unusable world before initialising a guest or accepting logins.
     // Linked mods can supply resources without a pack listing. Send the full
     // registry whenever one is linked so clients see any replacements.
@@ -327,12 +344,7 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
         return ExitCode::FAILURE;
     }
 
-    // Networking is light next to the game thread; a couple of workers is plenty.
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .enable_all()
-        .build()
-        .expect("building the Tokio runtime");
+    let runtime = early_runtime.unwrap_or_else(network);
     let shutdown_shared = shared.clone();
     let result = runtime.block_on(async {
         if let Some(services) = &services {

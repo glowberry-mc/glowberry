@@ -295,6 +295,14 @@ pub async fn serve(
 ) -> io::Result<()> {
     let listener = TcpListener::bind(shared.config.bind).await?;
     info!("listening on {}", listener.local_addr()?);
+    if shared.config.management.is_some() {
+        shared
+            .admin
+            .read()
+            .expect("admin lock poisoned")
+            .notices
+            .start();
+    }
     let next_conn = AtomicU64::new(0);
     let logins = Logins {
         failure,
