@@ -11,7 +11,6 @@ a level event, `entity` a new entity and `biomes` a whole biome packet.
 """
 import io
 import json
-import os
 from pathlib import Path
 import struct
 import sys
@@ -20,7 +19,7 @@ import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import teleport  # noqa: E402
-from locations import payload, record  # noqa: E402
+from locations import payload  # noqa: E402
 from teleport import Probe, unpack  # noqa: E402
 from tick_end import number, string, var  # noqa: E402
 
@@ -114,9 +113,6 @@ class Edit(Probe):
                 self.unsettled = False
             self.tp(command)
             print(command, "->", *(row for row in self.last))
-
-    def row(self, *cells):
-        raise NotImplementedError
 
     def __init__(self, *args, **properties):
         self.unsettled = False

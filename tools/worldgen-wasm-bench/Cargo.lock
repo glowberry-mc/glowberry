@@ -515,7 +515,6 @@ dependencies = [
  "glowberry-features",
  "glowberry-light",
  "glowberry-nbt",
- "glowberry-protocol",
  "glowberry-structures",
  "glowberry-terrain",
  "sha2",

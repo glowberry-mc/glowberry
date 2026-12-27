@@ -26,13 +26,7 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
     let ours = work.join("glowberry-bench.txt");
     let status = Command::new("cargo")
         .current_dir(workspace_root())
-        .args([
-            "test",
-            "--release",
-            "-p",
-            "glowberry-server",
-            "redstone_bench",
-        ])
+        .args(["test", "--release", "-p", "glowberry-server"])
         .args(["--", "--ignored", "--exact"])
         .arg("game::redstone::tests::redstone_bench")
         .env("GLOWBERRY_REDSTONE_BENCH", &layouts)

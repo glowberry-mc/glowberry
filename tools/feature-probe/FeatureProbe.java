@@ -79,15 +79,6 @@ public final class FeatureProbe {
       registries = HolderLookup.Provider.create(java.util.stream.Stream.concat(builtin.listRegistries(), world.listRegistries()));
       useGenerator("minecraft:overworld");
       switch (args[0]) {
-         case "debug" -> {
-            var stone = net.minecraft.world.level.block.Blocks.STONE.defaultBlockState();
-            System.out.println("solid " + stone.isSolid() + " registry " + net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY.size());
-            stone.initCache();
-            System.out.println("solid after " + stone.isSolid());
-            System.out.println("ocean " + net.minecraft.world.level.levelgen.Heightmap.Types.OCEAN_FLOOR.isOpaque().test(stone)
-               + " surface " + net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE.isOpaque().test(stone)
-               + " grass " + net.minecraft.world.level.levelgen.Heightmap.Types.OCEAN_FLOOR.isOpaque().test(net.minecraft.world.level.block.Blocks.GRASS_BLOCK.defaultBlockState()));
-         }
          case "loot" -> {
             net.minecraft.core.registries.BuiltInRegistries.DATA_COMPONENT_INITIALIZERS.build(registries)
                .forEach(net.minecraft.core.component.DataComponentInitializers.PendingComponents::apply);
@@ -866,52 +857,16 @@ public final class FeatureProbe {
       Recording random = new Recording(new WorldgenRandom(new XoroshiroRandomSource(seed)), log);
       net.minecraft.world.level.WorldGenLevel level = fakeLevel(fake);
       net.minecraft.core.BlockPos origin = new net.minecraft.core.BlockPos(x, y, z);
-      boolean placedAny;
-      String mode = System.getenv().getOrDefault("PROBE_MODE", "auto");
       boolean biomeCheck = placed.placement().stream().anyMatch(m -> m instanceof net.minecraft.world.level.levelgen.placement.BiomeFilter);
-      if (mode.equals("auto") && biomeCheck) {
-         var placer = new net.minecraft.world.level.levelgen.placement.FeaturePlacer(level, generator);
-         placedAny = placer.placeWithBiomeCheck(placed, random, origin);
-      } else if (mode.equals("place") || mode.equals("auto")) {
-         placedAny = placed.place(level, generator, random, origin);
-      } else {
-         // The placed feature's own modifiers, applied in turn with it as the top feature, so the biome filter
-         // has something to check.
-         var context = new net.minecraft.world.level.levelgen.placement.PlacementContext(level, generator, java.util.Optional.of(placed));
-         List<net.minecraft.core.BlockPos> positions = List.of(origin);
-         if (!mode.equals("breadth")) {
-            boolean[] any = {false};
-            depth(context, random, placed, 0, origin, level, any, log);
-            placedAny = any[0];
-         } else {
-            for (var modifier : placed.placement()) {
-               List<net.minecraft.core.BlockPos> next = new ArrayList<>();
-               for (var pos : positions) modifier.modify(context, random, pos, p -> next.add(p.immutable()));
-               positions = next;
-            }
-            placedAny = false;
-            for (var pos : positions) {
-               log.append("feature ").append(pos.getX()).append(' ').append(pos.getY()).append(' ').append(pos.getZ()).append('\n');
-               placedAny |= placed.feature().value().place(level, generator, random, pos);
-            }
-         }
-      }
+      boolean placedAny = biomeCheck
+         ? new net.minecraft.world.level.levelgen.placement.FeaturePlacer(level, generator).placeWithBiomeCheck(placed, random, origin)
+         : placed.place(level, generator, random, origin);
       log.append("result ").append(placedAny).append('\n');
       finals(fake, log);
       if (System.getenv().containsKey("PROBE_NEXT_RANDOM")) {
          log.append("next random ").append(random.inner.nextLong()).append('\n');
       }
       System.out.print(log);
-   }
-
-   static void depth(final net.minecraft.world.level.levelgen.placement.PlacementContext context, final RandomSource random, final PlacedFeature placed, final int index,
-         final net.minecraft.core.BlockPos pos, final net.minecraft.world.level.WorldGenLevel level, final boolean[] any, final StringBuilder log) {
-      if (index == placed.placement().size()) {
-         log.append("feature ").append(pos.getX()).append(' ').append(pos.getY()).append(' ').append(pos.getZ()).append('\n');
-         any[0] |= placed.feature().value().place(level, generator, random, pos);
-         return;
-      }
-      placed.placement().get(index).modify(context, random, pos, p -> depth(context, random, placed, index + 1, p.immutable(), level, any, log));
    }
 
    /**

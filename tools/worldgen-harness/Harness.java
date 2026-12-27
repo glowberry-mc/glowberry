@@ -236,7 +236,7 @@ public final class Harness {
 
    // ---------------------------------------------------------------- random
 
-   static void randomLines(final PrintWriter w, final String label, final RandomSource r0, final java.util.function.Supplier<RandomSource> fresh) {
+   static void randomLines(final PrintWriter w, final String label, final java.util.function.Supplier<RandomSource> fresh) {
       RandomSource r = fresh.get();
       StringBuilder sb = new StringBuilder(label + " long :");
       for (int i = 0; i < 8; i++) sb.append(' ').append(r.nextLong());
@@ -286,8 +286,8 @@ public final class Harness {
    static void random(final Path out) throws IOException {
       try (PrintWriter w = new PrintWriter(Files.newBufferedWriter(out.resolve("random.txt")))) {
          for (long seed : SEEDS) {
-            randomLines(w, "xoroshiro " + seed, null, () -> new XoroshiroRandomSource(seed));
-            randomLines(w, "legacy " + seed, null, () -> new LegacyRandomSource(seed));
+            randomLines(w, "xoroshiro " + seed, () -> new XoroshiroRandomSource(seed));
+            randomLines(w, "legacy " + seed, () -> new LegacyRandomSource(seed));
             positionalLines(w, "xoroshiro_positional " + seed, new XoroshiroRandomSource(seed).forkPositional());
             positionalLines(w, "legacy_positional " + seed, new LegacyRandomSource(seed).forkPositional());
             w.println("obfuscate " + seed + " : " + BiomeManager.obfuscateSeed(seed));

@@ -225,7 +225,7 @@ public final class ScoreboardProbe {
                 tag, world.getGameTime(), world.getSkyDarken(), np, ip);
     }
 
-    private void timeClocks(ServerPlayer alice, CommandSourceStack source,
+    private void timeClocks(CommandSourceStack source,
                             CommandDispatcher<CommandSourceStack> dispatcher,
                             ClientboundCommandsPacket.NodeInspector<CommandSourceStack> inspector) throws Exception {
         var server = world.getServer();
@@ -1823,7 +1823,7 @@ public final class ScoreboardProbe {
             return;
         }
         if (timeClocks) {
-            timeClocks(alice, source.withPosition(alice.position()), dispatcher, inspector);
+            timeClocks(source.withPosition(alice.position()), dispatcher, inspector);
             server.getPlayerList().remove(bob);
             server.getPlayerList().remove(alice);
             return;

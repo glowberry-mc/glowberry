@@ -16,7 +16,6 @@ import re
 import shutil
 import struct
 import sys
-import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from functions import MAJOR, Probe, Server, flat, pack, saved, say, string, var, version  # noqa: E402

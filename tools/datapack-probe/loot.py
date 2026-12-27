@@ -513,10 +513,6 @@ add,inputs:["t:three","t:sum"]|add,inputs:["t:gone"]
 """
 
 
-def pack_of(kind, bodies):
-    return files(**{kind: bodies})
-
-
 YES = {"type": "random_chance", "chance": 1}
 NO = {"type": "random_chance", "chance": 0}
 
@@ -555,8 +551,7 @@ def numbers(p):
         for name in ("t:three", "t:half", "t:sum", "t:gone"):
             p.value(f"compute {where} float {name}")
     p.value("compute default float t:half 10")
-    for line in ("compute default integer t:",):
-        p.complete(line)
+    p.complete("compute default integer t:")
 
 
 @session(packs={"p": PREDICATE_PACK})

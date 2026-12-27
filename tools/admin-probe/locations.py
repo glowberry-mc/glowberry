@@ -560,7 +560,7 @@ def spread(part):
             server.do("forceload add 1072 1072 1239 1239")
             server.do("forceload add 0 0 111 111")
             server.wait(4)
-            PARTS[part](server, out, place, pigs, others)
+            PARTS[part](server, place, pigs, others)
         finally:
             for client in others:
                 client.close()
@@ -568,7 +568,7 @@ def spread(part):
     return run
 
 
-def surfaces(server, out, place, pigs, others):
+def surfaces(server, place, pigs, others):
     # Growth would update the plants placed here without support.
     server.do("gamerule random_tick_speed 0")
     for i, name in enumerate(SURFACES):
@@ -578,7 +578,7 @@ def surfaces(server, out, place, pigs, others):
         place(f"surface {name}", f"spreadplayers {x} {z} 0 1 false @e[tag=a]", pigs(1))
 
 
-def heights(server, out, place, pigs, others):
+def heights(server, place, pigs, others):
     # A roof at 80, a two block gap, a floor at 77 and the ground.
     for y in (77, 80, 82, 90, 319):
         server.do(f"fill 1000 {y} 1000 1040 {y} 1040 stone")
@@ -591,7 +591,7 @@ def heights(server, out, place, pigs, others):
     place("below roof", "spreadplayers 1020 1020 0 5 false @e[tag=a]", pigs(1))
 
 
-def spacing(server, out, place, pigs, others):
+def spacing(server, place, pigs, others):
     for _ in range(30):
         place("edges", "spreadplayers 1020 1020 0 1 false @e[tag=a]", pigs(1))
         place("fraction", "spreadplayers 1020.5 1019.25 0 1.5 false @e[tag=a]", ["@e[tag=p0,limit=1]"])
@@ -607,7 +607,7 @@ def spacing(server, out, place, pigs, others):
             place(f"crowded {apart} {reach}", f"spreadplayers 1020 1020 {apart} {reach} false @e[tag=a]", twelve[:1])
 
 
-def teams(server, out, place, pigs, others):
+def teams(server, place, pigs, others):
     five = pigs(5)
     server.do("team add red")
     server.do("team add blue")
@@ -631,7 +631,7 @@ def teams(server, out, place, pigs, others):
     place("pigs and people", "spreadplayers 1020 1020 5 60 true @e", people + five)
 
 
-def refusals(server, out, place, pigs, others):
+def refusals(server, place, pigs, others):
     five = pigs(5)
     server.do("tp Alice 1010.25 -60 1015.75")
     for tail in ("1020 1020 -1 5 false @e[tag=a]", "1020 1020 0 0 false @e[tag=a]", "1020 1020 0 0.5 false @e[tag=a]",
@@ -662,17 +662,16 @@ def refusals(server, out, place, pigs, others):
         for n in range(5):
             found = server.matches(f"in minecraft:{name} positioned 0 60 0 if entity @e[tag=p{n},distance=0..]")
             print(f"p{n}", name, found)
-    for name in ("Alice",):
-        value(server, "execute in minecraft:the_nether run spreadplayers 0 0 0 20 false @s")
-        server.row("at", "nether", name, field(server, "entity @s", "Pos"))
-        value(server, "execute in minecraft:the_nether run spreadplayers 0 0 0 40 under 120 false @s")
-        server.row("at", "nether under", name, field(server, "entity @s", "Pos"))
+    value(server, "execute in minecraft:the_nether run spreadplayers 0 0 0 20 false @s")
+    server.row("at", "nether", "Alice", field(server, "entity @s", "Pos"))
+    value(server, "execute in minecraft:the_nether run spreadplayers 0 0 0 40 under 120 false @s")
+    server.row("at", "nether under", "Alice", field(server, "entity @s", "Pos"))
 
 
 HUGE = "100000000000000000000"
 
 
-def edges(server, out, place, pigs, others):
+def edges(server, place, pigs, others):
     """Spreads around, across and far beyond the edge of the world.
 
     Vanilla crashes when it lands around x or z 33553000, so nothing here aims there."""
@@ -713,7 +712,7 @@ def edges(server, out, place, pigs, others):
         settled(f"two {center} {apart} {reach}", f"spreadplayers {center} {apart} {reach} false @a", ["Alice", "Bob"])
 
 
-def dead(server, out, place, pigs, others):
+def dead(server, place, pigs, others):
     """A spread naming a player who has died and hasn't respawned."""
     server.row("join", "Bob")
     bob = Client(server.port, "Bob")

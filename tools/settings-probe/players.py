@@ -68,8 +68,8 @@ def legacy(port, data, wait=2):
 class Player:
     """Someone online. A thread answers what a client must and notes what matters."""
 
-    def __init__(self, port, name="Alice", watched=("disconnect", "system_chat"), listed=True, answers=True, view=8):
-        self.name, self.watched, self.answers = name, watched, answers
+    def __init__(self, port, name="Alice", watched=("disconnect", "system_chat"), listed=True, view=8):
+        self.name, self.watched = name, watched
         self.heard, self.phase = [], "login"
         self.lock = threading.Condition()
         self.socket = socket.create_connection(("127.0.0.1", port), 60)
@@ -77,7 +77,6 @@ class Player:
         self.socket.sendall(intention(port, 2))
         self.send("hello", string(name) + bytes(16))
         self.position = None
-        self.began = time.monotonic()
         settings = string("en_us") + bytes([view]) + b"\0\1\0\1\0" + bytes([listed]) + b"\0"
         while self.phase != "play":
             packet, body = self.next()
@@ -113,7 +112,7 @@ class Player:
             return "closed", b""
 
     def handle(self, packet, body):
-        if packet == "keep_alive" and self.answers:
+        if packet == "keep_alive":
             self.send(packet, body)
         elif packet == "player_position":
             stream = io.BytesIO(body)

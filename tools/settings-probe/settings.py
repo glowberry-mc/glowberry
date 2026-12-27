@@ -23,9 +23,9 @@ REMOTE = MANAGEMENT | {"enable_rcon": "true"}
 PACK = b'{"pack":{"description":"p","min_format":129,"max_format":129}}'
 
 
-def together(jobs, at_once=2):
+def together(jobs):
     """Runs named jobs side by side and gathers what each returned."""
-    with ThreadPoolExecutor(at_once) as pool:
+    with ThreadPoolExecutor(2) as pool:
         running = {name: pool.submit(job) for name, job in jobs.items()}
         return {name: job.result() for name, job in running.items()}
 
