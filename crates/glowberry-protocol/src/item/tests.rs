@@ -730,3 +730,30 @@ fn others_never_see_commands_wherever_an_item_keeps_them() {
         assert!(!saved(&stack.public()).contains("secret"), "{key}");
     }
 }
+
+#[test]
+fn saved_blocking_rules_reach_the_client() {
+    let rule = Compound::new()
+        .with("type", "#minecraft:is_projectile")
+        .with("base", 0.0f32)
+        .with("factor", 0.5f32);
+    for rules in [
+        Compound::new(),
+        Compound::new().with("damage_reductions", Tag::list(vec![])),
+        Compound::new()
+            .with("damage_reductions", Tag::list(vec![rule.into()]))
+            .with("block_sound", "minecraft:item.shield.block")
+            .with("block_delay_seconds", 0.25f32),
+    ] {
+        let saved = Compound::new()
+            .with("id", "minecraft:stick")
+            .with("count", 1)
+            .with(
+                "components",
+                Compound::new().with("minecraft:blocks_attacks", rules),
+            );
+        let stack = ItemStack::from_nbt(&saved).unwrap();
+        assert!(stack.patch().unwrap().kept().is_empty());
+        assert_eq!(stack.to_nbt(|_| panic!()), Some(saved));
+    }
+}

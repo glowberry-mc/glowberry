@@ -187,6 +187,7 @@ fn component(ty: ComponentType, tag: &Tag) -> Option<Component> {
             ))
         }
         "break_sound" => Component::Other(sound(tag)?),
+        "blocks_attacks" => Component::Other(blocks_attacks(tag.as_compound()?)?),
         "enchantable" => Component::Other(ComponentValue::VarInt(tag.as_compound()?.int("value")?)),
         "repairable" => Component::Other(registry_selection(
             tag.as_compound()?.get("items")?,
@@ -833,6 +834,58 @@ fn registry_selection(tag: &Tag, registry: &str) -> Option<ComponentValue> {
             .iter()
             .map(|tag| Some(V::VarInt(registry_id(registry, tag.as_str()?)?)))
             .collect::<Option<_>>()?,
+    ))
+}
+
+fn blocks_attacks(data: &Compound) -> Option<ComponentValue> {
+    use ComponentValue as V;
+    let float = |n: f32| V::Float(n.to_bits());
+    let types = |tag: &Tag| registry_selection(tag, "minecraft:damage_type");
+    // An omitted list blocks all damage from the front. An empty list blocks none.
+    let reductions = match data.get("damage_reductions") {
+        None => [V::Record(
+            [float(90.), V::Optional(None), float(0.), float(1.)].into(),
+        )]
+        .into(),
+        Some(list) => list
+            .as_list()?
+            .iter()
+            .map(|entry| {
+                let rule = entry.as_compound()?;
+                Some(V::Record(
+                    [
+                        float(rule.float("horizontal_blocking_angle").unwrap_or(90.)),
+                        optional(rule, "type", types)?,
+                        float(rule.float("base")?),
+                        float(rule.float("factor")?),
+                    ]
+                    .into(),
+                ))
+            })
+            .collect::<Option<_>>()?,
+    };
+    let wear = match data.get("item_damage") {
+        None => [1., 0., 1.],
+        Some(tag) => {
+            let cost = tag.as_compound()?;
+            [
+                cost.float("threshold")?,
+                cost.float("base")?,
+                cost.float("factor")?,
+            ]
+        }
+    };
+    Some(V::Record(
+        [
+            float(data.float("block_delay_seconds").unwrap_or(0.)),
+            float(data.float("disable_cooldown_scale").unwrap_or(1.)),
+            V::List(reductions),
+            V::Record(wear.map(float).into()),
+            optional(data, "bypassed_by", types)?,
+            optional(data, "block_sound", sound)?,
+            optional(data, "disabled_sound", sound)?,
+        ]
+        .into(),
     ))
 }
 
