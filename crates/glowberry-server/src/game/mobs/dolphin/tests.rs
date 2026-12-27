@@ -593,3 +593,59 @@ fn a_mindless_dolphin_keeps_its_toy_and_a_throw_leaves_no_empty_equipment() {
         assert_eq!(chances.float("mainhand"), Some(2.));
     }
 }
+
+#[test]
+fn dolphin_boats_match_vanilla() {
+    use glowberry_protocol::packets::block::PlayerInput;
+    let Some(text) = recording("dolphin-boats") else {
+        return;
+    };
+    let (_dir, mut game) = sea();
+    let _packets = join_probe(&mut game, [8.5, 96., 8.5]);
+    game.set_game_mode(0, GameMode::Survival);
+    let mut distances = BTreeMap::<_, Sample>::new();
+    for ((mode, _), lines) in group(&text, "boat", 2) {
+        let slot = dolphin(&mut game, [8.5, 78., 8.5], Compound::new());
+        let start = if mode == "far" { 14.5 } else { 10.5 };
+        let pos = [start, 79.6, 8.5];
+        let hull = game
+            .summon("minecraft:oak_boat", pos, Compound::new())
+            .unwrap();
+        game.entities.boat_mut(hull).rotation[0] = -90.;
+        game.players[0].position = [start, 80., 8.5];
+        game.players[0].yaw = -90.;
+        if mode != "drift" {
+            game.interact_boat(0, hull, Hand::Main);
+        }
+        for t in 1..=120 {
+            let row = !matches!(mode, "coast" | "drift") && (mode != "stop" || t <= 60);
+            let speed = match mode {
+                "slow" => 0.1,
+                "wait" if t <= 40 => 0.,
+                _ => 0.2,
+            };
+            let boat = game.entities.boat_mut(hull);
+            boat.pos[0] += speed;
+            boat.velocity[0] = speed;
+            boat.set_paddles([mode == "paddles"; 2]);
+            if mode != "drift" {
+                assert_eq!(game.players[0].controls.vehicle, boat.id);
+                game.players[0].position[0] = boat.pos[0];
+            }
+            game.players[0].controls.input = PlayerInput(u8::from(row));
+            run(&mut game, slot);
+        }
+        let last = lines.last().unwrap();
+        assert_eq!(last[6] == "true", mode != "drift");
+        let distance =
+            distance_squared(game.entities.mob(slot).pos, game.entities.boat(hull).pos).sqrt();
+        distances
+            .entry(mode)
+            .or_default()
+            .record(distance, last[5].parse().unwrap());
+        game.dismount(0);
+    }
+    for (mode, sample) in distances {
+        sample.compare(mode, 1., 5.);
+    }
+}

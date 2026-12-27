@@ -2252,8 +2252,8 @@ modes.
 mkdir -p "$ref/traces"
 for mode in frogs frog-hunt frog-breed frog-leaps frog-pool \
     turtles turtle-eggs turtle-home turtle-sea turtle-homing \
-    dolphins dolphin-company dolphin-anger dolphin-treasure \
-    nautiluses nautilus-rides zombie-nautiluses undead-shells \
+    dolphins dolphin-company dolphin-boats dolphin-anger dolphin-treasure \
+    nautiluses nautilus-hunt nautilus-rides zombie-nautiluses undead-shells \
     sea-life-feeding; do
   # Ruins only stand in an ocean.
   [ "$mode" != dolphin-treasure ] || export MOB_PROBE_BIOME=minecraft:ocean
@@ -2281,12 +2281,21 @@ GLOWBERRY_WILDLIFE_TRACE="$ref/traces" cargo test -p glowberry-server --lib -- \
   and mobs with `mob_griefing` on and off.
 - `dolphins` records roaming, surfacing, leaping, drying out and stranding.
   `dolphin-company` places a swimmer, a pod and a dropped toy nearby.
+  `dolphin-boats` starts a dolphin near a boat and checks the separation after
+  120 ticks over 48 seeds per course. The rider stays aboard for every course
+  except the empty boat. In two runs, rowing at 0.2 blocks per tick left a
+  mean gap of 27.2 and 28.8 blocks, coasting 27.6 and 27.7. Neither run showed
+  sustained pursuit, including with both paddles turning.
   `dolphin-anger` strikes one, alone or with a friend, then moves the attacker
   about, swims a bystander past it and counts who gets grace.
   With the attacker still, a grudge ends once the dolphin has wandered off, so
   those cases use 48 seeds. Ours lasts 50 to 90 ticks longer than vanilla's 220.
   `dolphin-treasure` follows a fed dolphin to an ocean ruin.
 - `nautiluses` records roaming, rams, taming, feeding, growth and time on deck.
+  `nautilus-hunt` watches for a target, dash and first hit over 600 ticks.
+  Two runs of 48 seeds per case saw no pufferfish targeted or hurt, even
+  beside wild adults, young, tame or undead nautiluses. The cod control
+  was also unharmed.
   `nautilus-rides` drives a saddled one through each input, a dash and its rest.
   `zombie-nautiluses` tames and rides the undead kind and lists its coats.
   `undead-shells` puts both kinds through Peaceful, dry land and daylight and
