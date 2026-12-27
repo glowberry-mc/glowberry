@@ -147,16 +147,17 @@ fn a_join_where_everything_is_loaded_ends_the_pause() {
     console(&mut game, "forceload add -80 -80 80 80");
     settle(&mut game);
     let stood = game.world.game_time();
-    let (out, _packets) = crate::net::play_channel();
-    game.handle(Event::Join(Joining {
-        conn: 1,
-        ip: std::net::Ipv4Addr::LOCALHOST.into(),
-        uuid: Uuid::new_v4(),
-        name: "Alice".into(),
-        properties: Vec::new(),
-        client: Default::default(),
-        out,
-    }));
+    let (join, _packets) = queued_join(1, Uuid::new_v4(), "Alice");
+    let (send, events) = std::sync::mpsc::channel();
+    send.send(join).unwrap();
+    let mut handling = Duration::ZERO;
+    assert!(handle_next(
+        &mut game,
+        &events,
+        Duration::ZERO,
+        &mut handling
+    ));
+    assert!(game.handle_queued(&events));
     // The tick they join in was already standing still.
     while game.online() == 0 {
         pass(&mut game, 1);
