@@ -155,6 +155,13 @@ impl Layered {
 }
 
 impl FeatureWorld for Layered {
+    fn with_level_random<T>(
+        &mut self,
+        draw: impl FnOnce(&mut dyn glowberry_terrain::random::Rng) -> T,
+    ) -> T {
+        draw(&mut self.random)
+    }
+
     fn block(&self, x: i32, y: i32, z: i32) -> BlockState {
         self.changed
             .get(&[x, y, z])

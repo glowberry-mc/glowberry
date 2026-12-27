@@ -90,6 +90,13 @@ impl<'a, 'w> Canvas<'a, 'w> {
 }
 
 impl FeatureWorld for Canvas<'_, '_> {
+    fn with_level_random<T>(
+        &mut self,
+        draw: impl FnOnce(&mut dyn glowberry_terrain::random::Rng) -> T,
+    ) -> T {
+        draw(&mut self.random)
+    }
+
     fn stir(&mut self, stir: Stir) {
         self.breaks = stir == Stir::Breaks;
         (self.flags, self.budget) = match stir {
