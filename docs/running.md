@@ -218,6 +218,10 @@ Glowberry stores worlds in vanilla's 26.4 Anvil layout. It opens worlds saved by
 
 `sync-chunk-writes=true` waits for the disk at each step of a write. With `false` a save is easier on a slow disk. The writes keep their order, so a crash or a kill of the server still loses nothing that was written. A power cut or a crash of the whole machine can lose or damage chunks from the last minute or so, and can lose or double an entity that crossed between two of them. `save-all flush` and stopping the server still wait for the disk either way.
 
+As in vanilla, player files, entities and blocks are written separately. Killing the server after a rider dismounts and logs out can lose the mount. A bee entering a hive can be lost too. A parrot landing on a shoulder, a fish caught in a bucket or an item picked up can be saved twice. Use `stop` and let the server finish saving.
+
+If a player file fails to write, Glowberry keeps the latest copy in memory and tries again at the next save or flush, even after logout. A player who rejoins meanwhile gets that copy. If a dimension's IO thread panics, Glowberry logs the dimension, finishes pending saves on the other threads and exits with code 1.
+
 If Glowberry cannot read game rules, clocks, weather, portals, claims or lodestones, the first save that would replace the file keeps a copy beside it with a numbered suffix such as `.unreadable-1`. If the copy fails, the original stays in place.
 
 Worlds from older versions cannot be opened yet. Vanilla's own upgrade leaves every finished chunk waiting for its biomes to be worked out again, which Glowberry does not do yet. It shows those chunks empty and never saves over them.
