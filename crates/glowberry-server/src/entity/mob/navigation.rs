@@ -952,14 +952,13 @@ impl Mob {
         let shore = self.ty.hooks.seeks_shore
             && !terrain.bright_outside()
             && (self.travel_fluid(terrain) == Some(super::TravelFluid::Water)
-                || self.path.as_ref().is_some_and(|p| {
-                    let at = block_at(self.pos);
-                    p.goal == Intent::Stroll
-                        && terrain
-                            .block(BlockPos::new(at.x, p.target.y - 1, at.z))
-                            .data()
-                            .fluid
-                            .is_water()
+                || self.path.as_ref().is_some_and(|path| {
+                    path.goal == Intent::Stroll
+                        && self.path_doorway().is_some_and(|(from, to)| {
+                            to == path.target
+                                && from.y < to.y
+                                && terrain.block(from).data().fluid.is_water()
+                        })
                 }));
         let entering = !self.nav_state.wet() && target.is_none();
         let pursuit = pursuit.filter(|(feet, goal)| {
