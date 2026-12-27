@@ -515,6 +515,7 @@ impl Game {
         }
         let id = self.next_entity_id;
         self.next_entity_id += 1;
+        self.world.homes().returned_mount(&tree);
         self.install_tree(tree, id);
         let seat = self
             .entities

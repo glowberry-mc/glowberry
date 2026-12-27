@@ -108,6 +108,14 @@ impl Homes {
         self.lock().settle(uuids, u64::MAX);
     }
 
+    /// A rejoining player can bring a mount back from a pending write.
+    /// Their next save may have a different mount, or none at all.
+    pub fn returned_mount(&self, tree: &crate::entity::saved::EntityTree) {
+        self.lock()
+            .released
+            .retain(|&uuid, _| !tree.contains_uuid(uuid));
+    }
+
     /// Counts a pass about to be sent and returns its number.
     pub(super) fn sent(&self) -> u64 {
         let mut shared = self.lock();

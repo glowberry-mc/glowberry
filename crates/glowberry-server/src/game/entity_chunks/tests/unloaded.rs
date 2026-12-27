@@ -1487,3 +1487,60 @@ fn a_load_reports_the_last_waiting_write() {
     assert!(game.world.homes().is_settled());
     game.shutdown();
 }
+
+fn failed_logout() -> (TestWorld, Game, Uuid, std::path::PathBuf) {
+    let dir = world("retry-player");
+    let mut game = open_game(&dir.0);
+    pig(&mut game, 1, HERE);
+    let _packets = join_probe(&mut game, HERE);
+    let player = game.players[0].uuid;
+    let slot = game.entities.find_mob_by_uuid(1).unwrap();
+    game.board_player(0, game.entities.identity(slot).0);
+    let temp = dir.0.join(format!("players/data/{player}.dat.tmp"));
+    fs::create_dir_all(&temp).unwrap();
+    game.leave(1, None);
+    drain(&mut game);
+    assert_eq!(mount_on_disk(&dir, player), None);
+    assert_eq!(game.world.homes().outstanding()[0], 1);
+    (dir, game, player, temp)
+}
+
+#[test]
+fn a_mount_in_a_failed_logout_is_retried() {
+    let (dir, mut game, player, temp) = failed_logout();
+    fs::remove_dir(temp).unwrap();
+    game.save_and_flush();
+    assert_eq!(mount_on_disk(&dir, player), Some(1));
+    assert_eq!(game.world.homes().outstanding(), [0; 3]);
+    game.shutdown();
+}
+
+#[test]
+fn rejoining_before_retry_restores_the_mount_and_supersedes_the_failed_save() {
+    let (dir, mut game, player, temp) = failed_logout();
+    game.world.load_player(1, player.as_u128());
+    drain(&mut game);
+    game.world.tick();
+    let read = game.world.players_read().pop().unwrap();
+    let (out, _packets) = crate::net::play_channel();
+    game.join(
+        crate::game::Joining {
+            conn: 1,
+            ip: std::net::Ipv4Addr::LOCALHOST.into(),
+            uuid: player,
+            name: "Rider".into(),
+            properties: Vec::new(),
+            client: Default::default(),
+            out,
+        },
+        read.data,
+    );
+    assert_eq!(live(&game), [1]);
+    game.dismount(0);
+    fs::remove_dir(temp).unwrap();
+    game.save_and_flush();
+    assert_eq!(mount_on_disk(&dir, player), None);
+    assert_eq!(stored(&dir, FAR), [1]);
+    assert_eq!(game.world.homes().outstanding(), [0; 3]);
+    game.shutdown();
+}
