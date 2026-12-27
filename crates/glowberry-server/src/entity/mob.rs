@@ -820,6 +820,8 @@ pub struct MobHooks {
     pub write_fields: Option<fn(&Mob, &mut Compound)>,
     /// Merges live memories into the brain once unmodelled fields are back.
     pub write_memories: Option<fn(&Mob, &mut Compound)>,
+    /// Roll handedness and the follow range bonus on spawn.
+    pub spawn_traits: bool,
     /// Equipment supplied only when the spawn includes initial setup.
     pub spawn_gear: Option<fn(&mut Mob, &mut Rng)>,
     /// The final flag means the command supplied a literal tag, even an empty one.
@@ -1238,6 +1240,7 @@ impl MobHooks {
         read_field: None,
         write_fields: None,
         write_memories: None,
+        spawn_traits: true,
         spawn_gear: None,
         summoned: None,
         generated: None,
@@ -2058,6 +2061,9 @@ impl Mob {
         &mut self,
         rng: &mut glowberry_features::random::Random<B>,
     ) {
+        if !self.ty.hooks.spawn_traits {
+            return;
+        }
         self.follow_bonus = (rng.next_f64() - rng.next_f64()) * 0.11485;
         self.flags.set_left_handed(rng.next_f32() < 0.05);
     }

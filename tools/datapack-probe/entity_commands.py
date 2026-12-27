@@ -225,6 +225,18 @@ LIVING = {kind for kind in KINDS if kind not in {
 
 
 @session()
+def spawn_traits(p):
+    """Spawn finalisation only runs when the summon has no tag."""
+    p.freeze()
+    for kind in sorted(LIVING):
+        who = f"@e[type={kind},limit=1]"
+        p.do(f"summon {kind} 2 -40 2")
+        p.value(f"data get entity {who} attributes")
+        p.value(f"data get entity {who} LeftHanded")
+    p.flush()
+
+
+@session()
 def attributes(p):
     """Every form of the command, its bounds and its mistakes."""
     p.freeze()
@@ -1261,7 +1273,7 @@ def lowered(*kinds):
     return record
 
 
-MODES = {"environment": environment, "absorption": absorption, **{f"attribute_bases{n}": attribute_bases(n) for n in range(3)}, "attributes": attributes, "attribute_ranges": attribute_ranges, "attribute_sent": attribute_sent, "attribute_clients": attribute_clients, "attribute_lives": attribute_lives,
+MODES = {"spawn_traits": spawn_traits, "environment": environment, "absorption": absorption, **{f"attribute_bases{n}": attribute_bases(n) for n in range(3)}, "attributes": attributes, "attribute_ranges": attribute_ranges, "attribute_sent": attribute_sent, "attribute_clients": attribute_clients, "attribute_lives": attribute_lives,
          "damage": damage, **{f"damage_kinds{n}": damage_kinds(n) for n in range(3)}, **{f"damage_types{n}": damage_types(n) for n in range(3)}, "damage_players": damage_players, "deaths": deaths, "damage_rules": damage_rules, "deadly": deadly, "ride": ride, **{f"ride_kinds{n}": ride_kinds(n) for n in range(2)}, "ride_turns": ride_turns, "ride_facing": ride_facing, "rotate": rotate, "enchant": enchant, "compute_invalid": compute_invalid, "swing_turns": swing_turns, "swing": swing,
          "compute_command": compute, "same_block": same_block, "completions": completions, "saves": saves, **{f"lowered{n}": lowered(*kinds) for n, kinds in enumerate(((None, "pig"), ("zombie", "camel"), ("armor_stand",)))}, **{f"stacks{n}": partial(stacks, n) for n in range(3)}}
 
