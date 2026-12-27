@@ -271,6 +271,13 @@ impl Mob {
         stack: &glowberry_protocol::item::ItemStack,
         chance: Option<f32>,
     ) {
+        if self.effects.has_removed_gear()
+            && let Some(slot) = EQUIPMENT.iter().position(|&key| key == name)
+            && !stack.is_empty()
+            && !crate::inventory::same_stack(&self.equipment(name), stack)
+        {
+            self.effects.gear_changed(slot);
+        }
         // A pack's equipment table can roll an empty stack.
         let Some(stack) = stack.to_nbt(|_| {}) else {
             return;
@@ -292,6 +299,11 @@ impl Mob {
 
     /// Puts `stack` in its hand, or empties it. A drop chance stays as it is.
     pub(crate) fn hold(&mut self, stack: &glowberry_protocol::item::ItemStack) {
+        if self.effects.has_removed_gear()
+            && !crate::inventory::same_stack(&self.equipment("mainhand"), stack)
+        {
+            self.effects.gear_changed(0);
+        }
         const KEY: &str = "equipment";
         let extra = std::sync::Arc::make_mut(self.extra.get_or_insert_with(Default::default));
         let mut worn = match extra.remove(KEY) {
@@ -320,6 +332,7 @@ impl Mob {
         let extra = std::sync::Arc::make_mut(extra);
         if let Some(worn) = extra.compound_mut(KEY) {
             for slot in slots {
+                self.effects.gear_changed(usize::from(slot));
                 worn.remove(EQUIPMENT[usize::from(slot)]);
             }
             if worn.is_empty() {

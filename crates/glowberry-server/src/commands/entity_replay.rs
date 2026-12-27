@@ -670,10 +670,8 @@ fn known(mode: &str, layout: &str, command: &str, what: &str) -> bool {
         }
         "deadly" => layout == "a herd" && packet.contains("herd,h"),
         "ride" => {
-            // Glowberry's spectators don't ride, and it goes on showing a
-            // mount that moves while the world stands still.
-            layout.contains("gamemode spectator")
-                || layout.starts_with("tp @e[tag=b,limit=1] 60.5")
+            // A mount that moves while the world stands still stays visible.
+            layout.starts_with("tp @e[tag=b,limit=1] 60.5")
                 || field("Motion")
                 // The rest of a stack follows on the next tick in vanilla.
                 || what.starts_with("a Pos ") && !stepped
@@ -706,12 +704,6 @@ fn known(mode: &str, layout: &str, command: &str, what: &str) -> bool {
                 || command.contains("9999999999")
                 || command == "rotate @e 0 0"
                 || packet.starts_with("player_look_at 0 0.06")
-        }
-        // Effect modifiers still cannot be removed with an attribute command.
-        "lowered0" | "lowered1" | "lowered2" => {
-            layout.ends_with(" less absorption")
-                && (command.starts_with("data get storage ") || field("AbsorptionAmount")
-                    || packet.starts_with("update_attributes ") && packet.split(' ').nth(2) == Some("22"))
         }
         // Vanilla's trip back takes longer to be seen.
         "attribute_lives" => {

@@ -42,6 +42,7 @@ pub(super) struct Modifier {
     pub id: Cow<'static, str>,
     pub amount: f64,
     pub operation: i32,
+    gear: Option<usize>,
 }
 
 impl Modifier {
@@ -50,6 +51,7 @@ impl Modifier {
             id: id.into(),
             amount,
             operation,
+            gear: None,
         }
     }
 
@@ -84,15 +86,21 @@ impl Gathered {
 
     /// What a stack brings in a network equipment slot, from its own
     /// component or its item's.
-    fn wear(&mut self, slot: usize, stack: &ItemStack, name: &str) {
+    fn wear(&mut self, effects: &Effects, slot: usize, stack: &ItemStack, name: &str) {
         if stack.is_empty() {
             return;
         }
+        let mut add = |mut modifier: Modifier| {
+            if !effects.gear_removed(name, Some(&modifier.id)) {
+                modifier.gear = Some(slot);
+                self.push(modifier);
+            }
+        };
         super::mobs::stack_modifiers(stack, slot, name, |id, amount, operation| {
-            self.push(Modifier::new(id, amount, operation));
+            add(Modifier::new(id, amount, operation));
         });
         for (id, operation, amount) in enchantments::attributes(stack, 1 << slot, name) {
-            self.push(Modifier::new(id, amount, i32::from(operation)));
+            add(Modifier::new(id, amount, i32::from(operation)));
         }
     }
 
@@ -163,15 +171,44 @@ impl Player {
         all
     }
 
+    /// Taking an item off also removes a replacement modifier with the
+    /// same id that a command added while the item was still equipped.
+    pub(super) fn gear_changed(&mut self, slot: usize) {
+        if let Some(list) = &mut self.attributes {
+            for (name, id) in self.effects.removed_in_slot(slot) {
+                let base = attributes::player_base(name).unwrap_or_default();
+                attributes::change(list, name, base, Change::Remove(id));
+            }
+            if list.is_empty() {
+                self.attributes = None;
+            }
+        }
+        self.effects.gear_changed(slot);
+    }
+
     /// `usual` works out an attribute that nothing has changed, which is
     /// every one unless a command or a save says otherwise.
     pub(super) fn tuned(&self, name: &str, usual: impl FnOnce() -> f64) -> f64 {
         if attributes::entry(self.attributes.as_deref(), name).is_none() {
             return usual();
         }
+        self.equipped_attribute(name)
+    }
+
+    /// Damage and attacks also need the full calculation after an item
+    /// modifier was removed. Ordinary movement keeps its usual fast path.
+    pub(super) fn combat_attribute(&self, name: &str, usual: impl FnOnce() -> f64) -> f64 {
+        if self.effects.gear_removed(name, None) {
+            self.equipped_attribute(name)
+        } else {
+            self.tuned(name, usual)
+        }
+    }
+
+    fn equipped_attribute(&self, name: &str) -> f64 {
         let mut all = Gathered::default();
         for (slot, stack) in self.equipment() {
-            all.wear(usize::from(slot), &stack, name);
+            all.wear(&self.effects, usize::from(slot), &stack, name);
         }
         all.saved(self.worn_in(name).0.iter().map(Modifier::view));
         let base = self.attribute_base(name).unwrap_or_default();
@@ -316,9 +353,38 @@ impl Living {
         }
     }
 
-    /// Whether a command may take the modifier away. What gear and effects
-    /// bring comes and goes with them.
-    pub(super) fn has_saved_modifier(self, game: &Game, name: &str, id: &str) -> bool {
+    /// Removing a transient modifier leaves its item or effect in place.
+    pub(super) fn remove_modifier(self, game: &mut Game, name: &str, id: &str) -> bool {
+        if self.has_saved_modifier(game, name, id) {
+            game.change_attribute(self, name, Change::Remove(id));
+            return true;
+        }
+        let Some(attribute) = registry().id_of(name) else {
+            return false;
+        };
+        if !self
+            .effects(game)
+            .remove_effect_modifier(attribute as u16, id)
+        {
+            let Some(slot) = self
+                .attribute_modifiers(game, name)
+                .iter()
+                .find(|m| m.id == id)
+                .and_then(|m| m.gear)
+            else {
+                return false;
+            };
+            self.effects(game).remove_gear_modifier(
+                slot,
+                registry().entries[attribute as usize],
+                id,
+            );
+        }
+        game.attribute_changed(self, name);
+        true
+    }
+
+    fn has_saved_modifier(self, game: &Game, name: &str, id: &str) -> bool {
         let extra = match self {
             Self::Player(index) => game.players[index].attributes.as_deref(),
             Self::Mob(slot) => {
@@ -365,21 +431,21 @@ impl Living {
             Self::Player(index) => {
                 let player = &game.players[index];
                 for (slot, stack) in player.equipment() {
-                    all.wear(usize::from(slot), &stack, name);
+                    all.wear(&player.effects, usize::from(slot), &stack, name);
                 }
                 all.saved(player.worn_in(name).0.iter().map(Modifier::view));
             }
             Self::Mob(slot) => {
                 let mob = game.entities.mob(slot);
                 for (slot, _, stack) in mob.equipped() {
-                    all.wear(usize::from(slot), &stack, name);
+                    all.wear(&mob.effects, usize::from(slot), &stack, name);
                 }
                 all.saved(mob.own_modifiers(name).0.iter().map(Modifier::view));
             }
             Self::Stand(slot) => {
                 let stand = game.entities.stand(slot);
                 for (slot, stack) in stand.gear() {
-                    all.wear(slot, stack, name);
+                    all.wear(&stand.effects, slot, stack, name);
                 }
                 all.saved(stand_modifiers(stand, name).0.iter().map(Modifier::view));
             }
@@ -445,6 +511,21 @@ impl crate::entity::mob::Mob {
         }
         all.saved(self.saved_attribute(name, 0.).1);
         all
+    }
+
+    pub(super) fn defence(&self, name: &str, usual: f32) -> f32 {
+        if !self.effects.gear_removed(name, None) {
+            return usual;
+        }
+        let mut all = Gathered::default();
+        for (slot, _, stack) in self.equipped() {
+            all.wear(&self.effects, usize::from(slot), &stack, name);
+        }
+        all.saved(self.own_modifiers(name).0.iter().map(Modifier::view));
+        let base = self
+            .saved_attribute(name, self.default_attribute(name).unwrap_or_default())
+            .0;
+        attributes::value(name, base, || all.0.iter().map(Modifier::view)) as f32
     }
 
     /// Those a save, a command or its type's own rolls have changed, for
@@ -516,7 +597,7 @@ impl Game {
         self.send_attribute(target, name);
         match name {
             // What it has over a lowered maximum goes on its next turn.
-            "minecraft:max_health" => {
+            "minecraft:max_health" | "minecraft:max_absorption" => {
                 let id = match target {
                     Living::Player(index) => self.players[index].entity_id,
                     Living::Mob(slot) => self.entities.mob(slot).id,

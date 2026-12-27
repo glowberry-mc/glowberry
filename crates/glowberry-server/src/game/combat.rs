@@ -56,7 +56,7 @@ impl Player {
 
     fn charge(&self, tick: u64) -> f32 {
         let weapon = self.inventory.main_hand();
-        let speed = self.tuned("minecraft:attack_speed", || {
+        let speed = self.combat_attribute("minecraft:attack_speed", || {
             f64::from(
                 melee_attribute(
                     weapon,
@@ -94,7 +94,7 @@ impl Player {
             };
             ARMOUR.into_iter().map(steady).sum::<f64>().min(1.0)
         };
-        1.0 - self.tuned("minecraft:knockback_resistance", worn)
+        1.0 - self.combat_attribute("minecraft:knockback_resistance", worn)
     }
 }
 
@@ -458,7 +458,7 @@ impl Game {
             &weapon,
             MAIN,
             ValueKind::Knockback,
-            self.players[index].tuned("minecraft:attack_knockback", || 0.) as f32,
+            self.players[index].combat_attribute("minecraft:attack_knockback", || 0.) as f32,
             context,
             None,
         )) * 0.5
@@ -484,9 +484,15 @@ impl Game {
         };
         self.entity_sound_from(sound, pos, 1.0, 1.0, 7);
         if sweep {
-            let ratio = self.players[index].tuned("minecraft:sweeping_damage_ratio", || {
-                enchantments::attribute_value(&weapon, MAIN, "minecraft:sweeping_damage_ratio", 0.0)
-            });
+            let ratio =
+                self.players[index].combat_attribute("minecraft:sweeping_damage_ratio", || {
+                    enchantments::attribute_value(
+                        &weapon,
+                        MAIN,
+                        "minecraft:sweeping_damage_ratio",
+                        0.0,
+                    )
+                });
             let collateral = charge * (1.0 + ratio as f32 * base);
             let area = inflate(bounds, [1.0, 0.25, 1.0]);
             for other in self.nearby(index, area) {
@@ -873,7 +879,7 @@ fn attack_damage(player: &Player, weapon: &ItemStack) -> f32 {
         );
         f64::from((weapon + player.effects.attack_modifier()).max(0.0))
     };
-    player.tuned("minecraft:attack_damage", usual) as f32
+    player.combat_attribute("minecraft:attack_damage", usual) as f32
 }
 
 fn inflate(mut bounds: Aabb, margin: [f64; 3]) -> Aabb {

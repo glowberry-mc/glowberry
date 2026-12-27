@@ -194,6 +194,15 @@ impl Stand {
                 })*
             };
         }
+        if dressed {
+            for slot in 0..6 {
+                if !crate::inventory::same_stack(self.worn(slot), new.worn(slot)) {
+                    self.effects.gear_changed(slot);
+                }
+            }
+            self.worn = new.worn;
+            self.set(Flags::BOOTS_CHANGED, true);
+        }
         take!(
             pos,
             vel,
@@ -217,11 +226,7 @@ impl Stand {
             nbt
         };
         if saved(&old.effects) != saved(&new.effects) {
-            self.effects = new.effects;
-        }
-        if dressed {
-            self.worn = new.worn;
-            self.set(Flags::BOOTS_CHANGED, true);
+            self.effects.edit_saved(new.effects);
         }
         super::edit::merge(&mut self.extra, &old.extra, &new.extra);
         self.set(Flags::URGENT, true);
@@ -293,6 +298,9 @@ impl Stand {
         }
         self.wake();
         let worn = self.worn.get_or_insert_with(Default::default);
+        if !crate::inventory::same_stack(&worn[slot], &stack) {
+            self.effects.gear_changed(slot);
+        }
         let before = std::mem::replace(&mut worn[slot], stack);
         if worn.iter().all(ItemStack::is_empty) {
             self.worn = None;

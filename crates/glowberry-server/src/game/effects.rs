@@ -29,7 +29,7 @@ impl Living {
         }
     }
 
-    fn effects(self, game: &mut Game) -> &mut Effects {
+    pub(super) fn effects(self, game: &mut Game) -> &mut Effects {
         match self {
             Self::Player(index) => &mut game.players[index].effects,
             Self::Mob(slot) => &mut game.entities.mob_mut(slot).effects,
@@ -206,7 +206,7 @@ fn send_attributes<'a>(
     let mut ids = SmallVec::<[u16; 6]>::new();
     for row in glowberry_data::EFFECT_MODIFIERS {
         let relevant = match changed {
-            AttributeUpdate::Join => effects.iter().any(|effect| effect.id.0 == row.effect),
+            AttributeUpdate::Join => effects.modifiers(row.attribute).next().is_some(),
             AttributeUpdate::Effect(id) => id.0 == row.effect,
             AttributeUpdate::Movement => false,
         };
@@ -310,8 +310,8 @@ impl Game {
         effect: Option<EffectId>,
     ) -> bool {
         let removed = target.effects(self).clear(effect);
-        for &id in &removed {
-            self.status_packet(target, Change::Removed(id));
+        for &(id, modifier) in &removed {
+            self.status_packet(target, Change::Removed { id, modifier });
         }
         if !removed.is_empty() {
             self.fit_vitals(target);
@@ -326,7 +326,7 @@ impl Game {
         let changed = match &change {
             Change::Resend(_) => None,
             Change::Updated(packet) => Some(EffectId(packet.effect_id as u8)),
-            Change::Removed(id) => Some(*id),
+            Change::Removed { id, modifier } => modifier.then_some(*id),
         };
         let absorption = changed.is_some_and(|id| id.name() == "minecraft:absorption");
         if absorption {
@@ -348,7 +348,7 @@ impl Game {
             }
             match change {
                 Change::Updated(packet) | Change::Resend(packet) => player.send(&packet),
-                Change::Removed(id) => player.send(&play::RemoveMobEffect {
+                Change::Removed { id, .. } => player.send(&play::RemoveMobEffect {
                     entity_id: player.entity_id,
                     effect_id: i32::from(id.0),
                 }),
@@ -412,7 +412,7 @@ impl Game {
     /// Follows up on a maximum changed since the entity's last turn.
     pub(super) fn refit_health(&mut self, target: Living, id: i32) {
         if !self.entities.refitted.is_empty() && self.entities.refitted.remove(&id) {
-            self.fit_health(target);
+            self.fit_vitals(target);
         }
     }
 
