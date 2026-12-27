@@ -88,6 +88,7 @@ public final class Extract {
 
     public static void main(String[] args) throws IOException {
         Path generated = Path.of(args[0]);
+        CharacterNames.write(generated);
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
 

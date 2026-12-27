@@ -165,13 +165,16 @@ fn extract_block_data(
     fs::create_dir_all(&classes)?;
     let source = work_dir.join("Extract.java");
     fs::write(&source, include_str!("../Extract.java"))?;
+    let names = work_dir.join("CharacterNames.java");
+    fs::write(&names, include_str!("../CharacterNames.java"))?;
     println!("compiling the Glowberry data extractor");
     let status = run(Command::new("javac")
         .arg("-cp")
         .arg(env::join_paths(&jars)?)
         .arg("-d")
         .arg(&classes)
-        .arg(source))?;
+        .arg(source)
+        .arg(names))?;
     if !status.success() {
         return Err(format!("compiling the data extractor exited with {status}").into());
     }

@@ -1,13 +1,11 @@
-use std::{env, path::Path, process::Command};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 fn main() {
-    println!("cargo:rerun-if-changed=CharacterNames.java");
-    let status = Command::new("java")
-        .args(["-Xmx128m", "CharacterNames.java"])
-        .arg(env::var_os("OUT_DIR").unwrap())
-        .status()
-        .expect("building Unicode names requires JDK 25");
-    assert!(status.success(), "could not build Unicode names");
+    character_names();
     println!(
         "cargo:rustc-env=GLOWBERRY_BUILD_TARGET={}",
         env::var("TARGET").unwrap()
@@ -25,6 +23,44 @@ fn main() {
         revision.is_some(),
         "release builds need a source URL and revision"
     );
+}
+
+fn character_names() {
+    println!("cargo:rerun-if-env-changed=GLOWBERRY_DATA_DIR");
+    let data = env::var_os("GLOWBERRY_DATA_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/generated"))
+        .join("glowberry");
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let index = data.join("character_names.tsv");
+    let pages = data.join("character_names.z");
+    for file in [&index, &pages] {
+        println!("cargo:rerun-if-changed={}", file.display());
+        assert!(
+            file.is_file(),
+            "missing {}. Run `cargo xtask datagen` first.",
+            file.display()
+        );
+    }
+    let bytes = fs::copy(pages, out.join("names.z")).unwrap();
+    let mut ranges = Vec::new();
+    let mut offsets = Vec::new();
+    let input = fs::read_to_string(index).unwrap();
+    for line in input.lines() {
+        let mut fields = line.splitn(4, '\t');
+        let kind = fields.next().unwrap();
+        let start = fields.next().unwrap().parse::<u32>().unwrap();
+        let end = fields.next().unwrap().parse::<u32>().unwrap();
+        let key = fields.next().unwrap();
+        match kind {
+            "R" if start <= end => ranges.push((start, end, key)),
+            "P" if start < end && u64::from(end) <= bytes => offsets.push((key, start, end)),
+            _ => panic!("invalid character name index. Run `cargo xtask datagen` again."),
+        }
+    }
+    fs::write(out.join("names.rs"), format!(
+        "const RANGES: &[(u32,u32,&str)] = &{ranges:?};\nconst PAGES: &[(&str,usize,usize)] = &{offsets:?};\n"
+    )).unwrap();
 }
 
 fn checkout_revision() -> Option<String> {
